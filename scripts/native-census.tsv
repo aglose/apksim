@@ -505,8 +505,8 @@ __isnanl	c	host-differs	host-same/host-differs	mac: declared nowhere; arm64: not
 __isnormal	c	missing	missing
 __isnormalf	c	host-same	missing	mac: declared nowhere	true or false on a float, as bionic's
 __isnormall	c	host-differs	missing	mac: declared nowhere	Android's long double is IEEE quad; macOS's is a double
-__libc_current_sigrtmax	c	missing	host-same
-__libc_current_sigrtmin	c	missing	host-same
+__libc_current_sigrtmax	c	shim	shim
+__libc_current_sigrtmin	c	shim	shim
 __libc_get_static_tls_bounds	c	missing	missing
 __libc_init	c	host-differs	missing	mac: declared nowhere	macOS's C start-up, not bionic's
 __libc_iterate_dynamic_tls	c	missing	missing
@@ -1081,12 +1081,12 @@ fgets	c	shim	shim
 fgets_unlocked	c	missing	host-same
 fgetwc	c	shim	shim
 fgetws	c	shim	shim
-fgetxattr	c	host-differs	host-same	mac: long (int, char const*, void*, unsigned long) against long (int, char const*, void*, unsigned long, unsigned int, int)	Mac: macOS has more arguments (a position, options)
+fgetxattr	c	shim	host-same	mac: long (int, char const*, void*, unsigned long) against long (int, char const*, void*, unsigned long, unsigned int, int)	Mac: macOS has more arguments (a position, options)
 fileno	c	shim	shim
 fileno_unlocked	c	shim	shim
 finite	m	missing	host-same
 finitef	m	missing	host-same
-flistxattr	c	host-differs	host-same	mac: long (int, char*, unsigned long) against long (int, char*, unsigned long, int)	Mac: macOS has more arguments (a position, options)
+flistxattr	c	shim	host-same	mac: long (int, char*, unsigned long) against long (int, char*, unsigned long, int)	Mac: macOS has more arguments (a position, options)
 flock	c	host-same	host-same
 flockfile	c	shim	shim
 floor	m	host-same	host-same
@@ -1125,7 +1125,7 @@ free	c	host-same	host-same
 freeaddrinfo	c	shim	shim
 freeifaddrs	c	shim	host-same
 freelocale	c	host-same	host-same
-fremovexattr	c	host-differs	host-same	mac: int (int, char const*) against int (int, char const*, int)	Mac: macOS has more arguments (a position, options)
+fremovexattr	c	shim	host-same	mac: int (int, char const*) against int (int, char const*, int)	Mac: macOS has more arguments (a position, options)
 freopen	c	shim	shim
 freopen64	c	shim	shim
 frexp	m	host-same	host-same
@@ -1137,7 +1137,7 @@ fseeko	c	shim	shim
 fseeko64	c	shim	shim
 fsetpos	c	shim	host-differs	arm64: int (__sFILE*, long const*) against int (_IO_FILE*, _G_fpos_t const*); x86_64: int (__sFILE*, long const*) against int (_IO_FILE*, _G_fpos_t const*)	Linux: fpos_t is 16 bytes in glibc, 8 there: past the end of the app's
 fsetpos64	c	missing	host-differs	arm64: int (__sFILE*, long const*) against int (_IO_FILE*, _G_fpos64_t const*); x86_64: int (__sFILE*, long const*) against int (_IO_FILE*, _G_fpos64_t const*)	fpos_t is 16 bytes in glibc, 8 there: past the end of the app's
-fsetxattr	c	host-differs	host-same	mac: int (int, char const*, void const*, unsigned long, int) against int (int, char const*, void const*, unsigned long, unsigned int, int), XATTR_CREATE 1/2, XATTR_REPLACE 2/4	Mac: macOS has more arguments (a position, options)
+fsetxattr	c	shim	host-same	mac: int (int, char const*, void const*, unsigned long, int) against int (int, char const*, void const*, unsigned long, unsigned int, int), XATTR_CREATE 1/2, XATTR_REPLACE 2/4	Mac: macOS has more arguments (a position, options)
 fstat	c	shim	host-same	arm64: stat.__unused4 (4 bytes at 120 against __glibc_reserved, 8 at 120)	arm64 Linux: the kernel's struct (statvfs: the fields both have); only reserved fields differ
 fstat64	c	shim	host-same	arm64: stat64.__unused4 (4 bytes at 120 against __glibc_reserved, 8 at 120)	arm64 Linux: the kernel's struct (statvfs: the fields both have); only reserved fields differ
 fstatat	c	shim	host-same	arm64: stat.__unused4 (4 bytes at 120 against __glibc_reserved, 8 at 120)	arm64 Linux: the kernel's struct (statvfs: the fields both have); only reserved fields differ
@@ -1263,7 +1263,7 @@ getuid	c	host-same	host-same
 getutent	c	missing	host-same/host-differs	x86_64: utmp is 400 bytes against 384	x86_64 Linux: utmp is 400 bytes there, 384 in glibc
 getwc	c	shim	shim
 getwchar	c	host-same	host-same
-getxattr	c	host-differs	host-same	mac: long (char const*, char const*, void*, unsigned long) against long (char const*, char const*, void*, unsigned long, unsigned int, int)	Mac: macOS has more arguments (a position, options)
+getxattr	c	shim	host-same	mac: long (char const*, char const*, void*, unsigned long) against long (char const*, char const*, void*, unsigned long, unsigned int, int)	Mac: macOS has more arguments (a position, options)
 glActiveShaderProgram	GLESv3	host-differs	missing		desktop OpenGL's, which needs a CGL context: the app's EGL one never is (native/elfloader.h, issue 811)
 glActiveTexture	GLESv1_CM,GLESv2,GLESv3	host-differs	missing		desktop OpenGL's, which needs a CGL context: the app's EGL one never is (native/elfloader.h, issue 811)
 glAlphaFunc	GLESv1_CM	host-differs	missing		desktop OpenGL's, which needs a CGL context: the app's EGL one never is (native/elfloader.h, issue 811)
@@ -2099,14 +2099,14 @@ lgammaf	m	host-same	host-same
 lgammaf_r	m	host-same	host-same
 lgammal	m	host-differs	host-same/host-differs	mac: long double is 16 bytes, IEEE quad, against 8; x86_64: __float128 (__float128) against long double (long double) noexcept	Mac: Android's long double is IEEE quad; macOS's is a double; x86_64 Linux: Android's long double is IEEE quad; glibc's is the x87's
 lgammal_r	m	host-differs	host-same/host-differs	mac: long double is 16 bytes, IEEE quad, against 8; x86_64: __float128 (__float128, int*) against long double (long double, int*) noexcept	Mac: Android's long double is IEEE quad; macOS's is a double; x86_64 Linux: Android's long double is IEEE quad; glibc's is the x87's
-lgetxattr	c	missing	host-same
+lgetxattr	c	shim	host-same
 link	c	host-same	host-same	mac: AT_EACCESS 512/16, AT_FDCWD -100/-2, AT_REMOVEDIR 512/128, AT_SYMLINK_FOLLOW 1024/64 and 3 more	Mac: takes none of the AT_* constants
 linkat	c	shim	host-same
 listen	c	host-same	host-same
-listxattr	c	host-differs	host-same	mac: long (char const*, char*, unsigned long) against long (char const*, char*, unsigned long, int)	Mac: macOS has more arguments (a position, options)
+listxattr	c	shim	host-same	mac: long (char const*, char*, unsigned long) against long (char const*, char*, unsigned long, int)	Mac: macOS has more arguments (a position, options)
 llabs	c	host-same	host-same
 lldiv	c	host-same	host-same
-llistxattr	c	missing	host-same
+llistxattr	c	shim	host-same
 llrint	m	host-same	host-same
 llrintf	m	host-same	host-same
 llrintl	m	host-differs	host-same/host-differs	mac: long double is 16 bytes, IEEE quad, against 8; x86_64: long long (__float128) against long long (long double) noexcept	Mac: Android's long double is IEEE quad; macOS's is a double; x86_64 Linux: Android's long double is IEEE quad; glibc's is the x87's
@@ -2137,7 +2137,7 @@ login_tty	c	host-differs	host-same	mac: not in the host's headers	Mac: termios a
 logl	m	host-differs	host-same/host-differs	mac: long double is 16 bytes, IEEE quad, against 8; x86_64: __float128 (__float128) against long double (long double) noexcept	Mac: Android's long double is IEEE quad; macOS's is a double; x86_64 Linux: Android's long double is IEEE quad; glibc's is the x87's
 longjmp	c	host-same	shim	mac: void (long*, int) against void (int*, int)	macOS's jmp_buf is smaller (192 bytes) than the app's 256
 lrand48	c	host-same	host-same
-lremovexattr	c	missing	host-same
+lremovexattr	c	shim	host-same
 lrint	m	host-same	host-same
 lrintf	m	host-same	host-same
 lrintl	m	host-differs	host-same/host-differs	mac: long double is 16 bytes, IEEE quad, against 8; x86_64: long (__float128) against long (long double) noexcept	Mac: Android's long double is IEEE quad; macOS's is a double; x86_64 Linux: Android's long double is IEEE quad; glibc's is the x87's
@@ -2147,7 +2147,7 @@ lroundl	m	shim	host-same/shim
 lsearch	c	host-same	host-same
 lseek	c	shim	host-same
 lseek64	c	shim	host-same
-lsetxattr	c	missing	host-same
+lsetxattr	c	shim	host-same
 lstat	c	shim	host-same	arm64: stat.__unused4 (4 bytes at 120 against __glibc_reserved, 8 at 120)	arm64 Linux: the kernel's struct (statvfs: the fields both have); only reserved fields differ
 lstat64	c	shim	host-same	arm64: stat64.__unused4 (4 bytes at 120 against __glibc_reserved, 8 at 120)	arm64 Linux: the kernel's struct (statvfs: the fields both have); only reserved fields differ
 lutimes	c	host-same	host-same	mac: timeval.tv_usec (8 bytes at 8 against tv_usec, 4 at 8)	Mac: tv_usec is 4 bytes here: the low half of the 8 there, which are only read
@@ -2496,7 +2496,7 @@ realpath	c	host-same	host-same
 reboot	c	host-differs	host-same	mac: RB_AUTOBOOT 19088743/0	Mac: another call under the same name
 recv	c	shim	host-same
 recvfrom	c	shim	host-same
-recvmmsg	c	missing	host-same
+recvmmsg	c	shim	host-same
 recvmsg	c	shim	host-same
 regcomp	c	host-same	shim
 regerror	c	host-same	shim
@@ -2506,7 +2506,7 @@ remainder	m	host-same	host-same
 remainderf	m	host-same	host-same
 remainderl	m	host-differs	host-same/host-differs	mac: long double is 16 bytes, IEEE quad, against 8; x86_64: __float128 (__float128, __float128) against long double (long double, long double) noexcept	Mac: Android's long double is IEEE quad; macOS's is a double; x86_64 Linux: Android's long double is IEEE quad; glibc's is the x87's
 remove	c	host-same	host-same
-removexattr	c	host-differs	host-same	mac: int (char const*, char const*) against int (char const*, char const*, int)	Mac: macOS has more arguments (a position, options)
+removexattr	c	shim	host-same	mac: int (char const*, char const*) against int (char const*, char const*, int)	Mac: macOS has more arguments (a position, options)
 remque	c	host-same	host-same
 remquo	m	host-same	host-same
 remquof	m	host-same	host-same
@@ -2574,7 +2574,7 @@ semtimedop	c	missing	host-same
 send	c	shim	host-same
 sendfile	c	shim	host-same
 sendfile64	c	shim	host-same
-sendmmsg	c	missing	host-same
+sendmmsg	c	shim	host-same
 sendmsg	c	shim	host-same
 sendto	c	shim	host-same
 setbuf	c	shim	shim
@@ -2618,7 +2618,7 @@ settimeofday	c	host-same	host-same	mac: timeval.tv_usec (8 bytes at 8 against tv
 setuid	c	host-same	host-same
 setutent	c	missing	host-same
 setvbuf	c	shim	shim
-setxattr	c	host-differs	host-same	mac: int (char const*, char const*, void const*, unsigned long, int) against int (char const*, char const*, void const*, unsigned long, unsigned int, int), XATTR_CREATE 1/2, XATTR_REPLACE 2/4	Mac: macOS has more arguments (a position, options)
+setxattr	c	shim	host-same	mac: int (char const*, char const*, void const*, unsigned long, int) against int (char const*, char const*, void const*, unsigned long, unsigned int, int), XATTR_CREATE 1/2, XATTR_REPLACE 2/4	Mac: macOS has more arguments (a position, options)
 shmat	c	host-differs	host-same	mac: GETALL 13/6, GETNCNT 14/3, GETPID 11/4, GETVAL 12/5 and 3 more	Mac: System V IPC: structs and numbers differ, and Android refuses it to apps
 shmctl	c	host-differs	host-same	mac: shmid64_ds is 112 bytes against 76, GETALL 13/6, GETNCNT 14/3, GETPID 11/4, GETVAL 12/5 and 3 more; arm64: ipc64_perm.__pad1 (0 bytes at 24 against __seq, 2 at 24); x86_64: ipc64_perm.__pad1 (0 bytes at 24 against __seq, 2 at 24)	Mac: System V IPC: structs and numbers differ, and Android refuses it to apps; Linux: the kernel's struct (statvfs: the fields both have); only reserved fields differ
 shmdt	c	host-differs	host-same		Mac: System V IPC: structs and numbers differ, and Android refuses it to apps

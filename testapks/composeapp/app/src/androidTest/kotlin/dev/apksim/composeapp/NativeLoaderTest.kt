@@ -446,6 +446,22 @@ class NativeLoaderTest {
 
   @Test fun filesAndSocketsTransferAsOnAndroid() = assertEquals("ok", libc("transfers"))
 
+  // QUIC libraries import both; macOS has neither (issue 1058).
+  @Test fun recvmmsgAndSendmmsgTakeSeveralDatagrams() = assertEquals("ok", libc("messages"))
+
+  @Test fun extendedAttributesAreLinuxs() = assertEquals("ok", libc("attributes"))
+
+  // FrameworkNativesTest has Java's. On Linux the kernel's own calls answer native code, and tell of the mark.
+  @Test fun apksimsMarkOnAPushedFileIsNotTheApps() {
+    assumeTrue(mac)
+    val file = java.io.File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "pushed").apply { createNewFile() }
+    val host = java.nio.file.Files.getFileAttributeView(file.toPath(), java.nio.file.attribute.UserDefinedFileAttributeView::class.java)
+    host.write("apksim.pushed", java.nio.ByteBuffer.wrap(byteArrayOf(1)))
+    assertEquals("ok", libc("pushed"))
+    assertEquals(listOf("apksim.pushed"), host.list())
+    file.delete()
+  }
+
   // What cpuinfo (ONNX Runtime, XNNPACK, PyTorch) reads as its library loads, and gives up without: the processors'
   // lists in /sys and /proc/cpuinfo, through open, stdio, opendir and system calls (processorfixture.c; issue 1045).
   @Test fun theProcessorsFilesAreThere() = assertEquals("ok", libc("processors"))

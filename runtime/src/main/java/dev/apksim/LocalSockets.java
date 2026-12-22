@@ -318,7 +318,7 @@ public final class LocalSockets {
      */
     @Implementation
     public android.system.StructStat stat(String path) throws android.system.ErrnoException {
-      return inProc(path) ? procStat("stat", path) : super.stat(path);
+      return inProc(path) ? procStat("stat", path) : FileAttributes.owned(super.stat(path), path);  // lstat's too, which asks this one
     }
 
     @Implementation
@@ -344,6 +344,28 @@ public final class LocalSockets {
 
     private static long seconds(java.util.Map<String, Object> attributes, String name) {
       return ((java.nio.file.attribute.FileTime) attributes.get(name)).to(java.util.concurrent.TimeUnit.SECONDS);
+    }
+
+    // Os.getuid and the like: as Process.myUid, and as stat tells of the app's files (they answered 0, which is root).
+    // An app's group has its uid's number.
+    @Implementation
+    protected int getuid() {
+      return android.os.Process.myUid();
+    }
+
+    @Implementation
+    protected int geteuid() {
+      return android.os.Process.myUid();
+    }
+
+    @Implementation
+    protected int getgid() {
+      return android.os.Process.myUid();
+    }
+
+    @Implementation
+    protected int getegid() {
+      return android.os.Process.myUid();
     }
 
     /** Robolectric's own poll, for descriptors that are not a LocalServerSocket's. */
@@ -373,6 +395,63 @@ public final class LocalSockets {
     @Implementation
     protected void chmod(String path, int mode) throws android.system.ErrnoException {
       applyMode(path, mode);
+    }
+
+    /** Os.fchmod: {@link #chmod} of the file the descriptor has open; what is no file with a path (a pipe, a deleted file) keeps its mode. */
+    @Implementation
+    protected void fchmod(FileDescriptor fd, int mode) throws android.system.ErrnoException {
+      requireValid(fd, "fchmod");
+      String path;
+      try {
+        path = Descriptors.path(fd);
+      } catch (IOException e) {
+        return;
+      }
+      applyMode(path, mode);
+    }
+
+    // Who owns a file, and its extended attributes: FileAttributes.
+    @Implementation
+    @Override
+    protected android.system.StructStat fstat(FileDescriptor fd) throws android.system.ErrnoException {
+      android.system.StructStat s = super.fstat(fd);
+      return fd != null && fd.valid() ? FileAttributes.owned(s, fd) : s;
+    }
+
+    @Implementation
+    protected void chown(String path, int uid, int gid) throws android.system.ErrnoException {
+      FileAttributes.chown("chown", path, uid, gid);
+    }
+
+    @Implementation
+    protected void lchown(String path, int uid, int gid) throws android.system.ErrnoException {
+      FileAttributes.chown("lchown", path, uid, gid, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+    }
+
+    @Implementation
+    protected void fchown(FileDescriptor fd, int uid, int gid) throws android.system.ErrnoException {
+      requireValid(fd, "fchown");
+      FileAttributes.requireOwnIds("fchown", uid, gid);
+    }
+
+    @Implementation
+    protected byte[] getxattr(String path, String name) throws android.system.ErrnoException {
+      return FileAttributes.get(path, name);
+    }
+
+    @Implementation
+    protected String[] listxattr(String path) throws android.system.ErrnoException {
+      return FileAttributes.list(path);
+    }
+
+    @Implementation
+    protected void removexattr(String path, String name) throws android.system.ErrnoException {
+      FileAttributes.remove(path, name);
+    }
+
+    @Implementation
+    protected void setxattr(String path, String name, byte[] value, int flags) throws android.system.ErrnoException {
+      FileAttributes.set(path, name, value, flags);
     }
 
     private static void requireValid(FileDescriptor fd, String fn) throws android.system.ErrnoException {

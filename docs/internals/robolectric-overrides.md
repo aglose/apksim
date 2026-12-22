@@ -64,7 +64,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   missing file; `CompatChangeTest.chmodAppliesTheMode`).
   Counts reset per launch (`AppInfo.load`) and per test (`SimRunner.resetState`; `CompatChangeTest.gapsCommandAnswers`).
   `ci-smoke.sh` (app part) prints `gaps` and, with `GAPS_CHECK=strict` (ci.yml's app and arm64 legs; a warning
-  elsewhere), fails for anything beyond the baseline and the eight open gaps its `known` list names with what each gets
+  elsewhere), fails for anything beyond the baseline and the open gaps its `known` list names with what each gets
   wrong. Of the 24 natives CI's legs called before that (the same 21 in 36 runs, three more that hang on the collector
   or timing), 15 went into the baseline (setup and teardown of media, sensor and VelocityTracker objects that shadows
   stand in for, two Binder calls to the driver), three got shadows and six are open. The three: `MotionEvent`'s cursor
@@ -74,6 +74,26 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   for a codec made by type (a type with no codec here gets a made-up name, `apksim.flac.decoder`; `FrameworkNativesTest`, which failed before). The eighth, `SharedMemory.nSetProt`,
   showed in a local run of the arm64 image, not in those 36 (`FastNativeLoader.saveFontMapAsync` serializes the font map). `-Dapksim.gaps=false` (cold launches: a standby has read it) binds them all plainly;
   `CallSiteCheck` covers counting, the baseline and both bindings.
+  Three more have shadows since issue 1058 (`FrameworkNativesTest`), the eighth among them:
+  - `SharedMemory.nSetProt` (`ShadowSimSharedMemory`; the font map's, `FastNativeLoader.saveFontMapAsync`): `setProtect` answered true and took
+    nothing away. Now a later map that asks for more than is allowed is EPERM, a wider protection is refused (false), as ashmem's
+    driver does, a map without PROT_WRITE is a read-only buffer (it was writable), and `isRegionReadOnly` follows. It is
+    kept by the descriptor's number, which a Parcel's copy shares. Not done: `fromFileDescriptor` of a duplicate (Robolectric knows
+    memory by that number: a NullPointerException), a memory sent to another app, PROT_EXEC and PROT_NONE of the map itself.
+  - `libcore.io.Linux.chown`, with `lchown` and `fchown` (`FileAttributes`): the app's own uid, its own, cache, shared and user
+    groups and -1 succeed and change nothing, any other id is EPERM, a missing file ENOENT; before, all succeeded.
+    ContextImpl asks for the cache group as it makes the cache folders. Not done: groups a permission gives (inet), and a file of the host's
+    that would not be the app's (EPERM on a device). `stat`, `lstat` and `fstat` answer the app's uid as owner and group too (Robolectric's
+    are 0, so giving a file the owner another has would be EPERM), and 0 for the system's folders (`/system`, `/dev`, `/proc` but for the process's own folders there...; `fstat` by the path the descriptor has open, so a file
+    apksim serves from a host folder under a system path is the app's there). `getuid`, `geteuid`, `getgid` and `getegid` are
+    `Process.myUid()` (they were 0, so `chown(f, getuid(), getgid())` would be EPERM). Not done: `setuid` and its kind, which succeed and change nothing. Still
+    Robolectric's outside `/proc` (storage-and-device.md): inode 0, an empty answer for a missing file, and for `fstat` nothing but the owner. A Mac's
+    `/proc/meminfo` and other files of the system's there are root's to `stat` and the app's to `fstat`, as an open one is a file of apksim's; a group of shared storage
+    (`media_rw`) is not told. `fchmod`, which did nothing, is `chmod` of the file the descriptor has open.
+  - `libcore.io.Linux.setxattr`, with `getxattr`, `listxattr` and `removexattr`: `user.` attributes, kept on the host's file through the JDK
+    (macOS's and Linux's own, named alike), with the kernel's answers for flags, names and other namespaces (native.md, the same rules for native code). Before, nothing was kept, and
+    `getxattr` and `listxattr` were null. Names under `user.apksim.` are apksim's (`markPushed`): not listed, ENODATA, and EPERM to set. EOPNOTSUPP where the host's file system has no attributes. Not done: external storage takes
+    them too, where a device's (FUSE) may refuse.
 - `org.robolectric.shadows.ShadowSimDisplayManagerGlobal` (host.md) is apksim's subclass, not a copy: it overrides
   `ShadowDisplayManagerGlobal.addDisplay` and `changeDisplay`. Check both still exist at a Robolectric upgrade (the
   `@Override`s fail the build).

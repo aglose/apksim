@@ -252,6 +252,12 @@ static int s_sigprocmask(int h, const uint64_t *m, uint64_t *o) {
 }
 static int s_sigpending(uint64_t *m) { *m = 0; return 0; }
 
+// What SIGRTMIN and SIGRTMAX are: bionic keeps the first ten real-time signals (32 to 41) for itself (Android 16's; nine
+// before), glibc two. As any other signal's, a handler for one is remembered and never run, on the Mac, which has no such
+// signals, as on Linux: sent to this process with one set it is dropped, without one it is EINVAL on the Mac.
+static int s_sigrtmin(void) { return 42; }
+static int s_sigrtmax(void) { return 64; }
+
 // Linux's signal number as the host's; -1 for one macOS lacks (SIGSTKFLT, SIGPWR, the real-time ones).
 static int signal_a2d(int s) {
 #ifndef __APPLE__
@@ -438,6 +444,7 @@ void *common_lookup(const char *name) {
       E("sigismember", s_sigismember), E("sigismember64", s_sigismember), E("sigpending", s_sigpending),
       E("sigprocmask", s_sigprocmask), E("sigprocmask64", s_sigprocmask), E("pthread_sigmask", s_sigprocmask), E("pthread_sigmask64", s_sigprocmask),
       E("kill", s_kill), E("raise", s_raise), E("pthread_kill", s_pthread_kill), E("tgkill", s_tgkill), E("strsignal", s_strsignal),
+      E("__libc_current_sigrtmin", s_sigrtmin), E("__libc_current_sigrtmax", s_sigrtmax),
       E("sys_siglist", signal_texts), E("sys_signame", signal_names),
       E("__android_log_is_loggable", s_log_is_loggable), E("__android_log_is_loggable_len", s_log_is_loggable_len),
       E("__android_log_set_minimum_priority", s_log_set_minimum), E("__android_log_get_minimum_priority", s_log_get_minimum),

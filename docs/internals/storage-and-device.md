@@ -105,7 +105,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   - The library knows the app's folders from just before its first code (`DevicePaths.foldersAreMade`): Robolectric's temp folder, which holds the data folder, and `java.io.tmpdir`. Its APKs
     are named only once the Application is attached; until then reading the link of one by its number is EACCES.
   - `Os.readlink` answered null for any path (no shadow): it reads links now (`LocalSockets.ShadowSimLinux`). `Os.stat` and `Os.lstat` in `/proc` say what native code's do; elsewhere they are
-    Robolectric's, from `java.io.File`: a link looks like what it leads to, and a missing file throws nothing. `Os.fstat` of a descriptor has no real mode or size. That is not `/proc`'s fault but the same calls' for any file, and native code's `stat` and `fstat` are right there; not changed with issue 1095.
+    Robolectric's, from `java.io.File`, but for the owner (robolectric-overrides.md): a link looks like what it leads to, and a missing file throws nothing. `Os.fstat` of a descriptor has no real mode or size. That is not `/proc`'s fault but the same calls' for any file, and native code's `stat` and `fstat` are right there; not changed with issue 1095.
   - On Linux the kernel's `stat`, `status` and `comm`, with the app's name, uid and start put in, and only for the JDK's opens: native code and the
     JVM (`ProcessHandle` uses `fopen`) go on reading the kernel's.
   - Field 22 of `stat`, the start, is in ticks of 1/100 s (`Os.sysconf(_SC_CLK_TCK)`, which answered -1, as the page size and the processor
@@ -183,7 +183,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     the 5%, at most 500 MB, the system keeps).
   - There is no index kept up behind the app's back: each call compares the rows with the files. With 3,000 pictures
     (M-series Mac) the first query after they arrive reads them all in 1.1 s, and each later one takes about 27 ms.
-  - What tells a pushed file from the app's own is the extended attribute `user.apksim.pushed`. A file system without user attributes
+  - What tells a pushed file from the app's own is the extended attribute `user.apksim.pushed`, which the app's own calls do not show or remove (robolectric-overrides.md). A file system without user attributes
     keeps none: the file is then listed without READ_MEDIA_*, and the log says so once.
   - `MediaStoreTest` in the suite states a device's behaviour; `scripts/slot-check.sh` has the download that outlives its
     process, `adb pull` of it and a pushed file the app may not see (`apksim://slot`'s "media:" line).

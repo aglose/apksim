@@ -309,6 +309,16 @@ static const char *check_signals(void) {
   errno = 0;
   if (tgkill(getpid(), gettid(), 99) != -1 || errno != EINVAL) FAIL("tgkill(99): errno %d", errno);
   if (pthread_kill(pthread_self(), 99) != EINVAL) FAIL("pthread_kill(99) was not EINVAL");
+  // The real-time signals: bionic keeps the first for itself (seven in Android 5, ten in Android 16), glibc two.
+  int first = SIGRTMIN, last = SIGRTMAX;
+  if (first < 32 + 7 || first > 48 || last != 64) FAIL("SIGRTMIN is %d, SIGRTMAX %d", first, last);
+  sigset_t set;
+  sigemptyset(&set);
+  if (sigaddset(&set, first) || sigaddset(&set, last) || !sigismember(&set, first) || !sigismember(&set, last) || sigismember(&set, first + 1)) FAIL("sigaddset(SIGRTMIN, SIGRTMAX)");
+  if (sigaction(first, &sa, &old) || old.sa_handler != SIG_DFL) FAIL("sigaction(SIGRTMIN): errno %d", errno);
+  int r = pthread_kill(pthread_self(), first);
+  if (r || raise(first) || tgkill(getpid(), gettid(), first)) FAIL("sending SIGRTMIN with a handler set: %d, errno %d", r, errno);
+  sigaction(first, &old, NULL);
   return "ok";
 }
 
@@ -457,6 +467,9 @@ const char *check_proc_lists(const char *folder);
 const char *check_java_names_last(JNIEnv *env);
 const char *check_text(const char *dir);
 const char *check_transfers(const char *dir);
+const char *check_messages(void);
+const char *check_attributes(const char *dir);
+const char *check_pushed(const char *dir);
 // processorfixture.c
 const char *check_processors(void);
 const char *check_kernel_files(void);
@@ -487,6 +500,9 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_checkLibc(JNI
                   : !strcmp(name, "javaNames")    ? check_java_names_last(env)
                   : !strcmp(name, "text")         ? check_text(dir)
                   : !strcmp(name, "transfers")    ? check_transfers(dir)
+                  : !strcmp(name, "messages")     ? check_messages()
+                  : !strcmp(name, "attributes")   ? check_attributes(dir)
+                  : !strcmp(name, "pushed")       ? check_pushed(dir)
                   : !strcmp(name, "processors")   ? check_processors()
                   : !strcmp(name, "kernelFiles")  ? check_kernel_files()
                   : !strcmp(name, "ownMemory")    ? check_own_memory()

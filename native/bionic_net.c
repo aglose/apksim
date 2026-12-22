@@ -24,6 +24,7 @@
 #include <sys/socket.h>
 #include <sys/sockio.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 int bionic_errno_to_android(int host);
@@ -465,6 +466,67 @@ static ssize_t net_recvmsg(int fd, AMsgHdr *a, int flags) {
   return r;
 }
 
+// Several datagrams a call, as the kernel's __sys_recvmmsg and __sys_sendmmsg do it over the two calls above. The answer
+// is how many were done; an error after the first ends the call and is not told (Linux gives a receive's to the next
+// call; here it is lost). A message's msg_len is written once it is done, the others' stay.
+typedef struct { AMsgHdr h; unsigned len; } AMMsgHdr;
+_Static_assert(sizeof(AMsgHdr) == 56 && sizeof(AMMsgHdr) == 64, "bionic's layouts");
+enum { A_MSG_WAITFORONE = 0x10000, A_MSG_DONTWAIT = 0x40, A_MSG_OOB = 1, A_UIO_MAXIOV = 1024 };
+
+// The errno also where a caller in a loop keeps a pointer to it (bionic.c's set_errno).
+static int mm_fail(int e) { return bionic_set_errno(e), -1; }
+static int64_t now_ns(void) { return (int64_t)clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+
+static int net_recvmmsg(int fd, AMMsgHdr *m, unsigned n, int flags, struct timespec *timeout) {
+  int64_t end = 0;
+  if (timeout) {
+    if (timeout->tv_sec < 0 || timeout->tv_nsec < 0 || timeout->tv_nsec >= 1000000000) return mm_fail(EINVAL);
+    int64_t now = now_ns(), most = (INT64_MAX - now) / 1000000000 - 1;
+    end = now + (timeout->tv_sec < most ? timeout->tv_sec : most) * 1000000000 + timeout->tv_nsec;
+  }
+  // An error the socket holds from before comes first, and is taken by being told; also EBADF and ENOTSOCK. The
+  // emulated netlink socket's descriptor holds one of its own: its other end is closed.
+  int held = 0;
+  socklen_t size = sizeof held;
+  if (nl_slot(fd) < 0 && getsockopt(fd, SOL_SOCKET, SO_ERROR, &held, &size)) return mm_fail(errno);
+  if (held) return mm_fail(held);
+  unsigned done = 0;
+  while (done < n) {
+    ssize_t r = net_recvmsg(fd, &m[done].h, flags & ~A_MSG_WAITFORONE);
+    if (r < 0) break;
+    m[done].len = (unsigned)r;
+    int oob = m[done++].h.flags & A_MSG_OOB;
+    if (flags & A_MSG_WAITFORONE) flags |= A_MSG_DONTWAIT;
+    if (timeout) {  // looked at only after a datagram, there as here: a call that waits for the next one goes on waiting
+      int64_t left = end - now_ns();
+      if (left < 0) left = 0;
+      *timeout = (struct timespec){left / 1000000000, left % 1000000000};
+      if (!left) break;
+    }
+    // The emulated netlink socket (above) has one answer to a question, and would give empty ones without end.
+    if (oob || nl_slot(fd) >= 0) break;
+  }
+  return done || !n ? (int)done : mm_fail(errno);
+}
+
+static int net_sendmmsg(int fd, AMMsgHdr *m, unsigned n, int flags) {
+  int type;
+  socklen_t size = sizeof type;
+  if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &size)) return mm_fail(errno);
+  if (n > A_UIO_MAXIOV) n = A_UIO_MAXIOV;
+  unsigned done = 0;
+  while (done < n) {
+    ssize_t r = net_sendmsg(fd, &m[done].h, flags);
+    if (r < 0) break;
+    m[done].len = (unsigned)r;
+    size_t whole = 0;
+    for (size_t i = 0; i < m[done].h.iovlen; i++) whole += m[done].h.iov[i].iov_len;
+    done++;
+    if ((size_t)r < whole) break;  // a stream that took a part of it
+  }
+  return done || !n ? (int)done : mm_fail(errno);
+}
+
 static int net_setsockopt(int fd, int level, int name, const void *v, socklen_t len) {
   if (nl_slot(fd) >= 0) return 0;
   const Opt *o = find_opt(level, name);
@@ -677,7 +739,8 @@ static const NetEntry net_table[] = {
     {"socket", net_socket_r}, {"socketpair", net_socketpair_r}, {"close", net_close_r}, {"bind", net_bind_r},
     {"connect", net_connect_r}, {"accept", net_accept_r}, {"accept4", net_accept4_r}, {"getsockname", net_getsockname_r},
     {"getpeername", net_getpeername_r}, {"send", net_send_r}, {"sendto", net_sendto_r}, {"sendmsg", net_sendmsg_r},
-    {"recv", net_recv_r}, {"recvfrom", net_recvfrom_r}, {"recvmsg", net_recvmsg_r}, {"setsockopt", net_setsockopt_r},
+    {"recv", net_recv_r}, {"recvfrom", net_recvfrom_r}, {"recvmsg", net_recvmsg_r}, {"recvmmsg", net_recvmmsg},
+    {"sendmmsg", net_sendmmsg}, {"setsockopt", net_setsockopt_r},
     {"getsockopt", net_getsockopt_r}, {"poll", net_poll_r}, {"inet_pton", net_inet_pton},
     {"inet_ntop", net_inet_ntop}, {"getaddrinfo", net_getaddrinfo}, {"freeaddrinfo", net_freeaddrinfo},
     {"getnameinfo", net_getnameinfo}, {"getifaddrs", net_getifaddrs}, {"freeifaddrs", net_freeifaddrs},

@@ -470,6 +470,8 @@ static long sleep_until(int clock, int absolute, const struct timespec *t, struc
 // first `args` arguments are the caller's, the rest 0 (an older call without its flags leaves anything there).
 typedef struct { const char *name; char args; } Call;
 static const Call calls[] = {
+    [5] = {"setxattr", 5}, [6] = {"lsetxattr", 5}, [7] = {"fsetxattr", 5}, [8] = {"getxattr", 4}, [9] = {"lgetxattr", 4}, [10] = {"fgetxattr", 4},
+    [11] = {"listxattr", 3}, [12] = {"llistxattr", 3}, [13] = {"flistxattr", 3}, [14] = {"removexattr", 2}, [15] = {"lremovexattr", 2}, [16] = {"fremovexattr", 2},
     [19] = {"eventfd", 2}, [20] = {"epoll_create1", 1}, [21] = {"epoll_ctl", 4}, [22] = {"epoll_pwait", 5}, [23] = {"dup", 1},
     [24] = {"dup3", 3}, [25] = {"fcntl", 3}, [29] = {"ioctl", 3}, [32] = {"flock", 2}, [34] = {"mkdirat", 3}, [35] = {"unlinkat", 3},
     [36] = {"symlinkat", 3}, [37] = {"linkat", 5}, [38] = {"renameat", 4}, [43] = {"statfs", 2}, [44] = {"fstatfs", 2},
@@ -490,7 +492,7 @@ static const Call calls[] = {
     [204] = {"getsockname", 3}, [205] = {"getpeername", 3}, [206] = {"sendto", 6}, [207] = {"recvfrom", 6}, [208] = {"setsockopt", 5},
     [209] = {"getsockopt", 5}, [210] = {"shutdown", 2}, [211] = {"sendmsg", 3}, [212] = {"recvmsg", 3}, [215] = {"munmap", 2},
     [216] = {"mremap", 5}, [222] = {"mmap", 6}, [226] = {"mprotect", 3}, [227] = {"msync", 3}, [228] = {"mlock", 2}, [229] = {"munlock", 2},
-    [232] = {"mincore", 3}, [233] = {"madvise", 3}, [242] = {"accept4", 4}, [261] = {"prlimit", 4}, [270] = {"process_vm_readv", 6}, [271] = {"process_vm_writev", 6}, [278] = {"getrandom", 3},
+    [232] = {"mincore", 3}, [233] = {"madvise", 3}, [242] = {"accept4", 4}, [243] = {"recvmmsg", 5}, [261] = {"prlimit", 4}, [269] = {"sendmmsg", 4}, [270] = {"process_vm_readv", 6}, [271] = {"process_vm_writev", 6}, [278] = {"getrandom", 3},
     [439] = {"faccessat", 4},
 };
 enum { CALLS = sizeof calls / sizeof calls[0] };

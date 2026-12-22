@@ -19,6 +19,8 @@
 #include <langinfo.h>
 #include <libgen.h>
 #include <limits.h>
+#include <linux/netlink.h>
+#include <linux/rtnetlink.h>
 #include <locale.h>
 #include <malloc.h>
 #include <math.h>
@@ -42,6 +44,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/xattr.h>
 #include <time.h>
 #include <unistd.h>
 #include <wchar.h>
@@ -333,6 +336,138 @@ const char *check_transfers(const char *dir) {
   close(server);
   close(client);
   close(listener);
+  return "ok";
+}
+
+// recvmmsg and sendmmsg (QUIC libraries): several datagrams a call, the kernel's rules for how many and when it waits.
+const char *check_messages(void) {
+  struct sockaddr_in to = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)}, from = to, names[4];
+  socklen_t len = sizeof to;
+  int in = socket(AF_INET, SOCK_DGRAM, 0), out = socket(AF_INET, SOCK_DGRAM, 0), pair[2];
+  if (bind(in, (struct sockaddr *)&to, sizeof to) || getsockname(in, (struct sockaddr *)&to, &len)) FAIL("bind: errno %d", errno);
+  if (bind(out, (struct sockaddr *)&from, sizeof from) || getsockname(out, (struct sockaddr *)&from, &len)) FAIL("bind: errno %d", errno);
+  if (socketpair(AF_UNIX, SOCK_DGRAM, 0, pair)) FAIL("socketpair: errno %d", errno);
+  static char big[70000], buf[4][8];
+  struct iovec sent[4] = {{"one", 3}, {"tw", 2}, {"o!", 2}, {"thirteen here", 13}}, got[4];
+  struct mmsghdr s[3] = {{{&to, sizeof to, &sent[0], 1}}, {{&to, sizeof to, &sent[1], 2}}, {{&to, sizeof to, &sent[3], 1}}}, own[3];
+  struct mmsghdr fresh[4], many[4];
+  for (int i = 0; i < 4; i++) {
+    got[i] = (struct iovec){buf[i], sizeof buf[i]};
+    fresh[i] = (struct mmsghdr){{&names[i], sizeof names[i], &got[i], 1}, 77};
+  }
+#define RECV(fd, n, flags, t) (memcpy(many, fresh, sizeof many), recvmmsg(fd, many, n, flags, t))
+  errno = 0;
+  if (RECV(in, 4, MSG_DONTWAIT, NULL) != -1 || errno != EAGAIN) FAIL("recvmmsg of nothing: errno %d", errno);
+  int n = sendmmsg(out, s, 3, 0);
+  if (n != 3 || s[0].msg_len != 3 || s[1].msg_len != 4 || s[2].msg_len != 13) FAIL("sendmmsg is %d (errno %d), %u %u %u bytes", n, errno, s[0].msg_len, s[1].msg_len, s[2].msg_len);
+  n = RECV(in, 3, 0, NULL);  // waits for all three
+  if (n != 3) FAIL("recvmmsg of three is %d, errno %d", n, errno);
+  if (many[0].msg_len != 3 || many[1].msg_len != 4 || many[2].msg_len != 8 || memcmp(buf[0], "one", 3) || memcmp(buf[1], "two!", 4) || memcmp(buf[2], "thirteen", 8))
+    FAIL("recvmmsg gave %u, %u, %u bytes: %.3s, %.4s, %.8s", many[0].msg_len, many[1].msg_len, many[2].msg_len, buf[0], buf[1], buf[2]);
+  if (many[3].msg_len != 77) FAIL("recvmmsg wrote a fourth message: %u bytes", many[3].msg_len);
+  if ((many[1].msg_hdr.msg_flags & MSG_TRUNC) || !(many[2].msg_hdr.msg_flags & MSG_TRUNC)) FAIL("MSG_TRUNC: %#x, %#x", many[1].msg_hdr.msg_flags, many[2].msg_hdr.msg_flags);
+  if (many[1].msg_hdr.msg_namelen != sizeof from || names[1].sin_family != AF_INET || names[1].sin_port != from.sin_port || names[1].sin_addr.s_addr != from.sin_addr.s_addr)
+    FAIL("the sender: %u bytes, family %d, port %d", many[1].msg_hdr.msg_namelen, names[1].sin_family, ntohs(names[1].sin_port));
+  // How many, on a pair whose datagrams are there once sent (macOS's loopback takes a moment).
+  for (int i = 0; i < 3; i++) own[i] = (struct mmsghdr){{NULL, 0, s[i].msg_hdr.msg_iov, s[i].msg_hdr.msg_iovlen}};
+  if (sendmmsg(pair[0], own, 3, 0) != 3) FAIL("sendmmsg to a pair: errno %d", errno);
+  // On a socket that waits: the first at least, then what is there.
+  if ((n = RECV(pair[1], 4, MSG_WAITFORONE, NULL)) != 3) FAIL("recvmmsg(MSG_WAITFORONE) of three is %d, errno %d", n, errno);
+  // The time limit is looked at after each datagram, and what is left of it is written back.
+  struct timespec none = {0, 0}, some = {30, 0}, bad = {0, 1000000000};
+  if (sendmmsg(pair[0], own, 3, 0) != 3) FAIL("sendmmsg to a pair: errno %d", errno);
+  if ((n = RECV(pair[1], 4, 0, &none)) != 1 || none.tv_sec || none.tv_nsec) FAIL("recvmmsg without time is %d", n);
+  if ((n = RECV(pair[1], 2, 0, &some)) != 2 || some.tv_sec < 1 || some.tv_sec > 29) FAIL("recvmmsg with 30 s is %d, %ld s left", n, (long)some.tv_sec);
+  errno = 0;
+  if (RECV(pair[1], 1, 0, &bad) != -1 || errno != EINVAL) FAIL("recvmmsg with 10^9 ns: errno %d", errno);
+  // Sending stops at the first that fails: the ones before it are the answer, its error the next call's.
+  sent[1] = (struct iovec){big, sizeof big};
+  if ((n = sendmmsg(out, s, 3, 0)) != 1) FAIL("sendmmsg with a second datagram too large is %d, errno %d", n, errno);
+  errno = 0;
+  if (sendmmsg(out, s + 1, 2, 0) != -1 || errno != EMSGSIZE) FAIL("sendmmsg of one too large: errno %d", errno);
+  if (RECV(in, 1, 0, NULL) != 1 || RECV(in, 4, MSG_DONTWAIT, NULL) != -1) FAIL("more than the first datagram was sent");
+  // None at all, and descriptors that are no sockets.
+  int file = open("/dev/null", O_RDWR);
+  if (RECV(in, 0, 0, NULL) || sendmmsg(out, s, 0, 0)) FAIL("no messages: errno %d", errno);
+  errno = 0;
+  if (recvmmsg(-1, many, 0, 0, NULL) != -1 || errno != EBADF) FAIL("recvmmsg(-1): errno %d", errno);
+  errno = 0;
+  if (sendmmsg(file, s, 1, 0) != -1 || errno != ENOTSOCK) FAIL("sendmmsg to a file: errno %d", errno);
+  // As system calls, which Go's runtime makes itself (rawfixture.c).
+  errno = 0;
+  if (syscall(__NR_sendmmsg, file, s, 1, 0) != -1 || errno != ENOTSOCK) FAIL("the sendmmsg system call: errno %d", errno);
+  if (sendmmsg(pair[0], own, 1, 0) != 1 || syscall(__NR_recvmmsg, pair[1], memcpy(many, fresh, sizeof many), 4, MSG_DONTWAIT, NULL) != 1 || many[0].msg_len != 3)
+    FAIL("the recvmmsg system call: errno %d", errno);
+  // The addresses of the interfaces, whose socket is not a real one on a Mac.
+  struct { struct nlmsghdr h; struct ifaddrmsg m; } ask = {{sizeof ask, RTM_GETADDR, NLM_F_REQUEST | NLM_F_DUMP, 7, 0}, {0}};
+  struct iovec question = {&ask, sizeof ask}, answer = {big, sizeof big};
+  struct mmsghdr q = {{NULL, 0, &question, 1}}, a = {{NULL, 0, &answer, 1}};
+  int nl = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_ROUTE);
+  if (nl < 0 || sendmmsg(nl, &q, 1, 0) != 1 || q.msg_len != sizeof ask) FAIL("sendmmsg to netlink: errno %d", errno);
+  struct nlmsghdr *first = (struct nlmsghdr *)big;
+  if ((n = recvmmsg(nl, &a, 1, 0, NULL)) != 1 || a.msg_len < sizeof *first || first->nlmsg_type != RTM_NEWADDR || first->nlmsg_seq != 7)
+    FAIL("recvmmsg from netlink is %d (errno %d), %u bytes, type %d", n, errno, a.msg_len, first->nlmsg_type);
+  close(nl);
+  close(file);
+  close(in);
+  close(out);
+  close(pair[0]);
+  close(pair[1]);
+  return "ok";
+}
+
+// Attributes of the app's files: names under "user.", which the calls by path, by descriptor and Java (FrameworkNativesTest) share.
+const char *check_attributes(const char *dir) {
+  char p[512], link[520], v[16], names[256];
+  snprintf(p, sizeof p, "%s/attributesXXXXXX", dir);
+  int fd = mkstemp(p);
+  if (fd < 0) FAIL("mkstemp: errno %d", errno);
+  snprintf(link, sizeof link, "%s.link", p);
+  if (symlink(p, link)) FAIL("symlink: errno %d", errno);
+#define ERRNO(call, e) do { errno = 0; if ((call) != -1 || errno != (e)) FAIL("%s: errno %d, not %d", #call, errno, e); } while (0)
+  ERRNO(getxattr(p, "user.a", v, sizeof v), ENODATA);
+  ERRNO(setxattr(p, "user.a", "1", 1, XATTR_REPLACE), ENODATA);
+  if (setxattr(p, "user.a", "12345", 5, XATTR_CREATE)) FAIL("setxattr: errno %d", errno);
+  ERRNO(setxattr(p, "user.a", "1", 1, XATTR_CREATE), EEXIST);
+  if (getxattr(link, "user.a", NULL, 0) != 5 || fgetxattr(fd, "user.a", v, sizeof v) != 5 || memcmp(v, "12345", 5)) FAIL("getxattr: errno %d", errno);
+  ERRNO(getxattr(p, "user.a", v, 2), ERANGE);
+  if (syscall(__NR_getxattr, p, "user.a", v, sizeof v) != 5) FAIL("the getxattr system call: errno %d", errno);
+  if (fsetxattr(fd, "user.bc", "", 0, 0) || getxattr(p, "user.bc", v, sizeof v)) FAIL("an empty value: errno %d", errno);
+  ssize_t n = listxattr(p, NULL, 0);
+  if (n < 15 || n > (ssize_t)sizeof names || flistxattr(fd, names, sizeof names) != n) FAIL("listxattr is %zd, errno %d", n, errno);
+  int seen = 0;
+  for (char *s = names; s < names + n; s += strlen(s) + 1) {
+    if (!strcmp(s, "user.a") || !strcmp(s, "user.bc")) seen++;
+    else if (strncmp(s, "security.", 9)) FAIL("listxattr has \"%s\"", s);
+  }
+  if (seen != 2) FAIL("listxattr has %d of 2", seen);
+  ERRNO(listxattr(p, names, 3), ERANGE);
+  // What an app may not: other namespaces, a link's own.
+  ERRNO(setxattr(p, "plain", "1", 1, 0), EOPNOTSUPP);
+  ERRNO(getxattr(p, "plain", v, sizeof v), EOPNOTSUPP);
+  ERRNO(setxattr(p, "user.a", "1", 1, 4), EINVAL);
+  ERRNO(setxattr(p, "", "1", 1, 0), ERANGE);
+  ERRNO(lsetxattr(link, "user.a", "1", 1, 0), EPERM);
+  ERRNO(lgetxattr(link, "user.a", v, sizeof v), ENODATA);
+  ERRNO(getxattr("/no/such/file", "user.a", v, sizeof v), ENOENT);
+  if (removexattr(p, "user.a") || fremovexattr(fd, "user.bc")) FAIL("removexattr: errno %d", errno);
+  ERRNO(removexattr(p, "user.a"), ENODATA);
+  ERRNO(fgetxattr(-1, "user.a", v, sizeof v), EBADF);
+  close(fd);
+  unlink(link);
+  unlink(p);
+  return "ok";
+}
+
+// The file "pushed" has apksim's own mark (NativeLoaderTest), which is not there for the app.
+const char *check_pushed(const char *dir) {
+  char p[512], v[16];
+  snprintf(p, sizeof p, "%s/pushed", dir);
+  ssize_t n = listxattr(p, v, sizeof v);
+  if (n) FAIL("listxattr is %zd, errno %d", n, errno);
+  ERRNO(getxattr(p, "user.apksim.pushed", v, sizeof v), ENODATA);
+  ERRNO(removexattr(p, "user.apksim.pushed"), ENODATA);
+  ERRNO(setxattr(p, "user.apksim.pushed", "", 0, 0), EPERM);
   return "ok";
 }
 

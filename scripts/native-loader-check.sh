@@ -32,6 +32,9 @@ run skipped "$LOADER#aSkippedLibraryIsALinkErrorNamingItsEntry" -e skipLibrary t
 run fallthrough "$LOADER#theFallthroughSwitchBindsTheHostsFunctions" -- --jvm -Dapksim.nativeFallthrough=true
 # Descriptors that go between Java and native code: who closes them.
 run descriptors "dev.apksim.composeapp.DescriptorOwnershipTest"
+# Os.chown, fchmod and the extended attributes, which on a Mac are the JDK's over macOS's own (FileAttributes).
+FRAMEWORK=dev.apksim.composeapp.FrameworkNativesTest
+run attributes "$FRAMEWORK#chownTakesOnlyTheAppsOwnIds,$FRAMEWORK#fchmodAppliesTheMode,$FRAMEWORK#extendedAttributesAreKeptWithTheFile,$FRAMEWORK#apksimsMarkOnAPushedFileIsNotTheApps"
 echo "== stack overflow"
 "$ROOT/scripts/native-overflow-check.sh" "$APP" "$TEST" || fail=1
 python3 - "$OUT" <<'EOF' || fail=1

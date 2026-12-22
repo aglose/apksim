@@ -9,6 +9,7 @@
 #include <signal.h>
 #include <stdio.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/mount.h>
@@ -17,6 +18,7 @@
 #include <sys/sysctl.h>
 #include <sys/time.h>
 #include <sys/uio.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 #include "elfloader.h"
@@ -79,6 +81,95 @@ static int s_statfs(const char *p, AStatfs *a) { struct statfs h; return to_stat
 static int s_fstatfs(int fd, AStatfs *a) { struct statfs h; return to_statfs(fstatfs(fd, &h), &h, a); }
 static int s_statvfs(const char *p, AStatvfs *a) { struct statfs h; return to_statvfs(statfs(p, &h), &h, a); }
 static int s_fstatvfs(int fd, AStatvfs *a) { struct statfs h; return to_statvfs(fstatfs(fd, &h), &h, a); }
+
+// ---------------------------------------------------------------- extended attributes
+// macOS's calls have more arguments, other flags and ENOATTR. An app's own are the "user." ones of files and folders,
+// kept by that name on the host's file, as Java's are (dev.apksim.FileAttributes, whose rules these are); the host's
+// others (com.apple.quarantine) are not listed, nor apksim's own (MediaStoreProvider.markPushed): not there for the app.
+#define APKSIMS "user.apksim."
+enum { A_XATTR_CREATE = 1, A_XATTR_REPLACE = 2, A_XATTR_SIZE_MAX = 65536 };
+enum { GET, REMOVE, SET };
+typedef struct { const char *path; int fd, options; } File;  // path, or fd when there is none
+
+static ssize_t attr_result(ssize_t r) {
+  if (r < 0) bionic_set_errno(errno == ENOATTR ? ENODATA : errno == ENOTSUP ? EOPNOTSUPP : errno);
+  return r;
+}
+// 0 when the app may have an attribute of that name on that file; else as the kernel refuses (-1, errno).
+static int attr_refused(File f, const char *name, int write) {  // GET, or a REMOVE or SET
+  size_t n = strlen(name);
+  if (!n || n > 255) return fail(ERANGE);
+  struct stat s;
+  if (f.path ? f.options & XATTR_NOFOLLOW ? lstat(f.path, &s) : stat(f.path, &s) : fstat(f.fd, &s)) return result(-1);
+  if (!strncmp(name, "security.", 9)) return fail(!write ? ENODATA : strcmp(name + 9, "selinux") ? EPERM : EACCES);
+  if (!strncmp(name, "trusted.", 8)) return fail(write ? EPERM : ENODATA);
+  if (strncmp(name, "user.", 5)) return fail(EOPNOTSUPP);
+  if (!S_ISREG(s.st_mode) && !S_ISDIR(s.st_mode)) return fail(write ? EPERM : ENODATA);
+  if (!strncmp(name, APKSIMS, sizeof APKSIMS - 1)) return fail(write == SET ? EPERM : ENODATA);
+  return name[5] ? 0 : fail(EINVAL);
+}
+static ssize_t attr_get(File f, const char *name, void *v, size_t n) {
+  if (attr_refused(f, name, GET)) return -1;
+  if (!n) v = NULL;
+  return attr_result(f.path ? getxattr(f.path, name, v, n, 0, f.options) : fgetxattr(f.fd, name, v, n, 0, 0));
+}
+static int attr_set(File f, const char *name, const void *v, size_t n, int flags) {
+  if (flags & ~(A_XATTR_CREATE | A_XATTR_REPLACE)) return fail(EINVAL);
+  if (n > A_XATTR_SIZE_MAX) return fail(E2BIG);
+  if (attr_refused(f, name, SET)) return -1;
+  int options = f.options | (flags & A_XATTR_CREATE ? XATTR_CREATE : 0);
+  if (flags & A_XATTR_REPLACE) {
+    // Both flags: there is no such file, as on Linux (macOS refuses them together).
+    if (flags & A_XATTR_CREATE) return attr_get(f, name, NULL, 0) < 0 ? -1 : fail(EEXIST);
+    options |= XATTR_REPLACE;
+  }
+  return (int)attr_result(f.path ? setxattr(f.path, name, v, n, 0, options) : fsetxattr(f.fd, name, v, n, 0, options));
+}
+static int attr_remove(File f, const char *name) {
+  if (attr_refused(f, name, REMOVE)) return -1;
+  return (int)attr_result(f.path ? removexattr(f.path, name, f.options) : fremovexattr(f.fd, name, 0));
+}
+static ssize_t attr_list(File f, char *out, size_t n) {
+  for (;;) {
+    ssize_t size = f.path ? listxattr(f.path, NULL, 0, f.options) : flistxattr(f.fd, NULL, 0, 0);
+    if (size <= 0) return attr_result(size);
+    char *all = malloc((size_t)size);
+    if (!all) return fail(ENOMEM);
+    ssize_t got = f.path ? listxattr(f.path, all, (size_t)size, f.options) : flistxattr(f.fd, all, (size_t)size, 0);
+    if (got < 0) {
+      int e = errno;
+      free(all);
+      if (e == ERANGE) continue;  // one was added meanwhile
+      errno = e;
+      return attr_result(-1);
+    }
+    size_t used = 0;
+    for (char *s = all; s < all + got;) {
+      size_t len = strlen(s) + 1;
+      if (!strncmp(s, "user.", 5) && strncmp(s, APKSIMS, sizeof APKSIMS - 1)) memmove(all + used, s, len), used += len;
+      s += len;
+    }
+    int fits = !n || used <= n;
+    if (n && fits) memcpy(out, all, used);
+    free(all);
+    return fits ? (ssize_t)used : fail(ERANGE);
+  }
+}
+#define BY_PATH(p) ((File){p, -1, 0})
+#define BY_LINK(p) ((File){p, -1, XATTR_NOFOLLOW})
+#define BY_FD(fd) ((File){NULL, fd, 0})
+static ssize_t s_getxattr(const char *p, const char *k, void *v, size_t n) { return attr_get(BY_PATH(p), k, v, n); }
+static ssize_t s_lgetxattr(const char *p, const char *k, void *v, size_t n) { return attr_get(BY_LINK(p), k, v, n); }
+static ssize_t s_fgetxattr(int fd, const char *k, void *v, size_t n) { return attr_get(BY_FD(fd), k, v, n); }
+static int s_setxattr(const char *p, const char *k, const void *v, size_t n, int f) { return attr_set(BY_PATH(p), k, v, n, f); }
+static int s_lsetxattr(const char *p, const char *k, const void *v, size_t n, int f) { return attr_set(BY_LINK(p), k, v, n, f); }
+static int s_fsetxattr(int fd, const char *k, const void *v, size_t n, int f) { return attr_set(BY_FD(fd), k, v, n, f); }
+static int s_removexattr(const char *p, const char *k) { return attr_remove(BY_PATH(p), k); }
+static int s_lremovexattr(const char *p, const char *k) { return attr_remove(BY_LINK(p), k); }
+static int s_fremovexattr(int fd, const char *k) { return attr_remove(BY_FD(fd), k); }
+static ssize_t s_listxattr(const char *p, char *o, size_t n) { return attr_list(BY_PATH(p), o, n); }
+static ssize_t s_llistxattr(const char *p, char *o, size_t n) { return attr_list(BY_LINK(p), o, n); }
+static ssize_t s_flistxattr(int fd, char *o, size_t n) { return attr_list(BY_FD(fd), o, n); }
 
 // ---------------------------------------------------------------- times
 typedef struct { int64_t sec, usec; } ATimeval;  // macOS's tv_usec is an int: the rest of Android's long stayed garbage
@@ -290,6 +381,9 @@ void *sys_lookup(const char *name) {
   static const Entry table[] = {
       E("uname", s_uname), E("statfs", s_statfs), E("statfs64", s_statfs), E("fstatfs", s_fstatfs), E("fstatfs64", s_fstatfs),
       E("statvfs", s_statvfs), E("statvfs64", s_statvfs), E("fstatvfs", s_fstatvfs), E("fstatvfs64", s_fstatvfs),
+      E("getxattr", s_getxattr), E("lgetxattr", s_lgetxattr), E("fgetxattr", s_fgetxattr), E("setxattr", s_setxattr),
+      E("lsetxattr", s_lsetxattr), E("fsetxattr", s_fsetxattr), E("removexattr", s_removexattr), E("lremovexattr", s_lremovexattr),
+      E("fremovexattr", s_fremovexattr), E("listxattr", s_listxattr), E("llistxattr", s_llistxattr), E("flistxattr", s_flistxattr),
       E("gettimeofday", s_gettimeofday), E("getrusage", s_getrusage),
       E("getrlimit", s_getrlimit), E("getrlimit64", s_getrlimit), E("setrlimit", s_setrlimit), E("setrlimit64", s_setrlimit),
       E("prlimit", s_prlimit), E("prlimit64", s_prlimit),
