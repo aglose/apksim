@@ -14,7 +14,8 @@
 #      - two simultaneous pairs (pair-a and pair-b on distinct sockets) exchange messages without cross-talk
 #      - a conflicting listener targeting pair-a's live socket refuses to delete/overwrite it and pair-a still works
 #   5. Fresh unpaired launch: count=0 and INBOX empty (no leaked peers or messages).
-#   6. The same client under --instrument.
+#   6. The same clients under --instrument.
+#   7. Data between a phone instance and a watch under --instrument, in two watch runs (PairedTest).
 # Sections 1, 2 and 6 also cover a client called from Application.onCreate.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -278,5 +279,19 @@ COUNT="$(cat "$TESTS/EndsAtOnceTest.java" "$TESTS/WearableInstrumentTest.java" |
   -e class dev.apksim.wearablefixture.EndsAtOnceTest,dev.apksim.wearablefixture.WearableInstrumentTest \
   --experimental-gms-wearable "$APK" >"$TMP/instrument.log" 2>&1 || true
 grep -E "^OK \($COUNT tests\)" "$TMP/instrument.log" || { cat "$TMP/instrument.log"; exit 1; }
+
+echo "=== 7. A phone and a watch exchange data ==="
+SOCK_P="$TMP/paired.sock"
+"$ROOT/apksim" --headless --control 17692 --experimental-gms-wearable \
+  --jvm "-Dapksim.experimental.wearablePeer=listen:$SOCK_P" "$APK" >"$TMP/paired-phone.log" 2>&1 &
+PORTS=(17692); PIDS=($!)
+wait_port 17692
+for t in dataItemsGoBothWays again; do
+  "$ROOT/apksim" --instrument "$TEST_APK" -e class "dev.apksim.wearablefixture.PairedTest#$t" -e peer phone-1 \
+    --experimental-gms-wearable --jvm "-Dapksim.experimental.wearablePeer=connect:$SOCK_P" "$APK" >"$TMP/paired-$t.log" 2>&1 || true
+  grep -qE '^OK \(1 test\)' "$TMP/paired-$t.log" || { cat "$TMP/paired-$t.log" "$TMP/paired-phone.log"; exit 1; }
+  echo "OK: $t"
+done
+stop_all
 
 echo "wearable-pilot-check: ALL PASSED"

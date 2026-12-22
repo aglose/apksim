@@ -90,6 +90,10 @@ public final class MainActivity extends Activity implements MessageClient.OnMess
 
     @Override
     public void onMessageReceived(MessageEvent event) {
+        if (Commands.handles(event)) {
+            Commands.run(this, event);
+            return;
+        }
         String payload = new String(event.getData(), StandardCharsets.UTF_8);
         String line = "INBOX " + event.getPath() + "=" + payload + " from=" + event.getSourceNodeId();
         runOnUiThread(() -> inboxView.setText(line));

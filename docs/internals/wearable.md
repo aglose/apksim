@@ -1,0 +1,36 @@
+# The Wearable Data Layer
+
+Agent reference notes, moved out of AGENTS.md so they are read only when needed.
+
+`--experimental-gms-wearable` answers unmodified `play-services-wearable` clients (issue 1026). It is a pilot outside
+`work/apksim.jar`, in `experimental/gms-wearable/`; how it is loaded, the binder route and the measured cost are in
+`external-service-trace-note.md`. `WearablePilot` is the binder, the nodes and the messages; `SafeParcels` reads and writes Play
+services' parcels without its classes. Transaction codes and field numbers are the client library's, the same in 18.2.0 and 20.0.1.
+
+Two instances are paired with `-Dapksim.experimental.wearablePeer=listen:PATH` and `connect:PATH`, a Unix socket with one
+line per change. A line names its target node, and the listening instance passes on those for others.
+
+Limits and status codes are Play services' own, measured on Wear OS 5.1 and 6.0 emulators with the released client, unless
+marked as a guess here.
+
+## Data items
+`WearableData` holds this node's items with their assets, and copies of its peers'.
+- **Events:** a put or delete reaches this node's listeners and every peer's, one at a time in order, on a thread of its own
+  (`WearablePilot.deliver`). A put with the same data and assets is not an event, so apps put a timestamp in, as on a device. A
+  deleted item's event has no data. A listener with a URI filter is matched by its `IntentFilter`, as a device does.
+- **Queries:** `getDataItem` needs a node in the URI (13 without), `getDataItems` and `deleteDataItems` take `wear:/path` and
+  `wear://*/path`, exact or prefix. Another scheme is 8 for a query.
+- **Assets:** the client passes the bytes in a descriptor, and an item then holds references by the SHA-1 of the bytes. An
+  asset put as a reference (`PutDataRequest.createFromDataItem`) must be one this node has seen; reading an unknown one is 4005.
+- **Sizes:** an item's data is at most 102,384 bytes (4003 beyond). A query's answer is split over cursor windows
+  (`writeHolder`), which cross the Parcel by `ShadowSimCursorWindow` (robolectric-overrides.md).
+- **Reconnecting:** a node that connects sends its items and the list of them (`OWN`), so a peer drops those deleted meanwhile.
+- **Not done:** items live in memory, so a restarted app starts without them (a device keeps them); under `--instrument` a run's
+  tests share them. An asset's bytes are kept until the process ends. A peer's item deleted here while that peer was away comes
+  back when it returns. `setUrgent` changes nothing: everything is sent at once.
+
+## Checks
+`scripts/wearable-pilot-check.sh` (by hand, about a minute). `WearableInstrumentTest` is the client in one app with no peer.
+`PairedTest` is a watch run against a phone instance with `MainActivity` open: the test tells the phone what to call by messages to
+`/do/COMMAND` (`Commands`), and `again` is a second run against the same phone. Test bodies run on the main thread here, so
+they wait with `Waits` and get listener calls on another looper.

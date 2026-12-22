@@ -1,5 +1,15 @@
 package dev.apksim;
 
+import static dev.apksim.SafeParcels.beginField;
+import static dev.apksim.SafeParcels.beginSafeParcel;
+import static dev.apksim.SafeParcels.finishField;
+import static dev.apksim.SafeParcels.finishSafeParcel;
+import static dev.apksim.SafeParcels.writeBoolField;
+import static dev.apksim.SafeParcels.writeByteArrayField;
+import static dev.apksim.SafeParcels.writeIntField;
+import static dev.apksim.SafeParcels.writeParcelableField;
+import static dev.apksim.SafeParcels.writeStringField;
+
 import android.app.Application;
 import android.content.ComponentName;
 import android.content.IntentFilter;
@@ -9,6 +19,7 @@ import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
 import android.content.pm.Signature;
 import android.os.Binder;
+import android.net.Uri;
 import android.os.IBinder;
 import android.os.Parcel;
 import android.os.RemoteException;
@@ -16,7 +27,7 @@ import java.io.BufferedReader;
 import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStreamReader;
-import java.io.PrintWriter;
+import java.io.OutputStream;
 import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
 import java.nio.channels.Channels;
@@ -32,7 +43,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 /**
  * Opt-in GMS Wearable pilot for issue #1026 / #1054, built into
@@ -41,7 +56,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  * <p>Backed by {@link ExternalBinders}. Serves unmodified
  * {@code com.google.android.gms:play-services-wearable} clients for {@code NodeClient},
- * {@code MessageClient.sendMessage}, and live {@code MessageClient.OnMessageReceivedListener}.
+ * {@code MessageClient} and, through {@link WearableData}, {@code DataClient}.
  * Messages are routed strictly to the requested {@code targetNode} (never broadcast to other
  * peers), and Unix domain socket listeners refuse to overwrite an existing socket path so parallel
  * CI runs stay isolated.
@@ -64,11 +79,17 @@ public final class WearablePilot {
 
   // GMS IGmsServiceBroker / IWearableService transaction codes
   private static final int TX_GMS_GET_SERVICE = 46;
+  private static final int TX_PUT_DATA = 6;
+  private static final int TX_GET_DATA_ITEM = 7;
+  private static final int TX_GET_ALL_DATA_ITEMS = 8;
   private static final int TX_SEND_MESSAGE = 12;
+  private static final int TX_GET_FD_FOR_ASSET = 13;
   private static final int TX_GET_LOCAL_NODE = 14;
   private static final int TX_GET_CONNECTED_NODES = 15;
   private static final int TX_ADD_LISTENER = 16;
   private static final int TX_REMOVE_LISTENER = 17;
+  private static final int TX_GET_DATA_ITEMS = 40;
+  private static final int TX_DELETE_DATA_ITEMS = 41;
 
   // GMS IWearableCallbacks transaction codes
   private static final int CB_ON_SEND_MESSAGE = 7;
@@ -79,9 +100,10 @@ public final class WearablePilot {
   // GMS IWearableListener transaction codes
   private static final int LISTENER_ON_MESSAGE_RECEIVED = 2;
 
+  private static final String ACTION_MESSAGE_RECEIVED = "com.google.android.gms.wearable.MESSAGE_RECEIVED";
+
   // WearableStatusCodes.TARGET_NODE_NOT_CONNECTED
   private static final int STATUS_TARGET_NODE_NOT_CONNECTED = 4000;
-  private static final int SAFE_PARCEL_MAGIC = 0x4f45;
 
   // Valid X.509 certificate for synthetic com.google.android.gms PackageInfo.
   private static final String GMS_CERTIFICATE =
@@ -107,15 +129,68 @@ public final class WearablePilot {
 
   private record PeerNode(String id, String displayName) {}
 
+  /** A listener the client added, and the events it asked for. */
+  private record Listener(IBinder binder, List<IntentFilter> filters) {
+    boolean accepts(String action, Uri uri) {
+      for (IntentFilter f : filters) if (f.match(action, null, uri.getScheme(), uri, null, "apksim") >= 0) return true;
+      return false;
+    }
+  }
+
+  /**
+   * One connection's lines out, written by a thread of its own. Two nodes that each write a large item from the thread
+   * that reads would otherwise wait for each other once the socket's buffers are full.
+   */
+  private static final class WireOut {
+    private static final String END = "";
+    private final LinkedBlockingQueue<String> lines = new LinkedBlockingQueue<>();
+    private final Thread writer;
+    private volatile boolean failed;
+
+    WireOut(OutputStream out) {
+      writer = new Thread(() -> {
+        try {
+          for (String line; (line = lines.take()) != END; ) out.write((line + "\n").getBytes(StandardCharsets.UTF_8));
+        } catch (IOException | InterruptedException e) {
+          failed = true;
+        }
+      }, "apksim-wearable-pilot-writer");
+      writer.setDaemon(true);
+      writer.start();
+    }
+
+    void println(String line) {
+      lines.add(line);
+    }
+
+    boolean checkError() {
+      return failed;
+    }
+
+    /** Ends the thread once it has written what is queued. */
+    void end() {
+      lines.add(END);
+    }
+
+    void awaitEnd(long millis) {
+      end();
+      try {
+        writer.join(millis);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+    }
+  }
+
   private final String nodeId;
   private final String nodeDisplayName;
   private final AtomicInteger nextRequestId = new AtomicInteger(1);
-  private final CopyOnWriteArrayList<IBinder> liveListeners = new CopyOnWriteArrayList<>();
+  private final CopyOnWriteArrayList<Listener> liveListeners = new CopyOnWriteArrayList<>();
   private final Map<String, PeerNode> connectedPeers = Collections.synchronizedMap(new LinkedHashMap<>());
-  private final CopyOnWriteArrayList<PrintWriter> brokerClients = new CopyOnWriteArrayList<>();
-  private final Map<PrintWriter, String> clientNodeIds = Collections.synchronizedMap(new LinkedHashMap<>());
-  private final Map<String, PrintWriter> nodeWriters = Collections.synchronizedMap(new LinkedHashMap<>());
-  private volatile PrintWriter peerOut;
+  private final CopyOnWriteArrayList<WireOut> brokerClients = new CopyOnWriteArrayList<>();
+  private final Map<WireOut, String> clientNodeIds = Collections.synchronizedMap(new LinkedHashMap<>());
+  private final Map<String, WireOut> nodeWriters = Collections.synchronizedMap(new LinkedHashMap<>());
+  private volatile WireOut peerOut;
   private volatile ServerSocketChannel brokerServer;
   private final CopyOnWriteArrayList<SocketChannel> openChannels = new CopyOnWriteArrayList<>();
   private volatile Path ownedUnixSocket;
@@ -126,9 +201,18 @@ public final class WearablePilot {
   /** The process has one. */
   private static volatile WearablePilot current;
 
-  private WearablePilot(String nodeId, String nodeDisplayName) {
+  /** Events reach the app's listeners one at a time, in the order they happened. */
+  private final ExecutorService delivery = Executors.newSingleThreadExecutor(r -> {
+    Thread t = new Thread(r, "apksim-wearable-pilot-delivery");
+    t.setDaemon(true);
+    return t;
+  });
+  private final WearableData data;
+
+  private WearablePilot(Application app, String nodeId, String nodeDisplayName) {
     this.nodeId = nodeId;
     this.nodeDisplayName = nodeDisplayName;
+    this.data = new WearableData(this, app.getClassLoader());
   }
 
   /**
@@ -179,7 +263,7 @@ public final class WearablePilot {
       throw new IllegalArgumentException(
           "apksim.experimental.wearableNodeId must be non-empty and contain no whitespace: " + id);
     }
-    WearablePilot pilot = new WearablePilot(id, id);
+    WearablePilot pilot = new WearablePilot(app, id, id);
     if (isListen) {
       pilot.startUnixBroker(Path.of(peerSpec.substring("listen:".length())));
     } else if (isConnect) {
@@ -233,7 +317,7 @@ public final class WearablePilot {
         while (running && ssc.isOpen()) {
           try {
             SocketChannel ch = ssc.accept();
-            PrintWriter pw = new PrintWriter(Channels.newOutputStream(ch), true, StandardCharsets.UTF_8);
+            WireOut pw = new WireOut(Channels.newOutputStream(ch));
             brokerClients.add(pw);
             pw.println(helloLine(nodeId, nodeDisplayName));
             List<PeerNode> existing;
@@ -267,7 +351,7 @@ public final class WearablePilot {
           SocketChannel ch = SocketChannel.open(StandardProtocolFamily.UNIX);
           ch.connect(UnixDomainSocketAddress.of(sockPath));
           attempts = 0;
-          PrintWriter pw = new PrintWriter(Channels.newOutputStream(ch), true, StandardCharsets.UTF_8);
+          WireOut pw = new WireOut(Channels.newOutputStream(ch));
           peerOut = pw;
           pw.println(helloLine(nodeId, nodeDisplayName));
           readLoop(ch, pw, false);
@@ -295,7 +379,12 @@ public final class WearablePilot {
     if (!shutdownDone.compareAndSet(false, true)) return;
     running = false;
     closeQuietly(brokerServer);
+    // What the app sent just before the exit still goes out.
+    for (WireOut out : brokerClients) out.awaitEnd(200);
+    WireOut out = peerOut;
+    if (out != null) out.awaitEnd(200);
     for (SocketChannel ch : openChannels) closeQuietly(ch);
+    delivery.shutdown();
     if (ownedUnixSocket != null) {
       try {
         Files.deleteIfExists(ownedUnixSocket);
@@ -308,7 +397,7 @@ public final class WearablePilot {
     return "HELLO " + id + " " + encode(displayName.getBytes(StandardCharsets.UTF_8));
   }
 
-  private void readLoop(SocketChannel ch, PrintWriter sender, boolean relay) {
+  private void readLoop(SocketChannel ch, WireOut sender, boolean relay) {
     openChannels.add(ch);
     if (!running) closeQuietly(ch);  // shut down while connecting
     try (BufferedReader br =
@@ -317,7 +406,7 @@ public final class WearablePilot {
       while (running && (line = br.readLine()) != null) {
         boolean accepted = handleWireLine(line, sender, relay);
         if (accepted && relay && (line.startsWith("HELLO ") || line.startsWith("BYE "))) {
-          for (PrintWriter client : brokerClients) {
+          for (WireOut client : brokerClients) {
             if (client != sender) client.println(line);
           }
         }
@@ -325,12 +414,13 @@ public final class WearablePilot {
     } catch (IOException ignored) {
     } finally {
       brokerClients.remove(sender);
+      sender.end();
       String removedId = clientNodeIds.remove(sender);
       if (removedId != null) {
         nodeWriters.remove(removedId, sender);
         connectedPeers.remove(removedId);
         if (relay) {
-          for (PrintWriter client : brokerClients) client.println("BYE " + removedId);
+          for (WireOut client : brokerClients) client.println("BYE " + removedId);
         }
       }
       closeQuietly(ch);
@@ -338,7 +428,7 @@ public final class WearablePilot {
     }
   }
 
-  private boolean handleWireLine(String line, PrintWriter sender, boolean relay) {
+  private boolean handleWireLine(String line, WireOut sender, boolean relay) {
     String[] parts = line.split(" ", 5);
     if (parts.length < 2) return false;
     switch (parts[0]) {
@@ -353,7 +443,7 @@ public final class WearablePilot {
           return false;
         }
         if (relay && sender != null) {
-          PrintWriter existing = nodeWriters.get(id);
+          WireOut existing = nodeWriters.get(id);
           if (existing != null && existing != sender) {
             System.err.println("[wearable-pilot] ignoring duplicate node id: " + id);
             return false;
@@ -365,11 +455,12 @@ public final class WearablePilot {
         } catch (IllegalArgumentException ignored) {
           return false;
         }
-        connectedPeers.put(id, new PeerNode(id, name));
+        boolean added = connectedPeers.put(id, new PeerNode(id, name)) == null;
         if (sender != null) {
           clientNodeIds.put(sender, id);
           nodeWriters.put(id, sender);
         }
+        if (added) data.peerConnected(id);
         return true;
       }
       case "BYE" -> {
@@ -378,23 +469,20 @@ public final class WearablePilot {
         nodeWriters.remove(id);
         return true;
       }
-      case "MSG" -> {
-        // MSG <targetNode> <sourceNode> <base64Path> <base64Payload>
-        if (parts.length < 5) return false;
+      case "MSG", "PUT", "DEL", "OWN" -> {
+        // KIND <targetNode> <sourceNode> <fields>...
+        if (parts.length < 4) return false;
         String targetNode = parts[1];
-        String sourceNode = parts[2];
-        String path;
-        byte[] payload;
-        try {
-          path = new String(Base64.getDecoder().decode(parts[3]), StandardCharsets.UTF_8);
-          payload = Base64.getDecoder().decode(parts[4]);
-        } catch (IllegalArgumentException ignored) {
-          return false;
-        }
         if (targetNode.equals(nodeId)) {
-          deliverMessageToListeners(nextRequestId.getAndIncrement(), path, payload, sourceNode);
+          try {
+            if (parts[0].equals("MSG")) receiveMessage(parts);
+            else data.received(line.split(" "));
+          } catch (IllegalArgumentException | IndexOutOfBoundsException e) {
+            System.err.println("[wearable-pilot] unreadable " + parts[0] + " from " + parts[2] + ": " + e);
+            return false;
+          }
         } else if (relay) {
-          PrintWriter dst = nodeWriters.get(targetNode);
+          WireOut dst = nodeWriters.get(targetNode);
           if (dst != null && dst != sender) {
             dst.println(line);
           }
@@ -407,37 +495,97 @@ public final class WearablePilot {
     }
   }
 
+  /** MSG <targetNode> <sourceNode> <base64Path> <base64Payload> */
+  private void receiveMessage(String[] parts) {
+    String path = new String(Base64.getDecoder().decode(parts[3]), StandardCharsets.UTF_8);
+    byte[] payload = Base64.getDecoder().decode(parts[4]);
+    deliverMessage(nextRequestId.getAndIncrement(), path, payload, parts[2]);
+  }
+
+  String nodeId() {
+    return nodeId;
+  }
+
+  List<String> peerIds() {
+    synchronized (connectedPeers) {
+      return new ArrayList<>(connectedPeers.keySet());
+    }
+  }
+
+  static Uri uri(String node, String path) {
+    return new Uri.Builder().scheme("wear").authority(node).path(path).build();
+  }
+
   /** Routes a wire message strictly to {@code targetNode}; never broadcasts to unrelated peers. */
-  private boolean sendToNode(String targetNode, String wireLine) {
+  boolean sendToNode(String targetNode, String wireLine) {
     if (brokerServer != null) {
-      PrintWriter dst = nodeWriters.get(targetNode);
+      WireOut dst = nodeWriters.get(targetNode);
       if (dst == null) return false;
       dst.println(wireLine);
       return !dst.checkError();
     }
-    PrintWriter out = peerOut;
+    WireOut out = peerOut;
     if (out == null) return false;
     out.println(wireLine);
     return !out.checkError();
   }
 
-  private void deliverMessageToListeners(int requestId, String path, byte[] payload, String sourceNode) {
-    for (IBinder listener : liveListeners) {
-      Parcel data = Parcel.obtain();
-      try {
-        data.writeInterfaceToken(WEARABLE_LISTENER_DESCRIPTOR);
-        data.writeInt(1); // MessageEventParcelable non-null
-        int hdr = beginSafeParcel(data);
-        writeIntField(data, 2, requestId);
-        writeStringField(data, 3, path);
-        writeByteArrayField(data, 4, payload == null ? new byte[0] : payload);
-        writeStringField(data, 5, sourceNode);
-        finishSafeParcel(data, hdr);
-        listener.transact(LISTENER_ON_MESSAGE_RECEIVED, data, null, IBinder.FLAG_ONEWAY);
-      } catch (RemoteException ignored) {
-      } finally {
-        data.recycle();
+  private void deliverMessage(int requestId, String path, byte[] payload, String sourceNode) {
+    deliver(ACTION_MESSAGE_RECEIVED, uri(sourceNode, path), LISTENER_ON_MESSAGE_RECEIVED, p -> {
+      p.writeInt(1); // MessageEventParcelable non-null
+      int hdr = beginSafeParcel(p);
+      writeIntField(p, 2, requestId);
+      writeStringField(p, 3, path);
+      writeByteArrayField(p, 4, payload);
+      writeStringField(p, 5, sourceNode);
+      finishSafeParcel(p, hdr);
+    });
+  }
+
+  /** Calls {@code code} on every listener that asked for {@code action} at {@code uri}, on the delivery thread. */
+  void deliver(String action, Uri uri, int code, Consumer<Parcel> arguments) {
+    if (!running()) return;
+    delivery.execute(() -> {
+      for (Listener listener : liveListeners) {
+        if (!listener.accepts(action, uri)) continue;
+        Parcel p = Parcel.obtain();
+        try {
+          p.writeInterfaceToken(WEARABLE_LISTENER_DESCRIPTOR);
+          arguments.accept(p);
+          listener.binder().transact(code, p, null, IBinder.FLAG_ONEWAY);
+        } catch (Throwable e) {
+          System.err.println("[wearable-pilot] " + action + " " + uri + " not delivered: " + e);
+        } finally {
+          p.recycle();
+        }
       }
+    });
+  }
+
+  private boolean running() {
+    return !shutdownDone.get();
+  }
+
+  /** Answers a client's call: {@code code} of IWearableCallbacks with a response of {@code fields}. */
+  void callback(IBinder cb, int code, Consumer<Parcel> fields) {
+    if (cb == null) return;
+    Parcel p = Parcel.obtain();
+    Parcel r = Parcel.obtain();
+    try {
+      p.writeInterfaceToken(WEARABLE_CALLBACKS_DESCRIPTOR);
+      p.writeInt(1);
+      if (code == WearableData.CB_ON_DATA_ITEMS) {
+        fields.accept(p);  // a DataHolder, not a response with one
+      } else {
+        int hdr = beginSafeParcel(p);
+        fields.accept(p);
+        finishSafeParcel(p, hdr);
+      }
+      cb.transact(code, p, r, 0);
+    } catch (RemoteException ignored) {
+    } finally {
+      p.recycle();
+      r.recycle();
     }
   }
 
@@ -512,9 +660,10 @@ public final class WearablePilot {
         case TX_ADD_LISTENER -> {
           data.enforceInterface(DESCRIPTOR);
           IBinder cb = data.readStrongBinder();
-          IBinder listener = readFirstBinderFromSafeParcel(data);
-          if (listener != null && !liveListeners.contains(listener)) {
-            liveListeners.add(listener);
+          SafeParcels.Fields request = SafeParcels.readArgument(data);
+          IBinder listener = request == null ? null : request.binder(2);
+          if (listener != null && liveListeners.stream().noneMatch(l -> l.binder().equals(listener))) {
+            liveListeners.add(new Listener(listener, request.list(3, IntentFilter.CREATOR)));
           }
           if (cb != null) sendStatusCallback(cb, 0);
           if (reply != null) reply.writeNoException();
@@ -523,9 +672,22 @@ public final class WearablePilot {
         case TX_REMOVE_LISTENER -> {
           data.enforceInterface(DESCRIPTOR);
           IBinder cb = data.readStrongBinder();
-          IBinder listener = readFirstBinderFromSafeParcel(data);
-          if (listener != null) liveListeners.remove(listener);
+          SafeParcels.Fields request = SafeParcels.readArgument(data);
+          IBinder listener = request == null ? null : request.binder(2);
+          if (listener != null) liveListeners.removeIf(l -> l.binder().equals(listener));
           if (cb != null) sendStatusCallback(cb, 0);
+          if (reply != null) reply.writeNoException();
+          return true;
+        }
+        case TX_PUT_DATA, TX_GET_DATA_ITEM, TX_GET_ALL_DATA_ITEMS, TX_GET_DATA_ITEMS, TX_DELETE_DATA_ITEMS,
+            TX_GET_FD_FOR_ASSET -> {
+          data.enforceInterface(DESCRIPTOR);
+          IBinder cb = data.readStrongBinder();
+          try {
+            dataCall(code, cb, data);
+          } catch (IOException e) {
+            throw new IllegalStateException("wearable data call " + code, e);
+          }
           if (reply != null) reply.writeNoException();
           return true;
         }
@@ -534,6 +696,25 @@ public final class WearablePilot {
         }
       }
     }
+  }
+
+  private void dataCall(int code, IBinder cb, Parcel args) throws IOException {
+    switch (code) {
+      case TX_PUT_DATA -> data.put(cb, SafeParcels.readArgument(args));
+      case TX_GET_DATA_ITEM -> data.get(cb, readUri(args));
+      case TX_GET_ALL_DATA_ITEMS -> data.list(cb, null, 0);
+      case TX_GET_DATA_ITEMS -> data.list(cb, readUri(args), args.readInt());
+      case TX_DELETE_DATA_ITEMS -> data.delete(cb, readUri(args), args.readInt());
+      case TX_GET_FD_FOR_ASSET -> {
+        SafeParcels.Fields asset = SafeParcels.readArgument(args);
+        data.assetFd(cb, asset == null ? null : asset.string(3));
+      }
+      default -> throw new IllegalArgumentException("" + code);
+    }
+  }
+
+  private static Uri readUri(Parcel args) {
+    return args.readInt() == 0 ? null : Uri.CREATOR.createFromParcel(args);
   }
 
   private void sendLocalNodeCallback(IBinder cb) {
@@ -631,83 +812,6 @@ public final class WearablePilot {
     writeIntField(p, 4, hop);
     writeBoolField(p, 5, nearby);
     finishSafeParcel(p, hdr);
-  }
-
-  private static IBinder readFirstBinderFromSafeParcel(Parcel data) {
-    if (data.dataAvail() < 4 || data.readInt() == 0) return null;
-    int header = data.readInt();
-    if ((header & 0xFFFF) != SAFE_PARCEL_MAGIC) return null;
-    int size = (header >>> 16) == 0xFFFF ? data.readInt() : (header >>> 16);
-    int end = data.dataPosition() + size;
-    while (data.dataPosition() < end) {
-      int fieldHeader = data.readInt();
-      int fieldId = fieldHeader & 0xFFFF;
-      int fieldSize = (fieldHeader >>> 16) == 0xFFFF ? data.readInt() : (fieldHeader >>> 16);
-      int next = data.dataPosition() + fieldSize;
-      if (fieldId == 2) {
-        return data.readStrongBinder();
-      }
-      data.setDataPosition(next);
-    }
-    return null;
-  }
-
-  private static int beginSafeParcel(Parcel p) {
-    p.writeInt(0xFFFF0000 | SAFE_PARCEL_MAGIC);
-    int pos = p.dataPosition();
-    p.writeInt(0);
-    return pos;
-  }
-
-  private static void finishSafeParcel(Parcel p, int pos) {
-    int end = p.dataPosition();
-    p.setDataPosition(pos);
-    p.writeInt(end - pos - 4);
-    p.setDataPosition(end);
-  }
-
-  private static int beginField(Parcel p, int fieldId) {
-    p.writeInt(0xFFFF0000 | (fieldId & 0xFFFF));
-    int pos = p.dataPosition();
-    p.writeInt(0);
-    return pos;
-  }
-
-  private static void finishField(Parcel p, int pos) {
-    int end = p.dataPosition();
-    p.setDataPosition(pos);
-    p.writeInt(end - pos - 4);
-    p.setDataPosition(end);
-  }
-
-  private static void writeIntField(Parcel p, int fieldId, int val) {
-    p.writeInt((4 << 16) | (fieldId & 0xFFFF));
-    p.writeInt(val);
-  }
-
-  private static void writeBoolField(Parcel p, int fieldId, boolean val) {
-    p.writeInt((4 << 16) | (fieldId & 0xFFFF));
-    p.writeInt(val ? 1 : 0);
-  }
-
-  private static void writeStringField(Parcel p, int fieldId, String val) {
-    if (val == null) return;
-    int pos = beginField(p, fieldId);
-    p.writeString(val);
-    finishField(p, pos);
-  }
-
-  private static void writeByteArrayField(Parcel p, int fieldId, byte[] val) {
-    if (val == null) return;
-    int pos = beginField(p, fieldId);
-    p.writeByteArray(val);
-    finishField(p, pos);
-  }
-
-  private static void writeParcelableField(Parcel p, int fieldId, java.util.function.Consumer<Parcel> writer) {
-    int pos = beginField(p, fieldId);
-    writer.accept(p);
-    finishField(p, pos);
   }
 
   private static String encode(byte[] bytes) {

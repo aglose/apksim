@@ -72,6 +72,7 @@ command or issue number, `grep -rn NAME docs/internals docs`.
 - `health-services.md`: Wear OS Health Services. `wear-tiles.md`: the `tile` command, the tile host APK.
 - `fold-and-skins.md`: folding devices, skins. `external-binders.md`: `ExternalBinders`.
 - `external-service-trace-note.md`: the Google Play services pilots (`WearablePilot`, `FusedLocationPilot`).
+- `wearable.md`: the Wearable Data Layer that `--experimental-gms-wearable` answers.
 - `native.md`: the ELF loader and the bionic shim.
 - `scripts-docs-ci.md`: every script and what it checks, the documentation site, the CI jobs and legs.
 - `test-app.md`: "The test app", "Test APKs", "Comparing with the emulator".

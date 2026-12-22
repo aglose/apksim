@@ -64,13 +64,12 @@ Neither client required per-frame callbacks, framework shadow overrides, or expo
   `/ping` over the same connection, broker disconnect clearing stale peers, and socket cleanup +
   rebind on normal `quit`); two simultaneous paired instances on distinct sockets plus
   existing-socket refusal; fresh-launch isolation; a client called from `Application.onCreate`;
-  and `WearableInstrumentTest` under `--instrument`.
+  `WearableInstrumentTest` under `--instrument`; and data between a phone and a watch (`PairedTest`).
 - **Client B test (sibling PR #1065, `scripts/fused-location-pilot-check.sh`):** out-of-JAR
   verification; disabled baseline + 0-classload check; fine, coarse-only, date-line, revoked,
   cleared, and fresh-launch cases; plus an `--instrument` journey.
-- **Limits:** `WearablePilot` intentionally scopes to `NodeClient` + `MessageClient` + live
-  `OnMessageReceivedListener` (no `DataClient` / `CapabilityClient` / `WearableListenerService`
-  cold wake). It installs before the app's content providers and `Application.onCreate`
+- **Limits:** `WearablePilot` answers `NodeClient`, `MessageClient` and `DataClient` with live listeners
+  ([wearable.md](wearable.md); no `CapabilityClient`, `ChannelClient` or `WearableListenerService` cold wake). It installs before the app's content providers and `Application.onCreate`
   (`TestActivities.callApplicationOnCreate`, as the location pilot does), in running instances and
   under `--instrument`, where a run's tests share one service, as on a device. Normal exits (`quit`, window close, relaunch) unlink the owned Unix socket via
   `Standby.onHalt`, but `SIGKILL` can still leave a stale socket file on disk. Both pilots are

@@ -1,0 +1,82 @@
+package dev.apksim.wearablefixture;
+
+import android.content.Context;
+import android.net.Uri;
+import com.google.android.gms.tasks.Task;
+import com.google.android.gms.tasks.Tasks;
+import com.google.android.gms.wearable.Asset;
+import com.google.android.gms.wearable.DataClient;
+import com.google.android.gms.wearable.DataItem;
+import com.google.android.gms.wearable.MessageEvent;
+import com.google.android.gms.wearable.PutDataRequest;
+import com.google.android.gms.wearable.Wearable;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Lets a test on one node have this app call its own clients on the other: a message to {@code /do/COMMAND}, with the
+ * arguments on a line each, is answered by one to {@code /done}.
+ */
+final class Commands {
+    private static final ExecutorService worker = Executors.newSingleThreadExecutor();
+
+    private Commands() {}
+
+    static boolean handles(MessageEvent event) {
+        return event.getPath().startsWith("/do/");
+    }
+
+    static void run(Context context, MessageEvent event) {
+        String command = event.getPath().substring("/do/".length());
+        String[] args = text(event.getData()).split("\n");
+        worker.execute(() -> {
+            String answer;
+            try {
+                answer = call(context, command, args);
+            } catch (Exception e) {
+                answer = String.valueOf(e);
+            }
+            Wearable.getMessageClient(context).sendMessage(event.getSourceNodeId(), "/done", bytes(answer));
+        });
+    }
+
+    private static String call(Context context, String command, String[] args) throws Exception {
+        DataClient data = Wearable.getDataClient(context);
+        switch (command) {
+            case "put":
+                return Tasks.await(data.putDataItem(PutDataRequest.create(args[0]).setData(bytes(args[1]))))
+                        .getUri().toString();
+            case "get": {
+                DataItem item = Tasks.await(data.getDataItem(Uri.parse(args[0])));
+                return item == null ? "none" : text(item.getData());
+            }
+            case "asset-size": {
+                DataItem item = Tasks.await(data.getDataItem(Uri.parse(args[0])));
+                Asset asset = Asset.createFromRef(item.getAssets().get(args[1]).getId());
+                return String.valueOf(read(Tasks.await(data.getFdForAsset(asset)).getInputStream()).length);
+            }
+            default:
+                throw new IllegalArgumentException(command);
+        }
+    }
+
+    static byte[] read(InputStream stream) throws Exception {
+        try (InputStream in = stream) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] chunk = new byte[8192];
+            for (int n; (n = in.read(chunk)) > 0; ) out.write(chunk, 0, n);
+            return out.toByteArray();
+        }
+    }
+
+    static byte[] bytes(String s) {
+        return s.getBytes(StandardCharsets.UTF_8);
+    }
+
+    static String text(byte[] b) {
+        return new String(b, StandardCharsets.UTF_8);
+    }
+}
