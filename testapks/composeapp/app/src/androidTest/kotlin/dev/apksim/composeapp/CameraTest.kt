@@ -28,6 +28,7 @@ import android.os.SystemClock
 import androidx.test.core.app.ActivityScenario
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executor
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -293,6 +294,14 @@ class CameraTest {
       waitFor("the camera to become unavailable") { "unavailable 0" in events }
       device.close()
       waitFor("the camera to become available again") { "available 0" in events }
+      // Closed from onOpened, which this executor runs before openCamera returns: free again all the same.
+      events.clear()
+      cm.openCamera("0", Executor { it.run() }, object : CameraDevice.StateCallback() {
+        override fun onOpened(camera: CameraDevice) { camera.close() }
+        override fun onDisconnected(camera: CameraDevice) {}
+        override fun onError(camera: CameraDevice, e: Int) {}
+      })
+      waitFor("the camera closed in onOpened to become available") { events.toList() == listOf("unavailable 0", "available 0") }
     } finally {
       cm.unregisterAvailabilityCallback(callback)
     }

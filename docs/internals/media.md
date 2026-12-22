@@ -310,7 +310,9 @@ else 1280x720. `camera` lists the sizes. CameraX counts a size larger than the d
 822x1782) as a RECORD stream, so two such use cases are no LIMITED combination, as on a device with that display. A front
 camera alone with android.hardware.camera declared (it means a back camera) made CameraX refuse to start ("Expected
 camera missing from device"). `ShadowSimCameraManager`: openCamera throws SecurityException without CAMERA (Robolectric
-opened it anyway). Robolectric's CameraDevice opens and configures sessions but never produces a frame, so
+opened it anyway). A camera a test leaves open is free in the next one, and the availability callbacks still registered
+hear so, as CameraX's one for the process waits for it (SimRunner's reset: Robolectric runs only its own shadows'
+`@Resetter`s, `CameraLeftOpenTest`). Robolectric's CameraDevice opens and configures sessions but never produces a frame, so
 `ShadowSimCameraCaptureSession` hands capture, burst and repeating requests (Handler or Executor), stopRepeating,
 abortCaptures and close to `FakeCamera`, which runs them on its own thread (`apksim-camera`) at 30 fps, as a device
 does: each frame takes the next single capture, else the repeating request; draws the `Scene` (colour bars, a white bar

@@ -468,7 +468,7 @@ public final class FakeCamera {
     thread = t;
   }
 
-  private static boolean closing(CameraDevice device) {
+  static boolean closing(CameraDevice device) {
     try {
       AtomicBoolean c = ReflectionHelpers.getField(device, "mClosing");
       return c != null && c.get();
