@@ -26,8 +26,8 @@ Both headless and with `--no-network`. The two installs are:
   `APKSIM_PACKAGE_DIR_ONLY=1` so the gate skips tarring and untarring) as a release would be. If Gradle gets HTTP 429
   fetching dependencies, setup retries after 20 and 60 seconds before failing.
 
-Both are trained the same way in parallel, on the same APK (`apksim --train --headless APK`, each with its own
-`APKSIM_HOME`), and both launch the anchor's own test app (`apksim-testapp-VERSION.apk` from the same release), so the
+Both are trained the same way (the anchor while this commit builds, at a low priority), on the same APK (`apksim --train --headless APK`,
+each with its own `APKSIM_HOME`), and both launch the anchor's own test app (`apksim-testapp-VERSION.apk` from the same release), so the
 APK never changes under the numbers: only the runtime does. Fresh APFS clones (`cp -Rc`) of the two trained homes are
 saved right after training so the memory gate below runs on untouched homes without re-downloading or re-training when
 `scripts/footprint-gate.json` pins the same anchor release.
@@ -43,7 +43,9 @@ see the same machine, so the gate judges only how they compare:
   followed by the next standby booting, seconds of CPU that would otherwise slow whichever launch came next. Then the
   machine must be at least 80% idle over 0.3 s (up to 5 s of waiting); each launch's record keeps the figure
   (`cpu-idle-before` in the JSON).
-- Two launches of each kind per side first, not counted (the class cache for the APK, the first standby).
+- One launch of each kind per side first, not counted (the class cache for the APK, the first standby), both sides at
+  once. There were two, one after the other: in the logs of 64 jobs the second was already as fast as its job's median, on
+  both sides.
 - Medians, not means: one stalled launch moves a median by one place.
 - A metric is **over budget** when this commit's median exceeds `anchor median × (1 + max_slower) + slack_ms` **and** a
   one-sided Mann-Whitney test gives p < `alpha` (0.05): slower, and not by chance.
@@ -55,6 +57,16 @@ see the same machine, so the gate judges only how they compare:
   a 50 ms regression, +28-43% warm, stayed inconclusive this way. Pooling the batches or pairing each round's two
   launches did not separate it either: the machine's speed changed by 2x between batches. A hosted runner running
   only this job is far from that.)
+- A batch ends early once the answer is clear, and only when it is a pass: a metric is accepted when its launches so far
+  are within the budget with p below that of the last `accept` step whose round it has reached (the same test, the other
+  way round: this commit's launches against the anchor's raised to the budget). At three launches a side the first step
+  takes every one of this commit's below every raised one of the anchor's. Late in a batch less certainty is enough, as
+  the batch's end passes on the median alone. A kind of launch whose metrics are all accepted is not measured any more. A commit clearly over its budget is not accepted this way and gets every round of two batches.
+  Nor is anything once a launch has failed, which leaves no time to compare: one that fails now and then meets every
+  round. Resampling the launches of 64 earlier jobs, the share of runs that fail stayed within 3 points of what it was
+  with every round at each slowdown tried (+10 to +30%; at +15% warm, 42.9% of runs against 45.0). A run without one
+  needed about 11 of 20 rounds warm and 3 cold (3 of 8 for memory), and 14 to 20% of runs all 20; with one step for the
+  whole batch (from round 5, p < 0.05) about 40% did.
 - A gated metric no launch printed (a mark that needs `-Dapksim.timing=verbose`, a typo) ends the run with exit 2
   rather than passing unchecked.
 - A standby that dies while booting is started again and reported; it is a crash to look into, not a startup time.
@@ -99,6 +111,8 @@ grew to ±115 ms and the first batch was not significant, which is what the extr
   "anchor": "v0.90.0",        // the release measured against
   "runs": 20,                 // rounds per batch
   "alpha": 0.05,              // per batch; two batches must be over budget
+  // from these rounds on, a metric this surely within its budget is done
+  "accept": [{"from": 3, "p": 0.05}, {"from": 12, "p": 0.10}, {"from": 16, "p": 0.20}],
   "metrics": {"warm first frame": {"mode": "warm", "mark": "first-frame", "max_slower": 0.10, "slack_ms": 15}, ...}
 }
 ```
@@ -116,20 +130,27 @@ as `activity-resumed` can be gated too. `"gate": false` reports a metric without
 ## Memory
 
 After the startup gate, the job runs `startup-gate.py` again with `scripts/footprint-gate.json`: the same rounds,
-shuffling, batches and decision, on a third kind of launch (`memory`). Each is a warm launch held still for 6 s past
-its first frame, which is past the instance's idle trim (3 s of a still screen, `HeapTrim`), then quit. Three figures
-in MB, from macOS's `footprint PID` (dirty and compressed memory, what Activity Monitor and memory pressure count):
+batches and decision, on a third kind of launch (`memory`). Each is a warm launch held still for 6 s past its first
+frame, which is past the instance's idle trim (3 s of a still screen, `HeapTrim`), then quit. Three figures in MB, from
+macOS's `footprint PID` (dirty and compressed memory, what Activity Monitor and memory pressure count):
 
 - **idle footprint**: the instance, at the end of the 6 s (gated);
 - **standby footprint**: the standby that took the launch, read just before it did (what the next one costs while it
   waits: an instance starts it 1 s after its first frame; reported, not gated);
 - **with standby**: their sum, what one app open costs on a Mac (gated).
 
+In a round the anchor and this commit are launched at the same time, unlike the timed launches: most of a memory launch
+is holding still, a footprint does not grow because another instance idles beside it, and both see the same memory
+pressure. Two sides with one state folder (a build against itself) share a standby, so they still take turns.
+The one uncounted launch per side is held still too: what runs after the first frame fills the class cache as well, and
+when the uncounted launches quit at the first frame, round 1 read 159 MB idle for the anchor against 128 in every later round.
+
 ```jsonc
 {
   "anchor": "v0.90.0",        // the release measured against (can move independently of startup-gate.json)
   "runs": 8,                  // rounds per batch
   "alpha": 0.05,
+  "accept": [{"from": 3, "p": 0.05}],
   "metrics": {"idle footprint": {"mode": "memory", "mark": "idle footprint", "unit": "MB", "max_larger": 0.05,
                                  "slack_mb": 2}, ...}
 }

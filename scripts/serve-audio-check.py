@@ -502,15 +502,16 @@ def silence_inside(mine, pcm, ch, pcm_gaps=None, pcm_chunks=()):
     loud = [i for i, r in enumerate(rms) if r > 10 ** (-40 / 20)]
     if not loud or not per:
         return 0, 0, 0
-    excused, breaks, used_gaps = set(), [], set()
-    next_start = mine[0][1] + 6500
+    excused, breaks, used_gaps, audible = set(), [], set(), set(loud)
+    stream_start = mine[0][1] + 6500
     for i in range(len(mine) - 1):
         if abs(mine[i + 1][1] - mine[i][1] - 20000) <= 1:
             continue
-        stream_start, next_start = next_start, mine[i + 1][1] + 6500
+        next_start = mine[i + 1][1] + 6500
         end = (i + 1) * per // w  # the first window of the next stream
         last = max((k for k in loud if k < end), default=None)
         if last is None:
+            stream_start = next_start
             continue
         # Sample-accurate end of the stream's last sound (not the end of its 5 ms window, which overestimates by up to
         # 5 ms and can drop a 31-35 ms underrun below the 30 ms threshold).
@@ -554,6 +555,11 @@ def silence_inside(mine, pcm, ch, pcm_gaps=None, pcm_chunks=()):
         # gives the encoder's held samples first, so both window `end` (0-5 ms) and `end + 1` (5-10 ms) can be quiet.
         if excuse:
             excused.update(range(last + 1, end + 2))
+        # Sound right through the joint: no stream ended here, `OpusTap` set the playing one's times again (a write over
+        # 30 ms late, all its short underruns so far counted). Its lag is then still told from where it began: from here,
+        # the underrun that moved the times would count a second time.
+        if not {end - 1, end, end + 1} <= audible:
+            stream_start = next_start
     quiet = [i for i in range(loud[0], loud[-1] + 1) if rms[i] < 10 ** (-50 / 20)]
     counted = [i for i in quiet if i not in excused]
     if counted:
@@ -715,7 +721,42 @@ def self_test():
             stream_lag([(t0, 20000.0), (t0 + 15000, 20000.0)], t0, t0 + 35000), stream_lag(late, t0 - 20000, t0 + 50000))
     sc.check(lags == (10000, 5000, -5000, 0), "self-test: stream_lag after joined, late and early writes and with no start (%s)" % (lags,))
 
-    # 15. Embedded PCM_WATCHER compiles cleanly and both PcmWatch paths (direct socket + subprocess) survive a quiet
+    # 15. A 7.5 ms and a 25.4 ms underrun together pass the 30 ms `OpusTap` joins: it sets the playing stream's times
+    #     again, in the middle of a packet, and the sound goes on. The track's own 134 ms underrun later in that stream is
+    #     excused (CI, with these times: its lag came out as the 25.4 ms once more); 22 ms more than the track's are not.
+    def tapped(chunks):  # OpusTap's packets for one stream of chunks, and its decoded sound
+        out, base, fed, sent = [], None, 0, 0
+        for at, dur in chunks:
+            if base is None or abs(at - base - fed) > JOIN_US:
+                base = at - fed
+            fed += dur
+            while sent + 20000 <= fed:
+                out.append(("1", round(base + sent - 6500), 1, b""))
+                sent += 20000
+        while sent < fed + 6500:  # the partial frame, and one more while the lookahead holds sound
+            out.append(("1", round(base + sent - 6500), 1, b""))
+            sent += 20000
+        sound = [0] * 312 + sine(round(fed * 48 / 1000))
+        return out, sound + [0] * (len(out) * per - len(sound))
+
+    def writes(at, n, late):  # n decoded buffers of 23.2 ms, written in two parts, those in [late] so many us late
+        out = []
+        for i in range(n):
+            at += late.get(i, 0)
+            out += [(at, 20000.0), (at + 20000, 3220.0)]
+            at += 23220
+        return out, at
+
+    one, end_at = writes(t0, 70, {10: 7500, 37: 25400})  # 37: 19.1 ms into a packet, as there
+    for extra, name in ((0, "excused"), (22000, "not excused when 22 ms longer than the track's")):
+        two, _ = writes(end_at + 134100, 20, {})
+        a, b = tapped(one), tapped([(at + extra, dur) for at, dur in two])
+        jumps = sum(abs(y[1] - x[1] - 20000) > 1 for x, y in zip(a[0], a[0][1:]))
+        counted, _, exc = silence_inside(a[0] + b[0], pack(a[1] + b[1]), 1, pcm_gaps=pcm_track_gaps(one + two), pcm_chunks=one + two)
+        sc.check(jumps == 1 and (counted == 0 and exc >= 2 if not extra else counted >= 2),
+                 "self-test: an underrun after the stream's times were set again is %s (counted=%d, excused=%d)" % (name, counted, exc))
+
+    # 16. Embedded PCM_WATCHER compiles cleanly and both PcmWatch paths (direct socket + subprocess) survive a quiet
     #     start past connect_timeout (verifying s.settimeout(None) after handshake) and parse `u` lines cleanly.
     compile(PCM_WATCHER, "<PCM_WATCHER>", "exec")
     b64_20ms = base64.b64encode(b"\x00" * (960 * 2 * 2)).decode("ascii")

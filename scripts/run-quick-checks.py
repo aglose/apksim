@@ -15,6 +15,8 @@ MINIFIED_APK = "testapks/composeapp/app/build/outputs/apk/minified/app-minified.
 CHECKS = [
     ("Test-run CPU gate self-test", [sys.executable, "scripts/test-cpu-gate.py", "--self-test"]),
     ("throughput.py check", [sys.executable, "scripts/throughput-check.py"]),
+    ("Every image check has a CI leg", ["scripts/ci-leg.sh", "--check"]),
+    ("Test suites file check", [sys.executable, "scripts/suites-check.py"]),
     ("network tap check", ["scripts/check-net-tap.sh"]),
     ("h2 check", ["scripts/check-h2-tunnel.sh"]),
     ("Heap trim check", ["scripts/check-heap-trim.sh"]),
@@ -37,7 +39,8 @@ CHECKS = [
     ("Compat-table check", ["scripts/check-compat-table.sh"]),
     ("Class-cache siblings check", ["scripts/check-class-cache-siblings.sh"]),
     ("Class-cache hints check", ["scripts/check-class-cache-hints.sh"]),
-    ("Baseline profile check", ["scripts/check-baseline-profile.sh", MINIFIED_APK]),
+    # In CI the minified leg checks the APK's profile (scripts/ci-smoke.sh): these do not wait for the minified build.
+    ("Baseline profile check", ["scripts/check-baseline-profile.sh"] + [MINIFIED_APK] * os.path.isfile(os.path.join(ROOT, MINIFIED_APK))),
     ("Upload digest check", ["scripts/check-upload-digest.sh"]),
     ("Media probe check", ["scripts/check-media-probe.sh"]),
     ("Download credentials check", ["scripts/check-download-auth.sh"]),
@@ -70,6 +73,7 @@ CHECKS = [
     ("GNU tools first in PATH", ["scripts/check-gnu-tools.sh"]),
     ("Saved launch options", ["scripts/check-launch-config.sh"]),
     ("visual-diff.py check", [sys.executable, "scripts/visual-diff-check.py"]),
+    ("ci-fetch-artifact.py check", [sys.executable, "scripts/ci-fetch-artifact.py", "--self-test"]),
     ("replay-adb.py check", [sys.executable, "scripts/replay-adb-check.py"]),
     ("crawl.py replay check", [sys.executable, "scripts/crawl-replay-check.py"]),
     ("crawl-select.py and --diff-seed check", [sys.executable, "scripts/crawl-select-check.py"]),

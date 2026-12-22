@@ -1,148 +1,32 @@
-# Visual diffs of a pull request against the default branch (docs/visual-diff.md): the test app's screens in the Linux
-# image on the default branch (the baseline, recorded in the job, never committed) and on the pull request, with the
-# same spec: same screens, devices, locales, font scales and appearances, a fixed clock and time zone, `--snapshot`'s
-# deterministic drawing. The report (baseline, candidate and difference pictures of every capture that changed) is the
-# `visual-diff` artifact and the job summary. It only reports unless the repository variable VISUAL_DIFF_THRESHOLD
-# (a number of captures; 0 fails on any change) is set. Goldens committed under VISUAL_DIFF_GOLDENS change only in a
-# pull request labelled `goldens-approved`. Works in a repository whose default branch is main or master.
-name: visual-diff
+# Goldens committed under VISUAL_DIFF_GOLDENS change only in a pull request labelled `goldens-approved` (docs/visual-diff.md).
+# A workflow of its own, as labelling runs it again; the pull request's pictures against main's are ci.yml's `visual-diff`.
+name: goldens
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
     paths-ignore: ['**.md', '**.txt', 'docs/**', 'website/**', '.claude/**']
-  workflow_dispatch:
 
 concurrency:
-  group: visual-diff-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-env:
-  SPEC: testapks/composeapp/snapshots/ci.json
-  GOLDENS_DIR: testapks/composeapp/snapshots/goldens
-  # Restore the Gradle cache that ci.yml's `build` job saves on main. A pull request's run may not save one, so these
-  # jobs have none of their own, and setup-gradle would take the newest of any job: most lack Robolectric or parts of
-  # the test app's build, which then come from Maven Central and sometimes fail with HTTP 429. Keep it that job's name.
-  # Pull requests only: a manual run on main saves a cache, which under this name would be preferred to `build`'s newer
-  # ones. (setup-gradle v4 and v5 read this variable but do not document it: check it when upgrading.)
-  GRADLE_BUILD_ACTION_CACHE_KEY_JOB: ${{ github.event_name == 'pull_request' && 'build' || '' }}
+  group: goldens-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
-  actions: read
   contents: read
-  packages: read
 
 jobs:
-  # The default branch, built and drawn in parallel with `candidate`: its goldens are the baseline.
-  baseline:
+  goldens-guard:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - id: branch
-        run: |
-          name="${{ github.event.repository.default_branch }}"
-          echo "name=${name:-$(python3 scripts/visual-diff.py default-branch)}" >> "$GITHUB_OUTPUT"
-      - name: Check out the default branch
-        run: git checkout --detach "origin/${{ steps.branch.outputs.name }}"
-      - id: record
-        run: |
-          # The pull request's spec draws both revisions, so a change to the spec itself is not read as a regression.
-          git checkout "$GITHUB_SHA" -- "$SPEC" 2>/dev/null || true
-          mkdir -p base/goldens
-          echo "${{ steps.branch.outputs.name }}" > base/branch.txt
-          if [ -f scripts/snapshot.py ] && [ -f "$SPEC" ]; then echo available=true >> "$GITHUB_OUTPUT"; echo true > base/available.txt
-          else echo available=false >> "$GITHUB_OUTPUT"; echo false > base/available.txt; echo "::notice::the default branch has no $SPEC: every capture will be reported as having no baseline"; fi
-      - uses: ./.github/actions/linux-build
-        if: steps.record.outputs.available == 'true'
-      - uses: docker/setup-buildx-action@v3
-        if: steps.record.outputs.available == 'true'
-        with:
-          driver-opts: network=host
-          buildkitd-flags: --allow-insecure-entitlement network.host
-      - name: Log in to GHCR for cache read
-        if: steps.record.outputs.available == 'true'
-        run: echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin || true
-      - name: Build the image
-        if: steps.record.outputs.available == 'true'
-        run: scripts/docker-build.sh apksim:visual --allow network.host --cache-from "type=registry,ref=ghcr.io/${{ github.repository }}-candidate:buildcache-amd64"
-      - name: Record the baseline
-        if: steps.record.outputs.available == 'true'
-        run: |
-          cp testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk base/app.apk && cp "$SPEC" base/spec.json
-          docker run --rm -v "$PWD/base:/work" --entrypoint snapshot.py apksim:visual spec.json --apk app.apk --goldens goldens --update --out record > base/record.log 2>&1 || test $? -eq 1 || { cat base/record.log; exit 1; }
-          tail -3 base/record.log
-      - uses: actions/upload-artifact@v4
-        with:
-          name: baseline
-          path: |
-            base/goldens
-            base/available.txt
-            base/branch.txt
-          retention-days: 1
-
-  # The pull request's build, built in parallel with `baseline`, then compared once baseline goldens are uploaded.
-  candidate:
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - name: Goldens only change with a reviewer's approval
-        if: github.event_name == 'pull_request'
         env:
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GOLDENS: ${{ vars.VISUAL_DIFF_GOLDENS || 'testapks/composeapp/snapshots/goldens' }}
         run: |
           git diff --no-renames --name-only "$BASE...$HEAD_SHA" > "$RUNNER_TEMP/changed.txt"
-          python3 scripts/visual-diff.py guard --changed "$RUNNER_TEMP/changed.txt" --goldens "${{ vars.VISUAL_DIFF_GOLDENS || env.GOLDENS_DIR }}" --labels "$LABELS"
-      - uses: ./.github/actions/linux-build
-      - uses: docker/setup-buildx-action@v3
-        with:
-          driver-opts: network=host
-          buildkitd-flags: --allow-insecure-entitlement network.host
-      - name: Log in to GHCR for cache read
-        run: echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin || true
-      - name: Build the image
-        run: scripts/docker-build.sh apksim:visual --allow network.host --cache-from "type=registry,ref=ghcr.io/${{ github.repository }}-candidate:buildcache-amd64"
-      - name: Wait for the baseline goldens
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: scripts/ci-wait-artifact.sh baseline baseline
-      - uses: actions/download-artifact@v4
-        with:
-          name: baseline
-          path: cand/baseline-art
-      - name: Draw the candidate against the baseline
-        run: |
-          mkdir -p cand/baseline
-          if [ -d cand/baseline-art/goldens ]; then cp -R cand/baseline-art/goldens/. cand/baseline/; fi
-          cp testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk cand/app.apk && cp "$SPEC" cand/spec.json
-          # Same spec, same image recipe, same options as the baseline. No baseline picture means `missing`, not a regression.
-          docker run --rm -v "$PWD/cand:/work" --entrypoint snapshot.py apksim:visual spec.json --apk app.apk --goldens baseline --out run \
-            > cand/run.log 2>&1 || test $? -eq 1 || { cat cand/run.log; exit 1; }
-          tail -3 cand/run.log
-      - name: Report
-        env:
-          THRESHOLD: ${{ vars.VISUAL_DIFF_THRESHOLD }}
-        run: |
-          set +e
-          BASE_BRANCH="$(cat cand/baseline-art/branch.txt 2>/dev/null || echo main)"
-          python3 scripts/visual-diff.py report cand/run --out visual-diff --title "Visual diff against $BASE_BRANCH" ${THRESHOLD:+--fail-threshold "$THRESHOLD"} > /dev/null
-          status=$?
-          { echo "Pictures: the \`visual-diff\` artifact of [this run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})."; echo; sed 's/(changes\/[^)]*)/(#)/g' visual-diff/report.md; } >> "$GITHUB_STEP_SUMMARY"
-          exit $status
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: visual-diff
-          path: |
-            visual-diff
-            cand/run/report.html
-            cand/run/actual
-            cand/run/golden
-            cand/run/diff
-          retention-days: 14
+          python3 scripts/visual-diff.py guard --changed "$RUNNER_TEMP/changed.txt" --goldens "$GOLDENS" --labels "$LABELS"

@@ -9,48 +9,29 @@
 #   scripts/ci-smoke.sh IMAGE APK OUT [UISERVER_APK]
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# The image may hold the test app's classes translated ahead (scripts/ci-load-image.sh), so that a check's instance does not
+# spend its start on them; SHIPPED_IMAGE is then the image as released, for the checks of a first launch.
 IMAGE="$1" APK="$2" OUT="$(mkdir -p "$3" && cd "$3" && pwd)" UISERVER="${4:-}"
+SHIPPED_IMAGE="${SHIPPED_IMAGE:-$IMAGE}"
 PORT=7400 ADB_PORT=7401 NAME=apksim-smoke-$$
 # The image's own platform (linux/amd64 or linux/arm64), so Docker never pulls or emulates another.
 PLATFORM="linux/$(docker image inspect -f '{{.Architecture}}' "$IMAGE")"
 cp "$APK" "$OUT/app.apk"
 drive() { python3 "$ROOT/scripts/drive.py" "$PORT" "$@"; }
 # SMOKE_PARTS (space-separated; default all) runs only some parts, as CI's parallel legs do: app (one instance driven
-# over the control channel, the adb device, --activity, the camera, crashes and exits), device (network, data slot, APK
-# cache, standby pool and spawn race, memory pressure), replay (replay, bisect, journeys, coverage, Baseline Profiles, screenshot tests), crawl
-# and serve (with its standby at --max and a read-only cache folder).
+# over the control channel, the adb device, --activity, the camera, crashes and exits), timing (what compares times or counts
+# pictures: gestures, still frames, a decoder; run it with nothing beside it), minified (the test app's R8 build, where
+# :app:assembleMinified built it), wear (the Wear Compose app on a watch, where it was built), device (network, data slot, APK
+# cache, standby pool and spawn race, memory pressure), replay (replay, journeys, scenes, coverage, Baseline Profiles,
+# a skin drawn around the screen), bisect (a recording's first bad build, and screenshot tests), crawl (the walk of the test app and what is compared with it), sweep
+# (the crawler's other checks), evidence (a bug's recording to pull request evidence), serve (with its standby at --max
+# and a read-only cache folder) and share (a session's viewers, which counts pictures: with nothing beside it).
 part() { [[ " ${SMOKE_PARTS:-all} " == *" all "* || " ${SMOKE_PARTS:-all} " == *" $1 "* ]]; }
 
 # limit SECONDS CMD...: CMD, stopped after SECONDS where coreutils' timeout exists (not on a Mac).
 limit() { if command -v timeout >/dev/null; then timeout "$@"; else shift; "$@"; fi; }
 
-# run_lanes: runs "label::function_or_cmd" items in parallel, printing each lane's output in order; fails if any failed.
-# Logs are kept as $OUT/lane-LABEL.log so CI uploads capture pending lanes even on timeout.
-run_lanes() {
-  local pids=() labels=() logs=() item label fn log
-  for item in "$@"; do
-    label="${item%%::*}"
-    fn="${item#*::}"
-    log="$OUT/lane-${label}.log"
-    rm -f "$OUT/.lane-${label}-done"
-    labels+=("$label")
-    logs+=("$log")
-    ( trap "touch '$OUT/.lane-${label}-done'" EXIT; ( "$fn" ) ) > "$log" 2>&1 &
-    pids+=("$!")
-  done
-  local status=0 rc i
-  for i in "${!pids[@]}"; do
-    rc=0
-    wait "${pids[$i]}" || rc=$?
-    cat "${logs[$i]}"
-    if [[ "$rc" != 0 ]]; then
-      echo "ci-smoke: lane '${labels[$i]}' failed (exit $rc)" >&2
-      status=1
-    fi
-  done
-  for label in "${labels[@]}"; do rm -f "$OUT/.lane-${label}-done"; done
-  return "$status"
-}
+. "$ROOT/scripts/ci-lanes.sh"  # run_lanes
 
 wait_ping() {  # wait_ping PORT [MAX_TRIES=480]
   local p="$1" max="${2:-480}"
@@ -59,6 +40,35 @@ wait_ping() {  # wait_ping PORT [MAX_TRIES=480]
     sleep 0.25
   done
   return 1
+}
+
+new_token() { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$OUT/serve.token"; }  # for apksim serve
+# Collect a serve container's stdout/stderr, session logs and any hs_err* reports (plus standby logs when requested)
+# before removal. Checks container existence first so an EXIT trap never clobbers logs already dumped before rm.
+dump_serve_container() {
+  local cname="$1" prefix="$2" with_standby="${3:-0}"
+  docker container inspect "$cname" >/dev/null 2>&1 || return 0
+  docker logs "$cname" > "$OUT/$prefix.log" 2>&1 || true
+  rm -rf "$OUT/$prefix-sessions" "$OUT/$prefix-hs_err"
+  docker cp "$cname:/opt/apksim/work/serve/logs" "$OUT/$prefix-sessions" >/dev/null 2>&1 || true
+  local tmp_tar="$OUT/$prefix-hs_err.tar"
+  if docker exec "$cname" bash -c '
+    files=()
+    while IFS= read -r -d "" f; do files+=("${f#/}"); done < <(
+      find /opt/apksim /tmp /work -maxdepth 5 -type f -name "hs_err*" -print0 2>/dev/null
+    )
+    if [ "${1:-0}" = 1 ]; then
+      while IFS= read -r -d "" f; do files+=("${f#/}"); done < <(
+        find /tmp -maxdepth 2 -type f -name "apksim-standby-*.log" -print0 2>/dev/null
+      )
+    fi
+    [ "${#files[@]}" -gt 0 ] || exit 1
+    tar -cf - -C / -- "${files[@]}" 2>/dev/null
+  ' _ "$with_standby" > "$tmp_tar" 2>/dev/null && [ -s "$tmp_tar" ]; then
+    mkdir -p "$OUT/$prefix-hs_err"
+    tar -xf "$tmp_tar" -C "$OUT/$prefix-hs_err" 2>/dev/null || true
+  fi
+  rm -f "$tmp_tar"
 }
 
 wait_health() {  # wait_health PORT TOKEN_FILE [MAX_TRIES=240]
@@ -70,15 +80,56 @@ wait_health() {  # wait_health PORT TOKEN_FILE [MAX_TRIES=240]
   return 1
 }
 
-if part app; then
-wear="$ROOT/testapks/wearapp/build/outputs/apk/debug/wearapp-debug.apk"
-if [[ -f "$wear" || "${SMOKE_WEAR:-}" == required ]]; then
-  "$ROOT/scripts/wear-check.sh" "$wear" "$OUT/wear" "$IMAGE"
-  if [[ -f "$ROOT/runtime/src/main/java/com/google/wear/services/ambient/AmbientManager.java" ]]; then
-    WEAR_MODERN=1 "$ROOT/scripts/wear-check.sh" "$wear" "$OUT/wear-modern" "$IMAGE"
-  fi
-  "$ROOT/scripts/health-services-check.sh" "$wear" "$OUT/health-services" "$IMAGE"
+start_session() {  # start_session LABEL PORT: this lane's instance (NAME, PORT, ADB_PORT for the checks below)
+  NAME="$NAME-$1" PORT="$2" ADB_PORT="$(($2 + 1))"
+  SESSION_LOG="$OUT/run-$1.log"
+  docker run -d --name "$NAME" --platform "$PLATFORM" -p "127.0.0.1:$PORT:$PORT" -p "127.0.0.1:$ADB_PORT:$ADB_PORT" \
+    -v "$OUT:/work" "$IMAGE" --control "$PORT" --adb "$ADB_PORT" --control-bind 0.0.0.0 \
+    --timezone America/New_York --sensor light=75 --jvm -Dapksim.caretBlink=true app.apk >/dev/null
+  trap 'docker logs "$NAME" > "$SESSION_LOG" 2>&1 || true; docker rm -f "$NAME" >/dev/null 2>&1 || true' EXIT
+  # Docker's port proxy accepts before the app listens, so wait for an answer rather than a connection.
+  wait_ping "$PORT" || { echo "the app never answered on the control channel" >&2; exit 1; }
+  drive 'wait 3000' >/dev/null
+}
+# The gap tripwire (dev.apksim.Gaps): a session so far must have called no framework native that has no shadow and is
+# neither in runtime/src/main/resources/dev/apksim/gaps-baseline.txt (harmless as defaults) nor one of the open gaps
+# below. A new one is looked at when it appears: shadow it, add it to the baseline when its default is harmless for any
+# app, or list it here with what is wrong. GAPS_CHECK=strict (ci.yml's smoke legs) fails for it; else a warning.
+session_gaps() {
+gaps_out="$(drive gaps)"
+echo "$gaps_out"
+new_gaps="$(python3 - "$gaps_out" <<'EOF'
+import sys
+out = sys.argv[1].split("gaps -> ", 1)[-1].split("; known gap: ")[0]
+known = (  # open gaps: a default an app could notice (no apostrophes here: macOS bash 3.2 misreads them)
+    "CameraMetadataNative.nativeGetBufferSize(",  # 0: used for native-allocation accounting only
+    "AssetManager.nativeAttributeResolutionStack(",  # none: View.getAttributeResolutionStack is empty (inspection only)
+    "AssetManager.nativeGetParentThemeIdentifier(",  # 0: Theme.toString leaves the parents out
+    "MediaCodec.native_stop(",  # a codec stopped and configured again keeps what was queued
+    # EGL_NO_DISPLAY and the like stay null outside test runs, where EGL14 is a stand-in: ExoPlayer makes a placeholder
+    # surface when its own goes before the player is released, so whether these are called is a matter of timing.
+    "EGL14._nativeClassInit(",
+    "GLES20._nativeClassInit(",
+    "MediaCodec.setVideoScalingMode(",  # VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING does not crop
+    "libcore.io.AsynchronousCloseMonitor.signalBlockedThreads(",  # a thread blocked on a descriptor another closes stays so; here a file (the diff command)
+)
+if out.startswith("no unshadowed") or out.startswith("not counted"):
+    sys.exit(0)
+for e in out.rsplit(" (", 1)[0].split("; "):
+    if not any(k in e for k in known):
+        print(e)
+EOF
+)"
+if [[ -n "$new_gaps" ]]; then
+  echo "unshadowed framework natives called, not in the baseline:" >&2; echo "$new_gaps" >&2
+  [[ "${GAPS_CHECK:-warn}" == strict ]] && exit 1
 fi
+# What the test app's manifest declares and apksim ignores is in the same answer (OtherProcessProvider).
+[[ "$gaps_out" == *"; known gap: manifest: "*"1 content provider with android:process (:other) is not created"* ]] \
+  || { echo "gaps does not name the provider declared in another process" >&2; exit 1; }
+}
+
+if part app; then
 # scripts/conformance.py reads `am instrument` output and tables two runs (docs/conformance.md); no device needed.
 python3 "$ROOT/scripts/conformance-check.py"
 python3 "$ROOT/scripts/visual-conformance-check.py"
@@ -93,7 +144,7 @@ app_first_checks() {
     status=0; said="$(docker run --rm --platform "$PLATFORM" "$IMAGE" $command 2>&1)" || status=$?
     [[ $status == 2 && "$said" == "apksim $command: Mac only"* ]] || { echo "apksim $command in the image: exit $status: $said" >&2; exit 1; }
   done
-  docker run --rm --platform "$PLATFORM" -v "$OUT:/work" "$IMAGE" --exit-after-first-frame --shot first.png --jvm -Xlog:cds app.apk \
+  docker run --rm --platform "$PLATFORM" -v "$OUT:/work" "$SHIPPED_IMAGE" --exit-after-first-frame --shot first.png --jvm -Xlog:cds app.apk \
     > "$OUT/first.log" 2>&1 || { cat "$OUT/first.log"; exit 1; }
   grep first-frame "$OUT/first.log"
   # Where the startup cache was mapped (the launcher's ArchiveRelocationMode=0 asks for the address it was built for, so
@@ -154,15 +205,13 @@ app_replaced_class() {
 }
 run_lanes "first::app_first_checks" "splits::app_split_and_overlay" "manifest::app_manifest_and_late" "replaced::app_replaced_class"
 
-app_main_session() {
-docker run -d --name "$NAME" --platform "$PLATFORM" -p "127.0.0.1:$PORT:$PORT" -p "127.0.0.1:$ADB_PORT:$ADB_PORT" \
-  -v "$OUT:/work" "$IMAGE" --control "$PORT" --adb "$ADB_PORT" --control-bind 0.0.0.0 \
-  --timezone America/New_York --sensor light=75 --jvm -Dapksim.caretBlink=true app.apk >/dev/null
-trap 'docker logs "$NAME" > "$OUT/run.log" 2>&1 || true; docker rm -f "$NAME" >/dev/null 2>&1 || true' EXIT
-# Docker's port proxy accepts before the app listens, so wait for an answer rather than a connection.
-wait_ping "$PORT" || { echo "the app never answered on the control channel" >&2; exit 1; }
-
-drive 'wait 3000' >/dev/null
+# The checks of a running instance, in sessions side by side: each a lane with an instance of its own, driven over its
+# control channel. They mostly wait (for an animation, a timeout, a second of sensor events), so one after another they
+# took five minutes of a nearly idle machine. A session starts on the app's first screen, leaves each screen it opens, and
+# ends with `session_gaps`. A new check goes into the session whose subject it fits, or the shortest; one that compares times
+# or counts pictures goes into `timing`, which has the machine to itself.
+app_session_inspect() {
+start_session inspect 7420
 python3 "$ROOT/scripts/gpu-check.py" "$PORT"
 python3 "$ROOT/scripts/agent-controls-check.py" "$PORT"
 # The `ui` inspection (docs/ui-inspection.md): the tree of views and Compose layout nodes, XML provenance, ids, `since`,
@@ -209,6 +258,19 @@ echo "Size classes: $tablet, $medium, $(sizeclass)"
 [[ "$tablet" == 'text="expanded 1280×800"' && "$medium" == 'text="medium 700×900"' ]] \
   || { echo "the app did not follow the display's new size" >&2; exit 1; }
 
+# An already running app gains a crown on a watch and loses it on a phone. One notch is 64 dp at xhdpi.
+rotary=$(drive 'open apksim://rotary' 'wait until text=No encoder present 5000' \
+  'device watch' 'wait until text=Encoder ready present 5000' \
+  'rotary 1 2 30' 'wait until text=Offset 256 factors 128.0/128.0 present 5000' \
+  'rotary -1 2' 'wait until text=Offset 0 factors 128.0/128.0 present 5000' \
+  'device phone' 'wait until text=No encoder present 5000')
+[[ $(grep -c '^wait until .* -> ok ' <<<"$rotary") == 5 ]] || { echo "Rotary input failed: $rotary" >&2; exit 1; }
+drive 'back' 'wait 800' >/dev/null
+session_gaps
+}
+
+app_session_windows() {
+start_session windows 7422
 # A Trace async section begun twice is a no-op, as on an untraced device, and a tap outside a non-focusable popup (a
 # slider's value tooltip) reaches the window behind it (the test app's apksim://popup-trace).
 # "Tap me" (behind the popup) counts the tap and closes the tooltip.
@@ -225,6 +287,9 @@ tapped="$(popup)"
 drive 'open apksim://composeapp/trips?overlay=full' 'wait 2500' 'tap 550 1690' 'wait 1000' >/dev/null
 drive nodes | grep -q 'text="Notifications"' || { echo "a tap did not pass an untouchable overlay" >&2; exit 1; }
 echo "Popup and Trace: $shown-> $tapped"
+[[ "$shown" == 'text="trace: begun twice 2 times" text="tooltip: shown" text="taps: 0" text="outside: 0" ' \
+   && "$tapped" == 'text="trace: begun twice 2 times" text="tooltip: hidden" text="taps: 1" text="outside: 1" ' ]] \
+  || { echo "a Trace section begun twice or a tap outside a non-focusable popup went wrong" >&2; exit 1; }
 # A framework PopupMenu's rows (a ListView in a popup window, as an overflow menu or a ListPopupWindow sheet) read as
 # clickable nodes, as on a device: a ListView marks its rows so only while accessibility is on, normally never here, and the
 # crawler found nothing to tap in such menus (Nodes.listItem).
@@ -273,6 +338,17 @@ for kind in 1 offscreen; do
   echo "PopupWindow ($kind): $popupat"
   [[ "$popupat" == "$want" ]] || { echo "a PopupWindow on a floating window is not at ${want#*@}" >&2; exit 1; }
 done
+# A frame's drawing comes before the messages posted while the frame ran, as on a device, whose frame is one message
+# (issue 1079): Compose lays out a text set in one step in the window's draw, and its LaunchedEffect ran first, with the
+# layout of the text before. The same of a View's onDraw and a message posted beside its invalidate();
+# and a view that asks for its next draw from onDraw is drawn once a frame.
+"$ROOT/scripts/frame-order-check.sh" "$PORT" /work || exit 1
+drive 'back' >/dev/null
+session_gaps
+}
+
+app_session_activities() {
+start_session activities 7424
 # A browser sign-in's way back (issue 336): the redirect activity hands the callback to the waiting singleTask activity
 # with CLEAR_TOP | SINGLE_TOP, which gets it in onNewIntent; stacked as a second copy, it showed "not started".
 drive 'open apksim://signin' 'wait 1500' 'tap-text Sign in' 'wait 500' 'open apksim://signin-callback?code=smoke42' 'wait 1500' >/dev/null
@@ -345,10 +421,12 @@ drive back 'wait 800' >/dev/null
 drive back 'wait 800' >/dev/null  # the stack as it was for the backs below
 drive back 'wait 800' >/dev/null
 drive back 'wait 800' >/dev/null
-[[ "$shown" == 'text="trace: begun twice 2 times" text="tooltip: shown" text="taps: 0" text="outside: 0" ' \
-   && "$tapped" == 'text="trace: begun twice 2 times" text="tooltip: hidden" text="taps: 1" text="outside: 1" ' ]] \
-  || { echo "a Trace section begun twice or a tap outside a non-focusable popup went wrong" >&2; exit 1; }
 drive back 'wait 1000' >/dev/null
+session_gaps
+}
+
+app_session_system() {
+start_session system 7426
 # A ValueAnimator set to repeat INFINITE times repeats for ever: apksim://bitmaps' square, turning once a second, still
 # turns after 3.5 s (Robolectric's shadow made INFINITE 1, so it stopped at 360 after two turns).
 spin() { drive viewtree | tr ';' '\n' | grep -oE '48x48 rotation=[0-9.]+' || echo 'not turned'; }
@@ -434,6 +512,11 @@ echo "Time zones: $launched-> $changed"
   || { echo "the app's time zones did not follow --timezone or the timezone command" >&2; exit 1; }
 drive back 'wait 1000' >/dev/null
 
+session_gaps
+}
+
+app_session_devices() {
+start_session devices 7428
 # A folding device (the test app's apksim://fold reads Jetpack WindowManager, which finds apksim's
 # androidx.window.extensions stand-in): open, the inner display with a fold down its middle; half-open, the same fold
 # half-opened (by the hinge's angle, which the hinge-angle sensor reports); closed, the cover display and no fold. Each switch of display is a size change the app is recreated for.
@@ -507,24 +590,33 @@ echo "Sensors: $count; at rest$rest; light$light0 -> $light1; proximity$prox; ro
 [[ "$count" == 'text="sensors: 18"' && "$rest" == ': 0.00 9.81 0.00, n='* && "$light0" == ': 75.00, n=1' && "$light1" == ': 300.00, n=2' \
    && "$prox" == ': 0.00, n=2' && "$turned" == ': 9.81 0.00 0.00, n='* && "$flat" == ': 0.00 0.00 9.81, n='* ]] \
   || { echo "the sensors did not deliver, follow the rotation or follow the sensor command" >&2; exit 1; }
-# The rate is the one asked for (UI, 15 Hz, on the main looper; GAME, 50 Hz, on a HandlerThread while the screen is still),
-# not a few events a second (a background looper's tick only runs when Host's idle sleep lets the clock reach it).
-acc_n() { sensor_line 'Goldfish 3-axis Accelerometer' | grep -oE 'n=[0-9]+' | cut -d= -f2; }
-n0="$(acc_n)"; drive 'wait 2000' >/dev/null; n1="$(acc_n)"
-drive back 'open apksim://sensors?rate=game&thread=bg' 'wait 1500' >/dev/null
-b0="$(acc_n)"; drive 'wait 2000' >/dev/null; b1="$(acc_n)"
-echo "Sensor rates: UI $((n1 - n0)) in 2 s (15 Hz: 30), GAME on a HandlerThread $((b1 - b0)) in 2 s (50 Hz: 100)"
-(( n1 - n0 >= 24 && n1 - n0 <= 36 && b1 - b0 >= 85 && b1 - b0 <= 115 )) \
-  || { echo "the sensors did not run at the rate asked" >&2; exit 1; }
 # A screen that registers listeners but does not redraw settles (the sensors' ticks are not work that changes the screen).
 said="$(drive 'back' 'open apksim://sensors?redraw=0' 'wait 1500' 'settle 5000 300' | tail -1)"
 [[ "$said" == *'settled in'* ]] || { echo "a screen with sensor listeners never settled: $said; $(drive stack)" >&2; exit 1; }
-# A frame's drawing comes before the messages posted while the frame ran, as on a device, whose frame is one message
-# (issue 1079): Compose lays out a text set in one step in the window's draw, and its LaunchedEffect ran first, with the
-# layout of the text before. The same of a View's onDraw and a message posted beside its invalidate();
-# and a view that asks for its next draw from onDraw is drawn once a frame.
-"$ROOT/scripts/frame-order-check.sh" "$PORT" /work || exit 1
-drive 'back' >/dev/null
+# Device kinds: what an emulator of each lists (a TV none, a watch adds heart rate, a desktop has no proximity or steps).
+kinds=""
+drive 'sensor light on' >/dev/null
+for k in watch tv desktop phone; do
+  kinds="$kinds $k=$(drive "device $k" 'wait 800' 'sensor' | grep -oE 'sensors: [0-9]+' | tail -1 | cut -d' ' -f2)"
+  if [[ "$k" == watch ]]; then
+    drive 'settle 5000 200' 'shot /work/watch-round.png' 'shot --raw /work/watch-raw.png' >"$OUT/watch-shots.log"
+    grep -Fq 'shot /work/watch-round.png -> ok' "$OUT/watch-shots.log"
+    grep -Fq 'shot --raw /work/watch-raw.png -> ok' "$OUT/watch-shots.log"
+    python3 "$ROOT/scripts/watch-round-check.py" "$OUT/watch-round.png" "$OUT/watch-raw.png"
+  fi
+done
+drive 'settle 5000 200' 'shot /work/phone.png' 'shot --raw /work/phone-raw.png' >"$OUT/phone-shots.log"
+grep -Fq 'shot /work/phone.png -> ok' "$OUT/phone-shots.log"
+grep -Fq 'shot --raw /work/phone-raw.png -> ok' "$OUT/phone-shots.log"
+cmp "$OUT/phone.png" "$OUT/phone-raw.png"
+echo "Sensors by device:$kinds"
+[[ "$kinds" == " watch=18 tv=0 desktop=14 phone=20" ]] || { echo "a device kind did not list its sensors" >&2; exit 1; }
+drive 'sensor reset' 'back' 'wait 1000' >/dev/null
+session_gaps
+}
+
+app_session_settle() {
+start_session settle 7430
 # A focused EditText's caret blink (Editor$Blink, every 500 ms) is not pending work either (issue 479). Headless
 # carets are steady unless asked, so this instance runs with -Dapksim.caretBlink=true: without it there is no blink.
 said="$(drive 'open apksim://edittext' 'wait 1500' 'settle 5000 300' | tail -1)"
@@ -571,16 +663,13 @@ drive 'home' 'wait 500' 'settle 5000 300' | tail -1 | grep -q 'settled in .*app 
   || { echo "settle did not answer while the app was in the background" >&2; exit 1; }
 drive 'resume' 'wait 500' >/dev/null
 # View animations play as on a device (issue 475): an animated fragment replace settles in about its 300 ms, not in the
-# ~3-7 s Robolectric's 1 ms-per-frame AnimationRunner kept it busy, and an AlphaAnimation still ends after its 300 ms.
-drive 'back' 'open apksim://view-animations' 'wait 1500' >/dev/null
+# ~3-7 s Robolectric's 1 ms-per-frame AnimationRunner kept it busy (how long an AlphaAnimation runs is in `timing`).
+drive 'open apksim://view-animations' 'wait 1500' >/dev/null
 out=$(drive 'tap-text Replace' 'settle 15000 150' 'nodes')
 ms=$(grep -o 'settled in [0-9]*' <<<"$out" | head -1 | grep -o '[0-9]*$')
 echo "Fragment replace with animations settled in ${ms:-?} ms"
 [[ -n "$ms" ]] && (( ms < 2000 )) && grep -q 'fragment: 2' <<<"$out" \
   || { echo "an animated fragment replace did not settle in time: $out" >&2; exit 1; }
-out=$(drive 'tap-text Fade' 'settle 15000 150' 'nodes')
-grep -q 'fade: ended after [3-6][0-9][0-9] ms' <<<"$out" \
-  || { echo "an AlphaAnimation of 300 ms did not end after about 300 ms: $out" >&2; exit 1; }
 # The framework MediaPlayer over an asset's descriptor, as an app plays a sound effect (issue 488): a source nobody
 # registered plays silently for its file's own duration (MediaProbe) rather than ending the app.
 out=$(drive 'open apksim://mediaplayer?src=mp3.mp3' 'wait 3000' 'nodes')
@@ -588,33 +677,6 @@ done_ms=$(grep -oE 'mp3.mp3 duration 1000 ms, completed after [0-9]+' <<<"$out" 
 echo "MediaPlayer: mp3.mp3 completed after ${done_ms:-?} ms"
 [[ -n "$done_ms" ]] && (( done_ms >= 1000 )) || { echo "MediaPlayer did not play a 1 s mp3 to its end: $out" >&2; exit 1; }
 drive 'back' 'wait 800' >/dev/null
-# An already running app gains a crown on a watch and loses it on a phone. One notch is 64 dp at xhdpi.
-rotary=$(drive 'open apksim://rotary' 'wait until text=No encoder present 5000' \
-  'device watch' 'wait until text=Encoder ready present 5000' \
-  'rotary 1 2 30' 'wait until text=Offset 256 factors 128.0/128.0 present 5000' \
-  'rotary -1 2' 'wait until text=Offset 0 factors 128.0/128.0 present 5000' \
-  'device phone' 'wait until text=No encoder present 5000')
-[[ $(grep -c '^wait until .* -> ok ' <<<"$rotary") == 5 ]] || { echo "Rotary input failed: $rotary" >&2; exit 1; }
-drive 'back' 'wait 800' >/dev/null
-# Device kinds: what an emulator of each lists (a TV none, a watch adds heart rate, a desktop has no proximity or steps).
-kinds=""
-drive 'sensor light on' >/dev/null
-for k in watch tv desktop phone; do
-  kinds="$kinds $k=$(drive "device $k" 'wait 800' 'sensor' | grep -oE 'sensors: [0-9]+' | tail -1 | cut -d' ' -f2)"
-  if [[ "$k" == watch ]]; then
-    drive 'settle 5000 200' 'shot /work/watch-round.png' 'shot --raw /work/watch-raw.png' >"$OUT/watch-shots.log"
-    grep -Fq 'shot /work/watch-round.png -> ok' "$OUT/watch-shots.log"
-    grep -Fq 'shot --raw /work/watch-raw.png -> ok' "$OUT/watch-shots.log"
-    python3 "$ROOT/scripts/watch-round-check.py" "$OUT/watch-round.png" "$OUT/watch-raw.png"
-  fi
-done
-drive 'settle 5000 200' 'shot /work/phone.png' 'shot --raw /work/phone-raw.png' >"$OUT/phone-shots.log"
-grep -Fq 'shot /work/phone.png -> ok' "$OUT/phone-shots.log"
-grep -Fq 'shot --raw /work/phone-raw.png -> ok' "$OUT/phone-shots.log"
-cmp "$OUT/phone.png" "$OUT/phone-raw.png"
-echo "Sensors by device:$kinds"
-[[ "$kinds" == " watch=18 tv=0 desktop=14 phone=20" ]] || { echo "a device kind did not list its sensors" >&2; exit 1; }
-drive 'sensor reset' 'back' 'wait 1000' >/dev/null
 # Back on the root launcher activity moves the task to the back (Android 12+), not finish it: stopped, alive, resumable.
 # `restart` first: earlier checks leave other activities on the stack, and only a lone launcher root goes to the back.
 rootback="$(drive 'restart' 'wait 1500' 'back' 'wait 800' 'windows' 'ping')"
@@ -664,90 +726,17 @@ drive 'tap-text Open doc' 'wait 500' 'pick cancel' 'wait 800' nodes \
   || { echo "ACTION_OPEN_DOCUMENT pick cancel did not clear previous selection" >&2; exit 1; }
 rm -f "$PICK_DOC"
 
-# A frame rate cap (maxfps, as --max-fps): the Shader tab animates without end, and draws no faster than the cap.
-# Counted from `stats` over a timed window, not `frames`: that leaves out intervals of 100 ms or more, and under
-# Rosetta a CPU-drawn Shader frame can take that long.
-cap=20
-drive "maxfps $cap" 'tap 720 1690' 'wait 1500' >/dev/null
-capped="$(python3 - "$ROOT/scripts/drive.py" "$PORT" "$cap" <<'EOF'
-import re, subprocess, sys, time
-drive, port, cap = sys.argv[1], sys.argv[2], int(sys.argv[3])
-def frames():
-    out = subprocess.run(["python3", drive, port, "stats"], capture_output=True, text=True).stdout
-    return int(re.search(r"frames=(\d+)", out).group(1))
-f0, t0 = frames(), time.monotonic()
-time.sleep(4)
-n, secs = frames() - f0, time.monotonic() - t0
-print(f"{n} frames in {secs:.1f} s ({n / secs:.1f} fps)")
-assert 0 < n <= cap * secs + 2, f"not capped at {cap} fps: {n} frames in {secs:.1f} s"
-EOF
-)" || { echo "$capped" >&2; exit 1; }
-drive 'maxfps 120' 'tap 130 1690' 'wait 1000' >/dev/null
-echo "Capped at $cap fps: $capped"
-# Recorded video on Linux (issue 229, libavcodec behind MediaCodec): selftest on the H.264 fixture clip, the 1080p60
-# H.264 clip of apksim://video drawing pictures without decode errors, and no HEVC decoder listed (the image is built
-# with H.264 alone; for one built with VIDEO_DECODERS=h264,hevc set VIDEO_CHECK_ARGS=--hevc, which plays the Settings
-# tab's HEVC clip instead). scripts/video-check.py. Without libvtdecoder.so the image lists no video decoders and this fails.
-cp "$ROOT/testapks/media-fixture/clip.h264" "$ROOT/testapks/media-fixture/clip.h265" "$OUT/"
-python3 "$ROOT/scripts/video-check.py" "$PORT" --clips /work ${VIDEO_CHECK_ARGS:-} | tee "$OUT/video-check.log"
-drive 'tap 130 1690' 'wait 500' >/dev/null
+session_gaps
+}
+
+app_session_adb() {
+start_session adb 7432
 if [[ -n "$UISERVER" ]]; then
   python3 "$ROOT/scripts/adb-check.py" "localhost:$ADB_PORT" "$UISERVER" "$APK"
   adb disconnect "localhost:$ADB_PORT" >/dev/null 2>&1 || true
 fi
 python3 "$ROOT/scripts/perfetto-check.py" --port "$PORT" --adb-port "$ADB_PORT" --traces /work "$OUT"
-# Wait for the short sibling app lanes (aux and crashes) before running timing-sensitive input, stream and drag checks
-# so VelocityTracker, still-frame timing and drag determinism are never perturbed by concurrent container starts.
-for _ in $(seq 1 600); do [[ -f "$OUT/.lane-aux-done" && -f "$OUT/.lane-crashes-done" ]] && break; sleep 0.5; done
-# Touch moves and wheel events that queue up are merged at dispatch; downs, ups and typed text are not (issue 450).
-python3 "$ROOT/scripts/input-merge-check.py" "$PORT"
-# Back, keys and text sent before and after an `open` reach the screen they were sent to (issue 1178).
-python3 "$ROOT/scripts/input-order-check.py" "$PORT"
-# The stream is encoded at the size a tab says it shows it at, and back at full size (issue 499).
-python3 "$ROOT/scripts/viewport-check.py" "$PORT"
-# A timed swipe flings in proportion to its speed and a press held in place does not scroll (issue 346).
-python3 "$ROOT/scripts/swipe-check.py" "$PORT"
-# A drag (screenshot specs, the crawler) scrolls a framework list by the same distance every time.
-python3 "$ROOT/scripts/drag-check.py" "$PORT"
-# Still frames (docs/serve.md "Stream"): a settled screen once more as a PNG equal to `shot`, outside the H.264 chain.
-python3 "$ROOT/scripts/still-frame-check.py" "$PORT" --shots /work "$OUT"
-# The gap tripwire (dev.apksim.Gaps): the session so far must have called no framework native that has no shadow and is
-# neither in runtime/src/main/resources/dev/apksim/gaps-baseline.txt (harmless as defaults) nor one of the open gaps
-# below. A new one is looked at when it appears: shadow it, add it to the baseline when its default is harmless for any
-# app, or list it here with what is wrong. GAPS_CHECK=strict (ci.yml's app and arm64 legs) fails for it; else a warning.
-gaps_out="$(drive gaps)"
-echo "$gaps_out"
-new_gaps="$(python3 - "$gaps_out" <<'EOF'
-import sys
-out = sys.argv[1].split("gaps -> ", 1)[-1].split("; known gap: ")[0]
-known = (  # open gaps: a default an app could notice (no apostrophes here: macOS bash 3.2 misreads them)
-    "CameraMetadataNative.nativeGetBufferSize(",  # 0: used for native-allocation accounting only
-    "AssetManager.nativeAttributeResolutionStack(",  # none: View.getAttributeResolutionStack is empty (inspection only)
-    "AssetManager.nativeGetParentThemeIdentifier(",  # 0: Theme.toString leaves the parents out
-    "MediaCodec.native_stop(",  # a codec stopped and configured again keeps what was queued
-    "MediaCodec.setVideoScalingMode(",  # VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING does not crop
-    "libcore.io.AsynchronousCloseMonitor.signalBlockedThreads(",  # a thread blocked on a descriptor another closes stays so; here a file (the diff command)
-)
-if out.startswith("no unshadowed") or out.startswith("not counted"):
-    sys.exit(0)
-for e in out.rsplit(" (", 1)[0].split("; "):
-    if not any(k in e for k in known):
-        print(e)
-EOF
-)"
-if [[ -n "$new_gaps" ]]; then
-  echo "unshadowed framework natives called, not in the baseline:" >&2; echo "$new_gaps" >&2
-  [[ "${GAPS_CHECK:-warn}" == strict ]] && exit 1
-fi
-# What the test app's manifest declares and apksim ignores is in the same answer (OtherProcessProvider).
-[[ "$gaps_out" == *"; known gap: manifest: "*"1 content provider with android:process (:other) is not created"* ]] \
-  || { echo "gaps does not name the provider declared in another process" >&2; exit 1; }
-# An app's own default uncaught-exception handler gets a coroutine's crash and decides: this one keeps the app running
-# (issue 104, the test app's apksim://crash?kind=handled). Last: the handler stays the app's for the rest of the run.
-handled="$(drive 'open apksim://crash?kind=handled' 'wait 2500' nodes | grep -oE 'text="crash: handled by the app [^"]*"' || true)"
-echo "Crash with the app's own handler: $handled"
-[[ -n "$handled" ]] && drive ping | grep -q pong || { echo "the app's own uncaught-exception handler was not called" >&2; exit 1; }
-drive quit >/dev/null || true
+session_gaps
 }
 
 app_aux_containers() {
@@ -793,35 +782,9 @@ sysfs_seen="$(grep -o 'text="sysfs: [a-z0-9]*"' <<<"$sysfs_out" | tr -d '"' | se
 echo "sysfs: $sysfs_seen"
 [[ "$sysfs_seen" == "sysfs: 1 sysfs: 0 sysfs: missing " ]] && grep -q 'sysfs /etc/passwd 1 -> error' <<<"$sysfs_out" \
   || { echo "--sysfs or the sysfs command did not reach the app's FileReader" >&2; echo "$sysfs_out" >&2; cat "$OUT/sysfs.log" >&2; exit 1; }
+}
 
-# The same inspection on the test app's R8 build (ci.yml builds :app:assembleMinified beside the debug APK): Compose's
-# classes are renamed there, so the tree must come from accessibility and say so, and nothing may fail.
-MINIFIED="$(dirname "$APK")/../minified/app-minified.apk"
-if [[ -f "$MINIFIED" ]]; then
-  MIN_PORT=7409 MIN_NAME=$NAME-minified
-  cp "$MINIFIED" "$OUT/app-minified.apk"
-  trap 'docker logs "$MIN_NAME" > "$OUT/minified.log" 2>&1 || true; docker rm -f "$MIN_NAME" >/dev/null 2>&1 || true' EXIT
-  docker run -d --name "$MIN_NAME" --platform "$PLATFORM" -p "127.0.0.1:$MIN_PORT:$MIN_PORT" -v "$OUT:/work" "$IMAGE" \
-    --control "$MIN_PORT" --control-bind 0.0.0.0 app-minified.apk >/dev/null
-  wait_ping "$MIN_PORT" || { echo "minified instance never answered" >&2; exit 1; }
-  python3 "$ROOT/scripts/drive.py" "$MIN_PORT" 'wait 3000' >/dev/null
-  python3 "$ROOT/scripts/ui-inspect-check.py" "$MIN_PORT" --minified \
-    || { docker logs "$MIN_NAME" > "$OUT/minified.log" 2>&1 || true; tail -30 "$OUT/minified.log" >&2; exit 1; }
-  # Its first launch (the image keeps no class cache) reads the build's baseline profile (AppClasses.queueProfile):
-  # the profile the Android Gradle plugin writes for an R8 build is found, parsed and matched to its DEX file. (The
-  # test app's has its libraries' rules alone, not its activity, so it does not steer the translation.)
-  docker logs "$MIN_NAME" > "$OUT/minified.log" 2>&1 || true
-  grep -q 'baseline profile: [1-9][0-9]* classes' "$OUT/minified.log" \
-    || { echo "the minified build's baseline profile was not read (AppClasses.queueProfile)" >&2; tail -30 "$OUT/minified.log" >&2; exit 1; }
-  python3 "$ROOT/scripts/drive.py" "$MIN_PORT" quit >/dev/null 2>&1 || true
-  docker rm -f "$MIN_NAME" >/dev/null 2>&1 || true
-  trap '' EXIT
-elif [[ "${SMOKE_MINIFIED:-}" == required ]]; then  # ci.yml's legs: a lost artifact path must not pass as "skipped"
-  echo "no $MINIFIED: ci.yml builds it (:app:assembleMinified) and the testapp artifact carries it" >&2; exit 1
-else
-  echo "ui-inspect-check --minified: skipped (no $MINIFIED: gradlew :app:assembleMinified builds it)"
-fi
-
+app_camera_and_webrtc() {
 # The simulated cameras (issue 219): with --camera fake CameraX binds the test app's apksim://camera (a Preview in a
 # SurfaceView and an ImageAnalysis on the front camera), and both get the test pattern's frames.
 CAM_PORT=7405 CAM_NAME=$NAME-camera
@@ -959,8 +922,133 @@ for k in kill handoff; do
 done
 }
 
-run_lanes "main::app_main_session" "aux::app_aux_containers" "crashes::app_crashes_and_exits"
+run_lanes "inspect::app_session_inspect" "windows::app_session_windows" "activities::app_session_activities" \
+  "system::app_session_system" "devices::app_session_devices" "settle::app_session_settle" "adb::app_session_adb" \
+  "aux::app_aux_containers" "camera::app_camera_and_webrtc" "crashes::app_crashes_and_exits"
 fi  # app
+
+if part minified; then
+app_minified() {
+# The UI inspection (app_session_inspect) on the test app's R8 build (`gradlew :app:assembleMinified`): Compose's classes
+# are renamed there, so the tree must come from accessibility and say so, and nothing may fail.
+MINIFIED="$(dirname "$APK")/../minified/app-minified.apk"
+if [[ -f "$MINIFIED" ]]; then
+  MIN_PORT=7409 MIN_NAME=$NAME-minified
+  cp "$MINIFIED" "$OUT/app-minified.apk"
+  # Its baseline profile, as the reader sees it (scripts/check-baseline-profile.sh has the other half, without an APK).
+  docker run --rm --platform "$PLATFORM" -v "$OUT:/work" --entrypoint bash "$SHIPPED_IMAGE" -c '
+    cd /opt/apksim/work && java -Xmx128m -Dapksim.cacheRoot=/tmp/cache \
+      -cp "apksim.jar:$(ls runtime/lib/*.jar | tr "\n" ":")" dev.apksim.BaselineProfileCheck /work/app-minified.apk'
+  trap 'docker logs "$MIN_NAME" > "$OUT/minified.log" 2>&1 || true; docker rm -f "$MIN_NAME" >/dev/null 2>&1 || true' EXIT
+  docker run -d --name "$MIN_NAME" --platform "$PLATFORM" -p "127.0.0.1:$MIN_PORT:$MIN_PORT" -v "$OUT:/work" "$SHIPPED_IMAGE" \
+    --control "$MIN_PORT" --control-bind 0.0.0.0 app-minified.apk >/dev/null
+  wait_ping "$MIN_PORT" || { echo "minified instance never answered" >&2; exit 1; }
+  python3 "$ROOT/scripts/drive.py" "$MIN_PORT" 'wait 3000' >/dev/null
+  python3 "$ROOT/scripts/ui-inspect-check.py" "$MIN_PORT" --minified \
+    || { docker logs "$MIN_NAME" > "$OUT/minified.log" 2>&1 || true; tail -30 "$OUT/minified.log" >&2; exit 1; }
+  # Its first launch (the shipped image keeps no class cache) reads the build's baseline profile (AppClasses.queueProfile):
+  # the profile the Android Gradle plugin writes for an R8 build is found, parsed and matched to its DEX file. (The
+  # test app's has its libraries' rules alone, not its activity, so it does not steer the translation.)
+  docker logs "$MIN_NAME" > "$OUT/minified.log" 2>&1 || true
+  grep -q 'baseline profile: [1-9][0-9]* classes' "$OUT/minified.log" \
+    || { echo "the minified build's baseline profile was not read (AppClasses.queueProfile)" >&2; tail -30 "$OUT/minified.log" >&2; exit 1; }
+  python3 "$ROOT/scripts/drive.py" "$MIN_PORT" quit >/dev/null 2>&1 || true
+  docker rm -f "$MIN_NAME" >/dev/null 2>&1 || true
+  trap '' EXIT
+elif [[ "${SMOKE_MINIFIED:-}" == required ]]; then  # CI: a lost artifact path must not pass as "skipped"
+  echo "no $MINIFIED: ci.yml's minified job builds it (:app:assembleMinified)" >&2; exit 1
+else
+  echo "ui-inspect-check --minified: skipped (no $MINIFIED: gradlew :app:assembleMinified builds it)"
+fi
+}
+run_lanes "minified::app_minified"
+fi  # minified
+
+if part wear; then
+# A Wear Compose activity on a round watch: the crown, and ambient and back (testapks/wearapp, an app of its own).
+wear="$ROOT/testapks/wearapp/build/outputs/apk/debug/wearapp-debug.apk"
+if [[ -f "$wear" || "${SMOKE_WEAR:-}" == required ]]; then  # CI: a lost artifact path must not pass as "skipped"
+  "$ROOT/scripts/wear-check.sh" "$wear" "$OUT/wear" "$IMAGE"
+  if [[ -f "$ROOT/runtime/src/main/java/com/google/wear/services/ambient/AmbientManager.java" ]]; then
+    WEAR_MODERN=1 "$ROOT/scripts/wear-check.sh" "$wear" "$OUT/wear-modern" "$IMAGE"
+  fi
+  "$ROOT/scripts/health-services-check.sh" "$wear" "$OUT/health-services" "$IMAGE"
+else
+  echo "wear-check: skipped (no $wear: ../composeapp/gradlew assembleDebug in testapks/wearapp builds it)"
+fi
+fi  # wear
+
+if part timing; then
+# Timing-sensitive checks, with nothing beside them, so that VelocityTracker, still-frame timing, drag determinism
+# and the pictures a decoder draws in a second are never perturbed by another container's start.
+app_timing() {
+start_session timing 7434
+# A frame rate cap (maxfps, as --max-fps): the Shader tab animates without end, and draws no faster than the cap.
+# Counted from `stats` over a timed window, not `frames`: that leaves out intervals of 100 ms or more, and under
+# Rosetta a CPU-drawn Shader frame can take that long.
+cap=20
+drive "maxfps $cap" 'tap 720 1690' 'wait 1500' >/dev/null
+capped="$(python3 - "$ROOT/scripts/drive.py" "$PORT" "$cap" <<'EOF'
+import re, subprocess, sys, time
+drive, port, cap = sys.argv[1], sys.argv[2], int(sys.argv[3])
+def frames():
+    out = subprocess.run(["python3", drive, port, "stats"], capture_output=True, text=True).stdout
+    return int(re.search(r"frames=(\d+)", out).group(1))
+f0, t0 = frames(), time.monotonic()
+time.sleep(4)
+n, secs = frames() - f0, time.monotonic() - t0
+print(f"{n} frames in {secs:.1f} s ({n / secs:.1f} fps)")
+assert 0 < n <= cap * secs + 2, f"not capped at {cap} fps: {n} frames in {secs:.1f} s"
+EOF
+)" || { echo "$capped" >&2; exit 1; }
+drive 'maxfps 120' 'tap 130 1690' 'wait 1000' >/dev/null
+echo "Capped at $cap fps: $capped"
+# Recorded video on Linux (issue 229, libavcodec behind MediaCodec): selftest on the H.264 fixture clip, the 1080p60
+# H.264 clip of apksim://video drawing pictures without decode errors, and no HEVC decoder listed (the image is built
+# with H.264 alone; for one built with VIDEO_DECODERS=h264,hevc set VIDEO_CHECK_ARGS=--hevc, which plays the Settings
+# tab's HEVC clip instead). scripts/video-check.py. Without libvtdecoder.so the image lists no video decoders and this fails.
+cp "$ROOT/testapks/media-fixture/clip.h264" "$ROOT/testapks/media-fixture/clip.h265" "$OUT/"
+python3 "$ROOT/scripts/video-check.py" "$PORT" --clips /work ${VIDEO_CHECK_ARGS:-} | tee "$OUT/video-check.log"
+drive 'tap 130 1690' 'wait 500' >/dev/null
+# Touch moves and wheel events that queue up are merged at dispatch; downs, ups and typed text are not (issue 450).
+python3 "$ROOT/scripts/input-merge-check.py" "$PORT"
+# Back, keys and text sent before and after an `open` reach the screen they were sent to (issue 1178).
+python3 "$ROOT/scripts/input-order-check.py" "$PORT"
+# The stream is encoded at the size a tab says it shows it at, and back at full size (issue 499).
+python3 "$ROOT/scripts/viewport-check.py" "$PORT"
+# A timed swipe flings in proportion to its speed and a press held in place does not scroll (issue 346).
+python3 "$ROOT/scripts/swipe-check.py" "$PORT"
+# A drag (screenshot specs, the crawler) scrolls a framework list by the same distance every time.
+python3 "$ROOT/scripts/drag-check.py" "$PORT"
+# Still frames (docs/serve.md "Stream"): a settled screen once more as a PNG equal to `shot`, outside the H.264 chain.
+python3 "$ROOT/scripts/still-frame-check.py" "$PORT" --shots /work "$OUT"
+# Sensors run at the rate asked for (UI, 15 Hz, on the main looper; GAME, 50 Hz, on a HandlerThread while the screen is
+# still), not a few events a second (a background looper's tick only runs when Host's idle sleep lets the clock reach it).
+acc_n() {
+  drive nodes | grep -oE 'text="Goldfish 3-axis Accelerometer \(type [0-9]+[^"]*"' | grep -oE 'n=[0-9]+' | head -1 | cut -d= -f2
+}
+drive 'open apksim://sensors' 'wait 2500' >/dev/null
+n0="$(acc_n)"; drive 'wait 2000' >/dev/null; n1="$(acc_n)"
+drive back 'wait 500' 'open apksim://sensors?rate=game&thread=bg' 'wait 1500' >/dev/null
+b0="$(acc_n)"; drive 'wait 2000' >/dev/null; b1="$(acc_n)"
+echo "Sensor rates: UI $((n1 - n0)) in 2 s (15 Hz: 30), GAME on a HandlerThread $((b1 - b0)) in 2 s (50 Hz: 100)"
+(( n1 - n0 >= 24 && n1 - n0 <= 36 && b1 - b0 >= 85 && b1 - b0 <= 115 )) \
+  || { echo "the sensors did not run at the rate asked" >&2; exit 1; }
+# An AlphaAnimation of 300 ms ends after its 300 ms (issue 475; the rest of it is in the settle session).
+out=$(drive back 'wait 500' 'open apksim://view-animations' 'wait 1500' 'tap-text Fade' 'settle 15000 150' 'nodes')
+grep -q 'fade: ended after [3-6][0-9][0-9] ms' <<<"$out" \
+  || { echo "an AlphaAnimation of 300 ms did not end after about 300 ms: $out" >&2; exit 1; }
+drive back 'wait 500' >/dev/null
+session_gaps
+# An app's own default uncaught-exception handler gets a coroutine's crash and decides: this one keeps the app running
+# (issue 104, the test app's apksim://crash?kind=handled). Last: the handler stays the app's for the rest of the run.
+handled="$(drive 'open apksim://crash?kind=handled' 'wait 2500' nodes | grep -oE 'text="crash: handled by the app [^"]*"' || true)"
+echo "Crash with the app's own handler: $handled"
+[[ -n "$handled" ]] && drive ping | grep -q pong || { echo "the app's own uncaught-exception handler was not called" >&2; exit 1; }
+drive quit >/dev/null || true
+}
+run_lanes "timing::app_timing"
+fi  # timing
 
 if part device; then
 device_slot() {
@@ -1017,25 +1105,41 @@ run_lanes "slot::device_slot" "net-cache-crossapp::device_net_cache_crossapp" "s
 fi  # device
 
 if part replay; then
-replay_lane_main() {
-  REPLAYCHECK_PORT=7495 python3 "$ROOT/scripts/replay-check.py" "$APK" "$OUT/replay" --image "$IMAGE"  # docs/replay.md
-  # A Baseline Profile recorded from a run: its rules against the APK's DEX files, the start's end, restarts (docs/baseline-profile.md).
-  PROFILECHECK_PORT=7498 python3 "$ROOT/scripts/baseline-profile-check.py" "$APK" "$OUT/profile" --image "$IMAGE"
+replay_part() {  # docs/replay.md; the parts record for themselves, so they run side by side
+  REPLAYCHECK_PORT="$2" python3 "$ROOT/scripts/replay-check.py" "$APK" "$OUT/replay-$1" --image "$IMAGE" --part "$1"
 }
-replay_lane_journey_cov() {
-  JOURNEYCHECK_PORT=7497 python3 "$ROOT/scripts/journey-check.py" "$APK" "$OUT/journey" --image "$IMAGE"  # docs/replay.md
+replay_lane_basic() { replay_part basic 7491; }  # and 7492
+replay_lane_signin_scenes() {
+  replay_part signin 7493
+  # Scenes of linked instances sharing one backend, a phone with a watch, and a failing step caught (docs/scenes.md).
+  "$ROOT/scripts/scene-check.sh" "$IMAGE" "$APK" "$OUT/scenes"
+}
+replay_lane_cov_crash_profile() {
   # Coverage of test runs (docs/coverage.md), when the androidTest APK was built beside the APK.
   TESTAPK="$(dirname "$APK")/../androidTest/debug/app-debug-androidTest.apk"
   if [[ -f "$TESTAPK" ]]; then
-    mkdir -p "$OUT/cov" && cp "$APK" "$OUT/cov/app.apk" && cp "$TESTAPK" "$OUT/cov/test.apk" \
-      && python3 "$ROOT/scripts/coverage-check.py" app.apk test.apk out --apksim "docker run --rm --platform $PLATFORM -v $OUT/cov:/work $IMAGE" --local "$OUT/cov"
+    mkdir -p "$OUT/cov"
+    cp "$APK" "$OUT/cov/app.apk"
+    cp "$TESTAPK" "$OUT/cov/test.apk"
+    python3 "$ROOT/scripts/coverage-check.py" app.apk test.apk out --apksim "docker run --rm --platform $PLATFORM -v $OUT/cov:/work $IMAGE" --local "$OUT/cov"
   fi
+  replay_part crash 7494
+  # A Baseline Profile recorded from a run: its rules against the APK's DEX files, the start's end, restarts (docs/baseline-profile.md).
+  PROFILECHECK_PORT=7498 python3 "$ROOT/scripts/baseline-profile-check.py" "$APK" "$OUT/profile" --image "$IMAGE"
 }
-replay_lane_bisect_scene_snap() {
-  BISECTCHECK_PORT=7496 python3 "$ROOT/scripts/bisect-rec-check.py" "$APK" "$OUT/bisect" --image "$IMAGE"  # docs/replay.md
-  # Scenes of linked instances sharing one backend, a phone with a watch, and a failing step caught (docs/scenes.md).
-  "$ROOT/scripts/scene-check.sh" "$IMAGE" "$APK" "$OUT/scenes"
+replay_lane_journey_skin() {
+  JOURNEYCHECK_PORT=7497 python3 "$ROOT/scripts/journey-check.py" "$APK" "$OUT/journey" --image "$IMAGE"  # docs/replay.md
+  # A skin drawn around the screen (docs/skins.md "Drawing"): the cutout and rounded corners the app is told, shot --skin's
+  # pixels, a rotation turning both, skin off and an unknown skin refused (the window's clicks are Mac only: --window there).
+  python3 "$ROOT/scripts/skin-window-check.py" "$APK" --docker "$IMAGE" --out "$OUT/skin" --port 7510 | tee "$OUT/skin-check.log"
+}
+run_lanes "replay-basic::replay_lane_basic" "signin-scenes::replay_lane_signin_scenes" "cov-crash-profile::replay_lane_cov_crash_profile" \
+  "journey-skin::replay_lane_journey_skin"
+fi  # replay
 
+if part bisect; then
+bisect_snapshots() {
+  BISECTCHECK_PORT=7496 python3 "$ROOT/scripts/bisect-rec-check.py" "$APK" "$OUT/bisect" --image "$IMAGE"  # docs/replay.md
   # Screenshot tests in the image (scripts/snapshot.py, docs/snapshots.md), on a small matrix: record goldens, run again
   # against them (the image must give the same pixels), then a spec whose home screen shows something else (one FAB tap)
   # must fail on exactly those captures. Reports in OUT/snapshots/*/report.html.
@@ -1094,86 +1198,72 @@ assert s["counts"]["regression"] == home and s["counts"]["missing"] == 0, s["cou
 print(f"visual diff: {home} regressions reported, threshold failed as asked")
 EOF
 }
-run_lanes "replay::replay_lane_main" "journey-cov::replay_lane_journey_cov" "bisect-scene-snap::replay_lane_bisect_scene_snap"
-fi  # replay
+run_lanes "bisect-snap::bisect_snapshots"
+fi  # bisect
 
-if part crawl; then
+if part crawl || part sweep || part evidence; then
 CRAWL_TIMING_FLAG="$OUT/.crawl-timing-done"
 rm -f "$CRAWL_TIMING_FLAG"
 crawl_lane_main() {
   trap 'touch "$CRAWL_TIMING_FLAG"' EXIT
   # Automated exploration (scripts/crawl.py, docs/crawl.md) in the image, to depth 2: the tabs, Trips, SecondActivity and the dialogs found,
-  # every path replayed and captured, a second walk giving the same graph, and a changed screen reported against a base launch.
-  python3 "$ROOT/scripts/crawl-check.py" --docker "$IMAGE" --apk "$APK" --out "$OUT/crawl" --quick \
-    --signal-after-timing "$CRAWL_TIMING_FLAG" | tee "$OUT/crawl-check.log"
+  # every path replayed and captured, a second walk giving the same graph (`crawl`), and a changed screen reported against
+  # a base launch, the resilience sweep, a sign-in form (`sweep`).
+  local which=all
+  part sweep || which=walk
+  part crawl || which=sweep
+  python3 "$ROOT/scripts/crawl-check.py" --docker "$IMAGE" --apk "$APK" --out "$OUT/crawl" --quick --part "$which" \
+    ${CRAWL_PARALLEL:+--parallel "$CRAWL_PARALLEL"} --signal-after-timing "$CRAWL_TIMING_FLAG" | tee "$OUT/crawl-check.log"
 }
-crawl_lane_evidence_skin() {
+crawl_lane_evidence() {
   # Wait until crawl-check's timing-sensitive baseline/seeded walks (#1 and #8) finish so they run uncontended.
-  for _ in $(seq 1 600); do [[ -f "$CRAWL_TIMING_FLAG" ]] && break; sleep 0.5; done
+  part crawl && for _ in $(seq 1 600); do [[ -f "$CRAWL_TIMING_FLAG" ]] && break; sleep 0.5; done
   # From a recorded bug to pull request evidence (scripts/pr-evidence.py, docs/bug-to-pr.md), inside the image: a bug recorded
   # through --network-host, replayed on a base and a "fixed" launch, the one screen the change reaches walked against a map
   # of the base, and the Markdown with its pictures.
   python3 "$ROOT/scripts/pr-evidence-check.py" "$APK" "$OUT/pr-evidence" --image "$IMAGE" | tee "$OUT/pr-evidence-check.log"
-
-  # A skin drawn around the screen (docs/skins.md "Drawing"): the cutout and rounded corners the app is told, shot --skin's
-  # pixels, a rotation turning both, skin off and an unknown skin refused (the window's clicks are Mac only: --window there).
-  python3 "$ROOT/scripts/skin-window-check.py" "$APK" --docker "$IMAGE" --out "$OUT/skin" --port 7498 | tee "$OUT/skin-check.log"
 }
-run_lanes "crawl::crawl_lane_main" "evidence-skin::crawl_lane_evidence_skin"
-fi  # crawl
+CRAWL_LANES=()
+if part crawl || part sweep; then CRAWL_LANES+=("crawl::crawl_lane_main"); fi
+if part evidence; then CRAWL_LANES+=("evidence::crawl_lane_evidence"); fi
+run_lanes "${CRAWL_LANES[@]}"
+fi  # crawl, sweep, evidence
 
 if part serve; then
 (
-# Collect a serve container's stdout/stderr, session logs and any hs_err* reports (plus standby logs when requested)
-# before removal. Checks container existence first so an EXIT trap never clobbers logs already dumped before rm.
-dump_serve_container() {
-  local cname="$1" prefix="$2" with_standby="${3:-0}"
-  docker container inspect "$cname" >/dev/null 2>&1 || return 0
-  docker logs "$cname" > "$OUT/$prefix.log" 2>&1 || true
-  rm -rf "$OUT/$prefix-sessions" "$OUT/$prefix-hs_err"
-  docker cp "$cname:/opt/apksim/work/serve/logs" "$OUT/$prefix-sessions" >/dev/null 2>&1 || true
-  local tmp_tar="$OUT/$prefix-hs_err.tar"
-  if docker exec "$cname" bash -c '
-    files=()
-    while IFS= read -r -d "" f; do files+=("${f#/}"); done < <(
-      find /opt/apksim /tmp /work -maxdepth 5 -type f -name "hs_err*" -print0 2>/dev/null
-    )
-    if [ "${1:-0}" = 1 ]; then
-      while IFS= read -r -d "" f; do files+=("${f#/}"); done < <(
-        find /tmp -maxdepth 2 -type f -name "apksim-standby-*.log" -print0 2>/dev/null
-      )
-    fi
-    [ "${#files[@]}" -gt 0 ] || exit 1
-    tar -cf - -C / -- "${files[@]}" 2>/dev/null
-  ' _ "$with_standby" > "$tmp_tar" 2>/dev/null && [ -s "$tmp_tar" ]; then
-    mkdir -p "$OUT/$prefix-hs_err"
-    tar -xf "$tmp_tar" -C "$OUT/$prefix-hs_err" 2>/dev/null || true
-  fi
-  rm -f "$tmp_tar"
-}
 # apksim serve: a token (any address but loopback needs one), only serve's port published, the test app listed.
 SERVE_NAME=apksim-serve-smoke-$$ SERVE_PORT=7402
-head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$OUT/serve.token"
-docker run -d --name "$SERVE_NAME" --platform "$PLATFORM" -p "127.0.0.1:$SERVE_PORT:8080" -v "$OUT:/work" "$IMAGE" \
-  serve --bind 0.0.0.0 --token /work/serve.token --apps /work/app.apk --max-upload 64 \
-  --allow-origin https://dash.example --device-size hd720=1280x720@1.5 >/dev/null
+new_token
+start_serve() {  # start_serve NAME PORT: a server with the options most checks need
+  docker run -d --name "$1" --platform "$PLATFORM" -p "127.0.0.1:$2:8080" -v "$OUT:/work" "$IMAGE" \
+    serve --bind 0.0.0.0 --token /work/serve.token --apps /work/app.apk --max-upload 64 \
+    --allow-origin https://dash.example --device-size hd720=1280x720@1.5 >/dev/null
+}
+start_serve "$SERVE_NAME" "$SERVE_PORT"
 trap 'dump_serve_container "$SERVE_NAME" serve 0; docker rm -f "$SERVE_NAME" >/dev/null 2>&1 || true' EXIT
 wait_health "$SERVE_PORT" "$OUT/serve.token"
-# Run the timing-sensitive drag-window and real-time audio checks uncontended before parallel lanes start: at the default
-# --in-flight, during a drag the window covers the 200 ms link and the video never drops to a keyframe (docs/serve.md
+# The timing-sensitive drag-window and real-time audio checks, one after the other before the parallel lanes start: at the
+# default --in-flight, during a drag the window covers the 200 ms link and the video never drops to a keyframe (docs/serve.md
 # "Stream"), and under parallel load audio underruns can break Opus packet lateness (120 ms budget) and SINAD.
 python3 "$ROOT/scripts/serve-check.py" "http://127.0.0.1:$SERVE_PORT" --token "$OUT/serve.token" --ack-delay 200 --window-only \
-  --allow-origin https://dash.example \
-  | tee "$OUT/serve-check-window.log"
+  --allow-origin https://dash.example | tee "$OUT/serve-check-window.log"
 # The app's sound in a tab (docs/serve.md "Sound"): 16-bit PCM, unchanged, for a tab that does not ask for Opus; Opus
 # packets for one that does (audiocodec=opus), decoded by the image's own libopus into the clip's tone (the test app's
 # Settings tab), and the switch back to PCM a page whose decoder fails sends.
 APP_ID=$(curl -sf -H "Authorization: Bearer $(cat "$OUT/serve.token")" "http://127.0.0.1:$SERVE_PORT/api/apps" | python3 -c 'import json, sys; print(json.load(sys.stdin)[0]["id"])')
 python3 "$ROOT/scripts/serve-audio-check.py" "http://127.0.0.1:$SERVE_PORT" "$APP_ID" --token "$OUT/serve.token" --opus required \
   --decode-exec "docker exec -i $SERVE_NAME" | tee "$OUT/serve-audio-check.log"
-serve_lane_primary() {
+serve_lane_session() {
   python3 "$ROOT/scripts/serve-check.py" "http://127.0.0.1:$SERVE_PORT" --token "$OUT/serve.token" --max-upload-mb 64 \
-    --allow-origin https://dash.example --device-size hd720=1280x720@1.5 --h264 required --vp9 required --rejoin | tee "$OUT/serve-check.log"
+    --allow-origin https://dash.example --device-size hd720=1280x720@1.5 --h264 required --vp9 required | tee "$OUT/serve-check.log"
+}
+serve_lane_page() {  # what else a page does, on a server of its own: compare-check.py waits for one with no session left
+  SERVE_NAME=apksim-serve-page-$$ SERVE_PORT=7406
+  trap 'dump_serve_container "$SERVE_NAME" serve-page 0; docker rm -f "$SERVE_NAME" >/dev/null 2>&1 || true' EXIT
+  start_serve "$SERVE_NAME" "$SERVE_PORT"
+  wait_health "$SERVE_PORT" "$OUT/serve.token"
+  python3 "$ROOT/scripts/serve-check.py" "http://127.0.0.1:$SERVE_PORT" --token "$OUT/serve.token" --allow-origin https://dash.example \
+    --rejoin-only | tee "$OUT/serve-check-rejoin.log"
   # An app that restarts its own process comes back for the same tab (docs/restart.md).
   python3 "$ROOT/scripts/restart-check.py" --serve-url "http://127.0.0.1:$SERVE_PORT" --token "$OUT/serve.token" | tee "$OUT/restart-check.log"
   # Issue 336: a web link the app opens (a browser sign-in) reaches the tab, and its final address comes back as `open URL`.
@@ -1206,16 +1296,11 @@ serve_lane_primary() {
   python3 "$ROOT/scripts/inspector-check.py" "http://127.0.0.1:$SERVE_PORT" --token "$OUT/serve.token" | tee "$OUT/inspector-check.log"
   python3 "$ROOT/scripts/share-check.py" "http://127.0.0.1:$SERVE_PORT" --token "$OUT/serve.token" --off | tee "$OUT/share-check-off.log"
 }
-serve_lane_secondary() {
+serve_lane_slow() {
   # A slow link's window: acks and pongs held 200 ms against a second serve with a cap of 4 (the check looks at the
   # stats' window right after its drag: it must be above 2 and within the cap).
   SERVE2_NAME=apksim-serve-slow-$$ SERVE2_PORT=7403
-  SERVE3_NAME=apksim-serve-kept-$$ SERVE3_PORT=7404
-  SERVE4_NAME=apksim-serve-max1-$$ SERVE4_PORT=7405
-  trap 'dump_serve_container "$SERVE2_NAME" serve-slow 0
-    dump_serve_container "$SERVE3_NAME" serve-kept 0
-    dump_serve_container "$SERVE4_NAME" serve-max1 1
-    docker rm -f "$SERVE2_NAME" "$SERVE3_NAME" "$SERVE4_NAME" >/dev/null 2>&1 || true' EXIT
+  trap 'dump_serve_container "$SERVE2_NAME" serve-slow 0; docker rm -f "$SERVE2_NAME" >/dev/null 2>&1 || true' EXIT
   # It also hands out a fixture skin (--skins, docs/serve.md "Skins"): /api/skins and its images, checked below.
   rm -rf "$OUT/skins" && python3 "$ROOT/scripts/serve-skin-check.py" --write-fixture "$OUT/skins"
   docker run -d --name "$SERVE2_NAME" --platform "$PLATFORM" -p "127.0.0.1:$SERVE2_PORT:8080" \
@@ -1230,9 +1315,10 @@ serve_lane_secondary() {
     --state /opt/apksim/work --disabled-url "http://$SERVE_IP:8080" | tee "$OUT/takeover-check.log"
   python3 "$ROOT/scripts/serve-check.py" "http://127.0.0.1:$SERVE2_PORT" --token "$OUT/serve.token" --ack-delay 200 --in-flight 4 \
     | tee "$OUT/serve-check-slow.log"
-  dump_serve_container "$SERVE2_NAME" serve-slow 0
-  docker rm -f "$SERVE2_NAME" >/dev/null 2>&1 || true
-
+}
+serve_lane_kept() {
+  SERVE3_NAME=apksim-serve-kept-$$ SERVE3_PORT=7404
+  trap 'dump_serve_container "$SERVE3_NAME" serve-kept 0; docker rm -f "$SERVE3_NAME" >/dev/null 2>&1 || true' EXIT
   # Kept sessions (issue 221): a third serve that keeps them; the check reads the running app's slot inside the container.
   docker run -d --name "$SERVE3_NAME" --platform "$PLATFORM" -p "127.0.0.1:$SERVE3_PORT:8080" -v "$OUT:/work" "$IMAGE" \
     serve --bind 0.0.0.0 --token /work/serve.token --apps /work/app.apk --max 3 --keep-max 10 --allow-share --max-viewers 44 --inspect-network --allow-logcat >/dev/null
@@ -1241,20 +1327,17 @@ serve_lane_secondary() {
     --exec "docker exec $SERVE3_NAME" | tee "$OUT/kept-check.log"
   # An app's restart keeps the inspector's rules and logcat (issue 710): this server runs with both.
   python3 "$ROOT/scripts/restart-check.py" --serve-url "http://127.0.0.1:$SERVE3_PORT" --token "$OUT/serve.token" --inspect | tee "$OUT/restart-check-inspect.log"
-  # Shared sessions: a session's view-only link, its rules, and 40 viewers at once (the limit is 44: one more is refused).
-  python3 "$ROOT/scripts/share-check.py" "http://127.0.0.1:$SERVE3_PORT" --token "$OUT/serve.token" --swarm python \
-    --viewers 40 --seconds 6 --server-max 44 | tee "$OUT/share-check.log"
-  dump_serve_container "$SERVE3_NAME" serve-kept 0
-  docker rm -f "$SERVE3_NAME" >/dev/null 2>&1 || true
-
+}
+serve_lane_standby() {
+  SERVE4_NAME=apksim-serve-max1-$$ SERVE4_PORT=7405
+  trap 'dump_serve_container "$SERVE4_NAME" serve-max1 1; docker rm -f "$SERVE4_NAME" >/dev/null 2>&1 || true' EXIT
   python3 "$ROOT/scripts/trace-viewer-check.py" --csp-only
   # The warm-launch standby (on by default) against --max: none while the only session allowed runs, one once it ends.
   docker run -d --name "$SERVE4_NAME" --platform "$PLATFORM" -p "127.0.0.1:$SERVE4_PORT:8080" -v "$OUT:/work" "$IMAGE" \
     serve --bind 0.0.0.0 --token /work/serve.token --apps /work/app.apk --max 1 --warm off >/dev/null
   wait_health "$SERVE4_PORT" "$OUT/serve.token"
   python3 "$ROOT/scripts/serve-standby-check.py" "http://127.0.0.1:$SERVE4_PORT" --token "$OUT/serve.token" \
-    --exec "docker exec $SERVE4_NAME" | tee "$OUT/serve-standby-check.log" \
-    || { dump_serve_container "$SERVE4_NAME" serve-max1 1; docker rm -f "$SERVE4_NAME" >/dev/null 2>&1 || true; exit 1; }
+    --exec "docker exec $SERVE4_NAME" | tee "$OUT/serve-standby-check.log"
   dump_serve_container "$SERVE4_NAME" serve-max1 1
   docker rm -f "$SERVE4_NAME" >/dev/null 2>&1 || true
   # A read-only cache folder: one line naming the mount to use instead, exit 2, at once (a warm launch once hung on it).
@@ -1278,7 +1361,23 @@ serve_lane_secondary() {
   [[ "$ro_code" == 2 && "$ro_out" == *"handoff"*"is not writable"*"classes:ro"* ]] \
     || { echo "serve: a read-only work/cache, warm: exit $ro_code, wanted 2 after a hand-off and the message; output:" >&2; echo "$ro_out" | tail -20 >&2; exit 1; }
 }
-run_lanes "serve-primary::serve_lane_primary" "serve-secondary::serve_lane_secondary"
+run_lanes "serve-session::serve_lane_session" "serve-page::serve_lane_page" "serve-slow::serve_lane_slow" "serve-kept::serve_lane_kept" \
+  "serve-standby::serve_lane_standby"
 )
 fi  # serve
+
+if part share; then
+(
+# Shared sessions: a session's view-only link, its rules, and 40 viewers at once (the limit is 44: one more is refused).
+# Not in a lane: it counts the frames of the test app's shader, drawn on the CPU (7 a second alone, 1 beside `serve`'s).
+SHARE_NAME=apksim-serve-share-$$ SHARE_PORT=7408
+new_token
+docker run -d --name "$SHARE_NAME" --platform "$PLATFORM" -p "127.0.0.1:$SHARE_PORT:8080" -v "$OUT:/work" "$IMAGE" \
+  serve --bind 0.0.0.0 --token /work/serve.token --apps /work/app.apk --max 1 --allow-share --max-viewers 44 >/dev/null
+trap 'dump_serve_container "$SHARE_NAME" serve-share 0; docker rm -f "$SHARE_NAME" >/dev/null 2>&1 || true' EXIT
+wait_health "$SHARE_PORT" "$OUT/serve.token"
+python3 "$ROOT/scripts/share-check.py" "http://127.0.0.1:$SHARE_PORT" --token "$OUT/serve.token" --swarm python \
+  --viewers 40 --seconds 6 --server-max 44 | tee "$OUT/share-check.log"
+)
+fi  # share
 echo "smoke test passed (parts: ${SMOKE_PARTS:-all})"

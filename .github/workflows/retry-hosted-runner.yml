@@ -1,5 +1,6 @@
-# Automatically reruns failed jobs on main when a `ci` or `release` run failed solely because GitHub could not acquire
-# a hosted runner (e.g. macOS arm64 capacity timeouts: "The job was not acquired by Runner of type hosted").
+# Automatically reruns failed jobs on main and on pull requests when a `ci` or `release` run failed solely because GitHub
+# could not acquire a hosted runner (e.g. macOS arm64 capacity timeouts: "The job was not acquired by Runner of type
+# hosted"): a pull request's required checks stayed red until somebody saw why.
 # Never reruns real test/build failures, never reruns superseded commits, and caps reruns at 2 (3 total attempts).
 name: retry-hosted-runner
 on:
@@ -11,12 +12,13 @@ permissions:
   actions: write
   checks: read
   contents: read
+  pull-requests: read
 
 jobs:
   retry:
     if: >-
-      github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_branch == 'main' &&
+      ((github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main') ||
+       github.event.workflow_run.event == 'pull_request') &&
       (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled') &&
       github.event.workflow_run.run_attempt < 3
     runs-on: ubuntu-latest
@@ -27,6 +29,7 @@ jobs:
       RUN_ID: ${{ github.event.workflow_run.id }}
       ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
       HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      EVENT: ${{ github.event.workflow_run.event }}
     steps:
       - name: Rerun failed jobs if every failure was a hosted-runner acquisition timeout
         run: |
@@ -42,18 +45,13 @@ jobs:
               out = subprocess.check_output(["gh", "api", path], text=True)
               return json.loads(out)
 
-          main_sha = api(f"repos/{repo}/git/ref/heads/main")["object"]["sha"]
-          if main_sha != head_sha:
-              print(f"main moved on ({main_sha[:7]} != {head_sha[:7]}): skipping rerun of {run_id}")
-              sys.exit(0)
-
           # Paginate jobs for this attempt (slurp handles multi-page responses).
           raw = subprocess.check_output(
               ["gh", "api", "--paginate", f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100", "--jq", ".jobs[]"],
               text=True,
           )
           jobs = [json.loads(line) for line in raw.splitlines() if line.strip()]
-          gates = {"linux-smoke", "release-checks"}
+          gates = {"linux-smoke", "linux-smoke-arm64", "release-checks"}
           bad = [j for j in jobs if j["name"] not in gates and j.get("conclusion") not in ("success", "skipped")]
           if not bad:
               print(f"run {run_id}: no failed/cancelled non-gate jobs found")
@@ -69,7 +67,18 @@ jobs:
                   sys.exit(0)
               print(f"run {run_id}: job {j['name']} failed hosted-runner acquisition")
 
-          print(f"run {run_id}: all {len(bad)} failing job(s) were hosted-runner acquisition timeouts; rerunning failed jobs")
+          print(f"run {run_id}: all {len(bad)} failing job(s) were hosted-runner acquisition timeouts")
           time.sleep(15)
+          # Last, with nothing but the rerun after it: a rerun joins its branch's concurrency group and would cancel the run
+          # of a commit pushed meanwhile. (commits/SHA/pulls has no pull requests from forks.)
+          if os.environ["EVENT"] == "pull_request":
+              heads = subprocess.check_output(
+                  ["gh", "api", "--paginate", f"repos/{repo}/pulls?state=open&per_page=100", "--jq", ".[].head.sha"], text=True).split()
+              current = head_sha in heads
+          else:
+              current = api(f"repos/{repo}/git/ref/heads/main")["object"]["sha"] == head_sha
+          if not current:
+              print(f"{head_sha[:7]} is no longer main or an open pull request's head: skipping rerun of {run_id}")
+              sys.exit(0)
           subprocess.check_call(["gh", "run", "rerun", run_id, "--failed", "-R", repo])
           EOF

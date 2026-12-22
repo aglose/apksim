@@ -3,6 +3,10 @@
 # (the image trains its startup cache on the test app; CI runs its suite). On an arm64 runner it skips the test app:
 # Google's Android build tools (aapt2) exist for x86_64 Linux only, so arm64 jobs take the APKs from an x86_64 job
 # (`test-app: false`).
+# Most commits change neither the libraries nor the test app, so both are kept in Actions' cache under a hash of what
+# they are made of, and with both found there no Gradle runs, nor is its 1.5 GB of caches restored: a build is then the
+# runtime alone. APKs come from the cache whole (the debug ones built together, signed by one key; the minified one by
+# itself), or not at all.
 name: linux-build
 description: Fetch the libraries, compile the runtime and build the test app on a Linux runner
 inputs:
@@ -12,24 +16,68 @@ inputs:
   runtime:
     description: Fetch the libraries and compile the runtime (release.yml's `apks` builds only the test app)
     default: 'true'
-  extra-app-tasks:
-    description: Extra Gradle tasks to include in the test app build (e.g. ':app:assembleMinified')
+  minified:
+    description: Build the test app's R8 build (:app:assembleMinified) in place of the debug ones. R8 takes minutes
+    default: 'false'
+  target-28:
+    description: Also build the test app and its tests for target SDK 28 (app/build-t28/, docs/conformance.md)
+    default: 'false'
+  flatten:
+    description: Flatten the framework jar (scripts/build.sh), which the image build does for itself
+    default: 'true'
+  while-compiling:
+    description: A command to run while the runtime compiles; a failure of it is reported, not fatal
+    default: ''
+  after-runtime:
+    description: A command to run once the runtime is compiled while Gradle still builds the test app; as above
     default: ''
 runs:
   using: composite
   steps:
+    - name: The runtime's libraries, from the cache
+      id: libs
+      if: inputs.runtime == 'true'
+      uses: actions/cache@v4
+      with:
+        path: |
+          work/lib
+          work/runtime/lib
+        key: apksim-libs-v1-${{ hashFiles('build.gradle.kts', 'settings.gradle.kts', 'scripts/relocate-libs.java', '.github/actions/linux-build/action.yml') }}
+    # (Without what Gradle writes there, module by module: the key is worked out again after the build, which took up to
+    # 7 s. A source folder must never be left out, or its change would get an old APK.)
+    - name: The test app, from the cache
+      id: apps
+      if: inputs.test-app == 'true'
+      uses: actions/cache@v4
+      with:
+        path: |
+          testapks/composeapp/*/build/outputs/apk
+          testapks/composeapp/app/build-t28/outputs/apk
+        key: apksim-testapp-v1-${{ inputs.minified == 'true' && 'minified' || 'debug' }}-t28-${{ inputs.target-28 }}-${{ inputs.minified == 'true' && hashFiles('testapks/composeapp/**', '!testapks/composeapp/*/build/**', '!testapks/composeapp/*/build-t28/**', '!testapks/composeapp/.gradle/**', '!testapks/composeapp/app/src/androidTest/**', '.github/actions/linux-build/action.yml') || hashFiles('testapks/composeapp/**', '!testapks/composeapp/*/build/**', '!testapks/composeapp/*/build-t28/**', '!testapks/composeapp/.gradle/**', '.github/actions/linux-build/action.yml') }}
+    - id: gradle
+      shell: bash
+      env:
+        LIBS: ${{ inputs.runtime != 'true' || steps.libs.outputs.cache-hit == 'true' }}
+        APPS: ${{ inputs.test-app != 'true' || steps.apps.outputs.cache-hit == 'true' }}
+      run: |
+        echo "libraries ready: $LIBS, test app ready: $APPS"
+        { echo "libs=$LIBS"; echo "apps=$APPS"; [ "$LIBS$APPS" = truetrue ] || echo "needed=true"; } >> "$GITHUB_OUTPUT"
     - uses: actions/setup-java@v4
+      if: steps.gradle.outputs.needed == 'true'
       with:
         distribution: temurin
-        # 17 runs Gradle; 24 (the last, so JAVA_HOME) compiles the runtime, as on the Mac.
-        java-version: |
-          17
-          24
+        java-version: 17
+    - uses: actions/setup-java@v4  # the last, so JAVA_HOME: it compiles the runtime, as on the Mac
+      if: inputs.runtime == 'true'
+      with:
+        distribution: temurin
+        java-version: 24
     - uses: gradle/actions/setup-gradle@v4
+      if: steps.gradle.outputs.needed == 'true'
       with:
         gradle-version: 8.14.2
     - name: Fetch the runtime's libraries
-      if: inputs.runtime == 'true'
+      if: steps.gradle.outputs.libs != 'true'
       shell: bash
       env:
         JAVA_HOME: ${{ env.JAVA_HOME_17_X64 || env.JAVA_HOME_17_ARM64 }}
@@ -46,38 +94,45 @@ runs:
         fetch deps
         for a in work/lib/*.aar; do unzip -p "$a" classes.jar > "${a%.aar}.jar"; done
     - name: Compile the runtime and build the test app
-      if: inputs.runtime == 'true' && inputs.test-app == 'true'
       shell: bash
       env:
-        EXTRA_APP_TASKS: ${{ inputs.extra-app-tasks }}
+        RUNTIME: ${{ inputs.runtime }}
+        APPS_READY: ${{ steps.gradle.outputs.apps }}
+        MINIFIED: ${{ inputs.minified }}
+        TARGET_28: ${{ inputs.target-28 }}
+        APKSIM_SKIP_FLATTEN: ${{ inputs.flatten == 'true' && '0' || '1' }}
+        WHILE_COMPILING: ${{ inputs.while-compiling }}
+        AFTER_RUNTIME: ${{ inputs.after-runtime }}
       run: |
-        # scripts/build.sh uses JDK 24 on runtime/ and work/, while ./gradlew uses JDK 17 on testapks/composeapp/.
-        # Running them in parallel overlaps runtime javac/relocation/flattening with the Android Gradle build.
-        TMP_BUILD="$(mktemp -d)"
-        trap 'rm -rf "$TMP_BUILD"' EXIT
-        scripts/build.sh > "$TMP_BUILD/runtime.log" 2>&1 &
-        pid_rt=$!
-        (cd testapks/composeapp && JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew -q \
-          :app:assembleDebug :app:assembleDebugAndroidTest :uiserver:assembleDebug :peer:assembleDebug :probe:assembleDebug :webrtc:assembleDebug $EXTRA_APP_TASKS) \
-          > "$TMP_BUILD/app.log" 2>&1 &
-        pid_app=$!
+        # Side by side: scripts/build.sh uses JDK 24 on runtime/ and work/, ./gradlew JDK 17 on testapks/composeapp/.
+        LOGS="$(mktemp -d)"
+        trap 'rm -rf "$LOGS"' EXIT
+        apps() {
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          cd testapks/composeapp
+          if [ "$MINIFIED" = true ]; then
+            # Without the lint of a release that nobody ships (it is as long as R8), and with memory for R8.
+            ./gradlew -q -Dorg.gradle.jvmargs="-Xmx6g -Dfile.encoding=UTF-8" :app:assembleMinified -x :app:lintVitalMinified
+            return
+          fi
+          ./gradlew -q :app:assembleDebug :app:assembleDebugAndroidTest :uiserver:assembleDebug :peer:assembleDebug \
+            :probe:assembleDebug :webrtc:assembleDebug
+          [ "$TARGET_28" != true ] || ./gradlew -q -Papksim.targetSdk=28 :app:assembleDebug :app:assembleDebugAndroidTest
+        }
+        pids=() names=()
+        start() { ( set -e; "${@:2}" ) > "$LOGS/$1.log" 2>&1 & pids+=("$!"); names+=("$1"); }
+        runtime() {
+          scripts/build.sh
+          [ "$APPS_READY" = true ] || [ -z "$AFTER_RUNTIME" ] || bash -c "$AFTER_RUNTIME" || echo '::warning::failed; going on without it'
+        }
+        [ "$RUNTIME" != true ] || start runtime runtime
+        [ "$APPS_READY" = true ] || start test-app apps
+        [ -z "$WHILE_COMPILING" ] || start while-compiling bash -c "$WHILE_COMPILING || echo '::warning::failed; going on without it'"
         status=0
-        wait "$pid_rt" || status=1
-        echo "=== Compile the runtime ==="
-        cat "$TMP_BUILD/runtime.log"
-        wait "$pid_app" || status=1
-        echo "=== Build the test app ==="
-        cat "$TMP_BUILD/app.log"
+        for i in "${!pids[@]}"; do
+          rc=0; wait "${pids[$i]}" || rc=$?
+          echo "=== ${names[$i]} (exit $rc) ==="
+          cat "$LOGS/${names[$i]}.log"
+          [ "$rc" = 0 ] || status=1
+        done
         exit "$status"
-    - name: Compile the runtime
-      if: inputs.runtime == 'true' && inputs.test-app != 'true'
-      shell: bash
-      run: scripts/build.sh
-    - name: Build the test app
-      if: inputs.runtime != 'true' && inputs.test-app == 'true'
-      shell: bash
-      working-directory: testapks/composeapp
-      env:
-        JAVA_HOME: ${{ env.JAVA_HOME_17_X64 }}
-        EXTRA_APP_TASKS: ${{ inputs.extra-app-tasks }}
-      run: ./gradlew -q :app:assembleDebug :app:assembleDebugAndroidTest :uiserver:assembleDebug :peer:assembleDebug :probe:assembleDebug :webrtc:assembleDebug $EXTRA_APP_TASKS

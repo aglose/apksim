@@ -165,11 +165,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   The R8 app's first launch, local, no class cache, medians of 5 interleaved: 633 ms without the profile and 539 ms
   with it (5 threads: 534 ms) one day, 542 and 514 ms another; 355 ms with exact hints and no translations (the main
   thread still translates 500-1,000 classes itself without them), 250 ms cached. `-Dapksim.baselineProfile=false`
-  turns it off (on the launcher's warm list, as is `-Dapksim.speculateThreads`). `ci-smoke.sh`'s minified app leg
+  turns it off (on the launcher's warm list, as is `-Dapksim.speculateThreads`). `ci-smoke.sh`'s `minified` part
   checks that its first launch in the image finds, parses and matches its profile, and
   `scripts/check-baseline-profile.sh` (CI quick checks) reads profiles it encodes back field for field, refuses
-  malformed ones (every cut of the file, sizes past it) in time without allocating what they claim, and matches the
-  minified test app's profile to its DEX files by zip CRC.
+  malformed ones (every cut of the file, sizes past it) in time without allocating what they claim, and with the
+  minified APK there matches its profile to its DEX files by zip CRC (in CI the `minified` leg does that, which has the APK).
   A DEX file with a new CRC is not all new (issue 558): a rebuilt debug app changes nearly every file's checksum while
   ~99.7% of its classes are what they were, a string added anywhere moving every later index. Each saved class is also
   in `<package>.index` (content hash -> the pack holding it, entries whose pack is gone dropped at each save), by
