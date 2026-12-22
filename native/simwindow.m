@@ -144,7 +144,7 @@ static NSRunningApplication *launchedOver;  // the app that was frontmost when t
 // with no vsync from a hidden window Host paces on its 120 Hz grid). A click on the Dock icon shows it, focused.
 enum { WIN_FRONT = 0, WIN_NOFOCUS, WIN_BACKGROUND, WIN_MINIMIZED, WIN_HIDDEN, WIN_CANVAS };
 static NSString *canvasOwner;
-static BOOL restoreCanvasWindow;
+static BOOL restoreCanvasWindow, canvasPreview, shareCanvasPreview;
 static void presentCanvasSheets(void);
 static BOOL hideWhenDeminiaturized, minimizeWhenUnhidden;
 static void applyWindowMode(int mode) {
@@ -192,7 +192,10 @@ static void applyWindowMode(int mode) {
       }
       break;
   }
-  if (launchMode == WIN_CANVAS && mode != WIN_HIDDEN && mode != WIN_MINIMIZED) presentCanvasSheets();
+  if (launchMode == WIN_CANVAS) {
+    if (mode != WIN_HIDDEN && mode != WIN_MINIMIZED) presentCanvasSheets();
+    canvasChanged();
+  }
 }
 
 // Window > Float on Top (--float-on-top, `window float`): above other apps' windows, on every Space and beside
@@ -233,10 +236,12 @@ static void setZoom(int how);
 // activated, and becomes a regular one here; should it be active anyway, it hands activation back.
 - (void)applicationDidFinishLaunching:(NSNotification *)n {
   if (launchMode == WIN_CANVAS) {
-    NSString *label = [NSString stringWithFormat:@"%@  ·  %@  ·  pid %d", canvasOwner, simWindow.title, getpid()];
-    canvasJoin(label, ^(BOOL show) {
+    canvasJoin(canvasOwner, simWindow, shareCanvasPreview, ^(BOOL show) {
       if (show || simWindow.visible || simWindow.miniaturized || NSApp.hidden) applyWindowMode(show ? WIN_FRONT : WIN_HIDDEN);
-    });
+    }, canvasPreview ? ^IOSurfaceRef(long *serial) {
+      *serial = commits;
+      return (__bridge IOSurfaceRef)frameLayer.contents;
+    } : NULL);
     // Preserve a selected window across a process restart, without asking for activation on the user's behalf.
     if (restoreCanvasWindow) applyWindowMode(WIN_BACKGROUND);
     return;
@@ -248,9 +253,11 @@ static void setZoom(int how);
     [launchedOver activateWithOptions:0];
   }
 }
+- (void)applicationDidHide:(NSNotification *)n { canvasChanged(); }
 - (void)applicationDidUnhide:(NSNotification *)n {
   if (minimizeWhenUnhidden) applyWindowMode(WIN_MINIMIZED);
   else if (launchMode == WIN_CANVAS) presentCanvasSheets();
+  canvasChanged();
 }
 // A click on the Dock icon brings back a window that was hidden or minimized (--window hidden|minimized).
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)visible {
@@ -402,6 +409,10 @@ static void buildMenus(NSMenu *bar) {
   [features addItem:[NSMenuItem separatorItem]];
   addItem(features, @"Open URL…", TAG_OPEN_URL, @"o", cmd | shift);
   NSMenu *window = submenu(bar, @"Window");
+  if (launchMode == WIN_CANVAS) {
+    NSMenuItem *park = [window addItemWithTitle:@"Return to Canvas" action:@selector(performClose:) keyEquivalent:@"w"];
+    park.keyEquivalentModifierMask = cmd;
+  }
   NSMenuItem *mini = [[NSMenuItem alloc] initWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
   mini.keyEquivalentModifierMask = cmd;
   [window addItem:mini];
@@ -634,9 +645,11 @@ static int androidMeta(NSEventModifierFlags f) {
   return YES;
 }
 - (void)windowWillClose:(NSNotification *)n { post(EV_CLOSE, 0, 0, 0); }
+- (void)windowDidMiniaturize:(NSNotification *)n { canvasChanged(); }
 - (void)windowDidDeminiaturize:(NSNotification *)n {
   if (hideWhenDeminiaturized) applyWindowMode(WIN_HIDDEN);
   else if (launchMode == WIN_CANVAS) presentCanvasSheets();
+  canvasChanged();
   hideWhenDeminiaturized = NO;
 }
 // Dragging the window's edges (or full screen) resizes the device's display, as a resizable emulator does: the new
@@ -781,11 +794,14 @@ static void openWindow(int w, int h, float scale, NSString *title, int xOffset, 
   if (mode == WIN_FRONT) applyWindowMode(mode);
 }
 
-JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeCanvas(JNIEnv *env, jclass c, jstring owner, jboolean shown) {
+JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeCanvas(JNIEnv *env, jclass c, jstring owner, jboolean shown,
+                                                                     jboolean preview, jboolean share) {
   const jchar *u = (*env)->GetStringChars(env, owner, NULL);
   canvasOwner = [NSString stringWithCharacters:u length:(NSUInteger)(*env)->GetStringLength(env, owner)];
   (*env)->ReleaseStringChars(env, owner, u);
   restoreCanvasWindow = shown;
+  canvasPreview = preview;
+  shareCanvasPreview = share;
 }
 
 // Before nativeOpen: the window opens floating (--float-on-top).
@@ -1252,7 +1268,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeSetTitle(JNIEnv *env, jcl
   const char *t = (*env)->GetStringUTFChars(env, title, NULL);
   NSString *ns = [NSString stringWithUTF8String:t];
   (*env)->ReleaseStringUTFChars(env, title, t);
-  onMain(^{ simWindow.title = ns; });
+  onMain(^{ simWindow.title = ns; canvasChanged(); });
 }
 
 // The status bar clock shows this zone (an IANA name), as the device's own clock would.

@@ -1,0 +1,10 @@
+# Run against the Compose test app with --adb. See website/docs/adb-device.md.
+appId: dev.apksim.composeapp
+---
+- launchApp
+- tapOn: "Home"
+- assertNotVisible: "Trip note"
+- tapOn: "Trips"
+- assertVisible: "Trip note"
+- tapOn: "Home"
+- assertNotVisible: "Trip note"

@@ -4,6 +4,14 @@ Agent reference notes, moved out of AGENTS.md so they are read only when needed.
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
 ## Code notes
+- DEX `const-class` for a primitive emits the wrapper's `TYPE` field. An `ldc` of the descriptor would make
+  HotSpot look for a class named e.g. `I`. `primitive-class.dex` exercises a primitive literal passed to
+  `Array.newInstance` to make a multidimensional array.
+- Translated calls to `Thread.getStackTrace()` include ART's native `VMStack.getThreadStackTrace` frame when
+  the thread captures its own stack. Some logging libraries index directly into the Android stack to find their
+  caller. The translator applies the adjustment after the call so it preserves virtual dispatch and adds no
+  apksim frame to the capture. `stack-trace.dex` checks the caller positions and that a terminated thread
+  still returns an empty stack.
 - `AppClasses`: adds an `apksim:` URL to the JVM app class path. Class bytes are translated from DEX on demand.
   DEX files are mapped from the APK (`DexFile` reads a `ByteBuffer`), not copied onto the heap; compressed ones
   (APKs for older Android versions) are inflated once into the APK's cache entry's `dex/` (`ApkCache`) and mapped from there
@@ -180,7 +188,17 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   instruction that can throw (returns cannot), and only there: merging more (a handler's live registers at every
   block of its range, or at a return) typed ints and floats as references and dropped them
   (`-Dapksim.debugTypes=owner/Class.method` reports such a merge). Methods over 64 KB are split automatically
-  (`emitSplit`). It also rewrites app calls: `System.loadLibrary` → `Natives`, `new RuntimeShader` →
+  (`emitSplit`). In methods without explicit monitors, long straight-line blocks get extra boundaries
+  so they fit into chunks. An invoke or filled-new-array stays with its move-result. A chunk holds 2,500 DEX code
+  units, about 12 KB of JVM code in most initializers. When a chunk is still over the limit (a call with 40 arguments
+  is 3 units and over 200 bytes), `ClassTranslator` translates the class again with half as many units for that
+  method, until every chunk fits (issue 1047, `wide-calls.dex`). Overloads that are both split name their chunks apart
+  (`fill$apksim$0`, `fill$1$apksim$0`): with one name the JVM ran one overload's code for both. A single oversized
+  instruction can still exceed the limit. Not done: splitting a method with monitor operations. A long block in one is
+  not cut, so it can still fail with MethodTooLargeException, and one whose chunks divide a `synchronized` block fails
+  with IllegalMonitorStateException when it runs, since a JVM method must release the locks it took (`emitSplit` groups
+  blocks without looking at locks). Both were reproduced with generated classes; no fixture covers them.
+  It also rewrites app calls: `System.loadLibrary` → `Natives`, `new RuntimeShader` →
   `TrackedRuntimeShader`, `Canvas.draw*(…Paint)` of shapes and paths → `GpuCanvas`, `RenderEffect.create*` → `GpuEffects`,
   `new RenderNode` → `GpuRenderNode`, wall-clock reads (`System.currentTimeMillis`, java.time `X.now()`,
   `Clock.system*`, `new Date()`, `Calendar.getInstance`) → `SimClock`, and Compose's `CursorAnimationState(animate)`
@@ -238,6 +256,42 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   DEX code names one of them); startup unchanged (`bench.py` interleaved on the test app from two fresh checkouts,
   warm medians 662/492/322/278 ms before against 381/281/266/262 after, the machine busy); the test app's suite
   passes (535 tests, none failed).
+- **Final fields** (`dev.apksim.dex.ArtFields`, from `ArtAccess`): code written for Android makes a final field
+  writable by clearing FINAL in `java.lang.reflect.Field`'s private `int accessFlags`. Expo does it twice: the dev
+  client's `ReactActivityDelegateWrapper.onCreate` replaces `ReactActivity.mDelegate` (issue 1048: a dev build stopped
+  there with `NoSuchFieldException: accessFlags`), and `ExpoLogBoxReflectionExtensionsKt.setProtectedDeclaredField`.
+  The JDK's Field keeps the same number in `modifiers`, which reflection's filter leaves out. App code's
+  `Class.getDeclaredField` and `getDeclaredFields` go to `ArtAccess`, one comparison for any class but Field; for Field
+  it hands out the JDK's `modifiers` Field (from `Class.getDeclaredFields0`, which does not filter) under ART's name
+  and flags. What the app writes is so what `getModifiers()` answers on that object, as on ART, and the JDK then lets
+  the instance field be set; a field cleared but not made accessible is written as ART allows it (its own access
+  only). No JVM option changes.
+  - **Static final fields.** ART 17 lets `setAccessible` alone suffice while the app targets 36 or lower, and refuses
+    from 37 on whatever the flags say, reading the field's own flags (`Field.cc ThrowIAEIfFieldIsNotOverwritable`,
+    `art_field-inl.h IsUnmodifiable`). The JDK always refuses, and answers a read or write of one whose FINAL was
+    cleared with `InternalError`. So a write ART allows goes to a copy of the Field whose accessor is the JDK's own for
+    that type with a setter of `jdk.internal.misc.Unsafe`'s; the app's object is not touched, and the first such write
+    opens `jdk.internal.misc` and `jdk.internal.reflect` to the runtime. Refused ones go to a copy with the declared
+    flags, for the JDK's `IllegalAccessException`. The JDK's own classes (named modules) stay refused.
+    **The limit:** HotSpot compiles a static final field's value into hot code as a constant, so a method compiled
+    before the write keeps the old value (a getter called 2 million times first still answered it; one compiled after
+    the write answers the new one). Apps write these at startup, before anything is hot.
+  - **Not covered:** `Executable.accessFlags` and the native pointers `Executable.artMethod` and `Field.artFieldIndex`
+    and `offset` stay `NoSuchFieldException`: nothing refuses a call for a Method's FINAL, and what reads the others
+    goes on to patch ART's own structures in memory, which do not exist here (`Field.class.getDeclaredFields()` lists
+    `accessFlags` alone). `Class` and `AccessibleObject` are passed to the JDK unchanged, so these throw it too:
+    `Class.accessFlags` (HotSpot takes a loaded class's FINAL from its own structures, so a number handed out would not
+    let anything extend the class) and the VM state ART keeps beside it (`classLoader`, `dexCache`, `status`,
+    `vtable`...), and `AccessibleObject.override`, which `setAccessible` and `isAccessible` write and read. Whether a
+    device's hidden-API policy lets an app reach those was not checked. Nor calls of `getDeclaredField` made through
+    `Method.invoke` or a method handle; a write by framework code with the app's Field; ART's refusal of a record's
+    final fields (translated records carry no `Record` attribute, so the JDK lets them be set).
+  - **Checks:** `fixture.FinalFields` in the translator fixture, run for targets 36 and 37 (Expo's sequence, every
+    primitive type, not accessible, refused, a class first initialized by the write), and `FinalFieldTest` in the test
+    app (its `-Papksim.targetSdk=37` build too). Expo's own `setProtectedDeclaredField`, from the corpus's syncup, throws before and writes the field after.
+    Bytecode changes only in the classes that call the two methods (`translate-all.java`: 57 of the test app's 34,862
+    classes, 70 of syncup's 27,429, exactly the callers). The test app's suite passes (1,034 tests, none failed).
+    ART's rules are read from its source (android17-release), not compared on a device.
 
 - What the caches leave of a launch (2026-12-12, launch.md "Apps the cache was not trained on"): with a class cache
   and load hints, three corpus apps' warm launches translate nothing on the main thread and define their 2,000-2,600

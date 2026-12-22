@@ -93,6 +93,8 @@ comment that sends you to AGENTS.md for something not in this file means these n
 - `open-work.md`: "Open work": what is left, and perf ideas measured and not kept.
 - `hwui-gpu-spike.md`: the HWUI-on-GPU spike's go/no-go (2026-12-13): replayed frames on Skia CPU, Metal and ANGLE,
   what a rebuilt `libandroid_runtime` needs, two bugs in the shipped one.
+- `external-binders.md`: `ExternalBinders`: lazy external bound-service registry, synthetic package merging,
+  per-binding delivery tokens, and `SimRunner` teardown.
 
 **Keep this file small.** A new class, option, command, measurement or fix goes into the matching
 `docs/internals/` file (and the user-facing `docs/` or `website/` page), in the style there: what it does, why,
@@ -161,13 +163,14 @@ timings): say in the PR what was checked locally (`bench.py`, `drive.py` runs).
 - **No AI attribution:** no `Co-Authored-By` trailer for Claude (or any other assistant) in commit messages, and no
   "Generated with" line in PR bodies; GitHub lists co-authors as contributors. `.claude/settings.json` turns Claude
   Code's own trailers off.
-- **Every pull request gets a thorough code review on Sonnet** (Copilot reviews are off): right after `gh pr create`,
-  run the `pr-reviewer` agent (`.claude/agents/pr-reviewer.md`, model `sonnet`) on the PR, fix its confirmed findings
-  on the branch and push, and report what it found and what was fixed or left. It is read-only and posts nothing to
-  GitHub. A `PostToolUse` hook in `.claude/settings.json` (`.claude/hooks/pr-created.py`) reminds a Claude Code
-  session after each `gh pr create`; a PR opened any other way (the app's Create PR button, the web) needs the same
-  review before it is merged. Other agents (Codex and the like) without the agent file: review the diff with the same
-  checklist, on a Sonnet-class model where you can choose.
+- **Every pull request gets a thorough code review on Sonnet 5.6** (Copilot reviews are off): right after `gh pr
+  create`, run the `pr-reviewer` agent (`.claude/agents/pr-reviewer.md`, model `claude-sonnet-5-6`: the exact id, as
+  the `sonnet` alias can mean an older one) on the PR, fix its confirmed findings on the branch and push, and report
+  what it found and what was fixed or left. It is read-only and posts nothing to GitHub. A `PostToolUse` hook in
+  `.claude/settings.json` (`.claude/hooks/pr-created.py`) reminds a Claude Code session after each `gh pr create`; a
+  PR opened any other way (the app's Create PR button, the web) needs the same review before it is merged. Other
+  agents (Codex and the like) without the agent file: review the diff with the same checklist, on Sonnet 5.6 where you
+  can choose.
 - **A fix for a user's report fixes the class, not the call that was reported:** the PR's "Siblings" section gives the
   command that lists the others of the same kind and says what became of each (fixed, or an issue number).
 

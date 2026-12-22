@@ -14,10 +14,23 @@ import java.util.Set;
  * Robolectric's own rules (ShadowWrangler.stripStackTrace): a {@code $$robo$$} frame takes its method's name, the
  * trampoline frame right after it goes, and so do reflection frames. Causes and suppressed exceptions too.
  */
-final class StackTraces {
+public final class StackTraces {
   private static final String ROBO = "$$robo$$";
+  private static final StackTraceElement VM_STACK =
+      new StackTraceElement("dalvik.system.VMStack", "getThreadStackTrace", null, -2);
 
   private StackTraces() {}
+
+  /** Adds the ART native caller that HotSpot omits when a thread captures its own stack. */
+  public static StackTraceElement[] withAndroidThreadFrame(Thread thread, StackTraceElement[] trace) {
+    if (thread != Thread.currentThread() || trace == null || trace.length == 0) return trace;
+    StackTraceElement first = trace[0];
+    if (first == null || !first.getClassName().equals("java.lang.Thread") || !first.getMethodName().equals("getStackTrace")) return trace;
+    StackTraceElement[] androidTrace = new StackTraceElement[trace.length + 1];
+    androidTrace[0] = VM_STACK;
+    System.arraycopy(trace, 0, androidTrace, 1, trace.length);
+    return androidTrace;
+  }
 
   /** Cleans {@code t} in place (as Robolectric did) and returns it. */
   static <T extends Throwable> T clean(T t) {

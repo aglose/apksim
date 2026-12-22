@@ -240,6 +240,9 @@ class NativeLoaderTest {
     assertEquals("ok", libc("traceme"))
   }
 
+  // /proc/self/stat and status, read as crash reporters do (a Mac has no /proc): Java's opens are ProcFilesTest's.
+  @Test fun aLibraryReadsItsOwnProcessInProc() = assertEquals("ok", libc("proc"))
+
   @Test fun filesAndSocketsTransferAsOnAndroid() = assertEquals("ok", libc("transfers"))
 
   // Overloaded natives bound by their long JNI names, one naming a nested class (LoaderFixture$Callback, spelled

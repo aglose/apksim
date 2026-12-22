@@ -135,7 +135,22 @@ final class Restarts {
     }
     System.err.println(line + "; launching it again");
     times.add(System.currentTimeMillis());
-    StringBuilder state = new StringBuilder();
+    String failed = relaunch(times, "");
+    System.err.println("[apksim] restart: could not launch it again: " + failed);
+  }
+
+  static String restoreId() {
+    String id = handed("restore");
+    return id != null && id.matches("[a-f0-9]{32}") ? id : null;
+  }
+
+  static String restoreTask(String id) {
+    // Explicit tests do not count towards the app's restart loop limit.
+    return relaunch(recent(), "restore=" + id + ";");
+  }
+
+  private static String relaunch(java.util.List<Long> times, String prefix) {
+    StringBuilder state = new StringBuilder(prefix);
     String slot = Storage.heldSlot();
     if (slot != null) state.append("slot=").append(slot).append(';');
     int port = Control.port();
@@ -152,8 +167,7 @@ final class Restarts {
     } catch (Throwable ignored) {
       // Restarting anyway.
     }
-    String failed = Standby.relaunch(state.toString());
-    System.err.println("[apksim] restart: could not launch it again: " + failed);
+    return Standby.relaunch(state.toString());
   }
 
   // ---------------------------------------------------------------- what a restarted launch was handed

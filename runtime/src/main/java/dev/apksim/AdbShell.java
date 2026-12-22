@@ -1174,6 +1174,7 @@ final class AdbShell {
         }
         if (what.equals("instrumentation")) {
           for (Packages.Installed p : Packages.all()) {
+            if (p.instrumentation() == null) continue;
             print("instrumentation:" + p.pkg() + "/" + p.instrumentation() + " (target=" + p.target() + ")\n");
           }
           return 0;
@@ -1305,7 +1306,7 @@ final class AdbShell {
           print("Failure [DELETE_FAILED_INTERNAL_ERROR: " + pkg + " is the app this instance runs]\n");
           return 1;
         }
-        if (LiveInstrumentation.running(which) != null) {
+        if (!LiveInstrumentation.canUninstall(which)) {
           print("Failure [DELETE_FAILED_INTERNAL_ERROR: " + which + " is running its instrumentation]\n");
           return 1;
         }

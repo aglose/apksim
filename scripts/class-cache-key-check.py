@@ -53,6 +53,12 @@ ALLOWED = {
         "dev/apksim/BeamSandbox": "the folders a beamed app's caches are in, each named by the key itself",
         "dev/apksim/Storage": "names temporary files",
     },
+    "dev/apksim/dex/ArtFields": {
+        "dev/apksim/CompatTable": "run time only: translated code's writes of final fields follow the app's target",
+    },
+    "dev/apksim/dex/TranslatorCheck": {
+        "dev/apksim/CompatTable": "the CI harness sets the target its fixture runs as",
+    },
     "dev/apksim/dex/Probes": {
         "dev/apksim/ResourceHits": "run time only: probed classes report the resources an app read (Probes.cacheKey"
                                    " keys the probed classes)",
@@ -78,8 +84,9 @@ LOADERS = {("java/lang/Class", "forName"), ("java/lang/ClassLoader", "loadClass"
            ("java/lang/ClassLoader", "getResource"), ("java/lang/ClassLoader", "getResourceAsStream"),
            ("java/lang/ClassLoader", "getResources"), ("java/lang/ClassLoader", "getSystemResource"),
            ("java/lang/ClassLoader", "getSystemResourceAsStream"), ("java/util/ServiceLoader", "load")}
-# The translator's CI harness loads the fixture classes it translated; it translates nothing for an app.
-LOADER_EXEMPT = {"dev/apksim/dex/TranslatorCheck"}
+# The translator's CI harness loads the fixture classes it translated; it translates nothing for an app. ArtFields runs
+# when translated code writes a final field, never in a translation, and names only a JDK class.
+LOADER_EXEMPT = {"dev/apksim/dex/TranslatorCheck", "dev/apksim/dex/ArtFields"}
 
 
 def java_check(jar):

@@ -94,6 +94,8 @@ expect "external storage" "$(text 'storage:')" '^storage: mounted, Download insi
 # The app is told a device's path (DevicePaths, native/devicepaths.c), not the host folder of the slot that backs it.
 expect "external storage path" "$(text 'paths:')" '^paths: /storage/emulated/0 /storage/emulated/0/Android/data/dev\.apksim\.composeapp$'
 expect "file calls in external storage" "$(text 'fileops:')" '^fileops: ok$'
+# /proc/self/stat, which startup metrics open before the first frame (issue 1057): a Mac has none, the image's is the JVM's.
+expect "/proc/self/stat at app start" "$(text 'proc:')" '^proc: own pid, started with the process$'
 expect "MediaStore before" "$(text 'media:')" '^media: none$'
 # A seed of a key a device control owns does what the control does (fontscale; the last one given wins, also after
 # Host.run's setQualifiers), and is not kept for the next launch.

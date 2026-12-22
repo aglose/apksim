@@ -6,7 +6,9 @@ import io
 import json
 import os
 import struct
+import subprocess
 import sys
+import tempfile
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -41,6 +43,7 @@ ev = [
     {"t": 2600, "cmd": ["rotate", "landscape"]},
     {"t": 2700, "cmd": ["appearance", "dark"]},
     {"t": 2800, "cmd": ["location", "1", "2"]},
+    {"t": 2850, "cmd": ["open", "example-qa://home?a=1&b=%2F'x"]},
     {"t": 2900, "ev": "touch2-down", "x": 1, "y": 2, "v": 0},
 ]
 man = {"format": "apksim-flight-recording/1", "package": "dev.example.app",
@@ -60,6 +63,29 @@ check(kinds[2] == ("text", "hix"), "characters join; a redacted one is x")
 check(kinds[3] == ("key", 4), "back is keyevent 4")
 check(kinds[4] == ("rotate", 1), "rotate")
 check(kinds[5] == ("shell", "cmd uimode night yes"), "appearance")
+
+
+def opened(filters):
+    """The `open` step run by a shell whose `am` resolves as an app with these filters: (its calls' categories, output)."""
+    am = """am() { echo "$*" >&3; case "$filters:$*" in
+  both:*|default:"start -a android.intent.action.VIEW -p "*) echo "Starting: Intent { act=android.intent.action.VIEW }";;
+  *) echo "Error: Activity not started, unable to resolve Intent { act=android.intent.action.VIEW }" >&2; return 1;; esac; }
+"""
+    with tempfile.TemporaryFile("w+") as calls:
+        r = subprocess.run(["sh", "-c", "exec 3>&%d; filters=%s; %s%s" % (calls.fileno(), filters, am, kinds[6][1])],
+                           capture_output=True, text=True, pass_fds=[calls.fileno()])
+        calls.seek(0)
+        lines = calls.read().splitlines()
+    tail = " -p dev.example.app -d example-qa://home?a=1&b=%2F'x"
+    view = "start -a android.intent.action.VIEW"
+    return [{view + " -c android.intent.category.BROWSABLE" + tail: "browser", view + tail: "plain"}.get(c, c) for c in lines], r.stdout + r.stderr
+
+
+check(opened("both")[0] == ["browser"], "open is a browser's intent where a filter takes it")
+calls, out = opened("default")
+check(calls == ["browser", "plain"] and "Error" not in out, "a link whose filter has DEFAULT alone is then a plain VIEW (issue 1046)")
+calls, out = opened("none")
+check(calls == ["browser", "plain"] and out.startswith("Error"), "a link nothing takes still reports am's error")
 check(any("location" in s for s in p.skipped) and any("two-finger" in s for s in p.skipped), "unsupported input is listed")
 check(any("network: live" in n for n in p.notes), "report says the network was live")
 check(ra.parse_properties("global/a=b\\=c\n\\!system/x=\n") == {"global/a": "b=c", "!system/x": ""}, "settings.properties")

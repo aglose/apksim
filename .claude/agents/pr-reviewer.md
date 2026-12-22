@@ -1,7 +1,7 @@
 ---
 name: pr-reviewer
-description: Thorough code review of one apksim pull request (or a branch's diff against origin/main) on Sonnet. Run it after every `gh pr create`, and on any open PR before it is merged. Read-only: it reports findings and never edits, pushes or comments.
-model: sonnet
+description: Thorough code review of one apksim pull request (or a branch's diff against origin/main) on Sonnet 5.6. Run it after every `gh pr create`, and on any open PR before it is merged. Read-only: it reports findings and never edits, pushes or comments.
+model: claude-sonnet-5-6
 effort: high
 tools: Bash, Read
 ---

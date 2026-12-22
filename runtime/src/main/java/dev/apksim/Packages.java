@@ -20,9 +20,25 @@ import org.w3c.dom.NodeList;
  * Packages installed over adb (`adb install`, `pm install`) beside the running app. One instance runs one app, so
  * what can be installed is an APK that only brings an instrumentation (a tool's on-device server, such as the Android
  * CLI's layout server), which `am instrument` then runs in this process (LiveInstrumentation). Installing the running
- * app's own APK again succeeds when it is the same file; any other app is refused with the reason.
+ * app's own APK again succeeds when it is the same file. Maestro also ships a companion APK containing the
+ * driver's dependencies. It is loaded only with the test APK, never launched as another app.
  */
-final class Packages {
+public final class Packages {
+  static final String MAESTRO = "dev.mobile.maestro";
+  static final String MAESTRO_TEST = MAESTRO + ".test";
+
+  /** AndroidJUnitRunner reads its own manifest before it parses the command line. */
+  public static android.content.pm.InstrumentationInfo instrumentationInfo(android.content.ComponentName name) {
+    Installed p = get(name.getPackageName());
+    if (p == null || !name.getClassName().equals(p.instrumentation())) return null;
+    android.content.pm.InstrumentationInfo info = new android.content.pm.InstrumentationInfo();
+    info.packageName = p.pkg();
+    info.name = p.instrumentation();
+    info.targetPackage = p.target();
+    info.sourceDir = p.apk().toString();
+    return info;
+  }
+
   /** An installed package: its APK (copied into this instance's scratch folder) and its first instrumentation. */
   record Installed(String pkg, Path apk, String instrumentation, String target) {}
 
@@ -69,7 +85,7 @@ final class Packages {
       return "Failure [INSTALL_FAILED_INTERNAL_ERROR: apksim runs one app per instance and " + pkg
           + " is running from another build; relaunch apksim with the new APK]";
     }
-    if (info[1] == null) {
+    if (info[1] == null && !pkg.equals(MAESTRO)) {
       return "Failure [INSTALL_FAILED_INTERNAL_ERROR: apksim runs one app per instance (" + running
           + "); beside it, it installs only APKs that bring an instrumentation]";
     }

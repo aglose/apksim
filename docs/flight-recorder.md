@@ -224,6 +224,8 @@ started; two-finger gestures, `location`, `push`, biometrics and the other comma
 skipped; characters left out of the recording (password fields, pasted text) are typed as `x`; `input text` drops
 characters other than letters, digits and `. , _ @ -` and a space. A drag is played as a swipe between its end
 points (`--path-steps N` cuts it into N). `scripts/replay-adb-check.py` checks the plan on a synthetic bundle.
+An opened URL is sent as `open` resolved it: a browser's intent (`BROWSABLE`), then a plain `VIEW` if no activity
+takes that.
 
 Beam sessions record `input` by default now (`apksim beam config rec input|all|off|CHANNELS`, read at the agent's
 start), so a session nobody planned to replay has something to `rec save`. An app's own launch options that name

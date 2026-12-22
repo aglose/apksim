@@ -53,6 +53,11 @@ def checks(path):
     check("a name nobody knows is -1", call("no_such_function"), MINUS_ONE)
     check("a double function is 0.0", call("no_such_double", ret=C.c_double), 0.0)
     check("a missing variable reads as NULL", C.c_void_p.from_address(lib.missing_stub(b"SL_IID_ENGINE")).value, None)
+    # Legacy native code dereferences the _ctype_ data symbol before indexing the table.
+    ctype = C.POINTER(C.c_uint8).from_address(lib.bionic_lookup(b"_ctype_"))
+    check("_ctype_ points to the ASCII class table",
+          [ctype[c + 1] for c in (-1, ord("\t"), ord(" "), ord("0"), ord("A"), ord("Z"), ord("a"), 127, 255)],
+          [0, 0x28, 0x88, 0x04, 0x41, 0x01, 0x42, 0x20, 0])
     # EGL: false, and an error that a loop until EGL_SUCCESS gets past.
     major, minor, count = C.c_int32(-7), C.c_int32(-7), C.c_int32(-7)
     check("eglInitialize is EGL_FALSE", call("eglInitialize", 0, C.byref(major), C.byref(minor)), 0)

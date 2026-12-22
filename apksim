@@ -219,6 +219,7 @@ Usage: apksim [options] APP.apk      (or a set of splits: APP.apks, APP.xapk, AP
        apksim avd install [--name N] [--device D] [--config C] APP.apk | uninstall N | list | status [N]
                                            an AVD Android Studio's Device Manager starts and stops (docs/adb-device.md)
        apksim use [X.Y.Z|latest|default]   switch this Mac to a release, older or newer (a web app's pinned version)
+       apksim maestro APP.apk FLOW.yaml   run Maestro headless with cold restarts and clearState
        apksim compat [--json] APP.apk    check compatibility without launching the app
        apksim inspect [optional|on|off]    allow a web app's network inspector, and restart the beam agent
 
@@ -241,6 +242,7 @@ Common options (each is listed with its values in the README, "Devices and launc
   --avd-wipe ID                 its last Wipe Data: the app's data is erased once per ID
   --headless, --window canvas|front|nofocus|background|minimized|hidden
                                 canvas (Mac default) waits in the menu bar. APKSIM_OWNER labels the launch.
+                                APKSIM_CANVAS_PREVIEW=local (default), 1 to share this preview, 0 for none.
                                 With --instrument, type --window MODE to watch the tests.
   --float-on-top                keep the Mac window above other apps' windows (Window > Float on Top)
   --network record|replay FILE, --network-profile offline|3g|lossy
@@ -367,6 +369,7 @@ EOF
     [[ -x "$ROOT/work/runtime/apksim-shell" ]] || { echo "apksim os: work/runtime/apksim-shell is missing (scripts/build-native.sh)" >&2; exit 2; }
     [[ $# -gt 0 ]] || { echo "usage: apksim os [--control PORT|auto] [--theme light|dark] [--wallpaper IMAGE] [--nav gestures|buttons] [--weather off|LAT,LON] APP.apk [APP.apk...]" >&2; exit 2; }
     exec "$ROOT/work/runtime/apksim-shell" --root "$ROOT" --cache "$STATE/cache/shell" "$@" ;;
+  maestro) refuse_engine "$@"; shift; exec python3 "$ROOT/scripts/maestro.py" "$@" ;;
   # An MCP server over stdio so AI agents can drive instances (docs/mcp.md): a stdlib Python script.
   mcp) refuse_engine "$@"; shift; exec python3 "$ROOT/scripts/mcp.py" --apksim "$ROOT/apksim" "$@" ;;
   # Device skins (docs/skins.md): the local store and its commands, on a plain JVM like serve.
@@ -1064,6 +1067,8 @@ elif [[ -z "$OWNER" ]]; then
 fi
 OWNER=${OWNER//[[:cntrl:]]/ }
 EXTRA+=("-Dapksim.owner=${OWNER:0:64}")
+# Always pass the preview policy, even on a warm hand-off from a caller with a different setting.
+EXTRA+=("-Dapksim.canvasPreview=${APKSIM_CANVAS_PREVIEW:-local}")
 # A test run is headless; a --window typed on the command line (not APKSIM_WINDOW or a saved option) shows its screen in a
 # window that only watches (TestRecorder's frames; issue 881, docs/instrumentation-tests.md).
 [[ -n "${TEST_RUN:-}" && -n "$TYPED_WINDOW" && -n "${WINDOW_MODE:-}" ]] && EXTRA+=("-Dapksim.testWindow=$WINDOW_MODE")
@@ -1142,7 +1147,7 @@ if [[ -n "$STANDBY_ON" && -x "$CLIENT" && -z "${APKSIM_NOCACHE:-}" && -z "${APKS
       -Dapksim.trace=*) [[ "${e#*=}" == "$STATE"/* ]] || { WARM_OK=""; COLD_OPT="$e (outside the state folder)"; } ;;
       -Dapksim.trace.*) ;;
       -Dapksim.replay.out=*) [[ "${e#*=}" == "$STATE"/* ]] || { WARM_OK=""; COLD_OPT="$e (outside the state folder)"; } ;;  # a standby's sandbox writes only under STATE
-      -Dapksim.biometricsEnrolled=*|-Dapksim.biometricsAutoMatch=*|-Dapksim.softKeyboard=*|-Dapksim.statusBar=*|-Dapksim.navBar=*|-Dapksim.windowX=*|-Dapksim.window=*|-Dapksim.owner=*|-Dapksim.floatOnTop=*|-Dapksim.headless=*|-Dapksim.fresh=*|-Dapksim.relaunch=*|-Dapksim.restart=*|-Dapksim.logcat=*|-Dapksim.noAutofill=*|-Dapksim.dataSlots=*) ;;
+      -Dapksim.biometricsEnrolled=*|-Dapksim.biometricsAutoMatch=*|-Dapksim.softKeyboard=*|-Dapksim.statusBar=*|-Dapksim.navBar=*|-Dapksim.windowX=*|-Dapksim.window=*|-Dapksim.owner=*|-Dapksim.canvasPreview=*|-Dapksim.floatOnTop=*|-Dapksim.headless=*|-Dapksim.fresh=*|-Dapksim.relaunch=*|-Dapksim.restart=*|-Dapksim.logcat=*|-Dapksim.noAutofill=*|-Dapksim.dataSlots=*) ;;
       -Dapksim.timing=*|-Dapksim.noBoost=*|-Dapksim.profile=*|-Dapksim.profile.*|-Dapksim.jfr=*|-Dapksim.quiet=*|-Dapksim.traceExit=*|-Dapksim.crashes=*|-Dapksim.crashTest.*|-Dapksim.providerFailures=*) ;;
       # Not java.net.preferIPv4Stack: the JDK reads it once at JVM start, so a standby would ignore it (a beamed
       # instance's own `=true` is its standby's, from the beam profile below, when that JVM starts).
@@ -1405,6 +1410,7 @@ ${BEAM_LB_RULES}(deny network-outbound (remote unix-socket))
 (allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\") (path-literal \"/private/var/run/syslog\")))
 (deny signal)
 (allow signal (target self))
+(deny file-read* (regex #\"/dev[.]apksim[.]canvas[.]2$\"))
 (deny mach-lookup (global-name \"com.apple.pasteboard.1\"))"
     EXTRA+=("-Djava.net.preferIPv4Stack=true")
     # Its crash report where it may write (its scratch), for the agent to summarise (Session.beamHsErr).

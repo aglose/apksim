@@ -540,15 +540,39 @@ public final class LocalSockets {
   /**
    * Robolectric's ShadowOs intercepts Os.lseek before it reaches libcore.io.Linux and records the offset in an
    * in-memory map without moving the real descriptor. Replace it so Os.lseek moves the actual file descriptor while
-   * keeping ShadowOs.sysconf behavior intact.
+   * keeping the values a test gave ShadowOs.setSysconfValue; without one, sysconf answers what a device's does for the
+   * names an app reads /proc or sizes thread pools and caches with. Native code's are bionic.c's (s_sysconf).
    */
   @Implements(android.system.Os.class)
   public static class ShadowSimOs {
     @Implementation
     protected static long sysconf(int name) {
-      return org.robolectric.util.ReflectionHelpers.callStaticMethod(
+      long set = org.robolectric.util.ReflectionHelpers.callStaticMethod(
           org.robolectric.shadows.ShadowOs.class, "sysconf",
           org.robolectric.util.ReflectionHelpers.ClassParameter.from(int.class, name));
+      if (set != -1) return set;
+      // Robolectric knows none, and -1 for the clock ticks of /proc/self/stat or the page size of statm turns a sum negative.
+      if (name == OsConstants._SC_CLK_TCK) return 100;
+      if (name == OsConstants._SC_PAGESIZE || name == OsConstants._SC_PAGE_SIZE) return hostPage();
+      if (name == OsConstants._SC_NPROCESSORS_CONF || name == OsConstants._SC_NPROCESSORS_ONLN) {
+        return Runtime.getRuntime().availableProcessors();
+      }
+      // The memory getMemoryInfo and /proc/meminfo tell of.
+      if (name == OsConstants._SC_PHYS_PAGES) return ShadowSimActivityManager.memory()[0] / hostPage();
+      if (name == OsConstants._SC_AVPHYS_PAGES) return ShadowSimActivityManager.memory()[2] / hostPage();
+      return set;
+    }
+
+    /** The size the JVM maps memory in, the host's: 16 KB on Apple Silicon. */
+    private static long hostPage() {
+      try {
+        Class<?> unsafe = Class.forName("sun.misc.Unsafe");
+        java.lang.reflect.Field f = unsafe.getDeclaredField("theUnsafe");
+        f.setAccessible(true);
+        return (int) unsafe.getMethod("pageSize").invoke(f.get(null));
+      } catch (ReflectiveOperationException e) {
+        return 4096;
+      }
     }
 
     @Implementation

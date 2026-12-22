@@ -25,7 +25,7 @@ final class AppInfo {
     }
   }
 
-  private record ParsedManifest(Path apk, Path manifestFile, String pkg, String applicationName,
+  private record ParsedManifest(Path apk, Path manifestFile, String pkg, String applicationName, String process,
       String appComponentFactory, int minSdk, int targetSdk, List<ReceiverSpec> receivers) {}
 
   private AppInfo() {}
@@ -70,6 +70,12 @@ final class AppInfo {
     @Override
     public String getApplicationName() {
       return pm.applicationName;
+    }
+
+    /** The application's android:process as written (":name" too), or the package. */
+    @Override
+    public String getProcessName() {
+      return pm.process != null ? pm.process : pm.pkg;
     }
 
     @Override
@@ -149,6 +155,7 @@ final class AppInfo {
     String[] pkgRef = {""};
     String[] appNameRef = {null};
     String[] appFactoryRef = {null};
+    String[] processRef = {null};
     int[] targetSdk = {0};
     int[] minSdk = {0};
     boolean[] seenUsesSdk = {false};
@@ -182,6 +189,8 @@ final class AppInfo {
           case "application" -> {
             String f = attrs.get(NS + "appComponentFactory");
             String n = attrs.get(NS + "name");
+            String p = attrs.get(NS + "process");
+            if (p != null && !p.isEmpty()) processRef[0] = p;
             if (f != null && !f.isEmpty()) appFactoryRef[0] = fullName(pkgRef[0], f);
             if (n != null && !n.isEmpty()) appNameRef[0] = fullName(pkgRef[0], n);
             addSeed(seeds, pkgRef[0], f);
@@ -253,8 +262,8 @@ final class AppInfo {
       }
     });
 
-    parsed = new ParsedManifest(apk, manifest, pkgRef[0], appNameRef[0], appFactoryRef[0], minSdk[0], targetSdk[0],
-        List.copyOf(receivers));
+    parsed = new ParsedManifest(apk, manifest, pkgRef[0], appNameRef[0], processRef[0], appFactoryRef[0], minSdk[0],
+        targetSdk[0], List.copyOf(receivers));
 
     if (needWrite && xml != null) {
       // Written beside it and renamed: processes started together (instrument.py --isolate) read it while others write.

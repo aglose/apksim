@@ -1409,7 +1409,8 @@ public final class TestActivities {
     // (BoundServices), anything else as Robolectric does.
     @Override
     protected boolean bindService(Intent intent, android.content.ServiceConnection connection, int flags) {
-      if (bindHere(intent, flags, null, connection)) return true;
+      int here = bindHere(intent, flags, null, connection);
+      if (here != ExternalBinders.NOT_HANDLED) return here == ExternalBinders.BOUND;
       if (!setUpByTest(intent) && !resolves(intent, connection)) return false;
       refused.remove(connection);
       return super.bindService(intent, connection, flags);
@@ -1417,7 +1418,8 @@ public final class TestActivities {
 
     @Override
     protected boolean bindService(Intent intent, int flags, java.util.concurrent.Executor executor, android.content.ServiceConnection connection) {
-      if (bindHere(intent, flags, executor, connection)) return true;
+      int here = bindHere(intent, flags, executor, connection);
+      if (here != ExternalBinders.NOT_HANDLED) return here == ExternalBinders.BOUND;
       if (!setUpByTest(intent) && !resolves(intent, connection)) return false;
       refused.remove(connection);
       return super.bindService(intent, flags, executor, connection);
@@ -1430,7 +1432,8 @@ public final class TestActivities {
       boolean wasRefused = refused.remove(connection);
       // (Both: one connection may be bound to a service here and to another app's.)
       boolean remote = RemoteServices.unbind(connection);
-      if (!BoundServices.of(RuntimeEnvironment.getApplication()).unbind(connection) && !remote) {
+      boolean external = ExternalBinders.unbind(connection);
+      if (!BoundServices.of(RuntimeEnvironment.getApplication()).unbind(connection) && !remote && !external) {
         List<android.content.ServiceConnection> robolectric = ReflectionHelpers.getField(this, "boundServiceConnections");
         if (wasRefused && !robolectric.contains(connection)) return;  // its binds returned false: nothing to call back
         super.unbindService(connection);
@@ -1452,17 +1455,24 @@ public final class TestActivities {
           || getUnbindableActions().contains(intent.getAction()) || unbindable.contains(intent.getComponent());
     }
 
-    private boolean bindHere(Intent intent, int flags, java.util.concurrent.Executor executor, android.content.ServiceConnection connection) {
+    private int bindHere(Intent intent, int flags, java.util.concurrent.Executor executor, android.content.ServiceConnection connection) {
       // What a test set up through ShadowApplication stays Robolectric's.
-      if (setUpByTest(intent)) return false;
+      if (setUpByTest(intent)) return ExternalBinders.NOT_HANDLED;
       if (!BoundServices.of(RuntimeEnvironment.getApplication()).bind(intent, flags, executor, connection)
-          && !RemoteServices.bind(intent, flags, executor, connection)) return false;  // (another app's, under `apksim os`)
+          && !RemoteServices.bind(intent, flags, executor, connection)) {
+        int ext = ExternalBinders.bind(intent, executor, connection);
+        if (ext == ExternalBinders.REFUSED) {
+          refused.add(connection);
+          return ExternalBinders.REFUSED;
+        }
+        if (ext == ExternalBinders.NOT_HANDLED) return ExternalBinders.NOT_HANDLED;
+      }
       refused.remove(connection);
       List<android.content.ServiceConnection> bound = ReflectionHelpers.getField(this, "boundServiceConnections");
       List<android.content.ServiceConnection> unbound = ReflectionHelpers.getField(this, "unboundServiceConnections");
       bound.add(connection);
       unbound.remove(connection);
-      return true;
+      return ExternalBinders.BOUND;
     }
 
     @Implementation

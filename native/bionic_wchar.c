@@ -281,6 +281,25 @@ BYTE(isalnum, ALNUM(c)) BYTE(isalpha, UPPER(c) || LOWER(c)) BYTE(isblank, c == '
 BYTE(iscntrl, (unsigned)c < 32 || c == 127) BYTE(isdigit, DIGIT(c)) BYTE(isgraph, GRAPH(c)) BYTE(islower, LOWER(c))
 BYTE(isprint, (unsigned)c - 32 < 95) BYTE(ispunct, GRAPH(c) && !ALNUM(c)) BYTE(isspace, c == ' ' || (unsigned)c - 9 < 5)
 BYTE(isupper, UPPER(c)) BYTE(isxdigit, DIGIT(c) || ((unsigned)c | 32) - 'a' < 6)
+
+// ELF consumers load the pointer stored in _ctype_, then index its table with c + 1.
+static char ctype_table[257];
+static const char *ctype_pointer = ctype_table;
+static pthread_once_t ctype_once = PTHREAD_ONCE_INIT;
+static void init_ctype(void) {
+  for (int c = 0; c < 128; c++) {
+    unsigned flags = 0;
+    if (a_isupper(c)) flags |= 0x01;
+    if (a_islower(c)) flags |= 0x02;
+    if (a_isdigit(c)) flags |= 0x04;
+    else if (a_isxdigit(c)) flags |= 0x40;
+    if (a_isspace(c)) flags |= 0x08;
+    if (a_ispunct(c)) flags |= 0x10;
+    if (a_iscntrl(c)) flags |= 0x20;
+    if (c == ' ') flags |= 0x80;
+    ctype_table[c + 1] = (char)flags;
+  }
+}
 BYTE(tolower, UPPER(c) ? c + 32 : c) BYTE(toupper, LOWER(c) ? c - 32 : c)
 
 #define WIDE(T, name) \
@@ -350,6 +369,10 @@ static size_t a_mb_cur_max(void) { return 4; }
 typedef struct { const char *name; void *fn; } Entry;
 #define E(a, b) {a, (void *)b}
 void *wchar_lookup(const char *name) {
+  if (!strcmp(name, "_ctype_")) {
+    pthread_once(&ctype_once, init_ctype);
+    return &ctype_pointer;
+  }
   static const Entry table[] = {
       E("mbsinit", a_mbsinit), E("mbrtowc", a_mbrtowc), E("mbrlen", a_mbrlen), E("wcrtomb", a_wcrtomb),
       E("mbsrtowcs", a_mbsrtowcs), E("mbsnrtowcs", a_mbsnrtowcs), E("wcsrtombs", a_wcsrtombs), E("wcsnrtombs", a_wcsnrtombs),

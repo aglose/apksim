@@ -125,10 +125,15 @@ public final class Checks {
     } catch (ReflectiveOperationException | RuntimeException e) {
       out.append("Reflect threw ").append(e).append('\n');
     }
+    try {
+      FinalFields.run(out);
+    } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+      out.append("FinalFields threw ").append(e).append('\n');
+    }
     return out.toString();
   }
 
-  private static void expect(StringBuilder out, String what, Object want, Object got) {
+  static void expect(StringBuilder out, String what, Object want, Object got) {
     if (!java.util.Objects.equals(want, got)) out.append(what).append(": expected ").append(want).append(", got ").append(got).append('\n');
   }
 }

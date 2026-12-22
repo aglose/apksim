@@ -163,7 +163,8 @@ final class Instrument {
       // JUnit's Parameterized would run outside the test environment: each parameter set runs as a SimRunner child.
       RunWith with = c.getAnnotation(RunWith.class);
       // (An @Ignore'd class stays on JUnit's path, which reports it ignored without building it or its parameters.)
-      if (with != null && with.value() == org.junit.runners.Parameterized.class && !c.isAnnotationPresent(org.junit.Ignore.class)) {
+      boolean ignored = c.isAnnotationPresent(org.junit.Ignore.class);
+      if (with != null && with.value() == org.junit.runners.Parameterized.class && !ignored) {
         try {
           runners.add(new SimParameterized(c));
         } catch (org.junit.internal.AssumptionViolatedException a) {
@@ -174,7 +175,7 @@ final class Instrument {
         }
         continue;
       }
-      runners.add(with != null ? Request.aClass(c).getRunner() : new SimRunner(c));
+      runners.add(with != null || ignored ? Request.aClass(c).getRunner() : new SimRunner(c));
     }
     return runners;
   }

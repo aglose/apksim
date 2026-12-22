@@ -382,7 +382,7 @@ final class DeviceControls {
           System.err.println("[apksim] sign-in cancelled");
         } else {
           String[] r = new String[1];
-          Crashes.app((Runnable) () -> r[0] = open(back));
+          Crashes.app((Runnable) () -> r[0] = open(back, browserLink(app, back)));
           System.err.println("[apksim] sign-in redirect delivered: " + r[0]);
         }
       }
@@ -956,9 +956,9 @@ final class DeviceControls {
         return rotate(turn, before);
       }
       case "open" -> {
-        // open URL: a deep link into the app, as a link tapped elsewhere would deliver it.
+        // open URL: a deep link into the app, as a link tapped elsewhere or `am start -a VIEW -d URL` would deliver it.
         if (a.length < 2) return "usage: open URL";
-        return open(a[1]);
+        return open(a[1], link(app, a[1]));
       }
       default -> {
         return null;
@@ -1194,18 +1194,43 @@ final class DeviceControls {
     }
   }
 
-  private String open(String url) {
-    Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url))
-        .addCategory(Intent.CATEGORY_BROWSABLE)
-        .setPackage(app.getPackageName())
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-    List<ResolveInfo> handlers = app.getPackageManager().queryIntentActivities(intent, 0);
-    if (handlers.isEmpty()) return "no activity in " + app.getPackageName() + " handles " + url;
+  /**
+   * The intent that opens `url` in the app, its component set (an alias stays the alias), or null when no activity's
+   * filter takes the link. As a browser sends it first ({@link #browserLink}); a link no BROWSABLE filter takes is
+   * then the plain VIEW intent of `am start -a VIEW -d URL`, for one a filter keeps from web pages (test automation's
+   * and other apps' links: issue 1046). For that one the filter must have DEFAULT, without which a device starts no
+   * implicit intent; the browser's is not held to it, so that a link opens as it did before.
+   */
+  static Intent link(Application app, String url) {
+    Intent browser = browserLink(app, url);
+    if (browser != null) return browser;
+    Intent plain = new Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(app.getPackageName());
+    // Asked with the category, not MATCH_DEFAULT_ONLY: Robolectric tests that flag on an activity's first matching
+    // filter alone, and a later one of the same activity may have it.
+    return resolved(app, plain, new Intent(plain).addCategory(Intent.CATEGORY_DEFAULT));
+  }
+
+  /** The intent of a link clicked in a browser (VIEW, BROWSABLE), or null when no activity of the app takes it. */
+  private static Intent browserLink(Application app, String url) {
+    Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(app.getPackageName());
+    return resolved(app, intent, intent);
+  }
+
+  /** `intent` for the activity that takes `query`, or null. */
+  private static Intent resolved(Application app, Intent intent, Intent query) {
+    ResolveInfo r = app.getPackageManager().resolveActivity(query, 0);
+    if (r == null || r.activityInfo == null) return null;
+    return intent.setComponent(new android.content.ComponentName(app.getPackageName(), r.activityInfo.name));
+  }
+
+  private String open(String url, Intent intent) {
+    if (intent == null) return "no activity in " + app.getPackageName() + " handles " + url;
+    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
     ActivityController<? extends Activity> top = stack.peek();
     if (hiddenBy != null) show();
     if (top != null) top.get().startActivity(intent);
     else app.startActivity(intent);
-    return "opening in " + handlers.get(0).activityInfo.name;
+    return "opening in " + intent.getComponent().getClassName();
   }
 
   /**

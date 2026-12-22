@@ -157,6 +157,37 @@ cache's written pages as `mapped file`).
 
 ## A self-hosted Mac
 
+### One reviewed pull request job
+
+For an occasional Mac, leave `STARTUP_GATE_RUNNER` unset. Review the exact head commit's diff against `main`,
+including the workflow. GitHub runs the workflow and checks out the merge of that head with the base for the
+PR event. The reservation below is the operator's approval to run one job on the Mac. It is separate from
+GitHub's workflow approvals and PR reviews.
+
+1. Start a [just-in-time runner](https://docs.github.com/en/rest/actions/self-hosted-runners#generate-configuration-for-a-just-in-time-runner-for-a-repository)
+   in a fresh VM with a unique label and the hook described below.
+2. Once it is listening, set one repository variable to that label (plain text). Use
+   `MAC_STARTUP_GATE_<head SHA>_<run>_<attempt>` for `startup-gate` or `MAC_NATIVE_<head SHA>_<run>_<attempt>`
+   for `mac-native`. Use the full PR head SHA. For the first attempt, use `NEW_1` after the SHA and set the
+   variable **before opening the PR or pushing the reviewed update**. GitHub can route `startup-gate` within
+   seconds. For a retry, use the numeric workflow run ID and next attempt number before requesting the rerun.
+3. Delete the variable when the job starts or the reservation expires. The normal path filters can skip the job.
+   Discard the VM after one job. If the runner disappears, remove the variable, cancel any run still waiting for
+   that runner and rerun the job on GitHub.
+
+The first attempt has no run ID when reserved. While the variable exists, another first attempt at the same
+head SHA can match it, including a reopened PR. A stale variable can leave a job waiting for a runner that
+has already gone away. A new SHA or a different attempt needs its own reservation.
+
+Only same-repository pull requests qualify. Because a PR can change the routing, install a trusted job-started
+hook outside the checkout. Before any step, check the PR event, both repositories, head and base branches,
+workflow, job, head SHA, attempt and expiry against the local approval. For retries also pin the run ID.
+Reject mismatches by stopping the worker as in `scripts/runner-job-started.sh`. That script alone is for the
+persistent setting and does not check an individual approval. Keep the host's files, credentials and clipboard
+out of the guest.
+
+### Persistent runner
+
 GitHub's `macos-15` runners are sometimes all taken, and the job then waits for one, for an hour or more. The
 repository variable `STARTUP_GATE_RUNNER` sends the job to a self-hosted Apple Silicon Mac instead:
 

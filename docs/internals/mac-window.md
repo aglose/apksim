@@ -5,13 +5,27 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 
 ## Simulator features (Mac window)
 `--window canvas` (default) stays an accessory app with its window ordered out. The first instance hosts one
-NSStatusItem (stack icon and count) in `native/canvas.m`. Other instances join over a session-local CFMessagePort,
-with a random return port for show and hide. No control port, extra process, polling or surface copies. Losing
-a return port drops that row. Losing the menu's port makes the survivors register again, one hosting. If registration
-keeps failing, a window gets a menu of its own. An instance that finds the host busy retries without creating a competing menu.
-The service is local to the login session and unauthenticated. A label, APK title, PID and pending bit
-reach the host, never control ports, sheet contents or answers. Only choosing a row asks for activation. It restores the window's
-native menus and hides the other canvas windows. The close button puts it back, Cmd+Q quits. Attaching a sheet orders its hidden parent in.
+NSStatusItem (stack icon and count) and a transient NSPopover in `native/canvas.m`. Each CanvasRow is one
+button. Show brings that instance forward with its native menus and parks the others. Hide parks just that one,
+Hide All parks every window. A parked app keeps running. The window delegate and `applyWindowMode` report
+changes (including minimization, app hide and scripted changes), as does a title change on resize or rotation.
+Other instances join over a session-local CFMessagePort with a random return port. Losing a return port drops that
+row. Losing the menu's port makes the survivors register again, one hosting. If registration keeps failing, a window
+gets a menu of its own. An instance that finds the host busy retries without creating a competing menu.
+
+The v2 service has its own random name in a user-only file in the Darwin user temporary directory. The beam profile
+denies reading it. This keeps frames off the old public label service. It does not authenticate the host against
+other processes running as the same user. A process under the same account could pose as the host. By default (`local`)
+only the host samples its own display. A peer gaining the menu can then preview itself. Only
+`APKSIM_CANVAS_PREVIEW=1` on the sending instance allows it to advertise a remote preview and answer Sample.
+Neither a direct request nor opting in on the host can change another instance's policy. Shared frames do not
+require Screen Recording permission. Setting 0 leaves the frame callback nil, disabling even local previews. Older builds form a separate menu. A launch sends its owner, title,
+PID, visibility and pending bit. Only while open, a common-mode timer samples visible rows every 200 ms, asking
+for changes since the last commit seen. Each instance scales the current BGRA IOSurface directly with vImage
+to at most 248 × 304 pixels. No work on the frame path, control port, disk images, window capture, system overlays
+or sheets. Both sample and reply are one-way with zero send timeout. A dropped frame can retry next tick.
+Closing the popover invalidates the timer and drops the views and images. Only choosing Show requests activation.
+The close button or Window > Return to Canvas (Cmd+W) puts it back. Cmd+Q quits. Attaching a sheet orders its hidden parent in.
 `presentCanvasSheets` queues questions and file panels until the window is shown. The menu icon and
 the row flag the wait, including across host death, and a control reply clears it without a window. `--headless`, explicit standalone modes and `apksim os` stay separate.
 The launch label (`APKSIM_OWNER`, launch.md) is also the window subtitle. This identifies the caller at launch,

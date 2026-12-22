@@ -253,6 +253,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     `isspace(0xa0)` are true for a byte, in "C" its `towupper` and `wcwidth` know ASCII only; `strcoll`, `glob` and `strftime`
     sort and name days in the user's language. Byte classes are ASCII here, wide ones Unicode's, the order `strcmp`'s, the
     names English, and the `*_l` functions ignore their locale, as bionic's do (glibc's crash on `LC_GLOBAL_LOCALE`).
+    The legacy ELF data symbol `_ctype_` stores a pointer to the byte classification table. An older GNU C++ runtime
+    dereferences that symbol during stream parsing. `native-stubs-check.py` reads it the same way and checks the masks.
     `MB_CUR_MAX` is 4. Not done: `%ls` and `%s` of the wide formats on Linux.
   - *Static mutex initialisers on x86_64 Linux*: `PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP` has the type in glibc's lock
     word, so the first lock waited for ever. `host_mutex` (`bionic_linux.c`) moves it to where glibc has it.

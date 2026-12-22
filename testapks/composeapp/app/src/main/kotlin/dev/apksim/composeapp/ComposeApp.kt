@@ -34,6 +34,7 @@ open class ComposeApp : Application() {
   override fun attachBaseContext(base: android.content.Context) {
     super.attachBaseContext(base)
     brightnessAtAttach = try { Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS) } catch (e: Settings.SettingNotFoundException) { null }
+    statAtAttach = readProc("stat")
     if (System.getProperty(CRASH_IN_ATTACH).toBoolean()) throw IllegalStateException("thrown in attachBaseContext")
   }
 
@@ -170,6 +171,13 @@ open class ComposeApp : Application() {
     @Volatile var animScaleAtCreate: Float? = null
     /** A setting every device has, in attachBaseContext (DeviceDefaultsTest); null if there was none. */
     @Volatile var brightnessAtAttach: Int? = null
+    private fun readProc(name: String): String? =
+      try { java.io.RandomAccessFile(java.io.File("/proc/self/$name"), "r").use { it.readLine() } } catch (e: java.io.IOException) { null }
+    /** /proc/self/stat and cmdline in this class's static initializer, before there is an Application (ProcFilesTest). */
+    val statAtClassInit: String? = readProc("stat")
+    val cmdlineAtClassInit: String? = readProc("cmdline")
+    /** /proc/self/stat in attachBaseContext, as a startup metrics library opens it (ProcFilesTest); null if it could not. */
+    @Volatile var statAtAttach: String? = null
     /** [describeUi] in onCreate. */
     @Volatile var uiAtCreate: String? = null
 

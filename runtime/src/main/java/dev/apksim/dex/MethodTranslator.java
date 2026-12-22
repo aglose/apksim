@@ -42,13 +42,17 @@ final class MethodTranslator implements Opcodes {
   private static final int L_OBJECTS = 4;
   private static final int L_BLOCK = 5;
   private static final int L_TMP = 6;
-  private static final int CHUNK_UNITS = 2500; // Dalvik code units per chunk; well under 64 KB of JVM code.
-  private static final String CHUNK_DESC = "([I[J[F[D[Ljava/lang/Object;I)I";
+  // Dalvik code units per chunk, usually well under 64 KB of JVM code; ClassTranslator retries with fewer when it is not.
+  static final int CHUNK_UNITS = 2500;
+  static final String CHUNK_MARK = "$apksim$"; // A chunk's name: chunkBase, this, its number.
+  static final String CHUNK_DESC = "([I[J[F[D[Ljava/lang/Object;I)I";
 
   private final DexFile dex;
   private MethodVisitor mv;
   private final ClassVisitor splitInto; // Non-null if this method exceeds the JVM's size limit.
   private final String methodName;
+  private String chunkBase;
+  private int chunkUnits = CHUNK_UNITS;
   private boolean inChunk;
   private final Predicate<String> isInterface;
   private final Hierarchy hierarchy;
@@ -147,6 +151,12 @@ final class MethodTranslator implements Opcodes {
   private int covMethod;
   private boolean covIface;
   private Map<Integer, Integer> covLines; // source line -> slot, for this method
+
+  /** For a split method: what its chunks are named after (unique in the class) and the code units each may hold. */
+  void chunks(String base, int units) {
+    chunkBase = base;
+    chunkUnits = units;
+  }
 
   /** Where an interface this method's super calls need as a direct superinterface of the class is reported. */
   void superInterfaces(java.util.function.Consumer<String> sink) {
@@ -683,8 +693,10 @@ final class MethodTranslator implements Opcodes {
   private void buildBlocks() {
     BitSet leaders = new BitSet(count + 1);
     leaders.set(0);
+    boolean hasMonitor = false;
     for (int i = 0; i < count; i++) {
       int o = op[i];
+      if (o == 0x1d || o == 0x1e) hasMonitor = true;
       if (isGoto(o)) {
         leaders.set(insnAt(a[i]));
         leaders.set(i + 1);
@@ -706,6 +718,18 @@ final class MethodTranslator implements Opcodes {
         leaders.set(at);
         // A split method resumes after a handler's move-exception, possibly from another chunk.
         if (op[at] == 0x0d) leaders.set(at + 1);
+      }
+    }
+    // A single straight-line block can exceed the JVM limit. Keep move-result with its producer
+    // and avoid adding boundaries inside explicit monitor regions (locks cannot span JVM calls).
+    if (splitInto != null && !hasMonitor) {
+      int start = 0;
+      for (int i = 1; i < count; i++) {
+        if (leaders.get(i)) start = i;
+        else if (addr[i] - addr[start] >= chunkUnits && (op[i] < 0x0a || op[i] > 0x0d)) {
+          leaders.set(i);
+          start = i;
+        }
       }
     }
     blockOf = new int[count + 1];
@@ -1801,7 +1825,7 @@ final class MethodTranslator implements Opcodes {
     int units = 0;
     for (int bl = 0; bl < blockCount; bl++) {
       int size = addr[blockStart[bl + 1]] - addr[blockStart[bl]];
-      if (units > 0 && units + size > CHUNK_UNITS) {
+      if (units > 0 && units + size > chunkUnits) {
         chunks.add(new int[] {first, bl});
         first = bl;
         units = 0;
@@ -1814,8 +1838,7 @@ final class MethodTranslator implements Opcodes {
   }
 
   private String chunkName(int c) {
-    String base = methodName.replace('<', '_').replace('>', '_');
-    return base + "$apksim$" + c;
+    return chunkBase + CHUNK_MARK + c;
   }
 
   private void emitDriver(List<int[]> chunks) {
@@ -2367,7 +2390,21 @@ final class MethodTranslator implements Opcodes {
       case 0x1c: {
         String dt = dex.type(rb);
         if (refSink != null && dt.charAt(0) == 'L') refSink.accept(dt.substring(1, dt.length() - 1));
-        mv.visitLdcInsn(Type.getType(dt));
+        // A JVM class constant names a reference type. Primitive literals use the wrapper's TYPE field.
+        String wrapper = switch (dt) {
+          case "Z" -> "Boolean";
+          case "B" -> "Byte";
+          case "C" -> "Character";
+          case "S" -> "Short";
+          case "I" -> "Integer";
+          case "J" -> "Long";
+          case "F" -> "Float";
+          case "D" -> "Double";
+          case "V" -> "Void";
+          default -> null;
+        };
+        if (wrapper == null) mv.visitLdcInsn(Type.getType(dt));
+        else mv.visitFieldInsn(GETSTATIC, "java/lang/" + wrapper, "TYPE", "Ljava/lang/Class;");
         store(s, i, ra, K_OBJ, false);
         return;
       }
@@ -3128,6 +3165,14 @@ final class MethodTranslator implements Opcodes {
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/TestActivities", "sleep", m.descriptor(), false);
       return;
     }
+    if ((opcode == INVOKEVIRTUAL || opcode == INVOKESPECIAL) && "java/lang/Thread".equals(ownerName)
+        && "getStackTrace".equals(m.name()) && "()[Ljava/lang/StackTraceElement;".equals(m.descriptor())) {
+      mv.visitInsn(DUP);
+      mv.visitMethodInsn(opcode, ownerName, m.name(), m.descriptor(), false);
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/StackTraces", "withAndroidThreadFrame",
+          "(Ljava/lang/Thread;[Ljava/lang/StackTraceElement;)[Ljava/lang/StackTraceElement;", false);
+      return;
+    }
     if (opcode == INVOKESTATIC && "java/lang/System".equals(ownerName) && "exit".equals(m.name()) && "(I)V".equals(m.descriptor())) {
       // The app ending its process: said in the log with the caller, and the code reaches a warm client (dev.apksim.Exits).
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/Exits", "systemExit", "(I)V", false);
@@ -3244,6 +3289,13 @@ final class MethodTranslator implements Opcodes {
       // APK's DEX files onto the app's path (AppLoader) for a VM before 2.1; other code (e.g. Objenesis/Mockito) keeps
       // HotSpot values.
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/AppProperties", "getProperty", m.descriptor(), false);
+      return;
+    }
+    if (opcode == INVOKEVIRTUAL && "java/lang/Class".equals(ownerName)
+        && ("getDeclaredField".equals(m.name()) || "getDeclaredFields".equals(m.name()))) {
+      // java.lang.reflect.Field's own accessFlags, which code written for ART clears FINAL in (ArtFields).
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/dex/ArtAccess", m.name(),
+          "(Ljava/lang/Class;" + m.descriptor().substring(1), false);
       return;
     }
     if (opcode == INVOKEVIRTUAL && "java/lang/Runtime".equals(ownerName) && ("loadLibrary".equals(m.name()) || "load".equals(m.name()))) {

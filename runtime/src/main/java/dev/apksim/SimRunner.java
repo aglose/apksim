@@ -335,7 +335,7 @@ public class SimRunner extends RobolectricTestRunner {
       if (TestActivities.testRun()) SystemLimits.testStarting(testName);
       // SystemClock's shadow reads it; super publishes it again.
       org.robolectric.config.ConfigurationRegistry.instance = new org.robolectric.config.ConfigurationRegistry(config.map());
-      ShadowSimProcess.starting();
+      ShadowSimProcess.starting(manifest);
       Device.configured = false;
       DeviceSettings.seed();
       try {
@@ -483,6 +483,7 @@ public class SimRunner extends RobolectricTestRunner {
       if (isLoaded(loader, "dev.apksim.net.NetFailures")) dev.apksim.net.NetFailures.reset();
       if (isLoaded(loader, "dev.apksim.net.TrafficCounters")) dev.apksim.net.TrafficCounters.reset();
       if (isLoaded(loader, "dev.apksim.camera.FakeCamera")) dev.apksim.camera.FakeCamera.reset();
+      if (isLoaded(loader, "dev.apksim.ExternalBinders")) ExternalBinders.clear();
       if (mediaCodecInstalled) {
         mediaCodecInstalled = false;
         dev.apksim.video.ShadowSimMediaCodec.resetInstalled();

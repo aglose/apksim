@@ -337,3 +337,53 @@ const char *check_traceme(void) {
   if (tracer) FAIL("process %d traces this one", tracer);
   return "ok";
 }
+
+// What crash reporters and metrics libraries read of their own process, with fopen and with open: the pid, and a start
+// that fits the clock native code reads (CLOCK_BOOTTIME, in ticks of _SC_CLK_TCK).
+static const char *stat_of_self(char *stat) {
+  int pid = 0;
+  long long start = -1, hz = sysconf(_SC_CLK_TCK);
+  const char *p = strrchr(stat, ')');
+  if (sscanf(stat, "%d (", &pid) != 1 || pid != getpid() || !p) FAIL("not this process's stat: %s", stat);
+  for (int field = 2; p && field < 22; field++) p = strchr(p + 1, ' ');
+  if (!p || sscanf(p, " %lld", &start) != 1) FAIL("no start time: %s", stat);
+  struct timespec now;
+  clock_gettime(CLOCK_BOOTTIME, &now);
+  long long age = now.tv_sec - start / hz;
+  // A test's process is minutes old at most, a machine that counts from its own boot seldom. In apksim's Linux image, whose
+  // /proc/version can be read (a device refuses it, a Mac has none), it is the kernel's own answer, of a JVM of any age.
+  long long most = access("/proc/version", R_OK) ? 300 : 24 * 3600;
+  if (age < -1 || age > most) FAIL("started %lld s ago (start %lld, %lld a second)", age, start, hz);
+  return NULL;
+}
+const char *check_proc(void) {
+  char stat[1024] = "", line[256];
+  FILE *f = fopen("/proc/self/stat", "re");
+  if (!f) FAIL("fopen /proc/self/stat: errno %d", errno);
+  size_t n = fread(stat, 1, sizeof stat - 1, f);
+  fclose(f);
+  stat[n] = 0;
+  const char *bad = stat_of_self(stat);
+  if (bad) return bad;
+  snprintf(line, sizeof line, "/proc/%d/stat", getpid());
+  int fd = open(line, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) FAIL("open %s: errno %d", line, errno);
+  ssize_t r = read(fd, stat, sizeof stat - 1);
+  close(fd);
+  stat[r < 0 ? 0 : r] = 0;
+  if ((bad = stat_of_self(stat))) return bad;
+
+  int pid = 0, tracer = -1, threads = 0;
+  if (!(f = fopen("/proc/self/status", "re"))) FAIL("fopen /proc/self/status: errno %d", errno);
+  while (fgets(line, sizeof line, f)) {
+    sscanf(line, "Pid: %d", &pid);
+    sscanf(line, "TracerPid: %d", &tracer);
+    sscanf(line, "Threads: %d", &threads);
+  }
+  fclose(f);
+  if (pid != getpid() || tracer != 0 || threads < 2) FAIL("status: Pid %d, TracerPid %d, Threads %d", pid, tracer, threads);
+  if (access("/proc/self/stat", R_OK) || access("/proc/self/no-such-file", F_OK) != -1) FAIL("access: errno %d", errno);
+  if ((fd = open("/proc/self/apksim-probe", O_RDWR | O_CREAT, 0600)) >= 0) FAIL("a file was made in /proc/self");
+  if (!unlink("/proc/self/stat") || !rename("/proc/self/stat", "/proc/self/apksim-probe") || access("/proc/self/stat", R_OK)) FAIL("/proc/self/stat could be deleted or renamed");
+  return "ok";
+}
