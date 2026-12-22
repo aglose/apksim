@@ -6,24 +6,28 @@ import android.net.InetAddresses;
 import android.provider.Settings;
 import android.util.Log;
 import com.android.internal.org.bouncycastle.asn1.ASN1ObjectIdentifier;
+import com.android.internal.org.bouncycastle.asn1.ASN1OctetString;
+import com.android.internal.org.bouncycastle.asn1.cms.Attribute;
+import com.android.internal.org.bouncycastle.asn1.cms.CMSAttributes;
+import com.android.internal.org.bouncycastle.asn1.x509.AlgorithmIdentifier;
+import com.android.internal.org.bouncycastle.asn1.x9.X9ObjectIdentifiers;
 import com.android.internal.org.bouncycastle.cert.X509CertificateHolder;
 import com.android.internal.org.bouncycastle.cms.CMSException;
 import com.android.internal.org.bouncycastle.cms.CMSSignedData;
-import com.android.internal.org.bouncycastle.cms.CMSSignerDigestMismatchException;
-import com.android.internal.org.bouncycastle.cms.CMSTypedData;
+import com.android.internal.org.bouncycastle.cms.DefaultCMSSignatureAlgorithmNameGenerator;
 import com.android.internal.org.bouncycastle.cms.SignerInformation;
-import com.android.internal.org.bouncycastle.cms.jcajce.JcaSimpleSignerInfoVerifierBuilder;
-import com.android.internal.org.bouncycastle.operator.OperatorCreationException;
 import java.io.ByteArrayInputStream;
 import java.io.FileDescriptor;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.nio.ByteBuffer;
+import java.security.InvalidKeyException;
+import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.Signature;
 import java.security.SignatureException;
 import java.security.cert.CertificateException;
 import java.security.cert.CertificateFactory;
@@ -34,6 +38,8 @@ import java.util.Enumeration;
 import java.util.List;
 import java.util.Locale;
 import java.util.NoSuchElementException;
+import java.util.zip.ZipEntry;
+import javax.security.auth.x500.X500Principal;
 
 /**
  * Stand-ins for the JDK-internal classes that framework code calls. On a device the framework and libcore's
@@ -92,7 +98,29 @@ public final class JdkInternals {
     Log.w("System", message);
   }
 
-  /** {@code sun.security.pkcs.PKCS7} as RecoverySystem.verifyPackage uses it: a signed-data block, detached. */
+  /** {@code ZipEntry.getDataOffset}: where the entry's data starts in the archive, of those StrictJarFile reads. */
+  public static long getDataOffset(ZipEntry entry) {
+    return ((ApkSignatures.Entry) entry).dataOffset;
+  }
+
+  /**
+   * {@code sun.security.jca.Providers}: the APK verifier asks for the JDK's own signature providers while it checks a v1
+   * signature, so that one an app installed is not asked. The PKCS7 below verifies with the default ones.
+   */
+  public static final class Providers {
+    private Providers() {}
+
+    public static Object startJarVerification() {
+      return null;
+    }
+
+    public static void stopJarVerification(Object started) {}
+  }
+
+  /**
+   * {@code sun.security.pkcs.PKCS7} as RecoverySystem.verifyPackage and the verifier of v1-signed APKs (StrictJarVerifier)
+   * use it: a signed-data block, detached.
+   */
   public static final class PKCS7 {
     private final CMSSignedData block;
     private final X509Certificate[] certificates;
@@ -112,6 +140,10 @@ public final class JdkInternals {
       }
     }
 
+    public PKCS7(byte[] block) throws IOException {
+      this(new ByteArrayInputStream(block));
+    }
+
     private static X509Certificate certificate(CertificateFactory factory, X509CertificateHolder holder)
         throws CertificateException, IOException {
       return (X509Certificate) factory.generateCertificate(new ByteArrayInputStream(holder.getEncoded()));
@@ -127,23 +159,50 @@ public final class JdkInternals {
       return infos;
     }
 
+    /** The signers that sign {@code content}, null if none does. */
+    public SignerInfo[] verify(byte[] content) throws NoSuchAlgorithmException, SignatureException {
+      List<SignerInfo> verified = new ArrayList<>();
+      for (SignerInfo info : getSignerInfos()) {
+        if (verify(info, new ByteArrayInputStream(content)) != null) verified.add(info);
+      }
+      return verified.isEmpty() ? null : verified.toArray(new SignerInfo[0]);
+    }
+
+    /** The certificate the signer names, null when the block has none. */
+    private X509Certificate certificateOf(SignerInformation signer) throws CertificateException, IOException {
+      for (X509Certificate c : certificates) {
+        if (signer.getSID().match(new X509CertificateHolder(c.getEncoded()))) return c;
+      }
+      return null;
+    }
+
     /**
      * {@code info} if it signs {@code content} with the key of the block's certificate it names, null if it does not:
-     * libcore's contract, and its two checks of the certificate. Whether that certificate is trusted, or still valid,
-     * is the caller's question there too.
+     * libcore's contract and its steps, with its two checks of the certificate. Whether that certificate is trusted, or
+     * still valid, is the caller's question there too. The content is read as it is digested: a package is larger than the
+     * heap. What the stream throws unchecked is the caller's (RecoverySystem tells the app's progress listener from there).
      */
     public SignerInfo verify(SignerInfo info, InputStream content) throws NoSuchAlgorithmException, SignatureException {
-      Content signed = new Content(content);
+      SignerInformation signer = signer(info);
+      byte[] attributes, digest;
+      X509Certificate certificate;
+      String algorithm;
       try {
-        // The content comes with the call, and a SignerInformation has it from the block it was read from.
-        SignerInformation signer = new ArrayList<>(
-            new CMSSignedData(signed, block.toASN1Structure()).getSignerInfos().getSigners()).get(info.index);
-        X509Certificate certificate = null;
-        for (X509Certificate c : certificates) {
-          if (signer.getSID().match(new X509CertificateHolder(c.getEncoded()))) {
-            certificate = c;
-            break;
-          }
+        attributes = signer.getEncodedSignedAttributes();
+        digest = attributes == null ? null : signedDigest(signer);
+        certificate = certificateOf(signer);
+        algorithm = new SignatureNames().getSignatureName(signer.getDigestAlgorithmID(),
+            new AlgorithmIdentifier(new ASN1ObjectIdentifier(signer.getEncryptionAlgOID())));
+      } catch (CertificateException | IOException | RuntimeException e) {  // unchecked: Bouncy Castle's ASN.1 parser
+        throw new SignatureException("Error verifying signature", e);
+      }
+      try {
+        if (attributes != null) {
+          // The signature is over the attributes, one of which is the content's digest.
+          if (digest == null) return null;
+          MessageDigest md = MessageDigest.getInstance(signer.getDigestAlgOID());
+          feed(content, md::update);
+          if (!MessageDigest.isEqual(digest, md.digest())) return null;
         }
         if (certificate == null) return null;
         if (certificate.hasUnsupportedCriticalExtension()) {
@@ -153,21 +212,41 @@ public final class JdkInternals {
         if (usage != null && !usage[0] && !usage[1]) {  // neither digitalSignature nor nonRepudiation
           throw new SignatureException("Key usage restricted: cannot be used for digital signatures");
         }
-        // Built from the key, not the certificate: with that, Bouncy Castle checks the dates as well.
-        return signer.verify(new JcaSimpleSignerInfoVerifierBuilder().build(certificate.getPublicKey())) ? info : null;
-      } catch (CMSSignerDigestMismatchException e) {
-        return null;
-      } catch (OperatorCreationException e) {
-        throw new NoSuchAlgorithmException(e);
-      } catch (CMSException | CertificateException | IOException e) {
-        throw new SignatureException("Error verifying signature", e);
-      } catch (RuntimeException e) {
-        // Bouncy Castle's for a signature value the provider cannot read (an ECDSA one that is no DER sequence, an RSA one
-        // of the wrong length), and its ASN.1 parser's. What the caller's stream threw is the caller's: RecoverySystem
-        // tells the app's progress listener from there.
-        if (e == signed.thrown) throw e;
+        Signature signature = Signature.getInstance(algorithm);
+        signature.initVerify(certificate.getPublicKey());
+        feed(attributes == null ? content : new ByteArrayInputStream(attributes), signature::update);
+        return signature.verify(signer.getSignature()) ? info : null;
+      } catch (InvalidKeyException | IOException e) {
         throw new SignatureException("Error verifying signature", e);
       }
+    }
+
+    private SignerInformation signer(SignerInfo info) {
+      return new ArrayList<>(block.getSignerInfos().getSigners()).get(info.index);
+    }
+
+    /** The content's digest among the signed attributes, null when they lack it or are another content type's. */
+    private byte[] signedDigest(SignerInformation signer) {
+      Attribute type = signer.getSignedAttributes().get(CMSAttributes.contentType);
+      Attribute digest = signer.getSignedAttributes().get(CMSAttributes.messageDigest);
+      if (type == null || digest == null || !block.getSignedContentTypeOID().equals(type.getAttrValues().getObjectAt(0).toString())) return null;
+      return ((ASN1OctetString) digest.getAttrValues().getObjectAt(0)).getOctets();
+    }
+
+    private interface Sink {
+      void update(byte[] bytes, int offset, int count) throws SignatureException;
+    }
+
+    private static void feed(InputStream in, Sink sink) throws IOException, SignatureException {
+      byte[] buffer = new byte[16384];
+      for (int n; (n = in.read(buffer)) >= 0; ) sink.update(buffer, 0, n);
+    }
+  }
+
+  /** Bouncy Castle's, and an EC key named as itself for its signature, as Google's apksigner writes it. libcore reads both. */
+  private static final class SignatureNames extends DefaultCMSSignatureAlgorithmNameGenerator {
+    SignatureNames() {
+      setSigningEncryptionAlgorithmMapping(X9ObjectIdentifiers.id_ecPublicKey, "ECDSA");
     }
   }
 
@@ -178,41 +257,26 @@ public final class JdkInternals {
     private SignerInfo(int index) {
       this.index = index;
     }
-  }
 
-  /** A stream as the content of a block, read as it is digested: a package is larger than the heap. */
-  private static final class Content implements CMSTypedData {
-    private final InputStream in;
-    RuntimeException thrown;
-
-    Content(InputStream in) {
-      this.in = in;
-    }
-
-    @Override
-    public ASN1ObjectIdentifier getContentType() {
-      return new ASN1ObjectIdentifier("1.2.840.113549.1.7.1");  // data
-    }
-
-    @Override
-    public void write(OutputStream out) throws IOException {
-      byte[] buffer = new byte[16384];
-      while (true) {
-        int n;
-        try {
-          n = in.read(buffer);
-        } catch (RuntimeException e) {
-          thrown = e;
-          throw e;
+    /** The signer's certificate, then those of the block that issued it, each once; null when the signer's is not there. */
+    public ArrayList<X509Certificate> getCertificateChain(PKCS7 block) throws IOException {
+      try {
+        X509Certificate last = block.certificateOf(block.signer(this));
+        if (last == null) return null;
+        ArrayList<X509Certificate> chain = new ArrayList<>(List.of(last));
+        List<X509Certificate> others = new ArrayList<>(List.of(block.certificates));
+        while (last != null && !last.getSubjectX500Principal().equals(last.getIssuerX500Principal())) {
+          X500Principal issuer = last.getIssuerX500Principal();
+          last = others.stream().filter(c -> c.getSubjectX500Principal().equals(issuer)).findFirst().orElse(null);
+          if (last != null) {
+            others.remove(last);
+            chain.add(last);
+          }
         }
-        if (n < 0) return;
-        out.write(buffer, 0, n);
+        return chain;
+      } catch (CertificateException e) {
+        throw new IOException("Error parsing PKCS7 block", e);
       }
-    }
-
-    @Override
-    public Object getContent() {
-      return in;
     }
   }
 

@@ -4102,11 +4102,11 @@ android.util.PathParser	nInterpolatePathData	(JJJF)Z	native-runtime	internal
 android.util.PathParser	nParseStringForPath	(JLjava/lang/String;I)V	native-runtime	internal
 android.util.PathParser	nSetPathData	(JJ)V	native-runtime	internal
 android.util.StatsLog	writeImpl	([BII)V	unshadowed	internal
-android.util.jar.StrictJarFile	nativeClose	(J)V	unshadowed	internal
-android.util.jar.StrictJarFile	nativeFindEntry	(JLjava/lang/String;)Ljava/util/zip/ZipEntry;	unshadowed	internal
-android.util.jar.StrictJarFile	nativeNextEntry	(J)Ljava/util/zip/ZipEntry;	unshadowed	internal
-android.util.jar.StrictJarFile	nativeOpenJarFile	(Ljava/lang/String;I)J	unshadowed	internal
-android.util.jar.StrictJarFile	nativeStartIteration	(JLjava/lang/String;)J	unshadowed	internal
+android.util.jar.StrictJarFile	nativeClose	(J)V	shadowed-by dev.apksim.ApkSignatures$ShadowSimStrictJarFile	internal
+android.util.jar.StrictJarFile	nativeFindEntry	(JLjava/lang/String;)Ljava/util/zip/ZipEntry;	shadowed-by dev.apksim.ApkSignatures$ShadowSimStrictJarFile	internal
+android.util.jar.StrictJarFile	nativeNextEntry	(J)Ljava/util/zip/ZipEntry;	shadowed-by dev.apksim.ApkSignatures$ShadowSimStrictJarFile	internal
+android.util.jar.StrictJarFile	nativeOpenJarFile	(Ljava/lang/String;I)J	shadowed-by dev.apksim.ApkSignatures$ShadowSimStrictJarFile	internal
+android.util.jar.StrictJarFile	nativeStartIteration	(JLjava/lang/String;)J	shadowed-by dev.apksim.ApkSignatures$ShadowSimStrictJarFile	internal
 android.view.CompositionSamplingListener	nativeCreate	(Landroid/view/CompositionSamplingListener;)J	unshadowed	internal
 android.view.CompositionSamplingListener	nativeDestroy	(J)V	unshadowed	internal
 android.view.CompositionSamplingListener	nativeRegister	(JJIIII)V	unshadowed	internal

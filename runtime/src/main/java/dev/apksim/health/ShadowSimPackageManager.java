@@ -177,12 +177,7 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
       Signature[] sigs = details.getSignatures();
       if (sigs != null) pi.signatures = sigs.clone();
     }
-    if (wantInfo && pi.signingInfo == null) {
-      SigningInfo info = new SigningInfo(details);
-      Signature[] sigs = details.getSignatures();
-      if (sigs != null) org.robolectric.Shadows.shadowOf(info).setSignatures(sigs.clone());
-      pi.signingInfo = info;
-    }
+    if (wantInfo && pi.signingInfo == null) pi.signingInfo = new SigningInfo(details);
   }
 
   private static SigningDetails ownSigningDetails(android.app.Application app) {

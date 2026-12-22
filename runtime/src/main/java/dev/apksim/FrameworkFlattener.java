@@ -95,6 +95,7 @@ public final class FrameworkFlattener {
   private static final String STATICS_SUFFIX = "$ApksimStatics";
   /** JDK-internal classes the framework calls, and what stands in for each. */
   private static final Map<String, String> JDK_INTERNALS = Map.of(
+      "sun/security/jca/Providers", "dev/apksim/JdkInternals$Providers",
       "sun/security/pkcs/PKCS7", "dev/apksim/JdkInternals$PKCS7",
       "sun/security/pkcs/SignerInfo", "dev/apksim/JdkInternals$SignerInfo",
       "sun/util/locale/provider/CalendarDataUtility", "dev/apksim/JdkInternals$CalendarDataUtility",
@@ -112,7 +113,8 @@ public final class FrameworkFlattener {
       Map.entry("java/net/InetAddress.getByNameOnNet", "getByNameOnNet"),
       Map.entry("java/net/InetAddress.parseNumericAddress", "parseNumericAddress"),
       Map.entry("java/nio/ByteBuffer.setAccessible", "setAccessible"),
-      Map.entry("java/text/DateFormat.is24Hour", "is24Hour"));
+      Map.entry("java/text/DateFormat.is24Hour", "is24Hour"),
+      Map.entry("java/util/zip/ZipEntry.getDataOffset", "getDataOffset"));
   /** The references that stay as they are: why that breaks nothing (or what it still breaks), the class, what it names. */
   private static final String[][] JDK_LEFT = {
       {"cleaner is shadowed", "android/system/SystemCleaner", "jdk/internal/ref/CleanerFactory"},
@@ -127,12 +129,8 @@ public final class FrameworkFlattener {
       {"CryptoObject.getOpId, which asks, is shadowed", "android/security/keystore2/AndroidKeyStoreProvider",
           "java/security/Signature.getCurrentSpi", "javax/crypto/Cipher.getCurrentSpi",
           "javax/crypto/KeyAgreement.getCurrentSpi", "javax/crypto/Mac.getCurrentSpi"},
-      {"still fails: PackageManager.getVerifiedSigningInfo of a file; the package manager answers signatures without it",
+      {"feedIntoDataDigester is shadowed (ApkSignatures)",
           "android/util/apk/MemoryMappedFileDataSource", "java/nio/DirectByteBuffer.<init>"},
-      {"its native methods find no entries, so no entry gets this far",
-          "android/util/jar/StrictJarFile", "java/util/zip/ZipEntry.getDataOffset"},
-      {"StrictJarFile's native methods find no entries, so no signature file gets this far", "android/util/jar/StrictJarVerifier",
-          "sun/security/jca/Providers", "sun/security/pkcs/PKCS7", "sun/security/pkcs/SignerInfo"},
       {"libcore's charsets; the JDK's are the ones here",
           "com/android/icu/charset/CharsetEncoderICU", "java/nio/charset/CharsetEncoder.<init>"},
       {"the zygote's", "com/android/internal/os/ZygoteInit", "java/security/Provider.warmUpServiceProvision"},
@@ -154,7 +152,7 @@ public final class FrameworkFlattener {
           "java/lang/Thread.setPosixNicenessInternal", "java/lang/ref/FinalizerReference"},
       {"ART's virtual threads; Thread is the JDK's", "dalvik/system/VirtualThreadContext",
           "java/lang/Thread.acquireThinLockId", "java/lang/Thread.releaseThinLockId", "jdk/internal/misc/Unsafe"},
-      {"still fails, before it gets here: the names come from a native method there is none of (TimeZoneNamesNative)",
+      {"create, which asks, is shadowed (ShadowSimZoneStrings)",
           "libcore/icu/TimeZoneNames$ZoneStringsCache", "java/util/TimeZone.createGmtOffsetString"},
       {"close is shadowed", "libcore/io/BlockGuardOs", "java/io/FileDescriptor.isSocket$"},
       {"acquireRawFd (Descriptors) and setFdOwner are shadowed", "libcore/io/IoUtils",

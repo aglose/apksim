@@ -283,13 +283,33 @@ in packages java.base does not export, or gone from it: such a call threw Illega
 classes of `JdkInternals`, which have the members the framework uses, on public API. No `--add-exports`: that would
 change every launch and the AOT cache, and open the JDK's internals to app code.
 
-- `PKCS7`, `SignerInfo`: `RecoverySystem.verifyPackage` (public API) reads the block and checks the signature with the
-  framework's own Bouncy Castle (CMS), streaming the package. The framework's body still finds the footer, compares the
+- `PKCS7`, `SignerInfo`: `RecoverySystem.verifyPackage` (public API) and the v1 signature of an APK (below) read the block
+  and check the signature with them. The framework's own Bouncy Castle parses the block; the steps after that are libcore's,
+  on `MessageDigest` and `Signature`, streaming the package. (Bouncy Castle's CMS verifier did them first. It knows no
+  signature for an EC key named by its own id, which is how Google's apksigner writes a v1 EC signer, and hands a
+  provider's raw DSA a 32-byte digest.) The framework's body still finds the footer, compares the
   key with the trusted certificates and reports progress. As in libcore, an expired certificate passes, and one whose key
-  usage excludes signing does not. Bouncy Castle throws unchecked for a signature value the provider cannot read and for a
-  malformed signer, which it parses late: they become the SignatureException and IOException of a device, and what the
+  usage excludes signing does not. Bouncy Castle throws unchecked for a malformed signer, which it parses late: that
+  becomes the SignatureException or IOException of a device, and what the
   app's progress listener throws passes through. `RecoverySystemTest`: blocks made with OpenSSL, RSA without signed
   attributes and EC with; a changed package, a changed signature and an untrusted certificate are SignatureExceptions.
+- `ApkSignatures`: `PackageManager.getVerifiedSigningInfo` (public API, 35), who signed an APK file. The verifier
+  (`android.util.apk`) is the framework's; what it lacked here (issue 1096):
+  - Schemes v2 and up threw IllegalAccessError: `MemoryMappedFileDataSource` wraps its mmap in a
+    `java.nio.DirectByteBuffer`. `feedIntoDataDigester` maps the same part with `FileChannel.map`, unmapped as it returns.
+  - v1: `StrictJarFile` found no entry in any file, so a v1-signed APK was refused as an unsigned one is. Its five
+    natives read the archive as libziparchive does, by the descriptor, and refuse what it refuses (two entries of one name,
+    bytes after the end record, a local header that disagrees with the central directory). `ZipEntry.getDataOffset`
+    (`JDK_MEMBERS`) and `sun.security.jca.Providers` are its other two gaps.
+  - `SigningInfo` answered null: Robolectric's shadow tells only what a test gave it, and writes that to a Parcel. An empty
+    shadow replaces it, so the framework's own body answers, for the package manager's too.
+  - `VerifiedSigningInfoTest`: APKs from apksigner (`scripts/make-signing-fixtures.sh`; assets `signing/`) with v1, v2 and
+    v3 signatures, RSA, EC and DSA keys, several signers, a verity digest and a rotated key with its history, against the
+    digests `apksigner verify` prints; each minimum scheme against each APK; the test app's own APK; unsigned, stripped
+    and changed files, each refused for its own reason.
+  - Not done: ZIP64 archives signed with v1 alone are refused. Scheme v4 needs a signature in the file system (incfs), so
+    asking for it is always refused, as on a device for a file outside of it. `Os.close` does nothing (above), so the
+    descriptor of a v1 APK closes once it is collected.
 - `CalendarDataUtility`, `LanguageTag`: `libcore.icu.LocaleData`, and through it `SimpleDateFormatData` and
   `DecimalFormatData`. Hidden API, which older code reads by reflection for month names or the first day of the week.
 - `CompoundEnumeration` (gone since JDK 9): `getResources` of a `BaseDexClassLoader` with shared libraries
@@ -310,6 +330,13 @@ change every launch and the AOT cache, and open the JDK's internals to app code.
   skeletons in US English and gives any other back as it is ("Hm" for "HH:mm"); ICU's own generator answers now.
   `LocaleDataTest` compares names, weeks, date patterns and number symbols with `android.icu` for 19 locales (right to
   left, Persian, Buddhist and Japanese calendars, other digits, `-u-fw-` and `-u-nu-`), and a few with CLDR's values.
+- `ShadowSimZoneStrings`: `libcore.icu.TimeZoneNames.getZoneStrings`, hidden API for a table of zone names (id, long and
+  short standard name, long and short daylight name). It asked a native method of `com.android.icu.text.TimeZoneNamesNative`,
+  a class Robolectric does not instrument, so the call was an UnsatisfiedLinkError (issue 1096). The names are
+  `android.icu`'s, asked as that native asks ICU's; a zone without one gets its offset (`GMT+05:30`). The rows are sorted by
+  id, as on a device: `TimeZone.getAvailableIDs` is the JDK's here, which is not, and `TimeZoneNames.getDisplayName`
+  searches them. The ids are the JDK's too, with a few a device lacks (`ACT`, `SystemV/...`). `ZoneStringsTest`: 12 locales
+  against `android.icu`, a few names against CLDR's values, and every id found again.
 - `ShadowSimSystemCleaner`: `android.system.SystemCleaner.cleaner()` (API 33) is one shared `java.lang.ref.Cleaner`,
   made on the first call, with an `apksim-system-cleaner` daemon thread set up as the JDK's common cleaner's is (its
   priority, no context class loader, no inherited thread-locals), whichever thread asks first. The framework's body
@@ -329,9 +356,7 @@ same classes as `checkDescriptorCalls` in the stub census, which verifies that e
     jdeps --multi-release 21 --ignore-missing-deps -verbose:class -e '^(jdk\.internal|sun)\..*' \
       work/lib/android-all-instrumented-*.jar
 
-Not done: `PackageManager.getVerifiedSigningInfo` still throws IllegalAccessError (the APK verifier maps the file into a
-`java.nio.DirectByteBuffer`), and `libcore.icu.TimeZoneNames` UnsatisfiedLinkError, for a native method there is none of;
-reflection into the JDK's internals is not seen; nothing was compared with a device.
+Not done: reflection into the JDK's internals is not seen; nothing was compared with a device.
 
 ## Services Robolectric lacks
 
