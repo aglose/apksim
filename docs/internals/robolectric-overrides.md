@@ -362,7 +362,8 @@ first call on the manager then crashed. The answers below were compared with an 
 - Additional device-probe shadows: `LocalSockets.ShadowSimOs` / `ShadowSimParcelFileDescriptor` / `ShadowSimLinux`
   implement real fd `lseek`, `ftruncate`, `fsync`, `fdatasync`, `read`/`write`/`pread`/`pwrite` (`OsLinuxFdTest`), and who
   owns a descriptor (`DescriptorOwnershipTest`; "ART's own methods of `java.io.FileDescriptor`" above);
-  `ShadowSimInputMethodManager` lists a default `en_US` system keyboard subtype and focused-window `isActive`
+  `ShadowSimInputMethodManager` lists a default `en_US` system keyboard subtype, focused-window `isActive` and
+  `isAcceptingText` for a focused text editor, and `ShadowSimActivity.getCurrentFocus` is the window's focused view
   (`InputMethodManagerTest`); `ShadowSimInputManagerGlobal` exposes a virtual keyboard (`-1`) and touchscreen (`1`)
   with display motion ranges matching `Host` touch `MotionEvent` device IDs (`InputDeviceTest`); and
   `ShadowSimTelephony` (`TelephonyManager`, `TelecomManager`), `ShadowAnnouncedSmsManager.getSubscriptionId`, and a

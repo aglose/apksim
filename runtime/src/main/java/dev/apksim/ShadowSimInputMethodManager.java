@@ -19,8 +19,8 @@ import org.robolectric.util.ReflectionHelpers;
 /**
  * Provides a default system input method (en_US keyboard subtype) on first query so InputMethodManager does not look
  * like a device with no keyboard installed, answers getShortcutInputMethodsAndSubtypes() with a map instead of
- * throwing, and reports isActive() true while a window of the app has focus. Honors explicit ShadowInputMethodManager
- * overrides set by tests.
+ * throwing, reports isActive() true while a window of the app has focus, and isAcceptingText() true while a text editor
+ * does. Honors explicit ShadowInputMethodManager overrides set by tests.
  */
 @Implements(InputMethodManager.class)
 public class ShadowSimInputMethodManager extends ShadowInputMethodManager {
@@ -118,5 +118,19 @@ public class ShadowSimInputMethodManager extends ShadowInputMethodManager {
   protected boolean isActive(View view) {
     if (super.isActive(view)) return true;
     return view != null && view.hasWindowFocus() && view.hasFocus();
+  }
+
+  /** True while a text editor has input focus. No input method connects to one here, so the framework's was always false. */
+  @Implementation
+  protected boolean isAcceptingText() {
+    List<View> views = ReflectionHelpers.getField(WindowManagerGlobal.getInstance(), "mViews");
+    if (views == null) return false;
+    for (int i = views.size() - 1; i >= 0; i--) {
+      View v = views.get(i);
+      if (v.getVisibility() != View.VISIBLE || !v.hasWindowFocus()) continue;
+      View focused = v.findFocus();
+      return focused != null && focused.onCheckIsTextEditor();
+    }
+    return false;
   }
 }

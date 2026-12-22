@@ -512,6 +512,19 @@ public final class TestActivities {
       org.robolectric.util.reflector.Reflector.reflector(ActivityReflector.class, realActivity).onBackPressed();
     }
 
+    /**
+     * The focused view of the activity's window, as Activity has it. Robolectric's is a field only a test sets, so it was
+     * always null: React Native reloaded a dev build at a second "r" typed into a text field, as with no field focused.
+     */
+    @Implementation
+    @Override
+    protected View getCurrentFocus() {
+      View set = super.getCurrentFocus();
+      if (set != null) return set;
+      android.view.Window window = realActivity.getWindow();
+      return window != null ? window.getCurrentFocus() : null;
+    }
+
     /** The app says its screen is complete, which ends the start of a Baseline Profile being recorded. */
     @Implementation
     @Override
