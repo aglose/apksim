@@ -59,6 +59,7 @@ final class MethodTranslator implements Opcodes {
   private final boolean directPeephole;
   private final java.util.function.Consumer<String> refSink;
   /** Hears an interface the class must declare as a direct superinterface for a super call of it (see emitInvoke). */
+  private ProtectedCalls protectedCalls;
   private java.util.function.Consumer<String> superInterfaceSink;
   private int[] paramAlias;
   private StoreElideVisitor storeElide;
@@ -161,6 +162,11 @@ final class MethodTranslator implements Opcodes {
   /** Where an interface this method's super calls need as a direct superinterface of the class is reported. */
   void superInterfaces(java.util.function.Consumer<String> sink) {
     superInterfaceSink = sink;
+  }
+
+  /** Which class a virtual call names, for a protected method HotSpot refuses to call on a sibling; null for no change. */
+  void protectedCalls(ProtectedCalls calls) {
+    protectedCalls = calls;
   }
 
   /** Coverage: this method has slot {@code method}; each line its debug info names gets a counter of its own. */
@@ -2930,7 +2936,7 @@ final class MethodTranslator implements Opcodes {
       }
       loadArgs(s, rs, 1, m.params());
       switch (kind) {
-        case 0 -> call(INVOKEVIRTUAL, ownerName, m, false);
+        case 0 -> call(INVOKEVIRTUAL, protectedCalls == null ? ownerName : protectedCalls.owner(ownerName, m), m, false);
         case 4 -> call(INVOKEINTERFACE, ownerName, m, true);
         default -> {
           boolean itf = !"<init>".equals(m.name()) && isInterface.test(ownerName);

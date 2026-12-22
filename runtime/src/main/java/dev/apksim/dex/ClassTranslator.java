@@ -95,6 +95,8 @@ public final class ClassTranslator implements Opcodes {
    */
   private final Set<String> addedInterfaces = new java.util.LinkedHashSet<>();
   private boolean interfacesGrew;
+  /** Null for an interface. */
+  private ProtectedCalls protectedCalls;
 
   public byte[] translate() {
     while (true) {
@@ -187,6 +189,7 @@ public final class ClassTranslator implements Opcodes {
     cw.visit(V1_8, classAccess, name, signature, sup, interfaces);
     probe = Probes.ON && Probes.probed(name);
     isIface = (access & ACC_INTERFACE) != 0;
+    protectedCalls = isIface ? null : new ProtectedCalls(hierarchy, name, sup);
     if (COVERAGE && Coverage.selects(name)) {
       cov = new Coverage.Slots();
       if (!isIface) cw.visitField(ACC_PRIVATE | ACC_STATIC | ACC_SYNTHETIC, Coverage.COUNTERS_FIELD, "[I", null, null).visitEnd();
@@ -405,6 +408,7 @@ public final class ClassTranslator implements Opcodes {
           mt.superInterfaces(itf -> {
             if (addedInterfaces.add(itf)) interfacesGrew = true;
           });
+          mt.protectedCalls(protectedCalls);
           if (chunkUnits != null) mt.chunks(chunkBase(m.name(), m.descriptor()), chunkUnits);
           if (cov != null) {
             covSlot = cov.method(m.name(), m.descriptor());

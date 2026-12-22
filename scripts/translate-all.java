@@ -50,7 +50,7 @@ public class TranslateAll {
       int[] at = where.get(cls);
       if (at == null) return null;
       DexFile d = dexes.get(at[0]);
-      return new Hierarchy.Shape(d.superclassOf(at[1]), d.interfacesOf(at[1]), d.declaresMethod(at[1], name, desc));
+      return new Hierarchy.Shape(d.superclassOf(at[1]), d.interfacesOf(at[1]), d.methodAccess(at[1], name, desc));
     };
     int passes = a.length > 2 ? Integer.parseInt(a[2]) : 1;
     StringBuilder out = new StringBuilder();

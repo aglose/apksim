@@ -78,7 +78,7 @@ public final class TranslatorCheck {
       int[] at = index.get(cls);
       if (at == null) return null;
       DexFile d = dexes.get(at[0]);
-      return new Hierarchy.Shape(d.superclassOf(at[1]), d.interfacesOf(at[1]), d.declaresMethod(at[1], name, desc));
+      return new Hierarchy.Shape(d.superclassOf(at[1]), d.interfacesOf(at[1]), d.methodAccess(at[1], name, desc));
     };
     ClassLoader loader = new ClassLoader(parent) {
       @Override

@@ -797,7 +797,7 @@ final class AppClasses {
       return sibling != null ? sibling.shape(cls, name, desc) : installedShape(cls, name, desc);
     }
     DexFile d = dexView(at[0]);
-    return new dev.apksim.dex.Hierarchy.Shape(d.superclassOf(at[1]), d.interfacesOf(at[1]), d.declaresMethod(at[1], name, desc));
+    return new dev.apksim.dex.Hierarchy.Shape(d.superclassOf(at[1]), d.interfacesOf(at[1]), d.methodAccess(at[1], name, desc));
   }
 
   /**
@@ -831,7 +831,7 @@ final class AppClasses {
     var sh = shape(cls, rest.substring(0, paren), rest.substring(paren));
     if (sh == null) return -1;
     java.util.zip.CRC32 crc = new java.util.zip.CRC32();
-    crc.update((sh.superclass() + "\n" + String.join("\n", sh.interfaces()) + "\n" + sh.declares()).getBytes(StandardCharsets.UTF_8));
+    crc.update((sh.superclass() + "\n" + String.join("\n", sh.interfaces()) + "\n" + sh.access()).getBytes(StandardCharsets.UTF_8));
     return crc.getValue();
   }
 

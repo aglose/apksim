@@ -152,6 +152,14 @@ public final class Checks {
     } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
       out.append("FinalFields threw ").append(e).append('\n');
     }
+    try {
+      ProtectedSibling.Asset asset = new ProtectedSibling.Asset("asset"), overriding = new ProtectedSibling.Overriding("asset");
+      expect(out, "protected method of a sibling", "asset", new ProtectedSibling.Item("item").readSibling(asset));
+      expect(out, "the sibling's override", "overridden asset", new ProtectedSibling.Item("item").readSibling(overriding));
+      expect(out, "protected method of a distant sibling", "asset", new ProtectedSibling.Distant("item").readSibling(asset));
+    } catch (LinkageError e) {
+      out.append("ProtectedSibling threw ").append(e).append('\n');
+    }
     return out.toString();
   }
 

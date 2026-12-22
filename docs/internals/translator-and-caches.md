@@ -261,6 +261,21 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `SuperCall3` (overriding superclass), `SuperCall4` (redeclaring own interface). Only those classes' bytecode changed
   (`translate-all.java`: the test app identical; jitsi 56 classes and demodulate 48, these and SoLoader's `mapLibraryName` call); the corpus's link check went from
   55 and 43 `icce-indirect-super` to 0.
+- **Protected calls on a sibling** (`ProtectedCalls`): ART lets a class call a protected method it inherits from another
+  package on any instance (`CanAccessMember` asks only whether the caller is a subclass of the declaring class).
+  HotSpot also wants the class the call names to be the caller, a superclass or a subclass of it
+  (`Reflection::verify_member_access`), and throws `IllegalAccessError`. javac refuses the shape, but
+  play-services-wearable ships it: `DataItemRef.getAssets` calls `DataBufferRef.getString` on a `DataItemAssetRef`.
+  Such an invoke-virtual names the closest superclass both share instead: the receiver is one, the same method
+  is found from there, and the receiver's class still selects what runs. Methods keep their access flags (making each
+  protected method public changes every class that has one, and what `getModifiers()` says). Only classes with a superclass of the app's in another package
+  ask the hierarchy anything, as each question is kept in the class cache and checked when the class is read: 15,261
+  questions in the test app against 1,143 before, its class cache 1% larger, cold launches the same within noise. Bytecode
+  (`translate-all.java`): the test app (debug and minified) and the Wear test app identical; of
+  play-services-wearable 18.2.0 and its dependencies (1,353 classes) that one class. Fixture: `ProtectedSibling`; only
+  the D8 build fails without this, as R8 makes the method public. `link-check.java` applies HotSpot's rule. Not done:
+  protected fields and constructors, a method declared by a framework class, a shared superclass that is itself
+  package-private in another package.
 - **Reflective access** (`dev.apksim.dex.ArtAccess`): ART's `Method.invoke`, `Constructor.newInstance` and `Field`
   reads and writes check only the member's own access against the caller (reflection.cc `VerifyAccess`), so a public
   member of a class that is not public is reachable from any package; the JDK checks the class's access too and throws

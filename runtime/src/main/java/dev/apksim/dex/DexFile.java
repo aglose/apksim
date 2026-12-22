@@ -218,8 +218,13 @@ public final class DexFile {
 
   /** Whether class definition {@code def} declares a method with this name and descriptor. */
   public boolean declaresMethod(int def, String name, String descriptor) {
+    return methodAccess(def, name, descriptor) >= 0;
+  }
+
+  /** The access flags of the method the class declares itself, or -1 when it declares none of that name and descriptor. */
+  public int methodAccess(int def, String name, String descriptor) {
     int data = i32(classDefOffset(def) + 24);
-    if (data == 0) return false;
+    if (data == 0) return -1;
     Cursor cur = new Cursor(data);
     int sf = cur.uleb();
     int inf = cur.uleb();
@@ -233,13 +238,13 @@ public final class DexFile {
       int idx = 0;
       for (int i = 0; i < n; i++) {
         idx += cur.uleb();
-        cur.uleb();
+        int access = cur.uleb();
         cur.uleb();
         MethodRef m = method(idx);
-        if (m.name().equals(name) && m.descriptor().equals(descriptor)) return true;
+        if (m.name().equals(name) && m.descriptor().equals(descriptor)) return access & 0xffff;
       }
     }
-    return false;
+    return -1;
   }
 
   /**
