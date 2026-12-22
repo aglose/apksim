@@ -187,14 +187,15 @@ public class Host {
     Timing.mark("framework-ready");
     AdbServer.frameworkReady();
     ThreadQos.ui();
+    // By default Robolectric's vsync fires at once and advances the clock itself, which suits tests but
+    // spins forever inside the looper on any endless animation. Paused mode fires only when the clock
+    // passes the next frame, and this loop moves the clock in real time. It must come before setQualifiers,
+    // which idles the looper: an app's self-reposting frame callback would otherwise never let it return (#1149).
+    applyFrameDelay(true);
+    ShadowChoreographer.setPaused(true);
     RuntimeEnvironment.setQualifiers(System.getProperty("apksim.qualifiers"));
     Device.configured = true;
     DeviceControls.applyLaunchOptions();
-    // By default Robolectric's vsync fires at once and advances the clock itself, which suits tests but
-    // spins forever inside the looper on any endless animation. Paused mode fires only when the clock
-    // passes the next frame, and this loop moves the clock in real time.
-    applyFrameDelay(true);
-    ShadowChoreographer.setPaused(true);
     usePersistentDataDir(RuntimeEnvironment.getApplication());
     if (Boolean.getBoolean("apksim.logcat")) org.robolectric.shadows.ShadowLog.stream = System.err;
     // A phone or tablet has a status bar and gesture navigation, so the app gets their insets as on a device.
