@@ -169,7 +169,7 @@ void gles_set_current(GlesString get_string);  // this thread now has a context 
 int gles_current(void);                   // whether it has
 // eglInitialize and eglTerminate for Java and native code, by the library's own [fn]: the display is one, and goes with its last user.
 unsigned gles_initialize(void *fn, void *display, int *major, int *minor);
-unsigned gles_terminate(void *fn, void *display);
+unsigned gles_terminate(void *fn, void *display, int *ended);
 int gles_stand_in(void);                  // whether it has none, but a context of Java's EGL stand-in instead
 // assets.c: libandroid's AAssetManager_*, AAsset_*, AAssetDir_*, through dev.apksim.NativeAssets. Init takes a JNIEnv *.
 void assets_init(void *env);

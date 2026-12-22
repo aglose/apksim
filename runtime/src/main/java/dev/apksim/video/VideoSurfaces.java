@@ -155,7 +155,7 @@ public final class VideoSurfaces {
   }
 
   // One pin for the current picture, one per display list and one for each draw in progress.
-  // Only ShadowSimSurface and EglWindow own their pools: never recycle pictures supplied by codecs or cameras.
+  // Only ShadowSimSurface, EglWindow and NativeWindows own their pools: never recycle pictures supplied by codecs or cameras.
   private static final class Pins {
     int count;
     boolean retired;
@@ -176,7 +176,8 @@ public final class VideoSurfaces {
     }
   }
 
-  static void retire(Bitmap frame) {
+  /** [frame], of a producer's own pool, is recycled once nobody reads it. */
+  public static void retire(Bitmap frame) {
     synchronized (readers) {
       Pins pins = readers.get(frame);
       if (pins == null) frame.recycle();
@@ -188,6 +189,20 @@ public final class VideoSurfaces {
     synchronized (readers) {
       return readers.containsKey(frame);
     }
+  }
+
+  /**
+   * The place in [pool], from [next] on, of a picture of [width] x [height] that nobody reads, for a producer to fill. One
+   * still read when all are, or of another size, is retired and has a new one in its place.
+   */
+  public static int spare(Bitmap[] pool, int next, int width, int height) {
+    int slot = next;
+    for (int i = 0; i < pool.length && pool[slot] != null && inUse(pool[slot]); i++) slot = (slot + 1) % pool.length;
+    Bitmap old = pool[slot];
+    if (old != null && old.getWidth() == width && old.getHeight() == height && !old.isRecycled() && !inUse(old)) return slot;
+    pool[slot] = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+    if (old != null) retire(old);
+    return slot;
   }
 
   static void withPicture(SurfaceTexture surface, Canvas canvas, java.util.function.Consumer<Bitmap> draw) {

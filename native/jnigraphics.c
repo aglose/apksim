@@ -315,6 +315,7 @@ static void thread_ended(void *unused) {
   unsigned (*release)(void) = (unsigned (*)(void))((GlesProc)get_proc)("eglReleaseThread");
   if (release) release();
   gles_unlock();
+  get_string = NULL;  // for the destructors of the app's own keys, which come after
 }
 __attribute__((constructor)) static void make_current_key(void) {
   if (pthread_key_create(&current_key, thread_ended)) current_key = 0;
@@ -404,7 +405,7 @@ static unsigned terminate(int64_t wait, void *fn, void *display, int *ended) {
 }
 
 unsigned gles_initialize(void *fn, void *display, int *major, int *minor) { return initialize(GL_PATIENCE, fn, display, major, minor); }
-unsigned gles_terminate(void *fn, void *display) { return terminate(GL_PATIENCE, fn, display, &(int){0}); }
+unsigned gles_terminate(void *fn, void *display, int *ended) { return terminate(GL_PATIENCE, fn, display, ended); }
 
 // Java's wait for the lock as long as it takes, as its other calls do.
 JNIEXPORT jboolean JNICALL Java_dev_apksim_gl_Gl_00024Native_initialize(JNIEnv *env, jclass c, jlong fn, jlong display, jintArray version) {

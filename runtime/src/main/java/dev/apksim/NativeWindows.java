@@ -7,6 +7,7 @@ import android.view.Surface;
 import android.view.SurfaceView;
 import android.view.TextureView;
 import android.view.View;
+import dev.apksim.video.EglWindow;
 import dev.apksim.video.ShadowSimSurface;
 import dev.apksim.video.ShadowSimSurfaceTexture;
 import dev.apksim.video.ShadowSimSurfaceView;
@@ -43,8 +44,8 @@ final class NativeWindows {
     final Surface surface;
     /** What the Surface was made from; null for a Surface of another kind (an ImageReader's), whose frames go nowhere. */
     final SurfaceTexture texture;
-    // Three, as a device's buffer queue: the view may still be drawing the picture before the one it shows.
-    private final Bitmap[] pool = new Bitmap[3];
+    // One being filled, the one the view shows, and the last two it recorded (VideoSurfaces).
+    private final Bitmap[] pool = new Bitmap[4];
     private int next;
 
     Window(Surface surface, SurfaceTexture texture) {
@@ -121,12 +122,9 @@ final class NativeWindows {
     if (view == null || width <= 0 || height <= 0) return 0;
     Bitmap b;
     synchronized (w) {
-      b = w.pool[w.next];
-      if (b == null || b.isRecycled() || b.getWidth() != width || b.getHeight() != height) {
-        if (b != null && b != VideoSurfaces.picture(t)) b.recycle();
-        w.pool[w.next] = b = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-      }
-      w.next = (w.next + 1) % w.pool.length;
+      int slot = VideoSurfaces.spare(w.pool, w.next, width, height);
+      b = w.pool[slot];
+      w.next = (slot + 1) % w.pool.length;
       boolean alpha = !covers(w);
       if (b.hasAlpha() != alpha) b.setHasAlpha(alpha);
       pixels.position(0);
@@ -136,16 +134,26 @@ final class NativeWindows {
     return System.getProperty("apksim.instrument") != null ? 0 : 1_000_000_000L / Features.maxFps();
   }
 
+  /** Java's window surfaces on [display], before native code's eglTerminate, for {@link #displayEnded}. */
+  static Object javaWindows(long display) {
+    return EglWindow.on(display);
+  }
+
+  /** That eglTerminate was the display's last: Java's [windows] ended with it. */
+  @SuppressWarnings("unchecked")
+  static void displayEnded(Object windows) {
+    EglWindow.closeAll((java.util.List<EglWindow>) windows);
+  }
+
   /**
    * The window's last reference is gone: its pictures' pixels are freed now (HotSpot does not count them towards a
-   * collection), but for the one its view still shows, as a device keeps the last frame on screen.
+   * collection), but for those its view still reads. The last one stays on screen, as on a device.
    */
   static void close(Object window) {
     Window w = (Window) window;
-    Bitmap shown = w.texture == null ? null : VideoSurfaces.picture(w.texture);
     synchronized (w) {
       for (int i = 0; i < w.pool.length; i++) {
-        if (w.pool[i] != null && w.pool[i] != shown) w.pool[i].recycle();
+        if (w.pool[i] != null) VideoSurfaces.retire(w.pool[i]);
         w.pool[i] = null;
       }
     }

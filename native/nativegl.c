@@ -58,7 +58,7 @@ typedef struct {
 // ---------------------------------------------------------------- Java (dev.apksim.NativeWindows)
 static JavaVM *vm;
 static jclass helper;
-static jmethodID m_dir, m_open, m_size, m_format, m_covers, m_post, m_close, m_bgra, m_surface;
+static jmethodID m_dir, m_open, m_size, m_format, m_covers, m_post, m_close, m_bgra, m_surface, m_java_windows, m_display_ended;
 
 void nativegl_init(void *jenv) {
   JNIEnv *env = jenv;
@@ -79,6 +79,8 @@ void nativegl_init(void *jenv) {
   m_close = !m_post ? NULL : (*env)->GetStaticMethodID(env, c, "close", "(Ljava/lang/Object;)V");
   m_bgra = !m_close ? NULL : (*env)->GetStaticMethodID(env, c, "bgra", "()Z");
   m_surface = !m_bgra ? NULL : (*env)->GetStaticMethodID(env, c, "surface", "(Ljava/lang/Object;)Landroid/view/Surface;");
+  m_java_windows = !m_surface ? NULL : (*env)->GetStaticMethodID(env, c, "javaWindows", "(J)Ljava/lang/Object;");
+  m_display_ended = !m_java_windows ? NULL : (*env)->GetStaticMethodID(env, c, "displayEnded", "(Ljava/lang/Object;)V");
   if ((*env)->ExceptionCheck(env)) {
     (*env)->ExceptionDescribe(env);
     return;
@@ -608,7 +610,25 @@ static EGLBoolean e_initialize(EGLDisplay display, EGLint *major, EGLint *minor)
   return ready() ? gles_initialize((void *)real.Initialize, display, major, minor) : EGL_FALSE;
 }
 
-static EGLBoolean e_terminate(EGLDisplay display) { return ready() ? gles_terminate((void *)real.Terminate, display) : EGL_FALSE; }
+// Java's windows on its views (EglWindow) go with the display when this was its last user.
+static EGLBoolean e_terminate(EGLDisplay display) {
+  if (!ready()) return EGL_FALSE;
+  JNIEnv *env = env_for_call();
+  jthrowable app = hold(env);
+  jvalue a[1] = {{.j = (jlong)(uintptr_t)display}};
+  jobject java = env ? (*env)->CallStaticObjectMethodA(env, helper, m_java_windows, a) : NULL;
+  if (env && threw(env, "eglTerminate")) java = NULL;
+  int ended = 0;
+  EGLBoolean r = gles_terminate((void *)real.Terminate, display, &ended);
+  if (java) {
+    a[0].l = java;
+    if (ended) (*env)->CallStaticVoidMethodA(env, helper, m_display_ended, a);
+    threw(env, "eglTerminate");
+    (*env)->DeleteLocalRef(env, java);
+  }
+  let_go(env, app);
+  return r;
+}
 
 // Attributes without those [drop] names, in [out] (room for [n] ints).
 static const EGLint *without(const EGLint *in, const EGLint *drop, EGLint *out, size_t n) {

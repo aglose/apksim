@@ -2,14 +2,22 @@ package dev.apksim.composeapp
 
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.SurfaceTexture
 import android.opengl.EGL14
+import android.opengl.EGLConfig
+import android.opengl.GLES20
 import android.os.SystemClock
 import android.view.Surface
 import android.view.TextureView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -101,6 +109,73 @@ class NativeEglTest {
     repeat(1000) { EGL14.eglTerminate(display) }  // the users other tests left
     onTexture { _, surface -> assertEquals("ok", EglFixture.users(surface, last = true)) }
     assertEquals("ok", EglFixture.offscreen())
+  }
+
+  // A picture the view is reading keeps its pixels while the render thread shows more of them, and when its window goes.
+  // On apksim only: a device's TextureView draws into no Canvas of the app's.
+  @Test fun aPictureBeingReadIsNotDrawnInto() = onTexture { view, surface ->
+    assumeTrue(apksim)
+    val renderer = EglFixture.start(surface)
+    assertTrue("the render thread did not start", renderer != 0L)
+    val deadline = SystemClock.elapsedRealtime() + 20_000
+    fun await(frames: Int) {
+      while (EglFixture.frames(renderer) in 0 until frames && SystemClock.elapsedRealtime() < deadline) Thread.sleep(5)
+    }
+    await(3)
+    var stopped = "not read"
+    var kept = false
+    val output = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+      view.draw(object : Canvas(output) {
+        override fun drawBitmap(bitmap: Bitmap, src: Rect?, dst: Rect, paint: Paint?) {
+          val before = bitmap.copy(Bitmap.Config.ARGB_8888, false)
+          await(EglFixture.frames(renderer) + 12)
+          stopped = EglFixture.stop(renderer)
+          kept = !bitmap.isRecycled && bitmap.sameAs(before)
+        }
+      })
+    }
+    assertEquals("ok", stopped)
+    assertTrue("the picture changed or was freed while it was read", kept)
+  }
+
+  // Native code's eglTerminate is the display's last: Java's window on a view goes with it, and so do its pictures.
+  @Test fun javasWindowGoesWithTheDisplayNativeCodeEnds() = onTexture { view, _ ->
+    assumeTrue("the process may have other users of the display", apksim)
+    val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+    repeat(1000) { EGL14.eglTerminate(display) }  // the users other tests left
+    val unseen = SurfaceTexture(false).apply { setDefaultBufferSize(64, 64) }
+    val renderer = EglFixture.start(Surface(unseen))
+    assertTrue("the render thread did not start", renderer != 0L)
+    val pictures = mutableListOf<Bitmap>()
+    val java = FutureTask {
+      val version = IntArray(2)
+      check(EGL14.eglInitialize(display, version, 0, version, 1))
+      val configs = arrayOfNulls<EGLConfig>(1)
+      check(EGL14.eglChooseConfig(display, intArrayOf(EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT, EGL14.EGL_NONE), 0, configs, 0, 1, IntArray(1), 0))
+      val context = EGL14.eglCreateContext(display, configs[0], EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE), 0)
+      val window = EGL14.eglCreateWindowSurface(display, configs[0], view.surfaceTexture, intArrayOf(EGL14.EGL_NONE), 0)
+      check(EGL14.eglMakeCurrent(display, window, window, context))
+      repeat(2) {
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        check(EGL14.eglSwapBuffers(display, window))
+        view.draw(object : Canvas(Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)) {
+          override fun drawBitmap(bitmap: Bitmap, src: Rect?, dst: Rect, paint: Paint?) { pictures += bitmap }
+        })
+      }
+      EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+      EGL14.eglTerminate(display)
+    }
+    Thread(java).start()
+    try {
+      java.get(20, TimeUnit.SECONDS)
+      assertTrue("two frames, two pictures", pictures.size == 2 && pictures[0] !== pictures[1])
+      assertTrue("native code still uses the display", !pictures[0].isRecycled)
+    } finally {
+      assertEquals("ok", EglFixture.stop(renderer))
+    }
+    assertTrue("its window's pictures outlived the display", pictures[0].isRecycled)
+    assertTrue("the view keeps the last one", !pictures[1].isRecycled)
   }
 
   // RGBA_8888 for a TextureView, opaque or not (a SurfaceView's: scripts/native-gl-check.py).

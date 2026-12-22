@@ -193,21 +193,11 @@ public final class EglWindow {
       MemorySegment.copy(top, 0, px, ValueLayout.JAVA_INT, up, width);
       MemorySegment.copy(bottom, 0, px, ValueLayout.JAVA_INT, down, width);
     }
-    Bitmap b = spare();
+    int slot = VideoSurfaces.spare(pool, next, width, height);
+    next = (slot + 1) % POOL;
+    Bitmap b = pool[slot];
     b.copyPixelsFromBuffer(pixels);
     return b;
-  }
-
-  /** A picture of the window's size that nobody reads. One still read, or of another size, is retired when its place is needed. */
-  private Bitmap spare() {
-    int slot = next;
-    for (int i = 0; i < POOL && pool[slot] != null && VideoSurfaces.inUse(pool[slot]); i++) slot = (slot + 1) % POOL;
-    next = (slot + 1) % POOL;
-    Bitmap old = pool[slot];
-    if (old != null && old.getWidth() == width && old.getHeight() == height && !VideoSurfaces.inUse(old)) return old;
-    pool[slot] = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-    if (old != null) VideoSurfaces.retire(old);
-    return pool[slot];
   }
 
   /** A row of GL's R, G, B, A bytes to the order a Bitmap holds here, with [alpha] added. */
