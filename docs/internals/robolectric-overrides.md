@@ -247,6 +247,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   earlier gesture's samples, and a fling soon after another (or after a test whose clock had run further) got a wrong
   speed or none (`InputUpgradeTest.aFlingHasTheFingersSpeed`, after any test that had flung). The build fails if the
   class changes shape.
+- `patchShadowView` drops Robolectric's full-display answer for `getWindowVisibleDisplayFrame`. Android's
+  `ViewRootImpl` already subtracts the window's visible insets. In a transparent editor a global layout listener
+  read a bottom of 1782 with a 642 px keyboard up, while the framework returned 1140.
 - Android 17 (API 37) and Robolectric 4.18.1, where Robolectric changes its mind at 37 and apksim does not (each patch in
   `relocate-libs.java` fails the build if what it patches is gone):
   - `patchShadowView`: real draw traversals are not forced on. They draw each window a second time on the main thread,

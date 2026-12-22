@@ -57,6 +57,15 @@ class DialogsActivity : Activity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    if (intent.data?.getQueryParameter("ime") == "1") {
+      setContentView(editor("Activity") {
+        val dialog = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
+        dialog.setContentView(editor("Dialog"))
+        dialog.window!!.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        dialog.show()
+      })
+      return
+    }
     val count = TextView(this).apply { text = "behind taps: 0" }
     val root = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
@@ -84,6 +93,31 @@ class DialogsActivity : Activity() {
     }
     val which = intent.getStringExtra("open") ?: intent.data?.getQueryParameter("open") ?: return
     window.decorView.post { open(which) }
+  }
+
+  // ?ime=1 reports what a global layout listener sees as the keyboard moves between windows.
+  private fun editor(label: String, open: (() -> Unit)? = null) = LinearLayout(this).apply {
+    orientation = LinearLayout.VERTICAL
+    setPadding(48, 160, 48, 48)
+    val bounds = android.graphics.Rect()
+    val status = TextView(context)
+    addView(status)
+    addView(android.widget.EditText(context).apply { requestFocus() })
+    if (open != null) addView(button("Open editor", open))
+    else addView(button("Add overlay") {
+      val popup = android.widget.PopupWindow(TextView(context).apply { text = "Editor overlay" },
+        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, false)
+      popup.showAtLocation(this, android.view.Gravity.CENTER, 0, 0)
+      addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: android.view.View) {}
+        override fun onViewDetachedFromWindow(v: android.view.View) { popup.dismiss() }
+      })
+    })
+    viewTreeObserver.addOnGlobalLayoutListener {
+      getWindowVisibleDisplayFrame(bounds)
+      val value = "$label bottom ${bounds.bottom}"
+      if (status.text != value) status.text = value
+    }
   }
 
   private fun button(label: String, onClick: () -> Unit) = Button(this).apply {

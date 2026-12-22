@@ -22,6 +22,7 @@ final class SoftKeyboard {
   static volatile boolean enabled = Boolean.getBoolean("apksim.softKeyboard");
   private final Application app;
   private boolean shown;
+  private InsetsController imeWindow;
   private int height;
 
   SoftKeyboard(Application app) {
@@ -34,19 +35,26 @@ final class SoftKeyboard {
 
   /** Follows what the app asked for: InputMethodManager.showSoftInput, or WindowInsetsController.show(ime()). */
   void tick(List<View> roots, int w, int h) {
-    if (roots.isEmpty()) return;
-    InsetsController c = controller(roots);
+    InsetsController c = controller(Host.keyTarget(roots));
     boolean requested = shadowOf(app.getSystemService(InputMethodManager.class)).isSoftInputVisible()
         || (c != null && (c.getRequestedVisibleTypes() & WindowInsets.Type.ime()) != 0);
-    boolean wanted = enabled && requested;
-    if (wanted && !shown) {
+    boolean wanted = enabled && c != null && requested;
+    // A new editor can open over a window while the keyboard stays up. Move its insets
+    // with it, and clear the original window even when Back hides it in the new one.
+    if (imeWindow != null && (!wanted || imeWindow != c)) {
+      apply(imeWindow, false, w, h);
+      imeWindow = null;
+    }
+    if (wanted && imeWindow != c) {
       height = Math.round(h * (w > h ? 0.5f : 0.36f));
       apply(c, true, w, h);
+      imeWindow = c;
+    }
+    if (wanted && !shown) {
       SimWindow.showKeyboard(height);
       shown = true;
       AgentEvents.note("ime", "shown");
     } else if (!wanted && shown) {
-      apply(c, false, w, h);
       SimWindow.hideKeyboard();
       shown = false;
       AgentEvents.note("ime", "hidden");
@@ -55,18 +63,19 @@ final class SoftKeyboard {
 
   /** Back, or `keyboard hide`: what tapping away the keyboard does. */
   void dismiss(List<View> roots) {
-    if (roots.isEmpty()) return;
-    View top = roots.get(roots.size() - 1);
-    InsetsController c = controller(roots);
+    View top = Host.keyTarget(roots);
+    if (top == null) return;
+    InsetsController c = controller(top);
     if (c != null) c.hide(WindowInsets.Type.ime());
     app.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(top.getWindowToken(), 0);
   }
 
   /** Forces the keyboard up for the focused view (`keyboard show`). */
   void request(List<View> roots) {
-    if (roots.isEmpty()) return;
-    View focus = roots.get(roots.size() - 1).findFocus();
-    InsetsController c = controller(roots);
+    View top = Host.keyTarget(roots);
+    if (top == null) return;
+    View focus = top.findFocus();
+    InsetsController c = controller(top);
     if (c != null) c.show(WindowInsets.Type.ime());
     if (focus != null) app.getSystemService(InputMethodManager.class).showSoftInput(focus, 0);
   }
@@ -87,8 +96,8 @@ final class SoftKeyboard {
     c.onStateChanged(state);
   }
 
-  private static InsetsController controller(List<View> roots) {
-    ViewRootImpl vri = roots.get(roots.size() - 1).getViewRootImpl();
+  private static InsetsController controller(View root) {
+    ViewRootImpl vri = root == null ? null : root.getViewRootImpl();
     return vri == null ? null : vri.getInsetsController();
   }
 
