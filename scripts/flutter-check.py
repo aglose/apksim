@@ -1,0 +1,803 @@
+#!/usr/bin/env python3
+"""Flutter apps, with the APK's own engine: testapks/flutter-fixture, one case per feature, one line per case.
+
+Usage: flutter-check.py [APK] [--port N] [--launcher PATH] [--out DIR] [--only CASE,...] [--skip CASE,...] [--list]
+                        [-- APKSIM_OPTION...]
+  APK         default work/flutter-fixture/flutter-fixture-arm64-v8a-release.apk (testapks/flutter-fixture/build.sh)
+  --launcher  the apksim to run (default this checkout's)
+  --out       where the log and the pictures go (default work/flutter-check)
+
+It launches the APK headless and opens each route with its deep link (`open flutterfixture://app/ROUTE`), then holds
+together what three witnesses say: the app's own "fixture ROUTE KEY=VALUE" lines, the pixels of `shot`, and `nodes`
+(the semantics tree Flutter's AccessibilityBridge publishes). Every route's first check is its band, a strip in the
+route's own colour across the top, so "ran" and "drew" fail apart. Taps go where the app says a widget is ("fixture
+spot NAME=X,Y"), so a missing accessibility tree fails only the cases about it. An app that dies fails the case it
+died in and is launched again for the next. Exit 0 when every case passes, 1 otherwise."""
+import argparse, os, re, shutil, signal, socket, struct, subprocess, sys, tempfile, time, zlib
+from array import array
+from collections import Counter
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+LINK = "flutterfixture://app/"
+argv, extra = (sys.argv[1:sys.argv.index("--")], sys.argv[sys.argv.index("--") + 1:]) if "--" in sys.argv else (sys.argv[1:], [])
+ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+ap.add_argument("apk", nargs="?", default=str(ROOT / "work/flutter-fixture/flutter-fixture-arm64-v8a-release.apk"))
+ap.add_argument("--port", type=int, default=7640)
+ap.add_argument("--launcher", default=str(ROOT / "apksim"))
+ap.add_argument("--out", default=str(ROOT / "work/flutter-check"))
+ap.add_argument("--only", default="")
+ap.add_argument("--skip", default="")
+ap.add_argument("--list", action="store_true")
+args = ap.parse_args(argv)
+out = Path(args.out).resolve()
+# The instance writes its pictures here: its sandbox lets it write its own state folder and the temp folder, not --out.
+shots = Path(tempfile.mkdtemp(prefix="flutter-check-")).resolve()
+
+# The routes' names and band colours, from the app's own table.
+SOURCE = (ROOT / "testapks/flutter-fixture/lib/main.dart").read_text()
+BANDS = {n: int(c, 16) for n, c in re.findall(r"name: '(\w+)', band: const Color\(0xFF([0-9A-F]{6})\)", SOURCE)}
+BANDS["home"] = int(re.search(r"homeBand = Color\(0xFF([0-9A-F]{6})\)", SOURCE).group(1), 16)
+
+
+class Failed(Exception):
+    pass
+
+
+class Picture:
+    """A `shot`: its pixels as 0xRRGGBB."""
+
+    def __init__(self, path):
+        d = Path(path).read_bytes()
+        pos, idat = 8, b""
+        while pos < len(d):
+            n = struct.unpack(">I", d[pos:pos + 4])[0]
+            t, body = d[pos + 4:pos + 8], d[pos + 8:pos + 8 + n]
+            if t == b"IHDR":
+                self.w, self.h, depth, ctype = struct.unpack(">IIBB", body[:10])
+                assert depth == 8 and ctype in (2, 6), (depth, ctype)
+            if t == b"IDAT":
+                idat += body
+            pos += 12 + n
+        bpp = 4 if ctype == 6 else 3
+        raw, stride, i = zlib.decompress(idat), self.w * bpp, 0
+        prev, self.rows, self.all = bytearray(stride), [], Counter()
+        for _ in range(self.h):
+            flt, line = raw[i], bytearray(raw[i + 1:i + 1 + stride]); i += 1 + stride
+            if flt == 1:
+                for k in range(bpp, stride): line[k] = (line[k] + line[k - bpp]) & 255
+            elif flt == 2:
+                for k in range(stride): line[k] = (line[k] + prev[k]) & 255
+            elif flt == 3:
+                for k in range(stride): line[k] = (line[k] + ((line[k - bpp] if k >= bpp else 0) + prev[k]) // 2) & 255
+            elif flt == 4:
+                for k in range(stride):
+                    a, c = (line[k - bpp], prev[k - bpp]) if k >= bpp else (0, 0)
+                    b = prev[k]; p = a + b - c
+                    pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                    line[k] = (line[k] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+            prev = line
+            row = array("I", [0]) * self.w
+            r, g, b = line[0::bpp], line[1::bpp], line[2::bpp]
+            packed = bytearray(self.w * 4)
+            packed[0::4], packed[1::4], packed[2::4] = b, g, r  # little-endian 0x00RRGGBB
+            row = array("I", bytes(packed))
+            self.rows.append(row); self.all.update(row)
+
+    @staticmethod
+    def near(a, b, by):
+        return all(abs((a >> s & 255) - (b >> s & 255)) <= by for s in (0, 8, 16))
+
+    def count(self, colour, by=2):
+        return sum(n for c, n in self.all.items() if self.near(c, colour, by))
+
+    def box(self, colour, by=2):
+        """Left, top, right, bottom of a colour's pixels."""
+        want = {c for c in self.all if self.near(c, colour, by)}
+        xs, ys = [], []
+        for y, row in enumerate(self.rows):
+            if not want.isdisjoint(row):
+                hit = [x for x, c in enumerate(row) if c in want]
+                xs += (hit[0], hit[-1]); ys.append(y)
+        return (min(xs), ys[0], max(xs), ys[-1]) if ys else None
+
+
+class App:
+    def __init__(self):
+        self.proc = self.sock = None
+        self.launches, self.transitions, self.late = 0, [], 0.0
+
+    def alive(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def start(self, *options):
+        self.quit()
+        self.launches += 1
+        self.log = out / f"launch-{self.launches}.log"
+        t0 = time.time()
+        # A cold launch, with android.util.Log in the log too: Kotlin's half of the app says "fixture-kt ..." there.
+        with open(self.log, "wb") as f:
+            self.proc = subprocess.Popen(
+                [args.launcher, "--headless", "--no-network", "--control", str(args.port), *options, *extra, args.apk],
+                stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, env=os.environ | {"APKSIM_STANDBY": "0", "APKSIM_LOGCAT": "1"}, start_new_session=True)
+        self.mark = 0
+        self.wait(r"fixture app firstFrame=rasterized", 60, "the first frame")
+        self.first = time.time() - t0
+        for _ in range(100):
+            try:
+                self.sock = socket.create_connection(("127.0.0.1", args.port), timeout=70); break
+            except OSError:
+                time.sleep(0.1)
+        else:
+            raise Failed(f"no control port {args.port}")
+        self.io = self.sock.makefile("rw", encoding="utf-8")
+
+    def text(self, since=0):
+        return self.log.read_bytes()[since:].decode("utf-8", "replace")
+
+    def why(self):
+        """The log's own account of an end, for a failure's line."""
+        lines = [l for l in self.text().splitlines() if re.search(r"fixture-kt .*failed|\[apksim\] (crash|exit|native crash|error)|FATAL|panicked|refus|UnsatisfiedLink", l)]
+        return " | ".join(l[:240] for l in lines[:3]) or "nothing in the log says why"
+
+    def wait(self, pattern, seconds=5, what=None):
+        """The first match in the log after the mark, which moves behind it."""
+        end = time.time() + seconds
+        while True:
+            dead = not self.alive()
+            t = self.text(self.mark)
+            m = re.search(pattern, t)
+            if m and "\n" in t[m.end():]:
+                self.mark += len(t[:m.end()].encode("utf-8", "replace"))
+                return m
+            if dead:
+                raise Failed(f"the app ended (status {self.proc.returncode}) before {what or pattern}: {self.why()}")
+            if time.time() > end:
+                raise Failed(f"no {what or 'line ' + pattern} in {seconds:g} s")
+            time.sleep(0.03)
+
+    def value(self, route, key, seconds=5):
+        return self.wait(rf"fixture {route} {re.escape(key)}=(.*)", seconds, f"'{route} {key}'").group(1).strip()
+
+    def cmd(self, c, ok=True):
+        try:
+            self.io.write(c + "\n"); self.io.flush()
+            answer = self.io.readline().strip()
+        except OSError as e:
+            raise Failed(f"'{c.split()[0]}' got no answer ({e}): {self.why()}")
+        if not answer:  # the connection ended: so does the app, a moment later
+            for _ in range(100):
+                if not self.alive():
+                    break
+                time.sleep(0.05)
+            else:
+                return answer  # an empty answer, from an app that lives
+            raise Failed(f"the app ended at '{c.split()[0]}': {self.why()}")
+        if ok and answer.startswith("error"):
+            raise Failed(f"'{c}' answered {answer[:200]}")
+        return answer
+
+    def shot(self, name):
+        path = out / f"picture-{name}.png"
+        path.unlink(missing_ok=True)
+        self.cmd(f"shot {shots}/shot.png")
+        shutil.move(shots / "shot.png", path)
+        return Picture(path)
+
+    def here(self):
+        """Forget what the log said so far."""
+        self.mark = self.log.stat().st_size
+
+    def open(self, route, name=None):
+        """Opens a route by its deep link, and checks that it ran and that its band is drawn. The picture."""
+        self.here()
+        self.cmd(f"open {LINK}{route}")
+        route = route.split("?")[0]
+        self.wait(rf"fixture app shown=/{route}\b", 5, f"route {route} pushed by its deep link")
+        self.opened = self.mark
+        self.settled(route)
+        return self.band(route, name or route)
+
+    def settled(self, route=""):
+        """Waits for the end of a page's transition (450 ms by Flutter's clock), then for that frame to reach the screen."""
+        try:
+            m = self.wait(rf"fixture app settled=/?{route} (\d+)ms", 6, "end of the page's transition")
+        except Failed as e:
+            if self.alive():
+                self.shot("stuck")
+                raise Failed(f"{e} (picture-stuck.png)")
+            raise
+        self.transitions.append(int(m.group(1)))
+        time.sleep(0.15)
+
+    def band(self, route, name):
+        """The picture that shows the route's band; the screen may be behind the app (a shader being compiled), for 5 s."""
+        t0 = time.time()
+        while True:
+            p = self.shot(name)
+            n = p.count(BANDS[route])
+            if n >= p.w * 40:  # 24 dp at density 2 is 48 rows
+                self.late = max(self.late, time.time() - t0)
+                return p
+            if time.time() - t0 > 5:
+                raise Failed(f"the {route} band is not drawn in 5 s: {n} px of #{BANDS[route]:06x} in picture-{name}.png, most is #{p.all.most_common(1)[0][0]:06x}")
+            time.sleep(0.05)
+
+    def spot(self, name):
+        """Where the app last said the widget is."""
+        m = re.findall(rf"fixture spot {re.escape(name)}=(\d+),(\d+)", self.text())
+        if not m:
+            raise Failed(f"the app never said where '{name}' is")
+        return m[-1]
+
+    def tap(self, name):
+        self.here()
+        x, y = self.spot(name)
+        self.cmd(f"tap {x} {y}")
+
+    def quit(self):
+        if self.alive():
+            try:
+                if self.sock:
+                    self.io.write("quit\n"); self.io.flush()
+                self.proc.wait(10 if self.sock else 0.1)
+            except (OSError, subprocess.TimeoutExpired):
+                os.killpg(self.proc.pid, signal.SIGTERM)  # its own process group: this launch and nothing else
+                try:
+                    self.proc.wait(10)
+                except subprocess.TimeoutExpired:
+                    os.killpg(self.proc.pid, signal.SIGKILL); self.proc.wait()
+        if self.sock:
+            self.sock.close()
+        self.proc = self.sock = None
+
+
+app = App()
+CASES = {}
+
+
+def case(f):
+    CASES[f.__name__] = f
+    return f
+
+
+def want(got, expected, what):
+    if got != expected:
+        raise Failed(f"{what} is {got!r}, not {expected!r}")
+
+
+def between(n, low, high, what):
+    if not low <= n <= high:
+        raise Failed(f"{what}: {n}, not {low} to {high}")
+
+
+def steps(route, expected, seconds=15):
+    """Every KEY=VALUE a route prints up to "done", against the table; all the wrong ones are named."""
+    app.mark = app.opened
+    end = app.wait(rf"fixture {route} done=true", seconds, f"the end of {route}'s steps")
+    said = dict(re.findall(rf"fixture {route} (\S+)=(.*)", app.text(app.opened)))
+    bad = [f"{k} {said.get(k, 'never said')!r} (want {v!r})" for k, v in expected.items() if said.get(k, "").strip() != v]
+    if bad:
+        raise Failed("; ".join(bad))
+    return f"{len(expected)} steps"
+
+
+@case
+def launch():
+    """The first screen, from a cold start with no standby."""
+    p = app.band("home", "launch")
+    show = re.findall(r"fixture app display=(.*)", app.text())
+    return f"first Flutter frame {app.first:.1f} s after the command (no standby), {show[-1] if show else '?'}, {p.w}x{p.h}"
+
+
+@case
+def touch():
+    """A tap on the first screen's list goes to the route, and Back returns."""
+    app.tap("home.counter")
+    app.wait(r"fixture app shown=/counter", 5, "the route a tap opens")
+    app.settled("counter")
+    app.band("counter", "touch")
+    app.here(); app.cmd("back")
+    app.wait(r"fixture app back=/\s", 5, "the pop Back asks for")
+    app.settled()
+    app.band("home", "touch-back")
+    return "tapped, drawn, back"
+
+
+@case
+def counter():
+    app.open("counter")
+    for n in (1, 2, 3):
+        app.tap("add")
+        want(app.value("counter", "count"), str(n), "the count")
+    time.sleep(0.4)
+    between(app.shot("counter-3").count(0xFF00AA), 19000, 19300, "px of three squares")
+    return "3 taps counted and drawn"
+
+
+@case
+def list():  # noqa: A001 (the case's name)
+    first = app.open("list")
+    if min(first.count(0xE0F2F1), first.count(0xFFF3E0)) < first.w * first.h // 5:
+        raise Failed("the rows' two colours do not each cover a fifth of the picture")
+    app.here()
+    app.cmd("swipe 400 1400 400 500 250")
+    frames = app.value("list", "frames", 8)
+    offset = int(app.value("list", "offset"))
+    if offset < 450:
+        raise Failed(f"a 450 dp swipe scrolled to {offset}")
+    p = app.shot("list-after")
+    app.here()
+    app.cmd("swipe 400 500 400 1500 250")
+    back = int(app.value("list", "offset", 8))
+    if back >= offset:
+        raise Failed(f"swiping down went from {offset} to {back}")
+    if p.rows[900:1500] == first.rows[900:1500]:
+        raise Failed("the picture did not change")
+    return f"scrolled to {offset} dp, back to {back}; {frames}"
+
+
+@case
+def pace():
+    """A frame per vsync at 120 Hz, by the engine's own frame times: an animation, then a drag of the list."""
+    app.open("animation", "pace")
+    app.here()
+    said = [app.value("animation", "frames", 5) for _ in range(3)]
+    app.open("list", "pace-list")
+    app.here()
+    app.cmd("swipe 400 1500 400 300 1000")
+    said.append(app.value("list", "frames", 10))
+    medians = [int(re.search(r"median (\d+)us", s).group(1)) for s in said]
+    line = f"animation: {said[1]}; scrolling: {said[3]}"
+    if min(medians[1:3]) > 9000 or medians[3] > 9000:
+        raise Failed(line)
+    return line
+
+
+@case
+def smooth_start():
+    """No frame's Dart or raster half over 100 ms, the first time a page is shown included (Impeller compiles a
+    pipeline when it first meets one)."""
+    slow = [tuple(map(int, m)) for m in re.findall(r"fixture app slowFrame=(\d+) build (\d+)ms raster (\d+)ms", app.text())]
+    took = app.transitions or [0]
+    line = f"{len(slow)} frames over 100 ms since the launch; page transitions took {min(took)} to {max(took)} ms (450 by their clock)"
+    if slow:
+        raise Failed(line + "; the worst: " + ", ".join(f"frame {n} build {b} raster {r}" for n, b, r in sorted(slow, key=lambda s: -max(s[1:]))[:4]))
+    return line
+
+
+@case
+def vsync_clock():
+    """The vsync's time is on the engine's clock: Android's frame times and System.nanoTime are both CLOCK_MONOTONIC."""
+    app.open("animation", "vsync_clock")
+    ages = [int(m) for m in re.findall(r"fixture app vsyncOverhead=(-?\d+)ms", app.text())]
+    if not ages or not -20 <= sorted(ages)[len(ages) // 2] <= 100:
+        raise Failed(f"Dart began on a frame {sorted(ages)[len(ages) // 2] if ages else '?'} ms after its vsync, by the engine's clock")
+    return f"Dart begins on a frame {sorted(ages)[len(ages) // 2]} ms after its vsync"
+
+
+@case
+def animation():
+    app.open("animation")
+    a = app.shot("animation-1"); time.sleep(0.3); b = app.shot("animation-2")
+    between(a.count(0xFF6600), 25000, 26000, "px of the square")
+    if a.box(0xFF6600) == b.box(0xFF6600):
+        raise Failed("the square stands still")
+    return f"the square went from {a.box(0xFF6600)[:2]} to {b.box(0xFF6600)[:2]}"
+
+
+@case
+def dialog():
+    app.open("dialog")
+    app.tap("openDialog")
+    app.wait(r"fixture app shown=", 5, "the dialog")
+    app.settled("null")
+    p = app.shot("dialog-open")
+    if p.count(0x00C853) < 80000:
+        raise Failed(f"the dialog's green is {p.count(0x00C853)} px")
+    if p.count(BANDS["dialog"]) > 1000:
+        raise Failed("no scrim over the page behind the dialog")
+    app.tap("yes")
+    want(app.value("dialog", "dialogAnswer"), "yes", "the dialog's answer")
+    app.settled("dialog")
+    app.tap("openSheet")
+    app.wait(r"fixture app shown=", 5, "the bottom sheet")
+    app.settled("null")
+    between(app.shot("sheet-open").count(0xAA00FF), 79000, 81000, "px of the sheet's box")
+    app.here(); app.cmd("back")
+    want(app.value("dialog", "sheetAnswer"), "null", "the sheet's answer to Back")
+    return "dialog answered yes, sheet closed by Back"
+
+
+@case
+def text():
+    """Typing as `type` and `key` send it: letters, Enter and Backspace as keys, "ö" and "漢" as committed text."""
+    app.open("text")
+    bad = []
+
+    def focus(field):
+        app.tap(field)
+        app.wait(rf"fixture text focus={field}", 3, f"focus of {field}")
+        accepting = app.value("text", "accepting", 3)
+        if accepting != f"{field} true":
+            bad.append(f"isAcceptingText in {accepting}")
+
+    def typed(field, command, expected):
+        app.here(); app.cmd(command)
+        end, got = time.time() + 1.5, None
+        while time.time() < end:
+            m = re.findall(rf"fixture text {field}=(.*)", app.text(app.mark))
+            got = m[-1].strip() if m else got
+            if got == expected:
+                return
+            time.sleep(0.05)
+        bad.append(f"{field} after '{command}' holds {got or 'what it held'}, not {expected}")
+
+    focus("plain")
+    typed("plain", "type ö漢", '"ö漢"')
+    typed("plain", "type hello w", '"ö漢hello w"')
+    typed("plain", "key DEL 2", '"ö漢hello"')
+    focus("password"); typed("password", "type s3cret", '"s3cret"')
+    focus("lines"); typed("lines", "type one", '"one"'); typed("lines", "key ENTER", '"one\\n"'); typed("lines", "type two", '"one\\ntwo"')
+    focus("number"); typed("number", "type 12ab34", '"1234"')
+    app.shot("text-typed")
+    if bad:
+        raise Failed("; ".join(bad))
+    return "plain, password, multi-line and digits-only fields"
+
+
+@case
+def channels():
+    app.open("channels")
+    return steps("channels", {
+        "echo": "same", "types": "ArrayList Boolean Double HashMap Integer Long String byte[] double[] int[] null",
+        "error": "E42 on purpose {why: a test}", "missing": "MissingPluginException", "background": "off the main thread",
+        "reverse": "dart heard ping(7)", "events": "0,1,2,3,4"})
+
+
+def native_view(route, colour):
+    app.open(route)
+    app.mark = app.opened
+    app.wait(rf"fixture {route} created=", 5, "the platform view's creation")
+    time.sleep(0.5)
+    p = app.shot(route)
+    between(p.count(colour), 155000, 170000, "px of the TextView's background")
+    between(p.count(0x311B92), 9900, 10100, "px of Flutter's square over it")
+    app.tap(route)
+    want(app.wait(rf"fixture-kt {route} taps=(\d+)", 5, "the TextView's click").group(1), "1", "taps")
+    time.sleep(0.4)
+    q = app.shot(route + "-tapped")
+    if p.rows == q.rows:
+        raise Failed("the TextView's new text is not drawn")
+    return "a TextView drawn under Flutter's square, clicked, redrawn"
+
+
+@case
+def platformview():
+    return native_view("platformview", 0xB388FF)
+
+
+@case
+def hybridview():
+    return native_view("hybridview", 0xFF80AB)
+
+
+def external_texture(kind):
+    app.open(f"texture?kind={kind}", f"texture-{kind}")
+    app.mark = app.opened
+    said = app.value("texture", "open")
+    if not said.startswith(kind + " "):
+        raise Failed(f"open {said}")
+    app.wait(r"fixture-kt texture frames=30\b", 5, "Kotlin's 30th picture")
+    a = app.shot(f"texture-{kind}"); time.sleep(0.3); b = app.shot(f"texture-{kind}-2")
+    left, right = 0x00BFA5, 0xFF4081
+    for c, side in ((left, "left"), (right, "right")):
+        between(a.count(c, 4), 110000, 121000, f"px of the {side} half")
+    if a.box(left, 4)[0] > a.box(right, 4)[0]:
+        raise Failed("the picture is mirrored")
+    if a.rows == b.rows:
+        raise Failed("the bar stands still")
+    return "both halves in place, the bar moves"
+
+
+@case
+def texture_surfacetexture():
+    return external_texture("surfacetexture")
+
+
+@case
+def texture_producer():
+    return external_texture("producer")
+
+
+@case
+def semantics():
+    """The tree as an app on a device without a screen reader is asked for it: nothing switched on first."""
+    app.open("semantics")
+    nodes = app.cmd("nodes")
+    missing = [w for w in ("A heading", "A picture of nothing", "Press me", "A checkbox", "50 percent") if w not in nodes]
+    if missing:
+        raise Failed(f"nodes lacks {missing}: {nodes[:200]}")
+    if "Hidden from readers" in nodes:
+        raise Failed("nodes has what ExcludeSemantics hides")
+    app.here()
+    answer = app.cmd("tap-text Press me")
+    want(app.value("semantics", "pressed"), "Press me", f"the button ({answer})")
+    app.cmd("tap-text A checkbox")
+    want(app.value("semantics", "checked"), "true", "the checkbox")
+    return "labels, a button and a checkbox by name"
+
+
+@case
+def semantics_screenreader():
+    """The same after `screenreader on`, when AccessibilityManager reports itself enabled."""
+    app.cmd("screenreader on")
+    try:
+        app.wait(r"fixture app semantics=true", 5, "semantics asked for")
+        return semantics()
+    finally:
+        if app.alive():
+            app.cmd("screenreader off", ok=False)
+
+
+@case
+def images():
+    app.open("images")
+    app.mark = app.opened
+    app.wait(r"fixture images done", 8, "the end of the decoding")
+    said = dict(re.findall(r"fixture images (\S+)=(.*)", app.text(app.opened)))
+    quad = (0xDC2828, 0x28B43C, 0x2846DC, 0xF0C81E)
+    for name, size, colours, by in (("quad.png", "64x64 frames 1", quad, 0), ("quad.jpg", "64x64 frames 1", quad, 6),
+                                    ("quad.webp", "64x64 frames 1", quad, 0), ("blink.gif", "32x32 frames 2", (0xFF00FF,) * 4, 0)):
+        got = said.get(name, "").strip()
+        m = re.fullmatch(re.escape(size) + r" (\w{6}) (\w{6}) (\w{6}) (\w{6})", got)
+        if not m or not all(Picture.near(int(g, 16), c, by) for g, c in zip(m.groups(), colours)):
+            raise Failed(f"{name} decoded as {got!r}")
+    p = app.shot("images")
+    for c in quad:
+        between(p.count(c, 6), 29500, 30500, f"px of #{c:06x} in the three pictures")
+    seen = set()
+    for i in range(12):
+        q = app.shot("images-gif")
+        seen |= {c for c in (0xFF00FF, 0x00FFFF) if 39000 <= q.count(c) <= 41000}
+        if len(seen) == 2:
+            break
+        time.sleep(0.03 + 0.05 * (i % 5))  # uneven: an even step can keep pace with the 400 ms loop
+    want(len(seen), 2, "the GIF's frames seen")
+    return "PNG, JPEG, WebP; a GIF that turns"
+
+
+@case
+def fonts():
+    """A font from the assets, whose letters are blocks of known size (a letter's outer columns may be blended)."""
+    p = app.open("images", "fonts")
+    between(p.count(0x004D40), 34400, 35200, "px of three full blocks and a half")
+    return "AAAB is 3.5 blocks"
+
+
+@case
+def glyphs():
+    """The system's fonts: Latin, CJK, Arabic, emoji, and the icon font."""
+    app.open("glyphs")
+    app.mark = app.opened
+    app.wait(r"fixture glyphs done", 8, "the end of the measuring")
+    said = dict(re.findall(r"fixture glyphs (\S+)=(.*)", app.text(app.opened)))
+    bad = []
+    for name in ("latin", "cjk", "arabic", "emoji", "icon"):
+        got = re.findall(r"ink (\d+) coloured (\d+) hash (\d+)", said.get(name, ""))
+        if not got or any(int(ink) < 20 for ink, _, _ in got):
+            bad.append(f"{name}: no ink ({said.get(name)})")
+        elif len(got) > 1 and len({h for _, _, h in got}) != len(got):
+            bad.append(f"{name}: two characters alike ({said.get(name)})")
+        elif name == "emoji" and any(int(c) < 50 for _, c, _ in got):
+            bad.append(f"emoji without colour ({said.get(name)})")
+    if bad:
+        raise Failed("; ".join(bad))
+    return "Latin, CJK, Arabic, colour emoji, icons"
+
+
+@case
+def shader():
+    app.open("shader")
+    app.mark = app.opened
+    want(app.value("shader", "loaded"), "true", "the program")
+    p = app.shot("shader")
+    for row in range(4):
+        for col in range(4):
+            c = col * 80 << 16 | row * 80 << 8 | 200
+            between(p.count(c), 9800, 10200, f"px of cell {col},{row} (#{c:06x})")
+    a, b = p.box(200), p.box(240 << 16 | 240 << 8 | 200)
+    if not (a[0] < b[0] and a[1] < b[1]):
+        raise Failed("the cells are turned over")
+    return "16 cells of the right colour, size and place"
+
+
+@case
+def lifecycle():
+    app.open("lifecycle")
+    app.here(); app.cmd("home")
+    app.wait(r"fixture lifecycle state=inactive[\s\S]*state=hidden[\s\S]*state=paused", 5, "inactive, hidden, paused after home")
+    app.cmd("resume")
+    app.wait(r"fixture lifecycle state=hidden[\s\S]*state=inactive[\s\S]*state=resumed", 5, "hidden, inactive, resumed after resume")
+    time.sleep(0.6)
+    app.band("lifecycle", "lifecycle-resumed")
+    return "paused by home, resumed and drawn again"
+
+
+@case
+def files():
+    app.open("files")
+    return steps("files", {
+        "dir": "ok", "write": '"one\\ntwo\\n"', "sync": "100000", "random": "9 20", "stream": "1000", "stat": "file 8 now",
+        "rename": "moved.txt,stream,sync", "link": "true 8", "delete": "true", "missing": "PathNotFoundException 2", "temp": "true",
+        "platform": "android cpus true en_US"}, 20)
+
+
+@case
+def file_watch():
+    """Directory.watch, which is inotify."""
+    app.open("files", "file_watch")
+    return steps("files", {"watch": "FileSystemCreateEvent watched"}, 20)
+
+
+@case
+def isolate():
+    app.open("isolate")
+    return steps("isolate", {"primes": "25997", "timers": "ok", "ports": "2,4,6 exited", "error": "on purpose"}, 30)
+
+
+@case
+def metrics():
+    app.open("metrics")
+    app.mark = app.opened
+
+    def after(command, *words):
+        if command:
+            app.here(); app.cmd(command)
+        end, got = time.time() + 5, "nothing"
+        while time.time() < end:
+            m = re.findall(r"fixture metrics now=(.*)", app.text(app.mark if command else app.opened))
+            got = m[-1] if m else got
+            if all(re.search(rf"(^| ){w}( |$)", got) for w in words):
+                return got
+            time.sleep(0.05)
+        raise Failed(f"after '{command or 'open'}' the metrics are '{got}', without {' '.join(words)}")
+
+    start = after("", "size=411x891", "dpr=2.0", "text=10.0", "light", "keyboard=0")
+    try:
+        after("rotate landscape", "size=891x411")
+        time.sleep(0.6)
+        p = app.shot("metrics-landscape")
+        if p.w < p.h or p.count(BANDS["metrics"]) < p.w * 40:
+            raise Failed(f"landscape is drawn {p.w}x{p.h} with {p.count(BANDS['metrics'])} px of the band")
+        after("rotate portrait", "size=411x891")
+        after("fontscale 1.3", "text=13.0")
+        after("appearance dark", "dark")
+        after("locale fr-FR", ".*fr_FR")
+    finally:
+        if app.alive():
+            for c in ("rotate portrait", "fontscale 1.0", "appearance light", "locale en-US"):
+                app.cmd(c, ok=False)
+    return f"rotation, font scale, dark mode, locale; at the start {start}"
+
+
+@case
+def keyboard_insets():
+    """The soft keyboard's height reaches Flutter's viewInsets when a field takes focus, and goes when it hides."""
+    app.open("metrics", "keyboard_insets")
+    app.cmd("keyboard soft on")
+    try:
+        app.tap("keyboard")
+        shown = app.wait(r"fixture metrics now=.* keyboard=([1-9]\d*) ", 4, "keyboard inset after a field took focus").group(1)
+        app.here(); app.cmd("keyboard hide")
+        app.wait(r"fixture metrics now=.* keyboard=0 ", 4, "end of the keyboard inset after 'keyboard hide'")
+    finally:
+        if app.alive():
+            app.cmd("keyboard soft off", ok=False)
+    return f"{shown} dp, then 0"
+
+
+@case
+def clipboard():
+    app.open("clipboard")
+    app.tap("copy")
+    app.value("clipboard", "copied")
+    got = app.cmd("clipboard")
+    if "copied by Flutter: é 漢" not in got:
+        raise Failed(f"after Copy the clipboard is {got!r}")
+    app.cmd("clipboard set from outside")
+    app.tap("paste")
+    want(app.value("clipboard", "pasted"), 'true "from outside"', "what Paste got")
+    return "copied out, pasted in"
+
+
+@case
+def deep_link_start():
+    """The activity started afresh by a deep link: a second engine in the process, its first route the link's."""
+    app.here()
+    app.cmd(f"restart {LINK}counter")
+    app.wait(r"fixture app initialRoute=.*counter", 10, "a start at the link")
+    app.wait(r"fixture app firstFrame=rasterized", 10, "the new engine's first frame")
+    time.sleep(0.7)
+    app.band("counter", "deep_link_start")
+    return "a new engine starts at /counter"
+
+
+@case
+def texture_mode():
+    """RenderMode.texture: the same app in a TextureView. A launch of its own."""
+    app.start("--activity", ".TextureModeActivity")
+    time.sleep(1)
+    app.band("home", "texture_mode")
+    app.tap("home.animation")
+    app.wait(r"fixture app shown=/animation", 5, "the route a tap opens")
+    app.settled("animation")
+    a = app.band("animation", "texture_mode-1"); b = app.shot("texture_mode-2")
+    if a.box(0xFF6600) == b.box(0xFF6600):
+        raise Failed("the animation stands still")
+    app.quit()
+    return "drawn, tapped, animated"
+
+
+@case
+def engine_log():
+    """What the engine complained about in any launch of this run (an app's own Dart errors are other cases')."""
+    lines = [l.strip() for f in sorted(out.glob("launch-*.log")) for l in f.read_text("utf-8", "replace").splitlines()]
+    kinds = Counter(re.sub(r"0x[0-9a-f]+|\d{3,}", "N", l)[:260] for l in lines if re.search(r"\[(ERROR|FATAL):", l) and "dart_vm_initializer" not in l)
+    if kinds:
+        raise Failed("; ".join(f"{n} times: {l}" for l, n in kinds.most_common(4)))
+    return next((l for l in lines if "rendering backend" in l), "no 'rendering backend' line")[-70:]
+
+
+def main():
+    if args.list:
+        for n, f in CASES.items():
+            print(f"{n:24}{(f.__doc__ or '').strip().splitlines()[0] if f.__doc__ else ''}")
+        return 0
+    only, skip = ([w for w in a.split(",") if w] for a in (args.only, args.skip))
+    unknown = [w for w in only + skip if w not in CASES]
+    if unknown:
+        sys.exit(f"flutter-check.py: no case {', '.join(unknown)} (--list has them)")
+    if not Path(args.apk).is_file():
+        sys.exit(f"flutter-check.py: no {args.apk}: build it with testapks/flutter-fixture/build.sh release")
+    out.mkdir(parents=True, exist_ok=True)
+    for old in (*out.glob("launch-*.log"), *out.glob("picture-*.png")):
+        old.unlink()
+    failed, never = [], 0
+    names = [n for n in CASES if (not only or n in only) and n not in skip]
+    for name in names:
+        try:
+            if not app.alive() and name not in ("texture_mode", "engine_log"):
+                app.start()
+                time.sleep(1)
+            print(f"ok    {name}: {CASES[name]()}", flush=True)
+            never = 0
+        except Exception as e:  # noqa: BLE001 (one case's surprise is that case's failure)
+            failed.append(name)
+            print(f"FAIL  {name}: {e if isinstance(e, Failed) else repr(e)}", flush=True)
+            if app.sock is None and name != "engine_log":  # it never drew
+                app.quit()
+                never += 1
+                if never == 2:
+                    print("two launches without a first frame: the rest not run", flush=True)
+                    failed += names[names.index(name) + 1:]
+                    break
+            elif app.alive():
+                try:  # whatever is open (a dialog, a stuck page) stays out of the next case
+                    app.cmd("restart", ok=False)
+                    time.sleep(1.5)
+                except Failed as gone:
+                    print(f"      then: {gone}", flush=True)
+    app.quit()
+    print(f"{len(names) - len(failed)} of {len(names)} cases passed" + (f"; failed: {', '.join(failed)}" if failed else "") + f" (logs and pictures in {out})")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    for s in (signal.SIGTERM, signal.SIGHUP):  # the instance has a session of its own: end it below
+        signal.signal(s, lambda *_: sys.exit(1))
+    try:
+        sys.exit(main())
+    finally:
+        app.quit()
+        shutil.rmtree(shots, ignore_errors=True)
