@@ -33,7 +33,7 @@ scripts/build.sh && scripts/train.sh          # after Java changes; without trai
 scripts/build-native.sh                        # after any native/ change (no retrain needed)
 ./apksim --headless --control 7400 testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk
 python3 scripts/drive.py 7400 'wait 3000' 'tap 720 1690' 'wait 3000' 'frames' 'fps' 'quit'
-scripts/relaunch.sh PORT APK [LOG]             # restart yours: a launch while the old one holds the port leaves the old build running
+scripts/relaunch.sh PORT APK [LOG] [OPTS...]   # restart yours (OPTS such as --headless go to apksim): a launch while the old one holds the port leaves the old build running
 python3 scripts/bench.py 5 <apk> [<apk>...]   # launch times, cold and warm (--cold / --warm for one, --load 2x: busy Mac)
 ./apksim --instrument TEST.apk [-e class a.B#m] APP.apk    # androidTest run; scripts/instrument.py for suites
 python3 scripts/run-quick-checks.py -j 4       # CI's quick checks

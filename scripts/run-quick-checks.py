@@ -45,6 +45,7 @@ CHECKS = [
     ("Asset listing check", ["scripts/check-asset-list.sh"]),
     ("Mapped ZIP and class path check", ["scripts/check-mapped-zip.sh"]),
     ("journey check", ["scripts/check-journey.sh"]),
+    ("relaunch.sh check", ["scripts/check-relaunch.sh"]),
     ("instrument runners check", ["scripts/check-instrument-runners.sh"]),
     ("Launch selection check", ["scripts/launch-priority-check.sh"]),
     ("serve pacing check", ["scripts/check-pacer.sh"]),
