@@ -46,6 +46,8 @@ import org.objectweb.asm.Type;
  *                      the $nativeBinding method
  *   registered-unbound registered, but no such shadow: the instrumented X returns the default (0, false, null), so
  *                      the registration is dead (observed: android.graphics.Camera, YuvImage.compressToJpeg)
+ *   apksim-native      a class Robolectric does not instrument, and native/*.c exports the method under its JNI name
+ *                      (native/expatparser.c, which NativeExpat loads at the class's first use)
  *   unshadowed         nothing: a call returns the default
  * Last column: public when the member is public or protected in a public class, else internal.
  *
@@ -57,7 +59,7 @@ public class StubCensus {
   static final int SDK = 37;
   static final String HEADER = "class\tmethod\tdescriptor\tstatus\taccess";
 
-  record Native(String cls, String name, String desc, boolean visible) {}
+  record Native(String cls, String name, String desc, boolean visible, boolean instrumented) {}
 
   /** A row of one of SimRunner's shadow maps: BASE_SHADOWS ([always]) or one addLazyShadows adds under a condition. */
   record Registration(String target, String shadow, boolean always) {}
@@ -108,6 +110,7 @@ public class StubCensus {
     shadowJars.add(sim);
 
     List<Native> natives = readNatives(framework);
+    Set<String> exported = readExports(root.resolve("native"));
     Map<String, Shadow> shadowClasses = new HashMap<>();
     for (Path jar : shadowJars) readShadows(jar, shadowClasses, jar.equals(sim));
     List<Registration> registrations = readRegistrations(sim, shadowClasses);
@@ -154,6 +157,7 @@ public class StubCensus {
       if (best != null && bestRank < 2) status = "shadowed-by " + best.replace('/', '.');
       else if (best != null) status = "native-runtime";
       else if (registeredNative) status = callNative.getOrDefault(n.cls, false) ? "native-runtime" : "registered-unbound";
+      else if (!n.instrumented && exported.contains(jniName(n.cls, n.name))) status = "apksim-native";
       else if (sameName) nearMiss++;
       rows.add(String.join("\t", n.cls.replace('/', '.'), n.name, n.desc, status, n.visible ? "public" : "internal"));
       int[] c = perPackage.computeIfAbsent(topPackage(n.cls), k -> new int[4]);
@@ -316,7 +320,7 @@ public class StubCensus {
             @Override public MethodVisitor visitMethod(int acc, String name, String desc, String sig, String[] ex) {
               if ((acc & Opcodes.ACC_NATIVE) != 0) {
                 if (name.startsWith("$$robo$$") && name.endsWith("$nativeBinding")) {
-                  found.add(new String[] {name.substring(8, name.length() - 14), desc});
+                  found.add(new String[] {name.substring(8, name.length() - 14), desc, "instrumented"});
                 } else {
                   found.add(new String[] {name, desc});
                   access.put(name + desc, acc);
@@ -331,12 +335,28 @@ public class StubCensus {
           for (String[] f : found) {
             Integer acc = access.get(f[0] + f[1]);
             boolean vis = acc != null && publicClass && (acc & (Opcodes.ACC_PUBLIC | Opcodes.ACC_PROTECTED)) != 0;
-            out.add(new Native(cr.getClassName(), f[0], f[1], vis));
+            out.add(new Native(cr.getClassName(), f[0], f[1], vis, f.length > 2));
           }
         }
       }
     }
     return out;
+  }
+
+  /** The JNI functions apksim's own C exports, by their names in its sources. */
+  static Set<String> readExports(Path dir) throws IOException {
+    Set<String> out = new HashSet<>();
+    try (var s = Files.list(dir)) {
+      for (Path p : s.filter(f -> f.toString().endsWith(".c")).toList()) {
+        var m = java.util.regex.Pattern.compile("JNICALL (Java_\\w+)\\(").matcher(Files.readString(p, StandardCharsets.UTF_8));
+        while (m.find()) out.add(m.group(1));
+      }
+    }
+    return out;
+  }
+
+  static String jniName(String cls, String method) {
+    return "Java_" + (cls + "/" + method).replace("_", "_1").replace("$", "_00024").replace('/', '_');
   }
 
   static boolean extendsShadow(Map<String, Shadow> shadows, String shadow, String above) {

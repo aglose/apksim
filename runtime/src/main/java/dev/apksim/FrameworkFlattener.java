@@ -79,6 +79,7 @@ import org.robolectric.internal.ShadowProvider;
  * libcore added to public ones ({@link #JDK_MEMBERS}) to the stand-ins in {@link JdkInternals}, and fails the build at
  * one that is neither redirected nor accounted for in {@link #JDK_LEFT}: on the JVM such a call throws
  * IllegalAccessError, NoClassDefFoundError or NoSuchMethodError (issue 1078).
+ * It also has ExpatParser's static initializer load the library with its native methods ({@link NativeExpat}).
  */
 public final class FrameworkFlattener {
   private static final int ASM = Opcodes.ASM9;
@@ -89,10 +90,12 @@ public final class FrameworkFlattener {
   private static final String FOR_TYPE_DESC = "Lorg/robolectric/util/reflector/ForType;";
   private static final String DIRECT_DESC = "Lorg/robolectric/util/reflector/Direct;";
   private static final String WITH_NAME_DESC = "Lorg/robolectric/util/reflector/WithType;";
-  private static final String VERSION = "b2-v19";
+  private static final String VERSION = "b2-v20";
   /** Classes whose static fields live in {@code X$ApksimStatics} (see the class comment). */
   private static final Set<String> STATICS_APART = Set.of("org/ccil/cowan/tagsoup/HTMLScanner");
   private static final String STATICS_SUFFIX = "$ApksimStatics";
+  /** Its static initializer calls its first native method, after {@link NativeExpat#load}, which this adds. */
+  private static final String EXPAT_PARSER = "org/apache/harmony/xml/ExpatParser";
   /** JDK-internal classes the framework calls, and what stands in for each. */
   private static final Map<String, String> JDK_INTERNALS = Map.of(
       "sun/security/jca/Providers", "dev/apksim/JdkInternals$Providers",
@@ -1095,6 +1098,15 @@ public final class FrameworkFlattener {
               modified[0] = true;
             }
             super.visitFieldInsn(opcode, owner, fName, fDesc);
+          }
+
+          @Override
+          public void visitMethodInsn(int opcode, String owner, String name, String descriptor, boolean isInterface) {
+            if (EXPAT_PARSER.equals(owner) && "staticInitialize".equals(name)) {
+              super.visitMethodInsn(Opcodes.INVOKESTATIC, "dev/apksim/NativeExpat", "load", "()V", false);
+              modified[0] = true;
+            }
+            super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
           }
 
           @Override

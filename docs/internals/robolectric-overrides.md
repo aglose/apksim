@@ -391,10 +391,32 @@ same classes as `checkDescriptorCalls` in the stub census, which verifies that e
 Not done: reflection into the JDK's internals is not seen; nothing was compared with a device.
 
 Native methods of classes Robolectric does not instrument (issue 1096 fixed the zone names') are an UnsatisfiedLinkError
-when called, not a default. Public API that still fails so, seen in a probe of 2026-12-21, no issue yet:
+when called, not a default.
 
-- `android.util.Xml.parse` with a SAX handler: `org.apache.harmony.xml.ExpatParser`. It needs a parser of its own.
-  `javax.xml.parsers` is the JDK's and works.
+`android.util.Xml.parse` with a SAX handler, and `android.sax`, met that in `org.apache.harmony.xml.ExpatParser` and
+`ExpatAttributes` (issue 1168). `native/expatparser.c` (`libexpatparser`) answers their 20 natives: a C port of AOSP's
+`org_apache_harmony_xml_ExpatParser.cpp` over the system's Expat, macOS's `libexpat.1.dylib` and Ubuntu's `libexpat1` in
+the Linux image. So events, columns, messages and what is refused are Expat's, which a stand-in over the JDK's parser would
+not give (Xerces counts columns differently, words its errors differently and opens external entities).
+
+- No shadow can answer for these classes. The library exports the methods under their JNI names, and the JVM finds them there
+  because `NativeExpat`, which loads it, has the framework's class loader. `FrameworkFlattener` puts the call to
+  `NativeExpat.load` into ExpatParser's static initializer, ahead of its first native, so only an app that parses loads
+  the library. Like the stand-ins above it is missing with `APKSIM_FLAT_FRAMEWORK=0`.
+- HotSpot's `NewStringUTF` and `GetStringUTFChars` use modified UTF-8 and Expat UTF-8: the port converts names, values and
+  lookups itself, or a character outside the BMP is garbage. HotSpot also allows no call into Java with an exception pending.
+- An external entity or DTD is never opened: `ExpatParser.handleExternalEntity` returns without an `EntityResolver`. An
+  entity bomb ends in Expat's own limit (`limit on input amplification factor ... breached`, Expat 2.4 on).
+- A parser's native memory waits for its finalizer, as on a device: a `Locator` kept past the parse still answers.
+- Checked: `XmlSaxTest`, in the image's suite over Ubuntu's Expat and in `mac-native` over macOS's; by hand also over
+  Expat 2.5.0, 2.6.1, 2.6.4 and 2.7.3, so its columns and messages are not one version's. And, by hand on a plain JVM with the framework's classes, 200,000 documents (cut short, bytes
+  changed, five encodings, namespaces on and off, resolvers, handlers that throw or parse again) gave the same events
+  and errors as AOSP's file over the same Expat, 50,000 of them under AddressSanitizer. Not compared with a device.
+- Not done: `javax.xml.parsers`, which gives the JDK's parsers, not Android's: they open external DTDs and entities
+  (issue 1169).
+
+Public API that still fails so, seen in a probe of 2026-12-21, no issue yet:
+
 - `android.util.TimeUtils.getTimeZone` and `getTimeZoneIdsForCountryCode`: `com.android.i18n.util.Log`, reporting that the
   time zone module's files are missing. The log alone would not help: without the files `android.text.format.Time` fails
   too, in its constructor (NullPointerException in `com.android.i18n.timezone.ZoneInfoDb`). Nor would the files alone:

@@ -310,14 +310,15 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `api-refs.py` (which framework classes, methods and fields apksim.jar uses that another level's android-all jar lacks,
   and which shadow methods stop binding there; docs/api-levels.md),
   `stub-census.sh` (`stub-census.java`; CI's quick checks: `docs/stub-census.tsv`, every native method of the
-  framework jar, 6,189 on API 37: `shadowed-by CLASS` 819 (an @Implements shadow of that class, apksim's before
+  framework jar, 6,189 on API 37: `shadowed-by CLASS` 936 (an @Implements shadow of that class, apksim's before
   Robolectric's, has an @Implementation of that name and parameter types, SDK 37 in range, ShadowLegacy* ignored, a
   shadow superclass counted, `Object` parameters only for looseSignatures), `native-runtime` 889 (a ShadowNative* shadow
   method, or libandroid_runtime registers the name AND the class's exact shadow, apksim's if any, has
   `callNativeMethodsByDefault`), `registered-unbound` 40 (registered, no such shadow: Robolectric's instrumented `X`
   returns the default and `ShadowWrangler` calls `$$robo$$X$nativeBinding` only for such a shadow; proved in a test run:
-  `android.graphics.Camera` kept an identity matrix and `YuvImage.compressToJpeg` returned false while Bitmap worked) or
-  `unshadowed` 4,441 (a call returns the default). The registered names are `docs/stub-census-registered.txt`, from one
+  `android.graphics.Camera` kept an identity matrix and `YuvImage.compressToJpeg` returned false while Bitmap worked),
+  `apksim-native` 20 (a class Robolectric does not instrument, whose methods `native/*.c` exports: ExpatParser's) or
+  `unshadowed` 4,304 (a call returns the default). The registered names are `docs/stub-census-registered.txt`, from one
   launch's `-Xlog:jni+resolve=debug` by `--update-registered APK` on a Mac (by name: every overload counts). Last column:
   public/protected member of a public class or internal. No argument checks the table against `work/runtime/lib` and
   `work/apksim.jar`, `--update` rewrites it, `--summary` prints natives per package; a changed shadow in `runtime/`
@@ -667,9 +668,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `mac-native` by head SHA and attempt (`MAC_STARTUP_GATE_<sha>_<run>_<attempt>` or
   `MAC_NATIVE_<sha>_<run>_<attempt>`, docs/startup-gate.md). This takes precedence over the usual runner.
   `mac-native` (by default on `macos-15`; after `build`, for its APKs; on pull requests only when `native/`,
-  the Java of the loader, `/proc` or file descriptors (`loader_re` in scripts/ci-changes.sh lists the classes), the fixture libraries or their tests, or MediaCodec's encoders
+  the Java of the loader, `/proc` or file descriptors (`loader_re` in scripts/ci-changes.sh lists the classes), the fixture libraries or their tests, MediaCodec's encoders or `XmlSaxTest`
   change, always on `main`; not required): `setup.sh --no-train`
-  with no SDK in sight, as release.yml's `package` job builds, then `native-loader-check.sh` and `MediaCodecsTest` (media.md "Encoders"). Its first runs here found
+  with no SDK in sight, as release.yml's `package` job builds, then `native-loader-check.sh`, `MediaCodecsTest` (media.md "Encoders") and `XmlSaxTest` (macOS's Expat). Its first runs here found
   the timerfd race native.md describes.
 
   `.github/workflows/issue-claims.yml` runs [issue claims](../../CONTRIBUTING.md#claim-an-issue)

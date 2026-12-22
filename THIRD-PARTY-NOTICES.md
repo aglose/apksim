@@ -25,6 +25,7 @@ good-faith summary, not legal advice.
 | [Opus](https://opus-codec.org/) `libopus` (Linux image, loaded at run time from the distribution's package; macOS uses AudioToolbox's own) | Opus encoding of the app's sound for `apksim serve` tabs that ask for it, and MediaCodec's Opus decoder | BSD 3-Clause |
 | [x264](https://www.videolan.org/developers/x264.html) (Linux image built with `--build-arg ENABLE_X264=1` only; not in the published image; loaded at run time) | Optional High Profile H.264 encoding for `apksim serve` | GPL-2.0 or later |
 | [FFmpeg](https://ffmpeg.org/) 7.1.5 (Linux image: libavcodec's H.264, AAC and MP3 decoders and AAC encoder, libswscale and libavutil only; the HEVC decoder too in an image built with `VIDEO_DECODERS=h264,hevc`; built from the release tarball at https://ffmpeg.org/releases/ and linked statically into `libvtdecoder.so` and `libsimaudio.so`) | H.264, AAC and MP3 decoding and AAC encoding for MediaCodec, and H.264 for libwebrtc, on Linux | LGPL 2.1 or later (no GPL parts, no external libraries; its source is the tarball named in `docker/Dockerfile`, and the object files can be relinked with a modified FFmpeg by rebuilding the image) |
+| [Expat](https://libexpat.github.io/) (Linux image, `libexpat1` from the distribution's package, linked dynamically by `libexpatparser.so`; macOS uses the system's own) | `android.util.Xml.parse` with a SAX handler | MIT; notice below |
 | Mesa (Linux image) | Software GLES/EGL | MIT and others |
 | [Atkinson Hyperlegible Next](https://github.com/googlefonts/atkinson-hyperlegible-next) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) (`website/assets/fonts`: the documentation site only, not in a release) | The site's text and code fonts | SIL Open Font License 1.1 (the two license files are beside the fonts) |
 
@@ -33,6 +34,35 @@ other libraries (Apache 2.0) that Gradle resolves when it is built; its `webrtc`
 `io.getstream:stream-webrtc-android` (Apache 2.0, with libwebrtc, BSD 3-Clause). Neither ships in a release or the image.
 
 Running an APK does not change the APK's own license, and apksim's license does not apply to it.
+
+`native/expatparser.c` (`libexpatparser`) is a C port of Android's `org_apache_harmony_xml_ExpatParser.cpp` (Copyright 2008
+The Android Open Source Project, Apache 2.0, the same text as [LICENSE](LICENSE)). Its header says what was changed.
+
+## Expat
+
+```
+Copyright (c) 1998-2000 Thai Open Source Software Center Ltd and Clark Cooper
+Copyright (c) 2001-2025 Expat maintainers
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be included
+in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
 
 ## Robolectric
 

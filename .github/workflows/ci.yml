@@ -764,15 +764,17 @@ jobs:
         run: python3 scripts/canvas-check.py testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk
       - name: Native loader check
         run: scripts/native-loader-check.sh
-      # AudioToolbox's and VideoToolbox's halves of what the image's suite checks of libavcodec's and OpenH264's.
-      - name: MediaCodec's encoders and Opus on the Mac's libraries
+      # AudioToolbox's and VideoToolbox's halves of what the image's suite checks of libavcodec's and OpenH264's, and
+      # libexpatparser over macOS's Expat, which the image's suite checks over Ubuntu's.
+      - name: MediaCodec's encoders, Opus and the SAX parser on the Mac's libraries
         if: ${{ !cancelled() }}
         env:
           APKSIM_STANDBY: '0'
         run: |
           O=testapks/composeapp/app/build/outputs/apk
           python3 scripts/instrument.py $O/debug/app-debug.apk $O/androidTest/debug/app-debug-androidTest.apk \
-            --xml work/native-check/codecs.xml -e class dev.apksim.composeapp.MediaCodecsTest
+            --xml work/native-check/codecs.xml \
+            -e class dev.apksim.composeapp.MediaCodecsTest,dev.apksim.composeapp.XmlSaxTest
       - uses: actions/upload-artifact@v4
         if: always()
         with:
