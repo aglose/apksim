@@ -226,7 +226,8 @@ way to swap (a library's own `eglSwapBuffers`) can end there too.
 - *Every frame is read*, none dropped to save time: an app that draws on demand would lose its last one. Swaps are paced to the
   display before that (above).
 - *The main thread* is told once of the frames that came since it last heard (`VideoSurfaces.publish`, for video and the camera
-  too): the view shows the latest.
+  too): the view shows the latest. The post goes through a Handler of apksim's own. An app can clear its view's
+  (`View.getHandler`), and with a post lost there the view heard of no later frame.
 - *Test runs*: a TextureView shows its frames. A SurfaceView or GLSurfaceView does not: Robolectric's SurfaceHolder has no surface
   and tells its callbacks nothing. Swaps are paced there too, because an idle wait (`waitForIdleSync`) ends only when the main
   thread has nothing due. With an unpaced thread drawing into a 200 by 200 view and 4 ms of the app's own work for each frame it
@@ -236,8 +237,8 @@ way to swap (a library's own `eglSwapBuffers`) can end there too.
 - Checked by `EglPictureActivity` and `GlActivity` of `replaced-class-fixture` (`scripts/replaced-class-check.sh`, `--gles on`), and
   in a test run by `ReplacedClassesTest.anIdleWaitEndsWhileAViewIsDrawnAllTheTime` and `GlesTest` (`aViewShowsWhatNativeCodeDraws`,
   `aPictureBeingReadIsNotDrawnInto`).
-- Not done: frames for a MediaCodec's or ImageReader's surface, or a SurfaceTexture read with `updateTexImage`; surfaces of a
-  `TextureView.setSurfaceTexture`; EGL calls of an APK's own libraries (the plan below).
+- Not done: frames for a MediaCodec's or ImageReader's surface, or a SurfaceTexture read with `updateTexImage` (issue 1146);
+  surfaces of a `TextureView.setSurfaceTexture`; EGL calls of an APK's own libraries (the plan below).
 
 ### Visible GLES and native EGL plan
 

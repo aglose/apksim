@@ -3,6 +3,8 @@ package dev.apksim.video;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.SurfaceTexture;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.TextureView;
 import android.view.View;
 import java.util.IdentityHashMap;
@@ -32,6 +34,8 @@ public final class VideoSurfaces {
     volatile long bufferSize;
     /** The view is to hear of a picture: one post at a time, however fast they come. */
     final java.util.concurrent.atomic.AtomicBoolean posted = new java.util.concurrent.atomic.AtomicBoolean();
+    /** Not the view's, which the app can clear (View.getHandler): with the post gone, [posted] would stay set for good. */
+    final Handler main = new Handler(Looper.getMainLooper());
 
     Entry(View view) {
       this.view = view;
@@ -280,7 +284,7 @@ public final class VideoSurfaces {
       unpin(old);
     }
     if (!e.posted.compareAndSet(false, true)) return;
-    e.view.post(() -> {
+    e.main.post(() -> {
       e.posted.set(false);  // before the view is drawn: a picture that comes meanwhile posts again
       if (ENTRIES.get(surface) != e) return;
       if (e.view instanceof TextureView) {

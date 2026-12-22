@@ -8,6 +8,7 @@ import android.graphics.Picture
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RenderNode
+import android.graphics.SurfaceTexture
 import android.media.ImageReader
 import android.os.Build
 import android.os.Handler
@@ -18,6 +19,7 @@ import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
@@ -204,6 +206,37 @@ class SurfaceCanvasTest {
     val frame = lockCanvas(null)
     frame.drawColor(color)
     unlockCanvasAndPost(frame)
+  }
+
+  // The view's handler is the app's to clear. A frame's notice lost with it would leave the view without any later one.
+  @Test fun clearingTheViewsHandlerLosesNoFrameNotice() {
+    assumeTrue(Build.FINGERPRINT == "robolectric")
+    val instrumentation = InstrumentationRegistry.getInstrumentation()
+    ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+      lateinit var surface: Surface
+      var updates = 0
+      scenario.onActivity { activity ->
+        val view = TextureView(activity)
+        activity.setContentView(view)
+        view.layout(0, 0, 48, 32)
+        view.draw(Canvas())
+        view.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+          override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {}
+          override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) {}
+          override fun onSurfaceTextureDestroyed(texture: SurfaceTexture) = true
+          override fun onSurfaceTextureUpdated(texture: SurfaceTexture) { updates++ }
+        }
+        surface = Surface(checkNotNull(view.surfaceTexture))
+        surface.postColor(Color.RED)
+        checkNotNull(view.handler) { "the view is in no window" }.removeCallbacksAndMessages(null)
+      }
+      instrumentation.waitForIdleSync()
+      assertEquals("notices of the frame posted before the handler was cleared", 1, updates)
+      scenario.onActivity { surface.postColor(Color.BLUE) }
+      instrumentation.waitForIdleSync()
+      assertEquals("and of the next one", 2, updates)
+      surface.release()
+    }
   }
 
   // Observe the actual pool slot passed to a software draw, without keeping a framework read open.
