@@ -507,7 +507,7 @@ native code (issues 899 and 1010), which makes its context and draws into a view
 - *A window surface is a pbuffer* of the window's size. `eglSwapBuffers` reads it back (`glReadPixels`, the context's state left as it was), turns it over, posts it,
   waits for the display's next frame (`--max-fps`; not in a test run or at swap interval 0) and takes the window's new size, if it has one. Surfaces and windows are counted, as a surface can be destroyed while another thread swaps it.
 - *What differs from ANGLE's own answer*: one display (ANGLE's Metal one), whose users are counted as by Android's libEGL (`gles_initialize`, `gles_terminate` in jnigraphics.c, for Java's EGL14 too, on both hosts):
-  only the last `eglTerminate` reaches the library, and it frees the contexts and window surfaces that are left;
+  only the last `eglTerminate` reaches the library, and it frees the contexts and window surfaces that are left (a thread that ends lets go of its context first, by a pthread key older than ANGLE's, `thread_ended`: ANGLE on a Mac hears nothing of it, and does not end a display with a context current);
   `EGL_RECORDABLE_ANDROID` and `EGL_FRAMEBUFFER_TARGET_ANDROID` hold for every config; `EGL_NATIVE_VISUAL_ID` is the window format; a
   context's priority is ignored.
 - *No Java call under the GL lock*: a collection may wait for a Java thread that holds it.

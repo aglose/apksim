@@ -89,6 +89,7 @@ public final class Gl {
     Arena global = Arena.global();
     Path d = libraryDir();
     if (d != null) {
+      if (mac) Native.beforeAngle();
       try {
         egl = SymbolLookup.libraryLookup(d.resolve(eglName), global);
         gles = SymbolLookup.libraryLookup(d.resolve(glesName), global);
@@ -118,11 +119,13 @@ public final class Gl {
     static {
       System.load(dev.apksim.HostOs.runtimeLib("libelfloader").toString());
     }
+    /** Loads the library, whose pthread key must be older than ANGLE's (jnigraphics.c, thread_ended). */
+    static void beforeAngle() {}
     static native void bind(long getString, long getProcAddress, int stubVersion);
     static native void lock();
     static native void unlock();
     static native boolean initialize(long eglInitialize, long display, int[] version);
-    static native boolean terminate(long eglTerminate, long display);
+    static native int terminate(long eglTerminate, long display);
   }
 
   /** eglInitialize, counted with native code's (jnigraphics.c): the display ends with the last {@link #terminate}. [version]: major, minor. */
@@ -130,7 +133,8 @@ public final class Gl {
     return Native.initialize(egl.find("eglInitialize").orElseThrow().address(), display, version);
   }
 
-  static boolean terminate(long display) {
+  /** 0: failed, 1: others still use the display, 2: it ended, and its contexts and surfaces with it. */
+  static int terminate(long display) {
     return Native.terminate(egl.find("eglTerminate").orElseThrow().address(), display);
   }
 

@@ -7,6 +7,8 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.opengl.EGL14
 import android.opengl.EGLConfig
+import android.opengl.EGLContext
+import android.opengl.EGLSurface
 import android.opengl.GLES20
 import android.opengl.GLES30
 import android.os.Build
@@ -141,6 +143,43 @@ class GlesTest {
     }
   }
 
+  /**
+   * A thread that ends with a context current lets go of it. On a Mac it stayed current for good, and ANGLE's display does not
+   * end while one is: a context made after that was still there after the last eglTerminate.
+   */
+  @Test
+  fun aThreadThatEndsLetsGoOfItsContext() {
+    assumeTrue(Build.FINGERPRINT == "robolectric")
+    val dpy = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+    repeat(1000) { EGL14.eglTerminate(dpy) }  // the users other tests left
+    val version = IntArray(2)
+    val configs = arrayOfNulls<EGLConfig>(1)
+    val none = EGL14.EGL_NO_SURFACE
+    fun context(): Pair<EGLContext, EGLSurface> {
+      assertTrue(EGL14.eglInitialize(dpy, version, 0, version, 1))
+      assertTrue(EGL14.eglChooseConfig(dpy, intArrayOf(EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT, EGL14.EGL_SURFACE_TYPE,
+        EGL14.EGL_PBUFFER_BIT, EGL14.EGL_NONE), 0, configs, 0, 1, IntArray(1), 0))
+      return EGL14.eglCreateContext(dpy, configs[0], EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE), 0) to
+        EGL14.eglCreatePbufferSurface(dpy, configs[0], intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
+    }
+    val (left, itsSurface) = context()
+    onAThread { assertTrue(EGL14.eglMakeCurrent(dpy, itsSurface, itsSurface, left)) }
+    EGL14.eglTerminate(dpy)
+    // The system's thread ends a moment after Java's, so the first look may be too early.
+    val until = System.nanoTime() + 3_000_000_000
+    var there: Boolean
+    do {
+      val (ctx, surface) = context()
+      EGL14.eglTerminate(dpy)
+      assertTrue(EGL14.eglInitialize(dpy, version, 0, version, 1))
+      there = EGL14.eglMakeCurrent(dpy, surface, surface, ctx) || EGL14.eglMakeCurrent(dpy, none, none, ctx)
+      EGL14.eglMakeCurrent(dpy, none, none, EGL14.EGL_NO_CONTEXT)
+      EGL14.eglTerminate(dpy)
+      if (there) Thread.sleep(20)
+    } while (there && System.nanoTime() < until)
+    assertTrue("the display did not end after such a thread", !there)
+  }
+
   /** Makes an ES 3 context and a pbuffer, or a surface on [window], current on this thread for [body]. */
   private fun <T> inEs3Context(window: Any? = null, body: () -> T): T {
     val dpy = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
@@ -211,6 +250,23 @@ class GlesTest {
         assertEquals("ok", MissingFixture.glDraw())  // green, at the end
         swap()
         assertEquals("native code's context after a swap", "3.", MissingFixture.glQueries()[0]?.take(2))
+      }
+    }
+    assertEquals(Color.GREEN, checkNotNull(view.getBitmap(SIZE, SIZE)).getPixel(8, 8))
+  }
+
+  /** Another user's eglTerminate leaves a view's window working: the display has a user left (issue 900's windows). */
+  @Test
+  fun aViewsWindowOutlivesAnotherUsersEglTerminate() = withView { view ->
+    onAThread {
+      inEs3Context(view.surfaceTexture) {
+        val dpy = EGL14.eglGetCurrentDisplay()
+        val version = IntArray(2)
+        assertTrue(EGL14.eglInitialize(dpy, version, 0, version, 1))
+        assertTrue(EGL14.eglTerminate(dpy))
+        GLES20.glClearColor(0f, 1f, 0f, 1f)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        swap()
       }
     }
     assertEquals(Color.GREEN, checkNotNull(view.getBitmap(SIZE, SIZE)).getPixel(8, 8))

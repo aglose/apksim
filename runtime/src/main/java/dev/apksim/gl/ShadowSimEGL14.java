@@ -109,7 +109,11 @@ public class ShadowSimEGL14 extends ShadowEGL14 {
   @Implementation
   protected static boolean eglTerminate(EGLDisplay dpy) {
     if (!on()) return true;
-    return Gl.terminate(ptr(dpy).address());
+    long display = ptr(dpy).address();
+    java.util.List<EglWindow> windows = EglWindow.on(display);
+    int ended = Gl.terminate(display);
+    if (ended == 2) EglWindow.closeAll(windows);
+    return ended != 0;
   }
 
   @Implementation

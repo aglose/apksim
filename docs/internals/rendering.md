@@ -203,7 +203,7 @@ ANGLE or Mesa draws and the view shows it (next section). For it:
 SurfaceTexture; `EGL14`, `EGL10` and GLSurfaceView all end in `ShadowSimEGL14`). After a successful `eglSwapBuffers`,
 `swapped(HANDLE)` reads the pbuffer with `glReadPixels` on the thread that swapped and publishes a Bitmap through `VideoSurfaces`,
 so the view, `shot`, recordings and the browser stream have it. The handle and the current context are all it needs, so another
-way to swap (a library's own `eglSwapBuffers`) can end there too.
+way to swap (a library's own `eglSwapBuffers`) can end there too. Windows native code makes itself are shown by `nativegl.c` instead (native.md "Native EGL").
 - *Size*: the texture's buffer size (`setDefaultBufferSize`, `setFixedSize`), else the view's. When that changed, the first swap
   after it makes a pbuffer of the new size current, as a device's window takes it with its next buffer. The app keeps its handle:
   that is the first pbuffer's, which lives until `eglDestroySurface` so that no other surface gets its address.
@@ -220,8 +220,11 @@ way to swap (a library's own `eglSwapBuffers`) can end there too.
   call takes the lock on a Mac by itself (`Gl.call`), so other threads' calls go in between.
 - *Native drawing*: what a library draws in the context Java made current goes into the same pbuffer, so the view shows it after
   Java's `eglSwapBuffers`: seen on a Mac with a GLSurfaceView whose renderer draws in C, and with a TextureView, also after a resize
-  and with the library's own framebuffer left bound. A library's own `eglSwapBuffers` answers 0 and shows nothing, and its
-  `eglGetCurrentDisplay`, `eglGetCurrentSurface` and `eglGetCurrentContext` answer NULL.
+  and with the library's own framebuffer left bound. A library's own `eglSwapBuffers` on Java's window shows nothing: on a Mac it
+  swaps the pbuffer, which nobody then reads; on Linux it answers 0, and `eglGetCurrentDisplay`, `eglGetCurrentSurface` and
+  `eglGetCurrentContext` answer NULL.
+- *eglTerminate* closes the display's windows only when its last user leaves (native.md: the count is Java's and native code's
+  together). `GlesTest.aViewsWindowOutlivesAnotherUsersEglTerminate`.
 - *The pictures* are four in rotation, under `VideoSurfaces`' pins (media.md): one that a view or a display list still reads is passed
   over, or replaced when all are read. One replaced or resized is recycled after its last reader, as all are when the window is
   destroyed; the last one stays until its view goes.
@@ -240,7 +243,7 @@ way to swap (a library's own `eglSwapBuffers`) can end there too.
   in a test run by `ReplacedClassesTest.anIdleWaitEndsWhileAViewIsDrawnAllTheTime` and `GlesTest` (`aViewShowsWhatNativeCodeDraws`,
   `aPictureBeingReadIsNotDrawnInto`).
 - Not done: frames for a MediaCodec's or ImageReader's surface, or a SurfaceTexture read with `updateTexImage` (issue 1146);
-  surfaces of a `TextureView.setSurfaceTexture`; EGL calls of an APK's own libraries (the plan below).
+  surfaces of a `TextureView.setSurfaceTexture`; EGL calls of an APK's own libraries on Linux (the plan below).
 
 ### Visible GLES and native EGL plan
 

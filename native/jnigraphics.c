@@ -303,7 +303,29 @@ static _Atomic(void *) gles_exports;  // the libGLESv2 that Java's glGetString i
 #endif
 
 void gles_library(GlesProc proc) { get_proc = proc; }
-void gles_set_current(GlesString string) { get_string = string; }
+#ifdef __APPLE__
+// ANGLE on a Mac hears nothing of a thread that ends. A context left current there stayed so for good, and a display with
+// one never ends: after the last eglTerminate its other contexts were still there. ANGLE knows a thread's context by a
+// pthread key, and macOS clears a thread's keys in the order they were made, so ours is made as this library is loaded,
+// which is before ANGLE is (Gl.load, nativegl_load). Not _tlv_atexit, whose functions exit() runs too.
+static pthread_key_t current_key;
+static void thread_ended(void *unused) {
+  (void)unused;
+  gles_lock();
+  unsigned (*release)(void) = (unsigned (*)(void))((GlesProc)get_proc)("eglReleaseThread");
+  if (release) release();
+  gles_unlock();
+}
+__attribute__((constructor)) static void make_current_key(void) {
+  if (pthread_key_create(&current_key, thread_ended)) current_key = 0;
+}
+#endif
+void gles_set_current(GlesString string) {
+  get_string = string;
+#ifdef __APPLE__
+  if (string && get_proc && current_key) pthread_setspecific(current_key, (void *)1);
+#endif
+}
 int gles_current(void) { return get_string != NULL; }
 int gles_stand_in(void) { return !get_string && stub_version; }
 
@@ -363,7 +385,8 @@ static unsigned initialize(int64_t wait, void *fn, void *display, int *major, in
   return ok;
 }
 
-static unsigned terminate(int64_t wait, void *fn, void *display) {
+// [ended]: whether the display went, with every surface and context on it.
+static unsigned terminate(int64_t wait, void *fn, void *display, int *ended) {
   void *surfaces = NULL;
   unsigned ok = 1;
   gl_lock(wait);
@@ -372,6 +395,7 @@ static unsigned terminate(int64_t wait, void *fn, void *display) {
   if (!ours || (users && !--users)) {  // another display's answer is the library's: EGL_BAD_DISPLAY
     if (ours) surfaces = nativegl_surfaces_end();
     ok = ((unsigned (*)(void *))fn)(display);
+    *ended = ok != 0;
   }
   pthread_mutex_unlock(&users_lock);
   gles_unlock();
@@ -380,7 +404,7 @@ static unsigned terminate(int64_t wait, void *fn, void *display) {
 }
 
 unsigned gles_initialize(void *fn, void *display, int *major, int *minor) { return initialize(GL_PATIENCE, fn, display, major, minor); }
-unsigned gles_terminate(void *fn, void *display) { return terminate(GL_PATIENCE, fn, display); }
+unsigned gles_terminate(void *fn, void *display) { return terminate(GL_PATIENCE, fn, display, &(int){0}); }
 
 // Java's wait for the lock as long as it takes, as its other calls do.
 JNIEXPORT jboolean JNICALL Java_dev_apksim_gl_Gl_00024Native_initialize(JNIEnv *env, jclass c, jlong fn, jlong display, jintArray version) {
@@ -389,8 +413,11 @@ JNIEXPORT jboolean JNICALL Java_dev_apksim_gl_Gl_00024Native_initialize(JNIEnv *
   (*env)->SetIntArrayRegion(env, version, 0, 2, v);
   return ok != 0;
 }
-JNIEXPORT jboolean JNICALL Java_dev_apksim_gl_Gl_00024Native_terminate(JNIEnv *env, jclass c, jlong fn, jlong display) {
-  return terminate(0, (void *)(uintptr_t)fn, (void *)(uintptr_t)display) != 0;
+// 0: failed, 1: others still use the display, 2: it ended.
+JNIEXPORT jint JNICALL Java_dev_apksim_gl_Gl_00024Native_terminate(JNIEnv *env, jclass c, jlong fn, jlong display) {
+  int ended = 0;
+  if (!terminate(0, (void *)(uintptr_t)fn, (void *)(uintptr_t)display, &ended)) return 0;
+  return ended ? 2 : 1;
 }
 
 // The library's function of this name, loading the library if native code has one of its own (nativegl.c).

@@ -11,6 +11,7 @@ import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -69,7 +70,8 @@ public final class EglWindow {
   public static void open(SurfaceTexture texture, long display, long config, boolean noAlpha, long handle, int[] size) {
     EglWindow w = new EglWindow(texture, display, config, noAlpha, handle, size);
     w.makePixels(handle);
-    WINDOWS.put(handle, w);
+    EglWindow gone = WINDOWS.put(handle, w);
+    if (gone != null) gone.free();  // its display ended with native code's eglTerminate, and its address is this one's now
   }
 
   /** The pbuffer that surface [handle] stands for now: itself unless it is a window that was resized. */
@@ -103,10 +105,15 @@ public final class EglWindow {
     if (w.pbuffer != handle) w.destroy(w.pbuffer);
   }
 
-  /** [display] was terminated, and its surfaces with it. */
-  public static void closeAll(long display) {
-    for (EglWindow w : WINDOWS.values()) {
-      if (w.display == display && WINDOWS.remove(w.handle, w)) w.free();
+  /** The windows open on [display]: what {@link #closeAll} is to close if an eglTerminate ends it, and none made after that. */
+  public static List<EglWindow> on(long display) {
+    return WINDOWS.values().stream().filter(w -> w.display == display).toList();
+  }
+
+  /** The display of these [windows] ended, and its surfaces with it. An eglTerminate while others use the display ends nothing. */
+  public static void closeAll(List<EglWindow> windows) {
+    for (EglWindow w : windows) {
+      if (WINDOWS.remove(w.handle, w)) w.free();
     }
   }
 
