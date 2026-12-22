@@ -63,16 +63,11 @@ static void s_set_abort_message(const char *m) { fprintf(stderr, "F/libc: %s\n",
 static void s_noop(void) {}
 static int s_zero(void) { return 0; }
 
-static const char *log_level(int p) {
-  static const char *l = "??VDIWEF";
-  static char out[2];
-  out[0] = p >= 0 && p < 8 ? l[p] : '?';
-  return out;
-}
 static int s_log_vprint(int prio, const char *tag, const char *f, va_list v) {
-  fprintf(stderr, "%s/%s: ", log_level(prio), tag ? tag : "");
-  vfprintf(stderr, f, v);
-  fputc('\n', stderr);
+  char *text = NULL;
+  if (vasprintf(&text, f, v) < 0) text = NULL;
+  bionic_log(prio, tag, text);
+  free(text);
   return 1;
 }
 static int s_log_print(int prio, const char *tag, const char *f, ...) {
@@ -82,11 +77,8 @@ static int s_log_print(int prio, const char *tag, const char *f, ...) {
   va_end(v);
   return r;
 }
-static int s_log_write(int prio, const char *tag, const char *msg) {
-  fprintf(stderr, "%s/%s: %s\n", log_level(prio), tag ? tag : "", msg ? msg : "");
-  return 1;
-}
-// Android's log buffers (main, crash, ...) are all stderr here.
+static int s_log_write(int prio, const char *tag, const char *msg) { return bionic_log(prio, tag, msg); }
+// Android's log buffers (main, crash, ...) are all one here.
 static int s_log_buf_write(int buf, int prio, const char *tag, const char *msg) { return s_log_write(prio, tag, msg); }
 static int s_log_buf_print(int buf, int prio, const char *tag, const char *f, ...) {
   va_list v;

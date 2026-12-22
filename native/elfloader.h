@@ -115,11 +115,13 @@ int elf_system_lib(const char *basename);
 
 // bionic.c: the Android C library as seen by loaded code.
 void *bionic_lookup(const char *name);
+long bionic_gettid(void);              // the thread's number as Java and /proc have it (macOS)
 // bionic_common.c: what both hosts' shims share.
 void *missing_stub(const char *name);
 void *gles_symbol(const char *name);   // a GL or EGL function by name (dlsym, eglGetProcAddress), or NULL
 void *common_lookup(const char *name);
 void bionic_set_errno(int host);       // errno, and the copy Android code reads (macOS)
+int bionic_log(int priority, const char *tag, const char *message);  // a line of Android's log: stderr and logcat; 1
 int bionic_keeps_output(int oldfd, int newfd);  // dup2 over 1 or 2, which are apksim's here
 void *wchar_lookup(const char *name);  // bionic_wchar.c
 void *signals_lookup(const char *name);  // bionic_signals.c, as are these: for pthread_create, whose thread has its maker's mask

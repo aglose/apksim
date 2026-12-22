@@ -3,12 +3,17 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <jni.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef __APPLE__
+#include <sys/syscall.h>
+#endif
+#include <time.h>
 #include <unistd.h>
 
 #include "elfloader.h"
@@ -360,6 +365,104 @@ static char *s_getenv(const char *name) {
     if (!strcmp(name, "ANDROID_STORAGE")) return "/storage";
   }
   return getenv(name);
+}
+
+// ---------------------------------------------------------------- the log
+// A line native code logs (liblog, syslog, an abort's last words) goes to stderr at once, as "L/tag: message", and is
+// kept for logcat with its time and thread: dev.apksim.AdbLog takes the lines (ElfLoader.nativeTakeLog) before it reads
+// or adds one of its own. Kept from the first library on, as a tool reads what the app logged before it looked (Flutter's
+// looks for its engine's "The Dart VM service is listening on"); the oldest go when nobody takes them. Nothing here
+// calls into the VM: a library logs from threads it does not know, and while it holds what Java code may wait for.
+typedef struct LogLine {
+  struct LogLine *next;
+  size_t size;  // of what follows, in memory and in nativeTakeLog's answer
+  struct __attribute__((packed)) { int32_t size, priority; int64_t thread, nanos; int32_t tag, message; } head;
+  char text[];  // the tag, the message
+} LogLine;
+enum { LOG_KEPT = 256 * 1024, LOG_PAYLOAD = 4068 };  // liblog's LOGGER_ENTRY_MAX_PAYLOAD: a longer message is cut
+static LogLine *log_first, **log_end = &log_first;
+static size_t log_size;
+static pthread_mutex_t log_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t log_came = PTHREAD_COND_INITIALIZER;
+
+static int64_t log_thread(void) {
+#ifdef __APPLE__
+  return bionic_gettid();
+#else
+  return syscall(SYS_gettid);
+#endif
+}
+
+int bionic_log(int priority, const char *tag, const char *message) {
+  int saved = errno;
+  if (!tag) tag = "";
+  if (!message) message = "";
+  fprintf(stderr, "%c/%s: %s\n", priority >= 0 && priority < 8 ? "??VDIWEF"[priority] : '?', tag, message);
+  size_t t = strnlen(tag, LOG_PAYLOAD - 3), n = strnlen(message, LOG_PAYLOAD - 3 - t);
+  LogLine *l = malloc(sizeof *l + t + n);
+  if (l) {
+    struct timespec now;
+    clock_gettime(CLOCK_REALTIME, &now);
+    l->next = NULL;
+    l->size = sizeof l->head + t + n;
+    l->head.size = (int32_t)l->size;
+    l->head.priority = priority;
+    l->head.thread = log_thread();
+    l->head.nanos = (int64_t)now.tv_sec * 1000000000 + now.tv_nsec;
+    l->head.tag = (int32_t)t;
+    l->head.message = (int32_t)n;
+    memcpy(l->text, tag, t);
+    memcpy(l->text + t, message, n);
+    pthread_mutex_lock(&log_lock);
+    *log_end = l;
+    log_end = &l->next;
+    log_size += l->size;
+    while (log_size > LOG_KEPT) {
+      LogLine *old = log_first;
+      log_first = old->next;
+      log_size -= old->size;
+      free(old);
+    }
+    pthread_cond_signal(&log_came);
+    pthread_mutex_unlock(&log_lock);
+  }
+  errno = saved;
+  return 1;
+}
+
+// Every line kept, each as `head` and its text in this machine's byte order, or NULL. They are no longer kept.
+JNIEXPORT jbyteArray JNICALL Java_dev_apksim_ElfLoader_nativeTakeLog(JNIEnv *env, jclass c) {
+  (void)c;
+  pthread_mutex_lock(&log_lock);
+  LogLine *l = log_first;
+  size_t size = log_size;
+  log_first = NULL;
+  log_end = &log_first;
+  log_size = 0;
+  pthread_mutex_unlock(&log_lock);
+  if (!l) return NULL;
+  jbyteArray out = (*env)->NewByteArray(env, (jsize)size);
+  jsize at = 0;
+  while (l) {
+    LogLine *next = l->next;
+    if (out) {
+      (*env)->SetByteArrayRegion(env, out, at, sizeof l->head, (const jbyte *)&l->head);
+      (*env)->SetByteArrayRegion(env, out, at + (jsize)sizeof l->head, (jsize)(l->size - sizeof l->head), (const jbyte *)l->text);
+    }
+    at += (jsize)l->size;
+    free(l);
+    l = next;
+  }
+  return out;
+}
+
+// Returns once a line is kept: AdbLog's thread waits here, so that a `logcat` that follows the log gets it at once.
+JNIEXPORT void JNICALL Java_dev_apksim_ElfLoader_nativeAwaitLog(JNIEnv *env, jclass c) {
+  (void)env;
+  (void)c;
+  pthread_mutex_lock(&log_lock);
+  while (!log_first) pthread_cond_wait(&log_came, &log_lock);
+  pthread_mutex_unlock(&log_lock);
 }
 
 typedef struct { const char *name; void *fn; } Entry;

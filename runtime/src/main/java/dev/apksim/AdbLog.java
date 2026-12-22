@@ -16,6 +16,10 @@ import org.robolectric.shadows.ShadowLog;
  * writes them to ShadowLog.stream, so that stream is replaced with a tee that keeps each line and still passes it
  * on to whatever was there (stderr after `logcat on`). The `logcat` control command sets the stream again; a
  * watcher puts the tee back in front of whatever it set.
+ *
+ * <p>Lines native code logs (liblog's __android_log_print and its kin) go to stderr and into a queue of the native
+ * loader's (native/bionic_common.c, bionic_log), from the first library on. They are taken into the ring before it is
+ * read and before one of Java's is added, so both kinds stand in the order they were written.
  */
 final class AdbLog {
   /**
@@ -50,6 +54,7 @@ final class AdbLog {
     }
     tee = new PrintStream(new TeeOut(), true, StandardCharsets.UTF_8);
     intercept();
+    awaitNative();
     Thread t = new Thread(() -> {
       while (true) {
         intercept();
@@ -89,6 +94,7 @@ final class AdbLog {
   }
 
   static synchronized void clear() {
+    takeNative();
     ring.clear();
   }
 
@@ -99,16 +105,23 @@ final class AdbLog {
 
   /** Keeps the first [cap] lines from sequence number [from] on (one mark at a time: a new one replaces it). */
   static synchronized void keepHead(long from, int cap) {
+    takeNative();
     headFrom = from;
     headCap = cap;
     head.clear();
   }
 
   static synchronized List<Line> head() {
+    takeNative();
     return new ArrayList<>(head);
   }
 
   private static synchronized void add(Line line) {
+    takeNative();
+    put(line);
+  }
+
+  private static void put(Line line) {
     if (seq >= headFrom && head.size() < headCap) head.add(line);
     ring.addLast(line);
     seq++;
@@ -116,8 +129,73 @@ final class AdbLog {
     AdbLog.class.notifyAll();
   }
 
+  private static volatile boolean nativeLog;  // the native loader is in the process
+  private static boolean awaiting;
+
+  /** The native loader has been loaded: its libraries' lines belong here (ElfLoader). */
+  static void nativeLog() {
+    nativeLog = true;
+    awaitNative();
+  }
+
+  /** Starts the thread that takes native lines as they come, once there is a log and a loader. */
+  private static synchronized void awaitNative() {
+    if (tee == null || !nativeLog || awaiting) return;
+    awaiting = true;
+    Thread t = new Thread(() -> {
+      while (true) {
+        ElfLoader.nativeAwaitLog();
+        synchronized (AdbLog.class) {
+          takeNative();
+        }
+      }
+    }, "apksim-native-log");
+    t.setDaemon(true);
+    t.start();
+  }
+
+  /** Moves the lines native code has logged into the ring (the caller holds the lock). */
+  private static void takeNative() {
+    byte[] taken = nativeLog && tee != null ? ElfLoader.nativeTakeLog() : null;
+    if (taken == null) return;
+    java.nio.ByteBuffer b = java.nio.ByteBuffer.wrap(taken).order(java.nio.ByteOrder.nativeOrder());
+    while (b.hasRemaining()) {
+      int start = b.position();
+      int size = b.getInt();
+      int priority = b.getInt();
+      long tid = b.getLong();
+      long nanos = b.getLong();
+      int tagSize = b.getInt();
+      int msgSize = b.getInt();
+      String tag = new String(taken, b.position(), tagSize, StandardCharsets.UTF_8);
+      String msg = new String(taken, b.position() + tagSize, msgSize, StandardCharsets.UTF_8);
+      char level = priority >= 2 && priority <= 7 ? "VDIWEF".charAt(priority - 2) : 'I';
+      // As logcat prints a message of several lines: each with the prefix, none for a line break at the end.
+      if (msg.endsWith("\n")) msg = msg.substring(0, msg.length() - 1);
+      for (String part : msg.split("\n", -1)) put(line(level, tag, part, tid, nanos));
+      b.position(start + size);
+    }
+  }
+
+  /** Made for the first line: the native loader loads AdbLog in every launch of an app with libraries, and most keep no log. */
+  private static final class Stamp {
+    static final SimpleDateFormat TIME = new SimpleDateFormat("MM-dd HH:mm:ss.SSS", java.util.Locale.ROOT);
+  }
+
+  private static Line line(char level, String tag, String msg, long tid, long epochNanos) {
+    long wall = Math.floorDiv(epochNanos, 1_000_000L);
+    String stamp;
+    synchronized (Stamp.TIME) {
+      Stamp.TIME.setTimeZone(java.util.TimeZone.getDefault());  // the device's zone, as a device's logcat (--timezone)
+      stamp = Stamp.TIME.format(new Date(wall));
+    }
+    return new Line(level, tag, String.format(java.util.Locale.ROOT, "%s %5d %5d %c %-8s: %s", stamp, PID, tid, level, tag, msg), wall, msg, tid,
+        epochNanos);
+  }
+
   /** The sequence number the next line will get. */
   static synchronized long next() {
+    takeNative();
     return seq;
   }
 
@@ -126,6 +204,7 @@ final class AdbLog {
 
   /** Lines from sequence number `from` on, waiting up to `waitMs` for one to arrive if there are none yet. */
   static synchronized Batch since(long from, long waitMs) throws InterruptedException {
+    takeNative();
     if (seq <= from && waitMs > 0) AdbLog.class.wait(waitMs);
     long oldest = seq - ring.size();
     List<Line> out = new ArrayList<>();
@@ -140,7 +219,6 @@ final class AdbLog {
   private static final class TeeOut extends OutputStream {
     private final ThreadLocal<ByteArrayOutputStream> pending = ThreadLocal.withInitial(ByteArrayOutputStream::new);
     private final ThreadLocal<Line> last = new ThreadLocal<>();
-    private final SimpleDateFormat time = new SimpleDateFormat("MM-dd HH:mm:ss.SSS", java.util.Locale.ROOT);
 
     @Override
     public void write(int b) {
@@ -185,16 +263,8 @@ final class AdbLog {
         tag = prev == null ? "System.err" : prev.tag();
         msg = s;
       }
-      String stamp;
       java.time.Instant now = java.time.Instant.now();
-      long wall = now.toEpochMilli();
-      synchronized (time) {
-        time.setTimeZone(java.util.TimeZone.getDefault());  // the device's zone, as a device's logcat (--timezone)
-        stamp = time.format(new Date(wall));
-      }
-      long tid = android.os.Process.myTid();  // as the app and /proc/self/task have it
-      Line l = new Line(level, tag, String.format(java.util.Locale.ROOT, "%s %5d %5d %c %-8s: %s", stamp, PID, tid, level, tag, msg), wall, msg, tid,
-          now.getEpochSecond() * 1_000_000_000L + now.getNano());
+      Line l = AdbLog.line(level, tag, msg, android.os.Process.myTid()  /* as the app and /proc/self/task have it */, now.getEpochSecond() * 1_000_000_000L + now.getNano());
       last.set(l);
       add(l);
     }

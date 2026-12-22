@@ -50,6 +50,12 @@ than `activities` and `top`. `scripts/adb-check.py` checks the deep links above,
 `adb logcat` reads `AdbLog`: ShadowLog.stream is replaced by a
 tee that timestamps lines into a 20k-line ring and still passes them on (`logcat on` keeps working; a watcher puts the
 tee back when the stream is reassigned); supports `-d -c -t N|TIME -T N|TIME -s -e`, `TAG:LEVEL` and `*:S`.
+Native code's lines (`__android_log_*`, `syslog`, a fatal assert) are in it too, in order with Java's and with their own time and
+thread (its number as Java's lines have it, so the main thread's is the PID, but in the Linux image): `bionic_log` (`native/bionic_common.c`) prints each as before (`L/tag: message` on stderr) and queues it in C, at most
+256 KB (the oldest lines go first), as the writing thread may be unknown to the JVM; `AdbLog` takes the queue before each read or line
+of its own, and a thread waiting in `nativeAwaitLog` does while nobody reads. A message of several lines is one entry a line, as logcat prints it. `flutter attach` and
+`flutter run` find the Dart VM's address in the line `I/flutter: The Dart VM service is listening on ...`, which the engine writes from C. `NativeLogTest`. (Java's own lines are kept from the
+first `logcat` on; the native queue holds what came before it.)
 Formats (issue 880, `LogcatFormat`): `-v brief|process|tag|thread|raw|time|threadtime|long` with `epoch`, `usec`, `nsec`,
 `uid`, `year`, `zone` and a zone's name, worded as AOSP's logprint.cpp (`epoch` right-aligned in 19 columns, `%19lld`;
 `uid` as getpwuid names it, `u0_a1`, when that fits 5 columns, else the number, then `:` before the pid, a space in
