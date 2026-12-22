@@ -22,6 +22,8 @@ public class WearableActivityController {
 
   private static final List<WearableActivityController> LIVE = new ArrayList<>();
   private static boolean ambientNow;
+  /** What the display asks of an ambient screen: to move its pixels about, and to draw without anti-aliasing. */
+  private static boolean burnInProtection, lowBit;
 
   private final Activity activity;
   private final AmbientCallback callback;
@@ -101,7 +103,7 @@ public class WearableActivityController {
   public static void reset() {
     List<WearableActivityController> all;
     synchronized (LIVE) {
-      ambientNow = false;
+      ambientNow = burnInProtection = lowBit = false;
       all = new ArrayList<>(LIVE);
       LIVE.clear();
     }
@@ -113,11 +115,21 @@ public class WearableActivityController {
     }
   }
 
-  /** Enters or leaves ambient mode for every live controller whose activity enabled it; true if any was told. */
+  /** {@link #setAmbient(boolean, boolean, boolean)} on a display that asks nothing of an ambient screen. */
   public static boolean setAmbient(boolean on) {
+    return setAmbient(on, false, false);
+  }
+
+  /**
+   * Enters or leaves ambient mode for every live controller whose activity enabled it; true if any was told. The flags
+   * are the display's, for the next activities to enter too: they do not change while a screen is ambient, as on a watch.
+   */
+  public static boolean setAmbient(boolean on, boolean burnInProtection, boolean lowBit) {
     List<WearableActivityController> now;
     synchronized (LIVE) {
       ambientNow = on;
+      WearableActivityController.burnInProtection = on && burnInProtection;
+      WearableActivityController.lowBit = on && lowBit;
       now = new ArrayList<>(LIVE);
     }
     boolean told = false;
@@ -137,6 +149,13 @@ public class WearableActivityController {
   public static boolean ambient() {
     synchronized (LIVE) {
       return ambientNow;
+    }
+  }
+
+  /** The display's flags while ambient, as the {@code ambient} command names them: "", " burnin", " lowbit" or both. */
+  public static String displayFlags() {
+    synchronized (LIVE) {
+      return (burnInProtection ? " burnin" : "") + (lowBit ? " lowbit" : "");
     }
   }
 
@@ -162,9 +181,14 @@ public class WearableActivityController {
     handler.removeCallbacks(update);
     if (callback != null) {
       if (on) {
+        boolean burnIn, low;
+        synchronized (LIVE) {
+          burnIn = burnInProtection;
+          low = lowBit;
+        }
         Bundle b = new Bundle();
-        b.putBoolean(EXTRA_BURN_IN_PROTECTION, false);
-        b.putBoolean(EXTRA_LOWBIT_AMBIENT, false);
+        b.putBoolean(EXTRA_BURN_IN_PROTECTION, burnIn);
+        b.putBoolean(EXTRA_LOWBIT_AMBIENT, low);
         callback.onEnterAmbient(b);
       } else {
         callback.onExitAmbient();

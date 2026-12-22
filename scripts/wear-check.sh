@@ -60,7 +60,21 @@ if cmp -s "$out/start.png" "$out/scrolled.png" || cmp -s "$out/scrolled.png" "$o
   exit 1
 fi
 cmp "$out/scrolled.png" "$out/restored.png"
+# The display's flags reach the activity as it enters ambient, each its own, and a plain ambient after them has neither.
+flagged() {
+  drive "ambient $1" ambient | tee "$out/$2.flags.log"
+  grep -q '^ambient on.* -> ok$' "$out/$2.flags.log"
+  grep -Fxq "ambient -> ambient $1" "$out/$2.flags.log"
+  capture "$2" Ambient
+  grep '^nodes ' "$out/$2.log" | grep -Eq "text=\"Ambient [0-9]+$3\""
+  drive 'ambient off'
+}
+flagged 'on burnin' burnin ' burn-in'
+flagged 'on lowbit' lowbit ' low-bit'
+flagged 'on burnin lowbit' both ' burn-in low-bit'
+flagged on plain ''
+capture awake 'Round row 4'
 drive 'rotary -3'
 capture reversed 'Round row 0'
 drive quit >/dev/null
-echo "Wear Compose scrolled both ways and restored the same frame after ambient"
+echo "Wear Compose scrolled both ways and restored the same frame after ambient, which had its display's flags"

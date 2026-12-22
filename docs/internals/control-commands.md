@@ -276,9 +276,12 @@ Each repeat is a separate event at display centre, at least 20 ms apart by defau
 On a watch, `ShadowSimInputManagerGlobal` lists the encoder with an `AXIS_SCROLL` range. `Host.dispatchWheel`
 sets both the event ID and Robolectric's separate device reference. `apksim://rotary` checks both directions
 and the framework scroll factors across device switches in `ci-smoke.sh`.
-`ambient [on|off]` (Wear OS
+`ambient [on [burnin] [lowbit]|off]` (Wear OS
 ambient mode through `com.google.android.wearable.compat.WearableActivityController`, apksim's stand-in for the watch's shared
-library, which androidx.wear.ambient finds; never entered unless asked). On watches, Wear Compose's
+library, which androidx.wear.ambient finds; never entered unless asked). `burnin` and `lowbit` are what the display asks of an
+ambient screen (`EXTRA_BURN_IN_PROTECTION`, `EXTRA_LOWBIT_AMBIENT`, `ConfigurationDetails`; Wear Compose's
+`isBurnInProtectionRequired` and `isLowBitAmbientSupported`): told once, as a screen enters, so changing them needs `ambient
+off` first. apksim itself neither shifts the pixels nor drops colours. On watches, Wear Compose's
 `rememberAmbientModeManager()` obtains `AmbientManager` through `com.google.wear.Sdk` (`getWearManager`, `hasApiFeature`
 and `isApiVersionAtLeast` returning false, `VERSION_CODES.lookup` returning null, `VERSION.WEAR_SDK_INT`/`RELEASE` 0,
 `VERSION.isIncrementalRelease()` false). Its activity controller delegates to the shared library, including resume,

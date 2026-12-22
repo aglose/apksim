@@ -696,14 +696,26 @@ final class DeviceControls {
         return dev.apksim.health.Health.command(a);
       }
       case "ambient" -> {
-        // ambient [on|off]: Wear OS ambient mode (the stand-in com.google.android.wearable library): the activities that
-        // enabled it get onEnterAmbient/onExitAmbient. Never entered otherwise.
-        if (a.length < 2) return com.google.android.wearable.compat.WearableActivityController.ambient() ? "ambient on" : "ambient off";
-        if (!a[1].equals("on") && !a[1].equals("off")) return "usage: ambient [on|off]";
+        // ambient [on [burnin] [lowbit]|off]: Wear OS ambient mode (the stand-in com.google.android.wearable library): the activities that
+        // enabled it get onEnterAmbient/onExitAmbient, with what the display asks of an ambient screen. Never entered otherwise.
+        if (a.length < 2) {
+          return com.google.android.wearable.compat.WearableActivityController.ambient()
+              ? "ambient on" + com.google.android.wearable.compat.WearableActivityController.displayFlags() : "ambient off";
+        }
         boolean on = a[1].equals("on");
+        List<String> flags = List.of(a).subList(2, a.length);
+        if (!on && (!a[1].equals("off") || !flags.isEmpty()) || !List.of("burnin", "lowbit").containsAll(flags)) {
+          return "usage: ambient [on [burnin] [lowbit]|off]";
+        }
+        if (on && com.google.android.wearable.compat.WearableActivityController.ambient()
+            && !com.google.android.wearable.compat.WearableActivityController.displayFlags()
+                .equals((flags.contains("burnin") ? " burnin" : "") + (flags.contains("lowbit") ? " lowbit" : ""))) {
+          return "error: already ambient: ambient off first, a screen is told its display's flags as it enters";
+        }
         boolean[] told = new boolean[1];
         Crashes.app(() -> {
-          told[0] = com.google.android.wearable.compat.WearableActivityController.setAmbient(on);
+          told[0] = com.google.android.wearable.compat.WearableActivityController.setAmbient(
+              on, flags.contains("burnin"), flags.contains("lowbit"));
         });
         return told[0] ? "ok" : "ok (no activity has ambient mode enabled)";
       }

@@ -21,11 +21,16 @@ import androidx.wear.compose.foundation.rememberAmbientModeManager
 import com.google.android.wearable.compat.WearableActivityController
 
 class MainActivity : ComponentActivity() {
-  private var ambient by mutableStateOf(false)
+  /** What the display asks of the ambient screen, or null while interactive. */
+  private var ambient by mutableStateOf<String?>(null)
   private val controller by lazy {
     WearableActivityController("Crown", this, object : WearableActivityController.AmbientCallback() {
-      override fun onEnterAmbient(details: Bundle) { ambient = true }
-      override fun onExitAmbient() { ambient = false }
+      override fun onEnterAmbient(details: Bundle) {
+        ambient = displayFlags(
+          details.getBoolean(WearableActivityController.EXTRA_BURN_IN_PROTECTION),
+          details.getBoolean(WearableActivityController.EXTRA_LOWBIT_AMBIENT))
+      }
+      override fun onExitAmbient() { ambient = null }
     })
   }
 
@@ -45,19 +50,25 @@ class MainActivity : ComponentActivity() {
 class ModernActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    setContent { CrownList(rememberAmbientModeManager().currentAmbientMode is AmbientMode.Ambient) }
+    setContent {
+      val mode = rememberAmbientModeManager().currentAmbientMode as? AmbientMode.Ambient
+      CrownList(mode?.run { displayFlags(isBurnInProtectionRequired, isLowBitAmbientSupported) })
+    }
   }
 }
 
+private fun displayFlags(burnIn: Boolean, lowBit: Boolean) =
+  (if (burnIn) " burn-in" else "") + (if (lowBit) " low-bit" else "")
+
 @Composable
-private fun CrownList(ambient: Boolean) {
+private fun CrownList(ambient: String?) {
   val state = rememberTransformingLazyColumnState()
   val shape = if (LocalConfiguration.current.isScreenRound) "Round" else "Square"
   val style = TextStyle(color = Color.White, fontSize = 16.sp)
-  Box(Modifier.fillMaxSize().background(if (ambient) Color.Black else Color(0xff154661)),
+  Box(Modifier.fillMaxSize().background(if (ambient != null) Color.Black else Color(0xff154661)),
       contentAlignment = Alignment.Center) {
-    if (ambient) {
-      BasicText("Ambient ${state.anchorItemIndex}", style = style)
+    if (ambient != null) {
+      BasicText("Ambient ${state.anchorItemIndex}$ambient", style = style)
     } else {
       TransformingLazyColumn(
         modifier = Modifier.fillMaxSize(),
