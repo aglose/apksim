@@ -32,22 +32,37 @@ final class StreamBars {
 
   /** statusPx and navPx as SystemBars.drawn gives them (0: not drawn). Main thread. */
   static void update(int statusPx, int navPx, boolean darkStatus, boolean darkNav, boolean buttons, int width, int height,
-      float density, float clockLeftDp) {
+      float density, int cutoutLeftPx, int cutoutRightPx) {
     LocalTime now = LocalTime.now(java.util.TimeZone.getDefault().toZoneId());
     String clock = now.getHour() + (now.getMinute() < 10 ? ":0" : ":") + now.getMinute();
     String key = statusPx + " " + navPx + " " + darkStatus + " " + darkNav + " " + buttons + " " + width + " " + height
-        + " " + density + " " + clockLeftDp + " " + (statusPx > 0 ? clock : "");
+        + " " + density + " " + cutoutLeftPx + " " + cutoutRightPx + " " + (statusPx > 0 ? clock : "");
     if (key.equals(drawnKey)) return;
     drawnKey = key;
     byte[] top = null;
     byte[] bottom = null;
     if (statusPx > 0 && statusPx <= height) {
-      top = strip(width, statusPx, density, c -> status(c, width / density, statusPx / density, darkStatus, clock, clockLeftDp));
+      top = strip(width, statusPx, density,
+          c -> status(c, width / density, statusPx / density, darkStatus, clock, cutoutLeftPx / density, cutoutRightPx / density));
     }
     if (navPx > 0 && navPx <= height) {
       bottom = strip(width, navPx, density, c -> nav(c, width / density, navPx / density, darkNav, buttons));
     }
     FrameStream.setBars(new Overlay(width, height, top, bottom));
+  }
+
+  /** Left edge of the clock in dp (occupies 16..56 dp, shifted 8 dp past an overlapping cutout). */
+  static float clockLeft(float cutoutLeft, float cutoutRight) {
+    return cutoutRight > cutoutLeft && cutoutLeft < 56 ? Math.max(16, cutoutRight + 8) : 16;
+  }
+
+  /** Right edge of Wi-Fi and battery in dp (occupies w-60..w-16 dp, shifted 8 dp left of an overlapping cutout). */
+  static float iconsRight(float w, float clockLeft, float cutoutLeft, float cutoutRight) {
+    float right = w - 16;
+    if (cutoutRight > cutoutLeft && cutoutLeft < right && cutoutRight > w - 60) {
+      right = Math.min(right, Math.max(clockLeft + 40 + 44, cutoutLeft - 8));
+    }
+    return right;
   }
 
   /** A transparent strip drawn on in dp, as BGRA bytes (what an ARGB_8888 bitmap holds, and the stream's frames). */
@@ -66,7 +81,9 @@ final class StreamBars {
   }
 
   /** The status bar, w x h dp: the clock at the left, Wi-Fi and battery at the right. */
-  private static void status(Canvas c, float w, float h, boolean dark, String clock, float clockLeftDp) {
+  private static void status(Canvas c, float w, float h, boolean dark, String clock, float cutoutLeft, float cutoutRight) {
+    float clockLeft = clockLeft(cutoutLeft, cutoutRight);
+    float iconsRight = iconsRight(w, clockLeft, cutoutLeft, cutoutRight);
     int color = dark ? 0xFF1A1A1A : 0xFFFFFFFF;
     Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     p.setColor(color);
@@ -74,10 +91,10 @@ final class StreamBars {
     p.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
     p.setFontFeatureSettings("tnum");
     Paint.FontMetrics m = p.getFontMetrics();
-    c.drawText(clock, clockLeftDp, h / 2 - (m.ascent + m.descent) / 2, p);
+    c.drawText(clock, clockLeft, h / 2 - (m.ascent + m.descent) / 2, p);
 
     // Wi-Fi: a fan of two arcs and a dot, 15 x 11 dp.
-    float x = w - 16 - 24 - 20 + 7.5f, y = h / 2 + 4.5f;
+    float x = iconsRight - 24 - 20 + 7.5f, y = h / 2 + 4.5f;
     Path fan = new Path();
     fan.moveTo(x, y);
     fan.arcTo(new RectF(x - 3.5f, y - 3.5f, x + 3.5f, y + 3.5f), 225, 90);
@@ -88,7 +105,7 @@ final class StreamBars {
     for (float r : new float[] {5.8f, 9f}) c.drawArc(new RectF(x - r, y - r, x + r, y + r), 225, 90, false, p);
 
     // Battery, full: an outline, its charge and the nub.
-    float left = w - 16 - 24 + 1, t = h / 2 - 5;
+    float left = iconsRight - 24 + 1, t = h / 2 - 5;
     p.setStrokeWidth(1);
     c.drawRoundRect(new RectF(left, t, left + 20, t + 10), 2.5f, 2.5f, p);
     p.setStyle(Paint.Style.FILL);

@@ -1114,11 +1114,17 @@ JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeSetSystemBars(JNIEnv *env
       }
       darkHandle = -1;  // the buttons get their color below
     }
-    // The clock occupies 16..56 window points. Zoom changes how many device pixels that covers.
-    CGFloat clockLeft = cutoutLeftPx < 56 * deviceScale ? MAX(16, cutoutRightPx / deviceScale + 8) : 16;
+    // The clock occupies 16..56 window points; Wi-Fi and battery occupy W-60..W-16. Zoom changes how many device pixels they cover.
+    CGFloat cutoutLeft = cutoutLeftPx / deviceScale, cutoutRight = cutoutRightPx / deviceScale;
+    CGFloat clockLeft = cutoutRightPx > cutoutLeftPx && cutoutLeft < 56 ? MAX((CGFloat)16, cutoutRight + 8) : 16;
+    CGFloat iconsRight = W - 16;
+    if (cutoutRightPx > cutoutLeftPx && cutoutLeft < iconsRight && cutoutRight > W - 60) {
+      iconsRight = MIN(iconsRight, MAX(clockLeft + 40 + 44, cutoutLeft - 8));
+    }
+    CGFloat batteryLeft = iconsRight - 24;
     // Laid out again when a bar comes or goes or the display changes size (rotation, another device, resizing).
     if (sh != barsStatus || nh != barsNav || W != barsW || H != barsH || navButtonsMode != barsButtons
-        || clockLayer.frame.origin.x != clockLeft) {
+        || clockLayer.frame.origin.x != clockLeft || batteryLayer.frame.origin.x != batteryLeft) {
       barsButtons = navButtonsMode;
       barsStatus = sh;
       barsNav = nh;
@@ -1128,8 +1134,8 @@ JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeSetSystemBars(JNIEnv *env
       statusLayer.hidden = sh == 0;
       statusLayer.frame = CGRectMake(0, 0, W, sh);
       clockLayer.frame = CGRectMake(clockLeft, (sh - 15) / 2, 60, 16);
-      batteryLayer.frame = CGRectMake(W - 16 - 24, (sh - 12) / 2, 24, 12);
-      wifiLayer.frame = CGRectMake(W - 16 - 24 - 20, (sh - 11) / 2, 15, 11);
+      batteryLayer.frame = CGRectMake(batteryLeft, (sh - 12) / 2, 24, 12);
+      wifiLayer.frame = CGRectMake(batteryLeft - 20, (sh - 11) / 2, 15, 11);
       BOOL buttons = navButtonsMode;  // (the bar's height in points changes with the window's zoom: not a sign of it)
       handleLayer.hidden = nh == 0 || buttons;
       handleLayer.frame = CGRectMake((W - 108) / 2, H - nh / 2 - 2, 108, 4);

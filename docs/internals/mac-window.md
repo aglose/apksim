@@ -55,8 +55,9 @@ centre, Option-Shift-drag pans with two fingers, trackpad pinch/rotate map to tw
 Wi-Fi, battery, dark icons when the app asks for light bars) and gesture handle are drawn over the app as layers,
 each only while the device has it and the app has not hidden it (`wshot` shows them, `shot` does not). For a camera in the status bar,
 `DeviceControls` passes its horizontal bounds in device pixels. The window checks the clock's 16–56 point
-slot at the current zoom (`deviceScale`) and leaves 8 points after an overlapping camera. Streamed bars
-use the device density instead, with the same distances in dp.
+slot and the Wi-Fi/battery `W-60` to `W-16` point slot at the current zoom (`deviceScale`), shifting the clock
+8 points right or the right icons 8 points left of an overlapping camera (clamped clear of the clock). Streamed
+bars use the device density instead, with the same distances in dp.
 The Mac and app clipboards stay in sync both ways. http(s)/mailto links the
 app opens outside itself go to the Mac's browser/mail app. A browser sign-in comes back (issue 336,
 `DeviceControls.openOnHost`): a web link with a `redirect_uri`/`redirect_url` that one of the app's own VIEW/BROWSABLE

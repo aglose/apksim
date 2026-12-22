@@ -435,9 +435,7 @@ final class DeviceControls {
     int right = inBar ? bounds[2] : 0;
     SimWindow.setSystemBars(bars[0], bars[1], dark[0], dark[1], buttons, left, right);
     if (FrameStream.drawsBars()) {
-      float density = Device.current().density();
-      float clockLeft = left < 56 * density ? Math.max(16, right / density + 8) : 16;
-      StreamBars.update(bars[0], bars[1], dark[0], dark[1], buttons, w, h, density, clockLeft);
+      StreamBars.update(bars[0], bars[1], dark[0], dark[1], buttons, w, h, Device.current().density(), left, right);
     }
   }
 
