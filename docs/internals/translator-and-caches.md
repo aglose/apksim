@@ -22,7 +22,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   one; and the startup cache of a pair of APKs (`APKSIM_TEST_AOT`, `--build-apk-aot --test`; launch.md "Per-APK AOT
   cache, test runs") when a class with a space in its name is among those it loads. The JDK's `AOTMode=create` stops
   with `class list format error`, so no cache is built; the tests still pass without it. Leaving those classes out of
-  the class list `ApkAot` hands to `create` should fix it (not tried).
+  the class list `ApkAot` hands to `create` should fix it (not tried). An APK's launch cache is made by the same step,
+  so an app with such a class at startup should meet the same limit (not tried either).
   DEX files are mapped from the APK (`DexFile` reads a `ByteBuffer`), not copied onto the heap; compressed ones
   (APKs for older Android versions) are inflated once into the APK's cache entry's `dex/` (`ApkCache`) and mapped from there
   (inflating the test app's 36 MB took ~60 ms a launch). Classes are found by binary search of the DEX's sorted
