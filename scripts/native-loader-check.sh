@@ -1,8 +1,9 @@
 #!/bin/bash
 # The Mac's ELF loader and bionic shim (native/, ElfLoader) on the test app's fixture libraries: NativeLoaderTest and
-# NativeBitmapTest as they are, with DexLoadingTest (libraries of a class loader the app made) and ProcFilesTest (/proc,
-# which on a Mac is all native/devicepaths.c's), the loader tests again with --move-shared-data, --skip-library and
-# -Dapksim.nativeFallthrough=true, which they need for the rest, two of them in French, NativeEglTest (which needs a
+# NativeBitmapTest as they are, with DexLoadingTest (libraries of a class loader the app made), ProcFilesTest (/proc,
+# which on a Mac is all native/devicepaths.c's) and CaFolderTest (the system's certificates as files), the loader tests
+# again with --move-shared-data, --skip-library and -Dapksim.nativeFallthrough=true, which they need for the rest, two
+# of them in French, NativeEglTest (which needs a
 # GLES library on this Mac), and native code that overflows its stack (native-overflow-check.sh); first the stubs
 # (native-stubs-check.py). Between the runs every test must have run: one that is skipped in all of them fails the
 # check, but for NativeEglTest's with no GLES library. The Linux image runs the same classes in ci.yml's `suites` leg, on
@@ -25,7 +26,7 @@ run() {  # NAME CLASSES [instrument.py options] -- [apksim options]
 }
 echo "== stubs and the census"
 python3 "$ROOT/scripts/native-stubs-check.py" > "$OUT/stubs.txt" || { grep -v '^ok: ' "$OUT/stubs.txt" || true; fail=1; }
-run default "$LOADER,dev.apksim.composeapp.NativeBitmapTest,dev.apksim.composeapp.DexLoadingTest,dev.apksim.composeapp.ProcFilesTest"
+run default "$LOADER,dev.apksim.composeapp.NativeBitmapTest,dev.apksim.composeapp.DexLoadingTest,dev.apksim.composeapp.ProcFilesTest,dev.apksim.composeapp.CaFolderTest"
 run moved "$LOADER" -- --move-shared-data
 # In a user's language, whose names of days and order of letters are not Android's.
 LC_ALL=fr_FR.UTF-8 run french "$LOADER#localeFunctionsAreAndroids,$LOADER#globAndOtherHostFunctionsAreAndroids"

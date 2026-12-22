@@ -178,6 +178,64 @@ public final class DevicePaths {
     }
   }
 
+  /**
+   * The folder behind {@code /apex/com.android.conscrypt/cacerts} and {@code /system/etc/security/cacerts}, where native
+   * TLS code finds the certificate authorities a device trusts: dart:io's (every request of a Flutter app failed with
+   * "Failed to find root cert cache"), curl's, Go's. A PEM file for each the JVM trusts, which Java's TLS here goes by
+   * too, and for each of --network-trust's. Called by devicepaths.c at the first call on either path, on the app's own
+   * thread; null leaves the paths missing. Made once for an APK and a JVM's list (about 60 ms), but with
+   * --network-trust, or where the APK's cache cannot be written (beam), for this process.
+   */
+  private static String cacerts() {
+    try {
+      Path roots = Path.of(System.getProperty("java.home"), "lib", "security", "cacerts").toRealPath();
+      java.util.List<java.security.cert.X509Certificate> trusted = dev.apksim.net.Net.trustedCertificates();
+      String name = "cacerts-1-" + Long.toHexString(Files.size(roots)) + "-" + Long.toHexString(Files.getLastModifiedTime(roots).toMillis());
+      if (trusted.isEmpty()) {
+        Path kept = Path.of(System.getProperty("apksim.cache"), name);
+        if (Files.isDirectory(kept)) return kept.toAbsolutePath().toString();
+        try {
+          return writeCacerts(roots, trusted, kept);
+        } catch (java.nio.file.FileSystemException e) {
+          // the scratch folder then
+        }
+      }
+      return writeCacerts(roots, trusted, Storage.scratch().resolve(name));
+    } catch (Exception | LinkageError e) {
+      System.err.println("[apksim] no certificate authorities for native code: " + e);
+      return null;
+    }
+  }
+
+  private static String writeCacerts(Path roots, java.util.List<java.security.cert.X509Certificate> more, Path folder) throws Exception {
+    java.util.Set<java.security.cert.Certificate> all = new java.util.LinkedHashSet<>(more);
+    // SUN's "JKS" reads a PKCS12 file too; by name, as an app may have put a provider of its own first.
+    java.security.KeyStore ks = java.security.KeyStore.getInstance("JKS", "SUN");
+    try (java.io.InputStream in = Files.newInputStream(roots)) {
+      ks.load(in, null);
+    }
+    for (String alias : java.util.Collections.list(ks.aliases())) if (ks.isCertificateEntry(alias)) all.add(ks.getCertificate(alias));
+    Path tmp = folder.resolveSibling(folder.getFileName() + Storage.tmpTag());
+    Files.createDirectories(tmp);
+    for (java.security.cert.Certificate c : all) {
+      if (!(c instanceof java.security.cert.X509Certificate x)) continue;
+      String hash = dev.apksim.net.DeviceCa.subjectHashOld(x);
+      int n = 0;
+      while (Files.exists(tmp.resolve(hash + "." + n))) n++;  // two of one name: .0, .1
+      Files.writeString(tmp.resolve(hash + "." + n), dev.apksim.net.DeviceCa.pem(x.getEncoded()));
+    }
+    try {
+      Files.move(tmp, folder, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+    } catch (java.nio.file.FileSystemException e) {
+      if (!Files.isDirectory(folder)) throw e;  // else another instance of the APK was first
+      try (java.util.stream.Stream<Path> left = Files.list(tmp)) {
+        for (Path f : left.toList()) Files.delete(f);
+      }
+      Files.delete(tmp);
+    }
+    return folder.toAbsolutePath().toString();
+  }
+
   private static boolean off(String why) {
     System.err.println("[apksim] device paths off: " + why + "; the app sees its external storage at the host folder");
     return false;

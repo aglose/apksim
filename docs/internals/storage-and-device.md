@@ -78,6 +78,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 - The system's fonts, the same library (`DevicePaths.fonts`): `/system/fonts` and `/system/etc/fonts.xml` are the runtime's `fonts` folder, for reading (EROFS to a change), from the
   first native library an app loads (`ElfLoader`), so an app without one is as before. Skia's font manager in a Flutter engine reads the list and
   each file by path, and drew no text without them. Not done: other names under `/system`. `libcfixture.c` `deviceFiles`.
+- The system's certificate authorities, the same library (`DevicePaths.cacerts`, `ca_path`): `/apex/com.android.conscrypt/cacerts` and
+  `/system/etc/security/cacerts` have a PEM file per root, named by its subject's old hash (`openssl x509 -subject_hash_old`), where TLS code of an
+  app's own looks: dart:io's in every Flutter app ("Failed to find root cert cache" for each HTTPS request before), curl's, Go's. They are the roots the
+  JVM trusts, as for Java's TLS here, and `--network-trust`'s certificates. Made at the first call on either path, so a launch that never looks pays nothing, and kept
+  in the APK's cache folder (`cacerts-1-SIZE-TIME` of the JVM's list), or in the scratch folder with `--network-trust` or where the cache cannot be written.
+  On a Mac they are for reading, as a device's (EROFS to a change), so that what an app tries there does not stay for later launches.
+  `CaFolderTest`; `flutter-check.py` `https_untrusted` and `https`, against a local server with a throwaway CA. Not done: the KeyStore type `AndroidCAStore`; in the Linux image an app can change the folder; not run on Linux.
 - `/proc`, the same library (`DevicePaths.processStarts`, "/proc" in `native/devicepaths.c`; issue 1057): the files an app reads about its own process, at
   `/proc/self/...` and `/proc/PID/...`, for the JDK's file calls (RandomAccessFile, FileReader, `File.exists`, `Files`) and native code's.
   A Mac has no /proc, so a startup-metrics library that reads its start from `/proc/self/stat` in Application.onCreate got

@@ -19,7 +19,7 @@
 //
 // The same calls serve the files of /proc an app reads about itself ("/proc" below): a Mac has none, and Linux's
 // describe the JVM. And, on a Mac, those under /sys/devices/system/cpu ("The processors" below), and Android's fonts
-// (/system/fonts and /system/etc/fonts.xml, nativeFonts), which native code reads by path.
+// (/system/fonts and /system/etc/fonts.xml, nativeFonts) and certificate authorities (ca_path), which native code reads by path.
 #include <jni.h>
 #include <errno.h>
 #include <limits.h>
@@ -120,8 +120,23 @@ static const char *map_proc(const char *p, char *buf);
 /** Whether [p] is one of the system's fonts, or their list. */
 static int font_path(const char *p) { return fonts_on && p && p[0] == '/' && p[1] == 's' && (under(p, FONTS) || !strcmp(p, FONTS_XML)); }
 
+// The certificate authorities a device trusts, a PEM file each named by the hash of its subject: native TLS code looks
+// them up there itself (dart:io's in every Flutter app, curl, Go). The folder is made at the first call on either path
+// (DevicePaths.cacerts, asked on the calling thread), so a launch that never looks pays nothing.
+#define CACERTS "/apex/com.android.conscrypt/cacerts"
+#define CACERTS_OLD "/system/etc/security/cacerts"
+static JavaVM *ca_vm;
+static jclass ca_class;
+static jmethodID ca_method;
+static char ca[PATH_MAX];
+static size_t ca_len;
+static char ca_real[PATH_MAX];
+static size_t ca_real_len;
+static int ca_path(const char *p) { return ca_vm && p && p[0] == '/' && (p[1] == 's' || p[1] == 'a') && (under(p, CACERTS) || under(p, CACERTS_OLD)); }
+static int ca_ready(void);
+
 /** Whether the answer to a call on [p] has to be turned back into a device path. */
-static int answers_device(const char *p) { return (active && device_path(p)) || proc_path(p) || font_path(p); }
+static int answers_device(const char *p) { return (active && device_path(p)) || proc_path(p) || font_path(p) || ca_path(p); }
 
 /** [in] (absolute) folded lexically into [out]: "//", "." and ".." taken out, a trailing '/' kept. 0 when too long. */
 static int fold(const char *in, char *out) {
@@ -169,6 +184,7 @@ static int join(char *buf, const char *base, size_t base_len, const char *rest) 
 static const char *map(const char *p, char *buf) {
   if (proc_path(p)) return map_proc(p, buf);
   if (font_path(p)) return join(buf, fonts, fonts_len, under(p, FONTS) ? p + strlen(FONTS) : "/fonts.xml") ? buf : p;
+  if (ca_path(p)) return ca_ready() && join(buf, ca, ca_len, p + strlen(under(p, CACERTS) ? CACERTS : CACERTS_OLD)) ? buf : p;
   if (!active || !device_path(p)) return p;
   char d[PATH_MAX], f[PATH_MAX];
   const char *src = p;
@@ -202,6 +218,7 @@ static void unmap(char *out) {
   if (!out) return;
   if (proc_on && (swap_prefix(out, proc_root_real, proc_root_real_len, "") || swap_prefix(out, proc_root, proc_root_len, ""))) return;
   if (fonts_on && (swap_prefix(out, fonts_real, fonts_real_len, FONTS) || swap_prefix(out, fonts, fonts_len, FONTS))) return;
+  if (ca_len && (swap_prefix(out, ca_real, ca_real_len, CACERTS) || swap_prefix(out, ca, ca_len, CACERTS))) return;
   if (!active) return;
   if (swap_prefix(out, host_real, host_real_len, DEVICE_ROOT) || swap_prefix(out, host, host_len, DEVICE_ROOT)) return;
   if (swap_prefix(out, skel_real, skel_real_len, "") || swap_prefix(out, skel, skel_len, "")) return;
@@ -1023,10 +1040,10 @@ static const char *map_proc(const char *p, char *buf) {
   return proc_folder() && (!under(f, CPU_DIR) || cpu_folder()) && join(buf, proc_root, proc_root_len, f) ? buf : p;
 }
 
-/** Whether [p] is one of the kernel's files or folders (proc_path), or a system font, where a call that would change something is refused: 1 with errno set. */
+/** Whether [p] is one of the kernel's files or folders (proc_path), a system font or a certificate authority, where a call that would change something is refused: 1 with errno set. */
 static int proc_refuses(const char *p) {
   char f[PATH_MAX];
-  if (font_path(p)) return errno = EROFS, 1;
+  if (font_path(p) || ca_path(p)) return errno = EROFS, 1;
   if (!proc_path(p) || !fold(p, f) || !kernels(f)) return 0;
   errno = EACCES;
   return 1;
@@ -1173,6 +1190,8 @@ static int dp_open(const char *p, int flags, ...) {
     if ((served = proc_open(p, flags, __builtin_return_address(0))) >= 0) return served;
     if (proc_refuses_open(p, flags)) return -1;
     proc_look(p, 0);
+  } else if (proc_refuses_open(p, flags)) {
+    return -1;
   }
   return open(map(p, b), flags, mode);
 }
@@ -1192,6 +1211,8 @@ static int dp_openat(int fd, const char *p, int flags, ...) {
     if ((served = proc_open(p, flags, __builtin_return_address(0))) >= 0) return served;
     if (proc_refuses_open(p, flags)) return -1;
     proc_look(p, 0);
+  } else if (proc_refuses_open(p, flags)) {
+    return -1;
   }
   return openat(fd, map(p, b), flags, mode);
 }
@@ -1828,12 +1849,53 @@ static int set_folder(const char *f, char *dst, size_t *len, char *dst_real, siz
   return 1;
 }
 
+// DevicePaths, for ca_ready's call into it.
+static void remember(JNIEnv *env, jclass c) {
+  if (ca_vm) return;
+  ca_method = (*env)->GetStaticMethodID(env, c, "cacerts", "()Ljava/lang/String;");
+  ca_class = ca_method ? (*env)->NewGlobalRef(env, c) : NULL;
+  if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+  JavaVM *vm = NULL;
+  if (ca_class && !(*env)->GetJavaVM(env, &vm)) {
+    __sync_synchronize();
+    ca_vm = vm;
+  }
+}
+
+/** Whether the folder of certificate authorities is there; made by Java the first time, on whatever thread asks. */
+static int ca_ready(void) {
+  static pthread_mutex_t once = PTHREAD_MUTEX_INITIALIZER;
+  static volatile int done;
+  if (done) return ca_len > 0;
+  int saved = errno, attached = 0;
+  pthread_mutex_lock(&once);
+  JNIEnv *env = NULL;
+  if (!done && (*ca_vm)->GetEnv(ca_vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) {
+    attached = (*ca_vm)->AttachCurrentThreadAsDaemon(ca_vm, (void **)&env, NULL) == JNI_OK;
+    if (!attached) env = NULL;
+  }
+  if (!done && env && !(*env)->ExceptionCheck(env)) {
+    jstring folder = (*env)->CallStaticObjectMethod(env, ca_class, ca_method);
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    const char *f = folder ? (*env)->GetStringUTFChars(env, folder, NULL) : NULL;
+    if (f && !set_folder(f, ca, &ca_len, ca_real, &ca_real_len)) ca_len = 0;
+    if (f) (*env)->ReleaseStringUTFChars(env, folder, f);
+    if (folder) (*env)->DeleteLocalRef(env, folder);
+    __sync_synchronize();
+    done = 1;
+  }
+  if (attached) (*ca_vm)->DetachCurrentThread(ca_vm);
+  pthread_mutex_unlock(&once);
+  errno = saved;
+  return ca_len > 0;
+}
+
 /**
  * Map DEVICE_ROOT and its aliases to [folder] (absolute, existing), the rest of /storage to [skeleton]/storage (a folder
  * holding storage/emulated/0 and storage/self/primary, empty, so the ancestors exist), or stop mapping with null.
  */
 JNIEXPORT jboolean JNICALL Java_dev_apksim_DevicePaths_nativeMap(JNIEnv *env, jclass c, jstring folder, jstring skeleton) {
-  (void)c;
+  remember(env, c);
   if (!folder) {
     active = 0;
     return JNI_TRUE;
@@ -1861,7 +1923,7 @@ JNIEXPORT jboolean JNICALL Java_dev_apksim_DevicePaths_nativeMap(JNIEnv *env, jc
  */
 JNIEXPORT void JNICALL Java_dev_apksim_DevicePaths_nativeProcess(JNIEnv *env, jclass c, jstring folder, jstring name, jint uid, jboolean starts,
                                                                  jlong startMs, jlong total, jlong available, jlong mfree, jint cpus) {
-  (void)c;
+  remember(env, c);
   const char *f = (*env)->GetStringUTFChars(env, folder, NULL);
   const char *s = f ? (*env)->GetStringUTFChars(env, name, NULL) : NULL;
   if (s) {
@@ -1932,7 +1994,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_DevicePaths_nativeFolders(JNIEnv *env, jc
 
 /** The system's fonts are the files of [folder] (absolute, existing, with fonts.xml in it) from now on. */
 JNIEXPORT jboolean JNICALL Java_dev_apksim_DevicePaths_nativeFonts(JNIEnv *env, jclass c, jstring folder) {
-  (void)c;
+  remember(env, c);
   const char *f = (*env)->GetStringUTFChars(env, folder, NULL);
   if (!f) return JNI_FALSE;
   int ok = set_folder(f, fonts, &fonts_len, fonts_real, &fonts_real_len);
