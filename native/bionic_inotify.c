@@ -54,6 +54,7 @@ typedef struct Node {
   int64_t wait;      // and how long to wait after that
   struct timespec changed;            // its ctime at the last event
   struct timespec modified, written;  // its mtime and ctime when IN_MODIFY was last said
+  off_t size;                         // and its size then
   struct Watch *watch;
   struct Node *next;
 } Node;
@@ -67,7 +68,8 @@ typedef struct Watch {
   struct Watch *next;
 } Watch;
 typedef struct Notify {
-  int rd, wr, last_wd, overflow;
+  int rd, wr, last_wd;
+  int overflow;  // IN_Q_OVERFLOW is the last event said
   Watch *watches;
   struct Notify *next;
 } Notify;
@@ -85,13 +87,14 @@ static int64_t now_ns(void) { return (int64_t)clock_gettime_nsec_np(CLOCK_UPTIME
 
 // ---------------------------------------------------------------- events, with mu held
 
-static int put(Notify *n, const void *bytes, size_t len) {
+// [keep] bytes stay free after it.
+static int put(Notify *n, const void *bytes, size_t len, size_t keep) {
   int room = 0;
   socklen_t size = sizeof room;
   int queued = 0;
   // All of it or nothing: half an event would never be read as one.
   if (getsockopt(n->wr, SOL_SOCKET, SO_SNDBUF, &room, &size) || ioctl(n->rd, FIONREAD, &queued)) return 0;
-  if (queued + (int)len > room) return 0;
+  if (queued + (int)(len + keep) > room) return 0;
   return send(n->wr, bytes, len, MSG_DONTWAIT) == (ssize_t)len;
 }
 static void say(Notify *n, int wd, uint32_t mask, uint32_t cookie, const char *name) {
@@ -101,12 +104,10 @@ static void say(Notify *n, int wd, uint32_t mask, uint32_t cookie, const char *n
     size_t l = strlcpy(out.name, name, sizeof out.name - 16);
     out.e.len = (uint32_t)((l / 16 + 1) * 16);  // ends in at least one 0, and keeps the next event aligned
   }
-  if (n->overflow) {
-    Event lost = {-1, A_IN_Q_OVERFLOW, 0, 0};
-    if (!put(n, &lost, sizeof lost)) return;
-    n->overflow = 0;
-  }
-  if (!put(n, &out, sizeof(Event) + out.e.len)) n->overflow = 1;
+  // An event always leaves room for this one, said when the first is lost: there may be no later event to say it with.
+  Event lost = {-1, A_IN_Q_OVERFLOW, 0, 0};
+  if (put(n, &out, sizeof(Event) + out.e.len, sizeof lost)) n->overflow = 0;
+  else if (!n->overflow) n->overflow = put(n, &lost, sizeof lost, 0);
 }
 // Tells the watch, if it asked for it; the end of an IN_ONESHOT one.
 static void tell(Watch *w, uint32_t mask, uint32_t cookie, const Node *file) {
@@ -126,7 +127,7 @@ static void node_open(Node *f, int fd) {
   if (fd < 0) return;
   struct stat s;
   f->marked = marked(fd);
-  if (!fstat(fd, &s)) f->changed = s.st_ctimespec, f->modified = s.st_mtimespec;
+  if (!fstat(fd, &s)) f->changed = s.st_ctimespec, f->modified = s.st_mtimespec, f->size = s.st_size;
   struct kevent k;
   EV_SET(&k, fd, EVFILT_VNODE, EV_ADD | EV_CLEAR, NOTE_DELETE | NOTE_WRITE | NOTE_EXTEND | NOTE_ATTRIB | NOTE_RENAME, 0, NULL);
   if (fd >= FDS || kevent(kq, &k, 1, NULL, 0, NULL)) {
@@ -208,6 +209,7 @@ static void modified(Node *f) {
     if (same(s.st_ctimespec, f->written)) return;
     f->written = f->changed = s.st_ctimespec;
     f->modified = s.st_mtimespec;
+    f->size = s.st_size;
   }
   tell(f->watch, A_IN_MODIFY, 0, f);
 }
@@ -216,8 +218,9 @@ static void modified(Node *f) {
 static int attributes(Node *f) {
   struct stat s;
   if (fstat(f->fd, &s)) return 0;
-  // The time IN_MODIFY was said for may be a chmod's just after the write, which is still to be told.
-  int known = same(s.st_ctimespec, f->changed) && (!same(s.st_ctimespec, f->written) || before(s.st_ctimespec, s.st_atimespec));
+  // The time IN_MODIFY was said for may be a chmod's just after the write, which is still to be told: the mtime is older then.
+  int known = same(s.st_ctimespec, f->changed) &&
+      (!same(s.st_ctimespec, f->written) || same(s.st_ctimespec, s.st_mtimespec) || before(s.st_ctimespec, s.st_atimespec));
   if (!known && !f->marked && s.st_mode == f->mode) known = f->marked = marked(f->fd);
   f->changed = s.st_ctimespec;
   f->mode = s.st_mode;
@@ -266,13 +269,17 @@ static int moved_away(const Watch *w, const Node *f, char *now, struct stat *s) 
     if (o != f && o->seen && o->ino == f->ino && o->dev == f->dev) return 0;
   return 1;
 }
+// Whether the path [now] is of a file in the watched folder itself.
+static int holds(const Watch *w, const char *now) {
+  size_t folder = (size_t)(strrchr(now, '/') - now);
+  char path[PATH_MAX];
+  return S_ISDIR(w->self.mode) && !fcntl(w->self.fd, F_GETPATH, path) && folder == strlen(path) && !strncmp(now, path, folder);
+}
 // The other watched folder of the instance that [now] is a new name in, or NULL.
 static Watch *moved_into(const Watch *w, const Node *f, const char *now) {
   const char *slash = strrchr(now, '/');
   for (Watch *o = w->of->watches; o; o = o->next) {
-    char path[PATH_MAX];
-    if (o == w || !S_ISDIR(o->self.mode) || fcntl(o->self.fd, F_GETPATH, path)) continue;
-    if ((size_t)(slash - now) != strlen(path) || strncmp(now, path, strlen(path))) continue;
+    if (o == w || !holds(o, now)) continue;
     const Node *had = o->files;
     while (had && (had->ino != f->ino || had->dev != f->dev || strcmp(had->name, slash + 1))) had = had->next;
     return had ? NULL : o;
@@ -287,10 +294,31 @@ static int came_in(const Watch *w, const char *name) {
   if (getattrlistat(w->self.fd, name, &ask, &at, sizeof at, FSOPT_NOFOLLOW)) return errno != ENOENT;
   return !same(at.born, at.added);
 }
-static void forget(Watch *w, const char *name, const Node *but) {
+// The file in another watched folder of the instance that is now [s] in [w]: its name there leads to it no more. NULL: none.
+static Node *moved_from(const Watch *w, const struct stat *s) {
+  for (Watch *o = w->of->watches; o; o = o->next) {
+    if (o == w || !S_ISDIR(o->self.mode)) continue;
+    for (Node *f = o->files; f; f = f->next) {
+      struct stat there;
+      if (f->ino != s->st_ino || f->dev != s->st_dev) continue;
+      if (fstatat(o->self.fd, f->name, &there, AT_SYMLINK_NOFOLLOW) || there.st_ino != f->ino || there.st_dev != f->dev) return f;
+    }
+  }
+  return NULL;
+}
+// Whether the file that had the name [to] has now is itself one that moved within the folder, and was not told of yet.
+static int displaces(const Watch *w, const New *came, const New *to) {
+  for (const Node *f = w->files; f; f = f->next) {
+    if (f->seen || strcmp(f->name, to->name)) continue;
+    for (const New *c = came; c; c = c->next)
+      if (c != to && c->s.st_ino == f->ino && c->s.st_dev == f->dev) return 1;
+  }
+  return 0;
+}
+static void forget(Watch *w, const char *name) {
   for (Node **p = &w->files; *p; p = &(*p)->next) {
     Node *f = *p;
-    if (f == but || strcmp(f->name, name)) continue;
+    if (strcmp(f->name, name)) continue;
     *p = f->next;
     node_free(f);
     return;
@@ -328,25 +356,32 @@ static void look(Watch *w, int first) {
     end = &c->next;
   }
   if (d) closedir(d);
-  // Moved within the folder: it keeps its descriptor. A file that had the new name is gone without a word, as on Linux.
-  for (New **c = &came; *c;) {
-    New *to = *c;
-    Node *f = w->files;
-    while (f && (f->seen || f->ino != to->s.st_ino || f->dev != to->s.st_dev)) f = f->next;
-    if (!f) {
-      c = &to->next;
-      continue;
+  // Moved within the folder: it keeps its descriptor. Of a chain (app.1 to app.2, then app to app.1) the one that made
+  // room comes first, as it was; files that changed names with each other have no such one, and any begins.
+  for (int any = 0, waiting = 1; waiting;) {
+    int moved = waiting = 0;
+    for (New **c = &came; *c;) {
+      New *to = *c;
+      Node *f = w->files;
+      while (f && (f->seen || f->ino != to->s.st_ino || f->dev != to->s.st_dev)) f = f->next;
+      if (f && !any && displaces(w, came, to)) waiting = 1, f = NULL;
+      if (!f) {
+        c = &to->next;
+        continue;
+      }
+      *c = to->next;
+      uint32_t cookie = ++cookies;
+      tell(w, A_IN_MOVED_FROM, cookie, f);
+      free(f->name);
+      f->name = to->name;
+      f->seen = 1;
+      f->changed = to->s.st_ctimespec;  // a new name moves it
+      tell(w, A_IN_MOVED_TO, cookie, f);
+      free(to);
+      any = 0;
+      moved = 1;
     }
-    *c = to->next;
-    uint32_t cookie = ++cookies;
-    tell(w, A_IN_MOVED_FROM, cookie, f);
-    free(f->name);
-    f->name = to->name;
-    f->seen = 1;
-    f->changed = to->s.st_ctimespec;  // a new name moves it
-    tell(w, A_IN_MOVED_TO, cookie, f);
-    forget(w, f->name, f);
-    free(to);
+    any = !moved;
   }
   // What went: to another watched folder (told of it here: its own look then finds it known), elsewhere, or deleted.
   for (Node **p = &w->files; *p;) {
@@ -357,16 +392,22 @@ static void look(Watch *w, int first) {
     }
     New *c = came;
     while (c && strcmp(c->name, f->name)) c = c->next;
+    const Node *over = w->files;
+    while (over && (!over->seen || strcmp(over->name, f->name))) over = over->next;
     if (c) {
       c->over = 1;  // another file has its name: moved over it, most likely (a file written aside and renamed)
-    } else {
+    } else if (!over) {  // one moved over within the folder is gone without a word, as on Linux
       char now[PATH_MAX];
       if (moved_away(w, f, now, &s)) {
+        if (holds(w, now)) {  // renamed while the names were read, which gave neither: the next look, for that change, does
+          p = &f->next;
+          continue;
+        }
         uint32_t cookie = ++cookies;
         Watch *o = moved_into(w, f, now);
         tell(w, A_IN_MOVED_FROM, cookie, f);
         if (o) {
-          forget(o, strrchr(now, '/') + 1, NULL);
+          forget(o, strrchr(now, '/') + 1);
           Node *there = file_new(o, strrchr(now, '/') + 1, &s);
           if (there) tell(o, A_IN_MOVED_TO, cookie, there);
         }
@@ -381,7 +422,17 @@ static void look(Watch *w, int first) {
     New *c = came;
     came = c->next;
     Node *f = file_new(w, c->name, &c->s);
-    if (f && !first) {
+    Node *from = first ? NULL : moved_from(w, &c->s);
+    if (f && from) {  // its old folder's look is still to come, and will find nothing to say
+      Watch *o = from->watch;
+      uint32_t cookie = ++cookies;
+      tell(o, A_IN_MOVED_FROM, cookie, from);
+      tell(w, A_IN_MOVED_TO, cookie, f);
+      Node **p = &o->files;
+      while (*p != from) p = &(*p)->next;
+      *p = from->next;
+      node_free(from);
+    } else if (f && !first) {
       // A file older than the last look was moved here from a folder nobody watches, unless it is a second name.
       int moved = c->over || ((S_ISDIR(c->s.st_mode) || c->s.st_nlink == 1) && before(c->s.st_birthtimespec, last) && came_in(w, c->name));
       tell(w, moved ? A_IN_MOVED_TO : A_IN_CREATE, moved ? ++cookies : 0, f);
@@ -414,6 +465,9 @@ static void remove_watch(Watch *w, int tell_it) {
 
 static void changed(Node *f, unsigned what) {
   Watch *w = f->watch;
+  struct stat now;
+  // A file cut shorter has a changed attribute, for kqueue.
+  if (S_ISREG(f->mode) && (what & NOTE_ATTRIB) && !fstat(f->fd, &now) && now.st_size != f->size) what |= NOTE_WRITE;
   if (f->name) {  // a file of a folder; that it went, or has another name, its folder says
     struct stat s;
     if ((what & NOTE_RENAME) && !fstat(f->fd, &s)) f->changed = s.st_ctimespec;

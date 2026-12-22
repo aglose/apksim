@@ -38,4 +38,11 @@ class InotifyTest {
   @Test fun theDescriptorReadsAsLinuxs() = check("descriptor")
 
   @Test fun manyFilesAtOnce() = check("many")
+
+  @Test fun aFileCutShorterIsModified() = check("truncated")
+
+  // A log's rotation, and a move into a folder that has just changed.
+  @Test fun quickRenamesAreToldAsTheyWere() = check("moves")
+
+  @Test fun aFullQueueSaysThatEventsAreLost() = check("overflow")
 }

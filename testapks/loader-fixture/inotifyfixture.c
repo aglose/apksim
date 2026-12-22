@@ -250,8 +250,81 @@ static const char *many(int fd, const char *dir) {
   return NULL;
 }
 
+// A file cut shorter or made longer without a write. Asked for without IN_CLOSE_WRITE where only a path is cut: apksim says it then too.
+static const char *truncated(int fd, const char *dir) {
+  DO(put(A("f"), O_CREAT, "some text"));
+  if (inotify_add_watch(fd, dir, IN_MODIFY | IN_ATTRIB) != 1) FAIL("add_watch: errno %d", errno);
+  DO(truncate(A("f"), 4));
+  TRY(expect(fd, "1:MODIFY f", 200));
+  DO(truncate(A("f"), 100));
+  TRY(expect(fd, "1:MODIFY f", 200));
+  DO(chmod(A("f"), 0640));
+  TRY(expect(fd, "1:ATTRIB f", 100));
+  if (inotify_add_watch(fd, dir, ALL) != 1) FAIL("add_watch: errno %d", errno);
+  DO(put(A("f"), O_TRUNC, ""));
+  TRY(expect(fd, "1:MODIFY f, 1:CLOSE_WRITE f", 200));
+  return NULL;
+}
+
+// Renames one right after the other, and beside another change: each is told as it was, whichever is looked at first.
+static const char *moves(int fd, const char *dir) {
+  DO(mkdir(A("w"), 0700));
+  DO(mkdir(A("o"), 0700));
+  DO(put(A("w/app"), O_CREAT, "x"));
+  if (inotify_add_watch(fd, A("w"), IN_MOVE | IN_CREATE) != 1 || inotify_add_watch(fd, A("o"), IN_MOVE) != 2) FAIL("add_watch: errno %d", errno);
+  for (int i = 0; i < 20; i++) {  // a log's rotation
+    DO(rename(A("w/app"), B("w/app.1")));
+    TRY(expect(fd, "1:MOVED_FROM app, 1:MOVED_TO app.1", 0));
+    DO(put(A("w/app"), O_CREAT, "x"));
+    TRY(expect(fd, "1:CREATE app", 0));
+    DO(rename(A("w/app.1"), B("w/app.2")));
+    DO(rename(A("w/app"), B("w/app.1")));
+    TRY(expect(fd, "1:MOVED_FROM app.1, 1:MOVED_TO app.2, 1:MOVED_FROM app, 1:MOVED_TO app.1", 0));
+    DO(rename(A("w/app.1"), B("w/app")));
+    TRY(expect(fd, "1:MOVED_FROM app.1, 1:MOVED_TO app", 0));
+  }
+  for (int i = 0; i < 20; i++) {  // to a folder that has just changed
+    char name[32];
+    snprintf(name, sizeof name, "o/new%d", i);
+    DO(put(A(name), O_CREAT, "x"));
+    DO(rename(A("w/app"), B("o/app")));
+    TRY(expect(fd, "1:MOVED_FROM app, 2:MOVED_TO app", 0));
+    DO(rename(A("o/app"), B("w/app")));
+    TRY(expect(fd, "2:MOVED_FROM app, 1:MOVED_TO app", 0));
+  }
+  return NULL;
+}
+
+// More than the queue holds (16,384 on Linux unless it is set otherwise) while nobody reads: the last event says some are lost, and later ones come again.
+static const char *overflow(int fd, const char *dir) {
+  if (inotify_add_watch(fd, dir, IN_CREATE) != 1) FAIL("add_watch: errno %d", errno);
+  char name[32];
+  for (int i = 0; i < 17000; i++) {
+    snprintf(name, sizeof name, "f%d", i);
+    DO(symlink("x", A(name)));
+  }
+  int quiet = 0, before = -1, bytes = 0;
+  while (quiet < 5) {  // until all that comes is in the queue
+    usleep(100000);
+    DO(ioctl(fd, FIONREAD, &bytes));
+    quiet = bytes == before ? quiet + 1 : 0;
+    before = bytes;
+  }
+  int events = 0;
+  uint32_t last = 0;
+  _Alignas(struct inotify_event) char buf[4096];
+  for (ssize_t n; (n = read(fd, buf, sizeof buf)) > 0;)
+    for (char *at = buf; at < buf + n; at += sizeof(struct inotify_event) + ((struct inotify_event *)at)->len, events++) {
+      if (last & IN_Q_OVERFLOW) FAIL("an event after the one that says some are lost");
+      last = ((struct inotify_event *)at)->mask;
+    }
+  if (!(last & IN_Q_OVERFLOW)) FAIL("the last of %d events is 0x%x, not IN_Q_OVERFLOW", events, last);
+  DO(symlink("x", A("later")));
+  return expect(fd, "1:CREATE later", 0);
+}
+
 static const struct { const char *name; const char *(*run)(int, const char *); } checks[] = {
-    {"files", files}, {"watches", watches}, {"descriptor", descriptor}, {"many", many}};
+    {"files", files}, {"watches", watches}, {"descriptor", descriptor}, {"many", many}, {"truncated", truncated}, {"moves", moves}, {"overflow", overflow}};
 
 static const char *check(const char *name, const char *dir) {
   for (size_t i = 0; i < sizeof checks / sizeof checks[0]; i++) {
@@ -266,9 +339,10 @@ static const char *check(const char *name, const char *dir) {
 }
 
 #ifdef MAIN
-int main(void) {
+int main(int argc, char **argv) {  // [CHECK]: that one alone
   int bad = 0;
   for (size_t i = 0; i < sizeof checks / sizeof checks[0]; i++) {
+    if (argc > 1 && strcmp(argv[1], checks[i].name)) continue;
     char dir[] = "inotify-XXXXXX";
     const char *r = mkdtemp(dir) ? check(checks[i].name, dir) : "no folder";
     printf("%s: %s\n", checks[i].name, r);

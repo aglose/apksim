@@ -45,7 +45,7 @@ for pair in arm64-v8a:aarch64 x86_64:x86_64; do
     -o "$OUT/$abi/libinotifyfixture.so" "$HERE/inotifyfixture.c"
   "$BIN/llvm-strip" --strip-unneeded "$OUT/$abi/libinotifyfixture.so"
   # What _FORTIFY_SOURCE makes of ordinary calls, by name (fortifyfixture.c).
-  "$BIN/clang" --target="$arch-linux-android29" -O2 -U_FORTIFY_SOURCE -fPIC -shared -Wall -Werror -Wl,-z,max-page-size=16384 -Wl,--build-id=none \
+  "$BIN/clang" --target="$arch-linux-android30" -O2 -U_FORTIFY_SOURCE -fPIC -shared -Wall -Werror -Wl,-z,max-page-size=16384 -Wl,--build-id=none \
     -o "$OUT/$abi/libfortifyfixture.so" "$HERE/fortifyfixture.c"
   "$BIN/llvm-strip" --strip-unneeded "$OUT/$abi/libfortifyfixture.so"
   # A library first loaded as another's dependency, then by the app (onloadfixture.c): its JNI_OnLoad must still run.

@@ -1,8 +1,8 @@
 // libfortifyfixture.so: the functions _FORTIFY_SOURCE makes of ordinary calls (__pread64_chk and the like), whose
 // signatures are the C library's own business and in no header, and ppoll. An engine or a Rust library built with it
 // imports whichever its calls became. Each call here is one that must work; one past its buffer aborts, on a device too,
-// and is not tried. The test app's NativeLoaderTest calls the check through FortifyFixture; a device passes it. Built by
-// build.sh into the test app's jniLibs.
+// and is not tried. The test app's NativeLoaderTest calls the check through FortifyFixture; a device from Android 11 on
+// passes it (the first with __mempcpy_chk). Built by build.sh into the test app's jniLibs.
 #include <errno.h>
 #include <fcntl.h>
 #include <jni.h>
@@ -53,7 +53,8 @@ static const char *check(const char *dir) {
   if (__readlinkat_chk(AT_FDCWD, path, buf, sizeof buf, sizeof buf) != 15 || strcmp(buf, "where it points")) FAIL("__readlinkat_chk read '%s', errno %d", buf, errno);
   unlink(path);
   if (__memrchr_chk("abcabc", 'b', 6, 7) == NULL || strcmp(__memrchr_chk("abcabc", 'b', 6, 7), "bc") || __memrchr_chk("abc", 'x', 3, 4)) FAIL("__memrchr_chk");
-  if (__mempcpy_chk(buf, "xyz", 4, sizeof buf) != buf + 4 || strcmp(buf, "xyz")) FAIL("__mempcpy_chk");
+  volatile size_t four = 4;  // a constant one is copied in place, without the call
+  if (__mempcpy_chk(buf, "xyz", four, sizeof buf) != buf + 4 || strcmp(buf, "xyz")) FAIL("__mempcpy_chk");
   if (!getcwd(cwd, sizeof cwd) || __getcwd_chk(cwd2, sizeof cwd2, sizeof cwd2) != cwd2 || strcmp(cwd, cwd2)) FAIL("__getcwd_chk");
   mode_t was = __umask_chk(077);
   if (__umask_chk(was) != 077) FAIL("__umask_chk");

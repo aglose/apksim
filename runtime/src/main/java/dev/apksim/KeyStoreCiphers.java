@@ -25,8 +25,10 @@ import javax.crypto.ShortBufferException;
  *
  * <p>Here the keystore's keys are ordinary ones ({@link SimKeyStore}), so each service is another provider's, under
  * the names the framework's own provider registers (android.security.keystore2.AndroidKeyStoreBCWorkaroundProvider,
- * without its aliases for object identifiers). A request that names no provider is answered as if this one were not there
- * ({@link ByName}). A key that is not the keystore's is refused on a device (InvalidKeyException) and works here.
+ * without its aliases for object identifiers). A request that names no provider goes to the others once it has a key
+ * ({@link ByName}). One asked about itself before that (getProvider, getBlockSize), for a name only Bouncy Castle has too
+ * (PKCS7Padding, RSA/None, SHA256withRSA/PSS), may be this one's: it comes before Bouncy Castle in a cold launch, after it in
+ * a warm one. What it computes is the same. A key that is not the keystore's is refused on a device (InvalidKeyException) and works here.
  */
 final class KeyStoreCiphers extends Provider {
   static final String NAME = "AndroidKeyStoreBCWorkaround";
