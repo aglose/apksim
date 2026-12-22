@@ -1410,7 +1410,10 @@ public class CppAssetManager2 {
     final Ref<String> package_name = new Ref<>(null),
         type = new Ref<>(null),
         entry = new Ref<>(null);
-    if (!ExtractResourceName(resource_name, package_name, type, entry)) {
+    // apksim: ExtractResourceName (libs/androidfw/ResourceUtils.cpp) starts behind one leading '@', which Robolectric's
+    // copy left in the type: getIdentifier("@mipmap/ic_launcher", ...), as notification plugins ask, answered 0.
+    String name = resource_name.startsWith("@") ? resource_name.substring(1) : resource_name;
+    if (!ExtractResourceName(name, package_name, type, entry)) {
       return 0;
     }
 
