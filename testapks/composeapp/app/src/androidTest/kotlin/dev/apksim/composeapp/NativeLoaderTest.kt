@@ -31,6 +31,7 @@ class NativeLoaderTest {
   // Native's SoLoader registers its natives there). apksim ran it only for a library not loaded before.
   @Test fun jniOnLoadRunsForALibraryFirstLoadedAsADependency() {
     OnLoadFixture.loadParentThenChild()
+    assertEquals(false, OnLoadFixture.probeInitialized)
     assertEquals(42, OnLoadFixture.childValue())
     assertEquals(43, OnLoadFixture.parentValue())
   }
@@ -59,6 +60,7 @@ class NativeLoaderTest {
     val lib = java.io.File(dir, System.mapLibraryName("onloadchild"))
     if (lib.isFile) {
       System.load(lib.path)
+      assertEquals(false, OnLoadFixture.probeInitialized)
       assertEquals(42, OnLoadFixture.childValue())
     }
   }

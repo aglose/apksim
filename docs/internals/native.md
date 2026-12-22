@@ -20,7 +20,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   have a `libfoo.so` beside the app's; what one needs (`DT_NEEDED`, `dlopen` by name, imports) is its loader's first
   and then the app's, and nothing of a plugin's answers for the app (`elf_find_visible`, `needed_by`). Its classes'
   natives are bound in that loader, and `FindClass` in its `JNI_OnLoad` asks that loader (`s_find_class`, both JNI
-  tables). A file one living loader has open is refused to another with ART's words, "Shared library … already opened by
+  tables). This includes the default app loader in space 0. While JNI_OnLoad runs, the bridge looks up classes
+  without initializing them. Eager initialization can block on a worker that is itself waiting for the same
+  library (merged React Native libraries). NativeLoaderTest checks that FindClass leaves OnLoadProbe uninitialized.
+  A file one living loader has open is refused to another with ART's words, "Shared library … already opened by
   ClassLoader …". A library inside an archive (`plugin.apk!/lib/ABI/libfoo.so`) must be stored, as on a device, and is
   copied with its neighbours to the process's scratch folder. Nothing is unloaded. Checked by `DexLoadingTest` on
   `pluginfixture.c`.

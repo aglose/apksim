@@ -197,15 +197,6 @@ public class Host {
     Timing.detail("host-setup");
     app = RuntimeEnvironment.getApplication();
     Timing.detail("got-application");
-    if (Boolean.getBoolean("apksim.preloadReactBridge")) {
-      // After Application has installed SoLoader, initialize on one thread. Otherwise the
-      // first layout can initialize NativeMap while the JS thread initializes NativeArray,
-      // each needing the class initialization lock held by the other in JNI_OnLoad.
-      ClassLoader loader = app.getClass().getClassLoader();
-      Class.forName("com.facebook.react.bridge.NativeMap", true, loader);
-      Class.forName("com.facebook.react.bridge.NativeArray", true, loader);
-      System.err.println("[apksim] React bridge initialized before activity launch");
-    }
     useDeviceGestureThresholds(app);
     // MediaCodec decoders (VideoToolbox / AudioToolbox) install lazily on first MediaCodec / MediaCodecList use.
     w = app.getResources().getDisplayMetrics().widthPixels;

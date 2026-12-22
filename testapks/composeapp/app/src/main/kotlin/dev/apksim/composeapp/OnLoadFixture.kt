@@ -6,6 +6,8 @@ package dev.apksim.composeapp
  * afterwards must run it, as ART does. NativeLoaderTest loads them in that order.
  */
 object OnLoadFixture {
+  @JvmField var probeInitialized = false
+
   fun loadParentThenChild() {
     System.loadLibrary("onloadparent")
     System.loadLibrary("onloadchild")
@@ -34,4 +36,10 @@ object OnLoadFixture {
    * dlsym(RTLD_NEXT): to the first loaded after it (301), not the second (302) nor the child's (309). -3 when an open failed.
    */
   @JvmStatic external fun rtldNextLater(): Int
+}
+
+class OnLoadProbe {
+  companion object {
+    init { OnLoadFixture.probeInitialized = true }
+  }
 }

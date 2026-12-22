@@ -23,7 +23,7 @@ final class ElfLoader {
     return JniNames.load(loader, name);
   }
 
-  // FindClass in the JNI_OnLoad of a library loaded for a class loader the app made: by JNI name, in that loader.
+  // Resolve JNI names in the owning loader without running static initializers during JNI_OnLoad.
   private static Class<?> findFromNative(ClassLoader loader, String name) throws ClassNotFoundException {
     return Class.forName(name.replace('/', '.'), false, loader);
   }
@@ -177,7 +177,7 @@ final class ElfLoader {
     // takes it from the host's libraries again.
     nativeSetFallthrough(Boolean.getBoolean("apksim.nativeFallthrough"));
     long space = loader == null ? 0 : SPACES.computeIfAbsent(loader, l -> ++spaces);
-    long handle = nativeLoad(so.toString(), dir.toString(), space, loader);
+    long handle = nativeLoad(so.toString(), dir.toString(), space, of);
     OPENED_BY.put(name, new java.lang.ref.WeakReference<>(of));
     bindJavaSymbols(handle, of);
   }

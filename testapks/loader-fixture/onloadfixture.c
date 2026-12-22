@@ -42,6 +42,8 @@ static jint child_value(JNIEnv *env, jclass c) { return onload_child_value(); }
 JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
   JNIEnv *env;
   if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
+  // Resolving a class during JNI registration must not run its static initializer.
+  if (!(*env)->FindClass(env, "dev/apksim/composeapp/OnLoadProbe")) return JNI_ERR;
   jclass c = (*env)->FindClass(env, "dev/apksim/composeapp/OnLoadFixture");
   if (!c) return JNI_ERR;
   JNINativeMethod m = {"childValue", "()I", (void *)child_value};

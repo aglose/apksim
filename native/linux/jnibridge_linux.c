@@ -44,8 +44,9 @@ static jobject JNICALL s_call_object_method(JNIEnv *env, jobject o, jmethodID m,
   return r;
 }
 
-// FindClass in a library's JNI_OnLoad asks the class loader the library is loaded for (ART does; HotSpot asks that of the
-// Java code calling, which is ElfLoader's, the app's). Set only while a library of another loader's runs its JNI_OnLoad.
+// During JNI_OnLoad use the library's loader, including for the app. HotSpot FindClass
+// initializes the target, which can deadlock against a second class initializer loading
+// this library. ElfLoader.findFromNative resolves without initialization as ART does.
 static __thread jobject onload_loader;
 static jmethodID find_from_elf;
 static jclass (JNICALL *find_class)(JNIEnv *, const char *);
@@ -112,7 +113,7 @@ JNIEXPORT jlong JNICALL Java_dev_apksim_ElfLoader_nativeLoad(JNIEnv *env, jclass
     jint (*onload)(JavaVM *, void *) = elf_find(m, "JNI_OnLoad");
     if (onload) {
       jobject outer = onload_loader;
-      onload_loader = space ? loader : NULL;
+      onload_loader = loader;
       onload(vm, NULL);
       onload_loader = outer;
     }
