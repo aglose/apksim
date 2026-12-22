@@ -115,7 +115,7 @@ public final class FrameworkFlattener {
       Map.entry("java/text/DateFormat.is24Hour", "is24Hour"));
   /** The references that stay as they are: why that breaks nothing (or what it still breaks), the class, what it names. */
   private static final String[][] JDK_LEFT = {
-      {"issue 1077", "android/system/SystemCleaner", "jdk/internal/ref/CleanerFactory"},
+      {"cleaner is shadowed", "android/system/SystemCleaner", "jdk/internal/ref/CleanerFactory"},
       {"the system server's calls and handleBindApplication, neither made here (is24Hour reads the setting itself)",
           "android/app/ActivityThread", "java/net/InetAddress.clearDnsCache", "java/text/DateFormat.set24HourTimePref"},
       {"the same", "android/app/ActivityThread$ApplicationThread",
