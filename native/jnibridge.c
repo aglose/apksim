@@ -142,7 +142,7 @@ uint64_t jni_from_elf(int idx, Saved *r, char *overflow) {
   fill_args(mid, &local, args, MAX_ARGS);
   jobject found;
   if ((family == CALL_METHOD || family == CALL_NONVIRTUAL) && offset < 2 && jni_names_loads(mid) &&
-      jni_names_load(env, (jobject)r->x[1], mid, family == CALL_NONVIRTUAL, args[0].l, &found)) {
+      jni_names_load(env, (jobject)r->x[1], mid, family == CALL_NONVIRTUAL, args, &found)) {
     return (uint64_t)found;
   }
   void *a_fn = table[idx - offset % 3 + 2];
@@ -414,13 +414,13 @@ static jclass JNICALL s_find_class(JNIEnv *env, const char *name) {
 // The A forms already have a jvalue array, but need the same Android class-name handling.
 static jobject JNICALL s_call_object_method_a(JNIEnv *env, jobject o, jmethodID m, const jvalue *args) {
   jobject found;
-  if (jni_names_loads(m) && jni_names_load(env, o, m, 0, args[0].l, &found)) return found;
+  if (jni_names_loads(m) && jni_names_load(env, o, m, 0, args, &found)) return found;
   return jni_orig->CallObjectMethodA(env, o, m, args);
 }
 
 static jobject JNICALL s_call_nonvirtual_object_method_a(JNIEnv *env, jobject o, jclass c, jmethodID m, const jvalue *args) {
   jobject found;
-  if (jni_names_loads(m) && jni_names_load(env, o, m, 1, args[0].l, &found)) return found;
+  if (jni_names_loads(m) && jni_names_load(env, o, m, 1, args, &found)) return found;
   return jni_orig->CallNonvirtualObjectMethodA(env, o, c, m, args);
 }
 

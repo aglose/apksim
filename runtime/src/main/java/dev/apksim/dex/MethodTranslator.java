@@ -3120,12 +3120,14 @@ final class MethodTranslator implements Opcodes {
   /**
    * The method of {@code dev.apksim.JniNames} that makes this call when the class's name is spelled as in JNI, or null
    * for a call of anything but a class loader's {@code loadClass}. A super call that runs a method of the app's is that
-   * method's, which has the platform's call in it if there is one.
+   * method's, which has the platform's call in it if there is one. An interface's {@code loadClass} is one of these when
+   * its receiver turns out to be a class loader, which {@link #call} tests.
    */
   private String byJniName(int opcode, String ownerName, DexFile.MethodRef m) {
-    if (!"loadClass".equals(m.name()) || opcode != INVOKEVIRTUAL && opcode != INVOKESPECIAL) return null;
+    if (!"loadClass".equals(m.name()) || opcode != INVOKEVIRTUAL && opcode != INVOKESPECIAL && opcode != INVOKEINTERFACE) return null;
     boolean resolve = LOAD_CLASS_RESOLVE.equals(m.descriptor());
     if (!resolve && !LOAD_CLASS.equals(m.descriptor())) return null;
+    if (opcode == INVOKEINTERFACE) return resolve ? "loadProtected" : "load";
     boolean virtual = opcode == INVOKEVIRTUAL;
     String c = ownerName;
     for (int depth = 0; depth < 32; depth++) {
@@ -3138,6 +3140,18 @@ final class MethodTranslator implements Opcodes {
     return virtual && !resolve ? "load" : virtual || !resolve ? "loadProtected" : "loadInherited";
   }
 
+  /** Puts the receiver of a {@code loadClass} call on top of the stack, above the call's own operands. */
+  private void copyReceiver(boolean resolve) {
+    if (resolve) {
+      mv.visitInsn(DUP2_X1);
+      mv.visitInsn(POP2);
+      mv.visitInsn(DUP_X2);
+    } else {
+      mv.visitInsn(SWAP);
+      mv.visitInsn(DUP_X1);
+    }
+  }
+
   private void call(int opcode, String ownerName, DexFile.MethodRef m, boolean itf) {
     String byJniName = byJniName(opcode, ownerName, m);
     if (byJniName != null) {
@@ -3148,6 +3162,11 @@ final class MethodTranslator implements Opcodes {
       mv.visitInsn(resolve ? DUP2 : DUP);
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/JniNames", "is", resolve ? "(Ljava/lang/String;Z)Z" : "(Ljava/lang/String;)Z", false);
       mv.visitJumpInsn(IFEQ, own);
+      if (opcode == INVOKEINTERFACE) {
+        copyReceiver(resolve);
+        mv.visitTypeInsn(INSTANCEOF, "java/lang/ClassLoader");
+        mv.visitJumpInsn(IFEQ, own);
+      }
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/JniNames", byJniName, "(Ljava/lang/ClassLoader;" + m.descriptor().substring(1), false);
       mv.visitJumpInsn(GOTO, done);
       mv.visitLabel(own);

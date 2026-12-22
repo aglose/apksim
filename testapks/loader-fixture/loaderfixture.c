@@ -1677,7 +1677,8 @@ JNIEXPORT jclass JNICALL Java_dev_apksim_composeapp_LoaderFixture_loadA(JNIEnv *
 }
 
 // The other ways native code has to a loader's loadClass (issue 1097), by [form]: 0 varargs, 1 va_list, 2 jvalue[]. Not
-// virtual means ClassLoader's own method, whatever the loader overrides; [resolve] the protected overload.
+// virtual means ClassLoader's own method, whatever the loader overrides; [resolve] the protected overload, with true.
+// A virtual call takes its method id from the loader's class, or by forms 3 to 5 from ClassLoader.
 static jobject load_v(JNIEnv *env, jobject loader, jclass cls, jmethodID load, ...) {
   va_list args;
   va_start(args, load);
@@ -1689,15 +1690,15 @@ static jobject load_v(JNIEnv *env, jobject loader, jclass cls, jmethodID load, .
 JNIEXPORT jclass JNICALL Java_dev_apksim_composeapp_LoaderFixture_loadBy(
     JNIEnv *env, jobject self, jobject loader, jstring name, jboolean virt, jboolean resolve, jint form) {
   (void)self;
-  jclass cls = virt ? NULL : (*env)->FindClass(env, "java/lang/ClassLoader");
-  jmethodID load = (*env)->GetMethodID(env, virt ? (*env)->GetObjectClass(env, loader) : cls, "loadClass",
+  jclass base = (*env)->FindClass(env, "java/lang/ClassLoader"), cls = virt ? NULL : base;
+  jmethodID load = (*env)->GetMethodID(env, virt && form < 3 ? (*env)->GetObjectClass(env, loader) : base, "loadClass",
                                        resolve ? "(Ljava/lang/String;Z)Ljava/lang/Class;" : "(Ljava/lang/String;)Ljava/lang/Class;");
-  jvalue args[] = {{.l = name}, {.z = JNI_FALSE}};  // the (String) method does not look at the second
-  switch (form) {
+  jvalue args[] = {{.l = name}, {.z = JNI_TRUE}};  // the (String) method does not look at the second
+  switch (form % 3) {
     case 0:
-      return (jclass)(virt ? (*env)->CallObjectMethod(env, loader, load, name, JNI_FALSE)
-                           : (*env)->CallNonvirtualObjectMethod(env, loader, cls, load, name, JNI_FALSE));
-    case 1: return (jclass)load_v(env, loader, cls, load, name, JNI_FALSE);
+      return (jclass)(virt ? (*env)->CallObjectMethod(env, loader, load, name, JNI_TRUE)
+                           : (*env)->CallNonvirtualObjectMethod(env, loader, cls, load, name, JNI_TRUE));
+    case 1: return (jclass)load_v(env, loader, cls, load, name, JNI_TRUE);
     default:
       return (jclass)(virt ? (*env)->CallObjectMethodA(env, loader, load, args)
                            : (*env)->CallNonvirtualObjectMethodA(env, loader, cls, load, args));

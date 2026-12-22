@@ -29,34 +29,35 @@ static jobject(JNICALL *call_nonvirtual_object_method_a)(JNIEnv *, jobject, jcla
 
 static jobject JNICALL s_call_object_method_a(JNIEnv *env, jobject o, jmethodID m, const jvalue *args) {
   jobject found;
-  if (jni_names_loads(m) && jni_names_load(env, o, m, 0, args[0].l, &found)) return found;
+  if (jni_names_loads(m) && jni_names_load(env, o, m, 0, args, &found)) return found;
   return call_object_method_a(env, o, m, args);
 }
 
 static jobject JNICALL s_call_nonvirtual_object_method_a(JNIEnv *env, jobject o, jclass c, jmethodID m, const jvalue *args) {
   jobject found;
-  if (jni_names_loads(m) && jni_names_load(env, o, m, 1, args[0].l, &found)) return found;
+  if (jni_names_loads(m) && jni_names_load(env, o, m, 1, args, &found)) return found;
   return call_nonvirtual_object_method_a(env, o, c, m, args);
 }
 
-// The class's name, which is the first argument, left in the caller's list for the call it may still make.
-static jobject first_argument(va_list args) {
+// jni_names_load for a va_list, which is left as it was for the call the caller may still make.
+static int load_v(JNIEnv *env, jobject o, jmethodID m, int nonvirtual, va_list args, jobject *found) {
   va_list copy;
   va_copy(copy, args);
-  jobject first = va_arg(copy, jobject);
+  jvalue values[2] = {{.l = va_arg(copy, jobject)}};
+  if (jni_names_resolves(m)) values[1].z = (jboolean)va_arg(copy, int);
   va_end(copy);
-  return first;
+  return jni_names_load(env, o, m, nonvirtual, values, found);
 }
 
 static jobject JNICALL s_call_object_method_v(JNIEnv *env, jobject o, jmethodID m, va_list args) {
   jobject found;
-  if (jni_names_loads(m) && jni_names_load(env, o, m, 0, first_argument(args), &found)) return found;
+  if (jni_names_loads(m) && load_v(env, o, m, 0, args, &found)) return found;
   return call_object_method_v(env, o, m, args);
 }
 
 static jobject JNICALL s_call_nonvirtual_object_method_v(JNIEnv *env, jobject o, jclass c, jmethodID m, va_list args) {
   jobject found;
-  if (jni_names_loads(m) && jni_names_load(env, o, m, 1, first_argument(args), &found)) return found;
+  if (jni_names_loads(m) && load_v(env, o, m, 1, args, &found)) return found;
   return call_nonvirtual_object_method_v(env, o, c, m, args);
 }
 

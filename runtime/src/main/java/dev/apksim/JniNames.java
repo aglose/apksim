@@ -38,23 +38,24 @@ public final class JniNames {
 
   /** {@code loader.loadClass(name, false)} for a JNI name, which {@code ClassLoader.loadClass(name)} comes to. */
   public static Class<?> loadProtected(ClassLoader loader, String name) throws ClassNotFoundException {
+    return loadProtected(loader, name, false);
+  }
+
+  /** As above, {@code resolve} as the caller has it: libcore's method does not read it, an override of the app's may. */
+  public static Class<?> loadProtected(ClassLoader loader, String name, boolean resolve) throws ClassNotFoundException {
     if (takesDots(loader)) {
       return Class.forName(name.replace('/', '.'), false, AppLoader.isCurrent(loader) ? ClassLoader.getSystemClassLoader() : loader);
     }
-    if (overrides(loader, PROTECTED)) return DexLoading.<Class<?>, ClassNotFoundException>call(Loads.LOAD_CLASS, loader, name, false);
-    return loadInherited(loader, name);
-  }
-
-  /** As above: the translator's calls with the second argument, which libcore's method does not read. */
-  public static Class<?> loadProtected(ClassLoader loader, String name, boolean resolve) throws ClassNotFoundException {
-    return loadProtected(loader, name);
+    if (overrides(loader, PROTECTED)) return DexLoading.<Class<?>, ClassNotFoundException>call(Loads.LOAD_CLASS, loader, name, resolve);
+    return loadInherited(loader, name, resolve);
   }
 
   /**
    * libcore's {@code ClassLoader.loadClass(name, resolve)} for a JNI name, what {@code super.loadClass} is to a loader:
-   * the class if it is loaded, else the parent's, else its own {@code findClass}, which gets the name as it came.
+   * the class if it is loaded, else the parent's, else its own {@code findClass}, which gets the name as it came. It
+   * does not read {@code resolve}, and asks the parent with false.
    */
-  public static Class<?> loadInherited(ClassLoader loader, String name) throws ClassNotFoundException {
+  public static Class<?> loadInherited(ClassLoader loader, String name, boolean resolve) throws ClassNotFoundException {
     if (takesDots(loader)) return loadProtected(loader, name);  // native code's call: its findClass is the JDK's too
     String dots = name.replace('/', '.');
     Class<?> loaded = DexLoading.<Class<?>, RuntimeException>call(DexLoading.FIND_LOADED, loader, dots);
@@ -65,10 +66,6 @@ public final class JniNames {
     } catch (ClassNotFoundException e) {
       return DexLoading.<Class<?>, ClassNotFoundException>call(DexLoading.FIND_CLASS, loader, name);
     }
-  }
-
-  public static Class<?> loadInherited(ClassLoader loader, String name, boolean resolve) throws ClassNotFoundException {
-    return loadInherited(loader, name);
   }
 
   /** The JDK's loaders and the runtime's: no code of the app's in them sees the name, which they know with dots. */

@@ -93,7 +93,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   method and skips the loader's override, as in JNI. Any other name keeps HotSpot's call, but for the virtual
   `loadClass(String)`, which is always `JniNames.load`'s. `jnibridge_linux.c` includes the same file and puts it in
   those six slots of HotSpot's JNI table (libwebrtc asks for `[I` before it calls
-  any Java `VideoEncoder`, and aborts without it); the A forms take the name from the first jvalue.
+  any Java `VideoEncoder`, and aborts without it); the A forms take the arguments from the jvalues, the second only for the overload that has one.
   An ARM64 split APK failed before its first frame when this path sent a slashed class name to HotSpot.
   `NativeLoaderTest.tailCallFromNativeToClassLoader` (the arm64
   fixture ends in `br x4`) and `nativeEntryRebuildsStackArguments` cover both entry paths.

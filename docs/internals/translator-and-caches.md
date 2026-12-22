@@ -559,7 +559,10 @@ but `dalvik.system.DexFile`'s natives, where ART opens the files and defines a c
   app's is called and it and `findClass` get the name as it was asked for, the runtime's and the JDK's loaders get it
   with dots, a missing class is a ClassNotFoundException. Native code comes by `native/jninames.h` (native.md); for Java code
   `MethodTranslator.byJniName` puts a test of the name before each `loadClass` call on a class loader (super calls too)
-  and leaves the app's own call for any other name, so stack traces of ordinary loads are unchanged.
+  and leaves the app's own call for any other name, so stack traces of ordinary loads are unchanged. A `loadClass` call
+  on an interface (a loader can implement one by the method it inherits) gets the test too, then one of the receiver's
+  type: what is no class loader keeps its own call. An override of `loadClass(String, boolean)` gets the caller's second
+  argument, by every route; libcore's method does not read it.
   - By reflection (issue 1097): app code's `Method.invoke` passed its Method through `ArtAccess` already ("Reflective
     access"); now it goes to `JniNames.method`, which asks `ArtAccess` and gets the arguments too. With a class loader as
     the receiver, a `loadClass` with a JNI name (either overload, a Method of any class or interface) is made on
@@ -570,10 +573,12 @@ but `dalvik.system.DexFile`'s natives, where ART opens the files and defines a c
     the machine busy). Bytecode changes only in the classes that call `Method.invoke` (`translate-all.java`: 142 of the
     test app's 34,893).
   - `NativeLoaderTest.ownLoadersFindClassesByJniName` (every way in, over four shapes of loader),
-    `nonvirtualLoadClassSkipsTheLoadersOverride`, `reflectiveLoadClassKeepsMethodInvokesRules`,
+    `nonvirtualLoadClassSkipsTheLoadersOverride`, `loadClassKeepsResolveForAnOverride`,
+    `loadClassThroughAnInterfaceTakesJniNames`, `reflectiveLoadClassKeepsMethodInvokesRules`,
     `DexLoadingTest.loadersTakeNamesWithSlashes` and `fixture.Reflect.loadClass` in the translator fixture pin it.
   - Not covered, so the JDK's error still comes out: `loadClass` through a method handle
-    (`MethodHandles.Lookup.findVirtual` or `unreflect`), and a `Method.invoke` that framework code makes for the app.
+    (`MethodHandles.Lookup.findVirtual` or `unreflect`), a `Method.invoke` that framework code makes for the app, and
+    a JNI call whose method id came from an interface of the app's, not from ClassLoader or the loader's class.
   - More lenient than a device: ART's boot loader refuses a slashed name of a platform class nothing has loaded yet
     when it is asked directly.
 - `ShadowSimClassPathUrls` (`libcore.io.ClassPathURLStreamHandler`): Java resources of an archive on a loader's path.

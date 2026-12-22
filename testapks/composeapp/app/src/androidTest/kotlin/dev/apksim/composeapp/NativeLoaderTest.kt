@@ -157,7 +157,7 @@ class NativeLoaderTest {
     put("ClassLoader's Method") { l, n -> reflected(ClassLoader::class.java.getMethod("loadClass", String::class.java), l, n) }
     put("the loader's Method") { l, n -> reflected(l.javaClass.getMethod("loadClass", String::class.java), l, n) }
     put("the protected Method") { l, n -> reflected(protectedLoad().apply { isAccessible = true }, l, n, false) }
-    for (virtual in listOf(true, false)) for (resolve in listOf(true, false)) for (form in 0..2) {
+    for (virtual in listOf(true, false)) for (resolve in listOf(true, false)) for (form in 0..(if (virtual) 5 else 2)) {
       put("loadBy virtual $virtual, resolve $resolve, form $form") { l, n -> LoaderFixture.loadBy(l, n, virtual, resolve, form) }
     }
   }
@@ -191,6 +191,71 @@ class NativeLoaderTest {
         }
       }
     }
+  }
+
+  // ClassLoader.loadClass(String, boolean) does not read its second argument; a loader's override of it may.
+  @Test fun loadClassKeepsResolveForAnOverride() {
+    val app = LoaderFixture::class.java
+    val asked = mutableListOf<Boolean>()
+    val custom = object : ClassLoader(app.classLoader), Resolves {
+      override fun loadClass(name: String, resolve: Boolean): Class<*> {
+        asked += resolve
+        return super<ClassLoader>.loadClass(name, resolve)
+      }
+    }
+    val name = app.name.replace('.', '/')
+    for (resolve in listOf(true, false)) {
+      assertEquals(app, custom.loadClass(name, resolve))
+      assertEquals(app, resolving(custom, name, resolve))
+      assertEquals(app, reflected(protectedLoad().apply { isAccessible = true }, custom, name, resolve))
+      assertEquals(List(3) { resolve }, asked)
+      asked.clear()
+      // The native calls of the protected method pass true; loadClass(name) comes to it with false.
+      for (form in 0..5) assertEquals(app, LoaderFixture.loadBy(custom, name, virtual = true, resolve = resolve, form))
+      assertEquals(List(6) { resolve }, asked)
+      asked.clear()
+    }
+  }
+
+  private interface Loads {
+    fun loadClass(name: String): Class<*>
+  }
+
+  private interface Resolves {
+    fun loadClass(name: String, resolve: Boolean): Class<*>
+  }
+
+  // The calls as DEX's invoke-interface.
+  private fun loading(source: Loads, name: String) = source.loadClass(name)
+
+  private fun resolving(source: Resolves, name: String, resolve: Boolean) = source.loadClass(name, resolve)
+
+  // An interface of the app's may have ClassLoader's method, and a loader that inherits it is one of its implementations.
+  @Test fun loadClassThroughAnInterfaceTakesJniNames() {
+    val app = LoaderFixture::class.java
+    val asked = mutableListOf<String>()
+    val inherits = object : Finds(app.classLoader!!, asked), Loads {}
+    val overrides = object : Finds(app.classLoader!!, asked), Loads {
+      override fun loadClass(name: String): Class<*> = if (name == "my/alias") app else super<Finds>.loadClass(name)
+    }
+    for (loader in listOf<Loads>(inherits, overrides)) {
+      for (name in listOf(app.name, app.name.replace('.', '/'))) assertEquals(app, loading(loader, name))
+      assertEquals(IntArray::class.java, loading(loader, "[I"))
+      assertThrows(ClassNotFoundException::class.java) { loading(loader, "missing/NoSuchClass") }
+      assertEquals(listOf("missing/NoSuchClass"), asked)
+      asked.clear()
+    }
+    assertEquals(app, loading(overrides, "my/alias"))
+    // What is no class loader gets its own call, with the arguments as they were.
+    val names = mutableListOf<String>()
+    val other = object : Loads, Resolves {
+      override fun loadClass(name: String): Class<*> = app.also { names += name }
+      override fun loadClass(name: String, resolve: Boolean): Class<*> = app.also { names += "$name $resolve" }
+    }
+    assertEquals(app, loading(other, "a/b"))
+    assertEquals(app, resolving(other, "a/b", true))
+    assertEquals(app, resolving(other, "[I", false))
+    assertEquals(listOf("a/b", "a/b true", "[I false"), names)
   }
 
   // A reflective call keeps what Method.invoke checks and how it reports, whatever the name.

@@ -40,7 +40,8 @@ object LoaderFixture {
 
   /**
    * `loadClass` through CallObjectMethod ([virtual]) or CallNonvirtualObjectMethod, the protected overload when
-   * [resolve]; [form] 0 is the variadic function, 1 the V one, 2 the A one.
+   * [resolve]; [form] 0 is the variadic function, 1 the V one, 2 the A one, and 3 to 5 the same with ClassLoader's
+   * method id for a virtual call, not that of the loader's class.
    */
   external fun loadBy(loader: ClassLoader, name: String, virtual: Boolean, resolve: Boolean, form: Int): Class<*>
 
