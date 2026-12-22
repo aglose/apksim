@@ -902,7 +902,8 @@ all of these hold: the browser says it runs on a Mac (not one that says it is In
 (it knows the `loopback-network` permission, and the visitor has not refused it), no agent of a protocol in common has
 answered, and a session on the server has shown frames for 20 s (or at once, when the visitor picks "On this Mac" and no
 agent answers). It is the first card of the side panel, takes no focus and asks nothing: before the visitor presses
-something the page sends no request to the agent's port, so a visitor without apksim sees no browser prompt. "Continue
+something the page sends no request to the agent's port, so a visitor without apksim sees no browser prompt (a page at localhost, for
+which the browser never prompts, does ask it on load where this browser last ran on this Mac). "Continue
 on this Mac" asks the agent (the browser's prompt the first time); with none yet it waits, asking every 3 s for up to 15
 minutes once the browser allows it (never while its prompt is unanswered, which would bring the prompt back), and when
 the agent answers, the session moves there as the menu moves it, with its data unless "With its data" is unticked (the

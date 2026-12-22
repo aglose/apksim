@@ -10,7 +10,7 @@ button then says so and `Stop` ends it. Out and back without leaving the tab. St
 runs on and the page offers it again; Start starts another beside it, and the card lists the first; a refusal leaves the
 tab's own session running. A browser that cannot decode the video after all gets the same app in JPEG. A page opened with
 a link, or that fills its page, leaves the app as it is; a socket refused is said to be that; an app chosen in the menu
-while the page asks is not started. From the second visit on the browser reports the permission as not given, as it does for a
+while the page asks is not started. From the visit after that one on the browser reports the permission as not given, as it does for a
 page at localhost. A state folder,
 an agent and a server of its own; the window opens behind the others (APKSIM_BEAM_WINDOW, for checks only).
 """
@@ -158,6 +158,7 @@ def main():
 
         # A page served from this Mac (localhost, a tunnel) is never asked for the permission: it stays "prompt" for good.
         t0, s0 = tab("")
+        until(lambda: "Take" in text(s0, "detachedList"), 20)
         cdp.ev(s0, 'pref("mac"); 1')
         cdp.call("Target.closeTarget", {"targetId": t0})
         cdp.call("Browser.resetPermissions")

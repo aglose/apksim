@@ -991,7 +991,8 @@ Mac" has the rules: when the card shows, what it says, the switches):
   beam is offered and no agent answered, 20 s into a session on the server, or at once when "On this Mac" finds no
   agent. Not with `?install=0`, embedded, on an Intel Mac (`userAgentData`'s architecture, where the browser says it),
   or for 14 days after "Not now".
-- **No prompt, no probe until asked**: the page reaches the agent's port only after a click, as before. With the
+- **No prompt, no probe until asked**: the page reaches the agent's port only after a click, as before (on a page at localhost,
+  also on load where this browser last ran on this Mac). With the
   `loopback-network` permission already given, it also checks once when the tab gets the focus back (from Terminal).
 - **Waiting for the install**: Continue asks the agent and, with none, asks again every 3 s (15 minutes at most), only
   while the browser's permission is granted (each request while its prompt is unanswered would show it again). The
@@ -1121,6 +1122,9 @@ copied. It runs on the Mac before, during and after; only where it is shown chan
   `loopback-network` and reports `prompt` for good, so the page looks for the agent on load where this browser ran on
   this Mac before (its remembered "On this Mac"). It looked only when the permission was `granted` until 2026-12-22, and such a
   page, opened again, started a second copy on the server; found on a hosted serve behind `gcloud run services proxy`.
+  On such a page the remembered choice now counts on load as it does on any site with the permission: with nothing in the window the app
+  starts on this Mac, after the agent's dialog where the site is not trusted. The choice and the trust belong to
+  `http://localhost:PORT`, whatever is served there: "Always Allow" for one service holds for the next one on that port.
 - **Checked**: `scripts/beam-check.py APK --only attach` (the protocol: the list, both sites, the dialog, the grant
   used once, a tab that leaves before it showed a frame, a second tab, the same process and screen, H.264 and JPEG, an app that
   restarted itself in the window, one that crashes once it is back, the window's visibility at each step; the dialog is answered by a stand-in) and
