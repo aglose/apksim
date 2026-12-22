@@ -18,6 +18,8 @@ want "docs/linux-docker.md runtime/src/main/java/dev/apksim/serve/Serve.java" "c
 want "runtime/src/main/java/dev/apksim/dex/ClassTranslator.java" "code startup affected cpu"
 want "native/elfloader.c" "code startup arm64 loader"
 want "native/linux/bionic_linux.c" "code arm64"
+want "runtime/src/main/java/dev/apksim/Libc.java" "code startup arm64 loader"
+want "runtime/src/main/java/dev/apksim/OsMemory.java" "code startup loader"
 want "testapks/composeapp/app/src/main/kotlin/dev/apksim/composeapp/Settings.kt" "code app"
 # `affected` runs every device test, and instrument.py with all it imports.
 want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/CameraLeftOpenTest.kt" "code affected"
