@@ -176,7 +176,7 @@ keeping a session to use later is the visitor's choice.
     instance's `window front` did not say ok) or the app is not running yet. From then on the tab's socket closing does
     not end the session: its frame stream is closed (so the window's close button closes the window, which with a
     viewer attached only hides it) and the session ends as an ordinary local launch does, when the app exits, saved
-    as kept. `GET /beam/status` shows `"detached":true`. It counts against `--max` like any session; the agent's idle
+    as kept. `GET /beam/status` shows `"detached":true`, and `"tab"`: whether a tab shows the session. It counts against `--max` like any session; the agent's idle
     limit does not apply to it (window input never reaches the agent, so it would end a session in use). `apksim beam stop --force`
     ends it too, with the agent. The way back into a tab: "Out of the tab and back".
   A saved session's slot is renamed when its instance has exited, to `k<12 hex>-0` (and `.device`) beside it, a name
@@ -1114,7 +1114,8 @@ copied. It runs on the Mac before, during and after; only where it is shown chan
   dialog of its own, which says that the page takes the app over as it is now, with what is on its screen. It answers for
   this once: "Allow" there does not let the site run apps, and "Don't Allow" (10 minutes) does not stop it starting one.
 - **One tab at a time**: a session some tab shows is not listed, and a second tab is refused (409).
-- **What stays**: the app, its data, the device, and that it is kept when it ends ("Keep on this Mac" stays on; `keep off` works again). What
+- **What stays**: the app, its data, its screen (the link in a page's address, `open=`, waits beside Open), the device (a
+  browser set to "Fill the page" shows it in the size it has until Fill is chosen again, or the page reloaded), and that it is kept when it ends ("Keep on this Mac" stays on; `keep off` works again). What
   starts afresh for the new tab: the stream (its own codec, a keyframe first), the network inspector's list, sound.
 - **Checked**: `scripts/beam-check.py APK --only attach` (the protocol: the list, both sites, the dialog, the grant
   used once, a tab that leaves before it showed a frame, a second tab, the same process and screen, H.264 and JPEG, an app that
@@ -1124,7 +1125,8 @@ copied. It runs on the Mac before, during and after; only where it is shown chan
 - **Measured** (the test app, M-series Mac, busy): from the socket's upgrade to the first frame 18-31 ms in JPEG and
   47-98 ms in H.264, the grant under 10 ms; 1.6 and 1.9 s in two runs for the first H.264
   encoder of a session that began in JPEG.
-- **Not done**: the window has no "Return to the browser" of its own (an agent cannot open the right tab, only the
+- **Not done**: two tabs that ask at the same moment may both get a yes; the second is refused as it connects, and a
+  session of its own that it ran has ended by then. The window has no "Return to the browser" of its own (an agent cannot open the right tab, only the
   site can). A window closed while a tab shows the session is only hidden, and is shown again when that tab leaves:
   the agent is not told that it was closed, so closing both does not end the app.
 - `APKSIM_BEAM_WINDOW=background` in the agent's environment opens a detached session's window behind the others: for

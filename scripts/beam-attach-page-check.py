@@ -8,7 +8,9 @@ back"), in headless Chrome over the DevTools protocol:
 app instead of starting a second one, and takes it back with its state (the same process, its screen) and its frames; the
 button then says so and `Stop` ends it. Out and back without leaving the tab. Stop on a session the window has: the app
 runs on and the page offers it again; Start starts another beside it, and the card lists the first; a refusal leaves the
-tab's own session running. A browser that cannot decode the video after all gets the same app in JPEG. A state folder,
+tab's own session running. A browser that cannot decode the video after all gets the same app in JPEG. A page opened with
+a link, or that fills its page, leaves the app as it is; a socket refused is said to be that; an app chosen in the menu
+while the page asks is not started. A state folder,
 an agent and a server of its own; the window opens behind the others (APKSIM_BEAM_WINDOW, for checks only).
 """
 import argparse
@@ -65,9 +67,12 @@ def main():
         cdp = bp.Cdp(cp)
         cdp.call("Browser.grantPermissions", {"permissions": ["loopbackNetwork"], "origin": url})
 
-        def tab(query=f"?app={app}"):
+        def tab(query=f"?app={app}", first=""):
             t = cdp.call("Target.createTarget", {"url": "about:blank"})["targetId"]
             s = cdp.call("Target.attachToTarget", {"targetId": t, "flatten": True})["sessionId"]
+            if first:  # a script that runs before the page's own
+                cdp.call("Page.enable", {}, s)
+                cdp.call("Page.addScriptToEvaluateOnNewDocument", {"source": first}, s)
             cdp.call("Page.navigate", {"url": f"{url}/{query}"}, s)
             return t, s
 
@@ -113,6 +118,38 @@ def main():
         click(s0, "overlayBtn")
         check(frames(s0) and until(lambda: not sessions()[0]["detached"], 10) and cdp.ev(s0, "mode") == "jpeg" and len(sessions()) == 1 and sessions()[0]["pid"] == pid,
               f"a tab that cannot decode the video takes the same app back in JPEG ({cdp.ev(s0, 'mode')}, {[x['pid'] == pid for x in sessions()]})")
+        click(s0, "toWindow")
+        until(lambda: sessions()[0]["detached"], 10)
+        cdp.call("Target.closeTarget", {"targetId": t0})
+        until(lambda: not sessions()[0]["tab"], 10)
+
+        # Another app chosen while the page still asks what is in the window: that starts nothing by itself.
+        t0, s0 = tab(first="""const plain = window.fetch; window.fetch = (u, o) => String(u).endsWith("/beam/detached")
+          ? (window.asked = true, new Promise(r => setTimeout(r, 2000)).then(() => plain(u, o))) : plain(u, o);""")
+        until(lambda: cdp.ev(s0, "window.asked === true"), 20)
+        cdp.ev(s0, '$("app").add(new Option("other", "other")); $("app").value = "other"; $("app").onchange(); 1')
+        time.sleep(3)
+        check(cdp.ev(s0, "startGen === 0 && !ws") and len(sessions()) == 1, "another app chosen while the page asks is not started without Start")
+        cdp.call("Target.closeTarget", {"targetId": t0})
+
+        # Opened with a link, by a browser that fills its page: neither changes the app that is taken back. Refused at the
+        # socket (another tab had it first, say), the page says that, not that the app runs on.
+        t0, s0 = tab(f"?app={app}&open=apksim%3A%2F%2Fslot")
+        check(until(lambda: "Open goes to the link" in text(s0, "overlayText"), 20), f"a page opened with a link says how to go there ({text(s0, 'overlayText')!r})")
+        device = sessions()[0]["device"]
+        cdp.ev(s0, """prefFit("fill"); window.plain = window.fetch; window.fetch = (u, o) => String(u).endsWith("/beam/start")
+          ? Promise.resolve(new Response('{"token":"none"}')) : plain(u, o); 1""")
+        click(s0, "overlayBtn")
+        check(until(lambda: "Could not take it back" in text(s0, "overlayText"), 10) and text(s0, "overlayBtn") == "Try again" and sessions()[0]["detached"],
+              f"a socket the agent refuses is said to be that ({text(s0, 'overlayText')!r})")
+        cdp.ev(s0, "window.fetch = plain; 1")
+        if text(s0, "overlayBtn"):
+            click(s0, "overlayBtn")
+        check(frames(s0) and until(lambda: not sessions()[0]["detached"], 10) and sessions()[0]["pid"] == pid, "and Try again takes it back")
+        time.sleep(1)
+        check(cdp.ev(s0, "apksimFill().sends") == 0 and text(s0, "fitMode") and cdp.ev(s0, '$("fitMode").value') == "device" and sessions()[0]["device"] == device,
+              f"in the size it had, not the page's ({cdp.ev(s0, 'JSON.stringify(apksimFill())')})")
+        cdp.ev(s0, 'localStorage.removeItem("apksim.fit"); 1')
         click(s0, "toWindow")
         until(lambda: sessions()[0]["detached"], 10)
         cdp.call("Target.closeTarget", {"targetId": t0})

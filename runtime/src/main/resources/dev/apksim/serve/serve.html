@@ -427,9 +427,9 @@ async function loadApps() {
     }
     $("runOn").value = "server";
   } else if (await tryRejoin()) return;
-  const gen = startGen;
-  if (!state.app) listDetached();
-  else if (!(await offerDetached(state.app)) && gen === startGen) start();  // unless something was chosen meanwhile
+  const gen = startGen, app = state.app;
+  if (!app) listDetached();
+  else if (!(await offerDetached(app)) && gen === startGen && app === state.app) start();  // unless something was chosen meanwhile
 }
 function refresh() {
   // A start on this Mac has no socket while it waits for the agent (its prompt) or sends the APK: it counts as running,
@@ -578,7 +578,12 @@ function wire(sock, onMac) {
     socketClosed(sock);
     if (sock !== ws || sock.handedOff) return;  // a server session whose data went to this Mac ends by design
     // This Mac's agent gone mid-session (quit, the Mac's owner stopped it): the server can run it instead.
-    if (!ended && sock.inWindow) leftInWindow();  // the connection went, the app is the window's
+    if (!ended && sock.claim && !sock.greeted) {  // refused: another tab was quicker, or the app ended since the agent said yes
+      const id = sessionId, app = startedApp;
+      overlay("Could not take it back: another tab has it, or it ended.", "Try again", () => attachHere({ id }, app));
+      setTimeout(listDetached, 1000);
+    }
+    else if (!ended && sock.inWindow) leftInWindow();  // the connection went, the app is the window's
     else if (!ended && onMac && startedApp) overlay("Disconnected from this Mac's apksim.", "Run on the server instead", () => { $("runOn").value = "server"; pref("server"); start(); });
     else if (!ended) overAgain(onMac ? "Disconnected from this Mac's apksim." : "Disconnected from the server.");
     ended = true;
@@ -919,8 +924,10 @@ function onText(t) {
     $("keepBox").hidden = typeof i.keep !== "boolean"; $("keep").checked = i.keep === true;
     $("moveDataBox").hidden = typeof i.keep === "boolean" || $("runOn").hidden;  // a server session's move to this Mac
     $("macRow").hidden = typeof i.keep !== "boolean";
+    if (ws) ws.greeted = true;
     inWindow(i.attached === true);  // one taken back is the window's until this tab shows it (present): its `d` says so then
-    if (typeof i.keep === "boolean" && prefFit() === "fill") setFill(true);
+    if (i.attached) $("fitMode").value = "device";  // and keeps the size it has there, until Fill is chosen
+    else if (typeof i.keep === "boolean" && prefFit() === "fill") setFill(true);
     // Issue 397: adb shell commands in this session ("limited": am start, am broadcast, settings; "full": any).
     $("shellCard").hidden = !(i.shell === "limited" || i.shell === "full");
     $("shellHint").textContent = i.shell === "full" ? "Any adb shell command, run in this session's app on this Mac."
@@ -1814,7 +1821,8 @@ async function offerDetached(app) {
   const d = list.find(x => x.sha256 === sha);
   if (!d || gen !== startGen || app !== state.app) return false;  // the card or Start was quicker, or another app chosen
   $("empty").hidden = true; $("bezel").hidden = false;
-  overlay(d.app + " is running in apksim's window on this Mac.", "Take it back into this tab", () => attachHere(d, app));
+  // Its screen stays as it is: the address's link waits in the field beside Open.
+  overlay(d.app + " is running in apksim's window on this Mac." + (state.open ? " Once it is back, Open goes to the link you came with." : ""), "Take it back into this tab", () => attachHere(d, app));
   fit();
   return true;
 }
