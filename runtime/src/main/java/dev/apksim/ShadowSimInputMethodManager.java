@@ -6,6 +6,7 @@ import android.content.pm.ServiceInfo;
 import android.os.IBinder;
 import android.os.ResultReceiver;
 import android.view.View;
+import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodInfo;
 import android.view.inputmethod.InputMethodManager;
@@ -157,6 +158,13 @@ public class ShadowSimInputMethodManager extends ShadowInputMethodManager {
     if (!serves(view)) return null;
     Object connection = ReflectionHelpers.getField(of(view), "mServedInputConnection");
     return connection == null ? null : ReflectionHelpers.callInstanceMethod(connection, "getInputConnection");
+  }
+
+  /** What {@code view} said of its text when its connection was made; null when it has none. Only looks (the flight recorder asks). */
+  static EditorInfo editorInfo(View view) {
+    InputMethodManager imm = of(view);
+    if (served(imm) != view || ReflectionHelpers.getField(imm, "mServedInputConnection") == null) return null;
+    return ReflectionHelpers.getField(imm, "mCurrentEditorInfo");
   }
 
   private static View served(InputMethodManager imm) {
