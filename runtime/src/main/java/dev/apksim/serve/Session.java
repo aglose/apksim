@@ -342,16 +342,10 @@ final class Session {
     // The tab is watched from the start: closing it while the app downloads or launches ends the session too.
     Thread tab = Thread.ofVirtual().name("serve-tab-" + id).start(() -> {
       // Issue 529: a tab that armed a hold before its socket closed may come back (a reload) within the grace period;
-      // its new socket is read here in turn. Anything else ends the session as before.
-      for (WebSocket cur = ws; cur != null; cur = awaitRejoin(cur)) cur.readLoop(this::onMessage);
-      boolean carriesOn;
-      synchronized (this) {
-        // Decided with detach's answer under one lock: a tab that closes before `window front` is answered ends the session.
-        tabGone = true;
-        carriesOn = detached && !ended;
-      }
-      if (carriesOn) tabLeftDetached();
-      else stop(null);
+      // its new socket is read here in turn, as is that of a tab a detached session is attached to. Anything else ends
+      // the session as before.
+      for (WebSocket cur = ws; cur != null; cur = nextTab(cur)) cur.readLoop(this::onMessage);
+      stop(null);
     });
     Thread reader = null;
     Thread sender = null;
@@ -380,23 +374,39 @@ final class Session {
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
     }
-    if (detached && !ended) {
-      // The window owns the session: it ends when the app does (the window closing, quit, a crash), by the instance's own exit.
-      synchronized (this) {
-        while (!ended) {
-          try {
-            wait();
-          } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            break;
-          }
-        }
-      }
-    }
     reader = frameReader;  // started by launch(): the running instance's
     if (reader != null) reader.interrupt();
     if (sender != null) sender.interrupt();
     stop(null);
+  }
+
+  /**
+   * The tab thread's socket `closed` has gone: the socket to read next, or null when the session is to end. A detached
+   * session waits here without a tab, for as long as its app runs, until a later tab attaches ({@link #attach}); it
+   * ends when the app does (the window closing, quit, a crash), by the instance's own exit.
+   */
+  private WebSocket nextTab(WebSocket closed) {
+    WebSocket next = awaitRejoin(closed);
+    if (next != null) return next;
+    synchronized (this) {
+      // Decided with detach's answer under one lock: a tab that closes before `window front` is answered ends the session.
+      tabGone = true;
+      if (!detached || ended) return null;
+    }
+    tabLeftDetached();
+    synchronized (this) {
+      awaitingTab = true;
+      notifyAll();
+      try {
+        while (!ended && rejoined == null) wait();
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+      awaitingTab = false;
+      next = rejoined;
+      rejoined = null;
+      return ended ? null : next;
+    }
   }
 
   /**
@@ -406,17 +416,172 @@ final class Session {
   private void tabLeftDetached() {
     logLine("[beam] the tab left; the session carries on in apksim's window");
     System.err.printf("[beam] session %s: the tab left, carried on in the window%n", id);
-    closeQuietly(stream);
-    closeQuietly(netwatch);
-    closeQuietly(fwdwatch);
-    closeQuietly(relaywatch);  // no tab answers the app's relayed requests any more: they get their 502 now
-    synchronized (this) {
-      waiting.clear();
-      asideStill = null;
+    synchronized (restartLock) {  // an app's restart under way opens the tab's connections, and closes them itself
+      closeTab();
     }
+    String touch;
+    synchronized (this) {
+      touch = lastTouch;
+      lastTouch = null;
+    }
+    liftTouch(touch);
+    beamTabFps = null;  // the window runs at its own rate already (windowFps)
+    // The window's close button only hides it while a tab watches (closeTab was after that): without this the app would
+    // run on with nothing showing it. Nothing is ended by it, so shown again rather than taken for the app's end.
+    send("window", r -> {
+      if (!r.startsWith("hidden,")) return;  // "hidden (app)" is Cmd+H: its user's own, and the Dock brings it back
+      synchronized (windowLock) {
+        if (detached && tabGone && !ended) send(SHOW_WINDOW, x -> {});  // unless a tab took it meanwhile
+      }
+    });
+  }
+
+  /** A finger the tab left down (a reload or a close mid-drag) is lifted where it was, as a device would see the touch end. */
+  private void liftTouch(String touch) {
+    if (touch != null && controlOut != null) send("touch up " + touch.substring(touch.indexOf(' ', 6) + 1), null);
+  }
+
+  /** The tab's last `maxfps` (beam), or null. */
+  private volatile String beamTabFps;
+
+  private static final String FULL_FPS = "maxfps 120";
+
+  /**
+   * The window takes the session (`detach`) or gives it back: the frame rate the tab asked for goes, or comes back. A
+   * hidden tab asks for one frame a second, and it may be hidden by the very window that now shows the app.
+   */
+  private void windowFps(boolean window) {
+    String fps = beamTabFps;
+    if (fps != null && !fps.equals(FULL_FPS)) send(window ? FULL_FPS : fps, null);
   }
 
   private volatile boolean tabGone;
+
+  /** Detached, its tab gone and that tab's connections closed: a later tab may attach. Guarded by this. */
+  private boolean awaitingTab;
+  /** When the window took the session (`detach`), for the page's list. */
+  private volatile long detachedAt;
+
+  /** Whether a later tab may attach: detached, with no tab (an app restarting just then keeps it waiting: notAttachable). */
+  synchronized boolean attachable() {
+    return tabGone && detached && !ended;
+  }
+
+  /**
+   * Why no tab can attach, or null when one can. The page may be back before its old socket's close has been read (a
+   * reload): that is waited for, briefly. So is, longer, a restart of the app's own the last tab left in the middle of.
+   */
+  synchronized String notAttachable() {
+    long from = System.currentTimeMillis();
+    try {
+      while (!ended && detached && !awaitingTab && System.currentTimeMillis() - from < (tabGone ? 30_000 : 2000)) wait(100);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+    return ended ? "the session has ended" : !detached ? "the session is in a tab, not detached"
+        : awaitingTab ? null : tabGone ? "the app is restarting: try again in a moment" : "another tab shows this session: close it first";
+  }
+
+  /** `GET /beam/detached`: this session as its site's page may list it. */
+  String detachedJson() {
+    String sha = serve.catalog.buildHash(app.path());
+    return "{\"id\":" + Http.q(id) + ",\"app\":" + Http.q(app.name()) + ",\"sha256\":" + Http.q(sha == null ? "" : sha)
+        + ",\"device\":" + Http.q(String.valueOf(device)) + (label != null ? ",\"label\":" + Http.q(label) : "")
+        + ",\"detachedS\":" + (System.currentTimeMillis() - detachedAt) / 1000 + "}";
+  }
+
+  /**
+   * A tab takes a detached session back (`/ws?attach=ID&token=TOKEN`): the same running app, its frames in this tab
+   * again. As {@link #rejoin}: the upgrade and `info` are written first, null when the tab has it, else why not (nothing
+   * written). The caller then greets it ({@link #greetRejoined}) and opens its connections ({@link #openAttached}). The
+   * window keeps the session until the tab says `attach`, which it does once it shows the app ({@link #attached}): a tab
+   * that fails before that leaves the app where it was. An `ack` does not say so: a page acknowledges a frame it could
+   * not decode too, or the stream would stop.
+   */
+  String attach(WebSocket nw, Map<String, String> asked, Upgrade upgrade, java.util.function.Supplier<String> info) throws IOException {
+    WebSocket old;
+    synchronized (this) {
+      String why = notAttachable();
+      if (why != null) return why;
+      // The stream is a new one, so it is what this tab can take, not what the last one asked for.
+      for (String k : List.of("codec", "audiostream")) {
+        if (asked.get(k) != null) options.put(k, asked.get(k));
+        else options.remove(k);
+      }
+      stillTab("1".equals(asked.get("still")));
+      viewport = null;
+      upgrade.write();  // a failure leaves the session as it was
+      nw.sendText(info.get());
+      old = takeTab(nw);
+      awaitingTab = false;
+      tabGone = false;
+    }
+    synchronized (watchLock) {
+      // A new page: it has seen no exchange, and the instance tells its new watcher the ones it remembers.
+      watchGen++;
+      watchOpted = watchTicker = false;
+      watchOn = true;
+      watchRing.clear();
+      watchPending.clear();
+      watchSeq = watchSent = watchTotal = watchErrors = 0;
+      watchCountSent = -1;
+    }
+    old.abort();
+    logLine("[beam] a tab attached to the detached session");
+    System.err.printf("[beam] session %s: a tab attached%n", id);
+    return null;
+  }
+
+  /** After {@link #attach} and its greeting: the frame stream and the watchers, opened again for the tab. */
+  void openAttached() {
+    synchronized (restartLock) {
+      if (ended || tabGone || tabOpen) return;  // open: the app restarted itself since the tab came (launch), for this one
+      Process instance;
+      synchronized (this) {
+        instance = process;
+      }
+      if (firstFrameMillis < 0) launchedAt = System.currentTimeMillis();  // it restarted with no tab: not counted from there
+      try {
+        openTab(controlPort, instance);
+      } catch (IOException e) {
+        closeTab();
+        if (instance != null && !instance.isAlive()) return;  // its exit ends the session, or launches the app again
+        dropTab("could not show the running app: " + e.getMessage());
+      }
+    }
+  }
+
+  /** The tab cannot be served, and the window has the session: the tab hears why and goes, the app runs on. */
+  private void dropTab(String why) {
+    WebSocket tab = ws;
+    logLine("[beam] " + why);
+    tab.sendText("x " + why + "; it runs on in apksim's window");
+    tab.close("not shown");
+  }
+
+  /**
+   * Whose the session is, and the `window` command that follows from it, are one step: an app that restarted itself
+   * gets its window shown for a detached session just as the attached tab's first frame hides it. Not the session's own
+   * lock, which `stop` needs: a command to an app that reads none may block.
+   */
+  private final Object windowLock = new Object();
+
+  /** The session is the tab's again (its `attach`): the window goes, a closed tab ends it. */
+  private void attached() {
+    synchronized (windowLock) {
+      synchronized (this) {
+        if (!detached || ended || tabGone) return;
+        lastInput = System.currentTimeMillis();  // before `detached`: the idle limit (tick, no lock) counts again from here
+        detached = false;
+        detaching.set(false);
+      }
+      send("window hide", r -> {});
+    }
+    windowFps(false);
+    logLine("[beam] attached: the tab owns the session again");
+    System.err.printf("[beam] session %s is its tab's again%n", id);
+    ws.sendText("d {\"detached\":null}");
+  }
 
   /**
    * `detach` (issue 334, apksim beam only): the app is shown in apksim's own window (`window front`), kept as with
@@ -429,12 +594,12 @@ final class Session {
       return;
     }
     if (!detaching.compareAndSet(false, true)) return;
-    if (ended || controlOut == null || stream == null) {  // the frame stream too: the tab leaving must find it to close
+    if (ended || controlOut == null || !tabOpen) {  // the tab's connections too: the tab leaving must find them to close
       detaching.set(false);
       ws.sendText("d {\"error\":\"the app is not running yet\"}");
       return;
     }
-    send("window front", r -> {
+    send(SHOW_WINDOW, r -> {
       if (!r.equals("ok")) {
         detaching.set(false);
         ws.sendText("d {\"error\":" + Http.q("no window here: " + r) + "}");
@@ -444,13 +609,21 @@ final class Session {
         if (ended || tabGone) return;  // the tab left before the answer: the session is ending, nothing to keep
         if (savedId == null) keep = true;  // saved when it ends, as with keep on
         detached = true;
+        detachedAt = System.currentTimeMillis();
       }
+      windowFps(true);
       logLine("[beam] detached: apksim's window owns the session (kept when it ends)");
       System.err.printf("[beam] session %s detached to apksim's window%n", id);
       ws.sendText("k on");
       ws.sendText("d {\"detached\":" + Http.q(id) + "}");
     });
   }
+
+  /**
+   * How a detached session's window is shown: in front. `APKSIM_BEAM_WINDOW=background` in the agent's environment
+   * puts it behind the others, for checks only (scripts/beam-check.py), which run while somebody uses the Mac.
+   */
+  private static final String SHOW_WINDOW = "background".equals(System.getenv("APKSIM_BEAM_WINDOW")) ? "window background" : "window front";
 
   private void start() throws Exception {
     // An agent whose release was replaced (`brew upgrade` removes the old cask) has no launcher to run: end this
@@ -750,6 +923,20 @@ final class Session {
       awaitReplay();
       if (ended) return;
     }
+    controlPort = p;
+    // A detached session whose app restarted with no tab there: a tab that attaches opens them itself, as it wants them
+    // (openAttached, held off by restartLock until this launch is over).
+    if (!(detached && tabGone)) openTab(p, started);
+  }
+
+  /** The tab's connections to the instance (openTab) are open, or being closed with it. */
+  private volatile boolean tabOpen;
+
+  /**
+   * What a tab needs of the running instance, each on a connection of its own: its frames, and what the session watches
+   * for it. Opened as the instance starts, and again for a tab a detached session is attached to (under restartLock).
+   */
+  private void openTab(int p, Process instance) throws IOException {
     Socket frames = stream = connect(p);
     // Video (VP9 / H.264) when the tab can decode it and serve allows it; the instance answers which.
     String wantedCodec = serve.negotiateCodec(options.get("codec"));
@@ -757,14 +944,37 @@ final class Session {
     // Still frames (flag 2) when the tab can show them: after the bit rate, where an older instance ignores the word.
     if (!ask.isEmpty() && "1".equals(options.get("still"))) ask += " still";
     // bars: the tab shows the frames and nothing over them, so the instance draws the system bars into them (issue 738).
-    stream.getOutputStream().write(("stream " + serve.quality + ask + " bars\n").getBytes(StandardCharsets.US_ASCII));
-    controlPort = p;
+    frames.getOutputStream().write(("stream " + serve.quality + ask + " bars\n").getBytes(StandardCharsets.US_ASCII));
     if (inspecting()) watchNetwork(p);
     if (serve.beam && app.launch().contains("--tab-relay")) watchRelay(p);
     if (serve.beam && inspecting() && deviceSerial() == null) watchForward(p);  // a device's bridge sends forwards itself: it is no sandbox
     watchLinks(p);
     if ("1".equals(options.get("audiostream"))) watchAudio(p);
-    frameReader = Thread.ofVirtual().name("serve-frames-" + id).start(() -> readFrames(started, frames));
+    frameReader = Thread.ofVirtual().name("serve-frames-" + id).start(() -> readFrames(instance, frames));
+    tabOpen = true;
+  }
+
+  /**
+   * Closes what {@link #openTab} opened, for a detached session without a tab (under restartLock). The link watch goes
+   * too: with one, the instance leaves a sign-in link it cannot follow itself to a tab that is not there. Each field is
+   * cleared, which is how a reader still working through lines it had buffered knows that it is not the tab's any more.
+   */
+  private void closeTab() {
+    tabOpen = false;
+    streamReady = false;
+    Socket[] open = {stream, netwatch, fwdwatch, relaywatch, hostwatch};
+    stream = netwatch = fwdwatch = relaywatch = hostwatch = null;
+    for (Socket s : open) closeQuietly(s);  // relaywatch: no tab answers the app's requests any more, they get their 502 now
+    synchronized (audioLock) {
+      closeQuietly(audiowatch);
+      audiowatch = null;
+    }
+    synchronized (this) {
+      videoCodec = null;
+      lastJpeg = null;
+      waiting.clear();
+      asideStill = null;
+    }
   }
 
   // ---------------------------------------------------------------- the app's sound for the tab (issue 532)
@@ -819,6 +1029,7 @@ final class Session {
               return;
             }
             for (String line; (line = r.readLine()) != null; ) {
+              if (s != audiowatch) return;  // closed with its tab: not the next one's sound
               if (held() || ended) continue;  // no tab: the sound has no one to reach
               // An `o` line only while the tab takes Opus: one encoded before the instance read `codec pcm` (a switch, a
               // rejoining page that asks for no Opus) is dropped here, not sent to a page that cannot play it.
@@ -882,7 +1093,7 @@ final class Session {
           }
           for (String line; (line = r.readLine()) != null; ) {
             java.util.regex.Matcher m = LINK.matcher(line);
-            if (!m.matches()) continue;
+            if (!m.matches() || s != hostwatch) continue;
             ws.sendText("d {\"link\":" + Http.q(m.group(1)) + ",\"redirect\":" + (m.group(2) == null ? "null" : Http.q(m.group(2))) + "}");
           }
         } catch (IOException e) {
@@ -918,7 +1129,7 @@ final class Session {
         }
         for (String line; (line = r.readLine()) != null; ) {
           // The instance sends none over its own limit (TabRelay.MAX_LINE, under this one): nothing is dropped here.
-          if (line.length() <= RELAY_LINE_MAX && line.startsWith("y ")) ws.sendText(line);
+          if (line.length() <= RELAY_LINE_MAX && line.startsWith("y ") && s == relaywatch) ws.sendText(line);
         }
       } catch (IOException e) {
         // the instance went away
@@ -1060,7 +1271,7 @@ final class Session {
 
   // ---------------------------------------------------------------- the network inspector (docs/pr-preview.md)
 
-  private Socket netwatch;
+  private volatile Socket netwatch;
 
   /**
    * Whether this session runs the network inspector: the server's `--inspect-network`, on the agent its owner's
@@ -1118,7 +1329,7 @@ final class Session {
         }
         for (String line; (line = r.readLine()) != null; ) {
           // The instance cuts a long URL itself (Inspector.URL_SHOWN): an event is a few KB, at most about 20 KB escaped.
-          if (line.length() < 40_000 && line.startsWith("{")) netEvent(line);
+          if (line.length() < 40_000 && line.startsWith("{") && s == netwatch) netEvent(line);
         }
       } catch (IOException e) {
         // the instance went away
@@ -1302,6 +1513,8 @@ final class Session {
   private record NetEvent(long seq, String line) {}
   private final Object watchLock = new Object();
   private boolean watchOpted, watchOn = true, watchTicker;
+  /** Counts the tabs that attached: the ticker of the one before ends. */
+  private volatile int watchGen;
   private final ArrayDeque<NetEvent> watchRing = new ArrayDeque<>();  // the last 300 events, for `watch on`
   private final ArrayDeque<NetEvent> watchPending = new ArrayDeque<>();
   private long watchSeq, watchSent, watchTotal, watchErrors, watchCountSent = -1, watchCountAt;
@@ -1346,18 +1559,20 @@ final class Session {
       }
       if (!watchTicker) {
         watchTicker = true;
-        Thread.ofVirtual().name("serve-netwatch-batch-" + id).start(this::watchTick);
+        int gen = watchGen;
+        Thread.ofVirtual().name("serve-netwatch-batch-" + id).start(() -> watchTick(gen));
       }
     }
   }
 
-  private void watchTick() {
+  private void watchTick(int gen) {
     try {
-      while (!ended && !tabGone) {
+      while (!ended && !tabGone && gen == watchGen) {
         Thread.sleep(WATCH_BATCH_MS);
         List<NetEvent> out = null;
         String count = null;
         synchronized (watchLock) {
+          if (gen != watchGen) return;
           long now = System.currentTimeMillis();
           if (watchOn) {
             if (!watchPending.isEmpty()) {
@@ -1761,6 +1976,7 @@ final class Session {
         }
       }
       controlPort = 0;
+      tabOpen = false;
       streamReady = false;
       for (Socket s : new Socket[] {control, stream, netwatch, relaywatch, fwdwatch, hostwatch}) closeQuietly(s);
       synchronized (audioLock) {  // watchAudio's lock: one it is opening to the old instance is closed here too
@@ -1794,13 +2010,10 @@ final class Session {
       String name = slot == null ? null : slot.getFileName().toString();
       String keeps = name != null && name.matches("[a-z][a-z0-9]{0,15}-[0-9]{1,6}") ? "slot=" + name : null;
       launch(instanceCommand(launchApk), keeps, false);
-      if (detached) {
-        // Issue 334: apksim's window owns the session, and the new instance's starts hidden. Shown again; and with
-        // the tab gone, no stream or watcher is kept for it (tabLeftDetached), so the window's close button closes it.
-        send("window front", r -> {});
-        if (tabGone) {
-          for (Socket s : new Socket[] {stream, netwatch, fwdwatch, relaywatch, audiowatch}) closeQuietly(s);
-        }
+      // Issue 334: apksim's window owns a detached session, and the new instance's starts hidden. Shown again. With the
+      // tab gone launch() opened no stream or watcher for it, so the window's close button closes it.
+      synchronized (windowLock) {
+        if (detached) send(SHOW_WINDOW, r -> {});
       }
     } catch (Exception e) {
       if (ended) return;  // the tab left, or the session was stopped, while the app came back
@@ -2322,8 +2535,7 @@ final class Session {
     }
     logLine("[serve] the tab left with a hold: waiting " + serve.rejoinGraceSeconds + " s for it to rejoin");
     System.err.printf("[serve] session %s held for %d s%n", id, serve.rejoinGraceSeconds);
-    // A finger the tab left down (a reload mid-drag) is lifted where it was, as a device would see the touch end.
-    if (touch != null && controlOut != null) send("touch up " + touch.substring(touch.indexOf(' ', 6) + 1), null);
+    liftTouch(touch);
     if (viewers != null) viewers.text("p reconnecting");
     synchronized (this) {
       try {
@@ -2383,7 +2595,18 @@ final class Session {
       upgrade.write();  // a failure leaves the token, for the page's next try
       holdToken = null;
       nw.sendText(info.get());
-      old = ws;
+      old = takeTab(nw);
+    }
+    old.abort();  // closed by the browser already: its descriptor goes now, not when the session ends
+    logLine("[serve] the tab rejoined");
+    System.err.printf("[serve] session %s rejoined%n", id);
+    return null;
+  }
+
+  /** `nw` becomes the controlling tab's socket, with nothing left of the last tab's window, link or pace. Returns the old one. */
+  private WebSocket takeTab(WebSocket nw) {
+    synchronized (this) {
+      WebSocket old = ws;
       ws = nw;
       nw.onPong = this::ponged;
       // A new tab: a new frame window, and nothing it cannot decode (an H.264 delta needs its keyframe).
@@ -2408,15 +2631,12 @@ final class Session {
         bitrate = new BitrateAdaptor(serve.bitrateKbps);
       }
       lastInput = System.currentTimeMillis();
+      return old;
     }
-    old.abort();  // closed by the browser already: its descriptor goes now, not when the session ends
-    logLine("[serve] the tab rejoined");
-    System.err.printf("[serve] session %s rejoined%n", id);
-    return null;
   }
 
   /**
-   * After {@link #rejoin} and the server's `i` message: the session's state as it is now, then frames from a keyframe,
+   * After {@link #rejoin} (or {@link #attach}) and the server's `i` message: the session's state as it is now, then frames from a keyframe,
    * and the tab thread reads the new socket.
    */
   void greetRejoined(WebSocket nw) {
@@ -2451,11 +2671,17 @@ final class Session {
     void write() throws IOException;
   }
 
-  /** Until the session ends or the rejoined socket `nw` closes or is replaced: its connection's thread waits here. */
+  /** The session has ended and its tab has been told why ({@link #stop}). Guarded by this. */
+  private boolean told;
+
+  /**
+   * Until the session has ended and said so, or the rejoined socket `nw` closes or is replaced: its connection's thread
+   * waits here, and the socket is closed when it returns. Not only until `ended`: the reason (`e`, `x`) is sent after that.
+   */
   void awaitSocketDone(WebSocket nw) {
     synchronized (this) {
       try {
-        while (!ended && ws == nw && !nw.closed()) wait(1000);
+        while (!told && ws == nw && !nw.closed()) wait(1000);
       } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
       }
@@ -2479,14 +2705,16 @@ final class Session {
         line.append((char) c);
       }
       String reply = line.toString().trim();
-      videoCodec = reply.equals("ok stream vp9") ? "vp9" : reply.equals("ok stream h264") ? "h264" : null;
+      String codec = reply.equals("ok stream vp9") ? "vp9" : reply.equals("ok stream h264") ? "h264" : null;
       if (line.toString().startsWith("error: ")) {
         // A device session's stream is H.264 only (issue 626): say why rather than a stream that "ended".
         stop("error", line.substring(7));
         return;
       }
+      if (stream != this.stream) return;  // closed with its tab before it began
       // Only now may the tab's lines reach the stream: before its answer, Control still reads the connection as a
       // command line, and a `viewport` there would be taken for a command (or swallowed by its reader's buffer).
+      videoCodec = codec;
       streamReady = true;
       sendViewport();
       if (viewers != null) viewers.codec(codecName());
@@ -2583,21 +2811,24 @@ final class Session {
     } catch (IOException e) {
       // the instance went away, or ended the stream (H.264 that kept failing)
     }
-    streamEnded(instance);
+    streamEnded(instance, stream);
   }
 
   /**
    * The frame stream ended while the session runs: the tab would wait on its last frame (or "Starting...") for good,
    * so the session stops and says so. An instance that exited says why itself (onExit), so it is given a moment.
    */
-  private void streamEnded(Process p) {
-    if (ended || tabGone) return;  // a detached session's stream goes with its tab
+  private void streamEnded(Process p, Socket mine) {
+    // A detached session's stream goes with its tab: closeTab has let go of it, and a later tab may have its own.
+    if (ended || tabGone || mine != stream) return;
     try {
       if (p != null && p.waitFor(2, TimeUnit.SECONDS)) return;  // onExit's stop has the reason
     } catch (InterruptedException e) {
       return;  // the session is being torn down
     }
-    if (!ended) stop("the screen stream ended (see the server log)");
+    if (ended || tabGone || mine != stream) return;
+    if (detached) dropTab("the screen stream ended");  // the window has the session: only the tab is let go
+    else stop("the screen stream ended (see the server log)");
   }
 
   /** An H.264 stream's still frame (flag 2 at offset 20: FrameStream.Stills). */
@@ -2629,10 +2860,9 @@ final class Session {
         try {
           to.sendBinary(new byte[0], f, 0, f.length);
         } catch (IOException e) {
-          // The tab's socket closed. With a hold armed it may be replaced (a rejoin resets the frame window), so the
-          // sender waits for that; otherwise the session is ending.
+          // The tab's socket closed: the session ends, or another tab takes it (a hold's rejoin, a detached session's
+          // attach), which resets the frame window. The sender waits for either.
           synchronized (this) {
-            if (ended || holdToken == null && !held && ws == to) return;
             while (!ended && ws == to) wait(1000);
           }
           continue;
@@ -2857,6 +3087,12 @@ final class Session {
       detach();
       return;
     }
+    if (serve.beam && text.equals("attach")) {
+      // From a tab that attached, once it shows the app; or from the one that detached the session and is still here.
+      if (detached) attached();
+      else ws.sendText("d {\"detached\":null}");
+      return;
+    }
     if (serve.beam && detached && text.equals("keep off")) {
       ws.sendText("k on");  // a detached session is kept when it ends
       return;
@@ -2933,6 +3169,10 @@ final class Session {
         if (lowFps(cmd) && viewers.count() > 0) return;  // applied when the last viewer leaves (viewersChanged)
       }
     }
+    if (serve.beam && cmd.startsWith("maxfps ")) {
+      beamTabFps = cmd;
+      if (detached) return;  // the window's pace meanwhile (windowFps; and see below, after it is sent)
+    }
     String wire = cmd;
     if (cmd.startsWith("device ")) {
       device = cmd.substring(7);
@@ -2944,6 +3184,8 @@ final class Session {
     boolean quiet = cmd.startsWith("touch ") || cmd.startsWith("wheel ") || cmd.startsWith("type ") || cmd.startsWith("key ")
         || cmd.startsWith("vsync ") || cmd.startsWith("maxfps ") || cmd.matches("device \\d+x\\d+@.*");  // a Fill tab's sizes, many while it resizes
     send(wire, quiet ? null : r -> ws.sendText("r " + shown.split(" ")[0] + ": " + r));
+    // The window may have taken the session between the look at `detached` above and this: its pace is the last word.
+    if (serve.beam && detached && cmd.startsWith("maxfps ")) windowFps(true);
   }
 
 
@@ -3250,7 +3492,7 @@ final class Session {
   /** What only a simulated device has (issue 626): refused in a device session, with a word on why. */
   static final java.util.Set<String> SIMULATOR_ONLY = java.util.Set.of("device", "viewport", "window", "camera", "sensor", "sysfs",
       "fold", "inspect", "rec", "keep", "appearance", "locale", "fontscale", "animscale", "permission", "audio", "video",
-      "rotary", "ambient", "detach", "handoff");
+      "rotary", "ambient", "detach", "attach", "handoff");
 
   /** The bridge's command line: this JVM's java and class path, which have DeviceBridge. */
   private List<String> deviceCommand(Path apk) throws IOException {
@@ -3642,11 +3884,17 @@ final class Session {
     }
     if (viewers != null) viewers.end(why == null ? "the session has ended" : "the session has ended: " + why);
     endInspectors(reason, why);
+    boolean over = false;
     try {
       endInstance();
+      over = true;
     } finally {
       // Only now, with the instance gone: a stopping session still counts against --max.
       serve.ended(this);
+      if (!over) synchronized (this) {  // it threw: nobody is told, and awaitSocketDone's threads must still go
+        told = true;
+        notifyAll();
+      }
     }
     // Last: tell the tab. That can block on a tab that stopped reading (a frame write holding the socket): give it two
     // seconds, then drop the connection, which frees the write, the session's thread and its connection permit.
@@ -3670,6 +3918,10 @@ final class Session {
         ws.abort();
         Thread.currentThread().interrupt();
       }
+    }
+    synchronized (this) {
+      told = true;
+      notifyAll();
     }
     logLine("[serve] session ended" + (why == null ? "" : ": " + why));
     writeLogAccess();  // again: as new as the log's last line, so the sweep takes both together (a session may run for days)

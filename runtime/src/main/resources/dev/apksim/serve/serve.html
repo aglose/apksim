@@ -198,6 +198,11 @@ body.viewer #screen { cursor: default; }
       <div id="getMacState" role="status" aria-live="polite"></div>
       <button id="getMacClose">Not now</button>
     </section>
+    <section class="card" id="detached" hidden aria-labelledby="detachedTitle">
+      <h2 id="detachedTitle">Running in apksim's window</h2>
+      <div>Moved out of a tab of this site, still running on this Mac. Back in a tab, each goes on where it is.</div>
+      <div id="detachedList"></div>
+    </section>
     <div class="card" id="permission" hidden>
       <h2>Permission request</h2>
       <div id="permText"></div>
@@ -234,6 +239,7 @@ body.viewer #screen { cursor: default; }
         <select id="fitMode" aria-label="Display size"><option value="device">Device size</option><option value="fill">Fill the page</option></select>
         <button id="showSim" title="Show this session in apksim's window on this Mac">Show in Simulator</button>
       </div>
+      <div class="row" id="windowRow" hidden><button id="toWindow"></button></div>
       <div class="row" id="fitRow" hidden><button id="fitTab" title="The simulator window set the size: take it back to this page's">Fit to tab</button></div>
       <div class="row" id="copyRow"><button id="copy">Copy link to this state</button></div>
       <div class="row" id="shareRow" hidden title="A link with which others watch this session: they see the screen, and can press nothing. It works until the session ends."><button id="share">Copy view-only link</button><span id="viewers" style="flex:0;white-space:nowrap"></span></div>
@@ -310,6 +316,8 @@ function log(line) {
   el.textContent += (el.textContent ? "\n" : "") + line;
   el.scrollTop = el.scrollHeight;
 }
+// The session is over: "Start again", unless its app is not one of this page's (startedApp; one taken back into the tab).
+function overAgain(text) { startedApp || viewer ? overlay(text, "Start again", start) : overlay(text); }
 function overlay(text, button, action) {
   $("overlay").hidden = !text;
   $("overlayText").textContent = text || "";
@@ -419,7 +427,9 @@ async function loadApps() {
     }
     $("runOn").value = "server";
   } else if (await tryRejoin()) return;
-  if (state.app) start();
+  const gen = startGen;
+  if (!state.app) listDetached();
+  else if (!(await offerDetached(state.app)) && gen === startGen) start();  // unless something was chosen meanwhile
 }
 function refresh() {
   // A start on this Mac has no socket while it waits for the agent (its prompt) or sends the APK: it counts as running,
@@ -429,6 +439,7 @@ function refresh() {
   $("start").disabled = !$("app").value || running;
   $("stop").disabled = !running;
   for (const id of ["back", "home", "rotl", "rotr", "go", "copy", "keep"]) $(id).disabled = !running;
+  $("toWindow").disabled = !running || !!(ws && ws.claim);
   versionButton();
 }
 $("app").onchange = () => { state.app = $("app").value; refresh(); offerAppDevice(); };
@@ -465,8 +476,8 @@ function start() {
   // The old socket's close must not touch the new session, which may open its socket only later (on this Mac).
   if (ws) { const old = ws; ws = null; dropHold(old); socketClosed(old); old.close(); }
   ended = false; onHome = false; frameW = frameH = 0;
-  startedApp = state.app;
-  $("keepBox").hidden = true; $("macRow").hidden = true; $("moveDataBox").hidden = true;
+  startedApp = state.app; sessionId = "";
+  $("keepBox").hidden = true; $("macRow").hidden = true; $("moveDataBox").hidden = true; inWindow(false);
   if (fill.on) { fill.on = false; document.body.classList.remove("fill"); $("fitRow").hidden = true; }
   // The current app's defaults first (its own skin and device, which the query and the frame follow), unless they are
   // in already; a Stop or a newer Start meanwhile drops this one. The previous session's app-specific option goes.
@@ -567,8 +578,9 @@ function wire(sock, onMac) {
     socketClosed(sock);
     if (sock !== ws || sock.handedOff) return;  // a server session whose data went to this Mac ends by design
     // This Mac's agent gone mid-session (quit, the Mac's owner stopped it): the server can run it instead.
-    if (!ended && onMac) overlay("Disconnected from this Mac's apksim.", "Run on the server instead", () => { $("runOn").value = "server"; pref("server"); start(); });
-    else if (!ended) overlay(onMac ? "Disconnected from this Mac's apksim." : "Disconnected from the server.", "Start again", start);
+    if (!ended && sock.inWindow) leftInWindow();  // the connection went, the app is the window's
+    else if (!ended && onMac && startedApp) overlay("Disconnected from this Mac's apksim.", "Run on the server instead", () => { $("runOn").value = "server"; pref("server"); start(); });
+    else if (!ended) overAgain(onMac ? "Disconnected from this Mac's apksim." : "Disconnected from the server.");
     ended = true;
     refresh();
   };
@@ -583,6 +595,11 @@ let moving = null;  // { sock, to, texts, gen }
 function chip(text) { $("moveChip").hidden = !text; $("moveChip").textContent = text || ""; }
 async function moveSession(to) {
   if (moving) abandonMove(null);
+  if (!startedApp) {  // it would start the menu's app there, and end this one
+    log("it stays on this Mac: this site does not list the app it runs");
+    $("runOn").value = "mac"; pref("mac");
+    return;
+  }
   dropHold(ws);  // the old side's session ends by the move: nothing to hold
   const gen = startGen, where = to === "mac" ? "this Mac" : "the server", q = sessionQuery();
   chip("Moving to " + where + "…");
@@ -677,6 +694,7 @@ function promote(m, first) {
   for (const t of m.texts) if (t[0] !== "t") onText(t);
   onFrame(first, sock);
   for (let i = 0; i < 5; i++) setTimeout(syncClock, 200 * i);
+  if (old.inWindow) setTimeout(listDetached, 1000);  // it was apksim's window's: it runs on there
   chip(null); log("moved to " + (m.to === "mac" ? "this Mac" : "the server"));
   refresh();
 }
@@ -685,7 +703,13 @@ function stop() {
   takeover = null;
   const asking = startGen;  // a start still asking this Mac (no socket yet) is dropped too
   startGen++; clearTimeout(retryTimer); retryTimer = 0; fallbackTries = 0;
-  if (ws) { dropHold(ws); ended = true; socketClosed(ws); ws.close(); overlay("Stopped.", "Start again", start); refresh(); offerAppDevice(); }
+  if (ws) {
+    const left = ws.inWindow;
+    dropHold(ws); ended = true; socketClosed(ws); ws.close();
+    if (left) leftInWindow(); else overAgain("Stopped.");
+    refresh(); offerAppDevice();
+  }
+  else if (attaching && attaching.gen === asking) { ended = true; leftInWindow(attaching.id, attaching.app); refresh(); }
   else if (asking && !ended) { ended = true; overlay("Stopped.", "Start again", start); refresh(); }
 }
 $("start").onclick = start;
@@ -895,6 +919,7 @@ function onText(t) {
     $("keepBox").hidden = typeof i.keep !== "boolean"; $("keep").checked = i.keep === true;
     $("moveDataBox").hidden = typeof i.keep === "boolean" || $("runOn").hidden;  // a server session's move to this Mac
     $("macRow").hidden = typeof i.keep !== "boolean";
+    inWindow(i.attached === true);  // one taken back is the window's until this tab shows it (present): its `d` says so then
     if (typeof i.keep === "boolean" && prefFit() === "fill") setFill(true);
     // Issue 397: adb shell commands in this session ("limited": am start, am broadcast, settings; "full": any).
     $("shellCard").hidden = !(i.shell === "limited" || i.shell === "full");
@@ -937,6 +962,18 @@ function onText(t) {
       return;
     }
     if ("hold" in d) { held(d); return; }
+    if ("detached" in d) {
+      inWindow(!!d.detached);
+      if (d.detached) windowApp(d.detached, startedApp);
+      if (d.detached && ws.redo) { ws.redo = false; attachHere({ id: d.detached }); return; }  // unsupported()
+      log(d.detached ? "apksim's window has this session now: it runs on when this tab closes" : "this tab has the session: closing it ends it");
+      return;
+    }
+    if ("error" in d) {  // a detach with no window to go to
+      log("it stays in this tab: " + d.error);
+      if (ws.redo) { ws.redo = false; overlay("This browser cannot decode the session's video."); }
+      return;
+    }
     if ("adb" in d) { log("adb device on this Mac: adb connect localhost:" + d.adb); adbPort = d.adb; return; }
     // The app restarted its own process (docs/restart.md): the session launches it again; the next frame clears this.
     if ("restart" in d) {
@@ -971,7 +1008,10 @@ function onText(t) {
     const busy = ws;
     retryTimer = setTimeout(() => { retryTimer = 0; if (ws === busy) start(); }, 500 * 2 ** fallbackTries++);
   }
-  else if (kind === "x") { ended = true; fallbackTries = 0; overlay(body.charAt(0).toUpperCase() + body.slice(1) + ".", "Start again", start); log(body); refresh(); }
+  else if (kind === "x") {
+    if (ws && ws.inWindow) setTimeout(listDetached, 1000);  // this tab was let go, or the app ended: the agent says which
+    ended = true; fallbackTries = 0; overAgain(body.charAt(0).toUpperCase() + body.slice(1) + "."); log(body); refresh();
+  }
 }
 function stats(s) {
   window.apksimSession = s;  // for scripts: the instance's pid among them
@@ -1029,7 +1069,7 @@ async function tryRejoin() {
     url = "ws://127.0.0.1:" + h.port + "/ws?" + q;
   } else url = serverSocketUrl(q);
   const gen = ++startGen;
-  ended = false; frameW = frameH = 0; startedApp = h.app || state.app;
+  ended = false; frameW = frameH = 0; startedApp = h.app || "";
   if (h.app) state.app = h.app;
   mode = "jpeg"; closeDecoder();
   $("empty").hidden = true; $("bezel").hidden = false;
@@ -1118,6 +1158,7 @@ function schedulePresent() {
 function present(image, w, h, presented, encode, bytes, sock, still, source) {
   if (!still) paced();  // a still frame is not on the instance's vsync grid: it would skew the phase
   send("ack");
+  if (sock.claim) { sock.claim = false; send("attach"); refresh(); }  // taken back: it shows here, so the window can go
   const t = now(), last = ready[ready.length - 1];
   if (still || document.hidden || last && (last.w !== w || last.h !== h || last.sock !== sock)) resetPlayout();
   const due = adaptivePlayout && !still && !document.hidden ? playoutDue(source, t) : 0;
@@ -1309,6 +1350,15 @@ function unsupported(why) {
   else h264Ok = false;
   log("video: this browser cannot decode " + failedMode + " (" + why + "): starting again with " + (videoCodecList() || "JPEG"));
   closeDecoder();
+  if (ws && ws.inWindow) {  // apksim's window has the app: only this tab's view of it starts again, or goes
+    if (ws.claim) attachHere({ id: sessionId });
+    else { ended = true; const old = ws; socketClosed(old); old.close(); leftInWindow(); refresh(); }
+    return;
+  }
+  if (ws && ws.onMac && !startedApp) {  // start() would run the menu's app: this one goes by the window instead (`d`)
+    ws.redo = true; keyAsked = true; send("detach");
+    return;
+  }
   fallbackTries = 1;
   start();
 }
@@ -1709,6 +1759,129 @@ $("fitMode").onchange = () => { setFill($("fitMode").value === "fill"); prefFit(
 function prefFit(v) { try { if (v === undefined) return localStorage.getItem("apksim.fit"); localStorage.setItem("apksim.fit", v); } catch (e) { return null; } }
 $("fitTab").onclick = () => fillSend(true);
 $("showSim").onclick = () => send("window front");
+// ---- A session on this Mac kept in apksim's window, out of its tab, and back (docs/beam.md, "Out of the tab and back").
+function inWindow(on) {
+  if (ws) { ws.inWindow = on; if (!on) ws.claim = false; }
+  $("windowRow").hidden = !beam.attach || !(ws && ws.onMac);
+  $("toWindow").textContent = on ? "Take it back into this tab" : "Keep it in apksim's window";
+  $("toWindow").title = on ? "Hide apksim's window: this tab has the session again, and closing it ends the session"
+    : "Move this session to apksim's window on this Mac: it runs on when this tab closes, and a tab can take it back";
+}
+$("toWindow").onclick = () => send(ws && ws.inWindow ? "attach" : "detach");
+// This tab let go of a session the window has: the way back, once the agent has seen this tab leave.
+function leftInWindow(id = sessionId, app = startedApp) {
+  overlay("Running on in apksim's window.", "Take it back into this tab", () => attachHere({ id }, app));
+  setTimeout(listDetached, 1000);
+}
+// Which of this site's apps the sessions in apksim's window run, as this browser moved them there: the agent knows a
+// build, not the site's name for it. Sets one, or answers it ("" when not known, or no longer in the menu).
+function windowApp(id, app) {
+  try {
+    const all = JSON.parse(localStorage.getItem("apksim.windowApps") || "{}");
+    if (app) {
+      delete all[id];
+      localStorage.setItem("apksim.windowApps", JSON.stringify(Object.fromEntries([...Object.entries(all).slice(-19), [id, app]])));
+    } else app = typeof all[id] === "string" ? all[id] : "";
+  } catch (e) { /* storage off */ }
+  return app && [...$("app").options].some(o => o.value === app) ? app : "";
+}
+// The sessions of this site's that run in apksim's window with no tab, shown in a card. Asked for only once the agent has
+// been found (beamHello), so a visitor without apksim is asked nothing.
+async function listDetached() {
+  let list = [];
+  if (beam.ok && beam.attach && !viewer) {
+    try { list = await okJson(fetch(beam.url + "/beam/detached")); } catch (e) { /* the agent went away */ }
+  }
+  $("detachedList").replaceChildren(...list.map(d => {
+    const row = document.createElement("div"), b = document.createElement("button");
+    row.className = "row"; row.dataset.id = d.id;
+    b.textContent = "Take " + d.app + " back into this tab";
+    b.disabled = !!attaching && attaching.gen === startGen;
+    b.onclick = () => attachHere(d);
+    row.append(b);
+    return row;
+  }));
+  $("detached").hidden = !list.length;
+  return list;
+}
+// On load, the app the address names may be running in the window: offered there rather than started a second time (Start
+// still does). Not in an embedded page, whose host decides what runs. True when it was offered.
+async function offerDetached(app) {
+  const gen = startGen, list = await listDetached();
+  if (!list.length || $("runOn").value !== "mac") return false;
+  let sha;
+  try { sha = (await okJson(fetch(withToken("api/apps/" + encodeURIComponent(app) + "/beam")))).sha256; } catch (e) { return false; }
+  const d = list.find(x => x.sha256 === sha);
+  if (!d || gen !== startGen || app !== state.app) return false;  // the card or Start was quicker, or another app chosen
+  $("empty").hidden = true; $("bezel").hidden = false;
+  overlay(d.app + " is running in apksim's window on this Mac.", "Take it back into this tab", () => attachHere(d, app));
+  fit();
+  return true;
+}
+// Takes session `d` ({id}) back. The agent is asked first, and may ask the Mac's owner: a session running in this tab goes
+// on until it has said yes, and stays if it says no. `app`: the site's app it runs, where the caller knows.
+let attachSeq = 0;
+let attaching = null;  // { gen, id, app } while the agent is asked, else null
+async function attachHere(d, app) {
+  clearTimeout(retryTimer); retryTimer = 0;
+  if (!app) app = d.id === sessionId ? startedApp : windowApp(d.id);
+  const running = ws && ws.readyState <= 1 && !ended && !ws.inWindow, seq = ++attachSeq;
+  const say = running ? text => chip(text) : text => overlay(text);
+  // What this tab shows goes: a session of its own ends with its socket, one in the window runs on there.
+  const letGo = () => {
+    if (moving) abandonMove(null);
+    if (ws) { const old = ws; ws = null; dropHold(old); socketClosed(old); old.close(); }
+    ended = false; onHome = false; frameW = frameH = 0;
+    $("keepBox").hidden = true; $("macRow").hidden = true; $("moveDataBox").hidden = true; inWindow(false);
+    if (fill.on) { fill.on = false; document.body.classList.remove("fill"); $("fitRow").hidden = true; }
+    mode = "jpeg"; closeDecoder();
+    $("empty").hidden = true; $("bezel").hidden = false;
+    return ++startGen;
+  };
+  let gen = running ? startGen : letGo();
+  const current = () => gen === startGen && seq === attachSeq;  // else Stop, Start or another of the card's came meanwhile
+  const buttons = off => { for (const b of $("detachedList").querySelectorAll("button")) b.disabled = off; };
+  say("Taking it back into this tab…");
+  if (!running) macStart = gen;
+  attaching = { gen, id: d.id, app };
+  buttons(true); refresh();
+  const asked = whileAsking(gen, say, "whether this site may show the app in its tab again", "Allowed, taking it back…");
+  try {
+    const g = await okJson(fetch(beam.url + "/beam/start", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ protocol: beam.protocol, attach: d.id }) }));
+    if (!current()) return;  // the window keeps it
+    if (running) { gen = letGo(); overlay("Taking it back into this tab…"); }
+    startedApp = app;
+    if (app && app !== state.app) { state.app = $("app").value = app; offerAppDevice(); }
+    if (app && params.get("app") && params.get("app") !== app) {  // a reload comes back to this app, not the last one
+      params.set("app", app);
+      history.replaceState(null, "", location.pathname + "?" + params);
+    }
+    const q = new URLSearchParams({ attach: d.id, token: g.token, protocol: beam.protocol }), codec = videoCodecList();
+    if (codec) q.set("codec", codec);
+    if (codec && stillOk) q.set("still", "1");
+    if ($("sound").checked) q.set("audio", "stream");
+    if (opusOk) q.set("audiocodec", "opus");
+    macStart = 0;
+    $("runOn").value = "mac";
+    openSocket("ws://127.0.0.1:" + beam.port + "/ws?" + q, true);
+    sessionId = d.id; ws.claim = true; inWindow(true);  // the window's until a frame shows here, however this socket ends
+    for (const row of [...$("detachedList").children]) if (row.dataset.id === d.id) row.remove();
+    $("detached").hidden = !$("detachedList").children.length;
+    setTimeout(listDetached, 1000);  // the others, and one this tab showed until now
+  } catch (e) {
+    if (!current()) return;
+    log("could not take it back: " + e.message);
+    if (!running) { macStart = 0; ended = true; overlay("Could not take it back: " + e.message); }
+    listDetached();
+  } finally {
+    asked.done();
+    if (running && seq === attachSeq) chip(null);
+    if (macStart === gen) macStart = 0;
+    if (seq === attachSeq) { attaching = null; buttons(false); }
+    refresh();
+  }
+}
 window.apksimFill = () => ({ on: fill.on, sent: fill.sent, sends: fill.sends, spec: fillSpec(), canvas: canvas.width + "x" + canvas.height,
   css: canvas.style.width + " " + canvas.style.height, fitShown: !$("fitRow").hidden });
 
@@ -1862,6 +2035,7 @@ $("applinkSend").onclick = () => {
 $("permAllow").onclick = () => { send("permission allow"); $("permission").hidden = true; };
 $("permDeny").onclick = () => { send("permission deny"); $("permission").hidden = true; };
 $("copy").onclick = async () => {
+  if (!startedApp && !viewer && ws && !ended) { log("no link: this site does not list the app this session runs"); return; }
   const q = new URLSearchParams({ app: state.app, device: $("device").value });
   if (state.appearance === "dark") q.set("appearance", "dark");
   for (const k of ["locale", "fontscale", "open"]) if (state[k]) q.set(k, state[k]);
@@ -1943,7 +2117,9 @@ async function beamHello(asked) {
         + (older ? "update it (brew upgrade apksim)" : "this site's apksim is older than this Mac's") + "; it runs on the server");
       return null;
     }
+    beam.attach = h.attach === true && !embed;  // what runs in an embedded page is its host's to say
     beam.protocol = common; beam.ok = true; beam.inspect = h.inspect === "optional" || h.inspect === "on"; beam.adb = h.adb === true;
+    if (asked) listDetached();
     if (h.trusted) loadMacSkins();  // found (now, or again after the browser's prompt): its skins, if it trusts this site
     log("apksim " + h.apksim + " on this Mac" + (h.trusted ? "" : ": it asks before this site runs its first app there"));
     return h;
@@ -2070,6 +2246,29 @@ async function startOnMac(q, gen) {
     refresh();
   }
 }
+// While a request to this Mac's agent waits, hello says whether its dialog is up (issue 178), so the page can tell the
+// visitor it waits for them, not for the agent: the dialog may be behind other windows, right after the browser's own
+// prompt. Every request, not only one for a site hello called untrusted: the owner may revoke it while this tab is open.
+function whileAsking(gen, say, what, then) {
+  let waiting = true;
+  const asked = { seen: false, done() { waiting = false; } };
+  (async () => {
+    await new Promise(r => setTimeout(r, 500));
+    while (waiting && gen === startGen) {
+      try {
+        const h = await (await fetch(beam.url + "/beam/hello")).json();
+        if (!waiting || gen !== startGen) break;
+        if (h.asking && !asked.seen) {
+          say("apksim is asking on this Mac: choose Allow in its dialog (it may be behind other windows).");
+          log("apksim is asking on this Mac " + what + ": waiting for its owner");
+        } else if (!h.asking && asked.seen) say(then);
+        asked.seen = !!h.asking;
+      } catch (e) { break; }
+      await new Promise(r => setTimeout(r, 1000));
+    }
+  })();
+  return asked;
+}
 // A session grant from this Mac's agent for the app chosen ({app, token}), or null when a newer start or Stop came
 // meanwhile; throws why not. `say` shows what it is doing.
 async function macGrant(q, gen, say, data) {
@@ -2079,25 +2278,7 @@ async function macGrant(q, gen, say, data) {
   // The agent asks its owner the first time this site runs an app there (a prompt on the Mac): this waits for it.
   // With the server's ticket and its download address the agent fetches a build it lacks itself (docs/beam.md,
   // phase 2); behind a sign-in it cannot pass, it asks this tab to send it instead (need: upload).
-  // Meanwhile hello says whether that dialog is up (issue 178), so the page can tell the visitor it waits for them,
-  // not for the agent: the dialog may be behind other windows, right after the browser's own prompt.
-  // Every start, not only one for a site hello called untrusted: the owner may revoke it while this tab is open.
-  let waiting = true, asked = false;
-  (async () => {
-    await new Promise(r => setTimeout(r, 500));
-    while (waiting && gen === startGen) {
-      try {
-        const h = await (await fetch(beam.url + "/beam/hello")).json();
-        if (!waiting || gen !== startGen) break;
-        if (h.asking && !asked) {
-          say("apksim is asking on this Mac: choose Allow in its dialog (it may be behind other windows).");
-          log("apksim is asking on this Mac whether this site may run apps there: waiting for its owner");
-        } else if (!h.asking && asked) say("Allowed, starting…");
-        asked = !!h.asking;
-      } catch (e) { break; }
-      await new Promise(r => setTimeout(r, 1000));
-    }
-  })();
+  const asked = whileAsking(gen, say, "whether this site may run apps there", "Allowed, starting…");
   let g;
   try {
     g = await okJson(fetch(beam.url + "/beam/start", { method: "POST", headers: { "Content-Type": "application/json" },
@@ -2107,8 +2288,8 @@ async function macGrant(q, gen, say, data) {
         ...(new URLSearchParams(location.search).get("inspect") === "0" ? { inspect: false } : {}),
         // Issue 397: an adb device on this Mac's loopback, where its owner allows one (apksim beam config allow-adb on).
         ...(beam.adb && new URLSearchParams(location.search).get("adb") !== "0" ? { adb: true } : {}) }) }));
-  } finally { waiting = false; }
-  if (asked && gen === startGen) say("Allowed, starting…");  // never over a Stop's overlay or a newer session
+  } finally { asked.done(); }
+  if (asked.seen && gen === startGen) say("Allowed, starting…");  // never over a Stop's overlay or a newer session
   if (g.via === "download") log("this Mac downloaded the app from this server");
   if (g.why) log("this Mac could not download the app itself (" + g.why + "): this tab sends it");
   if (gen !== startGen) return null;

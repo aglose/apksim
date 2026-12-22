@@ -178,8 +178,7 @@ keeping a session to use later is the visitor's choice.
     viewer attached only hides it) and the session ends as an ordinary local launch does, when the app exits, saved
     as kept. `GET /beam/status` shows `"detached":true`. It counts against `--max` like any session; the agent's idle
     limit does not apply to it (window input never reaches the agent, so it would end a session in use). `apksim beam stop --force`
-    ends it too, with the agent. Not done:
-    reattaching a later tab to a detached session (`/beam/start` with `attach`).
+    ends it too, with the agent. The way back into a tab: "Out of the tab and back".
   A saved session's slot is renamed when its instance has exited, to `k<12 hex>-0` (and `.device`) beside it, a name
   no beam session takes, and recorded in `STATE/beam/saved/<id>.json`: app name, SHA-256, launch options, device,
   appearance, locale, font scale, the site it came from, when, and the package (from the slot's folder).
@@ -1054,6 +1053,7 @@ readable by any origin. Requests to the server carry its token as everything els
    - `{"need": "data", "dataUpload": D, "dataWhy", "via"?}` (protocol 2): the agent could not get the data itself.
      Fetch `SERVER/api/beam/data?ticket=T` (the data ticket from step 7, with the page's own credentials) and `POST
      AGENT/beam/upload-data?upload=D` with it as the body; the answer is the grant, with `"data": true`.
+   Or, for a session that left a tab for apksim's window (step 10): `"attach": ID` alone.
    - Errors are plain text: 403 (this origin refused by the Mac's owner, or a grant not this origin's or used), 409
      (protocol: which side to update; or saved data that cannot be used: open elsewhere, another package or key), 404
      (no such saved session from this site), 413 (too large), 400 (a bad body or an upload that does not match), 502
@@ -1079,6 +1079,56 @@ readable by any origin. Requests to the server carry its token as everything els
    with the same `Origin` (KEY: the session's `f KEY`). The rules are serve's (docs/serve.md, "Rejoining after a
    reload"); the agent takes `--rejoin-grace SECONDS` as serve does (a launchd-started agent, `apksim beam install`, uses the
    default 15). A detached session refuses a hold.
+10. **Taking back a session from apksim's window** (where hello says `"attach": true`; "Out of the tab and back"):
+   `GET AGENT/beam/detached` → `[{"id", "app", "sha256", "device", "label"?, "detachedS"}]`, this origin's detached sessions
+   that no tab shows. `POST AGENT/beam/start` with `{"protocol": P, "attach": ID}` → `{"attach": ID, "app", "token"}`,
+   after the owner's dialog when the site is not trusted; 404 for no such session of this site, 409 for one that is in a
+   tab or has ended (the text says which), 403 refused. Then `ws://127.0.0.1:PORT/ws?attach=ID&token=TOKEN&protocol=P`, with `codec`, `still`,
+   `audio` and `audiocodec` as at a start (the app is running: its device and options are what they are). `i` says
+   `"rejoined": true, "attached": true`. Once the page shows a frame it sends `attach`: the window goes, the session is
+   the tab's, and `d {"detached":null}` says so. Until then the window keeps it, whatever the page acknowledges: a frame
+   it could not decode is acknowledged too. An upgrade refused with 409 has another tab showing it, or it ended.
+   The tab that sent `detach` and is still open sends `attach` as well, for the same.
+
+## Out of the tab and back (2026-12-21)
+
+`detach` (issue 334, "What the Mac keeps") moves a session out of its tab: the app goes on in apksim's own window. The
+reverse brings that running app back into a tab: the same process, on the screen it was on, with nothing started or
+copied. It runs on the Mac before, during and after; only where it is shown changes.
+
+- **On the page**: a session on this Mac has "Keep it in apksim's window", which turns into "Take it back into this
+  tab" while the window has it. With the tab closed and the site opened again, a card, "Running in apksim's window",
+  lists what this site left there, one button each; and where the page would start an app whose same build is there, it
+  offers that one in the middle of the screen instead of starting a second. Start still starts another. Stop on a
+  session the window has ends only the tab's view of it, and the page says so. An embedded page has neither: what
+  runs there is its host's to say.
+- **Whose it is**: the window keeps the session until the tab has shown a frame and says so (`attach`). Only then does the
+  window hide and the tab own the session again, so that closing it ends the session, as before `detach`. A tab that
+  fails before that (it closes, or the stream does not open) leaves the app in its window, to be taken again; one that
+  cannot decode the video asks for the same app again in a codec it can.
+- **What the tab was showing**: a session of its own goes on until the agent has said yes, and stays if it says no. Taken
+  back, the app is the page's (its menu, its address, "Start again") where this browser moved it to the window, or it was
+  offered on load; else the site may not list it at all, and the page neither moves it to the server nor links to it.
+- **Which site**: the one whose tab started it, by origin, as for saved sessions; another gets an empty list and the
+  same 404 as for an id that never was. A trusted site takes it back without a question. Another is asked about in a
+  dialog of its own, which says that the page takes the app over as it is now, with what is on its screen. It answers for
+  this once: "Allow" there does not let the site run apps, and "Don't Allow" (10 minutes) does not stop it starting one.
+- **One tab at a time**: a session some tab shows is not listed, and a second tab is refused (409).
+- **What stays**: the app, its data, the device, and that it is kept when it ends ("Keep on this Mac" stays on; `keep off` works again). What
+  starts afresh for the new tab: the stream (its own codec, a keyframe first), the network inspector's list, sound.
+- **Checked**: `scripts/beam-check.py APK --only attach` (the protocol: the list, both sites, the dialog, the grant
+  used once, a tab that leaves before it showed a frame, a second tab, the same process and screen, H.264 and JPEG, an app that
+  restarted itself in the window, one that crashes once it is back, the window's visibility at each step; the dialog is answered by a stand-in, so its own
+  text has not been seen on screen) and
+  `scripts/beam-attach-page-check.py` (the page itself, in headless Chrome).
+- **Measured** (the test app, M-series Mac, busy): from the socket's upgrade to the first frame 18-31 ms in JPEG and
+  47-98 ms in H.264, the grant under 10 ms; 1.6 and 1.9 s in two runs for the first H.264
+  encoder of a session that began in JPEG.
+- **Not done**: the window has no "Return to the browser" of its own (an agent cannot open the right tab, only the
+  site can). A window closed while a tab shows the session is only hidden, and is shown again when that tab leaves:
+  the agent is not told that it was closed, so closing both does not end the app.
+- `APKSIM_BEAM_WINDOW=background` in the agent's environment opens a detached session's window behind the others: for
+  the checks, which run while somebody uses the Mac.
 
 ## Skins (2026-11-12, issue 246)
 
@@ -1569,7 +1619,7 @@ the screen size), `wheel X Y AMOUNT` (inject-scroll: apksim's notches over scrcp
 `rotate portrait|landscape|left|right` (auto-rotate off and `user_rotation` set; an app that fixes its orientation, the
 lock screen included, stays as it is, as in a hand), `logcat on|off` (`adb logcat --pid` of the app into the session's
 log). The tab's `device`, `viewport`, `window`, `camera`, `sensor`, `sysfs`, `fold`, `inspect` (in a session without the inspector), `rec`, `keep`,
-`appearance`, `locale`, `fontscale`, `animscale`, `permission`, `audio`, `video`, `rotary`, `ambient`, `detach` and
+`appearance`, `locale`, `fontscale`, `animscale`, `permission`, `audio`, `video`, `rotary`, `ambient`, `detach`, `attach` and
 `handoff` answer `r refused: not on a device session` (`Session.SIMULATOR_ONLY`), and the bridge answers any other
 command it lacks (`network failures` too) `error: X: not on a device session`. A shell line (`shell ID LINE`) runs as `adb shell` on the device:
 full (as typed) only for a start with `"adb": true` while `allow-adb` is on (the agent starts the bridge with

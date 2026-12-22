@@ -71,7 +71,7 @@ Start directly on your Mac, or move a running server session over with zero blan
 <div class="sim-card-label">One display, two views</div>
 **Tab, Simulator, or both**
 
-Use the app inside the browser tab (Device mode or pixel-exact Fill mode matching your `devicePixelRatio`), click **Show in Simulator** to open the native macOS window alongside it, or **Detach** to keep it running after the tab closes.
+Use the app inside the browser tab (Device mode or pixel-exact Fill mode matching your `devicePixelRatio`), click **Show in Simulator** to open the native macOS window alongside it, or **Keep it in apksim's window** to go on there after the tab closes, and take the running app back into a tab when you return to the site.
 </div>
 <div class="sim-card" markdown>
 <div class="sim-card-label">Instant repeats</div>

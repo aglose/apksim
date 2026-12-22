@@ -657,8 +657,30 @@ deadline and stops on the first error. The check counts taps across a timeout an
   session. Checked by `scripts/restart-check.py` (serve, and beam on a Mac) and in ci-smoke's serve leg. Not done: the
   session does not replay what the tab set over the socket (inspector rules, logcat, sysfs), a handoff asked for
   during a restart is refused (`h {"error"}`). A detached beam session (issue 334) gets `window front` again for the
-  new instance, and with its tab gone the stream and watchers are closed again as `tabLeftDetached` does (read from
-  the code, not run: no check drives a detached session's restart).
+  new instance, and with its tab gone the stream and watchers are closed again as `tabLeftDetached` does
+  (`beam-check.py --only attach`).
+- **A detached session taken back by a tab** (docs/beam.md "Out of the tab and back"): `Serve.attachStart` (`/beam/start`
+  with `attach`, a one-use `Beam.Kind.ATTACH` grant that names the session) and `attachSocket` (`/ws?attach=`), then
+  `Session.attach` and `openAttached`. The tab thread never ends while the session is detached: `nextTab` closes the
+  leaving tab's connections (`closeTab`) and waits there (`awaitingTab`) for `rejoined`, the field a reload's rejoin
+  uses too; `takeTab` is the part both share (socket, frame window, pace). `openTab`/`closeTab` were split out of
+  `launch`: stream, netwatch, fwdwatch, relaywatch, hostwatch, audiowatch, opened and closed under `restartLock`, so that an
+  app's restart and a tab's coming or going never both open them. `closeTab` clears each field, and a reader whose
+  socket is not the field's drops what it had buffered: a closed connection's last lines are not the next tab's.
+  `hostwatch` is closed with the tab since then: left open, the instance handed a sign-in link to a tab that was not there.
+  - `detached` stays true until the new tab says `attach` (`attached`), which the page does as it presents a decoded frame
+    (`sock.claim` in serve.html). The first `ack` was taken for that at first, and a browser that could not decode the
+    video, which acknowledges the frame all the same, then ended the app: the window gone, its fallback closed the socket
+    of a session that was the tab's. Deciding that and sending `window hide` are one step under `windowLock`, as is a restart's `window front`: without it an app that restarted just as a tab
+    attached had its window shown again beside the tab (the check found it).
+  - `streamEnded` takes the stream it was for, and for a session the window has lets go of the tab (`dropTab`), not the app.
+  - A tab hidden by the very window it opened asks for `maxfps 1`, which the instance applied to the window: `windowFps`
+    holds the tab's rate back while the window has the session, and is sent again after a `maxfps` that raced `detach`.
+  - An app that restarts with no tab there gets no tab connections (`launch`): opened and closed again, as before, a tab
+    attaching in between kept the last tab's codec and sound.
+  - `awaitSocketDone` waits for `told`, not `ended`: the connection's thread closes the socket as it returns, and the
+    reason the session ended (`e`, `x`) is sent after the instance has gone. A rejoined tab lost it too.
+  - `Beam.allowedAttach` is not `allowed` with another text: that one's "Always Allow" trusts the site for every start.
 - `serve/`: `apksim serve` itself (`Serve`, `Session`, `Catalog`, `Http`, `WebSocket`; `Beam`: `apksim beam`, the
   loopback agent that runs a browser session's app on the visitor's Mac, docs/beam.md, with the sites its owner
   allowed, the consent dialog (`/beam/hello`'s `asking` while it is up, issue 178) and the addresses it may download a
