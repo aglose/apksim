@@ -13,7 +13,7 @@ together what three witnesses say: the app's own "fixture ROUTE KEY=VALUE" lines
 route's own colour across the top, so "ran" and "drew" fail apart. Taps go where the app says a widget is ("fixture
 spot NAME=X,Y"), so a missing accessibility tree fails only the cases about it. An app that dies fails the case it
 died in and is launched again for the next. Exit 0 when every case passes, 1 otherwise."""
-import argparse, os, re, shutil, signal, socket, ssl, struct, subprocess, sys, tempfile, threading, time, zlib
+import argparse, json, os, re, shutil, signal, socket, ssl, struct, subprocess, sys, tempfile, threading, time, zipfile, zlib
 from array import array
 from collections import Counter
 from pathlib import Path
@@ -413,41 +413,125 @@ def dialog():
     return "dialog answered yes, sheet closed by Back"
 
 
-@case
-def text():
-    """Typing as `type` and `key` send it: letters, Enter and Backspace as keys, "ö" and "漢" as committed text."""
-    app.open("text")
-    bad = []
+class Typist:
+    """Types into the text route's fields and compares what the app says each holds; every difference is named."""
 
-    def focus(field):
+    def __init__(self):
+        self.bad = []
+
+    def focus(self, field):
         app.tap(field)
         app.wait(rf"fixture text focus={field}", 3, f"focus of {field}")
         accepting = app.value("text", "accepting", 3)
         if accepting != f"{field} true":
-            bad.append(f"isAcceptingText in {accepting}")
+            self.bad.append(f"isAcceptingText in {accepting}")
 
-    def typed(field, command, expected):
-        app.here(); app.cmd(command)
-        end, got = time.time() + 1.5, None
+    def typed(self, field, command, expected):
+        app.here()
+        for c in command.split("; "):
+            app.cmd(c)
+        self.holds(field, command, expected)
+
+    def holds(self, field, command, expected):
+        end, got = time.time() + 2.5, None
         while time.time() < end:
             m = re.findall(rf"fixture text {field}=(.*)", app.text(app.mark))
             got = m[-1].strip() if m else got
             if got == expected:
                 return
             time.sleep(0.05)
-        bad.append(f"{field} after '{command}' holds {got or 'what it held'}, not {expected}")
+        self.bad.append(f"{field} after '{command}' holds {got or 'what it held'}, not {expected}")
 
-    focus("plain")
-    typed("plain", "type ö漢", '"ö漢"')
-    typed("plain", "type hello w", '"ö漢hello w"')
-    typed("plain", "key DEL 2", '"ö漢hello"')
-    focus("password"); typed("password", "type s3cret", '"s3cret"')
-    focus("lines"); typed("lines", "type one", '"one"'); typed("lines", "key ENTER", '"one\\n"'); typed("lines", "type two", '"one\\ntwo"')
-    focus("number"); typed("number", "type 12ab34", '"1234"')
+    def done(self, what):
+        if self.bad:
+            raise Failed("; ".join(self.bad))
+        return what
+
+
+@case
+def text():
+    """Typing as `type` and `key` send it: letters, Enter and Backspace as keys, "ö" and "漢" as committed text."""
+    app.open("text")
+    t = Typist()
+    t.focus("plain")
+    t.typed("plain", "type ö漢", '"ö漢"')
+    t.typed("plain", "type hello w", '"ö漢hello w"')
+    t.typed("plain", "key DEL 2", '"ö漢hello"')
+    t.focus("password"); t.typed("password", "type s3cret", '"s3cret"')
+    t.focus("lines"); t.typed("lines", "type one", '"one"'); t.typed("lines", "key ENTER", '"one\\n"'); t.typed("lines", "type two", '"one\\ntwo"')
+    t.focus("number"); t.typed("number", "type 12ab34", '"1234"')
     app.shot("text-typed")
-    if bad:
-        raise Failed("; ".join(bad))
-    return "plain, password, multi-line and digits-only fields"
+    return t.done("plain, password, multi-line and digits-only fields")
+
+
+@case
+def text_editing():
+    """The caret, the selection and Enter by keys; letters no key types (é, an emoji's two halves) in their place among
+    typed ones, whether in one `type` or right after a key: the engine asks Dart about a key before its field gets it."""
+    app.open("text", "text_editing")
+    t = Typist()
+    t.focus("plain")
+    t.typed("plain", "type héllo wörld 😀 漢!", '"héllo wörld 😀 漢!"')
+    t.typed("plain", "key DEL 3; type ß", '"héllo wörld 😀ß"')
+    t.typed("plain", "key DEL 3", '"héllo wörld"')
+    t.typed("plain", "key DPAD_LEFT 5 shift; type W", '"héllo W"')
+    t.typed("plain", "key DPAD_LEFT 2; type _", '"héllo_ W"')
+    t.typed("plain", "key MOVE_HOME; key FORWARD_DEL", '"éllo_ W"')
+    t.typed("plain", "key A ctrl; type all", '"all"')
+    t.typed("plain", "key A ctrl; type ünï", '"ünï"')
+    app.here(); app.cmd("key ENTER")
+    want(app.value("text", "submitted", 3), "plain", "the field Enter submits")
+    t.focus("lines")
+    t.typed("lines", "type a b; key ENTER; type é; key DPAD_UP; type z", '"az b\\né"')
+    t.focus("password"); t.typed("password", "type Zé9!", '"Zé9!"')
+    app.shot("text-edited")
+    return t.done("caret, selection, delete, submit, accents and an emoji among keys")
+
+
+@case
+def text_recorded():
+    """The flight recorder leaves out what is typed into a password field, which only its input type tells here."""
+    app.cmd("rec on input")
+    app.open("text", "text_recorded")
+    t = Typist()
+    t.focus("plain"); t.typed("plain", "type qwz", '"qwz"')
+    t.focus("password"); t.typed("password", "type jvké", '"jvké"')
+    # Sent at once, as a script does: the focus moves only when Dart has answered the Tab (two: the fixture's Focus around a field takes one).
+    t.focus("plain"); t.typed("password", "key TAB 2; type jvkxyj", '"jvkéjvkxyj"')
+    app.cmd("rec save 60 " + str(shots / "typed.apkrec"))
+    end = time.time() + 10
+    while not zipfile.is_zipfile(shots / "typed.apkrec"):  # a worker writes it
+        if time.time() > end:
+            raise Failed(f"no recording in 10 s: {app.cmd('rec status')}")
+        time.sleep(0.05)
+    app.cmd("rec off")
+    with zipfile.ZipFile(shots / "typed.apkrec") as z:
+        events = [json.loads(line) for line in z.read("input.jsonl").decode().splitlines()]
+    chars = "".join(chr(int(e["v"])) for e in events if e.get("ev") == "char" and not e.get("redacted"))
+    left_out = sum(1 for e in events if e.get("ev") == "char" and e.get("redacted"))
+    if not chars.endswith("qwz") or left_out < 10:
+        t.bad.append(f"the recording ends with the characters {chars[-8:]!r} and left out {left_out}, not 'qwz' and 10")
+    tab = max(i for i, e in enumerate(events) if e.get("ev") == "key")
+    waited = events[tab + 1]["w"] - events[tab]["w"]
+    if waited < 90:  # on a busy Mac Dart took 70 ms to move the focus, and the first letter was in the recording
+        t.bad.append(f"the first letter went out {waited} ms after the Tab, not 100")
+    return t.done("3 characters recorded, 10 of a password left out, 6 of them right after the Tab to its field")
+
+
+@case
+def text_pasted():
+    """Cmd+V in the window: text with letters no key types, and Tabs in it, arrives in order (scripts/jdi/Paste.java stands in for the window)."""
+    debug = args.port + 1
+    app.start("--debug", str(debug))
+    app.open("text", "text_pasted")
+    t = Typist()
+    t.focus("plain")
+    for text, field, expected in (("héllo wörld", "plain", '"héllo wörld"'), ("!\t\ts3crét", "password", '"s3crét"')):
+        app.here()
+        subprocess.run(["java", str(ROOT / "scripts/jdi/Paste.java"), str(debug), text], check=True, timeout=60)
+        t.holds(field, f"Cmd+V of {text!r}", expected)
+    app.quit()
+    return t.done("accents among letters, and a Tab to the password field")
 
 
 @case

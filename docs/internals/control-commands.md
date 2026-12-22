@@ -394,6 +394,16 @@ keeps both clients to it, `scripts/check-control-auth.sh` the instance's line, `
 buffering and `ACTION_MULTIPLE` fallback) for non-ASCII characters: through the connection InputMethodManager has open to
 the focused view (robolectric-overrides.md "The served view"), else (a dialog in a snapshot run, whose window has no focus)
 through one made for it.
+A view that answers a key later than it takes it needs more (`mayAnswerKeysLate`: it has a connection and does not call itself
+a text editor, `onCheckIsTextEditor`; Flutter's engine asks Dart about each key and gives it to the text field when the answer
+comes). A committed "é" overtook the "h" typed just before it ("héllo" became "éhllo"), so to such a view a run of `type` with any character
+no key types goes through the connection whole, and a commit waits 100 ms after the last key (`key DEL`, then `type é`).
+Pasted text always goes through the connection there, `paste`'s and Cmd+V's: the window posts a paste character by character, so its first letters may be out before one no
+key types is in. The window's characters pass through the script queue one at a time (`Host.nextInput`), to wait as a script's do. `flutter-check.py` `text_pasted`, headless: `scripts/jdi/Paste.java`
+answers `SimWindow.poll` as the window would; Cmd+V in a real window was not tried.
+After a raw key, Tab or Enter every character waits those 100 ms while the focused view does not call itself a text editor (`focusUnsettled`): the key may
+move the focus, the recorder asks the view what its field is, and on a busy Mac Flutter took 70 ms to say, so the first letter of a password was recorded (`text_recorded`).
+*Not covered*: a replayed recording, which types each character at its recorded time, and an app that takes longer than 100 ms to move the focus.
 Who the control channel lets in (`Control.admit`, 2026-11-19): a connection whose first line is an HTTP request
 line is closed unanswered, always: a page in the user's browser can POST to a loopback port, and the lines of its body
 ran as commands (checked: `clipboard set` from a `curl` POST with an Origin header). `--control-token-file FILE`

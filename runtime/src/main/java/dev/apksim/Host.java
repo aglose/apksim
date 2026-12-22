@@ -1500,8 +1500,16 @@ public class Host {
       if (e != null && e.type() == SimWindow.UP) drag = null;
       return e;
     }
+    if (pendingScript.isEmpty()) {
+      SimWindow.Event e = SimWindow.poll();
+      if (e == null || e.type() != SimWindow.CHAR) {
+        committingRun = null;
+        return e == null || windowTakes(e, now) ? e : null;
+      }
+      pendingScript.add(e);  // typed or pasted (Cmd+V) in the window: it waits for the key before it as a script's does, below
+    }
     SimWindow.Event repeat = pendingScript.peek();
-    if (repeat != null && repeat.type() == REPEAT_ROTARY) {
+    if (repeat.type() == REPEAT_ROTARY) {
       if (now - lastInput < (long) repeat.y() * 1_000_000L) return null;
       pendingScript.remove();
       if (repeat.x() > 1) {
@@ -1509,13 +1517,16 @@ public class Host {
       }
       return new SimWindow.Event(SimWindow.ROTARY, w / 2f, h / 2f, repeat.value());
     }
-    SimWindow.Event e = pendingScript.isEmpty() ? SimWindow.poll() : pendingScript.poll();
-    if (e != null && e.type() == AFTER_INPUT) {
+    if (repeat.type() != SimWindow.CHAR) committingRun = null;
+    else if (committingRun == null) committingRun = runNeedsCommit();
+    if (committingRun != null && now - lastInput < KEY_ANSWER_NANOS && waitsForKey((char) repeat.value(), repeat.y() == SimWindow.PASTED)) return null;
+    SimWindow.Event e = pendingScript.poll();
+    if (e.type() == AFTER_INPUT) {
       answer(afterInput.poll().cmd);
       return null;
     }
-    if (e != null && !windowTakes(e, now)) return null;
-    if (e != null) e = mergeQueued(e);
+    if (!windowTakes(e, now)) return null;
+    e = mergeQueued(e);
     if (e == null || e.type() != DRAG) return e;
     drag = drags.poll();
     return drag.down(now);
@@ -1560,6 +1571,7 @@ public class Host {
     int n = 1;
     for (SimWindow.Event next; (next = pendingScript.peek()) != null && next.type() == e.type(); n++) pendingScript.poll();
     pendingHighSurrogate = 0;
+    committingRun = null;
     System.err.println("[apksim] no window takes keys: dropped " + (e.type() == SimWindow.BACK ? "back"
         : e.type() == SimWindow.KEY ? "key " + (int) e.value() : "text") + (n > 1 ? " (" + n + " events)" : ""));
     return false;
@@ -2695,6 +2707,7 @@ public class Host {
     }
     sendKeyEvent(root, keyboardEvent(now, KeyEvent.ACTION_DOWN, code, meta));
     sendKeyEvent(root, keyboardEvent(now, KeyEvent.ACTION_UP, code, meta));
+    keyUnanswered = focusUnsettled = true;
     for (int i = modifiers.length - 1; i >= 0; i--) {
       if ((meta & masks[i]) == 0) continue;
       held &= ~(masks[i] | metaSide(masks[i]));
@@ -2740,6 +2753,64 @@ public class Host {
 
   private char pendingHighSurrogate;
 
+  /**
+   * Whether the characters being typed from the script queue, or one of the window's, have one no key types among them; null between such runs.
+   * A view that answers keys later than it takes them (Flutter's: Dart is asked first, on its own thread) would get
+   * "h" of "h\u00e9" after the committed "\u00e9", so the whole run goes to it as committed text ({@link #commitsForLateKeys}).
+   */
+  private Boolean committingRun;
+  /** Whether the last input was a key such a view may not have answered yet: a commit waits KEY_ANSWER_NANOS after it. */
+  private boolean keyUnanswered;
+  /**
+   * Whether that key typed nothing and may move the focus (Tab, Enter): any character waits then. Until the answer the view
+   * still tells of the field before, so FlightRecorder took the first letters of a password for a name's.
+   */
+  private boolean focusUnsettled;
+  private static final long KEY_ANSWER_NANOS = 100_000_000L;
+
+  private boolean runNeedsCommit() {
+    for (SimWindow.Event e : pendingScript) {
+      if (e.type() != SimWindow.CHAR) return false;
+      if (!hasMappedKey(keysOf((char) e.value()))) return true;
+    }
+    return false;
+  }
+
+  /** Whether the script queue's next character waits for the answer to the key before it. */
+  private boolean waitsForKey(char ch, boolean pasted) {
+    return keyUnanswered && (focusUnsettled ? noTextEditor(focusOf(keyTarget(rootViews()))) : commitsForLateKeys(ch, pasted));
+  }
+
+  /**
+   * Whether a character is committed to a view that may answer keys late: no key types it, or another of its run, or it
+   * was pasted (the window's run is not all here yet as it begins). Not Enter.
+   */
+  private boolean commitsForLateKeys(char ch, boolean pasted) {
+    return ch >= ' ' && (pasted || committingRun == Boolean.TRUE || !hasMappedKey(keysOf(ch))) && mayAnswerKeysLate(keyTarget(rootViews()));
+  }
+
+  /**
+   * Whether the focused view has an input connection though it does not call itself a text editor
+   * (onCheckIsTextEditor), as Flutter's does: its text field is not a view, and its keys go through another thread.
+   */
+  private static boolean mayAnswerKeysLate(View root) {
+    View focused = focusOf(root);
+    return noTextEditor(focused) && ShadowSimInputMethodManager.connectionTo(focused) != null;
+  }
+
+  /** Whether the focused view does not call itself a text editor. Between two fields Flutter's has no connection either. */
+  private static boolean noTextEditor(View focused) {
+    return focused != null && !focused.onCheckIsTextEditor();
+  }
+
+  private static View focusOf(View root) {
+    return root == null ? null : root.findFocus();
+  }
+
+  private static KeyEvent[] keysOf(char ch) {
+    return KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(new char[] {ch});
+  }
+
   /** PASTED: text put in whole, as an IME commits it; its key events keep touch mode (FLAG_KEEP_TOUCH_MODE), as an IME's do. */
   private void sendChar(char ch, long now, boolean pasted) {
     List<View> roots = rootViews();
@@ -2761,13 +2832,16 @@ public class Host {
       }
       commitText(root, String.valueOf(hi), now, pasted);
     }
-    KeyEvent[] events = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(new char[] {ch});
-    if (hasMappedKey(events)) {
+    KeyEvent[] events = keysOf(ch);
+    if (hasMappedKey(events) && !commitsForLateKeys(ch, pasted)) {
       for (KeyEvent k : events) {
         sendKeyEvent(root, pasted ? KeyEvent.changeFlags(k, k.getFlags() | KeyEvent.FLAG_KEEP_TOUCH_MODE) : k);
       }
+      keyUnanswered = true;
+      focusUnsettled = ch < ' ';
     } else {
       commitText(root, String.valueOf(ch), now, pasted);
+      keyUnanswered = false;
     }
   }
 
