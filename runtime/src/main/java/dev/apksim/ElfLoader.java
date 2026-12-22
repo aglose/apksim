@@ -356,7 +356,7 @@ final class ElfLoader {
     return b.append(')').append(m.getReturnType().descriptorString()).toString();
   }
 
-  /** For {@code space} 0 {@code loader} is null: the app's own libraries. */
+  /** {@code loader} always owns the library. Space 0 marks the app's own libraries. */
   private static native long nativeLoad(String path, String searchDir, long space, ClassLoader loader);
 
   private static native void nativeSetOffline(boolean offline);
