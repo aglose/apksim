@@ -1,5 +1,5 @@
 #!/bin/bash
-# Rebuilds libloaderfixture.so (loaderfixture.c, libcfixture.c, hostfixture.c, processorfixture.c, sharedfixture.c, signalfixture.c), libmissingfixture.so (missingfixture.c, glesfixture.c), librawfixture.so (rawfixture.c), libeglfixture.so (eglfixture.c), libinotifyfixture.so (inotifyfixture.c), libfortifyfixture.so (fortifyfixture.c), libonload{grand,child,later1,later2,parent}.so (onloadfixture.c), libdepjava{grand,child,parent,other,reg,reguser}.so (depjavafixture.c) for arm64-v8a and x86_64 with the Android NDK, into the test app's
+# Rebuilds libloaderfixture.so (loaderfixture.c, libcfixture.c, hostfixture.c, processorfixture.c, sharedfixture.c, signalfixture.c, futexfixture.c), libmissingfixture.so (missingfixture.c, glesfixture.c), librawfixture.so (rawfixture.c), libeglfixture.so (eglfixture.c), libinotifyfixture.so (inotifyfixture.c), libfortifyfixture.so (fortifyfixture.c), libonload{grand,child,later1,later2,parent}.so (onloadfixture.c), libdepjava{grand,child,parent,other,reg,reguser}.so (depjavafixture.c) for arm64-v8a and x86_64 with the Android NDK, into the test app's
 # jniLibs, where NativeLoaderTest loads it, and lib{pluginfixture,onloadgrand}.so (pluginfixture.c) into the :plugin module's (DexLoadingTest). The libraries are committed so the test app builds without an NDK.
 # NDK: $ANDROID_NDK_HOME, else the newest under the SDK's ndk/ (sdkmanager --install "ndk;29.0.14206865").
 set -euo pipefail
@@ -25,7 +25,7 @@ for pair in arm64-v8a:aarch64 x86_64:x86_64; do
   mkdir -p "$OUT/$abi"
   # 16 KB pages: macOS refuses 4 KB-aligned libraries (no W+X pages). No debug info, so no build paths inside.
   "$BIN/clang" --target="$arch-linux-android29" -O2 -fPIC -shared -fstack-protector-all -Wall -Werror \
-    -Wl,-z,max-page-size=16384 -Wl,--build-id=none -o "$OUT/$abi/libloaderfixture.so" "$HERE/loaderfixture.c" "$HERE/libcfixture.c" "$HERE/hostfixture.c" "$HERE/processorfixture.c" "$HERE/sharedfixture.c" "$HERE/signalfixture.c" -lz -landroid -lGLESv2 -llog
+    -Wl,-z,max-page-size=16384 -Wl,--build-id=none -o "$OUT/$abi/libloaderfixture.so" "$HERE/loaderfixture.c" "$HERE/libcfixture.c" "$HERE/hostfixture.c" "$HERE/processorfixture.c" "$HERE/sharedfixture.c" "$HERE/signalfixture.c" "$HERE/futexfixture.c" -lz -landroid -lGLESv2 -llog
   "$BIN/llvm-strip" --strip-unneeded "$OUT/$abi/libloaderfixture.so"
   # Imports nothing here implements (missingfixture.c), and GL in a context of Java's (glesfixture.c).
   "$BIN/clang" --target="$arch-linux-android29" -O2 -fPIC -shared -Wall -Werror -Wl,-z,max-page-size=16384 -Wl,--build-id=none \

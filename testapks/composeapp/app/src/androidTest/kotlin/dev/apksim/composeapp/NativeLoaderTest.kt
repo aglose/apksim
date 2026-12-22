@@ -539,6 +539,14 @@ class NativeLoaderTest {
   // Rust's thread parking: the futex system call's FUTEX_WAIT_BITSET (a deadline on CLOCK_MONOTONIC) and its wake.
   @Test fun futexWaitsUntilADeadlineOrAWake() = assertEquals("ok", libc("futex"))
 
+  // Swift's libdispatch: the futex system call's locks that name their owner (issue 1166), as Linux's kernel has them:
+  // the word's bits and the errors, deadlines and a lock handed on, and many threads at a few locks (futexfixture.c).
+  @Test fun piFutexesKeepTheirOwnerInTheWord() = assertEquals("ok", libc("piFutex"))
+
+  @Test fun aPiFutexIsHandedToTheThreadThatWaits() = assertEquals("ok", libc("piFutexOwner"))
+
+  @Test fun contendedPiFutexesLetOneThreadIn() = assertEquals("ok", libc("piFutexContended"))
+
   // The same numbers, structs and types as bionic's where the host's differ: error numbers, long double, rounding
   // modes, regex_t, passwd, pathconf, sendfile, getnameinfo, the __sF streams (hostfixture.c).
   @Test fun numbersAndLongDoublesAreAndroids() = assertEquals("ok", libc("numbers"))
