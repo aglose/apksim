@@ -29,6 +29,8 @@
 #include <time.h>
 #include <unistd.h>
 #ifdef __APPLE__
+#include <libproc.h>
+#include <os/lock.h>
 #include <os/os_sync_wait_on_address.h>
 #endif
 
@@ -395,14 +397,145 @@ int raw_ready(void) {
 
 // The kernel's answer is a result or a negative error number of Linux's; errno is nobody's business.
 static long failed(void) { return -(long)bionic_errno_to_android(errno); }
-enum { A_EFAULT = 14, A_EINVAL = 22, A_ENOSYS = 38, A_ERANGE = 34, A_ENOTDIR = 20 };
+enum { A_EPERM = 1, A_ESRCH = 3, A_EAGAIN = 11, A_EFAULT = 14, A_EINVAL = 22, A_ENOSYS = 38, A_ERANGE = 34, A_ENOTDIR = 20, A_EDEADLK = 35, A_ETIMEDOUT = 110 };
 
 // The BITSET ones are Rust's (std's parking, mutexes and condition variables: every tokio worker) and take a deadline on
 // CLOCK_MONOTONIC, or on CLOCK_REALTIME with that flag, where FUTEX_WAIT takes a time from now. Their bits are not
 // looked at: a wake reaches every waiter of the word, and one nobody meant is allowed.
 enum { FUTEX_WAIT = 0, FUTEX_WAKE = 1, FUTEX_WAIT_BITSET = 9, FUTEX_WAKE_BITSET = 10, FUTEX_CMD_MASK = 0x7f, FUTEX_CLOCK_REALTIME = 256 };
+
+static int is_time(const struct timespec *t) { return t->tv_sec >= 0 && t->tv_nsec >= 0 && t->tv_nsec < 1000000000; }
+// Nanoseconds in `s` seconds and `n` more, at most some 30 years, less than none if that has passed.
+static int64_t nanos(int64_t s, int64_t n) { return s > 1000000000 ? 1000000000000000000 : s < -1000000000 ? -1 : s * 1000000000 + n; }
+// Those from now to `t` on Android's clock number `clock`, as the app reads it: its deadline is from there.
+static int64_t nanos_until(const struct timespec *t, int clock) {
+  int (*gettime)(int, struct timespec *) = bionic_lookup("clock_gettime");
+  struct timespec now;
+  gettime(clock, &now);
+  return nanos(t->tv_sec - now.tv_sec, t->tv_nsec - now.tv_nsec);
+}
+
+// The locks whose word names their owner (issue 1166), as libdispatch's own are under Swift. An uncontended one is taken
+// and left without a call: the caller puts its tid (gettid's) in the word and takes it out. The calls are for the rest, by
+// the rules of Linux's kernel/futex/pi.c: a waiter sets FUTEX_WAITERS, so that the owner has to call FUTEX_UNLOCK_PI,
+// which hands the lock to the one that has waited longest by putting its tid in the word. Not done: priorities (no owner
+// runs faster for its waiters), a word shared with another process, and a word at a bad address, a crash and not EFAULT.
+enum { FUTEX_LOCK_PI = 6, FUTEX_UNLOCK_PI = 7, FUTEX_TRYLOCK_PI = 8, FUTEX_LOCK_PI2 = 13, FUTEX_TID_MASK = 0x3fffffff, FUTEX_OWNER_DIED = 0x40000000 };
+#define FUTEX_WAITERS 0x80000000u
+typedef struct PiWaiter {
+  struct PiWaiter *next;
+  _Atomic uint32_t *word;
+  uint32_t tid, owner;    // owner: whom it waits for, as the word must have it too
+  _Atomic uint32_t mine;  // 1 once the lock is its own; what it sleeps on
+} PiWaiter;
+typedef struct { os_unfair_lock lock; PiWaiter *first; } PiWaiters;
+static PiWaiters pi_waiters[64];  // by the word's address
+static PiWaiters *pi_queue(const void *word) { return &pi_waiters[((uintptr_t)word >> 2 ^ (uintptr_t)word >> 12) % 64]; }
+
+/** Where the longest waiter for `word` is linked, or the list's end. */
+static PiWaiter **pi_top(PiWaiters *q, const void *word) {
+  PiWaiter **at = &q->first;
+  while (*at && (*at)->word != word) at = &(*at)->next;
+  return at;
+}
+/** Takes `w` off the list: it has the lock now, which the others wait for it to leave. */
+static void pi_gets(PiWaiters *q, PiWaiter *w) {
+  for (PiWaiter **at = &q->first; *at;) {
+    if (*at == w) { *at = w->next; continue; }
+    if ((*at)->word == w->word) (*at)->owner = w->tid;
+    at = &(*at)->next;
+  }
+}
+/** Whether there is a thread the app knows by this number. A number that did not fit the word cannot be looked up. */
+static int thread_lives(uint32_t tid) {
+  struct proc_threadinfo t;
+  uint64_t me = 0;
+  pthread_threadid_np(NULL, &me);
+  return tid == (uint32_t)getpid() || me > FUTEX_TID_MASK || proc_pidinfo(getpid(), PROC_PIDTHREADID64INFO, tid, &t, sizeof t) == (int)sizeof t || errno != ESRCH;
+}
+
+static long lock_pi(_Atomic uint32_t *word, uint32_t me, int try, const struct timespec *until, int clock) {
+  PiWaiters *q = pi_queue(word);
+  PiWaiter w = {.word = word, .tid = me}, **top;
+  os_unfair_lock_lock(&q->lock);
+  long r = 1;  // to wait
+  for (uint32_t v = atomic_load(word); r == 1;) {
+    w.owner = v & FUTEX_TID_MASK;
+    if (w.owner == me) r = -A_EDEADLK;
+    else if (*(top = pi_top(q, word))) {
+      // Somebody wrote another owner over the one they wait for (or none, but for one that says it died).
+      if (w.owner == (*top)->owner || (!w.owner && v & FUTEX_OWNER_DIED)) { w.owner = (*top)->owner; break; }
+      r = -A_EINVAL;
+    } else if (!w.owner) {
+      if (atomic_compare_exchange_strong(word, &v, (v & FUTEX_OWNER_DIED) | me)) r = 0;
+    } else if (atomic_compare_exchange_strong(word, &v, v | FUTEX_WAITERS)) {
+      if (thread_lives(w.owner)) break;
+      uint32_t was = v | FUTEX_WAITERS;
+      if ((v = atomic_load(word)) == was) r = -A_ESRCH;
+    }
+  }
+  if (r == 1 && try) r = -A_EAGAIN;
+  if (r == 1) {
+    for (top = &q->first; *top; top = &(*top)->next) {}
+    *top = &w;
+  }
+  os_unfair_lock_unlock(&q->lock);
+  while (r == 1) {
+    // Twice a second the longest waiter looks whether the owner is still there: the kernel hands on the lock of a
+    // thread that ends with it. A deadline on the wall clock, which can be set, is looked at again as often.
+    int64_t slice = 500000000, left = until ? nanos_until(until, clock) : slice;
+    int looks = left <= 0 || (os_sync_wait_on_address_with_timeout(&w.mine, 0, 4, OS_SYNC_WAIT_ON_ADDRESS_NONE, OS_CLOCK_MACH_ABSOLUTE_TIME,
+                                                                  (uint64_t)(left < slice ? left : slice)) < 0 && errno == ETIMEDOUT);
+    if (atomic_load(&w.mine)) return 0;
+    if (!looks) continue;
+    os_unfair_lock_lock(&q->lock);
+    if (atomic_load(&w.mine)) r = 0;
+    else if (left <= 0) {
+      for (top = &q->first; *top != &w; top = &(*top)->next) {}
+      *top = w.next;
+      r = -A_ETIMEDOUT;
+    } else if (*pi_top(q, word) == &w && !thread_lives(w.owner)) {
+      pi_gets(q, &w);
+      atomic_store(word, me | FUTEX_WAITERS | FUTEX_OWNER_DIED);
+      r = 0;
+    }
+    os_unfair_lock_unlock(&q->lock);
+  }
+  return r;
+}
+
+static long unlock_pi(_Atomic uint32_t *word, uint32_t me) {
+  PiWaiters *q = pi_queue(word);
+  os_unfair_lock_lock(&q->lock);
+  PiWaiter *top = *pi_top(q, word);
+  uint32_t v = atomic_load(word);
+  long r = -A_EPERM;
+  while (r && (v & FUTEX_TID_MASK) == me) {
+    if (top && top->owner != me) { r = -A_EINVAL; break; }
+    if (atomic_compare_exchange_strong(word, &v, top ? top->tid | FUTEX_WAITERS : 0)) r = 0;
+  }
+  _Atomic uint32_t *wake = !r && top ? &top->mine : NULL;
+  if (wake) pi_gets(q, top), atomic_store(wake, 1);
+  os_unfair_lock_unlock(&q->lock);
+  // The waiter may have left by now, and its stack with it: this is an address to look for sleepers by, not one to read.
+  if (wake) os_sync_wake_by_address_any(wake, 4, OS_SYNC_WAKE_BY_ADDRESS_NONE);
+  return r;
+}
+
+static long futex_pi(uint32_t *addr, int operation, const struct timespec *until) {
+  int op = operation & FUTEX_CMD_MASK, realtime = (operation & FUTEX_CLOCK_REALTIME) != 0;
+  if (realtime && op != FUTEX_LOCK_PI2) return -A_ENOSYS;
+  int waits = op == FUTEX_LOCK_PI || op == FUTEX_LOCK_PI2;
+  if ((uintptr_t)addr & 3 || (waits && until && !is_time(until))) return -A_EINVAL;
+  uint32_t me = (uint32_t)linux_syscall(178, 0, 0, 0, 0, 0, 0) & FUTEX_TID_MASK;  // gettid, which the app compares the word with
+  if (op == FUTEX_UNLOCK_PI) return unlock_pi((_Atomic uint32_t *)addr, me);
+  // FUTEX_LOCK_PI's deadline is always on CLOCK_REALTIME; FUTEX_LOCK_PI2's (Linux 5.14) on CLOCK_MONOTONIC without that flag.
+  return lock_pi((_Atomic uint32_t *)addr, me, !waits, waits ? until : NULL, op == FUTEX_LOCK_PI || realtime ? 0 : 1);
+}
+
 static long futex(uint32_t *addr, int operation, uint32_t value, const struct timespec *timeout) {
   int op = operation & FUTEX_CMD_MASK;
+  if ((op >= FUTEX_LOCK_PI && op <= FUTEX_TRYLOCK_PI) || op == FUTEX_LOCK_PI2) return futex_pi(addr, operation, timeout);
   if (op == FUTEX_WAKE || op == FUTEX_WAKE_BITSET) {
     if ((int)value < 1) return 0;
     // How many woke is not known; callers only ask whether one did.
@@ -410,21 +543,11 @@ static long futex(uint32_t *addr, int operation, uint32_t value, const struct ti
                        : os_sync_wake_by_address_all(addr, 4, OS_SYNC_WAKE_BY_ADDRESS_NONE)) == 0;
   }
   if (op != FUTEX_WAIT && op != FUTEX_WAIT_BITSET) return -A_ENOSYS;
-  if (atomic_load((_Atomic uint32_t *)addr) != value) return -11;  // EAGAIN
-  if (timeout && (timeout->tv_sec < 0 || timeout->tv_nsec < 0 || timeout->tv_nsec >= 1000000000)) return -A_EINVAL;
+  if (atomic_load((_Atomic uint32_t *)addr) != value) return -A_EAGAIN;
+  if (timeout && !is_time(timeout)) return -A_EINVAL;
   // The same struct as Linux arm64's. macOS refuses a wait of nothing.
-  int64_t ns = 0;
-  if (timeout) {
-    int64_t s = timeout->tv_sec, n = timeout->tv_nsec;
-    if (op == FUTEX_WAIT_BITSET) {
-      int (*gettime)(int, struct timespec *) = bionic_lookup("clock_gettime");  // the clock the app has its deadline from
-      struct timespec now;
-      if (gettime(operation & FUTEX_CLOCK_REALTIME ? 0 : 1, &now)) return failed();
-      s -= now.tv_sec, n -= now.tv_nsec;
-    }
-    ns = s > 1000000000 ? 1000000000000000000 : s < -1000000000 ? -1 : s * 1000000000 + n;
-    if (ns <= 0) return -110;  // ETIMEDOUT
-  }
+  int64_t ns = !timeout ? 0 : op == FUTEX_WAIT ? nanos(timeout->tv_sec, timeout->tv_nsec) : nanos_until(timeout, operation & FUTEX_CLOCK_REALTIME ? 0 : 1);
+  if (timeout && ns <= 0) return -A_ETIMEDOUT;
   int r = timeout ? os_sync_wait_on_address_with_timeout(addr, value, 4, OS_SYNC_WAIT_ON_ADDRESS_NONE, OS_CLOCK_MACH_ABSOLUTE_TIME, (uint64_t)ns)
                   : os_sync_wait_on_address(addr, value, 4, OS_SYNC_WAIT_ON_ADDRESS_NONE);
   return r < 0 ? failed() : 0;  // a spurious return is allowed: callers check the word again

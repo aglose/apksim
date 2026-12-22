@@ -619,6 +619,10 @@ const char *check_own_memory(void);
 const char *check_walk(const char *dir);
 // sharedfixture.c
 const char *check_shared_memory(void);
+// futexfixture.c
+const char *check_pi_futex(void);
+const char *check_pi_futex_owner(void);
+const char *check_pi_futex_contended(void);
 // signalfixture.c
 const char *check_signal_masks(void);
 const char *check_signal_queue(void);
@@ -669,6 +673,9 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_checkLibc(JNI
                   : !strcmp(name, "deviceFiles")  ? check_device_files()
                   : !strcmp(name, "asyncRuntime") ? check_async_runtime()
                   : !strcmp(name, "futex")        ? check_futex()
+                  : !strcmp(name, "piFutex")      ? check_pi_futex()
+                  : !strcmp(name, "piFutexOwner") ? check_pi_futex_owner()
+                  : !strcmp(name, "piFutexContended") ? check_pi_futex_contended()
                                                   : "no such check";
   (*env)->ReleaseStringUTFChars(env, jname, name);
   (*env)->ReleaseStringUTFChars(env, jdir, dir);
