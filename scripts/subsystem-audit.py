@@ -217,7 +217,7 @@ RES_ATTRS = {0x01010003: 'name', 0x0101020c: 'minSdkVersion', 0x01010270: 'targe
              0x0101028e: 'required', 0x01010281: 'glEsVersion', 0x01010024: 'value',
              0x01010591: 'isSplitRequired', 0x0101064e: 'requiredSplitTypes',
              0x01010011: 'process', 0x010103a9: 'isolatedProcess', 0x0101000b: 'sharedUserId',
-             0x0101064d: 'sharedUserMaxSdkVersion', 0x0101000e: 'enabled'}
+             0x0101064d: 'sharedUserMaxSdkVersion', 0x0101000e: 'enabled', 0x01010202: 'targetActivity'}
 
 
 def parse_axml(d):

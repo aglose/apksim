@@ -98,15 +98,21 @@ def synthetic_dex(classes):
     return bytes(d) + bytes(data)
 
 
-def axml_manifest(activities, application_enabled=True):
-    """A tiny binary manifest for com.example with activities [(name, enabled, launcher)]."""
+def axml_manifest(activities, application_enabled=True, aliases=(), queries_launcher=False):
+    """A tiny binary manifest for com.example with activities [(name, enabled, launcher)],
+    aliases [(name, target, enabled, launcher)], and optionally a <queries><intent> MAIN/LAUNCHER after the app."""
     strings = ["manifest", "package", "application", "enabled", "activity", "name",
                "intent-filter", "action", "category", "android",
                "http://schemas.android.com/apk/res/android", "com.example",
-               "android.intent.action.MAIN", "android.intent.category.LAUNCHER"]
+               "android.intent.action.MAIN", "android.intent.category.LAUNCHER",
+               "activity-alias", "targetActivity", "queries", "intent"]
     for name, _, _ in activities:
         if name not in strings:
             strings.append(name)
+    for name, target, _, _ in aliases:
+        for s in (name, target):
+            if s not in strings:
+                strings.append(s)
 
     def start(name, attrs):
         body = b"".join(struct.pack("<iiiHBBi", ns, an, raw, 8, 0, vtype, data)
@@ -117,6 +123,12 @@ def axml_manifest(activities, application_enabled=True):
     def end(name):
         return struct.pack("<HHIIIii", 0x0103, 16, 24, 0, 0, -1, strings.index(name))
 
+    def launcher_filter():
+        return (start("intent-filter", [])
+                + start("action", [(9, 5, 12, 0x03, 12)]) + end("action")
+                + start("category", [(9, 5, 13, 0x03, 13)]) + end("category")
+                + end("intent-filter"))
+
     body = start("manifest", [(-1, 1, 11, 0x03, 11)])
     body += start("application", [] if application_enabled else [(-1, 3, -1, 0x12, 0)])
     for name, enabled, launcher in activities:
@@ -126,12 +138,25 @@ def axml_manifest(activities, application_enabled=True):
             attrs.append((-1, 3, -1, 0x12, 0))
         body += start("activity", attrs)
         if launcher:
-            body += start("intent-filter", [])
-            body += start("action", [(9, 5, 12, 0x03, 12)]) + end("action")
-            body += start("category", [(9, 5, 13, 0x03, 13)]) + end("category")
-            body += end("intent-filter")
+            body += launcher_filter()
         body += end("activity")
-    body += end("application") + end("manifest")
+    for name, target, enabled, launcher in aliases:
+        ni, ti = strings.index(name), strings.index(target)
+        attrs = [(9, 5, ni, 0x03, ni), (9, 15, ti, 0x03, ti)]
+        if not enabled:
+            attrs.append((-1, 3, -1, 0x12, 0))
+        body += start("activity-alias", attrs)
+        if launcher:
+            body += launcher_filter()
+        body += end("activity-alias")
+    body += end("application")
+    if queries_launcher:
+        body += start("queries", [])
+        body += start("intent", [])
+        body += start("action", [(9, 5, 12, 0x03, 12)]) + end("action")
+        body += start("category", [(9, 5, 13, 0x03, 13)]) + end("category")
+        body += end("intent") + end("queries")
+    body += end("manifest")
 
     data, offsets = bytearray(), []
     for s in strings:
@@ -146,6 +171,7 @@ def axml_manifest(activities, application_enabled=True):
             + struct.pack("<%dI" % len(strings), *offsets) + bytes(data))
     resids = [0] * len(strings)
     resids[3], resids[5] = 0x0101000e, 0x01010003
+    resids[15] = 0x01010202  # android:targetActivity
     resmap = struct.pack("<HHI", 0x0180, 8, 8 + 4 * len(resids)) + struct.pack("<%dI" % len(resids), *resids)
     return struct.pack("<HHI", 0x0003, 8, 8 + len(pool) + len(resmap) + len(body)) + pool + resmap + body
 
@@ -184,9 +210,32 @@ def check_native_activity():
     assert not compat["native_activities"]([
         ("activity-alias", {"name": "android.app.NativeActivity"}),
     ], {}, "com.example")
+    alias_tags = [
+        ("application", {}),
+        ("activity", {"name": "android.app.NativeActivity"}),
+        ("activity-alias", {"name": ".Alias", "targetActivity": "android.app.NativeActivity"}),
+        ("intent-filter", {}),
+        ("action", {"name": "android.intent.action.MAIN"}),
+        ("category", {"name": "android.intent.category.LAUNCHER"}),
+    ]
+    assert compat["native_activities"](alias_tags, {}, "com.example") == [
+        ("android.app.NativeActivity", False), (".Alias", True)], compat["native_activities"](alias_tags, {}, "com.example")
+    assert not compat["native_activities"]([
+        ("activity-alias", {"name": ".Alias", "targetActivity": "android.app.NativeActivity", "enabled": False}),
+    ], {}, "com.example")
+    queries_tags = [
+        ("activity", {"name": "android.app.NativeActivity"}),
+        ("queries", {}), ("intent", {}),
+        ("action", {"name": "android.intent.action.MAIN"}),
+        ("category", {"name": "android.intent.category.LAUNCHER"}),
+    ]
+    assert compat["native_activities"](queries_tags, {}, "com.example") == [("android.app.NativeActivity", False)]
 
-    parsed = list(compat["audit"].parse_axml(axml_manifest([(".Main", True, True)])))
+    parsed = list(compat["audit"].parse_axml(axml_manifest(
+        [(".Main", True, True)],
+        aliases=[(".Alias", "android.app.NativeActivity", True, True)], queries_launcher=True)))
     assert ("activity", {"name": ".Main"}) in parsed, parsed
+    assert ("activity-alias", {"name": ".Alias", "targetActivity": "android.app.NativeActivity"}) in parsed, parsed
     assert ("action", {"name": "android.intent.action.MAIN"}) in parsed, parsed
     with tempfile.TemporaryDirectory() as tmp:
         apk = Path(tmp) / "nativeactivity.apk"
@@ -195,6 +244,16 @@ def check_native_activity():
         report = compat["scan"](apk)
         found = [f for f in report["findings"] if f["check"] == "native-activity"]
         assert len(found) == 1 and found[0]["status"] == "likely blocker", found
+        # A launcher alias targeting NativeActivity starts it, even when the target activity has no launcher filter
+        # or is disabled.
+        for target_enabled in (True, False):
+            with zipfile.ZipFile(apk, "w") as z:
+                z.writestr("AndroidManifest.xml", axml_manifest(
+                    [("android.app.NativeActivity", target_enabled, False)],
+                    aliases=[(".Alias", "android.app.NativeActivity", True, True)]))
+            report = compat["scan"](apk)
+            found = [f for f in report["findings"] if f["check"] == "native-activity"]
+            assert len(found) == 1 and found[0]["status"] == "likely blocker", found
         # A subclass declared with a relative name, whose superclass chain spans two DEX files.
         with zipfile.ZipFile(apk, "w") as z:
             z.writestr("AndroidManifest.xml", axml_manifest([(".Main", True, True)]))
@@ -206,6 +265,13 @@ def check_native_activity():
         # A non-launcher NativeActivity is partial; a disabled one is ignored.
         with zipfile.ZipFile(apk, "w") as z:
             z.writestr("AndroidManifest.xml", axml_manifest([("android.app.NativeActivity", True, False)]))
+        report = compat["scan"](apk)
+        found = [f for f in report["findings"] if f["check"] == "native-activity"]
+        assert len(found) == 1 and found[0]["status"] == "partial", found
+        # <queries><intent> after the application does not make a non-launcher NativeActivity a launcher.
+        with zipfile.ZipFile(apk, "w") as z:
+            z.writestr("AndroidManifest.xml", axml_manifest(
+                [("android.app.NativeActivity", True, False)], queries_launcher=True))
         report = compat["scan"](apk)
         found = [f for f in report["findings"] if f["check"] == "native-activity"]
         assert len(found) == 1 and found[0]["status"] == "partial", found

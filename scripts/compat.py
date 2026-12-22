@@ -257,7 +257,7 @@ def dex_superclasses(files):
             class_idx, _, super_idx = struct.unpack_from("<3I", d, offset + i * 32)
             if class_idx >= nt or (super_idx != NO_INDEX and super_idx >= nt):
                 raise ValueError("bad DEX class index")
-            parents[names[class_idx]] = None if super_idx == NO_INDEX else names[super_idx]
+            parents.setdefault(names[class_idx], None if super_idx == NO_INDEX else names[super_idx])
     return parents
 
 
@@ -284,10 +284,10 @@ def is_native_activity(descriptor, superclasses):
 
 
 def has_launcher_filter(tags, start):
-    """Whether the <activity> at tags[start] has an intent filter for MAIN/LAUNCHER."""
+    """Whether the <activity> or <activity-alias> at tags[start] has an intent filter for MAIN/LAUNCHER."""
     main = launcher = False
     for tag, attrs in tags[start + 1:]:
-        if tag in ("activity", "activity-alias", "service", "receiver", "provider", "application"):
+        if tag in ("activity", "activity-alias", "service", "receiver", "provider", "application", "queries", "intent"):
             break
         if tag == "intent-filter":
             if main and launcher:
@@ -301,16 +301,19 @@ def has_launcher_filter(tags, start):
 
 
 def native_activities(tags, superclasses, package):
-    """Enabled <activity> entries that are, or extend, NativeActivity, as (name, is_launcher)."""
+    """Enabled <activity> and <activity-alias> entries targeting NativeActivity, as (name, is_launcher)."""
     found = []
     application_enabled = True
     for i, (tag, attrs) in enumerate(tags):
         if tag == "application" and attrs.get("enabled") is False:
             application_enabled = False
-        elif tag == "activity" and application_enabled and attrs.get("enabled") is not False:
-            name = attrs.get("name")
-            if is_native_activity(activity_descriptor(name, package), superclasses):
-                found.append((name, has_launcher_filter(tags, i)))
+            continue
+        if not application_enabled or attrs.get("enabled") is False:
+            continue
+        name = attrs.get("name")
+        target = attrs.get("targetActivity") if tag == "activity-alias" else name
+        if tag in ("activity", "activity-alias") and is_native_activity(activity_descriptor(target, package), superclasses):
+            found.append((name, has_launcher_filter(tags, i)))
     return found
 
 

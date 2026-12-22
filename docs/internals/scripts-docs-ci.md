@@ -72,9 +72,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   the loader checks (native.md). `compat-check.py` checks the packaged report on the test app including loader-
   and bitmap-fixture in ci-smoke.sh's app leg and the installed Mac release check. Also checks split hints,
   absent ABI, missing DT_NEEDED libraries, missing imports and method overloads. The `native-activity`
-  finding walks enabled `<activity>` entries (not `<activity-alias>`) through the DEX `class_defs`
-  superclass chain, resolving relative names against the package, to `android.app.NativeActivity`;
-  a launcher one is a likely blocker, another partial, and disabled activities are ignored. The Mac release check
+  finding walks enabled `<activity>` entries and enabled `<activity-alias>` entries (targetActivity resolved
+  the same way, with the alias's own launcher filter) through the DEX `class_defs` superclass chain,
+  resolving relative names against the package, to `android.app.NativeActivity`; a launcher one is a
+  likely blocker, another partial, and disabled components are ignored. The Mac release check
   passes its installed launcher for the extra APK cases. On a Mac the 55 MB Home Assistant APK in corpus.json took 0.58–0.79 s
   for a scan including process startup, the 123 MB mpv APK 0.11–0.17 s (three runs each).
   `coverage-diff.py` / `coverage-diff-check.py` (changed lines of a PR against merged coverage; CI quick check on made-up
