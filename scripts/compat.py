@@ -283,11 +283,19 @@ def is_native_activity(descriptor, superclasses):
     return False
 
 
+# What a <activity> or <activity-alias>'s own subtree can contain (parse_axml yields start tags only). The first tag
+# outside it ends that component, so <queries><intent> or another top-level element cannot look like its filter.
+ACTIVITY_CHILDREN = frozenset((
+    "intent-filter", "action", "category", "data", "meta-data", "layout", "property",
+    "grant-uri-permission", "path-permission",
+))
+
+
 def has_launcher_filter(tags, start):
     """Whether the <activity> or <activity-alias> at tags[start] has an intent filter for MAIN/LAUNCHER."""
     main = launcher = False
     for tag, attrs in tags[start + 1:]:
-        if tag in ("activity", "activity-alias", "service", "receiver", "provider", "application", "queries", "intent"):
+        if tag not in ACTIVITY_CHILDREN:
             break
         if tag == "intent-filter":
             if main and launcher:
@@ -308,6 +316,7 @@ def native_activities(tags, superclasses, package):
         if tag == "application" and attrs.get("enabled") is False:
             application_enabled = False
             continue
+        # A resource-valued android:enabled is not resolved and counts as enabled (only literal false disables).
         if not application_enabled or attrs.get("enabled") is False:
             continue
         name = attrs.get("name")
@@ -336,7 +345,9 @@ def scan(path, abi=ABI):
         if not isinstance(info["package"], str) or not info["package"]:
             raise ValueError("missing manifest package")
         tags = list(audit.parse_axml(manifest))
-        dex = [e for e in files if re.fullmatch(r"classes[0-9]*\.dex", e.filename)]
+        # Android's DEX order is classes.dex, classes2.dex, ...; a class's first definition wins across them.
+        dex = sorted((e for e in files if re.fullmatch(r"classes[0-9]*\.dex", e.filename)),
+                     key=lambda e: int(e.filename[len("classes"):-len(".dex")] or "1"))
         dex_data = [z.read(e) for e in dex]
         for tag, attrs in tags:
             if ((tag == "manifest" and attrs.get("split")) or tag == "uses-split" or

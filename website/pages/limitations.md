@@ -109,7 +109,7 @@ Libraries must match the host CPU (`arm64-v8a` on Apple Silicon & arm64 Linux; `
 
 **NativeActivity**
 
-An enabled activity that is, or extends, `android.app.NativeActivity` cannot start: its `loadNativeCode` and `getDlError` framework natives are unshadowed, so the APK's native library cannot load. `apksim compat` reports a launcher one (or an enabled alias targeting one) as a likely blocker and another enabled one as partial; disabled activities and aliases are ignored.
+An enabled activity that is, or extends, `android.app.NativeActivity` cannot start: its `loadNativeCode` and `getDlError` framework natives are unshadowed, so the APK's native library cannot load. `apksim compat` reports a launcher one (or an enabled alias targeting one) as a likely blocker and another enabled one as partial; components explicitly disabled with `android:enabled="false"` (or a disabled application) are ignored (resource-valued flags are not resolved).
 </div>
 <div class="sim-card" markdown>
 <div class="sim-card-label">Rendering &amp; test threading</div>

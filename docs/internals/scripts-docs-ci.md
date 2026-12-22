@@ -75,7 +75,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   finding walks enabled `<activity>` entries and enabled `<activity-alias>` entries (targetActivity resolved
   the same way, with the alias's own launcher filter) through the DEX `class_defs` superclass chain,
   resolving relative names against the package, to `android.app.NativeActivity`; a launcher one is a
-  likely blocker, another partial, and disabled components are ignored. The Mac release check
+  likely blocker, another partial, and components disabled with a literal `android:enabled="false"` (or a
+  disabled application) are ignored (resource-valued flags are not resolved). DEX files are read in
+  Android's numeric `classes.dex`, `classes2.dex`, ... order and the first definition wins; launcher-filter
+  scanning follows only the component's own child tags and stops at any other start tag. The Mac release check
   passes its installed launcher for the extra APK cases. On a Mac the 55 MB Home Assistant APK in corpus.json took 0.58–0.79 s
   for a scan including process startup, the 123 MB mpv APK 0.11–0.17 s (three runs each).
   `coverage-diff.py` / `coverage-diff-check.py` (changed lines of a PR against merged coverage; CI quick check on made-up

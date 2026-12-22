@@ -191,6 +191,10 @@ def check_native_activity():
     assert compat["is_native_activity"]("Lcom/example/Main;", parents)
     assert compat["is_native_activity"]("Landroid/app/NativeActivity;", {})
     assert not compat["is_native_activity"]("Lcom/example/Other;", parents)
+    assert compat["dex_superclasses"]([synthetic_dex([("Lcom/example/Root;", None)])]) == {
+        "Lcom/example/Root;": None}
+    cycle = synthetic_dex([("Lcom/example/A;", "Lcom/example/B;"), ("Lcom/example/B;", "Lcom/example/A;")])
+    assert not compat["is_native_activity"]("Lcom/example/A;", compat["dex_superclasses"]([cycle]))
     tags = [
         ("manifest", {"package": "com.example"}),
         ("application", {}),
@@ -230,6 +234,16 @@ def check_native_activity():
         ("category", {"name": "android.intent.category.LAUNCHER"}),
     ]
     assert compat["native_activities"](queries_tags, {}, "com.example") == [("android.app.NativeActivity", False)]
+    boundary_tags = [
+        ("activity", {"name": "android.app.NativeActivity"}),
+        ("uses-feature", {}),
+        ("action", {"name": "android.intent.action.MAIN"}),
+        ("category", {"name": "android.intent.category.LAUNCHER"}),
+    ]
+    assert compat["native_activities"](boundary_tags, {}, "com.example") == [("android.app.NativeActivity", False)]
+    assert compat["native_activities"]([
+        ("activity", {"name": "android.app.NativeActivity", "enabled": ("@ref", 0x7F010001)}),
+    ], {}, "com.example") == [("android.app.NativeActivity", False)]
 
     parsed = list(compat["audit"].parse_axml(axml_manifest(
         [(".Main", True, True)],
@@ -244,6 +258,22 @@ def check_native_activity():
         report = compat["scan"](apk)
         found = [f for f in report["findings"] if f["check"] == "native-activity"]
         assert len(found) == 1 and found[0]["status"] == "likely blocker", found
+        # The first class definition in Android's numeric DEX order wins, not the first in ZIP order.
+        native_main = synthetic_dex([("Lcom/example/Main;", "Landroid/app/NativeActivity;")])
+        object_main = synthetic_dex([("Lcom/example/Main;", "Ljava/lang/Object;")])
+        with zipfile.ZipFile(apk, "w") as z:
+            z.writestr("classes2.dex", object_main)
+            z.writestr("classes.dex", native_main)
+            z.writestr("AndroidManifest.xml", axml_manifest([(".Main", True, True)]))
+        report = compat["scan"](apk)
+        found = [f for f in report["findings"] if f["check"] == "native-activity"]
+        assert len(found) == 1 and found[0]["status"] == "likely blocker", found
+        with zipfile.ZipFile(apk, "w") as z:
+            z.writestr("AndroidManifest.xml", axml_manifest([(".Main", True, True)]))
+            z.writestr("classes.dex", object_main)
+            z.writestr("classes2.dex", native_main)
+        report = compat["scan"](apk)
+        assert not [f for f in report["findings"] if f["check"] == "native-activity"], report["findings"]
         # A launcher alias targeting NativeActivity starts it, even when the target activity has no launcher filter
         # or is disabled.
         for target_enabled in (True, False):
