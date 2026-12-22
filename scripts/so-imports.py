@@ -72,7 +72,15 @@ def shim_symbols(mac, arch="arm64"):
         if not found and not (set(re.findall(r"\b(\w+_lookup)\(name\)", code)) - {fn}):
             raise ValueError("%s: no names found in native/" % fn)
         names |= found
-    return names
+    return names | gles_names() if mac else names
+
+
+def gles_names():
+    """The NDK's GL and EGL names a GLES library answers through native/nativegl.c on a Mac (missing_stub's stubs, without a
+    table): all but those its `lacking` has. Without such a library on the machine they are missing imports."""
+    lacking = re.search(r"\blacking\[\] = \{(.*?)^\};", (ROOT / "native/nativegl.c").read_text(), re.S | re.M)
+    census = (ROOT / "scripts/native-census.tsv").read_text()
+    return set(re.findall(r"^(e?gl[A-Z]\w*)\t", census, re.M)) - set(re.findall(r'"(\w+)"', lacking[1]))
 
 
 ABIS = {"arm64-v8a": "arm64", "x86_64": "x86_64"}

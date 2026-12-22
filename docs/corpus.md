@@ -241,7 +241,8 @@ for: [armeabi-v7a], but only found: [arm64-v8a]`), another failure than the Mac'
 | wireguard | Go library | fail | killed about 1 s in, in `libwg-go.so` (first frame since 2026-12-20, below) |
 | luanti | native C++ on GLES | fail | killed by SIGABRT (`native abort`); one run drew a first frame at 1.9 s before the abort, so it is not stable |
 
-Ten of sixteen reach a first frame (times are one run each, with the machine not idle), no Flutter app yet.
+Ten of sixteen reach a first frame (times are one run each, with the machine not idle), no Flutter app yet. Since 2026-12-21 the four Flutter apps reach
+their first screen on a Mac with ANGLE, and a tap changes it (looked at by hand, not a `corpus-run.py` result; native.md "Flutter"). On Linux they still fail.
 
 The React Native rows (2026-12-13, after the fixes below; each found by launching the app, then traced): all three
 stopped in `Application.onCreate`, two in `SoLoader.init` on a null `ApplicationInfo.nativeLibraryDir`. Then, in
@@ -328,7 +329,7 @@ Missing imports, by group (each library listed in the JSON):
   `sched_setaffinity`, `eventfd_read`, `eventfd_write`, `setresuid`, `setresgid`, `malloc_usable_size`, `memalign`,
   `android_dlopen_ext`, `__system_property_find`/`_read` (Mac shim only). These are plain shim gaps; most of them (`lseek64`
   in 9 libraries) are cheap to add to `native/bionic.c`.
-- The NDK's platform libraries: `ANativeWindow_*`, `AAssetManager_*`/`AAsset_*`, `eglGetDisplay` and the rest of EGL,
+- The NDK's platform libraries (`ANativeWindow_*`, the assets and EGL since done on the Mac: native.md): `ANativeWindow_*`, `AAssetManager_*`/`AAsset_*`, `eglGetDisplay` and the rest of EGL,
   `AMediaCodec_*` (libavcodec's Android hardware path), OpenSL ES (`SL_IID_*`, libmpv), `ATrace_*`. Each is a feature
   (a window surface, the asset manager, native media), not a one-line shim.
 - libjsctooling's `JS*` (55 JavaScriptCore symbols, jitsi's React Native engine option; Hermes is the default and needs

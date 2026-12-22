@@ -1,0 +1,396 @@
+// libeglfixture.so: native EGL, GLES and ANativeWindow as an engine uses them (Flutter's, a game's, a video player's):
+// a context on a pbuffer drawn into and read back, functions found through eglGetProcAddress, calls with arguments on
+// the stack (glBlitFramebuffer's ten, glTexSubImage3D's eleven), a window surface on a view's Surface whose frames the
+// view shows after eglSwapBuffers, the same Surface drawn in software (ANativeWindow_lock, unlockAndPost), and a render
+// thread that draws frames until it is stopped. Each check returns "ok" (the window ones "ok WIDTHxHEIGHT") or what
+// went wrong. A device passes them all. The test app's NativeEglTest and its apksim://nativegl screen call them through
+// EglFixture. Built by build.sh into the test app's jniLibs.
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <GLES3/gl3.h>
+#include <android/native_window.h>
+#include <android/native_window_jni.h>
+#include <jni.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static __thread char err[256];
+#define FAIL(...) do { snprintf(err, sizeof err, __VA_ARGS__); return err; } while (0)
+
+typedef struct {
+  EGLDisplay display;
+  EGLConfig config;
+  EGLContext context;
+} Egl;
+
+static const char *egl_open(Egl *e) {
+  e->display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+  if (e->display == EGL_NO_DISPLAY) FAIL("eglGetDisplay: no display (error 0x%x)", eglGetError());
+  EGLint major = 0, minor = 0;
+  if (!eglInitialize(e->display, &major, &minor)) FAIL("eglInitialize failed: 0x%x", eglGetError());
+  if (major != 1 || minor < 4) FAIL("EGL %d.%d", major, minor);
+  if (!eglQueryString(e->display, EGL_EXTENSIONS) || !eglQueryString(e->display, EGL_VENDOR)) FAIL("eglQueryString is NULL");
+  // What Flutter's engine asks for its window: RGBA 8888 with a stencil buffer, drawn by OpenGL ES 2 or later.
+  const EGLint want[] = {EGL_SURFACE_TYPE, EGL_WINDOW_BIT | EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+                         EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
+                         EGL_DEPTH_SIZE, 0, EGL_STENCIL_SIZE, 8, EGL_NONE};
+  EGLint count = 0;
+  if (!eglChooseConfig(e->display, want, &e->config, 1, &count) || count < 1) FAIL("eglChooseConfig: %d configs, error 0x%x", count, eglGetError());
+  EGLint stencil = 0, visual = -1;
+  if (!eglGetConfigAttrib(e->display, e->config, EGL_STENCIL_SIZE, &stencil) || stencil < 8) FAIL("stencil size %d", stencil);
+  if (!eglGetConfigAttrib(e->display, e->config, EGL_NATIVE_VISUAL_ID, &visual)) FAIL("no EGL_NATIVE_VISUAL_ID: 0x%x", eglGetError());
+  const EGLint version[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+  e->context = eglCreateContext(e->display, e->config, EGL_NO_CONTEXT, version);
+  if (e->context == EGL_NO_CONTEXT) FAIL("eglCreateContext failed: 0x%x", eglGetError());
+  return NULL;
+}
+
+static void egl_close(Egl *e, EGLSurface surface) {
+  eglMakeCurrent(e->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+  if (surface != EGL_NO_SURFACE) eglDestroySurface(e->display, surface);
+  if (e->context != EGL_NO_CONTEXT) eglDestroyContext(e->display, e->context);
+  eglReleaseThread();
+}
+
+static int is(const uint8_t *px, int r, int g, int b) {
+  return abs(px[0] - r) <= 2 && abs(px[1] - g) <= 2 && abs(px[2] - b) <= 2;
+}
+
+static GLuint program(const char *vertex, const char *fragment) {
+  GLuint p = glCreateProgram();
+  const char *sources[2] = {vertex, fragment};
+  const GLenum kinds[2] = {GL_VERTEX_SHADER, GL_FRAGMENT_SHADER};
+  for (int i = 0; i < 2; i++) {
+    GLuint s = glCreateShader(kinds[i]);
+    glShaderSource(s, 1, &sources[i], NULL);
+    glCompileShader(s);
+    GLint ok = 0;
+    glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+    if (!ok) return 0;
+    glAttachShader(p, s);
+    glDeleteShader(s);
+  }
+  glBindAttribLocation(p, 0, "position");
+  glLinkProgram(p);
+  GLint ok = 0;
+  glGetProgramiv(p, GL_LINK_STATUS, &ok);
+  return ok ? p : 0;
+}
+
+// Blue, with the top left quarter red: the first row a view shows is the last one OpenGL has.
+static void draw_quarters(int width, int height) {
+  glViewport(0, 0, width, height);
+  glDisable(GL_SCISSOR_TEST);
+  glClearColor(0, 0, 1, 1);
+  glClear(GL_COLOR_BUFFER_BIT);
+  glEnable(GL_SCISSOR_TEST);
+  glScissor(0, height - height / 2, width / 2, height / 2);
+  glClearColor(1, 0, 0, 1);
+  glClear(GL_COLOR_BUFFER_BIT);
+  glDisable(GL_SCISSOR_TEST);
+}
+
+static const char *offscreen_drawn(Egl *e, EGLSurface surface) {
+  enum { N = 16 };
+  if (eglGetCurrentContext() != e->context) FAIL("eglGetCurrentContext is not the context made current");
+  if (eglGetCurrentSurface(EGL_DRAW) != surface || eglGetCurrentSurface(EGL_READ) != surface) FAIL("eglGetCurrentSurface is not the pbuffer");
+  if (eglGetCurrentDisplay() != e->display) FAIL("eglGetCurrentDisplay is not the display");
+  // eglGetError is the last call's: a failure nobody asked about is over once another call succeeds.
+  EGLint id = 0;
+  if (eglCreateWindowSurface(e->display, e->config, NULL, NULL) != EGL_NO_SURFACE || eglGetError() != EGL_BAD_NATIVE_WINDOW) FAIL("eglCreateWindowSurface(NULL) was not EGL_BAD_NATIVE_WINDOW");
+  eglCreateWindowSurface(e->display, e->config, NULL, NULL);
+  if (!eglQuerySurface(e->display, surface, EGL_CONFIG_ID, &id) || !id) FAIL("eglQuerySurface gives no config");
+  EGLint left = eglGetError();
+  if (left != EGL_SUCCESS) FAIL("eglGetError after a call that succeeded: 0x%x", left);
+  const char *version = (const char *)glGetString(GL_VERSION);
+  if (!version || strncmp(version, "OpenGL ES ", 10)) FAIL("GL_VERSION is %s", version ? version : "NULL");
+  uint8_t px[N * N * 4];
+  draw_quarters(N, N);
+  glReadPixels(0, 0, N, N, GL_RGBA, GL_UNSIGNED_BYTE, px);
+  if (!is(px + ((N - 1) * N + 1) * 4, 255, 0, 0)) FAIL("the top left is not red: %d %d %d", px[((N - 1) * N + 1) * 4], px[((N - 1) * N + 1) * 4 + 1], px[((N - 1) * N + 1) * 4 + 2]);
+  if (!is(px + 4, 0, 0, 255) || !is(px + ((N - 1) * N + N - 1) * 4, 0, 0, 255)) FAIL("the bottom left or top right is not blue");
+
+  // A program, a uniform and a triangle over the whole target.
+  GLuint p = program("attribute vec2 position; void main() { gl_Position = vec4(position, 0.0, 1.0); }",
+                     "precision mediump float; uniform vec4 colour; void main() { gl_FragColor = colour; }");
+  if (!p) FAIL("the shaders did not compile or link");
+  glUseProgram(p);
+  glUniform4f(glGetUniformLocation(p, "colour"), 0, 1, 0, 1);
+  static const GLfloat corners[] = {-1, -1, 3, -1, -1, 3};
+  glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, corners);
+  glEnableVertexAttribArray(0);
+  glDrawArrays(GL_TRIANGLES, 0, 3);
+  glReadPixels(0, 0, N, N, GL_RGBA, GL_UNSIGNED_BYTE, px);
+  if (!is(px + (8 * N + 8) * 4, 0, 255, 0)) FAIL("the triangle is not green: %d %d %d", px[(8 * N + 8) * 4], px[(8 * N + 8) * 4 + 1], px[(8 * N + 8) * 4 + 2]);
+  glDeleteProgram(p);
+
+  // Ten arguments, the last two on the stack: the default framebuffer's green into a texture, read back from it. Once
+  // by the imported name and once through eglGetProcAddress, as engines find their functions.
+  typedef void (*Blit)(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum);
+  Blit blits[2] = {glBlitFramebuffer, (Blit)eglGetProcAddress("glBlitFramebuffer")};
+  if (!blits[1]) FAIL("eglGetProcAddress(glBlitFramebuffer) is NULL");
+  if (!eglGetProcAddress("glClear") || !eglGetProcAddress("eglSwapBuffers")) FAIL("eglGetProcAddress(glClear or eglSwapBuffers) is NULL");
+  for (int i = 0; i < 2; i++) {
+    GLuint texture = 0, target = 0;
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, N, N, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glGenFramebuffers(1, &target);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, target);
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+    if (glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) FAIL("the texture's framebuffer is incomplete");
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    blits[i](0, 0, N, N, 0, 0, N, N, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    GLenum error = glGetError();
+    if (error) FAIL("glBlitFramebuffer (%s): error 0x%x", i ? "eglGetProcAddress" : "imported", error);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, target);
+    memset(px, 0, sizeof px);
+    glReadPixels(0, 0, N, N, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    if (!is(px + (8 * N + 8) * 4, 0, 255, 0)) FAIL("the blitted texture is not green (%s)", i ? "eglGetProcAddress" : "imported");
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDeleteFramebuffers(1, &target);
+    glDeleteTextures(1, &texture);
+  }
+
+  // Eleven arguments, three on the stack: one layer of a 2x2x2 array texture written, then read back.
+  GLuint layers = 0, reader = 0;
+  glGenTextures(1, &layers);
+  glBindTexture(GL_TEXTURE_2D_ARRAY, layers);
+  glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, 2, 2, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+  static const uint8_t yellow[16] = {255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 0, 255};
+  glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, 1, 2, 2, 1, GL_RGBA, GL_UNSIGNED_BYTE, yellow);
+  GLenum error = glGetError();
+  if (error) FAIL("glTexSubImage3D: error 0x%x", error);
+  glGenFramebuffers(1, &reader);
+  glBindFramebuffer(GL_FRAMEBUFFER, reader);
+  glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, layers, 0, 1);
+  memset(px, 0, sizeof px);
+  glReadPixels(0, 0, 2, 2, GL_RGBA, GL_UNSIGNED_BYTE, px);
+  if (!is(px + 12, 255, 255, 0)) FAIL("the array texture's second layer is not yellow: %d %d %d", px[12], px[13], px[14]);
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glDeleteFramebuffers(1, &reader);
+  glDeleteTextures(1, &layers);
+  if (!eglSwapBuffers(e->display, surface)) FAIL("eglSwapBuffers of a pbuffer failed: 0x%x", eglGetError());
+  while ((error = glGetError())) FAIL("a GL error was left: 0x%x", error);
+  return "ok";
+}
+
+static const char *offscreen(void) {
+  Egl e = {EGL_NO_DISPLAY, NULL, EGL_NO_CONTEXT};
+  const char *bad = egl_open(&e);
+  if (bad) return bad;
+  const EGLint size[] = {EGL_WIDTH, 16, EGL_HEIGHT, 16, EGL_NONE};
+  EGLSurface surface = eglCreatePbufferSurface(e.display, e.config, size);
+  if (surface == EGL_NO_SURFACE) {
+    snprintf(err, sizeof err, "eglCreatePbufferSurface failed: 0x%x", eglGetError());
+    egl_close(&e, EGL_NO_SURFACE);
+    return err;
+  }
+  const char *r;
+  if (!eglMakeCurrent(e.display, surface, surface, e.context)) {
+    snprintf(err, sizeof err, "eglMakeCurrent failed: 0x%x", eglGetError());
+    r = err;
+  } else {
+    r = offscreen_drawn(&e, surface);
+  }
+  egl_close(&e, surface);
+  if (!strcmp(r, "ok") && eglGetCurrentContext() != EGL_NO_CONTEXT) return "a context is still current after it was released";
+  return r;
+}
+
+// Whether this machine has an EGL for native code at all: a display that initializes. A device always has; apksim has
+// where a GLES library was found (NativeEglTest skips its cases elsewhere).
+JNIEXPORT jboolean JNICALL Java_dev_apksim_composeapp_EglFixture_available(JNIEnv *env, jobject self) {
+  (void)env, (void)self;
+  EGLDisplay display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+  EGLint major = 0, minor = 0;
+  return display != EGL_NO_DISPLAY && (intptr_t)display != -1 && eglInitialize(display, &major, &minor) == EGL_TRUE && major == 1;
+}
+
+JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_offscreen(JNIEnv *env, jobject self) {
+  (void)self;
+  return (*env)->NewStringUTF(env, offscreen());
+}
+
+// A window surface on [surface], with buffers of [fixed_w] x [fixed_h] (0: the window's own size): two frames of
+// draw_quarters, shown by the view once eglSwapBuffers returns, which leaves the context's state as it was.
+static const char *window(JNIEnv *env, jobject surface, int fixed_w, int fixed_h) {
+  ANativeWindow *native = ANativeWindow_fromSurface(env, surface);
+  if (!native) FAIL("ANativeWindow_fromSurface returned NULL");
+  ANativeWindow_acquire(native);
+  ANativeWindow_release(native);
+  if (fixed_w && ANativeWindow_setBuffersGeometry(native, fixed_w, fixed_h, 0)) FAIL("ANativeWindow_setBuffersGeometry(%d, %d) failed", fixed_w, fixed_h);
+  int width = ANativeWindow_getWidth(native), height = ANativeWindow_getHeight(native), format = ANativeWindow_getFormat(native);
+  static char result[64];
+  const char *r = NULL;
+  Egl e = {EGL_NO_DISPLAY, NULL, EGL_NO_CONTEXT};
+  EGLSurface egl = EGL_NO_SURFACE;
+  if (width <= 0 || height <= 0) {
+    snprintf(err, sizeof err, "the window is %dx%d", width, height);
+    r = err;
+  } else if (format != WINDOW_FORMAT_RGBA_8888 && format != WINDOW_FORMAT_RGBX_8888 && format != WINDOW_FORMAT_RGB_565) {
+    snprintf(err, sizeof err, "the window's format is %d", format);
+    r = err;
+  } else if ((r = egl_open(&e)) == NULL) {
+    EGLint visual = 0, w = 0, h = 0;
+    eglGetConfigAttrib(e.display, e.config, EGL_NATIVE_VISUAL_ID, &visual);
+    if (ANativeWindow_setBuffersGeometry(native, fixed_w, fixed_h, visual)) {
+      r = "ANativeWindow_setBuffersGeometry failed";
+    } else if ((egl = eglCreateWindowSurface(e.display, e.config, native, NULL)) == EGL_NO_SURFACE) {
+      snprintf(err, sizeof err, "eglCreateWindowSurface failed: 0x%x", eglGetError());
+      r = err;
+    } else if (!eglMakeCurrent(e.display, egl, egl, e.context)) {
+      snprintf(err, sizeof err, "eglMakeCurrent failed: 0x%x", eglGetError());
+      r = err;
+    } else if (!eglQuerySurface(e.display, egl, EGL_WIDTH, &w) || !eglQuerySurface(e.display, egl, EGL_HEIGHT, &h) || w != width || h != height) {
+      snprintf(err, sizeof err, "the surface is %dx%d, the window %dx%d", w, h, width, height);
+      r = err;
+    } else if (eglGetCurrentSurface(EGL_DRAW) != egl) {
+      r = "eglGetCurrentSurface is not the window surface";
+    } else {
+      GLint alignment = 0;
+      glPixelStorei(GL_PACK_ALIGNMENT, 8);  // pads the rows of an odd width, for whoever reads them
+      for (int frame = 0; frame < 2 && !r; frame++) {
+        draw_quarters(width, height);
+        if (!eglSwapBuffers(e.display, egl)) {
+          snprintf(err, sizeof err, "eglSwapBuffers failed: 0x%x", eglGetError());
+          r = err;
+        }
+      }
+      glGetIntegerv(GL_PACK_ALIGNMENT, &alignment);
+      if (!r && alignment != 8) r = "eglSwapBuffers changed GL_PACK_ALIGNMENT";
+      GLenum error = glGetError();
+      if (!r && error) {
+        snprintf(err, sizeof err, "a GL error was left: 0x%x", error);
+        r = err;
+      }
+    }
+  }
+  egl_close(&e, egl);
+  ANativeWindow_release(native);
+  if (r) return r;
+  snprintf(result, sizeof result, "ok %dx%d", width, height);
+  return result;
+}
+
+JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_window(JNIEnv *env, jobject self, jobject surface, jint width, jint height) {
+  (void)self;
+  return (*env)->NewStringUTF(env, window(env, surface, width, height));
+}
+
+// The same picture drawn in software into 32x24 buffers the view scales: green, with the top left quarter red.
+static const char *software(JNIEnv *env, jobject surface) {
+  enum { W = 32, H = 24 };
+  ANativeWindow *native = ANativeWindow_fromSurface(env, surface);
+  if (!native) FAIL("ANativeWindow_fromSurface returned NULL");
+  const char *r = "ok";
+  ANativeWindow_Buffer buffer;
+  memset(&buffer, 0, sizeof buffer);
+  if (ANativeWindow_setBuffersGeometry(native, W, H, WINDOW_FORMAT_RGBA_8888)) {
+    r = "ANativeWindow_setBuffersGeometry failed";
+  } else if (ANativeWindow_getWidth(native) != W || ANativeWindow_getHeight(native) != H) {
+    snprintf(err, sizeof err, "the window is %dx%d after setBuffersGeometry(%d, %d)", ANativeWindow_getWidth(native), ANativeWindow_getHeight(native), W, H);
+    r = err;
+  } else if (ANativeWindow_lock(native, &buffer, NULL)) {
+    r = "ANativeWindow_lock failed";
+  } else {
+    if (buffer.width != W || buffer.height != H || buffer.stride < W || buffer.format != WINDOW_FORMAT_RGBA_8888 || !buffer.bits) {
+      snprintf(err, sizeof err, "the buffer is %dx%d, stride %d, format %d, bits %p", buffer.width, buffer.height, buffer.stride, buffer.format, buffer.bits);
+      r = err;
+    } else {
+      for (int y = 0; y < H; y++) {
+        uint8_t *row = (uint8_t *)buffer.bits + (size_t)y * buffer.stride * 4;
+        for (int x = 0; x < W; x++) {
+          int red = x < W / 2 && y < H / 2;
+          row[x * 4] = red ? 255 : 0;
+          row[x * 4 + 1] = red ? 0 : 255;
+          row[x * 4 + 2] = 0;
+          row[x * 4 + 3] = 255;
+        }
+      }
+    }
+    if (ANativeWindow_unlockAndPost(native) && !strcmp(r, "ok")) r = "ANativeWindow_unlockAndPost failed";
+  }
+  ANativeWindow_release(native);
+  return r;
+}
+
+JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_software(JNIEnv *env, jobject self, jobject surface) {
+  (void)self;
+  return (*env)->NewStringUTF(env, software(env, surface));
+}
+
+// A render thread, as an engine's: frames of draw_quarters with a white bar that moves a pixel a frame, one
+// eglSwapBuffers each (which waits for the display), until stop. frames() says how many were shown.
+typedef struct {
+  ANativeWindow *native;
+  pthread_t thread;
+  atomic_int stop, frames, failed;
+  char error[256];
+} Renderer;
+
+static void *render(void *arg) {
+  Renderer *r = arg;
+  Egl e = {EGL_NO_DISPLAY, NULL, EGL_NO_CONTEXT};
+  EGLSurface egl = EGL_NO_SURFACE;
+  const char *bad = egl_open(&e);
+  if (!bad && (egl = eglCreateWindowSurface(e.display, e.config, r->native, NULL)) == EGL_NO_SURFACE) bad = "eglCreateWindowSurface failed";
+  if (!bad && !eglMakeCurrent(e.display, egl, egl, e.context)) bad = "eglMakeCurrent failed";
+  while (!bad && !atomic_load(&r->stop)) {
+    // The size is read each frame: the surface follows its window, as a device's does at the next buffer.
+    EGLint width = 0, height = 0;
+    eglQuerySurface(e.display, egl, EGL_WIDTH, &width);
+    eglQuerySurface(e.display, egl, EGL_HEIGHT, &height);
+    draw_quarters(width, height);
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(atomic_load(&r->frames) % (width > 8 ? width - 8 : 1), 0, 8, height / 8);
+    glClearColor(1, 1, 1, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glDisable(GL_SCISSOR_TEST);
+    if (!eglSwapBuffers(e.display, egl)) bad = "eglSwapBuffers failed";
+    else atomic_fetch_add(&r->frames, 1);
+  }
+  if (bad) {
+    snprintf(r->error, sizeof r->error, "%s (error 0x%x)", bad, eglGetError());
+    atomic_store(&r->failed, 1);
+  }
+  egl_close(&e, egl);
+  return NULL;
+}
+
+JNIEXPORT jlong JNICALL Java_dev_apksim_composeapp_EglFixture_start(JNIEnv *env, jobject self, jobject surface) {
+  (void)self;
+  Renderer *r = calloc(1, sizeof *r);
+  if (!r) return 0;
+  r->native = ANativeWindow_fromSurface(env, surface);
+  if (!r->native || pthread_create(&r->thread, NULL, render, r)) {
+    if (r->native) ANativeWindow_release(r->native);
+    free(r);
+    return 0;
+  }
+  return (jlong)(intptr_t)r;
+}
+
+JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_EglFixture_frames(JNIEnv *env, jobject self, jlong handle) {
+  (void)env;
+  (void)self;
+  Renderer *r = (Renderer *)(intptr_t)handle;
+  return !r ? -1 : atomic_load(&r->failed) ? -1 : atomic_load(&r->frames);
+}
+
+// Stops the thread and frees the renderer: "ok", or what its thread failed with.
+JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_stop(JNIEnv *env, jobject self, jlong handle) {
+  (void)self;
+  Renderer *r = (Renderer *)(intptr_t)handle;
+  if (!r) return (*env)->NewStringUTF(env, "no renderer");
+  atomic_store(&r->stop, 1);
+  pthread_join(r->thread, NULL);
+  ANativeWindow_release(r->native);
+  jstring result = (*env)->NewStringUTF(env, atomic_load(&r->failed) ? r->error : "ok");
+  free(r);
+  return result;
+}

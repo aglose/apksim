@@ -142,9 +142,10 @@ with or without the lock, but with it an unrelated context's `glClear` waits tho
 macOS stops writing a program's crash reports when there are many of them (that run's abort left none): what it found is then only in the unified log
 (`/usr/bin/log show --predicate 'process == "ReportCrash"'`: "ASI found", "Log limit exceeded").
 Without a library the shadows fall back to Robolectric's stand-ins.
-**GL from the app's native code** (issues 811 and 897): a context that Java's EGL makes current is current in ANGLE or Mesa for
-the thread, so native code there can call the same library. `ShadowSimEGL14` tells `jnigraphics.c` at each successful
-make-current (`Gl.current`: `glGetString`'s and `eglGetProcAddress`'s addresses) and clears it on unbind or release.
+**GL from the app's native code** (issues 811 and 897; a context native code makes itself, on a Mac: native.md "Native EGL", the same path):
+a context that Java's EGL makes current is current in ANGLE or Mesa for the thread, so native code there can call the same library. `ShadowSimEGL14` tells `jnigraphics.c` at each successful
+make-current (`Gl.current`: `glGetString`'s and `eglGetProcAddress`'s addresses) and clears it on unbind or release. A stand-in context of Java's, or its unbinding, leaves
+one that native code made current alone.
 - *Which functions*: every `gl*` one the library has, extensions too, by import, by `dlsym` and by native
   `eglGetProcAddress` (which `dlsym` finds too). An import is bound when its library loads, perhaps before Java has touched GL, so it stays a
   `missing_stub` (native.md): on a thread with a real context the stub calls the library's function (looked up at
@@ -157,7 +158,7 @@ make-current (`Gl.current`: `glGetString`'s and `eglGetProcAddress`'s addresses)
   of the register as it was, and packs stack arguments, where Android gives each eight bytes (`glTexSubImage3D`'s eleven,
   `glBlitFramebuffer`'s ten). `native/gles_abi.h` lists the functions this is about, from the NDK's headers
   (`scripts/gen-ndk-returns.py`).
-- *The lock on a Mac* is Java's and native code's together, with the exceptions for `glFinish` and `glClientWaitSync` on both sides. A
+- *The lock on a Mac* is Java's and native code's together, with the exceptions for `glFinish` and `glClientWaitSync` on both sides, and for native code `eglWaitClient`, `eglWaitGL` and `eglClientWaitSync` too. A
   native call waits 2 s for it and then goes ahead: inside `GetPrimitiveArrayCritical` it holds off the garbage
   collection that the lock's holder, in Java, may be waiting for.
 - *With the stand-in* (no `--gles on`, or no library) native code gets no extensions, no error and NULL, as Java does, and a
@@ -166,9 +167,10 @@ make-current (`Gl.current`: `glGetString`'s and `eglGetProcAddress`'s addresses)
 - *Checks*: `GlesTest` (`glesfixture.c`: version, extensions and errors against Java's, a draw with calls of each shape on a pbuffer,
   into a TextureView's window, three threads at once, unbinding, a thread without a context, a name no library has); `native-stubs-check.py` (arguments and the lock, against a pretend
   library, also where there is no GLES); the issue's app, built from its source: 93 extensions with `--gles on`, 0 and NULL without.
-- *Not done*: native EGL but for `eglGetProcAddress` of a GL function (`eglGetCurrentContext` is always NULL: the plan below), so a library
-  that makes its own context has none (what it draws in Java's a view shows once Java swaps: "Window surfaces"); OpenGL ES 1's
-  functions on Linux, whose `libGLESv2` has none (ANGLE's has, untried); on a Mac, an extension function the NDK's headers lack (ANGLE's own) with a byte or packed stack
+- *Not done*: on Linux, native EGL but for `eglGetProcAddress` of a GL function (`eglGetCurrentContext` is always NULL), so a library
+  that makes its own context has none there (what it draws in Java's a view shows once Java swaps: "Window surfaces"); OpenGL ES 1's
+  functions (ANGLE has them in another library, untried; Linux's `libGLESv2` has none); a library's own `eglSwapBuffers` on a window surface
+  Java made (its frame is not shown: Java's swap does that); on a Mac, an extension function the NDK's headers lack (ANGLE's own) with a byte or packed stack
   arguments. Not compared with a device.
 The legacy `javax.microedition.khronos.egl.EGL10` (`EGLContext.getEGL()`) works too (issue 574): apksim.jar carries its
 own `com.google.android.gles_jni.EGLImpl` and `EGLContextImpl` ahead of the framework's (that jar's EGLImpl is not
@@ -243,7 +245,8 @@ way to swap (a library's own `eglSwapBuffers`) can end there too.
 ### Visible GLES and native EGL plan
 
 [Roadmap and acceptance tests](../public-roadmap.md#visible-gles-and-native-egl). Proposed steps,
-keeping the existing HWUI pipeline and loading graphics libraries only when needed.
+keeping the existing HWUI pipeline and loading graphics libraries only when needed. Steps 2 and 3 are done on
+Apple Silicon Macs for native code, with a readback of its own (native.md "Native EGL").
 
 1. **Present a window frame** (issue 900): done for Java's `eglSwapBuffers`, whoever drew, with a readback at each swap ("Window surfaces").
 2. **Share surface ownership** (issue 899). Give `ANativeWindow_fromSurface` a reference-counted
@@ -261,13 +264,9 @@ keeping the existing HWUI pipeline and loading graphics libraries only when need
    synchronized IOSurface buffers and Metal composition with readback. Check capture parity,
    p95 frame intervals, missed presentations and idle and peak memory. Retain a headless Mesa
    path. Check unrelated launches and UI suites against the same build without the change.
-5. **Validate Flutter release APKs.** The [Mac import baseline at 2e2d5714](https://github.com/aglose/apksim/blob/2e2d5714fc66f72a5308080ae029a87da79b9f44/scripts/corpus-baseline.json)
-   lists the same 7 missing window, 19 EGL and 105 GL imports for `libflutter.so` in LocalSend,
-   Trudido, Sossoldi and TU Expense. Trace calls actually reached. Track missing
-   `inotify_*` calls in all four engines and `__poll_chk` in LocalSend and TU Expense
-   separately from graphics. Keep the [loader diagnostic](native.md)
-   when native EGL is unavailable. Exercise assets, fonts, Dart startup, Host-driven vsync, text,
-   scrolling and accessibility in a small fixture, then rerun all four pinned journeys.
+5. **Validate Flutter release APKs.** LocalSend, Trudido, Sossoldi and TU Expense reach their first screen on a Mac and
+   take a tap (native.md "Flutter", which lists what is missing). Next: exercise text, scrolling at 120 Hz and
+   accessibility in a small fixture, then run all four pinned journeys.
 
 ## Rules
 - **Native memory counts towards collection** (`NativeMemory`, running instances on macOS via `phys_footprint` and on

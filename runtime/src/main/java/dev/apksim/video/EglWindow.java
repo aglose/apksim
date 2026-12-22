@@ -128,7 +128,7 @@ public final class EglWindow {
     long read = current(EGL_READ);
     // glReadPixels reads the context's read surface, which the app may have made another one.
     if (read != draw && !makeCurrent(draw, draw)) return;
-    boolean opaque = noAlpha || (view instanceof SurfaceView s ? ShadowSimSurfaceView.opaque(s) : view.isOpaque());
+    boolean opaque = noAlpha || (view instanceof SurfaceView s ? !ShadowSimSurfaceView.translucent(s) : view.isOpaque());
     Bitmap picture = read(opaque);
     if (picture != null) VideoSurfaces.publish(texture, picture);
     int[] size = size(texture);

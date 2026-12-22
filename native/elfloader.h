@@ -110,6 +110,7 @@ int elf_system_lib(const char *basename);
 void *bionic_lookup(const char *name);
 // bionic_common.c: what both hosts' shims share.
 void *missing_stub(const char *name);
+void *gles_symbol(const char *name);   // a GL or EGL function by name (dlsym, eglGetProcAddress), or NULL
 void *common_lookup(const char *name);
 void bionic_set_errno(int host);       // errno, and the copy Android code reads (macOS)
 int bionic_keeps_output(int oldfd, int newfd);  // dup2 over 1 or 2, which are apksim's here
@@ -146,9 +147,9 @@ void crash_notes_install(void);                              // macOS: say why a
 // jnigraphics.c: libjnigraphics (AndroidBitmap_*), through dev.apksim.NativeBitmaps. Init takes a JNIEnv *.
 void jnigraphics_init(void *env);
 void *jnigraphics_lookup(const char *name);
-// And GL, in the context made current through Java's EGL (dev.apksim.gl.Gl), called by missing_stub's gl* stubs. A call:
-// gles_target, NULL where this thread has no real context; gles_enter with what the caller passed; the function, with x
-// and the first of out; gles_unlock when gles_enter said it locked.
+// And GL and EGL, called by missing_stub's gl* and egl* stubs. A call: gles_target, NULL where nothing can answer it
+// (GL without a real context current on this thread, EGL without a GLES library to load); gles_enter with what the
+// caller passed; the function, with x and the first of out; gles_unlock when gles_enter said it locked.
 #ifdef __x86_64__
 enum { STUB_REGISTERS = 6 };
 #else
@@ -158,11 +159,37 @@ enum { GLES_STACK = 10 };  // stack arguments of a call: glCopyImageSubData has 
 typedef struct { _Atomic(void *) fn; const char *args; char waits; } GlesCall;  // what gles_target found out for a name
 void *gles_target(const char *name, GlesCall *call);
 int gles_enter(const GlesCall *call, uint64_t *x, const uint64_t *stack, uint64_t *out);
+void gles_lock(void);  // for native code: one call at a time goes into the library, Java's too. Never held over a call of JNI
 void gles_unlock(void);
-int gles_has(const char *name);  // whether the real GLES Java has loaded, if any, has this function (NULL: whether there is one)
+int gles_has(const char *name);  // whether the real GLES has this function: the one Java loaded, or the one nativegl.c would (NULL: whether there is one)
+typedef const unsigned char *(*GlesString)(unsigned);
+typedef void *(*GlesProc)(const char *);
+void gles_library(GlesProc get_proc);     // the real library's eglGetProcAddress, once it is loaded
+void gles_set_current(GlesString get_string);  // this thread now has a context of it current (its glGetString), or none (NULL)
+int gles_current(void);                   // whether it has
 // assets.c: libandroid's AAssetManager_*, AAsset_*, AAssetDir_*, through dev.apksim.NativeAssets. Init takes a JNIEnv *.
 void assets_init(void *env);
 void *assets_lookup(const char *name);
+// nativegl.c (macOS on arm64): native code's own EGL on a GLES library (ANGLE), and libandroid's ANativeWindow_*, through
+// dev.apksim.NativeWindows. Init takes a JNIEnv *. lookup has the functions that are apksim's; every other gl* and egl*
+// name is the library's, through missing_stub.
+#if defined(__APPLE__) && defined(__aarch64__)
+void nativegl_init(void *env);
+void *nativegl_lookup(const char *name);
+int nativegl_available(void);              // whether there is such a library on this machine; loads nothing
+int nativegl_binds(const char *name);      // whether an import of this gl* or egl* name is that library's
+int nativegl_load(void);                   // loads it, once; 0 if there is none or it cannot be
+const char *nativegl_problem(void);        // why it could not
+int nativegl_current(void);                // whether native code has a context of it current on this thread
+#else
+static inline void nativegl_init(void *env) { (void)env; }
+static inline int nativegl_available(void) { return 0; }
+static inline int nativegl_binds(const char *name) { (void)name; return 0; }
+static inline int nativegl_load(void) { return 0; }
+static inline int nativegl_current(void) { return 0; }
+#endif
+static inline int is_gl(const char *n) { return n[0] == 'g' && n[1] == 'l' && n[2] >= 'A' && n[2] <= 'Z'; }
+static inline int is_egl(const char *n) { return n[0] == 'e' && n[1] == 'g' && n[2] == 'l' && n[3] >= 'A' && n[3] <= 'Z'; }
 // alooper.c: the NDK's ALooper_*, backed by a thread's Java Looper when it has one (dev.apksim.NativeLoopers).
 void alooper_init(void *env);
 void *alooper_lookup(const char *name);

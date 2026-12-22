@@ -300,7 +300,9 @@ def check_imports():
     # What the host exports is no answer: only the shim's names and the census's host-same ones are.
     mac, linux = compat["so"].answered(True), compat["so"].answered(False)
     assert {"malloc", "strtold", "sqrt"} <= mac & linux and "sqrtl" in linux - mac, (len(mac), len(linux))
-    assert not {"ANativeWindow_fromSurface", "setitimer", "JVM_Halt"} & (mac | linux)
+    assert not {"setitimer", "JVM_Halt"} & (mac | linux)
+    # The Mac's native EGL and windows (native/nativegl.c); Linux has neither.
+    assert {"ANativeWindow_fromSurface", "eglInitialize", "glBindBuffer"} <= mac - linux
 
 
 def check_inputs(apk, tmp, launcher):

@@ -35,7 +35,7 @@ An emulator boots a full virtual device. apksim runs your app and the Android fr
 
 - **You need another Android version.** apksim runs Android 17 (API 37) only. An emulator runs any system image and API level.
 - **The app depends on Google Play Services or real hardware.** apksim has no Play Services, and its camera, sensors, BLE and Health Connect are simulated.
-- **The app is built with Flutter, or its native code does not fit.** Flutter apps do not run yet. Native libraries must be `arm64-v8a` on a Mac, and generally 16 KB-aligned.
+- **The app is built with Flutter, or its native code does not fit.** Flutter release builds run on a Mac as an early version ([what is missing](limitations.md)). Native libraries must be `arm64-v8a` on a Mac, and generally 16 KB-aligned.
 - **You are doing final release checks.** apksim is a UI and logic runtime, not a full Android device.
 
 The <a href="#vs-emulator">comparison table</a> has the two side by side, and [Limitations](limitations.md) says what is real and what is simulated.

@@ -2,10 +2,11 @@
 # The Mac's ELF loader and bionic shim (native/, ElfLoader) on the test app's fixture libraries: NativeLoaderTest and
 # NativeBitmapTest as they are, with DexLoadingTest (libraries of a class loader the app made) and ProcFilesTest (/proc,
 # which on a Mac is all native/devicepaths.c's), the loader tests again with --move-shared-data, --skip-library and
-# -Dapksim.nativeFallthrough=true, which they need for the rest, two of them in French, and native code that overflows its
-# stack (native-overflow-check.sh); first the stubs (native-stubs-check.py). Between the runs every test must have
-# run: one that is skipped in all of them fails the check. The Linux image runs the same classes in ci.yml's `tests`
-# leg, on Linux's shim; this is ci.yml's `mac-native` job.
+# -Dapksim.nativeFallthrough=true, which they need for the rest, two of them in French, NativeEglTest (which needs a
+# GLES library on this Mac), and native code that overflows its stack (native-overflow-check.sh); first the stubs
+# (native-stubs-check.py). Between the runs every test must have run: one that is skipped in all of them fails the
+# check, but for NativeEglTest's with no GLES library. The Linux image runs the same classes in ci.yml's `tests` leg, on
+# Linux's shim; this is ci.yml's `mac-native` job.
 #   scripts/native-loader-check.sh [APP.apk TEST.apk]   (default: the test app's debug build and its androidTest APK)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -35,15 +36,24 @@ run descriptors "dev.apksim.composeapp.DescriptorOwnershipTest"
 # Os.chown, fchmod and the extended attributes, which on a Mac are the JDK's over macOS's own (FileAttributes).
 FRAMEWORK=dev.apksim.composeapp.FrameworkNativesTest
 run attributes "$FRAMEWORK#chownTakesOnlyTheAppsOwnIds,$FRAMEWORK#fchmodAppliesTheMode,$FRAMEWORK#extendedAttributesAreKeptWithTheFile,$FRAMEWORK#apksimsMarkOnAPushedFileIsNotTheApps"
+# Native EGL and windows, on ANGLE (dev.apksim.gl.Gl.libraryDir's folders).
+run egl "dev.apksim.composeapp.NativeEglTest"
+GLES=""
+for D in "${APKSIM_GLES_DIR:-}" "$ROOT/work/runtime/gles" "${ANDROID_HOME:-$HOME/Library/Android/sdk}/emulator/lib64/gles_angle"; do
+  [[ -z "$GLES" && -n "$D" && -f "$D/libEGL.dylib" ]] && GLES="$D"
+done
+echo "native EGL: ${GLES:-no GLES library on this Mac, so NativeEglTest was skipped}"
 echo "== stack overflow"
 "$ROOT/scripts/native-overflow-check.sh" "$APP" "$TEST" || fail=1
-python3 - "$OUT" <<'EOF' || fail=1
+python3 - "$OUT" "$GLES" <<'EOF' || fail=1
 import glob, sys
 import xml.etree.ElementTree as ET
 cases = [c for f in glob.glob(sys.argv[1] + "/*.xml") for c in ET.parse(f).iter("testcase")]
 name = lambda c: c.get("classname").split(".")[-1] + "." + c.get("name")
 ran = {name(c) for c in cases if c.find("skipped") is None}
 never = {name(c) for c in cases} - ran - {"NativeLoaderTest.nativeStackOverflowIsReported"}  # native-overflow-check.sh's
+if not sys.argv[2]:
+    never = {n for n in never if not n.startswith("NativeEglTest.")}
 assert len(ran) >= 40 and not never, f"{len(ran)} tests ran; skipped in every run: {sorted(never)}"
 print(f"{len(ran)} loader, bitmap, run-time code and /proc tests ran on the Mac")
 EOF

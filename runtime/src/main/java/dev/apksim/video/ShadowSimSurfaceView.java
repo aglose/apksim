@@ -30,7 +30,7 @@ import org.robolectric.shadows.ShadowSurfaceView;
  * <p>The surface comes up, and follows the view's size, from an OnPreDrawListener, as SurfaceView's own: in the
  * window's traversal, after the layout and before anything is drawn. Not in draw(): an app's callback may add, remove or
  * invalidate views, which a window being recorded must not see. Each callback hears surfaceCreated once for a surface
- * and surfaceChanged once for a size, however it came to be registered ({@link #tell}).
+ * and surfaceChanged once for a size and format, however it came to be registered ({@link #tell}).
  *
  * <p>Running instances only: test runs keep Robolectric's holder, which their tests drive (getFakeSurfaceHolder).
  */
@@ -47,10 +47,17 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
   // The buffer size the app asked for (SurfaceHolder.setFixedSize), else 0: the view's size.
   private int fixedWidth;
   private int fixedHeight;
-  // What the app asked for (SurfaceHolder.setFormat); a SurfaceView's surface is opaque until it does.
-  private volatile int format = PixelFormat.OPAQUE;
+  // SurfaceHolder.setFormat: a SurfaceView is opaque unless its app asked for a format with alpha.
+  private int format = PixelFormat.RGBX_8888;
+
+  /** Whether [view]'s surface was given a format with alpha (SurfaceHolder.setFormat): its pictures are then blended. */
+  public static boolean translucent(SurfaceView view) {
+    Object shadow = org.robolectric.shadow.api.Shadow.extract(view);
+    return shadow instanceof ShadowSimSurfaceView && PixelFormat.formatHasAlpha(((ShadowSimSurfaceView) shadow).format);
+  }
+
   /**
-   * The callbacks that have heard surfaceCreated for this surface, with the size surfaceChanged last told them. One that
+   * The callbacks that have heard surfaceCreated for this surface, with the size and format surfaceChanged last told them. One that
    * was removed stays, so that adding it again does not tell it twice, until {@link #forgetRemoved}.
    */
   private final Map<SurfaceHolder.Callback, int[]> heard = java.util.Collections.synchronizedMap(new WeakHashMap<>());  // an app may remove a callback on any thread
@@ -78,12 +85,6 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
     if (testRun()) return;
     real.setWillNotDraw(false);  // SurfaceView skips draw(): the window has a hole there on a device
     real.getViewTreeObserver().addOnPreDrawListener(preDraw);
-  }
-
-  /** Whether [view]'s surface has no alpha: whatever a producer leaves there, its pixels cover what is under them. */
-  static boolean opaque(SurfaceView view) {
-    ShadowSimSurfaceView shadow = org.robolectric.shadow.api.Shadow.extract(view);
-    return !PixelFormat.formatHasAlpha(shadow.format);
   }
 
   /** The buffers' width: the fixed one, else the view's own. */
@@ -130,16 +131,17 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
   private void tell(SurfaceHolder.Callback... callbacks) {
     Surface told = surface;
     for (SurfaceHolder.Callback c : callbacks) {
-      if (heard.putIfAbsent(c, new int[2]) != null) continue;
+      if (heard.putIfAbsent(c, new int[3]) != null) continue;
       c.surfaceCreated(holder);
       if (surface != told) return;
     }
     for (SurfaceHolder.Callback c : callbacks) {
-      int[] size = heard.get(c);
-      if (size == null || size[0] == width && size[1] == height) continue;
-      size[0] = width;
-      size[1] = height;
-      c.surfaceChanged(holder, PixelFormat.RGBX_8888, width, height);
+      int[] had = heard.get(c);
+      if (had == null || had[0] == width && had[1] == height && had[2] == format) continue;
+      had[0] = width;
+      had[1] = height;
+      had[2] = format;
+      c.surfaceChanged(holder, format, width, height);
       if (surface != told) return;
     }
   }
@@ -262,7 +264,15 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
     private void resize() {
       if (surface != null) update();
     }
-    @Override public void setFormat(int format) { ShadowSimSurfaceView.this.format = format; }
+    @Override public void setFormat(int f) {
+      // surfaceChanged has the format chosen for what was asked: RGBX_8888 for OPAQUE, which is the default.
+      int chosen = f == PixelFormat.OPAQUE || f == 0 ? PixelFormat.RGBX_8888 : f == PixelFormat.TRANSLUCENT || f == PixelFormat.TRANSPARENT ? PixelFormat.RGBA_8888 : f;
+      if (chosen == format) return;
+      format = chosen;
+      real.post(() -> {
+        if (surface != null) tell(callbacks.toArray(new Callback[0]));
+      });
+    }
     @Override public void setKeepScreenOn(boolean screenOn) {}
     @Override public Canvas lockCanvas() { return null; }
     @Override public Canvas lockCanvas(Rect dirty) { return null; }

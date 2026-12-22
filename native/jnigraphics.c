@@ -5,7 +5,7 @@
 // ARGB_8888 pixels are BGRA in a Bitmap on macOS (Skia's order there) and RGBA in what native code is given, as on a
 // device. Locks nest and are shared: every lock of one Bitmap, from any thread, gets the same memory until the last
 // unlock. Java writes to a Bitmap while native code holds it locked are not seen until it is locked again.
-// At the end, GL for that code (GLES's own functions, in the context Java made current).
+// At the end, GL and EGL for that code (GLES's own functions, in the context current on the thread).
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE  // dladdr on glibc
 #endif
@@ -290,26 +290,31 @@ done:
   return r;
 }
 
-// ---------------------------------------------------------------- GL in the context Java made current
-// Java's EGL (dev.apksim.gl.Gl) says on each thread what is current there: a context of the real GLES library, which has
-// it current for native code on that thread too, or the EGL stand-in's, or none. An app's gl* imports are then the real
-// library's functions (issues 811 and 897), never macOS's desktop GL. Native EGL is not implemented.
-static __thread const unsigned char *(*get_string)(unsigned);  // set: a real context is current on this thread
+// ---------------------------------------------------------------- GL
+// The one place that decides what answers an app's gl* and egl* calls: the functions of the real GLES library (issues 811
+// and 897), never macOS's desktop GL. A context of it is current on a thread when Java's EGL says so (dev.apksim.gl.Gl)
+// or native code's own (nativegl.c); both use the same library, so a context either made is current for both. With only
+// Java's EGL stand-in, or none, GL calls fail.
+static __thread GlesString get_string;  // set: a real context is current on this thread
 static __thread int stub_version;
-typedef void *(*GetProc)(const char *);
-static _Atomic(GetProc) get_proc;  // the real eglGetProcAddress, from the first real context on
+static _Atomic(GlesProc) get_proc;  // the real eglGetProcAddress, once either side has loaded the library
 #ifndef __APPLE__
-static _Atomic(void *) gles_library;  // the libGLESv2 that Java's glGetString is in
+static _Atomic(void *) gles_exports;  // the libGLESv2 that Java's glGetString is in
 #endif
+
+void gles_library(GlesProc proc) { get_proc = proc; }
+void gles_set_current(GlesString string) { get_string = string; }
+int gles_current(void) { return get_string != NULL; }
 
 JNIEXPORT void JNICALL Java_dev_apksim_gl_Gl_00024Native_bind(JNIEnv *env, jclass c, jlong fn, jlong proc, jint version) {
 #ifndef __APPLE__
   Dl_info in;
-  if (fn && !gles_library && dladdr((void *)(uintptr_t)fn, &in) && in.dli_fname) gles_library = dlopen(in.dli_fname, RTLD_LAZY | RTLD_NOLOAD);
+  if (fn && !gles_exports && dladdr((void *)(uintptr_t)fn, &in) && in.dli_fname) gles_exports = dlopen(in.dli_fname, RTLD_LAZY | RTLD_NOLOAD);
 #endif
-  if (proc) get_proc = (GetProc)(uintptr_t)proc;
-  get_string = (void *)(uintptr_t)fn;
+  if (proc) gles_library((GlesProc)(uintptr_t)proc);
   stub_version = version;
+  // The stand-in's contexts, and its none, leave one that native code has current on this thread alone.
+  if (fn || !nativegl_current()) gles_set_current((GlesString)(uintptr_t)fn);
 }
 
 // On a Mac one call at a time goes into ANGLE, Java's and native code's alike (Gl.call says why). Not a Java monitor:
@@ -325,25 +330,29 @@ static void gl_lock(int64_t wait) {
   pthread_once(&gl_once, gl_init);
   gl_locked = !dispatch_semaphore_wait(gl_free, wait ? dispatch_time(DISPATCH_TIME_NOW, wait) : DISPATCH_TIME_FOREVER);
 }
+void gles_lock(void) { gl_lock(2 * (int64_t)NSEC_PER_SEC); }
 void gles_unlock(void) {
   if (!--gl_depth && gl_locked) dispatch_semaphore_signal(gl_free);
 }
 #else
 static void gl_lock(int64_t wait) {}
+void gles_lock(void) {}
 void gles_unlock(void) {}
 #endif
 JNIEXPORT void JNICALL Java_dev_apksim_gl_Gl_00024Native_lock(JNIEnv *env, jclass c) { gl_lock(0); }
 JNIEXPORT void JNICALL Java_dev_apksim_gl_Gl_00024Native_unlock(JNIEnv *env, jclass c) { gles_unlock(); }
 
+// The library's function of this name, loading the library if native code has one of its own (nativegl.c).
 // Linux's libEGL is libglvnd's, whose eglGetProcAddress makes a function that does nothing for any gl* name it does not
 // know. Its libGLESv2 exports OpenGL ES 3.2, so another name is asked for only if it ends as an extension's does (OES,
 // NV). Of those it may still say yes to one the driver lacks: as in EGL's specification, the extension list decides.
 static void *gles_function(const char *name) {
-  GetProc proc = get_proc;
+  GlesProc proc = get_proc;
+  if (!proc && nativegl_load()) proc = get_proc;
   if (!proc) return NULL;
 #ifndef __APPLE__
-  if (gles_library) {
-    void *fn = dlsym(gles_library, name);
+  if (gles_exports) {
+    void *fn = dlsym(gles_exports, name);
     size_t n = strlen(name);
     if (fn || n < 2 || name[n - 1] < 'A' || name[n - 1] > 'Z' || name[n - 2] < 'A' || name[n - 2] > 'Z') return fn;
   }
@@ -351,14 +360,27 @@ static void *gles_function(const char *name) {
   return proc(name);
 }
 
-int gles_has(const char *name) { return name ? gles_function(name) != NULL : get_proc != NULL; }
+int gles_has(const char *name) {
+  if (name) return gles_function(name) != NULL;
+  return get_proc != NULL || nativegl_load();
+}
 
+// The calls that wait for the GPU, perhaps for what another thread has yet to submit, with the number of the argument
+// that asks for a flush; -1: they always flush.
+static const struct { const char *name; signed char flags; } waits[] = {
+    {"glFinish", -1}, {"eglWaitClient", -1}, {"eglWaitGL", -1}, {"glClientWaitSync", 1}, {"eglClientWaitSync", 2}, {"eglClientWaitSyncKHR", 2},
+};
+
+// GL needs a context current on this thread. Without one a device ignores the call; ANGLE crashed on a thread that had
+// never called EGL, whose state its GL functions read unchecked. EGL needs only the library.
 void *gles_target(const char *name, GlesCall *call) {
-  if (!get_string) return NULL;
+  if (is_gl(name) ? !get_string : !nativegl_load()) return NULL;
   void *fn = call->fn;
   if (!fn) {
     call->args = gles_args(name);
-    call->waits = !strcmp(name, "glFinish") ? 'f' : !strcmp(name, "glClientWaitSync") ? 'w' : 0;
+    for (size_t i = 0; i < sizeof waits / sizeof waits[0]; i++) {
+      if (!strcmp(name, waits[i].name)) call->waits = (char)(i + 1);
+    }
     fn = gles_function(name);
     call->fn = fn ? fn : (void *)-1;
   }
@@ -390,12 +412,13 @@ int gles_enter(const GlesCall *call, uint64_t *x, const uint64_t *stack, uint64_
 #endif
   memcpy(out, stack, GLES_STACK * sizeof *out);
 #ifdef __APPLE__
-  gl_lock(2 * (int64_t)NSEC_PER_SEC);
+  gles_lock();
   if (!call->waits) return 1;
-  // These wait for the GPU, perhaps for another thread's work: only their flush is locked (Gl.call does the same).
-  void (*flush)(void) = (void (*)(void))((GetProc)get_proc)("glFlush");
-  if ((call->waits == 'f' || (x[1] & 1 /* GL_SYNC_FLUSH_COMMANDS_BIT */)) && flush) flush();
-  if (call->waits == 'w') x[1] &= ~1ull;
+  // Only their flush is locked (Gl.call does the same).
+  int flags = waits[call->waits - 1].flags;
+  void (*flush)(void) = (void (*)(void))((GlesProc)get_proc)("glFlush");
+  if ((flags < 0 || (x[flags] & 1 /* GL_SYNC_FLUSH_COMMANDS_BIT, and EGL's */)) && get_string && flush) flush();
+  if (flags >= 0) x[flags] &= ~1ull;
   gles_unlock();
 #endif
   return 0;

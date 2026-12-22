@@ -67,7 +67,7 @@ static const char *refused(void) {
   struct itimerval never = {{0, 0}, {0, 0}};
   errno = 0;
   if (setitimer(ITIMER_VIRTUAL, &never, NULL) != -1 || errno != ENOSYS) FAIL("setitimer was bound (errno %d)", errno);
-  static const char *names[] = {"setitimer", "alarm", "sigset", "ANativeWindow_fromSurface", "__android_log_set_logger", "fts_open"};
+  static const char *names[] = {"setitimer", "alarm", "sigset", "__android_log_set_aborter", "__android_log_set_logger", "fts_open"};
   for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
     dlerror();
     if (dlsym(RTLD_DEFAULT, names[i])) FAIL("dlsym found %s", names[i]);

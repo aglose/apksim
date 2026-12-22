@@ -35,7 +35,7 @@ project forward. The linked issues track current work and discussion.
 | Area | Milestone | A first test |
 |---|---|---|
 | WebView | An embedded page renders, accepts input, runs JavaScript and shares cookies with the app. | Start with the [offline page](https://github.com/aglose/apksim/issues/903). Check visible text, the load callback and the result of evaluating JavaScript. Then test the [app bridge](https://github.com/aglose/apksim/issues/916). |
-| Flutter | A [LocalSend](https://apksim.dev/compatibility/#localsend) user can open Send and see its offline choices. | [Trace the first Flutter engine load failure (#1010)](https://github.com/aglose/apksim/issues/1010). Check the [native EGL requirement](internals/native.md) before diagnosing a missing ABI. Once the engine runs, verify the [Send tab](../scripts/journeys/localsend/send.json). |
+| Flutter | A [LocalSend](https://apksim.dev/compatibility/#localsend) user can open Send and see its offline choices. | Release builds start on a Mac with ANGLE ([what is missing](internals/native.md)). Verify the [Send tab](../scripts/journeys/localsend/send.json), then typing and scrolling. |
 | Native graphics | Show [Java and native GLES frames](#visible-gles-and-native-egl) in the app and in headless captures. | [Post a known pattern to a SurfaceView](https://github.com/aglose/apksim/issues/899) and check the pixels. |
 | Android framework | Apps can trust file operations, permissions and text entry. | In [#966](https://github.com/aglose/apksim/issues/966), write at two offsets and verify the bytes after reopening. Separate tasks cover [permission denial](https://github.com/aglose/apksim/issues/955) and [Cyrillic input](https://github.com/aglose/apksim/issues/915). |
 | Google Play services | Test whether one opt-in simulation can serve an unmodified client. | Try [fused location (#1011)](https://github.com/aglose/apksim/issues/1011) with the [pilot setup](../CONTRIBUTING.md#suggested-google-play-services-pilot). Check a known fix, no fix and permission denial. With the simulation off, the client must still see missing services. |
@@ -45,7 +45,8 @@ project forward. The linked issues track current work and discussion.
 With `--gles on`, Java OpenGL ES (GLES) draws through ANGLE on Metal on a Mac and Mesa in
 Linux CI, and a TextureView, SurfaceView or GLSurfaceView shows its frames.
 Apps that draw from C or C++ also need an Android window and native EGL calls to create
-a graphics context and present frames. We can check these pieces independently.
+a graphics context and present frames. On an Apple Silicon Mac with ANGLE they have both
+([Native EGL](internals/native.md#native-egl)); Linux has neither yet. We can check these pieces independently.
 
 | Milestone | What proves it works |
 |---|---|

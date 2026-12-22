@@ -213,7 +213,10 @@ def native(z, entries, abi, add):
             add(2, "elf", f"{name}: unreadable ELF ({exc})")
             continue
         if name == "libflutter.so" and "libEGL.so" in libs[name][0]:
-            add(2, "flutter", "The loader refuses Flutter's native EGL renderer.")
+            if "eglInitialize" in tables["symbols"][abi]:
+                add(1, "flutter", "Flutter's engine draws with native EGL, which needs a GLES library: ANGLE, from the Android SDK's emulator or APKSIM_GLES_DIR.")
+            else:
+                add(2, "flutter", "The loader refuses Flutter's native EGL renderer here.")
     missing = so.missing(libs, set(tables["symbols"][abi]))
     for row in rows:
         if "error" in row:

@@ -1,0 +1,933 @@
+// Native code's own EGL and windows on macOS: what a Flutter engine, a game or a video player's native code draws with.
+// libEGL.so, and libGLESv2.so and libGLESv3.so in the contexts it makes, are ANGLE's (GLES on Metal), the library
+// dev.apksim.gl already uses for Java's android.opengl: work/runtime/gles, or the Android SDK emulator's
+// (dev.apksim.gl.Gl.libraryDir). libandroid's ANativeWindow_* needs no such library.
+//
+// - The GL functions, and the EGL ones that need nothing of apksim, are not here: an import of one is a missing_stub that
+//   calls the library's function (gles_target in jnigraphics.c, with the ABI's differences and the lock, the same path
+//   as a call in a context Java made). The library is loaded at the first EGL call (12 ms), not with a library that only
+//   links it.
+// - There is no window to present to (docs/internals/rendering.md): a window surface is a pbuffer of the window's size.
+//   eglSwapBuffers reads it back and hands the frame to the view that shows the Surface (NativeWindows.post, then
+//   VideoSurfaces), which draws it with the rest of the window, so `shot`, a recording and a stream see it. It then
+//   waits for the display as a device's does (the instance's --max-fps), and follows the window's size.
+// - An ANativeWindow is a reference-counted handle on a Java NativeWindows.Window. ANativeWindow_lock gives memory of
+//   ours, and unlockAndPost posts it the same way.
+// - Calls into the library hold gles_lock (but those that only read the thread's own state), calls into Java never do: a
+//   Java thread may hold it for a collection to wait for. `lock` guards the two lists here, over neither.
+// What is not done is listed in docs/internals/native.md "Native EGL".
+#if defined(__APPLE__) && defined(__aarch64__)
+#include <dlfcn.h>
+#include <errno.h>
+#include <jni.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "elfloader.h"
+
+typedef void *EGLDisplay, *EGLConfig, *EGLSurface, *EGLContext;
+typedef unsigned EGLBoolean;
+typedef int EGLint;
+enum {
+  EGL_FALSE = 0, EGL_TRUE = 1, EGL_SUCCESS = 0x3000, EGL_NOT_INITIALIZED = 0x3001, EGL_BAD_ALLOC = 0x3003,
+  EGL_BAD_NATIVE_WINDOW = 0x300B, EGL_BAD_SURFACE = 0x300D, EGL_ALPHA_SIZE = 0x3021, EGL_RED_SIZE = 0x3024,
+  EGL_NATIVE_VISUAL_ID = 0x302E, EGL_NONE = 0x3038, EGL_HEIGHT = 0x3056, EGL_WIDTH = 0x3057, EGL_DRAW = 0x3059,
+  EGL_READ = 0x305A, EGL_CONTEXT_PRIORITY_LEVEL_IMG = 0x3100, EGL_RECORDABLE_ANDROID = 0x3142,
+  EGL_FRAMEBUFFER_TARGET_ANDROID = 0x3147, EGL_PLATFORM_ANGLE_ANGLE = 0x3202, EGL_PLATFORM_ANGLE_TYPE_ANGLE = 0x3203,
+  EGL_PLATFORM_ANGLE_TYPE_METAL_ANGLE = 0x3489,
+};
+enum {
+  GL_PACK_ROW_LENGTH = 0x0D02, GL_PACK_SKIP_ROWS = 0x0D03, GL_PACK_SKIP_PIXELS = 0x0D04, GL_PACK_ALIGNMENT = 0x0D05,
+  GL_UNSIGNED_BYTE = 0x1401, GL_RGBA = 0x1908, GL_EXTENSIONS = 0x1F03, GL_VERSION = 0x1F02, GL_BGRA_EXT = 0x80E1,
+  GL_PIXEL_PACK_BUFFER = 0x88EB, GL_PIXEL_PACK_BUFFER_BINDING = 0x88ED, GL_FRAMEBUFFER_BINDING = 0x8CA6, GL_READ_FRAMEBUFFER = 0x8CA8,
+  GL_READ_FRAMEBUFFER_BINDING = 0x8CAA, GL_FRAMEBUFFER = 0x8D40,
+};
+// <android/native_window.h>
+enum { WINDOW_FORMAT_RGBA_8888 = 1, WINDOW_FORMAT_RGBX_8888 = 2, WINDOW_FORMAT_RGB_565 = 4 };
+typedef struct {
+  int32_t width, height, stride, format;
+  void *bits;
+  uint32_t reserved[6];
+} WindowBuffer;  // ANativeWindow_Buffer
+
+// ---------------------------------------------------------------- Java (dev.apksim.NativeWindows)
+static JavaVM *vm;
+static jclass helper;
+static jmethodID m_dir, m_open, m_size, m_format, m_post, m_close, m_bgra, m_surface;
+
+void nativegl_init(void *jenv) {
+  JNIEnv *env = jenv;
+  if (helper) return;
+  (*env)->GetJavaVM(env, &vm);
+  jclass c = (*env)->FindClass(env, "dev/apksim/NativeWindows");
+  if (!c) {
+    (*env)->ExceptionClear(env);
+    fprintf(stderr, "[apksim] no dev.apksim.NativeWindows: native EGL and ANativeWindow_* are missing imports\n");
+    return;
+  }
+  m_dir = (*env)->GetStaticMethodID(env, c, "glesDir", "()Ljava/lang/String;");
+  m_open = !m_dir ? NULL : (*env)->GetStaticMethodID(env, c, "open", "(Landroid/view/Surface;)Ljava/lang/Object;");
+  m_size = !m_open ? NULL : (*env)->GetStaticMethodID(env, c, "size", "(Ljava/lang/Object;)J");
+  m_format = !m_size ? NULL : (*env)->GetStaticMethodID(env, c, "format", "(Ljava/lang/Object;)I");
+  m_post = !m_format ? NULL : (*env)->GetStaticMethodID(env, c, "post", "(Ljava/lang/Object;Ljava/nio/ByteBuffer;II)J");
+  m_close = !m_post ? NULL : (*env)->GetStaticMethodID(env, c, "close", "(Ljava/lang/Object;)V");
+  m_bgra = !m_close ? NULL : (*env)->GetStaticMethodID(env, c, "bgra", "()Z");
+  m_surface = !m_bgra ? NULL : (*env)->GetStaticMethodID(env, c, "surface", "(Ljava/lang/Object;)Landroid/view/Surface;");
+  if ((*env)->ExceptionCheck(env)) {
+    (*env)->ExceptionDescribe(env);
+    return;
+  }
+  helper = (*env)->NewGlobalRef(env, c);
+}
+
+// A Java exception from a call of ours is reported and cleared: native code calling the NDK does not expect one.
+static int threw(JNIEnv *env, const char *fn) {
+  if (!(*env)->ExceptionCheck(env)) return 0;
+  fprintf(stderr, "[apksim] %s: ", fn);
+  (*env)->ExceptionDescribe(env);
+  return 1;
+}
+
+// A thread the JVM never saw (an engine's raster thread) is attached at its first call and detached when it ends.
+static pthread_key_t attached_key;
+static pthread_once_t attached_once = PTHREAD_ONCE_INIT;
+static void detach_thread(void *unused) {
+  (void)unused;
+  (*vm)->DetachCurrentThread(vm);
+}
+static void make_key(void) { pthread_key_create(&attached_key, detach_thread); }
+
+static JNIEnv *env_for_call(void) {
+  JNIEnv *env = NULL;
+  if (!vm || !helper) return NULL;
+  if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) == JNI_OK) return env;
+  pthread_once(&attached_once, make_key);
+  if ((*vm)->AttachCurrentThreadAsDaemon(vm, (void **)&env, NULL) != JNI_OK) return NULL;
+  pthread_setspecific(attached_key, (void *)1);
+  return env;
+}
+
+// ---------------------------------------------------------------- the library
+static char angle_dir[1024], problem[700];
+static pthread_once_t dir_once = PTHREAD_ONCE_INIT;
+#define GET_ONE "install the Android SDK's emulator, which has ANGLE, or set APKSIM_GLES_DIR to a folder with ANGLE's libEGL.dylib and libGLESv2.dylib"
+static void find_dir(void) {
+  JNIEnv *env = env_for_call();
+  strlcpy(problem, "no GLES library was found: " GET_ONE, sizeof problem);
+  if (!env) return;
+  jstring dir = (*env)->CallStaticObjectMethodA(env, helper, m_dir, NULL);
+  if (threw(env, "native EGL") || !dir) return;
+  const char *chars = (*env)->GetStringUTFChars(env, dir, NULL);
+  if (chars) {
+    strlcpy(angle_dir, chars, sizeof angle_dir);
+    if (!chars[0]) strlcpy(problem, "--gles off turns native code's GLES off too", sizeof problem);
+    (*env)->ReleaseStringUTFChars(env, dir, chars);
+  }
+  (*env)->DeleteLocalRef(env, dir);
+}
+
+// Asked at the load of a library that imports GL or EGL, before anything is loaded.
+int nativegl_available(void) {
+  if (!helper) return 0;
+  pthread_once(&dir_once, find_dir);
+  return angle_dir[0] != 0;
+}
+const char *nativegl_problem(void) { return problem; }
+
+static _Atomic int loaded;  // 1 once `real` is filled
+static struct {
+  EGLDisplay (*GetPlatformDisplayEXT)(int, void *, const EGLint *);
+  EGLDisplay (*GetDisplay)(void *);
+  EGLBoolean (*ChooseConfig)(EGLDisplay, const EGLint *, EGLConfig *, EGLint, EGLint *);
+  EGLBoolean (*GetConfigAttrib)(EGLDisplay, EGLConfig, EGLint, EGLint *);
+  EGLSurface (*CreatePbufferSurface)(EGLDisplay, EGLConfig, const EGLint *);
+  EGLBoolean (*DestroySurface)(EGLDisplay, EGLSurface);
+  EGLBoolean (*QuerySurface)(EGLDisplay, EGLSurface, EGLint, EGLint *);
+  EGLBoolean (*SurfaceAttrib)(EGLDisplay, EGLSurface, EGLint, EGLint);
+  EGLBoolean (*MakeCurrent)(EGLDisplay, EGLSurface, EGLSurface, EGLContext);
+  EGLBoolean (*ReleaseThread)(void);
+  EGLSurface (*GetCurrentSurface)(EGLint);
+  EGLContext (*GetCurrentContext)(void);
+  EGLBoolean (*SwapBuffers)(EGLDisplay, EGLSurface);
+  EGLint (*GetError)(void);
+  void *(*GetProcAddress)(const char *);
+  EGLContext (*CreateContext)(EGLDisplay, EGLConfig, EGLContext, const EGLint *);
+  EGLBoolean (*CopyBuffers)(EGLDisplay, EGLSurface, void *);
+  EGLBoolean (*BindTexImage)(EGLDisplay, EGLSurface, EGLint);
+  EGLBoolean (*ReleaseTexImage)(EGLDisplay, EGLSurface, EGLint);
+  const unsigned char *(*glGetString)(unsigned);
+  void (*glGetIntegerv)(unsigned, int *);
+  void (*glBindFramebuffer)(unsigned, unsigned);
+  void (*glBindBuffer)(unsigned, unsigned);
+  void (*glPixelStorei)(unsigned, int);
+  void (*glReadPixels)(int, int, int, int, unsigned, unsigned, void *);
+} real;
+
+static pthread_once_t load_once = PTHREAD_ONCE_INIT;
+static void load_library(void) {
+  if (!nativegl_available()) return;
+  char path[1100];
+  snprintf(path, sizeof path, "%s/libEGL.dylib", angle_dir);
+  void *egl = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+  snprintf(path, sizeof path, "%s/libGLESv2.dylib", angle_dir);
+  void *gles = egl ? dlopen(path, RTLD_NOW | RTLD_LOCAL) : NULL;
+  const char *why = gles ? NULL : dlerror();
+#define EGL(name) real.name = dlsym(egl, "egl" #name)
+#define GL(name) real.name = dlsym(gles, #name)
+  if (gles) {
+    EGL(GetPlatformDisplayEXT); EGL(GetDisplay); EGL(ChooseConfig); EGL(GetConfigAttrib); EGL(CreatePbufferSurface);
+    EGL(DestroySurface); EGL(QuerySurface); EGL(SurfaceAttrib); EGL(MakeCurrent); EGL(ReleaseThread);
+    EGL(GetCurrentSurface); EGL(GetCurrentContext); EGL(SwapBuffers); EGL(GetError); EGL(GetProcAddress);
+    EGL(CreateContext); EGL(CopyBuffers); EGL(BindTexImage); EGL(ReleaseTexImage);
+    GL(glGetString); GL(glGetIntegerv); GL(glBindFramebuffer); GL(glBindBuffer); GL(glPixelStorei); GL(glReadPixels);
+    void **all = (void **)&real;
+    for (size_t i = 1; i < sizeof real / sizeof(void *); i++) {  // all but eglGetPlatformDisplayEXT, an extension
+      if (!all[i]) why = "it lacks a function this needs";
+    }
+  }
+#undef EGL
+#undef GL
+  if (why) {
+    snprintf(problem, sizeof problem, "the GLES library in %s cannot be loaded (%.300s): " GET_ONE, angle_dir, why);
+    fprintf(stderr, "[apksim] native EGL: %s\n", problem);
+    return;
+  }
+  fprintf(stderr, "[apksim] native EGL: %s\n", angle_dir);
+  gles_library(real.GetProcAddress);
+  atomic_store(&loaded, 1);
+}
+
+int nativegl_load(void) {
+  if (!helper) return 0;
+  pthread_once(&load_once, load_library);
+  return atomic_load(&loaded);
+}
+
+int nativegl_current(void) { return atomic_load(&loaded) && real.GetCurrentContext(); }
+
+// The names the NDK has that ANGLE does not (its eglGetProcAddress gives NULL for them; the emulator 37.1.11's): an import
+// of one is a missing one. scripts/so-imports.py reads this list: native code gets every other GL and EGL name.
+static const char *const lacking[] = {
+    "eglCreateStreamFromFileDescriptorKHR", "eglCreateStreamProducerSurfaceKHR", "eglGetStreamFileDescriptorKHR",
+    "eglGetSystemTimeFrequencyNV", "eglGetSystemTimeNV", "eglQueryStreamTimeKHR", "glAlphaFuncxOES",
+    "glBeginPerfMonitorAMD", "glBlendEquationOES", "glBlendEquationSeparateOES", "glBlendFuncSeparateOES",
+    "glClearColorxOES", "glClearDepthfOES", "glClearDepthxOES", "glClipPlanefIMG", "glClipPlanefOES",
+    "glClipPlanexIMG", "glClipPlanexOES", "glColor4xOES", "glColorPointerBounds", "glCoverageMaskNV",
+    "glCoverageOperationNV", "glDeletePerfMonitorsAMD", "glDepthRangefOES", "glDepthRangexOES",
+    "glDisableDriverControlQCOM", "glEnableDriverControlQCOM", "glEndPerfMonitorAMD", "glEndTilingQCOM",
+    "glExtGetBufferPointervQCOM", "glExtGetBuffersQCOM", "glExtGetFramebuffersQCOM",
+    "glExtGetProgramBinarySourceQCOM", "glExtGetProgramsQCOM", "glExtGetRenderbuffersQCOM", "glExtGetShadersQCOM",
+    "glExtGetTexLevelParameterivQCOM", "glExtGetTexSubImageQCOM", "glExtGetTexturesQCOM", "glExtIsProgramBinaryQCOM",
+    "glExtTexObjectStateOverrideiQCOM", "glFogxOES", "glFogxvOES", "glFramebufferTexture2DMultisampleIMG",
+    "glFramebufferTextureMultisampleMultiviewOVR", "glFrustumfOES", "glFrustumxOES", "glGenPerfMonitorsAMD",
+    "glGetClipPlanefOES", "glGetClipPlanexOES", "glGetDriverControlStringQCOM", "glGetDriverControlsQCOM",
+    "glGetFixedvOES", "glGetLightxvOES", "glGetMaterialxvOES", "glGetPerfMonitorCounterDataAMD",
+    "glGetPerfMonitorCounterInfoAMD", "glGetPerfMonitorCounterStringAMD", "glGetPerfMonitorCountersAMD",
+    "glGetPerfMonitorGroupStringAMD", "glGetPerfMonitorGroupsAMD", "glGetTexEnvxvOES", "glGetTexParameterxvOES",
+    "glLightModelxOES", "glLightModelxvOES", "glLightxOES", "glLightxvOES", "glLineWidthxOES", "glLoadMatrixxOES",
+    "glMaterialxOES", "glMaterialxvOES", "glMatrixIndexPointerOESBounds", "glMultMatrixxOES", "glMultiDrawArraysEXT",
+    "glMultiDrawElementsEXT", "glMultiTexCoord4xOES", "glNormal3xOES", "glNormalPointerBounds", "glOrthofOES",
+    "glOrthoxOES", "glPointParameterxOES", "glPointParameterxvOES", "glPointSizePointerOESBounds", "glPointSizexOES",
+    "glPolygonOffsetxOES", "glRenderbufferStorageMultisampleIMG", "glRotatexOES", "glSampleCoveragexOES",
+    "glScalexOES", "glSelectPerfMonitorCountersAMD", "glStartTilingQCOM", "glTexCoordPointerBounds", "glTexEnvxOES",
+    "glTexEnvxvOES", "glTexParameterxOES", "glTexParameterxvOES", "glTranslatexOES", "glVertexPointerBounds",
+    "glWeightPointerOESBounds",
+};
+
+int nativegl_binds(const char *name) {
+  if (!is_gl(name) && !is_egl(name)) return 0;
+  for (size_t i = 0; i < sizeof lacking / sizeof lacking[0]; i++) {
+    if (!strcmp(name, lacking[i])) return 0;
+  }
+  return nativegl_available();
+}
+
+// [call] with the library's lock.
+#define LOCKED(call) ({ gles_lock(); __typeof__(call) result_ = (call); gles_unlock(); result_; })
+
+// ---------------------------------------------------------------- windows
+typedef struct Window {
+  struct Window *next;
+  _Atomic int refs;
+  jobject java;  // global reference to the NativeWindows.Window
+  int format;  // WINDOW_FORMAT_*, as the Surface's view has it or setBuffersGeometry set it
+  int fixed_w, fixed_h;  // setBuffersGeometry's size, 0: the window's own
+  // ANativeWindow_lock's buffer, in the app's byte order, and what is posted of it (the Bitmap's order).
+  uint8_t *bits, *posted;
+  int bits_w, bits_h, bits_format, locked;
+  jobject posted_buffer;  // global reference to a direct ByteBuffer over `posted`
+} Window;  // ANativeWindow
+
+typedef struct WinSurface {
+  struct WinSurface *next;
+  int refs;  // under `lock`: one while it is in the list, one for each call that uses it
+  EGLDisplay display;
+  EGLConfig config;
+  EGLSurface pbuffer;
+  Window *window;  // a reference of ours
+  int w, h;
+  uint8_t *pixels;  // the frame read back, top row first
+  uint8_t *row;     // one row, for turning it over
+  jobject buffer;   // global reference to a direct ByteBuffer over `pixels`
+  int buffer_w, buffer_h;
+  EGLContext checked;  // the context `es3` and `bgra_read` were read for
+  int es3, bgra_read;
+  int interval;  // eglSwapInterval: 0 does not wait for the display
+  uint64_t pace_ns, last_swap;
+} WinSurface;
+
+static Window *windows;
+static WinSurface *surfaces;
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static int bitmap_bgra = -1;  // whether a Bitmap's bytes run B, G, R, A here (NativeWindows.bgra)
+
+static Window *window_find(void *p) {
+  pthread_mutex_lock(&lock);
+  Window *w = windows;
+  while (w && w != p) w = w->next;
+  pthread_mutex_unlock(&lock);
+  return w;
+}
+
+// The window surface [s] is, for this call to use until surface_done, or NULL: the library's own surface, or none.
+static WinSurface *surface_use(EGLSurface s) {
+  if (!s) return NULL;
+  pthread_mutex_lock(&lock);
+  WinSurface *ws = surfaces;
+  while (ws && ws != s) ws = ws->next;
+  if (ws) ws->refs++;
+  pthread_mutex_unlock(&lock);
+  return ws;
+}
+
+// The library's surface for one of the app's: a window surface's pbuffer.
+static EGLSurface inner(EGLSurface s) {
+  pthread_mutex_lock(&lock);
+  WinSurface *ws = s ? surfaces : NULL;
+  while (ws && ws != s) ws = ws->next;
+  EGLSurface r = ws ? ws->pbuffer : s;
+  pthread_mutex_unlock(&lock);
+  return r;
+}
+
+static int bgra(JNIEnv *env) {
+  if (bitmap_bgra < 0) {
+    int b = (*env)->CallStaticBooleanMethodA(env, helper, m_bgra, NULL) ? 1 : 0;
+    if (!threw(env, "native EGL")) bitmap_bgra = b;
+  }
+  return bitmap_bgra == 1;
+}
+
+// The window's size as its view has it now, or setBuffersGeometry's.
+static void window_size(Window *w, int *width, int *height) {
+  *width = *height = 0;
+  JNIEnv *env = env_for_call();
+  if (env) {
+    jvalue a[1] = {{.l = w->java}};
+    jlong size = (*env)->CallStaticLongMethodA(env, helper, m_size, a);
+    if (!threw(env, "ANativeWindow")) {
+      *width = (int)(size >> 32);
+      *height = (int)(size & 0xffffffff);
+    }
+  }
+  if (w->fixed_w > 0 && w->fixed_h > 0) {
+    *width = w->fixed_w;
+    *height = w->fixed_h;
+  }
+}
+
+// Hands [w] x [h] pixels in a Bitmap's byte order to the view; the display's frame time in ns, 0 when nothing waits
+// for one (a test run, a Surface no view shows).
+static uint64_t post(JNIEnv *env, Window *w, jobject buffer, int width, int height) {
+  jvalue a[4] = {{.l = w->java}, {.l = buffer}, {.i = width}, {.i = height}};
+  jlong pace = (*env)->CallStaticLongMethodA(env, helper, m_post, a);
+  return threw(env, "ANativeWindow") || pace < 0 ? 0 : (uint64_t)pace;
+}
+
+static Window *w_from_surface(JNIEnv *env, jobject surface) {
+  if (!env || !surface || !helper) return NULL;
+  jvalue a[1] = {{.l = surface}};
+  jobject java = (*env)->CallStaticObjectMethodA(env, helper, m_open, a);
+  if (threw(env, "ANativeWindow_fromSurface") || !java) return NULL;
+  Window *w = calloc(1, sizeof *w);
+  if (w) w->java = (*env)->NewGlobalRef(env, java);
+  if (!w || !w->java) {
+    (*env)->DeleteLocalRef(env, java);
+    free(w);
+    return NULL;
+  }
+  jvalue f[1] = {{.l = w->java}};
+  w->format = (*env)->CallStaticIntMethodA(env, helper, m_format, f);
+  if (threw(env, "ANativeWindow_fromSurface") || !w->format) w->format = WINDOW_FORMAT_RGBA_8888;
+  (*env)->DeleteLocalRef(env, java);
+  atomic_store(&w->refs, 1);
+  pthread_mutex_lock(&lock);
+  w->next = windows;
+  windows = w;
+  pthread_mutex_unlock(&lock);
+  return w;
+}
+
+static void w_acquire(Window *w) {
+  if (window_find(w)) atomic_fetch_add(&w->refs, 1);
+}
+
+static void w_release(Window *w) {
+  if (!window_find(w) || atomic_fetch_sub(&w->refs, 1) != 1) return;
+  pthread_mutex_lock(&lock);
+  for (Window **l = &windows; *l; l = &(*l)->next) {
+    if (*l == w) {
+      *l = w->next;
+      break;
+    }
+  }
+  pthread_mutex_unlock(&lock);
+  JNIEnv *env = env_for_call();
+  if (env) {
+    jvalue a[1] = {{.l = w->java}};
+    (*env)->CallStaticVoidMethodA(env, helper, m_close, a);
+    threw(env, "ANativeWindow_release");
+    if (w->posted_buffer) (*env)->DeleteGlobalRef(env, w->posted_buffer);
+    (*env)->DeleteGlobalRef(env, w->java);
+  }
+  free(w->bits);
+  free(w->posted);
+  free(w);
+}
+
+static int32_t w_width(Window *w) {
+  int width, height;
+  if (!window_find(w)) return -EINVAL;
+  window_size(w, &width, &height);
+  return width;
+}
+
+static int32_t w_height(Window *w) {
+  int width, height;
+  if (!window_find(w)) return -EINVAL;
+  window_size(w, &width, &height);
+  return height;
+}
+
+static int32_t w_format(Window *w) { return window_find(w) ? w->format : -EINVAL; }
+
+static int32_t w_set_geometry(Window *w, int32_t width, int32_t height, int32_t format) {
+  if (!window_find(w) || width < 0 || height < 0) return -EINVAL;
+  // Both or neither, as libnativewindow: a size of 0 is the window's own again.
+  w->fixed_w = width && height ? width : 0;
+  w->fixed_h = width && height ? height : 0;
+  if (format == WINDOW_FORMAT_RGBA_8888 || format == WINDOW_FORMAT_RGBX_8888 || format == WINDOW_FORMAT_RGB_565) w->format = format;
+  return 0;
+}
+
+static int32_t w_lock(Window *w, WindowBuffer *out, void *dirty) {
+  if (!window_find(w) || !out || w->locked) return -EINVAL;
+  int width, height;
+  window_size(w, &width, &height);
+  if (width <= 0 || height <= 0 || width > 16384 || height > 16384) return -EINVAL;
+  int bpp = w->format == WINDOW_FORMAT_RGB_565 ? 2 : 4;
+  if (!w->bits || w->bits_w != width || w->bits_h != height || w->bits_format != w->format) {
+    // A new size or format starts from black: a device's first buffer of a size has nothing of the last frame either.
+    uint8_t *bits = calloc((size_t)width * height, bpp);
+    uint8_t *posted = malloc((size_t)width * height * 4);
+    if (!bits || !posted) {
+      free(bits);
+      free(posted);
+      return -ENOMEM;
+    }
+    JNIEnv *env = env_for_call();
+    if (env && w->posted_buffer) (*env)->DeleteGlobalRef(env, w->posted_buffer);
+    w->posted_buffer = NULL;
+    free(w->bits);
+    free(w->posted);
+    w->bits = bits;
+    w->posted = posted;
+    w->bits_w = width;
+    w->bits_h = height;
+    w->bits_format = w->format;
+  }
+  w->locked = 1;
+  out->width = width;
+  out->height = height;
+  out->stride = width;
+  out->format = w->format;
+  out->bits = w->bits;
+  if (dirty) {  // ARect: the whole buffer is redrawn
+    int32_t *r = dirty;
+    r[0] = r[1] = 0;
+    r[2] = width;
+    r[3] = height;
+  }
+  return 0;
+}
+
+static int32_t w_unlock_and_post(Window *w) {
+  if (!window_find(w) || !w->locked) return -EINVAL;
+  w->locked = 0;
+  JNIEnv *env = env_for_call();
+  if (!env) return -EINVAL;
+  size_t n = (size_t)w->bits_w * w->bits_h;
+  int swap = bgra(env);
+  if (w->bits_format == WINDOW_FORMAT_RGB_565) {
+    const uint16_t *s = (const uint16_t *)w->bits;
+    for (size_t i = 0; i < n; i++) {
+      unsigned r = s[i] >> 11, g = (s[i] >> 5) & 63, b = s[i] & 31;
+      r = r << 3 | r >> 2;
+      g = g << 2 | g >> 4;
+      b = b << 3 | b >> 2;
+      uint8_t *d = w->posted + i * 4;
+      d[0] = swap ? b : r;
+      d[1] = g;
+      d[2] = swap ? r : b;
+      d[3] = 255;
+    }
+  } else if (swap) {
+    const uint32_t *s = (const uint32_t *)w->bits;
+    uint32_t *d = (uint32_t *)w->posted;
+    for (size_t i = 0; i < n; i++) d[i] = (s[i] & 0xff00ff00u) | ((s[i] >> 16) & 0xff) | ((s[i] & 0xff) << 16);
+  } else {
+    memcpy(w->posted, w->bits, n * 4);
+  }
+  if (!w->posted_buffer) {
+    jobject local = (*env)->NewDirectByteBuffer(env, w->posted, (jlong)(n * 4));
+    if (local) w->posted_buffer = (*env)->NewGlobalRef(env, local);
+    if (local) (*env)->DeleteLocalRef(env, local);
+    if (threw(env, "ANativeWindow_unlockAndPost") || !w->posted_buffer) return -ENOMEM;
+  }
+  post(env, w, w->posted_buffer, w->bits_w, w->bits_h);
+  return 0;
+}
+
+static jobject w_to_surface(JNIEnv *env, Window *w) {
+  if (!env || !window_find(w)) return NULL;
+  jvalue a[1] = {{.l = w->java}};
+  jobject surface = (*env)->CallStaticObjectMethodA(env, helper, m_surface, a);
+  return threw(env, "ANativeWindow_toSurface") ? NULL : surface;
+}
+
+static int32_t w_ok(void) { return 0; }
+static int32_t w_data_space(Window *w) { return window_find(w) ? 0 /* ADATASPACE_UNKNOWN */ : -EINVAL; }
+static void w_nothing(void) {}
+
+// ---------------------------------------------------------------- EGL
+// An error of ours, for the eglGetError after a call that failed here and not in the library.
+static __thread EGLint pending;
+static EGLBoolean fail(EGLint error) {
+  pending = error;
+  return EGL_FALSE;
+}
+
+// What each EGL call here starts with: the library is there, and an error of ours that nobody asked about is over.
+static int ready(void) {
+  pending = 0;
+  return nativegl_load() || fail(EGL_NOT_INITIALIZED);
+}
+
+static EGLint e_get_error(void) {
+  if (pending) {
+    EGLint e = pending;
+    pending = 0;
+    return e;
+  }
+  return nativegl_load() ? real.GetError() : EGL_NOT_INITIALIZED;
+}
+
+// Android has one display. The library's default one on a Mac is desktop OpenGL (rendering.md "GLES"): its Metal one.
+static EGLDisplay e_get_display(void *native) {
+  if (native || !nativegl_load()) return NULL;
+  if (real.GetPlatformDisplayEXT) {
+    static const EGLint metal[] = {EGL_PLATFORM_ANGLE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_TYPE_METAL_ANGLE, EGL_NONE};
+    EGLDisplay d = LOCKED(real.GetPlatformDisplayEXT(EGL_PLATFORM_ANGLE_ANGLE, NULL, metal));
+    if (d) return d;
+  }
+  return LOCKED(real.GetDisplay(NULL));
+}
+
+static EGLDisplay e_get_platform_display(unsigned platform, void *native, const void *attributes) {
+  (void)platform;
+  (void)attributes;
+  return e_get_display(native);
+}
+
+// The display is the process's: Java's EGL14 and every library share it, and the library's terminate would take their
+// contexts with it. A device counts its users.
+static EGLBoolean e_terminate(EGLDisplay display) {
+  (void)display;
+  return EGL_TRUE;
+}
+
+// Attributes without those [drop] names, in [out] (room for [n] ints).
+static const EGLint *without(const EGLint *in, const EGLint *drop, EGLint *out, size_t n) {
+  if (!in) return NULL;
+  size_t o = 0;
+  for (size_t i = 0; in[i] != EGL_NONE && o + 3 <= n; i += 2) {
+    int dropped = 0;
+    for (const EGLint *d = drop; *d != EGL_NONE; d++) dropped |= in[i] == *d;
+    if (!dropped) {
+      out[o++] = in[i];
+      out[o++] = in[i + 1];
+    }
+  }
+  out[o] = EGL_NONE;
+  return out;
+}
+
+// A window surface is a pbuffer, and the library's configs draw into both. Android's own attributes are not the
+// library's to match: every config here can be recorded and is a framebuffer target.
+static EGLBoolean e_choose_config(EGLDisplay display, const EGLint *attributes, EGLConfig *configs, EGLint size, EGLint *count) {
+  if (!ready()) return EGL_FALSE;
+  static const EGLint android[] = {EGL_RECORDABLE_ANDROID, EGL_FRAMEBUFFER_TARGET_ANDROID, EGL_NONE};
+  EGLint copy[129];
+  return LOCKED(real.ChooseConfig(display, without(attributes, android, copy, 129), configs, size, count));
+}
+
+static EGLBoolean e_get_config_attrib(EGLDisplay display, EGLConfig config, EGLint attribute, EGLint *value) {
+  if (!ready()) return EGL_FALSE;
+  if (attribute == EGL_RECORDABLE_ANDROID || attribute == EGL_FRAMEBUFFER_TARGET_ANDROID) {
+    EGLint red;
+    if (!LOCKED(real.GetConfigAttrib(display, config, EGL_RED_SIZE, &red))) return EGL_FALSE;
+    if (value) *value = 1;
+    return EGL_TRUE;
+  }
+  if (attribute == EGL_NATIVE_VISUAL_ID) {
+    // The window format of the config's buffers, which apps hand to ANativeWindow_setBuffersGeometry.
+    EGLint red = 0, alpha = 0;
+    if (!LOCKED(real.GetConfigAttrib(display, config, EGL_RED_SIZE, &red) && real.GetConfigAttrib(display, config, EGL_ALPHA_SIZE, &alpha))) return EGL_FALSE;
+    if (value) *value = red == 5 ? WINDOW_FORMAT_RGB_565 : alpha ? WINDOW_FORMAT_RGBA_8888 : WINDOW_FORMAT_RGBX_8888;
+    return EGL_TRUE;
+  }
+  return LOCKED(real.GetConfigAttrib(display, config, attribute, value));
+}
+
+static EGLContext e_create_context(EGLDisplay display, EGLConfig config, EGLContext share, const EGLint *attributes) {
+  if (!ready()) return NULL;
+  static const EGLint android[] = {EGL_CONTEXT_PRIORITY_LEVEL_IMG, EGL_NONE};
+  EGLint copy[65];
+  return LOCKED(real.CreateContext(display, config, share, without(attributes, android, copy, 65)));
+}
+
+static EGLSurface pbuffer(EGLDisplay display, EGLConfig config, int w, int h) {
+  const EGLint size[] = {EGL_WIDTH, w, EGL_HEIGHT, h, EGL_NONE};
+  return real.CreatePbufferSurface(display, config, size);
+}
+
+static EGLSurface e_create_window_surface(EGLDisplay display, EGLConfig config, void *native, const EGLint *attributes) {
+  (void)attributes;  // EGL_RENDER_BUFFER, a colour space: the pbuffer has a back buffer in sRGB
+  if (!ready()) return NULL;
+  Window *w = window_find(native);
+  if (!w) return fail(EGL_BAD_NATIVE_WINDOW), NULL;
+  int width, height;
+  window_size(w, &width, &height);
+  if (width <= 0 || height <= 0) return fail(EGL_BAD_NATIVE_WINDOW), NULL;
+  WinSurface *ws = calloc(1, sizeof *ws);
+  if (!ws) return fail(EGL_BAD_ALLOC), NULL;
+  ws->pbuffer = LOCKED(pbuffer(display, config, width, height));
+  if (!ws->pbuffer) {  // the library's error stands
+    free(ws);
+    return NULL;
+  }
+  ws->display = display;
+  ws->config = config;
+  ws->window = w;
+  ws->w = width;
+  ws->h = height;
+  ws->interval = 1;
+  ws->refs = 1;
+  atomic_fetch_add(&w->refs, 1);
+  pthread_mutex_lock(&lock);
+  ws->next = surfaces;
+  surfaces = ws;
+  pthread_mutex_unlock(&lock);
+  return ws;
+}
+
+static EGLSurface e_create_platform_window_surface(EGLDisplay display, EGLConfig config, void *native, const void *attributes) {
+  (void)attributes;
+  return e_create_window_surface(display, config, native, NULL);
+}
+
+static void surface_buffers_free(JNIEnv *env, WinSurface *ws) {
+  if (env && ws->buffer) (*env)->DeleteGlobalRef(env, ws->buffer);
+  ws->buffer = NULL;
+  free(ws->pixels);
+  free(ws->row);
+  ws->pixels = ws->row = NULL;
+  ws->buffer_w = ws->buffer_h = 0;
+}
+
+static void surface_done(WinSurface *ws) {
+  pthread_mutex_lock(&lock);
+  int left = --ws->refs;
+  pthread_mutex_unlock(&lock);
+  if (left) return;
+  surface_buffers_free(env_for_call(), ws);
+  w_release(ws->window);
+  free(ws);
+}
+
+static EGLBoolean e_destroy_surface(EGLDisplay display, EGLSurface surface) {
+  if (!ready()) return EGL_FALSE;
+  pthread_mutex_lock(&lock);
+  WinSurface **l = &surfaces;
+  while (*l && *l != surface) l = &(*l)->next;
+  WinSurface *ws = surface ? *l : NULL;
+  if (ws) *l = ws->next;
+  pthread_mutex_unlock(&lock);
+  // The library keeps a surface that is current somewhere until it is not. What is ours goes when no call uses it.
+  EGLBoolean r = LOCKED(real.DestroySurface(display, ws ? ws->pbuffer : surface));
+  if (ws) surface_done(ws);
+  return r;
+}
+
+static EGLBoolean e_query_surface(EGLDisplay display, EGLSurface surface, EGLint attribute, EGLint *value) {
+  if (!ready()) return EGL_FALSE;
+  WinSurface *ws = surface_use(surface);
+  EGLBoolean r = EGL_TRUE;
+  // The size is the window's: the library says 0 for a pbuffer nothing has drawn into yet.
+  if (ws && (attribute == EGL_WIDTH || attribute == EGL_HEIGHT)) {
+    if (value) *value = attribute == EGL_WIDTH ? ws->w : ws->h;
+  } else {
+    r = LOCKED(real.QuerySurface(display, ws ? ws->pbuffer : surface, attribute, value));
+  }
+  if (ws) surface_done(ws);
+  return r;
+}
+
+static EGLBoolean e_surface_attrib(EGLDisplay display, EGLSurface surface, EGLint attribute, EGLint value) {
+  return ready() ? LOCKED(real.SurfaceAttrib(display, inner(surface), attribute, value)) : EGL_FALSE;
+}
+
+static EGLBoolean e_bind_tex_image(EGLDisplay display, EGLSurface surface, EGLint buffer) {
+  return ready() ? LOCKED(real.BindTexImage(display, inner(surface), buffer)) : EGL_FALSE;
+}
+
+static EGLBoolean e_release_tex_image(EGLDisplay display, EGLSurface surface, EGLint buffer) {
+  return ready() ? LOCKED(real.ReleaseTexImage(display, inner(surface), buffer)) : EGL_FALSE;
+}
+
+static EGLBoolean e_copy_buffers(EGLDisplay display, EGLSurface surface, void *target) {
+  return ready() ? LOCKED(real.CopyBuffers(display, inner(surface), target)) : EGL_FALSE;
+}
+
+static EGLBoolean e_make_current(EGLDisplay display, EGLSurface draw, EGLSurface read, EGLContext context) {
+  if (!ready()) return EGL_FALSE;
+  EGLBoolean r = LOCKED(real.MakeCurrent(display, inner(draw), inner(read), context));
+  if (r) gles_set_current(context ? real.glGetString : NULL);
+  return r;
+}
+
+static EGLBoolean e_release_thread(void) {
+  if (!atomic_load(&loaded)) return EGL_TRUE;
+  EGLBoolean r = LOCKED(real.ReleaseThread());
+  if (!real.GetCurrentContext()) gles_set_current(NULL);
+  return r;
+}
+
+static EGLSurface e_get_current_surface(EGLint which) {
+  if (!gles_current() || !nativegl_load()) return NULL;
+  EGLSurface s = real.GetCurrentSurface(which);
+  if (!s) return NULL;
+  pthread_mutex_lock(&lock);
+  WinSurface *ws = surfaces;
+  while (ws && ws->pbuffer != s) ws = ws->next;
+  pthread_mutex_unlock(&lock);
+  return ws ? (EGLSurface)ws : s;
+}
+
+// Asks for no library: code calls it to see whether it may use GL at all.
+static EGLContext e_get_current_context(void) { return gles_current() && nativegl_load() ? real.GetCurrentContext() : NULL; }
+
+static uint64_t now_ns(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
+}
+
+// Waits until the display takes another frame, as a device's eglSwapBuffers does when its buffers are all queued: a
+// loop that draws and swaps would otherwise keep a core busy (ShadowSimEGL14.awaitDisplay does the same for Java's).
+static void await_display(WinSurface *ws) {
+  if (!ws->pace_ns || !ws->interval) return;
+  uint64_t due = ws->last_swap + ws->pace_ns, now = now_ns();
+  while (now < due) {
+    struct timespec wait = {(time_t)((due - now) / 1000000000u), (long)((due - now) % 1000000000u)};
+    nanosleep(&wait, NULL);
+    now = now_ns();
+  }
+  // The grid goes on where it was unless the frame was late, so that a wakeup's jitter does not add up.
+  ws->last_swap = now - due > 4000000u ? now : due;
+}
+
+// Reads the pbuffer into ws->pixels, top row first, in a Bitmap's byte order, leaving the context's state as it was.
+static int read_frame(JNIEnv *env, WinSurface *ws) {
+  size_t stride = (size_t)ws->w * 4;
+  if (!ws->pixels || ws->buffer_w != ws->w || ws->buffer_h != ws->h) {
+    surface_buffers_free(env, ws);
+    ws->pixels = malloc(stride * ws->h);
+    ws->row = malloc(stride);
+    if (!ws->pixels || !ws->row) return 0;
+    jobject local = (*env)->NewDirectByteBuffer(env, ws->pixels, (jlong)(stride * ws->h));
+    if (local) ws->buffer = (*env)->NewGlobalRef(env, local);
+    if (local) (*env)->DeleteLocalRef(env, local);
+    if (threw(env, "eglSwapBuffers") || !ws->buffer) return 0;
+    ws->buffer_w = ws->w;
+    ws->buffer_h = ws->h;
+  }
+  int swap = bgra(env);
+  gles_lock();
+  EGLContext context = real.GetCurrentContext();
+  if (ws->checked != context) {
+    const char *version = (const char *)real.glGetString(GL_VERSION);
+    const char *extensions = (const char *)real.glGetString(GL_EXTENSIONS);
+    ws->es3 = version && !strncmp(version, "OpenGL ES ", 10) && version[10] >= '3';
+    ws->bgra_read = extensions && strstr(extensions, "GL_EXT_read_format_bgra") != NULL;
+    ws->checked = context;
+  }
+  int framebuffer = 0, pack_buffer = 0, row_length = 0, skip_rows = 0, skip_pixels = 0, alignment = 4;
+  real.glGetIntegerv(ws->es3 ? GL_READ_FRAMEBUFFER_BINDING : GL_FRAMEBUFFER_BINDING, &framebuffer);
+  if (framebuffer) real.glBindFramebuffer(ws->es3 ? GL_READ_FRAMEBUFFER : GL_FRAMEBUFFER, 0);
+  real.glGetIntegerv(GL_PACK_ALIGNMENT, &alignment);
+  if (alignment > 4) real.glPixelStorei(GL_PACK_ALIGNMENT, 4);  // 8 would pad the rows of an odd width past `pixels`
+  if (ws->es3) {
+    real.glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &pack_buffer);
+    real.glGetIntegerv(GL_PACK_ROW_LENGTH, &row_length);
+    real.glGetIntegerv(GL_PACK_SKIP_ROWS, &skip_rows);
+    real.glGetIntegerv(GL_PACK_SKIP_PIXELS, &skip_pixels);
+    if (pack_buffer) real.glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    if (row_length) real.glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+    if (skip_rows) real.glPixelStorei(GL_PACK_SKIP_ROWS, 0);
+    if (skip_pixels) real.glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
+  }
+  int as_bgra = swap && ws->bgra_read;
+  real.glReadPixels(0, 0, ws->w, ws->h, as_bgra ? GL_BGRA_EXT : GL_RGBA, GL_UNSIGNED_BYTE, ws->pixels);
+  if (ws->es3) {
+    if (skip_pixels) real.glPixelStorei(GL_PACK_SKIP_PIXELS, skip_pixels);
+    if (skip_rows) real.glPixelStorei(GL_PACK_SKIP_ROWS, skip_rows);
+    if (row_length) real.glPixelStorei(GL_PACK_ROW_LENGTH, row_length);
+    if (pack_buffer) real.glBindBuffer(GL_PIXEL_PACK_BUFFER, (unsigned)pack_buffer);
+  }
+  if (alignment > 4) real.glPixelStorei(GL_PACK_ALIGNMENT, alignment);
+  if (framebuffer) real.glBindFramebuffer(ws->es3 ? GL_READ_FRAMEBUFFER : GL_FRAMEBUFFER, (unsigned)framebuffer);
+  gles_unlock();
+  // OpenGL's first row is the bottom one.
+  for (int y = 0; y < ws->h / 2; y++) {
+    uint8_t *top = ws->pixels + stride * y, *bottom = ws->pixels + stride * (ws->h - 1 - y);
+    memcpy(ws->row, top, stride);
+    memcpy(top, bottom, stride);
+    memcpy(bottom, ws->row, stride);
+  }
+  if (swap && !as_bgra) {
+    uint32_t *p = (uint32_t *)ws->pixels;
+    for (size_t i = 0, n = (size_t)ws->w * ws->h; i < n; i++) p[i] = (p[i] & 0xff00ff00u) | ((p[i] >> 16) & 0xff) | ((p[i] & 0xff) << 16);
+  }
+  return 1;
+}
+
+// The surface takes its window's size at the next frame, as a device's does when it dequeues a buffer.
+static void follow_window(WinSurface *ws) {
+  int width, height;
+  window_size(ws->window, &width, &height);
+  if (width <= 0 || height <= 0 || (width == ws->w && height == ws->h)) return;
+  gles_lock();
+  EGLSurface fresh = pbuffer(ws->display, ws->config, width, height);
+  if (fresh) {
+    EGLSurface old = ws->pbuffer, read = real.GetCurrentSurface(EGL_READ);
+    pthread_mutex_lock(&lock);
+    ws->pbuffer = fresh;
+    ws->w = width;
+    ws->h = height;
+    pthread_mutex_unlock(&lock);
+    real.MakeCurrent(ws->display, fresh, read == old ? fresh : read, real.GetCurrentContext());
+    real.DestroySurface(ws->display, old);
+  } else {
+    real.GetError();  // not the app's call's
+  }
+  gles_unlock();
+}
+
+static EGLBoolean e_swap_buffers(EGLDisplay display, EGLSurface surface) {
+  if (!ready()) return EGL_FALSE;
+  WinSurface *ws = surface_use(surface);
+  if (!ws) return LOCKED(real.SwapBuffers(display, surface));
+  EGLBoolean r = EGL_TRUE;
+  if (!gles_current() || real.GetCurrentSurface(EGL_DRAW) != ws->pbuffer) {
+    r = fail(EGL_BAD_SURFACE);
+  } else {
+    JNIEnv *env = env_for_call();
+    if (env && read_frame(env, ws)) ws->pace_ns = post(env, ws->window, ws->buffer, ws->w, ws->h);
+    await_display(ws);
+    follow_window(ws);
+  }
+  surface_done(ws);
+  return r;
+}
+
+static EGLBoolean e_swap_with_damage(EGLDisplay display, EGLSurface surface, const EGLint *rects, EGLint count) {
+  (void)rects;
+  (void)count;
+  return e_swap_buffers(display, surface);
+}
+
+static EGLBoolean e_swap_interval(EGLDisplay display, EGLint interval) {
+  (void)display;
+  if (!ready()) return EGL_FALSE;
+  WinSurface *ws = surface_use(e_get_current_surface(EGL_DRAW));
+  if (ws) ws->interval = interval, surface_done(ws);
+  return EGL_TRUE;
+}
+
+// Nothing schedules frames by time, and every frame is read whole.
+static EGLBoolean e_true(void) { return EGL_TRUE; }
+
+static void *override_lookup(const char *name);
+
+// What an engine asks for its functions by name: the same as an import of that name gets.
+static void *e_get_proc_address(const char *name) {
+  if (!name || !(is_gl(name) || is_egl(name))) return NULL;
+  void *p = override_lookup(name);
+  return p ? p : gles_symbol(name);
+}
+
+static const struct { const char *name; void *fn; } overrides[] = {
+    {"eglGetDisplay", (void *)e_get_display}, {"eglGetPlatformDisplay", (void *)e_get_platform_display},
+    {"eglGetPlatformDisplayEXT", (void *)e_get_platform_display}, {"eglTerminate", (void *)e_terminate},
+    {"eglChooseConfig", (void *)e_choose_config}, {"eglGetConfigAttrib", (void *)e_get_config_attrib},
+    {"eglCreateContext", (void *)e_create_context}, {"eglCreateWindowSurface", (void *)e_create_window_surface},
+    {"eglCreatePlatformWindowSurface", (void *)e_create_platform_window_surface},
+    {"eglCreatePlatformWindowSurfaceEXT", (void *)e_create_platform_window_surface},
+    {"eglDestroySurface", (void *)e_destroy_surface}, {"eglQuerySurface", (void *)e_query_surface},
+    {"eglSurfaceAttrib", (void *)e_surface_attrib}, {"eglBindTexImage", (void *)e_bind_tex_image},
+    {"eglReleaseTexImage", (void *)e_release_tex_image}, {"eglCopyBuffers", (void *)e_copy_buffers},
+    {"eglMakeCurrent", (void *)e_make_current}, {"eglGetCurrentSurface", (void *)e_get_current_surface},
+    {"eglGetCurrentContext", (void *)e_get_current_context}, {"eglSwapBuffers", (void *)e_swap_buffers},
+    {"eglSwapBuffersWithDamageKHR", (void *)e_swap_with_damage}, {"eglSwapBuffersWithDamageEXT", (void *)e_swap_with_damage},
+    {"eglSwapInterval", (void *)e_swap_interval}, {"eglPresentationTimeANDROID", (void *)e_true},
+    {"eglSetDamageRegionKHR", (void *)e_true}, {"eglGetError", (void *)e_get_error},
+    {"eglGetProcAddress", (void *)e_get_proc_address}, {"eglReleaseThread", (void *)e_release_thread},
+    {"ANativeWindow_fromSurface", (void *)w_from_surface}, {"ANativeWindow_acquire", (void *)w_acquire},
+    {"ANativeWindow_release", (void *)w_release}, {"ANativeWindow_getWidth", (void *)w_width},
+    {"ANativeWindow_getHeight", (void *)w_height}, {"ANativeWindow_getFormat", (void *)w_format},
+    {"ANativeWindow_setBuffersGeometry", (void *)w_set_geometry}, {"ANativeWindow_lock", (void *)w_lock},
+    {"ANativeWindow_unlockAndPost", (void *)w_unlock_and_post}, {"ANativeWindow_toSurface", (void *)w_to_surface},
+    {"ANativeWindow_setBuffersTransform", (void *)w_ok}, {"ANativeWindow_setBuffersDataSpace", (void *)w_ok},
+    {"ANativeWindow_getBuffersDataSpace", (void *)w_data_space}, {"ANativeWindow_setFrameRate", (void *)w_ok},
+    {"ANativeWindow_setFrameRateWithChangeStrategy", (void *)w_ok}, {"ANativeWindow_tryAllocateBuffers", (void *)w_nothing},
+};
+
+static void *override_lookup(const char *name) {
+  for (size_t i = 0; i < sizeof overrides / sizeof overrides[0]; i++) {
+    if (!strcmp(name, overrides[i].name)) return overrides[i].fn;
+  }
+  return NULL;
+}
+
+void *nativegl_lookup(const char *name) {
+  if (!strcmp(name, "eglGetCurrentContext")) return (void *)e_get_current_context;  // answers without a library too
+  if (is_egl(name) ? !nativegl_available() : strncmp(name, "ANativeWindow_", 14) || !helper) return NULL;
+  return override_lookup(name);
+}
+#endif

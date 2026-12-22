@@ -33,6 +33,20 @@ import org.robolectric.util.reflector.Static;
 @Implements(value = Surface.class, minSdk = 26, isInAndroidSdk = false, callNativeMethodsByDefault = true)
 public class ShadowSimSurface extends ShadowNativeSurface {
   private static final AtomicLong NEXT = new AtomicLong();
+  /** The SurfaceTexture each of our handles was made from, until the Surface is released (weakly: a handle is only a name). */
+  private static final java.util.concurrent.ConcurrentHashMap<Long, java.lang.ref.WeakReference<SurfaceTexture>> TEXTURES =
+      new java.util.concurrent.ConcurrentHashMap<>();
+
+  /**
+   * The SurfaceTexture [surface] was made from (new Surface(texture)), or null: a Surface of another kind, or one
+   * released. What native code's ANativeWindow_fromSurface draws into (dev.apksim.NativeWindows).
+   */
+  public static SurfaceTexture textureOf(Surface surface) {
+    if (surface == null) return null;
+    long handle = org.robolectric.util.ReflectionHelpers.getField(surface, "mNativeObject");
+    java.lang.ref.WeakReference<SurfaceTexture> t = ours(handle) ? TEXTURES.get(handle) : null;
+    return t == null ? null : t.get();
+  }
 
   @RealObject private Surface real;
   private SurfaceTexture lockedTexture;
@@ -182,7 +196,9 @@ public class ShadowSimSurface extends ShadowNativeSurface {
 
   @Implementation
   protected static long nativeCreateFromSurfaceTexture(SurfaceTexture texture) {
-    return -NEXT.incrementAndGet();
+    long handle = -NEXT.incrementAndGet();
+    if (texture != null) TEXTURES.put(handle, new java.lang.ref.WeakReference<>(texture));
+    return handle;
   }
 
   @Implementation
@@ -192,6 +208,7 @@ public class ShadowSimSurface extends ShadowNativeSurface {
 
   @Implementation
   protected static void nativeRelease(long handle) {
+    if (ours(handle)) TEXTURES.remove(handle);
     if (ours(handle) || handle == 0) return;
     try {
       ShadowNativeSurface.nativeRelease(handle);

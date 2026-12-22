@@ -42,8 +42,8 @@ static int result(int r) { return r < 0 ? fail(errno) : r; }
 // An import nobody provides gets a stub: calling it prints the function's name and returns what that function's failure
 // is (ndk_returns.h): NULL from one that returns a pointer, 0 as GL's and EGL's false, an error number from pthread_*,
 // else -1 with errno ENOSYS. One slot per name for the whole process; past the last slot each kind of failure has one
-// stub all further names share. A gl* stub is that only where Java has no real GLES context current on the thread:
-// where it has, it calls the real function (gles_target, jnigraphics.c).
+// stub all further names share. A gl* or egl* stub is that only where nothing answers the call: with a real GLES context
+// current on the thread, or for EGL a GLES library to load, it calls the real function (gles_target, jnigraphics.c).
 enum { STUBS = 1024, KINDS = 3 };
 static const char kinds[KINDS] = {'-', '0', 'E'};
 
@@ -71,7 +71,7 @@ static const Out outs[] = {
 
 enum { OUTS = sizeof outs / sizeof outs[0] };
 
-// out: its entries in outs. gl: a gl* function, or eglGetProcAddress ('e').
+// out: its entries in outs. gl: a gl* or egl* function ('g'), or eglGetProcAddress ('e').
 typedef struct { const char *name; char kind, gl; unsigned char out, out_end; _Atomic int calls; GlesCall real; } Stub;
 _Static_assert(OUTS < 256, "Stub's out");
 static Stub stubs[STUBS + KINDS];
@@ -92,9 +92,6 @@ _Static_assert(offsetof(Frame, fp) == (STUB_REGISTERS == 8 ? 224 : 208) && offse
 
 typedef struct { uint64_t result; void *call; } Hit;  // both in registers; call, if any, is the function to call for the result
 
-static int is_gl(const char *name) { return !strncmp(name, "gl", 2) && name[2] >= 'A' && name[2] <= 'Z'; }
-
-static void *gles_symbol(const char *name);
 Hit stub_hit(int i, Frame *f) {
   Stub *s = &stubs[i];
   if (s->gl == 'e') {
@@ -110,13 +107,16 @@ Hit stub_hit(int i, Frame *f) {
     }
   }
   int calls = atomic_fetch_add(&s->calls, 1);
+  // A GL call that only lacks its context: a device logs it too.
+  int no_context = s->gl && is_gl(s->name) && !gles_current() && nativegl_available();
   if (calls < 20) {
-    fprintf(stderr, "[apksim] native code called unsupported function: %s%s\n",
+    fprintf(stderr, no_context ? "[apksim] native code called %s with no GLES context current on its thread%s\n"
+                               : "[apksim] native code called unsupported function: %s%s\n",
             s->name ? s->name : "one of those past the first 1024 with no implementation (named as their library loaded)",
             calls == 19 ? " (further calls are not logged)" : "");
   }
   if (s->name) {
-    crash_note_called(s->name);  // for a crash's summary
+    if (!no_context) crash_note_called(s->name);  // for a crash's summary
     for (const Out *out = &outs[s->out]; out < &outs[s->out_end]; out++) {
       int n = out->count > 0 ? (int)f->x[out->count - 1] : out->count < 0 ? (int)f->x[-out->count - 1] > 0 : 1;
       uint64_t to = out->arg < STUB_REGISTERS ? f->x[out->arg] : f->stack[out->arg - STUB_REGISTERS];
@@ -127,7 +127,7 @@ Hit stub_hit(int i, Frame *f) {
       egl_failed = 0;
       return (Hit){failed ? 0x3001 /* EGL_NOT_INITIALIZED */ : 0x3000 /* EGL_SUCCESS */, NULL};
     }
-    if (!strncmp(s->name, "egl", 3)) egl_failed = 1;
+    if (is_egl(s->name)) egl_failed = 1;
   }
   if (s->kind == 'E') return (Hit){A_ENOSYS, NULL};
   fail(ENOSYS);
@@ -182,7 +182,7 @@ static void *stub_for(const char *name) {
   char kind = ndk_failure(name);
   if (kind == 'D') return no_data;
   // Extensions and functions the NDK does not declare: GL and EGL functions fail with 0.
-  if (!kind) kind = is_gl(name) || (!strncmp(name, "egl", 3) && name[3] >= 'A' && name[3] <= 'Z') ? '0' : '-';
+  if (!kind) kind = is_gl(name) || is_egl(name) ? '0' : '-';
   for (int i = 0; i < stub_count; i++) {
     if (!strcmp(stubs[i].name, name)) return stub_table + STUB_SIZE * i;
   }
@@ -191,7 +191,7 @@ static void *stub_for(const char *name) {
     if (copy) {
       stubs[stub_count].name = copy;
       stubs[stub_count].kind = kind;
-      stubs[stub_count].gl = is_gl(name) ? 'g' : !strcmp(name, "eglGetProcAddress") ? 'e' : 0;
+      stubs[stub_count].gl = !strcmp(name, "eglGetProcAddress") ? 'e' : is_gl(name) || is_egl(name) ? 'g' : 0;
       int out = 0;
       while (out < OUTS && strcmp(outs[out].name, name)) out++;
       stubs[stub_count].out = stubs[stub_count].out_end = (unsigned char)out;
@@ -212,11 +212,15 @@ void *missing_stub(const char *name) {
   return p;
 }
 
-// A GL function for dlsym and eglGetProcAddress: its stub, once Java has loaded a real GLES that has it, else NULL (an
-// app that finds none takes another path); eglGetProcAddress itself likewise, for a loader that looks that up first.
+// A GL or EGL function for dlsym and eglGetProcAddress: its stub if the real GLES library has it, which this loads if
+// there is one for native code, else NULL (an app that finds none takes another path). Without native EGL its functions
+// are not there, but for eglGetProcAddress once Java has loaded a real GLES, for a loader that looks that up first.
 // NULL too past the last slot, whose stubs do not know which function they are.
-static void *gles_symbol(const char *name) {
-  if (!name || !(is_gl(name) ? gles_has(name) : !strcmp(name, "eglGetProcAddress") && gles_has(NULL))) return NULL;
+void *gles_symbol(const char *name) {
+  if (!name) return NULL;
+  int there = is_gl(name) || (is_egl(name) && nativegl_available()) ? gles_has(name)
+                                                                    : !strcmp(name, "eglGetProcAddress") && gles_has(NULL);
+  if (!there) return NULL;
   char *stub = missing_stub(name);
   return stub < stub_table + STUB_SIZE * STUBS ? stub : NULL;
 }

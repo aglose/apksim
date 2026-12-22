@@ -89,7 +89,7 @@ built it, or `work/testapp.apk` when setup downloaded it. The script prints the 
 - You want the simulator from the maker of Android, in a tool you already use. The Android CLI also creates projects,
   builds, installs and runs on devices and emulators, renders Compose previews, runs Journeys and profiles.
 - You need a full Android device. apksim is not one: it has no Google Play Services, runs one Android version (17,
-  API 37), runs each app in one process, and does not run Flutter apps yet ([Limitations](limitations.md)). The
+  API 37), runs each app in one process, and runs Flutter apps only as an early version ([Limitations](limitations.md)). The
   Android CLI's `emulator` and `run` commands work with emulators and connected devices, which is where to test what
   apksim does not have.
 - You work on Windows or an Intel Mac. apksim's window needs an Apple Silicon Mac, and elsewhere it runs only

@@ -54,9 +54,13 @@ public final class Gl {
     return o;
   }
 
-  private static boolean load() {
-    boolean wanted = System.getProperty("apksim.instrument") != null || Boolean.getBoolean("apksim.gles");
-    if (!wanted || "false".equals(System.getProperty("apksim.gles"))) return false;
+  /**
+   * The folder with a GLES library's two files (ANGLE's libEGL and libGLESv2 on a Mac), or null: {@code
+   * -Dapksim.gles.dir} or APKSIM_GLES_DIR, the runtime's own {@code gles} folder, then the Android SDK emulator's. Also
+   * what native code's EGL binds to (dev.apksim.NativeWindows); {@code --gles off} leaves both without one.
+   */
+  public static Path libraryDir() {
+    if ("false".equals(System.getProperty("apksim.gles"))) return null;
     boolean mac = System.getProperty("os.name", "").toLowerCase().contains("mac");
     List<Path> dirs = new ArrayList<>();
     String explicit = System.getProperty("apksim.gles.dir", System.getenv("APKSIM_GLES_DIR"));
@@ -66,19 +70,31 @@ public final class Gl {
         System.getProperty("user.home") + (mac ? "/Library/Android/sdk" : "/Android/Sdk")}) {
       if (sdk != null) dirs.add(Path.of(sdk, "emulator", "lib64", "gles_angle"));
     }
+    for (Path d : dirs) {
+      if (Files.isRegularFile(d.resolve(mac ? "libEGL.dylib" : "libEGL.so"))
+          && Files.isRegularFile(d.resolve(mac ? "libGLESv2.dylib" : "libGLESv2.so"))) {
+        return d;
+      }
+    }
+    return null;
+  }
+
+  private static boolean load() {
+    boolean wanted = System.getProperty("apksim.instrument") != null || Boolean.getBoolean("apksim.gles");
+    if (!wanted || "false".equals(System.getProperty("apksim.gles"))) return false;
+    boolean mac = System.getProperty("os.name", "").toLowerCase().contains("mac");
     String eglName = mac ? "libEGL.dylib" : "libEGL.so";
     String glesName = mac ? "libGLESv2.dylib" : "libGLESv2.so";
     Arena global = Arena.global();
-    for (Path d : dirs) {
-      if (Files.isRegularFile(d.resolve(eglName)) && Files.isRegularFile(d.resolve(glesName))) {
-        try {
-          egl = SymbolLookup.libraryLookup(d.resolve(eglName), global);
-          gles = SymbolLookup.libraryLookup(d.resolve(glesName), global);
-          System.err.println("[apksim] GLES: " + d);
-          return true;
-        } catch (RuntimeException e) {
-          System.err.println("[apksim] GLES: could not load " + d + ": " + e);
-        }
+    Path d = libraryDir();
+    if (d != null) {
+      try {
+        egl = SymbolLookup.libraryLookup(d.resolve(eglName), global);
+        gles = SymbolLookup.libraryLookup(d.resolve(glesName), global);
+        System.err.println("[apksim] GLES: " + d);
+        return true;
+      } catch (RuntimeException e) {
+        System.err.println("[apksim] GLES: could not load " + d + ": " + e);
       }
     }
     if (!mac) {

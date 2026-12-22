@@ -219,7 +219,8 @@ public final class VideoSurfaces {
     }
   }
 
-  static Bitmap picture(SurfaceTexture surface) {
+  /** The picture [surface]'s view shows now, or null. */
+  public static Bitmap picture(SurfaceTexture surface) {
     Entry e = surface == null ? null : ENTRIES.get(surface);
     return e == null ? null : e.picture;
   }

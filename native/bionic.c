@@ -1723,7 +1723,6 @@ static int s_fd_isset_chk(int fd, const fd_set *s, size_t c) { return FD_ISSET(f
 // Host equivalents with different names, and things macOS has no notion of.
 static void s_sincos(double x, double *sn, double *cs) { *sn = sin(x); *cs = cos(x); }
 static void s_sincosf(float x, float *sn, float *cs) { *sn = sinf(x); *cs = cosf(x); }
-static void *s_egl_current(void) { return NULL; }
 static int s_enosys(void) { set_errno(ENOSYS); return -1; }
 // macOS's ptrace has other request numbers behind the same name, and its 0 (PT_TRACE_ME, Linux's PTRACE_TRACEME, which
 // libraries call to keep debuggers off) would stop this process at every signal.
@@ -1801,7 +1800,7 @@ static int s_dl_iterate_phdr(int (*cb)(APhdrInfo *, size_t, void *), void *data)
 typedef struct { const char *name; void *fn; } Entry;
 #define E(a, b) {a, (void *)b}
 static const Entry table[] = {
-    E("sincos", s_sincos), E("sincosf", s_sincosf), E("eglGetCurrentContext", s_egl_current),
+    E("sincos", s_sincos), E("sincosf", s_sincosf),
     E("__cmsg_nxthdr", s_cmsg_nxthdr), 
     E("timerfd_create", s_timerfd_create), E("timerfd_settime", s_timerfd_settime), E("memfd_create", s_enosys),
     E("__errno", s_errno), E("__stack_chk_fail", s_stack_chk_fail),
@@ -1905,6 +1904,10 @@ void *bionic_lookup(const char *name) {
   if (looper) return looper;
   void *atrace = atrace_lookup(name);
   if (atrace) return atrace;
+#ifdef __aarch64__
+  void *gl = nativegl_lookup(name);
+  if (gl) return gl;
+#endif
   for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
     if (!strcmp(table[i].name, name)) return table[i].fn;
   }
