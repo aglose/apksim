@@ -999,8 +999,15 @@ final class AdbShell {
         return instrument(a.subList(1, a.size()));
       }
       case "force-stop", "kill", "kill-all", "stop-app" -> {
-        // The app is this process, so stopping it would end the device too. The next install acts on it, though.
-        if (op.equals("force-stop") && a.contains(pkg())) Updates.stopAsked = true;
+        // Another package is stopped, without a word, as on a device, where `kill` ends only what is in the background and
+        // an instrumentation is not. The app is this process, so stopping it would end the device too. The next install
+        // acts on it, though.
+        boolean app = a.contains(pkg());
+        if (!op.equals("kill-all") && a.size() > 1 && !app) {
+          if (!op.equals("kill")) LiveInstrumentation.kill(a.get(a.size() - 1));
+          return 0;
+        }
+        if (op.equals("force-stop") && app) Updates.stopAsked = true;
         print("apksim: " + op + " is not supported: the app is this process (quit it with `adb shell apksim quit`"
             + (stream != null && Updates.startsOver() ? "; installing it now starts it over" : "") + ")\n");
         return 0;

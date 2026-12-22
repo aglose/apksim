@@ -114,6 +114,140 @@ def socket_pair(port):
         fail("a local socket with a descriptor: " + "; ".join(wrong))
 
 
+def start_server(serial, how="", status=200):
+    """Started as the Android CLI starts its server: in the background, read until it reports it is listening."""
+    proc = subprocess.Popen([ADB, "-s", serial, "shell", f"am instrument -w {how and f'-e how {how} '}{PKG}/.UiServer &"],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    # readline() blocks, so a server that never reports (or never prints a whole line) is ended by a timer.
+    timer = threading.Timer(60, proc.kill)
+    timer.start()
+    seen = ""
+    while True:
+        line = proc.stdout.readline()
+        if not line:
+            break
+        seen += line
+        if f"INSTRUMENTATION_STATUS_CODE: {status}" in line:
+            break
+    timer.cancel()
+    # The client goes away, as the CLI's does (the server keeps running); reaped either way.
+    proc.kill()
+    proc.wait(timeout=10)
+    proc.stdout.close()
+    if f"INSTRUMENTATION_STATUS_CODE: {status}" not in seen:
+        fail(f"am instrument never reported status {status}: {seen.strip()}")
+
+
+def stopped_server(serial):
+    """A tool whose server hangs starts over: `am force-stop` of its package, or another `am instrument`, ends the old
+    one with its socket, connections and receivers, as the end of its process does, and leaves the app alone."""
+    info = ("shell", "am", "broadcast", "-a", f"{PKG}.GET_INFO")
+    port = int(adb(serial, "forward", "tcp:0", f"localabstract:{SOCKET}").strip())
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as s:
+        s.sendall(b"descriptor\n")
+        f = s.makefile("r", encoding="utf-8")
+        if (f.readline(), f.readline()) != ("ok\n", "EAGAIN 0\n"):
+            fail("descriptor was not answered")
+        out = adb(serial, "shell", "am", "force-stop", PKG)
+        if out.strip():
+            fail(f"am force-stop of an installed instrumentation said: {out.strip()}")
+        s.settimeout(2)  # the server itself would wait 5 s for the line
+        try:
+            left = f.readline()
+        except TimeoutError:
+            fail("a connection to the server stayed open after am force-stop")
+        if left:
+            fail(f"a server that am force-stop ended said {left!r}")
+    adb(serial, "forward", "--remove", f"tcp:{port}")
+    if "socket=" in adb(serial, *info):
+        fail("the server still answers broadcasts after am force-stop")
+    start_server(serial)  # its socket's name is free again
+    start_server(serial)  # and the running one gives way
+    if f'data="version=uiserver-1 socket={SOCKET}"' not in adb(serial, *info):
+        fail("the server started again does not answer")
+
+
+def server_answers(serial):
+    return "socket=" in adb(serial, "shell", "am", "broadcast", "-a", f"{PKG}.GET_INFO")
+
+
+def crash_handling(serial):
+    """The app's threads still end the app when they crash: AndroidX's Instrumentation.finish sets the default handler
+    back to one it never saved, null, and a server that force-stop ends may get there too. One with a handler of its own
+    may not: it logs whose the default is once it is stopped, before another server starts."""
+    def ask(line):
+        port = adb(serial, "forward", "tcp:0", f"localabstract:{SOCKET}").strip()
+        said = request(int(port), line)
+        adb(serial, "forward", "--remove", f"tcp:{port}")
+        return said
+
+    before = ask("crash-handler")
+    adb(serial, "shell", "am", "force-stop", PKG)
+    time.sleep(1)  # its thread gets to finish()
+    start_server(serial)
+    after = ask("crash-handler")
+    if before == "null" or after != before:
+        fail(f"the default uncaught-exception handler is {after} after am force-stop, was {before}")
+    ask("finish")
+    time.sleep(1)
+    start_server(serial)
+    after = ask("crash-handler")
+    if after != before:
+        fail(f"the default uncaught-exception handler is {after} after finish, was {before}")
+    start_server(serial, "handler")
+    adb(serial, "shell", "am", "force-stop", PKG)
+    deadline = time.time() + 5
+    while not (said := re.search("default handler after the stop: (.*)", adb(serial, "logcat", "-d"))):
+        if time.time() > deadline:
+            fail("the stopped server did not log the default uncaught-exception handler")
+        time.sleep(0.3)
+    if said.group(1).strip() != "the app's":
+        fail(f"right after am force-stop the default uncaught-exception handler is the server's: {said.group(1)}")
+    start_server(serial)
+
+
+def stopped_while_starting(serial):
+    """am force-stop during onCreate: what onCreate still starts does not listen, and the app's main thread, which runs
+    it, is not interrupted."""
+    start_server(serial, "slow-start", 100)
+    adb(serial, "shell", "am", "force-stop", PKG)
+    time.sleep(3)
+    if server_answers(serial):
+        fail("a server that am force-stop ended while it started listens all the same")
+    if "the main thread was interrupted" in adb(serial, "logcat", "-d"):
+        fail("am force-stop interrupted the app's main thread")
+    start_server(serial)
+
+
+def stopped_in_accept(serial):
+    """A server that expects no exception from its closed socket ends alone, not the app with it: nor does the thread
+    that takes the dead one's place in a pool, which starts after the stop."""
+    for how in "accept", "pool":
+        start_server(serial, how)
+        adb(serial, "shell", "am", "force-stop", PKG)
+        time.sleep(1)
+        if "instrumentation:" not in adb(serial, "shell", "pm", "list", "instrumentation", check=False):
+            fail(f"am force-stop of a server that waits in accept ended the app ({how})")
+
+
+def stopped_in_poll(serial):
+    """A server that goes on polling is told that its descriptor is closed; 0 at once kept it, and a core, busy."""
+    start_server(serial, "poll")
+    adb(serial, "shell", "am", "force-stop", PKG)
+    deadline = time.time() + 5
+    while "poll of a closed server: POLLNVAL" not in adb(serial, "logcat", "-d"):
+        if time.time() > deadline:
+            fail("Os.poll did not say POLLNVAL for a server am force-stop closed")
+        time.sleep(0.3)
+
+
+def killed_in_background(serial):
+    """am kill ends only what runs in the background, which an instrumentation does not."""
+    adb(serial, "shell", "am", "kill", PKG)
+    if not server_answers(serial):
+        fail("am kill ended the instrumentation")
+
+
 def screenrecord(serial):
     """`adb shell screenrecord --time-limit 2 /sdcard/F`: returns after the limit, the file pulls and is not empty."""
     t = time.time()
@@ -1145,27 +1279,14 @@ def main():
     if f"instrumentation:{PKG}/{PKG}.UiServer" not in adb(serial, "shell", "pm", "list", "instrumentation"):
         fail("pm list instrumentation does not list the server")
 
-    # Started as the Android CLI starts its server: in the background, read until it reports it is listening.
-    proc = subprocess.Popen([ADB, "-s", serial, "shell", f"am instrument -w {PKG}/.UiServer &"],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    # readline() blocks, so a server that never reports (or never prints a whole line) is ended by a timer.
-    timer = threading.Timer(60, proc.kill)
-    timer.start()
-    seen = ""
-    while True:
-        line = proc.stdout.readline()
-        if not line:
-            break
-        seen += line
-        if "INSTRUMENTATION_STATUS_CODE: 200" in line:
-            break
-    timer.cancel()
-    # The client goes away, as the CLI's does (the server keeps running); reaped either way.
-    proc.kill()
-    proc.wait(timeout=10)
-    proc.stdout.close()
-    if "INSTRUMENTATION_STATUS_CODE: 200" not in seen:
-        fail(f"am instrument never reported status 200: {seen.strip()}")
+    start_server(serial)
+    crash_handling(serial)
+    killed_in_background(serial)
+    stopped_server(serial)
+    stopped_while_starting(serial)
+    stopped_in_accept(serial)
+    stopped_in_poll(serial)
+    start_server(serial)
 
     info = adb(serial, "shell", "am", "broadcast", "-a", f"{PKG}.GET_INFO")
     if f'data="version=uiserver-1 socket={SOCKET}"' not in info:
@@ -1223,7 +1344,7 @@ def main():
         fail("adb uninstall failed")
     if len(sys.argv) == 4:
         granting_install(serial, sys.argv[3])
-    print("adb check passed: uiautomator dump, install, am instrument, am broadcast, forward to a local socket, its file descriptor,"
+    print("adb check passed: uiautomator dump, install, am instrument, am force-stop, am broadcast, forward to a local socket, its file descriptor,"
           " UiAutomation read, tap and typed keys, input swipe hold, clear-task, no-history and clear-top starts, deep links, pm list features, svc bluetooth, dumpsys, windows covered by dialogs")
 
 

@@ -14,6 +14,7 @@ import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
 import android.system.StructPollfd;
+import android.util.Log;
 import android.view.InputDevice;
 import android.view.InputEvent;
 import android.view.KeyCharacterMap;
@@ -34,6 +35,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * A screen-reading server run with `am instrument -w dev.apksim.uiserver/.UiServer &`, as the Android CLI runs its
@@ -51,8 +54,12 @@ import java.util.Locale;
  *       back upper-cased, read and written with Os.poll, recvfrom and sendto, and the connection closes;</li>
  *   <li>{@code sockets NAME}: {@code ok}, or what went wrong in that check of a connection within this process
  *       ({@link #sockets});</li>
+ *   <li>{@code crash-handler}: the process's default uncaught-exception handler;</li>
  *   <li>{@code finish}: {@code ok}, and the instrumentation finishes.</li>
  * </ul>
+ * With {@code -e how HOW} it is one of the servers that do not end by themselves when it is stopped: {@code slow-start}
+ * (status 100, then two seconds in onCreate), {@code accept} ({@link #acceptOnly}), {@code pool} (the same in a pool of one
+ * thread, with a second task queued), {@code poll} ({@link #pollOnly}) or {@code handler} ({@link #ownHandler}).
  */
 public class UiServer extends MonitoringInstrumentation {
   static final String SOCKET = "dev.apksim.uiserver";
@@ -63,10 +70,23 @@ public class UiServer extends MonitoringInstrumentation {
   /** More bytes than a loopback connection holds unread, on a Mac and on Linux. */
   private static final int MUCH = 16 << 20;
   private volatile boolean finished;
+  private String how;
 
   @Override
   public void onCreate(Bundle arguments) {
     super.onCreate(arguments);
+    how = arguments.getString("how", "");
+    if (how.equals("slow-start")) {
+      sendStatus(100, new Bundle());
+      long end = System.nanoTime() + 2_000_000_000L;
+      while (System.nanoTime() < end) {
+        try {
+          Thread.sleep(50);
+        } catch (InterruptedException e) {
+          Log.w(SOCKET, "the main thread was interrupted");
+        }
+      }
+    }
     start();
   }
 
@@ -86,7 +106,24 @@ public class UiServer extends MonitoringInstrumentation {
           setResultData("version=" + version + " socket=" + SOCKET);
         }
       }, new IntentFilter(GET_INFO), Context.RECEIVER_EXPORTED);
+      if (how.equals("handler")) {
+        ownHandler();
+        sendStatus(200, new Bundle());
+        return;
+      }
       sendStatus(200, new Bundle());
+      if (how.equals("pool")) {
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        for (int i = 0; i < 2; i++) pool.execute(() -> acceptOnly(server));
+        return;
+      }
+      if (how.equals("accept") || how.equals("poll")) {
+        new Thread(() -> {
+          if (how.equals("accept")) acceptOnly(server);
+          else pollOnly(server);
+        }, "uiserver-" + how).start();
+        return;
+      }
       while (!finished) {
         StructPollfd p = new StructPollfd();
         p.fd = server.getFileDescriptor();
@@ -107,6 +144,49 @@ public class UiServer extends MonitoringInstrumentation {
       Bundle b = new Bundle();
       b.putString("error", String.valueOf(e));
       finish(1, b);
+    }
+  }
+
+  /** Ends with an exception nothing catches when its socket is closed. */
+  private static void acceptOnly(LocalServerSocket server) {
+    try {
+      while (true) server.accept().close();
+    } catch (IOException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** Sets a crash handler of its own and never finishes; once stopped, it logs whose the default is then. */
+  private static void ownHandler() {
+    Thread.UncaughtExceptionHandler app = Thread.getDefaultUncaughtExceptionHandler();
+    Thread.setDefaultUncaughtExceptionHandler((t, e) -> Log.e(SOCKET, "uncaught", e));
+    new Thread(() -> {
+      try {
+        Thread.sleep(Long.MAX_VALUE);
+      } catch (InterruptedException stopped) {
+        SystemClock.sleep(500);
+        Thread.UncaughtExceptionHandler now = Thread.getDefaultUncaughtExceptionHandler();
+        Log.i(SOCKET, "default handler after the stop: " + (now == app ? "the app's" : now));
+      }
+    }, "uiserver-handler").start();
+  }
+
+  /** Goes on polling whatever happens, until poll says something else than that a connection waits. */
+  private static void pollOnly(LocalServerSocket server) {
+    StructPollfd p = new StructPollfd();
+    p.fd = server.getFileDescriptor();
+    p.events = (short) OsConstants.POLLIN;
+    while (true) {
+      try {
+        if (Os.poll(new StructPollfd[] {p}, 1000) == 0) continue;
+        if (p.revents != OsConstants.POLLIN) {
+          Log.i(SOCKET, "poll of a closed server: " + (p.revents == OsConstants.POLLNVAL ? "POLLNVAL" : p.revents));
+          return;
+        }
+        server.accept().close();
+      } catch (Exception e) {
+        // Tries again.
+      }
     }
   }
 
@@ -135,6 +215,7 @@ public class UiServer extends MonitoringInstrumentation {
             return;
           }
           case "sockets" -> out.println(sockets(a[1]));
+          case "crash-handler" -> out.println(Thread.getDefaultUncaughtExceptionHandler());
           case "finish" -> {
             out.println("ok");
             finished = true;

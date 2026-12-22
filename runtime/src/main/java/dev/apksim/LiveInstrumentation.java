@@ -24,20 +24,24 @@ import org.robolectric.RuntimeEnvironment;
  * process, as a second package: its classes in a loader of their own (they bring their own Kotlin and AndroidX Test),
  * its own context (package name, assets), and an Instrumentation set up as ActivityThread would, then onCreate on the
  * main thread and onStart on its own thread. sendStatus and finish (TestActivities.ShadowSimInstrumentation) print
- * what `am instrument` prints. It keeps running when the adb stream that started it closes, as with `&` on a device.
+ * what `am instrument` prints. It keeps running when the adb stream that started it closes, as with `&` on a device,
+ * and ends as its process would there with `am force-stop` of its package or another `am instrument` (see kill).
  *
  * <p>Test APKs that target the app run with `apksim --instrument` instead: they need Robolectric's test environment,
  * which a running instance does not have.
  */
 final class LiveInstrumentation {
-  private static final Map<Instrumentation, LiveInstrumentation> BY_INSTANCE = new ConcurrentHashMap<>();
+  private static final Map<Instrumentation, LiveInstrumentation> BY_INSTANCE =
+      java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());  // a killed one may still report
   private static final Map<String, LiveInstrumentation> BY_PACKAGE = new ConcurrentHashMap<>();
+  private static Thread.UncaughtExceptionHandler appCrashes;  // see keepCrashHandling
 
   private final Packages.Installed pkg;
   private final ComponentName component;
   private final boolean raw;
   private volatile OutputStream out;
-  private final CompletableFuture<Integer> done = new CompletableFuture<>();
+  private final CompletableFuture<String> done = new CompletableFuture<>();  // the last lines `am instrument` prints
+  private volatile boolean killed;
   private PackageContext context;
 
   private LiveInstrumentation(Packages.Installed pkg, ComponentName component, boolean raw, OutputStream out) {
@@ -69,6 +73,55 @@ final class LiveInstrumentation {
   }
 
   /**
+   * Ends PKG's running instrumentation, as the end of its process does on a device: its sockets, receivers and `am
+   * instrument`. A thread that waits is interrupted; one that computes goes on unheard. False if none is running.
+   */
+  static synchronized boolean kill(String pkg) {
+    LiveInstrumentation live = pkg.equals(Packages.MAESTRO_TEST) ? null : BY_PACKAGE.get(pkg);
+    if (live == null) return false;
+    Loader loader;
+    synchronized (live) {
+      if (live.done.isDone()) return false;
+      live.killed = true;
+      loader = live.context == null ? null : (Loader) live.context.getClassLoader();
+      if (loader != null) loader.killed = true;
+    }
+    if (loader != null) stop(loader);
+    keepCrashHandling();
+    live.end("INSTRUMENTATION_RESULT: shortMsg=Process crashed.\nINSTRUMENTATION_CODE: 0\n");
+    System.err.println("[apksim] am instrument: " + live.component.flattenToShortString() + " killed");
+    return true;
+  }
+
+  /** Closes the sockets of a killed instrumentation and interrupts its threads. */
+  private static void stop(Loader loader) {
+    Thread main = android.os.Looper.getMainLooper().getThread();  // the app's, though onCreate runs on it with this loader
+    java.util.List<Thread> threads = new java.util.ArrayList<>();
+    for (Thread t : Thread.getAllStackTraces().keySet()) if (t != main && t.getContextClassLoader() == loader) threads.add(t);
+    // First: a socket that closes under a thread may end it, which is the end of its own process, not a crash of the app.
+    for (Thread t : threads) t.setUncaughtExceptionHandler((thread, e) -> {});
+    LocalSockets.closeOwned(loader);  // before the interrupts: a thread told to stop finds its sockets closed
+    for (Thread t : threads) t.interrupt();
+  }
+
+  /** Whether LOADER is a killed instrumentation's: a thread that goes on must not open the sockets again. */
+  static boolean killed(ClassLoader loader) {
+    return loader instanceof Loader l && l.killed;
+  }
+
+  /**
+   * Remembers the app's default uncaught-exception handler, or puts it back if an instrumentation replaced it, which on
+   * a device is its own process's. AndroidX's MonitoringInstrumentation.finish sets the one it saved in newApplication,
+   * which is not called here: null, and a crash on a thread of the app's no longer ended it. One the app has set since the
+   * instrumentation started is lost with that: the one from the start comes back.
+   */
+  private static synchronized void keepCrashHandling() {
+    Thread.UncaughtExceptionHandler now = Thread.getDefaultUncaughtExceptionHandler();
+    if (now != null && !(now.getClass().getClassLoader() instanceof Loader)) appCrashes = now;
+    else if (appCrashes != null) Thread.setDefaultUncaughtExceptionHandler(appCrashes);
+  }
+
+  /**
    * Runs `am instrument` for COMPONENT (pkg/class): starts it and, with -w, prints its status until it finishes or
    * the caller goes away. Returns the shell's exit status.
    */
@@ -91,6 +144,7 @@ final class LiveInstrumentation {
       return failed(out, "apksim runs over adb only an instrumentation that targets its own package; " + pkg.pkg()
           + " targets " + pkg.target() + ": run it with `apksim --instrument`", pkgName + "/" + cls);
     }
+    kill(pkg.pkg());  // as a device, which stops the target package first
     LiveInstrumentation live = new LiveInstrumentation(pkg, new ComponentName(pkg.pkg(), cls), raw, out);
     if (BY_PACKAGE.putIfAbsent(pkg.pkg(), live) != null) {
       return failed(out, pkg.pkg() + " is already running its instrumentation in this instance", pkgName + "/" + cls);
@@ -103,6 +157,7 @@ final class LiveInstrumentation {
       live.launch(args, helper);
     } catch (Throwable t) {
       if (maestro) MaestroDriver.stop(false);
+      keepCrashHandling();
       BY_PACKAGE.remove(pkg.pkg(), live);
       BY_INSTANCE.values().remove(live);
       if (live.context != null) {
@@ -112,7 +167,7 @@ final class LiveInstrumentation {
       System.err.println("[apksim] am instrument " + target + ": " + t);
       t.printStackTrace();
       Throwable cause = t instanceof java.lang.reflect.InvocationTargetException ite && ite.getCause() != null ? ite.getCause() : t;
-      live.print("INSTRUMENTATION_RESULT: shortMsg=" + cause + "\nINSTRUMENTATION_CODE: 0\n");
+      live.print(live.done.getNow("INSTRUMENTATION_RESULT: shortMsg=" + cause + "\nINSTRUMENTATION_CODE: 0\n"));
       return 1;
     }
     if (!await) {
@@ -129,6 +184,7 @@ final class LiveInstrumentation {
         }
       }
     }
+    live.print(live.done.join());  // by this thread: a client that no longer reads holds up nothing else
     return 0;
   }
 
@@ -146,11 +202,16 @@ final class LiveInstrumentation {
         : new Loader(classes, AppClasses.isolated(helper.apk()));
     Context base = RuntimeEnvironment.getApplication();
     PackageContext context = new PackageContext(base, pkg.pkg(), loader, assets(pkg.apk()));
-    this.context = context;
+    synchronized (this) {
+      if (killed) return;
+      this.context = context;
+    }
+    keepCrashHandling();
     Instrumentation instr = (Instrumentation) loader.loadClass(component.getClassName()).getDeclaredConstructor().newInstance();
     BY_INSTANCE.put(instr, this);
     System.err.println("[apksim] am instrument: starting " + component.flattenToShortString());
     AdbShell.onMain(() -> {
+      if (loader.killed) return null;
       // As ActivityThread.handleBindApplication: init, then onCreate (which calls start(), whose thread runs onStart).
       Method init = Instrumentation.class.getDeclaredMethod("init", ActivityThread.class, Context.class, Context.class,
           ComponentName.class, Class.forName("android.app.IInstrumentationWatcher"), Class.forName("android.app.IUiAutomationConnection"));
@@ -165,6 +226,7 @@ final class LiveInstrumentation {
         instr.onCreate(args);
       } finally {
         main.setContextClassLoader(kept);
+        if (loader.killed) stop(loader);  // meanwhile: with what onCreate has started since
       }
       return null;
     });
@@ -180,6 +242,7 @@ final class LiveInstrumentation {
   }
 
   void status(int code, Bundle results) {
+    if (killed || done.isDone()) return;
     StringBuilder b = new StringBuilder();
     String pretty = !raw && results != null ? results.getString(Instrumentation.REPORT_KEY_STREAMRESULT) : null;
     if (pretty != null) {
@@ -192,6 +255,7 @@ final class LiveInstrumentation {
   }
 
   void finished(int code, Bundle results) {
+    keepCrashHandling();
     StringBuilder b = new StringBuilder();
     String pretty = !raw && results != null ? results.getString(Instrumentation.REPORT_KEY_STREAMRESULT) : null;
     if (pretty != null) {
@@ -200,18 +264,22 @@ final class LiveInstrumentation {
       if (results != null) for (String k : results.keySet()) b.append("INSTRUMENTATION_RESULT: ").append(k).append('=').append(results.get(k)).append('\n');
       b.append("INSTRUMENTATION_CODE: ").append(code).append('\n');
     }
-    print(b.toString());
+    if (killed || !end(b.toString())) return;
     System.err.println("[apksim] am instrument: " + component.flattenToShortString() + " finished (" + code + ")");
     if (AdbServer.TRACE) new Throwable("finish(" + code + ", " + results + ") called from").printStackTrace();
+  }
+
+  /** Lets the package go, then `am instrument` prints LAST; false if it has ended already. */
+  private synchronized boolean end(String last) {
+    if (done.isDone()) return false;
     if (pkg.pkg().equals(Packages.MAESTRO_TEST)) MaestroDriver.stop(false);
     BY_PACKAGE.remove(pkg.pkg(), this);
-    // Nothing here keeps the finished instrumentation, so its loader and classes can go once its threads end.
-    BY_INSTANCE.values().remove(this);
     if (context != null) {
       PackageContext c = context;
       new android.os.Handler(android.os.Looper.getMainLooper()).post(c::unregisterAll);
+      context = null;  // its classes hold the Instrumentation, this one's key in BY_INSTANCE
     }
-    done.complete(code);
+    return done.complete(last);
   }
 
   private void print(String s) {
@@ -228,6 +296,7 @@ final class LiveInstrumentation {
   /** Loads the instrumentation APK's classes first, from its own DEX, and everything else (the framework) from apksim's. */
   static final class Loader extends ClassLoader {
     private final AppClasses[] classes;
+    private volatile boolean killed;
 
     static {
       registerAsParallelCapable();
@@ -317,31 +386,34 @@ final class LiveInstrumentation {
     // Receivers it registers are unregistered when it finishes: on a device they would go with its process, and here
     // a stale one would get the next run's broadcasts, with classes from another loader.
     final java.util.Set<android.content.BroadcastReceiver> receivers = ConcurrentHashMap.newKeySet();
+    private volatile boolean ended;
+
+    private android.content.Intent keep(android.content.BroadcastReceiver r, android.content.Intent sticky) {
+      if (r != null) receivers.add(r);
+      if (ended) unregisterAll();  // by a thread that outlived a kill: AndroidX registers one as it starts
+      return sticky;
+    }
 
     @Override
     public android.content.Intent registerReceiver(android.content.BroadcastReceiver r, android.content.IntentFilter f) {
-      if (r != null) receivers.add(r);
-      return super.registerReceiver(r, f);
+      return keep(r, super.registerReceiver(r, f));
     }
 
     @Override
     public android.content.Intent registerReceiver(android.content.BroadcastReceiver r, android.content.IntentFilter f, int flags) {
-      if (r != null) receivers.add(r);
-      return super.registerReceiver(r, f, flags);
+      return keep(r, super.registerReceiver(r, f, flags));
     }
 
     @Override
     public android.content.Intent registerReceiver(android.content.BroadcastReceiver r, android.content.IntentFilter f,
         String permission, android.os.Handler h) {
-      if (r != null) receivers.add(r);
-      return super.registerReceiver(r, f, permission, h);
+      return keep(r, super.registerReceiver(r, f, permission, h));
     }
 
     @Override
     public android.content.Intent registerReceiver(android.content.BroadcastReceiver r, android.content.IntentFilter f,
         String permission, android.os.Handler h, int flags) {
-      if (r != null) receivers.add(r);
-      return super.registerReceiver(r, f, permission, h, flags);
+      return keep(r, super.registerReceiver(r, f, permission, h, flags));
     }
 
     @Override
@@ -351,14 +423,15 @@ final class LiveInstrumentation {
     }
 
     void unregisterAll() {
+      ended = true;
       for (android.content.BroadcastReceiver r : receivers) {
+        if (!receivers.remove(r)) continue;
         try {
           getBaseContext().unregisterReceiver(r);
         } catch (RuntimeException e) {
           // Already gone.
         }
       }
-      receivers.clear();
     }
   }
 }

@@ -35,12 +35,18 @@ import org.robolectric.shadows.ShadowLinux;
 public final class LocalSockets {
   private static final Map<String, Server> BOUND = new ConcurrentHashMap<>();
   private static final Map<FileDescriptor, Server> BY_FD = new ConcurrentHashMap<>();
+  /** The descriptors of closed servers, for Os.poll. */
+  private static final Set<FileDescriptor> CLOSED =
+      java.util.Collections.synchronizedSet(java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
   /**
    * The descriptors {@link ShadowSimLocalSocket} gave out, with their sockets: Os.poll, recvfrom and sendto on them go
    * to {@link SocketIo}.
    */
   private static final Map<FileDescriptor, Socket> CONNECTIONS =
       java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+  /** The connected sockets, for {@link #closeOwned}. */
+  private static final Set<ShadowSimLocalSocket> CONNECTED =
+      java.util.Collections.synchronizedSet(java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
   /** Local ports of connections made for adb forwards: their peer is the shell user, as adbd's are on a device. */
   private static final Set<Integer> FROM_ADB = ConcurrentHashMap.newKeySet();
   private static final int SHELL_UID = 2000;
@@ -53,6 +59,7 @@ public final class LocalSockets {
     final ServerSocketChannel channel;
     final Selector selector;
     final FileDescriptor fd = new FileDescriptor();
+    final ClassLoader owner = Thread.currentThread().getContextClassLoader();  // see closeOwned
 
     Server(String name) throws IOException {
       this.name = name;
@@ -91,6 +98,7 @@ public final class LocalSockets {
 
     void close() throws IOException {
       BOUND.remove(name, this);
+      CLOSED.add(fd);
       BY_FD.remove(fd);
       channel.close();
       selector.close();
@@ -98,6 +106,7 @@ public final class LocalSockets {
   }
 
   static Server listen(String name) throws IOException {
+    if (LiveInstrumentation.killed(Thread.currentThread().getContextClassLoader())) throw new IOException("socket closed: " + name);
     Server s = new Server(name);
     if (BOUND.putIfAbsent(name, s) != null) {
       s.channel.close();
@@ -105,6 +114,10 @@ public final class LocalSockets {
       throw new IOException("Address already in use: " + name);
     }
     BY_FD.put(s.fd, s);
+    if (LiveInstrumentation.killed(s.owner)) {  // meanwhile: closeOwned saw it bound, or this sees the kill
+      s.close();
+      throw new IOException("socket closed: " + name);
+    }
     return s;
   }
 
@@ -117,6 +130,25 @@ public final class LocalSockets {
       // Closed all the same.
     }
     return s != null;
+  }
+
+  /** Closes the servers that threads of LOADER's code opened, and their connections: an instrumentation's, when it is killed. */
+  static void closeOwned(ClassLoader loader) {
+    for (Server s : BOUND.values()) if (s.owner == loader) close(s.name, s::close);
+    ShadowSimLocalSocket[] connected = CONNECTED.toArray(new ShadowSimLocalSocket[0]);
+    for (ShadowSimLocalSocket s : connected) if (s.owner == loader) close("connection", s::close);
+  }
+
+  private interface Closing {
+    void close() throws IOException;
+  }
+
+  private static void close(String what, Closing c) {
+    try {
+      c.close();
+    } catch (IOException e) {
+      System.err.println("[apksim] local socket " + what + ": " + e);
+    }
   }
 
   /** A connection to the socket bound to NAME, or an IOException as connect() gives when nothing listens. */
@@ -163,7 +195,7 @@ public final class LocalSockets {
       Socket c = server.accept();
       LocalSocket s = new LocalSocket();
       ShadowSimLocalSocket shadow = Shadow.extract(s);
-      shadow.attach(c, FROM_ADB.remove(c.getPort()));
+      shadow.attach(c, FROM_ADB.remove(c.getPort()), server.owner);
       return s;
     }
 
@@ -182,18 +214,25 @@ public final class LocalSockets {
   public static class ShadowSimLocalSocket {
     private Socket socket;
     private boolean shellPeer;
+    private ClassLoader owner;  // see closeOwned
     private boolean closed;
     private FileDescriptor fd;
 
-    void attach(Socket s, boolean shell) {
+    void attach(Socket s, boolean shell, ClassLoader loader) throws IOException {
       socket = s;
       shellPeer = shell;
+      owner = loader;
+      CONNECTED.add(this);
+      if (LiveInstrumentation.killed(loader)) {
+        close();
+        throw new IOException("socket closed");
+      }
     }
 
     @Implementation
     protected void connect(LocalSocketAddress endpoint) throws IOException {
       if (socket != null) throw new IOException("already connected");
-      socket = LocalSockets.connect(endpoint.getName(), false);
+      attach(LocalSockets.connect(endpoint.getName(), false), false, Thread.currentThread().getContextClassLoader());
     }
 
     @Implementation
@@ -248,6 +287,7 @@ public final class LocalSockets {
     protected void close() throws IOException {
       synchronized (this) {
         closed = true;
+        CONNECTED.remove(this);
         if (fd != null && fd.valid()) Descriptors.close(fd);  // first: it keeps the connection open as the socket's own does
       }
       if (socket != null) socket.close();
@@ -859,7 +899,7 @@ public final class LocalSockets {
     @Implementation
     protected int poll(StructPollfd[] fds, int timeoutMs) throws android.system.ErrnoException {
       boolean any = false;
-      for (StructPollfd p : fds) any |= p.fd != null && (BY_FD.containsKey(p.fd) || CONNECTIONS.containsKey(p.fd));
+      for (StructPollfd p : fds) any |= p.fd != null && (BY_FD.containsKey(p.fd) || CONNECTIONS.containsKey(p.fd) || CLOSED.contains(p.fd));
       if (!any) return original(fds, timeoutMs);
       long end = timeoutMs < 0 ? Long.MAX_VALUE : System.nanoTime() + timeoutMs * 1_000_000L;
       while (true) {
@@ -872,6 +912,9 @@ public final class LocalSockets {
             ours++;
             p.revents = (short) SocketIo.poll(p.fd, p.events, 0);
             if (p.revents != 0) ready++;
+          } else if (s == null && p.fd != null && CLOSED.contains(p.fd)) {
+            p.revents = (short) OsConstants.POLLNVAL;  // not 0 at once: a loop that polls again would take a whole core
+            ready++;
           }
           if (s == null) continue;
           ours++;

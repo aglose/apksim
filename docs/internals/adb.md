@@ -91,7 +91,10 @@ app is refused with the reason; with `-g`, on `pm install`, `install-multiple` o
 permissions are granted, as `pm grant` would), `am instrument [-w] [-r] [-e K V] PKG/CLASS [&]` runs an instrumentation that
 targets its own package live in this process (`LiveInstrumentation`: its classes in a loader of their own, since such
 servers bring their own Kotlin and AndroidX Test; its own package name and assets; sendStatus/finish print as `am
-instrument` does; it outlives the adb stream that started it, and its receivers go when it finishes), `am broadcast`
+instrument` does; it outlives the adb stream that started it, and its receivers go when it finishes; `am force-stop` of its package
+or another `am instrument` ends it with its local sockets and their connections, as the end of its process does, `LiveInstrumentation.kill`;
+a server that listens on TCP keeps its port, a socket or thread that a
+callback on the main looper starts after `onCreate` stays, since it has the app's class loader, and for Maestro's driver `am force-stop` does nothing and prints nothing), `am broadcast`
 is ordered and prints the result code and data, `adb forward tcp:N localabstract:NAME` (or `tcp:PORT`) reaches an
 `android.net.LocalServerSocket` (`LocalSockets`: names on loopback ports, `Os.poll` on the server's descriptor, adb's
 connections from the shell uid 2000; a connection's own descriptor, `LocalSocket.getFileDescriptor`, is a duplicate of
@@ -117,7 +120,7 @@ with several APKs, or `pm install-multiple` of device paths) of the running app 
 one it runs (a split for another ABI, which the launch left out, included), restarts with another build or another set of
 its splits (below; with `-p PKG` the given splits replace or join the installed ones), and refuses another app's splits
 with the reason (`Packages.install`; `split-fixture-check.sh`).
-Not supported: other apps beside the running one, an instrumentation with splits, `am force-stop`
+Not supported: other apps beside the running one, an instrumentation with splits, `am force-stop` of the app itself
 (it is this process; `adb shell apksim quit`; the next install acts on it, below), `jdwp`, interactive shell_v2 and separate stderr and
 logcat's `--proto`. Bound to loopback, or to the `--control-bind` address (containers). The adb server only discovers emulator ports at its own start, so use `adb connect`, not port 5555, or `--adb emulator`, which tells the server (below).
 
