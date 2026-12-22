@@ -2014,10 +2014,10 @@ inflateValidate	z	host-same	host-same
 init_module	c	missing	host-same	arm64: declared nowhere; x86_64: declared nowhere	undeclared on one side; the same arguments, structs and numbers
 initgroups	c	host-same	host-same
 initstate	c	host-same	host-same
-inotify_add_watch	c	missing	host-same
-inotify_init	c	missing	host-same
-inotify_init1	c	missing	host-same
-inotify_rm_watch	c	missing	host-same
+inotify_add_watch	c	shim	host-same
+inotify_init	c	shim	host-same
+inotify_init1	c	shim	host-same
+inotify_rm_watch	c	shim	host-same
 insque	c	host-same	host-same
 ioctl	c	shim	host-same	arm64: not in the NDK's headers; x86_64: not in the NDK's headers	undeclared on one side; the same arguments, structs and numbers
 isalnum	c	shim	shim

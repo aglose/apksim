@@ -224,6 +224,16 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `epoll_pwait` (the JVM's), EPOLLHUP for an fd registered without EPOLLIN. `loaderfixture.c` `pipe2`,
   `eventfd`, `epoll`, `closebadfd` / `NativeLoaderTest.pipe2TakesLinuxFlags`, `eventfdCountsLikeLinux`, `epollLevelEdgeAndOneShot`,
   `closeOfANegativeDescriptorWritesNothing`; `libcfixture.c` `asyncRuntime` / `anAsyncRuntimesPollerAndWakersAreBuilt`.
+- `bionic_inotify.c` (Mac only; Linux has glibc's): `inotify_init`/`init1`/`add_watch`/`rm_watch`, which Dart's `Directory.watch` and other file watchers use. The
+  fd is one end of a socket pair, as an eventfd's, so poll, epoll, ALooper and FIONREAD see it; the events are Linux's bytes in it, whole ones per `read` (EINVAL for a
+  buffer too small). One thread (`apksim-inotify`, started by the first watch) has a kqueue with a knote on each watched folder and each file in it, looks at a folder again when it changed and
+  says what came, went and moved (a pair with one cookie), IN_ISDIR, IN_ONESHOT, IN_MASK_ADD, IN_ONLYDIR, and IN_IGNORED at a watch's end. kqueue does not tell of a close: a file that was written to is looked for among this process's
+  descriptors until none has it open for writing, and that is IN_CLOSE_WRITE. Four things under load made a file's story wrong now and then, each traced: a file is born a moment before
+  its folder lists it, so one that a look just missed seemed older than that look, hence moved in (now the time it was added to the folder, ATTR_CMN_ADDEDTIME, must differ from its birth's);
+  NOTE_ATTRIB also comes for a mapped read's access time and for the `com.apple.provenance` macOS gives a new file (IN_ATTRIB needs a new ctime that is not that attribute's); a file is there before
+  the `open()` that makes it has a descriptor (an empty new one is asked about 20 ms later); and a write or close can be seen before its knote's event (IN_MODIFY is then said first, once). *Not done*: IN_OPEN, IN_ACCESS and IN_CLOSE_NOWRITE never come; changes in quick succession can be
+  told as one (a file made and deleted between two looks is not told at all); writes to a file by another
+  process are closed at once as far as IN_CLOSE_WRITE goes; at most 4,096 watched files and folders in the process have a descriptor (`MAX_FILES`), and past that a file is followed by name only: its writes, closes and changed attributes are not told; a `dup` of the fd is a plain socket. `inotifyfixture.c` / `InotifyTest`; an earlier version of the same source as a program (`-DMAIN`) passed on a Linux 6.8 kernel, 3 of 3 runs.
 - Also for Flutter (Mac only): `__system_property_find` answers NULL for every name, as `__system_property_get`
   answers "" (no property has a value; Linux's shim did so already), and `__system_property_read_callback`/`_read` take
   the NULL (before, the stub's -1 came back as a pointer); `sched_setaffinity` succeeds and changes nothing,
@@ -323,8 +333,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     the field stays empty; not traced). The first frame takes 3.2-5.7 s in a cold JVM, the activity being up after 1.0-1.4 (one `sample` of LocalSend: 1.6 of the
     raster thread's 2.5 s are in `glLinkProgram`, waiting for Metal's compiler; the same without the sandbox). Impeller's external-texture pipeline does not link (ANGLE's Metal has no
     `GL_OES_EGL_image_external_essl3`): a line in the log, and video or camera textures are not drawn. A descriptor that is ready on the main ALooper (the engine's tasks are a timerfd there) is a message to the main Looper, which waits for
-    Host's next vsync line while something animates, and a frame takes several: animations miss frames. `nodes` and `tap-text` see nothing of a Flutter screen (its semantics are off). Missing imports: `inotify_init1`, `inotify_add_watch`, `inotify_rm_watch` (Dart's
-    `FileSystemEntity.watch`), and `libvulkan.so`'s `vk*` in TU Expense's llama.cpp libraries. Debug builds (Dart's JIT) were not tried.
+    Host's next vsync line while something animates, and a frame takes several: animations miss frames. `nodes` and `tap-text` see nothing of a Flutter screen (its semantics are off). Missing imports: `libvulkan.so`'s `vk*` in TU Expense's llama.cpp libraries. Debug builds (Dart's JIT) were not tried.
 - `elfloader.c` logs, once per library as it loads, the imports nothing implements (neither another loaded library,
   the shim nor a `host-same` row of the census): `[apksim] lib/arm64-v8a/NAME.so: N imports have no implementation: a, b, c` (names
   counted once each, the list cut at ~400 characters with `(list cut)`, weak imports left out), and after it those the

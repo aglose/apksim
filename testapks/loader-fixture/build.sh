@@ -1,5 +1,5 @@
 #!/bin/bash
-# Rebuilds libloaderfixture.so (loaderfixture.c, libcfixture.c, hostfixture.c, processorfixture.c), libmissingfixture.so (missingfixture.c, glesfixture.c), librawfixture.so (rawfixture.c), libeglfixture.so (eglfixture.c), libonload{grand,child,later1,later2,parent}.so (onloadfixture.c), libdepjava{grand,child,parent,other,reg,reguser}.so (depjavafixture.c) for arm64-v8a and x86_64 with the Android NDK, into the test app's
+# Rebuilds libloaderfixture.so (loaderfixture.c, libcfixture.c, hostfixture.c, processorfixture.c), libmissingfixture.so (missingfixture.c, glesfixture.c), librawfixture.so (rawfixture.c), libeglfixture.so (eglfixture.c), libinotifyfixture.so (inotifyfixture.c), libonload{grand,child,later1,later2,parent}.so (onloadfixture.c), libdepjava{grand,child,parent,other,reg,reguser}.so (depjavafixture.c) for arm64-v8a and x86_64 with the Android NDK, into the test app's
 # jniLibs, where NativeLoaderTest loads it, and lib{pluginfixture,onloadgrand}.so (pluginfixture.c) into the :plugin module's (DexLoadingTest). The libraries are committed so the test app builds without an NDK.
 # NDK: $ANDROID_NDK_HOME, else the newest under the SDK's ndk/ (sdkmanager --install "ndk;29.0.14206865").
 set -euo pipefail
@@ -39,6 +39,11 @@ for pair in arm64-v8a:aarch64 x86_64:x86_64; do
   "$BIN/clang" --target="$arch-linux-android29" -O2 -fPIC -shared -Wall -Werror -Wl,-z,max-page-size=16384 -Wl,--build-id=none \
     -o "$OUT/$abi/libeglfixture.so" "$HERE/eglfixture.c" -lEGL -lGLESv3 -landroid
   "$BIN/llvm-strip" --strip-unneeded "$OUT/$abi/libeglfixture.so"
+  # inotify (inotifyfixture.c). The same checks as a program, to hold them against a Linux kernel:
+  #   clang --target=aarch64-linux-android29 -static -DMAIN inotifyfixture.c
+  "$BIN/clang" --target="$arch-linux-android29" -O2 -fPIC -shared -Wall -Werror -Wl,-z,max-page-size=16384 -Wl,--build-id=none \
+    -o "$OUT/$abi/libinotifyfixture.so" "$HERE/inotifyfixture.c"
+  "$BIN/llvm-strip" --strip-unneeded "$OUT/$abi/libinotifyfixture.so"
   # A library first loaded as another's dependency, then by the app (onloadfixture.c): its JNI_OnLoad must still run.
   # With dlsym(RTLD_NEXT) cases: a grandchild only the child needs, and two libraries the parent opens later.
   for v in grand:-DGRAND later1:-DLATER=1 later2:-DLATER=2; do
@@ -96,4 +101,4 @@ for pair in arm64-v8a:aarch64 x86_64:x86_64; do
     shares_page "$OUT/$abi/libpagefixture$name.so" || { echo "libpagefixture$name.so ($abi): no 16 KB page with code and data" >&2; exit 1; }
   done
 done
-echo "wrote libloaderfixture.so, libmissingfixture.so, librawfixture.so, libeglfixture.so, libonload{grand,child,later1,later2,parent}.so, libdepjava{grand,child,parent,other,reg,reguser}.so and libpagefixture{4k,norelro,far,cxx}.so (and the :plugin module's libpluginfixture.so, libonloadgrand.so) for arm64-v8a and x86_64 with NDK $(basename "$NDK")"
+echo "wrote libloaderfixture.so, libmissingfixture.so, librawfixture.so, libeglfixture.so, libinotifyfixture.so, libonload{grand,child,later1,later2,parent}.so, libdepjava{grand,child,parent,other,reg,reguser}.so and libpagefixture{4k,norelro,far,cxx}.so (and the :plugin module's libpluginfixture.so, libonloadgrand.so) for arm64-v8a and x86_64 with NDK $(basename "$NDK")"
