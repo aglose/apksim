@@ -95,9 +95,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   skipping the copy of bodies it will not keep (video segments: the decoder would have to tell the app's thread
   which bytes of an HTTP/2 stream are DATA), and letting the engine's HTTP/2 (`EngineH2`, for clients that speak nothing else)
   serve clients that offer HTTP/1.1 too, and replays, so neither costs the mocked host its protocol.
-- Native GLES and audio (OpenSL ES/AAudio) are not implemented. A library linked against them loads with stubs (but
-  `libflutter.so` needing `libEGL.so` is refused), and `dlopen` of OpenSL ES or AAudio returns NULL, as on a device
-  without them. `dlopen` of EGL and GLES still gives a handle, where only `glGetString` and `eglGetCurrentContext`
+- Native GLES and OpenSL ES remain unsupported. By default, `dlopen` of OpenSL ES or AAudio returns NULL and a
+  library linked against them loads with stubs. On macOS, `APKSIM_AAUDIO=1` enables muted AAudio PCM callback output
+  (native.md). `libflutter.so` needing `libEGL.so` is refused. `dlopen` of EGL and GLES still gives a handle, where only `glGetString` and `eglGetCurrentContext`
   answer (native.md). See the [visible GLES and native EGL plan](rendering.md#visible-gles-and-native-egl-plan).
   Java AudioTrack plays (see "Video").
 - Real mouse and keyboard in the window were first used by the owner on 2026-11-02. Scripted input goes through

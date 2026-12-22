@@ -458,6 +458,13 @@ JNIEXPORT void JNICALL Java_dev_apksim_ElfLoader_nativeSetMoveSharedData(JNIEnv 
   elf_set_move_shared_data(on);
 }
 
+#ifdef __APPLE__
+JNIEXPORT void JNICALL Java_dev_apksim_ElfLoader_nativeSetAAudio(JNIEnv *env, jclass c, jboolean on) {
+  extern void aaudio_set_enabled(int enabled);
+  aaudio_set_enabled(on);
+}
+#endif
+
 JNIEXPORT void JNICALL Java_dev_apksim_ElfLoader_nativeSetFallthrough(JNIEnv *env, jclass c, jboolean on) {
   native_fallthrough = on;
 }

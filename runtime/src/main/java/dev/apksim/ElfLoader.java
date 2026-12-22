@@ -172,7 +172,10 @@ final class ElfLoader {
           + "; can't open in ClassLoader " + id(of));
     }
     // --move-shared-data, read at each load (a warm launch's properties arrive after the standby booted).
-    if (HostOs.MAC) nativeSetMoveSharedData(Boolean.getBoolean("apksim.moveSharedData"));
+    if (HostOs.MAC) {
+      nativeSetMoveSharedData(Boolean.getBoolean("apksim.moveSharedData"));
+      nativeSetAAudio(Boolean.getBoolean("apksim.aaudio"));
+    }
     // An import the native census does not know is a missing one (native.md "The native census"); for one release this
     // takes it from the host's libraries again.
     nativeSetFallthrough(Boolean.getBoolean("apksim.nativeFallthrough"));
@@ -363,6 +366,8 @@ final class ElfLoader {
 
   /** macOS only (native/jnibridge.c): move writable data off pages it shares with code instead of refusing. */
   private static native void nativeSetMoveSharedData(boolean on);
+
+  private static native void nativeSetAAudio(boolean on);
 
   private static native void nativeSetFallthrough(boolean on);
 

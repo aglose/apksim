@@ -1422,8 +1422,8 @@ static int s_system_property_get(const char *n, char *v) {
   if (v) v[0] = 0;
   return 0;
 }
-// No property has a value (__system_property_get above answers ""), so none is found, as on Linux's shim. The
-// readers take the NULL a caller should not pass them.
+// Only __system_property_get exposes the optional SDK override. Property handles are unsupported, as on Linux.
+// The readers take the NULL a caller should not pass them.
 static const void *s_system_property_find(const char *n) { return NULL; }
 static void s_system_property_read_callback(const void *pi, void (*cb)(void *, const char *, const char *, uint32_t), void *cookie) {}
 static int s_system_property_read(const void *pi, char *name, char *value) {

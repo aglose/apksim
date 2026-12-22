@@ -43,9 +43,9 @@ static void waitForFrames(Stream *s, int64_t previous) {
 
 int main(void) {
   alarm(20);
-  unsetenv("APKSIM_AAUDIO");
+  aaudio_set_enabled(0);
   assert(!aaudio_lookup("AAudio_createStreamBuilder"));
-  setenv("APKSIM_AAUDIO", "1", 1);
+  aaudio_set_enabled(1);
   assert(aaudio_lookup("AAudio_createStreamBuilder") == createStreamBuilder);
   assert(aaudio_lookup("AAudioStreamBuilder_setDataCallback") == setDataCallback);
   assert(aaudio_lookup("AAudioStream_requestStart") == requestStart);
@@ -62,9 +62,16 @@ int main(void) {
   assert(openStream(b, &s) == UNSUPPORTED && !s); // input
   setDirection(b, 0);
   setFormat(b, 2);
-  setChannelCount(b, 2);
+  setChannelMask(b, 7);
+  assert(openStream(b, &s) == UNSUPPORTED && !s);
+  setChannelMask(b, 1);
+  assert(openStream(b, &s) == 0);
+  assert(getChannelCount(s) == 1 && getChannelMask(s) == 1);
+  assert(closeStream(s) == 0);
+  setChannelMask(b, 3);
   setSampleRate(b, 48000);
   assert(openStream(b, &s) == 0);
+  assert(getChannelCount(s) == 2 && getChannelMask(s) == 3);
   assert(deleteBuilder(b) == 0);
   AudioUnitParameterValue gain = 1;
   assert(AudioUnitGetParameter(s->unit, kHALOutputParam_Volume, kAudioUnitScope_Global, 0, &gain) == noErr);

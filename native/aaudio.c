@@ -35,10 +35,9 @@ struct Stream {
   _Atomic int signal;
 };
 
-int aaudio_enabled(void) {
-  const char *flag = getenv("APKSIM_AAUDIO");
-  return flag && !strcmp(flag, "1");
-}
+static _Atomic int enabled;
+void aaudio_set_enabled(int on) { enabled = on; }
+int aaudio_enabled(void) { return enabled; }
 
 static int createStreamBuilder(Builder **out) {
   if (!out) return BAD_ARGUMENT;
@@ -118,7 +117,10 @@ static int openStream(Builder *builder, Stream **out) {
   if (!builder || !out) return BAD_ARGUMENT;
   *out = NULL;
   Builder b = *builder;
-  if (b.direction || !b.data || b.device || b.mask) return UNSUPPORTED;
+  if (b.direction || !b.data || b.device) return UNSUPPORTED;
+  if (b.mask == 1) b.channels = 1;       // AAUDIO_CHANNEL_MONO
+  else if (b.mask == 3) b.channels = 2;  // AAUDIO_CHANNEL_STEREO
+  else if (b.mask) return UNSUPPORTED;
   if (!b.rate) b.rate = 48000;
   if (!b.channels) b.channels = 2;
   if (!b.format) b.format = 2;
