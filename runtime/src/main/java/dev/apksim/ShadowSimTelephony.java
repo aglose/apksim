@@ -1,8 +1,12 @@
 package dev.apksim;
 
 import android.Manifest;
+import android.net.Uri;
+import android.os.Bundle;
+import android.telecom.PhoneAccount;
 import android.telecom.PhoneAccountHandle;
 import android.telecom.TelecomManager;
+import android.telephony.CarrierConfigManager;
 import android.telephony.CellInfo;
 import android.telephony.CellLocation;
 import android.telephony.ServiceState;
@@ -17,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
+import org.robolectric.shadows.ShadowCarrierConfigManager;
 import org.robolectric.shadows.ShadowSubscriptionManager;
 import org.robolectric.shadows.ShadowTelecomManager;
 import org.robolectric.shadows.ShadowTelephonyManager;
@@ -32,6 +37,10 @@ public final class ShadowSimTelephony {
 
   @Implements(TelephonyManager.class)
   public static class ShadowSimTelephonyManager extends ShadowTelephonyManager {
+    static {
+      PermissionGuards.telephonyShadowsReady();
+    }
+
     @Implementation
     @Override
     protected String getSimOperatorName() {
@@ -114,6 +123,22 @@ public final class ShadowSimTelephony {
     @Override
     protected boolean isTtyModeSupported() {
       return ReflectionHelpers.getStaticField(ShadowTelephonyManager.class, "isTtyModeSupported");
+    }
+
+    /** READ_PHONE_STATE or the normal READ_BASIC_PHONE_STATE. Read the field: Robolectric checks only the former. */
+    @Implementation
+    @Override
+    protected int getDataNetworkType() {
+      PermissionGuards.needDataNetworkType();
+      return ReflectionHelpers.getField(this, "dataNetworkType");
+    }
+
+    /** No permission below target 31. Read the field so this never depends on the shared READ_PHONE_STATE flag. */
+    @Implementation
+    @Override
+    protected int getCallState() {
+      PermissionGuards.needCallState();
+      return ReflectionHelpers.getField(this, "callState");
     }
 
     /** Device checks Robolectric's shadow skips (issue 955). */
@@ -204,6 +229,10 @@ public final class ShadowSimTelephony {
 
   @Implements(SubscriptionManager.class)
   public static class ShadowSimSubscriptionManager extends ShadowSubscriptionManager {
+    static {
+      PermissionGuards.telephonyShadowsReady();
+    }
+
     /** The API 37 emulator answers these without READ_PHONE_STATE; Robolectric's shadow throws. */
     @Implementation
     @Override
@@ -223,6 +252,10 @@ public final class ShadowSimTelephony {
 
   @Implements(TelecomManager.class)
   public static class ShadowSimTelecomManager extends ShadowTelecomManager {
+    static {
+      PermissionGuards.telephonyShadowsReady();
+    }
+
     private List<PhoneAccountHandle> selfManaged() {
       List<PhoneAccountHandle> accounts = super.getSelfManagedPhoneAccounts();
       return accounts != null ? accounts : Collections.emptyList();
@@ -266,6 +299,31 @@ public final class ShadowSimTelephony {
     public PhoneAccountHandle getUserSelectedOutgoingPhoneAccount() {
       PermissionGuards.need(Manifest.permission.READ_PHONE_STATE);
       return super.getUserSelectedOutgoingPhoneAccount();
+    }
+
+    /** CALL_PHONE or MANAGE_OWN_CALLS. Robolectric's shadow checks only CALL_PHONE. */
+    @Implementation
+    @Override
+    protected void placeCall(Uri address, Bundle extras) {
+      PermissionGuards.needAny(Manifest.permission.CALL_PHONE, Manifest.permission.MANAGE_OWN_CALLS);
+      PermissionGuards.syncTelephony();
+      super.placeCall(address, extras);
+    }
+
+    /** READ_PHONE_NUMBERS from target 31, else READ_PHONE_STATE. Robolectric checks only READ_PHONE_STATE. */
+    @Implementation
+    @Override
+    protected PhoneAccount getPhoneAccount(PhoneAccountHandle handle) {
+      PermissionGuards.needPhoneAccount();
+      Map<?, ?> accounts = ReflectionHelpers.getStaticField(ShadowTelecomManager.class, "accounts");
+      return (PhoneAccount) accounts.get(handle);
+    }
+  }
+
+  @Implements(CarrierConfigManager.class)
+  public static class ShadowSimCarrierConfigManager extends ShadowCarrierConfigManager {
+    static {
+      PermissionGuards.telephonyShadowsReady();
     }
   }
 }

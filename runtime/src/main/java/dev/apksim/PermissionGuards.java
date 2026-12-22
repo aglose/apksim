@@ -2,7 +2,6 @@ package dev.apksim;
 
 import android.Manifest;
 import android.app.Application;
-import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.Process;
 import org.robolectric.RuntimeEnvironment;
@@ -14,13 +13,20 @@ import org.robolectric.shadows.ShadowTelephonyManager;
 /**
  * Permission checks a device makes and Robolectric's shadows skip or leave granted (issue 955). Telephony,
  * telecom, subscription and carrier-config shadows read static flags that default to granted: those flags follow
- * the app's real grant at launch, at a test's setup, and at each grant or revoke. Other managers check here.
+ * the app's real grant once a telephony shadow has loaded, and at each grant or revoke of a telephony permission.
+ * Other managers check here.
  */
 public final class PermissionGuards {
   private PermissionGuards() {}
 
   /** Adapter getters the control channel and dumpsys read, which must not need the app's Bluetooth permission. */
   private static final ThreadLocal<Boolean> SKIP_BLUETOOTH = ThreadLocal.withInitial(() -> false);
+
+  /**
+   * True once a telephony shadow class has initialized. Until then {@link #syncTelephony()} does not load those
+   * classes: an app that never touches telephony keeps them unloaded.
+   */
+  private static volatile boolean telephonyShadowsReady;
 
   static boolean granted(String permission) {
     Application app = app();
@@ -68,23 +74,23 @@ public final class PermissionGuards {
     });
   }
 
+  /** Called from a telephony shadow's static initializer, the first time that manager is loaded. */
+  static void telephonyShadowsReady() {
+    if (telephonyShadowsReady) return;
+    synchronized (PermissionGuards.class) {
+      if (telephonyShadowsReady) return;
+      telephonyShadowsReady = true;
+      applyTelephonyFlags();
+    }
+  }
+
   /**
-   * Robolectric's telephony flags follow the grant. The setters write static fields, so this does not look up
-   * TelephonyManager or the other services: an app that never uses them still creates them lazily. Called at
-   * install (flags default to granted) and after a grant or revoke of a telephony permission.
+   * Robolectric's telephony flags follow the grant. No-op until a telephony shadow has loaded, so install does not
+   * initialize those classes. The setters write static fields and do not look up the system services.
    */
   public static void syncTelephony() {
-    boolean phoneState = granted(Manifest.permission.READ_PHONE_STATE);
-    boolean phoneNumbers = granted(Manifest.permission.READ_PHONE_NUMBERS);
-    boolean callPhone = granted(Manifest.permission.CALL_PHONE);
-    new ShadowTelephonyManager().setReadPhoneStatePermission(phoneState);
-    ShadowTelecomManager telecom = new ShadowTelecomManager();
-    telecom.setReadPhoneStatePermission(phoneState);
-    telecom.setCallPhonePermission(callPhone);
-    ShadowSubscriptionManager subscriptions = new ShadowSubscriptionManager();
-    subscriptions.setReadPhoneStatePermission(phoneState);
-    subscriptions.setReadPhoneNumbersPermission(phoneNumbers);
-    new ShadowCarrierConfigManager().setReadPhoneStatePermission(phoneState);
+    if (!telephonyShadowsReady) return;
+    applyTelephonyFlags();
   }
 
   /** {@link #syncTelephony} only when [permissions] includes one those flags follow. */
@@ -104,7 +110,23 @@ public final class PermissionGuards {
   static boolean telephonyPermission(String permission) {
     return Manifest.permission.READ_PHONE_STATE.equals(permission)
         || Manifest.permission.READ_PHONE_NUMBERS.equals(permission)
-        || Manifest.permission.CALL_PHONE.equals(permission);
+        || Manifest.permission.CALL_PHONE.equals(permission)
+        || Manifest.permission.MANAGE_OWN_CALLS.equals(permission);
+  }
+
+  private static void applyTelephonyFlags() {
+    boolean phoneState = granted(Manifest.permission.READ_PHONE_STATE);
+    boolean phoneNumbers = granted(Manifest.permission.READ_PHONE_NUMBERS);
+    // placeCall accepts CALL_PHONE or MANAGE_OWN_CALLS; that flag is the only consumer of callPhonePermission.
+    boolean callPhone = granted(Manifest.permission.CALL_PHONE) || granted(Manifest.permission.MANAGE_OWN_CALLS);
+    new ShadowTelephonyManager().setReadPhoneStatePermission(phoneState);
+    ShadowTelecomManager telecom = new ShadowTelecomManager();
+    telecom.setReadPhoneStatePermission(phoneState);
+    telecom.setCallPhonePermission(callPhone);
+    ShadowSubscriptionManager subscriptions = new ShadowSubscriptionManager();
+    subscriptions.setReadPhoneStatePermission(phoneState);
+    subscriptions.setReadPhoneNumbersPermission(phoneNumbers);
+    new ShadowCarrierConfigManager().setReadPhoneStatePermission(phoneState);
   }
 
   /**
@@ -119,15 +141,35 @@ public final class PermissionGuards {
     need(Manifest.permission.READ_PHONE_NUMBERS);
   }
 
+  /** {@link android.telephony.TelephonyManager#getDataNetworkType}: READ_PHONE_STATE or READ_BASIC_PHONE_STATE. */
+  static void needDataNetworkType() {
+    if (granted(Manifest.permission.READ_PHONE_STATE) || granted(Manifest.permission.READ_BASIC_PHONE_STATE)) return;
+    need(Manifest.permission.READ_PHONE_STATE);
+  }
+
+  /** {@link android.telephony.TelephonyManager#getCallState}: no permission below target 31. */
+  static void needCallState() {
+    Application app = app();
+    int target = app != null ? app.getApplicationInfo().targetSdkVersion : 37;
+    if (target < 31) return;
+    need(Manifest.permission.READ_PHONE_STATE);
+  }
+
+  /**
+   * {@link android.telecom.TelecomManager#getPhoneAccount}: READ_PHONE_NUMBERS from target 31, else READ_PHONE_STATE.
+   */
+  static void needPhoneAccount() {
+    Application app = app();
+    int target = app != null ? app.getApplicationInfo().targetSdkVersion : 37;
+    if (target >= 31) need(Manifest.permission.READ_PHONE_NUMBERS);
+    else need(Manifest.permission.READ_PHONE_STATE);
+  }
+
   private static Application app() {
     try {
       return RuntimeEnvironment.getApplication();
     } catch (RuntimeException e) {
       return null;
     }
-  }
-
-  static Context context() {
-    return app();
   }
 }

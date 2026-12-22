@@ -499,9 +499,12 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
 - **Telephony, Bluetooth and a few other permission checks** (issue 955): Robolectric's telephony, telecom, subscription
   and carrier-config shadows read static flags that default to granted. Those flags follow the app's real grant at
   launch, at a test's setup, and at each grant or revoke of a telephony permission (`PermissionGuards.syncTelephony`,
-  from `InstallState` and from `ShadowContextWrapper` / `UiAutomation`). The setters write static fields, so a grant
-  of an unrelated permission does not look up TelephonyManager and the other services. `TelephonyManager.getLine1Number` wants READ_PHONE_NUMBERS (READ_SMS,
-  or READ_PHONE_STATE below target 30). BluetoothAdapter getters a device guards (`getName`, `getBondedDevices`,
+  from `ShadowContextWrapper` / `UiAutomation`). The setters write static fields, so a grant of an unrelated permission
+  does not look up TelephonyManager and the other services, and install does not load those shadows until the app
+  uses them. `TelephonyManager.getLine1Number` wants READ_PHONE_NUMBERS (READ_SMS,
+  or READ_PHONE_STATE below target 30). `getDataNetworkType` also accepts READ_BASIC_PHONE_STATE, `getCallState` needs
+  no permission below target 31, `TelecomManager.getPhoneAccount` wants READ_PHONE_NUMBERS from target 31, and
+  `placeCall` accepts CALL_PHONE or MANAGE_OWN_CALLS. BluetoothAdapter getters a device guards (`getName`, `getBondedDevices`,
   `getScanMode`, `isDiscovering`...) check BLUETOOTH_CONNECT or BLUETOOTH_SCAN beside `Ble`'s checks. The same for
   `BiometricManager.canAuthenticate` (USE_BIOMETRIC), `DevicePolicyManager.getPasswordComplexity`
   (REQUEST_PASSWORD_COMPLEXITY), `E2eeContactKeysManager` (READ_CONTACTS) and

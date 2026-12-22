@@ -8,10 +8,13 @@ import android.content.pm.PackageManager
 import android.hardware.biometrics.BiometricManager
 import android.provider.E2eeContactKeysManager
 import android.security.advancedprotection.AdvancedProtectionManager
+import android.net.Uri
+import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
 import android.telephony.CarrierConfigManager
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
+import android.content.ComponentName
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.concurrent.CountDownLatch
@@ -56,12 +59,14 @@ class PermissionGuardsTest {
   @Test
   fun telephonyAnswersFollowReadPhoneState() {
     val tm = context.getSystemService(TelephonyManager::class.java)
-    denied { tm.callState }
+    if (context.applicationInfo.targetSdkVersion >= 31) denied { tm.callState }
+    else tm.callState  // target below 31 needs no permission for getCallState
+    denied { tm.serviceState }
     grant(Manifest.permission.READ_PHONE_STATE)
     tm.callState
     assertNotNull(tm.serviceState)
     revoke(Manifest.permission.READ_PHONE_STATE)
-    denied { tm.callState }
+    if (context.applicationInfo.targetSdkVersion >= 31) denied { tm.callState }
     denied { tm.serviceState }
   }
 
@@ -99,7 +104,7 @@ class PermissionGuardsTest {
         start.await()
         repeat(2_000) {
           try {
-            tm.callState
+            tm.serviceState
             leaked.incrementAndGet()
           } catch (_: SecurityException) {
           }
@@ -112,7 +117,56 @@ class PermissionGuardsTest {
       pool.shutdownNow()
       revoke(Manifest.permission.READ_PHONE_NUMBERS)
     }
-    assertEquals("getCallState observed a temporary READ_PHONE_STATE grant", 0, leaked.get())
+    assertEquals("getServiceState observed a temporary READ_PHONE_STATE grant", 0, leaked.get())
+  }
+
+  @Test
+  fun dataNetworkTypeAcceptsReadBasicPhoneState() {
+    val tm = context.getSystemService(TelephonyManager::class.java)
+    denied { tm.dataNetworkType }
+    grant(Manifest.permission.READ_BASIC_PHONE_STATE)
+    tm.dataNetworkType
+    revoke(Manifest.permission.READ_BASIC_PHONE_STATE)
+    denied { tm.dataNetworkType }
+    grant(Manifest.permission.READ_PHONE_STATE)
+    tm.dataNetworkType
+    revoke(Manifest.permission.READ_PHONE_STATE)
+  }
+
+  @Test
+  fun callStateNeedsNoPermissionBelowTarget31() {
+    assumeTrue(context.applicationInfo.targetSdkVersion < 31)
+    val tm = context.getSystemService(TelephonyManager::class.java)
+    tm.callState
+  }
+
+  @Test
+  fun phoneAccountFollowsReadPhoneNumbersFromTarget31() {
+    val telecom = context.getSystemService(TelecomManager::class.java)
+    val handle = PhoneAccountHandle(ComponentName(context, "Missing"), "id")
+    if (context.applicationInfo.targetSdkVersion >= 31) {
+      denied { telecom.getPhoneAccount(handle) }
+      grant(Manifest.permission.READ_PHONE_NUMBERS)
+      telecom.getPhoneAccount(handle)
+      revoke(Manifest.permission.READ_PHONE_NUMBERS)
+      denied { telecom.getPhoneAccount(handle) }
+    } else {
+      denied { telecom.getPhoneAccount(handle) }
+      grant(Manifest.permission.READ_PHONE_STATE)
+      telecom.getPhoneAccount(handle)
+      revoke(Manifest.permission.READ_PHONE_STATE)
+    }
+  }
+
+  @Test
+  fun placeCallAcceptsManageOwnCallsOnly() {
+    val telecom = context.getSystemService(TelecomManager::class.java)
+    val uri = Uri.parse("tel:5551234")
+    denied { telecom.placeCall(uri, null) }
+    grant(Manifest.permission.MANAGE_OWN_CALLS)
+    telecom.placeCall(uri, null)
+    revoke(Manifest.permission.MANAGE_OWN_CALLS)
+    denied { telecom.placeCall(uri, null) }
   }
 
   /**
@@ -127,15 +181,15 @@ class PermissionGuardsTest {
     when {
       changes.split(',').any { it == "+${Manifest.permission.READ_PHONE_STATE}" } -> {
         assertTrue("cold restart kept the Maestro grant", granted)
-        tm.callState
+        tm.serviceState
       }
       changes.split(',').any { it == "-${Manifest.permission.READ_PHONE_STATE}" } -> {
         assertFalse("cold restart kept the Maestro revoke", granted)
-        denied { tm.callState }
+        denied { tm.serviceState }
       }
       else -> {
         assertFalse("READ_PHONE_STATE waits for a grant at install", granted)
-        denied { tm.callState }
+        denied { tm.serviceState }
       }
     }
   }

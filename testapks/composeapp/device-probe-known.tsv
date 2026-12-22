@@ -148,6 +148,7 @@ svc.autofill.getAutofillServiceComponentName	all	null	(b) no autofill service: a
 svc.autofill.isAutofillSupported	all	false	(b) no autofill service: apksim fills forms itself (Autofill)
 svc.autofill.isEnabled	app,activity	false	(b) no autofill service: apksim fills forms itself (Autofill)
 svc.batterymanager.isCharging	all	false	(b) by design: the battery is full, not charging; the emulator is on AC
+svc.biometric.canAuthenticate	test	>0	(b) the test run's probe uses the target context, and composeapp now declares USE_BIOMETRIC (normal, granted at install); the API 37 table was recorded before that declaration. The test APK itself does not declare it; apksim's test run shares the target app's grants
 svc.biometric.getBiometricSensorStrengths	all	EXCEPTION:NullPointerException	(b) needs a permission an app cannot or did not get: a device throws SecurityException, apksim another exception
 svc.camera.getCameraIdList	all	empty	(b) no camera unless `--camera fake`
 svc.camera.getConcurrentCameraIds	all	empty	(b) no camera unless `--camera fake`

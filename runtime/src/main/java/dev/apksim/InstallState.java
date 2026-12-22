@@ -247,8 +247,8 @@ final class InstallState {
       }
     }
     org.robolectric.Shadows.shadowOf(app).grantPermissions(permissions.toArray(new String[0]));
-    // Flags default to granted, and install often grants no telephony permission: set them from the real grant
-    // without looking up the services (grantPermissions only syncs when a telephony permission is in the list).
+    // Robolectric resets the telephony flags to granted between tests. Re-apply once a shadow has loaded; a no-op
+    // before that, so an app that never touches telephony does not initialize those classes.
     PermissionGuards.syncTelephony();
   }
 
