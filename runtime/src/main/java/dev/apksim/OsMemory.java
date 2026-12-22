@@ -26,6 +26,7 @@ final class OsMemory {
   static long mmap(long address, long count, int prot, int flags, FileDescriptor fd, long offset) throws ErrnoException {
     boolean anonymous = (flags & OsConstants.MAP_ANONYMOUS) != 0;
     int n = anonymous || fd == null ? -1 : Descriptors.number(fd);
+    if (n >= 0) ShadowSimSharedMemory.checkMap(fd, count, prot);
     synchronized (MAPPED) {
       if ((flags & OsConstants.MAP_FIXED) != 0 && (count <= 0 || !apps(address, address + pages(count)))) throw new ErrnoException("mmap", OsConstants.EINVAL);
       long at = Libc.callLong("mmap", address, count, prot, Libc.mapFlags(flags), n, offset);

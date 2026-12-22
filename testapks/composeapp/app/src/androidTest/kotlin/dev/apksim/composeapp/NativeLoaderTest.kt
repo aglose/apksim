@@ -677,6 +677,23 @@ class NativeLoaderTest {
     }
   }
 
+  // A region native code made has no name on the disk, only descriptors (issues 1171 and 1173).
+  @Test fun aNativeRegionIsASharedMemory() {
+    val fd = LoaderFixture.sharedCreate(5000)
+    assertEquals(0, LoaderFixture.sharedByte(fd, 7))
+    SharedMemory.fromFileDescriptor(ParcelFileDescriptor.adoptFd(fd)).use { memory ->
+      assertEquals(5000, memory.size)
+      val map = memory.mapReadWrite()
+      assertEquals(7.toByte(), map[0])
+      SharedMemory.unmap(map)
+      assertTrue(memory.setProtect(OsConstants.PROT_READ))
+      assertEquals(OsConstants.EPERM, assertThrows(ErrnoException::class.java) { memory.mapReadWrite() }.errno)
+      val copy = LoaderFixture.sharedFromJava(memory)
+      assertEquals("a native map to write", -OsConstants.EPERM, LoaderFixture.sharedByte(copy, 9))
+      FdFixture.close(copy)
+    }
+  }
+
   // Signal masks, and signals a thread blocks, sends to itself and takes (issue 1174): the shim's own, not the host's.
   // Before, a blocked signal ended the process.
   @Test fun signalMasksAreKeptByThread() = assertEquals("ok", libc("signalMasks"))

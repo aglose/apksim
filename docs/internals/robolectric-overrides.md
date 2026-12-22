@@ -8,13 +8,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   reflection on private names of `ShadowParcel`: `NATIVE_BYTE_BUFFER_REGISTRY`, `ByteBuffer.data`, `dataSize` and
   `writeItem`, and `FakeEncodedItem(int, Object)` with its `sizeBytes` and `value`. Re-check them at every Robolectric
   upgrade: only `scripts/crossapp-check.py` (ci-smoke's device leg) would catch a break. ShadowParcel stores a file
-  descriptor as its int, so a bare descriptor cannot cross. `RemoteFds` subclasses `ShadowParcelFileDescriptor`
+  descriptor as its int, so a bare descriptor cannot cross (the other app reads null). `RemoteFds` subclasses `ShadowParcelFileDescriptor`
   (running instances; SimRunner adds it) and reads its private `file`, `origFile`, `origMode`, `lazyFileId`,
   `fileIdPledgedOnClose`, `filesInTransitById` and `NEXT_FILE_ID`, and for `LocalSockets.ShadowSimParcelFileDescriptor`
   `closed`, `handler` and `onCloseListener`: the same rule applies to them (`DescriptorOwnershipTest` reads those).
 - ART's own methods of `java.io.FileDescriptor` (`getInt$`, `setInt$`, `release$`, `getOwnerId$`, `setOwnerId$`,
   `isSocket$`, `cloneForFork`), which the JDK's class lacks on the Mac and Linux alike. Robolectric's instrumentation
-  answers the first three at the call site; `ShadowIoUtils.setFdOwner` and `ShadowBlockGuardOs.close` replace callers of
+  answers the first three at the call site; `ShadowIoUtils.setFdOwner` and the shadow of `BlockGuardOs.close` replace callers of
   the others. `IoUtils.acquireRawFd` was the one caller left, so `ParcelFileDescriptor.detachFd` (and `wrap`, which calls
   it) threw NoSuchMethodError (issue 1053). `Descriptors.ShadowSimIoUtils` replaces it, and
   `scripts/stub-census.sh` (CI's quick checks) now fails for a framework method that calls such a method, runs here and
@@ -30,9 +30,23 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   FileDescriptor gave a copy of the content in a temporary file, so writes were lost. The copy of one that has a file
   has one too (`Descriptors.dupAsFile`, `RemoteFds.dup`), with its path and mode, so it still goes into a Parcel and
   to another app.
-  Not done: `Os.close` still does nothing (Robolectric's), so a number the app opened with `Os.open` closes when its
-  object is collected. Making it real needs `Parcel.writeFileDescriptor` to duplicate first: it writes the bare number,
-  and a sender that closes its own would take the reader's file with it.
+  `Os.close` closes (issue 1171; Robolectric's was an empty method on `BlockGuardOs`, which is what `Libcore.os` is, so a shadow
+  of `Linux.close` would never be asked). `Descriptors.close` has the JDK close the number, with a cleanup registered first when the
+  object only names it, so whichever way a FileDescriptor got its number it is closed once, and what closes it again (a stream's close, a
+  collection) finds -1. `IoBridge.closeAndSignalBlockedThreads` (`IoUtils.closeQuietly`, `ParcelFileDescriptor`'s own close) has a shadow that
+  goes the same way: the framework's takes the number out with `release$`, whose cleanup would close it a second time, by then another
+  file's. `FileDescriptor.in`, `out` and `err` stay open: the process goes on printing. `dup` gives an owner, as `open` does; `dup2`'s only names its number.
+  `dup2` onto a number in use is EBUSY unless the app was told of that number (`getFd`, `detachFd`, `adoptFd`, `fcntlInt`, an earlier `dup2`: `Descriptors.told`): the others are
+  mostly the JVM's jars and apksim's own files and sockets, and a device's `dup2` closes whatever is there. So a number only native code knows is refused too; onto 1 and 2 it does nothing (native.md).
+  Who keeps the file once its sender closes it has a descriptor of its own: `ShadowSimParcel` writes the number of a duplicate, closed with the
+  Parcel's data (recycle, a smaller data size; an `appendFrom` shares it), and gives each reader another; a `ParcelFileDescriptor` made from a descriptor puts a duplicate
+  in Robolectric's transit (its reader threw before), which is closed again when the Parcel goes to another app (`RemoteFds.NONE`; that app gets one it cannot read). `SharedMemory` closes its number with a cleaner of its own, so its constructor
+  takes the JDK's cleanup off the descriptor it is given.
+  A non-blocking descriptor with nothing to read or no room is EAGAIN (0, which is the end of a file); `sendfile` and `splice` stop there, with what had no room still in the input. `OsDescriptorsTest`; its last test has eight threads open, share and
+  close at once. Not done: sockets (`Os.socket`), `Os.poll` of a pipe, fdsan's tags, `Parcel.hasFileDescriptors`; `Os.close` of a `ParcelFileDescriptor`'s own descriptor between its
+  `writeToParcel` and its `close` takes the reader's file, as Robolectric hands over the file itself then; on a Mac `fcntl` has only the
+  commands to duplicate and to get and set flags. A number closed behind its owner's back (by native code, or through a second FileDescriptor of the
+  same number) is closed again when the owner is collected, where ART's FileDescriptor is no owner.
 - `org.robolectric.internal.bytecode.InvokeDynamicSupport` and `ShadowInvalidator` (apksim's copies, ahead of
   Robolectric's on the class path): every framework call site is bound straight to its shadow or original, without
   Robolectric's SwitchPoint guard, fallback and per-site stack-trace cleaning (a quarter of a cold launch in method
@@ -78,8 +92,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   - `SharedMemory.nSetProt` (`ShadowSimSharedMemory`; the font map's, `FastNativeLoader.saveFontMapAsync`): `setProtect` answered true and took
     nothing away. Now a later map that asks for more than is allowed is EPERM, a wider protection is refused (false), as ashmem's
     driver does, a map without PROT_WRITE is a read-only buffer (it was writable), and `isRegionReadOnly` follows. It is
-    kept in the file's permission bits, which native code reads and writes too (native.md "Shared memory"), so any descriptor of the memory has it. Not done: `fromFileDescriptor` of a duplicate (Robolectric knows
-    memory by that number: a NullPointerException), a memory sent to another app, PROT_EXEC and PROT_NONE of the map itself.
+    kept in the file's permission bits, which native code reads and writes too (native.md "Shared memory"), so a Parcel's copy, a
+    duplicate and native code's descriptor have it, as they have the size, which is the file's; the map is of the descriptor's file:
+    Robolectric went by the number, which is another file's after a close. Not done: a memory sent to another app, PROT_EXEC and PROT_NONE of the map itself.
   - `libcore.io.Linux.chown`, with `lchown` and `fchown` (`FileAttributes`): the app's own uid, its own, cache, shared and user
     groups and -1 succeed and change nothing, any other id is EPERM, a missing file ENOENT; before, all succeeded.
     ContextImpl asks for the cache group as it makes the cache folders. Not done: groups a permission gives (inet), and a file of the host's
@@ -360,8 +375,7 @@ change every launch and the AOT cache, and open the JDK's internals to app code.
     digests `apksigner verify` prints; each minimum scheme against each APK; the test app's own APK; unsigned, stripped
     and changed files, each refused for its own reason.
   - Not done: ZIP64 archives signed with v1 alone are refused. Scheme v4 needs a signature in the file system (incfs), so
-    asking for it is always refused, as on a device for a file outside of it. `Os.close` does nothing (above), so the
-    descriptor of a v1 APK closes once it is collected.
+    asking for it is always refused, as on a device for a file outside of it.
 - `CalendarDataUtility`, `LanguageTag`: `libcore.icu.LocaleData`, and through it `SimpleDateFormatData` and
   `DecimalFormatData`. Hidden API, which older code reads by reflection for month names or the first day of the week.
 - `CompoundEnumeration` (gone since JDK 9): `getResources` of a `BaseDexClassLoader` with shared libraries

@@ -22,7 +22,8 @@ final class Errnos {
       {"Bad file descriptor", OsConstants.EBADF}, {"Invalid argument", OsConstants.EINVAL}, {"Illegal seek", OsConstants.ESPIPE},
       {"Broken pipe", OsConstants.EPIPE}, {"File too large", OsConstants.EFBIG}, {"No space left on device", OsConstants.ENOSPC},
       {"Operation not permitted", OsConstants.EPERM}, {"Read-only file system", OsConstants.EROFS},
-      {"Cross-device link", OsConstants.EXDEV}, {"Too many open files", OsConstants.EMFILE}};
+      {"Cross-device link", OsConstants.EXDEV}, {"Too many open files", OsConstants.EMFILE},
+      {"Resource temporarily unavailable", OsConstants.EAGAIN}};
 
   /** The JDK tells some errors by class and the rest by the C library's words. No pattern switch, which would be linked during a launch. */
   static ErrnoException of(String call, IOException e) {

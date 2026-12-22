@@ -3730,18 +3730,18 @@ android.os.NativeZygoteProcess	nativeStartNativeChildZygote	(Ljava/io/FileDescri
 android.os.NativeZygoteProcess	nativeStartNativeProcess	(Ljava/io/FileDescriptor;IIJLjava/lang/String;Ljava/lang/String;IZILjava/lang/String;Z)I	unshadowed	internal
 android.os.Parcel	getGlobalAllocCount	()J	unshadowed	public
 android.os.Parcel	getGlobalAllocSize	()J	unshadowed	public
-android.os.Parcel	nativeAppendFrom	(JJII)V	shadowed-by org.robolectric.shadows.ShadowParcel	internal
+android.os.Parcel	nativeAppendFrom	(JJII)V	shadowed-by dev.apksim.ShadowSimParcel	internal
 android.os.Parcel	nativeCompareData	(JJ)I	unshadowed	internal
 android.os.Parcel	nativeCompareDataInRange	(JIJII)Z	unshadowed	internal
-android.os.Parcel	nativeCreate	()J	shadowed-by org.robolectric.shadows.ShadowParcel	internal
-android.os.Parcel	nativeCreateByteArray	(J)[B	shadowed-by org.robolectric.shadows.ShadowParcel	internal
-android.os.Parcel	nativeDataAvail	(J)I	shadowed-by org.robolectric.shadows.ShadowParcel	internal
-android.os.Parcel	nativeDataCapacity	(J)I	shadowed-by org.robolectric.shadows.ShadowParcel	internal
-android.os.Parcel	nativeDataPosition	(J)I	shadowed-by org.robolectric.shadows.ShadowParcel	internal
-android.os.Parcel	nativeDataSize	(J)I	shadowed-by org.robolectric.shadows.ShadowParcel	internal
-android.os.Parcel	nativeDestroy	(J)V	shadowed-by org.robolectric.shadows.ShadowParcel	internal
-android.os.Parcel	nativeEnforceInterface	(JLjava/lang/String;)V	shadowed-by org.robolectric.shadows.ShadowParcel	internal
-android.os.Parcel	nativeFreeBuffer	(J)V	shadowed-by org.robolectric.shadows.ShadowParcel	internal
+android.os.Parcel	nativeCreate	()J	shadowed-by dev.apksim.ShadowSimParcel	internal
+android.os.Parcel	nativeCreateByteArray	(J)[B	shadowed-by dev.apksim.ShadowSimParcel	internal
+android.os.Parcel	nativeDataAvail	(J)I	shadowed-by dev.apksim.ShadowSimParcel	internal
+android.os.Parcel	nativeDataCapacity	(J)I	shadowed-by dev.apksim.ShadowSimParcel	internal
+android.os.Parcel	nativeDataPosition	(J)I	shadowed-by dev.apksim.ShadowSimParcel	internal
+android.os.Parcel	nativeDataSize	(J)I	shadowed-by dev.apksim.ShadowSimParcel	internal
+android.os.Parcel	nativeDestroy	(J)V	shadowed-by dev.apksim.ShadowSimParcel	internal
+android.os.Parcel	nativeEnforceInterface	(JLjava/lang/String;)V	shadowed-by dev.apksim.ShadowSimParcel	internal
+android.os.Parcel	nativeFreeBuffer	(J)V	shadowed-by dev.apksim.ShadowSimParcel	internal
 android.os.Parcel	nativeGetOpenAshmemSize	(J)J	unshadowed	internal
 android.os.Parcel	nativeHasBinders	(J)Z	unshadowed	internal
 android.os.Parcel	nativeHasBindersInRange	(JII)Z	unshadowed	internal
@@ -3750,40 +3750,40 @@ android.os.Parcel	nativeHasFileDescriptorsInRange	(JII)Z	unshadowed	internal
 android.os.Parcel	nativeIsForRpc	(J)Z	unshadowed	internal
 android.os.Parcel	nativeMarkForBinder	(JLandroid/os/IBinder;)V	unshadowed	internal
 android.os.Parcel	nativeMarkSensitive	(J)V	unshadowed	internal
-android.os.Parcel	nativeMarshall	(J)[B	shadowed-by org.robolectric.shadows.ShadowParcel	internal
+android.os.Parcel	nativeMarshall	(J)[B	shadowed-by dev.apksim.ShadowSimParcel	internal
 android.os.Parcel	nativeMarshallArray	(J[BII)I	unshadowed	internal
 android.os.Parcel	nativeMarshallBuffer	(JLjava/nio/ByteBuffer;II)I	unshadowed	internal
 android.os.Parcel	nativePushAllowFds	(JZ)Z	unshadowed	internal
-android.os.Parcel	nativeReadBlob	(J)[B	shadowed-by org.robolectric.shadows.ShadowParcel	internal
-android.os.Parcel	nativeReadByteArray	(J[BI)Z	shadowed-by org.robolectric.shadows.ShadowParcel	internal
+android.os.Parcel	nativeReadBlob	(J)[B	shadowed-by dev.apksim.ShadowSimParcel	internal
+android.os.Parcel	nativeReadByteArray	(J[BI)Z	shadowed-by dev.apksim.ShadowSimParcel	internal
 android.os.Parcel	nativeReadCallingWorkSourceUid	(J)I	unshadowed	internal
-android.os.Parcel	nativeReadDouble	(J)D	shadowed-by org.robolectric.shadows.ShadowParcel	internal
-android.os.Parcel	nativeReadFileDescriptor	(J)Ljava/io/FileDescriptor;	shadowed-by org.robolectric.shadows.ShadowParcel	internal
-android.os.Parcel	nativeReadFloat	(J)F	shadowed-by org.robolectric.shadows.ShadowParcel	internal
-android.os.Parcel	nativeReadInt	(J)I	shadowed-by org.robolectric.shadows.ShadowParcel	internal
-android.os.Parcel	nativeReadLong	(J)J	shadowed-by org.robolectric.shadows.ShadowParcel	internal
-android.os.Parcel	nativeReadString16	(J)Ljava/lang/String;	shadowed-by org.robolectric.shadows.ShadowParcel	internal
-android.os.Parcel	nativeReadString8	(J)Ljava/lang/String;	shadowed-by org.robolectric.shadows.ShadowParcel	internal
-android.os.Parcel	nativeReadStrongBinder	(J)Landroid/os/IBinder;	shadowed-by org.robolectric.shadows.ShadowParcel	internal
+android.os.Parcel	nativeReadDouble	(J)D	shadowed-by dev.apksim.ShadowSimParcel	internal
+android.os.Parcel	nativeReadFileDescriptor	(J)Ljava/io/FileDescriptor;	shadowed-by dev.apksim.ShadowSimParcel	internal
+android.os.Parcel	nativeReadFloat	(J)F	shadowed-by dev.apksim.ShadowSimParcel	internal
+android.os.Parcel	nativeReadInt	(J)I	shadowed-by dev.apksim.ShadowSimParcel	internal
+android.os.Parcel	nativeReadLong	(J)J	shadowed-by dev.apksim.ShadowSimParcel	internal
+android.os.Parcel	nativeReadString16	(J)Ljava/lang/String;	shadowed-by dev.apksim.ShadowSimParcel	internal
+android.os.Parcel	nativeReadString8	(J)Ljava/lang/String;	shadowed-by dev.apksim.ShadowSimParcel	internal
+android.os.Parcel	nativeReadStrongBinder	(J)Landroid/os/IBinder;	shadowed-by dev.apksim.ShadowSimParcel	internal
 android.os.Parcel	nativeReplaceCallingWorkSourceUid	(JI)Z	unshadowed	internal
 android.os.Parcel	nativeRestoreAllowFds	(JZ)V	unshadowed	internal
-android.os.Parcel	nativeSetDataCapacity	(JI)V	shadowed-by org.robolectric.shadows.ShadowParcel	internal
-android.os.Parcel	nativeSetDataPosition	(JI)V	shadowed-by org.robolectric.shadows.ShadowParcel	internal
-android.os.Parcel	nativeSetDataSize	(JI)V	shadowed-by org.robolectric.shadows.ShadowParcel	internal
+android.os.Parcel	nativeSetDataCapacity	(JI)V	shadowed-by dev.apksim.ShadowSimParcel	internal
+android.os.Parcel	nativeSetDataPosition	(JI)V	shadowed-by dev.apksim.ShadowSimParcel	internal
+android.os.Parcel	nativeSetDataSize	(JI)V	shadowed-by dev.apksim.ShadowSimParcel	internal
 android.os.Parcel	nativeSignalExceptionForError	(I)V	unshadowed	internal
-android.os.Parcel	nativeUnmarshall	(J[BII)V	shadowed-by org.robolectric.shadows.ShadowParcel	internal
+android.os.Parcel	nativeUnmarshall	(J[BII)V	shadowed-by dev.apksim.ShadowSimParcel	internal
 android.os.Parcel	nativeUnmarshallBuffer	(JLjava/nio/ByteBuffer;II)V	unshadowed	internal
-android.os.Parcel	nativeWriteBlob	(J[BII)V	shadowed-by org.robolectric.shadows.ShadowParcel	internal
-android.os.Parcel	nativeWriteByteArray	(J[BII)V	shadowed-by org.robolectric.shadows.ShadowParcel	internal
-android.os.Parcel	nativeWriteDouble	(JD)I	shadowed-by org.robolectric.shadows.ShadowParcel	internal
-android.os.Parcel	nativeWriteFileDescriptor	(JLjava/io/FileDescriptor;)V	shadowed-by org.robolectric.shadows.ShadowParcel	internal
-android.os.Parcel	nativeWriteFloat	(JF)I	shadowed-by org.robolectric.shadows.ShadowParcel	internal
-android.os.Parcel	nativeWriteInt	(JI)I	shadowed-by org.robolectric.shadows.ShadowParcel	internal
-android.os.Parcel	nativeWriteInterfaceToken	(JLjava/lang/String;)V	shadowed-by org.robolectric.shadows.ShadowParcel	internal
-android.os.Parcel	nativeWriteLong	(JJ)I	shadowed-by org.robolectric.shadows.ShadowParcel	internal
-android.os.Parcel	nativeWriteString16	(JLjava/lang/String;)V	shadowed-by org.robolectric.shadows.ShadowParcel	internal
-android.os.Parcel	nativeWriteString8	(JLjava/lang/String;)V	shadowed-by org.robolectric.shadows.ShadowParcel	internal
-android.os.Parcel	nativeWriteStrongBinder	(JLandroid/os/IBinder;)V	shadowed-by org.robolectric.shadows.ShadowParcel	internal
+android.os.Parcel	nativeWriteBlob	(J[BII)V	shadowed-by dev.apksim.ShadowSimParcel	internal
+android.os.Parcel	nativeWriteByteArray	(J[BII)V	shadowed-by dev.apksim.ShadowSimParcel	internal
+android.os.Parcel	nativeWriteDouble	(JD)I	shadowed-by dev.apksim.ShadowSimParcel	internal
+android.os.Parcel	nativeWriteFileDescriptor	(JLjava/io/FileDescriptor;)V	shadowed-by dev.apksim.ShadowSimParcel	internal
+android.os.Parcel	nativeWriteFloat	(JF)I	shadowed-by dev.apksim.ShadowSimParcel	internal
+android.os.Parcel	nativeWriteInt	(JI)I	shadowed-by dev.apksim.ShadowSimParcel	internal
+android.os.Parcel	nativeWriteInterfaceToken	(JLjava/lang/String;)V	shadowed-by dev.apksim.ShadowSimParcel	internal
+android.os.Parcel	nativeWriteLong	(JJ)I	shadowed-by dev.apksim.ShadowSimParcel	internal
+android.os.Parcel	nativeWriteString16	(JLjava/lang/String;)V	shadowed-by dev.apksim.ShadowSimParcel	internal
+android.os.Parcel	nativeWriteString8	(JLjava/lang/String;)V	shadowed-by dev.apksim.ShadowSimParcel	internal
+android.os.Parcel	nativeWriteStrongBinder	(JLandroid/os/IBinder;)V	shadowed-by dev.apksim.ShadowSimParcel	internal
 android.os.PerformanceHintManager	nativeAcquireManager	()J	shadowed-by dev.apksim.ServiceAnswers$ShadowSimPerformanceHint	internal
 android.os.PerformanceHintManager	nativeCloseSession	(J)V	shadowed-by dev.apksim.ServiceAnswers$ShadowSimPerformanceHint	internal
 android.os.PerformanceHintManager	nativeCreateSession	(J[IJ)J	shadowed-by dev.apksim.ServiceAnswers$ShadowSimPerformanceHint	internal
@@ -5990,15 +5990,15 @@ libcore.io.Linux	close	(Ljava/io/FileDescriptor;)V	unshadowed	public
 libcore.io.Linux	connect	(Ljava/io/FileDescriptor;Ljava/net/InetAddress;I)V	unshadowed	public
 libcore.io.Linux	connect	(Ljava/io/FileDescriptor;Ljava/net/SocketAddress;)V	unshadowed	public
 libcore.io.Linux	dladdr	(J)Landroid/system/StructDlInfo;	unshadowed	public
-libcore.io.Linux	dup	(Ljava/io/FileDescriptor;)Ljava/io/FileDescriptor;	unshadowed	public
-libcore.io.Linux	dup2	(Ljava/io/FileDescriptor;I)Ljava/io/FileDescriptor;	unshadowed	public
+libcore.io.Linux	dup	(Ljava/io/FileDescriptor;)Ljava/io/FileDescriptor;	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
+libcore.io.Linux	dup2	(Ljava/io/FileDescriptor;I)Ljava/io/FileDescriptor;	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	environ	()[Ljava/lang/String;	unshadowed	public
 libcore.io.Linux	execv	(Ljava/lang/String;[Ljava/lang/String;)V	unshadowed	public
 libcore.io.Linux	execve	(Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;)V	unshadowed	public
 libcore.io.Linux	fchmod	(Ljava/io/FileDescriptor;I)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	fchown	(Ljava/io/FileDescriptor;II)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
-libcore.io.Linux	fcntlInt	(Ljava/io/FileDescriptor;II)I	unshadowed	public
-libcore.io.Linux	fcntlVoid	(Ljava/io/FileDescriptor;I)I	unshadowed	public
+libcore.io.Linux	fcntlInt	(Ljava/io/FileDescriptor;II)I	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
+libcore.io.Linux	fcntlVoid	(Ljava/io/FileDescriptor;I)I	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	fdatasync	(Ljava/io/FileDescriptor;)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	fstat	(Ljava/io/FileDescriptor;)Landroid/system/StructStat;	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	fstatvfs	(Ljava/io/FileDescriptor;)Landroid/system/StructStatVfs;	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public

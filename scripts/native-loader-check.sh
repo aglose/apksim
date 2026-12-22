@@ -30,7 +30,7 @@ run moved "$LOADER" -- --move-shared-data
 # In the sandbox of `apksim beam`, where a region's file can be made in the scratch folder alone. What the test app's
 # listener writes goes to a folder named as a beamed app's data slot, which may be written too.
 SLOT="${APKSIM_HOME:-$ROOT/work}/cache/data/native-check"
-APKSIM_BEAM_SANDBOX=1 run beam "$LOADER#sharedMemoryIsAndroids,$LOADER#sharedMemoryGoesBetweenJavaAndNativeCode" -- --test-outputs "$SLOT/beam-0"
+APKSIM_BEAM_SANDBOX=1 run beam "$LOADER#sharedMemoryIsAndroids,$LOADER#sharedMemoryGoesBetweenJavaAndNativeCode,$LOADER#aNativeRegionIsASharedMemory" -- --test-outputs "$SLOT/beam-0"
 rm -rf "$SLOT"
 # In a user's language, whose names of days and order of letters are not Android's.
 LC_ALL=fr_FR.UTF-8 run french "$LOADER#localeFunctionsAreAndroids,$LOADER#globAndOtherHostFunctionsAreAndroids"
@@ -41,9 +41,9 @@ run descriptors "dev.apksim.composeapp.DescriptorOwnershipTest"
 # Os.chown, fchmod and the extended attributes, which on a Mac are the JDK's over macOS's own (FileAttributes).
 FRAMEWORK=dev.apksim.composeapp.FrameworkNativesTest
 run attributes "$FRAMEWORK#chownTakesOnlyTheAppsOwnIds,$FRAMEWORK#fchmodAppliesTheMode,$FRAMEWORK#extendedAttributesAreKeptWithTheFile,$FRAMEWORK#apksimsMarkOnAPushedFileIsNotTheApps"
-# android.system.Os on files and memory: a Mac's error numbers, flags and structs in Linux's (Libc, OsFiles, OsMemory).
+# android.system.Os on files, memory and descriptors: a Mac's error numbers, flags and structs in Linux's (Libc, OsFiles, OsMemory).
 OS=dev.apksim.composeapp
-run os "$OS.OsFilesTest,$OS.OsMemoryTest"
+run os "$OS.OsFilesTest,$OS.OsMemoryTest,$OS.OsDescriptorsTest"
 APKSIM_DEVICE_PATHS=0 run fstat "$OS.OsFilesTest#fstatTellsOfTheOpenFile"  # without devicepaths.c's /proc
 run statvfs "$OS.OsFilesTest#statvfsTellsOfTheFileSystem" -- --jvm -Dapksim.beamSandbox=true  # as StatFs hides the disk
 # Native EGL and windows, on ANGLE (dev.apksim.gl.Gl.libraryDir's folders).

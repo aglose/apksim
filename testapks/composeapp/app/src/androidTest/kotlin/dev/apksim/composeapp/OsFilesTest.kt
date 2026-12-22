@@ -354,6 +354,62 @@ class OsFilesTest {
     b.close()
   }
 
+  /** Os.splice, a hidden method, with nothing for the offsets but [from]'s. */
+  private fun splice(from: FileDescriptor, at: Int64Ref?, to: FileDescriptor, count: Long): Long = try {
+    Os::class.java.methods.single { it.name == "splice" }.invoke(null, from, at, to, null, count, 0) as Long
+  } catch (e: InvocationTargetException) {
+    throw e.targetException
+  }
+
+  /** A pipe that does not block, and what is read from it: up to [max] bytes, or all there is. */
+  private class Pipe {
+    private val ends = Os.pipe().onEach { Os.fcntlInt(it, OsConstants.F_SETFL, Os.fcntlInt(it, OsConstants.F_GETFL, 0) or OsConstants.O_NONBLOCK) }
+    val writes: FileDescriptor = ends[1]
+
+    fun drain(): ByteArray {
+      val out = ByteArrayOutputStream()
+      val chunk = ByteArray(4096)
+      val e = assertThrows(ErrnoException::class.java) { while (true) out.write(chunk, 0, Os.read(ends[0], chunk, 0, chunk.size)) }
+      assertEquals("EAGAIN", OsConstants.errnoName(e.errno))
+      return out.toByteArray()
+    }
+  }
+
+  /** sendfile to a pipe that does not block gives what went in, and takes no more than that from the input. */
+  @Test(timeout = 20_000)
+  fun aFullPipeStopsSendfile() {
+    val bytes = ByteArray(300_000) { (it * 31 shr 3).toByte() }
+    val pipe = Pipe()
+    RandomAccessFile(file("from").apply { writeBytes(bytes) }, "r").use { input ->
+      val sent = Os.sendfile(pipe.writes, input.fd, null, bytes.size.toLong())
+      assertTrue("$sent", sent in 1 until bytes.size)
+      assertEquals(sent, input.filePointer)
+      errno("sendfile to a full pipe", OsConstants.EAGAIN) { Os.sendfile(pipe.writes, input.fd, null, 100_000) }
+      val at = Int64Ref(7)
+      errno("sendfile from an offset", OsConstants.EAGAIN) { Os.sendfile(pipe.writes, input.fd, at, 100_000) }
+      assertEquals(7L, at.value)
+      assertEquals(sent, input.filePointer)
+      assertTrue(bytes.copyOf(sent.toInt()).contentEquals(pipe.drain()))
+    }
+  }
+
+  @Test(timeout = 20_000)
+  fun aFullPipeStopsSplice() {
+    assumeTrue(Build.FINGERPRINT == "robolectric")  // a hidden method
+    val pipe = Pipe()
+    val (reads, writes) = Os.pipe()
+    write(writes, "hello")
+    RandomAccessFile(file("from").apply { writeBytes(ByteArray(300_000)) }, "r").use { input ->
+      errno("filling the pipe", OsConstants.EAGAIN) { repeat(50) { splice(input.fd, null, pipe.writes, 1 shl 16) } }
+      assertEquals(pipe.drain().size.toLong(), input.filePointer)
+      errno("filling it again", OsConstants.EAGAIN) { repeat(50) { splice(input.fd, null, pipe.writes, 1 shl 16) } }
+      errno("splice of a pipe to a full one", OsConstants.EAGAIN) { splice(reads, null, pipe.writes, 100) }
+      pipe.drain()
+    }
+    assertEquals("what had no room is still there", 5L, splice(reads, null, pipe.writes, 100))
+    assertEquals("hello", String(pipe.drain()))
+  }
+
   @Test
   fun aPipeIsCopied() {
     val pipe = file("pipe")

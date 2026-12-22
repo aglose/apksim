@@ -1,6 +1,8 @@
 package dev.apksim.composeapp
 
 import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.os.SharedMemory
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
@@ -123,6 +125,20 @@ class OsMemoryTest {
     Os.munmap(gone, 4096 * page)
     errno("mlock of what is not mapped", OsConstants.ENOMEM) { Os.mlock(gone + 2048 * page, page) }  // not page 0: a Mac says yes
     Os.msync(gone, 0, MS_SYNC)
+  }
+
+  /** What SharedMemory.setProtect took away, mmap of any descriptor of the memory does not give either. */
+  @Test
+  fun aReadOnlySharedMemoryIsNotMappedToWrite() {
+    val memory = SharedMemory.create("mmap", 5000)
+    val fd = SharedMemory::class.java.getMethod("getFdDup").invoke(memory) as ParcelFileDescriptor
+    Os.munmap(Os.mmap(0, 5000, PROT_READ or PROT_WRITE, MAP_SHARED, fd.fileDescriptor, 0), 5000)
+    errno("longer than the memory", OsConstants.EINVAL) { Os.mmap(0, 1 shl 20, PROT_READ, MAP_SHARED, fd.fileDescriptor, 0) }
+    assertTrue(memory.setProtect(PROT_READ))
+    memory.close()
+    errno("to write", OsConstants.EPERM) { Os.mmap(0, 5000, PROT_READ or PROT_WRITE, MAP_SHARED, fd.fileDescriptor, 0) }
+    Os.munmap(Os.mmap(0, 5000, PROT_READ, MAP_SHARED, fd.fileDescriptor, 0), 5000)
+    fd.close()
   }
 
   /** A fixed address outside the app's own mappings would be over the runtime's memory: apksim refuses it, a device does not look. */

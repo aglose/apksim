@@ -474,7 +474,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `ElfLoader.nativeSetScratch` hands over: a beamed instance may write nowhere else, and has no `APKSIM_SCRATCH`), as Robolectric's
   `android.os.SharedMemory` is a file. The file's permission bits hold the rest: 063x says that it is a region, and the last
   three are what its maps may still do (r, w, x). So there is no table to keep right: a duplicate, a Parcel's copy, a number
-  used again and a region that Java made (`ShadowSimSharedMemory`, which marks and reads the same bits by the file's path)
+  used again and a region that Java made (`ShadowSimSharedMemory`, which marks and reads the same bits through the descriptor)
   all give the same answer, and nothing has to be handed over when the native library loads. The rules are ashmem's driver's:
   `setProt` only takes away (EINVAL for giving back), a map that asks for more than is left is EPERM and one longer than the
   region EINVAL, maps made before keep what they had, and `mprotect` cannot give a later map what the region lost (EACCES;

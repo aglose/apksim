@@ -102,6 +102,17 @@ public final class LocalSockets {
     return s;
   }
 
+  /** Closes the server [fd] is the descriptor of; false when it is another's. */
+  static boolean close(FileDescriptor fd) {
+    Server s = fd == null ? null : BY_FD.get(fd);
+    try {
+      if (s != null) s.close();
+    } catch (IOException ignored) {
+      // Closed all the same.
+    }
+    return s != null;
+  }
+
   /** A connection to the socket bound to NAME, or an IOException as connect() gives when nothing listens. */
   static Socket connect(String name, boolean fromAdb) throws IOException {
     Server s = BOUND.get(name);
@@ -357,6 +368,26 @@ public final class LocalSockets {
     @Implementation
     protected FileDescriptor[] pipe2(int flags) throws android.system.ErrnoException {
       return OsFiles.pipe2(flags);
+    }
+
+    @Implementation
+    protected FileDescriptor dup(FileDescriptor fd) throws android.system.ErrnoException {
+      return OsFiles.dup(fd);
+    }
+
+    @Implementation
+    protected FileDescriptor dup2(FileDescriptor fd, int number) throws android.system.ErrnoException {
+      return OsFiles.dup2(fd, number);
+    }
+
+    @Implementation
+    protected int fcntlInt(FileDescriptor fd, int command, int arg) throws android.system.ErrnoException {
+      return OsFiles.fcntl(fd, command, arg);
+    }
+
+    @Implementation
+    protected int fcntlVoid(FileDescriptor fd, int command) throws android.system.ErrnoException {
+      return OsFiles.fcntl(fd, command, 0);
     }
 
     @Implementation
@@ -646,6 +677,7 @@ public final class LocalSockets {
       requireValid(fd, "read");
       try {
         int n = Descriptors.reads(fd).read(buffer);
+        if (n == 0 && buffer.hasRemaining()) throw new android.system.ErrnoException("read", OsConstants.EAGAIN);  // it does not block
         return Math.max(0, n);
       } catch (IOException e) {
         throw Errnos.of("read", e);
@@ -663,7 +695,9 @@ public final class LocalSockets {
         throws android.system.ErrnoException, java.io.InterruptedIOException {
       requireValid(fd, "write");
       try {
-        return Descriptors.writes(fd).write(buffer);
+        int n = Descriptors.writes(fd).write(buffer);
+        if (n == 0 && buffer.hasRemaining()) throw new android.system.ErrnoException("write", OsConstants.EAGAIN);
+        return n;
       } catch (IOException e) {
         throw Errnos.of("write", e);
       }
@@ -848,7 +882,9 @@ public final class LocalSockets {
 
     @Implementation
     protected static android.os.ParcelFileDescriptor adoptFd(int fd) {
-      return new android.os.ParcelFileDescriptor(Descriptors.owning(fd));
+      FileDescriptor own = Descriptors.owning(fd);
+      Descriptors.tell(own);
+      return new android.os.ParcelFileDescriptor(own);
     }
 
     @Implementation
@@ -881,7 +917,7 @@ public final class LocalSockets {
       android.os.ParcelFileDescriptor inner = wrapped();
       if (inner != null) return inner.getFd();
       if (RemoteFds.closed(this)) throw new IllegalStateException("Already closed");
-      return Descriptors.number(getFileDescriptor());
+      return Descriptors.tell(getFileDescriptor());
     }
 
     @Implementation
@@ -919,6 +955,25 @@ public final class LocalSockets {
       return adoptFd(Descriptors.dup(fd));
     }
 
+    private int inTransit;
+
+    /** Robolectric's writes a number its reader finds the file by, but none for one made from a descriptor or its number. */
+    @Implementation
+    @Override
+    protected void writeToParcel(android.os.Parcel out, int flags) {
+      if (!RemoteFds.fromDescriptor(this)) {
+        super.writeToParcel(out, flags);
+        return;
+      }
+      try {
+        inTransit = RemoteFds.send(getFileDescriptor(), inTransit);
+        out.writeInt(inTransit);
+        if ((flags & android.os.Parcelable.PARCELABLE_WRITE_RETURN_VALUE) != 0) close();
+      } catch (IOException e) {
+        throw new IllegalStateException(e);
+      }
+    }
+
     @Implementation
     protected int detachFd() {
       android.os.ParcelFileDescriptor inner = wrapped();
@@ -929,19 +984,10 @@ public final class LocalSockets {
         int number = RemoteFds.inParcel(this) ? Descriptors.takeLeavingCopy(fd) : Descriptors.take(fd);
         RemoteFds.closesWith(this, new android.os.ParcelFileDescriptor.FileDescriptorDetachedException());
         close();
-        return number;
+        return Descriptors.tell(number);
       } catch (IOException e) {
         throw new IllegalStateException(e);
       }
-    }
-
-    /**
-     * Where the framework closes the descriptor a ParcelFileDescriptor was made with, in close and in finalize. Its own
-     * way there ends in Os.close, which Robolectric leaves out, so an adopted number stayed open for good.
-     */
-    @Implementation
-    protected static void closeInternal(FileDescriptor fd) {
-      if (!Descriptors.closeOwned(fd)) libcore.io.IoUtils.closeQuietly(fd);
     }
   }
 }

@@ -192,6 +192,53 @@ final class OsFiles {
     }
   }
 
+  static FileDescriptor dup(FileDescriptor fd) throws ErrnoException {
+    number("dup", fd);
+    synchronized (fd) {  // not closed, and its number not another file's, meanwhile
+      return Descriptors.owning(Libc.call("dup", number("dup", fd)));
+    }
+  }
+
+  /**
+   * The descriptor answered only names [to], which may be another's: a close ends it, collecting it does not. A number in
+   * use is replaced only where the app was told of it, and EBUSY elsewhere: the process is the JVM's too, whose files
+   * and sockets have the others.
+   */
+  static FileDescriptor dup2(FileDescriptor fd, int to) throws ErrnoException {
+    number("dup2", fd);
+    synchronized (fd) {
+      int n = number("dup2", fd);
+      // The process's output is not the app's to redirect (native/bionic_common.c bionic_keeps_output).
+      if (to == 1 || to == 2) return Descriptors.naming(to);
+      if (to == n || Descriptors.told(to)) return Descriptors.naming(Libc.call("dup2", n, to));
+      int free;
+      try {
+        free = Libc.call("fcntl", n, OsConstants.F_DUPFD, to);  // the first free one from [to] on
+      } catch (ErrnoException e) {
+        throw new ErrnoException("dup2", e.errno == OsConstants.EINVAL ? OsConstants.EBADF : e.errno);  // no such number
+      }
+      if (free != to) {
+        Libc.call("close", free);
+        throw new ErrnoException("dup2", OsConstants.EBUSY);
+      }
+      return Descriptors.naming(Descriptors.tell(to));
+    }
+  }
+
+  /** The commands with a number or nothing. A Mac has the first five, and F_DUPFD_CLOEXEC by another number. */
+  static int fcntl(FileDescriptor fd, int command, int arg) throws ErrnoException {
+    number("fcntl", fd);
+    synchronized (fd) {
+      int n = number("fcntl", fd);
+      if (command == OsConstants.F_GETFL) return Libc.androidOpenFlags(Libc.call("fcntl", n, command, 0));
+      if (command == OsConstants.F_SETFL) return Libc.call("fcntl", n, command, Libc.openFlags(arg));
+      if (command == OsConstants.F_DUPFD) return Descriptors.tell(Libc.call("fcntl", n, command, arg));
+      if (command == OsConstants.F_DUPFD_CLOEXEC) return Descriptors.tell(Libc.call("fcntl", n, HostOs.MAC ? 67 : command, arg));
+      if (HostOs.MAC && (command < 0 || command > OsConstants.F_SETFL)) throw new ErrnoException("fcntl", OsConstants.EINVAL);
+      return Libc.call("fcntl", n, command, arg);
+    }
+  }
+
   /** The mode something is made with: the owner's bits are the app's to say, the rest are the host's umask's. */
   private static int made(int mode) {
     return mode & 0700 | 0066;
@@ -291,8 +338,9 @@ final class OsFiles {
 
   static int readv(FileDescriptor fd, Object[] buffers, int[] offsets, int[] counts) throws ErrnoException {
     FileChannel ch = reads("readv", fd);
+    ByteBuffer[] to = slices(buffers, offsets, counts);
     try {
-      return (int) Math.max(0, ch.read(slices(buffers, offsets, counts)));
+      return (int) Math.max(0, moved("readv", ch.read(to), to));
     } catch (IOException e) {
       throw Errnos.of("readv", e);
     }
@@ -300,11 +348,20 @@ final class OsFiles {
 
   static int writev(FileDescriptor fd, Object[] buffers, int[] offsets, int[] counts) throws ErrnoException {
     FileChannel ch = writes("writev", fd);
+    ByteBuffer[] from = slices(buffers, offsets, counts);
     try {
-      return (int) ch.write(slices(buffers, offsets, counts));
+      return (int) moved("writev", ch.write(from), from);
     } catch (IOException e) {
       throw Errnos.of("writev", e);
     }
+  }
+
+  /** [n], unless nothing moved where something could: the descriptor does not block. */
+  private static long moved(String call, long n, ByteBuffer[] buffers) throws ErrnoException {
+    if (n == 0) {
+      for (ByteBuffer b : buffers) if (b.hasRemaining()) throw new ErrnoException(call, OsConstants.EAGAIN);
+    }
+    return n;
   }
 
   /** Each a byte[] or a ByteBuffer, whose position stays. */
@@ -333,28 +390,49 @@ final class OsFiles {
       long count, int size, boolean once) throws ErrnoException {
     FileChannel in = reads(call, from), out = writes(call, to);
     if (count < 0) throw new ErrnoException(call, OsConstants.EINVAL);
-    ByteBuffer b = ByteBuffer.allocate((int) Math.min(count, size));
+    boolean seeks = OsConstants.S_ISREG(fstat(from).st_mode);
+    boolean roomFirst = !seeks && (fcntl(to, OsConstants.F_GETFL, 0) & OsConstants.O_NONBLOCK) != 0;  // what is read cannot be put back
+    ByteBuffer b = ByteBuffer.allocate((int) Math.min(count, roomFirst ? 512 /* a Mac's PIPE_BUF */ : size));
     long done = 0;
     try {
       while (done < count) {
+        if (roomFirst && !hasRoom(to)) throw new IOException("Resource temporarily unavailable");
         b.clear().limit((int) Math.min(b.capacity(), count - done));
         int n = fromOffset == null ? in.read(b) : in.read(b, fromOffset.value);
         if (n < 0) break;
-        if (n == 0) throw new IOException("nothing there yet");
+        if (n == 0) throw new IOException("Resource temporarily unavailable");
         b.flip();
-        while (b.hasRemaining()) {
-          int w = toOffset == null ? out.write(b) : out.write(b, toOffset.value);
-          if (w == 0) java.util.concurrent.locks.LockSupport.parkNanos(1_000_000);  // it does not block, and what was read has to go there
-          if (toOffset != null) toOffset.value += w;
+        try {
+          while (b.hasRemaining()) {
+            int w = toOffset == null ? out.write(b) : out.write(b, toOffset.value);
+            if (toOffset != null) toOffset.value += w;
+            if (w > 0) continue;
+            if (seeks) throw new IOException("Resource temporarily unavailable");  // [to] does not block
+            java.util.concurrent.locks.LockSupport.parkNanos(1_000_000);  // another writer took the room
+          }
+        } finally {
+          int left = b.remaining();
+          if (fromOffset != null) fromOffset.value += n - left;
+          else if (left > 0 && seeks) in.position(in.position() - left);
+          done += n - left;
         }
-        if (fromOffset != null) fromOffset.value += n;
-        done += n;
         if (once) break;
       }
     } catch (IOException e) {
       if (done == 0) throw Errnos.of(call, e);
     }
     return done;
+  }
+
+  /** Whether a pipe takes PIPE_BUF bytes now. */
+  private static boolean hasRoom(FileDescriptor fd) throws ErrnoException {
+    try (Arena arena = Arena.ofConfined()) {
+      MemorySegment poll = arena.allocate(8, 4);  // struct pollfd: fd, events, revents
+      poll.set(ValueLayout.JAVA_INT, 0, number("poll", fd));
+      poll.set(ValueLayout.JAVA_SHORT, 4, (short) OsConstants.POLLOUT);
+      Object one = HostOs.MAC ? (Object) 1 : (Object) 1L;  // nfds_t
+      return Libc.call("poll", poll, one, 0) > 0;
+    }
   }
 
   // ---------------------------------------------------------------- the process's ids

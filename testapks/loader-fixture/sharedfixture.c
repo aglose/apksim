@@ -83,6 +83,7 @@ JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_LoaderFixture_sharedFromJava(J
   int fd = ASharedMemory_dupFromJava(env, memory);
   return fd < 0 || (fcntl(fd, F_GETFD) & FD_CLOEXEC) ? fd : -100;
 }
+JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_LoaderFixture_sharedCreate(JNIEnv *env, jobject self, jint size) { return ASharedMemory_create("native", (size_t)size); }
 JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_LoaderFixture_sharedSize(JNIEnv *env, jobject self, jint fd) { return (jint)ASharedMemory_getSize(fd); }
 JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_LoaderFixture_sharedProtect(JNIEnv *env, jobject self, jint fd, jint prot) {
   return ASharedMemory_setProt(fd, prot) ? errno : 0;

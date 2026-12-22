@@ -127,6 +127,11 @@ final class Libc {
     return translate(OPEN, android, 0, HOST);
   }
 
+  /** What fcntl(F_GETFL) answers, in OsConstants' numbers. */
+  static int androidOpenFlags(int host) {
+    return translate(OPEN, host, HOST, 0);
+  }
+
   /** mmap's flags. A Mac has no MAP_POPULATE and the like, which are only wishes. */
   static int mapFlags(int android) {
     if (!HostOs.MAC) return android;

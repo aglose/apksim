@@ -63,8 +63,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <p>Robolectric's Parcel is a list of typed Java values, not bytes, and Parcel.marshall refuses binders; this walks
  * that list (ShadowParcel's ByteBuffer, by reflection: robolectric-overrides.md) and writes each value with a tag.
  * A ParcelFileDescriptor is an item {@link RemoteFds} marked with its file, which the other app opens again; a bare
- * file descriptor is not carried: ShadowParcel stores one as its int, so the other app reads a number that means
- * nothing in its process (docs/multi-app.md "Not done yet").
+ * file descriptor is not carried: ShadowParcel stores one as its int, so the other app gets a number that means
+ * nothing in its process and reads null (ShadowSimParcel; docs/multi-app.md "Not done yet").
  */
 final class RemoteBinders {
   private static final int TX = 1, REPLY = 2;
@@ -604,6 +604,9 @@ final class RemoteBinders {
         RemoteFds.Ref file = RemoteFds.marked(it);
         if (file == null) {
           write(o, v);
+        } else if (file == RemoteFds.NONE) {
+          write(o, -1);  // no file's number there
+          RemoteFds.sent(file, v);
         } else {  // a ParcelFileDescriptor: the other app opens the same file
           if (file.path() == null) throw new IllegalArgumentException("a ParcelFileDescriptor of a deleted or closed file cannot go to another app");
           o.writeByte(T_FILE);

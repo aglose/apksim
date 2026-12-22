@@ -28,6 +28,9 @@ object LoaderFixture {
   /** ASharedMemory_dupFromJava: a descriptor to close, or -1. */
   external fun sharedFromJava(memory: Any?): Int
 
+  /** ASharedMemory_create: a descriptor. */
+  external fun sharedCreate(size: Int): Int
+
   external fun sharedSize(fd: Int): Int
 
   /** ASharedMemory_setProt: 0 or the errno. */
