@@ -677,4 +677,4 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 rows after rotary input and compares the PNG before ambient with the restored frame, then enters ambient with each display
 flag, both and neither.
 The CI `build` job builds the fixture once (sharing Gradle's cache) and uploads it as `wearapp`; both the `linux` and `linux-arm64` `app` legs download it and require it with `SMOKE_WEAR=required`. It also runs
-the modern activity when the runtime includes AmbientManager.
+the modern activity when the runtime includes AmbientManager, and `scripts/health-services-check.sh` (health-services.md).

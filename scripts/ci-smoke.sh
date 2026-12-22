@@ -77,6 +77,7 @@ if [[ -f "$wear" || "${SMOKE_WEAR:-}" == required ]]; then
   if [[ -f "$ROOT/runtime/src/main/java/com/google/wear/services/ambient/AmbientManager.java" ]]; then
     WEAR_MODERN=1 "$ROOT/scripts/wear-check.sh" "$wear" "$OUT/wear-modern" "$IMAGE"
   fi
+  "$ROOT/scripts/health-services-check.sh" "$wear" "$OUT/health-services" "$IMAGE"
 fi
 # scripts/conformance.py reads `am instrument` output and tables two runs (docs/conformance.md); no device needed.
 python3 "$ROOT/scripts/conformance-check.py"

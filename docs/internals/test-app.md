@@ -181,3 +181,4 @@ See docs/conformance.md "Visual and motion checks".
 `testapks/wearapp` builds separately so the phone test app has no Wear dependencies.
 `MainActivity` uses the shared library, `ModernActivity` uses `rememberAmbientModeManager`.
 Both keep the same list state through ambient. See the fixture README for commands.
+`MeasureActivity` shows what Health Services' client is told (health-services.md).
