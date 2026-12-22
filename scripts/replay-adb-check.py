@@ -33,6 +33,10 @@ def utf(s):
 ev = [
     {"t": 1000, "ev": "down", "x": 100, "y": 200, "v": 0},
     {"t": 1050, "ev": "up", "x": 100, "y": 200, "v": 0},
+    {"t": 1100, "ev": "down", "x": 100, "y": 200},
+    {"t": 1110, "ev": "second-down", "x": 300, "y": 400},
+    {"t": 1120, "ev": "second-up", "x": 300, "y": 400},
+    {"t": 1130, "ev": "up", "x": 100, "y": 200},
     {"t": 1500, "ev": "down", "x": 400, "y": 1200, "v": 0},
     {"t": 1600, "ev": "move", "x": 400, "y": 900, "v": 0},
     {"t": 1800, "ev": "up", "x": 400, "y": 600, "v": 0},
@@ -55,6 +59,8 @@ with zipfile.ZipFile(buf, "w") as z:
     z.writestr("input.jsonl", "\n".join(json.dumps(e) for e in ev))
     z.writestr("checkpoint/state.bin", state)
 p = ra.Plan(zipfile.ZipFile(buf))
+check(not any("no finger-up" in s for s in p.skipped) and sum("two-finger" in s for s in p.skipped) >= 2,
+      "a nested contact skips the entire gesture, leaving the following swipe intact")
 kinds = [(s[1], s[2]) for s in p.steps]
 check(p.stack == [{"class": "dev.example.app.Main", "intent": 5, "state": -1}], "state.bin read")
 check(kinds[0] == ("tap", (100, 200)), "short press is a tap")

@@ -147,18 +147,24 @@ class Plan:
             elif ev == "down":
                 flush()
                 pts = [(off, e["x"], e["y"])]
+                multi = False
                 cancelled = False
                 ended = False
-                while i < len(events) and events[i].get("ev") in ("move", "up", "cancel", None) and "cmd" not in events[i]:
+                while i < len(events) and events[i].get("ev") in ("move", "up", "cancel", "second-down", "second-up", None) and "cmd" not in events[i]:
                     f = events[i]
                     i += 1
+                    if f.get("ev") in ("second-down", "second-up"):
+                        multi = True
+                        continue
                     pts.append((f["t"] - t0, f.get("x", pts[-1][1]), f.get("y", pts[-1][2])))
                     if f.get("ev") == "cancel":
                         cancelled = True
                     if f.get("ev") in ("up", "cancel"):
                         ended = True
                         break
-                if not ended:
+                if multi:
+                    self.skip("two-finger gesture (adb input has no multi-touch)")
+                elif not ended:
                     self.skip("gesture with no finger-up in the journal (not completed: it would invent a tap)")
                 elif cancelled:
                     self.skip("cancelled gesture (a completed tap would activate what was never clicked)")
@@ -176,7 +182,7 @@ class Plan:
                 self.skip(ev)
             elif ev and ev.startswith("touch2"):
                 self.skip("two-finger gesture (adb input has no multi-touch)")
-            elif ev in ("move", "up", "cancel"):
+            elif ev in ("move", "up", "cancel", "second-down", "second-up"):
                 pass  # a stray one after a gesture the window closed
             else:
                 self.skip("input " + str(ev))

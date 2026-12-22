@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-HFqF+XDHv9+gXvR7RcBpJhpDYgFpO5ClG4K3dH/bC5Q='; style-src 'sha256-8QL2cgxsoc87p4yLjCzo4KvP0ywLcZsOzbZ5hkpqFtk='; img-src blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-OKD8yvq3kDgHwiC8U+jd3dXxCbLVjfCIEyoxlSRXuqQ='; style-src 'sha256-8QL2cgxsoc87p4yLjCzo4KvP0ywLcZsOzbZ5hkpqFtk='; img-src blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
 <title>apksim trace viewer</title>
 <style>
 :root{--bg:#fff;--fg:#1b1f23;--dim:#6a737d;--line:#d8dee4;--panel:#f6f8fa;--acc:#0969da;--in:#0969da;--net:#1a7f37;--err:#cf222e;--warn:#9a6700;--db:#8250df;--cp:#bc4c00;--cur:#fff8c5}
@@ -214,7 +214,7 @@ function fmtT(ms) { var s = ms / 1000; return (s < 0 ? '-' : '') + Math.abs(s).t
 
 // ---------- state ----------
 var S = null, urls = [], tabsDone = {};
-var LEVELS = 'VDIWEF', TOUCH = { down: 1, move: 1, up: 1, cancel: 1 }, TOUCH2 = { 'touch2-centre': 1, 'touch2-down': 1, 'touch2-move': 1, 'touch2-up': 1 };
+var LEVELS = 'VDIWEF', TOUCH = { down: 1, 'second-down': 1, 'second-up': 1, move: 1, up: 1, cancel: 1 }, TOUCH2 = { 'touch2-centre': 1, 'touch2-down': 1, 'touch2-move': 1, 'touch2-up': 1 };
 
 var allLists = [], fileGen = 0, shotUrl = null, netTab = 'req', netCur = null, detailUrl = null, loadQ = Promise.resolve();
 function reset() {

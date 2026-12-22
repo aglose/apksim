@@ -86,7 +86,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   there), `check-avd.sh` (CI quick check: `scripts/avd.sh` in a scratch home with a stand-in launcher, no Studio,
   SDK or JVM: install's files, refusals and write order, the device names against `Device.java`/`Fold.java`, Studio's
   Start flags to launcher arguments, FATAL lines, Wipe Data, uninstall's pid check; see "adb device"), `check-exit-statuses.sh` (`--timeout` 124, the ANR watchdog 11 and what must not trip it, docs/exit-statuses.md; the
-  docker part is in `ci-smoke.sh`'s exit section), `check-translator.sh` (translates and runs `testapks/translator-fixture`, see "Instrumentation tests"),
+  docker part is in `ci-smoke.sh`'s exit section),
+  `second-touch-check.sh` (manual: SDK 35 and build-tools 36, headless pointer order and ignored contacts), `check-translator.sh` (translates and runs `testapks/translator-fixture`, see "Instrumentation tests"),
   `class-cache-key-check.py` (CI quick check: the translator and the classes the class cache's key covers use nothing
   outside it that could change a translation: another apksim class unless its `ALLOWED` table says why it cannot, a
   system property `ClassCache.open` adds no suffix for, a class or resource loaded by name; and, through

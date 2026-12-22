@@ -234,7 +234,11 @@ final class Journey {
         s.put("amount", type == SimWindow.ROTARY ? -e.value() : e.value());
         add(s);
       }
-      case SimWindow.TOUCH2_CENTRE -> notes.add("a two-finger gesture at +" + t + " ms uptime was left out");
+      case SimWindow.TOUCH2_CENTRE, SimWindow.SECOND_DOWN -> {
+        gesture = null;
+        anotherTap = false;
+        notes.add("a two-finger gesture at +" + t + " ms uptime was left out");
+      }
       case SimWindow.RESIZE -> notes.add("a window resize to " + Math.round(e.x()) + "x" + Math.round(e.y()) + " was left out");
       default -> {
       }

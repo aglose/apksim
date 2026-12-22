@@ -3135,8 +3135,8 @@ public class Host {
         return "ok";
       }
       case "touch" -> {
-        // touch ACTION X Y: individual events, including an optional second finger
-        // (UiAutomation's injectInputEvent from an instrumentation started over adb).
+        // touch ACTION X Y: the control protocol also accepts a stationary second finger.
+        // UiAutomation's injectInputEvent sends only the primary contact.
         int type = switch (a[1]) {
           case "down" -> SimWindow.DOWN;
           case "move" -> SimWindow.MOVE;

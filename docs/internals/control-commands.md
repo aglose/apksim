@@ -4,10 +4,6 @@ Agent reference notes, moved out of AGENTS.md so they are read only when needed.
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
 ## Control commands
-`touch down X Y` starts a contact. While held, `touch second-down X Y` adds a stationary second finger in the same
-window. `touch move X Y` moves the first finger, `touch second-up X Y` lifts the second, and `touch up X Y`
-ends the gesture (lifting a still-held second finger first). `touch cancel X Y` cancels both. Run
-`scripts/second-touch-check.sh` to check the pointer IDs, action indices, coordinates and down times.
 
 Control commands: `tap x y`, `swipe x1 y1 x2 y2 [ms]` (a finger moving over ms of real time, 300 by default as `input swipe`, lifting in the same turn as the last move (#948) so the release
 velocity flings as on a device; Host's `Drag` follows the clock, not a count of queued events; before 2026-11-13 it held
@@ -162,6 +158,13 @@ reads. `HealthConnectTest` (18; all but three apksim-only ones pass on an API 36
 (`HealthActivity`, ci-smoke.sh, with the week preset's stability across clocks).
 `camera [pattern|image PATH|off]` (`Cameras`, see "Camera": what the simulated cameras see; alone, their state: source,
 open and streaming devices, frames, images, drops, outputs, then `manager: idLists N availabilityCallbacks N (registered N) announced N opens N open [...]`: what the app asked CameraManager, also logged as `[apksim] camera: ...` lines on stderr outside test runs).
+
+`touch down X Y` starts a contact. While held, `touch second-down X Y` adds a stationary second finger in the same
+window. `touch move X Y` moves the first finger, `touch second-up X Y` lifts the second, and `touch up X Y`
+ends the gesture (lifting a still-held second finger first). `touch cancel X Y` cancels both. Run
+`scripts/second-touch-check.sh` to check the pointer IDs, action indices, coordinates and down times.
+An out-of-sequence second contact answers `ok` without changing the gesture. Serve tabs refuse these commands.
+
 `touchmode [on|off]` (`TouchMode`, issue 424): the display's touch mode as a device's window manager keeps it. A handheld's
 windows start in touch mode (Robolectric's window session already did), a touch (`tap`, `drag`, `swipe`, `pinch`, the
 window's clicks) enters it, and a navigation key (Tab, D-pad) or a typing key (`key`, `type`, the Mac keyboard: a hardware

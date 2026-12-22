@@ -52,19 +52,25 @@ import sys
 import time
 
 steps = [
+    ("second-down 10 20", None),
+    ("second-up 10 20", None),
     ("down 200 400", "0 0 0:200,400"),
     ("second-down 450 600", "5 1 0:200,400 1:450,600"),
+    ("second-down 1 2", None),
     ("move 220 410", "2 0 0:220,410 1:450,600"),
     ("second-up 450 600", "6 1 0:220,410 1:450,600"),
+    ("second-up 1 2", None),
     ("up 220 410", "1 0 0:220,410"),
     ("down 100 150", "0 0 0:100,150"),
     ("second-down 300 450", "5 1 0:100,150 1:300,450"),
     ("cancel 100 150", "3 0 0:100,150 1:300,450"),
     ("down 700 900", "0 0 0:700,900"),
-    ("up 700 900", "1 0 0:700,900"),
+    ("second-down 30 40", "5 1 0:700,900 1:30,40"),
+    ("up 700 900", "6 1 0:700,900 1:30,40"),
+    (None, "1 0 0:700,900"),
 ]
 log = Path("probe.log")
-args = [sys.argv[1], "--window", "hidden", "--no-network", "--control", "auto", "--timeout", "35", str(Path("test.apk").resolve())]
+args = [sys.argv[1], "--headless", "--no-network", "--control", "auto", "--timeout", "35", str(Path("test.apk").resolve())]
 with log.open("w") as out, subprocess.Popen(args, stdout=out, stderr=subprocess.STDOUT) as proc:
     try:
         deadline = time.monotonic() + 30
@@ -78,6 +84,8 @@ with log.open("w") as out, subprocess.Popen(args, stdout=out, stderr=subprocess.
             time.sleep(.1)
         with socket.create_connection(("127.0.0.1", int(port[1])), timeout=5) as sock, sock.makefile("rw") as stream:
             for action, expected in steps:
+                if action is None:
+                    continue
                 print("touch", action, file=stream, flush=True)
                 assert stream.readline().strip() == "ok", action
                 time.sleep(.09)
@@ -87,8 +95,8 @@ with log.open("w") as out, subprocess.Popen(args, stdout=out, stderr=subprocess.
         if proc.poll() is None:
             proc.kill()
 events = re.findall(r"^PTR (\d+) (.*)$", log.read_text(), re.M)
-assert [event for _, event in events] == [expected for _, expected in steps], events
-for start, end in ((0, 5), (5, 8), (8, 10)):
+assert [event for _, event in events] == [expected for _, expected in steps if expected is not None], events
+for start, end in ((0, 5), (5, 8), (8, 12)):
     assert len({stamp for stamp, _ in events[start:end]}) == 1, events
 print("PASS: nested touch, cancellation and fresh gesture")
 PY
