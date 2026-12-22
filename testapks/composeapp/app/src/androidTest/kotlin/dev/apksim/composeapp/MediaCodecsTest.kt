@@ -268,8 +268,17 @@ class MediaCodecsTest {
         }
 
         override fun onOutputFormatChanged(c: MediaCodec, format: MediaFormat) {
-          muxer.addTrack(format)
-          muxer.start()
+          try {
+            val fromCallback = format.getByteBuffer("csd-0")!!
+            val csd = ByteArray(fromCallback.remaining()).also { fromCallback.get(it) }
+            val fromCodec = c.outputFormat.getByteBuffer("csd-0")!!
+            assertArrayEquals("draining the callback's csd-0 leaves getOutputFormat() readable", csd, ByteArray(fromCodec.remaining()).also { fromCodec.get(it) })
+            assertArrayEquals("draining getOutputFormat()'s csd-0 leaves the next call readable", csd, bytes(c.outputFormat.getByteBuffer("csd-0")!!))
+            muxer.addTrack(c.outputFormat)
+            muxer.start()
+          } catch (t: Throwable) {
+            done.completeExceptionally(t)
+          }
         }
 
         override fun onError(c: MediaCodec, e: MediaCodec.CodecException) {
@@ -344,6 +353,12 @@ class MediaCodecsTest {
     assertTrue("it is not silent: $amplitude", amplitude > 1000)
     assertTone("the tone", x.copyOfRange(960, 47_000), 48_000, 1000.0, tone(x.copyOfRange(4800, 43_200), 48_000, 1000.0).first)
     assertTrue("the tone is there from the start", x.take(480).maxOf { abs(it) } > amplitude / 2)
+
+    val withoutCsd1 = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, 48_000, channels).apply {
+      setByteBuffer("csd-0", head.duplicate())
+      setByteBuffer("csd-2", format.getByteBuffer("csd-2")!!.duplicate())
+    }
+    assertEquals("samples without csd-1", packets.size * 960 - leadIn, channel(decode(withoutCsd1, packets).joined(), channels, 0).size.toLong())
   }
 
   /** After a seek 80 ms are decoded and thrown away, for the decoder to find its feet (RFC 7845 4.6). */
@@ -551,6 +566,7 @@ class MediaCodecsTest {
     val decoders = list.codecInfos.filter { !it.isEncoder }.map { it.name }
     val decoder = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
     assertEquals("a decoder's information", decoder.name, decoder.codecInfo.name)
+    assertThrows(IllegalStateException::class.java) { decoder.getOutputFormat(0) }
     decoder.release()
     for (type in listOf(MediaFormat.MIMETYPE_AUDIO_AAC, MediaFormat.MIMETYPE_VIDEO_AVC)) {
       val infos = list.codecInfos.filter { it.isEncoder && type in it.supportedTypes }

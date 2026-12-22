@@ -277,8 +277,17 @@ abstract class SimEncoder {
     for (int i = 0; i < keys.length; i++) parameter(keys[i], values[i]);
   }
 
+  private static Map<String, Object> copyFormat(Map<String, Object> f) {
+    Map<String, Object> copy = new java.util.HashMap<>(f.size());
+    for (Map.Entry<String, Object> e : f.entrySet()) {
+      Object v = e.getValue();
+      copy.put(e.getKey(), v instanceof ByteBuffer b ? b.duplicate().order(b.order()) : v);
+    }
+    return copy;
+  }
+
   private static MediaFormat mediaFormat(Map<String, Object> f) {
-    return ReflectionHelpers.callConstructor(MediaFormat.class, ClassParameter.from(Map.class, new java.util.HashMap<>(f)));
+    return ReflectionHelpers.callConstructor(MediaFormat.class, ClassParameter.from(Map.class, copyFormat(f)));
   }
 
   // ---------------------------------------------------------------- for the encoders below
@@ -303,7 +312,7 @@ abstract class SimEncoder {
       outputFormat.put("csd-" + i, ByteBuffer.wrap(csd[i]));
       length += csd[i].length;
     }
-    if (async) events.post(FORMAT_CHANGED, 0, new java.util.HashMap<>(outputFormat));
+    if (async) events.post(FORMAT_CHANGED, 0, copyFormat(outputFormat));
     else formatPending = true;
     ByteBuffer all = ByteBuffer.allocate(length);
     for (byte[] c : csd) all.put(c);

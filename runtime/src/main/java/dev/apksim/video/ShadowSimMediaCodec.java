@@ -644,7 +644,9 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
   /** getOutputFormat(index): the format in force, a codec here changing it for none of the buffers already out. */
   @Implementation
   protected java.util.Map<String, Object> getOutputFormatNative(int index) {
-    return new java.util.HashMap<>(ReflectionHelpers.<java.util.Map<String, Object>>callInstanceMethod(getOutputFormat(), "getMap"));
+    MediaFormat f = getOutputFormat();
+    if (f == null) throw new IllegalStateException();
+    return new java.util.HashMap<>(ReflectionHelpers.<java.util.Map<String, Object>>callInstanceMethod(f, "getMap"));
   }
 
   @Implementation
@@ -1108,11 +1110,10 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
       skip = 0;
       preRoll = OPUS_RATE * 80 / 1000;
       if (channels > 2) throw new IllegalArgumentException(name + " takes one or two channels, not " + channels);
-      for (String key : new String[] {"csd-0", "csd-1", "csd-2"}) {
-        ByteBuffer csd = format.getByteBuffer(key);
-        if (csd != null) opusConfig(csd.duplicate());
+      for (int i = 0; i < 3; i++) {
+        ByteBuffer csd = format.getByteBuffer("csd-" + i);
+        if (csd != null) opusConfig(i, csd.duplicate());
       }
-      configs = 0;
       openOpus();
       if (rate != OPUS_RATE || format.getInteger(MediaFormat.KEY_CHANNEL_COUNT) != channels) outputFormat(format, OPUS_RATE, channels);
       curRate = OPUS_RATE;
@@ -1128,8 +1129,7 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
 
     private static final int OPUS_RATE = 48000;
 
-    private void opusConfig(ByteBuffer csd) {
-      int which = configs++;
+    private void opusConfig(int which, ByteBuffer csd) {
       if (which > 0) {
         if (csd.remaining() < 8) return;
         long samples = Math.max(0, Math.min(OPUS_RATE * 10L, Math.round(csd.order(java.nio.ByteOrder.nativeOrder()).getLong(csd.position()) * 48e-6)));
@@ -1151,7 +1151,7 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
     void config(ByteBuffer csd) {
       if (kind == SimAudio.OPUS) {
         int was = channels;
-        opusConfig(csd);
+        opusConfig(configs++, csd);
         if (channels == was) return;
         openOpus();
         curChannels = channels;
