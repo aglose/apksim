@@ -610,6 +610,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   to be let start, a change of who may write); `gh workflow run outside-approval.yml` does not wait for that. A bot's pull request counts as outside. Two
   open pull requests with the same head commit share one status, which waits while either does. Not covered:
   whoever is on the ruleset's bypass list can still merge without it.
+  `.github/workflows/visual-diff.yml` restores the Gradle cache of `ci.yml`'s `build` job (`GRADLE_BUILD_ACTION_CACHE_KEY_JOB`).
+  It runs only on pull requests, which may not save a cache, so without that it took the newest of any job, mostly one
+  without Robolectric: over 42 of its jobs on 21 December 2026, fetching the libraries took 6-11 s from `build`'s and
+  26-283 s from the `linux` and `apks` jobs', and three failed on Maven Central's HTTP 429. A changed version is still fetched.
   `.github/workflows/corpus.yml` (docs/corpus.md "The baseline"): nightly and by hand, `linux-build` (no test app),
   `corpus.py --selftest`, then `corpus.py` over `scripts/corpus.json`, red for a finding `corpus-baseline.json` lacks;
   beside it `mac-imports`, the imports alone against the Mac's shim. The `launch` job (weekly, on main catalog pushes and by hand): the image
