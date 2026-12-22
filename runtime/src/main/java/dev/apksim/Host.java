@@ -2983,7 +2983,9 @@ public class Host {
 
   private void flushRaster() {
     if (!rasterDirty && !hw.isSurfaceTrimmed()) return;
-    hw.draw(rootViews(), this::position, null);  // Flush an existing frame without collecting new callbacks.
+    List<View> roots = rootViews();
+    // Deliver any commits already captured by a traversal whose recording draw() is about to consume.
+    hw.draw(roots, this::position, hw.takeCommits(roots));
     rasterDirty = false;
   }
 
@@ -2996,7 +2998,7 @@ public class Host {
       dispatchOnDraw(roots);
       var commits = hw.takeCommits(roots);
       lastDrawn = roots.stream().filter(HwRenderer::drawn).toList();
-      if (commits == null && deferRaster() && !hw.hasPendingCommits()) {
+      if (commits == null && deferRaster()) {
         hw.recordOnly(roots);
         rasterDirty = true;
       } else {

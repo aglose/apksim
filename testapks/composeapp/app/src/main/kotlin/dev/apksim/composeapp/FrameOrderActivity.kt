@@ -10,6 +10,7 @@ import android.util.Log
 import android.view.Choreographer
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -101,6 +102,33 @@ class FrameOrderActivity : ComponentActivity() {
                 probe.invalidate()
               }
             }
+          }
+        })
+        addView(Button(context).apply {
+          text = "OnDraw"
+          setOnClickListener {
+            start(showAfter = 1000)
+            // Wait past the tap ripple so only the two explicit draws run before `order` is read.
+            probe.postDelayed({
+              var registered = false
+              val listener = object : ViewTreeObserver.OnDrawListener {
+                override fun onDraw() {
+                  if (registered) return
+                  registered = true
+                  event("ondraw")
+                  probe.viewTreeObserver.registerFrameCommitCallback {
+                    check(Looper.myLooper() == Looper.getMainLooper())
+                    event("commit")
+                  }
+                  probe.postDelayed({ probe.invalidate() }, 100)
+                }
+              }
+              probe.viewTreeObserver.addOnDrawListener(listener)
+              probe.postDelayed({
+                if (probe.viewTreeObserver.isAlive) probe.viewTreeObserver.removeOnDrawListener(listener)
+              }, 450)
+              probe.invalidate()
+            }, 500)
           }
         })
       }

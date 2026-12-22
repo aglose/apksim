@@ -27,6 +27,7 @@ after 'Animate' 'frame, draw, frame, draw, frame, draw, frame'
 after 'Step' 'frame, draw, message, frame, draw, message, frame, draw, frame'
 after 'Commit' 'draw, commit, draw, next'
 after 'Late' 'draw, message, draw, commit'
+after 'OnDraw' 'ondraw, draw, draw, commit'
 # The frame that posted the message stays on screen for a second here. moved WHAT QUERY: WHAT is in every shot of it.
 moved() {
   local fps shots=0 order='order: none' out ok=1

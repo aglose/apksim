@@ -5,15 +5,19 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 
 ## Code notes
 - The host draws into its own surface. ViewRootImpl never gets a valid surface on which to
-  submit its frame commit callbacks. Before drawing, take the one-shot lists from visible
-  hardware roots on the main thread. A pending callback forces a raster even in lazy mode.
-  The raster thread posts the batch to the front of the main queue on acquiring an image,
-  keeping the batch across a skipped frame. `scripts/frame-order-check.sh` taps Commit on
-  `apksim://frame-order`. A callback registers a second one and invalidates the view.
-  The probe sees draw, commit, draw, next. Late registers in a message after the traversal
-  recorded a draw. Collecting at submission acknowledged that earlier draw. Collecting before
-  each window's dispatchOnDraw gives draw, message, draw, commit. Instrumentation-only draws
-  do not use this path.
+  submit its frame commit callbacks. Before each main-looper hardware window's `dispatchOnDraw`,
+  take its one-shot list on the main thread (matching `ViewRootImpl.performDraw()` calling
+  `captureFrameCommitCallbacks()` before `draw()`). A pending callback forces a raster even in
+  lazy mode, `flushRaster` passes `hw.takeCommits(roots)` so already-captured traversal commits
+  are not orphaned when a screenshot flushes a recorded frame, and `takeCommits` delivers every
+  captured list even if a dialog dismissed before `Host.render`. The raster thread posts the
+  batch to the front of the main queue after `syncAndDraw()` (even when `acquireNextImage()`
+  returns `null` on a still screen). `scripts/frame-order-check.sh` taps Commit, Late and
+  OnDraw on `apksim://frame-order`: Commit registers a second callback and invalidates
+  (`draw, commit, draw, next`); Late registers in a message after the traversal recorded a draw
+  (`draw, message, draw, commit`); OnDraw registers inside `ViewTreeObserver.OnDrawListener.onDraw`
+  and invalidates after 100 ms (`ondraw, draw, draw, commit`). Instrumentation-only draws do not
+  use this path.
 - `HwRenderer`: Android's real HWUI pipeline (CPU Skia). A window ViewRootImpl did not make hardware accelerated
   (no FLAG_HARDWARE_ACCELERATED: every window of an app targeting API 13 or lower, `android:hardwareAccelerated="false"`)
   has no ThreadedRenderer, so `updateDisplayListIfDirty` records nothing for it and it drew blank; `displayList`

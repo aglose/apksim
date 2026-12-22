@@ -98,12 +98,12 @@ final class HwRenderer {
       signalSynced(); // In case HWUI skipped the frame and never called back.
       long t1 = System.nanoTime();
       Image next = reader.acquireNextImage();
+      var commits = inFlightCommits;
+      if (commits != null) {
+        inFlightCommits = null;
+        main.postAtFrontOfQueue(() -> commits.forEach(Runnable::run));
+      }
       if (next != null) {
-        var commits = inFlightCommits;
-        if (commits != null) {
-          inFlightCommits = null;
-          main.postAtFrontOfQueue(() -> commits.forEach(Runnable::run));
-        }
         SimWindow.present(next.getPlanes()[0].getBuffer());
         if (FrameStream.active()) FrameStream.frame(next.getPlanes()[0].getBuffer(), next.getWidth(), next.getHeight());
         if (SharedSurface.active()) SharedSurface.frame(next.getPlanes()[0].getBuffer(), next.getWidth(), next.getHeight());
@@ -259,13 +259,16 @@ final class HwRenderer {
     }
   }
 
-  // ViewRootImpl has no valid surface here. Take the one-shot list before dispatchOnDraw, while
-  // recording this window. A message after its traversal can already be preparing the next frame.
+  // ViewRootImpl has no valid surface here. Take the one-shot list before dispatchOnDraw, matching
+  // ViewRootImpl.performDraw() calling captureFrameCommitCallbacks() before draw(). A message after
+  // this traversal can already be preparing the next frame.
   private final java.util.Map<View, ArrayList<Runnable>> recordedCommits = new java.util.IdentityHashMap<>();
 
   @SuppressWarnings("unchecked")
   void captureCommits(View root) {
     if (!root.isHardwareAccelerated()) return;
+    android.os.Handler handler = root.getHandler();
+    if (handler != null && handler.getLooper() != android.os.Looper.getMainLooper()) return;
     try {
       var callbacks = (ArrayList<Runnable>) CAPTURE_COMMITS.invoke(root.getViewTreeObserver());
       if (callbacks == null || callbacks.isEmpty()) return;
@@ -280,19 +283,18 @@ final class HwRenderer {
     if (recordedCommits.isEmpty()) return null;
     ArrayList<Runnable> result = null;
     for (View root : roots) {
-      if (!drawn(root)) continue;
       var callbacks = recordedCommits.remove(root);
       if (callbacks == null) continue;
       if (result == null) result = callbacks;
       else result.addAll(callbacks);
     }
+    // Deliver callbacks for windows (e.g. dialogs) that recorded in their traversal and dismissed before render.
+    for (var callbacks : recordedCommits.values()) {
+      if (result == null) result = callbacks;
+      else result.addAll(callbacks);
+    }
     recordedCommits.clear();
     return result;
-  }
-
-  // A skipped raster can leave an earlier batch waiting even when no window registered a new one.
-  boolean hasPendingCommits() {
-    return inFlightCommits != null;
   }
 
   /** Records the windows bottom-to-top and starts rasterizing them; returns once HWUI has synced. */
@@ -334,9 +336,7 @@ final class HwRenderer {
     long t1 = System.nanoTime();
     // Recording may overlap the previous frame's raster, but HWUI takes one frame at a time.
     idle.acquireUninterruptibly();
-    // A skipped frame produced no image. Keep its callbacks until the next actual submission.
-    if (inFlightCommits == null) inFlightCommits = commits;
-    else if (commits != null) inFlightCommits.addAll(commits);
+    inFlightCommits = commits;
     if (reader == null) {
       reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2);
       surface = reader.getSurface();
