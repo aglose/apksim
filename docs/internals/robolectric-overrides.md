@@ -83,13 +83,27 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   - `libcore.io.Linux.chown`, with `lchown` and `fchown` (`FileAttributes`): the app's own uid, its own, cache, shared and user
     groups and -1 succeed and change nothing, any other id is EPERM, a missing file ENOENT; before, all succeeded.
     ContextImpl asks for the cache group as it makes the cache folders. Not done: groups a permission gives (inet), and a file of the host's
-    that would not be the app's (EPERM on a device). `stat`, `lstat` and `fstat` answer the app's uid as owner and group too (Robolectric's
-    are 0, so giving a file the owner another has would be EPERM), and 0 for the system's folders (`/system`, `/dev`, `/proc` but for the process's own folders there...; `fstat` by the path the descriptor has open, so a file
+    that would not be the app's (EPERM on a device). `stat`, `lstat` and `fstat` answer the app's uid as owner and group too, and 0 for the system's folders (`/system`, `/dev`, `/proc` but for the process's own folders there...; `fstat` by the path the descriptor has open, so a file
     apksim serves from a host folder under a system path is the app's there). `getuid`, `geteuid`, `getgid` and `getegid` are
-    `Process.myUid()` (they were 0, so `chown(f, getuid(), getgid())` would be EPERM). Not done: `setuid` and its kind, which succeed and change nothing. Still
-    Robolectric's outside `/proc` (storage-and-device.md): inode 0, an empty answer for a missing file, and for `fstat` nothing but the owner. A Mac's
+    `Process.myUid()` (they were 0, so `chown(f, getuid(), getgid())` would be EPERM). `setuid`, `setgid`, `seteuid`, `setegid`, `setreuid` and `setregid`
+    take the app's own id and are EPERM for another (they succeeded and changed nothing). That differs from a device on purpose: its seccomp filter
+    ends an app with SIGSYS for each of them but `seteuid`, whatever the id. A Mac's
     `/proc/meminfo` and other files of the system's there are root's to `stat` and the app's to `fstat`, as an open one is a file of apksim's; a group of shared storage
     (`media_rw`) is not told. `fchmod`, which did nothing, is `chmod` of the file the descriptor has open.
+  - `libcore.io.Linux`'s calls on files (`OsFiles`; issue 1170): `stat`, `lstat`, `fstat`, `statvfs`, `fstatvfs`, `access`, `open`, `mkdir`, `mkfifo`,
+    `pipe2`, `rename`, `link`, `symlink`, `remove`, `unlink`, `realpath`, `sendfile`, `splice`, `readv`, `writev`, `ftruncate` and `posix_fallocate` do what the
+    system call of the name does or throw its errno. Most had no shadow and answered as if done (`rename` left both files, so a save through a
+    temporary file was lost), and Robolectric's `open` took its mode for the flags (`O_APPEND` wrote over the start), `stat` told of no inode, type or missing
+    file, `fstat` of nothing, and `mkdir` made parents. Names go through the JDK where its call is the system call (`Files.move` with `ATOMIC_MOVE` is
+    `rename(2)`): a launch asks `stat` and `mkdir`, and linking a first foreign function there would be time. `open`, `mkfifo`, `pipe2`, `statvfs` and `ftruncate` are the C
+    library's (`Libc`, looked up at the first call), with a Mac's flags and errors put into Linux's numbers; `OsConstants`' open flags are x86's, so
+    arm64 Linux needs that too. `fstat` is a stat of `/proc/self/fd/N`, or the Mac's own where devicepaths.c is not loaded (a stat of `/dev/fd/N` tells of another device and mode). The JDK's IOExceptions become errnos in `Errnos` (by class, else by the C library's words),
+    also for `read`, `write` and the like, which said EIO for everything; `strerror` has bionic's texts (every ErrnoException ended in `(null)`).
+    `FileUtils.copy` takes `sendfile` or `splice` once `fstat` tells the type (it read and wrote itself while the mode was 0), so those have to work, and `pipe2`,
+    through which it copies a socket: they copy through a buffer. These calls and `read`, `write`, `lseek` and `fsync` go through the JDK's channels, which close their file when the
+    thread is interrupted; `Descriptors.uninterruptible` turns that off (a cancelled job's `FileUtils.copy` closed the app's descriptor). A beamed app's `statvfs` is `StatFs`' made-up disk
+    (storage-and-device.md). `OsFilesTest`. Not done: `st_blocks` is the size's (a sparse file looks full), `posix_fallocate` sets the length but no blocks aside, `sendfile` to
+    an `O_APPEND` file works (EINVAL on a device), group and other bits stay the host's (as for `chmod`), and `Os.link` is allowed (SELinux refuses an app hard links).
   - `libcore.io.Linux.setxattr`, with `getxattr`, `listxattr` and `removexattr`: `user.` attributes, kept on the host's file through the JDK
     (macOS's and Linux's own, named alike), with the kernel's answers for flags, names and other namespaces (native.md, the same rules for native code). Before, nothing was kept, and
     `getxattr` and `listxattr` were null. Names under `user.apksim.` are apksim's (`markPushed`): not listed, ENODATA, and EPERM to set. EOPNOTSUPP where the host's file system has no attributes. Not done: external storage takes

@@ -41,6 +41,11 @@ run descriptors "dev.apksim.composeapp.DescriptorOwnershipTest"
 # Os.chown, fchmod and the extended attributes, which on a Mac are the JDK's over macOS's own (FileAttributes).
 FRAMEWORK=dev.apksim.composeapp.FrameworkNativesTest
 run attributes "$FRAMEWORK#chownTakesOnlyTheAppsOwnIds,$FRAMEWORK#fchmodAppliesTheMode,$FRAMEWORK#extendedAttributesAreKeptWithTheFile,$FRAMEWORK#apksimsMarkOnAPushedFileIsNotTheApps"
+# android.system.Os on files: a Mac's error numbers, flags and structs in Linux's (Libc, OsFiles).
+OS=dev.apksim.composeapp
+run os "$OS.OsFilesTest"
+APKSIM_DEVICE_PATHS=0 run fstat "$OS.OsFilesTest#fstatTellsOfTheOpenFile"  # without devicepaths.c's /proc
+run statvfs "$OS.OsFilesTest#statvfsTellsOfTheFileSystem" -- --jvm -Dapksim.beamSandbox=true  # as StatFs hides the disk
 # Native EGL and windows, on ANGLE (dev.apksim.gl.Gl.libraryDir's folders).
 run egl "dev.apksim.composeapp.NativeEglTest"
 GLES=""
@@ -60,6 +65,6 @@ never = {name(c) for c in cases} - ran - {"NativeLoaderTest.nativeStackOverflowI
 if not sys.argv[2]:
     never = {n for n in never if not n.startswith("NativeEglTest.")}
 assert len(ran) >= 40 and not never, f"{len(ran)} tests ran; skipped in every run: {sorted(never)}"
-print(f"{len(ran)} loader, bitmap, run-time code, /proc, certificate and inotify tests ran on the Mac")
+print(f"{len(ran)} loader, bitmap, run-time code, /proc, certificate, inotify and Os tests ran on the Mac")
 EOF
 exit $fail

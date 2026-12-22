@@ -5974,7 +5974,7 @@ libcore.icu.ICU	getScript	(Ljava/lang/String;)Ljava/lang/String;	unshadowed	publ
 libcore.icu.ICU	getUnicodeVersion	()Ljava/lang/String;	unshadowed	public
 libcore.io.AsynchronousCloseMonitor	signalBlockedThreads	(Ljava/io/FileDescriptor;)V	unshadowed	public
 libcore.io.Linux	accept	(Ljava/io/FileDescriptor;Ljava/net/SocketAddress;)Ljava/io/FileDescriptor;	unshadowed	public
-libcore.io.Linux	access	(Ljava/lang/String;I)Z	unshadowed	public
+libcore.io.Linux	access	(Ljava/lang/String;I)Z	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	android_fdsan_exchange_owner_tag	(Ljava/io/FileDescriptor;JJ)V	unshadowed	public
 libcore.io.Linux	android_fdsan_get_owner_tag	(Ljava/io/FileDescriptor;)J	unshadowed	public
 libcore.io.Linux	android_fdsan_get_tag_type	(J)Ljava/lang/String;	unshadowed	public
@@ -6001,7 +6001,7 @@ libcore.io.Linux	fcntlInt	(Ljava/io/FileDescriptor;II)I	unshadowed	public
 libcore.io.Linux	fcntlVoid	(Ljava/io/FileDescriptor;I)I	unshadowed	public
 libcore.io.Linux	fdatasync	(Ljava/io/FileDescriptor;)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	fstat	(Ljava/io/FileDescriptor;)Landroid/system/StructStat;	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
-libcore.io.Linux	fstatvfs	(Ljava/io/FileDescriptor;)Landroid/system/StructStatVfs;	unshadowed	public
+libcore.io.Linux	fstatvfs	(Ljava/io/FileDescriptor;)Landroid/system/StructStatVfs;	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	fsync	(Ljava/io/FileDescriptor;)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	ftruncate	(Ljava/io/FileDescriptor;J)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	gai_strerror	(I)Ljava/lang/String;	unshadowed	public
@@ -6032,7 +6032,7 @@ libcore.io.Linux	ioctlRet	(Ljava/io/FileDescriptor;I)I	unshadowed	public
 libcore.io.Linux	isatty	(Ljava/io/FileDescriptor;)Z	unshadowed	public
 libcore.io.Linux	kill	(II)V	unshadowed	public
 libcore.io.Linux	lchown	(Ljava/lang/String;II)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
-libcore.io.Linux	link	(Ljava/lang/String;Ljava/lang/String;)V	unshadowed	public
+libcore.io.Linux	link	(Ljava/lang/String;Ljava/lang/String;)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	listen	(Ljava/io/FileDescriptor;I)V	unshadowed	public
 libcore.io.Linux	listxattr	(Ljava/lang/String;)[Ljava/lang/String;	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	lseek	(Ljava/io/FileDescriptor;JI)J	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
@@ -6041,7 +6041,7 @@ libcore.io.Linux	madvise	(JJI)V	unshadowed	public
 libcore.io.Linux	memfd_create	(Ljava/lang/String;I)Ljava/io/FileDescriptor;	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	mincore	(JJ[B)V	unshadowed	public
 libcore.io.Linux	mkdir	(Ljava/lang/String;I)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
-libcore.io.Linux	mkfifo	(Ljava/lang/String;I)V	unshadowed	public
+libcore.io.Linux	mkfifo	(Ljava/lang/String;I)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	mlock	(JJ)V	unshadowed	public
 libcore.io.Linux	mmap	(JJIILjava/io/FileDescriptor;J)J	unshadowed	public
 libcore.io.Linux	msync	(JJI)V	unshadowed	public
@@ -6055,35 +6055,35 @@ libcore.io.Linux	nativeGetppid	()I	unshadowed	internal
 libcore.io.Linux	nativeGettid	()I	unshadowed	internal
 libcore.io.Linux	nativeGetuid	()I	unshadowed	internal
 libcore.io.Linux	open	(Ljava/lang/String;II)Ljava/io/FileDescriptor;	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
-libcore.io.Linux	pipe2	(I)[Ljava/io/FileDescriptor;	unshadowed	public
+libcore.io.Linux	pipe2	(I)[Ljava/io/FileDescriptor;	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	poll	([Landroid/system/StructPollfd;I)I	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
-libcore.io.Linux	posix_fallocate	(Ljava/io/FileDescriptor;JJ)V	unshadowed	public
+libcore.io.Linux	posix_fallocate	(Ljava/io/FileDescriptor;JJ)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	prctl	(IJJJJ)I	unshadowed	public
 libcore.io.Linux	preadBytes	(Ljava/io/FileDescriptor;Ljava/lang/Object;IIJ)I	unshadowed	internal
 libcore.io.Linux	pwriteBytes	(Ljava/io/FileDescriptor;Ljava/lang/Object;IIJ)I	unshadowed	internal
 libcore.io.Linux	readBytes	(Ljava/io/FileDescriptor;Ljava/lang/Object;II)I	unshadowed	internal
 libcore.io.Linux	readNoThrow	(Ljava/io/FileDescriptor;[BII)I	unshadowed	public
 libcore.io.Linux	readlink	(Ljava/lang/String;)Ljava/lang/String;	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
-libcore.io.Linux	readv	(Ljava/io/FileDescriptor;[Ljava/lang/Object;[I[I)I	unshadowed	public
-libcore.io.Linux	realpath	(Ljava/lang/String;)Ljava/lang/String;	unshadowed	public
+libcore.io.Linux	readv	(Ljava/io/FileDescriptor;[Ljava/lang/Object;[I[I)I	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
+libcore.io.Linux	realpath	(Ljava/lang/String;)Ljava/lang/String;	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	recvfromBytes	(Ljava/io/FileDescriptor;Ljava/lang/Object;IIILjava/net/InetSocketAddress;)I	unshadowed	internal
 libcore.io.Linux	recvfromNoThrow	(Ljava/io/FileDescriptor;[BIIILjava/net/InetSocketAddress;)I	unshadowed	public
 libcore.io.Linux	recvmsg	(Ljava/io/FileDescriptor;Landroid/system/StructMsghdr;I)I	unshadowed	public
 libcore.io.Linux	recvmsgNoThrow	(Ljava/io/FileDescriptor;Landroid/system/StructMsghdr;I)I	unshadowed	public
-libcore.io.Linux	remove	(Ljava/lang/String;)V	unshadowed	public
+libcore.io.Linux	remove	(Ljava/lang/String;)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	removexattr	(Ljava/lang/String;Ljava/lang/String;)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
-libcore.io.Linux	rename	(Ljava/lang/String;Ljava/lang/String;)V	unshadowed	public
-libcore.io.Linux	sendfile	(Ljava/io/FileDescriptor;Ljava/io/FileDescriptor;Landroid/system/Int64Ref;J)J	unshadowed	public
+libcore.io.Linux	rename	(Ljava/lang/String;Ljava/lang/String;)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
+libcore.io.Linux	sendfile	(Ljava/io/FileDescriptor;Ljava/io/FileDescriptor;Landroid/system/Int64Ref;J)J	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	sendmsg	(Ljava/io/FileDescriptor;Landroid/system/StructMsghdr;I)I	unshadowed	public
 libcore.io.Linux	sendtoBytes	(Ljava/io/FileDescriptor;Ljava/lang/Object;IIILjava/net/InetAddress;I)I	unshadowed	internal
 libcore.io.Linux	sendtoBytes	(Ljava/io/FileDescriptor;Ljava/lang/Object;IIILjava/net/SocketAddress;)I	unshadowed	internal
-libcore.io.Linux	setegid	(I)V	unshadowed	public
+libcore.io.Linux	setegid	(I)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	setenv	(Ljava/lang/String;Ljava/lang/String;Z)V	unshadowed	public
-libcore.io.Linux	seteuid	(I)V	unshadowed	public
-libcore.io.Linux	setgid	(I)V	unshadowed	public
+libcore.io.Linux	seteuid	(I)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
+libcore.io.Linux	setgid	(I)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	setpgid	(II)V	unshadowed	public
-libcore.io.Linux	setregid	(II)V	unshadowed	public
-libcore.io.Linux	setreuid	(II)V	unshadowed	public
+libcore.io.Linux	setregid	(II)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
+libcore.io.Linux	setreuid	(II)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	setsid	()I	unshadowed	public
 libcore.io.Linux	setsockoptByte	(Ljava/io/FileDescriptor;III)V	unshadowed	public
 libcore.io.Linux	setsockoptGroupReq	(Ljava/io/FileDescriptor;IILandroid/system/StructGroupReq;)V	unshadowed	public
@@ -6092,27 +6092,27 @@ libcore.io.Linux	setsockoptInt	(Ljava/io/FileDescriptor;III)V	unshadowed	public
 libcore.io.Linux	setsockoptIpMreqn	(Ljava/io/FileDescriptor;III)V	unshadowed	public
 libcore.io.Linux	setsockoptLinger	(Ljava/io/FileDescriptor;IILandroid/system/StructLinger;)V	unshadowed	public
 libcore.io.Linux	setsockoptTimeval	(Ljava/io/FileDescriptor;IILandroid/system/StructTimeval;)V	unshadowed	public
-libcore.io.Linux	setuid	(I)V	unshadowed	public
+libcore.io.Linux	setuid	(I)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	setxattr	(Ljava/lang/String;Ljava/lang/String;[BI)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	shutdown	(Ljava/io/FileDescriptor;I)V	unshadowed	public
 libcore.io.Linux	socket	(III)Ljava/io/FileDescriptor;	unshadowed	public
 libcore.io.Linux	socketpair	(IIILjava/io/FileDescriptor;Ljava/io/FileDescriptor;)V	unshadowed	public
-libcore.io.Linux	splice	(Ljava/io/FileDescriptor;Landroid/system/Int64Ref;Ljava/io/FileDescriptor;Landroid/system/Int64Ref;JI)J	unshadowed	public
+libcore.io.Linux	splice	(Ljava/io/FileDescriptor;Landroid/system/Int64Ref;Ljava/io/FileDescriptor;Landroid/system/Int64Ref;JI)J	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	stat	(Ljava/lang/String;)Landroid/system/StructStat;	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
-libcore.io.Linux	statvfs	(Ljava/lang/String;)Landroid/system/StructStatVfs;	unshadowed	public
-libcore.io.Linux	strerror	(I)Ljava/lang/String;	unshadowed	public
+libcore.io.Linux	statvfs	(Ljava/lang/String;)Landroid/system/StructStatVfs;	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
+libcore.io.Linux	strerror	(I)Ljava/lang/String;	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	strsignal	(I)Ljava/lang/String;	unshadowed	public
-libcore.io.Linux	symlink	(Ljava/lang/String;Ljava/lang/String;)V	unshadowed	public
+libcore.io.Linux	symlink	(Ljava/lang/String;Ljava/lang/String;)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	sysconf	(I)J	unshadowed	public
 libcore.io.Linux	tcdrain	(Ljava/io/FileDescriptor;)V	unshadowed	public
 libcore.io.Linux	tcsendbreak	(Ljava/io/FileDescriptor;I)V	unshadowed	public
 libcore.io.Linux	umaskImpl	(I)I	unshadowed	internal
 libcore.io.Linux	uname	()Landroid/system/StructUtsname;	unshadowed	public
-libcore.io.Linux	unlink	(Ljava/lang/String;)V	unshadowed	public
+libcore.io.Linux	unlink	(Ljava/lang/String;)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	unsetenv	(Ljava/lang/String;)V	unshadowed	public
 libcore.io.Linux	waitpid	(ILandroid/system/Int32Ref;I)I	unshadowed	public
 libcore.io.Linux	writeBytes	(Ljava/io/FileDescriptor;Ljava/lang/Object;II)I	unshadowed	internal
-libcore.io.Linux	writev	(Ljava/io/FileDescriptor;[Ljava/lang/Object;[I[I)I	unshadowed	public
+libcore.io.Linux	writev	(Ljava/io/FileDescriptor;[Ljava/lang/Object;[I[I)I	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Memory	memmove	(Ljava/lang/Object;ILjava/lang/Object;IJ)V	unshadowed	public
 libcore.io.Memory	peekByte	(J)B	unshadowed	public
 libcore.io.Memory	peekByteArray	(J[BII)V	unshadowed	public

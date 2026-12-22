@@ -1,6 +1,8 @@
 package dev.apksim;
 
 import java.io.FileDescriptor;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
@@ -8,6 +10,7 @@ import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.nio.channels.FileChannel;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.shadows.ShadowIoUtils;
@@ -144,6 +147,32 @@ public final class Descriptors {
     closeOwned(f.getFD());
     own(f.getFD(), dup(fd));
     return f;
+  }
+
+  /** Channels over the app's own [fd], for one call. */
+  static FileChannel reads(FileDescriptor fd) {
+    return uninterruptible(new FileInputStream(fd).getChannel());
+  }
+
+  static FileChannel writes(FileDescriptor fd) {
+    return uninterruptible(new FileOutputStream(fd).getChannel());
+  }
+
+  private static Method uninterruptible;
+
+  /** [ch], which would close its file when its thread is interrupted: a system call goes on, and the descriptor is the app's. */
+  static FileChannel uninterruptible(FileChannel ch) {
+    try {
+      if (uninterruptible == null) {
+        Method m = Class.forName("sun.nio.ch.FileChannelImpl").getMethod("setUninterruptible");
+        m.setAccessible(true);
+        uninterruptible = m;
+      }
+      uninterruptible.invoke(ch);
+      return ch;
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   private static MethodHandle fcntl;
