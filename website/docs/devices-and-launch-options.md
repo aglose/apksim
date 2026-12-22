@@ -83,10 +83,12 @@ Read each finding as a prediction for the path that uses that feature.
 - **Partial** covers simulated hardware and limits such as network traffic the recorder cannot see. Camera,
   BLE and biometrics findings include the relevant controls. Cronet and Ktor CIO bypass the network tap.
   Bundled SQLite bypasses framework SQL recording. A Play Services or WebView reference may come from
-  unused library code. An unresolved function import can let the library load but fail when called.
+  unused library code. An unresolved function import can let the library load but fail when called. An
+  activity that is, or extends, `android.app.NativeActivity` but is not the launcher cannot start.
 - **Likely blocker** covers a missing ABI, a required native library absent for this ABI, an incomplete split
-  set, or an `android.app.NativeActivity` launcher (apksim does not implement its native loader). On Mac, if
-  writable data shares a 16 KB page with code, rebuild for 16 KB pages. The experimental
+  set, or an enabled launcher activity that is, or extends, `android.app.NativeActivity` (apksim does not
+  implement its native loader). On Mac, if writable data shares a 16 KB page with code, rebuild for 16 KB
+  pages. The experimental
   `--move-shared-data` option may help. Linux does not enforce this Mac restriction.
 
 JSON includes `findings` with `status`, `check` and `message`, the exact framework method signatures in

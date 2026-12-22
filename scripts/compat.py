@@ -37,8 +37,8 @@ def framework_stubs():
     return stubs
 
 
-def dex_refs(d, stubs, surfaces, defaults):
-    """Only the type and method ID tables. Decode prototypes just for potential census hits."""
+def dex_header(d):
+    """Validate a DEX header's tables and return them with its string reader."""
     if d[:4] != b"dex\n" or len(d) < 112 or d[7] or not d[4:7].isdigit():
         raise ValueError("invalid DEX header")
     ns, strings, nt, types, np, protos, _, _, nm, methods = struct.unpack_from("<10I", d, 56)
@@ -56,6 +56,12 @@ def dex_refs(d, stubs, surfaces, defaults):
                 return audit.mutf8(d[p:d.index(b"\0", p)])
         raise ValueError("bad DEX string length")
 
+    return ns, strings, nt, types, np, protos, nm, methods, string
+
+
+def dex_refs(d, stubs, surfaces, defaults):
+    """Only the type and method ID tables. Decode prototypes just for potential census hits."""
+    ns, strings, nt, types, np, protos, nm, methods, string = dex_header(d)
     names = [string(i) for i, in struct.iter_unpack("<I", d[types:types+nt*4])]
     owners = {}
     for i, name in enumerate(names):
@@ -234,13 +240,78 @@ def native(z, entries, abi, add):
     return rows
 
 
-def has_native_activity(tags):
-    """Whether a parsed manifest declares the framework's NativeActivity."""
-    return any(
-        tag in ("activity", "activity-alias")
-        and attrs.get("name") == "android.app.NativeActivity"
-        for tag, attrs in tags
-    )
+NATIVE_ACTIVITY = "Landroid/app/NativeActivity;"
+NO_INDEX = 0xFFFFFFFF
+
+
+def dex_superclasses(files):
+    """{class descriptor: superclass descriptor or None} from each DEX file's class_defs."""
+    parents = {}
+    for d in files:
+        _, _, nt, types, _, _, _, _, string = dex_header(d)
+        count, offset = struct.unpack_from("<2I", d, 96)
+        if offset + count * 32 > len(d):
+            raise ValueError("truncated DEX table")
+        names = [string(i) for i, in struct.iter_unpack("<I", d[types:types+nt*4])]
+        for i in range(count):
+            class_idx, _, super_idx = struct.unpack_from("<3I", d, offset + i * 32)
+            if class_idx >= nt or (super_idx != NO_INDEX and super_idx >= nt):
+                raise ValueError("bad DEX class index")
+            parents[names[class_idx]] = None if super_idx == NO_INDEX else names[super_idx]
+    return parents
+
+
+def activity_descriptor(name, package):
+    """The DEX descriptor of a manifest android:name, relative names resolved against the package."""
+    if not isinstance(name, str) or not name:
+        return None
+    if name.startswith("."):
+        name = package + name
+    elif "." not in name:
+        name = package + "." + name
+    return "L" + name.replace(".", "/") + ";"
+
+
+def is_native_activity(descriptor, superclasses):
+    """Whether a class is NativeActivity or inherits from it, through the DEX class_defs."""
+    seen = set()
+    while descriptor and descriptor not in seen:
+        if descriptor == NATIVE_ACTIVITY:
+            return True
+        seen.add(descriptor)
+        descriptor = superclasses.get(descriptor)
+    return False
+
+
+def has_launcher_filter(tags, start):
+    """Whether the <activity> at tags[start] has an intent filter for MAIN/LAUNCHER."""
+    main = launcher = False
+    for tag, attrs in tags[start + 1:]:
+        if tag in ("activity", "activity-alias", "service", "receiver", "provider", "application"):
+            break
+        if tag == "intent-filter":
+            if main and launcher:
+                return True
+            main = launcher = False
+        elif tag == "action" and attrs.get("name") == "android.intent.action.MAIN":
+            main = True
+        elif tag == "category" and attrs.get("name") == "android.intent.category.LAUNCHER":
+            launcher = True
+    return main and launcher
+
+
+def native_activities(tags, superclasses, package):
+    """Enabled <activity> entries that are, or extend, NativeActivity, as (name, is_launcher)."""
+    found = []
+    application_enabled = True
+    for i, (tag, attrs) in enumerate(tags):
+        if tag == "application" and attrs.get("enabled") is False:
+            application_enabled = False
+        elif tag == "activity" and application_enabled and attrs.get("enabled") is not False:
+            name = attrs.get("name")
+            if is_native_activity(activity_descriptor(name, package), superclasses):
+                found.append((name, has_launcher_filter(tags, i)))
+    return found
 
 
 def scan(path, abi=ABI):
@@ -262,18 +333,21 @@ def scan(path, abi=ABI):
         if not isinstance(info["package"], str) or not info["package"]:
             raise ValueError("missing manifest package")
         tags = list(audit.parse_axml(manifest))
+        dex = [e for e in files if re.fullmatch(r"classes[0-9]*\.dex", e.filename)]
+        dex_data = [z.read(e) for e in dex]
         for tag, attrs in tags:
             if ((tag == "manifest" and attrs.get("split")) or tag == "uses-split" or
                     (tag in ("manifest", "application") and (attrs.get("isSplitRequired") or attrs.get("requiredSplitTypes"))) or
                     (tag == "meta-data" and attrs.get("name") == "com.android.vending.splits.required" and attrs.get("value"))):
                 add(2, "splits", "Split package. Launch the complete .apks archive or folder of APKs.")
                 break
-        if has_native_activity(tags):
+        activities = native_activities(tags, dex_superclasses(dex_data), info["package"])
+        if activities:
             add(
-                2,
+                2 if any(launcher for _, launcher in activities) else 1,
                 "native-activity",
-                "android.app.NativeActivity is not implemented: NativeActivity.loadNativeCode/"
-                "getDlError are unshadowed, so the native library cannot load.",
+                "An activity that is, or extends, android.app.NativeActivity cannot start: "
+                "loadNativeCode/getDlError are unshadowed, so its native library cannot load.",
             )
         ignored = declared(manifest)
         if ignored:
@@ -283,9 +357,8 @@ def scan(path, abi=ABI):
             add(2, "sdk", f"Requires API {minimum}. apksim runs API 37.")
         surfaces, defaults = set(), set()
         stubs = framework_stubs()
-        dex = [e for e in files if re.fullmatch(r"classes[0-9]*\.dex", e.filename)]
-        for entry in dex:
-            dex_refs(z.read(entry), stubs, surfaces, defaults)
+        for d in dex_data:
+            dex_refs(d, stubs, surfaces, defaults)
         if dex:
             add(0, "dex", f"Read type and method tables in {len(dex)} DEX files.")
         else:

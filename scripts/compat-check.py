@@ -62,13 +62,157 @@ def check_dex():
         assert defaults == ({"android.graphics.Movie.duration()I"} if result else set()), defaults
 
 
+def synthetic_dex(classes):
+    """A minimal DEX with type IDs and class_defs for [(class descriptor, superclass or None)]."""
+    strings = []
+
+    def sid(s):
+        if s not in strings:
+            strings.append(s)
+        return strings.index(s)
+
+    for cls, sup in classes:
+        sid(cls)
+        if sup:
+            sid(sup)
+    n = len(strings)
+    sid_off, tid_off = 112, 112 + 4 * n
+    cd_off = tid_off + 4 * n
+    data_off = cd_off + 32 * len(classes)
+    data, offsets = bytearray(), []
+    for s in strings:
+        offsets.append(data_off + len(data))
+        b = s.encode()
+        data += bytes([len(s)]) + b + b"\0"
+    d = bytearray(data_off)
+    d[:8] = b"dex\n039\0"
+    struct.pack_into("<I", d, 32, data_off + len(data))
+    struct.pack_into("<II", d, 36, 112, 0x12345678)
+    struct.pack_into("<10I", d, 56, n, sid_off, n, tid_off, 0, 0, 0, 0, 0, 0)
+    struct.pack_into("<4I", d, 96, len(classes), cd_off, len(data), data_off)
+    struct.pack_into("<%dI" % n, d, sid_off, *offsets)
+    struct.pack_into("<%dI" % n, d, tid_off, *range(n))
+    for i, (cls, sup) in enumerate(classes):
+        super_idx = sid(sup) if sup else 0xffffffff
+        struct.pack_into("<8I", d, cd_off + i * 32, sid(cls), 1, super_idx, 0, 0xffffffff, 0, 0, 0)
+    return bytes(d) + bytes(data)
+
+
+def axml_manifest(activities, application_enabled=True):
+    """A tiny binary manifest for com.example with activities [(name, enabled, launcher)]."""
+    strings = ["manifest", "package", "application", "enabled", "activity", "name",
+               "intent-filter", "action", "category", "android",
+               "http://schemas.android.com/apk/res/android", "com.example",
+               "android.intent.action.MAIN", "android.intent.category.LAUNCHER"]
+    for name, _, _ in activities:
+        if name not in strings:
+            strings.append(name)
+
+    def start(name, attrs):
+        body = b"".join(struct.pack("<iiiHBBi", ns, an, raw, 8, 0, vtype, data)
+                        for ns, an, raw, vtype, data in attrs)
+        return (struct.pack("<HHIII", 0x0102, 16, 36 + len(body), 0, 0xffffffff)
+                + struct.pack("<iiHHHHHH", -1, strings.index(name), 20, 20, len(attrs), 0, 0, 0) + body)
+
+    def end(name):
+        return struct.pack("<HHIIIii", 0x0103, 16, 24, 0, 0, -1, strings.index(name))
+
+    body = start("manifest", [(-1, 1, 11, 0x03, 11)])
+    body += start("application", [] if application_enabled else [(-1, 3, -1, 0x12, 0)])
+    for name, enabled, launcher in activities:
+        ni = strings.index(name)
+        attrs = [(9, 5, ni, 0x03, ni)]
+        if not enabled:
+            attrs.append((-1, 3, -1, 0x12, 0))
+        body += start("activity", attrs)
+        if launcher:
+            body += start("intent-filter", [])
+            body += start("action", [(9, 5, 12, 0x03, 12)]) + end("action")
+            body += start("category", [(9, 5, 13, 0x03, 13)]) + end("category")
+            body += end("intent-filter")
+        body += end("activity")
+    body += end("application") + end("manifest")
+
+    data, offsets = bytearray(), []
+    for s in strings:
+        offsets.append(len(data))
+        b = s.encode()
+        assert len(s) < 128 and len(b) < 128
+        data += bytes([len(s), len(b)]) + b + b"\0"
+    while len(data) % 4:
+        data.append(0)
+    strings_off = 28 + 4 * len(strings)
+    pool = (struct.pack("<HHIIIIII", 0x0001, 28, strings_off + len(data), len(strings), 0, 0x100, strings_off, 0)
+            + struct.pack("<%dI" % len(strings), *offsets) + bytes(data))
+    resids = [0] * len(strings)
+    resids[3], resids[5] = 0x0101000e, 0x01010003
+    resmap = struct.pack("<HHI", 0x0180, 8, 8 + 4 * len(resids)) + struct.pack("<%dI" % len(resids), *resids)
+    return struct.pack("<HHI", 0x0003, 8, 8 + len(pool) + len(resmap) + len(body)) + pool + resmap + body
+
+
 def check_native_activity():
-    assert compat["has_native_activity"]([("activity", {"name": "android.app.NativeActivity"})])
-    assert compat["has_native_activity"]([("activity-alias", {"name": "android.app.NativeActivity"})])
-    assert not compat["has_native_activity"]([
-        ("activity", {"name": "com.example.Main"}),
-        ("activity", {"name": "NativeActivity"}),
+    dex = synthetic_dex([
+        ("Lcom/example/Main;", "Lcom/example/Base;"),
+        ("Lcom/example/Base;", "Landroid/app/NativeActivity;"),
+        ("Lcom/example/Other;", "Ljava/lang/Object;"),
     ])
+    parents = compat["dex_superclasses"]([dex])
+    assert parents == {
+        "Lcom/example/Main;": "Lcom/example/Base;",
+        "Lcom/example/Base;": "Landroid/app/NativeActivity;",
+        "Lcom/example/Other;": "Ljava/lang/Object;",
+    }, parents
+    assert compat["is_native_activity"]("Lcom/example/Main;", parents)
+    assert compat["is_native_activity"]("Landroid/app/NativeActivity;", {})
+    assert not compat["is_native_activity"]("Lcom/example/Other;", parents)
+    tags = [
+        ("manifest", {"package": "com.example"}),
+        ("application", {}),
+        ("activity", {"name": "android.app.NativeActivity"}),
+        ("intent-filter", {}),
+        ("action", {"name": "android.intent.action.MAIN"}),
+        ("category", {"name": "android.intent.category.LAUNCHER"}),
+        ("activity", {"name": ".Main"}),
+        ("activity", {"name": "android.app.NativeActivity", "enabled": False}),
+    ]
+    assert compat["native_activities"](tags, parents, "com.example") == [
+        ("android.app.NativeActivity", True), (".Main", False)], compat["native_activities"](tags, parents, "com.example")
+    assert not compat["native_activities"]([
+        ("application", {"enabled": False}),
+        ("activity", {"name": "android.app.NativeActivity"}),
+    ], {}, "com.example")
+    assert not compat["native_activities"]([
+        ("activity-alias", {"name": "android.app.NativeActivity"}),
+    ], {}, "com.example")
+
+    parsed = list(compat["audit"].parse_axml(axml_manifest([(".Main", True, True)])))
+    assert ("activity", {"name": ".Main"}) in parsed, parsed
+    assert ("action", {"name": "android.intent.action.MAIN"}) in parsed, parsed
+    with tempfile.TemporaryDirectory() as tmp:
+        apk = Path(tmp) / "nativeactivity.apk"
+        with zipfile.ZipFile(apk, "w") as z:
+            z.writestr("AndroidManifest.xml", axml_manifest([("android.app.NativeActivity", True, True)]))
+        report = compat["scan"](apk)
+        found = [f for f in report["findings"] if f["check"] == "native-activity"]
+        assert len(found) == 1 and found[0]["status"] == "likely blocker", found
+        # A subclass declared with a relative name, whose superclass chain spans two DEX files.
+        with zipfile.ZipFile(apk, "w") as z:
+            z.writestr("AndroidManifest.xml", axml_manifest([(".Main", True, True)]))
+            z.writestr("classes.dex", synthetic_dex([("Lcom/example/Main;", "Lcom/example/Base;")]))
+            z.writestr("classes2.dex", synthetic_dex([("Lcom/example/Base;", "Landroid/app/NativeActivity;")]))
+        report = compat["scan"](apk)
+        found = [f for f in report["findings"] if f["check"] == "native-activity"]
+        assert len(found) == 1 and found[0]["status"] == "likely blocker", found
+        # A non-launcher NativeActivity is partial; a disabled one is ignored.
+        with zipfile.ZipFile(apk, "w") as z:
+            z.writestr("AndroidManifest.xml", axml_manifest([("android.app.NativeActivity", True, False)]))
+        report = compat["scan"](apk)
+        found = [f for f in report["findings"] if f["check"] == "native-activity"]
+        assert len(found) == 1 and found[0]["status"] == "partial", found
+        with zipfile.ZipFile(apk, "w") as z:
+            z.writestr("AndroidManifest.xml", axml_manifest([("android.app.NativeActivity", False, True)]))
+        report = compat["scan"](apk)
+        assert not [f for f in report["findings"] if f["check"] == "native-activity"], report["findings"]
 
 
 def check_imports():
