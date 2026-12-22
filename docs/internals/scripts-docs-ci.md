@@ -827,4 +827,6 @@ rows after rotary input and compares the PNG before ambient with the restored fr
 flag, both and neither. It also runs the modern activity when the runtime includes AmbientManager, and `scripts/health-services-check.sh` (health-services.md). It is `ci-smoke.sh`'s
 part `wear`, beside `minified` in `linux-minified` and in the `linux-arm64` `app` leg, which require the app with
 `SMOKE_WEAR=required`. The CI `minified` job builds it (kept in Actions' cache under a hash of `testapks/wearapp`) and
-uploads it as `wearapp`: in `build` and the `app` leg, every other leg would wait for it.
+uploads it as `wearapp`: in `build` and the `app` leg, every other leg would wait for it. It is a Gradle project of its
+own, so its heap is set in its own `gradle.properties`: with Gradle's default of 512 MB, `:mergeExtDexDebug` ran out of
+memory (main's run of #1195, and 3 of 3 clean builds on a 4-core Linux machine). At 2 GB the most in use was 768 MB.
