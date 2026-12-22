@@ -108,7 +108,7 @@ so a failure on a newer runtime is either the platform's change (look it up in t
   xhdpi value, its native library and its `Feature` class are each only in a split, so the base alone throws before
   its first frame. Built by its `build.sh` (javac, D8, aapt2 `--split`, the NDK's clang; unsigned), the archive
   committed. `scripts/split-fixture-check.sh` (translator-and-caches.md "Split APKs").
-- `testapks/manifest-fixture`: "everything in the manifest" in one small app: `<meta-data>` on the application, a
+- `testapks/manifest-fixture`: "everything in the manifest" in one small app: `<meta-data>` and `<property>` on the application, a
   provider, service, receiver and activity in other processes, a provider with two authorities, an
   `AppComponentFactory` that injects every constructor, an `<activity-alias>`, launchers of different priority. It is
   apart from the test app because that one is the startup cache's training workload. Its `build.sh` also makes a variant

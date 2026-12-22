@@ -24,6 +24,7 @@ import org.robolectric.shadows.ShadowApplicationPackageManager;
  * whatever the manifest asks for). It also stamps the app's install
  * times ({@link #stampInstallTime}) and populates the app's own signing certificates lazily from its APK for
  * {@code GET_SIGNATURES}, {@code GET_SIGNING_CERTIFICATES} and {@code hasSigningCertificate} (issue 800).
+ * The manifest's {@code <property>} elements are {@link dev.apksim.ManifestProperties}'s.
  */
 @Implements(value = ApplicationPackageManager.class, isInAndroidSdk = false)
 public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
@@ -291,5 +292,58 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
       }
     }
     return merged;
+  }
+
+  @Implementation
+  @Override
+  protected PackageManager.Property getProperty(String name, String packageName) throws PackageManager.NameNotFoundException {
+    return dev.apksim.ManifestProperties.get(manager(), name, packageName, null);
+  }
+
+  @Implementation
+  @Override
+  protected PackageManager.Property getProperty(String name, android.content.ComponentName component)
+      throws PackageManager.NameNotFoundException {
+    return dev.apksim.ManifestProperties.get(manager(), name, component.getPackageName(), component.getClassName());
+  }
+
+  @Implementation
+  protected PackageManager.Property getPropertyAsUser(String name, String packageName, String className, int user)
+      throws PackageManager.NameNotFoundException {
+    return dev.apksim.ManifestProperties.get(manager(), name, packageName, className);
+  }
+
+  @Implementation
+  protected java.util.List<PackageManager.Property> queryApplicationProperty(String name) {
+    return queryProperty("application", name);
+  }
+
+  @Implementation
+  protected java.util.List<PackageManager.Property> queryActivityProperty(String name) {
+    return queryProperty("activity", name);
+  }
+
+  @Implementation
+  protected java.util.List<PackageManager.Property> queryProviderProperty(String name) {
+    return queryProperty("provider", name);
+  }
+
+  @Implementation
+  protected java.util.List<PackageManager.Property> queryReceiverProperty(String name) {
+    return queryProperty("receiver", name);
+  }
+
+  @Implementation
+  protected java.util.List<PackageManager.Property> queryServiceProperty(String name) {
+    return queryProperty("service", name);
+  }
+
+  /** Of the app's own package, the one an app can see here. */
+  private static java.util.List<PackageManager.Property> queryProperty(String kind, String name) {
+    return dev.apksim.ManifestProperties.query(manager(), kind, name, RuntimeEnvironment.getApplication().getPackageName());
+  }
+
+  private static PackageManager manager() {
+    return RuntimeEnvironment.getApplication().getPackageManager();
   }
 }

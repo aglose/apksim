@@ -224,6 +224,11 @@ it; both also pass on an API 37 emulator (but for the shadow-only tests, skipped
   resources, whose night mode AppCompat overrides. After `setNightMode` the app's own value stays until the next `appearance`, and no configuration follows from it (as
   before). Providers and Application.onCreate run before the launch's qualifiers and `--appearance` reach the Configuration: there
   both it and `getDeviceConfigurationInfo` read what the launch asks for (`Device.configuration`), while `Resources` still has Robolectric's light phone.
+- `PackageManager.getProperty` and `queryApplicationProperty`/`Activity`/`Provider`/`Receiver`/`Service` (`ManifestProperties`): the app's `<property>`
+  elements (API 31), which Robolectric answers `NameNotFoundException: unsupported` and its `PackageParser` drops. Read from the APK's
+  `AndroidManifest.xml` through its own `AssetManager` when an app first asks, so a launch that never asks pays nothing; typed as
+  `ParsingPackageUtils.parseMetaData` types them. As in the system's `PackageProperty`, a component's and its application's do not
+  answer for each other. Not done: a query sees the app's own package only.
 - `getInstallSourceInfo` (`ShadowSimPackageManager`): as after `adb install`: initiated by `com.android.shell`, no installer, source OTHER; an installer given with
   `setInstallerPackageName` is named. `getInstallerPackageName` is null then, where Robolectric could throw "not installed".
 - `EmptyServices`: RestrictionsManager (an empty Bundle, no admin), the global search's searchables and LauncherApps' installer sessions (none), and

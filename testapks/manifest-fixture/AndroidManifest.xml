@@ -7,6 +7,13 @@
     <application android:name=".App" android:label="manifest fixture" android:appComponentFactory=".Factory">
         <!-- With <meta-data> the framework hands out copies of the ApplicationInfo (issue 896). -->
         <meta-data android:name="dev.apksim.manifestfixture.flag" android:value="true" />
+        <!-- <property> (API 31), one of each type, and one name on the application, an activity and its alias. -->
+        <property android:name="dev.apksim.manifestfixture.where" android:value="application" />
+        <property android:name="dev.apksim.manifestfixture.boolean" android:value="true" />
+        <property android:name="dev.apksim.manifestfixture.integer" android:value="42" />
+        <property android:name="dev.apksim.manifestfixture.float" android:value="1.5" />
+        <property android:name="dev.apksim.manifestfixture.reference" android:value="@android:string/ok" />
+        <property android:name="dev.apksim.manifestfixture.resource" android:resource="@android:string/ok" />
 
         <!-- First in the manifest, but below the others' priority: not what a launcher's tap starts. (An app's own
              priorities above 0 count as 0 on a device, so only one below it tells the two apart there.) -->
@@ -16,9 +23,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".Main" android:exported="false" />
+        <activity android:name=".Main" android:exported="false">
+            <property android:name="dev.apksim.manifestfixture.where" android:value="activity" />
+        </activity>
         <activity-alias android:name=".Alias" android:targetActivity=".Main" android:exported="true">
             <meta-data android:name="dev.apksim.manifestfixture.alias" android:value="yes" />
+            <property android:name="dev.apksim.manifestfixture.where" android:value="alias" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -31,7 +41,9 @@
         <provider android:name=".OtherProvider" android:exported="false" android:process=":other"
             android:authorities="dev.apksim.manifestfixture.other" />
 
-        <service android:name=".MainService" android:exported="false" />
+        <service android:name=".MainService" android:exported="false">
+            <property android:name="dev.apksim.manifestfixture.where" android:value="service" />
+        </service>
         <service android:name=".OtherService" android:process=":other" android:exported="false" />
         <receiver android:name=".MainReceiver" android:exported="false" />
         <receiver android:name=".OtherReceiver" android:process="dev.apksim.manifestfixture.global" android:exported="false" />

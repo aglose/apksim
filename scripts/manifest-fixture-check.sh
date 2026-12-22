@@ -37,7 +37,7 @@ code=0 log="$OUT/manifest-fixture-test.log"
 cp "$SRC/manifest-fixture-test.apk" "$OUT/"
 if [[ -n "${APKSIM:-}" ]]; then $APKSIM --instrument manifest-fixture-test.apk manifest-fixture.apk > "$log" 2>&1 || code=$?
 else "$ROOT/apksim" --headless --instrument "$OUT/manifest-fixture-test.apk" "$OUT/manifest-fixture.apk" > "$log" 2>&1 || code=$?; fi
-if [[ "$code" == 0 ]] && grep -q "^OK (3 tests)" "$log"; then echo "ok   manifest-fixture-test: the same facts in a test run"
+if [[ "$code" == 0 ]] && grep -q "^OK (4 tests)" "$log"; then echo "ok   manifest-fixture-test: the same facts in a test run"
 else echo "FAIL manifest-fixture-test (exit $code):"; grep -E "AssertionError|ComparisonFailure|Exception|^Tests run" "$log" | head -8 || tail -5 "$log"; fail=1; fi
 # A provider whose constructor fails when a test process makes it again fails the run: only an onCreate that refuses a second
 # install is let go (InstallState.installProviders).
