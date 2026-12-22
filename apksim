@@ -163,7 +163,16 @@ find_java() {
       JAVA="$jh/bin/java"
     fi
   else
-    JAVA="${APKSIM_JAVA:-${JAVA_HOME:+$JAVA_HOME/bin/}java}"
+    # A packaged release brings its JRE (scripts/package-linux.sh), which the host's JAVA_HOME must not replace: another
+    # version may not run apksim, and would not take the startup cache. The image and a checkout have no such file.
+    JAVA="${APKSIM_JAVA:-}"
+    if [[ -z "$JAVA" && -f "$ROOT/work/release" && -f "$ROOT/work/jdk.path" ]]; then
+      local jh=""
+      read -r jh < "$ROOT/work/jdk.path" || true
+      [[ -n "$jh" && "$jh" != /* ]] && jh="$ROOT/$jh"
+      [[ -n "$jh" && -x "$jh/bin/java" ]] && JAVA="$jh/bin/java"
+    fi
+    JAVA="${JAVA:-${JAVA_HOME:+$JAVA_HOME/bin/}java}"
   fi
 }
 # Resolves LIBS (space-free symlink to work/runtime/lib) and base CP (without trailing colon).
@@ -1306,6 +1315,13 @@ if [[ ( -n "${APKSIM_BEAM_SANDBOX:-}" || -n "${APKSIM_COLD_WHY_LOG:-}" ) && -z "
   [[ -n "$COLD_WHY" ]] && printf '[apksim] cold launch: %s (standby name "%s")\n' "$COLD_WHY" "$FLAGS" >&2
 fi
 find_java
+# A packaged release on Linux may run on a desktop or a bare host, not in the image. WebView's windows go to an X server of
+# their own, as there: with a display set they would open, and take clicks, on the user's screen. And file names are UTF-8.
+if [[ "$OS" == Linux && -f "$ROOT/work/release" && -f "$ROOT/work/jdk.path" ]]; then
+  unset DISPLAY WAYLAND_DISPLAY
+  export GDK_BACKEND=x11
+  [[ -n "${LC_ALL:-}${LC_CTYPE:-}${LANG:-}" ]] || export LC_CTYPE=C.UTF-8
+fi
 if [[ -n "${SKIN:-}" ]]; then
   exec "$JAVA" -XX:+UseSerialGC -Xmx512m -XX:TieredStopAtLevel=1 -Djava.awt.headless=true -cp "$ROOT/work/apksim.jar" dev.apksim.skin.Skins "$@"
 fi

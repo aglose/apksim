@@ -640,6 +640,13 @@ jobs:
           else
             scripts/ci-smoke.sh apksim:ci "$APK" smoke
           fi
+      # What linux-tarballs.yml adds to a release, checked before it lands. Not for a tag, whose release it must not hold up.
+      - name: Tarball without Docker
+        if: matrix.leg == 'app' && github.event_name != 'push'
+        run: |
+          scripts/package-linux.sh apksim:shipped "$VERSION" tarball
+          scripts/package-linux-check.sh "tarball/apksim-$VERSION-linux-${{ matrix.arch == 'amd64' && 'x64' || 'arm64' }}.tar.gz" \
+            testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk smoke/tarball apksim:shipped
       - name: androidTest suite (--isolate -j 2, ${{ matrix.leg }})
         if: startsWith(matrix.leg, 'tests-')
         env:
@@ -660,6 +667,7 @@ jobs:
           path: |
             smoke/*.png
             smoke/*.log
+            smoke/tarball/**
             smoke/serve*-sessions/**
             smoke/serve*-hs_err/**
             tests/junit.xml

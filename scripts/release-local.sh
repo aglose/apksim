@@ -28,9 +28,10 @@ say() { echo "$(date +%T) $*"; }
 die() { echo "release-local.sh: $*" >&2; exit 1; }
 
 # "draft NAMES", "published NAMES" or nothing. By the list: a draft has no address by its tag.
+# (The Linux tarballs, which linux-tarballs.yml adds once a release is published, are left out.)
 release_state() {
   gh api --paginate "repos/$repo/releases?per_page=100" \
-    --jq ".[] | select(.tag_name == \"$tag\") | (if .draft then \"draft\" else \"published\" end) + \" \" + ([.assets[] | select(.state == \"uploaded\") | .name] | sort | join(\" \"))"
+    --jq ".[] | select(.tag_name == \"$tag\") | (if .draft then \"draft\" else \"published\" end) + \" \" + ([.assets[] | select(.state == \"uploaded\") | .name | select(contains(\"-linux-\") | not)] | sort | join(\" \"))"
 }
 wanted="$(printf '%s\n' "$archive" "$apk" SHA256SUMS | LC_ALL=C sort | paste -sd ' ' -)"
 
