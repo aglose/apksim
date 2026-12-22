@@ -5,9 +5,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 
 ## Control commands
 
-Control commands: `tap x y`, `swipe x1 y1 x2 y2 [ms]` (a finger moving over ms of real time, 300 by default as `input swipe`, lifting in the same turn as the last move (#948) so the release
-velocity flings as on a device; Host's `Drag` follows the clock, not a count of queued events; before 2026-11-13 it held
-120 ms before every lift, so a timed swipe never flung), `drag x1 y1 x2 y2 [ms]` (the same path, then still at the end for 120 ms and 24 moves, or 250 ms, before lifting:
+Control commands: `tap x y`, `swipe x1 y1 x2 y2 [ms]` (a finger moving over ms of the app's time and of real time, whichever takes longer, 300 by default as `input swipe`, lifting in the same turn as the last move (#948) so the release
+velocity flings as on a device; Host's `Drag` follows the clock, not a count of queued events: the app's clock, which also stamps each move, and after a turn that took long
+the moves missed meanwhile go out as the event's history, 8 ms apart, as a device's do; before 2026-11-13 it held
+120 ms before every lift, so a timed swipe never flung), `drag x1 y1 x2 y2 [ms]` (the same path, then still at the end for 120 ms of the app's time and 24 moves, or 250 ms, before lifting:
 no fling, so a scroll by the same distance every time; what screenshot specs, crawl.py and the MCP swipe tool send. Its
 moves are a fixed series of points, one per 8.3 ms of MS, one per loop turn, not read off the clock: a list that takes
 a touch over at the slop starts from the first sample past it, which the clock put anywhere within a step; and
