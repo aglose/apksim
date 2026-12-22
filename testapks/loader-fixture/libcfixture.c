@@ -9,10 +9,12 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <jni.h>
+#include <limits.h>
 #include <linux/futex.h>
 #include <net/if.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdatomic.h>
@@ -298,6 +300,73 @@ static const char *check_files(const char *dir) {
   if (unlinkat(at, "libcfixture", AT_REMOVEDIR)) FAIL("unlinkat(AT_REMOVEDIR): errno %d", errno);
   if (!access(a, F_OK)) FAIL("unlinkat(AT_REMOVEDIR) left the folder");
   close(at);
+  return "ok";
+}
+
+// Another thread's record past the room being set aside, which must still be there after: fallocate never shortens a file.
+static struct { int fd; atomic_int go, done; } room_race;
+static void *room_writer(void *rounds) {
+  for (int i = 1; i <= (int)(intptr_t)rounds; i++) {
+    while (atomic_load(&room_race.go) < i) sched_yield();
+    for (volatile int k = i * 37 % 4000; k > 0; k--) {}
+    pwrite(room_race.fd, "room", 4, 1 << 20);
+    atomic_store(&room_race.done, i);
+  }
+  return NULL;
+}
+
+// Room set aside for a file that is mapped and written to after (Realm, issue 1179): posix_fallocate, whose error is its
+// answer, and fallocate.
+static const char *check_room(const char *dir) {
+  char f[512], b[8];
+  struct stat s;
+  snprintf(f, sizeof f, "%s/libcfixture.room", dir);
+  int fd = open(f, O_RDWR | O_CREAT | O_TRUNC, 0600);
+  if (fd < 0) FAIL("open(%s): errno %d", f, errno);
+  unlink(f);
+  if (write(fd, "apksim", 6) != 6) FAIL("write: errno %d", errno);
+  errno = 77;
+  int r = posix_fallocate(fd, 0, 1 << 20);
+  if (r || errno != 77) FAIL("posix_fallocate(0, 1 MB): %d, errno %d", r, errno);
+  if (fstat(fd, &s) || s.st_size != 1 << 20 || s.st_blocks * 512 < 1 << 20) FAIL("then the file has %ld bytes and %ld blocks", (long)s.st_size, (long)s.st_blocks);
+  memset(b, 9, sizeof b);
+  if (pread(fd, b, 8, 0) != 8 || memcmp(b, "apksim\0\0", 8) || pread(fd, b, 1, (1 << 20) - 1) != 1 || b[0]) FAIL("what was in the file is not, or what is new is not 0");
+  if ((r = posix_fallocate64(fd, 4096, 4096)) || fstat(fd, &s) || s.st_size != 1 << 20) FAIL("posix_fallocate64 inside the file: %d, %ld bytes", r, (long)s.st_size);
+  if ((r = posix_fallocate(fd, 1 << 20, 100)) || fstat(fd, &s) || s.st_size != (1 << 20) + 100) FAIL("posix_fallocate past the end: %d, %ld bytes", r, (long)s.st_size);
+  if (fallocate(fd, FALLOC_FL_KEEP_SIZE, 0, 2 << 20) || fstat(fd, &s) || s.st_size != (1 << 20) + 100) FAIL("fallocate(KEEP_SIZE): errno %d, %ld bytes", errno, (long)s.st_size);
+  if (fallocate64(fd, 0, 0, 2 << 20) || fstat(fd, &s) || s.st_size != 2 << 20) FAIL("fallocate64: errno %d, %ld bytes", errno, (long)s.st_size);
+  if (syscall(SYS_fallocate, fd, 0, (off_t)0, (off_t)(2 << 20) + 1) || fstat(fd, &s) || s.st_size != (2 << 20) + 1) FAIL("SYS_fallocate: errno %d, %ld bytes", errno, (long)s.st_size);
+  int p[2], ro = open("/dev/null", O_RDONLY);
+  if (ro < 0 || pipe(p)) FAIL("open or pipe: errno %d", errno);
+  if ((r = posix_fallocate(fd, 0, 0)) != EINVAL || (r = posix_fallocate(fd, -1, 5)) != EINVAL) FAIL("posix_fallocate of nothing: %d", r);
+  if ((r = posix_fallocate(-1, 0, 5)) != EBADF || (r = posix_fallocate(ro, 0, 5)) != EBADF) FAIL("posix_fallocate of a file that is not open, or to read: %d", r);
+  if ((r = posix_fallocate(p[1], 0, 5)) != ESPIPE) FAIL("posix_fallocate of a pipe: %d", r);
+  errno = 0;
+  if (fallocate(fd, 0, 0, INT64_MAX) != -1 || (errno != EFBIG && errno != ENOSPC)) FAIL("fallocate of too much: errno %d", errno);
+  if (fstat(fd, &s) || s.st_size != (2 << 20) + 1) FAIL("a call that failed left %ld bytes", (long)s.st_size);
+  close(fd), close(ro), close(p[0]), close(p[1]);
+  enum { ROUNDS = 1000 };
+  pthread_t t;
+  int lost = 0, failed = 0;
+  atomic_store(&room_race.go, 0), atomic_store(&room_race.done, 0);
+  if ((room_race.fd = open(f, O_RDWR | O_CREAT | O_TRUNC, 0600)) < 0) FAIL("open(%s): errno %d", f, errno);
+  unlink(f);
+  if (pthread_create(&t, NULL, room_writer, (void *)(intptr_t)ROUNDS)) FAIL("pthread_create");
+  for (int i = 1; i <= ROUNDS; i++) {
+    failed += ftruncate(room_race.fd, 0) != 0;
+    atomic_store(&room_race.go, i);
+    failed += posix_fallocate(room_race.fd, 0, 1 << 20) != 0;
+    while (atomic_load(&room_race.done) < i) sched_yield();
+    lost += pread(room_race.fd, b, 4, 1 << 20) != 4 || memcmp(b, "room", 4);
+  }
+  pthread_join(t, NULL);
+  close(room_race.fd);
+  if (lost || failed) FAIL("posix_fallocate cut off what another thread wrote past it %d times of %d, and %d calls failed", lost, ROUNDS, failed);
+  // The room for a file opened to append to is where it was asked for too.
+  if ((fd = open(f, O_RDWR | O_CREAT | O_TRUNC | O_APPEND, 0600)) < 0) FAIL("open(%s): errno %d", f, errno);
+  unlink(f);
+  if (write(fd, "apksim", 6) != 6 || (r = posix_fallocate(fd, 0, 4096)) || fstat(fd, &s) || s.st_size != 4096) FAIL("posix_fallocate of a file to append to: %d, %ld bytes", r, (long)s.st_size);
+  close(fd);
   return "ok";
 }
 
@@ -676,6 +745,7 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_checkLibc(JNI
                   : !strcmp(name, "piFutex")      ? check_pi_futex()
                   : !strcmp(name, "piFutexOwner") ? check_pi_futex_owner()
                   : !strcmp(name, "piFutexContended") ? check_pi_futex_contended()
+                  : !strcmp(name, "room")         ? check_room(dir)
                                                   : "no such check";
   (*env)->ReleaseStringUTFChars(env, jname, name);
   (*env)->ReleaseStringUTFChars(env, jdir, dir);
