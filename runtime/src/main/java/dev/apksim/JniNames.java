@@ -108,7 +108,8 @@ public final class JniNames {
   /** A call the JDK would refuse ({@code m} is not accessible, the arguments are not its own) is left for it to refuse. */
   private static Method reflected(Method m, Object receiver, Object[] args) {
     if (!"loadClass".equals(m.getName()) || args == null || args.length == 0 || !(args[0] instanceof String name) || !is(name)
-        || m.getReturnType() != Class.class || !m.getDeclaringClass().isInstance(receiver)) return m;
+        || Modifier.isStatic(m.getModifiers()) || m.getReturnType() != Class.class
+        || !m.getDeclaringClass().isInstance(receiver)) return m;
     Class<?>[] parameters = m.getParameterTypes();
     if (parameters.length != args.length || parameters[0] != String.class) return m;
     boolean resolve = args.length == 2 && parameters[1] == boolean.class && args[1] instanceof Boolean;

@@ -5,7 +5,7 @@
 #include <jni.h>
 #include <string.h>
 
-static struct {
+static struct jni_names_state {
   jclass cls;
   jmethodID load, load_protected, load_inherited;  // JniNames'
   // The calls they stand for: ClassLoader.loadClass(String) and (String, boolean), and the second as the class path's
@@ -23,14 +23,16 @@ static int jni_names_init(JNIEnv *env) {
   jmethodID system = (*env)->GetStaticMethodID(env, loader, "getSystemClassLoader", "()Ljava/lang/ClassLoader;");
   jobject app = system ? (*env)->CallStaticObjectMethodA(env, loader, system, NULL) : NULL;
   if (!app) return 0;
-  if (!(jni_names.load = (*env)->GetStaticMethodID(env, names, "load", by_name)) ||
-      !(jni_names.load_protected = (*env)->GetStaticMethodID(env, names, "loadProtected", by_name_resolve)) ||
-      !(jni_names.load_inherited = (*env)->GetStaticMethodID(env, names, "loadInherited", by_name_resolve)) ||
-      !(jni_names.protected_id = (*env)->GetMethodID(env, loader, "loadClass", resolve)) ||
-      !(jni_names.app_protected_id = (*env)->GetMethodID(env, (*env)->GetObjectClass(env, app), "loadClass", resolve)) ||
-      !(jni_names.cls = (*env)->NewGlobalRef(env, names))) return 0;
-  jni_names.public_id = (*env)->GetMethodID(env, loader, "loadClass", load);
-  return jni_names.public_id != NULL;
+  struct jni_names_state s = {0};
+  if (!(s.load = (*env)->GetStaticMethodID(env, names, "load", by_name)) ||
+      !(s.load_protected = (*env)->GetStaticMethodID(env, names, "loadProtected", by_name_resolve)) ||
+      !(s.load_inherited = (*env)->GetStaticMethodID(env, names, "loadInherited", by_name_resolve)) ||
+      !(s.public_id = (*env)->GetMethodID(env, loader, "loadClass", load)) ||
+      !(s.protected_id = (*env)->GetMethodID(env, loader, "loadClass", resolve)) ||
+      !(s.app_protected_id = (*env)->GetMethodID(env, (*env)->GetObjectClass(env, app), "loadClass", resolve)) ||
+      !(s.cls = (*env)->NewGlobalRef(env, names))) return 0;
+  jni_names = s;
+  return 1;
 }
 
 // Whether m takes the second argument, resolve.
