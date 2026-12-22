@@ -250,11 +250,12 @@ JAVA
   {
     echo 'package fixture; class Null {'
     echo "  static String fill($params) { int line = 0; try { synchronized (a) {"; calls 900 a
-    echo '    line = Checks.line();' # Lines are translated only with -Dapksim.debugInfo=true.
+    echo '    line = Checks.line();' # Translated only with -Dapksim.debugInfo=true (check-translator.sh's second run).
     echo '    synchronized (b) {'; calls 1 both; echo '    } } }'
     echo '    catch (NullPointerException e) {'; calls 900 none
     echo '    int at = e.getStackTrace()[0].getLineNumber();'
-    echo '    return line <= 0 || at == line + 1 ? "" : "thrown at line " + at + ", not " + (line + 1) + "\n"; }'
+    echo '    if (line <= 0) return Boolean.getBoolean("apksim.debugInfo") ? "no line numbers\n" : "";'
+    echo '    return at == line + 1 ? "" : "thrown at line " + at + ", not " + (line + 1) + "\n"; }'
     echo '    return "nothing thrown\n"; }'
     echo "  static String fill(Object lock, int[] n) { return fill(lock, null, n, $args); }"
     cat <<'JAVA'

@@ -97,7 +97,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   docker part is in `ci-smoke.sh`'s exit section),
   `second-touch-check.sh` (manual: SDK 35 and build-tools 36, headless pointer order and ignored contacts),
   `check-translator.sh` (runs `FrameTimerClockCheck.java` for busy and idle projections, then
-  translates and runs `testapks/translator-fixture`, see "Instrumentation tests"),
+  translates and runs `testapks/translator-fixture`, the `monitors-*` ones again with line numbers, see "Instrumentation tests"),
   `worker-timer-check.sh` (manual, Android SDK 35 and build-tools 36: starts an APK headless and checks
   worker deadlines during a normal Host turn),
   `class-cache-key-check.py` (CI quick check: the translator and the classes the class cache's key covers use nothing

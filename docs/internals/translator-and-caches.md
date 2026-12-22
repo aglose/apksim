@@ -216,7 +216,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   the driver's locks. Before this, a divided block failed with IllegalMonitorStateException and a long one with
   MethodTooLargeException. The driver has the size limit too: a `synchronized` block takes about 88 bytes of it, so a
   split method with more than about 740 of them still fails with MethodTooLargeException (650 worked). Not compared
-  with a device; no app has been seen with the shape.
+  with a device; no app has been seen with the shape. The driver gives a monitor instruction its source line when lines
+  are translated; `check-translator.sh` runs these two fixtures a second time with `-Dapksim.debugInfo=true` for that.
   It also rewrites app calls: `System.loadLibrary` → `Natives`, `new RuntimeShader` →
   `TrackedRuntimeShader`, `Canvas.draw*(…Paint)` of shapes and paths → `GpuCanvas`, `RenderEffect.create*` → `GpuEffects`,
   `new RenderNode` → `GpuRenderNode`, wall-clock reads (`System.currentTimeMillis`, java.time `X.now()`,
