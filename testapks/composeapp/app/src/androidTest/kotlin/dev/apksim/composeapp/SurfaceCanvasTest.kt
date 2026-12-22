@@ -54,6 +54,36 @@ class SurfaceCanvasTest {
     }
   }
 
+  @Test fun fullImageReaderDropsNewCanvasFramesAndAcceptsMoreAfterImageClose() {
+    // A physical producer can block waiting for a free buffer. This checks the simulator's drop policy.
+    assumeTrue(Build.FINGERPRINT == "robolectric")
+    ImageReader.newInstance(16, 16, PixelFormat.RGBA_8888, 2).use { reader ->
+      val surface = reader.surface
+      fun post(color: Int) {
+        val canvas = surface.lockCanvas(null)
+        canvas.drawColor(color)
+        surface.unlockCanvasAndPost(canvas)
+      }
+      post(Color.RED)
+      post(Color.GREEN)
+      repeat(4) { post(Color.BLUE) }
+      checkNotNull(reader.acquireNextImage()).use { image ->
+        assertEquals(255, image.planes[0].buffer.get(0).toInt() and 255)
+        post(Color.BLUE) // One acquired and one queued still fill the reader.
+      }
+      post(Color.argb(128, 255, 0, 0))
+      checkNotNull(reader.acquireNextImage()).use { image ->
+        assertEquals(255, image.planes[0].buffer.get(1).toInt() and 255)
+      }
+      checkNotNull(reader.acquireNextImage()).use { image ->
+        val pixels = image.planes[0].buffer
+        assertEquals(128, pixels.get(0).toInt() and 255)
+        assertEquals(0, pixels.get(2).toInt() and 255)
+        assertEquals(128, pixels.get(3).toInt() and 255)
+      }
+    }
+  }
+
   // A software draw creates the texture on apksim. A device needs a hardware window traversal.
   private fun withSurface(check: (Surface, TextureView) -> Unit) {
     assumeTrue(Build.FINGERPRINT == "robolectric")

@@ -16,7 +16,8 @@ to start (NoClassDefFoundError). `VideoToolbox` holds the natives for both paths
 
 On ImageReader surfaces, the direct framework post is followed by ShadowNativeSurface's listener filter.
 If the runtime lacks SurfaceNatives.nativeLockCanvas, an RGBA_8888 reader takes the software bitmap through
-the same bounded image queue as the fake camera. SurfaceCanvasTest checks the notification and the posted pixels.
+the same bounded image queue as the fake camera. The reader keeps premultiplied RGBA bytes. A full queue
+or a concurrent close drops the incoming frame. SurfaceCanvasTest checks notification, pixels and queue reuse.
 
 A software producer can lock the Surface of a registered texture. `ShadowSimSurface` uses the buffer
 size or the view size, widens the dirty region to the full frame and publishes on unlock through `VideoSurfaces`.
@@ -277,8 +278,8 @@ sweeping across every 2 s, frame number and time, a black triangle at the top; o
 onCaptureSequenceCompleted/Aborted as sequences end. Timestamps are SystemClock.elapsedRealtimeNanos, kept strictly
 increasing (the simulated clock may stand still in a test run): CameraX pairs Images with results by timestamp.
 Targets: an ImageReader's Surface (Robolectric's native Surface shadow names its reader) gets an Image from
-`ShadowSimImageReader` (a subclass of Robolectric's native ImageReader shadow; readers the camera never wrote to, HWUI's
-included, are Robolectric's): YUV_420_888 as a device's NV21-backed planes (Y, then U and V views of one interleaved
+`ShadowSimImageReader` (a subclass of Robolectric's native ImageReader shadow; readers fed by neither the camera nor the software
+Canvas fallback, including HWUI's, stay on Robolectric's native path): YUV_420_888 as a device's NV21-backed planes (Y, then U and V views of one interleaved
 buffer, pixel stride 2, direct ByteBuffers for native readers), JPEG, RGBA_8888, or PRIVATE without planes, under the
 reader's maxImages (a frame with no free buffer is dropped, as the camera stalls on a device). A TextureView's or
 SurfaceView's Surface gets a picture through `VideoSurfaces`, as video does. Orientation follows the device: an

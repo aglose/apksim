@@ -5,6 +5,7 @@ import static org.robolectric.util.reflector.Reflector.reflector;
 import android.graphics.Bitmap;
 import android.media.Image;
 import android.media.ImageReader;
+import dev.apksim.NativeBitmaps;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -52,7 +53,8 @@ public class ShadowSimImageReader extends ShadowNativeImageReader {
   }
 
   public static void postCanvas(ImageReader reader, Bitmap frame) {
-    if (!offer(reader, frame, System.nanoTime(), 0)) throw new IllegalStateException("ImageReader queue unavailable");
+    // A full queue or a close racing this post drops the new frame, just as for camera input.
+    offer(reader, frame, System.nanoTime(), 0, true);
   }
 
   private static ShadowSimImageReader of(ImageReader r) {
@@ -85,6 +87,10 @@ public class ShadowSimImageReader extends ShadowNativeImageReader {
 
   /** Queues the camera's frame (sensor-oriented ARGB, the reader's size) as an Image and tells the reader's listener. */
   static boolean offer(ImageReader r, Bitmap raw, long timestamp, int jpegOrientation) {
+    return offer(r, raw, timestamp, jpegOrientation, false);
+  }
+
+  private static boolean offer(ImageReader r, Bitmap raw, long timestamp, int jpegOrientation, boolean canvas) {
     ShadowSimImageReader s = of(r);
     if (s == null) return false;
     int w = r.getWidth(), h = r.getHeight(), format = r.getImageFormat();
@@ -102,7 +108,8 @@ public class ShadowSimImageReader extends ShadowNativeImageReader {
       }
       case RGBA_8888 -> {
         buffer = sized(buffer, w * h * 4);
-        rgba(raw, w, h, buffer);
+        if (canvas) copyCanvas(raw, buffer);
+        else rgba(raw, w, h, buffer);
         image.planes = new Image.Plane[] {new FakePlane(buffer, w * 4, 4)};
         image.buffer = buffer;
       }
@@ -124,7 +131,8 @@ public class ShadowSimImageReader extends ShadowNativeImageReader {
       executor = ReflectionHelpers.getField(r, "mListenerExecutor");
     }
     synchronized (s.lock) {
-      if (s.closed) return false;
+      // Another producer may have filled the queue while we copied the pixels.
+      if (s.closed || s.queued.size() + s.acquired >= r.getMaxImages()) return false;
       s.fed = true;
       s.queued.add(image);
     }
@@ -207,6 +215,18 @@ public class ShadowSimImageReader extends ShadowNativeImageReader {
         out.put(i, (byte) v);
         out.put(i + 1, (byte) u);
       }
+    }
+  }
+
+  // Canvas stores premultiplied bytes. getPixels would undo the alpha multiplication.
+  private static void copyCanvas(Bitmap raw, ByteBuffer out) {
+    raw.copyPixelsToBuffer(out);
+    out.rewind();
+    if (!NativeBitmaps.bgra()) return;
+    for (int i = 0; i < out.limit(); i += 4) {
+      byte blue = out.get(i);
+      out.put(i, out.get(i + 2));
+      out.put(i + 2, blue);
     }
   }
 
