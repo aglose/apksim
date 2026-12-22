@@ -510,7 +510,7 @@ echo "Sensor rates: UI $((n1 - n0)) in 2 s (15 Hz: 30), GAME on a HandlerThread 
   || { echo "the sensors did not run at the rate asked" >&2; exit 1; }
 # A screen that registers listeners but does not redraw settles (the sensors' ticks are not work that changes the screen).
 said="$(drive 'back' 'open apksim://sensors?redraw=0' 'wait 1500' 'settle 5000 300' | tail -1)"
-[[ "$said" == *'settled in'* ]] || { echo "a screen with sensor listeners never settled: $said" >&2; exit 1; }
+[[ "$said" == *'settled in'* ]] || { echo "a screen with sensor listeners never settled: $said; $(drive stack)" >&2; exit 1; }
 # A frame's drawing comes before the messages posted while the frame ran, as on a device, whose frame is one message
 # (issue 1079): Compose lays out a text set in one step in the window's draw, and its LaunchedEffect ran first, with the
 # layout of the text before. The same of a View's onDraw and a message posted beside its invalidate();
@@ -681,6 +681,8 @@ python3 "$ROOT/scripts/perfetto-check.py" --port "$PORT" --adb-port "$ADB_PORT" 
 for _ in $(seq 1 600); do [[ -f "$OUT/.lane-aux-done" && -f "$OUT/.lane-crashes-done" ]] && break; sleep 0.5; done
 # Touch moves and wheel events that queue up are merged at dispatch; downs, ups and typed text are not (issue 450).
 python3 "$ROOT/scripts/input-merge-check.py" "$PORT"
+# Back, keys and text sent before and after an `open` reach the screen they were sent to (issue 1178).
+python3 "$ROOT/scripts/input-order-check.py" "$PORT"
 # The stream is encoded at the size a tab says it shows it at, and back at full size (issue 499).
 python3 "$ROOT/scripts/viewport-check.py" "$PORT"
 # A timed swipe flings in proportion to its speed and a press held in place does not scroll (issue 346).
@@ -761,6 +763,8 @@ sys() { python3 "$ROOT/scripts/drive.py" "$SYS_PORT" "$@"; }
 wait_ping "$SYS_PORT" || { echo "--sysfs instance never answered" >&2; exit 1; }
 sysfs_out="$(sys 'wait 3000' 'nodes' 'sysfs /sys/devices/apksim-test/state 0' 'tap-text Reread' 'wait 1500' 'nodes' \
   'sysfs clear all' 'tap-text Reread' 'wait 1500' 'nodes' 'sysfs /etc/passwd 1' 2>&1 || true)"
+# The longest an `open` and keys wait for each other (issue 1178): 30 s, in the lane that has them to spare.
+python3 "$ROOT/scripts/input-order-check.py" "$SYS_PORT" --limits
 sys quit >/dev/null 2>&1 || true
 docker logs "$SYS_NAME" > "$OUT/sysfs.log" 2>&1 || true
 docker rm -f "$SYS_NAME" >/dev/null 2>&1 || true

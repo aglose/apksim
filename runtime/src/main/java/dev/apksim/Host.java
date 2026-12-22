@@ -24,6 +24,7 @@ import android.window.OnBackInvokedCallback;
 import dev.apksim.gpu.GpuFallbacks;
 import dev.apksim.gpu.TrackedRuntimeShader;
 import java.io.FileOutputStream;
+import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
@@ -350,6 +351,12 @@ public class Host {
         recorder.tick(!firstFrame, frames + dev.apksim.video.VideoSurfaces.publishedCount());
         SlotDevice.tick();
         TimeTick.tick(app);
+        if (!afterInput.isEmpty() && System.nanoTime() - afterInput.peek().since > AFTER_INPUT_NANOS) {
+          pendingScript.removeFirstOccurrence(new SimWindow.Event(AFTER_INPUT, 0, 0, 0));
+          AfterInput late = afterInput.poll();
+          System.err.println("[apksim] " + late.cmd.args[0] + ": the input queued before it was not done after " + AFTER_INPUT_NANOS / 1_000_000_000L + " s, not waiting longer");
+          answer(late.cmd);
+        }
         Control.Pending cmd;
         while ((cmd = Control.QUEUE.poll()) != null) {
           // Logged so a scripted session can be followed afterwards. Not each move of a drag (a browser sends one per
@@ -402,24 +409,13 @@ public class Host {
             waitUntil = next;
             continue;
           }
-          String reply;
-          boolean hostOwned = Watchdog.hostOwned(cmd.args[0]);
-          if (hostOwned) Watchdog.hold();
-          try {
-            reply = runCommand(cmd.args);
-          } catch (Crashes.AppCrash crash) {
-            // App code threw in a transition the command ran: a crash, as on a device (below). Answered first, so the
-            // client sees why (and, with -Dapksim.crashes=log, is not left waiting).
-            cmd.finish("error: app crashed: " + crash.getCause());
-            throw crash;
-          } catch (Exception ex) {
-            // A bad command (or one the framework rejects) is an answer, not a crash of the app.
-            ex.printStackTrace();
-            reply = "error: " + ex;
-          } finally {
-            if (hostOwned) Watchdog.release();
+          // Also behind an event this turn dispatched: what it posted runs below (Back on the root activity hides the app).
+          if (startsActivity(cmd.args) && (!pendingScript.isEmpty() || drag != null || lastInput == start)) {
+            afterInput.add(new AfterInput(cmd, System.nanoTime()));
+            pendingScript.add(new SimWindow.Event(AFTER_INPUT, 0, 0, 0));
+            continue;
           }
-          cmd.finish(reply);
+          answer(cmd);
         }
         // Robolectric's looper clock moves in whole milliseconds and drops any fraction, so advance only
         // by whole milliseconds and leave the remainder for next time, or simulated time runs slow.
@@ -598,6 +594,28 @@ public class Host {
       }
     }
     exit(0, closed ? "the window was closed (or Cmd+Q)" : Exits.lastActivityFinished(lastFinished));
+  }
+
+  /** Runs a control command and answers its client. */
+  private void answer(Control.Pending cmd) {
+    String reply;
+    boolean hostOwned = Watchdog.hostOwned(cmd.args[0]);
+    if (hostOwned) Watchdog.hold();
+    try {
+      reply = runCommand(cmd.args);
+    } catch (Crashes.AppCrash crash) {
+      // App code threw in a transition the command ran: a crash, as on a device (below). Answered first, so the
+      // client sees why (and, with -Dapksim.crashes=log, is not left waiting).
+      cmd.finish("error: app crashed: " + crash.getCause());
+      throw crash;
+    } catch (Exception ex) {
+      // A bad command (or one the framework rejects) is an answer, not a crash of the app.
+      ex.printStackTrace();
+      reply = "error: " + ex;
+    } finally {
+      if (hostOwned) Watchdog.release();
+    }
+    cmd.finish(reply);
   }
 
   // ---------------------------------------------------------------- settle: the idle signal for screenshots
@@ -949,6 +967,7 @@ public class Host {
     });
     controls.results().clear();
     pendingScript.clear();
+    for (AfterInput a; (a = afterInput.poll()) != null; ) a.cmd.finish("error: dropped by a restart");
     drags.clear();
     drag = null;
     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -1307,6 +1326,25 @@ public class Host {
   private static final int DRAG = 100;
   // Queue marker only. x counts turns remaining, y is the minimum interval in ms.
   private static final int REPEAT_ROTARY = 101;
+  /** In pendingScript: the next of {@link #afterInput} runs here. */
+  private static final int AFTER_INPUT = 102;
+  /** The longest a command waits for the input before it (minutes of `rotary`, a page of text): less than the 30 s drive.py waits for an answer. */
+  private static final long AFTER_INPUT_NANOS = 20_000_000_000L;
+
+  private record AfterInput(Control.Pending cmd, long since) {}
+
+  /**
+   * Commands that start an activity, waiting for the input queued before them: Back, keys and text are answered once
+   * queued, and an `open` sent next covered the screen they were meant for before they were dispatched (issue 1178).
+   * On a device `input` returns once its events are handled. Every other command runs at once, a gesture going on or not.
+   */
+  private final ArrayDeque<AfterInput> afterInput = new ArrayDeque<>();
+
+  private static boolean startsActivity(String[] a) {
+    return a[0].equals("open") || a.length > 1 && (a[0].equals("system") && a[1].equals("deliver")
+        || a[0].equals("notifications") && (a[1].equals("open") || a[1].equals("action")));
+  }
+
   /** How long a `drag` stays still at its end before lifting, so it does not fling. */
   private static final long HOLD_NANOS = 120_000_000L;
   /**
@@ -1436,11 +1474,67 @@ public class Host {
       return new SimWindow.Event(SimWindow.ROTARY, w / 2f, h / 2f, repeat.value());
     }
     SimWindow.Event e = pendingScript.isEmpty() ? SimWindow.poll() : pendingScript.poll();
+    if (e != null && e.type() == AFTER_INPUT) {
+      answer(afterInput.poll().cmd);
+      return null;
+    }
+    if (e != null && !windowTakes(e, now)) return null;
     if (e != null) e = mergeQueued(e);
     if (e == null || e.type() != DRAG) return e;
     drag = drags.poll();
     drag.start = now;
     return new SimWindow.Event(SimWindow.DOWN, drag.x1, drag.y1, 0);
+  }
+
+  /** How long keys wait for a new activity's window: the input dispatcher's timeout on a device. */
+  private static final long KEY_WAIT_NANOS = 5_000_000_000L;
+  /** The window keys wait for, and since when. */
+  private WeakReference<View> keysWaitFor = new WeakReference<>(null);
+  private long keysWaitSince;
+
+  /** Whether an event needs a window to go to: Back, keys and text, unless the home or lock screen is up. */
+  private boolean needsWindow(SimWindow.Event e) {
+    return (e.type() == SimWindow.BACK || e.type() == SimWindow.KEY || e.type() == SimWindow.CHAR) && !controls.hidden();
+  }
+
+  /**
+   * Whether an event waits for a new activity's window: Back, keys and text do until its first layout, at most
+   * {@link #KEY_WAIT_NANOS}, as a device holds them until the app it started has a focused window (sent right after an
+   * `open` they were lost: issue 1178). A replay asks too: it can be late with an `open` and have the keys due with it.
+   */
+  private boolean waitsForWindow(SimWindow.Event e, long now) {
+    View coming = needsWindow(e) ? unlaidWindow() : null;
+    if (coming == null) return false;
+    if (keysWaitFor.get() != coming) {
+      keysWaitFor = new WeakReference<>(coming);
+      keysWaitSince = now;
+    }
+    return now - keysWaitSince < KEY_WAIT_NANOS;
+  }
+
+  /**
+   * Whether an event may go out now. One that waits for a window goes back to the head of the queue; one that no window
+   * takes, with none to wait for, is dropped with a log line.
+   */
+  private boolean windowTakes(SimWindow.Event e, long now) {
+    if (waitsForWindow(e, now)) {
+      pendingScript.addFirst(e);
+      return false;
+    }
+    if (!needsWindow(e) || keyTarget(rootViews()) != null) return true;
+    int n = 1;
+    for (SimWindow.Event next; (next = pendingScript.peek()) != null && next.type() == e.type(); n++) pendingScript.poll();
+    pendingHighSurrogate = 0;
+    System.err.println("[apksim] no window takes keys: dropped " + (e.type() == SimWindow.BACK ? "back"
+        : e.type() == SimWindow.KEY ? "key " + (int) e.value() : "text") + (n > 1 ? " (" + n + " events)" : ""));
+    return false;
+  }
+
+  /** The top activity's window while it is still to have its first layout, else null (also for one the app hides). */
+  private View unlaidWindow() {
+    Activity top = stack.isEmpty() ? null : stack.peek().get();
+    View decor = top == null || top.getWindow() == null ? null : top.getWindow().peekDecorView();
+    return decor != null && decor.getVisibility() == View.VISIBLE && !decor.isLaidOut() ? decor : null;
   }
 
   /**
@@ -2310,7 +2404,8 @@ public class Host {
     // Three-button navigation: the bar's window takes the touches that go down on it, as SystemUI's does.
     String button = SystemBars.buttonTouch(e.type(), e.x(), e.y(), w, h);
     if (button != null) {
-      if (button.equals("back")) pendingScript.add(new SimWindow.Event(SimWindow.BACK, 0, 0, 0));
+      // Next, ahead of what is queued behind the touch (an `open` waiting for its turn).
+      if (button.equals("back")) pendingScript.addFirst(new SimWindow.Event(SimWindow.BACK, 0, 0, 0));
       if (button.equals("home")) {
         try {
           runCommand(new String[] {"home"});
@@ -2915,6 +3010,11 @@ public class Host {
       @Override
       public long frames() {
         return frames;
+      }
+
+      @Override
+      public boolean waitsForWindow(SimWindow.Event e) {
+        return Host.this.waitsForWindow(e, System.nanoTime());
       }
 
       @Override

@@ -550,6 +550,15 @@ def main():
         # Commands the loop answers once the screen is quiet are answered with no screen too, and `restart` says why not.
         if peer.ctl("settle", 15) != "none" or not peer.ctl("restart").startswith("error: the app was started with no activity"):
             raise RuntimeError(f"settle and restart with no activity: {peer.ctl('settle', 15)!r}, {peer.ctl('restart')!r}")
+        # Text no window will ever take is dropped at once, and the log says so without the text (issue 1178).
+        peer.ctl("type secret")
+        end = time.time() + 5
+        while not any("no window takes keys: dropped text (6 events)" in line for line in list(peer.log)):
+            if time.time() > end:
+                raise RuntimeError("text typed with no activity: no line in the log:\n" + "\n".join(peer.log[-10:]))
+            time.sleep(0.05)
+        if any("secret" in line for line in list(peer.log)):
+            raise RuntimeError("text typed with no activity is in the log")
         app.ctl("open apksim://crossapp")
         app.ctl("settle")
         bind()

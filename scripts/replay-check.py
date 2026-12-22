@@ -16,6 +16,7 @@ with the fixture server stopped, so every answer must come from the bundle's HAR
      with --changed APK, also that build (`--apk`, same signer) must diverge;
   4. records a crash (apksim://crash?kind=post, which saves a crash bundle by itself) and replays it: exit 10, and
      the report says the app crashed;
+     Also Back and text sent right after an `open`, all due at once in the replay, reach the new screen (issue 1178);
   With --secrets only: passwords kept apart from a recording (apksim rec secrets), with a key file and a home folder of
      its own under OUT: typed again, matched exactly, in no report, log or journey; from a file; off; without the key.
   5. first records a password typed, a checkpoint, the sign-in sent and a 5 s window saved once the typing is older
@@ -440,6 +441,57 @@ def record_signin(fport):
     return bundle, len(har)
 
 
+def keys_checks():
+    """A replay late with an `open` has the keys sent after it due at the same moment: they wait for the new screen's
+    window, as they did when they were recorded (issue 1178)."""
+    print("== Back and text recorded right after an open")
+    p, port = launch("replaycheck-keys", ["--headless", "--fresh", "--rec", "all", wpath(a.apk)], "keys-rec.log", port=True)
+    d = Drive(port, os.path.join(a.out, "keys-rec.log"))
+    d("settle 20000")
+    for _ in range(40):
+        if d("rec").find("checkpoints: #") >= 0:
+            break
+        time.sleep(0.25)
+    for c in ("open apksim://timezone", "back", "open apksim://edittext", "type abc"):
+        d(c)
+    check(d.wait_text(lambda t: t == "abc") is not None, "recorded: the text is in the field")
+    time.sleep(0.5)
+    bundle, due = os.path.join(a.out, "keys.apkrec"), os.path.join(a.out, "keys-due.apkrec")
+    d("rec save 60 " + wpath(bundle))
+    for _ in range(100):
+        if "KB in" in d("rec"):
+            break
+        time.sleep(0.2)
+    d("quit")
+    finish(p, 60)
+    if a.image:
+        subprocess.run(["docker", "rm", "-f", "replaycheck-keys"], capture_output=True)
+    with zipfile.ZipFile(bundle) as src, zipfile.ZipFile(due, "w") as dst:
+        for name in src.namelist():
+            data = src.read(name)
+            if name == "input.jsonl":
+                journal, at = [json.loads(line) for line in data.splitlines()], None
+                for e in journal:
+                    at = e if "cmd" in e else at
+                    if at:
+                        e["t"], e["w"] = at["t"], at["w"]
+                data = "".join(json.dumps(e) + "\n" for e in journal)
+            dst.writestr(name, data)
+    p, port = launch("replaycheck-keys", ["replay", "--out", wpath(os.path.join(a.out, "keys")), "--headless", "--compare", "none",
+                                          wpath(due)], "keys.log", port=True)
+    d = Drive(port, os.path.join(a.out, "keys.log"))
+    for _ in range(600):
+        if re.match(r"replay: (matched|diverged|crashed|done)", d("replay")):
+            break
+        time.sleep(0.2)
+    stack = re.sub(r"[\w.]*\.(\w+)Activity=", r"\1=", d("stack"))
+    check(stack == "EditText=resumed; Main=stopped" and "abc" in d.texts(), f"replayed: Back and the text reached their screens: {stack}, {d.texts()}")
+    d("quit")
+    finish(p, 60)
+    if a.image:
+        subprocess.run(["docker", "rm", "-f", "replaycheck-keys"], capture_output=True)
+
+
 def late_checkpoint(fport):
     """A checkpoint between typing a password and sending it, saved once the typing is older than the window."""
     print("== a password typed before the saved window, sent inside it")
@@ -839,6 +891,7 @@ def main():
                   f"the report says it crashed after the open command: {rd.get('notes')}")
         if a.image:
             subprocess.run(["docker", "rm", "-f", "replaycheck-rec"], capture_output=True)  # its port, for the next recording
+        keys_checks()
         fixture2 = None
         try:
             if not a.image:
@@ -865,7 +918,7 @@ def main():
                 p.kill()
         if a.image:
             for n in ["rec", "replay-a", "iso-1", "iso-2", "iso-3", "takeover", "quiet", "zero", "past-end", "no-input", "undated",
-                      "replay-b", "replay-c", "replay-d", "crash", "replay-crash", "rec2", "signin-a", "signin-b", "signin-c", "signin-d"]:
+                      "replay-b", "replay-c", "replay-d", "crash", "replay-crash", "keys", "rec2", "signin-a", "signin-b", "signin-c", "signin-d"]:
                 subprocess.run(["docker", "rm", "-f", f"replaycheck-{n}"], capture_output=True)
     done()
 

@@ -75,7 +75,8 @@ prints):
    (`t - checkpoint.uptime`): each event goes to the Host loop as live input does (`Host.dispatch`: the same touch,
    key, character, Back, wheel and resize paths as the window, `--control` and adb), each at its own time rather than
    the loop's 7 ms spacing for queued input, and device commands (`rotate`, `open`, `appearance`, `network`...) run as
-   commands. Characters left out of the recording (password fields, pasted text) are typed as `x`; `clipboard set` gets
+   commands, one a loop turn. Back, keys and text wait for a new activity's first layout as live ones do (5 s at most):
+   a replay late with an `open` has the text recorded right after it due at the same moment. Characters left out of the recording (password fields, pasted text) are typed as `x`; `clipboard set` gets
    as many `x`; `paste` is not run, its characters being in the journal.
 7. Before each gesture (a first finger down, a key, Back, a command, the first of a run of characters or wheel
    steps) and at the end, the screen is compared with the recording ("Divergence" below). The end is once the

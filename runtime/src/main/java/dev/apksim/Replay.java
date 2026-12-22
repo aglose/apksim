@@ -59,6 +59,9 @@ final class Replay {
     /** Frames drawn so far. */
     long frames();
 
+    /** Whether an event is to wait for a new activity's window, as it does live (Host.waitsForWindow). */
+    boolean waitsForWindow(SimWindow.Event e);
+
     void exit(int code, String why);
   }
 
@@ -385,23 +388,23 @@ final class Replay {
   // ---------------------------------------------------------------- the journal
 
   /**
-   * Each loop turn (main thread): runs the commands due, and returns the input event due now (dispatched by the Host
-   * as live input), or null. The journal's clock starts once the rebuilt stack's first frame is drawn.
+   * Each loop turn (main thread): runs the command due, or returns the input event due now (dispatched by the Host as
+   * live input), or null. The journal's clock starts once the rebuilt stack's first frame is drawn.
    */
   SimWindow.Event next(boolean firstFrameDrawn, HostSide host) {
     if (result != null || !firstFrameDrawn) return null;
     long now = SystemClock.uptimeMillis();
     if (base < 0) base = now;
-    while (next < items.size()) {
+    if (next < items.size()) {
       Item it = items.get(next);
-      if (now - base < it.t - cpUptime) return null;
+      if (now - base < it.t - cpUptime || it.event != null && host.waitsForWindow(it.event)) return null;
       if (it.point && pointers == 0 && compareMode.equals("all")) compare(host, "before " + it.what, it.w - 20, it.t - cpUptime);
       if (it.point && pointers == 0 && journey != null) journey.point();
       next++;
       if (it.command != null) {
         if (journey != null && !it.command[0].equals("paste")) journey.command(it.command);
         runCommand(it, host);
-        continue;
+        return null;  // what it started or posted runs in this loop turn, before an event due with it (issue 1178)
       }
       SimWindow.Event e = it.event;
       if (journey != null) journey.event(e, it.t - cpUptime);
