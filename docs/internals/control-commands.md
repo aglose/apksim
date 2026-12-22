@@ -391,7 +391,9 @@ Enter, Delete, Tab, Back, arrows and anything with `ctrl` or `meta` are shown as
 (`key !`) does not repeat it, since the clients print replies. `scripts/control-echo-check.py` (CI quick check, a fake control socket)
 keeps both clients to it, `scripts/check-control-auth.sh` the instance's line, `adb-check.py --log` a running instance's log;
 `Host.sendChar` falls back to `InputConnection.commitText` (with UTF-16 surrogate pair
-buffering and `ACTION_MULTIPLE` fallback) for non-ASCII characters.
+buffering and `ACTION_MULTIPLE` fallback) for non-ASCII characters: through the connection InputMethodManager has open to
+the focused view (robolectric-overrides.md "The served view"), else (a dialog in a snapshot run, whose window has no focus)
+through one made for it.
 Who the control channel lets in (`Control.admit`, 2026-11-19): a connection whose first line is an HTTP request
 line is closed unanswered, always: a page in the user's browser can POST to a loopback port, and the lines of its body
 ran as commands (checked: `clipboard set` from a `curl` POST with an Origin header). `--control-token-file FILE`

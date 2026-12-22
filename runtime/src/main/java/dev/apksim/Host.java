@@ -2779,12 +2779,21 @@ public class Host {
     return false;
   }
 
+  /**
+   * Text no key types, committed as an input method does: through the connection the focused view already has
+   * ({@link ShadowSimInputMethodManager}). A view InputMethodManager does not serve is asked for one of its own: in a
+   * snapshot run the activity's window keeps the focus while a dialog is on top.
+   */
   private void commitText(View root, String text, long now, boolean pasted) {
     View focused = root.findFocus();
     View target = focused != null ? focused : root;
-    android.view.inputmethod.InputConnection ic = target.onCreateInputConnection(new android.view.inputmethod.EditorInfo());
+    android.view.inputmethod.InputConnection ic = ShadowSimInputMethodManager.serves(target)
+        ? ShadowSimInputMethodManager.connectionTo(target)
+        : target.onCreateInputConnection(new android.view.inputmethod.EditorInfo());
     if (ic != null) {
-      ic.commitText(text, 1);
+      android.os.Handler h = ic.getHandler();  // an editor on another thread names it
+      if (h == null || h.getLooper().isCurrentThread()) ic.commitText(text, 1);
+      else h.post(() -> ic.commitText(text, 1));
       return;
     }
     int flags = pasted ? KeyEvent.FLAG_KEEP_TOUCH_MODE : 0;
