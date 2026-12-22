@@ -51,7 +51,7 @@ a graphics context and present frames. We can check these pieces independently.
 |---|---|
 | Show Java GLES frames | Draw a pattern with different colors in each corner. Check orientation and alpha in `TextureView.getBitmap()` and a screenshot ([issue 900](https://github.com/aglose/apksim/issues/900)). Repeat the screenshot with a GLSurfaceView. |
 | Let native code draw into an Android Surface | [Lock an ANativeWindow and post pixels](https://github.com/aglose/apksim/issues/899) from C++. Resize the view, destroy it and verify that the new surface receives only its own frames. |
-| Run native EGL and GLES | Draw a textured triangle from an APK's native library. Check that [native extension queries](https://github.com/aglose/apksim/issues/897) use the current context. Rotate, pause and resume. Verify the pixels on macOS and in a headless Linux capture. |
+| Run native EGL and GLES | Draw a textured triangle from an APK's native library. Native GLES calls already work in a context made current from Java ([issue 897](https://github.com/aglose/apksim/issues/897)); do the same in one the library makes. Rotate, pause and resume. Verify the pixels on macOS and in a headless Linux capture. |
 | Keep frames visible under load | Compare a recorded animation with the live view and browser preview. Measure missed frames at 60 and 120 Hz on a Mac, input latency and memory after repeated surface recreation. Keep startup and UI test costs stable for apps that never use GLES. |
 
 **First app target.** Run a Flutter release build, enter text and scroll, then complete

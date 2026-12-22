@@ -302,7 +302,7 @@ argument, bionic-only fortify calls, h_errno and ATrace (`ioctl`, `bionicExtras`
 names with a nested class in the signature (`overloaded`), bionic's structs (guard bytes after each), flags, signal and
 resource numbers, multibyte and variadic functions and dlopen's failures (`libcfixture.c`, `LoaderFixture.checkLibc`), the processors' files and the kernel's others,
 `process_vm_readv` and `nftw` (`processorfixture.c`),
-imports nothing implements (`missingfixture.c`, a library of its own), JNI `IsAssignableFrom`'s argument order (`assignable`), and `onloadfixture.c`'s pair (a library loaded
+imports nothing implements and GL in Java's context (`missingfixture.c`, `glesfixture.c`, a library of their own), JNI `IsAssignableFrom`'s argument order (`assignable`), and `onloadfixture.c`'s pair (a library loaded
 first as another's DT_NEEDED, then by the app: its JNI_OnLoad must run; `nativeLibraryDir` and `mapLibraryName` as
 Android's). It is
 built for API 29, so it also has Android's own RELR tags (`DT_ANDROID_RELR`, which the NDK writes for API 28-29

@@ -95,19 +95,21 @@ public final class Gl {
     return false;
   }
 
-  // The APK can query a Java-bound context from JNI, even if the library was loaded before eglMakeCurrent.
+  // The APK's native code calls GL in a Java-bound context, even if its library was loaded before eglMakeCurrent.
   // Keep the address alive with the same global arena as the Java bindings.
   private static class Native {
     static {
       System.load(dev.apksim.HostOs.runtimeLib("libelfloader").toString());
     }
-    static native void bind(long getString, int stubVersion);
+    static native void bind(long getString, long getProcAddress, int stubVersion);
+    static native void lock();
+    static native void unlock();
   }
 
   static void current(long context) {
-    if (context == 0) Native.bind(0, 0);
-    else if (on()) Native.bind(gles.find("glGetString").orElseThrow().address(), 0);
-    else Native.bind(0, (int) context); // ShadowEGL14 uses the requested client version as the handle.
+    if (context == 0) Native.bind(0, 0, 0);
+    else if (on()) Native.bind(gles.find("glGetString").orElseThrow().address(), egl.find("eglGetProcAddress").orElseThrow().address(), 0);
+    else Native.bind(0, 0, (int) context); // ShadowEGL14 uses the requested client version as the handle.
   }
 
   // ---------------------------------------------------------------- calls
@@ -116,6 +118,12 @@ public final class Gl {
    * Calls a GLES (or, for names starting with "egl", EGL) function. [sig] is the C signature as letters, the return
    * first: V void, I int, F float, J long (64-bit integers, pointers passed as numbers), B byte (GLboolean), P
    * pointer (a MemorySegment).
+   *
+   * <p>One call at a time is made on a Mac, also of those an app's native code makes (jnigraphics.c, which has the lock and does
+   * the same; only its glGetString goes past it). ANGLE's Metal display keeps its sampler states in a map that all of its contexts
+   * fill without a lock: two threads whose contexts cleared for the first time at once each grew the map, and the process
+   * died (freeing a pointer that was not allocated, or a segmentation fault). Only glClear and that map were seen to
+   * fail; the lock is on every call because others (draws, say) may well reach it or its like.
    */
   public static Object call(String name, String sig, Object... args) {
     if (!dev.apksim.HostOs.MAC) return invoke(name, sig, args);
@@ -127,18 +135,13 @@ public final class Gl {
       if (!finish) args[1] = (int) args[1] & ~1;  // (flushed: the wait itself is to touch nothing shared)
       return invoke(name, sig, args);
     }
-    synchronized (CALLS) {
+    Native.lock();
+    try {
       return invoke(name, sig, args);
+    } finally {
+      Native.unlock();
     }
   }
-
-  /**
-   * Held by every call made here on a Mac (native glGetString, jnigraphics.c, goes past it). ANGLE's Metal display keeps its sampler states in a map that all of its contexts fill
-   * without a lock: two threads whose contexts cleared for the first time at once each grew the map, and the process
-   * died (freeing a pointer that was not allocated, or a segmentation fault). Only glClear and that map were seen to
-   * fail; the lock is on every call because others (draws, say) may well reach it or its like.
-   */
-  private static final Object CALLS = new Object();
 
   private static Object invoke(String name, String sig, Object[] args) {
     MethodHandle h = HANDLES.computeIfAbsent(name + sig, k -> handle(name, sig));

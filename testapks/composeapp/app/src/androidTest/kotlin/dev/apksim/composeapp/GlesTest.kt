@@ -3,6 +3,7 @@ package dev.apksim.composeapp
 import android.opengl.EGL14
 import android.opengl.EGLConfig
 import android.opengl.GLES20
+import android.opengl.GLES30
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.nio.ByteBuffer
 import javax.microedition.khronos.egl.EGL10
@@ -94,6 +95,67 @@ class GlesTest {
       }.forEach { it.join() }
     }
     assertEquals(emptyList<String>(), failed.toList())
+  }
+
+  /** Makes an ES 3 context and a pbuffer current on this thread for [body]. */
+  private fun <T> inEs3Context(body: () -> T): T {
+    val dpy = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+    val version = IntArray(2)
+    check(EGL14.eglInitialize(dpy, version, 0, version, 1)) { "eglInitialize" }
+    val configs = arrayOfNulls<EGLConfig>(1)
+    val attribs = intArrayOf(EGL14.EGL_RENDERABLE_TYPE, 0x40 /* EGL_OPENGL_ES3_BIT_KHR */, EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT,
+      EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8, EGL14.EGL_NONE)
+    check(EGL14.eglChooseConfig(dpy, attribs, 0, configs, 0, 1, IntArray(1), 0)) { "eglChooseConfig" }
+    val ctx = EGL14.eglCreateContext(dpy, configs[0], EGL14.EGL_NO_CONTEXT,
+      intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE), 0)
+    val surface = EGL14.eglCreatePbufferSurface(dpy, configs[0],
+      intArrayOf(EGL14.EGL_WIDTH, SIZE, EGL14.EGL_HEIGHT, SIZE, EGL14.EGL_NONE), 0)
+    check(EGL14.eglMakeCurrent(dpy, surface, surface, ctx)) { "eglMakeCurrent: ${EGL14.eglGetError()}" }
+    try {
+      return body()
+    } finally {
+      EGL14.eglMakeCurrent(dpy, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+      EGL14.eglDestroySurface(dpy, surface)
+      EGL14.eglDestroyContext(dpy, ctx)
+    }
+  }
+
+  /**
+   * The context is the thread's, whoever asks (issue 897): native code reads the version, the extensions and the errors
+   * Java reads, and nothing on a thread without a context or once it is released.
+   */
+  @Test
+  fun nativeCodeAsksTheContextJavaMadeCurrent() {
+    val none = listOf<String?>("0.0")
+    assertEquals("before", none, MissingFixture.glQueries().toList())
+    inEs3Context {
+      val n = IntArray(3)
+      GLES20.glGetIntegerv(GLES30.GL_MAJOR_VERSION, n, 0)
+      GLES20.glGetIntegerv(GLES30.GL_MINOR_VERSION, n, 1)
+      GLES20.glGetIntegerv(GLES30.GL_NUM_EXTENSIONS, n, 2)
+      val java = listOf<String?>("${n[0]}.${n[1]}") + (0 until n[2]).map { GLES30.glGetStringi(GLES20.GL_EXTENSIONS, it) }
+      assertTrue("version and extensions: $java", n[0] == 3 && n[2] > 0 && java.none { it.isNullOrEmpty() })
+      assertEquals(java, MissingFixture.glQueries().toList())
+      GLES20.glEnable(0x7fff)
+      assertEquals("Java's error, in native code", GLES20.GL_INVALID_ENUM, MissingFixture.glError())
+      assertEquals("and only once", GLES20.GL_NO_ERROR, GLES20.glGetError())
+      var other = emptyList<String?>()
+      Thread { other = MissingFixture.glQueries().toList() }.apply { start() }.join()
+      assertEquals("on a thread without a context", none, other)
+    }
+    assertEquals("released", none, MissingFixture.glQueries().toList())
+    assertEquals("released", GLES20.GL_NO_ERROR, MissingFixture.glError())
+  }
+
+  /** Native code draws in Java's context, on several threads at once with one of their own each. */
+  @Test
+  fun nativeCodeDrawsInTheContextJavaMadeCurrent() {
+    assertEquals("ok", inEs3Context { MissingFixture.glDraw() })
+    val results = java.util.Collections.synchronizedList(mutableListOf<String>())
+    repeat(10) {
+      (0 until 3).map { Thread { results += try { inEs3Context { MissingFixture.glDraw() } } catch (e: IllegalStateException) { "${e.message}" } }.apply { start() } }.forEach { it.join() }
+    }
+    assertEquals(List(30) { "ok" }, results.toList())
   }
 
   /**

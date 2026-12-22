@@ -5,6 +5,7 @@
 // ARGB_8888 pixels are BGRA in a Bitmap on macOS (Skia's order there) and RGBA in what native code is given, as on a
 // device. Locks nest and are shared: every lock of one Bitmap, from any thread, gets the same memory until the last
 // unlock. Java writes to a Bitmap while native code holds it locked are not seen until it is locked again.
+// At the end, GL for that code (GLES's own functions, in the context Java made current).
 #include <jni.h>
 #include <pthread.h>
 #include <stdbool.h>
@@ -13,7 +14,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef __APPLE__
+#include <dispatch/dispatch.h>
+#endif
+
 #include "elfloader.h"
+#include "gles_abi.h"
 
 enum { RESULT_SUCCESS = 0, RESULT_BAD_PARAMETER = -1, RESULT_JNI_EXCEPTION = -2, RESULT_ALLOCATION_FAILED = -3 };
 
@@ -280,16 +286,98 @@ done:
   return r;
 }
 
-// glGetString must see this thread's Java EGL context, never a macOS desktop GL entry point (#811).
-// The real GLES library owns its strings. With the EGL stand-in only GL_VERSION is known.
-static __thread const unsigned char *(*get_string)(unsigned);
+// ---------------------------------------------------------------- GL in the context Java made current
+// Java's EGL (dev.apksim.gl.Gl) says on each thread what is current there: a context of the real GLES library, which has
+// it current for native code on that thread too, or the EGL stand-in's, or none. An app's gl* imports are then the real
+// library's functions (issues 811 and 897), never macOS's desktop GL. Native EGL is not implemented.
+static __thread const unsigned char *(*get_string)(unsigned);  // set: a real context is current on this thread
 static __thread int stub_version;
+typedef void *(*GetProc)(const char *);
+static _Atomic(GetProc) get_proc;  // the real eglGetProcAddress, from the first real context on
 
-JNIEXPORT void JNICALL Java_dev_apksim_gl_Gl_00024Native_bind(JNIEnv *env, jclass c, jlong fn, jint version) {
+JNIEXPORT void JNICALL Java_dev_apksim_gl_Gl_00024Native_bind(JNIEnv *env, jclass c, jlong fn, jlong proc, jint version) {
+  if (proc) get_proc = (GetProc)(uintptr_t)proc;
   get_string = (void *)(uintptr_t)fn;
   stub_version = version;
 }
 
+// On a Mac one call at a time goes into ANGLE, Java's and native code's alike (Gl.call says why). Not a Java monitor:
+// native code may be in a critical region (GetPrimitiveArrayCritical), where it must call nothing of JNI. There it also
+// holds off the collection that a Java thread holding the lock may wait for, so a native call waits 2 s and goes ahead.
+#ifdef __APPLE__
+static dispatch_semaphore_t gl_free;
+static pthread_once_t gl_once = PTHREAD_ONCE_INIT;
+static __thread int gl_depth, gl_locked;  // a debug callback comes back here inside a call
+static void gl_init(void) { gl_free = dispatch_semaphore_create(1); }
+static void gl_lock(int64_t wait) {
+  if (gl_depth++) return;
+  pthread_once(&gl_once, gl_init);
+  gl_locked = !dispatch_semaphore_wait(gl_free, wait ? dispatch_time(DISPATCH_TIME_NOW, wait) : DISPATCH_TIME_FOREVER);
+}
+void gles_unlock(void) {
+  if (!--gl_depth && gl_locked) dispatch_semaphore_signal(gl_free);
+}
+#else
+static void gl_lock(int64_t wait) {}
+void gles_unlock(void) {}
+#endif
+JNIEXPORT void JNICALL Java_dev_apksim_gl_Gl_00024Native_lock(JNIEnv *env, jclass c) { gl_lock(0); }
+JNIEXPORT void JNICALL Java_dev_apksim_gl_Gl_00024Native_unlock(JNIEnv *env, jclass c) { gles_unlock(); }
+
+int gles_has(const char *name) {
+  GetProc proc = get_proc;
+  return proc && proc(name);
+}
+
+void *gles_target(const char *name, GlesCall *call) {
+  if (!get_string) return NULL;
+  void *fn = call->fn;
+  if (!fn) {
+    call->args = gles_args(name);
+    call->waits = !strcmp(name, "glFinish") ? 'f' : !strcmp(name, "glClientWaitSync") ? 'w' : 0;
+    fn = ((GetProc)get_proc)(name);
+    call->fn = fn ? fn : (void *)-1;
+  }
+  return fn == (void *)-1 ? NULL : fn;
+}
+
+// The arguments as the host's C code takes them. Linux has Android's calling convention. macOS wants an argument
+// narrower than an int extended to one, where Android leaves the rest of its register alone, and packs what goes on the
+// stack, where Android gives each eight bytes; gles_args has the functions this matters for (native/gles_abi.h).
+int gles_enter(const GlesCall *call, uint64_t *x, const uint64_t *stack, uint64_t *out) {
+#ifdef __APPLE__
+  if (call->args) {
+    size_t n = 0, at = 0;
+    for (const char *a = call->args; *a; a++) {
+      if (*a == 'f') continue;  // in a register of its own
+      uint64_t v = n < STUB_REGISTERS ? x[n] : stack[n - STUB_REGISTERS];
+      size_t size = *a == 'p' ? 8 : *a == 'i' ? 4 : *a == 'h' || *a == 's' ? 2 : 1;
+      v = *a == 'b' ? (uint8_t)v : *a == 'c' ? (uint32_t)(int8_t)v : *a == 'h' ? (uint16_t)v : *a == 's' ? (uint32_t)(int16_t)v : v;
+      if (n < STUB_REGISTERS) {
+        x[n++] = v;
+        continue;
+      }
+      n++;
+      at = (at + size - 1) & ~(size - 1);
+      memcpy((char *)out + at, &v, size);
+      at += size;
+    }
+  } else
+#endif
+  memcpy(out, stack, GLES_STACK * sizeof *out);
+#ifdef __APPLE__
+  gl_lock(2 * (int64_t)NSEC_PER_SEC);
+  if (!call->waits) return 1;
+  // These wait for the GPU, perhaps for another thread's work: only their flush is locked (Gl.call does the same).
+  void (*flush)(void) = (void (*)(void))((GetProc)get_proc)("glFlush");
+  if ((call->waits == 'f' || (x[1] & 1 /* GL_SYNC_FLUSH_COMMANDS_BIT */)) && flush) flush();
+  if (call->waits == 'w') x[1] &= ~1ull;
+  gles_unlock();
+#endif
+  return 0;
+}
+
+// Its strings are the real library's. With the EGL stand-in only GL_VERSION is known.
 static const unsigned char *gl_get_string(unsigned name) {
   if (get_string) return get_string(name);
   if (name != 0x1f02 /* GL_VERSION */) return NULL;

@@ -135,18 +135,38 @@ once in 116 runs of the suite, less than half a second after its process first u
 without it: `glFinish` and `glClientWaitSync` flush under the lock and then wait outside it (the flush can use those maps
 too). Measured 2026-12-20 with three threads that clear at once on a new display, through `Gl`, 60 rounds a process, old and new interleaved:
 22 of 500 processes died before, 0 of 500 after. In C, with GuardMalloc (`DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib`), one round a process: 38 of 100 without a
-lock around `glClear`, 0 of 100 with it. `scripts/check-gles-race.sh` (by hand, on a Mac) runs the first of these. Outside the lock: native
-`glGetString` (below), which only reads strings ANGLE made with the context. Not done: `eglWaitClient` and `eglWaitGL` keep the lock, for as long as ANGLE waits in them (not measured); `glReadPixels` holds the lock while it waits for the GPU, so other GL threads wait too,
+lock around `glClear`, 0 of 100 with it. `scripts/check-gles-race.sh` (by hand, on a Mac) runs the first of these. The lock is native (`gl_lock`, jnigraphics.c), as
+native code's GL calls take it too (below). Outside it: native `glGetString`, which only reads strings ANGLE made with the context. Not done: `eglWaitClient` and `eglWaitGL` keep the lock, for as long as ANGLE waits in them (not measured); `glReadPixels` holds the lock while it waits for the GPU, so other GL threads wait too,
 and so does a `glFlush` (also the one before `glFinish`) after a `glWaitSync` on a fence whose context has not flushed it: ANGLE gives up on that after 5 s,
 with or without the lock, but with it an unrelated context's `glClear` waits those 5 s too (without it, it returned at once). On Linux Mesa is called without a lock.
 macOS stops writing a program's crash reports when there are many of them (that run's abort left none): what it found is then only in the unified log
 (`/usr/bin/log show --predicate 'process == "ReportCrash"'`: "ASI found", "Log limit exceeded").
 Without a library the shadows fall back to Robolectric's stand-ins.
-Native `glGetString` (issue 811): `ShadowSimEGL14` sets the thread's function pointer in `jnigraphics.c` on a
-successful make-current and clears it on unbind or release. ANGLE or Mesa owns the returned strings. With the
-stand-in, only GL_VERSION is known (the requested ES version, labelled as a stub). macOS's desktop GL entry
-points assume a CGL context and crashed on this call: `bionic_lookup` keeps other unimplemented gl* calls out
-of desktop GL too. `GlesTest` compares the Java and native version strings on a pbuffer and checks unbinding.
+**GL from the app's native code** (issues 811 and 897): a context that Java's EGL makes current is current in ANGLE or Mesa for
+the thread, so native code there can call the same library. `ShadowSimEGL14` tells `jnigraphics.c` at each successful
+make-current (`Gl.current`: `glGetString`'s and `eglGetProcAddress`'s addresses) and clears it on unbind or release.
+- *Which functions*: every `gl*` one the library has, extensions too, by import, by `dlsym` and by native
+  `eglGetProcAddress`. An import is bound when its library loads, perhaps before Java has touched GL, so it stays a
+  `missing_stub` (native.md): on a thread with a real context the stub calls the library's function (looked up at
+  its first call, `gles_target`), on any other it fails as before. `dlsym` and `eglGetProcAddress` give that stub once a real
+  context has been current, else NULL. Nothing is loaded or looked up for an app that makes no GL call.
+- *Arguments on a Mac* (`gles_enter`): Apple's convention wants a GLboolean extended to an int, where Android's leaves the rest
+  of the register as it was, and packs stack arguments, where Android gives each eight bytes (`glTexSubImage3D`'s eleven,
+  `glBlitFramebuffer`'s ten). `native/gles_abi.h` lists the functions this is about, from the NDK's headers
+  (`scripts/gen-ndk-returns.py`).
+- *The lock on a Mac* is Java's and native code's together, with the exceptions for `glFinish` and `glClientWaitSync` on both sides. A
+  native call waits 2 s for it and then goes ahead: inside `GetPrimitiveArrayCritical` it holds off the garbage
+  collection that the lock's holder, in Java, may be waiting for.
+- *With the stand-in* (no `--gles on`, or no library) native code gets no extensions, no error and NULL, as Java does, and a
+  labelled `glGetString(GL_VERSION)`. macOS's desktop GL entry points assume a CGL context and crashed: `bionic_lookup`
+  never binds them.
+- *Checks*: `GlesTest` (`glesfixture.c`: version, extensions and errors against Java's, a draw with calls of each shape on a pbuffer,
+  three threads at once, unbinding, a thread without a context); `native-stubs-check.py` (arguments and the lock, against a pretend
+  library, also where there is no GLES); the issue's app, built from its source: 93 extensions with `--gles on`, 0 and NULL without.
+- *Not done*: native EGL but for `eglGetProcAddress` of a GL function (`eglGetCurrentContext` is always NULL: the plan below), so a library
+  that makes its own context has none; OpenGL ES 1's functions (ANGLE has them in another library); what a pbuffer
+  shows (issue 900); on a Mac, an extension function the NDK's headers lack (ANGLE's own) with a byte or packed stack
+  arguments. Not compared with a device.
 The legacy `javax.microedition.khronos.egl.EGL10` (`EGLContext.getEGL()`) works too (issue 574): apksim.jar carries its
 own `com.google.android.gles_jni.EGLImpl` and `EGLContextImpl` ahead of the framework's (that jar's EGLImpl is not
 instrumented, so its natives cannot be shadowed, and its class initializer, like GLImpl's, called one nothing
@@ -187,11 +207,9 @@ keeping the existing HWUI pipeline and loading graphics libraries only when need
    handle with dimensions, format, stride and buffer geometry. Exercise lock and unlock-and-post
    without EGL first. Bound the buffers in flight, release them after the last reader and reject
    stale posts after detach. Stress resize, context loss and teardown alongside video playback.
-3. **Expose EGL and GLES to APK libraries.** Route ELF imports, dynamic lookup and
-   `eglGetProcAddress` through the same backend as Java. Adapt window configs and swaps, share
-   thread-local current context state across JNI and preserve the Mac serialization and wait
-   rules above. Check that native `glGetIntegerv(GL_NUM_EXTENSIONS)` and `glGetStringi` see the
-   current context (issue 897). Test both Java-bound and native-created contexts. Trace
+3. **Expose EGL to APK libraries.** GLES calls in a context Java made current are done (issue 897, "GL from
+   the app's native code"). Route the EGL imports through the same backend as Java. Adapt window configs
+   and swaps, and tell `jnigraphics.c` of a context that native code makes current. Trace
    `eglCreateImageKHR` and `eglDestroyImageKHR` when an app uses EGL images. Run the
    existing offscreen, WebRTC and concurrent context checks on the applicable hosts.
 4. **Measure presentation separately.** The [HWUI experiment](hwui-gpu-spike.md) measured
