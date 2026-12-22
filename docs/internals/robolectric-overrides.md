@@ -364,8 +364,11 @@ when called, not a default. Public API that still fails so, seen in a probe of 2
 - `android.util.Xml.parse` with a SAX handler: `org.apache.harmony.xml.ExpatParser`. It needs a parser of its own.
   `javax.xml.parsers` is the JDK's and works.
 - `android.util.TimeUtils.getTimeZone` and `getTimeZoneIdsForCountryCode`: `com.android.i18n.util.Log`, reporting that the
-  time zone module's files are missing. Those files are the fault behind it, so the log alone would not help: without them
-  `android.text.format.Time` fails too, in its constructor (NullPointerException in `com.android.i18n.timezone.ZoneInfoDb`).
+  time zone module's files are missing. The log alone would not help: without the files `android.text.format.Time` fails
+  too, in its constructor (NullPointerException in `com.android.i18n.timezone.ZoneInfoDb`). Nor would the files alone:
+  `ZoneInfoDb` maps `tzdata` with `Os.mmap`, which is unshadowed and answers 0, and reads the mapping through the `peek`
+  natives of `com.android.i18n.timezone.internal.Memory`, whose 22 have no answer (read in the bytecode, not run). It
+  needs all three: the files, a mapping, and those natives (or a `MemoryMappedFile` and iterator on a ByteBuffer).
 
 `com.android.org.conscrypt.NativeCrypto` has the most such methods, and the probe found no public API that gets to one:
 `X509TrustManagerExtensions` and `SSLSockets` are shadowed; `SSLEngines` takes Conscrypt's engines only, and those here are
