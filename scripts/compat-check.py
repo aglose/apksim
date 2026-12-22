@@ -241,7 +241,8 @@ def check_native_activity():
             z.writestr("AndroidManifest.xml", axml_manifest([("android.app.NativeActivity", True, True)]))
         report = compat["scan"](apk)
         found = [f for f in report["findings"] if f["check"] == "native-activity"]
-        assert len(found) == 1 and found[0]["status"] == "likely blocker", found
+        assert len(found) == 1 and found[0]["status"] == "partial", found
+        assert "launcher activity" in found[0]["message"] and "non-graphics" in found[0]["message"], found
         # The first class definition in Android's numeric DEX order wins, not the first in ZIP order.
         native_main = synthetic_dex([("Lcom/example/Main;", "Landroid/app/NativeActivity;")])
         object_main = synthetic_dex([("Lcom/example/Main;", "Ljava/lang/Object;")])
@@ -251,7 +252,7 @@ def check_native_activity():
             z.writestr("AndroidManifest.xml", axml_manifest([(".Main", True, True)]))
         report = compat["scan"](apk)
         found = [f for f in report["findings"] if f["check"] == "native-activity"]
-        assert len(found) == 1 and found[0]["status"] == "likely blocker", found
+        assert len(found) == 1 and found[0]["status"] == "partial", found
         with zipfile.ZipFile(apk, "w") as z:
             z.writestr("AndroidManifest.xml", axml_manifest([(".Main", True, True)]))
             z.writestr("classes.dex", object_main)
@@ -267,7 +268,7 @@ def check_native_activity():
                     aliases=[(".Alias", "android.app.NativeActivity", True, True)]))
             report = compat["scan"](apk)
             found = [f for f in report["findings"] if f["check"] == "native-activity"]
-            assert len(found) == 1 and found[0]["status"] == "likely blocker", found
+            assert len(found) == 1 and found[0]["status"] == "partial", found
         # A subclass declared with a relative name, whose superclass chain spans two DEX files.
         with zipfile.ZipFile(apk, "w") as z:
             z.writestr("AndroidManifest.xml", axml_manifest([(".Main", True, True)]))
@@ -275,13 +276,14 @@ def check_native_activity():
             z.writestr("classes2.dex", synthetic_dex([("Lcom/example/Base;", "Landroid/app/NativeActivity;")]))
         report = compat["scan"](apk)
         found = [f for f in report["findings"] if f["check"] == "native-activity"]
-        assert len(found) == 1 and found[0]["status"] == "likely blocker", found
+        assert len(found) == 1 and found[0]["status"] == "partial", found
         # A non-launcher NativeActivity is partial; a disabled one is ignored.
         with zipfile.ZipFile(apk, "w") as z:
             z.writestr("AndroidManifest.xml", axml_manifest([("android.app.NativeActivity", True, False)]))
         report = compat["scan"](apk)
         found = [f for f in report["findings"] if f["check"] == "native-activity"]
         assert len(found) == 1 and found[0]["status"] == "partial", found
+        assert "launcher activity" not in found[0]["message"], found
         # <queries><intent> after the application does not make a non-launcher NativeActivity a launcher.
         with zipfile.ZipFile(apk, "w") as z:
             z.writestr("AndroidManifest.xml", axml_manifest(

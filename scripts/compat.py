@@ -393,11 +393,14 @@ def scan(path, abi=ABI):
                 break
         activities = native_activities(tags, dex_superclasses(dex_data), info["package"])
         if activities:
+            launcher = any(is_launcher for _, is_launcher in activities)
             add(
-                2 if any(launcher for _, launcher in activities) else 1,
+                1,
                 "native-activity",
-                "An activity that is, or extends, android.app.NativeActivity cannot start: "
-                "loadNativeCode/getDlError are unshadowed, so its native library cannot load.",
+                ("An enabled launcher activity" if launcher else "An enabled activity")
+                + " that is, or extends, android.app.NativeActivity has partial non-graphics lifecycle support: "
+                "ANativeWindow, AInputQueue, AConfiguration_*, the ANativeActivity_* helpers and native "
+                "EGL/GLES/Vulkan are not implemented; library/import failures are reported separately.",
             )
         ignored = declared(manifest)
         if ignored:

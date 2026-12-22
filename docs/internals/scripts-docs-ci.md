@@ -79,11 +79,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   absent ABI, missing DT_NEEDED libraries, missing imports and method overloads. The `native-activity`
   finding walks enabled `<activity>` entries and enabled `<activity-alias>` entries (targetActivity resolved
   the same way, with the alias's own launcher filter) through the DEX `class_defs` superclass chain,
-  resolving relative names against the package, to `android.app.NativeActivity`; a launcher one is a
-  likely blocker, another partial, and components disabled with a literal `android:enabled="false"` (or a
-  disabled application) are ignored (resource-valued flags are not resolved). DEX files are read in
-  Android's numeric `classes.dex`, `classes2.dex`, ... order and the first definition wins; `parse_axml(ends=True)`
-  yields end tags, so launcher filters are counted only in the declaring component's subtree. The Mac release check
+  resolving relative names against the package, to `android.app.NativeActivity`; every enabled one is a
+  partial finding (worded as the launcher when one is), and components disabled with a literal
+  `android:enabled="false"` (or a disabled application) are ignored (resource-valued flags are not
+  resolved). DEX files are read in Android's numeric `classes.dex`, `classes2.dex`, ... order and the
+  first definition wins; `parse_axml(ends=True)` yields end tags, so launcher wording is decided only in
+  the declaring component's subtree (an alias or a `queries`/top-level tag cannot claim the launcher one).
+  The Mac release check
   passes its installed launcher for the extra APK cases. On a Mac the 55 MB Home Assistant APK in corpus.json took 0.58–0.79 s
   for a scan including process startup, the 123 MB mpv APK 0.11–0.17 s (three runs each).
   `coverage-diff.py` / `coverage-diff-check.py` (changed lines of a PR against merged coverage; CI quick check on made-up

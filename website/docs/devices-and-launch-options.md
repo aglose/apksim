@@ -92,14 +92,15 @@ Read each finding as a prediction for the path that uses that feature.
   BLE and biometrics findings include the relevant controls. Cronet and Ktor CIO bypass the network tap.
   Bundled SQLite bypasses framework SQL recording. A Play Services or WebView reference may come from
   unused library code. An unresolved function import can let the library load but fail when called. An
-  enabled activity that is, or extends, `android.app.NativeActivity` that is not the launcher (nor the
-  target of an enabled alias) cannot start. A library that uses Vulkan, which apksim does not have, is named:
-  apps that fall back to OpenGL ES or the CPU run.
+  enabled activity that is, or extends, `android.app.NativeActivity` has partial non-graphics lifecycle
+  support: surface and input-queue callbacks are not dispatched, and `AConfiguration_*`, the `ANativeActivity_*`
+  helpers and Vulkan are unsupported (native EGL/GLES and `ANativeWindow_*` are available to native code on
+  Apple Silicon); a library or import failure is still reported separately.
+  Components explicitly disabled with `android:enabled="false"` (or a disabled application) are ignored
+  (resource-valued flags are not resolved).
+  A library that uses Vulkan, which apksim does not have, is named: apps that fall back to OpenGL ES or the CPU run.
 - **Likely blocker** covers a Flutter app on a Mac without that library ([`apksim gles install`](installation.md#flutter-apps-on-a-mac)
-  gets it), a missing ABI, a required native library absent for this ABI, an incomplete split
-  set, or an enabled launcher activity (or enabled alias targeting one) that is, or extends,
-  `android.app.NativeActivity` (apksim does not implement its native loader). Components explicitly
-  disabled with `android:enabled="false"` (or under a disabled application) are ignored. On Mac, if
+  gets it), a missing ABI, a required native library absent for this ABI, or an incomplete split set. On Mac, if
   writable data shares a 16 KB page with code, rebuild for 16 KB pages. The experimental
   `--move-shared-data` option may help. Linux does not enforce this Mac restriction.
 

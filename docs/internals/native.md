@@ -593,7 +593,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `AConfiguration_*`, native EGL/GLES and Vulkan remain missing, so a winit/Vulkan NativeActivity still draws
   nothing. Fixture `testapks/nativeactivity-fixture` and `scripts/nativeactivity-check.py` check load, create,
   the main lifecycle, focus, content-rect, configuration, low-memory, saved state across a recreate, and the
-  `getDlError` message (issue 1144).
+  `getDlError` message (issue 1144). `apksim compat` reports enabled NativeActivity activities and aliases
+  targeting one as a partial `native-activity` finding (a launcher one is worded as such), with the limits above.
 - JNA and libffi (PR 830; an app using JNA with Rust UniFFI and SQLCipher reaches its welcome screen): JNA picks its
   library from `System.getProperty`, so the translator sends app code's calls of it from `com.sun.jna.*` classes to
   `AppProperties` (`os.name` Linux, `os.arch` aarch64 or x86_64 for the APK's ABI, `java.vm.name` Dalvik, and others
