@@ -20,6 +20,18 @@ public final class Sdk {
     }
   }
 
+  public static final class VERSION_CODES {
+    private VERSION_CODES() {}
+
+    public static WearApiVersion lookup(String requiredVersion) {
+      return null;
+    }
+  }
+
+  public static boolean isApiVersionAtLeast(WearApiVersion requiredVersion) {
+    return false;
+  }
+
   public static boolean hasApiFeature(String apiFeature) {
     return false;
   }

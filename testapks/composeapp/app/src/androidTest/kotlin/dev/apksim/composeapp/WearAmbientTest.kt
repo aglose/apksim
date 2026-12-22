@@ -2,6 +2,7 @@ package dev.apksim.composeapp
 
 import android.app.Activity
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
@@ -17,12 +18,20 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.runner.RunWith
 
 /** Exercises com.google.wear.Sdk, AmbientManager, and WearableActivityController lifecycle/destroy/reset. */
 @RunWith(AndroidJUnit4::class)
 class WearAmbientTest {
+
+  companion object {
+    @JvmStatic
+    @BeforeClass
+    fun onApksim() = assumeTrue("apksim's wear-sdk stand-in", Build.FINGERPRINT == "robolectric")
+  }
 
   private fun runOnMain(block: () -> Unit) {
     if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -63,12 +72,16 @@ class WearAmbientTest {
   fun sdkVersionAndPhoneFeatureGuard() {
     val sdk = Class.forName("com.google.wear.Sdk")
     val version = Class.forName("com.google.wear.Sdk\$VERSION")
+    val versionCodes = Class.forName("com.google.wear.Sdk\$VERSION_CODES")
+    val wearApiVersion = Class.forName("com.google.wear.WearApiVersion")
     val ambientManager = Class.forName("com.google.wear.services.ambient.AmbientManager")
 
     assertEquals(0, version.getField("WEAR_SDK_INT").getInt(null))
     assertEquals(0, version.getField("RELEASE").getInt(null))
     assertFalse(version.getMethod("isIncrementalRelease").invoke(null) as Boolean)
     assertFalse(sdk.getMethod("hasApiFeature", String::class.java).invoke(null, "wear.material3") as Boolean)
+    assertNull(versionCodes.getMethod("lookup", String::class.java).invoke(null, "WEAR_VIC_1"))
+    assertFalse(sdk.getMethod("isApiVersionAtLeast", wearApiVersion).invoke(null, null) as Boolean)
 
     val ctx = ApplicationProvider.getApplicationContext<Context>()
     val getWearManager = sdk.getMethod("getWearManager", Context::class.java, Class::class.java)

@@ -280,11 +280,12 @@ and the framework scroll factors across device switches in `ci-smoke.sh`.
 ambient mode through `com.google.android.wearable.compat.WearableActivityController`, apksim's stand-in for the watch's shared
 library, which androidx.wear.ambient finds; never entered unless asked). On watches, Wear Compose's
 `rememberAmbientModeManager()` obtains `AmbientManager` through `com.google.wear.Sdk` (`getWearManager`, `hasApiFeature`
-returning false, `VERSION.WEAR_SDK_INT`/`RELEASE` 0, `VERSION.isIncrementalRelease()` false). Its activity controller
-delegates to the shared library, including resume, pause, destroy and the minute update (`SimRunner.resetState` resets
-`WearableActivityController` between instrumentation tests). Only the activity API is implemented (not
-`AmbientSupportLevel`, `WearApiVersion`/`VERSION_CODES`, or other Wear SDK managers). Transitions are immediate
-(`onEnterAmbient(..., true)`). The runtime jar precedes APK classes and `ClassCache.keyPart`
+and `isApiVersionAtLeast` returning false, `VERSION_CODES.lookup` returning null, `VERSION.WEAR_SDK_INT`/`RELEASE` 0,
+`VERSION.isIncrementalRelease()` false). Its activity controller delegates to the shared library, including resume,
+pause, destroy and the minute update (`SimRunner.resetState` resets `WearableActivityController` between instrumentation
+tests). Only the activity API is implemented (not `Controller.setAmbientSupportLevel`/`getAmbientSupportLevel`/
+`isAmbientSupportEnabled`/`isAutoResumeEnabled`, `AmbientTransitionListener` transition types, `VERSION_CODES` constants,
+or other Wear SDK managers). Transitions are immediate (`onEnterAmbient(..., true)`). The runtime jar precedes APK classes and `ClassCache.keyPart`
 already covers the SDK classes outside `dev/apksim`. `--device watch|watch-small|watch-large`: round
 (qualifier `round`), UI_MODE_TYPE_WATCH, `android.hardware.type.watch`, no bars; `FrameStream.roundMask` clears the corners of
 streamed frames and default `shot` / first-frame `--shot` captures (unless `shot --raw`). Not done: a round mask in the Mac window, tiles and complications, a Wear test app.
