@@ -595,7 +595,7 @@
                 <data android:scheme="apksim" android:host="software" />
             </intent-filter>
         </activity>
-        <!-- apksim://nativepace: how soon the main thread runs native code's descriptor callbacks
+        <!-- apksim://nativepace: how soon the main thread runs native code's descriptor and frame callbacks
              (scripts/native-pace-check.py). -->
         <activity android:name=".NativePaceActivity" android:exported="true">
             <intent-filter>

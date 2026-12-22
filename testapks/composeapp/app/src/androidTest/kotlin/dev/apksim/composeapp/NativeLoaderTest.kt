@@ -871,6 +871,49 @@ class NativeLoaderTest {
     }
   }
 
+  // The NDK's AChoreographer, by dlsym as engines look for it: 20 frames in a row with increasing vsync times on
+  // CLOCK_MONOTONIC, a delayed callback, a vsync callback with its timeline, the refresh rate. On a native thread's
+  // looper, which no Java call was made on, and then on the main thread's and a HandlerThread's.
+  @Test fun aNativeThreadsChoreographerRunsFrameCallbacks() {
+    assertEquals("ok", LoaderFixture.check("choreographerThread"))
+    val displays = InstrumentationRegistry.getInstrumentation().targetContext.getSystemService(android.hardware.display.DisplayManager::class.java)
+    val hz = displays.getDisplay(android.view.Display.DEFAULT_DISPLAY).refreshRate
+    assertEquals("the refresh rate it was told", hz, 1_000_000f / LoaderFixture.check("choreographerPeriod").toInt(), 1f)
+  }
+
+  @Test fun theMainThreadsChoreographerRunsFrameCallbacks() {
+    val instrumentation = InstrumentationRegistry.getInstrumentation()
+    choreographer { instrumentation.runOnMainSync(it) }
+  }
+
+  @Test fun aHandlerThreadsChoreographerRunsFrameCallbacks() {
+    val thread = android.os.HandlerThread("choreographer-fixture").apply { start() }
+    try {
+      choreographer { android.os.Handler(thread.looper).post(it) }
+    } finally {
+      thread.quitSafely()
+    }
+  }
+
+  private fun choreographer(run: (Runnable) -> Unit) {
+    fun there(name: String): String {
+      val latch = java.util.concurrent.CountDownLatch(1)
+      var r = ""
+      run { r = LoaderFixture.check(name); latch.countDown() }
+      assertTrue("$name never ran", latch.await(5, java.util.concurrent.TimeUnit.SECONDS))
+      return r
+    }
+    assertEquals("ok", there("choreographerStart"))
+    val end = System.nanoTime() + 10_000_000_000L
+    var result = LoaderFixture.check("choreographerResult")
+    while (result.startsWith("waiting") && System.nanoTime() < end) {
+      Thread.sleep(10)
+      result = LoaderFixture.check("choreographerResult")
+    }
+    assertEquals("ok", there("choreographerStop"))
+    assertEquals("ok", result)
+  }
+
   private fun awaitHits(want: String) {
     val end = System.nanoTime() + 5_000_000_000L
     var hits = LoaderFixture.check("looperJavaHits")

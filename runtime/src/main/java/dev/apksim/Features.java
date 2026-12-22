@@ -53,7 +53,7 @@ public final class Features {
   }
 
   /**
-   * The refresh rate the app's display reports: 120 Hz, which frames are drawn at. A
+   * The refresh rate the app's display reports, by Display and by AChoreographer: 120 Hz, which frames are drawn at. A
    * cap (--max-fps) does not change it, as it only skips frames. A test run keeps Robolectric's 60 Hz, which is also
    * what the emulators its answers are compared with say.
    */

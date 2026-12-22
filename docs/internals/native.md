@@ -524,10 +524,17 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   again (a message a test reset dropped is posted again after a second; a looper that quit stops its watcher). An fd
   closed without `removeFd` is forgotten, as epoll forgets it. `ALooper_pollOnce` on a Java-backed looper's own
   thread also works, beside the watcher (unusual on a device). The main thread's message also wakes Host's loop
-  (host.md), so it runs at once while the screen animates. Not done: `ALooper_addFd` of an epoll fd, `AInputQueue`,
-  `AChoreographer`.
+  (host.md), so it runs at once while the screen animates. Not done: `ALooper_addFd` of an epoll fd, `AInputQueue`.
   `NativeLoaderTest`'s looper tests check a native thread (timerfd, idents, wake), the main thread and a HandlerThread;
   `scripts/native-pace-check.py` how soon a callback runs in a running instance (a test run has no frame loop).
+  - `AChoreographer` (getInstance; postFrameCallback, 64 and the delayed ones; postVsyncCallback with one frame timeline;
+    refresh rate callbacks): one per thread with a looper. The main thread's callbacks run at Host's vsync, after its frame (`NativeVsync`); another
+    thread's at the next line of the same grid, which its own `ALooper_pollOnce` or, for a Java looper, the watcher waits for; in a test run the main
+    thread's too, as no frame loop runs there. Frame times are CLOCK_MONOTONIC. A Flutter engine that does not find these uses Java's
+    Choreographer, whose frame times are on the app's clock: each vsync looked 38 hours late to it, now 0-2 ms.
+    A refresh rate callback is called once, as the display has one mode. Checked by three `NativeLoaderTest`s (`choreographer` in `loaderfixture.c`: a native
+    thread, the main thread, a HandlerThread), `native-pace-check.py`; not compared with a device. Not done: `ASurfaceControl` and
+    choosing among timelines. Java's own `Choreographer` on a HandlerThread in a test run is untouched, and runs unpaced there.
 - JNA and libffi (PR 830; an app using JNA with Rust UniFFI and SQLCipher reaches its welcome screen): JNA picks its
   library from `System.getProperty`, so the translator sends app code's calls of it from `com.sun.jna.*` classes to
   `AppProperties` (`os.name` Linux, `os.arch` aarch64 or x86_64 for the APK's ABI, `java.vm.name` Dalvik, and others

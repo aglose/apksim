@@ -27,6 +27,32 @@ final class NativeLoopers {
     return posted;
   }
 
+  /**
+   * Whether a Java looper's AChoreographer has its vsyncs from Host's loop, which then calls {@link #frame} at the next
+   * one if it is wanted [now]. Else its frames are the native side's own work.
+   */
+  static boolean postFrame(Object looper, long choreographer, boolean now) {
+    return looper == Looper.getMainLooper() && NativeVsync.post(choreographer, now);
+  }
+
+  /** The next vsync's System.nanoTime(), for a looper that waits for it itself. */
+  static long nextVsync() {
+    return NativeVsync.next();
+  }
+
+  /** The time between two frames in nanoseconds. */
+  static long framePeriod() {
+    return 1_000_000_000L / NativeVsync.hz();
+  }
+
+  /** The same by the display's refresh rate, whatever cap frames are drawn under. */
+  static long displayPeriod() {
+    return 1_000_000_000L / Features.displayHz();
+  }
+
+  /** Runs the main thread's native frame callbacks, for the vsync at [nanoTime] of System.nanoTime(); as pump. */
+  static native void frame(long choreographer, long nanoTime);
+
   /** Runs the callbacks of the ready fds on this (the looper's) thread; registered by alooper_init. */
   private static native void pump(long nativeLooper, int token);
 }

@@ -8,6 +8,9 @@
 // device, where the Java Looper and the native one are the same object: nobody on that thread calls pollOnce, so a
 // watcher thread (apksim-alooper) polls its fds and, when one is ready, posts an asynchronous message to that Looper
 // (dev.apksim.NativeLoopers) that runs the callbacks there, then waits until it has run before polling again.
+//
+// AChoreographer (<android/choreographer.h>) is here too, as it runs on the same loopers: frame callbacks on Host's
+// vsyncs (dev.apksim.NativeVsync), with times on the clock clock_gettime(CLOCK_MONOTONIC) gives native code.
 #include <errno.h>
 #include <fcntl.h>
 #include <jni.h>
@@ -37,6 +40,23 @@ typedef struct {
   int events;  // what happened
 } Resp;
 
+typedef struct AChoreographerFrameCallbackData {
+  int64_t frame_time, vsync_id, deadline, presentation;
+} FrameData;
+typedef void (*FrameCallback)(int64_t time, void *data);          // AChoreographer_frameCallback, ...64: long is 64 bits
+typedef void (*VsyncCallback)(const FrameData *frame, void *data);  // AChoreographer_vsyncCallback
+typedef void (*RateCallback)(int64_t period, void *data);         // AChoreographer_refreshRateCallback
+typedef struct {
+  FrameCallback frame;
+  VsyncCallback vsync;  // one of the two
+  void *data;
+  int64_t due;  // not before
+} Frame;
+typedef struct {
+  RateCallback cb;
+  void *data;
+} Rate;
+
 typedef struct Looper {
   pthread_mutex_t mu;
   pthread_cond_t cv;
@@ -52,11 +72,20 @@ typedef struct Looper {
   int ctl_rd, ctl_wr, pump_pending, closing;
   int token;  // of the pump message posted last: one a test reset dropped is posted again
   int woken;  // ALooper_wake was called (the wake pipe also carries changes to the fd set)
+  // The thread's AChoreographer, which is this Looper by another name. Under mu.
+  Frame *frames;
+  int nframe, frame_cap;
+  Rate *rates;
+  int nrate, rate_cap;
+  int rates_told;       // the first of `rates`, which have been called
+  int64_t vsync_at;     // when the looper runs the frame callbacks itself, 0 when none wait
+  int hosted;           // the main thread's under Host's loop, which gives its vsyncs: only the delays are waited for here
+  int64_t last_vsync;
 } Looper;
 
 static JavaVM *vm;
 static jclass helper;
-static jmethodID m_my_looper, m_post;
+static jmethodID m_my_looper, m_post, m_post_frame, m_next_vsync, m_period, m_display_period;
 static pthread_key_t tls;
 static pthread_once_t tls_once = PTHREAD_ONCE_INIT;
 
@@ -92,6 +121,24 @@ static int from_poll(short re) {
          (re & POLLHUP ? EV_HANGUP : 0) | (re & POLLNVAL ? EV_INVALID : 0);
 }
 
+static int64_t now_ns(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+}
+// poll until `at` on now_ns' clock (0: for as long as it takes), its last part of a millisecond slept rather than polled.
+static int poll_until(struct pollfd *fds, nfds_t n, int64_t at) {
+  for (;;) {
+    int64_t left = at ? at - now_ns() : 0;
+    if (left < 0) left = 0;
+    int r = poll(fds, n, at ? (int)(left / 1000000 < 1000000 ? left / 1000000 : 1000000) : -1);
+    if (r || !at) return r;
+    left = at - now_ns();
+    if (left <= 0) return 0;
+    if (left < 1000000) nanosleep(&(struct timespec){0, (long)left}, NULL);
+  }
+}
+
 static JNIEnv *env_for_thread(int *attached) {
   JNIEnv *env = NULL;
   *attached = 0;
@@ -107,6 +154,8 @@ static void looper_free(Looper *l) {
   close(l->wake_wr);
   free(l->reqs);
   free(l->resp);
+  free(l->frames);
+  free(l->rates);
   pthread_mutex_destroy(&l->mu);
   pthread_cond_destroy(&l->cv);
   free(l);
@@ -166,14 +215,15 @@ static void *watch(void *arg) {
         seqs[n] = l->reqs[i].seq;
         fds[n++] = (struct pollfd){l->reqs[i].fd, to_poll(l->reqs[i].events), 0};
       }
+      int64_t vsync_at = l->vsync_at;
       pthread_mutex_unlock(&l->mu);
-      int r = poll(fds, (nfds_t)n, -1);
+      int r = poll_until(fds, (nfds_t)n, vsync_at);
       if (r < 0) {
         if (errno != EINTR) usleep(10000);
         continue;
       }
       if (fds[0].revents) drain(l->ctl_rd);
-      int ready = 0;
+      int ready = vsync_at && now_ns() >= vsync_at;
       for (int i = 1; i < n; i++) {
         if (fds[i].revents & POLLNVAL) looper_remove(l, fds[i].fd, seqs[i]);  // closed: epoll forgets it
         else ready |= fds[i].revents != 0;
@@ -327,6 +377,8 @@ static int looper_remove(Looper *l, int fd, int seq) {
   return found;
 }
 
+static void vsync_reached(Looper *l, int64_t time);
+
 static int64_t now_ms(void) {
   struct timespec t;
   clock_gettime(CLOCK_MONOTONIC, &t);
@@ -354,9 +406,11 @@ static int poll_inner(Looper *l, int timeout_ms) {
       snap[i + 1] = l->reqs[i];
       fds[i + 1] = (struct pollfd){l->reqs[i].fd, to_poll(l->reqs[i].events), 0};
     }
+    int64_t vsync_at = l->vsync_at;
     pthread_mutex_unlock(&l->mu);
-    int r = poll(fds, (nfds_t)n, timeout_ms);
-    int only_set_change = 0;
+    int before_timeout = vsync_at && (timeout_ms < 0 || vsync_at < now_ns() + (int64_t)timeout_ms * 1000000);
+    int r = before_timeout ? poll_until(fds, (nfds_t)n, vsync_at) : poll(fds, (nfds_t)n, timeout_ms);
+    int only_set_change = 0, vsync = r >= 0 && vsync_at && now_ns() >= vsync_at;
     result = POLL_WAKE;
     if (r < 0) {
       result = errno == EINTR ? POLL_WAKE : POLL_ERROR;
@@ -388,7 +442,11 @@ static int poll_inner(Looper *l, int timeout_ms) {
     }
     free(fds);
     free(snap);
-    if (!only_set_change) break;
+    if (vsync) {
+      vsync_reached(l, vsync_at);
+      result = POLL_CALLBACK;
+    }
+    if (!only_set_change || vsync) break;
     // Only the fd set changed: poll the new one for the time left.
     if (timeout_ms > 0) {
       int64_t left = end - now_ms();
@@ -432,6 +490,235 @@ static int poll_once(Looper *l, int timeout_ms, int *out_fd, int *out_events, vo
     }
     result = poll_inner(l, timeout_ms);
   }
+}
+
+// ---------------------------------------------------------------- AChoreographer
+// One for each thread with a looper. The main thread's vsyncs are Host's loop's, with the frames of the app's own
+// Choreographer (dev.apksim.NativeVsync). Any other thread's looper waits for them itself, on the same grid: in
+// poll_inner, or for a Java looper (and the main one's in a test run, which has no such loop) on its watcher thread.
+
+// The time between two frames, which `maxfps` lengthens; the display's own; and a vsync, as last heard from Java.
+static _Atomic int64_t period_ns = 1000000000 / 120, display_ns = 1000000000 / 120, some_vsync;
+
+// This thread's JNIEnv, attached when it was not (*attached: detach it after).
+static JNIEnv *env_attach(int *attached) {
+  JNIEnv *env = env_for_thread(attached);
+  if (env || !vm) return env;
+  JavaVMAttachArgs a = {JNI_VERSION_1_6, "apksim-choreographer", NULL};
+  *attached = (*vm)->AttachCurrentThreadAsDaemon(vm, (void **)&env, &a) == JNI_OK;
+  return *attached ? env : NULL;
+}
+
+// The same, attached until it ends: a thread of the engine's own, which asks for every frame.
+static pthread_key_t attached_key;
+static pthread_once_t attached_once = PTHREAD_ONCE_INIT;
+static void detach_thread(void *unused) {
+  (void)unused;
+  (*vm)->DetachCurrentThread(vm);
+}
+static void make_attached_key(void) { pthread_key_create(&attached_key, detach_thread); }
+static JNIEnv *env_until_it_ends(void) {
+  int attached;
+  JNIEnv *env = env_for_thread(&attached);
+  if (env || !vm) return env;
+  pthread_once(&attached_once, make_attached_key);
+  if ((*vm)->AttachCurrentThreadAsDaemon(vm, (void **)&env, NULL) != JNI_OK) return NULL;
+  pthread_setspecific(attached_key, (void *)1);
+  return env;
+}
+
+static int64_t java_long(JNIEnv *env, jmethodID m, int64_t or_else) {
+  jlong v = (*env)->CallStaticLongMethodA(env, helper, m, NULL);
+  if (!(*env)->ExceptionCheck(env)) return v;
+  (*env)->ExceptionClear(env);
+  return or_else;
+}
+static void read_periods(JNIEnv *env) {
+  period_ns = java_long(env, m_period, period_ns);
+  display_ns = java_long(env, m_display_period, display_ns);
+}
+
+// A time of Java's System.nanoTime() on now_ns' clock. On Linux and on a device they are one; on a Mac nanoTime stands
+// still while the Mac sleeps. The two are read again when the thread lost its processor between them.
+static int64_t from_java_time(int64_t t) {
+#ifdef __APPLE__
+  int64_t before, now;
+  int tries = 0;
+  do {
+    before = (int64_t)clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    now = now_ns();
+  } while ((int64_t)clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - before > 20000 && ++tries < 10);
+  return t + now - before;
+#else
+  return t;
+#endif
+}
+
+// The next vsync at or after `from`.
+static int64_t next_vsync(Looper *l, int64_t from) {
+  JNIEnv *env = helper && m_display_period ? env_until_it_ends() : NULL;
+  if (env) {
+    read_periods(env);
+    some_vsync = from_java_time(java_long(env, m_next_vsync, 0));
+  }
+  int64_t period = period_ns, at = some_vsync;
+  // At most one frame a period: a display may have more vsyncs than frames are drawn for.
+  if (from < l->last_vsync + period / 2) from = l->last_vsync + period / 2;
+  if (at < from) at += (from - at + period - 1) / period * period;
+  else at -= (at - from) / period * period;
+  return at;
+}
+
+// Whether Host's loop gives a Java looper's vsyncs; it is asked for the next one with `now`.
+static int host_vsync(Looper *l, int now) {
+  if (!l->jlooper) return 0;
+  int attached;
+  JNIEnv *env = env_attach(&attached);
+  if (!env) return 0;
+  jvalue a[3] = {{.l = l->jlooper}, {.j = (jlong)(intptr_t)l}, {.z = now != 0}};
+  jboolean hosted = (*env)->CallStaticBooleanMethodA(env, helper, m_post_frame, a);
+  if ((*env)->ExceptionCheck(env)) {
+    (*env)->ExceptionDescribe(env);
+    (*env)->ExceptionClear(env);
+    hosted = JNI_FALSE;
+  }
+  if (attached) (*vm)->DetachCurrentThread(vm);
+  return hosted;
+}
+
+// Asks for the vsync the first of the waiting callbacks is due at. Not under l->mu.
+static void frames_ask(Looper *l) {
+  int64_t now = now_ns(), first = INT64_MAX;
+  pthread_mutex_lock(&l->mu);
+  for (int i = 0; i < l->nframe; i++) {
+    if (l->frames[i].due < first) first = l->frames[i].due;
+  }
+  if (l->rates_told < l->nrate) first = now;
+  pthread_mutex_unlock(&l->mu);
+  if (first == INT64_MAX) return;
+  int hosted = host_vsync(l, first <= now);
+  if (hosted && first <= now) return;
+  int64_t at = hosted ? first : next_vsync(l, first > now ? first : now);
+  pthread_mutex_lock(&l->mu);
+  l->hosted = hosted;
+  if (!l->vsync_at || at < l->vsync_at) l->vsync_at = at;
+  changed(l);
+  pthread_mutex_unlock(&l->mu);
+  set_changed(l);
+}
+
+// A vsync at `time`, on the looper's own thread: the callbacks waiting for it, once each, in the order they were posted.
+static void frames_run(Looper *l, int64_t time) {
+  static _Atomic int64_t vsync_ids;
+  if (time <= l->last_vsync) time = l->last_vsync + 1;  // never backwards
+  l->last_vsync = time;
+  int64_t now = now_ns(), period = display_ns;
+  pthread_mutex_lock(&l->mu);
+  l->vsync_at = 0;
+  int n = 0, left = 0, nrate = 0;
+  Frame *due = l->nframe ? malloc(l->nframe * sizeof *due) : NULL;
+  Rate *rates = l->rates_told < l->nrate ? malloc(l->nrate * sizeof *rates) : NULL;
+  for (int i = 0; due && i < l->nframe; i++) {
+    if (l->frames[i].due <= now) due[n++] = l->frames[i];
+    else l->frames[left++] = l->frames[i];
+  }
+  if (due) l->nframe = left;
+  if (rates) {
+    nrate = l->nrate - l->rates_told;
+    memcpy(rates, l->rates + l->rates_told, nrate * sizeof *rates);
+    l->rates_told = l->nrate;
+  }
+  pthread_mutex_unlock(&l->mu);
+  if (left) frames_ask(l);
+  for (int i = 0; i < nrate; i++) rates[i].cb(period, rates[i].data);
+  // What is drawn now is on the screen from the next vsync on, if it is there by then.
+  FrameData frame = {time, n ? ++vsync_ids : 0, time + period - period / 8, time + period};
+  for (int i = 0; i < n; i++) {
+    if (due[i].vsync) due[i].vsync(&frame, due[i].data);
+    else due[i].frame(time, due[i].data);
+  }
+  free(due);
+  free(rates);
+}
+
+// vsync_at has come, on the looper's own thread.
+static void vsync_reached(Looper *l, int64_t time) {
+  pthread_mutex_lock(&l->mu);
+  int hosted = l->hosted;
+  if (hosted) l->vsync_at = 0;
+  pthread_mutex_unlock(&l->mu);
+  if (hosted) frames_ask(l);  // a delay is over: the callback runs at Host's next vsync
+  else frames_run(l, time);
+}
+
+static void frame_post(Looper *l, FrameCallback frame, VsyncCallback vsync, void *data, uint32_t delay_ms) {
+  if (!l || !(frame || vsync)) return;
+  pthread_mutex_lock(&l->mu);
+  if (l->nframe == l->frame_cap) {
+    int cap = l->frame_cap ? l->frame_cap * 2 : 4;
+    Frame *f = realloc(l->frames, cap * sizeof *f);
+    if (!f) {
+      pthread_mutex_unlock(&l->mu);
+      return;
+    }
+    l->frames = f;
+    l->frame_cap = cap;
+  }
+  l->frames[l->nframe++] = (Frame){frame, vsync, data, delay_ms ? now_ns() + (int64_t)delay_ms * 1000000 : 0};
+  pthread_mutex_unlock(&l->mu);
+  frames_ask(l);
+}
+
+static void c_post(void *c, FrameCallback cb, void *data) { frame_post(c, cb, NULL, data, 0); }
+static void c_post_delayed(void *c, FrameCallback cb, void *data, uint32_t delay_ms) { frame_post(c, cb, NULL, data, delay_ms); }
+static void c_post_delayed_long(void *c, FrameCallback cb, void *data, long delay_ms) {
+  frame_post(c, cb, NULL, data, delay_ms < 0 ? 0 : (uint32_t)delay_ms);
+}
+static void c_post_vsync(void *c, VsyncCallback cb, void *data) { frame_post(c, NULL, cb, data, 0); }
+
+// Called once, soon: the display has one mode, so its rate never changes.
+static void c_register_rate(void *c, RateCallback cb, void *data) {
+  Looper *l = c;
+  if (!l || !cb) return;
+  pthread_mutex_lock(&l->mu);
+  if (l->nrate == l->rate_cap) {
+    int cap = l->rate_cap ? l->rate_cap * 2 : 2;
+    Rate *r = realloc(l->rates, cap * sizeof *r);
+    if (r) l->rates = r, l->rate_cap = cap;
+  }
+  if (l->nrate < l->rate_cap) l->rates[l->nrate++] = (Rate){cb, data};
+  pthread_mutex_unlock(&l->mu);
+  frames_ask(l);
+}
+static void c_unregister_rate(void *c, RateCallback cb, void *data) {
+  Looper *l = c;
+  if (!l) return;
+  pthread_mutex_lock(&l->mu);
+  int left = 0, told = 0;
+  for (int i = 0; i < l->nrate; i++) {
+    if (l->rates[i].cb == cb && l->rates[i].data == data) continue;
+    told += i < l->rates_told;
+    l->rates[left++] = l->rates[i];
+  }
+  l->nrate = left;
+  l->rates_told = told;
+  pthread_mutex_unlock(&l->mu);
+}
+
+static int64_t d_time(const FrameData *d) { return d->frame_time; }
+static size_t d_timelines(const FrameData *d) { return 1; }
+static size_t d_preferred(const FrameData *d) { return 0; }
+static int64_t d_vsync_id(const FrameData *d, size_t i) { return i ? -1 : d->vsync_id; }
+static int64_t d_presentation(const FrameData *d, size_t i) { return i ? -1 : d->presentation; }
+static int64_t d_deadline(const FrameData *d, size_t i) { return i ? -1 : d->deadline; }
+
+// From NativeVsync, on the main thread: a vsync at `java_time` of System.nanoTime().
+static void JNICALL frame(JNIEnv *env, jclass c, jlong ptr, jlong java_time) {
+  read_periods(env);
+  int64_t time = from_java_time(java_time), now = now_ns();
+  some_vsync = time;
+  if (time > now) time = now;
+  frames_run((Looper *)(intptr_t)ptr, time);
 }
 
 // ---------------------------------------------------------------- the NDK functions
@@ -531,8 +818,12 @@ void alooper_init(void *jenv) {
   }
   m_my_looper = (*env)->GetStaticMethodID(env, c, "myLooper", "()Ljava/lang/Object;");
   m_post = (*env)->GetStaticMethodID(env, c, "post", "(Ljava/lang/Object;JI)Z");
-  JNINativeMethod natives[] = {{"pump", "(JI)V", (void *)pump}};
-  if ((*env)->ExceptionCheck(env) || (*env)->RegisterNatives(env, c, natives, 1)) {
+  m_post_frame = (*env)->GetStaticMethodID(env, c, "postFrame", "(Ljava/lang/Object;JZ)Z");
+  m_next_vsync = !m_post_frame ? NULL : (*env)->GetStaticMethodID(env, c, "nextVsync", "()J");
+  m_period = !m_next_vsync ? NULL : (*env)->GetStaticMethodID(env, c, "framePeriod", "()J");
+  m_display_period = !m_period ? NULL : (*env)->GetStaticMethodID(env, c, "displayPeriod", "()J");
+  JNINativeMethod natives[] = {{"pump", "(JI)V", (void *)pump}, {"frame", "(JJ)V", (void *)frame}};
+  if ((*env)->ExceptionCheck(env) || (*env)->RegisterNatives(env, c, natives, 2)) {
     (*env)->ExceptionDescribe(env);
     (*env)->ExceptionClear(env);
     return;
@@ -540,8 +831,30 @@ void alooper_init(void *jenv) {
   helper = (*env)->NewGlobalRef(env, c);
 }
 
+static void *choreographer_lookup(const char *name) {
+  static const struct {
+    const char *name;
+    void *fn;
+  } table[] = {
+      {"_getInstance", (void *)a_for_thread},  // NULL on a thread with no looper, as a device's
+      {"_postFrameCallback", (void *)c_post}, {"_postFrameCallback64", (void *)c_post},
+      {"_postFrameCallbackDelayed", (void *)c_post_delayed_long}, {"_postFrameCallbackDelayed64", (void *)c_post_delayed},
+      {"_postVsyncCallback", (void *)c_post_vsync}, {"_registerRefreshRateCallback", (void *)c_register_rate},
+      {"_unregisterRefreshRateCallback", (void *)c_unregister_rate}, {"FrameCallbackData_getFrameTimeNanos", (void *)d_time},
+      {"FrameCallbackData_getFrameTimelinesLength", (void *)d_timelines},
+      {"FrameCallbackData_getPreferredFrameTimelineIndex", (void *)d_preferred},
+      {"FrameCallbackData_getFrameTimelineVsyncId", (void *)d_vsync_id},
+      {"FrameCallbackData_getFrameTimelineExpectedPresentationTimeNanos", (void *)d_presentation},
+      {"FrameCallbackData_getFrameTimelineDeadlineNanos", (void *)d_deadline},
+  };
+  if (strncmp(name, "AChoreographer", 14)) return NULL;
+  for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
+    if (!strcmp(name + 14, table[i].name)) return table[i].fn;
+  }
+  return NULL;
+}
+
 void *alooper_lookup(const char *name) {
-  if (strncmp(name, "ALooper_", 8)) return NULL;
   static const struct {
     const char *name;
     void *fn;
@@ -550,6 +863,7 @@ void *alooper_lookup(const char *name) {
       {"release", (void *)a_release},      {"pollOnce", (void *)a_poll_once},  {"pollAll", (void *)a_poll_all},
       {"wake", (void *)a_wake},            {"addFd", (void *)a_add_fd},        {"removeFd", (void *)a_remove_fd},
   };
+  if (strncmp(name, "ALooper_", 8)) return choreographer_lookup(name);
   for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
     if (!strcmp(name + 8, table[i].name)) return table[i].fn;
   }

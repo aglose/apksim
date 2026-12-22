@@ -152,8 +152,8 @@ so a failure on a newer runtime is either the platform's change (look it up in t
   caches stay in `work/flutter-sdk` (`FLUTTER_SDK_ROOT` to share one between worktrees). `make-assets.py` made its
   pictures and its font of blocks. Its expected values come from Flutter's documentation and source: not compared with
   an emulator yet. `scripts/flutter-check.py`.
-- `apksim://nativepace` (`NativePaceActivity`): while a color animates, how long the main thread's ALooper takes to run a ready descriptor's callback, as text
-  (`loaderfixture.c`). Run by `scripts/native-pace-check.py`.
+- `apksim://nativepace` (`NativePaceActivity`): while a color animates, 20 frames of AChoreographer's on a thread of native code's own, how long the main thread's ALooper takes to run a ready descriptor's callback, 20
+  frames on the main thread, and the display's refresh rate, as text (`loaderfixture.c`). Run by `scripts/native-pace-check.py`.
 - `testapks/loader-fixture`: a native library of loader and bionic checks inside the test app (see "Instrumentation tests"). `codefixture.c`
   beside it is a library of its own, `libcodefixture.so` (`CodeFixture`): reading `CTR_EL0`, running code it has written, and writing to Android's log.
 

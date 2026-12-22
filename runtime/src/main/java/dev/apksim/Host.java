@@ -285,6 +285,8 @@ public class Host {
     clockBaseNanos = last;
     ShadowRealSleep.takeMainAdvancedMs();  // the standby's warm-up, or the app's start before the loop: real time
     firstFrame = true;
+    NativeVsync.clock(clockBaseNanos, clockBaseMs);
+    NativeVsync.loopStarts();
     boolean closed = false;
     long emptySince = 0;
     long exitAfterSettleMs = Long.getLong("apksim.exitAfterSettleMs", 0L);
@@ -425,7 +427,7 @@ public class Host {
         boolean boosting = fastTransitionMs > 0 && !firstFrame && pendingScript.isEmpty() && drag == null;
         if (boosting) {
           List<View> preRoots = rootViews();
-          if (ShadowChoreographer.getNextVsyncTimeNanos() != 0 || needsFrame(preRoots) || dueMessage(nowMs + 300) != null) {
+          if (vsyncWanted() || needsFrame(preRoots) || dueMessage(nowMs + 300) != null) {
             stepMs = Math.min(40L, fastTransitionMs);
             fastTransitionMs -= stepMs;
             last = System.nanoTime();
@@ -434,7 +436,7 @@ public class Host {
             boosting = false;
           }
         }
-        if (!boosting && ShadowChoreographer.getNextVsyncTimeNanos() != 0) {
+        if (!boosting && vsyncWanted()) {
           if (frameAtNanos == 0 && !firstFrame && !OFF_VSYNC_FRAMES) {
             // A vsync asked for since the last frame ran (by input dispatched above, or a message): it waits for the
             // display's next one, as one asked for during a frame does (pace). Before, it ran at once: a timed drag's
@@ -475,12 +477,19 @@ public class Host {
         // A worker can start a timer midway through idleFor or a draw. Its deadline must include
         // time since the last clock advance. Rebase after dropped time and fast transitions.
         FrameTimerClock.anchor(nowMs + (boosting ? stepMs : 0), last);
+        // The vsync native code asked for (NativeVsync), before this turn: at the display's, or on its line of the grid.
+        // Known before the clock moves: what a message asks for on the way is for the vsync after.
+        boolean nativeVsync = NativeVsync.wanted() && (frameAtNanos != 0 ? System.nanoTime() >= frameAtNanos
+            : nowMs + Math.max(0, stepMs) >= NativeVsync.dueMs());
+        long displayVsync = frameAtNanos == 0 ? 0 : frameAtNanos - VSYNC_SLACK_NANOS;
+        long nativeCallbacks = nativeVsync ? NativeVsync.latch(nowMs + Math.max(0, stepMs)) : 0;
         if (stepMs > 0) {
           if (!boosting) last += stepMs * 1_000_000;
           looper.idleFor(Duration.ofMillis(stepMs));
         } else {
           looper.idle();
         }
+        NativeVsync.clock(last, SystemClock.uptimeMillis());
         looperNanos += System.nanoTime() - looperStart - (hw.recordNanos - recordedBefore);  // recordIfRunning's part
         updateActivityStack();
         // Something started the app (perhaps an activity that is gone already): from here on it is as any launch.
@@ -489,6 +498,7 @@ public class Host {
           emptySince = 0;
         }
         if (stack.isEmpty()) {
+          if (nativeVsync) NativeVsync.callbacks(nativeCallbacks, vsyncNanos(displayVsync, last));
           if (events != null) events.sample(null, List.of());
           if (Inspect.wanted()) Inspect.serve(rootViews(), false, false, 0, w, h, null);  // answered, with no windows
           // The last activity finished. A device's process lingers, and a hand-off that finished first may start the
@@ -528,11 +538,11 @@ public class Host {
         // dirties the window at once, and drawing it then drew a frame the pending vsync drew again (a slow drag drew
         // ~170 frames a second at 120 Hz, the rest replaced before the display showed them), as a device never does:
         // its input is handled in the vsync's frame.
-        boolean ranVsync = vsyncDue != 0 && SystemClock.uptimeMillis() * 1_000_000L >= vsyncDue;
+        boolean ranVsync = nativeVsync || vsyncDue != 0 && SystemClock.uptimeMillis() * 1_000_000L >= vsyncDue;
         if (ranVsync && dev.apksim.trace.PerfettoTracer.enabled) {
           dev.apksim.trace.PerfettoTracer.instant(null, "apksim", "Host.vsync");
         }
-        boolean offVsync = !firstFrame && !ranVsync && ShadowChoreographer.getNextVsyncTimeNanos() != 0;
+        boolean offVsync = !firstFrame && !ranVsync && vsyncWanted();
         // Its display vsync is used: the next vsync asked for waits for the display's next one (above).
         if (ranVsync && !OFF_VSYNC_FRAMES) frameAtNanos = 0;
         boolean want = !controls.hidden() && (firstFrame ? laidOut(roots) : needsFrame(roots) && capAllowsFrame());
@@ -560,6 +570,8 @@ public class Host {
             }
           }
         }
+        // After the frame: native code may draw its own next one right here.
+        if (nativeVsync) NativeVsync.callbacks(nativeCallbacks, vsyncNanos(displayVsync, last));
         if (exitAfterSettleAt != 0L && System.nanoTime() >= exitAfterSettleAt) {
           Timing.done();
           exit(0, "apksim.exitAfterSettleMs");
@@ -567,7 +579,7 @@ public class Host {
         // A `ui tree` asked for from the control channel is captured here, after this turn's frame: the main thread has
         // the rest of the frame interval for it (Inspect).
         if (Inspect.wanted()) {
-          Inspect.serve(roots, frames != framesAtTurnStart, !firstFrame && ShadowChoreographer.getNextVsyncTimeNanos() != 0,
+          Inspect.serve(roots, frames != framesAtTurnStart, !firstFrame && vsyncWanted(),
               System.nanoTime() - looperStart, w, h, stack.peek().get().getClass().getName());
         }
         if (events != null) events.sample(stack.peek().get(), roots);
@@ -588,7 +600,7 @@ public class Host {
         boolean quiet = idleSleep && still && exitAfterSettleAt == 0L && (replay == null || replay.done());  // -Dapksim.idleSleep=false: the 2 ms poll, but Host.Memory still sees stillness
         // Not a turn that drew or has a frame coming: render() has cleared the dirty flags quiet reads, so a screen that
         // animates without input would otherwise count as still.
-        memory.tick(still && frames == framesAtTurnStart && ShadowChoreographer.getNextVsyncTimeNanos() == 0, firstFrame, hw);
+        memory.tick(still && frames == framesAtTurnStart && !vsyncWanted(), firstFrame, hw);
         if (!firstFrame || ShadowChoreographer.getNextVsyncTimeNanos() == 0) pace(last, quiet);
       } catch (Throwable crash) {
         // App code (a posted Runnable, input, a lifecycle callback, a draw) threw out of the main looper: on a
@@ -668,7 +680,7 @@ public class Host {
         return true;
       }
       if (!controls.hidden() && LateTrees.waking(roots)) return false;  // of a screen that came after the command
-      boolean quietVsync = ShadowChoreographer.getNextVsyncTimeNanos() == 0;
+      boolean quietVsync = !vsyncWanted();
       String body = Nodes.tree(AccessibleWindows.reported(roots), false);
       if (!body.equals(initialBody)) {
         // When no animation frame is pending and layout is idle, the transition is already settled.
@@ -838,7 +850,7 @@ public class Host {
   private String busy(ShadowLooper looper, List<View> roots) {
     if (drawingElsewhere != null) return drawingElsewhere;
     if (!pendingScript.isEmpty() || drag != null) return "input queued";
-    if (ShadowChoreographer.getNextVsyncTimeNanos() != 0) {
+    if (vsyncWanted()) {
       // A vsync pending is a frame wanted, unless vsyncs have kept coming for HORIZON_MS without drawing anything: a
       // loop that asks every frame and draws nothing (Compose's Popup polls its anchor's position; a device renders
       // 0 frames there too). A dirty window or a pending layout is still checked below (issue 612). An animation
@@ -1106,6 +1118,18 @@ public class Host {
     return zero + (now - zero) * 120 / 1_000_000_000L * 1_000_000_000L / 120;
   }
 
+  /** Whether a frame is asked for: by a Choreographer, or by native code. */
+  private static boolean vsyncWanted() {
+    return ShadowChoreographer.getNextVsyncTimeNanos() != 0 || NativeVsync.wanted();
+  }
+
+  /** When this turn's vsync was, in System.nanoTime(): the display's latest at or after [displayVsync], else the grid's. */
+  private long vsyncNanos(long displayVsync, long clockSynced) {
+    if (displayVsync == 0) return NativeVsync.lineNanos(clockSynced, SystemClock.uptimeMillis(), effectiveGridHz());
+    long period = SimWindow.vsyncPeriodNanos();
+    return period <= 0 ? displayVsync : displayVsync + Math.max(0, System.nanoTime() - displayVsync) / period * period;
+  }
+
   /** Whether frames follow the display's vsync (when it has one: SimWindow.untilVsync), not Host's own grid. */
   private static boolean followsDisplay() {
     return FOLLOW_DISPLAY && gridHz() >= 120;
@@ -1131,7 +1155,7 @@ public class Host {
     // Under a frame rate cap the grid paces frames, not the display (which would give its own rate).
     long hz = effectiveGridHz();
     // A timed drag wants a frame at every vsync (its next move), whether or not the app asked for one yet.
-    boolean wanted = ShadowChoreographer.getNextVsyncTimeNanos() != 0 || drag != null && !OFF_VSYNC_FRAMES;
+    boolean wanted = vsyncWanted() || drag != null && !OFF_VSYNC_FRAMES;
     if (followsDisplay() && wanted && SimWindow.untilVsync() >= 0) {
       // Just after the vsync, so the frame is ready well before the next one, where the screen shows it.
       long now = System.nanoTime();
@@ -1144,8 +1168,8 @@ public class Host {
         // Under a cap: until the vsync the frame delay put off (applyFrameDelay), but at most a 120 Hz interval, since
         // input and commands go out once a loop turn (a whole interval at 1 fps put a tap's DOWN and UP a second apart).
         long next = ShadowChoreographer.getNextVsyncTimeNanos();
-        long vsyncMs = (next + 999_999) / 1_000_000;
-        wait = next == 0 ? 1_000_000_000L / 120  // a drag's next move, with no frame asked for yet
+        long vsyncMs = Math.min(next == 0 ? Long.MAX_VALUE : (next + 999_999) / 1_000_000, NativeVsync.dueMs());
+        wait = vsyncMs == Long.MAX_VALUE ? 1_000_000_000L / 120  // a drag's next move, with no frame asked for yet
             : Math.min(1_000_000_000L / 120, (vsyncMs - nowMs) * 1_000_000 - (System.nanoTime() - clockSynced));
       } else {
         long nextLine = lineAfter(nowMs, 120);

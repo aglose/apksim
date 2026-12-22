@@ -11,6 +11,7 @@
 #include <android/asset_manager.h>
 #include <android/asset_manager_jni.h>
 #include <android/looper.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <jni.h>
@@ -1099,6 +1100,137 @@ static const char *looper_latency(void) {
   FAIL("median %lld us, p90 %lld us", (long long)ping_late[PINGS / 2] / 1000, (long long)ping_late[PINGS * 9 / 10] / 1000);
 }
 
+// ---------------------------------------------------------------- AChoreographer
+// Found with dlsym, as engines find it (Flutter's, Swappy): frame callbacks on a native thread's looper and on a Java
+// one's, with vsync times on CLOCK_MONOTONIC, the clock an engine measures its deadlines by.
+typedef struct AChoreographer AChoreographer;
+typedef struct AChoreographerFrameCallbackData FrameData;
+static AChoreographer *(*ch_get)(void);
+static void (*ch_post)(AChoreographer *, void (*)(int64_t, void *), void *);
+static void (*ch_delayed)(AChoreographer *, void (*)(int64_t, void *), void *, uint32_t);
+static void (*ch_vsync)(AChoreographer *, void (*)(const FrameData *, void *), void *);
+static void (*ch_rate)(AChoreographer *, void (*)(int64_t, void *), void *);
+static void (*ch_unrate)(AChoreographer *, void (*)(int64_t, void *), void *);
+static int64_t (*fd_time)(const FrameData *), (*fd_deadline)(const FrameData *, size_t), (*fd_present)(const FrameData *, size_t);
+static size_t (*fd_count)(const FrameData *), (*fd_preferred)(const FrameData *);
+static const char *choreographer_find(void) {
+  void *h = dlopen("libandroid.so", RTLD_NOW);
+  if (!h) FAIL("no libandroid.so");
+#define FIND(v, name) if (!(*(void **)&v = dlsym(h, name))) FAIL("no " name)
+  FIND(ch_get, "AChoreographer_getInstance");
+  FIND(ch_post, "AChoreographer_postFrameCallback64");
+  FIND(ch_delayed, "AChoreographer_postFrameCallbackDelayed64");
+  FIND(ch_vsync, "AChoreographer_postVsyncCallback");
+  FIND(ch_rate, "AChoreographer_registerRefreshRateCallback");
+  FIND(ch_unrate, "AChoreographer_unregisterRefreshRateCallback");
+  FIND(fd_time, "AChoreographerFrameCallbackData_getFrameTimeNanos");
+  FIND(fd_deadline, "AChoreographerFrameCallbackData_getFrameTimelineDeadlineNanos");
+  FIND(fd_present, "AChoreographerFrameCallbackData_getFrameTimelineExpectedPresentationTimeNanos");
+  FIND(fd_count, "AChoreographerFrameCallbackData_getFrameTimelinesLength");
+  FIND(fd_preferred, "AChoreographerFrameCallbackData_getPreferredFrameTimelineIndex");
+#undef FIND
+  return NULL;
+}
+enum { CH_FRAMES = 20 };
+static struct {
+  int64_t time[CH_FRAMES], ran[CH_FRAMES];
+  atomic_int n, delayed, vsyncs, rates;
+  int64_t delayed_at, period;
+  char bad[200];
+  pthread_t owner;
+} ch;
+static void ch_on_frame(int64_t time, void *data) {
+  int n = ch.n;
+  if (data != &ch || !pthread_equal(pthread_self(), ch.owner)) strcpy(ch.bad, "a callback with other data, or on another thread");
+  ch.time[n] = time;
+  ch.ran[n] = mono_ns();
+  if (n + 1 < CH_FRAMES) ch_post(ch_get(), ch_on_frame, &ch);
+  ch.n = n + 1;
+}
+static void ch_on_delayed(int64_t time, void *data) { ch.delayed_at = mono_ns(); ch.delayed++; }
+static void ch_on_vsync(const FrameData *d, void *data) {
+  int64_t t = fd_time(d), now = mono_ns();
+  size_t n = fd_count(d), i = fd_preferred(d);
+  if (t > now || now - t > 500000000) snprintf(ch.bad, sizeof ch.bad, "a vsync callback's frame was %lld ns ago", (long long)(now - t));
+  else if (!n || i >= n || fd_deadline(d, i) <= t || fd_present(d, i) < fd_deadline(d, i)) strcpy(ch.bad, "a vsync callback's frame timeline");
+  ch.vsyncs++;
+}
+static void ch_on_rate(int64_t period, void *data) { ch.period = period; ch.rates++; }
+static int64_t ch_started;
+static const char *choreographer_start(void) {
+  const char *e = choreographer_find();
+  if (e) return e;
+  AChoreographer *c = ch_get();
+  if (!c) FAIL("no AChoreographer on a thread with a looper");
+  if (c != ch_get()) FAIL("two AChoreographers for one thread");
+  memset(&ch, 0, sizeof ch);
+  ch.owner = pthread_self();
+  ch_started = mono_ns();
+  ch_rate(c, ch_on_rate, NULL);
+  ch_post(c, ch_on_frame, &ch);
+  ch_delayed(c, ch_on_delayed, NULL, 100);
+  ch_vsync(c, ch_on_vsync, NULL);
+  if (ch.n || ch.vsyncs || ch.rates) FAIL("a callback ran inside the call that posted it");
+  return "ok";
+}
+static int ch_done(void) { return ch.n == CH_FRAMES && ch.delayed && ch.vsyncs && ch.rates; }
+// Whether what was asked for has come ("waiting" before), and as it should.
+static const char *choreographer_result(void) {
+  if (!ch_done()) FAIL("waiting: %d frames, %d delayed, %d vsync, %d rate", (int)ch.n, (int)ch.delayed, (int)ch.vsyncs, (int)ch.rates);
+  if (*ch.bad) FAIL("%s", ch.bad);
+  if (ch.period < 1000000 || ch.period > 100000000) FAIL("a refresh period of %lld ns", (long long)ch.period);
+  if (ch.delayed_at - ch_started < 95000000) FAIL("a callback 100 ms on came after %lld ns", (long long)(ch.delayed_at - ch_started));
+  if (ch.vsyncs != 1 || ch.delayed != 1) FAIL("callbacks ran more than once");
+  for (int i = 0; i < CH_FRAMES; i++) {
+    int64_t age = ch.ran[i] - ch.time[i];
+    if (age < 0 || age > 500000000) FAIL("frame %d ran %lld ns after its vsync, by CLOCK_MONOTONIC", i, (long long)age);
+    if (i && ch.time[i] - ch.time[i - 1] < ch.period / 4) FAIL("frame %d's vsync is %lld ns after the one before", i, (long long)(ch.time[i] - ch.time[i - 1]));
+  }
+  return "ok";
+}
+// The period, the median time between two of the 20 frames, and the longest from a vsync to its callback.
+static const char *choreographer_report(void) {
+  if (!ch_done()) FAIL("waiting");
+  int64_t gap[CH_FRAMES - 1], late = 0;
+  for (int i = 0; i < CH_FRAMES; i++) {
+    if (i) gap[i - 1] = ch.time[i] - ch.time[i - 1];
+    if (ch.ran[i] - ch.time[i] > late) late = ch.ran[i] - ch.time[i];
+  }
+  qsort(gap, CH_FRAMES - 1, sizeof *gap, by_value);
+  FAIL("period %lld us, median interval %lld us, latest %lld us", (long long)ch.period / 1000, (long long)gap[(CH_FRAMES - 1) / 2] / 1000, (long long)late / 1000);
+}
+static void *choreographer_thread(void *arg) {
+  const char *e = choreographer_find();
+  if (!e && ch_get()) e = "an AChoreographer on a thread with no looper";
+  if (!e) {
+    ALooper_prepare(0);
+    e = choreographer_start();
+  }
+  for (int i = 0; !strcmp(e, "ok") && !ch_done() && i < 2000; i++) {
+    int r = ALooper_pollOnce(1000, NULL, NULL, NULL);
+    if (r != ALOOPER_POLL_CALLBACK && r != ALOOPER_POLL_WAKE) e = "a pollOnce that ran no callback for a second";
+  }
+  if (!strcmp(e, "ok")) e = choreographer_result();
+  if (!strcmp(e, "ok")) {  // nothing is left to wait for
+    ch_unrate(ch_get(), ch_on_rate, NULL);
+    if (ALooper_pollOnce(50, NULL, NULL, NULL) != ALOOPER_POLL_TIMEOUT) e = "the looper woke with no frame asked for";
+  }
+  if (e != err) strcpy(err, e);
+  return NULL;
+}
+static const char *check_choreographer_thread(void) {
+  pthread_t t;
+  if (pthread_create(&t, NULL, choreographer_thread, NULL)) FAIL("pthread_create");
+  pthread_join(t, NULL);
+  return err;
+}
+// The refresh period the last check was told, in microseconds.
+static const char *choreographer_period(void) { FAIL("%lld", (long long)ch.period / 1000); }
+static const char *choreographer_java_stop(void) {
+  if (ch_unrate && ch_get()) ch_unrate(ch_get(), ch_on_rate, NULL);  // else no check has run
+  return "ok";
+}
+
 // timerfd as Linux has it (emulated on macOS): a late read gets every expiration in one count, a non-blocking read
 // with none is EAGAIN, disarming clears the count, bad times are EINVAL, and closing a timer frees it (many cycles).
 static const char *check_timerfd(void) {
@@ -1459,7 +1591,6 @@ static const char *check_libc_names(void) {
 // it handed back this function, which called itself until the stack overflowed. A depth guard reports that instead.
 // It is exported for the whole process: apksim binds later libraries' getpagesize imports to it (every library is global
 // there), which is harmless, as it forwards to the C library's and its guard is per thread.
-#include <dlfcn.h>
 static __thread int pagesize_depth;
 int getpagesize(void) {
   if (pagesize_depth) return -1;
@@ -1815,6 +1946,12 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_check(JNIEnv 
                   : !strcmp(name, "looperThread") ? check_looper_thread()
                   : !strcmp(name, "looperLatencyStart") ? looper_latency_start()
                   : !strcmp(name, "looperLatency") ? looper_latency()
+                  : !strcmp(name, "choreographerThread") ? check_choreographer_thread()
+                  : !strcmp(name, "choreographerStart") ? choreographer_start()
+                  : !strcmp(name, "choreographerResult") ? choreographer_result()
+                  : !strcmp(name, "choreographerReport") ? choreographer_report()
+                  : !strcmp(name, "choreographerPeriod") ? choreographer_period()
+                  : !strcmp(name, "choreographerStop") ? choreographer_java_stop()
                   : !strcmp(name, "looperJavaAdd") ? looper_java_add()
                   : !strcmp(name, "looperJavaWrite") ? looper_java_write()
                   : !strcmp(name, "looperJavaHits") ? looper_java_hits()
