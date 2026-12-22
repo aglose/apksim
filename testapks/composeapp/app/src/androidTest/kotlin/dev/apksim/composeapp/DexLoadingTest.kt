@@ -573,6 +573,8 @@ class DexLoadingTest {
     assertEquals(40, natives.getMethod("depAnswer").invoke(null))
     assertEquals(14, natives.getMethod("registered", Int::class.java).invoke(null, 7))
     assertEquals(1, natives.getMethod("loads").invoke(null))
+    // FindClass once JNI_OnLoad is over: the loader of the native method's class (issue 1131).
+    assertSame(natives.classLoader!!.loadClass("dev.apksim.plugin.Tone"), natives.getMethod("findTone").invoke(null))
   }
 
   @Test
@@ -634,6 +636,21 @@ class DexLoadingTest {
     load(copy, "pluginfixture")
     assertPluginNatives(copy)
     assertPluginNatives(first)
+  }
+
+  // A library's JNI_OnLoad calls Java, which calls a native method of another loader's class: FindClass there asks the
+  // method's loader, not the one whose library is being loaded (issue 1131). Each of the two has a Tone of its own.
+  @Test
+  fun aNativeMethodCalledByJniOnLoadFindsItsOwnLoadersClasses() {
+    val first = native(DexClassLoader(pluginApk().path, null, pluginLibraries("libs5").path, host))
+    load(first, "pluginfixture")
+    val second = native(DexClassLoader(pluginApk("second.apk").path, null, pluginLibraries("libs6").path, host))
+    var found: Any? = null
+    second.getField("whileLoading").set(null, Runnable { found = first.getMethod("findTone").invoke(null) })
+    load(second, "pluginfixture")
+    assertSame(first.classLoader!!.loadClass("dev.apksim.plugin.Tone"), found)
+    assertPluginNatives(second)
+    assertNotSame(found, second.getMethod("findTone").invoke(null))
   }
 
   // ---- What a loader sees through its parent
