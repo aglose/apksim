@@ -19,6 +19,12 @@ concurrency:
 env:
   SPEC: testapks/composeapp/snapshots/ci.json
   GOLDENS_DIR: testapks/composeapp/snapshots/goldens
+  # Restore the Gradle cache that ci.yml's `build` job saves on main. A pull request's run may not save one, so these
+  # jobs have none of their own, and setup-gradle would take the newest of any job: most lack Robolectric or parts of
+  # the test app's build, which then come from Maven Central and sometimes fail with HTTP 429. Keep it that job's name.
+  # Pull requests only: a manual run on main saves a cache, which under this name would be preferred to `build`'s newer
+  # ones. (setup-gradle v4 and v5 read this variable but do not document it: check it when upgrading.)
+  GRADLE_BUILD_ACTION_CACHE_KEY_JOB: ${{ github.event_name == 'pull_request' && 'build' || '' }}
 
 permissions:
   actions: read

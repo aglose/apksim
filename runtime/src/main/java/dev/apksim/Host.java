@@ -316,7 +316,7 @@ public class Host {
         SimWindow.Event replayed = replay != null ? replay.next(!firstFrame, replaySide) : null;
         if (replayed != null || start - lastInput >= (OFF_VSYNC_FRAMES ? 8_000_000L : drag != null ? 4_000_000L : 7_000_000L)) {
           boolean scripted = replayed != null || drag != null || !pendingScript.isEmpty();
-          SimWindow.Event e = replayed != null ? replayed : nextInput(start);
+          SimWindow.Event e = replayed != null ? replayed : nextInput(start, lastInput);
           if (e != null) {
             // A swipe lifts with its final MOVE. Another turn can take >40 ms and make
             // VelocityTracker see a stationary finger (#948). A drag holds on purpose.
@@ -335,7 +335,7 @@ public class Host {
             } else if (!controls.hidden()) {
               closed = dispatch(e);
               if (lift && !closed) {
-                SimWindow.Event up = nextInput(start);
+                SimWindow.Event up = nextInput(start, lastInput);
                 if (cursorOn()) SimWindow.cursor(up);
                 closed = dispatch(up);
               }
@@ -468,7 +468,7 @@ public class Host {
             if (firstFrame && stepMs == 0) stepMs = lineAtOrBefore(nowMs, 120) + 1000 / 120 + 1 - nowMs;
           }
         }
-        long looperStart = System.nanoTime();
+        long looperStart = System.nanoTime(), recordedBefore = hw.recordNanos;
         long vsyncDue = ShadowChoreographer.getNextVsyncTimeNanos();
         if (!firstFrame && gridHz() < 120) {
           if (postInputFrames > 0 || fastTransitionMs > 0) ShadowChoreographer.setFrameDelay(Duration.ofMillis(1));
@@ -485,7 +485,7 @@ public class Host {
         } else {
           looper.idle();
         }
-        looperNanos += System.nanoTime() - looperStart;
+        looperNanos += System.nanoTime() - looperStart - (hw.recordNanos - recordedBefore);  // recordIfRunning's part
         updateActivityStack();
         if (stack.isEmpty()) {
           if (events != null) events.sample(null, List.of());
@@ -1302,6 +1302,8 @@ public class Host {
 
   /** In pendingScript: the next of {@link #drags} starts here. */
   private static final int DRAG = 100;
+  // Queue marker only. x counts turns remaining, y is the minimum interval in ms.
+  private static final int REPEAT_ROTARY = 101;
   /** How long a `drag` stays still at its end before lifting, so it does not fling. */
   private static final long HOLD_NANOS = 120_000_000L;
   /**
@@ -1415,11 +1417,20 @@ public class Host {
   }
 
   /** The next input to dispatch: a timed drag's, else scripted input, else the window's. */
-  private SimWindow.Event nextInput(long now) {
+  private SimWindow.Event nextInput(long now, long lastInput) {
     if (drag != null) {
       SimWindow.Event e = drag.next(now);
       if (e.type() == SimWindow.UP) drag = null;
       return e;
+    }
+    SimWindow.Event repeat = pendingScript.peek();
+    if (repeat != null && repeat.type() == REPEAT_ROTARY) {
+      if (now - lastInput < (long) repeat.y() * 1_000_000L) return null;
+      pendingScript.remove();
+      if (repeat.x() > 1) {
+        pendingScript.addFirst(new SimWindow.Event(REPEAT_ROTARY, repeat.x() - 1, repeat.y(), repeat.value()));
+      }
+      return new SimWindow.Event(SimWindow.ROTARY, w / 2f, h / 2f, repeat.value());
     }
     SimWindow.Event e = pendingScript.isEmpty() ? SimWindow.poll() : pendingScript.poll();
     if (e != null) e = mergeQueued(e);
@@ -2428,9 +2439,11 @@ public class Host {
     // On a watch the wheel is the crown: rotary input (what Wear's rotary scrolling reads), not a mouse wheel.
     if (rotary) props.toolType = MotionEvent.TOOL_TYPE_UNKNOWN;
     coords.setAxisValue(rotary ? MotionEvent.AXIS_SCROLL : MotionEvent.AXIS_VSCROLL, e.value());
+    boolean crown = rotary && Device.current().watch();
     MotionEvent m = MotionEvent.obtain(now, now, MotionEvent.ACTION_SCROLL, 1,
         new MotionEvent.PointerProperties[] {props}, new MotionEvent.PointerCoords[] {coords},
-        0, 0, 1f, 1f, 0, 0, rotary ? InputDevice.SOURCE_ROTARY_ENCODER : InputDevice.SOURCE_MOUSE, 0);
+        0, 0, 1f, 1f, crown ? ShadowSimInputManagerGlobal.ROTARY_ENCODER_ID : 0, 0,
+        rotary ? InputDevice.SOURCE_ROTARY_ENCODER : InputDevice.SOURCE_MOUSE, 0);
     List<View> roots = rootViews();
     // Rotary input goes to the focused window, as keys do; a mouse wheel to the topmost.
     View top = rotary ? keyTarget(roots) : null;
@@ -2440,7 +2453,19 @@ public class Host {
     if (top != null) {
       int[] at = position(top);
       m.offsetLocation(-at[0], -at[1]);  // raw on the screen, x and y in the window
-      top.dispatchGenericMotionEvent(m);
+      // Robolectric's ShadowInputEvent returns a stored device instead of resolving the event ID.
+      // Clear it before the pooled event can be reused for a different source.
+      if (crown) {
+        org.robolectric.shadows.ShadowInputEvent shadow = org.robolectric.shadow.api.Shadow.extract(m);
+        shadow.setDevice(InputDevice.getDevice(m.getDeviceId()));
+        try {
+          top.dispatchGenericMotionEvent(m);
+        } finally {
+          shadow.setDevice(null);
+        }
+      } else {
+        top.dispatchGenericMotionEvent(m);
+      }
     }
     m.recycle();
   }
@@ -2574,12 +2599,13 @@ public class Host {
    * the last frame (one was added, removed, shown or hidden). Hidden windows do not count: HwRenderer skips them, so
    * nothing clears their dirty flags, and a window below the top activity that was invalidated after it was hidden (a
    * video screen's: its status bar background) made every loop turn draw a frame, 150-400 a second, no vsync waited for.
+   * A window its traversal recorded ({@link #recordIfRunning}) still needs the frame that shows it, dirty or not.
    */
   private boolean needsFrame(List<View> roots) {
     int n = 0;
     for (View r : roots) {
       if (!HwRenderer.drawn(r)) continue;
-      if (r.isDirty() || n >= lastDrawn.size() || lastDrawn.get(n) != r) return true;
+      if (r.isDirty() || hw.awaitsFrame(r) || n >= lastDrawn.size() || lastDrawn.get(n) != r) return true;
       n++;
     }
     return n != lastDrawn.size();
@@ -2587,6 +2613,40 @@ public class Host {
 
   /** The windows the last frame drew, bottom to top. */
   private List<View> lastDrawn = List.of();
+
+  /**
+   * ViewRootImpl's draw of a window, at the end of its traversal: the window's display list is recorded here, so that
+   * its views' draw code runs inside the Choreographer's frame, as on a device, whose whole frame (callbacks, measure,
+   * layout, draw) is one message. The loop draws only once the looper has nothing due, after every message the
+   * frame posted, and with the recording left to it too, those messages saw a window not drawn yet: Compose measures a
+   * node whose size cannot change the window's in the draw (AndroidComposeView.dispatchDraw), so an effect started by
+   * the recomposition ran with the layout of the text before (issue 1079). The loop's frame shows what was recorded
+   * here ({@link HwRenderer#record}); what the draw itself or those messages invalidated waits for the next vsync.
+   * Nothing to do without a Host (a test run), for a window of another thread, or behind the home screen, where nothing
+   * is drawn.
+   */
+  static void recordIfRunning(View root) {
+    Host h = current;
+    if (h == null || h.controls == null || root == null || !Looper.getMainLooper().isCurrentThread()) return;
+    if (h.controls.hidden() || !root.isDirty() || !HwRenderer.drawn(root)) return;
+    long start = System.nanoTime();
+    root.getViewTreeObserver().dispatchOnDraw();
+    h.hw.record(root);
+    h.hw.recordNanos += System.nanoTime() - start;
+  }
+
+  /** A view of this window lost its display list ({@link HwRenderer#lost}), perhaps since its traversal recorded it. */
+  static void displayListLost(View root) {
+    Host h = current;
+    if (h == null || h.hw == null || root == null || !Looper.getMainLooper().isCurrentThread()) return;
+    h.hw.lost(root);
+  }
+
+  /** The app discarded the display list of a RenderNode of its own ({@link HwRenderer#lost()}); called from any thread. */
+  public static void displayListLost() {
+    Host h = current;
+    if (h != null && h.hw != null && Looper.getMainLooper().isCurrentThread()) h.hw.lost();
+  }
 
   /** Where a window sits on screen, from its layout params (the window manager's job on a device). */
   private int[] position(View root) {
@@ -2744,12 +2804,15 @@ public class Host {
 
   /**
    * Tells each window about to be drawn so (ViewTreeObserver.OnDrawListener), as ViewRootImpl.draw does before the
-   * renderer records it. ViewRootImpl's own call never comes here, since its surface is not valid. androidx's
-   * ComponentActivity waits for it to call reportFullyDrawn, performance libraries to time the first draw.
+   * renderer records it (one its traversal recorded was told then). ViewRootImpl's own call never comes here, since its
+   * surface is not valid. androidx's ComponentActivity waits for it to call reportFullyDrawn, performance libraries to
+   * time the first draw.
    */
   private void dispatchOnDraw(List<View> roots) {
     for (View r : roots) {
-      if (HwRenderer.drawn(r) && (r.isDirty() || !lastDrawn.contains(r))) r.getViewTreeObserver().dispatchOnDraw();
+      if (HwRenderer.drawn(r) && !hw.recorded(r) && (r.isDirty() || !lastDrawn.contains(r))) {
+        r.getViewTreeObserver().dispatchOnDraw();
+      }
     }
   }
 
@@ -3150,9 +3213,16 @@ public class Host {
         pendingScript.add(new SimWindow.Event(SimWindow.TOUCH2_UP, cx - to / 2, cy, 0));
       }
       case "rotary" -> {
-        // rotary N: the crown turned N notches (positive: clockwise, scrolling down), as rotary input on any device.
-        float n = Float.parseFloat(a[1]);
-        pendingScript.add(new SimWindow.Event(SimWindow.ROTARY, 0, 0, -n));
+        // Positive turns scroll down. Android reports them as negative AXIS_SCROLL deltas.
+        int count = a.length > 2 ? Integer.parseInt(a[2]) : 1;
+        int interval = a.length > 3 ? Integer.parseInt(a[3]) : 20;
+        if (a.length < 2 || a.length > 4 || count < 1 || count > 1000 || interval < 1 || interval > 60000) {
+          return "usage: rotary N [COUNT (1-1000) [INTERVAL_MS (1-60000)]]";
+        }
+        float delta = -Float.parseFloat(a[1]);
+        if (!Float.isFinite(delta)) return "error: rotary delta must be finite";
+        pendingScript.add(new SimWindow.Event(SimWindow.ROTARY, w / 2f, h / 2f, delta));
+        if (count > 1) pendingScript.add(new SimWindow.Event(REPEAT_ROTARY, count - 1, interval, delta));
       }
       case "key" -> {
         // key NAME [COUNT] [ctrl|shift|alt|meta ...]: a raw key, such as DEL, MOVE_END or A with ctrl.

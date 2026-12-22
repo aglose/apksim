@@ -87,8 +87,10 @@ public class TrackedRuntimeShader extends RuntimeShader {
   /** The pixels of the last software-Canvas draw (see gpuOutput), reused while the size holds. */
   private Bitmap immediate;
   private static final int MAX_SLOTS = 32;
-  /** Frame counter incremented once per rendered frame in {@link #sweep()}. */
-  private static long currentFrame;
+  /** Counts window recordings ({@link #recording()}): a draw site takes one slot in each. */
+  private static long currentRecording;
+  /** Counts frames handed to HWUI ({@link #sweep()}). */
+  private static long syncs;
   /** Set by {@code HwRenderer} while the raster thread is reading the previous frame's bitmaps. */
   public static volatile boolean rasterBusy;
 
@@ -103,7 +105,8 @@ public class TrackedRuntimeShader extends RuntimeShader {
     final Bitmap[] bitmaps = new Bitmap[2];
     int activeBuf = -1;
     BitmapShader output;
-    long lastFrame = -1;
+    long lastRecording = -1;
+    long publishedSync = -1;
     long lastDrawn;
     int lastX;
     int lastY;
@@ -147,10 +150,13 @@ public class TrackedRuntimeShader extends RuntimeShader {
       if (!rasterBusy) {
         idx = 0;
         bitmaps[1] = null;
+      } else if (activeBuf >= 0 && publishedSync == syncs) {
+        idx = activeBuf;  // published since the last frame: the raster thread reads the other one
       } else {
         idx = activeBuf == 0 ? 1 : 0;
       }
       activeBuf = idx;
+      publishedSync = syncs;
       Bitmap b = bitmaps[idx];
       if (b == null || b.getWidth() != w || b.getHeight() != h) {
         b = bitmaps[idx] = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
@@ -427,14 +433,14 @@ public class TrackedRuntimeShader extends RuntimeShader {
   private Slot takeSlot(Object owner) {
     for (int i = 0; i < slots.size(); i++) {
       Slot s = slots.get(i);
-      if (s.owner.get() == owner && s.lastFrame != currentFrame) {
-        s.lastFrame = currentFrame;
+      if (s.owner.get() == owner && s.lastRecording != currentRecording) {
+        s.lastRecording = currentRecording;
         return s;
       }
     }
     if (slots.size() >= MAX_SLOTS) return null;
     Slot s = new Slot(owner, compiled.program().uniformBytes());
-    s.lastFrame = currentFrame;
+    s.lastRecording = currentRecording;
     slots.add(s);
     WITH_SLOTS.add(this);
     return s;
@@ -485,7 +491,7 @@ public class TrackedRuntimeShader extends RuntimeShader {
       Object owner = ((RecordingCanvas) c).mNode != null ? ((RecordingCanvas) c).mNode : c;
       Slot slot = takeSlot(owner);
       int uniformBytes = compiled.program().uniformBytes();
-      // More than MAX_SLOTS draws of one shader in a frame (or a test run, where no frame boundary moves the slots
+      // More than MAX_SLOTS draws of one shader in a window (or a test run, where no Host recording moves the slots
       // on): HWUI's CPU shader draws the rest. A one-off bitmap per draw held native pixels until a collection.
       if (slot == null) return Reason.shaderSlots.reject();
       boolean sameMatrix = slot.lastLocal != null && Arrays.equals(localValues, slot.lastLocal);
@@ -597,13 +603,32 @@ public class TrackedRuntimeShader extends RuntimeShader {
       java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
 
   /**
-   * Once a frame, on the main thread: advances the frame counter and sweeps stale slots. A shader the app
+   * A window's display list is about to be recorded: its draw sites use their slots again. Per recording, not per
+   * frame, since a window can be recorded several times before a frame shows it (`fast-drag`, a loop turn of two
+   * vsyncs) or for no frame at all (`-Dapksim.lazyRaster=true`): each of those took a new slot, which waits for the
+   * GPU, and past {@link #MAX_SLOTS} the CPU drew the shader. Other windows' slots are unaffected: a slot belongs to a
+   * RenderNode, and recording that again replaces what it drew.
+   */
+  public static void recording() {
+    synchronized (TrackedRuntimeShader.class) {
+      currentRecording++;
+    }
+  }
+
+  /**
+   * Once a frame, on the main thread: counts the frame and sweeps stale slots. A shader the app
    * stops drawing mid-animation (a page closing) would otherwise hold its full-size target texture for good,
    * and slots whose RenderNodes were discarded would hold their bitmaps until the shader itself is collected.
    */
   public static void sweep() {
     synchronized (TrackedRuntimeShader.class) {
-      currentFrame++;
+      sweepSlots();
+      syncs++;  // after the sweep, whose pixels are this frame's too
+    }
+  }
+
+  private static void sweepSlots() {
+    synchronized (TrackedRuntimeShader.class) {
       if (IN_FLIGHT.isEmpty() && WITH_SLOTS.isEmpty()) return;
       long stale = System.nanoTime() - 1_000_000_000L;
       for (Iterator<TrackedRuntimeShader> it = IN_FLIGHT.iterator(); it.hasNext(); ) {

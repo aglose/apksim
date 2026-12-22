@@ -115,7 +115,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   Each of these three takes `--jar PATH`, for its own proof: a copy of the jar with one behaviour broken must fail
   it.
   `gpu-check.py PORT` (GPU rejection reasons and interval reset on a settled test app, ci-smoke app leg,
-  or `--metal APP.apk` on a Mac for two isolated launches recording and reusing the Shader tab's pipeline),
+  or `--metal APP.apk` on a Mac for two isolated launches recording and reusing the Shader tab's pipeline, and a `fast-drag` over it that must stay on the GPU),
   `agent-controls-check.py PORT` (two clients, lease takeover, cursor toggle, independent event reads in ci-smoke's app leg),
   `external-binders-check.sh [APK] [APKSIM_ROOT]` (runs `selftest external-binders` and `dev.apksim.ExternalBindersIsolationTest` in one JVM under `SimRunner`: lazy allocation, synthetic package merge, multi-service & rebind tokens, and instrumentation teardown isolation; in `ci-smoke.sh` app leg),
   `fused-location-pilot-check.sh [APK] [TEST_APK]` (manual source-checkout check for `--experimental-gms-location` #1011; not in `ci-smoke.sh` since the Docker image does not stage `work/experimental/`: out-of-JAR check, disabled baseline, fine/coarse-only/date-line/revoked/cleared/fresh-launch fixes, and `FusedLocationInstrumentTest` under `--instrument`),
@@ -123,6 +123,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `webrtc-check.py PORT` (H.264 over a peer connection into the test app's `webrtc` module: frames decoded, the four
   colours and a moving square by pixels, ci-smoke's app leg; `--url` from a WHEP server, by hand),
   `wearable-pilot-check.sh [APK]` (manual source-checkout check for `--experimental-gms-wearable` #1026; not in `ci-smoke.sh` since the Docker image does not stage `work/experimental/`: out-of-JAR check, disabled baseline, unpaired error, 3-node targeted routing + `/sync today` path round-trip + broker-quit cleanup + socket rebind, two simultaneous parallel pairs, and fresh launch),
+  `frame-order-check.sh PORT [DIR]` (a frame's drawing comes before the messages it posted, and once, on `apksim://frame-order`, and a view or a Compose layer such a message moves is in every frame; ci-smoke's app leg),
   `test-window-check.py` (Mac, by hand: `--window` with `--instrument` shows each test's screen, issue 881), `maestro.py`, `maestro-lifecycle.yaml` and `maestro-check.yaml` (local Maestro lifecycle and direct adb tests, see adb.md), `adb-check.py` (the adb device as a tool's on-device server uses it, and `logcat -v long -v epoch` and `-B` as Android Studio and liblog read them, see "adb device"), `perfetto-check.py` (Perfetto tracing: `--trace`/`--trace-samples`, control `trace start`/`stop`, `adb shell perfetto` and `atrace`, validating emitted `.perfetto-trace` protobuf packets, slices, counters and callstack samples; in `ci-smoke.sh` app leg), `adb-emu-check.py` (`--adb emulator`: listed as `emulator-N`, `adb emu ping|avd|status|kill`, a wrong console token refused, the exit line; Mac, by hand; issue 879), `avd-check.py` (`apksim avd`, issue 878: install's files, Android Studio's own sdklib and EmulatorCommandBuilder and adblib console run against the AVD through `avd-studio-probe.java`, Start's command lines run as Studio runs them, Stop by `adb emu kill` and by SIGTERM, a second AVD, FATAL lines, a stale lock, Studio's Wipe Data, uninstall; all in a scratch HOME and SDK clone with a private adb server, and it fails if the real SDK or `~/.android/avd` changed; Mac, by hand), `video-check.py` (recorded
   video over `--control`: selftest on the H.264 fixture clip, `apksim://video`, no HEVC decoder listed; `--hevc` for an
   image built with it: the HEVC clip and the Settings clip; CI runs it in both Linux
@@ -265,7 +266,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   provider's constructor that fails the second time failing the run),
   `replaced-class-check.sh` (the same places: `testapks/replaced-class-fixture`, the framework's subclasses of classes whose
   shadow apksim replaces, GLSurfaceView with and without `--gles on`, an app's own EGL code at
-  `--max-fps 10`, and a test run; robolectric-overrides.md "Replaced shadows"),
+  `--max-fps 10`, what a SurfaceView's callbacks hear and when, and a test run; robolectric-overrides.md "Replaced shadows"),
   `api-refs.py` (which framework classes, methods and fields apksim.jar uses that another level's android-all jar lacks,
   and which shadow methods stop binding there; docs/api-levels.md),
   `stub-census.sh` (`stub-census.java`; CI's quick checks: `docs/stub-census.tsv`, every native method of the
@@ -586,7 +587,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `mac-native` by head SHA and attempt (`MAC_STARTUP_GATE_<sha>_<run>_<attempt>` or
   `MAC_NATIVE_<sha>_<run>_<attempt>`, docs/startup-gate.md). This takes precedence over the usual runner.
   `mac-native` (by default on `macos-15`; after `build`, for its APKs; on pull requests only when `native/`,
-  the loader's or `/proc`'s Java, the fixture libraries or their tests change, always on `main`; not required): `setup.sh --no-train`
+  the Java of the loader, `/proc` or file descriptors (`loader_re` in ci.yml lists the classes), the fixture libraries or their tests
+  change, always on `main`; not required): `setup.sh --no-train`
   with no SDK in sight, as release.yml's `package` job builds, then `native-loader-check.sh`. Its first runs here found
   the timerfd race native.md describes.
 
@@ -614,6 +616,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   to be let start, a change of who may write); `gh workflow run outside-approval.yml` does not wait for that. A bot's pull request counts as outside. Two
   open pull requests with the same head commit share one status, which waits while either does. Not covered:
   whoever is on the ruleset's bypass list can still merge without it.
+  `.github/workflows/visual-diff.yml` restores the Gradle cache of `ci.yml`'s `build` job (`GRADLE_BUILD_ACTION_CACHE_KEY_JOB`).
+  Its pull request runs may not save a cache, so without that they took the newest of any job, mostly one without
+  Robolectric or the test app's libraries. On 21 December 2026 (200 jobs) 8 failed on Maven Central's HTTP 429, none of
+  the 12 that had `build`'s; fetching the libraries took those 5-11 s, and 26-284 s with the `linux` and `apks` jobs'
+  caches. A changed version is still fetched.
   `.github/workflows/corpus.yml` (docs/corpus.md "The baseline"): nightly and by hand, `linux-build` (no test app),
   `corpus.py --selftest`, then `corpus.py` over `scripts/corpus.json`, red for a finding `corpus-baseline.json` lacks;
   beside it `mac-imports`, the imports alone against the Mac's shim. The `launch` job (weekly, on main catalog pushes and by hand): the image

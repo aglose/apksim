@@ -23,13 +23,37 @@ import org.robolectric.util.ReflectionHelpers;
 public class ShadowSimInputManagerGlobal extends ShadowInputManagerGlobal {
   public static final int TOUCHSCREEN_ID = 1;
 
+  public static final int ROTARY_ENCODER_ID = 2;
+
   @Implementation
   @Override
   protected void populateInputDevicesLocked() throws ClassNotFoundException {
     super.populateInputDevicesLocked();
     InputManagerGlobal real = ReflectionHelpers.getField(this, "realInputManager");
     SparseArray<InputDevice> devices = ReflectionHelpers.getField(real, "mInputDevices");
-    if (devices == null || devices.size() > 0) return;
+    if (devices == null) return;
+
+    // A live device switch keeps InputManagerGlobal. Reconcile the crown even if the keyboard and screen
+    // were already queried on a phone (or the watch has since been switched back to a phone).
+    if (Device.peek().watch()) {
+      if (devices.get(ROTARY_ENCODER_ID) == null) {
+        devices.put(ROTARY_ENCODER_ID, new InputDevice.Builder()
+            .setId(ROTARY_ENCODER_ID)
+            .setName("apksim-rotary-encoder")
+            .setDescriptor("apksim-rotary-encoder")
+            .setExternal(false)
+            .setSources(InputDevice.SOURCE_ROTARY_ENCODER)
+            .setKeyCharacterMap(KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD))
+            .setAssociatedDisplayId(Display.DEFAULT_DISPLAY)
+            .setEnabled(true)
+            .addMotionRange(MotionEvent.AXIS_SCROLL, InputDevice.SOURCE_ROTARY_ENCODER, -1f, 1f, 0f, 0f, 1f)
+            .build());
+      }
+    } else if (devices.get(ROTARY_ENCODER_ID) != null
+        && devices.get(ROTARY_ENCODER_ID).supportsSource(InputDevice.SOURCE_ROTARY_ENCODER)) {
+      devices.remove(ROTARY_ENCODER_ID);
+    }
+    if (devices.get(TOUCHSCREEN_ID) != null) return;
 
     int width = 822;
     int height = 1782;

@@ -422,6 +422,9 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   the peek, where a worker's message posted between the two ended the idle without the frame and a launch had no view
   root (issue 944; `RealTimeClockTest#aLaunchWaitsForItsFirstFrameWhileAWorkerAnswers`), and
   anything moving the clock past real time (idleFor, SystemClock.sleep) waits for it. Off, nothing is registered.
+  Both `uptimeMillis` and `uptimeNanos` report the same advancing uptime to workers without moving the
+  main thread's clock. Previously a worker reading nanoseconds between frames saw the last simulated tick,
+  making a React Native timer due too early (`ReactTimerTest` with `-e realtimeClock true`, issue 1055).
   The test app's suite takes 13 s with it against 5.6 s (`RealTimeClockTest`, run with `-e realtimeClock true`).
   Short waits (`waitOutBarrier`, the wait for real time after `idleFor`, `pumpFor`'s steps) sleep only up to a margin
   before their deadline and spin the rest (`RealTimeClock.waitUntil`) where the OS overshoots sleeps: macOS VM CI

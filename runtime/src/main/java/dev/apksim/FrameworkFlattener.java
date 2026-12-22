@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.HashMap;
@@ -73,6 +74,11 @@ import org.robolectric.internal.ShadowProvider;
  * (reflection, a shadow's accessor): every {@code getstatic}/{@code putstatic} in the jar that names one is redirected,
  * nothing else. Nor may it have a {@code <clinit>} of its own beside Robolectric's three instructions: one that is
  * replayed as it is ({@code ClinitFlattener}) is not redirected.
+ *
+ * <p>Last, it redirects the framework's references to JDK-internal classes ({@link #JDK_INTERNALS}) and to members
+ * libcore added to public ones ({@link #JDK_MEMBERS}) to the stand-ins in {@link JdkInternals}, and fails the build at
+ * one that is neither redirected nor accounted for in {@link #JDK_LEFT}: on the JVM such a call throws
+ * IllegalAccessError, NoClassDefFoundError or NoSuchMethodError (issue 1078).
  */
 public final class FrameworkFlattener {
   private static final int ASM = Opcodes.ASM9;
@@ -83,10 +89,93 @@ public final class FrameworkFlattener {
   private static final String FOR_TYPE_DESC = "Lorg/robolectric/util/reflector/ForType;";
   private static final String DIRECT_DESC = "Lorg/robolectric/util/reflector/Direct;";
   private static final String WITH_NAME_DESC = "Lorg/robolectric/util/reflector/WithType;";
-  private static final String VERSION = "b2-v17";
+  private static final String VERSION = "b2-v19";
   /** Classes whose static fields live in {@code X$ApksimStatics} (see the class comment). */
   private static final Set<String> STATICS_APART = Set.of("org/ccil/cowan/tagsoup/HTMLScanner");
   private static final String STATICS_SUFFIX = "$ApksimStatics";
+  /** JDK-internal classes the framework calls, and what stands in for each. */
+  private static final Map<String, String> JDK_INTERNALS = Map.of(
+      "sun/security/pkcs/PKCS7", "dev/apksim/JdkInternals$PKCS7",
+      "sun/security/pkcs/SignerInfo", "dev/apksim/JdkInternals$SignerInfo",
+      "sun/util/locale/provider/CalendarDataUtility", "dev/apksim/JdkInternals$CalendarDataUtility",
+      "sun/util/locale/LanguageTag", "dev/apksim/JdkInternals$LanguageTag",
+      "sun/misc/CompoundEnumeration", "dev/apksim/JdkInternals$CompoundEnumeration");
+  /**
+   * Members libcore added to public JDK classes, and the static method of {@link JdkInternals} that answers for each: an
+   * instance method's receiver comes first.
+   */
+  private static final Map<String, String> JDK_MEMBERS = Map.ofEntries(
+      Map.entry("java/lang/System.logI", "logI"),
+      Map.entry("java/lang/System.logW", "logW"),
+      Map.entry("java/net/DatagramSocket.getFileDescriptor$", "getFileDescriptor"),
+      Map.entry("java/net/InetAddress.getAllByNameOnNet", "getAllByNameOnNet"),
+      Map.entry("java/net/InetAddress.getByNameOnNet", "getByNameOnNet"),
+      Map.entry("java/net/InetAddress.parseNumericAddress", "parseNumericAddress"),
+      Map.entry("java/nio/ByteBuffer.setAccessible", "setAccessible"),
+      Map.entry("java/text/DateFormat.is24Hour", "is24Hour"));
+  /** The references that stay as they are: why that breaks nothing (or what it still breaks), the class, what it names. */
+  private static final String[][] JDK_LEFT = {
+      {"cleaner is shadowed", "android/system/SystemCleaner", "jdk/internal/ref/CleanerFactory"},
+      {"the system server's calls and handleBindApplication, neither made here (is24Hour reads the setting itself)",
+          "android/app/ActivityThread", "java/net/InetAddress.clearDnsCache", "java/text/DateFormat.set24HourTimePref"},
+      {"the same", "android/app/ActivityThread$ApplicationThread",
+          "java/net/InetAddress.clearDnsCache", "java/text/DateFormat.set24HourTimePref"},
+      {"after NetworkUtils.bindProcessToNetwork succeeds, a native that answers false here",
+          "android/net/ConnectivityManager", "java/net/InetAddress.clearDnsCache"},
+      {"HIDL services', of which there are none", "android/os/HidlMemoryUtil", "java/nio/DirectByteBuffer.<init>"},
+      {"map is shadowed", "android/os/SharedMemory", "java/nio/DirectByteBuffer.<init>"},
+      {"CryptoObject.getOpId, which asks, is shadowed", "android/security/keystore2/AndroidKeyStoreProvider",
+          "java/security/Signature.getCurrentSpi", "javax/crypto/Cipher.getCurrentSpi",
+          "javax/crypto/KeyAgreement.getCurrentSpi", "javax/crypto/Mac.getCurrentSpi"},
+      {"still fails: PackageManager.getVerifiedSigningInfo of a file; the package manager answers signatures without it",
+          "android/util/apk/MemoryMappedFileDataSource", "java/nio/DirectByteBuffer.<init>"},
+      {"its native methods find no entries, so no entry gets this far",
+          "android/util/jar/StrictJarFile", "java/util/zip/ZipEntry.getDataOffset"},
+      {"StrictJarFile's native methods find no entries, so no signature file gets this far", "android/util/jar/StrictJarVerifier",
+          "sun/security/jca/Providers", "sun/security/pkcs/PKCS7", "sun/security/pkcs/SignerInfo"},
+      {"libcore's charsets; the JDK's are the ones here",
+          "com/android/icu/charset/CharsetEncoderICU", "java/nio/charset/CharsetEncoder.<init>"},
+      {"the zygote's", "com/android/internal/os/ZygoteInit", "java/security/Provider.warmUpServiceProvision"},
+      {"the zygote's", "com/android/internal/os/ZygoteServer", "java/io/FileDescriptor.getInt$"},
+      {"the zygote's", "dalvik/system/ZygoteHooks", "java/io/FileDescriptor.cloneForFork", "java/lang/Daemons",
+          "java/lang/Math.setRandomSeedInternal", "java/util/Locale.cleanCache", "sun/util/locale/BaseLocale"},
+      {"asked by Conscrypt's native-backed sockets, keys and certificates; TLS and X.509 are the JDK's",
+          "com/android/org/conscrypt/Platform", "java/net/Socket.getFileDescriptor$",
+          "java/security/spec/ECParameterSpec.getCurveName", "java/security/spec/ECParameterSpec.setCurveName",
+          "sun/security/x509/AlgorithmId"},
+      {"ART's method handle transformers; MethodHandle is the JDK's",
+          "dalvik/system/EmulatedStackFrame", "java/lang/invoke/MethodType.ptypes", "java/lang/invoke/MethodType.rtype"},
+      {"the same", "dalvik/system/EmulatedStackFrame$Range", "java/lang/invoke/MethodType.ptypes"},
+      {"the same", "dalvik/system/EmulatedStackFrame$StackFrameAccessor",
+          "java/lang/invoke/MethodType.ptypes", "java/lang/invoke/MethodType.rtype", "sun/invoke/util/Wrapper"},
+      {"RuntimeInit's, as a process starts", "dalvik/system/RuntimeHooks", "java/lang/Thread.setUncaughtExceptionPreHandler"},
+      {"Process.setThreadPriority, which asks, is shadowed; nothing in the framework calls the others",
+          "dalvik/system/VMRuntime", "java/lang/Thread.getPosixNicenessInternal",
+          "java/lang/Thread.setPosixNicenessInternal", "java/lang/ref/FinalizerReference"},
+      {"ART's virtual threads; Thread is the JDK's", "dalvik/system/VirtualThreadContext",
+          "java/lang/Thread.acquireThinLockId", "java/lang/Thread.releaseThinLockId", "jdk/internal/misc/Unsafe"},
+      {"still fails, before it gets here: the names come from a native method there is none of (TimeZoneNamesNative)",
+          "libcore/icu/TimeZoneNames$ZoneStringsCache", "java/util/TimeZone.createGmtOffsetString"},
+      {"close is shadowed", "libcore/io/BlockGuardOs", "java/io/FileDescriptor.isSocket$"},
+      {"acquireRawFd (Descriptors) and setFdOwner are shadowed", "libcore/io/IoUtils",
+          "java/io/FileDescriptor.getOwnerId$", "java/io/FileDescriptor.setOwnerId$"},
+      {"shadowed (DexLoading)", "libcore/io/ClassPathURLStreamHandler",
+          "java/util/jar/JarFile.<init>", "sun/net/www/ParseUtil", "sun/net/www/protocol/jar/Handler"},
+      {"libcore's sockets; the JDK's are the ones here", "libcore/io/IoBridge", "java/net/BindException.<init>",
+          "java/net/ConnectException.<init>", "java/net/DatagramPacket.setReceivedLength",
+          "java/net/InetSocketAddress.<init>", "java/net/PortUnreachableException.<init>"},
+      {"libcore's Class asks; the JDK's is the one here",
+          "libcore/reflect/RecordComponents", "java/lang/Class.getRecordAnnotationElement"},
+      {"nothing in the framework uses this format, gone from the JDK",
+          "org/apache/commons/compress/compressors/pack200/Pack200CompressorInputStream",
+          "java/util/jar/Pack200", "java/util/jar/Pack200$Unpacker"},
+      {"the same", "org/apache/commons/compress/compressors/pack200/Pack200CompressorOutputStream",
+          "java/util/jar/Pack200", "java/util/jar/Pack200$Packer"},
+      {"the same", "org/apache/commons/compress/compressors/pack200/Pack200Utils",
+          "java/util/jar/Pack200", "java/util/jar/Pack200$Packer", "java/util/jar/Pack200$Unpacker"},
+  };
+  /** Classes of the system server, which apksim does not run: left as they are. */
+  private static final String SYSTEM_SERVER = "com/android/server/";
   /** Sentinel set meaning every method of a shadowed target class must stay untouched. */
   private static final Set<String> OPAQUE = Set.of("<OPAQUE>");
 
@@ -479,6 +568,15 @@ public final class FrameworkFlattener {
     MessageDigest md = MessageDigest.getInstance("SHA-256");
     md.update(VERSION.getBytes(StandardCharsets.UTF_8));
     md.update(new TreeSet<>(STATICS_APART).toString().getBytes(StandardCharsets.UTF_8));
+    md.update(new TreeMap<>(JDK_INTERNALS).toString().getBytes(StandardCharsets.UTF_8));
+    md.update(new TreeMap<>(JDK_MEMBERS).toString().getBytes(StandardCharsets.UTF_8));
+    md.update(Arrays.deepToString(JDK_LEFT).getBytes(StandardCharsets.UTF_8));
+    // The stand-ins' members are checked against the framework's calls while it is rewritten.
+    for (Class<?> c : standIns()) {
+      try (InputStream in = c.getResourceAsStream(c.getName().substring(c.getPackageName().length() + 1) + ".class")) {
+        md.update(in.readAllBytes());
+      }
+    }
     md.update(frameworkJar.getFileName().toString().getBytes(StandardCharsets.UTF_8));
     md.update(Long.toString(Files.size(frameworkJar)).getBytes(StandardCharsets.UTF_8));
     md.update(Long.toString(Files.getLastModifiedTime(frameworkJar).toMillis()).getBytes(StandardCharsets.UTF_8));
@@ -625,6 +723,7 @@ public final class FrameworkFlattener {
 
       // Pass 2: rewrite classes in parallel into per-slice buffers, then stream sequentially to outJar.
       Stats stats = new Stats();
+      JdkInternalRefs internals = new JdkInternalRefs();
       record RewrittenEntry(String name, byte[] bytes) {}
       List<Future<List<RewrittenEntry>>> pass2 = new ArrayList<>();
       for (int i = 0; i < classEntries.size(); i += chunk) {
@@ -643,6 +742,7 @@ public final class FrameworkFlattener {
               } else if (name.equals("android/graphics/Typeface.class")) {
                 rewritten = rewriteTypeface(rewritten);
               }
+              rewritten = internals.redirect(rewritten);
               out.add(new RewrittenEntry(name, rewritten));
               String cls = name.substring(0, name.length() - ".class".length());
               if (STATICS_APART.contains(cls)) {
@@ -655,6 +755,9 @@ public final class FrameworkFlattener {
           return out;
         }));
       }
+
+      for (Future<?> f : pass2) f.get();
+      internals.check();
 
       Files.createDirectories(outJar.getParent());
       Path tmp = outJar.resolveSibling(outJar.getFileName() + ".new");
@@ -721,6 +824,208 @@ public final class FrameworkFlattener {
       cur = next;
     }
     return guard >= 128;
+  }
+
+  /** {@link JdkInternals} and its nested classes, in a fixed order. */
+  private static List<Class<?>> standIns() {
+    List<Class<?>> all = new ArrayList<>(List.of(JdkInternals.class.getDeclaredClasses()));
+    all.add(JdkInternals.class);
+    all.sort(java.util.Comparator.comparing(Class::getName));
+    return all;
+  }
+
+  /**
+   * The framework's references to JDK classes and members that no code outside java.base can link to: in a package its
+   * module does not export, not public, or not in the JDK at all. Those with a stand-in are redirected; the rest must be
+   * accounted for.
+   */
+  private static final class JdkInternalRefs {
+    private static final String STAND_INS = "dev/apksim/JdkInternals";
+    private final Map<String, Module> modules = new HashMap<>();
+    private final Map<String, java.util.Optional<Class<?>>> classes = new ConcurrentHashMap<>();
+    private final Set<String> faults = Collections.synchronizedSet(new TreeSet<>());
+    private final Set<String> left = new HashSet<>();
+    private final Set<String> leftSeen = ConcurrentHashMap.newKeySet();
+
+    JdkInternalRefs() {
+      for (Module m : ModuleLayer.boot().modules()) for (String p : m.getPackages()) modules.put(p, m);
+      for (String[] row : JDK_LEFT) for (int i = 2; i < row.length; i++) left.add(row[1] + " uses " + row[i]);
+    }
+
+    byte[] redirect(byte[] bytes) {
+      ClassReader cr = new ClassReader(bytes);
+      String cls = cr.getClassName();
+      int nested = cls.indexOf('$');
+      // The JDK's own copy is the one loaded.
+      if (cls.startsWith("java/") || jdkClass(nested < 0 ? cls : cls.substring(0, nested)) != null) return bytes;
+      if (cls.startsWith(SYSTEM_SERVER)) return bytes;
+      Map<String, String> redirected = new HashMap<>();
+      boolean members = false;
+      char[] buf = new char[cr.getMaxStringLength()];
+      for (int i = 1; i < cr.getItemCount(); i++) {
+        int item = cr.getItem(i);
+        if (item == 0) continue;
+        int tag = cr.readByte(item - 1);
+        if (tag == 7 /* CONSTANT_Class */) {
+          String name = cr.readUTF8(item, buf);
+          if (name.startsWith("[")) {
+            Type element = Type.getObjectType(name).getElementType();
+            if (element.getSort() != Type.OBJECT) continue;
+            name = element.getInternalName();
+          }
+          if (!isInternal(name)) continue;
+          if (JDK_INTERNALS.containsKey(name) && !left.contains(cls + " uses " + name)) {
+            redirected.put(name, JDK_INTERNALS.get(name));
+          } else {
+            leave(cls, name);
+          }
+        } else if (tag >= 9 && tag <= 11 /* Fieldref, Methodref, InterfaceMethodref */) {
+          int nameAndType = cr.getItem(cr.readUnsignedShort(item + 2));
+          members |= isMissing(cr.readClass(item, buf), cr.readUTF8(nameAndType, buf), cr.readUTF8(nameAndType + 2, buf));
+        }
+      }
+      // A constant alone may be left over from a call the instrumentor or this class replaced: the code decides.
+      if (redirected.isEmpty() && !members) return bytes;
+      ClassWriter cw = new ClassWriter(0);
+      cr.accept(new org.objectweb.asm.commons.ClassRemapper(new ClassVisitor(ASM, cw) {
+        @Override
+        public MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] exceptions) {
+          return new MethodVisitor(ASM, super.visitMethod(access, name, desc, sig, exceptions)) {
+            @Override
+            public void visitMethodInsn(int op, String owner, String mName, String mDesc, boolean itf) {
+              if (redirected.containsValue(owner) && !hasMethod(owner, mName, mDesc)) {
+                faults.add(cls + " calls " + owner + "." + mName + mDesc + ", which is not there");
+              }
+              // The instrumentor gives every class a constructor without arguments, which nothing calls.
+              boolean instrumentors = mName.equals("<init>") && mDesc.equals("()V") && owner.equals(cr.getSuperName());
+              if (!instrumentors && isMissing(owner, mName, mDesc)) {
+                String self = op == Opcodes.INVOKESTATIC ? "" : "L" + owner + ";";
+                if (answer(owner, mName, "(" + self + mDesc.substring(1))) return;
+              }
+              super.visitMethodInsn(op, owner, mName, mDesc, itf);
+            }
+
+            @Override
+            public void visitFieldInsn(int op, String owner, String fName, String fDesc) {
+              if (redirected.containsValue(owner)) faults.add(cls + " reads the field " + owner + "." + fName);
+              if (isMissing(owner, fName, fDesc)) {
+                if (op != Opcodes.GETSTATIC) leave(cls, owner + "." + fName);
+                else if (answer(owner, fName, "()" + fDesc)) return;
+              }
+              super.visitFieldInsn(op, owner, fName, fDesc);
+            }
+
+            @Override
+            public void visitInvokeDynamicInsn(String iName, String iDesc, Handle bsm, Object... args) {
+              for (Object a : args) {
+                if (a instanceof Handle h && isMissing(h.getOwner(), h.getName(), h.getDesc())) {
+                  leave(cls, h.getOwner() + "." + h.getName());  // a method reference: not redirected
+                }
+              }
+              super.visitInvokeDynamicInsn(iName, iDesc, bsm, args);
+            }
+
+            /** Calls the member's stand-in, if it has one. */
+            private boolean answer(String owner, String member, String standInDesc) {
+              String target = owner + "." + member;
+              String standIn = JDK_MEMBERS.get(target);
+              if (standIn == null) {
+                leave(cls, target);
+                return false;
+              }
+              if (!hasMethod(STAND_INS, standIn, standInDesc)) {
+                faults.add(cls + " uses " + target + ", whose stand-in JdkInternals." + standIn + standInDesc + " is not there");
+              }
+              super.visitMethodInsn(Opcodes.INVOKESTATIC, STAND_INS, standIn, standInDesc, false);
+              return true;
+            }
+          };
+        }
+      }, new org.objectweb.asm.commons.SimpleRemapper(ASM, redirected)), 0);
+      return cw.toByteArray();
+    }
+
+    private void leave(String cls, String target) {
+      String ref = cls + " uses " + target;
+      if (left.contains(ref)) leftSeen.add(ref);
+      else faults.add(ref);
+    }
+
+    /** The JDK's class of that name, or null. */
+    private Class<?> jdkClass(String name) {
+      return classes.computeIfAbsent(name, n -> {
+        try {
+          return java.util.Optional.of(Class.forName(n.replace('/', '.'), false, ClassLoader.getPlatformClassLoader()));
+        } catch (ClassNotFoundException | LinkageError e) {
+          return java.util.Optional.empty();
+        }
+      }).orElse(null);
+    }
+
+    private boolean isInternal(String name) {
+      if (JDK_INTERNALS.containsKey(name)) return true;
+      int slash = name.lastIndexOf('/');
+      if (slash < 0) return false;
+      String pkg = name.substring(0, slash).replace('/', '.');
+      Module m = modules.get(pkg);
+      if (m != null && !m.isExported(pkg)) return true;
+      return (name.startsWith("java/") || name.startsWith("sun/") || name.startsWith("jdk/")) && jdkClass(name) == null;
+    }
+
+    /** Whether {@code owner} is one of the JDK's exported classes, without that member for others to use. */
+    private boolean isMissing(String owner, String name, String desc) {
+      if (!owner.startsWith("java/") && !owner.startsWith("javax/")) return false;
+      Class<?> c = jdkClass(owner);
+      if (c == null || isInternal(owner)) return false;  // counted as a class, or not the JDK's
+      return desc.startsWith("(") ? !hasMethod(c, name, desc) : !hasField(c, name, desc);
+    }
+
+    private static boolean usable(int modifiers) {
+      return (modifiers & (Opcodes.ACC_PUBLIC | Opcodes.ACC_PROTECTED)) != 0;
+    }
+
+    private static boolean hasMethod(Class<?> c, String name, String desc) {
+      if (name.equals("<init>")) {
+        for (var k : c.getDeclaredConstructors()) {
+          if (usable(k.getModifiers()) && Type.getConstructorDescriptor(k).equals(desc)) return true;
+        }
+        return false;
+      }
+      for (Class<?> s = c; s != null; s = s.getSuperclass()) {
+        for (var m : s.getDeclaredMethods()) {
+          if (!m.getName().equals(name) || !usable(m.getModifiers())) continue;
+          // MethodHandle and VarHandle's take any arguments.
+          if (Type.getMethodDescriptor(m).equals(desc) || m.isVarArgs() && s.getPackageName().equals("java.lang.invoke")) return true;
+        }
+        for (Class<?> i : s.getInterfaces()) if (hasMethod(i, name, desc)) return true;
+      }
+      return c.isInterface() && hasMethod(Object.class, name, desc);
+    }
+
+    private static boolean hasField(Class<?> c, String name, String desc) {
+      for (Class<?> s = c; s != null; s = s.getSuperclass()) {
+        for (var f : s.getDeclaredFields()) {
+          if (f.getName().equals(name) && usable(f.getModifiers()) && Type.getDescriptor(f.getType()).equals(desc)) return true;
+        }
+        for (Class<?> i : s.getInterfaces()) if (hasField(i, name, desc)) return true;
+      }
+      return false;
+    }
+
+    private static boolean hasMethod(String standIn, String name, String desc) {
+      try {
+        return hasMethod(Class.forName(standIn.replace('/', '.'), false, FrameworkFlattener.class.getClassLoader()), name, desc);
+      } catch (ClassNotFoundException e) {
+        return false;
+      }
+    }
+
+    void check() {
+      for (String ref : left) if (!leftSeen.contains(ref)) faults.add(ref + ": not any more (JDK_LEFT)");
+      if (faults.isEmpty()) return;
+      throw new IllegalStateException("FrameworkFlattener: JDK classes and members the framework cannot reach on a JVM; give"
+          + " each a stand-in (JDK_INTERNALS, JDK_MEMBERS, JdkInternals) or a reason (JDK_LEFT):\n  " + String.join("\n  ", faults));
+    }
   }
 
   /** The class that holds {@code cls}'s moved static fields: public, no initializer, every field public and not final. */

@@ -269,6 +269,16 @@ CameraX's SurfaceRequest refused the preview ("invalid surface"): `video.ShadowS
 no native code sees (every native Surface method answers for it), and answers for SurfaceNatives' JNI methods Robolectric's
 runtime lacks (isValid, release threw UnsatisfiedLinkError for an ImageReader's Surface). And `ShadowSimSurfaceView`'s
 holder honours setFixedSize in surfaceChanged (PreviewView waits there for the camera's resolution).
+When a SurfaceView's callbacks are told (running instances; issue 1079): from an OnPreDrawListener, as SurfaceView's own,
+so in the traversal, after the layout, before the draw and before any message the frame posted. They were told in `draw()`
+and by the message `addCallback` posts: once windows were recorded in their traversals, both told a callback added
+before the view was attached, and an app whose surfaceCreated starts its thread crashed. `tell` keeps what each callback has
+heard: surfaceCreated once for a surface, surfaceChanged once for a size, whether it was added before the view was
+attached, later (then from a posted message, never inside `addCallback`; a device never tells it), inside another's
+surfaceCreated, or twice. A view first laid out in the window's draw gets its surface in the next traversal. Hidden views get
+none until they are shown. Not done: a device destroys the surface of a hidden view or a stopped activity's window, and here it stays until the
+view leaves its window; a callback removed before that or while hidden, and added again, hears of it again, as it would there.
+`replaced-class-check.sh` (SurfaceActivity). A TextureView's listener is told in `draw()`, as on a device.
 `camera pattern|image PATH|off` and Features > Camera (Image File... opens the file panel) switch the source; `camera`
 alone reports it. In test runs it is reachable through `executeShellCommand("apksim camera ...")` until the next setup.
 serve accepts `--camera off|fake` as an app option and `camera pattern|off` from a tab. Not done: the Mac's webcam, a
