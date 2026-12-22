@@ -671,6 +671,7 @@ public class SimRunner extends RobolectricTestRunner {
       {"com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$NamedTrack", "dev.apksim.trace.ShadowSimPerfettoTrace$ShadowNamedTrack", "0"},
       {"com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$CounterTrack", "dev.apksim.trace.ShadowSimPerfettoTrace$ShadowCounterTrack", "0"},
       {"com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Flow", "dev.apksim.trace.ShadowSimPerfettoTrace$ShadowFlow", "0"},
+      {"android.view.WindowManagerGlobal", "dev.apksim.ShadowSimWindowManagerGlobal", "0"},
       {"android.view.WindowManagerImpl", "dev.apksim.ShadowSimWindowManagerImpl", "0"},
       {"android.graphics.RenderNode", "dev.apksim.gpu.ShadowGpuRenderNode", "1"},
       {"android.graphics.RenderEffect", "dev.apksim.gpu.ShadowGpuRenderEffect", "1"},

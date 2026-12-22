@@ -1587,21 +1587,38 @@ public class Host {
     // Only those hidden here are shown again: a dialog the app hid (Dialog.hide) stays hidden.
     for (View r : rootViews()) {
       if (r == decor || TestActivities.activityOf(r) != a) continue;
-      if (!visible && r.getVisibility() == View.VISIBLE) {
-        r.setVisibility(View.INVISIBLE);
-        touchable(r, false);
-        HIDDEN_WITH_ACTIVITY.add(r);
-      } else if (visible && HIDDEN_WITH_ACTIVITY.remove(r) && r.getVisibility() == View.INVISIBLE) {
-        r.setVisibility(View.VISIBLE);
-        touchable(r, true);
+      // A secondary window can have its own looper. Queue both hide and restore there, in order,
+      // and ignore delayed work if the view has since detached or acquired a different root.
+      // Before the first traversal View.getHandler() can still be null despite an assigned parent.
+      if (!(r.getParent() instanceof ViewRootImpl root)) continue;
+      android.os.Handler owner = org.robolectric.util.ReflectionHelpers.getField(root, "mHandler");
+      if (owner != null && owner.getLooper() != Looper.myLooper()) {
+        owner.post(() -> {
+          if (r.getParent() == root) setChildWindowVisible(r, visible);
+        });
+      } else {
+        setChildWindowVisible(r, visible);
       }
     }
   }
 
+  private static void setChildWindowVisible(View r, boolean visible) {
+    if (!visible && r.getVisibility() == View.VISIBLE) {
+      r.setVisibility(View.INVISIBLE);
+      touchable(r, false);
+      HIDDEN_WITH_ACTIVITY.add(r);
+    } else if (visible && HIDDEN_WITH_ACTIVITY.remove(r) && r.getVisibility() == View.INVISIBLE) {
+      r.setVisibility(View.VISIBLE);
+      touchable(r, true);
+    }
+  }
+
   /** Dialog and popup windows hidden with their stopped activity, to show again with it. */
-  private static final java.util.Set<View> HIDDEN_WITH_ACTIVITY = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+  private static final java.util.Set<View> HIDDEN_WITH_ACTIVITY =
+      java.util.Collections.synchronizedSet(java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
   /** Windows this class made untouchable, so that only its own flag is taken off again. */
-  private static final java.util.Set<View> MADE_UNTOUCHABLE = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+  private static final java.util.Set<View> MADE_UNTOUCHABLE =
+      java.util.Collections.synchronizedSet(java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
 
   /**
    * A hidden window takes no touches. Host's dispatch skips invisible windows itself; Robolectric's UiAutomation
@@ -1999,11 +2016,30 @@ public class Host {
       android.content.Context ctx = v.getContext();
       while (ctx instanceof android.content.ContextWrapper w && ctx != activity) ctx = w.getBaseContext();
       if (ctx != activity) continue;
-      try {
-        wmg.removeView(v, true);
-      } catch (IllegalArgumentException e) {
-        // already gone (its parent's removal took it)
-      }
+      removeActivityWindow(wmg, v);
+    }
+  }
+
+  static void removeActivityWindow(WindowManagerGlobal wmg, View view) {
+    // View.getHandler() is null until the first traversal, even for a registered window.
+    if (!(view.getParent() instanceof ViewRootImpl root)) return;
+    android.os.Handler owner = org.robolectric.util.ReflectionHelpers.getField(root, "mHandler");
+    if (!owner.getLooper().isCurrentThread()) {
+      // A secondary root can be behind a traversal barrier with no more vsyncs. A synchronous
+      // MSG_DIE would stay there. Run removal on the owner without blocking the activity thread.
+      android.os.Handler.createAsync(owner.getLooper()).post(() -> {
+        if (view.getParent() == root) removeWindowNow(wmg, view);
+      });
+      return;
+    }
+    removeWindowNow(wmg, view);
+  }
+
+  private static void removeWindowNow(WindowManagerGlobal wmg, View view) {
+    try {
+      wmg.removeView(view, true);
+    } catch (IllegalArgumentException e) {
+      // already gone (its parent's removal took it)
     }
   }
 

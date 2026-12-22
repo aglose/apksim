@@ -659,7 +659,7 @@ public final class TestActivities {
     boolean shown = !Host.isStopped(a);
     if (a.isResumed()) c.pause();
     if (!(boolean) ReflectionHelpers.getField(a, "mStopped")) c.stop();
-    c.destroy();
+    Host.destroyActivity(c);
     // The new top is resumed, and what a see-through chain from it shows is paused and visible again (stopped ones
     // with their windows shown, Host.arrange); nothing is stopped here.
     if (shown) Host.arrange(controllers(withWindows()), false, true);
@@ -827,13 +827,12 @@ public final class TestActivities {
       }
     }
     if (left.isEmpty()) return;  // nothing was torn down: the queue stays as the test left it, as before
-    android.view.WindowManager wm = (android.view.WindowManager)
-        RuntimeEnvironment.getApplication().getSystemService(Context.WINDOW_SERVICE);
-    List<View> roots = ReflectionHelpers.getField(android.view.WindowManagerGlobal.getInstance(), "mViews");
+    android.view.WindowManagerGlobal wm = android.view.WindowManagerGlobal.getInstance();
+    List<View> roots = ReflectionHelpers.getField(wm, "mViews");
     for (View root : new ArrayList<>(roots)) {
       try {
         Activity owner = activityOf(root);
-        if (owner != null && left.contains(owner)) wm.removeViewImmediate(root);
+        if (owner != null && left.contains(owner)) Host.removeActivityWindow(wm, root);
       } catch (Throwable e) {
         System.err.println("[apksim] removing a window left open by the test: " + e);
       }
@@ -1569,7 +1568,7 @@ public final class TestActivities {
       try {
         if (old.isResumed()) c.pause();
         if (!(boolean) ReflectionHelpers.getField(old, "mStopped")) c.stop();
-        c.destroy();
+        Host.destroyActivity(c);
       } catch (RuntimeException e) {
         System.err.println("[apksim] clearing " + old.getClass().getName() + ": " + e);
       }

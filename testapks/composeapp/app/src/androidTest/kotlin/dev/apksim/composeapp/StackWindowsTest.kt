@@ -139,6 +139,61 @@ class StackWindowsTest {
     }
   }
 
+  @Test
+  fun secondaryWindowFollowsActivityOnItsOwnLooper() {
+    assumeTrue(InstrumentationRegistry.getArguments().getString("startActivities") == "true")
+    ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+      val thread = android.os.HandlerThread("secondary-window").apply { start() }
+      val owner = android.os.Handler(thread.looper)
+      lateinit var activity: MainActivity
+      scenario.onActivity { activity = it }
+      fun onOwner(block: () -> Unit) {
+        val task = java.util.concurrent.FutureTask<Unit> { block() }
+        owner.post(task)
+        task.get(5, java.util.concurrent.TimeUnit.SECONDS)
+      }
+      var view: android.view.View? = null
+      try {
+        onOwner {
+          val label = android.widget.TextView(activity)
+          label.text = "Secondary window"
+          activity.windowManager.addView(label, android.view.WindowManager.LayoutParams(
+            200, 100, android.view.WindowManager.LayoutParams.TYPE_APPLICATION,
+            android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, android.graphics.PixelFormat.TRANSLUCENT))
+          view = label
+        }
+        scenario.onActivity { it.startActivity(Intent(it, SecondActivity::class.java)) }
+        assertNotNull(device.wait(Until.findObject(By.text("Stack 1: 0 taps")), 5_000))
+        onOwner { assertEquals(android.view.View.INVISIBLE, view!!.visibility) }
+        // A secondary looper may be waiting for the main thread to finish restarting the activity.
+        // Bound that wait so a regression fails the test without hanging the suite.
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val timedOut = java.util.concurrent.atomic.AtomicBoolean()
+        if (android.os.Build.FINGERPRINT == "robolectric") {
+          owner.post { if (!gate.await(3, java.util.concurrent.TimeUnit.SECONDS)) timedOut.set(true) }
+        }
+        try {
+          device.findObject(By.text(Pattern.compile("finish", Pattern.CASE_INSENSITIVE))).click()
+          assertNotNull(device.wait(Until.findObject(By.text("FAB clicks: 0")), 5_000))
+        } finally {
+          gate.countDown()
+        }
+        onOwner {
+          assertFalse("restart waited for the secondary looper", timedOut.get())
+          assertEquals(android.view.View.VISIBLE, view!!.visibility)
+        }
+        // Leave the secondary window attached when the activity finishes. The owner must detach
+        // it, even though the activity is destroyed on the main thread.
+        scenario.onActivity { it.finish() }
+        instrumentation.waitForIdleSync()
+        onOwner { assertFalse("secondary window survived finish", view!!.isAttachedToWindow) }
+      } finally {
+        onOwner { view?.takeIf { it.isAttachedToWindow }?.let { activity.windowManager.removeViewImmediate(it) } }
+        thread.quitSafely()
+      }
+    }
+  }
+
   /** Whether the scenario's activity has its window shown (not hidden as a stopped activity's is). */
   private fun shown(scenario: ActivityScenario<*>): Boolean {
     var shown = false
