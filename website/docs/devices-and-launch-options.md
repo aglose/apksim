@@ -59,6 +59,8 @@ same names, with each phone's punch-hole camera reported to the app as its displ
     `InputDevice` and read its `AXIS_SCROLL` range. Use `rotary 1 4 30` for four turns at least 30 ms apart
     (default interval 20 ms).
 - **Ambient mode:** `ambient on|off` (`ambient on burnin lowbit` for a display that asks for burn-in protection or low-bit drawing) enters it through a stand-in `com.google.android.wearable` library and Wear Compose's `rememberAmbientModeManager()`.
+- **Health Services:** `MeasureClient` works, and measures the heart rate that `sensor heart-rate 72` sets
+    (`off`: no reading). `ExerciseClient` and `PassiveMonitoringClient` are not there yet.
 - **Shape:** On round watches, `shot watch.png` and first-frame `--shot watch.png` save a PNG with transparent
     corners, using the same circle as `serve`. Use `shot --raw watch.png` to keep the full rectangular frame
     for existing screenshot baselines. The Mac window stays square.
