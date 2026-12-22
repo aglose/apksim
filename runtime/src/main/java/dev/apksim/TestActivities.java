@@ -1609,6 +1609,9 @@ public final class TestActivities {
         if (Boolean.getBoolean("apksim.experimental.gmsLocation")) {
           SimRunner.installExperimentalPilot("dev.apksim.FusedLocationPilot", app);
         }
+        if (Boolean.getBoolean("apksim.experimental.gmsWearable")) {
+          SimRunner.installExperimentalPilot("dev.apksim.WearablePilot", app);
+        }
         try {
           InstallState.beforeApplicationOnCreate(app);
         } catch (Throwable crash) {

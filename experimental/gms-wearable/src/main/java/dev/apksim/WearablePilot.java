@@ -117,28 +117,30 @@ public final class WearablePilot {
   private final Map<String, PrintWriter> nodeWriters = Collections.synchronizedMap(new LinkedHashMap<>());
   private volatile PrintWriter peerOut;
   private volatile ServerSocketChannel brokerServer;
+  private final CopyOnWriteArrayList<SocketChannel> openChannels = new CopyOnWriteArrayList<>();
   private volatile Path ownedUnixSocket;
   private volatile boolean running;
   private final java.util.concurrent.atomic.AtomicBoolean shutdownDone =
       new java.util.concurrent.atomic.AtomicBoolean();
   private volatile WearableBinder binder;
+  /** The process has one. */
+  private static volatile WearablePilot current;
 
   private WearablePilot(String nodeId, String nodeDisplayName) {
     this.nodeId = nodeId;
     this.nodeDisplayName = nodeDisplayName;
   }
 
+  /**
+   * Registers the service. Called before the app's content providers and {@code Application.onCreate} (as Play services
+   * is there before any app on a device), once per launch and, under {@code --instrument}, before every test. A run's
+   * tests share one service, as they do on a device: the client in the app keeps its connection from test to test.
+   */
   public static void install(Application app) {
-    String peerSpec = System.getProperty("apksim.experimental.wearablePeer", "").trim();
-    boolean isListen = peerSpec.startsWith("listen:");
-    boolean isConnect = peerSpec.startsWith("connect:");
-    String defaultId = isListen ? "phone-1" : (isConnect ? "watch-1" : "local-1");
-    String id = System.getProperty("apksim.experimental.wearableNodeId", defaultId);
-    if (id == null || id.isBlank() || id.chars().anyMatch(Character::isWhitespace)) {
-      throw new IllegalArgumentException(
-          "apksim.experimental.wearableNodeId must be non-empty and contain no whitespace: " + id);
-    }
-    WearablePilot pilot = new WearablePilot(id, id);
+    WearablePilot pilot = current;
+    boolean first = pilot == null;
+    if (first) current = pilot = create(app);
+    WearablePilot installed = pilot;
 
     PackageInfo gmsPkg = syntheticPackage(GMS_PACKAGE, GMS_VERSION_CODE, "24.36.35", GMS_CERTIFICATE);
     PackageInfo vendingPkg = syntheticPackage(VENDING_PACKAGE, 84000000L, "40.0.0", GMS_CERTIFICATE);
@@ -158,15 +160,32 @@ public final class WearablePilot {
     ExternalBinders.register(
         COMPONENT,
         intent -> ACTION_BIND.equals(intent.getAction()) || COMPONENT.equals(intent.getComponent()),
-        intent -> pilot.getOrCreateBinder());
+        intent -> installed.getOrCreateBinder());
 
+    if (first) {
+      Standby.onHalt(pilot::shutdown);
+      Runtime.getRuntime().addShutdownHook(new Thread(pilot::shutdown, "apksim-wearable-pilot-shutdown"));
+    }
+  }
+
+  /** The service, listening for its peers or looking for them as {@code apksim.experimental.wearablePeer} says. */
+  private static WearablePilot create(Application app) {
+    String peerSpec = System.getProperty("apksim.experimental.wearablePeer", "").trim();
+    boolean isListen = peerSpec.startsWith("listen:");
+    boolean isConnect = peerSpec.startsWith("connect:");
+    String defaultId = isListen ? "phone-1" : (isConnect ? "watch-1" : "local-1");
+    String id = System.getProperty("apksim.experimental.wearableNodeId", defaultId);
+    if (id == null || id.isBlank() || id.chars().anyMatch(Character::isWhitespace)) {
+      throw new IllegalArgumentException(
+          "apksim.experimental.wearableNodeId must be non-empty and contain no whitespace: " + id);
+    }
+    WearablePilot pilot = new WearablePilot(id, id);
     if (isListen) {
       pilot.startUnixBroker(Path.of(peerSpec.substring("listen:".length())));
     } else if (isConnect) {
       pilot.connectUnixBroker(Path.of(peerSpec.substring("connect:".length())));
     }
-    Standby.onHalt(pilot::shutdown);
-    Runtime.getRuntime().addShutdownHook(new Thread(pilot::shutdown, "apksim-wearable-pilot-shutdown"));
+    return pilot;
   }
 
   private static PackageInfo syntheticPackage(String pkg, long versionCode, String versionName, String certB64) {
@@ -276,6 +295,7 @@ public final class WearablePilot {
     if (!shutdownDone.compareAndSet(false, true)) return;
     running = false;
     closeQuietly(brokerServer);
+    for (SocketChannel ch : openChannels) closeQuietly(ch);
     if (ownedUnixSocket != null) {
       try {
         Files.deleteIfExists(ownedUnixSocket);
@@ -289,6 +309,8 @@ public final class WearablePilot {
   }
 
   private void readLoop(SocketChannel ch, PrintWriter sender, boolean relay) {
+    openChannels.add(ch);
+    if (!running) closeQuietly(ch);  // shut down while connecting
     try (BufferedReader br =
         new BufferedReader(new InputStreamReader(Channels.newInputStream(ch), StandardCharsets.UTF_8))) {
       String line;
@@ -312,6 +334,7 @@ public final class WearablePilot {
         }
       }
       closeQuietly(ch);
+      openChannels.remove(ch);
     }
   }
 

@@ -223,16 +223,6 @@ public class Host {
     String shaders = System.getProperty("apksim.prewarmShaders");
     if (shaders != null) dev.apksim.gpu.ShaderProfile.start(shaders);
 
-    if (Boolean.getBoolean("apksim.experimental.gmsWearable")) {
-      try {
-        Class.forName("dev.apksim.WearablePilot", true, ClassLoader.getSystemClassLoader())
-            .getMethod("install", Application.class)
-            .invoke(null, app);
-      } catch (ReflectiveOperationException e) {
-        throw new IllegalStateException("Failed to install --experimental-gms-wearable pilot", e);
-      }
-    }
-
     // Installed after `am force-stop` (Updates.stopAsked): the app is there and not running, until something starts it.
     // An app restarting itself later in such a build, one without a launcher activity, comes back the same way.
     boolean background = AppInfo.noActivity() || Restarts.stopped()

@@ -14,15 +14,18 @@
 #      - two simultaneous pairs (pair-a and pair-b on distinct sockets) exchange messages without cross-talk
 #      - a conflicting listener targeting pair-a's live socket refuses to delete/overwrite it and pair-a still works
 #   5. Fresh unpaired launch: count=0 and INBOX empty (no leaked peers or messages).
+#   6. The same client under --instrument.
+# Sections 1, 2 and 6 also cover a client called from Application.onCreate.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "$ROOT/scripts/jdk.sh"
 export JAVA_HOME="$JDK"
 
 APK="${1:-$ROOT/testapks/wearable-fixture/build/outputs/apk/debug/wearable-fixture-debug.apk}"
-if [[ ! -f "$APK" ]]; then
-  echo "Building $APK..."
-  (cd "$ROOT" && testapks/composeapp/gradlew -p testapks/wearable-fixture assembleDebug --no-daemon --console=plain)
+TEST_APK="${2:-$ROOT/testapks/wearable-fixture/build/outputs/apk/androidTest/debug/wearable-fixture-debug-androidTest.apk}"
+if [[ ! -f "$APK" || ! -f "$TEST_APK" ]]; then
+  echo "Building wearable-fixture APKs..."
+  (cd "$ROOT" && testapks/composeapp/gradlew -p testapks/wearable-fixture assembleDebug assembleDebugAndroidTest --no-daemon --console=plain)
 fi
 
 echo "=== 0. Verify pilot is outside default runtime JAR ==="
@@ -75,6 +78,7 @@ wait_port 17690
 OUT="$(python3 "$ROOT/scripts/drive.py" 17690 'wait 800' 'nodes')"
 echo "$OUT"
 grep -q 'NODES#1 ERR ApiException(17)' <<<"$OUT"
+grep -q 'START ERR ApiException(17)' <<<"$OUT"
 grep -q 'avail=9' <<<"$OUT"
 stop_all
 if grep -q 'dev\.apksim\.WearablePilot' "$TMP/disabled.log"; then
@@ -90,6 +94,7 @@ wait_port 17691
 OUT="$(python3 "$ROOT/scripts/drive.py" 17691 'wait 800' 'nodes')"
 echo "$OUT"
 grep -q 'NODES#1 OK count=0 \[\] avail=0' <<<"$OUT"
+grep -q 'START OK local=local-1' <<<"$OUT"
 OUT="$(python3 "$ROOT/scripts/drive.py" 17691 'tap-text SEND' 'wait 500' 'nodes')"
 echo "$OUT"
 grep -q 'SEND#1 ERR ApiException(4000)' <<<"$OUT"
@@ -264,5 +269,9 @@ echo "$OUT"
 grep -q 'NODES#1 OK count=0 \[\] avail=0' <<<"$OUT"
 grep -q 'INBOX empty' <<<"$OUT"
 stop_all
+
+echo "=== 6. Instrumentation (--instrument --experimental-gms-wearable) ==="
+"$ROOT/apksim" --instrument "$TEST_APK" --experimental-gms-wearable "$APK" >"$TMP/instrument.log" 2>&1 || true
+grep -E '^OK \([0-9]+ tests?\)' "$TMP/instrument.log" || { cat "$TMP/instrument.log"; exit 1; }
 
 echo "wearable-pilot-check: ALL PASSED"
