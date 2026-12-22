@@ -477,13 +477,8 @@ final class FlightRecorder {
   }
 
   private static boolean printableKey(int code) {
-    return (code >= android.view.KeyEvent.KEYCODE_0 && code <= android.view.KeyEvent.KEYCODE_9)
-        || (code >= android.view.KeyEvent.KEYCODE_A && code <= android.view.KeyEvent.KEYCODE_Z)
-        || (code >= android.view.KeyEvent.KEYCODE_COMMA && code <= android.view.KeyEvent.KEYCODE_AT && code != android.view.KeyEvent.KEYCODE_TAB
-            && code != android.view.KeyEvent.KEYCODE_ENTER && code != android.view.KeyEvent.KEYCODE_DEL)
-        || code == android.view.KeyEvent.KEYCODE_PLUS || code == android.view.KeyEvent.KEYCODE_STAR
-        || code == android.view.KeyEvent.KEYCODE_POUND || code == android.view.KeyEvent.KEYCODE_SPACE
-        || (code >= android.view.KeyEvent.KEYCODE_NUMPAD_0 && code <= android.view.KeyEvent.KEYCODE_NUMPAD_RIGHT_PAREN);
+    String name = android.view.KeyEvent.keyCodeToString(code);
+    return name.startsWith("KEYCODE_") && CommandLog.typingKey(name.substring("KEYCODE_".length()));
   }
 
   /** Device commands a replay must repeat: they change what the app sees. Input commands arrive as their events. */

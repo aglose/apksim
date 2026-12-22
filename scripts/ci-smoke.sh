@@ -693,6 +693,8 @@ python3 "$ROOT/scripts/video-check.py" "$PORT" --clips /work ${VIDEO_CHECK_ARGS:
 drive 'tap 130 1690' 'wait 500' >/dev/null
 if [[ -n "$UISERVER" ]]; then
   python3 "$ROOT/scripts/adb-check.py" "localhost:$ADB_PORT" "$UISERVER" "$APK"
+  docker logs "$NAME" > "$OUT/adb-check.log" 2>&1
+  python3 "$ROOT/scripts/adb-check.py" --log "$OUT/adb-check.log"
   adb disconnect "localhost:$ADB_PORT" >/dev/null 2>&1 || true
 fi
 python3 "$ROOT/scripts/perfetto-check.py" --port "$PORT" --adb-port "$ADB_PORT" --traces /work "$OUT"

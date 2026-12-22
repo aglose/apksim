@@ -622,6 +622,7 @@ public class SimRunner extends RobolectricTestRunner {
       {"libcore.icu.TimeZoneNames$ZoneStringsCache", "dev.apksim.ShadowSimZoneStrings", "0"},
       {"libcore.net.InetAddressUtils", "dev.apksim.ShadowSimInetAddressUtils", "0"},
       {"android.view.KeyCharacterMap", "dev.apksim.ShadowDeviceKeyCharacterMap", "0"},
+      {"android.view.KeyEvent", "dev.apksim.ShadowSimKeyEvent", "0"},
       {"android.hardware.biometrics.BiometricManager", "dev.apksim.ShadowNoBiometrics", "0"},
       {"android.security.advancedprotection.AdvancedProtectionManager", "dev.apksim.ShadowSimAdvancedProtection", "0"},
       {"android.hardware.biometrics.BiometricPrompt", "dev.apksim.ShadowSimBiometricPrompt", "0"},

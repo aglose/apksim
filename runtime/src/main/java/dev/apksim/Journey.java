@@ -218,6 +218,8 @@ final class Journey {
         if ((meta & KeyEvent.META_SHIFT_ON) != 0) mods.add("shift");
         if ((meta & KeyEvent.META_ALT_ON) != 0) mods.add("alt");
         if ((meta & KeyEvent.META_META_ON) != 0) mods.add("meta");
+        if ((meta & KeyEvent.META_NUM_LOCK_ON) != 0) mods.add("numlock");
+        if ((meta & KeyEvent.META_CAPS_LOCK_ON) != 0) mods.add("capslock");
         if (!mods.isEmpty()) s.put("mods", mods);
         add(s);
       }

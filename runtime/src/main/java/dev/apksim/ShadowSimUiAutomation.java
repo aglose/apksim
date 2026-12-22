@@ -546,7 +546,8 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
 
   /**
    * In a running instance, injected events go through the Host's input queue, as the window's and `adb shell input`'s
-   * do, so they reach the window the Host would pick and pass its gesture tracking. One finger; keys on their down.
+   * do, so they reach the window the Host would pick and pass its gesture tracking. One finger: the Host's second contact
+   * (`touch second-down`) stays where it went down, and two injected fingers move. Keys on their down.
    */
   @Implementation
   @Override
@@ -563,24 +564,65 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
           : masked == android.view.MotionEvent.ACTION_MOVE ? "move"
           : masked == android.view.MotionEvent.ACTION_UP ? "up"
           : masked == android.view.MotionEvent.ACTION_CANCEL ? "cancel" : null;
-      if (action == null) return false;
+      if (action == null) return dropped(event, undelivered(masked));
       return live(sync, "touch", action, String.valueOf(m.getRawX()), String.valueOf(m.getRawY()));
     }
     if (event instanceof KeyEvent k) {
       // The Host's key command makes a whole press and release, so the down carries it and the up is done.
-      if (k.getAction() != KeyEvent.ACTION_DOWN) return true;
+      if (k.getAction() == KeyEvent.ACTION_UP) return true;
+      if (k.getAction() != KeyEvent.ACTION_DOWN) return dropped(event, "neither a press nor a release");
       if (k.getKeyCode() == KeyEvent.KEYCODE_BACK && k.getMetaState() == 0) return live(sync, "back");
       // HOME leaves the app (as `adb shell input keyevent HOME` does); the app never sees the key on a device.
       if (k.getKeyCode() == KeyEvent.KEYCODE_HOME) return live(sync, "home");
-      List<String> c = new ArrayList<>(List.of("key", KeyEvent.keyCodeToString(k.getKeyCode()).substring("KEYCODE_".length())));
-      if (k.isCtrlPressed()) c.add("ctrl");
-      if (k.isShiftPressed()) c.add("shift");
-      if (k.isAltPressed()) c.add("alt");
-      if (k.isMetaPressed()) c.add("meta");
-      return live(sync, c.toArray(new String[0]));
+      String name = KeyEvent.keyCodeToString(k.getKeyCode());
+      if (!name.startsWith("KEYCODE_")) return dropped(event, "no key has code " + k.getKeyCode());  // by its number a digit's name would do
+      List<String> c = new ArrayList<>(List.of("key", name.substring("KEYCODE_".length())));
+      // A press with only the left or right key's bit (Maestro's "!" is 1 with META_SHIFT_LEFT_ON) has the modifier too:
+      // the key map reads the state normalized, KeyEvent.isShiftPressed does not.
+      int meta = KeyEvent.normalizeMetaState(k.getMetaState());
+      if ((meta & KeyEvent.META_CTRL_ON) != 0) c.add("ctrl");
+      if ((meta & KeyEvent.META_SHIFT_ON) != 0) c.add("shift");
+      if ((meta & KeyEvent.META_ALT_ON) != 0) c.add("alt");
+      if ((meta & KeyEvent.META_META_ON) != 0) c.add("meta");
+      if ((meta & KeyEvent.META_NUM_LOCK_ON) != 0) c.add("numlock");
+      if ((meta & KeyEvent.META_CAPS_LOCK_ON) != 0) c.add("capslock");
+      return live(sync, c.toArray(new String[0])) || dropped(event, "the Host refused the key");
+    }
+    return dropped(event, "neither touch nor key");
+  }
+
+  /**
+   * The hidden overload (API 31) behind the public one, which tools call by reflection to skip the wait for window
+   * animations (Maestro 2.13; issue 1129). Without it the event went to a UiAutomationConnection that answers false.
+   * There is no such wait here, so both do the same.
+   */
+  @Implementation(minSdk = 31)
+  protected boolean injectInputEvent(android.view.InputEvent event, boolean sync, boolean waitForAnimations) {
+    return injectInputEvent(event, sync);
+  }
+
+  /** Why a motion event other than one finger's touch is not delivered. A reason each: dropped() says each once. */
+  private static String undelivered(int action) {
+    if (action == android.view.MotionEvent.ACTION_POINTER_DOWN || action == android.view.MotionEvent.ACTION_POINTER_UP) return "a second finger: only the first is";
+    if (action == android.view.MotionEvent.ACTION_HOVER_ENTER || action == android.view.MotionEvent.ACTION_HOVER_MOVE
+        || action == android.view.MotionEvent.ACTION_HOVER_EXIT) return "hover";
+    if (action == android.view.MotionEvent.ACTION_SCROLL) return "scroll";
+    if (action == android.view.MotionEvent.ACTION_BUTTON_PRESS || action == android.view.MotionEvent.ACTION_BUTTON_RELEASE) return "a mouse button";
+    return "not a touch";
+  }
+
+  /**
+   * An event the app does not get: false, as injection fails on a device, and said once a reason (tools ignore it). A
+   * key is told without its name: it may be a password's (CommandLog).
+   */
+  private static boolean dropped(android.view.InputEvent event, String why) {
+    if (DROPPED.add(why)) {
+      System.err.println("[apksim] UiAutomation.injectInputEvent: not delivered (" + why + ")" + (event instanceof KeyEvent ? "" : ": " + event));
     }
     return false;
   }
+
+  private static final java.util.Set<String> DROPPED = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
   /** Queues input with the Host and, when SYNC, waits until the Host has dispatched it, as a device's injection does. */
   private static boolean live(boolean sync, String... command) {

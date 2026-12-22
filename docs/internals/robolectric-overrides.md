@@ -94,6 +94,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     (macOS's and Linux's own, named alike), with the kernel's answers for flags, names and other namespaces (native.md, the same rules for native code). Before, nothing was kept, and
     `getxattr` and `listxattr` were null. Names under `user.apksim.` are apksim's (`markPushed`): not listed, ENODATA, and EPERM to set. EOPNOTSUPP where the host's file system has no attributes. Not done: external storage takes
     them too, where a device's (FUSE) may refuse.
+- `ShadowSimKeyEvent` gives `KeyEvent.keyCodeToString` its names (Robolectric has only the way back, so it answered the
+  number, to apps too): injected keys, `input keyevent CODE` and a journey's `key` steps are named by it (issue 1129;
+  `InputUpgradeTest.aKeyCodeHasItsName`). `ShadowDeviceKeyCharacterMap` answers for the number pad's keys as Android's Virtual.kcm does:
+  character (none with Alt, digits only with Num Lock), label, number, match (`InputUpgradeTest.theNumberPadTypes`), and Caps Lock turns a letter's case around (`capsLockIsForLetters`). Not done: the other keys keep
+  Robolectric's answers, which differ with Alt (the plain letter, not an accent or nothing) and for the number of a letter (the letter, not 0), and the
+  number pad without Num Lock falls back to no arrow or Home.
 - `org.robolectric.shadows.ShadowSimDisplayManagerGlobal` (host.md) is apksim's subclass, not a copy: it overrides
   `ShadowDisplayManagerGlobal.addDisplay` and `changeDisplay`. Check both still exist at a Robolectric upgrade (the
   `@Override`s fail the build).

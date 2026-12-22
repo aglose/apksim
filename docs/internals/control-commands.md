@@ -14,7 +14,7 @@ a touch over at the slop starts from the first sample past it, which the clock p
 Robolectric's VelocityTracker reads its last 20 samples in 200 ms, so a 120 ms hold of ~16 moves still flung. The same
 drag landed up to ~50 px apart before. On a screen slower than 120 fps the moves take longer than MS (a turn each: a
 300 ms drag at 20 fps ~1.8 s), and a drag under the touch slop stays down ~0.5 s, near a long press; `scripts/drag-check.py`, in ci-smoke.sh),
-`wheel x y amount`, `type text`, `key NAME [count] [ctrl|shift|alt|meta]` (e.g. `key A 1 ctrl`, `key DEL 5`), `back`,
+`wheel x y amount`, `type text`, `key NAME [count] [ctrl|shift|alt|meta|numlock|capslock]` (e.g. `key A 1 ctrl`, `key DEL 5`; the number pad's digits type only with `numlock`), `back`,
 `paste`, `shot file.png` (on round watches, `Host.saveFrame` applies `FrameStream.roundMask` to a private copy, also for first-frame `--shot`), `shot --raw file.png` (all app pixels, including corners), `shot --skin file.png` (in the skin's frame), `wshot file.ppm` (the real window, captured in-process, or its content layers without chrome when WindowServer has no image for a parked canvas window), `activity`, `stack` (the activity stack from the top, `Class=resumed|paused|stopped|finishing; ...`, or `none`; `adb shell dumpsys activity` reads it), `windows`
 (each window's position, size, focus, visibility and owning activity with its lifecycle flags, e.g.
 `.MainActivity{stopped}`), `viewtree [FILE]` (`ViewTree`: every view of every window, indented: class, id name, screen
@@ -365,8 +365,13 @@ erase with each slot's `<slot>.device/` (its /sdcard and Settings values, `SlotD
 `scripts/ctl.py list` / `ctl.py [@PID|@PORT|@APKNAME] CMD [ARGS] [';' CMD...]` finds running instances by themselves
 (each writes `work/tmp/<pid>/control.port`, and `launch.info` with APK, device and launch owner); `--control auto` takes a free port.
 `ctl.py` (for a chain of commands) and `drive.py` print the length instead of the text of `type`, `type64`, `autofill fill`,
-`devpush` (not its package), the last word (the extras) of `system deliver|result|bind|broadcast`, `clipboard set` and `auth`: the list the instance's own
-log line uses (`Host`), plus the last two. `scripts/control-echo-check.py` (CI quick check, a fake control socket) keeps both clients to it;
+`devpush` (not its package), the last word (the extras) of `system deliver|result|bind|broadcast`, a `key` that types, `clipboard set` and `auth`: the list the
+instance's own log line uses (`CommandLog`), plus the last two. A `key` that types (`CommandLog.typingKey`: letters, digits, symbols, Space, the number pad,
+Shift and Alt; the flight recorder's rule for a password field too) is `key (1 characters)`, its modifiers left out, since a password also comes a key at a
+time: UiAutomation's `injectInputEvent` (Maestro's `inputText`) and `adb shell input keyevent` (issue 1129). A line a key tells the length, as `type` does.
+Enter, Delete, Tab, Back, arrows and anything with `ctrl` or `meta` are shown as sent. The reply to a character no key is named by
+(`key !`) does not repeat it, since the clients print replies. `scripts/control-echo-check.py` (CI quick check, a fake control socket)
+keeps both clients to it, `scripts/check-control-auth.sh` the instance's line, `adb-check.py --log` a running instance's log;
 `Host.sendChar` falls back to `InputConnection.commitText` (with UTF-16 surrogate pair
 buffering and `ACTION_MULTIPLE` fallback) for non-ASCII characters.
 Who the control channel lets in (`Control.admit`, 2026-11-19): a connection whose first line is an HTTP request

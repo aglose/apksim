@@ -5,9 +5,11 @@ result data, `adb forward` to the server's local socket, requests that read the 
 then finish and uninstall. The server is the test app project's `uiserver` module.
 
   scripts/adb-check.py SERIAL UISERVER_APK [APP_APK]      (SERIAL: localhost:PORT, an instance started with --adb PORT)
+  scripts/adb-check.py --log FILE                         (then, that instance's log: what the injected events left there)
 
 Runs against the test app (phone device): it opens the Home tab, reads it with `uiautomator dump` (to /sdcard and to
-/dev/tty, full and --compressed), taps the FAB, then presses and holds it with `input swipe`; then `pm list features`
+/dev/tty, full and --compressed), taps the FAB, then presses and holds it with `input swipe`; then types into
+`apksim://edittext` with injected keys; then `pm list features`
 and `svc bluetooth disable|enable` on the app's apksim://bluetooth screen; then opens dialogs from `apksim://dialogs` and
 checks which windows UiAutomation, `uiautomator dump --windows` and `nodes` report; and opens its `apksim-qa://` links with
 `open`, `restart` and `am start` (deep_links). With APP_APK (the APK the instance
@@ -537,6 +539,53 @@ def wait_texts(port, want, seconds=10):
         time.sleep(0.3)
 
 
+def typed_keys(serial, port):
+    """Keys injected through UiAutomation reach a focused text field, by either overload of injectInputEvent, as Maestro
+    types (issue 1129): letters, digits, shift by either of its bits, symbols on the number pad, a digit there with Num Lock,
+    a letter with Caps Lock, then backspace."""
+    shift, shift_left, caps_lock, num_lock = 1, 0x40, 0x100000, 0x200000
+    keys = [(48, shift), (37, 0), (16, 0), (62, 0), (8, shift_left), (69, shift_left), (77, 0), (157, 0), (162, 0), (55, 0), (149, num_lock), (29, caps_lock)]
+    for overload in ("", " 3"):
+        adb(serial, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", "apksim://edittext")
+        wait_texts(port, ["Type here"])
+        for code, meta in keys:
+            if request(port, f"key {code} {meta}{overload}") != "true":
+                fail(f"injecting key {code} was not answered true")
+        wait_texts(port, ["Ti9 !_@+(,5A"])
+        for _ in range(5):
+            request(port, f"key 67 0{overload}")
+        wait_texts(port, ["Ti9 !_@"])
+        if request(port, f"key 9999 0{overload}") != "false":
+            fail("injecting a key code that does not exist was not refused")
+        adb(serial, "shell", "input", "keyevent", "BACK")
+        time.sleep(1)
+
+
+def undelivered(port):
+    """Motion events that are not one finger's touch are answered false (log_check: each for its own reason)."""
+    for action, fingers in ((7, 1), (8, 1), (11, 1), (5, 2)):  # hover, scroll, a mouse button, and last a second finger
+        if request(port, f"motion {action} {fingers}") != "false":
+            fail(f"injecting motion action {action} with {fingers} finger(s) was not refused")
+
+
+def log_check(path):
+    """typed_keys and undelivered in the instance's log. What was typed is not to be read there, a key at a time or by its
+    modifiers (a password comes the same way), other keys are; and hover does not take the place of a dropped finger."""
+    text = open(path, encoding="utf-8", errors="replace").read()
+    keys = re.findall(r"^\[apksim\] control [\d:]+ (key .*)$", text, re.M)
+    if keys.count("key (1 characters)") < 24:
+        fail(f"--log {path}: the injected keys' lines are not there (typed_keys sends 24): {sorted(set(keys))}")
+    if "key DEL" not in keys:
+        fail(f"--log {path}: a key that types nothing (DEL) is not shown by its name: {sorted(set(keys))}")
+    told = [k for k in keys if re.match(r"key (\w|SPACE|MINUS|AT|NUMPAD_\w+|COMMA)\b(?!.*(ctrl|meta))", k)]
+    if told:
+        fail(f"--log {path}: typed keys can be read: {told}")
+    for why in ("a second finger", "hover", "scroll", "a mouse button"):
+        if len(re.findall(rf"injectInputEvent: not delivered \({why}", text)) != 1:
+            fail(f"--log {path}: not told once as not delivered: {why}")
+    print("adb check, the log: injected keys by their length, and why each undelivered event was dropped")
+
+
 def bluetooth(serial, port):
     """`pm list features` lists the device's (Bluetooth among them), and `svc bluetooth` switches the adapter, which
     the test app's apksim://bluetooth screen shows with the ACTION_STATE_CHANGED broadcasts it received."""
@@ -617,6 +666,8 @@ def granting_install(serial, apk):
 
 
 def main():
+    if sys.argv[1:2] == ["--log"] and len(sys.argv) == 3:
+        return log_check(sys.argv[2])
     if len(sys.argv) not in (3, 4):
         print(__doc__, file=sys.stderr)
         sys.exit(2)
@@ -696,6 +747,8 @@ def main():
             time.sleep(0.1)
         else:
             fail(f"the hold had not lifted 5 s after input swipe returned (wanted {want!r}): {texts}")
+        typed_keys(serial, port)
+        undelivered(port)
         bluetooth(serial, port)
         dumpsys(serial)
         covered_windows(serial, port)
@@ -710,7 +763,7 @@ def main():
     if len(sys.argv) == 4:
         granting_install(serial, sys.argv[3])
     print("adb check passed: uiautomator dump, install, am instrument, am broadcast, forward to a local socket,"
-          " UiAutomation read and tap, input swipe hold, clear-task, no-history and clear-top starts, deep links, pm list features, svc bluetooth, dumpsys, windows covered by dialogs")
+          " UiAutomation read, tap and typed keys, input swipe hold, clear-task, no-history and clear-top starts, deep links, pm list features, svc bluetooth, dumpsys, windows covered by dialogs")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,31 @@
+# What Maestro types arrives in a Compose field and in a View's EditText (issue 1129): run with `apksim maestro`, by
+# 2.2.0 and by 2.13.0, which inject keys through different overloads of UiAutomation.injectInputEvent.
+appId: dev.apksim.composeapp
+---
+- launchApp:
+    clearState: true
+- tapOn: "Trips"
+- tapOn: "Trip note"
+- inputText: "Mixed CASE 0123456789"
+- assertVisible: "Mixed CASE 0123456789.*"
+- eraseText: 10
+- pressKey: Backspace
+- assertVisible: "Mixed CASE(, .*)?"
+- eraseText: 10
+- inputText: '!"#$%&''()*+,-./:;<=>?@[\]^_`{|}~'
+- assertVisible: '\Q!"#$%&''()*+,-./:;<=>?@[\]^_`{|}~\E.*'
+- eraseText: 32
+- inputText: "one"
+- pressKey: Enter
+- inputText: "two"
+- assertVisible: 'one\ntwo.*'
+- openLink: "apksim://edittext"
+- waitForAnimationToEnd
+- inputText: "Mixed CASE 0123456789"
+- assertVisible: "Mixed CASE 0123456789"
+- eraseText: 10
+- pressKey: Backspace
+- assertVisible: "Mixed CASE"
+- eraseText: 10
+- inputText: '!"#$%&''()*+,-./:;<=>?@[\]^_`{|}~'
+- assertVisible: '\Q!"#$%&''()*+,-./:;<=>?@[\]^_`{|}~\E'
