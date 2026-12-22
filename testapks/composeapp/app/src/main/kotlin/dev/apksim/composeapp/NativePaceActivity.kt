@@ -3,15 +3,17 @@ package dev.apksim.composeapp
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.graphics.Color
+import android.hardware.display.DisplayManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.Display
 import android.widget.TextView
 
 /**
  * `apksim://nativepace`: how native code on the main thread is paced while the screen animates, as a Flutter engine is.
  * 100 writes to a pipe on the main thread's ALooper from another thread, and how long until each callback ran; then the
- * animation stops. scripts/native-pace-check.py reads the label.
+ * animation stops. scripts/native-pace-check.py reads the label, which also has the display's refresh rate.
  */
 class NativePaceActivity : Activity() {
   private val handler = Handler(Looper.getMainLooper())
@@ -32,7 +34,8 @@ class NativePaceActivity : Activity() {
     handler.postDelayed({  // when the launch is over
       run("looperLatencyStart", "looperLatency", "fd callback") {
         animator.cancel()
-        label.text = "$said\nchecked ok"
+        val display = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+        label.text = "$said\nchecked ok\ndisplay ${display.refreshRate.toInt()} Hz"
       }
     }, 1500)
   }

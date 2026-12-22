@@ -2,7 +2,8 @@
 """Native code's callbacks on the main thread of a running instance, while its screen animates: the test app's
 `apksim://nativepace` (NativePaceActivity, testapks/loader-fixture/loaderfixture.c). Checks that
 the callback of a ready descriptor on the main thread's ALooper runs at once, not at the next frame line (a Flutter
-engine runs its tasks through a timerfd there, several for a frame).
+engine runs its tasks through a timerfd there, several for a frame). The display must
+report 120 Hz, the rate frames are drawn at.
 
     native-pace-check.py [APP.apk] [--port N]
 
@@ -70,6 +71,7 @@ def launched(options, look):
 def at_120(checked, text):
     m = re.search(r"fd callback median (\d+) us, p90 (\d+) us", text)
     check(m and int(m.group(1)) < 1000, f"a ready descriptor's callback runs after {m.group(1) if m else '?'} us (p90 {m.group(2) if m else '?'})")
+    check("display 120 Hz" in text, "the display reports 120 Hz")
 
 
 launched([], at_120)

@@ -320,4 +320,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   listener hears of an extra change and a standby has done it before the launch; flags are added once, and only
   missing values are filled, so what a test sets through `ShadowDisplay` stays. `Display.getShape` is made when asked
   (`SkinShape.shape`: the skin's rounded rectangle, a watch's circle, else the rectangle). Not simulated: product information and the
-  display topology (null, as their documentation allows), HDR output, a mode to switch to (the one mode says 60 Hz, whatever the frame rate is).
+  display topology (null, as their documentation allows), HDR output, a mode to switch to.
+  The one mode says 120 Hz, the rate frames are drawn at (`Features.displayHz`), and the presentation deadline follows from it; until 2026-12-21 it said Robolectric's 60, and an
+  engine or a list sized its work for frames twice as long as they were. A cap (`--max-fps`, `maxfps`) skips frames and does not change it, and neither does a
+  window on a slower monitor. A test run still says 60, as the emulators do.

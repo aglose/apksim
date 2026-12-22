@@ -5,6 +5,7 @@ import android.hardware.display.DisplayManagerGlobal;
 import android.hardware.display.HdrConversionMode;
 import android.view.Display;
 import android.view.DisplayInfo;
+import dev.apksim.Features;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 
@@ -45,8 +46,9 @@ public class ShadowSimDisplayManagerGlobal extends ShadowDisplayManagerGlobal {
     if (modes != null && modes.length > 0) {
       Display.Mode m = modes[0];
       if (modes.length == 1 && info.modeId == 0 && m.getModeId() == 0) {
+        // At the rate frames are drawn at, not Robolectric's 60 Hz: an engine or a list sizes its work by it.
         info.supportedModes = new Display.Mode[] {
-            new Display.Mode(1, m.getPhysicalWidth(), m.getPhysicalHeight(), m.getRefreshRate())};
+            new Display.Mode(1, m.getPhysicalWidth(), m.getPhysicalHeight(), Features.displayHz())};
         info.modeId = info.defaultModeId = 1;
       } else if (!has(modes, info.modeId)) {
         info.modeId = info.defaultModeId = m.getModeId();  // a test's modes: the display is in one of them
@@ -56,7 +58,12 @@ public class ShadowSimDisplayManagerGlobal extends ShadowDisplayManagerGlobal {
       info.hdrCapabilities = new Display.HdrCapabilities(new int[0], LUMINANCE, LUMINANCE, 0f);
     }
     if (info.appVsyncOffsetNanos == 0) info.appVsyncOffsetNanos = 1_000_000;
-    if (info.presentationDeadlineNanos == 0) info.presentationDeadlineNanos = 16_666_666;  // a frame at the mode's 60 Hz
+    if (info.presentationDeadlineNanos == 0) info.presentationDeadlineNanos = frameNanos(info);
+  }
+
+  private static long frameNanos(DisplayInfo info) {
+    float rate = info.getRefreshRate();
+    return (long) (1e9 / (rate > 0 ? rate : 60));
   }
 
   private static boolean has(Display.Mode[] modes, int id) {
