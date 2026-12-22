@@ -45,7 +45,7 @@ import javax.crypto.spec.SecretKeySpec;
  * The Android Keystore, which Robolectric does not have: a JCA provider named "AndroidKeyStore" with its KeyStore,
  * AES/HMAC KeyGenerators and EC/RSA KeyPairGenerators taking a KeyGenParameterSpec. Keys are ordinary JCE keys, so
  * the app's Cipher, Mac and Signature work with them, and they persist in the app's data folder like device keys
- * survive restarts. A test keystore: the keys sit in that file in the clear, and no use restriction (user
+ * survive restarts. The provider an app may ask for by name to use them is {@link KeyStoreCiphers}. A test keystore: the keys sit in that file in the clear, and no use restriction (user
  * authentication, purposes) is enforced.
  */
 final class SimKeyStore {
@@ -64,6 +64,7 @@ final class SimKeyStore {
     synchronized (SimKeyStore.class) {
       if (installed) return;
       if (Security.getProvider("AndroidKeyStore") == null) Security.addProvider(new KeyProvider());
+      if (Security.getProvider(KeyStoreCiphers.NAME) == null) Security.addProvider(new KeyStoreCiphers());
       installed = true;
     }
   }
