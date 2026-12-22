@@ -95,6 +95,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     kept in the file's permission bits, which native code reads and writes too (native.md "Shared memory"), so a Parcel's copy, a
     duplicate and native code's descriptor have it, as they have the size, which is the file's; the map is of the descriptor's file:
     Robolectric went by the number, which is another file's after a close. Not done: a memory sent to another app, PROT_EXEC and PROT_NONE of the map itself.
+  - `CursorWindow.nativeWriteToParcel` and `nativeCreateFromParcel` (`ShadowSimCursorWindow`, #1026): these two were bound to the
+    framework's own code, which takes the Java Parcel for a native one, so the first `writeToParcel` ended the process with SIGSEGV.
+    The Parcel now holds the cells and the reader gets a copy (`FrameworkNativesTest.aCursorWindowGoesThroughAParcel`). A device
+    shares the memory; the reader cannot write to it there, and a window that did not fit a Parcel fits here.
   - `libcore.io.Linux.chown`, with `lchown` and `fchown` (`FileAttributes`): the app's own uid, its own, cache, shared and user
     groups and -1 succeed and change nothing, any other id is EPERM, a missing file ENOENT; before, all succeeded.
     ContextImpl asks for the cache group as it makes the cache folders. Not done: groups a permission gives (inet), and a file of the host's

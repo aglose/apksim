@@ -1,6 +1,8 @@
 package dev.apksim.composeapp
 
 import android.content.Context
+import android.database.Cursor
+import android.database.CursorWindow
 import android.media.MediaCodec
 import android.media.MediaCodecList
 import android.media.MediaFormat
@@ -107,6 +109,43 @@ class FrameworkNativesTest {
   private fun errno(what: String, expected: Int, call: () -> Any?) {
     val e = assertThrows(what, ErrnoException::class.java) { call() }
     assertEquals("$what: ${e.message}", OsConstants.errnoName(expected), OsConstants.errnoName(e.errno))
+  }
+
+  /** A provider or service in another process hands a Cursor over as a CursorWindow in a Parcel. */
+  @Test
+  fun aCursorWindowGoesThroughAParcel() {
+    val blob = ByteArray(300_000) { it.toByte() }
+    fun sent(window: CursorWindow): CursorWindow {
+      val parcel = Parcel.obtain()
+      parcel.writeInt(1)
+      window.writeToParcel(parcel, 0)
+      parcel.writeInt(2)
+      parcel.setDataPosition(0)
+      assertEquals(1, parcel.readInt())
+      val copy = CursorWindow.CREATOR.createFromParcel(parcel)
+      assertEquals("what follows the window", 2, parcel.readInt())
+      parcel.recycle()
+      return copy
+    }
+    CursorWindow("rows").use { window ->
+      window.startPosition = 5
+      assertTrue(window.setNumColumns(6))
+      assertTrue(window.allocRow() && window.allocRow())
+      assertTrue(window.putLong(Long.MIN_VALUE, 5, 0) && window.putDouble(0.1, 5, 1) && window.putString("Zoë 🙂", 5, 2))
+      assertTrue(window.putBlob(blob, 5, 3) && window.putNull(5, 4))  // the sixth is left unset, which is null
+      assertTrue(window.putString("", 6, 0) && window.putBlob(ByteArray(0), 6, 1))
+      sent(window).use { copy ->
+        assertEquals(listOf(5, 2), listOf(copy.startPosition, copy.numRows))
+        assertEquals(Long.MIN_VALUE, copy.getLong(5, 0))
+        assertEquals(0.1, copy.getDouble(5, 1), 0.0)
+        assertEquals("Zoë 🙂", copy.getString(5, 2))
+        assertArrayEquals(blob, copy.getBlob(5, 3))
+        assertEquals(listOf(Cursor.FIELD_TYPE_NULL, Cursor.FIELD_TYPE_NULL), listOf(copy.getType(5, 4), copy.getType(5, 5)))
+        assertEquals("", copy.getString(6, 0))
+        assertEquals(listOf(Cursor.FIELD_TYPE_BLOB, 0), listOf(copy.getType(6, 1), copy.getBlob(6, 1).size))
+      }
+    }
+    CursorWindow("empty").use { window -> sent(window).use { assertEquals(0, it.numRows) } }
   }
 
   /** What setProtect took away stays away for every later map, also of the memory's copy read from a Parcel (issue 1058). */

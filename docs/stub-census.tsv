@@ -168,7 +168,7 @@ android.database.CursorWindow	nativeAllocRow	(J)Z	native-runtime	internal
 android.database.CursorWindow	nativeClear	(J)V	native-runtime	internal
 android.database.CursorWindow	nativeCopyStringToBuffer	(JIILandroid/database/CharArrayBuffer;)V	native-runtime	internal
 android.database.CursorWindow	nativeCreate	(Ljava/lang/String;I)J	native-runtime	internal
-android.database.CursorWindow	nativeCreateFromParcel	(Landroid/os/Parcel;)J	unshadowed	internal
+android.database.CursorWindow	nativeCreateFromParcel	(Landroid/os/Parcel;)J	shadowed-by dev.apksim.ShadowSimCursorWindow	internal
 android.database.CursorWindow	nativeDispose	(J)V	native-runtime	internal
 android.database.CursorWindow	nativeFreeLastRow	(J)V	native-runtime	internal
 android.database.CursorWindow	nativeGetBlob	(JII)[B	native-runtime	internal
@@ -178,13 +178,13 @@ android.database.CursorWindow	nativeGetName	(J)Ljava/lang/String;	native-runtime
 android.database.CursorWindow	nativeGetNumRows	(J)I	native-runtime	internal
 android.database.CursorWindow	nativeGetString	(JII)Ljava/lang/String;	native-runtime	internal
 android.database.CursorWindow	nativeGetType	(JII)I	native-runtime	internal
-android.database.CursorWindow	nativePutBlob	(J[BII)Z	native-runtime	internal
+android.database.CursorWindow	nativePutBlob	(J[BII)Z	shadowed-by dev.apksim.ShadowSimCursorWindow	internal
 android.database.CursorWindow	nativePutDouble	(JDII)Z	native-runtime	internal
 android.database.CursorWindow	nativePutLong	(JJII)Z	native-runtime	internal
 android.database.CursorWindow	nativePutNull	(JII)Z	native-runtime	internal
-android.database.CursorWindow	nativePutString	(JLjava/lang/String;II)Z	native-runtime	internal
+android.database.CursorWindow	nativePutString	(JLjava/lang/String;II)Z	shadowed-by dev.apksim.ShadowSimCursorWindow	internal
 android.database.CursorWindow	nativeSetNumColumns	(JI)Z	native-runtime	internal
-android.database.CursorWindow	nativeWriteToParcel	(JLandroid/os/Parcel;)V	unshadowed	internal
+android.database.CursorWindow	nativeWriteToParcel	(JLandroid/os/Parcel;)V	shadowed-by dev.apksim.ShadowSimCursorWindow	internal
 android.database.sqlite.SQLiteConnection	nativeBindBlob	(JJI[B)V	native-runtime	internal
 android.database.sqlite.SQLiteConnection	nativeBindDouble	(JJID)V	native-runtime	internal
 android.database.sqlite.SQLiteConnection	nativeBindLong	(JJIJ)V	native-runtime	internal
