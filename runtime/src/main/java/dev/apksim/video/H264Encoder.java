@@ -90,7 +90,7 @@ public final class H264Encoder implements VideoEncoder {
 
   /**
    * Encodes a frame (Bitmap memory order, rows of stride bytes) presented at micros. Returns a keyframe flag byte (1
-   * for a keyframe) followed by the access unit, or null on failure.
+   * for a keyframe) followed by the access unit, an empty array for a frame it skipped, or null on failure.
    */
   @Override
   public byte[] encode(byte[] pixels, int stride, long micros, boolean key) {

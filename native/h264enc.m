@@ -20,6 +20,7 @@ typedef struct {
   uint8_t *out;  // [0] keyframe flag, then Annex B
   size_t outLen, outCap;
   int ok;
+  int skipped;  // the encoder left this frame out to stay within its bit rate: no failure, the session goes on
   // MediaCodec's encoder only
   int media;
   CVPixelBufferRef frame;  // the one being encoded: 4:2:0 from an input buffer, or BGRA from an input Surface
@@ -45,6 +46,7 @@ static const uint8_t START[4] = {0, 0, 0, 1};
 
 static void onEncoded(void *ref, void *frameRef, OSStatus status, VTEncodeInfoFlags flags, CMSampleBufferRef sample) {
   Encoder *e = ref;
+  if (status == noErr && (flags & kVTEncodeInfo_FrameDropped)) e->skipped = 1;
   if (status != noErr || !sample || !CMSampleBufferDataIsReady(sample)) return;
   int key = 1;
   CFArrayRef attachments = CMSampleBufferGetSampleAttachmentsArray(sample, false);
@@ -146,7 +148,7 @@ static int encodeFrame(Encoder *e, CVPixelBufferRef buf, jlong micros, jboolean 
     const void *v[] = {kCFBooleanTrue};
     props = CFDictionaryCreate(NULL, k, v, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
   }
-  e->ok = 0;
+  e->ok = e->skipped = 0;
   CMTime pts = CMTimeMake(micros, 1000000);
   OSStatus s = VTCompressionSessionEncodeFrame(e->session, buf, pts, kCMTimeInvalid, props, NULL, NULL);
   if (props) CFRelease(props);
@@ -294,7 +296,8 @@ JNIEXPORT jbyteArray JNICALL Java_dev_apksim_video_H264Encoder_nativeEncodeYuv(J
 
 /**
  * Encodes one frame (rows of stride bytes, the encoder's width and height of them; BGRA unless bgra is false) and
- * returns [keyframe flag] + Annex B, or null. Of nativeOpenYuv's encoder too: VideoToolbox makes 4:2:0 of it by the colours that was given.
+ * returns [keyframe flag] + Annex B, an empty array when the encoder skipped the frame to stay within its bit rate, or
+ * null. Of nativeOpenYuv's encoder too: VideoToolbox makes 4:2:0 of it by the colours that was given.
  */
 JNIEXPORT jbyteArray JNICALL Java_dev_apksim_video_H264Encoder_nativeEncode(JNIEnv *env, jclass c, jlong h, jbyteArray pixels,
                                                                             jint stride, jboolean bgra, jlong micros,
@@ -344,7 +347,7 @@ JNIEXPORT jbyteArray JNICALL Java_dev_apksim_video_H264Encoder_nativeEncode(JNIE
   // In a macOS VM (seen with macOS 15 and 26 guests on a macOS 26 host) the paravirtualized encoder opens a low-latency
   // session and then fails each frame (-12908); an ordinary session encodes there. So the first frame decides, and
   // is encoded again: the new session's first frame is a keyframe whatever was asked for.
-  if (!ok && e->lowLatency && !e->delivered) {
+  if (!ok && !e->skipped && e->lowLatency && !e->delivered) {
     closeSession(e);
     if (openSession(e, 0) == noErr) {
       ok = encodeFrame(e, buf, micros, 1);
@@ -352,6 +355,7 @@ JNIEXPORT jbyteArray JNICALL Java_dev_apksim_video_H264Encoder_nativeEncode(JNIE
     }
   }
   CVPixelBufferRelease(buf);
+  if (!ok && e->skipped) return (*env)->NewByteArray(env, 0);
   if (!ok) return NULL;
   jbyteArray out = (*env)->NewByteArray(env, (jsize)e->outLen);
   if (out) (*env)->SetByteArrayRegion(env, out, 0, (jsize)e->outLen, (const jbyte *)e->out);

@@ -721,7 +721,13 @@ deadline and stops on the first error. The check counts taps across a timeout an
   `video/H264Encoder`: VideoToolbox in `native/h264enc.m`, OpenH264 opened at run time in
   `native/linux/h264enc_linux.c`, `libh264enc`). On the Mac it opens a low-latency session, or an ordinary one when
   that does not open or fails its first frame: a macOS VM's paravirtualized encoder opens a low-latency session and
-  then fails every frame (-12908), which used to leave the stream on JPEG there. `Control` serves each connection
+  then fails every frame (-12908), which used to leave the stream on JPEG there. That encoder also skips frames to stay
+  within its bit rate (no sample, `kVTEncodeInfo_FrameDropped`): `encode` then returns an empty array, and `FrameStream`
+  keeps the encoder and encodes the frame again 50 ms later if no newer one comes. Taken for a failure, as it was, each
+  skip opened an encoder, whose first keyframe made it skip the next frame: after a bit rate cut a slow tab got only
+  keyframes, about 30 a second, and often no pace, as a stream of keyframes never makes `Session` drop. After 1 s of
+  nothing but skips a new encoder does start, so that a low `--bitrate` cannot
+  leave an old picture up. A skipped refinement is tried again for up to 3 s, and the still frame follows it. `Control` serves each connection
   on its own thread, so one can stream while another drives.
 - `TabShell`: `tabshell limited|full BASE64`, an `adb shell` line a browser tab sent (`apksim serve` and `beam`,
   issue 397; docs/serve.md "Shell commands", docs/beam.md "adb commands in a session"), run by `AdbShell.runForTab` on

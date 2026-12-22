@@ -406,6 +406,12 @@ final class FrameStream {
   private static int failures;
   private static final int MAX_FAILURES = 5;
   private static final long RETRY_MS = 200;
+  /** A frame the video encoder skipped (its bit rate was used up) is encoded again after this, if no newer one comes. */
+  private static final long SKIPPED_MS = 50;
+  /** With nothing but skipped frames for this long, a new encoder starts at a keyframe: the picture must not stay old. */
+  private static final long MAX_SKIPPED_MS = 1000;
+  /** Refinements skipped since the last new frame, before the picture is left as sharp as it is (3 s of them). */
+  private static final int MAX_SKIPPED_REFINES = 25;
 
   private static int quality = 80;
   private static int kbps = 4000;
@@ -448,6 +454,11 @@ final class FrameStream {
     // and kept across frames that bring nothing new, so redraws of an unchanged screen do not put them off.
     long refineAt = 0;
     long retryAt = 0;
+    // The tabs still show the frame before the last one encoded, as the encoder skipped it (not a refinement).
+    boolean skipped = false;
+    boolean owedKey = false;  // and a keyframe was asked for with it
+    long skippedSince = 0;
+    int skippedRefines = 0;
     while (true) {
       int w;
       int h;
@@ -457,6 +468,7 @@ final class FrameStream {
       boolean key;
       boolean refine = false;
       boolean retry = false;
+      boolean again = false;  // the last frame, which the encoder skipped
       boolean repeat;
       boolean needy;
       int taken;
@@ -493,22 +505,29 @@ final class FrameStream {
             video.close();
             video = null;
             videoCodec = null;
+            skipped = owedKey = false;
           }
           try {
             // H.264 only: after a failed encode, the last frame again as a keyframe, a few times at most.
             boolean canRetry = failures > 0 && lastEncoded != null && hasCodec(true);
             // H.264 only: once frames stop, the last one encoded again, for the detail the bit rate left out.
-            boolean canRefine = !fresh && video != null && refines < REFINES && lastEncoded != null && hasCodec(true);
+            // Not before a newer frame that `pace` holds back: that one replaces it.
+            boolean canAgain = skipped && !paced && !canRetry && lastEncoded != null && hasCodec(true);
+            boolean canRefine = !canAgain && !fresh && video != null && refines < REFINES && lastEncoded != null && hasCodec(true);
             long now = System.nanoTime();
             if (canRetry && now >= retryAt) {
               retry = true;
+              break;
+            }
+            if (canAgain && now >= retryAt) {
+              again = true;
               break;
             }
             if (!canRetry && canRefine && now >= refineAt) {
               refine = true;
               break;
             }
-            long until = canRetry ? retryAt : canRefine ? refineAt : 0;
+            long until = canRetry || canAgain ? retryAt : canRefine ? refineAt : 0;
             if (paced && (until == 0 || paceDue < until)) until = paceDue;
             LOCK.wait(until == 0 ? 0 : Math.max(1, (until - now) / 1_000_000));
           } catch (InterruptedException e) {
@@ -520,14 +539,14 @@ final class FrameStream {
         redraw = barsChanged;
         barsChanged = false;
         over = drawsBars() ? bars : null;
-        key = keyWanted || retry;
+        key = keyWanted || retry || owedKey;
         taken = era;
         boolean source = fresh && latest != null;
         fresh = false;
         keyWanted = false;
         // The last frame encoded again: a refinement, a retry, or, on a still screen, a keyframe or a new subscriber's
         // first frame, or new bars.
-        repeat = refine || (!source && (key || needy || redraw));
+        repeat = refine || (!source && (key || needy || redraw || again));
         if (!repeat) lastNewNanos = System.nanoTime();
         if (repeat) {
           if (lastEncoded == null) continue;
@@ -580,6 +599,7 @@ final class FrameStream {
         pix = scaled;
       }
       refines = refine ? refines + 1 : 0;
+      if (!refine) skippedRefines = 0;
       // JPEG for a new frame, or for a JPEG subscriber that has had none yet (it may have joined while the frame
       // before was being encoded, which then was not offered to it).
       if (hasCodec(false) && (!repeat || (!refine && (redraw || anyNeedsFrame(false))))) {
@@ -620,7 +640,27 @@ final class FrameStream {
         }
         if (anyNeedsFrame(true)) key = true;  // a new video subscriber starts at a keyframe
         byte[] unit = video == null ? null : video.encode(pix, ew * 4, micros, key);
-        if (unit == null) {
+        if (unit != null && unit.length == 0) {
+          // Skipped, not failed: this encoder goes on. Taken for a failure, its replacement's keyframe used up the bit
+          // rate again, and so on: a tab got only keyframes, some 30 a second.
+          failures = 0;
+          long now = System.nanoTime();
+          if (refine && !key) {
+            if (++skippedRefines < MAX_SKIPPED_REFINES) refines--;
+            refineAt = now + REFINE_MS * 1_000_000;
+          } else {
+            if (!skipped) skippedSince = now;
+            skipped = true;
+            owedKey |= key;
+            retryAt = now + SKIPPED_MS * 1_000_000;
+            if (now - skippedSince > MAX_SKIPPED_MS * 1_000_000) {
+              video.close();
+              video = null;
+              videoCodec = null;
+              skippedSince = now;
+            }
+          }
+        } else if (unit == null) {
           // Nothing came out (or no encoder for this size): a fresh encoder and the last frame again as a keyframe,
           // RETRY_MS later even on a still screen. Past MAX_FAILURES in a row the video streams end (their tabs see
           // the stream close) rather than wait on a screen that never comes.
@@ -636,30 +676,35 @@ final class FrameStream {
           }
         } else {
           failures = 0;
+          skipped = owedKey = false;
           refineAt = System.nanoTime() + REFINE_MS * 1_000_000;  // the next refinement, if nothing new comes
           int encodeMicros = (int) ((System.nanoTime() - t0) / 1000);
           boolean small = ek > 1;
           Frame f = new Frame(unit, sized(video.width(), w, small), sized(video.height(), h, small), micros, encodeMicros,
               unit[0] == 1);
-          long seq = ++videoSeq;  // before the offers: a still encoded from older pixels is no longer offered
+          videoSeq++;  // before the offers: a still encoded from older pixels is no longer offered
           for (Subscriber s : SUBSCRIBERS) if (activeVideo.equals(s.codec) && s.era <= taken) s.offer(f);
-          // The screen has settled: this was the last refinement of a still screen, so no video frame of it follows.
-          // One lossless picture of exactly these pixels (bars included, at the encoded size) goes to the subscribers
-          // that asked, encoded on its own thread so the next motion frame never waits for it. At the video frame's
-          // size and header (an odd width or height cropped as the encoder crops it).
-          if (refines == REFINES && wantsStill()) {
-            Stills.post(pix, ew, eh, f.w(), f.h(), micros, seq);
-          }
+        }
+        // The screen has settled: this was the last refinement of a still screen, so no video frame of it follows.
+        // One lossless picture of exactly these pixels (bars included, at the encoded size) goes to the subscribers
+        // that asked, encoded on its own thread so the next motion frame never waits for it. At the video frame's
+        // size and header (an odd width or height cropped as the encoder crops it).
+        if (unit != null && refines == REFINES && wantsStill()) {
+          Stills.post(pix, ew, eh, sized(video.width(), w, ek > 1), sized(video.height(), h, ek > 1), micros, videoSeq);
         }
       } else if (video != null) {
         video.close();
         video = null;
         videoCodec = null;
+        skipped = owedKey = false;
       }
       if (bottomLen > 0) System.arraycopy(underBottom, 0, raw, raw.length - bottomLen, bottomLen);
       if (topLen > 0) System.arraycopy(underTop, 0, raw, 0, topLen);
       synchronized (LOCK) {
-        if (taken != era) continue;
+        if (taken != era) {
+          skipped = owedKey = false;  // of a picture that is gone
+          continue;
+        }
         // Kept as the reference for "unchanged": swap rather than copy.
         byte[] previous = lastEncoded;
         lastEncoded = raw;
