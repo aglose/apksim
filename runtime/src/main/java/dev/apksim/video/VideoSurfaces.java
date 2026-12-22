@@ -23,6 +23,8 @@ public final class VideoSurfaces {
   private static final class Entry {
     final View view;
     volatile Bitmap picture;
+    /** The picture's {@link #turn()}. Guarded by readers. */
+    long turn;
     // HWUI can rasterize the preceding display list while the main thread records its successor.
     Bitmap recorded;
     Bitmap previous;
@@ -49,6 +51,14 @@ public final class VideoSurfaces {
   public static long publishedCount() {
     return published.get();
   }
+
+  private static final java.util.concurrent.atomic.AtomicLong turns = new java.util.concurrent.atomic.AtomicLong();
+
+  /** A picture's place among those of every producer: taken when it is drawn, for one that is published later. */
+  public static long turn() {
+    return turns.incrementAndGet();
+  }
+
   /** libwebrtc frames dropped for --video blank (here: SimEglRenderer references org.webrtc, which not every app has). */
   static final java.util.concurrent.atomic.AtomicLong webrtcBlank = new java.util.concurrent.atomic.AtomicLong();
 
@@ -155,7 +165,7 @@ public final class VideoSurfaces {
   }
 
   // One pin for the current picture, one per display list and one for each draw in progress.
-  // Only ShadowSimSurface and PicturePool's users own their pictures: never recycle pictures supplied by codecs or cameras.
+  // Only ShadowSimSurface, PicturePool's users and NativeWindows own their pictures: never recycle pictures supplied by codecs or cameras.
   private static final class Pins {
     int count;
     boolean retired;
@@ -176,7 +186,7 @@ public final class VideoSurfaces {
     }
   }
 
-  /** [frame], of a producer's own pool, is recycled once nobody reads it. */
+  /** [frame]'s owner is done with it: recycled once no view shows it and no display list has it. */
   public static void retire(Bitmap frame) {
     synchronized (readers) {
       Pins pins = readers.get(frame);
@@ -290,30 +300,41 @@ public final class VideoSurfaces {
    * its next frame, for the app's updateTexImage.
    */
   public static void publish(SurfaceTexture surface, Bitmap picture, long timeNs) {
+    publish(surface, picture, timeNs, 0);
+  }
+
+  /**
+   * The same for a picture drawn at [turn] (0: now). False, and nothing done, when the view already shows one drawn after
+   * it: a native window's picture waits for a vsync, and a Canvas, Java's EGL or a codec may draw in the meantime.
+   */
+  public static boolean publish(SurfaceTexture surface, Bitmap picture, long timeNs, long turn) {
     Entry e = ENTRIES.get(surface);
     if (e == null) {
-      if (picture == null) return;
+      if (picture == null) return true;
       InputSurface input = InputSurface.of(surface);
       if (input != null) {
         input.picture(picture, timeNs);
       } else if (ShadowSimSurfaceTexture.open(surface)) {
         queue(surface, GraphicFrame.of(picture, android.hardware.HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE), timeNs);
       }
-      return;
+      return true;
+    }
+    synchronized (readers) {
+      if (ENTRIES.get(surface) != e) return false;
+      if (turn == 0) turn = turn();
+      if (turn < e.turn) return false;
+      e.turn = turn;
+      pin(picture);
+      Bitmap old = e.picture;
+      e.picture = picture;
+      unpin(old);
     }
     if (picture != null) {
       published.incrementAndGet();
       e.pictures.incrementAndGet();
       e.producer = true;
     }
-    synchronized (readers) {
-      if (ENTRIES.get(surface) != e) return;
-      pin(picture);
-      Bitmap old = e.picture;
-      e.picture = picture;
-      unpin(old);
-    }
-    if (!e.posted.compareAndSet(false, true)) return;
+    if (!e.posted.compareAndSet(false, true)) return true;
     e.main.post(() -> {
       e.posted.set(false);  // before the view is drawn: a picture that comes meanwhile posts again
       if (ENTRIES.get(surface) != e) return;
@@ -323,5 +344,6 @@ public final class VideoSurfaces {
       }
       e.view.invalidate();
     });
+    return true;
   }
 }

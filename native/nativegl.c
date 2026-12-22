@@ -9,8 +9,8 @@
 //   links it.
 // - There is no window to present to (docs/internals/rendering.md): a window surface is a pbuffer of the window's size.
 //   eglSwapBuffers reads it back and hands the frame to the view that shows the Surface (NativeWindows.post, then
-//   VideoSurfaces), which draws it with the rest of the window, so `shot`, a recording and a stream see it. It then
-//   waits for the display as a device's does (the instance's --max-fps), and follows the window's size.
+//   VideoSurfaces) from Host's next vsync on, drawn with the rest of the window, so `shot`, a recording and a stream
+//   see it. It waits while the frame before is still queued, as a device's does, and follows the window's size.
 // - An ANativeWindow is a reference-counted handle on a Java NativeWindows.Window. ANativeWindow_lock gives memory of
 //   ours, and unlockAndPost posts it the same way.
 // - Calls into the library hold gles_lock (but those that only read the thread's own state), calls into Java never do: a
@@ -26,7 +26,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 #include "elfloader.h"
 
@@ -75,7 +74,7 @@ void nativegl_init(void *jenv) {
   m_size = !m_open ? NULL : (*env)->GetStaticMethodID(env, c, "size", "(Ljava/lang/Object;)J");
   m_format = !m_size ? NULL : (*env)->GetStaticMethodID(env, c, "format", "(Ljava/lang/Object;)I");
   m_covers = !m_format ? NULL : (*env)->GetStaticMethodID(env, c, "covers", "(Ljava/lang/Object;)Z");
-  m_post = !m_covers ? NULL : (*env)->GetStaticMethodID(env, c, "post", "(Ljava/lang/Object;Ljava/nio/ByteBuffer;IIJ)J");
+  m_post = !m_covers ? NULL : (*env)->GetStaticMethodID(env, c, "post", "(Ljava/lang/Object;Ljava/nio/ByteBuffer;IIZJ)V");
   m_close = !m_post ? NULL : (*env)->GetStaticMethodID(env, c, "close", "(Ljava/lang/Object;)V");
   m_bgra = !m_close ? NULL : (*env)->GetStaticMethodID(env, c, "bgra", "()Z");
   m_surface = !m_bgra ? NULL : (*env)->GetStaticMethodID(env, c, "surface", "(Ljava/lang/Object;)Landroid/view/Surface;");
@@ -352,7 +351,6 @@ typedef struct WinSurface {
   int es3, bgra_read;
   int interval;  // eglSwapInterval: 0 does not wait for the display
   int64_t time;  // eglPresentationTimeANDROID's, for each swap from then on; NO_TIME: when it is swapped
-  uint64_t pace_ns, last_swap;
 } WinSurface;
 
 #define NO_TIME INT64_MIN  // NATIVE_WINDOW_TIMESTAMP_AUTO, InputSurface.NOW
@@ -443,12 +441,13 @@ static int covers(JNIEnv *env, Window *w) {
   return !threw(env, "native window") && r;
 }
 
-// Hands [w] x [h] pixels in a Bitmap's byte order to the view, or with their time to the encoder; the display's frame time in ns, 0 when nothing waits
-// for one (a test run, a Surface no view shows).
-static uint64_t post(JNIEnv *env, Window *w, jobject buffer, int width, int height, int64_t time) {
-  jvalue a[5] = {{.l = w->java}, {.l = buffer}, {.i = width}, {.i = height}, {.j = time}};
-  jlong pace = (*env)->CallStaticLongMethodA(env, helper, m_post, a);
-  return threw(env, "ANativeWindow") || pace < 0 ? 0 : (uint64_t)pace;
+// Hands [w] x [h] pixels in a Bitmap's byte order to the view, which shows them from the next vsync on, or with their time
+// to an ImageReader, a SurfaceTexture or an encoder; with [wait] after the display has taken the frame before, as a
+// device's eglSwapBuffers waits when its buffers are all queued.
+static void post(JNIEnv *env, Window *w, jobject buffer, int width, int height, int wait, int64_t time) {
+  jvalue a[6] = {{.l = w->java}, {.l = buffer}, {.i = width}, {.i = height}, {.z = wait != 0}, {.j = time}};
+  (*env)->CallStaticVoidMethodA(env, helper, m_post, a);
+  threw(env, "ANativeWindow");
 }
 
 // One Surface is one window for as long as a reference to it is held, as on a device, where the pointer is the Surface's
@@ -641,7 +640,7 @@ static int32_t w_post(JNIEnv *env, Window *w) {
     if (local) (*env)->DeleteLocalRef(env, local);
     if (threw(env, "ANativeWindow_unlockAndPost") || !w->posted_buffer) return -ENOMEM;
   }
-  post(env, w, w->posted_buffer, w->bits_w, w->bits_h, NO_TIME);
+  post(env, w, w->posted_buffer, w->bits_w, w->bits_h, 1, NO_TIME);
   return 0;
 }
 
@@ -953,26 +952,6 @@ static EGLSurface e_get_current_surface(EGLint which) {
 // Asks for no library: code calls it to see whether it may use GL at all.
 static EGLContext e_get_current_context(void) { return gles_current() && nativegl_load() ? real.GetCurrentContext() : NULL; }
 
-static uint64_t now_ns(void) {
-  struct timespec t;
-  clock_gettime(CLOCK_MONOTONIC, &t);
-  return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
-}
-
-// Waits until the display takes another frame, as a device's eglSwapBuffers does when its buffers are all queued: a
-// loop that draws and swaps would otherwise keep a core busy (ShadowSimEGL14.awaitDisplay does the same for Java's).
-static void await_display(WinSurface *ws) {
-  if (!ws->pace_ns || !ws->interval) return;
-  uint64_t due = ws->last_swap + ws->pace_ns, now = now_ns();
-  while (now < due) {
-    struct timespec wait = {(time_t)((due - now) / 1000000000u), (long)((due - now) % 1000000000u)};
-    nanosleep(&wait, NULL);
-    now = now_ns();
-  }
-  // The grid goes on where it was unless the frame was late, so that a wakeup's jitter does not add up.
-  ws->last_swap = now - due > 4000000u ? now : due;
-}
-
 // Reads the pbuffer into ws->pixels, top row first, in a Bitmap's byte order, leaving the context's state as it was.
 static int read_frame(JNIEnv *env, WinSurface *ws) {
   size_t stride = (size_t)ws->w * 4;
@@ -1076,9 +1055,8 @@ static EGLBoolean e_swap_buffers(EGLDisplay display, EGLSurface surface) {
   } else {
     JNIEnv *env = env_for_call();
     jthrowable app = hold(env);
-    if (env && read_frame(env, ws)) ws->pace_ns = post(env, ws->window, ws->buffer, ws->w, ws->h, ws->time);
+    if (env && read_frame(env, ws)) post(env, ws->window, ws->buffer, ws->w, ws->h, ws->interval, ws->time);
     let_go(env, app);
-    await_display(ws);
     follow_window(ws);
   }
   surface_done(ws);

@@ -2,6 +2,7 @@ package dev.apksim;
 
 import android.graphics.Bitmap;
 import android.graphics.PixelFormat;
+import android.os.Looper;
 import android.view.Surface;
 import android.view.SurfaceView;
 import android.view.TextureView;
@@ -62,10 +63,56 @@ final class NativeWindows {
     final long id = ++ids;  // under OPEN
     private static long ids;
     private int opened;  // under OPEN: calls of open less those of close
+    /** The picture the view shows from the next vsync on. Guarded by this. */
+    private Bitmap queued;
+    private long turn;  // the queued picture's (VideoSurfaces.turn). Guarded by this
+    private boolean closed;  // guarded by this: native code has let go of it
 
     Window(Surface surface, SurfaceTarget target) {
       this.surface = surface;
       this.target = target;
+    }
+
+    private void fill(Bitmap b, ByteBuffer pixels) {
+      boolean alpha = !covers(this);
+      if (b.hasAlpha() != alpha) b.setHasAlpha(alpha);
+      pixels.position(0);
+      b.copyPixelsFromBuffer(pixels);
+    }
+
+    /** At a vsync: the queued picture is the one the view shows. Main thread. */
+    synchronized void latch() {
+      if (queued != null) {
+        show(queued, turn);
+        if (closed) VideoSurfaces.retire(queued);  // once its view shows another
+      }
+      queued = null;
+      notifyAll();
+    }
+
+    /** [picture] is the one the view shows, unless another producer's came after its [turn]. Not after the monitor is let go: {@link #close} on another thread would find it neither queued nor shown. */
+    private void show(Bitmap picture, long turn) {
+      if (VideoSurfaces.publish(target.texture(), picture, System.nanoTime(), turn) && !drawn) {
+        drawn = true;
+        Timing.mark("native-frame");  // a Flutter app's first content: the window's first-frame may come before it
+      }
+    }
+
+    /**
+     * Waits until a vsync has taken the picture queued before this one, as a device's producer waits for a free buffer:
+     * a picture that comes a little early or late is then still shown for one frame, and an engine that draws as fast as
+     * it can draws at the display's rate. For two frames at most, after which this one takes its place: the main thread
+     * may be waiting for the thread that draws (a surface being destroyed).
+     */
+    private void awaitQueue(long frameNanos) {
+      long deadline = System.nanoTime() + 2 * frameNanos;
+      try {
+        for (long left; queued != null && (left = deadline - System.nanoTime()) > 0; ) {
+          java.util.concurrent.TimeUnit.NANOSECONDS.timedWait(this, left);
+        }
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
     }
   }
 
@@ -129,37 +176,50 @@ final class NativeWindows {
 
   /**
    * A frame of [width] x [height] pixels in a Bitmap's byte order, top row first: shown by the view of the window's
-   * Surface, queued in its ImageReader or SurfaceTexture, or taken by the encoder whose Surface it is, with [time]
-   * (nanoseconds, or InputSurface.NOW). Returns the display's frame time in nanoseconds, which eglSwapBuffers waits out
-   * before the next frame, or 0 when nothing shows the frames or in a test run (which draws as fast as it can).
+   * Surface from Host's next vsync on. With [wait] it first waits for the display to take the frame before it, but in a
+   * test run, which draws as fast as it can, and on the main thread, which gives the vsyncs. An ImageReader, a
+   * SurfaceTexture no view shows and an encoder have it, with [time] (nanoseconds, or InputSurface.NOW), on return: no
+   * display takes those, so nothing waits for one, but for an encoder to have room.
    */
-  static long post(Object window, ByteBuffer pixels, int width, int height, long time) {
+  static void post(Object window, ByteBuffer pixels, int width, int height, boolean wait, long time) {
     Window w = (Window) window;
     SurfaceTarget t = w.target;
-    if (t == null || width <= 0 || height <= 0 || !t.open()) return 0;
-    InputSurface input = InputSurface.of(t.texture());
-    if (input != null) {
+    if (t == null || width <= 0 || height <= 0 || !t.open()) return;
+    if (!t.keeps()) {
+      synchronized (w) {
+        w.queued = null;  // of the view that showed the texture until now: older than this one
+        w.notifyAll();
+      }
+      InputSurface input = InputSurface.of(t.texture());
+      if (input == null) {
+        t.post(pixels, width, height, time);
+        return;
+      }
       input.awaitRoom();
-    } else if (!t.keeps()) {
-      t.post(pixels, width, height, time);
-      return 0;
+      synchronized (w) {
+        Bitmap b = w.pictures.spare(width, height);
+        w.fill(b, pixels);
+        VideoSurfaces.publish(t.texture(), b, time);  // read before the next frame is filled in
+      }
+      return;
     }
+    boolean queue = NativeVsync.loopRuns();
     Bitmap b;
     synchronized (w) {
-      b = w.pictures.spare(width, height);
-      boolean alpha = !covers(w);
-      if (b.hasAlpha() != alpha) b.setHasAlpha(alpha);
-      pixels.position(0);
-      b.copyPixelsFromBuffer(pixels);
-      if (input != null) VideoSurfaces.publish(t.texture(), b, time);  // read before the next frame is filled in
+      if (queue && wait && Looper.myLooper() != Looper.getMainLooper()) w.awaitQueue(1_000_000_000L / Features.maxFps());
+      b = w.queued;  // replaced before it was shown
+      w.queued = null;
+      if (b == null || b.getWidth() != width || b.getHeight() != height) b = w.pictures.spare(width, height);
+      w.fill(b, pixels);
+      long turn = VideoSurfaces.turn();
+      if (queue) {
+        w.queued = b;
+        w.turn = turn;
+      } else {
+        w.show(b, turn);
+      }
     }
-    if (input != null) return 0;
-    VideoSurfaces.publish(t.texture(), b);
-    if (!drawn) {
-      drawn = true;
-      Timing.mark("native-frame");  // a Flutter app's first content: the window's first-frame may come before it
-    }
-    return System.getProperty("apksim.instrument") != null ? 0 : 1_000_000_000L / Features.maxFps();
+    if (queue) NativeVsync.queue(w);
   }
 
   /** Java's window surfaces on [display], before native code's eglTerminate, for {@link #displayEnded}. */
@@ -175,8 +235,8 @@ final class NativeWindows {
 
   /**
    * The end of one open. With the last, no native code has the window: its pictures' pixels are freed now (HotSpot does
-   * not count them towards a collection), but for those its view still reads. The last one stays on screen, as on a
-   * device.
+   * not count them towards a collection), but for those its view still reads and the one it shows next, as a device
+   * keeps the last frame on screen.
    */
   static void close(Object window) {
     Window w = (Window) window;
@@ -185,7 +245,8 @@ final class NativeWindows {
       OPEN.remove(w);
     }
     synchronized (w) {
-      w.pictures.retire();
+      w.closed = true;
+      w.pictures.retire(w.queued);
     }
   }
 }

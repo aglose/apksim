@@ -29,6 +29,9 @@ import android.widget.TextView
  *
  * `apksim://nativegl?draw=canvas` and `?draw=hardware` show the same two pictures drawn from Kotlin instead, with
  * lockCanvas or lockHardwareCanvas on the SurfaceView's holder (a thread of its own) and on the TextureView.
+ *
+ * `apksim://nativegl?draw=both` has native code and a Canvas draw each view once, one right after the other: the
+ * SurfaceView shows native code's picture (green), which came last there, and the TextureView the Canvas's (blue).
  */
 class NativeSurfaceActivity : Activity() {
   lateinit var texture: TextureView
@@ -56,6 +59,7 @@ class NativeSurfaceActivity : Activity() {
     if (!auto) return
     when (val draw = intent.data?.getQueryParameter("draw")) {
       null -> {}
+      "both" -> return drawBoth(surface.holder, label)
       else -> return drawOnCanvases(surface.holder, label, draw == "hardware")
     }
     val poll = object : Runnable {
@@ -87,6 +91,39 @@ class NativeSurfaceActivity : Activity() {
         val drawn = EglFixture.software(s)
         s.release()
         if (drawn != "ok") label.text = "native: failed $drawn"
+      }
+
+      override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {}
+
+      override fun onSurfaceTextureDestroyed(st: SurfaceTexture) = true
+
+      override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+    }
+  }
+
+  private fun drawBoth(holder: SurfaceHolder, label: TextView) {
+    holder.addCallback(object : SurfaceHolder.Callback {
+      override fun surfaceCreated(holder: SurfaceHolder) {
+        val c = holder.lockCanvas()!!
+        quarters(c, Color.BLUE)
+        holder.unlockCanvasAndPost(c)
+        val drawn = EglFixture.software(holder.surface)
+        if (drawn != "ok") label.text = "both: failed $drawn"
+      }
+
+      override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
+
+      override fun surfaceDestroyed(holder: SurfaceHolder) {}
+    })
+    texture.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+      override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+        val s = Surface(st)
+        val drawn = EglFixture.software(s)
+        s.release()
+        val c = texture.lockCanvas()!!
+        quarters(c, Color.BLUE)
+        texture.unlockCanvasAndPost(c)
+        handler.postDelayed({ label.text = "both: $drawn" }, 500)
       }
 
       override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {}

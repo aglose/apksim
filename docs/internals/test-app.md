@@ -87,7 +87,7 @@ so a failure on a newer runtime is either the platform's change (look it up in t
 ## Test APKs
 - `testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk`: the main regression app.
 - `apksim://nativegl` (`NativeSurfaceActivity`): views native code alone draws, a SurfaceView with a render thread's EGL frames and a TextureView with a software
-  buffer (`eglfixture.c`; native.md "Native EGL"). `?draw=canvas` and `?draw=hardware`: the same pictures from `lockCanvas` and `lockHardwareCanvas` on the holder and the TextureView. Run by `scripts/native-gl-check.py`; the label says why where there is no native EGL.
+  buffer (`eglfixture.c`; native.md "Native EGL"). `?draw=canvas` and `?draw=hardware`: the same pictures from `lockCanvas` and `lockHardwareCanvas` on the holder and the TextureView. `?draw=both`: native code and a Canvas draw each view in one turn, and the last one's picture stays. Run by `scripts/native-gl-check.py`; the label says why where there is no native EGL.
 - Its protocol and media screens, run by `scripts/media-protocols-check.py APK [--serial SERIAL] [--rules]` (by hand; not in CI
   yet: it needs a LAN address and the Mac's decoders): `apksim://grpc` (grpc-okhttp: unary, server and bidi streams, a
   failing status, a deadline, 300 KB; TLS and plain h2), `apksim://websocket` (OkHttp: text, binary, a burst, 200 KB,

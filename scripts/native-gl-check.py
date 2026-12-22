@@ -4,7 +4,8 @@ screen, where a native thread renders into a SurfaceView through ANativeWindow_f
 eglSwapBuffers, and a TextureView is drawn once with ANativeWindow_lock (testapks/loader-fixture/eglfixture.c). Checks
 that frames keep coming at the display's pace, that `shot` shows both pictures the right way up and in the right
 colours (the SurfaceView's though its alpha is 0; and the same two pictures drawn with lockCanvas and lockHardwareCanvas,
-`apksim://nativegl?draw=canvas` and `?draw=hardware`: these need no GLES library), that the window has the format of the
+`apksim://nativegl?draw=canvas` and `?draw=hardware`: these need no GLES library), that a view drawn by native code and by a Canvas right after
+each other shows the one that came last, whichever it was (`?draw=both`), that the window has the format of the
 view's holder, that the EGL surface follows its window when the screen is rotated (the activity handles the change itself, as
 a Flutter activity does), that the screen opens again after `back` (the surface destroyed, a new one made), and that the
 instance quits with no crash.
@@ -133,6 +134,18 @@ def pictures(scratch, name):
           f"{name}: the TextureView shows the picture drawn once, green with its top left quarter red ({got})")
 
 
+def lone(scratch, name, want):
+    """Whether each view shows the picture drawn last: its colour, with the top left quarter red."""
+    shot = scratch / f"{name}.png"
+    command(f"shot {shot}")
+    w, h, rgb = png_rgb(shot.read_bytes())
+    found = views()
+    for view, back in want.items():
+        x, y, vw, vh = found.get(view, (0, 0, 8, 8))
+        got = [rgb[(at * w + x + dx) * 3:(at * w + x + dx) * 3 + 3] for at in (y + vh // 4, y + vh * 3 // 4) for dx in (vw // 4, vw * 3 // 4)]
+        check(near(got[0], RED) and all(near(g, back) for g in got[1:]), f"{name}: the {view} shows what was drawn last ({[tuple(g) for g in got]})")
+
+
 def main():
     scratch = Path(tempfile.mkdtemp(prefix="native-gl-check-", dir=ROOT / "work" if (ROOT / "work").is_dir() else None))
     log = scratch / "instance.log"
@@ -156,6 +169,12 @@ def main():
             pictures(scratch, draw)
             command("back")
             wait_for(lambda: command("activity"), lambda s: "NativeSurfaceActivity" not in s)
+        command("open apksim://nativegl?draw=both")
+        label = wait_for(lambda: command("nodes"), lambda s: "both: " in s)
+        check("both: ok" in label, f"native code and a Canvas draw the same views ({label[:200]})")
+        lone(scratch, "both", {"SurfaceView": GREEN, "TextureView": BLUE})
+        command("back")
+        wait_for(lambda: command("activity"), lambda s: "NativeSurfaceActivity" not in s)
         command("open apksim://nativegl")
         label = wait_for(lambda: command("nodes"), lambda s: "native: frames" in s or "native: failed" in s)
         if "native: frames" not in label and "[apksim] native EGL: " not in log.read_text():

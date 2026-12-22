@@ -274,8 +274,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   ci-smoke's `restart-once`. Not done: the started intent is only named (the launcher intent is what starts); control
   state set after the launch is not replayed; the flight recorder starts empty; crawl.py
   and fleet.py treat the relaunched app as the same instance without knowing it restarted.
-- `NativeVsync`: Host's vsyncs for native code: AChoreographer's callbacks on the main thread (native.md `alooper.c`). What is asked for here counts as a pending vsync
-  wherever the loop looks at the Choreographer's (`vsyncWanted`). The turn that reaches the line steps the clock, draws, and runs the callbacks last, with the line's exact time on
+
+- `NativeVsync`: Host's vsyncs for native code: AChoreographer's callbacks on the main thread (native.md `alooper.c`) and the pictures a native window has queued
+  (`NativeWindows`, native.md "Native EGL"). What is asked for here counts as a pending vsync wherever the loop looks at the Choreographer's (`vsyncWanted`). The turn that
+  reaches the line first makes each window's next picture the shown one (`latch`), then steps the clock, draws, and runs the callbacks last, with the line's exact time on
   System.nanoTime(). A callback asked for during the step is for the line after (`servedMs`: without it one line was served twice, 1 ns apart).
 - A ready descriptor on the main thread's ALooper wakes the loop (`NativeLoopers.post`). Before, its message waited for the next frame line while anything animated:
   2.3 ms at the median and 7.9 at p90 on the Flutter fixture's list, now 0.03 and 0.08, and a Flutter frame needs three or four of them one after another. So the loop

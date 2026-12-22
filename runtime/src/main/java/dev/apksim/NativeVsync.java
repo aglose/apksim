@@ -2,9 +2,12 @@ package dev.apksim;
 
 import android.os.Looper;
 import android.os.SystemClock;
+import java.util.ArrayDeque;
 
 /**
- * Host's vsyncs for native code: the frame callbacks of the NDK's AChoreographer (native/alooper.c).
+ * Host's vsyncs for native code: the frame callbacks of the NDK's AChoreographer (native/alooper.c) and the pictures a
+ * native window has queued ({@link NativeWindows}), which are shown one per vsync in the order they came, as a device's
+ * BufferQueue hands them to SurfaceFlinger.
  *
  * <p>What is asked for here counts for Host's loop as a vsync a Java Choreographer asked for: the clock moves only to
  * frame lines and the loop sleeps until the next one. A callback asked for between two lines runs at the next line,
@@ -27,6 +30,8 @@ final class NativeVsync {
   private static volatile long clockOffset;
   /** The main thread's native choreographer, when it asked for a frame. Guarded by the class. */
   private static long mainAsked;
+  /** Native windows with a picture queued. Guarded by the class. */
+  private static final ArrayDeque<NativeWindows.Window> queued = new ArrayDeque<>();
 
   // ---------------------------------------------------------------- Host's side, main thread
 
@@ -54,18 +59,23 @@ final class NativeVsync {
   }
 
   /**
-   * A vsync begins: the native choreographer that waits for it, for {@link #callbacks} after the frame this turn draws,
-   * or 0. The turn is about to move the clock to [uptimeMs]; what its messages ask for on the way there is for the line
-   * after.
+   * A vsync begins: each window's next picture is the one its view shows, in the frame this turn draws. Returns the
+   * native choreographer that waits for the vsync, for {@link #callbacks} after that frame, or 0. The turn is about to
+   * move the clock to [uptimeMs]; what its messages ask for on the way there is for the line after.
    */
   static long latch(long uptimeMs) {
+    NativeWindows.Window[] windows;
+    long asked;
     synchronized (NativeVsync.class) {
-      long asked = mainAsked;
+      asked = mainAsked;
       mainAsked = 0;
       dueMs = NONE;
       servedMs = uptimeMs;
-      return asked;
+      windows = queued.toArray(new NativeWindows.Window[0]);
+      queued.clear();
     }
+    for (NativeWindows.Window w : windows) w.latch();
+    return asked;
   }
 
   /** Runs the frame callbacks {@link #latch} found asked for, for the vsync that was at [vsyncNanos] of System.nanoTime(). */
@@ -93,6 +103,14 @@ final class NativeVsync {
     }
     // It may sleep with nothing to do. Asked on its own thread it goes on to wait for the line.
     if (Looper.myLooper() != Looper.getMainLooper()) Host.wake();
+  }
+
+  /** [window] has a picture for the next vsync. */
+  static void queue(NativeWindows.Window window) {
+    synchronized (NativeVsync.class) {
+      if (!queued.contains(window)) queued.add(window);
+    }
+    want();
   }
 
   /**

@@ -478,7 +478,7 @@ public class Host {
         // time since the last clock advance. Rebase after dropped time and fast transitions.
         FrameTimerClock.anchor(nowMs + (boosting ? stepMs : 0), last);
         // The vsync native code asked for (NativeVsync), before this turn: at the display's, or on its line of the grid.
-        // Known before the clock moves: what a message asks for on the way is for the vsync after.
+        // Known before the clock moves, so that what its windows queued is shown by the frame this turn draws.
         boolean nativeVsync = NativeVsync.wanted() && (frameAtNanos != 0 ? System.nanoTime() >= frameAtNanos
             : nowMs + Math.max(0, stepMs) >= NativeVsync.dueMs());
         long displayVsync = frameAtNanos == 0 ? 0 : frameAtNanos - VSYNC_SLACK_NANOS;
