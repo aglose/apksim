@@ -55,7 +55,7 @@ command or issue number, `grep -rn NAME docs/internals docs`.
 - `launch.md`: the launcher and its JVM flags, `Main`, the AOT cache, "Warm launches" (standbys), launch and memory
   benchmarks.
 - `host.md`: `Host`'s frame loop, vsync and clock, input, the activity stack, crashes and exits, `settle`.
-- `control-commands.md`: every `--control` command and the class behind it.
+- `control-commands.md`: every `--control` command and the class behind it, and the JVM client in `client/`.
 - `mac-window.md`: "Simulator features": the window, menus, launch options, device identity, the `apksim://` screens.
 - `instrumentation-tests.md`: "Instrumentation tests": `--instrument`, `scripts/instrument.py`, the device behaviours a
   test run needs, the UiAutomator engine.
