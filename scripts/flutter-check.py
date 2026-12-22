@@ -119,7 +119,7 @@ class App:
         with open(self.log, "wb") as f:
             self.proc = subprocess.Popen(
                 [args.launcher, "--headless", "--no-network", "--control", str(args.port), *options, *extra, args.apk],
-                stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, env=os.environ | {"APKSIM_STANDBY": "0", "APKSIM_LOGCAT": "1"}, start_new_session=True)
+                stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, env=os.environ | {"APKSIM_STANDBY": "0", "APKSIM_LOGCAT": "1", "APKSIM_NO_DEFAULTS": "1", "APKSIM_DEVICE_PROFILE": ""}, start_new_session=True)
         self.mark = 0
         self.wait(r"fixture app firstFrame=rasterized", 60, "the first frame")
         self.first = time.time() - t0
@@ -164,7 +164,9 @@ class App:
             self.io.write(c + "\n"); self.io.flush()
             answer = self.io.readline().strip()
         except OSError as e:
-            raise Failed(f"'{c.split()[0]}' got no answer ({e}): {self.why()}")
+            why = self.why()
+            self.quit()  # after a timeout the connection is of no more use: the next case has a launch of its own
+            raise Failed(f"'{c.split()[0]}' got no answer ({e}): {why}")
         if not answer:  # the connection ended: so does the app, a moment later
             for _ in range(100):
                 if not self.alive():
@@ -310,8 +312,10 @@ def counter():
     for n in (1, 2, 3):
         app.tap("add")
         want(app.value("counter", "count"), str(n), "the count")
-    time.sleep(0.4)
-    between(app.shot("counter-3").count(0xFF00AA), 19000, 19300, "px of three squares")
+    end = time.time() + 5  # the screen may be behind the app's own count
+    while (n := app.shot("counter-3").count(0xFF00AA)) < 19000 and time.time() < end:
+        time.sleep(0.1)
+    between(n, 19000, 19300, "px of three squares")
     return "3 taps counted and drawn"
 
 
@@ -814,6 +818,8 @@ def texture_mode():
 @case
 def engine_log():
     """What the engine complained about in any launch of this run (an app's own Dart errors are other cases')."""
+    if not any(out.glob("launch-*.log")):
+        app.start(); time.sleep(3)
     lines = [l.strip() for f in sorted(out.glob("launch-*.log")) for l in f.read_text("utf-8", "replace").splitlines()]
     kinds = Counter(re.sub(r"0x[0-9a-f]+|\d{3,}", "N", l)[:260] for l in lines if re.search(r"\[(ERROR|FATAL):", l) and "dart_vm_initializer" not in l)
     if kinds:

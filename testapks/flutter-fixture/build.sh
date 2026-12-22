@@ -47,10 +47,10 @@ if [ ! -x "$FLUTTER/bin/flutter" ]; then
   echo "$SHA  $TMP/sdk" | shasum -a 256 -c - >/dev/null || { echo "build.sh: checksum mismatch for $ARCHIVE" >&2; exit 1; }
   mkdir "$TMP/$VERSION"
   case "$ARCHIVE" in *.zip) unzip -q "$TMP/sdk" -d "$TMP/$VERSION" ;; *) tar -xJf "$TMP/sdk" -C "$TMP/$VERSION" ;; esac
-  mv "$TMP/$VERSION" "$SDKS/$VERSION"
+  [ -d "$SDKS/$VERSION" ] || mv "$TMP/$VERSION" "$SDKS/$VERSION"  # another build may have been first
 fi
 
-export HOME="$SDKS/home" PUB_CACHE="$SDKS/pub-cache" GRADLE_USER_HOME="$SDKS/gradle-home" ANDROID_USER_HOME="$SDKS/home/.android"
+export HOME="$SDKS/home" XDG_CONFIG_HOME="$SDKS/home/.config" PUB_CACHE="$SDKS/pub-cache" GRADLE_USER_HOME="$SDKS/gradle-home" ANDROID_USER_HOME="$SDKS/home/.android"
 export FLUTTER_SUPPRESS_ANALYTICS=true DART_SUPPRESS_ANALYTICS=true CI=true
 mkdir -p "$HOME" "$ANDROID_USER_HOME"
 flutter() { "$FLUTTER/bin/flutter" --suppress-analytics "$@"; }
