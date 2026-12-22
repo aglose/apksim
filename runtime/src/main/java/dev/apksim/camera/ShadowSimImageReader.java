@@ -23,8 +23,8 @@ import org.robolectric.util.reflector.ForType;
  * An ImageReader the fake camera can fill ({@link FakeCamera}). Robolectric's native ImageReader takes pictures only
  * from a Canvas or HWUI, in RGBA; a camera fills YUV_420_888 and JPEG readers. A reader the camera has written to hands
  * out the camera's Images from acquireNextImage/acquireLatestImage, under the reader's maxImages as a device's buffer
- * queue: while every buffer is queued or acquired, the camera's frame for it is dropped. Every other reader (HWUI's
- * output, an app's own) is Robolectric's, unchanged.
+ * queue: while every buffer is queued or acquired, the camera's frame for it is dropped. The same queue accepts RGBA Canvas
+ * posts on runtimes missing nativeLockCanvas. Other readers keep Robolectric's native path.
  */
 @Implements(value = ImageReader.class, minSdk = 28, isInAndroidSdk = false, callNativeMethodsByDefault = true)
 public class ShadowSimImageReader extends ShadowNativeImageReader {
@@ -44,6 +44,16 @@ public class ShadowSimImageReader extends ShadowNativeImageReader {
   static final int JPEG = 0x100;
   static final int PRIVATE = 0x22;
   static final int RGBA_8888 = 1;
+
+  /** Software Surface.lockCanvas fallback on hosts without SurfaceNatives.nativeLockCanvas. */
+  public static ImageReader rgbaReader(android.view.Surface surface) {
+    ImageReader r = FakeCamera.readerOf(surface);
+    return r != null && r.getImageFormat() == RGBA_8888 && of(r) != null ? r : null;
+  }
+
+  public static void postCanvas(ImageReader reader, Bitmap frame) {
+    if (!offer(reader, frame, System.nanoTime(), 0)) throw new IllegalStateException("ImageReader queue unavailable");
+  }
 
   private static ShadowSimImageReader of(ImageReader r) {
     Object s = Shadow.extract(r);

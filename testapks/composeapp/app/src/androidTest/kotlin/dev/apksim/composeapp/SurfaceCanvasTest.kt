@@ -5,15 +5,20 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Picture
+import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RenderNode
+import android.media.ImageReader
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
 import android.view.Surface
 import android.view.TextureView
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
@@ -26,6 +31,29 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class SurfaceCanvasTest {
+  @Test fun postingToAnImageReaderNotifiesItsListener() {
+    val callbacks = HandlerThread("image-listener").apply { start() }
+    try {
+      ImageReader.newInstance(16, 16, PixelFormat.RGBA_8888, 2).use { reader ->
+        val available = CountDownLatch(1)
+        reader.setOnImageAvailableListener({ available.countDown() }, Handler(callbacks.looper))
+        val surface = reader.surface
+        val canvas = surface.lockCanvas(null)
+        canvas.drawColor(Color.RED)
+        surface.unlockCanvasAndPost(canvas)
+        assertTrue("missing image callback", available.await(2, TimeUnit.SECONDS))
+        checkNotNull(reader.acquireNextImage()).use { image ->
+          val pixels = image.planes[0].buffer
+          assertEquals(255, pixels.get(0).toInt() and 255)
+          assertEquals(0, pixels.get(1).toInt() and 255)
+          assertEquals(0, pixels.get(2).toInt() and 255)
+        }
+      }
+    } finally {
+      callbacks.quitSafely()
+    }
+  }
+
   // A software draw creates the texture on apksim. A device needs a hardware window traversal.
   private fun withSurface(check: (Surface, TextureView) -> Unit) {
     assumeTrue(Build.FINGERPRINT == "robolectric")

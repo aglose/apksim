@@ -14,6 +14,10 @@ for every app (startup, shadows) must not touch a class that references org.webr
 to start (NoClassDefFoundError). `VideoToolbox` holds the natives for both paths and references no APK library.
 `scripts/train.sh` trains on the test app, so a regression like that shows up there as a failed stage.
 
+On ImageReader surfaces, the direct framework post is followed by ShadowNativeSurface's listener filter.
+If the runtime lacks SurfaceNatives.nativeLockCanvas, an RGBA_8888 reader takes the software bitmap through
+the same bounded image queue as the fake camera. SurfaceCanvasTest checks the notification and the posted pixels.
+
 A software producer can lock the Surface of a registered texture. `ShadowSimSurface` uses the buffer
 size or the view size, widens the dirty region to the full frame and publishes on unlock through `VideoSurfaces`.
 This lets Rive Android 11.10.0 draw through its Canvas fallback after its native EGL probe fails.
