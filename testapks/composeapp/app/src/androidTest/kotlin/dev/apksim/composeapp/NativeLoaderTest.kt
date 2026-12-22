@@ -8,6 +8,9 @@ import java.io.File
 import java.io.IOException
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -62,6 +65,80 @@ class NativeLoaderTest {
     DepJavaFixture.loadRegUser()
     assertEquals(200, DepJavaFixture.registeredOverride())
     assertEquals(201, DepJavaFixture.regUserValue())
+  }
+
+  // FindClass from a native method, long after JNI_OnLoad (React Native's merged library registers each part's natives so):
+  // ART loads the class and leaves it uninitialized. HotSpot's initializes it (issue 1131).
+  @Test fun findClassFromANativeMethodDoesNotInitialize() {
+    OnLoadFixture.loadParentThenChild()
+    assertTrue(OnLoadFixture.findClassOnNativeThread("android/os/Bundle"))
+    // On a thread the library attached a device has no app classes (its system loader is asked), apksim the app's.
+    val foundOnThread = OnLoadFixture.findClassOnNativeThread("dev/apksim/composeapp/LaterProbe")
+    assertEquals(android.os.Build.FINGERPRINT == "robolectric", foundOnThread)
+    assertFalse("initialized from a native thread", OnLoadFixture.laterProbeInitialized)
+    val found = OnLoadFixture.findClass("dev/apksim/composeapp/LaterProbe")
+    assertFalse("initialized", OnLoadFixture.laterProbeInitialized)
+    assertEquals(LaterProbe::class.java, found)
+    assertEquals(Array<LaterProbe>::class.java, OnLoadFixture.findClass("[Ldev/apksim/composeapp/LaterProbe;"))
+    assertEquals(IntArray::class.java, OnLoadFixture.findClass("[I"))
+    assertEquals(String::class.java, OnLoadFixture.findClass("java/lang/String"))
+    val missing = assertThrows(Throwable::class.java) { OnLoadFixture.findClass("dev/apksim/composeapp/NoSuchClass") }
+    assertTrue("$missing", missing is ClassNotFoundException || missing is NoClassDefFoundError)
+    LaterProbe()
+    assertTrue(OnLoadFixture.laterProbeInitialized)
+  }
+
+  // NewObjectArray's class is another that HotSpot initializes and ART does not.
+  @Test fun aNativeMethodsArrayDoesNotInitializeItsClass() {
+    OnLoadFixture.loadParentThenChild()
+    val empty = OnLoadFixture.newArray(ElementProbe::class.java, 2, null)
+    assertFalse("initialized", OnLoadFixture.elementInitialized)
+    assertEquals(Array<ElementProbe>::class.java, empty.javaClass)
+    assertEquals(listOf(null, null), empty.toList())
+    val element = ElementProbe()
+    assertEquals(listOf(element, element, element), OnLoadFixture.newArray(ElementProbe::class.java, 3, element).toList())
+    assertEquals(Array<IntArray>::class.java, OnLoadFixture.newArray(IntArray::class.java, 0, null).javaClass)
+  }
+
+  // Issue 1131's deadlock: one thread holds a lock and looks up a class, whose initializer runs on another and waits
+  // for that lock (ReactNativeJniCommonSoLoader.staticInit, taken by NativeArray's and NativeMap's initializers).
+  @Test fun findClassDoesNotWaitForAnotherThreadsInitializer() {
+    OnLoadFixture.loadParentThenChild()
+    val lock = Any()
+    val initializing = CountDownLatch(1)
+    OnLoadFixture.onColdInitializer = Runnable {
+      initializing.countDown()
+      synchronized(lock) {}
+    }
+    val initializer = thread(start = false, isDaemon = true, name = "initializer") { ColdClass() }
+    val lookup = thread(start = false, isDaemon = true, name = "lookup") {
+      synchronized(lock) {
+        initializer.start()
+        initializing.await()
+        OnLoadFixture.findClass("dev/apksim/composeapp/ColdClass")
+      }
+    }
+    lookup.start()
+    lookup.join(20_000)
+    assertFalse("FindClass waits for the initializer, which waits for its caller's lock", lookup.isAlive)
+    initializer.join(20_000)
+    assertFalse(initializer.isAlive)
+  }
+
+  // A class may not be initialized before the superclass whose initializer registers its natives is done: FindClass
+  // that initialized LateMiddle on the thread initializing LateBase let another make a LateLeaf (UnsatisfiedLinkError:
+  // WritableNativeMap.initHybrid).
+  @Test fun aSubclassIsNotUsableWhileItsBaseRegistersItsNatives() {
+    OnLoadFixture.loadParentThenChild()
+    val value = AtomicReference<Result<Int>?>()
+    val other = thread(start = false, isDaemon = true, name = "other") { value.set(runCatching { LateLeaf().value() }) }
+    OnLoadFixture.onBetweenLookups = Runnable {
+      other.start()
+      other.join(2_000)  // it waits for this thread to have initialized LateBase
+    }
+    LateBase()
+    other.join(20_000)
+    assertEquals(Result.success(77), value.get())
   }
 
   // dlsym(RTLD_NEXT) from an interposer (a library defining __cxa_throw or getpagesize that forwards to the real one):

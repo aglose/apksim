@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "../elfloader.h"
+#include "../jniclasses.h"
 #include "../jninames.h"
 
 static JavaVM *vm;
@@ -21,7 +22,6 @@ JNIEXPORT void JNICALL Java_dev_apksim_ElfLoader_nativeSetFallthrough(JNIEnv *en
 // Native code asks the app's class loader for classes by JNI name: libwebrtc for "[I" before any call to a Java
 // VideoEncoder. ART's loadClass takes slashes and array descriptors, the JDK's throws, so as on the Mac the calls of
 // ClassLoader.loadClass go through JniNames, for the app's loader and those it wrote (../jninames.h).
-static jclass elf_loader;
 static jobject(JNICALL *call_object_method_v)(JNIEnv *, jobject, jmethodID, va_list);
 static jobject(JNICALL *call_object_method_a)(JNIEnv *, jobject, jmethodID, const jvalue *);
 static jobject(JNICALL *call_nonvirtual_object_method_v)(JNIEnv *, jobject, jclass, jmethodID, va_list);
@@ -77,37 +77,16 @@ static jobject JNICALL s_call_nonvirtual_object_method(JNIEnv *env, jobject o, j
   return r;
 }
 
-// During JNI_OnLoad use the library's loader, including for the app. HotSpot FindClass
-// initializes the target, which can deadlock against a second class initializer loading
-// this library. ElfLoader.findFromNative resolves without initialization as ART does.
-static __thread jobject onload_loader;
-static jmethodID find_from_elf;
-static jclass (JNICALL *find_class)(JNIEnv *, const char *);
-
-static jclass JNICALL s_find_class(JNIEnv *env, const char *name) {
-  if (onload_loader && name) {
-    jstring n = (*env)->NewStringUTF(env, name);
-    jclass found = n ? (*env)->CallStaticObjectMethod(env, elf_loader, find_from_elf, onload_loader, n) : NULL;
-    (*env)->DeleteLocalRef(env, n);
-    if (found) return found;
-    (*env)->ExceptionClear(env);
-  }
-  return find_class(env, name);
-}
-
 static void install_class_lookup(JNIEnv *env, jclass cls) {
   jvmtiEnv *jvmti;
   jniNativeInterface *table;
   if ((*vm)->GetEnv(vm, (void **)&jvmti, JVMTI_VERSION_1_2) != JNI_OK) return;
-  elf_loader = (*env)->NewGlobalRef(env, cls);
-  find_from_elf = (*env)->GetStaticMethodID(env, cls, "findFromNative", "(Ljava/lang/ClassLoader;Ljava/lang/String;)Ljava/lang/Class;");
-  if (jni_names_init(env) && find_from_elf && (*jvmti)->GetJNIFunctionTable(jvmti, &table) == JVMTI_ERROR_NONE) {
+  if (jni_names_init(env) && (*jvmti)->GetJNIFunctionTable(jvmti, &table) == JVMTI_ERROR_NONE) {
+    jni_classes_install(env, cls, table);
     call_object_method_a = table->CallObjectMethodA;
     table->CallObjectMethodA = s_call_object_method_a;
     call_object_method_v = table->CallObjectMethodV;
     table->CallObjectMethod = s_call_object_method;
-    find_class = table->FindClass;
-    table->FindClass = s_find_class;
     table->CallObjectMethodV = s_call_object_method_v;
     call_nonvirtual_object_method_a = table->CallNonvirtualObjectMethodA;
     table->CallNonvirtualObjectMethodA = s_call_nonvirtual_object_method_a;

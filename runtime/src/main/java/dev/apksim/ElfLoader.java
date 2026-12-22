@@ -15,12 +15,31 @@ import java.util.zip.ZipFile;
 final class ElfLoader {
   private static final String ABI_DIR = "lib/" + HostOs.apkAbi() + "/";
   private static Path libDir;
+  private static final StackWalker CALLER = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
 
   private ElfLoader() {}
 
-  // Resolve JNI names in the owning loader without running static initializers during JNI_OnLoad.
-  private static Class<?> findFromNative(ClassLoader loader, String name) throws ClassNotFoundException {
-    return Class.forName(name.replace('/', '.'), false, loader);
+  /**
+   * JNI's FindClass for all but java/... names (native/jniclasses.h), as ART has it: the class, not initialized, from the
+   * loader of the class whose native method calls. While a library's JNI_OnLoad runs that method is nativeOnLoad, and
+   * {@code onLoad} the loader the library is loaded for; it is ignored for a native method JNI_OnLoad's Java code calls,
+   * and null at any other time. A thread the library attached runs no Java method and gets the app's loader, as from
+   * HotSpot (ART: the system's, which has none of the app). Null, for HotSpot's FindClass, when a class of the boot loader
+   * calls (nearly all of the JDK's natives) and when there is no such class: HotSpot's then throws what native code gets.
+   */
+  private static Class<?> findFromNative(ClassLoader onLoad, String name) {
+    Class<?> caller;
+    try {
+      caller = CALLER.getCallerClass();
+    } catch (IllegalCallerException e) {
+      caller = ElfLoader.class;
+    }
+    ClassLoader loader = caller == ElfLoader.class && onLoad != null ? onLoad : caller.getClassLoader();
+    try {
+      return loader == null ? null : Class.forName(name.replace('/', '.'), false, loader);
+    } catch (Throwable e) {  // caught here: an ExceptionClear in native code would also drop one the caller had pending
+      return null;
+    }
   }
 
   /** The folder the APK's libraries were extracted to, once per process. */
