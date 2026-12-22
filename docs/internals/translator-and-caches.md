@@ -605,8 +605,9 @@ but `dalvik.system.DexFile`'s natives, where ART opens the files and defines a c
 - Checked: `DexLoadingTest` (testapks/composeapp, 36 tests over the `:plugin` module's APK, test-app.md). The first 14
   also passed on an API 37 emulator; the later ones follow libcore's source and the DEX format's specification, not a
   device. The failed-initialization tests (`FailInit`) have been run on apksim only: the ART cause chain of a second
-  initialization is expected, not yet observed (docs/conformance.md). `scripts/dex-cache-check.sh` (CI): a second launch translates none of the classes the first did, and a
-  replaced class stays replaced. The container reader, once by hand, on what R8 9.6.0-alpha16 writes with
+  initialization is expected, not yet observed (docs/conformance.md). `scripts/dex-cache-check.sh` (CI): a second
+  launch translates none of the classes the first did, and a replaced class stays replaced. The container reader,
+  once by hand, on what R8 9.6.0-alpha16 writes with
   `-Dcom.android.tools.r8.dexContainerExperiment=1` for the test app: 5 files in one, all 34,850 classes translated,
   34,585 byte for byte as from the same D8's ordinary DEX files and 265 with the same instructions but their exception
   handlers laid out in another order.

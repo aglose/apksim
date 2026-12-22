@@ -271,13 +271,15 @@ class DexLoadingTest {
   }
 
   /**
-   * A later use of a class whose initializer failed is a NoClassDefFoundError (JLS §12.4.2). The cause may be
-   * missing or an ExceptionInInitializerError: a passing run does not record which ART returned. [reportCause]
-   * prints the chain so a device run can. Nested causes are compared by class, never by message text.
+   * A later use of a class whose initializer failed is a NoClassDefFoundError (JLS §12.4.2). HotSpot and ART both
+   * supply an ExceptionInInitializerError as its cause. A passing run does not record whether that error still
+   * has IllegalStateException as its cause: [reportCause] prints the chain so a device run can. Nested causes
+   * are compared by class, never by message text.
    */
   private fun assertRepeatInitCause(where: String, thrown: Throwable) {
-    val cause = thrown.cause ?: return
-    assertEquals("$where cause", ExceptionInInitializerError::class.java, cause.javaClass)
+    val cause = thrown.cause
+    assertNotNull("$where cause", cause)
+    assertEquals("$where cause", ExceptionInInitializerError::class.java, cause!!.javaClass)
     val nested = cause.cause
     if (nested != null) {
       assertEquals("$where nested cause", IllegalStateException::class.java, nested.javaClass)
