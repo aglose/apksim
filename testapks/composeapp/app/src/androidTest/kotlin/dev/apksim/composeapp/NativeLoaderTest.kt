@@ -547,6 +547,9 @@ class NativeLoaderTest {
 
   @Test fun contendedPiFutexesLetOneThreadIn() = assertEquals("ok", libc("piFutexContended"))
 
+  // Realm sets room aside for its file (issue 1179); as an import nothing implemented, it threw as the database opened.
+  @Test fun roomIsSetAsideForAFile() = assertEquals("ok", libc("room"))
+
   // The same numbers, structs and types as bionic's where the host's differ: error numbers, long double, rounding
   // modes, regex_t, passwd, pathconf, sendfile, getnameinfo, the __sF streams (hostfixture.c).
   @Test fun numbersAndLongDoublesAreAndroids() = assertEquals("ok", libc("numbers"))

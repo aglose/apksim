@@ -1042,8 +1042,8 @@ fabs	m	host-same	host-same
 fabsf	m	host-same	host-same
 fabsl	m	host-differs	host-same/host-differs	mac: long double is 16 bytes, IEEE quad, against 8; x86_64: __float128 (__float128) against long double (long double) noexcept	Mac: Android's long double is IEEE quad; macOS's is a double; x86_64 Linux: Android's long double is IEEE quad; glibc's is the x87's
 faccessat	c	shim	host-same
-fallocate	c	missing	host-same
-fallocate64	c	missing	host-same
+fallocate	c	shim	host-same
+fallocate64	c	shim	host-same
 fchdir	c	host-same	host-same
 fchmod	c	host-same	host-same	mac: int (int, unsigned int) against int (int, unsigned short), AT_EACCESS 512/16, AT_FDCWD -100/-2, AT_REMOVEDIR 512/128, AT_SYMLINK_FOLLOW 1024/64 and 3 more	Mac: mode_t is 16 bits here; the permission bits are the same
 fchmodat	c	shim	host-same
@@ -2307,8 +2307,8 @@ poll	c	shim	host-same	arm64: int (pollfd*, unsigned int, int) against int (pollf
 popen	c	shim	host-same
 posix_fadvise	c	shim	host-same
 posix_fadvise64	c	shim	host-same
-posix_fallocate	c	missing	host-same
-posix_fallocate64	c	missing	host-same
+posix_fallocate	c	shim	host-same
+posix_fallocate64	c	shim	host-same
 posix_madvise	c	host-same	host-same
 posix_memalign	c	host-same	host-same
 posix_openpt	c	host-differs	host-same	mac: O_APPEND 1024/8, O_ASYNC 8192/64, O_CLOEXEC 524288/16777216, O_CREAT 64/512 and 9 more	Mac: O_* are other numbers
