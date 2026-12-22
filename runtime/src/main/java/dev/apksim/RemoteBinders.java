@@ -606,14 +606,14 @@ final class RemoteBinders {
           write(o, v);
         } else if (file == RemoteFds.NONE) {
           write(o, -1);  // no file's number there
-          RemoteFds.sent(file, v);
+          RemoteFds.sent(v);
         } else {  // a ParcelFileDescriptor: the other app opens the same file
           if (file.path() == null) throw new IllegalArgumentException("a ParcelFileDescriptor of a deleted or closed file cannot go to another app");
           o.writeByte(T_FILE);
           o.writeUTF(file.path());
           o.writeUTF(file.mode());
           o.writeLong(file.position());
-          RemoteFds.sent(file, v);
+          RemoteFds.sent(v);
         }
         pos += Math.max(n, 1);
       }

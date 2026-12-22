@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Parcel
 import android.os.ParcelFileDescriptor
+import android.os.Parcelable
 import android.system.Os
 import android.system.OsConstants
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -14,6 +15,8 @@ import java.io.IOException
 import java.io.RandomAccessFile
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -249,6 +252,94 @@ class DescriptorOwnershipTest {
     assertEquals(3, FdFixture.write(w, "abc".toByteArray()))
     assertEquals(0, FdFixture.close(w))
     assertEquals("abc", readAndClose(reads.detachFd()))
+  }
+
+  /** What a reader gets from a Parcel [pfd] was written to. */
+  private fun sent(pfd: ParcelFileDescriptor, flags: Int = 0): ParcelFileDescriptor {
+    val parcel = Parcel.obtain()
+    try {
+      pfd.writeToParcel(parcel, flags)
+      parcel.setDataPosition(0)
+      return ParcelFileDescriptor.CREATOR.createFromParcel(parcel)
+    } finally {
+      parcel.recycle()
+    }
+  }
+
+  /** A call's receiver reads the file while the caller still has it open. Both have one offset. */
+  @Test
+  fun aParcelsReaderNeedNotWaitForItsWriter() {
+    for (pfd in listOf(readOnly(file("both", "abcdef")), ParcelFileDescriptor.adoptFd(readOnly(file("bare", "abcdef")).detachFd()))) {
+      sent(pfd).use { theirs ->
+        assertNotEquals(pfd.fd, theirs.fd)
+        assertEquals("abc", read(theirs.fd, 3))
+        assertEquals("def", read(pfd.fd))
+      }
+      assertEquals(6L, pfd.statSize)
+      pfd.close()
+    }
+  }
+
+  /** A read waits for what is written, and the content ends when the last writer closes, not when it is caught up with. */
+  @Test
+  fun aPipesReaderWaitsForItsWriter() {
+    val content = ByteArray(300_000) { (it * 7).toByte() }  // more than a pipe holds
+    val (reads, writes) = ParcelFileDescriptor.createPipe()
+    assertEquals(-1L, reads.statSize)
+    val writer = thread {
+      ParcelFileDescriptor.AutoCloseOutputStream(writes).use { out ->
+        Thread.sleep(100)
+        out.write(content, 0, 1000)
+        Thread.sleep(100)
+        out.write(content, 1000, content.size - 1000)
+      }
+    }
+    val read = ParcelFileDescriptor.AutoCloseInputStream(reads).use { it.readBytes() }
+    writer.join()
+    assertArrayEquals(content, read)
+  }
+
+  /** How a service answers with a stream: it keeps writing to its end after the caller has the other. */
+  @Test
+  fun aPipesEndWorksOnBothSidesOfAParcel() {
+    val (reads, writes) = ParcelFileDescriptor.createPipe()
+    val theirs = sent(reads, Parcelable.PARCELABLE_WRITE_RETURN_VALUE)
+    assertThrows(IllegalStateException::class.java) { reads.fd }  // written as a return value: closed here
+    assertEquals(-1L, theirs.statSize)
+    val second = sent(writes)
+    val input = ParcelFileDescriptor.AutoCloseInputStream(sent(theirs))
+    theirs.close()
+    ParcelFileDescriptor.AutoCloseOutputStream(writes).use { it.write("abc".toByteArray()) }
+    ParcelFileDescriptor.AutoCloseOutputStream(second).use { it.write("def".toByteArray()) }
+    assertEquals("abcdef", input.use { String(it.readBytes()) })  // ends, so no descriptor was left open
+  }
+
+  @Test
+  fun aDescriptorFromAParcelClosesUnused() {
+    val (reads, writes) = ParcelFileDescriptor.createPipe()
+    sent(writes).close()
+    writes.close()
+    assertEquals(-1, ParcelFileDescriptor.AutoCloseInputStream(reads).use { it.read() })
+  }
+
+  /** The error itself does not reach the reader, but the end of the content does. */
+  @Test
+  fun aPipesEndClosesWithAnError() {
+    val (reads, writes) = ParcelFileDescriptor.createReliablePipe()
+    val theirs = sent(writes, Parcelable.PARCELABLE_WRITE_RETURN_VALUE)
+    assertEquals(3, FdFixture.write(theirs.fd, "abc".toByteArray()))
+    theirs.closeWithError("failed")
+    assertThrows(IllegalStateException::class.java) { theirs.fd }
+    assertEquals("abc", ParcelFileDescriptor.AutoCloseInputStream(reads).use { String(it.readBytes()) })
+  }
+
+  @Test
+  fun aPipeWithoutAReaderIsBroken() {
+    val (reads, writes) = ParcelFileDescriptor.createPipe()
+    reads.close()
+    ParcelFileDescriptor.AutoCloseOutputStream(writes).use { out ->
+      assertThrows(IOException::class.java) { out.write(1) }
+    }
   }
 
   @Test

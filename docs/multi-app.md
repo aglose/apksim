@@ -212,9 +212,9 @@ check (`scripts/multiapp-check.sh`).
 A ParcelFileDescriptor crosses too, as an argument or a return value (an AIDL method that opens a file for its
 caller): the other app gets a working descriptor for the same file, in the same mode, at the same offset, and a
 descriptor returned with PARCELABLE_WRITE_RETURN_VALUE is closed in the app that returned it, as on a device.
-`RemoteFds` marks the Parcel item Robolectric's ParcelFileDescriptor writes (a number only its own app can turn back
+`RemoteFds` marks the Parcel item a ParcelFileDescriptor writes (a number only its own app can turn back
 into a file) with the file's path, mode and offset, and the other app opens the file again by path. That works because
-every app's sandbox may read the other apps' files, and Robolectric's pipes are files. Unlike a device, the two
+every app's sandbox may read the other apps' files, and beside other apps the pipes of `ParcelFileDescriptor.createPipe` are files. Unlike a device, the two
 descriptors' offsets move apart after the hand-over, and a file deleted while open cannot cross (the call fails).
 
 Each side of a binder connection says who it is when it connects (its uid, pid and package), so a call runs in the
@@ -226,7 +226,7 @@ BIND_AUTO_CREATE waits there for the service to be created, as on a device; the 
 
 Not done yet: a bare file descriptor in a Parcel (`Parcel.writeFileDescriptor`; Robolectric's Parcel holds one as its
 number, so the other app is told of none: `readFileDescriptor` is null) and a ParcelFileDescriptor made from one
-(`fromFd`, `adoptFd`, `dup(FileDescriptor)`), which the other app gets but cannot read, and a service's binders released when no other app holds them (an
+(`fromFd`, `adoptFd`, `dup(FileDescriptor)`) or a pipe made before the app had others beside it, which the other app gets but cannot read, and a service's binders released when no other app holds them (an
 app keeps each binder it handed out until it ends).
 
 ### Broadcasts across apps

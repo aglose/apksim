@@ -10,7 +10,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   upgrade: only `scripts/crossapp-check.py` (ci-smoke's device leg) would catch a break. ShadowParcel stores a file
   descriptor as its int, so a bare descriptor cannot cross (the other app reads null). `RemoteFds` subclasses `ShadowParcelFileDescriptor`
   (running instances; SimRunner adds it) and reads its private `file`, `origFile`, `origMode`, `lazyFileId`,
-  `fileIdPledgedOnClose`, `filesInTransitById` and `NEXT_FILE_ID`, and for `LocalSockets.ShadowSimParcelFileDescriptor`
+  `filesInTransitById` and `NEXT_FILE_ID`, and for `LocalSockets.ShadowSimParcelFileDescriptor`
   `closed`, `handler` and `onCloseListener`: the same rule applies to them (`DescriptorOwnershipTest` reads those).
 - ART's own methods of `java.io.FileDescriptor` (`getInt$`, `setInt$`, `release$`, `getOwnerId$`, `setOwnerId$`,
   `isSocket$`, `cloneForFork`), which the JDK's class lacks on the Mac and Linux alike. Robolectric's instrumentation
@@ -23,7 +23,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   the object is collected. `release$` alone leaves that cleanup behind, and the caller's number would be closed under it at
   some later collection, so `Descriptors.take` goes through `FileDescriptor.set(-1)`, which drops it. `adoptFd` and
   `fromFd` register one (`owning`), so close, and the collector, close the number; before, nothing did, and `getFd`
-  and `getStatSize` threw on them. A Parcel that holds the file keeps a duplicate when its writer detaches.
+  and `getStatSize` threw on them.
   Both `dup`s are `fcntl(F_DUPFD_CLOEXEC)`: the copy shares the open file and its offset and closes on its own.
   Robolectric's opened the path again (at offset 0, truncating again, failing once unlinked), returned a wrapper that
   closed the original with it when it knew no path (ContentResolver's, one read from a Parcel), and for a
@@ -39,12 +39,18 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `dup2` onto a number in use is EBUSY unless the app was told of that number (`getFd`, `detachFd`, `adoptFd`, `fcntlInt`, an earlier `dup2`: `Descriptors.told`): the others are
   mostly the JVM's jars and apksim's own files and sockets, and a device's `dup2` closes whatever is there. So a number only native code knows is refused too; onto 1 and 2 it does nothing (native.md).
   Who keeps the file once its sender closes it has a descriptor of its own: `ShadowSimParcel` writes the number of a duplicate, closed with the
-  Parcel's data (recycle, a smaller data size; an `appendFrom` shares it), and gives each reader another; a `ParcelFileDescriptor` made from a descriptor puts a duplicate
-  in Robolectric's transit (its reader threw before), which is closed again when the Parcel goes to another app (`RemoteFds.NONE`; that app gets one it cannot read). `SharedMemory` closes its number with a cleaner of its own, so its constructor
+  Parcel's data (recycle, a smaller data size; an `appendFrom` shares it), and gives each reader another; a `ParcelFileDescriptor` puts a duplicate
+  in Robolectric's transit (its reader threw before, for one with a file until the writer closed its own), which is closed again when the Parcel goes to another app (that app opens a file by its path, and gets one it cannot read for one made from a descriptor: `RemoteFds.NONE`). `SharedMemory` closes its number with a cleaner of its own, so its constructor
   takes the JDK's cleanup off the descriptor it is given.
+  `ParcelFileDescriptor.createPipe` and `createReliablePipe` make a pipe of the host's (`RemoteFds.pipe`). Robolectric's was a file both
+  ends had open, so a read that caught up with the writer, or came first, answered the end of the content: a service
+  or provider that answers with a stream it is still writing was cut short. Beside other apps (`SystemLink.linked`) it
+  is still a file, because RemoteFds hands a file over by its path. Not done: the message of a `closeWithError` does not reach the other end;
+  a thread that waits in a read of a pipe is not woken when another thread closes the reading end (a device throws InterruptedIOException there), only when the last writer closes;
+  a `ParcelFileDescriptor`'s duplicate in a Parcel nobody reads stays open, so the reader of a pipe whose writing end is in one waits;
+  two read from the same place in one Parcel share a duplicate, so closing one unused closes the other's.
   A non-blocking descriptor with nothing to read or no room is EAGAIN (0, which is the end of a file); `sendfile` and `splice` stop there, with what had no room still in the input. `OsDescriptorsTest`; its last test has eight threads open, share and
-  close at once. Not done: sockets (`Os.socket`), `Os.poll` of a pipe, fdsan's tags, `Parcel.hasFileDescriptors`; `Os.close` of a `ParcelFileDescriptor`'s own descriptor between its
-  `writeToParcel` and its `close` takes the reader's file, as Robolectric hands over the file itself then; on a Mac `fcntl` has only the
+  close at once. Not done: sockets (`Os.socket`), `Os.poll` of a pipe, fdsan's tags, `Parcel.hasFileDescriptors`; on a Mac `fcntl` has only the
   commands to duplicate and to get and set flags. A number closed behind its owner's back (by native code, or through a second FileDescriptor of the
   same number) is closed again when the owner is collected, where ART's FileDescriptor is no owner.
 - `org.robolectric.internal.bytecode.InvokeDynamicSupport` and `ShadowInvalidator` (apksim's copies, ahead of

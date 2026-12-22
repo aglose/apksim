@@ -989,6 +989,23 @@ public final class LocalSockets {
     }
 
     /**
+     * A pipe of the host's. Robolectric's is a file both ends have open, and a reader that had caught up with the
+     * writer was told that the content had ended. Beside other apps it stays a file, which is what can go to another
+     * app ({@link RemoteFds} opens it again by its path).
+     */
+    @Implementation
+    protected static android.os.ParcelFileDescriptor[] createPipe() throws IOException {
+      if (SystemLink.linked()) return org.robolectric.shadows.ShadowParcelFileDescriptor.createPipe();
+      return RemoteFds.pipe();
+    }
+
+    /** The same: the other end is not told of a closeWithError, only that the content ended. */
+    @Implementation
+    protected static android.os.ParcelFileDescriptor[] createReliablePipe() throws IOException {
+      return createPipe();
+    }
+
+    /**
      * [pfd]'s descriptor under a listener, told on [handler]'s thread at the close. The framework's own goes through a
      * socket pair the closer writes to, which there is none of here; Robolectric's open keeps the two the same way.
      */
@@ -1022,7 +1039,6 @@ public final class LocalSockets {
       android.os.ParcelFileDescriptor inner = wrapped();
       if (inner != null) return inner.getStatSize();
       FileDescriptor fd = getFileDescriptor();
-      if (RemoteFds.hasFile(this)) return super.getStatSize();
       try {
         java.nio.channels.FileChannel ch = Descriptors.reads(fd);
         ch.position();  // fails for a pipe or a socket, which has no size
@@ -1053,21 +1069,43 @@ public final class LocalSockets {
 
     private int inTransit;
 
-    /** Robolectric's writes a number its reader finds the file by, but none for one made from a descriptor or its number. */
+    /**
+     * The Parcel gets a duplicate, as on a device. Robolectric hands over this one's own file, and only once this one is
+     * closed: until then its reader threw. One made from a descriptor or its number had no file to hand over.
+     */
     @Implementation
     @Override
     protected void writeToParcel(android.os.Parcel out, int flags) {
-      if (!RemoteFds.fromDescriptor(this)) {
-        super.writeToParcel(out, flags);
-        return;
-      }
       try {
-        inTransit = RemoteFds.send(getFileDescriptor(), inTransit);
-        out.writeInt(inTransit);
+        int id = RemoteFds.send(this, getFileDescriptor(), inTransit);
+        inTransit = id;
+        out.writeInt(id);
         if ((flags & android.os.Parcelable.PARCELABLE_WRITE_RETURN_VALUE) != 0) close();
       } catch (IOException e) {
         throw new IllegalStateException(e);
       }
+    }
+
+    /** One read from a Parcel and never used closes its duplicate too, which Robolectric leaves in transit. */
+    @Implementation
+    @Override
+    protected void close() throws IOException {
+      RemoteFds.closeUnread(this);
+      super.close();
+    }
+
+    /** The framework's closes its own FileDescriptor, which is empty for one with a file: that stayed open. */
+    @Implementation
+    protected void closeWithError(String message) throws IOException {
+      android.os.ParcelFileDescriptor inner = wrapped();
+      if (inner != null) {
+        inner.closeWithError(message);
+        return;
+      }
+      if (message == null) throw new IllegalArgumentException("msg must not be null");
+      if (RemoteFds.closed(this)) return;
+      RemoteFds.closesWith(this, new IOException("Remote error: " + message));
+      close();
     }
 
     @Implementation
@@ -1077,7 +1115,7 @@ public final class LocalSockets {
       if (RemoteFds.closed(this)) throw new IllegalStateException("Already closed");
       FileDescriptor fd = getFileDescriptor();
       try {
-        int number = RemoteFds.inParcel(this) ? Descriptors.takeLeavingCopy(fd) : Descriptors.take(fd);
+        int number = Descriptors.take(fd);
         RemoteFds.closesWith(this, new android.os.ParcelFileDescriptor.FileDescriptorDetachedException());
         close();
         return Descriptors.tell(number);

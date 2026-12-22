@@ -102,16 +102,6 @@ public final class Descriptors {
     }
   }
 
-  /** {@link #take}, with [fd] left owning a duplicate: for a file something else will still read through it. */
-  static int takeLeavingCopy(FileDescriptor fd) throws IOException {
-    synchronized (fd) {
-      int copy = dup(number(fd));
-      int n = take(fd);
-      own(fd, copy);
-      return n;
-    }
-  }
-
   /** A FileDescriptor that owns the number: closed with {@link #close}, or when nothing refers to it. */
   static FileDescriptor owning(int number) {
     FileDescriptor fd = new FileDescriptor();
