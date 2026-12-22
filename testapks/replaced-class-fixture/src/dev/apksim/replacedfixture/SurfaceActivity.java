@@ -169,6 +169,16 @@ public class SurfaceActivity extends Activity {
     });
     step(() -> {
       say("window shown again", early);
+      view.setVisibility(View.GONE);
+      holder.removeCallback(early);
+    });
+    step(() -> {
+      say("hidden, then removed", early, twice);
+      holder.addCallback(early);
+      view.setVisibility(View.VISIBLE);
+    });
+    step(() -> {
+      say("added, then shown", early, twice);
       inDraw.getHolder().addCallback(drawn);
       LaidOutInDraw parent = new LaidOutInDraw(this);
       parent.addView(inDraw);

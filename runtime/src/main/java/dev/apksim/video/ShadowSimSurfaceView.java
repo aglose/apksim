@@ -52,7 +52,7 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
    * The callbacks that have heard surfaceCreated for this surface, with the size surfaceChanged last told them. One that
    * was removed stays, so that adding it again does not tell it twice, until {@link #forgetRemoved}.
    */
-  private final Map<SurfaceHolder.Callback, int[]> heard = new WeakHashMap<>();
+  private final Map<SurfaceHolder.Callback, int[]> heard = java.util.Collections.synchronizedMap(new WeakHashMap<>());  // an app may remove a callback on any thread
   private final ViewTreeObserver.OnPreDrawListener preDraw = () -> {
     update();
     return true;
@@ -88,10 +88,15 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
     return fixedHeight > 0 ? fixedHeight : real.getHeight();
   }
 
+  /** Whether a device would have no surface for this view, though it is in a window. */
+  private boolean hidden() {
+    return real.getVisibility() != View.VISIBLE || real.getWindowVisibility() != View.VISIBLE;
+  }
+
   /** Whether the surface is not what the view asks for. A hidden view's is made, or resized, once it is shown. */
   private boolean stale() {
     if (real.getWidth() <= 0 || real.getHeight() <= 0 || !real.isAttachedToWindow()) return false;
-    if (real.getVisibility() != View.VISIBLE || real.getWindowVisibility() != View.VISIBLE) return false;
+    if (hidden()) return false;
     return surface == null || width != bufferWidth() || height != bufferHeight();
   }
 
@@ -135,7 +140,8 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
   /**
    * The view or its window was hidden (a stopped activity's is). A device destroys the surface then, and a callback
    * removed before that and added again after it (in onPause and onResume) hears of a new one. Here the surface stays, so
-   * such a callback is to hear of it again; those still registered hear nothing, as they were not told it went.
+   * such a callback is to hear of it again; those still registered hear nothing, as they were not told it went. One
+   * removed while the view is hidden is forgotten as it goes ({@link Holder#removeCallback}).
    */
   private void forgetRemoved() {
     if (surface != null) heard.keySet().retainAll(holder.callbacks);
@@ -228,7 +234,10 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
         if (surface != null && callbacks.contains(callback)) tell(callback);
       });
     }
-    @Override public void removeCallback(Callback callback) { callbacks.remove(callback); }
+    @Override public void removeCallback(Callback callback) {
+      callbacks.remove(callback);
+      if (hidden()) heard.remove(callback);  // hears of the surface again when it is back (forgetRemoved)
+    }
     @Override public boolean isCreating() { return false; }
     @Override public void setType(int type) {}
     // A fixed size is the buffers' size, which surfaceChanged reports (CameraX's PreviewView waits for its camera

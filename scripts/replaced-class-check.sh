@@ -71,6 +71,8 @@ hidden | early: nothing |
 shown again | early: created 640x480 |
 window hidden | early: nothing |
 window shown again | early: created 640x480 |
+hidden, then removed | early: nothing | added twice: nothing |
+added, then shown | early: created 640x480 | added twice: nothing |
 laid out in the draw | callback: created 200x100 |
 removed in surfaceCreated | callback: created destroyed |
 told inside a draw false"
