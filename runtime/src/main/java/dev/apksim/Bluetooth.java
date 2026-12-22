@@ -281,7 +281,6 @@ public final class Bluetooth {
     @Implementation
     @Override
     protected boolean disable(boolean persist) {
-      connect("disable");
       return disable();
     }
 

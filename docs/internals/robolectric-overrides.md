@@ -152,6 +152,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (`grantPermissions(String...)`, `grantPermissions(int, int, String...)`, `denyPermissions(String...)`,
   `denyPermissions(int, int, String...)`) also call `PermissionGuards.syncTelephony` when a telephony permission
   changes, so a Robolectric upgrade that recopies this class must keep those four hooks.
+- `ShadowSimTelephony` reads private fields of Robolectric's telephony shadows by reflection so per-getter permission
+  rules never toggle Robolectric's shared static `readPhoneStatePermission` flag across threads: `ShadowTelephonyManager`
+  (`line1Number`, `meid`, `slotIndexToMeid`, `dataEnabled`, `isDataConnectionAllowed`, `isDataRoamingEnabled`,
+  `isTtyModeSupported`, `dataNetworkType`, `voiceNetworkType`, `networkType`, `callState`), `ShadowSubscriptionManager`
+  (`throwException`, `subscriptionList`), and `ShadowTelecomManager` (`accounts`). Re-check those field names at every
+  Robolectric upgrade (`PermissionGuardsTest`, `Target28Test`).
 - `org.robolectric.android.controller.ActivityController` (apksim's copy of Robolectric 4.18.1's, ahead of it on the
   class path), two changes. First, a configuration change that recreates an activity no longer calls `System.gc()`.
   Robolectric collects there after destroying the old activity (its activities share one base context, and

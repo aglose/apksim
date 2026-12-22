@@ -9,6 +9,8 @@ import android.hardware.biometrics.BiometricManager
 import android.provider.E2eeContactKeysManager
 import android.security.advancedprotection.AdvancedProtectionManager
 import android.net.Uri
+import android.os.Bundle
+import android.telecom.PhoneAccount
 import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
 import android.telephony.CarrierConfigManager
@@ -59,14 +61,23 @@ class PermissionGuardsTest {
   @Test
   fun telephonyAnswersFollowReadPhoneState() {
     val tm = context.getSystemService(TelephonyManager::class.java)
-    if (context.applicationInfo.targetSdkVersion >= 31) denied { tm.callState }
-    else tm.callState  // target below 31 needs no permission for getCallState
+    if (context.applicationInfo.targetSdkVersion >= 31) {
+      @Suppress("DEPRECATION")
+      denied { tm.callState }
+      denied { tm.callStateForSubscription }
+    }
     denied { tm.serviceState }
     grant(Manifest.permission.READ_PHONE_STATE)
+    @Suppress("DEPRECATION")
     tm.callState
+    tm.callStateForSubscription
     assertNotNull(tm.serviceState)
     revoke(Manifest.permission.READ_PHONE_STATE)
-    if (context.applicationInfo.targetSdkVersion >= 31) denied { tm.callState }
+    if (context.applicationInfo.targetSdkVersion >= 31) {
+      @Suppress("DEPRECATION")
+      denied { tm.callState }
+      denied { tm.callStateForSubscription }
+    }
     denied { tm.serviceState }
   }
 
@@ -121,52 +132,78 @@ class PermissionGuardsTest {
   }
 
   @Test
-  fun dataNetworkTypeAcceptsReadBasicPhoneState() {
+  fun networkTypesAcceptReadBasicPhoneState() {
+    assumeTrue(context.applicationInfo.targetSdkVersion >= 30)
     val tm = context.getSystemService(TelephonyManager::class.java)
     denied { tm.dataNetworkType }
+    denied { tm.voiceNetworkType }
+    @Suppress("DEPRECATION")
+    denied { tm.networkType }
     grant(Manifest.permission.READ_BASIC_PHONE_STATE)
     tm.dataNetworkType
+    tm.voiceNetworkType
+    @Suppress("DEPRECATION")
+    tm.networkType
     revoke(Manifest.permission.READ_BASIC_PHONE_STATE)
     denied { tm.dataNetworkType }
+    denied { tm.voiceNetworkType }
+    @Suppress("DEPRECATION")
+    denied { tm.networkType }
     grant(Manifest.permission.READ_PHONE_STATE)
     tm.dataNetworkType
+    tm.voiceNetworkType
+    @Suppress("DEPRECATION")
+    tm.networkType
     revoke(Manifest.permission.READ_PHONE_STATE)
   }
 
   @Test
-  fun callStateNeedsNoPermissionBelowTarget31() {
-    assumeTrue(context.applicationInfo.targetSdkVersion < 31)
-    val tm = context.getSystemService(TelephonyManager::class.java)
-    tm.callState
-  }
-
-  @Test
   fun phoneAccountFollowsReadPhoneNumbersFromTarget31() {
+    assumeTrue(context.applicationInfo.targetSdkVersion >= 31)
     val telecom = context.getSystemService(TelecomManager::class.java)
     val handle = PhoneAccountHandle(ComponentName(context, "Missing"), "id")
-    if (context.applicationInfo.targetSdkVersion >= 31) {
-      denied { telecom.getPhoneAccount(handle) }
-      grant(Manifest.permission.READ_PHONE_NUMBERS)
-      telecom.getPhoneAccount(handle)
-      revoke(Manifest.permission.READ_PHONE_NUMBERS)
-      denied { telecom.getPhoneAccount(handle) }
-    } else {
-      denied { telecom.getPhoneAccount(handle) }
-      grant(Manifest.permission.READ_PHONE_STATE)
-      telecom.getPhoneAccount(handle)
-      revoke(Manifest.permission.READ_PHONE_STATE)
-    }
+    denied { telecom.getPhoneAccount(handle) }
+    grant(Manifest.permission.READ_PHONE_NUMBERS)
+    telecom.getPhoneAccount(handle)
+    revoke(Manifest.permission.READ_PHONE_NUMBERS)
+    denied { telecom.getPhoneAccount(handle) }
   }
 
   @Test
   fun placeCallAcceptsManageOwnCallsOnly() {
     val telecom = context.getSystemService(TelecomManager::class.java)
     val uri = Uri.parse("tel:5551234")
-    denied { telecom.placeCall(uri, null) }
-    grant(Manifest.permission.MANAGE_OWN_CALLS)
-    telecom.placeCall(uri, null)
-    revoke(Manifest.permission.MANAGE_OWN_CALLS)
-    denied { telecom.placeCall(uri, null) }
+    val handle = PhoneAccountHandle(ComponentName(context, "SelfManagedConnectionService"), "self-managed")
+    val account = PhoneAccount.builder(handle, "Self-managed")
+      .setCapabilities(PhoneAccount.CAPABILITY_SELF_MANAGED)
+      .build()
+    val extras = Bundle().apply {
+      putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle)
+    }
+    val unregisteredExtras = Bundle().apply {
+      putParcelable(
+        TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE,
+        PhoneAccountHandle(ComponentName(context, "Unregistered"), "missing"),
+      )
+    }
+    try {
+      grant(Manifest.permission.MANAGE_OWN_CALLS)
+      telecom.registerPhoneAccount(account)
+      // Non-self-managed calls still require CALL_PHONE even when MANAGE_OWN_CALLS is held.
+      denied { telecom.placeCall(uri, null) }
+      denied { telecom.placeCall(uri, unregisteredExtras) }
+      // A self-managed call naming the caller's own registered PhoneAccount succeeds with MANAGE_OWN_CALLS alone.
+      telecom.placeCall(uri, extras)
+      revoke(Manifest.permission.MANAGE_OWN_CALLS)
+      denied { telecom.placeCall(uri, extras) }
+      denied { telecom.placeCall(uri, null) }
+      grant(Manifest.permission.CALL_PHONE)
+      telecom.placeCall(uri, null)
+    } finally {
+      revoke(Manifest.permission.MANAGE_OWN_CALLS)
+      revoke(Manifest.permission.CALL_PHONE)
+      telecom.unregisterPhoneAccount(handle)
+    }
   }
 
   /**

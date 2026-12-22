@@ -117,7 +117,8 @@ public final class PermissionGuards {
   private static void applyTelephonyFlags() {
     boolean phoneState = granted(Manifest.permission.READ_PHONE_STATE);
     boolean phoneNumbers = granted(Manifest.permission.READ_PHONE_NUMBERS);
-    // placeCall accepts CALL_PHONE or MANAGE_OWN_CALLS; that flag is the only consumer of callPhonePermission.
+    // ShadowTelecomManager.placeCall is the only consumer of callPhonePermission, and ShadowSimTelecomManager
+    // enforces CALL_PHONE vs self-managed MANAGE_OWN_CALLS before calling super.placeCall.
     boolean callPhone = granted(Manifest.permission.CALL_PHONE) || granted(Manifest.permission.MANAGE_OWN_CALLS);
     new ShadowTelephonyManager().setReadPhoneStatePermission(phoneState);
     ShadowTelecomManager telecom = new ShadowTelecomManager();
@@ -129,40 +130,48 @@ public final class PermissionGuards {
     new ShadowCarrierConfigManager().setReadPhoneStatePermission(phoneState);
   }
 
+  static int targetSdk() {
+    Application app = app();
+    return app != null ? app.getApplicationInfo().targetSdkVersion : 37;
+  }
+
+  static String packageName() {
+    Application app = app();
+    return app != null ? app.getPackageName() : null;
+  }
+
   /**
    * {@link android.telephony.TelephonyManager#getLine1Number}: READ_PHONE_NUMBERS, READ_SMS, or READ_PHONE_STATE
    * below target 30. Robolectric's shadow only looks at the READ_PHONE_STATE flag.
    */
   static void needLine1Number() {
-    Application app = app();
-    int target = app != null ? app.getApplicationInfo().targetSdkVersion : 37;
     if (granted(Manifest.permission.READ_PHONE_NUMBERS) || granted(Manifest.permission.READ_SMS)) return;
-    if (target < 30 && granted(Manifest.permission.READ_PHONE_STATE)) return;
+    if (targetSdk() < 30 && granted(Manifest.permission.READ_PHONE_STATE)) return;
     need(Manifest.permission.READ_PHONE_NUMBERS);
   }
 
-  /** {@link android.telephony.TelephonyManager#getDataNetworkType}: READ_PHONE_STATE or READ_BASIC_PHONE_STATE. */
-  static void needDataNetworkType() {
+  /**
+   * {@link android.telephony.TelephonyManager#getDataNetworkType}, {@code getVoiceNetworkType}, and (from target 30)
+   * {@code getNetworkType}: READ_PHONE_STATE or the normal READ_BASIC_PHONE_STATE.
+   */
+  static void needBasicPhoneState() {
     if (granted(Manifest.permission.READ_PHONE_STATE) || granted(Manifest.permission.READ_BASIC_PHONE_STATE)) return;
     need(Manifest.permission.READ_PHONE_STATE);
   }
 
-  /** {@link android.telephony.TelephonyManager#getCallState}: no permission below target 31. */
+  /** {@link android.telephony.TelephonyManager#getCallState} and {@code getCallStateForSubscription}: no permission below target 31. */
   static void needCallState() {
-    Application app = app();
-    int target = app != null ? app.getApplicationInfo().targetSdkVersion : 37;
-    if (target < 31) return;
+    if (targetSdk() < 31) return;
     need(Manifest.permission.READ_PHONE_STATE);
   }
 
   /**
-   * {@link android.telecom.TelecomManager#getPhoneAccount}: READ_PHONE_NUMBERS from target 31, else READ_PHONE_STATE.
+   * {@link android.telecom.TelecomManager#getPhoneAccount}: READ_PHONE_NUMBERS from target 31; no permission below
+   * target 31 (Android's ENABLE_GET_PHONE_ACCOUNT_PERMISSION_PROTECTION starts at 31).
    */
   static void needPhoneAccount() {
-    Application app = app();
-    int target = app != null ? app.getApplicationInfo().targetSdkVersion : 37;
-    if (target >= 31) need(Manifest.permission.READ_PHONE_NUMBERS);
-    else need(Manifest.permission.READ_PHONE_STATE);
+    if (targetSdk() < 31) return;
+    need(Manifest.permission.READ_PHONE_NUMBERS);
   }
 
   private static Application app() {

@@ -488,23 +488,6 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
    * the descriptor reads what it printed: on a device the shell is another process and the test reads its output as
    * it comes, but here the test is usually on the main thread, which most commands need.
    */
-  /** Robolectric grants here without going through {@code shadowOf(app)}; telephony flags follow the grant (issue 955). */
-  @Implementation
-  @Override
-  protected void grantRuntimePermission(String packageName, String permission) {
-    super.grantRuntimePermission(packageName, permission);
-    PermissionGuards.syncTelephony(permission);
-  }
-
-  /**
-   * Robolectric leaves revoke to the real method, which does not update its granted set. A device revokes; so does
-   * this, and the telephony flags follow (issue 955).
-   */
-  @Implementation
-  protected void revokeRuntimePermission(String packageName, String permission) {
-    org.robolectric.Shadows.shadowOf(RuntimeEnvironment.getApplication()).denyPermissions(permission);
-  }
-
   @Implementation
   protected ParcelFileDescriptor executeShellCommand(String command) {
     return output(AdbShell.runInProcess(command));
@@ -520,6 +503,23 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
   @Implementation(minSdk = 31)
   protected ParcelFileDescriptor[] executeShellCommandRwe(String command) {
     return new ParcelFileDescriptor[] {executeShellCommand(command), sink(), output(new byte[0])};
+  }
+
+  /** Robolectric grants here without going through {@code shadowOf(app)}; telephony flags follow the grant (issue 955). */
+  @Implementation
+  @Override
+  protected void grantRuntimePermission(String packageName, String permission) {
+    super.grantRuntimePermission(packageName, permission);
+    PermissionGuards.syncTelephony(permission);
+  }
+
+  /**
+   * Robolectric leaves revoke to the real method, which does not update its granted set. A device revokes; so does
+   * this, and the telephony flags follow (issue 955).
+   */
+  @Implementation
+  protected void revokeRuntimePermission(String packageName, String permission) {
+    org.robolectric.Shadows.shadowOf(RuntimeEnvironment.getApplication()).denyPermissions(permission);
   }
 
   private static ParcelFileDescriptor output(byte[] bytes) {

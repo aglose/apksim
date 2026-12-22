@@ -7,6 +7,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.bluetooth.BluetoothManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -16,10 +17,14 @@ import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.security.NetworkSecurityPolicy
+import android.telecom.PhoneAccountHandle
+import android.telecom.TelecomManager
+import android.telephony.TelephonyManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -141,5 +146,26 @@ class Target28Test {
     val cb = object : android.bluetooth.le.ScanCallback() {}
     scanner.startScan(cb)
     scanner.stopScan(cb)
+  }
+
+  /**
+   * Telephony and telecom getters whose permission checks started at target 29–31 need no permission at target 28:
+   * getCallState, getCallStateForSubscription (from 31), getPhoneAccount (from 31), and getNetworkType (from 29/30).
+   */
+  @Test
+  fun telephonyGettersNeedNoPermissionAtTarget28() {
+    at(28)
+    assertFalse(grant(Manifest.permission.READ_PHONE_STATE))
+    assertFalse(grant(Manifest.permission.READ_PHONE_NUMBERS))
+    assertFalse(grant(Manifest.permission.READ_BASIC_PHONE_STATE))
+    val tm = context.getSystemService(TelephonyManager::class.java)
+    @Suppress("DEPRECATION")
+    tm.callState
+    if (Build.VERSION.SDK_INT >= 31) tm.callStateForSubscription
+    @Suppress("DEPRECATION")
+    tm.networkType
+    val telecom = context.getSystemService(TelecomManager::class.java)
+    val handle = PhoneAccountHandle(ComponentName(context, "Missing"), "id")
+    telecom.getPhoneAccount(handle)
   }
 }

@@ -129,14 +129,47 @@ public final class ShadowSimTelephony {
     @Implementation
     @Override
     protected int getDataNetworkType() {
-      PermissionGuards.needDataNetworkType();
+      PermissionGuards.needBasicPhoneState();
       return ReflectionHelpers.getField(this, "dataNetworkType");
+    }
+
+    /** READ_PHONE_STATE or the normal READ_BASIC_PHONE_STATE. Read the field: Robolectric checks only the former. */
+    @Implementation
+    @Override
+    protected int getVoiceNetworkType() {
+      PermissionGuards.needBasicPhoneState();
+      return ReflectionHelpers.getField(this, "voiceNetworkType");
+    }
+
+    /**
+     * Target 30+ accepts READ_PHONE_STATE or READ_BASIC_PHONE_STATE; target 29 returns NETWORK_TYPE_UNKNOWN without
+     * throwing; target <= 28 needs no permission. Read the field so this never depends on the shared flag.
+     */
+    @Implementation
+    @Override
+    protected int getNetworkType() {
+      int target = PermissionGuards.targetSdk();
+      if (target >= 30) {
+        PermissionGuards.needBasicPhoneState();
+      } else if (target == 29
+          && !PermissionGuards.grantedAny(Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_BASIC_PHONE_STATE)) {
+        return TelephonyManager.NETWORK_TYPE_UNKNOWN;
+      }
+      return ReflectionHelpers.getField(this, "networkType");
     }
 
     /** No permission below target 31. Read the field so this never depends on the shared READ_PHONE_STATE flag. */
     @Implementation
     @Override
     protected int getCallState() {
+      PermissionGuards.needCallState();
+      return ReflectionHelpers.getField(this, "callState");
+    }
+
+    /** No permission below target 31. Read the field so this never depends on the shared READ_PHONE_STATE flag. */
+    @Implementation
+    @Override
+    protected int getCallStateForSubscription() {
       PermissionGuards.needCallState();
       return ReflectionHelpers.getField(this, "callState");
     }
@@ -245,8 +278,11 @@ public final class ShadowSimTelephony {
     @Implementation
     @Override
     protected int getActiveSubscriptionInfoCountMax() {
-      // The API 37 emulator answers this without READ_PHONE_STATE. Robolectric's default is 0 (no SIM).
-      return 0;
+      // Robolectric's implementation delegates to getActiveSubscriptionInfoList() and getActiveSubscriptionInfoCount()
+      // (which checks READ_PHONE_STATE). Reading through our list override keeps setActiveSubscriptionInfoList() and
+      // setThrowException() working without requiring READ_PHONE_STATE, matching the API 37 emulator.
+      List<SubscriptionInfo> list = getActiveSubscriptionInfoList();
+      return list == null ? 0 : list.size();
     }
   }
 
@@ -259,6 +295,18 @@ public final class ShadowSimTelephony {
     private List<PhoneAccountHandle> selfManaged() {
       List<PhoneAccountHandle> accounts = super.getSelfManagedPhoneAccounts();
       return accounts != null ? accounts : Collections.emptyList();
+    }
+
+    private static boolean isOwnSelfManagedCall(Bundle extras) {
+      if (extras == null) return false;
+      PhoneAccountHandle handle = extras.getParcelable(
+          TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, PhoneAccountHandle.class);
+      if (handle == null || handle.getComponentName() == null) return false;
+      String pkg = PermissionGuards.packageName();
+      if (pkg == null || !pkg.equals(handle.getComponentName().getPackageName())) return false;
+      Map<?, ?> accounts = ReflectionHelpers.getStaticField(ShadowTelecomManager.class, "accounts");
+      PhoneAccount account = (PhoneAccount) accounts.get(handle);
+      return account != null && account.hasCapabilities(PhoneAccount.CAPABILITY_SELF_MANAGED);
     }
 
     @Implementation
@@ -301,16 +349,23 @@ public final class ShadowSimTelephony {
       return super.getUserSelectedOutgoingPhoneAccount();
     }
 
-    /** CALL_PHONE or MANAGE_OWN_CALLS. Robolectric's shadow checks only CALL_PHONE. */
+    /**
+     * CALL_PHONE, or MANAGE_OWN_CALLS when EXTRA_PHONE_ACCOUNT_HANDLE names a self-managed PhoneAccount owned by the
+     * caller. Robolectric's shadow checks only its CALL_PHONE flag.
+     */
     @Implementation
     @Override
     protected void placeCall(Uri address, Bundle extras) {
-      PermissionGuards.needAny(Manifest.permission.CALL_PHONE, Manifest.permission.MANAGE_OWN_CALLS);
+      if (isOwnSelfManagedCall(extras)) {
+        PermissionGuards.needAny(Manifest.permission.CALL_PHONE, Manifest.permission.MANAGE_OWN_CALLS);
+      } else {
+        PermissionGuards.need(Manifest.permission.CALL_PHONE);
+      }
       PermissionGuards.syncTelephony();
       super.placeCall(address, extras);
     }
 
-    /** READ_PHONE_NUMBERS from target 31, else READ_PHONE_STATE. Robolectric checks only READ_PHONE_STATE. */
+    /** READ_PHONE_NUMBERS from target 31; no permission below 31. Robolectric checks only READ_PHONE_STATE. */
     @Implementation
     @Override
     protected PhoneAccount getPhoneAccount(PhoneAccountHandle handle) {
