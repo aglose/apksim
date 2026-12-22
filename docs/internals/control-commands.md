@@ -45,7 +45,9 @@ dirty or wanting a frame (a vsync requested for HORIZON_MS with no frame drawn, 
 drawn; else `error: not settled ...: REASON` ("a frame is wanted" says what wants it when it can: `: a spinning ProgressBar #id at X,Y`, or `: animators running: ...`); while the app is in the background (`home`, `lock`, Back on the root launcher activity) nothing draws and either answer ends `(app in background: ...)`: match the `settled`/`error:` prefix, as mcp.py does), `restart [URL]` (every activity destroyed, the start activity (launcher or
 `--activity`) or the URL's started fresh: no saved state, ViewModels cleared), `diff GOLDEN ACTUAL [MAP] [DELTA]` (pixels differing by more
 than DELTA, and a difference map), `clock [ISO|epoch-ms|real]` (the app's wall clock starts there and runs on).
-`back` on the last activity finishes it and the process exits a second later (`[apksim] exit 0: the last activity,
+`back` is input, dispatched a loop turn after its answer: a command read in that same turn (`open` straight after it, on a busy
+machine) runs first, and Back then closes what it opened; put a `wait` between them. `back` on the last activity finishes
+it and the process exits a second later (`[apksim] exit 0: the last activity,
 ...`, see `Exits`): there is no soft keyboard for it to dismiss. Except on the task's root activity when it was started
 from the launcher intent (MAIN/LAUNCHER, the only activity in the stack) and nothing handles back: as on Android 12+
 (`ActivityClientController.onBackPressed` -> `moveTaskToBack`) the task goes to the back, as `home` does without
@@ -483,7 +485,7 @@ of a view), `InspectCompose` (layout nodes by reflection, the accessibility stan
   recomposed, test runs (`--instrument` has no control loop), serve and beam tabs (`--ui-inspect` is refused there).
   A capture is not split across frames: on an app whose every frame leaves less slack than a snapshot takes, a
   refresh delays the next frame (open-work.md). The first snapshot of a run is cold code (15 to 45 ms once).
-- `scripts/ui-inspect-check.py PORT` (`ci-smoke.sh`, app leg; `--minified` against the test app's R8 build type,
+- `scripts/ui-inspect-check.py PORT` (`ci-smoke.sh`, app leg; in the minified leg `--minified` against the test app's R8 build type,
   `:app:assembleMinified`): tree shape, provenance through include and merge, stable ids, `since`, hit test, details,
   the `nodes tree ids` join, names after `recreate`, counts after taps, attributes. `apksim mcp` has an `inspect`
   tool that turns the tree into an outline (`scripts/mcp-check.py`).

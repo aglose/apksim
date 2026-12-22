@@ -175,7 +175,7 @@ it last and both tasks together. The property takes any target (below `minSdk` 2
 by an assumption; its `probe` prints one `t28.KEY=VALUE` status line per observation, which docs/conformance.md tables for
 API 30, API 36 and apksim, with the full-suite comparison). On API 33+ a target-28 app raises the POST_NOTIFICATIONS prompt,
 which takes the focus from later tests of an emulator run: close it (Back) while the run goes. `scripts/target-gate-check.sh
-DEFAULT.apk T28.apk` checks the notification gate of a running instance (`Notifications.allowed()`); CI's `tests-extra` leg runs
+DEFAULT.apk T28.apk` checks the notification gate of a running instance (`Notifications.allowed()`); CI's `options` leg runs
 Target28Test, BleTest, BluetoothTest and InstallPermissionsTest on the target-28 pair.
 
 ## Visual and motion checks

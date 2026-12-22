@@ -22,7 +22,8 @@ docs/internals/scripts-docs-ci.md describes every script, the site and the CI le
 - A new `docs/*.md` or `website/**/*.md` page gets a place in the site's nav or in `DOCS_HIDDEN` (`scripts/docs-site.py`
   says which). `docs/internals/` is not on the site.
 - An edit to `trace-viewer.html`'s script needs `scripts/trace-viewer-check.py --update-csp`.
-- A new image check goes into the `ci-smoke.sh` leg whose time it fits (`SMOKE_PARTS`).
+- A new image check goes into the CI leg with room for it (`scripts/ci-leg.sh`), beside others unless it compares times,
+  and an advisory job starts after `linux-smoke` (scripts-docs-ci.md "How long a pull request waits").
 - **Linux image:** Colima shares only the home folder with its VM, so mount folders under it (`work/...`), not
   /private/tmp. Tag images you build with a name of your own (`apksim:ci` and `apksim:latest` are shared). Use JDK 24
   there: JDK 25's AOT record mode rejects translated classes (releases-and-linux.md).

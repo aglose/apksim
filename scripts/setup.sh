@@ -26,26 +26,32 @@ echo "using $JDK"
 
 GRADLEW="$ROOT/testapks/composeapp/gradlew"
 step "Dependencies (Robolectric, android-all) into work/lib"
-# Busy hosted runners sometimes hit Maven Central's rate limit. Retry just the download,
-# keeping Gradle's cache. A build error or an exhausted retry budget still fails setup.
-for delay in 20 60 0; do
-  if output=$(JAVA_HOME="$JDK" "$GRADLEW" -q -p "$ROOT" deps --console=plain 2>&1); then
-    [[ -z "$output" ]] || printf '%s\n' "$output"
-    break
-  else
-    status=$?
-    printf '%s\n' "$output" >&2
-    [[ "$delay" != 0 && "$output" == *"Received status code 429 "* ]] || exit "$status"
-    echo "Dependency download rate limited (HTTP 429), retrying in ${delay}s" >&2
-    sleep "$delay"
-  fi
-done
-for a in work/lib/*.aar; do [[ -e "$a" ]] && unzip -p "$a" classes.jar > "${a%.aar}.jar"; done
+fetch_libs() {
+  # Busy hosted runners sometimes hit Maven Central's rate limit. Retry just the download,
+  # keeping Gradle's cache. A build error or an exhausted retry budget still fails setup.
+  for delay in 20 60 0; do
+    if output=$(JAVA_HOME="$JDK" "$GRADLEW" -q -p "$ROOT" deps --console=plain 2>&1); then
+      [[ -z "$output" ]] || printf '%s\n' "$output"
+      break
+    else
+      status=$?
+      printf '%s\n' "$output" >&2
+      [[ "$delay" != 0 && "$output" == *"Received status code 429 "* ]] || exit "$status"
+      echo "Dependency download rate limited (HTTP 429), retrying in ${delay}s" >&2
+      sleep "$delay"
+    fi
+  done
+  for a in work/lib/*.aar; do if [[ -e "$a" ]]; then unzip -p "$a" classes.jar > "${a%.aar}.jar"; fi; done
+}
+# CI restores work/lib from its cache, under a hash of the build files that name what is in it.
+if [[ "${APKSIM_LIBS_READY:-}" == true ]]; then echo "work/lib is ready"; else fetch_libs; fi
 
-step "Native runtime"
-scripts/prepare-runtime.sh >/dev/null
-step "Runtime jar"
-scripts/build.sh
+# The native code (unpacked, then compiled) and the runtime jar need nothing of each other: prepare-runtime.sh empties
+# work/runtime but for lib/ as it starts, and build.sh writes there only once the runtime is compiled.
+step "Native runtime and runtime jar"
+scripts/prepare-runtime.sh > /dev/null & native=$!
+scripts/build.sh || { wait "$native" || true; exit 1; }
+wait "$native"
 
 step "Test app (used to train the startup cache)"
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"

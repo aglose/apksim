@@ -556,6 +556,7 @@ def bluetooth(serial, port):
     time.sleep(1)
     # The app turns it off itself (BluetoothAdapter.disable): the same broadcasts, and a device switch (the features
     # applied again) leaves it off; `bluetooth toggle` reads the adapter, so it turns it on.
+    adb(serial, "shell", "pm", "grant", APP, "android.permission.BLUETOOTH_CONNECT")  # disable() asks for it
     adb(serial, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", "apksim://bluetooth?disable=1")
     wait_texts(port, ["bluetooth: off, scanner yes", "broadcasts: TURNING_OFF OFF"])
     for d in ("tablet", "phone"):
@@ -593,8 +594,9 @@ def granting_install(serial, apk):
         "pm install -g": lambda: adb(serial, "shell", "pm", "install", "-r", "-g", remote),
     }
     for how, run in sent.items():
-        if "Success" not in run():
-            fail(f"{how} of the running app")
+        out = run()
+        if "Success" not in out:
+            fail(f"{how} of the running app: {out.strip()}")
         got = granted() - before
         if not (want <= got if "-g" in how else not got) or "android.permission.WRITE_SECURE_SETTINGS" in got:
             fail(f"{how} granted {sorted(got)}")

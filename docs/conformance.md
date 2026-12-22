@@ -382,7 +382,7 @@ enforcement, the system package list, PendingIntent mutability, and the WorkMana
 
 ### CI
 
-The `build` job builds the target-28 pair after the default one and the `tests-extra` leg runs `Target28Test`, `BleTest`,
+The `build` job builds the target-28 pair after the default one and the `options` leg runs `Target28Test`, `BleTest`,
 `BluetoothTest` and `InstallPermissionsTest` on it (`-e expectTarget 28`). Cost, measured: the target-28 build is ~10 s warm
 on the Mac (cold in CI an estimate of 30-60 s on the 93 s build step, one more Gradle invocation); the whole 418-test suite
 on apksim is 48 s on the Mac and the default suite's CI step 281 s under Rosetta, so this subset is estimated at 30-60 s in
@@ -466,7 +466,7 @@ status and stdout in a test run; stdout (apksim) and `files/probe.txt` (a device
   differs, so a fix removes its line or its context. A reason starting `linux:` or `mac:` binds a line to one OS. The members of
   an object that is null or throws are not counted, and their known lines not called stale: the object's own line is the difference. `--show-known` prints the known ones in the same
   order, `--draft` lines for the new ones, `--save` and `--from` keep and reread a run.
-- CI's `tests-extra` leg runs it against the image, the only run that pays for the probe. Locally, in the amd64 image under Rosetta, the whole takes 20 s, of which the
+- CI's `options` leg runs it against the image, the only run that pays for the probe. Locally, in the amd64 image under Rosetta, the whole takes 20 s, of which the
   running app's part, new, is 11 s; 9 s of the 20 were three 3 s timeouts of one getter that blocked for 60 s, fixed since. On the Mac it took 13 s.
 - Each run ends after 240 s. One with a `TIMEOUT` that the known list does not have is made once more, since a busy machine can hold a getter past its 3 s.
 - `gen-probe-sweep.py --check` (is `SweepList.kt` what the SDK's android.jar gives) is run by hand, after a `compileSdk` change: it needs that SDK, which the quick checks do not have.

@@ -611,6 +611,9 @@ public final class FrameworkFlattener {
     final AtomicInteger reflectorsPregen = new AtomicInteger();
   }
 
+  /** Classes a thread rewrites at a time in pass 2. */
+  private static final int SLICE = 256;
+
   private static boolean skipEntry(String name) {
     // Unpacked into work/runtime/ (prepare-runtime.sh) or read from work/lib/android-all-instrumented-*.jar.
     return name.startsWith("native/")
@@ -643,6 +646,7 @@ public final class FrameworkFlattener {
 
     int threads = Math.max(2, Math.min(12, Runtime.getRuntime().availableProcessors()));
     ExecutorService pool = Executors.newFixedThreadPool(threads);
+    Path tmp = outJar.resolveSibling(outJar.getFileName() + ".new");
     try {
       // Pass 1: read superclass links, __staticInitializer__ presence, and __robo_data__/$$robo$init/getData in parallel.
       ConcurrentHashMap<String, String> superOf = new ConcurrentHashMap<>(classEntries.size() * 2);
@@ -719,13 +723,14 @@ public final class FrameworkFlattener {
       // Build lazy SystemServiceRegistry table before Pass 2.
       LazyRegistryPlan lazyRegistry = buildLazySystemServices(frameworkJar);
 
-      // Pass 2: rewrite classes in parallel into per-slice buffers, then stream sequentially to outJar.
+      // Pass 2: rewrite classes in parallel into per-slice buffers, and meanwhile stream them, in order, to outJar.
+      // Compressing takes one thread about as long as the rewriting takes all of them: small slices let it start at once.
       Stats stats = new Stats();
       JdkInternalRefs internals = new JdkInternalRefs();
       record RewrittenEntry(String name, byte[] bytes) {}
       List<Future<List<RewrittenEntry>>> pass2 = new ArrayList<>();
-      for (int i = 0; i < classEntries.size(); i += chunk) {
-        List<String> slice = classEntries.subList(i, Math.min(classEntries.size(), i + chunk));
+      for (int i = 0; i < classEntries.size(); i += SLICE) {
+        List<String> slice = classEntries.subList(i, Math.min(classEntries.size(), i + SLICE));
         pass2.add(pool.submit(() -> {
           List<RewrittenEntry> out = new ArrayList<>(slice.size());
           try (ZipFile zf = new ZipFile(frameworkJar.toFile())) {
@@ -754,21 +759,18 @@ public final class FrameworkFlattener {
         }));
       }
 
-      for (Future<?> f : pass2) f.get();
-      internals.check();
-
       Files.createDirectories(outJar.getParent());
-      Path tmp = outJar.resolveSibling(outJar.getFileName() + ".new");
       try (ZipOutputStream zos = new ZipOutputStream(new BufferedOutputStream(Files.newOutputStream(tmp), 1 << 20))) {
         zos.setLevel(Deflater.DEFAULT_COMPRESSION);
-        for (Future<List<RewrittenEntry>> f : pass2) {
-          for (RewrittenEntry re : f.get()) {
+        for (int i = 0; i < pass2.size(); i++) {
+          for (RewrittenEntry re : pass2.set(i, null).get()) {  // (written once, then garbage)
             ZipEntry ze = new ZipEntry(re.name());
             zos.putNextEntry(ze);
             zos.write(re.bytes());
             zos.closeEntry();
           }
         }
+        internals.check();
         if (lazyRegistry != null) {
           zos.putNextEntry(new ZipEntry("META-INF/apksim-system-services.tsv"));
           zos.write(lazyRegistry.tsvBytes);
@@ -796,6 +798,7 @@ public final class FrameworkFlattener {
       return stats;
     } finally {
       pool.shutdownNow();
+      Files.deleteIfExists(tmp);  // still there only if a class could not be rewritten
     }
   }
 
