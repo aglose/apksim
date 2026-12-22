@@ -1242,7 +1242,7 @@ def forward_checks(apksim, apk, sha, size):
         got = ""
         for _ in range(30):
             got = instance(pid, "nodes")
-            if "get okhttp: 201" in got or "get okhttp: " in got and "idle" not in got.split("get okhttp: ")[1][:6]:
+            if "get okhttp: 201" in got or "get okhttp: " in got and not got.split("get okhttp: ")[1].startswith(("idle", "fetching")):
                 break
             time.sleep(1)
         check("get okhttp: 201" in got, f"forward: the app got the backend's 201 ({got.split('get okhttp:')[1][:60] if 'get okhttp:' in got else got[:120]!r})")
