@@ -924,6 +924,12 @@ if opus_mode != "skip":
                               % (track, sorted(pcm_watch.by_track)))
                     if decode_exec:
                         sc.check(False, "pcm side-channel observed track %s through --decode-exec" % track)
+                # What ended each stream, for a break the track does not explain: OpusTap sends the end at once when the
+                # track pauses, stops or is flushed (ahead of its time while sound is buffered), and 40-60 ms after it
+                # when no write came (END_US past the last sample).
+                arrived = [x for x, line in os_ if line.split(" ")[2] == track]
+                print("     Opus: the last packet before each break, after its time at the tab (packet: ms): " + (" ".join(
+                    "%d: %.0f" % (i, arrived[i] * 1000 + offset_ms - mine[i][1] / 1000) for i, d in enumerate(steps) if abs(d - 20000) > 1) or "none"))
                 gaps, secs, underruns = silence_inside(mine, pcm, ch, pcm_gaps=pcm_gaps, pcm_chunks=pcm_chunks)
                 sc.check(gaps == 0, "no silence inside the sound (%d windows of 5 ms in %.2f s; %d streams; %d windows at the track's own underruns)"
                          % (gaps, secs, len(mine) - joined, underruns))

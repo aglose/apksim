@@ -139,7 +139,7 @@ def record(out, apk, fport, cert):
         d.tap_text("Fetch")
         r = d.wait_text(lambda t: t.startswith("okhttp:") and not t.endswith(("idle", "fetching")))
         check(r is not None and r.startswith("okhttp: 200"), f"fetched from the fixture: {r}")
-        time.sleep(1)
+        time.sleep(4)  # a replay on a full machine has its answer by then (replay-check.py's record waits as long)
         d("back")
         d("settle 10000")
         d("open apksim://bluetooth")

@@ -260,6 +260,8 @@ def signals(tmp):
                 os.kill(pid, 0)
             except ProcessLookupError:
                 continue
+            if subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()[:1] in ("Z", ""):
+                continue  # ended, and not yet reaped by the process that took it over
             raise AssertionError(f"process {pid} outlived throughput.py ({wrap})")
         assert not glob.glob(os.path.join(temp, "throughput-*")), os.listdir(temp)
 

@@ -38,8 +38,8 @@ def signed_url(artifact):
     with urllib.request.urlopen(urllib.request.Request(
             f"{api}/actions/runs/{os.environ['GITHUB_RUN_ID']}/artifacts?name={artifact}&per_page=100", headers=head), timeout=30) as r:
         found = [x for x in json.load(r)["artifacts"] if not x["expired"]]
-    if not found:
-        sys.exit(f"ci-fetch-artifact.py: this run has no artifact {artifact}")
+    if not found:  # an OSError: `tried` asks again, for one uploaded a moment ago
+        raise FileNotFoundError(f"this run has no artifact {artifact}")
     newest = max(found, key=lambda x: x["id"])
     try:
         urllib.request.build_opener(NoRedirect).open(
@@ -136,6 +136,7 @@ def self_test():
     blob = blob.getvalue()
     drops = [2]  # requests to answer short, as a dropped connection does
     errors = ["/artifacts?", "/zip"]  # the API's first answer to each is a 502
+    unlisted = [1]  # then a listing without the artifact, as one just uploaded can have
 
     class H(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
@@ -143,6 +144,10 @@ def self_test():
                 errors.pop(0)
                 self.send_response(502)
                 body = b""
+            elif "/artifacts?" in self.path and unlisted:
+                unlisted.pop()
+                body = b'{"artifacts": []}'
+                self.send_response(200)
             elif "/artifacts?" in self.path:
                 body = json.dumps({"artifacts": [{"id": 5, "expired": True}, {"id": 3, "expired": False}, {"id": 4, "expired": False}]}).encode()
                 self.send_response(200)
@@ -182,7 +187,7 @@ def self_test():
         extract(tried(lambda: signed_url("image")), into)
         for name, data in want.items():
             assert open(os.path.join(into, name), "rb").read() == data, name
-    assert drops[0] == 0 and not errors
+    assert drops[0] == 0 and not errors and not unlisted
     print("ci-fetch-artifact.py: all checks passed")
 
 

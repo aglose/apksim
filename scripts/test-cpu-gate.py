@@ -531,8 +531,9 @@ def self_test():
                 check(f"{name}: no other run failed", r.stdout.count("FAILED") == 1, r.stdout)
             if "hang" in str(env):
                 with open(os.path.join(tmp, "installs", "head", "scripts", "hung")) as f:
-                    left = subprocess.run(["ps", "-o", "pid=,command=", "-p", ",".join(f.read().split())], stdout=subprocess.PIPE, text=True).stdout
-                check(f"{name}: no process left", not left.strip(), left)
+                    left = subprocess.run(["ps", "-o", "stat=,pid=,command=", "-p", ",".join(f.read().split())], stdout=subprocess.PIPE, text=True).stdout
+                left = [line for line in left.splitlines() if not line.startswith("Z")]  # (Z: ended, not yet reaped)
+                check(f"{name}: no process left", not left, "\n".join(left))
             check(f"{name}: no container left", not any(os.path.exists(os.path.join(tmp, x)) for x in ("base", "head")))
         if sys.platform == "darwin" and instructions(os.getpid()):  # (a virtual machine counts none)
             subprocess.run([sys.executable, os.path.abspath(__file__), "--count", tmp, "--burn", "0.2", "/usr/bin/true"], check=True)

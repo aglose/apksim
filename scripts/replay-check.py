@@ -166,12 +166,16 @@ def show(r):
     return ", ".join(f"{p['n']}:{p['pixels']}{'!' if p['diverged'] else ''}" for p in pts) + f" (threshold {r.get('threshold')})"
 
 
-def still(d):
+def still(d, ms=10000):
     """After each step of a recording, before the next: the step's last frame is what a replay is compared with before the
     next one, so it must be a still screen (a text field's focus animation takes 150 ms, and seconds on a full machine),
-    and in the recording: FlightRecorder keeps 5 frames a second and the one it skipped 200 ms later."""
-    d("settle 10000")
-    time.sleep(0.4)
+    and in the recording: FlightRecorder keeps 5 frames a second and draws the one it skipped again 200 ms later. The
+    first settle can answer just before that frame, and the loop may then sleep 250 ms before it draws it: the second
+    waits for it, and for messages due within 600 ms only, as the first has waited for the others."""
+    for cmd in (f"settle {ms}", "settle 10000 400 600"):
+        r = d(cmd)
+        if not r.startswith("settled"):
+            print(f"  ..    {cmd}: {r}")  # the reason, should the next point diverge
 
 
 def record(fport):
@@ -189,7 +193,7 @@ def record(fport):
                                          "--network-trust", wpath(os.path.join(a.out, "fixture/cert.pem")), wpath(a.apk)],
                      "record.log", port=True, pre=pre)
     d = Drive(port, os.path.join(a.out, "record.log"))
-    d("settle 20000")
+    still(d, 20000)
     d("tap 300 1690")  # Trips
     check(d.wait_text(lambda t: t == "Italian vacation") is not None, "Trips shows Italian vacation")
     d("settle 5000")
@@ -210,7 +214,8 @@ def record(fport):
     still(d)
     d.tap_text("Italian vacation")
     check(d.wait_text(lambda t: t == "Roman vacation") is not None, "renamed to Roman vacation")
-    time.sleep(1.5)
+    still(d)
+    time.sleep(1)
     end = d.texts()
     bundle = os.path.join(a.out, "rec.apkrec")
     s = d("rec save 60 " + wpath(bundle))
@@ -394,7 +399,7 @@ def record_signin(fport):
                                           "--network-trust", wpath(os.path.join(a.out, "fixture/cert.pem")), wpath(a.apk)],
                      "record-signin.log", port=True, pre=pre)
     d = Drive(port, os.path.join(a.out, "record-signin.log"))
-    d("settle 20000")
+    still(d, 20000)
     d("tap 300 1690")  # Trips
     check(d.wait_text(lambda t: t == "Italian vacation") is not None, "Trips shows Italian vacation")
     d("settle 5000")
@@ -422,10 +427,12 @@ def record_signin(fport):
     r = d.wait_text(lambda t: t.startswith("profile:") and not t.endswith(("idle", "fetching")))
     check(r == "profile: 200 Profile (en)", f"the profile, asked for with an id made at run time: {r}")
     still(d)
+    time.sleep(3)  # (as after record's fetch: a replay's two answers were later than 0.5 s on a full machine)
     d.tap_text("Ping down")
     r = d.wait_text(lambda t: t.startswith("down:") and not t.endswith(("idle", "fetching")))
     check(r == "down: ConnectException", f"the connect to a port nothing listens on failed: {r}")
-    time.sleep(1.5)
+    still(d)
+    time.sleep(1)
     bundle = os.path.join(a.out, "signin.apkrec")
     s = d("rec save 60 " + wpath(bundle))
     check(s.startswith("saving"), f"saved: {s}")
@@ -672,7 +679,8 @@ def secrets_checks(fport, stop):
     r = d.wait_text(lambda t: t.startswith("signin:") and not t.endswith(("idle", "fetching")))
     check(r == "signin: 200 Welcome, ada", f"signed in again: {r}")
     d.wait_text(lambda t: t.startswith("profile:") and not t.endswith(("idle", "fetching")))
-    time.sleep(1.5)
+    still(d)
+    time.sleep(3)  # (each replay's answers have as long to arrive)
     bundle = os.path.join(a.out, "secrets.apkrec")
     d("rec save 60 " + bundle)
     for _ in range(100):
