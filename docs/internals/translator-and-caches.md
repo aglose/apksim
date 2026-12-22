@@ -13,6 +13,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   apksim frame to the capture. `stack-trace.dex` checks the caller positions and that a terminated thread
   still returns an empty stack.
 - `AppClasses`: adds an `apksim:` URL to the JVM app class path. Class bytes are translated from DEX on demand.
+  The JDK percent-encodes the name it asks that URL for, so its handler decodes it (`MappedClassPath.decodePercent`, as
+  the runtime's own class path does). Without that, a class or Java resource with a space or a non-ASCII letter in its
+  name was not found: Kotlin names the classes of a method's body after the method, so a test called
+  `when tapped then ...` ran until its first object or coroutine, then failed with NoClassDefFoundError. `EncodedNamesTest`
+  in the test app checks it. DEX takes a space in a name only from minSdk 30 (D8 refuses it below), and no comma,
+  parenthesis or `+` at any level.
   DEX files are mapped from the APK (`DexFile` reads a `ByteBuffer`), not copied onto the heap; compressed ones
   (APKs for older Android versions) are inflated once into the APK's cache entry's `dex/` (`ApkCache`) and mapped from there
   (inflating the test app's 36 MB took ~60 ms a launch). Classes are found by binary search of the DEX's sorted

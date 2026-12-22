@@ -987,7 +987,8 @@ final class MappedClassPath {
     return true;
   }
 
-  private static String decodePercent(String s) {
+  /** A URL path as the name it encodes ({@code %20} a space, UTF-8); a {@code +} stays one. */
+  static String decodePercent(String s) {
     int pct = s.indexOf('%');
     if (pct < 0) return s;
     int n = s.length();

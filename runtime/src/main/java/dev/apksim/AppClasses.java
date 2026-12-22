@@ -1552,7 +1552,7 @@ final class AppClasses {
 
           @Override
           public void connect() throws IOException {
-            if (in == null) in = classes.open(u.getPath());
+            if (in == null) in = classes.open(MappedClassPath.decodePercent(u.getPath()));
           }
 
           @Override
