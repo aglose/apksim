@@ -206,7 +206,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   to-device` against a stand-in `adb` and a temporary state folder), `check-device-proxy.sh [APK[=yes|no]...]` (a device
   session's network inspector without a device, CI quick checks: the proxy driven by the JDK's HTTP client, the device's
   proxy setting put back on every end against `standin-adb.sh`, a stand-in `adb` with one device kept in a folder, and
-  whether each APK trusts user CAs; docs/beam.md "The inspector on a device"), `tabfiles-check.py` (a tab's file pushes and their
+  whether each APK trusts user CAs; docs/beam.md "The inspector on a device"; runs may overlap: none ends
+  another's watchdog, which `check-proxy-watchdogs.sh`, a quick check too, looks at with two runs and a stand-in for a third's, issue 1177), `tabfiles-check.py` (a tab's file pushes and their
   refusals, and a recording saved and downloaded, against a running `apksim serve --allow-rec`), `kept-check.py` (kept
   sessions on a running `apksim serve --keep-max N`),
   `crawl.py` (explores an APK's screens breadth-first over the control channel: graph, replayable paths, a capture per

@@ -150,11 +150,18 @@ final class DeviceProxyGuardCheck {
         && !DeviceProxyGuard.notOurs("cmd: Can't find service: settings", m), "what says the setting is no longer ours, and what says nothing");
 
     // The proxy gone with the setting still ours (the cable pulled, the Mac asleep): the device's watchdog puts it back.
-    check(DeviceProxyGuard.watchdog(m, p.alivePath()), "the watchdog again");
+    check(DeviceProxyGuard.watchdog(m, p.alivePath()) && becomes(port, true, 2_000), "the watchdog again, for port " + port);
     p.close();
     long t0 = System.currentTimeMillis();
-    while (System.currentTimeMillis() - t0 < 30_000 && !setting("http_proxy").equals("null")) Thread.sleep(500);
-    check(setting("http_proxy").equals("null") && inForce().isEmpty(), "the proxy gone: the device's watchdog put the setting back by itself in "
+    // The setting is read once more after the watchdog is seen gone: it ends as soon as it has put it back.
+    boolean gone = false;
+    while (!setting("http_proxy").equals("null") && !gone && System.currentTimeMillis() - t0 < 30_000) {
+      Thread.sleep(500);
+      gone = !running(port);
+    }
+    boolean back = setting("http_proxy").equals("null") && inForce().isEmpty();
+    check(back, "the proxy gone: the device's watchdog " + (back ? "put the setting back by itself" : gone
+        ? "ended without putting the setting back (ended from outside?)" : "did not put the setting back") + " in "
         + (System.currentTimeMillis() - t0) / 1000 + " s");
     check(becomes(port, false, 2_000), "and ended");
     check(DeviceProxyGuard.restore(markers, SERIAL) && !Files.exists(DeviceProxyGuard.file(markers, SERIAL)), "the marker then goes without touching the device");

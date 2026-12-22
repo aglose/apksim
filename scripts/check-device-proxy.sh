@@ -14,7 +14,9 @@ echo "== the proxy"
 "$JDK/bin/java" -cp "$ROOT/work/apksim.jar" dev.apksim.net.DeviceProxyCheck
 echo "== the device's proxy setting (stand-in adb)"
 FAKE="$(mktemp -d)"
-trap 'pkill -f "apksim-proxy-watch-" 2>/dev/null || true; rm -rf "$FAKE"' EXIT
+# A run cut short leaves a stand-in watchdog, which ends by itself within 3 s once $FAKE, and with it the setting, is
+# gone. Not ended by name here: every run on this machine has one (issue 1177).
+trap 'rm -rf "$FAKE"' EXIT
 mkdir -p "$FAKE/bin"
 ln -s "$ROOT/scripts/standin-adb.sh" "$FAKE/bin/adb"
 STANDIN_ADB_STATE="$FAKE/device" PATH="$FAKE/bin:$PATH" "$JDK/bin/java" -cp "$ROOT/work/apksim.jar" dev.apksim.serve.DeviceProxyGuardCheck
