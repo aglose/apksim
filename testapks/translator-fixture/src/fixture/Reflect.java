@@ -41,6 +41,29 @@ public final class Reflect {
     return ((Class<?>) m.invoke(null, name)).getSimpleName();
   }
 
+  /**
+   * {@code ClassLoader.loadClass} by reflection takes a name with slashes, as ART's loaders do (issue 1097); what
+   * {@code Method.invoke} throws, and what it refuses, stays as it is for a name with dots.
+   */
+  public static String loadClass(ClassLoader loader, String name) throws ReflectiveOperationException {
+    StringBuilder out = new StringBuilder();
+    Method pub = ClassLoader.class.getMethod("loadClass", String.class);
+    Method prot = ClassLoader.class.getDeclaredMethod("loadClass", String.class, boolean.class);
+    for (Object[] args : new Object[][] {{name}, {name, false}, {name}, {name, "no"}}) {
+      Method m = args.length == 1 ? pub : prot;
+      try {
+        out.append(((Class<?>) m.invoke(loader, args)).getSimpleName());
+      } catch (java.lang.reflect.InvocationTargetException e) {
+        out.append(e.getCause().getClass().getSimpleName());
+      } catch (IllegalAccessException | IllegalArgumentException e) {
+        out.append(e.getClass().getSimpleName());
+      }
+      out.append(' ');
+      if (m == prot) prot.setAccessible(true);
+    }
+    return out.append(((Class<?>) prot.invoke(loader, name, true)).getSimpleName()).toString();
+  }
+
   /** ART refuses these: a package-private member from another package, a final field written without setAccessible. */
   public static String refused(Object h) throws ReflectiveOperationException {
     StringBuilder out = new StringBuilder();

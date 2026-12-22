@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "../elfloader.h"
+#include "../jninames.h"
 
 static JavaVM *vm;
 static char search[1024];
@@ -18,28 +19,59 @@ JNIEXPORT void JNICALL Java_dev_apksim_ElfLoader_nativeSetFallthrough(JNIEnv *en
 }
 
 // Native code asks the app's class loader for classes by JNI name: libwebrtc for "[I" before any call to a Java
-// VideoEncoder. ART's loadClass takes slashes and array descriptors, the JDK's throws, so as on the Mac
-// ClassLoader.loadClass(String) goes through ElfLoader.loadFromNative, for the app's loader and those it wrote (JniNames).
+// VideoEncoder. ART's loadClass takes slashes and array descriptors, the JDK's throws, so as on the Mac the calls of
+// ClassLoader.loadClass go through JniNames, for the app's loader and those it wrote (../jninames.h).
 static jclass elf_loader;
-static jmethodID load_class, load_from_native;
 static jobject(JNICALL *call_object_method_v)(JNIEnv *, jobject, jmethodID, va_list);
-
-static jobject (JNICALL *call_object_method_a)(JNIEnv *, jobject, jmethodID, const jvalue *);
+static jobject(JNICALL *call_object_method_a)(JNIEnv *, jobject, jmethodID, const jvalue *);
+static jobject(JNICALL *call_nonvirtual_object_method_v)(JNIEnv *, jobject, jclass, jmethodID, va_list);
+static jobject(JNICALL *call_nonvirtual_object_method_a)(JNIEnv *, jobject, jclass, jmethodID, const jvalue *);
 
 static jobject JNICALL s_call_object_method_a(JNIEnv *env, jobject o, jmethodID m, const jvalue *args) {
-  if (m == load_class) return (*env)->CallStaticObjectMethod(env, elf_loader, load_from_native, o, args[0].l);
+  jobject found;
+  if (jni_names_loads(m) && jni_names_load(env, o, m, 0, args[0].l, &found)) return found;
   return call_object_method_a(env, o, m, args);
 }
 
+static jobject JNICALL s_call_nonvirtual_object_method_a(JNIEnv *env, jobject o, jclass c, jmethodID m, const jvalue *args) {
+  jobject found;
+  if (jni_names_loads(m) && jni_names_load(env, o, m, 1, args[0].l, &found)) return found;
+  return call_nonvirtual_object_method_a(env, o, c, m, args);
+}
+
+// The class's name, which is the first argument, left in the caller's list for the call it may still make.
+static jobject first_argument(va_list args) {
+  va_list copy;
+  va_copy(copy, args);
+  jobject first = va_arg(copy, jobject);
+  va_end(copy);
+  return first;
+}
+
 static jobject JNICALL s_call_object_method_v(JNIEnv *env, jobject o, jmethodID m, va_list args) {
-  if (m == load_class) return (*env)->CallStaticObjectMethod(env, elf_loader, load_from_native, o, va_arg(args, jobject));
+  jobject found;
+  if (jni_names_loads(m) && jni_names_load(env, o, m, 0, first_argument(args), &found)) return found;
   return call_object_method_v(env, o, m, args);
+}
+
+static jobject JNICALL s_call_nonvirtual_object_method_v(JNIEnv *env, jobject o, jclass c, jmethodID m, va_list args) {
+  jobject found;
+  if (jni_names_loads(m) && jni_names_load(env, o, m, 1, first_argument(args), &found)) return found;
+  return call_nonvirtual_object_method_v(env, o, c, m, args);
 }
 
 static jobject JNICALL s_call_object_method(JNIEnv *env, jobject o, jmethodID m, ...) {
   va_list args;
   va_start(args, m);
   jobject r = s_call_object_method_v(env, o, m, args);
+  va_end(args);
+  return r;
+}
+
+static jobject JNICALL s_call_nonvirtual_object_method(JNIEnv *env, jobject o, jclass c, jmethodID m, ...) {
+  va_list args;
+  va_start(args, m);
+  jobject r = s_call_nonvirtual_object_method_v(env, o, c, m, args);
   va_end(args);
   return r;
 }
@@ -66,12 +98,9 @@ static void install_class_lookup(JNIEnv *env, jclass cls) {
   jvmtiEnv *jvmti;
   jniNativeInterface *table;
   if ((*vm)->GetEnv(vm, (void **)&jvmti, JVMTI_VERSION_1_2) != JNI_OK) return;
-  jclass loader = (*env)->FindClass(env, "java/lang/ClassLoader");
   elf_loader = (*env)->NewGlobalRef(env, cls);
-  load_from_native = (*env)->GetStaticMethodID(env, cls, "loadFromNative", "(Ljava/lang/ClassLoader;Ljava/lang/String;)Ljava/lang/Class;");
-  load_class = (*env)->GetMethodID(env, loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
   find_from_elf = (*env)->GetStaticMethodID(env, cls, "findFromNative", "(Ljava/lang/ClassLoader;Ljava/lang/String;)Ljava/lang/Class;");
-  if (load_from_native && find_from_elf && load_class && (*jvmti)->GetJNIFunctionTable(jvmti, &table) == JVMTI_ERROR_NONE) {
+  if (jni_names_init(env) && find_from_elf && (*jvmti)->GetJNIFunctionTable(jvmti, &table) == JVMTI_ERROR_NONE) {
     call_object_method_a = table->CallObjectMethodA;
     table->CallObjectMethodA = s_call_object_method_a;
     call_object_method_v = table->CallObjectMethodV;
@@ -79,6 +108,11 @@ static void install_class_lookup(JNIEnv *env, jclass cls) {
     find_class = table->FindClass;
     table->FindClass = s_find_class;
     table->CallObjectMethodV = s_call_object_method_v;
+    call_nonvirtual_object_method_a = table->CallNonvirtualObjectMethodA;
+    table->CallNonvirtualObjectMethodA = s_call_nonvirtual_object_method_a;
+    call_nonvirtual_object_method_v = table->CallNonvirtualObjectMethodV;
+    table->CallNonvirtualObjectMethodV = s_call_nonvirtual_object_method_v;
+    table->CallNonvirtualObjectMethod = s_call_nonvirtual_object_method;
     (*jvmti)->SetJNIFunctionTable(jvmti, table);
     (*jvmti)->Deallocate(jvmti, (unsigned char *)table);
   }

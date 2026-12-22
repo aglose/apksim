@@ -18,11 +18,6 @@ final class ElfLoader {
 
   private ElfLoader() {}
 
-  // Called by the JNI bridges for ClassLoader.loadClass(String): native callers pass JNI names, which ART's loaders take.
-  private static Class<?> loadFromNative(ClassLoader loader, String name) throws ClassNotFoundException {
-    return JniNames.load(loader, name);
-  }
-
   // Resolve JNI names in the owning loader without running static initializers during JNI_OnLoad.
   private static Class<?> findFromNative(ClassLoader loader, String name) throws ClassNotFoundException {
     return Class.forName(name.replace('/', '.'), false, loader);

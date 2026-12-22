@@ -86,11 +86,14 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   return address, `jt_return`. Checking only for an address in the ELF arena missed these calls: clang had already
   restored HotSpot's return address, and HotSpot read the stack as a jobject instead of the argument register
   (issue 814, SIGBUS in VtableBlob). The 16,384 entry stubs are shared by target and stack layout across repeated
-  registrations. As before, signatures with more than 48 stack arguments bypass adaptation. All three JNI forms of `CallObjectMethod` for
-  `ClassLoader.loadClass(String)` use `ElfLoader.loadFromNative`, which is `JniNames.load`: slash-separated names and
-  array descriptors for any loader, without initializing the class (translator-and-caches.md "Class names with
-  slashes"). `jnibridge_linux.c` does the same with those three slots of HotSpot's JNI table (libwebrtc asks for `[I` before it calls
-  any Java `VideoEncoder`, and aborts without it); the A form takes its name from the first jvalue.
+  registrations. As before, signatures with more than 48 stack arguments bypass adaptation. All three JNI forms of `CallObjectMethod` and of
+  `CallNonvirtualObjectMethod` (issue 1097) for `ClassLoader.loadClass(String)` and `loadClass(String, boolean)` go
+  through `jninames.h` to `JniNames`: slash-separated names and array descriptors for any loader, without initializing
+  the class (translator-and-caches.md "Class names with slashes"). A call that is not virtual runs ClassLoader's own
+  method and skips the loader's override, as in JNI. Any other name keeps HotSpot's call, but for the virtual
+  `loadClass(String)`, which is always `JniNames.load`'s. `jnibridge_linux.c` includes the same file and puts it in
+  those six slots of HotSpot's JNI table (libwebrtc asks for `[I` before it calls
+  any Java `VideoEncoder`, and aborts without it); the A forms take the name from the first jvalue.
   An ARM64 split APK failed before its first frame when this path sent a slashed class name to HotSpot.
   `NativeLoaderTest.tailCallFromNativeToClassLoader` (the arm64
   fixture ends in `br x4`) and `nativeEntryRebuildsStackArguments` cover both entry paths.

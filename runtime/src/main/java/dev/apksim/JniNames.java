@@ -1,6 +1,8 @@
 package dev.apksim;
 
+import dev.apksim.dex.ArtAccess;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 
 /**
  * {@code ClassLoader.loadClass} for a name as JNI spells it ("a/b/C", "[I"). ART turns the name it is given into a
@@ -10,9 +12,9 @@ import java.lang.reflect.Method;
  * wrote reaches through {@code ClassLoader.loadClass}, so libcore's version of that method is here: Chromium's native
  * code (the embedded Cronet) asks a loader of its own for "internal/J/N" (issue 1067).
  *
- * <p>Native code comes by {@link ElfLoader}'s loadFromNative, Java code by the translator ({@code
+ * <p>Native code comes by the JNI bridges (native/jninames.h), Java code by the translator ({@code
  * MethodTranslator.byJniName}), which asks {@link #is} before each call of {@code loadClass} and leaves the call as it
- * was for any other name.
+ * was for any other name, and passes the Method of each {@code Method.invoke} through {@link #method}.
  */
 public final class JniNames {
   private JniNames() {}
@@ -53,6 +55,7 @@ public final class JniNames {
    * the class if it is loaded, else the parent's, else its own {@code findClass}, which gets the name as it came.
    */
   public static Class<?> loadInherited(ClassLoader loader, String name) throws ClassNotFoundException {
+    if (takesDots(loader)) return loadProtected(loader, name);  // native code's call: its findClass is the JDK's too
     String dots = name.replace('/', '.');
     Class<?> loaded = DexLoading.<Class<?>, RuntimeException>call(DexLoading.FIND_LOADED, loader, dots);
     if (loaded != null) return loaded;
@@ -87,6 +90,48 @@ public final class JniNames {
       }
     }
     return false;
+  }
+
+  /**
+   * The method app code's {@code m.invoke(receiver, args)} runs: the one {@link ArtAccess} answers, or for a class
+   * loader's {@code loadClass} with a JNI name the method here, which gets {@link #arguments}. The call itself stays
+   * the app's, so what is thrown comes in an InvocationTargetException as ever.
+   */
+  public static Method method(Method m, Object receiver, Object[] args, Class<?> caller) {
+    Method open = ArtAccess.method(m, receiver, caller);
+    return receiver instanceof ClassLoader && open != null ? reflected(open, receiver, args) : open;
+  }
+
+  /** What {@code m}, from {@link #method}, takes for the app's {@code args}: {@code args}, or with the loader before them. */
+  public static Object[] arguments(Method m, Object receiver, Object[] args) {
+    if (!(receiver instanceof ClassLoader) || m == null || m.getDeclaringClass() != JniNames.class) return args;
+    return args.length == 1 ? new Object[] {receiver, args[0]} : new Object[] {receiver, args[0], args[1]};
+  }
+
+  /** A call the JDK would refuse ({@code m} is not accessible, the arguments are not its own) is left for it to refuse. */
+  private static Method reflected(Method m, Object receiver, Object[] args) {
+    if (!"loadClass".equals(m.getName()) || args == null || args.length == 0 || !(args[0] instanceof String name) || !is(name)
+        || m.getReturnType() != Class.class || !m.getDeclaringClass().isInstance(receiver)) return m;
+    Class<?>[] parameters = m.getParameterTypes();
+    if (parameters.length != args.length || parameters[0] != String.class) return m;
+    boolean resolve = args.length == 2 && parameters[1] == boolean.class && args[1] instanceof Boolean;
+    if (args.length != 1 && !resolve) return m;
+    boolean open = Modifier.isPublic(m.getModifiers()) && Modifier.isPublic(m.getDeclaringClass().getModifiers());
+    if (!open && !ArtAccess.accessible(m)) return m;
+    return resolve ? Reflected.LOAD_PROTECTED : Reflected.LOAD;
+  }
+
+  private static final class Reflected {
+    static final Method LOAD, LOAD_PROTECTED;
+
+    static {
+      try {
+        LOAD = JniNames.class.getMethod("load", ClassLoader.class, String.class);
+        LOAD_PROTECTED = JniNames.class.getMethod("loadProtected", ClassLoader.class, String.class, boolean.class);
+      } catch (ReflectiveOperationException e) {
+        throw new ExceptionInInitializerError(e);
+      }
+    }
   }
 
   private static final class Loads {

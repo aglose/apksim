@@ -2833,14 +2833,26 @@ final class MethodTranslator implements Opcodes {
         // Reflection with ART's access rules: a public member of a class that is not public is reachable. ArtAccess
         // swaps in an accessible copy of the member where ART would allow this class the call; the call itself stays
         // here, so a caller-sensitive target (Class.forName) still sees the app's class.
-        boolean ctor = "java/lang/reflect/Constructor".equals(ownerName);
+        boolean ctor = "java/lang/reflect/Constructor".equals(ownerName), method = "java/lang/reflect/Method".equals(ownerName);
         if (ctor) mv.visitInsn(ACONST_NULL);
         else load(s, rs[1], K_OBJ);
+        if (method) load(s, rs[2], K_OBJ);
         mv.visitLdcInsn(Type.getObjectType(owner));
-        String helper = ctor ? "constructor" : "java/lang/reflect/Method".equals(ownerName) ? "method"
-            : m.name().startsWith("set") ? "fieldWrite" : "fieldRead";
-        mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/dex/ArtAccess", helper,
-            "(L" + ownerName + ";Ljava/lang/Object;Ljava/lang/Class;)L" + ownerName + ";", false);
+        String helper = ctor ? "constructor" : method ? "method" : m.name().startsWith("set") ? "fieldWrite" : "fieldRead";
+        mv.visitMethodInsn(INVOKESTATIC, method ? "dev/apksim/JniNames" : "dev/apksim/dex/ArtAccess", helper,
+            "(L" + ownerName + ";Ljava/lang/Object;" + (method ? "[Ljava/lang/Object;" : "") + "Ljava/lang/Class;)L" + ownerName + ";", false);
+        if (method) {
+          // For loadClass with a JNI name the method that came back is one of JniNames', which takes other arguments.
+          mv.visitInsn(DUP);
+          loadArgs(s, rs, 1, m.params());
+          mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/JniNames", "arguments",
+              "(Ljava/lang/reflect/Method;Ljava/lang/Object;[Ljava/lang/Object;)[Ljava/lang/Object;", false);
+          load(s, rs[1], K_OBJ);
+          mv.visitInsn(SWAP);
+          call(INVOKEVIRTUAL, ownerName, m, false);
+          afterCall(i, m.ret());
+          return;
+        }
       }
       loadArgs(s, rs, 1, m.params());
       switch (kind) {

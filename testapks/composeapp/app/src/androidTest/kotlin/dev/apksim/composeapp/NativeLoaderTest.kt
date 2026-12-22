@@ -6,6 +6,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.io.IOException
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Method
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -110,9 +112,7 @@ class NativeLoaderTest {
     val parent = app.classLoader!!
     val context = InstrumentationRegistry.getInstrumentation().targetContext.classLoader
     val missing = "missing/NoSuchClass"
-    val loads = listOf<Pair<String, (ClassLoader, String) -> Class<*>>>(
-      "CallObjectMethod" to LoaderFixture::load, "CallObjectMethodA" to LoaderFixture::loadA, "Java" to { l, n -> l.loadClass(n) })
-    for ((how, load) in loads) {
+    for ((how, load) in loads()) {
       for (root in listOf(parent, context)) {
         val asked = mutableListOf<String>()
         val loaders = listOf(
@@ -147,6 +147,69 @@ class NativeLoaderTest {
       assertEquals(how, app, load(context, app.name.replace('.', '/')))
       assertThrows(how, ClassNotFoundException::class.java) { load(context, missing) }
     }
+  }
+
+  /** Every way to `loadClass` there is a hook for: from Java, by reflection and through the JNI functions (issue 1097). */
+  private fun loads(): Map<String, (ClassLoader, String) -> Class<*>> = buildMap {
+    put("CallObjectMethod", LoaderFixture::load)
+    put("CallObjectMethodA", LoaderFixture::loadA)
+    put("Java") { l, n -> l.loadClass(n) }
+    put("ClassLoader's Method") { l, n -> reflected(ClassLoader::class.java.getMethod("loadClass", String::class.java), l, n) }
+    put("the loader's Method") { l, n -> reflected(l.javaClass.getMethod("loadClass", String::class.java), l, n) }
+    put("the protected Method") { l, n -> reflected(protectedLoad().apply { isAccessible = true }, l, n, false) }
+    for (virtual in listOf(true, false)) for (resolve in listOf(true, false)) for (form in 0..2) {
+      put("loadBy virtual $virtual, resolve $resolve, form $form") { l, n -> LoaderFixture.loadBy(l, n, virtual, resolve, form) }
+    }
+  }
+
+  private fun protectedLoad() =
+    ClassLoader::class.java.getDeclaredMethod("loadClass", String::class.java, Boolean::class.javaPrimitiveType)
+
+  private fun reflected(m: Method, loader: ClassLoader, vararg args: Any?): Class<*> =
+    try {
+      m.invoke(loader, *args) as Class<*>
+    } catch (e: InvocationTargetException) {
+      throw e.targetException
+    }
+
+  // What tells the JNI calls apart: a call that is not virtual runs ClassLoader's own method, not the loader's override.
+  @Test fun nonvirtualLoadClassSkipsTheLoadersOverride() {
+    val app = LoaderFixture::class.java
+    val custom = object : ClassLoader(app.classLoader) {
+      override fun loadClass(name: String): Class<*> = if (name == "my/public") app else super.loadClass(name)
+      override fun loadClass(name: String, resolve: Boolean): Class<*> =
+        if (name == "my/protected") app else super.loadClass(name, resolve)
+    }
+    for (form in 0..2) {
+      assertEquals(app, LoaderFixture.loadBy(custom, "my/public", virtual = true, resolve = false, form))
+      assertEquals(app, LoaderFixture.loadBy(custom, "my/protected", virtual = true, resolve = true, form))
+      // ClassLoader.loadClass(String) calls loadClass(String, boolean), which is virtual again.
+      assertEquals(app, LoaderFixture.loadBy(custom, "my/protected", virtual = false, resolve = false, form))
+      for ((name, resolve) in listOf("my/public" to false, "my/public" to true, "my/protected" to true)) {
+        assertThrows("$name, $form", ClassNotFoundException::class.java) {
+          LoaderFixture.loadBy(custom, name, virtual = false, resolve = resolve, form)
+        }
+      }
+    }
+  }
+
+  // A reflective call keeps what Method.invoke checks and how it reports, whatever the name.
+  @Test fun reflectiveLoadClassKeepsMethodInvokesRules() {
+    val loader = LoaderFixture::class.java.classLoader!!
+    val load = ClassLoader::class.java.getMethod("loadClass", String::class.java)
+    for (name in listOf("missing/NoSuchClass", "missing.NoSuchClass")) {
+      val e = assertThrows(name, InvocationTargetException::class.java) { load.invoke(loader, name) }
+      assertTrue("$name: ${e.targetException}", e.targetException is ClassNotFoundException)
+      assertThrows(name, IllegalAccessException::class.java) { protectedLoad().invoke(loader, name, false) }
+      assertThrows(name, IllegalArgumentException::class.java) { load.invoke(loader, name, false) }
+      assertThrows(name, IllegalArgumentException::class.java) { load.invoke("not a loader", name) }
+      assertThrows(name, NullPointerException::class.java) { load.invoke(null, name) }
+    }
+    assertThrows(IllegalArgumentException::class.java) { load.invoke(loader, 1) }
+    assertThrows(IllegalArgumentException::class.java) { load.invoke(loader) }
+    val args = arrayOf<Any?>("java/lang/String")
+    assertEquals(String::class.java, load.invoke(loader, *args))
+    assertEquals("java/lang/String", args[0])
   }
 
   /** Finds nothing its parent does not, and says what it was asked for. */

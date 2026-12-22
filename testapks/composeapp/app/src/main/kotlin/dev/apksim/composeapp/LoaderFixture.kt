@@ -38,6 +38,12 @@ object LoaderFixture {
   external fun loadA(loader: ClassLoader, name: String): Class<*>
   external fun load(loader: ClassLoader, name: String): Class<*>
 
+  /**
+   * `loadClass` through CallObjectMethod ([virtual]) or CallNonvirtualObjectMethod, the protected overload when
+   * [resolve]; [form] 0 is the variadic function, 1 the V one, 2 the A one.
+   */
+  external fun loadBy(loader: ClassLoader, name: String, virtual: Boolean, resolve: Boolean, form: Int): Class<*>
+
   /** A nested type, so an overload's long JNI name spells its '$' as _00024. */
   interface Callback
 

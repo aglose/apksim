@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include "elfloader.h"
+#include "jninames.h"
 
 uint64_t aapcs_gr(void *v);
 double aapcs_fp(void *v);
@@ -20,7 +21,6 @@ double aapcs_fp(void *v);
 const struct JNINativeInterface_ *jni_orig;
 static jvmtiEnv *jvmti;
 static JavaVM *vm;
-static jmethodID load_class, load_from_elf;
 static jclass elf_loader;
 
 // Indices into the JNI table (Java SE spec). Each family is {variadic, V, A} for ten return types.
@@ -140,8 +140,10 @@ uint64_t jni_from_elf(int idx, Saved *r, char *overflow) {
   }
   jvalue args[MAX_ARGS];
   fill_args(mid, &local, args, MAX_ARGS);
-  if (family == CALL_METHOD && offset < 2 && mid == load_class) {
-    return (uint64_t)jni_orig->CallStaticObjectMethod(env, elf_loader, load_from_elf, (jobject)r->x[1], args[0].l);
+  jobject found;
+  if ((family == CALL_METHOD || family == CALL_NONVIRTUAL) && offset < 2 && jni_names_loads(mid) &&
+      jni_names_load(env, (jobject)r->x[1], mid, family == CALL_NONVIRTUAL, args[0].l, &found)) {
+    return (uint64_t)found;
   }
   void *a_fn = table[idx - offset % 3 + 2];
   if (family == NEW_OBJECT) {
@@ -409,10 +411,17 @@ static jclass JNICALL s_find_class(JNIEnv *env, const char *name) {
   return find_class(env, name);
 }
 
-// The A form already has a jvalue array, but needs the same Android class-name handling.
+// The A forms already have a jvalue array, but need the same Android class-name handling.
 static jobject JNICALL s_call_object_method_a(JNIEnv *env, jobject o, jmethodID m, const jvalue *args) {
-  if (m == load_class) return jni_orig->CallStaticObjectMethod(env, elf_loader, load_from_elf, o, args[0].l);
+  jobject found;
+  if (jni_names_loads(m) && jni_names_load(env, o, m, 0, args[0].l, &found)) return found;
   return jni_orig->CallObjectMethodA(env, o, m, args);
+}
+
+static jobject JNICALL s_call_nonvirtual_object_method_a(JNIEnv *env, jobject o, jclass c, jmethodID m, const jvalue *args) {
+  jobject found;
+  if (jni_names_loads(m) && jni_names_load(env, o, m, 1, args[0].l, &found)) return found;
+  return jni_orig->CallNonvirtualObjectMethodA(env, o, c, m, args);
 }
 
 static void install_table(JNIEnv *env, jclass cls) {
@@ -425,9 +434,7 @@ static void install_table(JNIEnv *env, jclass cls) {
   (*jvmti)->GetJNIFunctionTable(jvmti, &orig);
   jni_orig = orig;
   elf_loader = (*env)->NewGlobalRef(env, cls);
-  load_from_elf = (*env)->GetStaticMethodID(env, cls, "loadFromNative", "(Ljava/lang/ClassLoader;Ljava/lang/String;)Ljava/lang/Class;");
-  jclass loader = (*env)->FindClass(env, "java/lang/ClassLoader");
-  load_class = (*env)->GetMethodID(env, loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
+  jni_names_init(env);
   jniNativeInterface *copy = malloc(sizeof *copy);
   memcpy(copy, orig, sizeof *copy);
   void **slots = (void **)copy;
@@ -439,6 +446,7 @@ static void install_table(JNIEnv *env, jclass cls) {
     }
   }
   copy->CallObjectMethodA = s_call_object_method_a;
+  copy->CallNonvirtualObjectMethodA = s_call_nonvirtual_object_method_a;
   copy->RegisterNatives = s_register_natives;
   find_from_elf = (*env)->GetStaticMethodID(env, cls, "findFromNative", "(Ljava/lang/ClassLoader;Ljava/lang/String;)Ljava/lang/Class;");
   find_class = orig->FindClass;

@@ -18,7 +18,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * would not, this returns an accessible copy of the member; otherwise the member itself, and the JDK decides as before.
  * The app's own object is never made accessible, so what ART refuses to another caller, or to a write of a final
  * field, stays refused. What ART allows of a final field the app made accessible, or cleared FINAL of, is
- * {@link ArtFields}'s.
+ * {@link ArtFields}'s. {@code Method.invoke} comes by {@code dev.apksim.JniNames.method}, which has a rule of its own for
+ * {@code ClassLoader.loadClass}.
  */
 public final class ArtAccess {
   private ArtAccess() {}
@@ -78,7 +79,7 @@ public final class ArtAccess {
   }
 
   @SuppressWarnings("deprecation") // the override flag itself, whatever the caller
-  static boolean accessible(AccessibleObject ao) {
+  public static boolean accessible(AccessibleObject ao) {
     return ao.isAccessible();
   }
 

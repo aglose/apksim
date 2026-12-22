@@ -101,7 +101,7 @@ Libraries must match the host CPU (`arm64-v8a` on Apple Silicon & arm64 Linux; `
 <div class="sim-card-label">Native graphics &amp; C shim</div>
 **JNI class names**
 
-`ClassLoader.loadClass` takes JNI names, such as `java/lang/String` and `[B`, from Java and from native code, on the app's loader and on loaders the app wrote. Some indirect calls still refuse them, such as reflection (`Method.invoke`) and JNI's `CallNonvirtualObjectMethod` ([#1097](https://github.com/aglose/apksim/issues/1097)). JNI's `FindClass` accepts them too.
+`ClassLoader.loadClass` takes JNI names, such as `java/lang/String` and `[B`, from Java and from native code, on the app's loader and on loaders the app wrote. Calls by reflection (`Method.invoke`) and through JNI's `CallNonvirtualObjectMethod` take them too, as does JNI's `FindClass`. A call through a method handle (`MethodHandles.Lookup`) still refuses them.
 
 **Partial bionic &amp; native stubs**
 

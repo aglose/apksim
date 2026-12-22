@@ -140,6 +140,10 @@ public final class Checks {
       expect(out, "a protected method on another instance", "refused", new Sub().viaOther());
       // Class.forName is caller-sensitive: through Method.invoke it must still see this class's loader.
       expect(out, "Class.forName through Method.invoke", "Factory", Reflect.forName("fixture.hidden.Factory"));
+      for (String name : new String[] {"java.util.ArrayList", "java/util/ArrayList"}) {
+        expect(out, "loadClass(" + name + ") through Method.invoke", "ArrayList IllegalAccessException ArrayList IllegalArgumentException ArrayList",
+            Reflect.loadClass(Checks.class.getClassLoader(), name));
+      }
     } catch (ReflectiveOperationException | RuntimeException e) {
       out.append("Reflect threw ").append(e).append('\n');
     }

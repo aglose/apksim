@@ -261,7 +261,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   marking every translated class public would change what `getModifiers()` reports. Instead, before each of app
   code's `Method.invoke`, `Constructor.newInstance`, `Field.get`/`set` and the eight primitive `getX`/`setX` pairs,
   `MethodTranslator.emitInvoke` passes the member, the receiver and the calling class (an `ldc` of the class being
-  translated) to `ArtAccess.method`/`constructor`/`fieldRead`/`fieldWrite`, and makes the call as written on the member
+  translated) to `ArtAccess.method` (by way of `JniNames.method`, "Class names with slashes")/`constructor`/`fieldRead`/`fieldWrite`, and makes the call as written on the member
   that comes back. That is the member itself for a public member of a public class or one already accessible (the
   usual call: two flag reads), and when ART would refuse the call too (a package-private or private member from
   elsewhere, a protected one on another class's instance, a final field written without `setAccessible`); else an
@@ -554,16 +554,28 @@ but `dalvik.system.DexFile`'s natives, where ART opens the files and defines a c
   when the class path has the file, and native code or a loader that expects ClassNotFoundException does not catch it.
   The embedded Cronet's native code asks a ClassLoader of its own (`JNIUtils.JniClassLoader`, whose parent is the app's
   loader) for "internal/J/N": the process ended while the engine was built. The refusal is at the end of the
-  parent chain, in a call the app's Java code makes, so accepting slashes in `ElfLoader.loadFromNative` for the app's
+  parent chain, in a call the app's Java code makes, so accepting slashes from native code for the app's
   own loader was not enough. `JniNames` walks the chain as libcore's `ClassLoader.loadClass` does: an override of the
   app's is called and it and `findClass` get the name as it was asked for, the runtime's and the JDK's loaders get it
-  with dots, a missing class is a ClassNotFoundException. Native code comes by `loadFromNative`; for Java code
+  with dots, a missing class is a ClassNotFoundException. Native code comes by `native/jninames.h` (native.md); for Java code
   `MethodTranslator.byJniName` puts a test of the name before each `loadClass` call on a class loader (super calls too)
   and leaves the app's own call for any other name, so stack traces of ordinary loads are unchanged.
-  `NativeLoaderTest.ownLoadersFindClassesByJniName` and `DexLoadingTest.loadersTakeNamesWithSlashes` pin it. Not covered,
-  so the JDK's error still comes out: `loadClass` called by reflection (`Method.invoke` then throws it inside an
-  InvocationTargetException) and by native code through `CallNonvirtualObjectMethod`. More lenient than a device: ART's boot loader refuses
-  a slashed name of a platform class nothing has loaded yet when it is asked directly.
+  - By reflection (issue 1097): app code's `Method.invoke` passed its Method through `ArtAccess` already ("Reflective
+    access"); now it goes to `JniNames.method`, which asks `ArtAccess` and gets the arguments too. With a class loader as
+    the receiver, a `loadClass` with a JNI name (either overload, a Method of any class or interface) is made on
+    `JniNames.load` or `loadProtected` with the loader put before the app's arguments (`JniNames.arguments`). The invoke stays in the app's
+    class, so exceptions come in its InvocationTargetException and `Class.forName` sees the same caller; a Method the
+    JDK would refuse, or wrong arguments, go to the JDK as they are. The cost is a type test of the receiver, twice: a
+    call in a loop took 4.0 ns before and after (3.9 and 4.3 ns on a class loader's other methods; best of 25 rounds,
+    the machine busy). Bytecode changes only in the classes that call `Method.invoke` (`translate-all.java`: 142 of the
+    test app's 34,893).
+  - `NativeLoaderTest.ownLoadersFindClassesByJniName` (every way in, over four shapes of loader),
+    `nonvirtualLoadClassSkipsTheLoadersOverride`, `reflectiveLoadClassKeepsMethodInvokesRules`,
+    `DexLoadingTest.loadersTakeNamesWithSlashes` and `fixture.Reflect.loadClass` in the translator fixture pin it.
+  - Not covered, so the JDK's error still comes out: `loadClass` through a method handle
+    (`MethodHandles.Lookup.findVirtual` or `unreflect`), and a `Method.invoke` that framework code makes for the app.
+  - More lenient than a device: ART's boot loader refuses a slashed name of a platform class nothing has loaded yet
+    when it is asked directly.
 - `ShadowSimClassPathUrls` (`libcore.io.ClassPathURLStreamHandler`): Java resources of an archive on a loader's path.
   libcore opens it with a `JarFile` constructor only Android has (NoSuchMethodError); the shadow reads it with the
   JDK's and answers the JDK's own `jar:file:/…/plugin.apk!/a/b.txt` URLs, the form a device's have.

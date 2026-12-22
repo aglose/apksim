@@ -19,6 +19,7 @@
 #include <sched.h>
 #include <semaphore.h>
 #include <pthread.h>
+#include <stdarg.h>
 #include <stdatomic.h>
 #include <setjmp.h>
 #include <stdint.h>
@@ -1673,6 +1674,34 @@ JNIEXPORT jclass JNICALL Java_dev_apksim_composeapp_LoaderFixture_loadA(JNIEnv *
   jmethodID load = (*env)->GetMethodID(env, cls, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
   jvalue args[] = {{.l = name}};
   return (jclass)(*env)->CallObjectMethodA(env, loader, load, args);
+}
+
+// The other ways native code has to a loader's loadClass (issue 1097), by [form]: 0 varargs, 1 va_list, 2 jvalue[]. Not
+// virtual means ClassLoader's own method, whatever the loader overrides; [resolve] the protected overload.
+static jobject load_v(JNIEnv *env, jobject loader, jclass cls, jmethodID load, ...) {
+  va_list args;
+  va_start(args, load);
+  jobject r = cls ? (*env)->CallNonvirtualObjectMethodV(env, loader, cls, load, args) : (*env)->CallObjectMethodV(env, loader, load, args);
+  va_end(args);
+  return r;
+}
+
+JNIEXPORT jclass JNICALL Java_dev_apksim_composeapp_LoaderFixture_loadBy(
+    JNIEnv *env, jobject self, jobject loader, jstring name, jboolean virt, jboolean resolve, jint form) {
+  (void)self;
+  jclass cls = virt ? NULL : (*env)->FindClass(env, "java/lang/ClassLoader");
+  jmethodID load = (*env)->GetMethodID(env, virt ? (*env)->GetObjectClass(env, loader) : cls, "loadClass",
+                                       resolve ? "(Ljava/lang/String;Z)Ljava/lang/Class;" : "(Ljava/lang/String;)Ljava/lang/Class;");
+  jvalue args[] = {{.l = name}, {.z = JNI_FALSE}};  // the (String) method does not look at the second
+  switch (form) {
+    case 0:
+      return (jclass)(virt ? (*env)->CallObjectMethod(env, loader, load, name, JNI_FALSE)
+                           : (*env)->CallNonvirtualObjectMethod(env, loader, cls, load, name, JNI_FALSE));
+    case 1: return (jclass)load_v(env, loader, cls, load, name, JNI_FALSE);
+    default:
+      return (jclass)(virt ? (*env)->CallObjectMethodA(env, loader, load, args)
+                           : (*env)->CallNonvirtualObjectMethodA(env, loader, cls, load, args));
+  }
 }
 
 JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_check(JNIEnv *env, jobject self, jstring jname) {
