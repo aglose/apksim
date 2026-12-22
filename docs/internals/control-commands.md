@@ -30,7 +30,9 @@ last call, then what reached the screen per display vsync, GPU fallbacks by reas
 `audio [on|mute]` (sound or silence now, open AudioTracks included; off is launch only) and `video [on|blank]` (next codec),
 `maxfps [N]` (frame rate cap, 1-120; see media.md "Per-instance costs"), `animscale N` (animation speed, any time),
 `vsync [PERIOD_US SHIFT_US|off]` (pace to a viewer's display: see `Host`).
-`tap-text TEXT` (a tap at the centre of the first element showing or described by TEXT: `tapped X,Y` or `not found: TEXT`) and
+`tap-text TEXT` (a tap at the centre of the first element showing or described by TEXT, whatever the letters' case: `tapped X,Y` or `not found: TEXT`; the whole text or
+description first, wherever it is on the screen, then a whole line of one (a Flutter bottom tab is "Send", line break, "Tab 2 of 3"), then a field's hint, which
+is all an empty Flutter field has; never a part of a line: `Nodes.centreOf`, `ui-inspect-check.py` on `apksim://labels`) and
 `autofill [on|off|fill FIELDS]` (`Autofill`: the saved sign-in's state, or a sign-in handed over as URL-encoded
 `Label=value&...&submit=Button`, logged by length only; media.md "Video", at its end): serve and beam tabs may send both.
 `gaps` (`Gaps`, see robolectric-overrides.md): framework natives with no shadow that this process called, outside the baseline of harmless ones; then `known gap: ...` per known gap this run met (`KnownGaps`: the manifest's ignored declarations, WebView pages, SMS, MediaRecorder).
@@ -347,6 +349,16 @@ encoder); with a window `.mov` H.264, or `.avi` if the file name says so. Config
 Every answer is one line (`Control.oneLine`: line breaks become `; `), as every client reads one line per command.
 `nodes tree [all]` (every accessibility node with depth, class, id and flags, records split by U+001E: what `scripts/crawl.py`
 hashes and taps),
+*Views that say nothing until asked* (`LateTrees`): Flutter builds its semantics tree only while AccessibilityManager is enabled, so `nodes` had one empty view
+until `screenreader on`. A command that reads the tree (`LateTrees.reads`) first looks for a shown view whose class, not the framework's, overrides
+`getAccessibilityNodeProvider` (R8 renames FlutterView, not that) and answers null: accessibility is then enabled, without a service or touch
+exploration, and the command is held at the head of the queue (`Host.heldQuery`), the loop turning, until the view's
+provider has a first child, or 3 s, once for each class until one of its views has a tree (`apksim://own-nodes?bars=none`: an empty chart was waited for again after each
+`recreate`). A view that throws as it is asked is not waited for: the query meets the exception itself and answers `error:` (`bars=broken`; thrown from the wait, it ended the app). `ui tree` and `at`, answered on the control thread, wait in `Inspect.serve`, and `uiautomator dump` in
+`AdbShell`. *The side effect*: accessibility stays on to the end of the process, the app builds its tree with every frame and may behave as with a
+service connected; stderr and `screenreader status` say so. Observers (recorder, bundles, `settle`) never enable it, nor a test run,
+whose UiAutomation does. An accessibility event then moves `ui rev`, as such a tree changes without a frame. `flutter-check.py` `semantics`; `ui-inspect-check.py`
+holds that an app without a view that answers null is not told. *Not done*: `apksim replay --journey` finds no labels in a Flutter app's recording made before a query.
 `nodes` gives each node `role="..."` (`Nodes.Node.role`: the role description Compose sets for a Tab or Switch, else the
 class's simple name, so a Compose node without a role is `View`) and, when it has any, `actions="click,long-click,set-text,scroll"`
 (from its accessibility actions; any scroll direction is `scroll`), after the attributes it had (none renamed: readers
@@ -401,7 +413,7 @@ no key types goes through the connection whole, and a commit waits 100 ms after 
 Pasted text always goes through the connection there, `paste`'s and Cmd+V's: the window posts a paste character by character, so its first letters may be out before one no
 key types is in. The window's characters pass through the script queue one at a time (`Host.nextInput`), to wait as a script's do. `flutter-check.py` `text_pasted`, headless: `scripts/jdi/Paste.java`
 answers `SimWindow.poll` as the window would; Cmd+V in a real window was not tried.
-After a raw key, Tab or Enter every character waits those 100 ms while the focused view does not call itself a text editor (`focusUnsettled`): the key may
+After Tab or Enter (an arrow too, in a view with its own `getAccessibilityNodeProvider`) every character waits those 100 ms while the focused view does not call itself a text editor (`focusUnsettled`): the key may
 move the focus, the recorder asks the view what its field is, and on a busy Mac Flutter took 70 ms to say, so the first letter of a password was recorded (`text_recorded`).
 *Not covered*: a replayed recording, which types each character at its recorded time, and an app that takes longer than 100 ms to move the focus.
 Who the control channel lets in (`Control.admit`, 2026-11-19): a connection whose first line is an HTTP request

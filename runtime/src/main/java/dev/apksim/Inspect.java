@@ -119,7 +119,7 @@ final class Inspect {
    */
   static void serve(List<View> roots, boolean drew, boolean frameComing, long turnNanos, int width, int height, String activity) {
     Request first = PENDING.peek();
-    if (first == null) return;
+    if (first == null || LateTrees.waking(roots)) return;
     long now = System.nanoTime();
     if (!drew && frameComing && now - first.asked < 25_000_000L) return;
     // A frame that took long itself (a screen being composed, a heavy list) has left no time before the next one:

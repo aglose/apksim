@@ -42,7 +42,7 @@ Every answer is one line. An answer that starts with `error:` is a message, anyt
 nothing needs a `recreate`. Coordinates and bounds are screen pixels, as everywhere in the control channel.
 
 Everything is **off and free by default**: an instance nobody asks pays nothing for these commands (one field
-increment a frame for the revision). `ui tree`, `ui at` and `ui node` work at once on any app, with no switch; only
+increment a frame for the revision; [Flutter apps](#flutter-and-other-views-with-nodes-of-their-own) are the exception once asked). `ui tree`, `ui at` and `ui node` work at once on any app, with no switch; only
 names, counts and XML attributes need one, because the app has to record them as it composes or inflates.
 
 ## Following a screen: `rev` and `since`
@@ -233,8 +233,20 @@ Virtual nodes Compose inserts for its own bookkeeping are skipped (their childre
 Inspector does. An `AndroidView` appears as a `view` child of the layout node that holds it, and that view's
 subtree goes on as views (which may hold further Compose hosts).
 
-A node a view publishes to accessibility itself (`type` `virtual`), without being Compose's: a chart's bars.
+A node a view publishes to accessibility itself (`type` `virtual`), without being Compose's: a chart's bars, everything on a Flutter screen.
 It has `bounds`, `semantics` (as above) and `a11y`, its own id; the view's nodes follow its child views.
+
+### Flutter and other views with nodes of their own
+
+A Flutter app is one view, which has Dart build the tree of what it shows only while accessibility is on. The first command that
+reads the tree (`ui tree`, `at`, `find` or `node`, `nodes`, `tap-text`, `wait until`, `a11y`, `uiautomator dump`) while such a view is on the screen therefore **turns
+accessibility on in the app and leaves it on** until the process ends, then waits for the first tree (3 s at most) before it answers. The log says so
+(`[apksim] accessibility is on from here: ...`), and `screenreader status`. The app sees `AccessibilityManager.isEnabled()`
+true, with no service and no touch exploration, as with `uiautomator` on a device; from then on it builds the tree with
+each frame, so measure its frames in a run that asked for none. Nothing else turns it on: not a launch, `shot`, `settle`, `viewtree` or a recording.
+The framework's views and Compose publish their nodes at all times, and an app of only those is never told. A view of the app's own (or a
+library's) that overrides `getAccessibilityNodeProvider`, such as a chart, counts as Flutter's does: accessibility is turned on if it answers
+null, and if it has no nodes the first query waits those 3 s, once for each such class. A view that throws as it is asked is not waited for.
 
 ### The `compose` object of a host view
 

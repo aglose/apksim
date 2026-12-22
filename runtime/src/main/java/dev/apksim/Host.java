@@ -358,7 +358,10 @@ public class Host {
           answer(late.cmd);
         }
         Control.Pending cmd;
-        while ((cmd = Control.QUEUE.poll()) != null) {
+        while ((cmd = heldQuery != null ? heldQuery : Control.QUEUE.poll()) != null) {
+          // A query of a screen that builds its accessibility tree only once asked (Flutter's) waits for it, and what came after with it.
+          heldQuery = LateTrees.reads(cmd.args) && !controls.hidden() && LateTrees.waking(rootViews()) ? cmd : null;
+          if (heldQuery != null) break;
           // Logged so a scripted session can be followed afterwards. Not each move of a drag (a browser sends one per
           // frame) or the redraws a stream asks for, and not what is typed (CommandLog).
           if (!(cmd.args[0].equals("touch") && cmd.args.length > 1 && cmd.args[1].equals("move")) && !cmd.args[0].equals("redraw") && !cmd.args[0].equals("vsync")) System.err.printf("[apksim] control %tT %s%n", System.currentTimeMillis(), CommandLog.shown(cmd.args));
@@ -503,7 +506,7 @@ public class Host {
             waitTree = null;
           }
           if (waitUntil != null && waitUntil.check(List.of(), frames)) waitUntil = null;
-          boolean nothing = drag == null && pendingScript.isEmpty() && Control.QUEUE.isEmpty() && !Inspect.wanted()
+          boolean nothing = drag == null && pendingScript.isEmpty() && Control.QUEUE.isEmpty() && heldQuery == null && !Inspect.wanted()
               && System.nanoTime() - lastInput > IDLE_AFTER_INPUT_NANOS;
           memory.tick(nothing, false, hw);
           pace(last, idleSleep && nothing);
@@ -571,7 +574,7 @@ public class Host {
         if (waitUntil != null && waitUntil.check(roots, frames)) waitUntil = null;
         // Nothing to do until a message is due or something arrives: sleep (idleWait) rather than poll every 2 ms.
         boolean still = !firstFrame && settle == null && waitTree == null && drag == null && pendingScript.isEmpty()
-            && System.nanoTime() - lastInput > IDLE_AFTER_INPUT_NANOS && Control.QUEUE.isEmpty() && !Inspect.wanted()
+            && System.nanoTime() - lastInput > IDLE_AFTER_INPUT_NANOS && Control.QUEUE.isEmpty() && heldQuery == null && !Inspect.wanted()
             && (controls.hidden() || !needsFrame(roots));
         // A replay's journal has its next event due at a time of its own, which idleWait does not know: no idle sleep
         // until it is done (a sleep of up to IDLE_SLEEP_MAX_MS would delay events recorded closer together than that).
@@ -612,6 +615,9 @@ public class Host {
   }
 
   // ---------------------------------------------------------------- settle: the idle signal for screenshots
+
+  /** A query waiting for a view's first accessibility tree (LateTrees), if any. Main thread only. */
+  private Control.Pending heldQuery;
 
   /** The `settle` waiting for the UI to go quiet, if any. Main thread only. */
   private Settle settle;
@@ -2707,7 +2713,8 @@ public class Host {
     }
     sendKeyEvent(root, keyboardEvent(now, KeyEvent.ACTION_DOWN, code, meta));
     sendKeyEvent(root, keyboardEvent(now, KeyEvent.ACTION_UP, code, meta));
-    keyUnanswered = focusUnsettled = true;
+    keyUnanswered = true;
+    focusUnsettled = movesFocus(code, focusOf(keyTarget(rootViews())));
     for (int i = modifiers.length - 1; i >= 0; i--) {
       if ((meta & masks[i]) == 0) continue;
       held &= ~(masks[i] | metaSide(masks[i]));
@@ -2766,6 +2773,13 @@ public class Host {
    * still tells of the field before, so FlightRecorder took the first letters of a password for a name's.
    */
   private boolean focusUnsettled;
+
+  /** Tab and Enter, and the arrows in a view with widgets of its own (Flutter): in a game they are its controls, and the letters after them may not wait. */
+  private static boolean movesFocus(int code, View focused) {
+    if (code == KeyEvent.KEYCODE_TAB || code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER) return true;
+    boolean arrow = code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN || code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT;
+    return arrow && focused != null && LateTrees.drawsItsOwn(focused);
+  }
   private static final long KEY_ANSWER_NANOS = 100_000_000L;
 
   private boolean runNeedsCommit() {

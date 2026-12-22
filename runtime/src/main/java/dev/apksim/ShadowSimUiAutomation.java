@@ -771,6 +771,7 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
       super.sendAccessibilityEvent(event);
       Uia.onEvent(event);
       ScreenReader.onEvent(event);
+      if (LateTrees.on()) Inspect.bump();  // such a view's tree changes without a frame of its window
     }
 
     /**

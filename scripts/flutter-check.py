@@ -600,8 +600,80 @@ def texture_producer():
 
 @case
 def semantics():
-    """The tree as an app on a device without a screen reader is asked for it: nothing switched on first."""
+    """The tree as an app on a device without a screen reader is asked for it: nothing switched on first. Flutter builds
+    it only while accessibility is on, which the first query of it turns on, and what only watches does not."""
+    app.start()
+    app.cmd("settle 1000"); app.shot("semantics-before"); app.cmd("viewtree")
+    if "semantics=true" in app.text():
+        raise Failed("accessibility was turned on before anything asked for the tree")
+    first = app.cmd("nodes")
+    if "home" not in first or "accessibility=on" not in app.cmd("screenreader status"):
+        raise Failed(f"the first query answered {first[:200]!r}")
     app.open("semantics")
+    named_nodes()
+    found = json.loads(app.cmd("ui find desc=Press me"))
+    want(found["count"], 1, "ui find's count of the button")
+    if not app.cmd("wait until desc=A checkbox timeout=3000").startswith("ok"):
+        raise Failed("wait until does not see the checkbox")
+    x, y = app.spot("press")
+    at = json.loads(app.cmd(f"ui at {x} {y}"))
+    want((at["node"]["type"], at["node"].get("semantics", {}).get("desc"), at["id"]),
+         ("virtual", "Press me", found["nodes"][0]["id"]), "what ui at finds on the button")
+    want(json.loads(app.cmd(f"ui node {at['id']}")).get("bounds"), found["nodes"][0]["bounds"], "ui node's bounds")
+    # A box's tap asks for the opposite of what was last built, so the first tap (named_nodes) has to be in the tree
+    # before the second one: until then a stale tree says what the second tap is about to make true.
+    first = checkbox_becomes("On")
+    before = json.loads(app.cmd("ui rev"))["rev"]
+    app.here(); app.cmd("tap-text A checkbox")
+    want(app.value("semantics", "checked"), "false", "the checkbox after a second tap")
+    second = checkbox_becomes("Off", f" since={before}")
+    letters_in_both()
+    return (f"labels, a button and a checkbox by name; ui find, at, node and tree; wait until; "
+            f"taps in the tree after {first * 1000:.0f} and {second * 1000:.0f} ms, letters in ui tree with nodes")
+
+
+def letters_in_both():
+    """A letter `nodes` already has is in the next `ui tree` too: Flutter tells of it after the frame that drew it, so
+    the revision has to move without a frame."""
+    app.open("text"); app.tap("plain"); app.wait(r"fixture text focus=plain", 3, "focus of plain")
+    typed, behind = "", []
+    for letter in "qwertzuiop":
+        app.cmd("ui tree"); app.cmd(f"type {letter}"); typed += letter
+        end = time.time() + 3
+        while True:
+            app.cmd("ui tree")
+            if typed in app.cmd("nodes"):
+                break
+            if time.time() > end:
+                raise Failed(f"nodes never had '{typed}' typed into the field")
+        if typed not in app.cmd("ui tree"):
+            behind.append(letter)
+    want(behind, [], "the letters nodes has and ui tree has not")
+
+
+def checkbox_becomes(state, since="", seconds=5):
+    """How long `ui tree` took to say the checkbox is `state`."""
+    start = time.time()
+    while True:
+        said = [n["semantics"].get("toggle") for n in ui_nodes(json.loads(app.cmd(f"ui tree{since}")))
+                if n.get("semantics", {}).get("desc") == "A checkbox"]
+        if said == [state]:
+            return time.time() - start
+        if time.time() - start > seconds:
+            raise Failed(f"the checkbox in ui tree{since} is {said} {seconds} s after the app said {state}")
+        time.sleep(0.02)
+
+
+def ui_nodes(t):
+    todo, out = [*t.get("windows", [])], []
+    while todo:
+        n = todo.pop()
+        out.append(n); todo += n.get("children", [])
+    return out
+
+
+def named_nodes():
+    """`nodes` has the page's labels, and taps by them arrive."""
     nodes = app.cmd("nodes")
     missing = [w for w in ("A heading", "A picture of nothing", "Press me", "A checkbox", "50 percent") if w not in nodes]
     if missing:
@@ -613,19 +685,20 @@ def semantics():
     want(app.value("semantics", "pressed"), "Press me", f"the button ({answer})")
     app.cmd("tap-text A checkbox")
     want(app.value("semantics", "checked"), "true", "the checkbox")
-    return "labels, a button and a checkbox by name"
 
 
 @case
 def semantics_screenreader():
-    """The same after `screenreader on`, when AccessibilityManager reports itself enabled."""
+    """The same with `screenreader on`, when AccessibilityManager reports a screen reader too."""
+    app.start()
     app.cmd("screenreader on")
-    try:
-        app.wait(r"fixture app semantics=true", 5, "semantics asked for")
-        return semantics()
-    finally:
-        if app.alive():
-            app.cmd("screenreader off", ok=False)
+    app.wait(r"fixture app semantics=true", 5, "semantics asked for")
+    app.open("semantics")
+    named_nodes()
+    said = app.cmd("screenreader first")
+    app.cmd("screenreader off")
+    app.wait(r"fixture app semantics=false", 5, "semantics off again: no query turned it on")
+    return f"labels, a button and a checkbox by name; the reader says {said[:60]}"
 
 
 @case

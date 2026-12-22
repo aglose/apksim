@@ -7,14 +7,14 @@ On a running test app (scripts/ci-smoke.sh starts one): the tree's shape (window
 AndroidView's views back under their layout node), XML provenance through <include> and <merge>, ids that stay the same
 across snapshots, `since` (unchanged, and no calls table twice), a tree fifty levels deep, the hit test over views and
 Compose, `ui node` for both, the nodes a view publishes itself, `ui find` by test tag and by resource id, the join to `nodes tree ids`, composables' names and call sites after `ui names on` and `recreate`, recomposition
-counts after taps, their reset, views' XML attributes, and the launcher screen's lazy list after a fling.
+counts after taps, their reset, views' XML attributes, the launcher screen's lazy list after a fling, and what `tap-text` finds.
 --file REMOTE LOCAL: the FILE form too, where REMOTE is the path as the instance sees it (in a container, /work/...)
 and LOCAL the same file from here.
 --minified: the instance runs the test app's R8 build (:app:assembleMinified), where Compose's classes have other
 names: the tree must still come, with the Compose content read from accessibility and `unavailable` saying so, and
 names and counts must answer that they are unavailable rather than fail.
 """
-import argparse, json, socket, sys, time
+import argparse, json, re, socket, sys, time
 
 ap = argparse.ArgumentParser()
 ap.add_argument("port", type=int)
@@ -171,6 +171,43 @@ def own_nodes():
     check(gone.startswith("error: no node"), f"and says they are gone with their screen ({gone[:120]})")
 
 
+def charts_without_bars():
+    """A view with its own nodes that has none to give, or throws, holds up or breaks a query no more than it must."""
+    say("open apksim://own-nodes?bars=none")
+    settle()
+    say("nodes")  # waits up to 3 s for its first
+    say("recreate")
+    settle()
+    start = time.monotonic()
+    say("nodes")
+    took = time.monotonic() - start
+    check(took < 2, f"an empty chart that was waited for once is not waited for again after `recreate` ({took:.1f} s)")
+    say("back")
+    say("open apksim://own-nodes?bars=broken")
+    settle()
+    reply = say("nodes")
+    check(reply.startswith("error:") and "a chart with broken nodes" in reply, f"a view that throws as its nodes are read is an error line ({reply[:160]})")
+    t = say("ui tree")
+    check(t.startswith("{") and "a chart with broken nodes" in t, f"and a note in `ui tree` ({t[:160]})")
+    check(say("ping") == "pong", "the app lives on")
+    say("back")
+    settle()
+
+
+def taps_by_name():
+    """tap-text: the whole text or description first, wherever it is, then a line of one, then a hint (apksim://labels)."""
+    say("open apksim://labels")
+    settle()
+    for name, reached in (("Settings", "button Settings"), ("send", "tab Send"), ("Tab 1 of 3", "tab Receive"),
+                          ("Search notes or merchants", "field Search")):
+        answer = say("tap-text " + name)
+        settle()
+        said = re.findall(r'text="tapped: ([^"]*)"', say("nodes"))
+        check(answer.startswith("tapped ") and said == [reached], f"tap-text {name} reaches the {reached} ({answer}; {said})")
+    for part in ("Tab 1", "Search notes", "Sen"):
+        check(say("tap-text " + part) == "not found: " + part, f"tap-text {part}: a part of a line or of a hint is not found")
+
+
 def main():
     say("restart apksim://inspect?cells=8&depth=40")
     settle()
@@ -319,6 +356,9 @@ def main():
     check(ask("ui attributes off").get("attributes") == "off" and ask("ui names off").get("names") == "off", "attributes and names off again")
     lazy_list()
     own_nodes()
+    charts_without_bars()
+    taps_by_name()
+    check("accessibility=on" not in say("screenreader status"), "an app of views and Compose is not told that its tree is read")
 
 
 try:
