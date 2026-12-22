@@ -635,6 +635,14 @@ static EGLBoolean e_choose_config(EGLDisplay display, const EGLint *attributes, 
   return LOCKED(real.ChooseConfig(display, without(attributes, android, copy, 129), configs, size, count));
 }
 
+// The window format of the config's buffers.
+static EGLBoolean config_format(EGLDisplay display, EGLConfig config, int *format) {
+  EGLint red = 0, alpha = 0;
+  if (!LOCKED(real.GetConfigAttrib(display, config, EGL_RED_SIZE, &red) && real.GetConfigAttrib(display, config, EGL_ALPHA_SIZE, &alpha))) return EGL_FALSE;
+  *format = red == 5 ? WINDOW_FORMAT_RGB_565 : alpha ? WINDOW_FORMAT_RGBA_8888 : WINDOW_FORMAT_RGBX_8888;
+  return EGL_TRUE;
+}
+
 static EGLBoolean e_get_config_attrib(EGLDisplay display, EGLConfig config, EGLint attribute, EGLint *value) {
   if (!ready()) return EGL_FALSE;
   if (attribute == EGL_RECORDABLE_ANDROID || attribute == EGL_FRAMEBUFFER_TARGET_ANDROID) {
@@ -644,10 +652,10 @@ static EGLBoolean e_get_config_attrib(EGLDisplay display, EGLConfig config, EGLi
     return EGL_TRUE;
   }
   if (attribute == EGL_NATIVE_VISUAL_ID) {
-    // The window format of the config's buffers, which apps hand to ANativeWindow_setBuffersGeometry.
-    EGLint red = 0, alpha = 0;
-    if (!LOCKED(real.GetConfigAttrib(display, config, EGL_RED_SIZE, &red) && real.GetConfigAttrib(display, config, EGL_ALPHA_SIZE, &alpha))) return EGL_FALSE;
-    if (value) *value = red == 5 ? WINDOW_FORMAT_RGB_565 : alpha ? WINDOW_FORMAT_RGBA_8888 : WINDOW_FORMAT_RGBX_8888;
+    // Apps hand it to ANativeWindow_setBuffersGeometry.
+    int format;
+    if (!config_format(display, config, &format)) return EGL_FALSE;
+    if (value) *value = format;
     return EGL_TRUE;
   }
   return LOCKED(real.GetConfigAttrib(display, config, attribute, value));
@@ -680,6 +688,7 @@ static EGLSurface e_create_window_surface(EGLDisplay display, EGLConfig config, 
     free(ws);
     return NULL;
   }
+  config_format(display, config, &w->format);  // the window's while the surface is there, as Android's libEGL has it
   ws->display = display;
   ws->config = config;
   ws->window = w;
@@ -714,6 +723,7 @@ static void surface_done(WinSurface *ws) {
   pthread_mutex_unlock(&lock);
   if (left) return;
   surface_buffers_free(env_for_call(), ws);
+  ws->window->format = 0;
   w_release(ws->window);
   free(ws);
 }

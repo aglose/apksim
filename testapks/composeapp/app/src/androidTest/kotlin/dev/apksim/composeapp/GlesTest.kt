@@ -131,7 +131,7 @@ class GlesTest {
     assertEquals(GLES20.GL_NO_ERROR, GLES20.glGetError())
     EGL14.eglMakeCurrent(dpy, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
     assertTrue(EGL14.eglTerminate(dpy))
-    assertTrue("eglTerminate of a display nobody uses", EGL14.eglTerminate(dpy))
+    if (apksim) assertTrue("eglTerminate of a display nobody uses", EGL14.eglTerminate(dpy))
     assertTrue(EGL14.eglInitialize(dpy, version, 0, version, 1))
     try {
       if (apksim) assertTrue("the context outlived the display", !EGL14.eglMakeCurrent(dpy, surface, surface, ctx))

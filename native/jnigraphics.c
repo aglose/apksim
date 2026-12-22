@@ -321,6 +321,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_gl_Gl_00024Native_bind(JNIEnv *env, jclas
 // On a Mac one call at a time goes into ANGLE, Java's and native code's alike (Gl.call says why). Not a Java monitor:
 // native code may be in a critical region (GetPrimitiveArrayCritical), where it must call nothing of JNI. There it also
 // holds off the collection that a Java thread holding the lock may wait for, so a native call waits 2 s and goes ahead.
+#define GL_PATIENCE 2000000000  // ns
 #ifdef __APPLE__
 static dispatch_semaphore_t gl_free;
 static pthread_once_t gl_once = PTHREAD_ONCE_INIT;
@@ -331,7 +332,7 @@ static void gl_lock(int64_t wait) {
   pthread_once(&gl_once, gl_init);
   gl_locked = !dispatch_semaphore_wait(gl_free, wait ? dispatch_time(DISPATCH_TIME_NOW, wait) : DISPATCH_TIME_FOREVER);
 }
-void gles_lock(void) { gl_lock(2 * (int64_t)NSEC_PER_SEC); }
+void gles_lock(void) { gl_lock(GL_PATIENCE); }
 void gles_unlock(void) {
   if (!--gl_depth && gl_locked) dispatch_semaphore_signal(gl_free);
 }
@@ -349,8 +350,8 @@ static pthread_mutex_t users_lock = PTHREAD_MUTEX_INITIALIZER;  // inside gles_l
 static void *users_display;
 static int users;
 
-unsigned gles_initialize(void *fn, void *display, int *major, int *minor) {
-  gles_lock();
+static unsigned initialize(int64_t wait, void *fn, void *display, int *major, int *minor) {
+  gl_lock(wait);
   pthread_mutex_lock(&users_lock);
   unsigned ok = ((unsigned (*)(void *, int *, int *))fn)(display, major, minor);
   if (ok) {
@@ -362,10 +363,10 @@ unsigned gles_initialize(void *fn, void *display, int *major, int *minor) {
   return ok;
 }
 
-unsigned gles_terminate(void *fn, void *display) {
+static unsigned terminate(int64_t wait, void *fn, void *display) {
   void *surfaces = NULL;
   unsigned ok = 1;
-  gles_lock();
+  gl_lock(wait);
   pthread_mutex_lock(&users_lock);
   int ours = display && display == users_display;
   if (!ours || (users && !--users)) {  // another display's answer is the library's: EGL_BAD_DISPLAY
@@ -378,14 +379,18 @@ unsigned gles_terminate(void *fn, void *display) {
   return ok;
 }
 
+unsigned gles_initialize(void *fn, void *display, int *major, int *minor) { return initialize(GL_PATIENCE, fn, display, major, minor); }
+unsigned gles_terminate(void *fn, void *display) { return terminate(GL_PATIENCE, fn, display); }
+
+// Java's wait for the lock as long as it takes, as its other calls do.
 JNIEXPORT jboolean JNICALL Java_dev_apksim_gl_Gl_00024Native_initialize(JNIEnv *env, jclass c, jlong fn, jlong display, jintArray version) {
   jint v[2] = {0, 0};
-  unsigned ok = gles_initialize((void *)(uintptr_t)fn, (void *)(uintptr_t)display, &v[0], &v[1]);
+  unsigned ok = initialize(0, (void *)(uintptr_t)fn, (void *)(uintptr_t)display, &v[0], &v[1]);
   (*env)->SetIntArrayRegion(env, version, 0, 2, v);
   return ok != 0;
 }
 JNIEXPORT jboolean JNICALL Java_dev_apksim_gl_Gl_00024Native_terminate(JNIEnv *env, jclass c, jlong fn, jlong display) {
-  return gles_terminate((void *)(uintptr_t)fn, (void *)(uintptr_t)display) != 0;
+  return terminate(0, (void *)(uintptr_t)fn, (void *)(uintptr_t)display) != 0;
 }
 
 // The library's function of this name, loading the library if native code has one of its own (nativegl.c).

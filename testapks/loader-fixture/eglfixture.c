@@ -263,6 +263,25 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_users(JNIEnv *en
   return (*env)->NewStringUTF(env, users(env, surface, last));
 }
 
+// The WINDOW_FORMAT_* of the Surface itself, with no EGL surface on it: as it is, and once [change] (a Runnable, or NULL)
+// has run; -1 when setBuffersGeometry does not set another, or format 0 does not take that back.
+JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_EglFixture_ownFormat(JNIEnv *env, jobject self, jobject surface, jobject change) {
+  (void)self;
+  ANativeWindow *native = ANativeWindow_fromSurface(env, surface);
+  if (!native) return -1;
+  int own = ANativeWindow_getFormat(native);
+  ANativeWindow_setBuffersGeometry(native, 0, 0, WINDOW_FORMAT_RGBX_8888);
+  if (ANativeWindow_getFormat(native) != WINDOW_FORMAT_RGBX_8888) own = -1;
+  ANativeWindow_setBuffersGeometry(native, 0, 0, 0);
+  if (ANativeWindow_getFormat(native) != own) own = -1;
+  if (change && own != -1) {
+    (*env)->CallVoidMethod(env, change, (*env)->GetMethodID(env, (*env)->GetObjectClass(env, change), "run", "()V"));
+    own = ANativeWindow_getFormat(native);
+  }
+  ANativeWindow_release(native);
+  return own;
+}
+
 // Tidies up with an exception of the app's pending, which the caller is to get: the size and the last release.
 JNIEXPORT void JNICALL Java_dev_apksim_composeapp_EglFixture_throwAndRelease(JNIEnv *env, jobject self, jobject surface) {
   (void)self;
@@ -444,7 +463,7 @@ JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_EglFixture_frames(JNIEnv *env,
   return !r ? -1 : atomic_load(&r->failed) ? -1 : atomic_load(&r->frames);
 }
 
-// The WINDOW_FORMAT_* its window has now: nothing here sets one, so it is the Surface's own.
+// The WINDOW_FORMAT_* its window has now: the EGL config's, RGBA_8888.
 JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_EglFixture_format(JNIEnv *env, jobject self, jlong handle) {
   (void)env;
   (void)self;

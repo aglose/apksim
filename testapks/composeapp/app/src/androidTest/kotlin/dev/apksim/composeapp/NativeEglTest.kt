@@ -103,6 +103,9 @@ class NativeEglTest {
     assertEquals("ok", EglFixture.offscreen())
   }
 
+  // RGBA_8888 for a TextureView, opaque or not (a SurfaceView's: scripts/native-gl-check.py).
+  @Test fun aTextureViewsWindowIsRgba() = onTexture { _, surface -> assertEquals(1, EglFixture.ownFormat(surface)) }
+
   // A JNI method that failed tidies up with its exception pending: the caller gets it.
   @Test fun aPendingExceptionIsTheCallers() = onTexture { _, surface ->
     val thrown = runCatching { EglFixture.throwAndRelease(surface) }.exceptionOrNull()

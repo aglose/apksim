@@ -92,13 +92,14 @@ def near(p, want):
 
 
 def frames():
-    m = re.search(r'text="native: frames (\d+) format \d+"', command("nodes"))
+    m = re.search(r'text="native: frames (\d+) format', command("nodes"))
     return int(m[1]) if m else -1
 
 
-def window_format():
-    m = re.search(r'text="native: frames \d+ format (\d+)"', command("nodes"))
-    return int(m[1]) if m else -1
+def formats():
+    """The format of the window the thread renders into through EGL, and the one its Surface had before."""
+    m = re.search(r'text="native: frames \d+ format (-?\d+) own (-?\d+)"', command("nodes"))
+    return (int(m[1]), int(m[2])) if m else None
 
 
 def views():
@@ -157,7 +158,8 @@ def main():
         time.sleep(2)
         rate = (frames() - first) / (time.monotonic() - t0)
         check(rate >= 30, f"frames keep coming: {rate:.0f} a second")
-        check(window_format() == 4, f"the SurfaceView's window is RGB_565 (4), as its holder is by default ({window_format()})")
+        got = formats()
+        check(got == (1, 4), f"the SurfaceView's window is RGB_565 (4) as its holder is by default, and its EGL config's RGBA_8888 (1) with a surface on it ({got})")
         pictures(scratch, "portrait")
         before = views().get("SurfaceView")
         command("rotate landscape")
@@ -180,8 +182,8 @@ def main():
         wait_for(lambda: command("activity"), lambda s: "NativeSurfaceActivity" not in s)
         command("open apksim://nativegl?translucent")
         wait_for(frames, lambda m: m >= 30)
-        got = wait_for(window_format, lambda f: f == 1, timeout=10)
-        check(got == 1, f"a window made before SurfaceHolder.setFormat(TRANSLUCENT) has its format, RGBA_8888 (1) ({got})")
+        got = formats()
+        check(got == (1, 1), f"a window made before SurfaceHolder.setFormat(TRANSLUCENT) has its format, RGBA_8888 (1) ({got})")
         stats = command("stats")
         print("    " + re.sub(r" data=\S+", "", stats))
         try:

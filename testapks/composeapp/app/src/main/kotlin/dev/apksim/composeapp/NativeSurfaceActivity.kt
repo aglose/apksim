@@ -19,9 +19,9 @@ import android.widget.TextView
  * top half is a SurfaceView a native thread renders into through EGL (ANativeWindow_fromSurface,
  * eglCreateWindowSurface, a frame per eglSwapBuffers: blue, the top left quarter red, a white bar that moves), the
  * bottom half a TextureView drawn once in software (ANativeWindow_lock: green, the top left quarter red). The label
- * says how many frames the thread has shown and its window's format ("native: frames N format F", "native: failed ..."
- * when it could not). The picture's alpha is 0, which an opaque SurfaceView (the default) ignores.
- * `apksim://nativegl?translucent` gives the SurfaceView a format with alpha once the thread draws.
+ * says how many frames the thread has shown, its window's format and the one the SurfaceView's Surface had before
+ * ("native: frames N format F own O", "native: failed ..." when it could not). The picture's alpha is 0, which an opaque SurfaceView (the default) ignores.
+ * `apksim://nativegl?translucent` gives the SurfaceView's holder a format with alpha once there is a window on it.
  * scripts/native-gl-check.py reads the screen; NativeEglTest uses the TextureView with `auto` false, which starts
  * neither.
  */
@@ -29,6 +29,7 @@ class NativeSurfaceActivity : Activity() {
   lateinit var texture: TextureView
     private set
   private var renderer = 0L
+  private var ownFormat = 0
   private val handler = Handler(Looper.getMainLooper())
 
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,14 +53,15 @@ class NativeSurfaceActivity : Activity() {
       override fun run() {
         if (renderer == 0L) return
         val frames = EglFixture.frames(renderer)
-        label.text = if (frames < 0) "native: failed ${stop()}" else "native: frames $frames format ${EglFixture.format(renderer)}"
+        label.text = if (frames < 0) "native: failed ${stop()}" else "native: frames $frames format ${EglFixture.format(renderer)} own $ownFormat"
         if (frames >= 0) handler.postDelayed(this, 250)
       }
     }
     surface.holder.addCallback(object : SurfaceHolder.Callback {
       override fun surfaceCreated(holder: SurfaceHolder) {
+        val change = Runnable { holder.setFormat(PixelFormat.TRANSLUCENT) }
+        ownFormat = EglFixture.ownFormat(holder.surface, if (intent.data?.query == "translucent") change else null)
         renderer = EglFixture.start(holder.surface, alpha = 0f)
-        if (intent.data?.query == "translucent") holder.setFormat(PixelFormat.TRANSLUCENT)
         if (renderer == 0L) label.text = "native: failed to start"
         handler.post(poll)
       }

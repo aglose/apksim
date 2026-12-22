@@ -38,6 +38,12 @@ object EglFixture {
    */
   external fun users(surface: Surface, last: Boolean): String
 
+  /**
+   * The WINDOW_FORMAT_* that [surface] has by itself, with no EGL surface on it, after [change] when given (asked through a
+   * window opened before it). -1 when setBuffersGeometry does not set another format, or 0 does not take that back.
+   */
+  external fun ownFormat(surface: Surface, change: Runnable? = null): Int
+
   /** Throws IllegalStateException("the app's own"), pending while the native code asks for a window's size and releases it. */
   external fun throwAndRelease(surface: Surface)
 
@@ -47,7 +53,7 @@ object EglFixture {
    */
   external fun start(surface: Surface, alpha: Float = 1f): Long
 
-  /** The WINDOW_FORMAT_* (ANativeWindow_getFormat) of the renderer's window, which it leaves as the Surface has it. */
+  /** The WINDOW_FORMAT_* (ANativeWindow_getFormat) of the renderer's window: its EGL config's, RGBA_8888 (1). */
   external fun format(renderer: Long): Int
 
   /** Frames the thread has shown so far, -1 once it has failed. */
