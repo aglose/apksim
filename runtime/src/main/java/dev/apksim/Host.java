@@ -950,7 +950,7 @@ public class Host {
       for (; m != null && m.getWhen() <= until; m = ReflectionHelpers.getField(m, "next")) {
         android.os.Handler target = m.getTarget();
         String handler = target == null ? "" : target.getClass().getName();
-        if (m.getCallback() instanceof Sensors.Reg) continue;  // a sensor's tick: the next event, not work that changes the screen
+        if (m.getCallback() instanceof Sensors.Tick) continue;  // a sensor's tick: the next event, not work that changes the screen
         // A focused EditText's caret blink (every 500 ms): it redraws the caret alone, and counting it kept `settle` from
         // ever answering on a screen with a focused field (issue 479). Espresso counts the main looper idle despite it too.
         if (m.getCallback() != null && m.getCallback().getClass().getName().equals("android.widget.Editor$Blink")) continue;

@@ -9,9 +9,11 @@ its capabilities first stays on a blank screen. On a watch device apksim provide
   events are protobuf messages, each one byte array in the Parcel. apksim writes that wire format itself (`Proto`), so it needs
   none of the app's message classes and works with a minified app. The transaction codes were read from
   health-services-client 1.0.0 and 1.1.0 and are the same in both.
-- **Values** are the device's own (`Sensors`): `sensor heart-rate 72` reaches a `SensorManager` listener and Health
-  Services alike.
-- **Permissions.** A heart rate needs `BODY_SENSORS`, or `READ_HEART_RATE` for an app targeting 36 or later. Without it
+- **Values** are the device's own: the heart rate and steps from `Sensors` (`sensor heart-rate 72`, `sensor steps +60`
+  reach a `SensorManager` listener and Health Services alike) and fixes from `LocationSim` (`location run`). What no sensor
+  gives, a command does: `whs distance METRES` and `whs calories KCAL` add to what there was. `whs` alone prints the exercise.
+  A test run reaches both with `executeShellCommand("apksim whs distance 100")`.
+- **Permissions.** Steps, distance and calories need `ACTIVITY_RECOGNITION`, a location or GPS `ACCESS_FINE_LOCATION`. A heart rate needs `BODY_SENSORS`, or `READ_HEART_RATE` for an app targeting 36 or later. Without it
   the registration fails with a `SecurityException`, which the client makes of any failure that starts with
   "Missing permissions".
 - **Between tests** `SimRunner.resetState` drops the registrations but keeps the Binders: the client is a static of the
@@ -23,6 +25,25 @@ The capability is `HEART_RATE_BPM` alone; another type fails to register. A call
 no reading (`sensor heart-rate off`, how a launch starts) and `AVAILABLE` once there is one. It then gets the current
 reading, and one for each change. A watch also repeats an unchanged reading about once a second; apksim does not.
 
+## ExerciseClient (`ExerciseService`)
+
+One exercise at a time: biking, hiking, running, treadmill, walking or workout. Data types are the heart rate, location,
+steps, distance and calories, with their totals and statistics; goals (one-time and milestones) are for the last three and
+the active duration. Anything else is refused, as Health Services rejects what its capabilities do not list.
+
+- **Updates** go out at each change of state, at each new value, and once a second while the exercise is active, on the
+  main looper. `settle` ignores that tick as it does a sensor's (`Sensors.Tick`).
+- **Active only.** Steps, distance and calories count while the exercise is active; the heart rate is still told while it
+  is paused. A resumed exercise measures distance from where the device then is.
+- **Distance** is the ground between fixes when the app asked for GPS. A jump faster than 100 m/s is somebody moving the
+  device (`location LAT LNG`) and does not count. Steps alone cover no distance: give it with `whs distance`.
+- **No listener:** the amounts, the goals and an end wait for the next one. The exercise lives in the app's process, so it ends with it.
+- **Starting** while one is in progress ends that one as superseded.
+- `getApiVersion` answers 2, so the client itself refuses what came later (debounced goals, batching modes, type configs).
+
+Google's ExerciseSample binds its workout service and starts it, so it needs the two to be one instance
+(`BoundServices.start`).
+
 ## Checks
 
 `scripts/health-services-check.sh APK OUT [IMAGE]` drives `testapks/wearapp` (client 1.1.0, target 36) and reads what the
@@ -33,4 +54,6 @@ at commit 32035271.
 
 ## Not done
 
-ExerciseClient and PassiveMonitoringClient: binding them fails, as binding a service that is not installed does.
+- PassiveMonitoringClient: binding it fails, as binding a service that is not installed does.
+- Exercises: auto-pause, other apps' exercises, elevation, speed, pace, floors and the sport-specific types, ending one
+  after five minutes without a listener, keeping one over a process restart.

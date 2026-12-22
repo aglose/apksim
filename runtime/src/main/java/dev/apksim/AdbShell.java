@@ -2628,6 +2628,9 @@ final class AdbShell {
       case "sensor" -> {
         return Sensors.command(a);  // until the next test's setup
       }
+      case "whs" -> {
+        return Device.current().watch() ? dev.apksim.wear.HealthServices.command(a) : "error: whs: the device is not a watch";
+      }
       case "compat" -> {
         return CompatTable.report(a.length > 1 && a[1].equals("all"));
       }

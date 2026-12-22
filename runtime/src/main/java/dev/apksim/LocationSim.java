@@ -22,7 +22,7 @@ import org.robolectric.shadows.ShadowLocationManager;
  * Services); an opt-in source-checkout pilot ({@code --experimental-gms-location}, #1011) observes fixes here for
  * {@code getLastLocation()}.
  */
-final class LocationSim {
+public final class LocationSim {
   /** Apple Park, as the Simulator's default custom location; routes loop around it. */
   private static final double HOME_LAT = 37.3349;
   private static final double HOME_LNG = -122.0090;
@@ -74,6 +74,20 @@ final class LocationSim {
     observer = obs;
   }
 
+  private static volatile java.util.function.Consumer<Location> onFix;
+
+  /** Told of each fix, and null for `location none`: Health Services on a watch, else null. */
+  public static void onFix(java.util.function.Consumer<Location> listener) {
+    onFix = listener;
+  }
+
+  private static void observed(Location l) {
+    var obs = observer;
+    if (obs != null) obs.accept(l);
+    var fixes = onFix;
+    if (fixes != null) fixes.accept(l);
+  }
+
   /** location LAT LNG | location run|bike|drive | location gpx FILE | location none | location (current). */
   String run(String[] a) {
     String op = a.length > 1 ? a[1] : "";
@@ -86,8 +100,7 @@ final class LocationSim {
         route = null;
         fixed = null;
         for (String p : PROVIDERS) shadow.setProviderEnabled(p, false);
-        var obs = observer;
-        if (obs != null) obs.accept(null);
+        observed(null);
         return "ok";
       }
       case "run", "bike", "drive" -> {
@@ -149,8 +162,7 @@ final class LocationSim {
       copy.setProvider(p);
       shadow.simulateLocation(copy);
     }
-    var obs = observer;
-    if (obs != null) obs.accept(l);
+    observed(l);
   }
 
   private static Location fix(double lat, double lng) {

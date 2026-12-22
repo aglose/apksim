@@ -72,6 +72,20 @@ if [[ -n "$samples" ]]; then
   drive 'tap-text Stop'
   shows Start
   stop
+
+  # A workout: warm up, start, values as they change, pause and resume on the page of buttons, end, the summary.
+  launch Exercise "$samples/ExerciseSampleCompose/app/build/outputs/apk/debug/app-debug.apk" --permissions grant
+  shows Preparing
+  drive 'location run' 'sensor heart-rate 88' 'wait 1000' 'tap-text Start'
+  shows bpm 88
+  drive 'whs distance 1230' 'whs calories 180' 'sensor heart-rate 104'
+  shows 104 180 1.2
+  drive 'swipe 100 227 400 227' 'settle 5000 300' 'tap-text Pause' 'wait 500' whs | grep -q 'exercise paused' || fail "not paused"
+  drive 'settle 5000 300' 'swipe 100 227 400 227' 'settle 5000 300' 'tap-text Resume' 'wait 500' whs | grep -q 'exercise active' \
+    || fail "not resumed"
+  drive 'settle 5000 300' 'swipe 100 227 400 227' 'settle 5000 300' 'tap-text End'
+  shows 'Workout complete' 1.2 bpm
+  stop
   echo "health-services-check: Google's samples passed"
   exit 0
 fi
@@ -108,5 +122,40 @@ drive 'tap-text Stop'
 shows 'registered no'
 drive 'sensor heart-rate 90'
 never 'reading 3'
+stop
+
+# ExerciseClient: a walk
+launch exercise "$apk" --activity .ExerciseActivity
+shows 'can 9 types, goals 4'
+drive 'tap-text End'
+shows 'said End HealthServicesException No exercise is in progress'
+drive 'tap-text Start'
+shows 'said Start SecurityException Missing permissions: android.permission.health.READ_HEART_RATE'
+for p in health.READ_HEART_RATE ACTIVITY_RECOGNITION ACCESS_FINE_LOCATION; do drive "permission grant android.permission.$p"; done
+drive 'tap-text Prepare'
+shows 'said Prepare ok' 'state PREPARING' 'heart ACQUIRING' 'gps ACQUIRING'
+drive 'sensor heart-rate 90' 'location 51.5 -0.12' 'sensor steps +500'
+shows 'heart AVAILABLE' 'gps ACQUIRED_UNTETHERED'
+drive 'tap-text Start'
+shows 'state ACTIVE' 'steps 0 of 0' 'walked 0 m, 0 kcal' 'bpm 90 to 90' 'at 51.5000 -0.1200'
+drive 'sensor steps +60' 'whs distance 1200'
+shows 'steps 60 of 60' 'walked 1200 m' 'reached Distance 1000.0'
+drive 'tap-text Lap'
+shows 'lap 1: 60 steps'
+drive 'sensor steps +50' 'sensor heart-rate 120' 'location 51.5005 -0.12'  # 56 m on
+shows 'steps 110 of 110' 'walked 1256 m' 'bpm 90 to 120' 'reached Distance 1000.0, Steps 100'
+drive 'tap-text Goal'
+shows 'said Goal ok'
+drive 'whs calories 55'
+shows '55 kcal' 'Steps 100, Calories 50.0'
+drive 'tap-text Pause'
+shows 'state USER_PAUSED'
+drive 'sensor steps +9' 'location 51.6 -0.12' 'tap-text Resume'
+shows 'state ACTIVE' 'steps 110 of 110' 'walked 1256 m'
+drive 'settle 5000 300' | grep -q -- '-> settled in' || fail "an exercise in progress kept the screen from settling"
+drive 'tap-text End'
+shows 'state ENDED 4' 'steps 110 of 110'
+drive 'sensor steps +9'
+never 'steps 119'
 stop
 echo "health-services-check: passed"

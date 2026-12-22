@@ -2,14 +2,19 @@ package dev.apksim.wear;
 
 import android.content.ComponentName;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.location.Location;
 import android.os.Binder;
 import android.os.IBinder;
 import android.os.Parcel;
 import android.os.RemoteException;
 import dev.apksim.ExternalBinders;
+import dev.apksim.LocationSim;
 import dev.apksim.Sensors;
 import java.util.ArrayDeque;
+import java.util.Set;
 import java.util.function.Supplier;
+import org.robolectric.RuntimeEnvironment;
 
 /**
  * Health Services on a watch: the com.google.android.wearable.healthservices app that androidx.health.services.client
@@ -20,8 +25,8 @@ import java.util.function.Supplier;
  * those of health-services-client 1.0.0 and 1.1.0, which are the same.
  *
  * <p>Registered for a watch only ({@link ExternalBinders}); each Binder is made at the first bind, and no other device
- * loads this class. Values are the device's ({@link Sensors}): `sensor heart-rate 72` reaches a sensor listener and
- * Health Services alike.
+ * loads this class. Values are the device's ({@link Sensors}, {@link LocationSim}): `sensor heart-rate 72` reaches a sensor
+ * listener and Health Services alike.
  */
 public final class HealthServices {
   static final String PACKAGE = "com.google.android.wearable.healthservices";
@@ -30,6 +35,9 @@ public final class HealthServices {
   private static boolean registered;
   private static volatile boolean present;
   private static MeasureService measure;
+  private static ExerciseService exercise;
+  private static Location fix;
+  private static float heartRate, steps;  // as last heard
 
   private HealthServices() {}
 
@@ -39,7 +47,11 @@ public final class HealthServices {
     if (!watch || registered) return;
     registered = true;
     register("hs.measureclient.BIND", "MeasureService", HealthServices::measure);
-    Sensors.onHeartRate(HealthServices::heartRateChanged);
+    register("hs.exerciseclient.BIND", "ExerciseService", HealthServices::exercise);
+    heartRate = Sensors.heartRate();
+    steps = Sensors.steps();
+    Sensors.onBody(HealthServices::bodyChanged);
+    LocationSim.onFix(HealthServices::located);
   }
 
   private static void register(String action, String service, Supplier<IBinder> binder) {
@@ -56,12 +68,79 @@ public final class HealthServices {
     return measure;
   }
 
-  private static void heartRateChanged() {
-    MeasureService m;
-    synchronized (HealthServices.class) {
-      m = present ? measure : null;
+  private static synchronized IBinder exercise() {
+    if (exercise == null) {
+      exercise = new ExerciseService();
+      exercise.located(fix);
     }
-    if (m != null) m.heartRateChanged();
+    return exercise;
+  }
+
+  /** `sensor heart-rate`, `sensor steps` or `sensor reset`. */
+  private static void bodyChanged() {
+    MeasureService m;
+    ExerciseService e;
+    float bpm = Sensors.heartRate(), before, walked;
+    synchronized (HealthServices.class) {
+      m = measure;
+      e = exercise;
+      before = heartRate;
+      heartRate = bpm;
+      walked = Sensors.steps() - steps;
+      steps = Sensors.steps();
+      if (!present) return;
+    }
+    if (Float.compare(bpm, before) != 0) {
+      if (m != null) m.heartRateChanged();
+      if (e != null) e.heartRateChanged(Float.isNaN(bpm) != Float.isNaN(before));
+    }
+    if (walked > 0) add(HealthData.STEPS, walked);
+  }
+
+  /** The device moved, or (null) has no location any more. */
+  private static void located(Location l) {
+    ExerciseService e;
+    synchronized (HealthServices.class) {
+      fix = l;
+      e = present ? exercise : null;
+    }
+    if (e != null) e.located(l);
+  }
+
+  private static void add(HealthData.Type type, double amount) {
+    ExerciseService e;
+    synchronized (HealthServices.class) {
+      e = exercise;
+    }
+    if (e != null) e.add(type, amount);
+  }
+
+  /**
+   * whs: the exercise in progress. whs distance METRES | whs calories KCAL: covered or burned now, on top of what there
+   * was (steps are `sensor steps +N`, and a moving `location` covers distance by itself).
+   */
+  public static String command(String[] a) {
+    if (a.length == 1) {
+      ExerciseService e;
+      synchronized (HealthServices.class) {
+        e = exercise;
+      }
+      return e == null ? "exercise none" : e.describe();
+    }
+    HealthData.Type type = a.length != 3 ? null : switch (a[1]) {
+      case "distance" -> HealthData.DISTANCE;
+      case "calories" -> HealthData.CALORIES;
+      default -> null;
+    };
+    double amount = -1;
+    try {
+      if (type != null) amount = Double.parseDouble(a[2]);
+    } catch (NumberFormatException e) {
+      // answered below
+    }
+    if (!(amount >= 0 && amount <= 1e9)) return "error: usage: whs [distance METRES | calories KCAL]";
+    add(type, amount);
+    return "ok";
   }
 
   /**
@@ -71,7 +150,10 @@ public final class HealthServices {
   public static synchronized void reset() {
     registered = false;  // `present` stays, for a bind made before the next setup: ExternalBinders keeps it until then
     if (measure != null) measure.close();
-    Sensors.onHeartRate(null);
+    if (exercise != null) exercise.close();
+    fix = null;
+    Sensors.onBody(null);
+    LocationSim.onFix(null);
   }
 
   /** What Health Services' interfaces have in common. */
@@ -192,5 +274,21 @@ public final class HealthServices {
    */
   static String missing(String permission) {
     return "Missing permissions: " + permission;
+  }
+
+  /** The failure for the first of these data types that the app may not have, or null. */
+  static String missing(Set<String> types) {
+    for (String t : types) {
+      if (t.equals(HealthData.HEART_RATE.name())) {
+        if (!Sensors.heartRatePermitted()) return missing(Sensors.heartRatePermission());
+        continue;
+      }
+      String permission = t.equals(HealthData.LOCATION.name()) ? "android.permission.ACCESS_FINE_LOCATION"
+          : "android.permission.ACTIVITY_RECOGNITION";
+      if (RuntimeEnvironment.getApplication().checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+        return missing(permission);
+      }
+    }
+    return null;
   }
 }
