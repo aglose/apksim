@@ -199,8 +199,9 @@ modes_device() {
   python3 scripts/ci-no-skips.py tests/junit-health.xml 18
   # Simulated camera
   python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
-    --xml tests/junit-camera-fake.xml -e class dev.apksim.composeapp.CameraTest -e camera fake -- --camera fake
-  python3 scripts/ci-no-skips.py tests/junit-camera-fake.xml 11
+    --xml tests/junit-camera-fake.xml -e class dev.apksim.composeapp.CameraTest,dev.apksim.composeapp.CameraLeftOpenTest \
+    -e camera fake -- --camera fake
+  python3 scripts/ci-no-skips.py tests/junit-camera-fake.xml 14
   python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
     --xml tests/junit-camera-off.xml -e camera off \
     -e class dev.apksim.composeapp.CameraTest#theCameraFeaturesFollowTheOption,dev.apksim.composeapp.CameraTest#cameraManagerListsABackAndAFrontCameraOrNone \

@@ -28,8 +28,8 @@ import org.robolectric.shadows.ShadowCameraManager;
 public class ShadowSimCameraManager extends ShadowCameraManager {
   /** Registered availability callbacks and the executor each hears on. */
   private static final Map<CameraManager.AvailabilityCallback, Executor> CALLBACKS = new LinkedHashMap<>();
-  /** Camera ids a client has open. */
-  private static final java.util.Set<String> OPEN = new java.util.LinkedHashSet<>();
+  /** The cameras a client has open, by id: the device, so that closing an older one does not free a camera opened since. */
+  private static final Map<String, CameraDevice> OPEN = new LinkedHashMap<>();
 
   /** What the app asked of CameraManager, shown by the `camera` command and logged on stderr (issue 402). */
   private static final java.util.concurrent.atomic.AtomicInteger ID_LISTS = new java.util.concurrent.atomic.AtomicInteger();
@@ -45,7 +45,7 @@ public class ShadowSimCameraManager extends ShadowCameraManager {
   public static String report() {
     synchronized (CALLBACKS) {
       return "manager: idLists " + ID_LISTS.get() + " availabilityCallbacks " + CALLBACKS.size() + " (registered "
-          + REGISTERED.get() + ") announced " + TOLD.get() + " opens " + OPENS.get() + " open " + OPEN;
+          + REGISTERED.get() + ") announced " + TOLD.get() + " opens " + OPENS.get() + " open " + OPEN.keySet();
     }
   }
 
@@ -57,13 +57,26 @@ public class ShadowSimCameraManager extends ShadowCameraManager {
     return ids;
   }
 
-  /** Robolectric resets between tests; so do we. */
-  @org.robolectric.annotation.Resetter
+  /**
+   * Between tests (SimRunner's reset calls it: Robolectric runs the resetters of its own shadows alone). A camera a test
+   * left open stayed unavailable for the rest of the process. CameraX 1.6 can leave one: its shutdown walks its controllers
+   * while one of them removes itself, and the ConcurrentModificationException skips closing the cameras. The callbacks stay,
+   * as in a device's process, and hear that it is free: CameraX registers one per process and waits for that before it
+   * opens the camera again.
+   */
   public static void reset() {
-    ShadowCameraManager.reset();
+    List<CameraDevice> left;
     synchronized (CALLBACKS) {
-      CALLBACKS.clear();
-      OPEN.clear();
+      left = new ArrayList<>(OPEN.values());
+    }
+    for (CameraDevice device : left) {
+      try {
+        closed(device);
+      } catch (java.util.concurrent.RejectedExecutionException e) {
+        log("a callback's executor has ended: " + e);
+      }
+    }
+    synchronized (CALLBACKS) {
       ID_LISTS.set(0);
       REGISTERED.set(0);
       TOLD.set(0);
@@ -110,7 +123,7 @@ public class ShadowSimCameraManager extends ShadowCameraManager {
       try {
         for (String id : super.getCameraIdList()) {
           ids.add(id);
-          open.add(OPEN.contains(id));
+          open.add(OPEN.containsKey(id));
         }
       } catch (android.hardware.camera2.CameraAccessException e) {
         // no cameras listed
@@ -129,10 +142,17 @@ public class ShadowSimCameraManager extends ShadowCameraManager {
     }
   }
 
-  private static void announce(String id, boolean available) {
+  private static void announce(CameraDevice device, boolean available) {
+    String id = device.getId();
     List<Map.Entry<CameraManager.AvailabilityCallback, Executor>> to;
     synchronized (CALLBACKS) {
-      if (available ? !OPEN.remove(id) : !OPEN.add(id)) return;
+      if (available) {
+        if (!OPEN.remove(id, device)) return;
+      } else {
+        // Closed in onOpened already, and opened again there: that one is listed.
+        if (OPEN.containsKey(id) && FakeCamera.closing(device)) return;
+        if (OPEN.put(id, device) != null) return;
+      }
       to = new ArrayList<>(CALLBACKS.entrySet());
     }
     for (Map.Entry<CameraManager.AvailabilityCallback, Executor> e : to) {
@@ -146,8 +166,8 @@ public class ShadowSimCameraManager extends ShadowCameraManager {
   }
 
   /** ShadowSimCameraDevice: the camera was closed (or disconnected). */
-  static void closed(String id) {
-    announce(id, true);
+  static void closed(CameraDevice device) {
+    announce(device, true);
   }
 
   /** Every openCamera overload Robolectric shadows ends here. */
@@ -164,7 +184,9 @@ public class ShadowSimCameraManager extends ShadowCameraManager {
     CameraDevice device = super.openCameraDeviceUserAsync(cameraId, callback, executor, uid, oomScoreOffset);
     OPENS.incrementAndGet();
     log("openCamera " + cameraId);
-    announce(cameraId, false);
+    announce(device, false);
+    // onOpened may have run already, on the app's executor, and closed the camera before it was listed as open.
+    if (FakeCamera.closing(device)) closed(device);
     return device;
   }
 }

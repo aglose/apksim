@@ -29,7 +29,7 @@ public class ShadowSimCameraDevice extends ShadowCameraDeviceImpl {
   @Override
   protected void close() {
     super.close();
-    ShadowSimCameraManager.closed(device.getId());
+    ShadowSimCameraManager.closed(device);
   }
 
   @Implementation
