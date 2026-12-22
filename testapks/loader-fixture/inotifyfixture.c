@@ -292,14 +292,39 @@ static const char *moves(int fd, const char *dir) {
     DO(rename(A("o/app"), B("w/app")));
     TRY(expect(fd, "2:MOVED_FROM app, 1:MOVED_TO app", 0));
   }
+  for (int i = 0; i < 20; i++) {  // another file takes the old name at once, and the new name was a file's that made room
+    DO(rename(A("w/app"), B("o/app")));
+    DO(put(A("w/app"), O_CREAT, "x"));
+    TRY(expect(fd, "1:MOVED_FROM app, 2:MOVED_TO app, 1:CREATE app", 0));
+    DO(rename(A("o/app"), B("o/app.1")));
+    DO(rename(A("w/app"), B("o/app")));
+    TRY(expect(fd, "2:MOVED_FROM app, 2:MOVED_TO app.1, 1:MOVED_FROM app, 2:MOVED_TO app", 0));
+    DO(rename(A("o/app"), B("w/app")));
+    TRY(expect(fd, "2:MOVED_FROM app, 1:MOVED_TO app", 0));
+  }
+  if (inotify_add_watch(fd, A("w"), IN_MOVE | IN_CLOSE_WRITE) != 1 || inotify_add_watch(fd, A("o"), IN_MOVE | IN_CLOSE_WRITE) != 2) FAIL("add_watch: errno %d", errno);
+  int held = open(A("o/app.1"), O_WRONLY | O_APPEND | O_CLOEXEC);  // moved while it is open for writing
+  DO(held);
+  DO(write(held, "y", 1));
+  DO(rename(A("o/app.1"), B("w/held")));
+  TRY(expect(fd, "2:MOVED_FROM app.1, 1:MOVED_TO held", 100));
+  DO(close(held));
+  TRY(expect(fd, "1:CLOSE_WRITE held", 0));
   return NULL;
 }
 
-// More than the queue holds (16,384 on Linux unless it is set otherwise) while nobody reads: the last event says some are lost, and later ones come again.
+// More than the queue holds (on Linux 16,384 unless it is set otherwise) while nobody reads: the last event says some are lost, and later ones come again.
 static const char *overflow(int fd, const char *dir) {
   if (inotify_add_watch(fd, dir, IN_CREATE) != 1) FAIL("add_watch: errno %d", errno);
+  int limit = 16384;
+  FILE *set = fopen("/proc/sys/fs/inotify/max_queued_events", "r");  // a device may not let an app read it
+  if (set) {
+    if (fscanf(set, "%d", &limit) != 1) limit = 16384;
+    fclose(set);
+  }
+  if (limit > 50000) return NULL;  // too many files to make here
   char name[32];
-  for (int i = 0; i < 17000; i++) {
+  for (int i = 0; i < limit + 600; i++) {
     snprintf(name, sizeof name, "f%d", i);
     DO(symlink("x", A(name)));
   }
