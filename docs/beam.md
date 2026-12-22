@@ -1123,9 +1123,10 @@ copied. It runs on the Mac before, during and after; only where it is shown chan
   page, opened again, started a second copy on the server; found on a hosted serve behind `gcloud run services proxy`.
 - **Checked**: `scripts/beam-check.py APK --only attach` (the protocol: the list, both sites, the dialog, the grant
   used once, a tab that leaves before it showed a frame, a second tab, the same process and screen, H.264 and JPEG, an app that
-  restarted itself in the window, one that crashes once it is back, the window's visibility at each step; the dialog is answered by a stand-in, so its own
-  text has not been seen on screen) and
-  `scripts/beam-attach-page-check.py` (the page itself, in headless Chrome).
+  restarted itself in the window, one that crashes once it is back, the window's visibility at each step; the dialog is answered by a stand-in) and
+  `scripts/beam-attach-page-check.py` (the page itself, in headless Chrome). By hand on a hosted serve (2026-12-22): in
+  Chrome through a sign-in proxy at localhost, with the dialog itself unanswered (the app stays in its window) and allowed (nothing
+  saved, the app's state kept), and over https in headless Chrome with the permission given. Chrome's own prompt for it was not seen.
 - **Measured** (the test app, M-series Mac, busy): from the socket's upgrade to the first frame 18-31 ms in JPEG and
   47-98 ms in H.264, the grant under 10 ms; 1.6 and 1.9 s in two runs for the first H.264
   encoder of a session that began in JPEG.
