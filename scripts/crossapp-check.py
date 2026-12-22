@@ -245,6 +245,7 @@ def main():
             r = peer.ctl(f"system deliver {token} {intent}")
             if r != "ok":
                 raise RuntimeError(f"system deliver: {r}")
+            app.ctl("settle")  # the frame with the token, which the system line does not wait for
             asked = field(app, "asked")
             hide(app)  # the shell backgrounds the caller while the peer is in front
             show(peer)
