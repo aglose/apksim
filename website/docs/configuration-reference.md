@@ -42,6 +42,7 @@ Pass these with `--jvm`, for example `--jvm -Dapksim.vsync=grid`.
 | `-Dapksim.gpuBitmaps=false` | Resample scaled bitmaps on the CPU |
 | `-Dapksim.gpuBitmapsSnap=false` | Leave big scaled bitmap draws that land off whole pixels to the CPU, not snapped |
 | `-Dapksim.prewarmShaders=record\|true` | On a Mac, `record` saves the shaders a session ran on Metal when it exits normally, and `true` compiles them before the first activity (off by default, works on a warm launch; [Debugging](debugging.md#prewarm-shaders-on-a-mac)) |
+| `-Dapksim.shaderCache=false` | On a Mac, neither keep the shaders of an app's native OpenGL ES code between launches nor read the kept ones (works on a warm launch) |
 | `-Dapksim.videoAtViewSize=false` | Keep decoded video at the picture's size when the view is bigger, instead of scaling it on VideoToolbox |
 | `-Dapksim.mute=true` | Keep audio timing, but play silence |
 | `-Dapksim.audio=false` | Turn off sound, and the audio decoders and encoders |
@@ -62,6 +63,7 @@ because the standby read them when it booted. Of the switches above, only `timin
 | `cache/cds/` | Per-APK startup caches for cold launches, the 5 built last (and the 8 last of an app and its test APK): built in the background after an APK's first cold launch, or with `apksim --build-apk-aot APK`, and for an app and its test APK together with `APKSIM_TEST_AOT`; read-only to the app on the Mac |
 | `cache/classes/` | Translated app classes, per DEX file |
 | `cache/downloads/` | APKs downloaded from `http(s)://` CLI URLs (LRU-capped at 512 MB) |
+| `cache/shaders/` | On a Mac, the shaders ANGLE compiled for apps with native OpenGL ES (Flutter's among them), a file per app of 16 MB at most |
 | `cache/framework/` | Inflated framework `resources.arsc` and serialized system font map |
 | `cache/NAME.apk-KEY/` | Each APK's manifest, native libraries and inflated DEX files, keyed by the APK's contents (below) |
 | `cache/data/PKG/` | Each app's persistent data (`default`, or `instance-N` for extra instances) |

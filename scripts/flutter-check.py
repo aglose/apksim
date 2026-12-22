@@ -1012,6 +1012,19 @@ def texture_mode():
 
 
 @case
+def shader_cache():
+    """ANGLE's shaders are compiled once (native/glcache.m): a launch after one that drew the same finds them all."""
+    line = r"\[apksim\] GL shaders: (\d+) from the cache.*"
+    app.start(); app.wait(line, 20, "the count of a launch's shaders")
+    time.sleep(1.5)  # what it compiled is written within a second
+    app.start()
+    m = app.wait(line, 20, "the count of a launch's shaders")
+    if "compiled" in m[0] or int(m[1]) < 50:
+        raise Failed(f"a second launch says {m[0]!r}")
+    return f"{m[1]} shaders from the cache, the first frame {app.first:.1f} s after the command"
+
+
+@case
 def engine_log():
     """What the engine complained about in any launch of this run (an app's own Dart errors are other cases')."""
     if not any(out.glob("launch-*.log")):

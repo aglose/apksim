@@ -337,14 +337,29 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     reason, without its list of paths) and is the UnsatisfiedLinkError's text too: Flutter's ReLinker catches that and blames the ABI ("Could not find
     'libflutter.so'. Looked for: [armeabi-v7a]"), an uncaught exception, exit 10. The exit line, the log's last, says the real reason again (`ElfLoader.refusal`, for any library an uncaught exception names that did not load earlier), and the other engine is not suggested then (`ElfLoader.lacksGles`). Any other library that lacks it gets the same
     line as it loads, before its missing imports, and again at its end if it crashes or aborts after a call that failed for it (host.md "Fatal signals"). One that imports none and asks `dlsym` (SDL) gets NULL, and the line then (`gles_symbol`). `scripts/gles-check.py --launch` has the cases. On Linux it is always refused.
+  - *Start-up* ("ANGLE's shaders" below; an M4 Pro under a load of about 10 from other work and, for the warm ones, 7; medians of 5 interleaved headless launches, 3 for the warm
+    ones, in ms from the command to the first frame native code posted, `native-frame` in the log; "before" is `-Dapksim.shaderCache=false`; a build without the change
+    gave Trudido 3.9 s and Sossoldi 3.1):
+
+    | App | Cold, before | Cold, no cache yet | Cold | Warm, before | Warm |
+    |---|---|---|---|---|---|
+    | fixture | 911 | 703 | 674 | 523 | 169 |
+    | Trudido | 3560 | 773 | 774 | 3083 | 319 |
+    | Sossoldi | 3433 | 813 | 762 | 2567 | 304 |
+    | TU Expense | 3650 | 821 | 808 | 2962 | 311 |
+    | LocalSend | 3699 | 1157 | 1017 | 3383 | 564 |
+
+    "No cache yet" had macOS's own cache of GPU pipelines from earlier launches: a Mac that never ran the app was not measured.
+    Of what is left in a cold launch 500-650 ms are the framework's, as in any app. In Trudido's 300 ms after that, translating its 130 shaders to Metal's
+    language is 53 ms of the raster thread and creating the display 30-45; LocalSend's main thread is idle for most of them (`sample`). ANGLE and its
+    display made ahead, from the moment the APK is known, saved 1-6 ms of 165-300 in 7 warm pairs per app: not kept.
   - *Text*: letters come as keys, which `TextInputPlugin` gives its text field while `InputMethodManager.isAcceptingText()` is true and the
     view was asked for a connection (robolectric-overrides.md "The served view"), and what no key types is committed, in order (control-commands.md, `Host.sendChar`). `flutter-check.py`
     `text`, `text_editing`, `text_pasted`, `text_replayed`: plain, password, multi-line and digits-only fields, caret, selection, Backspace and Delete, Enter, accents, CJK, an
     emoji. Typed into TU Expense's search field and LocalSend's Send > Text dialog too (screenshots looked at, 2026-12-21).
   - *Semantics*: the first `nodes`, `tap-text`, `ui` or `wait until` turns accessibility on in the app and waits for the tree (control-commands.md, `LateTrees`).
     LocalSend's journey (`scripts/journeys/localsend/send.json`) passes by its labels.
-  - *Not done*: the first frame takes 3.2-5.7 s in a cold JVM, the activity being up after 1.0-1.4 (one `sample` of LocalSend: 1.6 of the
-    raster thread's 2.5 s are in `glLinkProgram`, waiting for Metal's compiler; the same without the sandbox). Impeller's external-texture pipeline does not link (ANGLE's Metal has no
+  - *Not done*: Impeller's external-texture pipeline does not link (ANGLE's Metal has no
     `GL_OES_EGL_image_external_essl3`): a line in the log, and video or camera textures are not drawn. A descriptor that is ready on the main ALooper (the engine's tasks are a timerfd there) is a message to the main Looper, which waits for
     Host's next vsync line while something animates, and a frame takes several: animations miss frames. Vulkan: the engine asks `dlopen` for `libvulkan.so`, gets NULL and draws with GLES; TU Expense's llama.cpp
     plugin imports six `vk*` functions, which the app never calls (open-work.md).
@@ -688,6 +703,26 @@ native code (issues 899 and 1010), which makes its context and draws into a view
   the destructors of an app's own keys come after, and their GL calls answer as with no context);
   `EGL_RECORDABLE_ANDROID` and `EGL_FRAMEBUFFER_TARGET_ANDROID` hold for every config; `EGL_NATIVE_VISUAL_ID` is the window format; a
   context's priority is ignored.
+- *ANGLE's shaders* are kept between launches (`native/glcache.m`, `libglcache`, loaded with ANGLE). ANGLE writes each shader as Metal source and Metal compiles it as the program
+  links, 15-60 ms each, one after another, under the GL lock: 130 for a Flutter engine, before its first frame (older engines) or beside it (the IO thread; the raster thread then waited
+  for the lock, 160-560 ms in the first frames). macOS keeps what it compiled by its source, but ANGLE writes the structs in an order that follows its pointers, so 2 of 80
+  sources were the same in two launches of the fixture.
+  - *The cache*: `newLibraryWithSource` of the Metal device is replaced for calls from ANGLE's library (by the caller's address: an app's AGSL may say `START_ANGLE`). The key is the source without the order of its structs and the numbers of
+    their padding, and the options; the value the compiled library, written with `-[_MTLLibrary serializeToURL:error:]` (not public; without it nothing is kept) and read with
+    `newLibraryWithData` (22 ms for 304). `cache/shaders/<ANGLE's UUID and the macOS build>/<package>.pack` (~1 MB an app, 16 MB at most, 128 MB in all, 30 days unused) is replaced by rename,
+    under a lock, with what other processes saved since; each entry has a CRC. A miss asks the other apps' packs: 68-77 of an app's ~80 were another's, where the engines were of
+    like age, so a rebuilt APK or a second Flutter app starts as a second launch does. `-Dapksim.shaderCache=false` turns it off (also for a warm launch). A beamed instance has none.
+  - *The first launch* compiles side by side: ANGLE gets a stand-in for the library, and waits when it wants a function of it, at the first draw with the program. The library waited
+    for goes first. macOS compiles two sources at a time for a process, whatever is asked of it (79 sources: 2.9 s one by one, 1.5 s with 2, 4, 8 or 12 at once, with
+    `shouldMaximizeConcurrentCompilation` too). So a source Metal refuses no longer fails `glLinkProgram`: a line in the log, and the draws with it fail (not met in an app; the check has the stand-in's half).
+  - *Tried*: `EGL_ANDROID_blob_cache` works in this ANGLE (65 programs found of 65) and alone makes second launches as fast (0.8-1.1 s), as it keeps the Metal source and macOS's
+    own cache then finds it. It does nothing for the first launch, for another app or for a second instance (macOS gives each running process of a program a cache file of its own), and on top of
+    this one it saves no time: `glCompileShader` translates again all the same. This ANGLE has no switch for cached Metal libraries or parallel compiling.
+  - One line a launch says what it did: `[apksim] GL shaders: 130 from the cache (1 of them another app's), 2 compiled in 40 ms`. `scripts/gl-cache-check.sh` (in
+    `native-loader-check.sh`) and `flutter-check.py`'s `shader_cache` and `smooth_start` check it.
+  - It outlasts the display: a recreated activity's engine ends it with the last `eglTerminate` and starts it again, and the fixture's first screen was the same to the byte before and after, in warm launches with
+    an empty pack, a full one and no cache (2026-12-22).
+  - *Not done*: Java's GLES (`gl/`, test runs) does not use it; the pipelines Metal builds from the libraries are left to macOS's cache.
 - *No Java call under the GL lock*, nor under nativegl.c's own (which is taken inside it): a collection may wait for a Java thread that holds or wants it.
 - *Checks*: `NativeEglTest` (`eglfixture.c`; in `native-loader-check.sh`, skipped with a line where there is no library): a pbuffer, a program, ten and eleven arguments,
   window frames in a TextureView, an odd fixed size, alpha 0 in an opaque view, software buffers (RGBA and RGBX), a render thread, two users of the display, Java's window as native code ends it, a picture still being read, a pending exception of the app's, one window for one Surface (its size and format, two EGL surfaces on it, four threads), 200 surfaces destroyed during a swap. `scripts/native-gl-check.py` (by hand): the test app's

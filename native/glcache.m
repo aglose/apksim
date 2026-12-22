@@ -6,8 +6,8 @@
 // what it compiled by its source, but ANGLE writes a shader's structs in an order that changes with every launch, so the
 // source was a new one each time. Here a library is kept under a key that does not see that order.
 //
-// - Where it hooks: MTLDevice's newLibraryWithSource (both forms), for sources with ANGLE's name in them; the device's
-//   other users (AGSL, gpushader.m) go through untouched. A compiled library is written with -[_MTLLibrary
+// - Where it hooks: MTLDevice's newLibraryWithSource (both forms), for calls from ANGLE's library; the device's other
+//   users (AGSL, gpushader.m: its sources have the app's own names in them, ANGLE among them) go through untouched. A compiled library is written with -[_MTLLibrary
 //   serializeToURL:error:], which is not public: without it nothing is kept, only compiled side by side. It is read with the public newLibraryWithData.
 // - Where it is kept: <cache>/shaders/<ANGLE's UUID and the macOS build, hashed>/<package>.pack. On a miss the other
 //   apps' packs there are asked (apps built with one engine share nearly all of its shaders), and what they had is added
@@ -60,28 +60,52 @@ static double compile_ms, last_use;
 static int can_keep;  // serializeToURL is there
 static dispatch_queue_t saver;
 
-// A library Metal is still compiling, handed to ANGLE at once: ANGLE asks a library for its functions when a program is
-// first drawn with, not when it links, so an engine that links 60 programs before its first frame has them compiled side
-// by side and waits only for those the frame uses.
+// A library that is not compiled yet, handed to ANGLE at once: ANGLE asks a library for its functions when a program is
+// first drawn with, not when it links. An engine that links 60 programs before its first frame then has them compiled
+// beside it and waits only for those the frame uses, which go first. macOS compiles two at a time for a process, however
+// many are asked for (shouldMaximizeConcurrentCompilation changes nothing for sources), so no more are handed to it.
+enum { COMPILERS = 2 };
 @interface APKSIMPendingLibrary : NSObject {
  @public
-  dispatch_group_t compiling;
+  dispatch_group_t done;
+  void (^compile)(void);
   id<MTLLibrary> library;  // nil when Metal refused the source
   NSError *error;
 }
 @end
+static NSMutableArray<APKSIMPendingLibrary *> *queued;  // under `lock`, as is:
+static int compiling;
+
+// Starts [wanted] now if it is still queued, else the next ones while there is a compiler free.
+static void compile_next(APKSIMPendingLibrary *wanted) {
+  for (;;) {
+    pthread_mutex_lock(&lock);
+    APKSIMPendingLibrary *p = wanted ? ([queued containsObject:wanted] ? wanted : nil) : compiling < COMPILERS ? queued.firstObject : nil;
+    if (p) {
+      [queued removeObjectIdenticalTo:p];
+      compiling++;
+    }
+    pthread_mutex_unlock(&lock);
+    if (!p) return;
+    p->compile();
+    p->compile = nil;
+  }
+}
+
 @implementation APKSIMPendingLibrary
-- (id)forwardingTargetForSelector:(SEL)selector {
-  dispatch_group_wait(compiling, DISPATCH_TIME_FOREVER);
+- (id<MTLLibrary>)wait {
+  compile_next(self);
+  dispatch_group_wait(done, DISPATCH_TIME_FOREVER);
   return library;
 }
+- (id)forwardingTargetForSelector:(SEL)selector {
+  return [self wait];
+}
 - (id<MTLFunction>)newFunctionWithName:(NSString *)name {
-  dispatch_group_wait(compiling, DISPATCH_TIME_FOREVER);
-  return [library newFunctionWithName:name];
+  return [[self wait] newFunctionWithName:name];
 }
 - (id<MTLFunction>)newFunctionWithName:(NSString *)name constantValues:(MTLFunctionConstantValues *)values error:(NSError **)out {
-  dispatch_group_wait(compiling, DISPATCH_TIME_FOREVER);
-  if (library) return [library newFunctionWithName:name constantValues:values error:out];
+  if ([self wait]) return [library newFunctionWithName:name constantValues:values error:out];
   if (out) *out = error;
   return nil;
 }
@@ -338,42 +362,60 @@ typedef void (*Async)(id, SEL, NSString *, MTLCompileOptions *, MTLNewLibraryCom
 static Sync real_sync;
 static Async real_async;
 
-static NSData *angle_key(NSString *source, MTLCompileOptions *options) {
+static const void *angle;  // where ANGLE's library is mapped
+
+static NSData *angle_key(NSString *source, MTLCompileOptions *options, const void *caller) {
+  Dl_info from;
+  if (!dladdr(caller, &from) || from.dli_fbase != angle) return nil;
   const char *s = source.UTF8String;
-  return s && strstr(s, "ANGLE") ? key_of(s, options) : nil;
+  return s ? key_of(s, options) : nil;
 }
 
 __attribute__((ns_returns_retained))
 static id<MTLLibrary> new_library(id self, SEL cmd, NSString *source, MTLCompileOptions *options, NSError **error) {
+  NSData *key = angle_key(source, options, __builtin_return_address(0));
+  if (!key) return real_sync(self, cmd, source, options, error);  // (outside the pool, which would take the error with it)
   @autoreleasepool {
-    NSData *key = angle_key(source, options);
-    id<MTLLibrary> library = key ? cached(self, key) : nil;
+    id<MTLLibrary> library = cached(self, key);
     if (library) return library;
-    if (!key) return real_sync(self, cmd, source, options, error);
     pthread_mutex_lock(&lock);
-    APKSIMPendingLibrary *p = pending[key], *found = p;
+    APKSIMPendingLibrary *p = pending[key];
     if (!p) {
+      NSString *text = [NSString stringWithUTF8String:source.UTF8String];  // compiled after the caller's memory may be gone
+      MTLCompileOptions *with = [options copy];
       p = pending[key] = [APKSIMPendingLibrary new];
-      p->compiling = dispatch_group_create();
-      dispatch_group_enter(p->compiling);
+      dispatch_group_t group = p->done = dispatch_group_create();
+      dispatch_group_enter(group);
+      p->compile = ^{
+        double from = now_ms();
+        real_async(self, @selector(newLibraryWithSource:options:completionHandler:), text, with, ^(id<MTLLibrary> made, NSError *failure) {
+          p->library = made;
+          p->error = failure;
+          if (!made) {  // perhaps for want of memory: asked again, it is compiled again
+            pthread_mutex_lock(&lock);
+            [pending removeObjectForKey:key];
+            pthread_mutex_unlock(&lock);
+          }
+          dispatch_group_leave(group);
+          if (made) compiled_one(key, made, now_ms() - from);
+          else fprintf(stderr, "[apksim] GL shaders: Metal refused one of ANGLE's, programs with it do not draw: %.600s\n", failure.localizedDescription.UTF8String);
+          pthread_mutex_lock(&lock);
+          compiling--;
+          pthread_mutex_unlock(&lock);
+          compile_next(nil);
+        });
+      };
+      [queued addObject:p];
     }
     pthread_mutex_unlock(&lock);
-    if (found) return (id)p;
-    double from = now_ms();
-    real_async(self, @selector(newLibraryWithSource:options:completionHandler:), source, options, ^(id<MTLLibrary> made, NSError *failure) {
-      p->library = made;
-      p->error = failure;
-      dispatch_group_leave(p->compiling);
-      if (made) compiled_one(key, made, now_ms() - from);
-      else fprintf(stderr, "[apksim] GL shaders: Metal refused one of ANGLE's, programs with it do not draw: %.600s\n", failure.localizedDescription.UTF8String);
-    });
+    compile_next(nil);
     return (id)p;
   }
 }
 
 static void new_library_async(id self, SEL cmd, NSString *source, MTLCompileOptions *options, MTLNewLibraryCompletionHandler done) {
   @autoreleasepool {
-    NSData *key = angle_key(source, options);
+    NSData *key = angle_key(source, options, __builtin_return_address(0));
     id<MTLLibrary> library = key ? cached(self, key) : nil;
     if (library) {
       dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{ done(library, nil); });
@@ -414,7 +456,9 @@ void glcache_start(const char *root, const char *name, void *symbol) {
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     NSString *env = device ? environment(symbol) : nil;
     Class library = objc_getClass("_MTLLibrary");
-    if (!env) return;
+    Dl_info info;
+    if (!env || !dladdr(symbol, &info)) return;
+    angle = info.dli_fbase;
     can_keep = library && class_getInstanceMethod(library, sel_registerName("serializeToURL:error:"));
     folder = [@(root) stringByAppendingPathComponent:env];
     if (![NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil]) return;
@@ -423,6 +467,7 @@ void glcache_start(const char *root, const char *name, void *symbol) {
     fresh = [NSMutableDictionary new];
     used = [NSMutableSet new];
     pending = [NSMutableDictionary new];
+    queued = [NSMutableArray new];
     own = pack_open(own_path);
     struct stat st;  // in use, for the sweeps: noted once a day
     for (NSString *p in @[ own_path, folder ]) if (!stat(p.fileSystemRepresentation, &st) && time(NULL) - st.st_mtime > 86400) utimes(p.fileSystemRepresentation, NULL);
@@ -434,4 +479,11 @@ void glcache_start(const char *root, const char *name, void *symbol) {
     method_setImplementation(sync, (IMP)new_library);
     method_setImplementation(async, (IMP)new_library_async);
   }
+}
+
+// For scripts/gl-cache-check.m: this launch's libraries from the cache, how many of those another app's, compiled, and not written yet.
+void glcache_counts(int counts[4]) {
+  pthread_mutex_lock(&lock);
+  counts[0] = hits, counts[1] = shared, counts[2] = compiled, counts[3] = (int)(pending.count + fresh.count);
+  pthread_mutex_unlock(&lock);
 }

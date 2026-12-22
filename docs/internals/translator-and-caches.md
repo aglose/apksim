@@ -68,6 +68,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (a stopped process holds it) is done without, from then on at once. A damaged pack counts as empty until its file is replaced.
   *In a test run* a process looks again (at most every 50 ms a DEX file, by the file's inode and size) at a pack that
   lacked a class, for what another process has saved since: an `apksim --prepare` beside it, or its neighbours.
+- Beside `classes/`, `cache/shaders/` keeps the shaders ANGLE compiled for apps that draw with their own GLES (native.md "ANGLE's shaders").
 - `Prepare` (`apksim --prepare [--instrument TEST.apk] APP.apk`, also written `--prepare APP.apk TEST.apk`): fills what
   a first run would fill, running none of the APKs' code: `ApkCache`'s entry, and every class of every DEX file
   translated into its pack (`AppClasses.translateAll`: a DEX file at a time, on two thirds of the cores,

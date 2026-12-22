@@ -87,6 +87,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   generated `native/native_census.h` agree with it, and no variadic or `va_list` function is taken from macOS; `--update`,
   `--compare`; native.md "The native census"), `gen-ndk-returns.py` (makes `scripts/ndk-variadics.tsv`, `native/ndk_returns.h` and `native/gles_abi.h` from an NDK), `native-stubs-check.py` (in
   `native-loader-check.sh`, so in `mac-native`; or by hand after `build-native.sh`: what the stubs of missing imports return, how a `gl*` one calls a real GLES, and which of the host's names are bound; native.md "missing_stub"),
+  `gl-cache-check.sh` (in `native-loader-check.sh`; needs Metal, no ANGLE and no app, 25 s: the shaders ANGLE compiles, kept between launches: found again, damaged, cut off and full packs, launches that save at once; native.md "ANGLE's shaders"),
   `native-gl-check.py [APK] [--port N] [--require]` (by hand, on a Mac with ANGLE: native code's EGL window on screen, `apksim://nativegl`: pixels, pace, rotation, back and again; "skipped" without a GLES library; native.md "Native EGL"),
   `baseline-profile.py` (Baseline Profiles in ART's text form: `check` against an APK's DEX files with a DEX reader of its own, `merge`, `compare`; ships
   with the release and the image) / `baseline-profile-check.py APP [--image I]` (`--record-profile` on the test app: rules against the DEX files, where the start

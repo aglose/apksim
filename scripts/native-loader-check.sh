@@ -4,10 +4,10 @@
 # which on a Mac is all native/devicepaths.c's), CaFolderTest (the system's certificates as files), InotifyTest and
 # NativeLogTest (liblog's lines in logcat), the loader tests again with --move-shared-data, --skip-library and
 # -Dapksim.nativeFallthrough=true, which they need for the rest, two of them in French, three in beam's sandbox, NativeEglTest (which needs a
-# GLES library on this Mac), and native code that overflows its stack (native-overflow-check.sh); first the stubs
-# (native-stubs-check.py). Between the runs every test must have run: one that is skipped in all of them fails the
-# check, but for NativeEglTest's with no GLES library. The Linux image runs the same classes in ci.yml's `suites` leg,
-# on Linux's shim; this is ci.yml's `mac-native` job.
+# GLES library on this Mac), the cache of ANGLE's shaders (gl-cache-check.sh), and native code that overflows its stack
+# (native-overflow-check.sh); first the stubs (native-stubs-check.py). Between the runs every test must have run: one
+# that is skipped in all of them fails the check, but for NativeEglTest's with no GLES library. The Linux image runs
+# the same classes in ci.yml's `suites` leg, on Linux's shim; this is ci.yml's `mac-native` job.
 #   scripts/native-loader-check.sh [APP.apk TEST.apk]   (default: the test app's debug build and its androidTest APK)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -54,6 +54,8 @@ run statvfs "$OS.OsFilesTest#statvfsTellsOfTheFileSystem" -- --jvm -Dapksim.beam
 run egl "dev.apksim.composeapp.NativeEglTest"
 GLES="$("$ROOT/scripts/gles.sh" "$ROOT" dir || true)"
 echo "native EGL: ${GLES:-no GLES library on this Mac, so NativeEglTest was skipped}"
+echo "== ANGLE's shaders kept between launches"
+"$ROOT/scripts/gl-cache-check.sh" || fail=1
 echo "== stack overflow"
 "$ROOT/scripts/native-overflow-check.sh" "$APP" "$TEST" || fail=1
 python3 - "$OUT" "$GLES" <<'EOF' || fail=1
