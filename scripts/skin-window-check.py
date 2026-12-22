@@ -15,7 +15,7 @@ check that the screen's corners land at the app's corners, the floating button c
 Usage: scripts/skin-window-check.py APK [--window] [--port 7463]
        scripts/skin-window-check.py APK --docker IMAGE --out DIR   (headless, in the Linux image; DIR is mounted at /work)
 """
-import argparse, json, os, re, shutil, struct, subprocess, sys, tempfile, time, zlib
+import argparse, json, os, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time, zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -43,8 +43,7 @@ def png(path, w, h, px):
                            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
 
 
-def read_png(path):
-    d = Path(path).read_bytes()
+def read_png_bytes(d, max_rows=None):
     pos, idat = 8, b""
     while pos < len(d):
         n = struct.unpack(">I", d[pos:pos + 4])[0]
@@ -57,21 +56,28 @@ def read_png(path):
         pos += 12 + n
     bpp = 4 if ctype == 6 else 3
     raw = zlib.decompress(idat)
+    limit = h if max_rows is None else min(h, max_rows)
     rows, prev, i = [], bytearray(w * bpp), 0
-    for _ in range(h):
+    for _ in range(limit):
         f = raw[i]; line = bytearray(raw[i + 1:i + 1 + w * bpp]); i += 1 + w * bpp
-        for k in range(len(line)):
-            a = line[k - bpp] if k >= bpp else 0
-            b = prev[k]
-            c = prev[k - bpp] if k >= bpp else 0
-            if f == 1: line[k] = (line[k] + a) & 255
-            elif f == 2: line[k] = (line[k] + b) & 255
-            elif f == 3: line[k] = (line[k] + (a + b) // 2) & 255
-            elif f == 4:
-                p = a + b - c
-                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
-                line[k] = (line[k] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        if f:
+            for k in range(len(line)):
+                a = line[k - bpp] if k >= bpp else 0
+                b = prev[k]
+                c = prev[k - bpp] if k >= bpp else 0
+                if f == 1: line[k] = (line[k] + a) & 255
+                elif f == 2: line[k] = (line[k] + b) & 255
+                elif f == 3: line[k] = (line[k] + (a + b) // 2) & 255
+                elif f == 4:
+                    p = a + b - c
+                    pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                    line[k] = (line[k] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
         rows.append(line); prev = line
+    return w, h, bpp, rows
+
+
+def read_png(path):
+    w, h, bpp, rows = read_png_bytes(Path(path).read_bytes())
     return w, h, lambda x, y: tuple(rows[y][x * bpp:x * bpp + bpp]) + ((255,) if bpp == 3 else ())
 
 
@@ -101,6 +107,24 @@ def write_skin(store):
         "name": "fixture", "title": "Fixture phone", "frame": "frame.png",
         "screen": {"x": HX, "y": HY, "width": HW, "height": HH, "cornerRadius": HR},
         "device": "phone", "cutout": {"type": "hole", "x": CX, "y": CY, "radius": CR}}))
+
+    # A square cutout touching both edges, scaled exactly 2x on the phone.
+    corner = store / "fixture-corner"
+    corner.mkdir()
+    png(corner / "frame.png", 411, 891, lambda x, y: (0, 0, 0, 0))
+    (corner / "skin.json").write_text(json.dumps({
+        "name": "fixture-corner", "title": "Corner camera", "frame": "frame.png",
+        "screen": {"x": 0, "y": 0, "width": 411, "height": 891},
+        "device": "phone", "cutout": {"type": "hole", "x": 34, "y": 34, "radius": 34}}))
+
+    # At 1782/819 scale the one-pixel top bezel rounds separately from the hole.
+    fractional = store / "fixture-fractional"
+    fractional.mkdir()
+    png(fractional / "frame.png", 378, 820, lambda x, y: (0, 0, 0, 0))
+    (fractional / "skin.json").write_text(json.dumps({
+        "name": "fixture-fractional", "title": "Fractional corner", "frame": "frame.png",
+        "screen": {"x": 0, "y": 1, "width": 378, "height": 819},
+        "device": "phone", "cutout": {"type": "hole", "x": 34, "y": 35, "radius": 34}}))
 
 
 def near(a, b, tol=12):
@@ -256,9 +280,144 @@ def main():
         ins = reply(out, "insets")
         check("cutout=" not in ins and "corners=" not in ins, f"no cutout or corners once the skin is off ({ins[:80]})")
         check(reply(out, "skin").startswith("off; stored: fixture"), "skin off, the fixture still listed")
+        ins = reply(drive("skin fixture-fractional", "wait 500", "insets"), "insets")
+        check("cutout=[0,0][148,149]" in ins and "safe=Insets{left=0, top=149," in ins
+              and "DecorView Insets{left=0, top=149," in ins,
+              f"a rounded corner cutout stays on the short edge ({ins[:180]})")
+        def stream_bar_ink(name, y1):
+            """x positions of StreamBars ink in rows 0..y1 (left half, right half), or None without a video encoder."""
+            sock = socket.create_connection(("127.0.0.1", a.port), timeout=30)
+            sf = sock.makefile("rb")
+            frames = []
+
+            def reader():
+                while True:
+                    hdr = sf.read(4)
+                    if len(hdr) < 4:
+                        return
+                    n = struct.unpack(">i", hdr)[0]
+                    b = sf.read(n)
+                    if n < 21 or len(b) < n:
+                        return
+                    frames.append((time.time(), b[20], b[21:]))
+
+            try:
+                sock.sendall(b"stream 80 vp9,h264 4000 still bars\n")
+                ans = sf.readline().strip().decode()
+                if ans not in ("ok stream vp9", "ok stream h264"):
+                    return None
+                threading.Thread(target=reader, daemon=True).start()
+                drive("wait 300")
+                t_ready = time.time()
+                deadline = t_ready + 8.0
+                still_png = None
+                while time.time() < deadline:
+                    snap = list(frames)
+                    stills = [f for f in snap if f[1] == 2]
+                    if stills and time.time() - max(t_ready, snap[-1][0]) >= 0.5:
+                        still_png = stills[-1][2]
+                        break
+                    time.sleep(0.1)
+                if still_png is None:
+                    stills = [f for f in list(frames) if f[1] == 2]
+                    if not stills:
+                        return [], []
+                    still_png = stills[-1][2]
+            finally:
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                sock.close()
+            drive(f"shot {inside}/{name}.png")
+            sw, sh, sbpp, srows = read_png_bytes((work / f"{name}.png").read_bytes(), max_rows=y1)
+            bw, bh, bbpp, brows = read_png_bytes(still_png, max_rows=y1)
+            if (bw, bh) != (sw, sh):
+                return [], []
+            left_ink, right_ink = [], []
+            half = sw // 2
+            for y in range(min(y1, len(srows), len(brows))):
+                sr, br = srows[y], brows[y]
+                for x in range(sw):
+                    si, bi = x * sbpp, x * bbpp
+                    if abs(br[bi] - sr[si]) + abs(br[bi + 1] - sr[si + 1]) + abs(br[bi + 2] - sr[si + 2]) > 30:
+                        (left_ink if x < half else right_ink).append(x)
+            return left_ink, right_ink
+
+        ins = reply(drive("skin fixture-corner", "wait 500", "insets"), "insets")
+        check("safe=Insets{left=0, top=136," in ins and "DecorView Insets{left=0, top=136," in ins,
+              "a corner camera raises the status bar, without a left inset")
+        if a.window:
+            # The transparent, bezel-free fixture leaves only the clock on the left of the bar.
+            # Zoom out so a clock positioned in device dp instead of window points misses the slot.
+            win = reply(drive("zoom out", "wait 500", "window", f"wshot {inside}/clock.ppm"), "window")
+            drive("zoom actual")
+            scale = float(re.search(r"([\d.]+) px/pt", win)[1])
+            with (work / "clock.ppm").open("rb") as f:
+                f.readline()
+                width, height = map(int, f.readline().split())
+                f.readline()
+                rgb = f.read()
+            px = width / 822
+            # Work up from the bottom to exclude the title bar, on either Retina or 1x displays.
+            mid = round(height - (1782 - 68) * px)
+            point = px * scale
+            ink = []
+            for y in range(mid - round(8 * point), mid + round(8 * point)):
+                row = rgb[y * width * 3:(y * width + width // 2) * 3:3]
+                ink.extend(x for x, v in enumerate(row) if abs(v - row[-1]) > 65)
+            gap = (min(ink) - 136 * px) / point if ink else None
+            check(gap is not None and 6 <= gap <= 13, f"zoomed clock starts about 8 pt past the camera ({gap} pt)")
+        bars = stream_bar_ink("corner-bars", 136)
+        if bars is not None:
+            left_ink, right_ink = bars
+            gap = (min(left_ink) - 136) / 2 if left_ink else None
+            margin = (822 - max(right_ink)) / 2 if right_ink else None
+            check(gap is not None and 6 <= gap <= 13, f"streamed clock starts about 8 dp past the camera ({gap} dp)")
+            check(margin is not None and 14 <= margin <= 18, f"streamed right icons stay at the right margin ({margin} dp)")
+        ins = reply(drive("rotate right", "wait 800", "insets"), "insets")
+        check("safe=Insets{left=136, top=0," in ins and "DecorView Insets{left=0, top=48," in ins,
+              "the corner camera rotates to the left and the status bar returns to 24 dp")
+        ins = reply(drive("rotate left", "wait 800", "rotate left", "wait 800", "insets"), "insets")
+        check("safe=Insets{left=0, top=0, right=136," in ins, "the opposite rotation moves the inset to the right")
+        if a.window:
+            # In ROTATION_270 the corner camera sits at [1646,0][1782,136], overlapping the right status icons.
+            win = reply(drive("zoom out", "wait 500", "window", f"wshot {inside}/icons.ppm"), "window")
+            drive("zoom actual")
+            scale = float(re.search(r"([\d.]+) px/pt", win)[1])
+            with (work / "icons.ppm").open("rb") as f:
+                f.readline()
+                width, height = map(int, f.readline().split())
+                f.readline()
+                rgb = f.read()
+            px = width / 1782
+            mid = round(height - (822 - 24) * px)
+            point = px * scale
+            ink = []
+            for y in range(mid - round(6 * point), mid + round(6 * point)):
+                row = rgb[(y * width + width // 2) * 3:(y + 1) * width * 3:3]
+                ink.extend(width // 2 + x for x, v in enumerate(row) if abs(v - row[0]) > 65)
+            gap = (1646 * px - max(ink)) / point if ink else None
+            check(gap is not None and 6 <= gap <= 13, f"zoomed right icons end about 8 pt before the rotated camera ({gap} pt)")
+        bars = stream_bar_ink("corner-rot-bars", 48)
+        if bars is not None:
+            _, right_ink = bars
+            gap = (1646 - max(right_ink)) / 2 if right_ink else None
+            check(gap is not None and 6 <= gap <= 12, f"streamed right icons end about 8 dp before the rotated camera ({gap} dp)")
+        ins = reply(drive("rotate right", "wait 800", "skin off", "wait 500", "insets"), "insets")
+        check("DecorView Insets{left=0, top=48," in ins and "cutout=" not in ins, "skin off restores the status bar")
         out = drive("skin fixture", "device tablet", "skin")
         check("does not frame 2560x1600" in reply(out, "device tablet") and reply(out, "skin").startswith("off"),
               "another device's shape turns the skin off")
+        ins = reply(drive("device pixel-10-pro-fold", "wait 800", "skin pixel-10-pro-fold", "wait 800", "insets"), "insets")
+        check("cutout=[1867,49][1945,127]" in ins and "DecorView Insets{left=0, top=127," in ins,
+              f"pixel-10-pro-fold unfolded raises the status bar to clear its top-right camera ({ins[:160]})")
+        bars = stream_bar_ink("fold-bars", 127)
+        if bars is not None:
+            _, right_ink = bars
+            gap = (1867 - max(right_ink)) / (390 / 160) if right_ink else None
+            check(gap is not None and 6 <= gap <= 12,
+                  f"pixel-10-pro-fold streamed right icons end about 8 dp before the camera ({gap} dp)")
     finally:
         try:
             drive("quit")

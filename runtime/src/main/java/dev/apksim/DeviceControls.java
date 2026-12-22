@@ -417,15 +417,20 @@ final class DeviceControls {
     clipboard.setPrimaryClip(ClipData.newPlainText("Mac", text));
   }
 
-  /** The bars the device has (24 dp each), less those the app hid; dark icons and handle for light bars. */
+  /** The bars the device has, less those the app hid; dark icons and handle for light bars. */
   private void updateSystemBars() {
     int[] bars = SystemBars.drawn(hiddenBy != null);
     boolean none = bars[0] == 0 && bars[1] == 0;
     boolean[] dark = none ? new boolean[2] : darkBars();
     boolean buttons = !none && SystemBars.navButtons(Device.current());
-    SimWindow.setSystemBars(bars[0], bars[1], dark[0], dark[1], buttons);
+    Skinning.Layout layout = bars[0] > 0 ? SkinShape.layout() : null;
+    int[] bounds = layout == null ? null : layout.cutout();
+    boolean inBar = bounds != null && bounds[1] < bars[0];
+    int left = inBar ? bounds[0] : 0;
+    int right = inBar ? bounds[2] : 0;
+    SimWindow.setSystemBars(bars[0], bars[1], dark[0], dark[1], buttons, left, right);
     if (FrameStream.drawsBars()) {
-      StreamBars.update(bars[0], bars[1], dark[0], dark[1], buttons, w, h, Device.current().density());
+      StreamBars.update(bars[0], bars[1], dark[0], dark[1], buttons, w, h, Device.current().density(), left, right);
     }
   }
 

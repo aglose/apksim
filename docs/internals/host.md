@@ -288,7 +288,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   aligns real-time wakes to the exact nanosecond grid (`k * 1e9 / 120`, avoiding the 9 ms quantization step while the
   looper clock still advances whole ms) and uses `parkPrecisely` (kernel park for most of the interval, finishing the
   last ~0.25 ms without macOS's ~0.5-1.5 ms timer-coalescing overshoot) while animating.
-- Phone, foldable and tablet report a 24 dp (48 px) status bar and gesture-nav inset (Robolectric's `SystemUi`, set
+- Phone, foldable and tablet report a 24 dp status bar (taller for a top cutout) and 24 dp gesture-nav inset (Robolectric's `SystemUi`, set
   in `SystemBars.apply`; desktop and TV have none; `--status-bar`/`--nav-bar` and `bars` override it per bar, and a bar
   the app hides reports 0), and `useDeviceGestureThresholds` replaces Robolectric's 16 dp touch slop with the framework's 8 dp.
   Without them layouts sat 26 px higher and every drag scrolled 16 px short of the emulator.
