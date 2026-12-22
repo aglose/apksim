@@ -1,5 +1,6 @@
 """One short-lived sample session. Only the WebSocket gateway listens outside loopback."""
 import asyncio
+from collections import deque
 import json
 from http import HTTPStatus
 import os
@@ -41,6 +42,7 @@ def memory():
 async def session(browser, app):
     start = time.monotonic()
     sent = frames = 0
+    first = None
     peak = {}
     before = memory()
 
@@ -71,7 +73,7 @@ async def session(browser, app):
             await sim.send(cmd)
 
     async def display(sim):
-        nonlocal sent, frames
+        nonlocal sent, frames, first
         async for msg in sim:
             if isinstance(msg, bytes):
                 if sent + len(msg) > LIMIT:
@@ -80,6 +82,8 @@ async def session(browser, app):
                 sent += len(msg)
                 frames += 1
                 await browser.send(msg)
+                if first is None:
+                    first = round(time.monotonic() - start, 2)
             elif msg in ("c vp9", "c jpeg"):
                 await browser.send(msg)
             elif msg.startswith("x "):
@@ -102,21 +106,32 @@ async def session(browser, app):
         pass
     finally:
         print(json.dumps(dict(event="demo", seconds=round(time.monotonic() - start, 2),
-                              frames=frames, bytes=sent, before=before, peak=peak, end=memory())))
+                              first=first, frames=frames, bytes=sent, before=before, peak=peak, end=memory())))
 
 
 async def main():
+    start = time.monotonic()
+    print(json.dumps(dict(event="boot")))
     process = await asyncio.create_subprocess_exec(
         "apksim", "serve", "--port", "8091", "--apps", "/work/apps.txt", "--max", "1",
         "--warm", "off", "--warm-standby", "0", "--idle", "60", "--rejoin-grace", "0",
         "--no-shell", "--bitrate", "1400", "--quality", "78", "--in-flight", "4",
         stderr=asyncio.subprocess.PIPE)
-    async with asyncio.timeout(30):
-        while line := await process.stderr.readline():
-            if line.startswith(b"[serve] http://localhost:8091/"):
-                break
-        else:
-            raise RuntimeError("Simulator did not start")
+    # Exit before Cloud Run's 30 s startup probe gives up, so the log has the reason and the visitor's request is
+    # released sooner. No visitor is connected yet: these lines hold nothing private.
+    lines = deque(maxlen=40)
+    try:
+        async with asyncio.timeout(20):
+            while line := await process.stderr.readline():
+                if line.startswith(b"[serve] http://localhost:8091/"):
+                    break
+                lines.append(line.decode(errors="replace").rstrip()[:300])
+            else:
+                raise RuntimeError("Simulator did not start")
+    except (TimeoutError, RuntimeError):
+        print(json.dumps(dict(event="start_failed", seconds=round(time.monotonic() - start, 2),
+                              memory=memory(), stderr=list(lines))))
+        raise
     local = build_opener(ProxyHandler({}))
     with local.open("http://127.0.0.1:8091/api/apps", timeout=5) as response:
         app, = json.load(response)
@@ -163,7 +178,7 @@ async def main():
 
     async with serve(handle, "0.0.0.0", int(os.environ.get("PORT", 8080)), origins=[ORIGIN],
                      process_request=route, max_size=128, max_queue=8, compression=None, close_timeout=1):
-        print(json.dumps(dict(event="ready", memory=memory())))
+        print(json.dumps(dict(event="ready", seconds=round(time.monotonic() - start, 2), memory=memory())))
         # Drain private serve diagnostics. No user input or app output goes to the public service log.
         while await process.stderr.read(4096):
             pass

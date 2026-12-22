@@ -25,7 +25,8 @@ with a physical keyboard, change the theme or rotate the device. **Stop** return
 - **Before you click**, the page shows a preview of the sample that runs in your browser. Only the click opens the
     live session.
 - **During startup**, the phone shows progress as your browser connects to a Docker container on Cloud Run,
-    apksim launches the sample APK and the first frame arrives. You can choose **Stop** at any point.
+    apksim launches the sample APK and the first frame arrives. If the container does not respond, the page tries
+    another one once. You can choose **Stop** at any point.
 - **Limits:** a session ends after a minute without input, five minutes in total or 48 MiB of streamed frames.
 - **Sample only:** only the bundled sample runs on this service. It takes no uploads and runs no other APK.
 - **Sample data only:** your input goes to the remote app, so enter nothing real.

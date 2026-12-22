@@ -446,8 +446,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   memory so Stop or a failed connection can restore it. The phone shows three stages while connecting.
   Opening the socket advances from the container request to APK launch. The gateway’s codec message
   starts the wait for the first frame. Only drawing that frame replaces the animation. Reduced motion
-  keeps the stage changes without the moving tiles or sweep. A rejected socket, interrupted stream or 20 s wait
-  for a first frame restores the preview and a local install link. There is no automatic retry on denial.
+  keeps the stage changes without the moving tiles or sweep. A socket that is refused, closes
+  or stays shut for 12 s (35 s on the retry), or 20 s without a first frame once it is open, is tried once more after
+  a 2 s pause, since a new request gets another container. The second failure, or a stream that breaks after its
+  first frame, restores the preview and a local install link. One retry per click: a service paused by its budget
+  answers with free 404s, and the page must not hammer it.
   The service streams only the bundled sample. Play builds stay local. `scripts/playground-live-check.cjs` exercises decoder fallback, Stop and restart offline.
   `docker/playground/build.sh` builds the gateway and `docker/playground/check.py` checks its
   stream, immediate restart and idle expiry. See releases-and-linux.md "Cloud Run sample" for measurements.

@@ -14,8 +14,16 @@ function element(id) {
 global.document = {getElementById:element, querySelector:element};
 global.window = {addEventListener(){}};
 global.cancelAnimationFrame = () => {};
-let timeout;
-global.setTimeout = (fn, ms) => { if (ms === 20000) timeout = fn; };
+const timers = new Map(); // delay -> the last callback set with it
+global.setTimeout = (fn, ms) => { timers.set(ms, fn); return ms; };
+global.clearTimeout = ms => { timers.delete(ms); };
+function fire(ms) {
+  const fn = timers.get(ms);
+  assert(fn, "no timer of " + ms + " ms");
+  timers.delete(ms);
+  fn();
+}
+const settle = () => new Promise(setImmediate);
 global.VideoDecoder = class { configure(){throw Error("unsupported")} close(){} };
 global.WebSocket = class {
   static OPEN = 1;
@@ -80,29 +88,76 @@ require("../website/assets/playground/live.js");
     assert(element("stream").hidden && !element("unavailable").hidden);
   }
 
-  // A disabled service can only signal a failed handshake. No automatic reconnect.
-  sockets[2].readyState = 3;
-  sockets[2].onerror();
-  sockets[2].onclose({code:1006});
+  // A refused handshake gets one more try after a pause, then the preview: a paused service is not hammered.
+  function refuse(socket) {
+    socket.readyState = 3;
+    socket.onerror();
+    socket.onclose({code:1006});
+  }
+  refuse(sockets[2]);
+  phase(1, "Trying another container");
+  await settle();
+  assert.equal(sockets.length, 3, "pause before the retry");
+  fire(2000);
+  await settle();
+  assert.equal(sockets.length, 4);
+  refuse(sockets[3]);
   previewActive();
-  await Promise.resolve();
-  assert.equal(sockets.length, 3);
+  await settle();
+  assert.equal(sockets.length, 4, "one retry per click");
 
+  // A container that hangs while starting: the socket never opens, and the retry waits longer than the first try.
   await element("live").onclick();
   assert(element("unavailable").hidden);
-  sockets[3].readyState = 0;
-  timeout();
+  sockets[4].readyState = 0;
+  fire(12000);
+  phase(1, "Trying another container");
+  fire(2000);
+  await settle();
+  assert.equal(sockets.length, 6);
+  sockets[4].onopen(); // The abandoned socket cannot advance the retry.
+  phase(1, "Trying another container");
+  assert(timers.has(35000) && !timers.has(20000));
+  sockets[5].onopen();
+  phase(2, "Launching ComposeApp");
+  sockets[5].readyState = 3;
+  fire(20000);
   previewActive();
 
+  // Stop during the pause cancels the retry.
+  await element("live").onclick();
+  refuse(sockets[6]);
+  element("end").onclick();
+  assert(!timers.has(2000));
+  await settle();
+  assert.equal(sockets.length, 7);
+  assert(!element("live").hidden && element("unavailable").hidden);
+
+  // The decoder fallback of a retry does not earn another one.
+  await element("live").onclick();
+  refuse(sockets[7]);
+  fire(2000);
+  await settle();
+  sockets[8].onopen();
+  sockets[8].onmessage({data:"c vp9"});
+  sockets[8].onmessage({data:new ArrayBuffer(24)});
+  sockets[8].close();
+  await settle();
+  assert(sockets[9].url.endsWith("/jpeg"));
+  refuse(sockets[9]);
+  previewActive();
+
+  // A session that breaks after its first frame is not restarted.
   await element("live").onclick();
   element("stream").hidden = false;
   element(".glass").hidden = true;
-  sockets[4].readyState = 3;
-  sockets[4].onclose({code:1006});
+  sockets[10].readyState = 3;
+  sockets[10].onclose({code:1006});
   previewActive();
 
   delete global.WebSocket;
   await element("live").onclick();
   previewActive();
-  assert.equal(sockets.length, 5);
+  await settle();
+  assert.equal(sockets.length, 11);
 })().catch(e => { console.error(e); process.exitCode = 1; });

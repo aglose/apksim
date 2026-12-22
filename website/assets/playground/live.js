@@ -80,7 +80,7 @@
     image.close();
   }
 
-  async function start(jpeg = false) {
+  async function start(jpeg = false, retry = false, pause = retry) {
     if (active) return;
     const session = active = {jpeg:Promise.resolve()};
     clearTimeout(clearStatus);
@@ -92,10 +92,16 @@
     $("night").setAttribute("aria-pressed", "false");
     for (const el of local) el.hidden = true;
     $("end").focus({preventScroll:true});
+    const online = () => globalThis.navigator?.onLine !== false;
+    const giveUp = () => finish("Live unavailable. Web preview active.", true);
     const failed = () => {
-      if (active === session) finish("Live unavailable. Web preview active.", true);
+      if (active !== session) return;
+      // A container can hang while it starts. A new request gets another one, so try once more before giving up.
+      if (retry || !canvas.hidden || !online()) return giveUp();
+      finish("Trying another container…");
+      start(jpeg, true);
     };
-    if (typeof WebSocket !== "function" || globalThis.navigator?.onLine === false) return failed();
+    if (typeof WebSocket !== "function" || !online()) return giveUp();
     if (released) {
       progress(1, jpeg ? "Switching video formats" : "Closing the last session",
         jpeg ? "We’ll restart the app with a stream your browser can display." :
@@ -103,12 +109,17 @@
       await released;
       if (active !== session) return;
     }
-    progress(1, "Connecting to Cloud Run", "We’re requesting a Docker container for your live session.");
-    session.timer = setTimeout(failed, 20000);
+    if (pause) {
+      progress(1, "Trying another container", "The first one didn’t respond. This can take up to 30 seconds.");
+      await new Promise(resolve => { session.timer = setTimeout(resolve, 2000); });
+      if (active !== session) return;
+    } else progress(1, "Connecting to Cloud Run", "We’re requesting a Docker container for your live session.");
+    // The socket opens when the container is ready: normally 3-6 s, and Cloud Run allows a slow one 30 s.
+    session.timer = setTimeout(failed, retry ? 35000 : 12000);
     const fallback = () => {
       if (active !== session) return;
       finish("Switching video formats…");
-      start(true);
+      start(true, retry, false);
     };
     const video = !jpeg && typeof VideoDecoder === "function";
     let socket;
@@ -116,8 +127,10 @@
     catch { return failed(); }
     socket.binaryType = "arraybuffer";
     socket.onopen = () => {
-      if (active === session)
-        progress(2, "Launching ComposeApp", "apksim is starting the sample APK in your Docker container.");
+      if (active !== session) return;
+      clearTimeout(session.timer);
+      session.timer = setTimeout(failed, 20000);
+      progress(2, "Launching ComposeApp", "apksim is starting the sample APK in your Docker container.");
     };
     socket.onerror = failed;
     socket.onclose = event => {
