@@ -66,7 +66,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `subsystem-audit.py APK...` (which device subsystems an APK refers to, against a status table at the top of the script:
   simulated / partial / in progress / missing and the option that drives each; references come from decoding every
   method's instructions and are counted for the app's own classes, its libraries and the manifest separately; also
-  manifest attributes by resource id, `lib/*/*.so` imports, `--json`; update the table when a stand-in lands;
+  manifest attributes by resource id (and activity classes), `lib/*/*.so` imports, `--json`; a no-DEX APK is read
+  from its manifest and libraries only; update the table when a stand-in lands;
   `subsystem-audit-check.py` in CI's quick checks, with `testapks/subsystem-audit-fixture`'s binary manifest),
   `compat.py` (apksim compat, website/docs/devices-and-launch-options.md "Check an APK before launch"):
   reuse subsystem-audit's binary manifest reader, subsystem rules and status, read DEX type and method IDs
@@ -389,6 +390,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `@kotlin.Metadata` in a minified app, as built, in copies without what tells that the app reads it, and in two of those
   with a class of kotlin-metadata-jvm's name;
   translator-and-caches.md "Kotlin's metadata"),
+  `nativeactivity-check.py` (ci-smoke's app leg, and the Mac: `testapks/nativeactivity-fixture`'s no-DEX NativeActivity
+  loads through the ELF loader, `ANativeActivity_onCreate` runs, callbacks arrive in order (including focus,
+  content-rect, configuration, low-memory and saved state across a recreate), and `--skip-library` reports
+  `getDlError`'s message instead of null; native.md),
   `api-refs.py` (which framework classes, methods and fields apksim.jar uses that another level's android-all jar lacks,
   and which shadow methods stop binding there; docs/api-levels.md),
   `stub-census.sh` (`stub-census.java`; CI's quick checks: `docs/stub-census.tsv`, every native method of the
@@ -776,7 +781,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `mac-native` (by default on `macos-15`; after `build`, for its APKs; on pull requests only when `native/`,
   the Java of the loader, `/proc`, file descriptors, `android.system.Os` or GLES (`gl/Gl`; `loader_re` in scripts/ci-changes.sh lists the classes), the fixture libraries or their tests, MediaCodec's encoders or `XmlSaxTest`
   change, always on `main`; not required): `setup.sh --no-train`
-  with no SDK in sight, as release.yml's `package` job builds, then `native-loader-check.sh` (with `NativeEglTest` and `GlesTest`'s multisample case on the runner's emulator's ANGLE, whose build it prints), `MediaCodecsTest` (media.md "Encoders") and `XmlSaxTest` (macOS's Expat). Its first runs here found
+  with no SDK in sight, as release.yml's `package` job builds, then `native-loader-check.sh` (with `NativeEglTest` and
+  `GlesTest`'s multisample case on the runner's emulator's ANGLE, whose build it prints), `nativeactivity-check.py`,
+  `MediaCodecsTest` (media.md "Encoders") and `XmlSaxTest` (macOS's Expat). Its first runs here found
   the timerfd race native.md describes.
 
   `.github/workflows/issue-claims.yml` runs [issue claims](../../CONTRIBUTING.md#claim-an-issue)

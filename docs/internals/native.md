@@ -577,6 +577,23 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     A refresh rate callback is called once, as the display has one mode. Checked by three `NativeLoaderTest`s (`choreographer` in `loaderfixture.c`: a native
     thread, the main thread, a HandlerThread), `native-pace-check.py` and `flutter-check.py`; not compared with a device. Not done: `ASurfaceControl` and
     choosing among timelines. Java's own `Choreographer` on a HandlerThread in a test run is untouched, and runs unpaced there.
+- `nativeactivity.c` (Mac and Linux): `android.app.NativeActivity`'s framework natives via `ShadowSimNativeActivity`
+  and `NativeActivityBridge`. `loadNativeCode` loads the path `findLibrary` returns through `ElfLoader.loadFile`
+  (the app's own space, its module handle now returned by the loader) and calls `elf_find_in_group` for the
+  metadata-selected entry point (default `ANativeActivity_onCreate`) in that module and its DT_NEEDED group. The
+  framework's `classLoader`/`ldLibraryPath` arguments are not used: the library is loaded in the app's own
+  class-loader space, so a library or NativeActivity subclass from another loader is not covered. The native side
+  fills an `ANativeActivity` (AOSP layout: callback table, VM/env, global ref to the activity, owned
+  internal/external/OBB paths, SDK, `AAssetManager_fromJava`) and calls the entry point with the saved state.
+  Lifecycle natives call the app's callback
+  pointers; `onSaveInstanceState` copies the returned buffer into a `byte[]` and frees it; content rect passes an
+  `ARect`; `unloadNativeCode` calls `onDestroy`, deletes the refs and frees the state (libraries are never dlclosed);
+  `getDlError` returns and clears the thread-local error, and Java-side loader errors are kept in the shadow field.
+  Surface and input-queue natives are no-ops: there is no `ANativeWindow` or `AInputQueue` (issues 899, 1132), and
+  `AConfiguration_*`, native EGL/GLES and Vulkan remain missing, so a winit/Vulkan NativeActivity still draws
+  nothing. Fixture `testapks/nativeactivity-fixture` and `scripts/nativeactivity-check.py` check load, create,
+  the main lifecycle, focus, content-rect, configuration, low-memory, saved state across a recreate, and the
+  `getDlError` message (issue 1144).
 - JNA and libffi (PR 830; an app using JNA with Rust UniFFI and SQLCipher reaches its welcome screen): JNA picks its
   library from `System.getProperty`, so the translator sends app code's calls of it from `com.sun.jna.*` classes to
   `AppProperties` (`os.name` Linux, `os.arch` aarch64 or x86_64 for the APK's ABI, `java.vm.name` Dalvik, and others

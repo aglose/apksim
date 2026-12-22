@@ -859,6 +859,10 @@ jobs:
         run: python3 scripts/canvas-check.py testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk
       - name: Native loader check
         run: scripts/native-loader-check.sh
+      - name: NativeActivity fixture
+        env:
+          APKSIM_STANDBY: '0'
+        run: python3 scripts/nativeactivity-check.py
       # AudioToolbox's and VideoToolbox's halves of what the image's suite checks of libavcodec's and OpenH264's, and
       # libexpatparser over macOS's Expat, which the image's suite checks over Ubuntu's.
       - name: MediaCodec's encoders, Opus and the SAX parser on the Mac's libraries

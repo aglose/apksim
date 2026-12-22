@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The NativeActivity fixture (scripts/nativeactivity-check.py, issue 1144): a no-DEX, non-graphics NativeActivity
+     whose library logs the create and lifecycle callbacks. Built by build.sh below; the APK is committed. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.apksim.nativeactivityfixture">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
+    <application android:label="nativeactivity fixture" android:hasCode="false" android:extractNativeLibs="true">
+        <activity android:name="android.app.NativeActivity" android:exported="true">
+            <meta-data android:name="android.app.lib_name" android:value="nativeactivityfixture" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

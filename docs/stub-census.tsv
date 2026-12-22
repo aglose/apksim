@@ -14,24 +14,24 @@ android.animation.PropertyValuesHolder	nGetMultipleIntMethod	(Ljava/lang/Class;L
 android.app.Activity	getDlWarning	()Ljava/lang/String;	unshadowed	internal
 android.app.ActivityThread	nInitZygoteChildHeapProfiling	()V	unshadowed	internal
 android.app.ActivityThread	nPurgePendingResources	()V	unshadowed	internal
-android.app.NativeActivity	getDlError	()Ljava/lang/String;	unshadowed	internal
-android.app.NativeActivity	loadNativeCode	(Ljava/lang/String;Ljava/lang/String;Landroid/os/MessageQueue;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILandroid/content/res/AssetManager;[BLjava/lang/ClassLoader;Ljava/lang/String;)J	unshadowed	internal
-android.app.NativeActivity	onConfigurationChangedNative	(J)V	unshadowed	internal
-android.app.NativeActivity	onContentRectChangedNative	(JIIII)V	unshadowed	internal
-android.app.NativeActivity	onInputQueueCreatedNative	(JJ)V	unshadowed	internal
-android.app.NativeActivity	onInputQueueDestroyedNative	(JJ)V	unshadowed	internal
-android.app.NativeActivity	onLowMemoryNative	(J)V	unshadowed	internal
-android.app.NativeActivity	onPauseNative	(J)V	unshadowed	internal
-android.app.NativeActivity	onResumeNative	(J)V	unshadowed	internal
-android.app.NativeActivity	onSaveInstanceStateNative	(J)[B	unshadowed	internal
-android.app.NativeActivity	onStartNative	(J)V	unshadowed	internal
-android.app.NativeActivity	onStopNative	(J)V	unshadowed	internal
-android.app.NativeActivity	onSurfaceChangedNative	(JLandroid/view/Surface;III)V	unshadowed	internal
-android.app.NativeActivity	onSurfaceCreatedNative	(JLandroid/view/Surface;)V	unshadowed	internal
-android.app.NativeActivity	onSurfaceDestroyedNative	(J)V	unshadowed	internal
-android.app.NativeActivity	onSurfaceRedrawNeededNative	(JLandroid/view/Surface;)V	unshadowed	internal
-android.app.NativeActivity	onWindowFocusChangedNative	(JZ)V	unshadowed	internal
-android.app.NativeActivity	unloadNativeCode	(J)V	unshadowed	internal
+android.app.NativeActivity	getDlError	()Ljava/lang/String;	shadowed-by dev.apksim.ShadowSimNativeActivity	internal
+android.app.NativeActivity	loadNativeCode	(Ljava/lang/String;Ljava/lang/String;Landroid/os/MessageQueue;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILandroid/content/res/AssetManager;[BLjava/lang/ClassLoader;Ljava/lang/String;)J	shadowed-by dev.apksim.ShadowSimNativeActivity	internal
+android.app.NativeActivity	onConfigurationChangedNative	(J)V	shadowed-by dev.apksim.ShadowSimNativeActivity	internal
+android.app.NativeActivity	onContentRectChangedNative	(JIIII)V	shadowed-by dev.apksim.ShadowSimNativeActivity	internal
+android.app.NativeActivity	onInputQueueCreatedNative	(JJ)V	shadowed-by dev.apksim.ShadowSimNativeActivity	internal
+android.app.NativeActivity	onInputQueueDestroyedNative	(JJ)V	shadowed-by dev.apksim.ShadowSimNativeActivity	internal
+android.app.NativeActivity	onLowMemoryNative	(J)V	shadowed-by dev.apksim.ShadowSimNativeActivity	internal
+android.app.NativeActivity	onPauseNative	(J)V	shadowed-by dev.apksim.ShadowSimNativeActivity	internal
+android.app.NativeActivity	onResumeNative	(J)V	shadowed-by dev.apksim.ShadowSimNativeActivity	internal
+android.app.NativeActivity	onSaveInstanceStateNative	(J)[B	shadowed-by dev.apksim.ShadowSimNativeActivity	internal
+android.app.NativeActivity	onStartNative	(J)V	shadowed-by dev.apksim.ShadowSimNativeActivity	internal
+android.app.NativeActivity	onStopNative	(J)V	shadowed-by dev.apksim.ShadowSimNativeActivity	internal
+android.app.NativeActivity	onSurfaceChangedNative	(JLandroid/view/Surface;III)V	shadowed-by dev.apksim.ShadowSimNativeActivity	internal
+android.app.NativeActivity	onSurfaceCreatedNative	(JLandroid/view/Surface;)V	shadowed-by dev.apksim.ShadowSimNativeActivity	internal
+android.app.NativeActivity	onSurfaceDestroyedNative	(J)V	shadowed-by dev.apksim.ShadowSimNativeActivity	internal
+android.app.NativeActivity	onSurfaceRedrawNeededNative	(JLandroid/view/Surface;)V	shadowed-by dev.apksim.ShadowSimNativeActivity	internal
+android.app.NativeActivity	onWindowFocusChangedNative	(JZ)V	shadowed-by dev.apksim.ShadowSimNativeActivity	internal
+android.app.NativeActivity	unloadNativeCode	(J)V	shadowed-by dev.apksim.ShadowSimNativeActivity	internal
 android.app.PropertyInvalidatedCache	nativeGetByteBlock	(JI[B)I	unshadowed	internal
 android.app.PropertyInvalidatedCache	nativeGetByteBlockHash	(J)I	unshadowed	internal
 android.app.PropertyInvalidatedCache	nativeGetMaxByte	(J)I	unshadowed	internal

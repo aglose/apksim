@@ -216,7 +216,12 @@ app_replaced_class() {
   # The framework's own subclasses of the classes whose shadow apksim replaces (testapks/replaced-class-fixture; issue 898).
   APKSIM="docker run --rm --platform $PLATFORM -e APKSIM_LOGCAT=1 -v $OUT:/work $IMAGE" OUTDIR="$OUT" "$ROOT/scripts/replaced-class-check.sh"
 }
-run_lanes "first::app_first_checks" "splits::app_split_and_overlay" "manifest::app_manifest_and_late" "replaced::app_replaced_class"
+app_native_activity() {
+  # NativeActivity's framework loader and non-graphics lifecycle (testapks/nativeactivity-fixture; issue 1144).
+  APKSIM="docker run --rm --platform $PLATFORM -e APKSIM_LOGCAT=1 -e APKSIM_STANDBY=0 -v $OUT:/work $IMAGE" OUTDIR="$OUT" \
+    python3 "$ROOT/scripts/nativeactivity-check.py"
+}
+run_lanes "first::app_first_checks" "splits::app_split_and_overlay" "manifest::app_manifest_and_late" "replaced::app_replaced_class" "nativeactivity::app_native_activity"
 
 # The checks of a running instance, in sessions side by side: each a lane with an instance of its own, driven over its
 # control channel. They mostly wait (for an animation, a timeout, a second of sensor events), so one after another they

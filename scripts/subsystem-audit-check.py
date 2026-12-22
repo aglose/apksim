@@ -2,6 +2,7 @@
 """Checks scripts/subsystem-audit.py: the test app's APK (what its own classes and its libraries are known to use,
 what neither touches), the status table's structure, the ELF import path, and the manifest parser on a committed
 binary manifest (testapks/subsystem-audit-fixture), also with its attribute names blanked.
+Also reads the no-DEX NativeActivity fixture from its manifest and libraries.
 
     scripts/subsystem-audit-check.py [APK]
 
@@ -88,6 +89,16 @@ for label, data in (('plain', fx), ('names blanked', blank(fx))):
          '%s: features %r' % (label, m['features']))
     want(m['actions'] == ['android.hardware.usb.action.USB_DEVICE_ATTACHED'], '%s: actions %r' % (label, m['actions']))
 want(blank(fx) != fx and 'minSdkVersion'.encode('utf-16le') not in blank(fx), 'the blanking helper changed nothing')
+
+# A no-DEX APK is read from its manifest and libraries, and its declared NativeActivity is reported.
+na = subprocess.run([sys.executable, script, '--json', os.path.join(root, 'testapks/nativeactivity-fixture/nativeactivity-fixture.apk')],
+                    capture_output=True, text=True)
+want(na.returncode == 0, 'no-DEX NativeActivity fixture: %s' % (na.stderr.strip() or na.stdout[-200:]))
+if na.returncode == 0:
+    (narep,) = json.loads(na.stdout)
+    want(narep['dex'] == 0 and narep['subsystems']['native-activity']['manifest'] == 1
+         and narep['subsystems']['native-activity']['status'] == 'partial',
+         'no-DEX fixture native-activity: %r' % (narep['subsystems']['native-activity'],))
 if fails:
     print('FAIL:\n  ' + '\n  '.join(fails)); sys.exit(1)
 print('subsystem-audit-check: ok (%d subsystems, %d referenced)' % (len(subs), sum(1 for v in subs.values() if v['app'] + v['lib'] + v['manifest'])))

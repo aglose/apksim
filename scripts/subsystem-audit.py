@@ -4,7 +4,8 @@
     scripts/subsystem-audit.py [--json] [--all] APK...
 
 Reads every classes*.dex (stored or deflated), the binary manifest and the lib/*/*.so imports, with the standard
-library only. Detection uses names the platform fixes and R8 never renames: framework class and method names,
+library only. A no-DEX APK is read from its manifest and libraries. Detection uses names the platform fixes and R8
+never renames: framework class and method names,
 AIDL descriptors and intent actions in the strings code loads, permission and feature names, and native symbol
 imports. Library classes (androidx, Play Services) are renamed by R8, so they are found by those strings too.
 
@@ -12,7 +13,8 @@ References are attributed to the class that makes them: the instructions of ever
 type, method, field and string operands, and a class's superclass and interfaces count. A class is the APP's when
 its descriptor is under the manifest's package (the last segment dropped when no class is under the full name, as
 for a `.debug` applicationId suffix); every other class is a LIBRARY (androidx, kotlin, Play Services and anything
-R8 moved to the root). The table has one count for each, and one for the manifest (permissions, features, actions).
+R8 moved to the root). The table has one count for each, and one for the manifest (permissions, features, actions,
+declared activities).
 A count is the number of distinct matching names, not of call sites, and a library's code that is never reached
 still counts: "library" means a dependency could ask for it, "app" that the app's own classes do. Exit 0 unless an
 APK cannot be read (2 for a bad option).
@@ -50,6 +52,7 @@ STATUS = {
     'background-work': ('simulated', 'jobs, services, alarms', 'WorkManager, JobScheduler, AlarmManager and services run on the simulated clock'),
     'native-gles': ('partial', '--gles', 'EGL, GLES and ANativeWindow called from native libraries work on an Apple Silicon Mac with ANGLE (the Android SDK emulator has it, or APKSIM_GLES_DIR) and in the Linux image (Mesa, on the CPU), stubs without either'),
     'native-audio': ('missing', '', 'OpenSL ES / AAudio missing by default (macOS APKSIM_AAUDIO=1 enables muted PCM callback output)'),
+    'native-activity': ('partial', '', 'NativeActivity lifecycle only: ANativeWindow, AInputQueue, AConfiguration_*, the ANativeActivity_* helpers and native EGL/GLES/Vulkan are missing'),
 }
 
 # Detection rules. Each rule: kind 't' (a type a class refers to: new-instance, const-class, check-cast, the owner
@@ -103,6 +106,7 @@ RULES = {
                         ('p', r'^android\.permission\.(SCHEDULE_EXACT_ALARM|USE_EXACT_ALARM|RECEIVE_BOOT_COMPLETED|FOREGROUND_SERVICE)')],
     'native-gles': [('n', r'^(gl[A-Z]\w+|egl[A-Z]\w+)$')],
     'native-audio': [('n', r'^(slCreateEngine|SL_IID_\w+|AAudio\w+)$')],
+    'native-activity': [('t', r'^Landroid/app/NativeActivity$')],
 }
 RULES_C = {k: [(kind, re.compile(rx)) for kind, rx in v] for k, v in RULES.items()}
 CODE_KINDS = 'tmsn'   # what code, as opposed to the manifest, can refer to
@@ -293,7 +297,8 @@ def parse_axml(d, ends=False):
 
 
 def manifest_info(d):
-    info = {'package': None, 'minSdk': None, 'targetSdk': None, 'permissions': [], 'features': [], 'actions': []}
+    info = {'package': None, 'minSdk': None, 'targetSdk': None, 'permissions': [], 'features': [], 'actions': [],
+            'activities': []}
     for el, a in parse_axml(d):
         if el == 'manifest':
             info['package'] = a.get('package')
@@ -311,6 +316,15 @@ def manifest_info(d):
                 info['features'].append((a['name'], req))
             elif 'glEsVersion' in a and isinstance(a['glEsVersion'], int):
                 info['features'].append(('glEsVersion=0x%x' % a['glEsVersion'], req))
+        elif el in ('activity', 'activity-alias'):
+            name = a.get('targetActivity') if el == 'activity-alias' else a.get('name')
+            if isinstance(name, str) and name:
+                pkg = info['package'] or ''
+                if name.startswith('.'):
+                    name = pkg + name
+                elif '.' not in name:
+                    name = pkg + '.' + name
+                info['activities'].append('L' + name.replace('.', '/') + ';')
     return info
 
 
@@ -381,7 +395,7 @@ def audit(apk):
         warnings.append('no uses-sdk found in the manifest: it may be unreadable')
     dexes = sorted(n for n in names if re.fullmatch(r'classes\d*\.dex', n))
     if not dexes:
-        raise ValueError('no classes.dex')
+        warnings.append('no classes*.dex: only the manifest and libraries were read')
     refs = {}      # (kind, text) -> set of referring classes
     classes = set()
 
@@ -395,7 +409,7 @@ def audit(apk):
         except Exception as e:
             raise ValueError('%s: %s' % (dn, e))
     pre = app_prefix(man['package'], classes)
-    if pre is None:
+    if pre is None and classes:
         warnings.append('no class is under the manifest package %s: every reference counts as a library\'s' % man['package'])
     is_app = lambda c: pre is not None and c.startswith(pre)
 
@@ -413,10 +427,11 @@ def audit(apk):
                 if any(not is_app(c) for c in who):
                     add(sub, 'lib', text)
     mrefs = [('p', p) for p in set(man['permissions'])] + [('u', f) for f, _ in man['features']] + \
-            [('a', x) for x in set(man['actions'])]
+            [('a', x) for x in set(man['actions'])] + [('t', c) for c in set(man['activities'])]
     for kind, text in mrefs:
+        mt = text[:-1] if kind == 't' and text.endswith(';') else text
         for sub, rules in RULES_C.items():
-            if any(k == kind and rx.search(text) for k, rx in rules):
+            if any(k == kind and rx.search(mt) for k, rx in rules):
                 add(sub, 'manifest', text)
     libs = {}
     for n in names:

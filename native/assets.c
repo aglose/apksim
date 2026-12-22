@@ -118,6 +118,8 @@ static Manager *am_from_java(JNIEnv *env, jobject am) {
   return m;
 }
 
+void *assets_manager_from_java(void *jenv, void *jam) { return am_from_java((JNIEnv *)jenv, (jobject)jam); }
+
 static Asset *am_open(Manager *m, const char *name, int mode) {
   (void)mode;  // every asset is read whole (AASSET_MODE_BUFFER): the others only hint at how it will be read
   if (!m || !name) return NULL;

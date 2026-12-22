@@ -253,6 +253,7 @@ static inline int is_extension(const char *n) {
   return l > 1 && n[l - 1] >= 'A' && n[l - 1] <= 'Z' && n[l - 2] >= 'A' && n[l - 2] <= 'Z';
 }
 static inline int is_egl(const char *n) { return n[0] == 'e' && n[1] == 'g' && n[2] == 'l' && n[3] >= 'A' && n[3] <= 'Z'; }
+void *assets_manager_from_java(void *env, void *assetManager);  // AAssetManager_fromJava
 // alooper.c: the NDK's ALooper_*, backed by a thread's Java Looper when it has one (dev.apksim.NativeLoopers).
 void alooper_init(void *env);
 void *alooper_lookup(const char *name);

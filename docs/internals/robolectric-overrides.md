@@ -159,6 +159,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   ever shown, in a TabActivity or an AndroidX FragmentTabHost. A tab that is an activity is launched by ActivityThread,
   which needs its system context and `getSdkSandboxPackageName`. `scripts/stub-census.sh` (CI) fails on the next such class:
   it reads every registration in `SimRunner`, conditional ones too, and the framework's class hierarchy.
+- `ShadowSimNativeActivity` (issue 1144) extends `TestActivities.ShadowSimActivity` for `android.app.NativeActivity`
+  (one shadow per object) and implements its framework natives (`loadNativeCode`, `getDlError`, `unloadNativeCode`
+  and the `on*Native` callbacks) through `NativeActivityBridge` / `native/nativeactivity.c` (native.md). The framework's
+  own Java lifecycle code still runs; surface and input-queue callbacks are no-ops until `ANativeWindow` and
+  `AInputQueue` exist (issues 899, 1132).
 - Known gaps (`KnownGaps`, `ShadowKnownGaps`): what apksim is known to lack, said when an app meets it (the tripwire above
   finds the natives nobody knew of). Two kinds, each in `gaps` (`known gap: ...` after the natives), after the exit line
   (`[apksim] known gaps in this run: ...`, `Exits.log`) and in a native crash's summary (host.md "Fatal signals"):

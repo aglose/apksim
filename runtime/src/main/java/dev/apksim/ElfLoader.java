@@ -120,7 +120,8 @@ final class ElfLoader {
 
   }
 
-  static synchronized void load(String soName) {
+  /** Loads an APK library of the app's own and returns the native loader's module handle. */
+  static synchronized long load(String soName) {
     // --skip-library NAME: the app's System.loadLibrary throws as for a library the APK lacks, which an SDK that
     // treats its native part as optional catches (a debug-only one that cannot load here, say). Only the app's own
     // loads: a library another one needs, or dlopens, still loads.
@@ -135,7 +136,7 @@ final class ElfLoader {
         extractAll(dir);
       }
       if (!Files.exists(so)) throw new UnsatisfiedLinkError(ABI_DIR + soName + " is not in the APK");
-      open(so.toString(), so, dir, null);
+      return open(so.toString(), so, dir, null);
     } catch (IOException e) {
       throw new UnsatisfiedLinkError(e.toString());
     }
@@ -160,14 +161,14 @@ final class ElfLoader {
    * its own: it may have one of the name of the app's, or of another loader's, and its classes' natives are bound to
    * its copy. As ART has it, a file one loader has open cannot be opened by another while that one lives.
    */
-  static synchronized void loadFile(String file, ClassLoader loader) {
+  static synchronized long loadFile(String file, ClassLoader loader) {
     Path at = Path.of(file);
     String name = at.getFileName().toString();
     if (skipped(name)) throw refused(name, new UnsatisfiedLinkError(file + " is skipped (--skip-library)"));
     try {
       Path dir = extracted();
       int zip = file.indexOf("!/");
-      open(file, zip < 0 ? at : fromZip(file.substring(0, zip), file.substring(zip + 2)), dir, loader);
+      return open(file, zip < 0 ? at : fromZip(file.substring(0, zip), file.substring(zip + 2)), dir, loader);
     } catch (IOException e) {
       throw new UnsatisfiedLinkError("dlopen failed: " + e);
     }
@@ -181,7 +182,7 @@ final class ElfLoader {
   private static final java.util.Map<ClassLoader, java.util.Set<Long>> BOUND = new java.util.WeakHashMap<>();
   private static long spaces;
 
-  private static void open(String name, Path so, Path dir, ClassLoader loader) {
+  private static long open(String name, Path so, Path dir, ClassLoader loader) {
     ClassLoader of = loader == null ? ElfLoader.class.getClassLoader() : loader;
     java.lang.ref.WeakReference<ClassLoader> ref = OPENED_BY.get(name);
     ClassLoader had = ref == null ? null : ref.get();
@@ -204,6 +205,7 @@ final class ElfLoader {
       OPENED_BY.put(name, new java.lang.ref.WeakReference<>(of));
       bindJavaSymbols(handle, of);
       nativeOnLoad(handle, of);
+      return handle;
     } catch (UnsatisfiedLinkError e) {
       throw refused(so.getFileName().toString(), e);
     }

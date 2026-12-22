@@ -168,7 +168,7 @@ Libraries must match the host CPU (`arm64-v8a` on Apple Silicon & arm64 Linux; `
 
 **NativeActivity**
 
-An enabled activity that is, or extends, `android.app.NativeActivity` cannot start: its `loadNativeCode` and `getDlError` framework natives are unshadowed, so the APK's native library cannot load. `apksim compat` reports a launcher one (or an enabled alias targeting one) as a likely blocker and another enabled one as partial; components explicitly disabled with `android:enabled="false"` (or a disabled application) are ignored (resource-valued flags are not resolved).
+`android.app.NativeActivity` loads its APK's library through the ELF loader and calls `ANativeActivity_onCreate` with the activity, VM/environment, paths, SDK, asset manager and saved state. Start, resume, pause, stop, destroy, save-state, focus, configuration, low-memory and content-rect callbacks are delivered. Graphics and input are not: `ANativeWindow`, `AInputQueue`, `AConfiguration_*`, the `ANativeActivity_*` helper calls (`finish`, window flags/format, soft input) and native EGL/GLES/Vulkan are unsupported; surface and input-queue callbacks are not dispatched, so a winit/Vulkan NativeActivity app still does not render. A NativeActivity loaded by an app-created class loader is not covered.
 </div>
 <div class="sim-card" markdown>
 <div class="sim-card-label">Rendering &amp; test threading</div>
