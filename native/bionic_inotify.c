@@ -160,6 +160,17 @@ static void watch_free(Watch *w) {
   node_close(&w->self);
   free(w);
 }
+// Opens the file by its name, to hear of its writes. A pipe or a device is not opened: that could wait, or mean something to its other end.
+static void node_follow(Node *f) {
+  if (f->fd >= 0 || !(S_ISREG(f->mode) || S_ISDIR(f->mode)) || files_open >= MAX_FILES) return;
+  int fd = openat(f->watch->self.fd, f->name, O_EVTONLY | O_CLOEXEC | O_NOFOLLOW);
+  struct stat now;
+  if (fd >= 0 && (fstat(fd, &now) || now.st_ino != f->ino || now.st_dev != f->dev)) {  // another has the name since
+    close(fd);
+    fd = -1;
+  }
+  node_open(f, fd);
+}
 static Node *file_new(Watch *w, const char *name, const struct stat *s) {
   Node *f = calloc(1, sizeof *f);
   if (!f || !(f->name = strdup(name))) {
@@ -171,16 +182,8 @@ static Node *file_new(Watch *w, const char *name, const struct stat *s) {
   f->mode = s->st_mode;
   f->watch = w;
   f->fd = -1;
-  // A pipe or a device is not opened: that could wait, or mean something to its other end.
-  if ((S_ISREG(s->st_mode) || S_ISDIR(s->st_mode)) && files_open < MAX_FILES) {
-    int fd = openat(w->self.fd, name, O_EVTONLY | O_CLOEXEC | O_NOFOLLOW);
-    struct stat now;
-    if (fd >= 0 && (fstat(fd, &now) || now.st_ino != s->st_ino || now.st_dev != s->st_dev)) {  // another has the name since
-      close(fd);
-      fd = -1;
-    }
-    node_open(f, fd);
-  }
+  f->size = s->st_size;
+  node_follow(f);
   f->next = w->files;
   w->files = f;
   return f;
@@ -392,6 +395,12 @@ static void step_said(Look *l, Step *at) {
       f->changed = at->changed;  // a new name moves it
       tell(at->to, A_IN_MOVED_TO, cookie, f);
     }
+    off_t size = f->size;
+    if (f->fd < 0) node_follow(f);  // it was renamed before it could be opened
+    if (f->fd >= 0 && f->size != size) {
+      modified(f);
+      written(f);
+    }
     free(at->name);
     return;
   }
@@ -409,6 +418,7 @@ static void step_said(Look *l, Step *at) {
 // Says where a file went whose name does not lead to it any more. What had the name it has now made room for it first, and so
 // on: of a log's rotation, app.1 to app.2 comes before app to app.1. Files that changed names with each other: any begins.
 static void gone(Look *l, Node *f) {
+  f->seen = 1;  // whatever comes of it: once in a look
   for (Step *at = step(l, f, NULL); at;) {
     Node *had = at->how == MOVED && !at->cleared ? named(at->to, at->name, at->f) : NULL;
     at->cleared = 1;
