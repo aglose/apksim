@@ -1070,7 +1070,7 @@ static void styleBars(void) {
 
 // statusPx/navPx: the bars' heights in device pixels (0 = not drawn). Icons dark when the app asked for light bars.
 JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeSetSystemBars(JNIEnv *env, jclass c, jint statusPx, jint navPx, jboolean darkStatus, jboolean darkNav,
-                                                                      jboolean navButtonsMode, jfloat clockLeftDp) {
+                                                                      jboolean navButtonsMode, jint cutoutLeftPx, jint cutoutRightPx) {
   onMain(^{
     if (!frameLayer) return;
     CGFloat sh = statusPx / deviceScale, nh = navPx / deviceScale, W = devW / deviceScale, H = devH / deviceScale;
@@ -1114,9 +1114,11 @@ JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeSetSystemBars(JNIEnv *env
       }
       darkHandle = -1;  // the buttons get their color below
     }
+    // The clock occupies 16..56 window points. Zoom changes how many device pixels that covers.
+    CGFloat clockLeft = cutoutLeftPx < 56 * deviceScale ? MAX(16, cutoutRightPx / deviceScale + 8) : 16;
     // Laid out again when a bar comes or goes or the display changes size (rotation, another device, resizing).
     if (sh != barsStatus || nh != barsNav || W != barsW || H != barsH || navButtonsMode != barsButtons
-        || clockLayer.frame.origin.x != clockLeftDp) {
+        || clockLayer.frame.origin.x != clockLeft) {
       barsButtons = navButtonsMode;
       barsStatus = sh;
       barsNav = nh;
@@ -1125,7 +1127,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeSetSystemBars(JNIEnv *env
       barsLayer.frame = frameLayer.bounds;
       statusLayer.hidden = sh == 0;
       statusLayer.frame = CGRectMake(0, 0, W, sh);
-      clockLayer.frame = CGRectMake(clockLeftDp, (sh - 15) / 2, 60, 16);
+      clockLayer.frame = CGRectMake(clockLeft, (sh - 15) / 2, 60, 16);
       batteryLayer.frame = CGRectMake(W - 16 - 24, (sh - 12) / 2, 24, 12);
       wifiLayer.frame = CGRectMake(W - 16 - 24 - 20, (sh - 11) / 2, 15, 11);
       BOOL buttons = navButtonsMode;  // (the bar's height in points changes with the window's zoom: not a sign of it)

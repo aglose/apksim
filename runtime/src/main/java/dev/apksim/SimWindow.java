@@ -459,12 +459,12 @@ final class SimWindow {
    * Draws the status bar (clock, Wi-Fi, battery) and the gesture handle, or three navigation buttons, over the app;
    * dark icons for light bars.
    */
-  static void setSystemBars(int statusPx, int navPx, boolean darkStatusIcons, boolean darkHandle, boolean navButtons, float clockLeftDp) {
-    if (!headless) nativeSetSystemBars(statusPx, navPx, darkStatusIcons, darkHandle, navButtons, clockLeftDp);
+  static void setSystemBars(int statusPx, int navPx, boolean darkStatusIcons, boolean darkHandle, boolean navButtons, int cutoutLeftPx, int cutoutRightPx) {
+    if (!headless) nativeSetSystemBars(statusPx, navPx, darkStatusIcons, darkHandle, navButtons, cutoutLeftPx, cutoutRightPx);
   }
 
   private static native void nativeSetSystemBars(int statusPx, int navPx, boolean darkStatusIcons, boolean darkHandle,
-      boolean navButtons, float clockLeftDp);
+      boolean navButtons, int cutoutLeftPx, int cutoutRightPx);
 
   /** The status bar's clock follows the device's zone (TimeZones). */
   static void setTimeZone(String zone) {

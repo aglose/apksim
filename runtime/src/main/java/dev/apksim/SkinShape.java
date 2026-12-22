@@ -69,9 +69,10 @@ final class SkinShape {
     double cx = r.exactCenterX(), cy = r.exactCenterY();
     double[] dist = {cx, cy, w - cx, h - cy};
     // A square corner cutout touches two edges equally. Android assigns it to the short
-    // edge (top on a portrait phone), which rotates with the display.
+    // edge (top on a portrait phone), which rotates with the display. Rounding the scaled
+    // bounds and screen origin separately can move the centre by a pixel.
     int side = w < h ? (cy <= h - cy ? 1 : 3) : (cx <= w - cx ? 0 : 2);
-    for (int i = 0; i < 4; i++) if (dist[i] < dist[side]) side = i;
+    for (int i = 0; i < 4; i++) if (dist[i] < dist[side] - 1) side = i;
     return switch (side) {
       case 0 -> new DisplayCutout(Insets.of(r.right, 0, 0, 0), r, null, null, null);
       case 1 -> new DisplayCutout(Insets.of(0, r.bottom, 0, 0), null, r, null, null);

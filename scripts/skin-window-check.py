@@ -111,6 +111,15 @@ def write_skin(store):
         "screen": {"x": 0, "y": 0, "width": 411, "height": 891},
         "device": "phone", "cutout": {"type": "hole", "x": 34, "y": 34, "radius": 34}}))
 
+    # At 1782/819 scale the one-pixel top bezel rounds separately from the hole.
+    fractional = store / "fixture-fractional"
+    fractional.mkdir()
+    png(fractional / "frame.png", 378, 820, lambda x, y: (0, 0, 0, 0))
+    (fractional / "skin.json").write_text(json.dumps({
+        "name": "fixture-fractional", "title": "Fractional corner", "frame": "frame.png",
+        "screen": {"x": 0, "y": 1, "width": 378, "height": 819},
+        "device": "phone", "cutout": {"type": "hole", "x": 34, "y": 35, "radius": 34}}))
+
 
 def near(a, b, tol=12):
     return all(abs(x - y) <= tol for x, y in zip(a[:3], b[:3]))
@@ -265,9 +274,34 @@ def main():
         ins = reply(out, "insets")
         check("cutout=" not in ins and "corners=" not in ins, f"no cutout or corners once the skin is off ({ins[:80]})")
         check(reply(out, "skin").startswith("off; stored: fixture"), "skin off, the fixture still listed")
+        ins = reply(drive("skin fixture-fractional", "wait 500", "insets"), "insets")
+        check("cutout=[0,0][148,149]" in ins and "safe=Insets{left=0, top=149," in ins
+              and "DecorView Insets{left=0, top=149," in ins,
+              f"a rounded corner cutout stays on the short edge ({ins[:180]})")
         ins = reply(drive("skin fixture-corner", "wait 500", "insets"), "insets")
         check("safe=Insets{left=0, top=136," in ins and "DecorView Insets{left=0, top=136," in ins,
               "a corner camera raises the status bar, without a left inset")
+        if a.window:
+            # The transparent, bezel-free fixture leaves only the clock on the left of the bar.
+            # Zoom out so a clock positioned in device dp instead of window points misses the slot.
+            win = reply(drive("zoom out", "wait 500", "window", f"wshot {inside}/clock.ppm"), "window")
+            drive("zoom actual")
+            scale = float(re.search(r"([\d.]+) px/pt", win)[1])
+            with (work / "clock.ppm").open("rb") as f:
+                f.readline()
+                width, height = map(int, f.readline().split())
+                f.readline()
+                rgb = f.read()
+            px = width / 822
+            # Work up from the bottom to exclude the title bar, on either Retina or 1x displays.
+            mid = round(height - (1782 - 68) * px)
+            point = px * scale
+            ink = []
+            for y in range(mid - round(8 * point), mid + round(8 * point)):
+                row = rgb[y * width * 3:(y * width + width // 2) * 3:3]
+                ink.extend(x for x, v in enumerate(row) if abs(v - row[-1]) > 65)
+            gap = (min(ink) - 136 * px) / point if ink else None
+            check(gap is not None and 6 <= gap <= 13, f"zoomed clock starts about 8 pt past the camera ({gap} pt)")
         ins = reply(drive("rotate right", "wait 800", "insets"), "insets")
         check("safe=Insets{left=136, top=0," in ins and "DecorView Insets{left=0, top=48," in ins,
               "the corner camera rotates to the left and the status bar returns to 24 dp")

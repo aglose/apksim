@@ -39,8 +39,9 @@ mask.png          optional: the screen's shape (alpha), for round or notched scr
   hole. A `notch` or `pill` written by hand with `width` and `height` instead of `radius` is that rectangle around the
   centre. The app receives this bounding box. The frame image draws the camera itself.
   For a camera in a corner, use the device’s cutout bounds, which may be larger than the visible lens.
-  When the box is equally close to two edges, the safe inset follows the shorter edge of the screen.
-  A top cutout raises the status bar to clear it.
+  When the distances from the box’s centre to two edges differ by at most 1 device pixel, the safe inset follows the shorter edge of the screen.
+  On all skins, including built-in phones with a camera hole, the visible status bar is the taller of
+  24 dp and the top safe inset. For example, the Galaxy S25 skin raises it from 68 to 101 pixels.
 - `frame-land.png` is the frame for the display turned to ROTATION_90 (the device's top edge on the left), the same
   image turned and redrawn (lighting, buttons); it must be `frame.png`'s size turned, or it is not used.
 - `source` is free text shown by `skin show`, for attribution.
