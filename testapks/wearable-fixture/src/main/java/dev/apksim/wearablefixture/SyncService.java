@@ -1,13 +1,17 @@
 package dev.apksim.wearablefixture;
 
+import android.net.Uri;
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
 import com.google.android.gms.wearable.CapabilityInfo;
+import com.google.android.gms.wearable.ChannelClient;
 import com.google.android.gms.wearable.DataEvent;
 import com.google.android.gms.wearable.DataEventBuffer;
 import com.google.android.gms.wearable.MessageEvent;
 import com.google.android.gms.wearable.Node;
+import com.google.android.gms.wearable.Wearable;
 import com.google.android.gms.wearable.WearableListenerService;
+import java.io.File;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -55,6 +59,34 @@ public class SyncService extends WearableListenerService {
         if (path.endsWith("/echo")) return Tasks.forResult(Commands.bytes(nodeId + " asked " + Commands.text(request)));
         if (path.endsWith("/empty")) return Tasks.forResult(null);
         return null;
+    }
+
+    /** The path says what to do with a peer's channel: /echo sends back what comes, /file keeps it in a file. */
+    @Override
+    public void onChannelOpened(ChannelClient.Channel channel) {
+        note("opened " + channel.getPath() + " from " + channel.getNodeId());
+        ChannelClient client = Wearable.getChannelClient(this);
+        if (channel.getPath().endsWith("/echo")) Commands.echo(client, channel);
+        if (channel.getPath().endsWith("/file")) client.receiveFile(channel, Uri.fromFile(file()), false);
+    }
+
+    private File file() {
+        return new File(getCacheDir(), "received");
+    }
+
+    @Override
+    public void onInputClosed(ChannelClient.Channel channel, int reason, int code) {
+        note("input " + reason + " " + code + (channel.getPath().endsWith("/file") ? " file " + file().length() : ""));
+    }
+
+    @Override
+    public void onOutputClosed(ChannelClient.Channel channel, int reason, int code) {
+        note("output " + reason + " " + code);
+    }
+
+    @Override
+    public void onChannelClosed(ChannelClient.Channel channel, int reason, int code) {
+        note("closed " + channel.getPath() + " " + reason + " " + code);
     }
 
     @Override

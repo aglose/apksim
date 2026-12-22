@@ -114,29 +114,12 @@ A post on one instance shows on the other within one poll of the board (0.1-0.3 
 
 A phone and a watch already run as one scene: each is a role (`--device watch`: round, Wear OS's UI mode and
 features), driven in order, sharing a backend, and a step on one can act on the other (`to watch open ...`,
-`to watch push ...`). What does not exist is the **Wear OS data layer** between them: Google Play services' Wearable
-API (`MessageClient.sendMessage`, `DataClient.putDataItem`, `CapabilityClient`, `WearableListenerService`). apksim has
-no Play services, so those calls fail as on a device without them, and an app that pairs its watch half through them
-sees no connected node.
+`to watch push ...`). A scene does not connect the two through the **Wear OS data layer**, Google Play services' Wearable
+API: its roles see no connected node, and a scene carries a value between them with `capture` and `to ROLE open|push`.
 
-Scoped, not built: the simplest useful path is messages only.
-
-1. Node and capability discovery: each role of a scene is a node (`getConnectedNodes` lists the other roles; the
-   capabilities from each APK's `wear.xml` `android_wear_capabilities`).
-2. `MessageClient.sendMessage(node, path, bytes)`: a broker in `scene.py` (a loopback socket every instance is given
-   with a launch option) relays it to the other instance, which delivers `onMessageReceived` to its
-   `WearableListenerService` (the manifest's `com.google.android.gms.wearable.MESSAGE_RECEIVED` filters, with path
-   matching) and to listeners added with `addListener`, and completes the sender's `Task` with a request id.
-3. The hook: the Wearable API's entry points (`Wearable.getMessageClient` and friends) are classes in the APK,
-   renamed by R8 in a release build, and talk to Play services through an obfuscated binder interface that changes
-   between versions. The stable seam is the binder the app binds (`com.google.android.gms.wearable.BIND` in the
-   `com.google.android.gms` package): a stand-in service there, as `BoundServices` binds the app's own, answering the
-   few transactions messages need. That interface is not public, so each transaction code would have to be found in
-   play-services-wearable's classes and kept working across its versions.
-
-`DataClient` (synced data items with assets, URIs and change events in both directions) is several times that. With
-no test app for Wear and the binder unpublished, this was judged not cheap and left out; a scene carries a value
-between phone and watch with `capture` and `to ROLE open|push` meanwhile.
+Two instances started by hand from a source checkout can be connected: `--experimental-gms-wearable`
+([internals/wearable.md](internals/wearable.md)) answers nodes, messages, data items, capabilities and channels between
+them over a local socket. Not done: a scene that pairs its roles that way.
 
 ## Not done
 

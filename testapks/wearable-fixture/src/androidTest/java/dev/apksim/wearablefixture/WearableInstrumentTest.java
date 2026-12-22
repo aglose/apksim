@@ -6,6 +6,7 @@ import static dev.apksim.wearablefixture.Waits.until;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
@@ -18,6 +19,8 @@ import com.google.android.gms.tasks.Tasks;
 import com.google.android.gms.wearable.Asset;
 import com.google.android.gms.wearable.CapabilityClient;
 import com.google.android.gms.wearable.CapabilityInfo;
+import com.google.android.gms.wearable.ChannelClient;
+import com.google.android.gms.wearable.ChannelIOException;
 import com.google.android.gms.wearable.DataClient;
 import com.google.android.gms.wearable.DataItem;
 import com.google.android.gms.wearable.DataItemBuffer;
@@ -28,12 +31,18 @@ import com.google.android.gms.wearable.NodeClient;
 import com.google.android.gms.wearable.PutDataMapRequest;
 import com.google.android.gms.wearable.PutDataRequest;
 import com.google.android.gms.wearable.Wearable;
+import java.io.File;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Random;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import org.junit.AssumptionViolatedException;
 import org.junit.Before;
 import org.junit.Test;
@@ -289,5 +298,103 @@ public final class WearableInstrumentTest {
 
     private static String ask(MessageClient messages, String path) throws Exception {
         return Commands.text(await(messages.sendRequest("local-1", path, Commands.bytes("x"))));
+    }
+
+    // Channels, to this node itself: what is written to one comes back from it.
+
+    private final ChannelClient channels = Wearable.getChannelClient(context);
+
+    private static byte[] content(int size) {
+        byte[] content = new byte[size];
+        new Random(7).nextBytes(content);
+        return content;
+    }
+
+    private File file(String name, byte[] content) throws Exception {
+        File file = new File(context.getCacheDir(), name);
+        Files.write(file.toPath(), content);
+        return file;
+    }
+
+    @Test
+    public void channelStreams() throws Exception {
+        ChannelEvents all = new ChannelEvents();
+        ChannelEvents own = new ChannelEvents();
+        ChannelEvents other = new ChannelEvents();
+        await(channels.registerChannelCallback(all));
+        ChannelClient.Channel channel = await(channels.openChannel("local-1", "/stream one"));
+        ChannelClient.Channel second = await(channels.openChannel("local-1", "/two"));
+        assertEquals("/stream one local-1", channel.getPath() + " " + channel.getNodeId());
+        all.await("opened /stream one local-1", "opened /two local-1");
+        await(channels.registerChannelCallback(channel, own));
+        await(channels.registerChannelCallback(second, other));
+
+        byte[] content = content(300_000);
+        InputStream in = await(channels.getInputStream(channel));
+        OutputStream out = await(channels.getOutputStream(channel));
+        out.write(content, 0, 10);
+        assertEquals(content[0], (byte) in.read());  // comes before the stream is closed
+        out.write(content, 10, content.length - 10);
+        out.close();
+        assertArrayEquals(Arrays.copyOfRange(content, 1, content.length), Commands.read(in));
+        own.await("output 0 0", "input 0 0");
+
+        assertEquals(13, failure(channels.getInputStream(channel)));  // a channel gives each stream once
+        await(channels.close(channel));
+        own.await("closed 3 0");
+        all.await("output 0 0", "input 0 0", "closed 3 0");
+        assertEquals(8, failure(channels.getOutputStream(channel)));
+        await(channels.close(channel));
+        await(channels.close(second, 9));
+        other.await("input 3 9", "output 3 9", "closed 3 9");
+        own.await();
+        assertTrue(await(channels.unregisterChannelCallback(all)));
+        assertEquals(13, failure(channels.openChannel("unknown", "/stream")));
+    }
+
+    @Test
+    public void aCloseEndsOpenStreams() throws Exception {
+        ChannelClient.Channel channel = await(channels.openChannel("local-1", "/cut"));
+        InputStream in = await(channels.getInputStream(channel));
+        OutputStream out = await(channels.getOutputStream(channel));
+        out.write(1);
+        assertEquals(1, in.read());
+        FutureTask<Integer> read = new FutureTask<>(in::read);
+        new Thread(read).start();
+        await(channels.close(channel, 6));
+        until("the read to end", read::isDone);
+        Throwable ended = assertThrows(ExecutionException.class, read::get).getCause();
+        assertEquals("3 6", reason((ChannelIOException) ended));
+        assertEquals("3 6", reason(assertThrows(ChannelIOException.class, () -> out.write(2))));
+    }
+
+    private static String reason(ChannelIOException e) {
+        return e.getCloseReason() + " " + e.getAppSpecificErrorCode();
+    }
+
+    @Test
+    public void channelFiles() throws Exception {
+        byte[] content = content(200_000);
+        Uri from = Uri.fromFile(file("sent", content));
+        File to = file("received", new byte[] {42});
+        ChannelEvents events = new ChannelEvents();
+        ChannelClient.Channel channel = await(channels.openChannel("local-1", "/file"));
+        await(channels.registerChannelCallback(channel, events));
+        await(channels.receiveFile(channel, Uri.fromFile(to), true));  // added to what the file has
+        await(channels.sendFile(channel, from, 1000, 150_000));
+        events.await("output 0 0", "input 0 0");
+        byte[] received = Files.readAllBytes(to.toPath());
+        assertEquals(42, received[0]);
+        assertArrayEquals(Arrays.copyOfRange(content, 1000, 151_000), Arrays.copyOfRange(received, 1, received.length));
+
+        // Closed as soon as it is sent: the file is there when the input is said to have ended normally.
+        ChannelClient.Channel whole = await(channels.openChannel("local-1", "/file"));
+        ChannelEvents wholes = new ChannelEvents();
+        await(channels.registerChannelCallback(whole, wholes));
+        await(channels.receiveFile(whole, Uri.fromFile(to), false));
+        await(channels.sendFile(whole, from));
+        await(channels.close(whole));
+        wholes.await("output 0 0", "input 0 0", "closed 3 0");
+        assertArrayEquals(content, Files.readAllBytes(to.toPath()));
     }
 }

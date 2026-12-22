@@ -99,7 +99,7 @@ final class WearableRequests {
     pilot.later(TIMEOUT_MS, end);
     pilot.onDeliveryThread(() -> {
       List<Consumer<Consumer<IBinder>>> handlers = new ArrayList<>();
-      for (IBinder listener : pilot.listeners(ACTION_REQUEST_RECEIVED, uri)) handlers.add(call -> call.accept(listener));
+      for (IBinder listener : pilot.listeners(ACTION_REQUEST_RECEIVED, uri, null)) handlers.add(call -> call.accept(listener));
       Set<ComponentName> services = pilot.services().matching(ACTION_REQUEST_RECEIVED, uri);
       services.addAll(pilot.services().matching(WearablePilot.ACTION_MESSAGE_RECEIVED, uri));
       for (ComponentName service : services) handlers.add(call -> pilot.services().call(service, call));

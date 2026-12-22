@@ -321,7 +321,7 @@ paired() {
   wait_port 17692
   local run tests
   # Tests of one run share the service and its connection to the phone.
-  for run in servicesAreWoken "dataItemsGoBothWays capabilitiesOfThePeer" again; do
+  for run in servicesAreWoken "channelsToThePeer dataItemsGoBothWays capabilitiesOfThePeer" again; do
     tests="$(printf ',dev.apksim.wearablefixture.PairedTest#%s' $run)"
     "$ROOT/apksim" --instrument "$3" -e class "${tests#,}" -e peer phone-1 \
       --experimental-gms-wearable --jvm "-Dapksim.experimental.wearablePeer=connect:$SOCK_P" "$2" >"$TMP/paired.log" 2>&1 || true

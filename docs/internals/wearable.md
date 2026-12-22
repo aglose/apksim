@@ -55,11 +55,28 @@ a null task is 15 after a minute, and a request to an unknown node never ends (t
 A message's `MessageOptions` (its priority, 18.x only) change nothing: everything is sent at once.
 **Not done:** a request has no size limit here; a device's was not measured.
 
+## Channels
+`WearableChannels` is `ChannelClient`, with `CHAN` lines (open, data, end of data, close). The app's end of a stream is a real pipe's
+(`RemoteFds.pipe`), and a thread each way carries the bytes. A channel has one token on both nodes. The behaviour follows
+android-simulator's `ChannelPipes`; what has not been compared with a device is marked.
+- **Opening:** the peer's callbacks and `CHANNEL_EVENT` services are told, the opener is not. A channel to an unknown node is 13. One to
+  this node opens, and its output is its own input.
+- **Ending:** closing the output ends the peer's input, with `onOutputClosed` here and `onInputClosed` there. Closing the channel tells of
+  each side still open, then of the channel (3 here, 2 on the peer, 1 when the peer left). A stream still open then throws
+  `ChannelIOException` with the reason: the reader's once it has read what had arrived, the writer's at its next write.
+- **Files:** `sendFile` ends when the last byte is written to the socket, `receiveFile` at once, and `onInputClosed` comes when the file is
+  written. That holds when the sender closes the channel right after, so the channel's own end is then told last. A file that
+  cannot be written closes the channel with 8.
+- A call for a channel that is not open is 8, and closing one succeeds. A second `getInputStream` or `getOutputStream` is 13 (a guess).
+- As on a device, an app that closes the channel without waiting for `onOutputClosed` can lose what it wrote last.
+- **Not done:** there is no flow control: what a peer sends waits in memory until the app reads it, so a slow reader does
+  not slow the writer. The end of an input nobody has taken is told after a second (a guess).
+
 ## Listener services
 `WearableServices` finds the app's `WearableListenerService`s for an event through its manifest's filters, binds them (the runtime's
 `BoundServices` creates them as a device does) and calls the same `IWearableListener` the live listeners have. The library
 refuses a caller that is not Play services, so calls are made with the pilot package's uid. A service is unbound, and so
-destroyed, 10 s after its last event (the time is a guess) or once its request is answered. One with the old `BIND_LISTENER`
+destroyed, 10 s after its last event (the time is a guess), and not before its request is answered. One with the old `BIND_LISTENER`
 filter is told of peers that connect and disconnect, and of nothing else. One that is not exported gets nothing, as on a
 device, where Play services has another uid (the log says so once).
 **Not done:** an app that is not running is not started: each instance runs its app from the launch on.
@@ -70,3 +87,5 @@ device, where Play services has another uid (the log says so once).
 `/do/COMMAND` (`Commands`), and `again` is a second run against the same phone. Test bodies run on the main thread here, so
 they wait with `Waits`, which lets the main looper run. The script runs the unpaired calls and
 `PairedTest` with the fixture built for the 20.0.1 client too (`-PwearableClient=20.0.1`), which found the feature list missing.
+By hand too: Google's DataLayer sample (wear-os-samples) as a phone and a watch: its counts,
+the service's replies, the start message and the camera capability all cross.

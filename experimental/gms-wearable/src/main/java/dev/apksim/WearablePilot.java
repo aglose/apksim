@@ -23,6 +23,7 @@ import android.os.Binder;
 import android.net.Uri;
 import android.os.IBinder;
 import android.os.Parcel;
+import android.os.ParcelFileDescriptor;
 import android.os.RemoteException;
 import android.os.UserHandle;
 import java.io.BufferedReader;
@@ -60,8 +61,8 @@ import org.robolectric.shadows.ShadowBinder;
  *
  * <p>Backed by {@link ExternalBinders}. Serves unmodified
  * {@code com.google.android.gms:play-services-wearable} clients for {@code NodeClient},
- * {@code MessageClient} and, through {@link WearableData} and {@link WearableCapabilities},
- * {@code DataClient} and {@code CapabilityClient}.
+ * {@code MessageClient} and, through {@link WearableData}, {@link WearableCapabilities} and
+ * {@link WearableChannels}, {@code DataClient}, {@code CapabilityClient} and {@code ChannelClient}.
  * Messages are routed strictly to the requested {@code targetNode} (never broadcast to other
  * peers), and Unix domain socket listeners refuse to overwrite an existing socket path so parallel
  * CI runs stay isolated.
@@ -96,6 +97,13 @@ public final class WearablePilot {
   private static final int TX_GET_CONNECTED_NODES = 15;
   private static final int TX_ADD_LISTENER = 16;
   private static final int TX_REMOVE_LISTENER = 17;
+  private static final int TX_OPEN_CHANNEL = 31;
+  private static final int TX_CLOSE_CHANNEL = 32;
+  private static final int TX_CLOSE_CHANNEL_WITH_ERROR = 33;
+  private static final int TX_GET_CHANNEL_INPUT = 34;
+  private static final int TX_GET_CHANNEL_OUTPUT = 35;
+  private static final int TX_CHANNEL_RECEIVE_FILE = 38;
+  private static final int TX_CHANNEL_SEND_FILE = 39;
   private static final int TX_GET_DATA_ITEMS = 40;
   private static final int TX_DELETE_DATA_ITEMS = 41;
   private static final int TX_GET_CAPABILITY = 42;
@@ -163,9 +171,10 @@ public final class WearablePilot {
 
   private record PeerNode(String id, String displayName) {}
 
-  /** A listener the client added, and the events it asked for. */
-  private record Listener(IBinder binder, List<IntentFilter> filters) {
-    boolean accepts(String action, Uri uri) {
+  /** A listener the client added, the events it asked for, and the one channel it is for or null. */
+  private record Listener(IBinder binder, List<IntentFilter> filters, String channel) {
+    boolean accepts(String action, Uri uri, String ofChannel) {
+      if (channel != null && !channel.equals(ofChannel)) return false;
       for (IntentFilter f : filters) if (f.match(action, null, uri.getScheme(), uri, null, "apksim") >= 0) return true;
       return false;
     }
@@ -180,21 +189,45 @@ public final class WearablePilot {
     private final LinkedBlockingQueue<String> lines = new LinkedBlockingQueue<>();
     private final Thread writer;
     private volatile boolean failed;
+    private int unwritten;
+    private boolean ended;
 
     WireOut(OutputStream out) {
       writer = new Thread(() -> {
         try {
-          for (String line; (line = lines.take()) != END; ) out.write((line + "\n").getBytes(StandardCharsets.UTF_8));
+          for (String line; (line = lines.take()) != END; ) {
+            out.write((line + "\n").getBytes(StandardCharsets.UTF_8));
+            written();
+          }
         } catch (IOException | InterruptedException e) {
           failed = true;
         }
+        ended();
       }, "apksim-wearable-pilot-writer");
       writer.setDaemon(true);
       writer.start();
     }
 
     void println(String line) {
+      synchronized (this) {
+        unwritten++;
+      }
       lines.add(line);
+    }
+
+    private synchronized void written() {
+      unwritten--;
+      notifyAll();
+    }
+
+    private synchronized void ended() {
+      ended = true;
+      notifyAll();
+    }
+
+    /** Waits until at most {@code left} lines are still to be written, or none will be any more. */
+    synchronized void awaitWritten(int left) throws InterruptedException {
+      while (unwritten > left && !ended) wait();
     }
 
     boolean checkError() {
@@ -244,6 +277,7 @@ public final class WearablePilot {
   });
   private final WearableData data;
   private final WearableCapabilities capabilities;
+  private final WearableChannels channels = new WearableChannels(this);
   private final WearableServices services = new WearableServices(this);
   private final WearableRequests requests = new WearableRequests(this);
   private final boolean watch;
@@ -511,7 +545,7 @@ public final class WearablePilot {
         nodeWriters.remove(id);
         return true;
       }
-      case "MSG", "REQ", "RSP", "PUT", "DEL", "OWN", "CAP" -> {
+      case "MSG", "REQ", "RSP", "PUT", "DEL", "OWN", "CAP", "CHAN" -> {
         // KIND <targetNode> <sourceNode> <fields>...
         if (parts.length < 4) return false;
         // A connection speaks for its own node only: one turned away for its id would else change that node's items.
@@ -521,9 +555,10 @@ public final class WearablePilot {
           try {
             switch (parts[0]) {
               case "MSG" -> receiveMessage(parts);
-              case "REQ", "RSP" -> requests.received(line.split(" "));
+              case "REQ", "RSP" -> requests.received(line.split(" ", -1));
+              case "CHAN" -> channels.received(line.split(" ", -1));
               case "CAP" -> capabilities.received(parts);
-              default -> data.received(line.split(" "));
+              default -> data.received(line.split(" ", -1));
             }
           } catch (IllegalArgumentException | IndexOutOfBoundsException e) {
             System.err.println("[wearable-pilot] unreadable " + parts[0] + " from " + parts[2] + ": " + e);
@@ -546,6 +581,7 @@ public final class WearablePilot {
   private void disconnected(String id) {
     if (connectedPeers.remove(id) == null) return;
     capabilities.peerDisconnected(id);
+    channels.peerDisconnected(id);
     nodeChanged(id, LISTENER_ON_PEER_DISCONNECTED);
   }
 
@@ -595,6 +631,16 @@ public final class WearablePilot {
     return !out.checkError();
   }
 
+  /** Waits until at most {@code left} lines to {@code node} are still to be written to the socket. */
+  void awaitSent(String node, int left) {
+    WireOut out = brokerServer != null ? nodeWriters.get(node) : peerOut;
+    try {
+      if (out != null) out.awaitWritten(left);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+  }
+
   private void deliverMessage(int requestId, String path, byte[] payload, String sourceNode) {
     deliver(ACTION_MESSAGE_RECEIVED, uri(sourceNode, path), LISTENER_ON_MESSAGE_RECEIVED,
         p -> writeMessage(p, requestId, path, payload, sourceNode));
@@ -613,18 +659,23 @@ public final class WearablePilot {
 
   /** Calls {@code code} on every listener and service that asked for {@code action} at {@code uri}, on the delivery thread. */
   void deliver(String action, Uri uri, int code, Consumer<Parcel> arguments) {
+    deliver(action, uri, null, code, arguments);
+  }
+
+  /** {@link #deliver}, for an event of the channel with this token. */
+  void deliver(String action, Uri uri, String channel, int code, Consumer<Parcel> arguments) {
     onDeliveryThread(() -> {
       String event = action + " " + uri;
-      for (IBinder listener : listeners(action, uri)) callListener(listener, event, code, arguments);
+      for (IBinder listener : listeners(action, uri, channel)) callListener(listener, event, code, arguments);
       for (ComponentName service : services.matching(action, uri)) {
         services.call(service, binder -> callListener(binder, event, code, arguments));
       }
     });
   }
 
-  List<IBinder> listeners(String action, Uri uri) {
+  List<IBinder> listeners(String action, Uri uri, String channel) {
     List<IBinder> found = new ArrayList<>();
-    for (Listener listener : liveListeners) if (listener.accepts(action, uri)) found.add(listener.binder());
+    for (Listener listener : liveListeners) if (listener.accepts(action, uri, channel)) found.add(listener.binder());
     return found;
   }
 
@@ -790,7 +841,7 @@ public final class WearablePilot {
           SafeParcels.Fields request = SafeParcels.readArgument(data);
           IBinder listener = request == null ? null : request.binder(2);
           if (listener != null && liveListeners.stream().noneMatch(l -> l.binder().equals(listener))) {
-            liveListeners.add(new Listener(listener, request.list(3, IntentFilter.CREATOR)));
+            liveListeners.add(new Listener(listener, request.list(3, IntentFilter.CREATOR), request.string(4)));
           }
           if (cb != null) sendStatusCallback(cb, 0);
           if (reply != null) reply.writeNoException();
@@ -808,7 +859,9 @@ public final class WearablePilot {
         }
         case TX_PUT_DATA, TX_GET_DATA_ITEM, TX_GET_ALL_DATA_ITEMS, TX_GET_DATA_ITEMS, TX_DELETE_DATA_ITEMS,
             TX_GET_FD_FOR_ASSET, TX_GET_CAPABILITY, TX_GET_ALL_CAPABILITIES, TX_ADD_LOCAL_CAPABILITY,
-            TX_REMOVE_LOCAL_CAPABILITY, TX_GET_COMPANION_PACKAGE, TX_GET_NODE_ID, TX_SEND_REQUEST -> {
+            TX_REMOVE_LOCAL_CAPABILITY, TX_GET_COMPANION_PACKAGE, TX_GET_NODE_ID, TX_SEND_REQUEST,
+            TX_OPEN_CHANNEL, TX_CLOSE_CHANNEL, TX_CLOSE_CHANNEL_WITH_ERROR,
+            TX_GET_CHANNEL_INPUT, TX_GET_CHANNEL_OUTPUT, TX_CHANNEL_RECEIVE_FILE, TX_CHANNEL_SEND_FILE -> {
           data.enforceInterface(DESCRIPTOR);
           IBinder cb = data.readStrongBinder();
           try {
@@ -858,6 +911,14 @@ public final class WearablePilot {
         byte[] payload = args.createByteArray();
         requests.send(cb, target, path, payload == null ? new byte[0] : payload);
       }
+      case TX_OPEN_CHANNEL -> channels.open(cb, args.readString(), args.readString());
+      case TX_CLOSE_CHANNEL -> channels.close(cb, args.readString(), null);
+      case TX_CLOSE_CHANNEL_WITH_ERROR -> channels.close(cb, args.readString(), args.readInt());
+      case TX_GET_CHANNEL_INPUT -> channels.inputStream(cb, args.readStrongBinder(), args.readString());
+      case TX_GET_CHANNEL_OUTPUT -> channels.outputStream(cb, args.readStrongBinder(), args.readString());
+      case TX_CHANNEL_RECEIVE_FILE -> channels.receiveFile(cb, args.readString(), readFile(args));
+      case TX_CHANNEL_SEND_FILE ->
+          channels.sendFile(cb, args.readString(), readFile(args), args.readLong(), args.readLong());
       case TX_GET_CAPABILITY -> capabilities.get(cb, args.readString());
       case TX_GET_ALL_CAPABILITIES -> capabilities.getAll(cb);
       case TX_ADD_LOCAL_CAPABILITY -> capabilities.add(cb, args.readString());
@@ -878,6 +939,10 @@ public final class WearablePilot {
 
   private static Uri readUri(Parcel args) {
     return args.readInt() == 0 ? null : Uri.CREATOR.createFromParcel(args);
+  }
+
+  private static ParcelFileDescriptor readFile(Parcel args) {
+    return args.readInt() == 0 ? null : ParcelFileDescriptor.CREATOR.createFromParcel(args);
   }
 
   private void sendLocalNodeCallback(IBinder cb) {

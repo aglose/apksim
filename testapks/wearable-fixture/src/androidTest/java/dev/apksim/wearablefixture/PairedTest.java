@@ -2,6 +2,7 @@ package dev.apksim.wearablefixture;
 
 import static dev.apksim.wearablefixture.Waits.await;
 import static dev.apksim.wearablefixture.Waits.until;
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeNotNull;
@@ -12,11 +13,18 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.google.android.gms.wearable.Asset;
 import com.google.android.gms.wearable.CapabilityClient;
+import com.google.android.gms.wearable.ChannelClient;
 import com.google.android.gms.wearable.DataClient;
 import com.google.android.gms.wearable.MessageClient;
 import com.google.android.gms.wearable.PutDataRequest;
 import com.google.android.gms.wearable.Wearable;
+import java.io.File;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.file.Files;
+import java.util.Arrays;
 import java.util.Queue;
+import java.util.Random;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import org.junit.After;
 import org.junit.Before;
@@ -78,6 +86,8 @@ public final class PairedTest {
         events.await("changed " + mine + " 5 [picture]", "deleted " + theirs + " null []");
 
         onPeer("put", "/kept", "for the next run");
+        onPeer("events", "0");
+        await(Wearable.getChannelClient(context).openChannel(peer, "/service/left"));
     }
 
     @Test
@@ -111,6 +121,46 @@ public final class PairedTest {
         assertEquals("phone-1 asked watch", onPeer("request", "/rpc/echo", "watch"));
     }
 
+    @Test
+    public void channelsToThePeer() throws Exception {
+        ChannelClient channels = Wearable.getChannelClient(context);
+        onPeer("events", "0");
+        byte[] content = new byte[300_000];
+        new Random(3).nextBytes(content);
+        ChannelEvents told = new ChannelEvents();
+        ChannelClient.Channel echo = await(channels.openChannel(peer, "/service/echo"));
+        await(channels.registerChannelCallback(echo, told));
+        InputStream in = await(channels.getInputStream(echo));
+        OutputStream out = await(channels.getOutputStream(echo));
+        out.write(content, 0, 5);
+        assertEquals(content[0], (byte) in.read());  // back while both streams are open
+        out.write(content, 5, content.length - 5);
+        out.close();
+        assertArrayEquals(Arrays.copyOfRange(content, 1, content.length), Commands.read(in));
+        told.await("output 0 0", "input 0 0");
+        await(channels.close(echo, 7));
+        told.await("closed 3 7");
+        assertEquals("SyncService opened /service/echo from watch-1|SyncService input 0 0|SyncService output 0 0"
+                + "|SyncService closed /service/echo 2 7", withoutLifecycle(onPeer("events", "4")));
+
+        File file = new File(context.getCacheDir(), "sent");
+        Files.write(file.toPath(), content);
+        ChannelClient.Channel files = await(channels.openChannel(peer, "/service/file"));
+        await(channels.sendFile(files, Uri.fromFile(file), 100, 250_000));
+        await(channels.close(files));
+        assertEquals("SyncService opened /service/file from watch-1|SyncService input 0 0 file 250000|SyncService output 2 0"
+                + "|SyncService closed /service/file 2 0", withoutLifecycle(onPeer("events", "4")));
+
+        SyncService.events.clear();
+        assertEquals("hello", onPeer("ask-echo", "/service/echo", "hello"));  // the peer opens one to this app's service
+        Events.await(SyncService.events, "SyncService opened /service/echo from phone-1",
+                "SyncService input 0 0", "SyncService output 0 0", "SyncService closed /service/echo 2 5");
+    }
+
+    private static String withoutLifecycle(String events) {
+        return events.replace("SyncService created|", "");
+    }
+
     /** A node that connects gets its peer's items, and the peer drops those the node no longer has. */
     @Test
     public void again() throws Exception {
@@ -120,5 +170,6 @@ public final class PairedTest {
         assertEquals("none", onPeer("get", "wear://watch-1/art"));
         String events = onPeer("events", "1");
         assertTrue(events, events.contains("Nodes disconnected watch-1"));  // the run before
+        assertTrue(events, events.contains("closed /service/left 1 0"));  // the channel ended with the node
     }
 }

@@ -6,6 +6,7 @@ import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
 import com.google.android.gms.wearable.Asset;
 import com.google.android.gms.wearable.CapabilityClient;
+import com.google.android.gms.wearable.ChannelClient;
 import com.google.android.gms.wearable.DataClient;
 import com.google.android.gms.wearable.DataItem;
 import com.google.android.gms.wearable.MessageEvent;
@@ -14,6 +15,7 @@ import com.google.android.gms.wearable.PutDataRequest;
 import com.google.android.gms.wearable.Wearable;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -77,9 +79,32 @@ final class Commands {
             }
             case "request":
                 return text(Tasks.await(Wearable.getMessageClient(context).sendRequest(caller, args[0], bytes(args[1]))));
+            case "ask-echo": {
+                ChannelClient channels = Wearable.getChannelClient(context);
+                ChannelClient.Channel channel = Tasks.await(channels.openChannel(caller, args[0]));
+                try (OutputStream out = Tasks.await(channels.getOutputStream(channel))) {
+                    out.write(bytes(args[1]));
+                }
+                String echo = text(read(Tasks.await(channels.getInputStream(channel))));
+                Tasks.await(channels.close(channel, 5));
+                return echo;
+            }
             default:
                 throw new IllegalArgumentException(command);
         }
+    }
+
+    /** Sends back what comes in, until it ends. */
+    static void echo(ChannelClient channels, ChannelClient.Channel channel) {
+        worker.execute(() -> {
+            try (InputStream in = Tasks.await(channels.getInputStream(channel));
+                    OutputStream out = Tasks.await(channels.getOutputStream(channel))) {
+                byte[] chunk = new byte[8192];
+                for (int n; (n = in.read(chunk)) > 0; ) out.write(chunk, 0, n);
+            } catch (Exception e) {
+                SyncService.events.add("echo failed " + e);
+            }
+        });
     }
 
     static byte[] read(InputStream stream) throws Exception {
