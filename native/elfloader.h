@@ -159,7 +159,7 @@ typedef struct { _Atomic(void *) fn; const char *args; char waits; } GlesCall;  
 void *gles_target(const char *name, GlesCall *call);
 int gles_enter(const GlesCall *call, uint64_t *x, const uint64_t *stack, uint64_t *out);
 void gles_unlock(void);
-int gles_has(const char *name);  // whether the real GLES Java has loaded, if any, has this function
+int gles_has(const char *name);  // whether the real GLES Java has loaded, if any, has this function (NULL: whether there is one)
 // assets.c: libandroid's AAssetManager_*, AAsset_*, AAssetDir_*, through dev.apksim.NativeAssets. Init takes a JNIEnv *.
 void assets_init(void *env);
 void *assets_lookup(const char *name);

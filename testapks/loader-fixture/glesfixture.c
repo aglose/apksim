@@ -136,13 +136,17 @@ static const char *draw(void) {
   NO_ERROR("buffer and fence");
 
   // As a library that finds its functions at run time does it.
-  void *gles = dlopen("libGLESv3.so", RTLD_NOW);
-  const GLubyte *(*found[2])(GLenum, GLuint) = {(const GLubyte *(*)(GLenum, GLuint))eglGetProcAddress("glGetStringi"),
-                                                gles ? (const GLubyte *(*)(GLenum, GLuint))dlsym(gles, "glGetStringi") : NULL};
-  for (int i = 0; i < 2; i++) {
-    const char *how = i ? "dlsym" : "eglGetProcAddress";
+  void *gles = dlopen("libGLESv3.so", RTLD_NOW), *egl = dlopen("libEGL.so", RTLD_NOW);
+  if (!gles || !egl) FAIL("dlopen: %s", dlerror());
+  void *(*lookup)(const char *) = (void *(*)(const char *))dlsym(egl, "eglGetProcAddress");
+  if (!lookup) FAIL("dlsym finds no eglGetProcAddress");
+  void *(*volatile direct)(const char *) = (void *(*)(const char *))eglGetProcAddress;
+  if (direct("glNoSuchThing") || lookup("glNoSuchThing") || dlsym(gles, "glNoSuchThing")) FAIL("glNoSuchThing is found");
+  void *found[3] = {direct("glGetStringi"), dlsym(gles, "glGetStringi"), lookup("glGetStringi")};
+  for (int i = 0; i < 3; i++) {
+    const char *how = i == 1 ? "dlsym" : i ? "dlsym's eglGetProcAddress" : "eglGetProcAddress";
     if (!found[i]) FAIL("%s finds no glGetStringi", how);
-    const GLubyte *name = found[i](GL_EXTENSIONS, 0);
+    const GLubyte *name = ((const GLubyte *(*)(GLenum, GLuint))found[i])(GL_EXTENSIONS, 0);
     if (!name || strncmp((const char *)name, "GL_", 3)) FAIL("%s's glGetStringi: %s", how, name ? (const char *)name : "NULL");
   }
   glDeleteBuffers(1, &buffer);

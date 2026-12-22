@@ -6,6 +6,10 @@
 // device. Locks nest and are shared: every lock of one Bitmap, from any thread, gets the same memory until the last
 // unlock. Java writes to a Bitmap while native code holds it locked are not seen until it is locked again.
 // At the end, GL for that code (GLES's own functions, in the context Java made current).
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE  // dladdr on glibc
+#endif
+#include <dlfcn.h>
 #include <jni.h>
 #include <pthread.h>
 #include <stdbool.h>
@@ -294,8 +298,15 @@ static __thread const unsigned char *(*get_string)(unsigned);  // set: a real co
 static __thread int stub_version;
 typedef void *(*GetProc)(const char *);
 static _Atomic(GetProc) get_proc;  // the real eglGetProcAddress, from the first real context on
+#ifndef __APPLE__
+static _Atomic(void *) gles_library;  // the libGLESv2 that Java's glGetString is in
+#endif
 
 JNIEXPORT void JNICALL Java_dev_apksim_gl_Gl_00024Native_bind(JNIEnv *env, jclass c, jlong fn, jlong proc, jint version) {
+#ifndef __APPLE__
+  Dl_info in;
+  if (fn && !gles_library && dladdr((void *)(uintptr_t)fn, &in) && in.dli_fname) gles_library = dlopen(in.dli_fname, RTLD_LAZY | RTLD_NOLOAD);
+#endif
   if (proc) get_proc = (GetProc)(uintptr_t)proc;
   get_string = (void *)(uintptr_t)fn;
   stub_version = version;
@@ -324,10 +335,23 @@ void gles_unlock(void) {}
 JNIEXPORT void JNICALL Java_dev_apksim_gl_Gl_00024Native_lock(JNIEnv *env, jclass c) { gl_lock(0); }
 JNIEXPORT void JNICALL Java_dev_apksim_gl_Gl_00024Native_unlock(JNIEnv *env, jclass c) { gles_unlock(); }
 
-int gles_has(const char *name) {
+// Linux's libEGL is libglvnd's, whose eglGetProcAddress makes a function that does nothing for any gl* name it does not
+// know. Its libGLESv2 exports OpenGL ES 3.2, so another name is asked for only if it ends as an extension's does (OES,
+// NV). Of those it may still say yes to one the driver lacks: as in EGL's specification, the extension list decides.
+static void *gles_function(const char *name) {
   GetProc proc = get_proc;
-  return proc && proc(name);
+  if (!proc) return NULL;
+#ifndef __APPLE__
+  if (gles_library) {
+    void *fn = dlsym(gles_library, name);
+    size_t n = strlen(name);
+    if (fn || n < 2 || name[n - 1] < 'A' || name[n - 1] > 'Z' || name[n - 2] < 'A' || name[n - 2] > 'Z') return fn;
+  }
+#endif
+  return proc(name);
 }
+
+int gles_has(const char *name) { return name ? gles_function(name) != NULL : get_proc != NULL; }
 
 void *gles_target(const char *name, GlesCall *call) {
   if (!get_string) return NULL;
@@ -335,7 +359,7 @@ void *gles_target(const char *name, GlesCall *call) {
   if (!fn) {
     call->args = gles_args(name);
     call->waits = !strcmp(name, "glFinish") ? 'f' : !strcmp(name, "glClientWaitSync") ? 'w' : 0;
-    fn = ((GetProc)get_proc)(name);
+    fn = gles_function(name);
     call->fn = fn ? fn : (void *)-1;
   }
   return fn == (void *)-1 ? NULL : fn;

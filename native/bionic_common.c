@@ -98,8 +98,10 @@ static void *gles_symbol(const char *name);
 Hit stub_hit(int i, Frame *f) {
   Stub *s = &stubs[i];
   if (s->gl == 'e') {
-    void *p = gles_symbol((const char *)f->x[0]);
-    if (p) return (Hit){(uint64_t)p, NULL};
+    const char *wanted = (const char *)f->x[0];
+    void *p = gles_symbol(wanted);
+    // NULL is an answer, not a failure, where there is a GLES that lacks the function.
+    if (p || (wanted && is_gl(wanted) && gles_has(NULL))) return (Hit){(uint64_t)p, NULL};
   } else if (s->gl) {
     void *real = gles_target(s->name, &s->real);
     if (real) {
@@ -211,9 +213,10 @@ void *missing_stub(const char *name) {
 }
 
 // A GL function for dlsym and eglGetProcAddress: its stub, once Java has loaded a real GLES that has it, else NULL (an
-// app that finds none takes another path). NULL too past the last slot, whose stubs do not know which function they are.
+// app that finds none takes another path); eglGetProcAddress itself likewise, for a loader that looks that up first.
+// NULL too past the last slot, whose stubs do not know which function they are.
 static void *gles_symbol(const char *name) {
-  if (!name || !is_gl(name) || !gles_has(name)) return NULL;
+  if (!name || !(is_gl(name) ? gles_has(name) : !strcmp(name, "eglGetProcAddress") && gles_has(NULL))) return NULL;
   char *stub = missing_stub(name);
   return stub < stub_table + STUB_SIZE * STUBS ? stub : NULL;
 }

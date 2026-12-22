@@ -63,6 +63,8 @@ def gl_checks(lib, call, check):
     mac = sys.platform == "darwin"
     high = 0x5500 if mac else 0  # what Android code may leave above a byte in its register
     check("dlsym and eglGetProcAddress find no glGetStringi without a real GLES", (dlsym(b"glGetStringi"), call("eglGetProcAddress", C.c_char_p(b"glGetStringi"))), (None, 0))
+    check("nor dlsym an eglGetProcAddress", dlsym(b"eglGetProcAddress"), None)
+    call("eglGetError")
     bind(None, None, get_string, get_proc, 0)
     check("glGetStringi is the real one's", (call("glGetStringi", 0x1F03, 5), seen), (0x1234, [("glGetStringi", 0x1F03, 5)]))
     check("glGetError is the real one's", call("glGetError"), 77)
@@ -81,6 +83,8 @@ def gl_checks(lib, call, check):
     found = dlsym(b"glGetStringi"), call("eglGetProcAddress", C.c_char_p(b"glGetStringi"))
     check("dlsym and eglGetProcAddress find its stub", found, (lib.missing_stub(b"glGetStringi"),) * 2)
     check("and none for a function it lacks", (dlsym(b"glNoSuchThing"), call("eglGetProcAddress", C.c_char_p(b"glNoSuchThing"))), (None, 0))
+    check("which is an answer, not an EGL error", call("eglGetError"), 0x3000)
+    check("dlsym finds eglGetProcAddress too", dlsym(b"eglGetProcAddress"), lib.missing_stub(b"eglGetProcAddress"))
     check("nor a native EGL function", call("eglGetProcAddress", C.c_char_p(b"eglCreateImageKHR")), 0)
     other = []
     thread = threading.Thread(target=lambda: other.append(call("glGetError")))
