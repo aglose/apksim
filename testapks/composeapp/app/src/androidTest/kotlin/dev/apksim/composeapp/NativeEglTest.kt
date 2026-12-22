@@ -147,6 +147,9 @@ class NativeEglTest {
     val unseen = SurfaceTexture(false).apply { setDefaultBufferSize(64, 64) }
     val renderer = EglFixture.start(Surface(unseen))
     assertTrue("the render thread did not start", renderer != 0L)
+    val deadline = SystemClock.elapsedRealtime() + 20_000
+    while (EglFixture.frames(renderer) == 0 && SystemClock.elapsedRealtime() < deadline) Thread.sleep(5)
+    assertTrue("the render thread drew nothing", EglFixture.frames(renderer) > 0)
     val pictures = mutableListOf<Bitmap>()
     val java = FutureTask {
       val version = IntArray(2)

@@ -71,7 +71,7 @@ public final class EglWindow {
     EglWindow w = new EglWindow(texture, display, config, noAlpha, handle, size);
     w.makePixels(handle);
     EglWindow gone = WINDOWS.put(handle, w);
-    if (gone != null) gone.free();  // its display ended with native code's eglTerminate, and its address is this one's now
+    if (gone != null) gone.free();  // closed with its display by now, unless that call failed or came between: its address is this one's
   }
 
   /** The pbuffer that surface [handle] stands for now: itself unless it is a window that was resized. */
