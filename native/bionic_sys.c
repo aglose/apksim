@@ -307,7 +307,7 @@ static int s_msync(void *p, size_t n, int flags) {
 // ioctl(TCGETS) answers (bionic.c). macOS's termios is 72 bytes, Linux's 36.
 static int s_no_terminal(int fd) { return fcntl(fd, F_GETFD) < 0 ? result(-1) : fail(ENOTTY); }
 
-// ---------------------------------------------------------------- signals (the rest is in bionic_common.c)
+// ---------------------------------------------------------------- signals (the rest is in bionic_signals.c)
 // A library's alternate signal stack is for its own handlers, which run for a fault in Go code alone (rawsyscalls.c). The thread's stays the one apksim gave
 // it, for the JVM's (issue 876); what the library set is what it reads back.
 typedef struct { void *sp; int32_t flags; size_t size; } AStack;

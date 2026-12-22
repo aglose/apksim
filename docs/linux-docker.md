@@ -138,7 +138,7 @@ itself needs nothing for it: the APK and the data go from the server to the visi
 
 Native libraries go through `native/elfloader.c` (shared with macOS, `#ifdef`s for x86_64 relocations and
 TLS), `native/linux/bionic_linux.c` (bionic→glibc: only what differs, since both use the Linux kernel ABI and
-the same calling convention), `native/bionic_common.c`, `native/bionic_libc.c` and `native/bionic_wchar.c` (shared with
+the same calling convention), `native/bionic_common.c`, `native/bionic_signals.c`, `native/bionic_libc.c` and `native/bionic_wchar.c` (shared with
 macOS: `dlopen`, signals, stubs of missing imports, functions with other numbers or structs, UTF-8 and locales) and `native/linux/jnibridge_linux.c` (no varargs translation needed). A function none of
 them has is taken from glibc only if `scripts/native-census.tsv` says it behaves as Android's; any other is a missing
 import (`docs/internals/native.md` "The native census"). On arm64, Android

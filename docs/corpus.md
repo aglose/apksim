@@ -45,7 +45,7 @@ after a complete launch collection.
    calls.
 3. **Missing native imports**: for the arm64 libraries, symbols no library of the APK defines (`so-imports.py`'s reader;
    weak ones are left out, as the loader leaves them null), no table of the shim answers (whatever `bionic_lookup` asks,
-   read by following it: `native/bionic_common.c`, `bionic_libc.c`, `bionic_wchar.c`, `jnigraphics.c`, `assets.c` and `alooper.c` on both,
+   read by following it: `native/bionic_common.c`, `bionic_signals.c`, `bionic_libc.c`, `bionic_wchar.c`, `jnigraphics.c`, `assets.c`, `alooper.c` and `sharedmem.c` on both,
    with `bionic.c`, `bionic_sys.c`, `bionic_net.c` and `bionic_events.c` on the Mac and `native/linux/bionic_linux.c` on
    Linux) and the loader does not take it from the host (it takes only the
    `host-same` rows of `scripts/native-census.tsv`, whatever else the host exports: internals/native.md "The native census").

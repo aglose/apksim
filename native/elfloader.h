@@ -117,6 +117,11 @@ void *common_lookup(const char *name);
 void bionic_set_errno(int host);       // errno, and the copy Android code reads (macOS)
 int bionic_keeps_output(int oldfd, int newfd);  // dup2 over 1 or 2, which are apksim's here
 void *wchar_lookup(const char *name);  // bionic_wchar.c
+void *signals_lookup(const char *name);  // bionic_signals.c, as are these: for pthread_create, whose thread has its maker's mask
+void *signals_new_thread(void);          // its state; holds a lock until
+void signals_made(void *state, pthread_t id, int failed);
+void signals_begin(void *state);         // on the thread
+int signal_syscall(long n, long a, long b, long c, long d, long *answer);  // 1: one of its system calls; minus the host's errno
 locale_t bionic_locale(void);          // Android's: Unicode characters, all else as in "C"
 void *libc_lookup(const char *name);   // bionic_libc.c
 extern char bionic_sF[];               // bionic's __sF, and the host's FILE for a place in it

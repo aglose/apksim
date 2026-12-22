@@ -527,6 +527,8 @@ static long unsupported(long n) {
 
 // A system call by arm64 Linux's number, for a library's own `svc` and for bionic's syscall().
 long linux_syscall(long n, long a, long b, long c, long d, long e, long f) {
+  long answer;
+  if (signal_syscall(n, a, b, c, d, &answer)) return answer < 0 ? failed() : answer;
   switch (n) {
     case 98: return futex((uint32_t *)a, (int)b, (uint32_t)c, (const struct timespec *)d);
     case 17: {  // getcwd: the length, not the pointer

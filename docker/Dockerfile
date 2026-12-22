@@ -49,7 +49,7 @@ COPY native native
 # Natives: the ELF loader and bionic shim (the window, Metal and VideoToolbox parts are macOS-only).
 RUN mkdir -p /opt/apksim/work/runtime/icu && \
     gcc -O2 -shared -fPIC -D_GNU_SOURCE -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
-      -o /opt/apksim/work/runtime/libelfloader.so native/elfloader.c native/linux/bionic_linux.c native/bionic_common.c native/bionic_libc.c native/bionic_wchar.c native/linux/jnibridge_linux.c native/jnigraphics.c native/assets.c native/alooper.c native/atrace.c native/sharedmem.c native/crashnotes.c native/rawsyscalls.c -ldl -lm -lpthread && \
+      -o /opt/apksim/work/runtime/libelfloader.so native/elfloader.c native/linux/bionic_linux.c native/bionic_common.c native/bionic_signals.c native/bionic_libc.c native/bionic_wchar.c native/linux/jnibridge_linux.c native/jnigraphics.c native/assets.c native/alooper.c native/atrace.c native/sharedmem.c native/crashnotes.c native/rawsyscalls.c -ldl -lm -lpthread && \
     # A thread's slot for libraries that use the thread pointer themselves (Go's), opened by libelfloader.so on arm64.
     gcc -O2 -Wall -shared -fPIC -o /opt/apksim/work/runtime/librawslot.so native/linux/rawslot.c && \
     # Unused heap pages given back while idle (HeapTrim.java).

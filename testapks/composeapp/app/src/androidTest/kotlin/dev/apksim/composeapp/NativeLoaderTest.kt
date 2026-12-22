@@ -677,6 +677,44 @@ class NativeLoaderTest {
     }
   }
 
+  // Signal masks, and signals a thread blocks, sends to itself and takes (issue 1174): the shim's own, not the host's.
+  // Before, a blocked signal ended the process.
+  @Test fun signalMasksAreKeptByThread() = assertEquals("ok", libc("signalMasks"))
+
+  @Test fun aBlockedSignalWaitsUntilItIsTaken() = assertEquals("ok", libc("signalQueue"))
+
+  @Test fun signalfdReadsBlockedSignals() = assertEquals("ok", libc("signalfd"))
+
+  // On a device the process's other threads block none of these, and one of them would take the signal.
+  @Test fun aSignalToTheProcessWaitsForItsSender() {
+    assumeTrue(System.getProperties().stringPropertyNames().any { it.startsWith("apksim.") })
+    assertEquals("ok", libc("processSignals"))
+  }
+
+  // A thread whose library has blocked everything still runs Java: the JVM's own signals (a null pointer is a SIGSEGV
+  // it catches, a thread is asked for its stack) are not what the library blocked.
+  @Test fun javaRunsOnAThreadThatBlocksEverySignal() {
+    assertEquals("ok", libc("blockAll"))
+    try {
+      val nothing: java.util.concurrent.atomic.AtomicReference<Collection<String>?> = java.util.concurrent.atomic.AtomicReference(null)
+      repeat(20_000) {
+        try {
+          java.util.ArrayList(nothing.get())
+          throw AssertionError("a list of null")
+        } catch (e: NullPointerException) {
+          // expected
+        }
+      }
+      Runtime.getRuntime().gc()
+      val me = Thread.currentThread()
+      var stack: Array<StackTraceElement>? = null
+      Thread { stack = me.stackTrace }.apply { start(); join() }
+      assertTrue("no stack of this thread", stack!!.any { it.methodName == "javaRunsOnAThreadThatBlocksEverySignal" })
+    } finally {
+      assertEquals("ok", libc("unblockAll"))
+    }
+  }
+
   // Overloaded natives bound by their long JNI names, one naming a nested class (LoaderFixture$Callback, spelled
   // _00024 in the symbol): the binder compared against an unescaped '$' and left it unbound (issue 813).
   @Test fun overloadedNativesWithANestedClassInTheSignatureAreBound() {

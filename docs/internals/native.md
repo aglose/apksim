@@ -221,7 +221,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   A duplicate of an epoll descriptor (`dup`, `dup2`, `dup3`, `fcntl` F_DUPFD) is the same instance (`events_duplicated`): Rust's tokio
   registers through one, and its runtime could not be made. Not done: an eventfd or watched fd `dup`ed (the copy is a plain
   socket, and epoll does not follow it), EPOLLPRI, EPOLLEXCLUSIVE and EPOLLWAKEUP (ignored), the signal mask of
-  `epoll_pwait` (the JVM's), EPOLLHUP for an fd registered without EPOLLIN. `loaderfixture.c` `pipe2`,
+  `epoll_pwait` (not looked at, as `ppoll`'s), EPOLLHUP for an fd registered without EPOLLIN. `loaderfixture.c` `pipe2`,
   `eventfd`, `epoll`, `closebadfd` / `NativeLoaderTest.pipe2TakesLinuxFlags`, `eventfdCountsLikeLinux`, `epollLevelEdgeAndOneShot`,
   `closeOfANegativeDescriptorWritesNothing`; `libcfixture.c` `asyncRuntime` / `anAsyncRuntimesPollerAndWakersAreBuilt`.
 - `bionic_inotify.c` (Mac only; Linux has glibc's): `inotify_init`/`init1`/`add_watch`/`rm_watch`, which Dart's `Directory.watch` and other file watchers use. The
@@ -384,9 +384,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `kill`, `raise` and `pthread_kill` translate signal numbers (SIGUSR1 was SIGBUS); one the app has a handler for is
   dropped, since handlers are never installed (but SIGSEGV's and SIGBUS's in a library like Go's, below), unless it is a fatal one. `tgkill` does the same on Linux; on the Mac,
   which has no thread for a Linux tid, it checks the number and sends nothing, so a library that ends the process this
-  way runs on. `sigaltstack` keeps what the library sets and
-  changes nothing: the thread's stack is the JVM's (issue 876). Not done: `sigwait` (refused: the census), and
-  `android.system.Os.uname()` (null: no shadow).
+  way runs on. Blocked signals are "Signals", below. `sigaltstack` keeps what the library sets and
+  changes nothing: the thread's stack is the JVM's (issue 876). Not done: `android.system.Os.uname()` (null: no shadow).
 - Variadic functions on the Mac: every one the NDK declares, and every one taking a `va_list`, has an entry in
   `bionic.c` (`dprintf`, `asprintf`, the wide printf and scanf families, `err.h`, `execl*`, zlib's `gzprintf`, the log
   buffers), else it would be libSystem's, which reads its arguments from the stack. `scripts/native-census.py`
@@ -430,7 +429,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     call), and ancillary data is dropped on sending, as `sendmsg` does.
   - `__libc_current_sigrtmin` and `sigrtmax` (`SIGRTMIN`: Sentry's NDK library): 42 and 64, both hosts. Bionic keeps 32 to 41
     (the NDK 29's libc.a, API 36; 41 is the first in NDK 27's); glibc's own answers 34. Such a signal is like any other here: a handler is remembered and never
-    run, sending one that has a handler does nothing (0), and without one is EINVAL on the Mac, where a device ends the
+    run, sending one that has a handler and is not blocked does nothing (0), and without one is EINVAL on the Mac, where a device ends the
     process. So a library that asks another thread for its stack by signal waits until it gives up.
   - The twelve `xattr` calls (Mac; raw 5 to 16 too): macOS's have more arguments and other flags, so they were refused. What
     an app may on a device: `user.` names on files and folders; `trusted.`, `security.` and names without a namespace fail as the
@@ -494,6 +493,37 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   - Tests: `sharedfixture.c` / `NativeLoaderTest.sharedMemoryIsAndroids`, `sharedMemoryGoesBetweenJavaAndNativeCode`, both also in beam's sandbox
     (`native-loader-check.sh`). The rules are from
     AOSP's sources (android16-release's sharedmem.cpp, the kernel's ashmem.c), not compared with a device.
+- `bionic_signals.c` (Mac and Linux), "Signals" (issue 1174): masks, pending signals, `sigqueue`, `pthread_sigqueue`, `sigtimedwait`,
+  `sigwaitinfo`, `sigwait`, `sigpending` and `signalfd` (and their 64 forms). Before, a mask that was set read back as empty, a
+  blocked signal ended the process and the rest were missing imports. All of it is kept beside the host's signals, which are HotSpot's: no
+  handler is installed, no mask of the host's changes and none of its signals is waited for (`native-stubs-check.py` compares the
+  host's mask before and after). So a thread that blocks everything still stops at safepoints and reports a crash.
+  - *Masks* are each thread's own. A thread starts with its maker's (`pthread_create`, a shim on x86_64 Linux too now) or, made by
+    Java or first seen here, with what ART blocks: SIGPIPE, SIGQUIT and SIGUSR1. SIGKILL, SIGSTOP and bionic's 32 to 41 are never in one.
+  - *To a thread* (`raise`, `pthread_kill`, `tgkill`, `pthread_sigqueue`): blocked or waited for there, the signal is pending on
+    it; else what it was before (above). On the Mac `tgkill` finds a thread only once it has used one of these calls or was made by
+    `pthread_create`. A signal that ART's mask blocks, for a thread not known here, is lost.
+  - *To the process* (`kill`, `sigqueue` with its own pid): a thread that waits for it gets it. Else SIGQUIT and those that end
+    the process (SIGABRT, SIGSEGV, SIGTERM...) go to the host as before, also when the sender blocks them: another thread takes them on a device.
+    Any other that the sender blocks is pending until it takes or unblocks it; on a device one of ART's
+    threads, which block none, would take it at once. SIGUSR1 does nothing (ART collects garbage).
+  - A standard signal is pending once, real-time ones queue with their values (8192 in all, then EAGAIN), the lowest number first.
+    Unblocked, one is dropped if it has a handler, as no handler ever runs, and else meets its default action.
+  - `signalfd` is a pipe that a blocked signal of its set is written into, so `read`, `poll`, `epoll` and `ALooper_addFd` need nothing
+    new. What is unread there still counts as pending (the size of the pipe's content, which its writing end can tell). Each record is known by the queue it came from (a thread's or
+    the process's), so a standard signal is pending once in each. A thread that waits comes before a descriptor. Closed descriptors are
+    found, and the records that were read counted, whenever a signal is written or one of these calls asks. Different from Linux: any
+    thread reads any thread's signals from it; of two descriptors for one signal only the newest gets it; `sigtimedwait` cannot take back what is in it, and
+    closing it loses that; with 512 signals unread the next ones are written only when another signal comes or a `sigtimedwait` ends; and a `read` of less than 128 bytes
+    takes part of a record where Linux says EINVAL.
+  - System calls: the Mac's `syscall()` and raw `svc` go here too (74, 137, 138, 240 besides those of before). On Linux
+    `syscall()` is a shim for these alone, which keeps a library's `rt_sigprocmask` from the JVM's thread; a raw `svc` (Go's) is still the kernel's
+    there, and does change the host's mask. A `how` there is none of, by which libunwind asks whether memory can be read, is answered as before.
+  - Not done: handlers do not run; a signal from outside (the kernel's SIGCHLD, a timer's, another process's) is never seen; the masks of `ppoll`,
+    `pselect` and `epoll_pwait` (on Linux the kernel's, for the length of the call); EINTR; `sigsuspend` (it returns after a handler, so it is refused, on Linux too now) and
+    the old BSD calls (`sigblock`, `sigpause`...); `killpg`.
+  - Tests: `signalfixture.c` / `NativeLoaderTest.signalMasksAreKeptByThread`, `aBlockedSignalWaitsUntilItIsTaken`, `signalfdReadsBlockedSignals`,
+    `aSignalToTheProcessWaitsForItsSender`, `javaRunsOnAThreadThatBlocksEverySignal`. Written from the kernel's and ART's sources, not compared with a device.
 
 ## Libraries that make their own system calls
 

@@ -19,7 +19,8 @@ object LoaderFixture {
   /**
    * Bionic calls whose structs, constants or calling convention differ from the host's, in [dir] (a writable folder):
    * uname, statfs, times, termios, sigaltstack, rlimits, multibyte, files, signals, variadics, wideText, dlopen, numbers, locale, glob, text,
-   * transfers, processors, kernelFiles, ownMemory, walk, sharedMemory; `unimplemented`
+   * transfers, processors, kernelFiles, ownMemory, walk, sharedMemory, signalMasks, signalQueue,
+   * signalfd, processSignals; `blockAll` and `unblockAll` change the calling thread's signal mask; `unimplemented`
    * says "none" when dlopen finds none of the system libraries apksim has nothing of.
    */
   external fun checkLibc(name: String, dir: String): String

@@ -619,6 +619,12 @@ const char *check_own_memory(void);
 const char *check_walk(const char *dir);
 // sharedfixture.c
 const char *check_shared_memory(void);
+// signalfixture.c
+const char *check_signal_masks(void);
+const char *check_signal_queue(void);
+const char *check_signalfd(void);
+const char *check_process_signals(void);
+const char *check_block_all(int block);
 
 JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_checkLibc(JNIEnv *env, jobject self, jstring jname, jstring jdir) {
   (void)self;
@@ -652,6 +658,12 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_checkLibc(JNI
                   : !strcmp(name, "ownMemory")    ? check_own_memory()
                   : !strcmp(name, "walk")         ? check_walk(dir)
                   : !strcmp(name, "sharedMemory") ? check_shared_memory()
+                  : !strcmp(name, "signalMasks")  ? check_signal_masks()
+                  : !strcmp(name, "signalQueue")  ? check_signal_queue()
+                  : !strcmp(name, "signalfd")     ? check_signalfd()
+                  : !strcmp(name, "processSignals") ? check_process_signals()
+                  : !strcmp(name, "blockAll")     ? check_block_all(1)
+                  : !strcmp(name, "unblockAll")   ? check_block_all(0)
                   : !strcmp(name, "dlopen")       ? check_dlopen(dir)
                   : !strcmp(name, "unimplemented") ? probe_unimplemented()
                   : !strcmp(name, "deviceFiles")  ? check_device_files()

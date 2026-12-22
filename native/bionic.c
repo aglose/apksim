@@ -995,12 +995,13 @@ static int is_detached(pthread_t t) {
 static void thread_exiting(void *unused) { set_detached(pthread_self(), 0); }
 static void make_exit_key(void) { pthread_key_create(&exit_key, thread_exiting); }
 
-typedef struct { void *(*fn)(void *); void *arg; } ThreadStart;
+typedef struct { void *(*fn)(void *); void *arg, *signals; } ThreadStart;
 void jt_alt_install(void);  // jnibridge.c: an alternate signal stack, so a stack overflow is reported (issue 876)
 static void *thread_start(void *p) {
   ThreadStart s = *(ThreadStart *)p;
   free(p);
   jt_alt_install();
+  signals_begin(s.signals);
   pthread_setspecific(exit_key, (void *)1);  // so thread_exiting runs
   return s.fn(s.arg);
 }
@@ -1043,9 +1044,11 @@ static int s_pthread_create(pthread_t *t, const AAttr *a, void *(*fn)(void *), v
   int detach = a && a->detach;
   if (detach) pthread_attr_setdetachstate(&h, PTHREAD_CREATE_DETACHED);
   ThreadStart *s = malloc(sizeof *s);
-  *s = (ThreadStart){fn, arg};
   pthread_mutex_lock(&detached_lock);
+  void *signals = signals_new_thread();
+  *s = (ThreadStart){fn, arg, signals};
   int r = pthread_create(t, &h, thread_start, s);
+  signals_made(signals, r ? NULL : *t, r);
   if (r) free(s);
   else set_detached_locked(*t, detach);
   pthread_mutex_unlock(&detached_lock);

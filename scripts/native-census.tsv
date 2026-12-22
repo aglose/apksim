@@ -2092,7 +2092,7 @@ jn	m	host-same	host-same
 jnf	m	missing	host-same
 jrand48	c	host-same	host-same
 kill	c	shim	shim
-killpg	c	host-differs	host-differs	mac: SIGBUS 7/10, SIGCHLD 17/20, SIGCONT 18/19, SIGIO 29/23 and 6 more	signals and their masks are the JVM's: the shim only remembers what an app sets, this would change it or meet the default action
+killpg	c	host-differs	host-differs	mac: SIGBUS 7/10, SIGCHLD 17/20, SIGCONT 18/19, SIGIO 29/23 and 6 more	signals and their masks are the JVM's: the shim keeps an app's apart (bionic_signals.c), this would change the JVM's or meet the default action
 klogctl	c	missing	host-same
 labs	c	host-same	host-same
 lchown	c	host-same	host-same
@@ -2402,7 +2402,7 @@ pthread_condattr_getpshared	c	host-differs	host-same	mac: int (long const*, int*
 pthread_condattr_init	c	shim	host-same	arm64: int (long*) against int (pthread_condattr_t*) noexcept; x86_64: int (long*) against int (pthread_condattr_t*) noexcept	glibc's attribute is no larger than bionic's, and only glibc's functions read it
 pthread_condattr_setclock	c	shim	host-same	arm64: int (long*, int) against int (pthread_condattr_t*, int) noexcept; x86_64: int (long*, int) against int (pthread_condattr_t*, int) noexcept	glibc's attribute is no larger than bionic's, and only glibc's functions read it
 pthread_condattr_setpshared	c	host-differs	host-same	mac: int (long*, int) against int (_opaque_pthread_condattr_t*, int), PTHREAD_PROCESS_PRIVATE 0/2; arm64: int (long*, int) against int (pthread_condattr_t*, int) noexcept; x86_64: int (long*, int) against int (pthread_condattr_t*, int) noexcept	Mac: the attribute is 8 bytes there; macOS's is larger, checks a mark of its own, and has other PTHREAD_PROCESS_* numbers; Linux: glibc's attribute is no larger than bionic's, and only glibc's functions read it
-pthread_create	c	shim	shim/host-same	x86_64: pthread_attr_t.flags (4 bytes at 0 against __size, 56 at 0)	glibc's object is as large as bionic's, and only glibc's functions read it
+pthread_create	c	shim	shim
 pthread_detach	c	shim	host-same
 pthread_equal	c	host-same	host-same	mac: int (long, long) against int (_opaque_pthread_t*, _opaque_pthread_t*)	Mac: pthread_t is a pointer here, and opaque
 pthread_exit	c	host-same	host-same
@@ -2459,7 +2459,7 @@ pthread_setschedprio	c	missing	host-same
 pthread_setspecific	c	shim	host-same
 pthread_sigmask	c	shim	shim
 pthread_sigmask64	c	shim	shim
-pthread_sigqueue	c	missing	host-differs		signals and their masks are the JVM's: the shim only remembers what an app sets, this would change it or meet the default action
+pthread_sigqueue	c	shim	shim
 pthread_spin_destroy	c	missing	host-same	arm64: int (pthread_spinlock_t*) against int (int volatile*) noexcept; x86_64: int (pthread_spinlock_t*) against int (int volatile*) noexcept	one int in glibc, and only its functions read it
 pthread_spin_init	c	missing	host-same	arm64: int (pthread_spinlock_t*, int) against int (int volatile*, int) noexcept; x86_64: int (pthread_spinlock_t*, int) against int (int volatile*, int) noexcept	one int in glibc, and only its functions read it
 pthread_spin_lock	c	missing	host-same	arm64: int (pthread_spinlock_t*) against int (int volatile*) noexcept; x86_64: int (pthread_spinlock_t*) against int (int volatile*) noexcept	one int in glibc, and only its functions read it
@@ -2638,44 +2638,44 @@ sigaction64	c	shim	shim
 sigaddset	c	shim	shim
 sigaddset64	c	shim	shim
 sigaltstack	c	shim	host-same
-sigblock	c	host-differs	host-differs	mac: not in the NDK's headers; arm64: not in the NDK's headers; x86_64: not in the NDK's headers	signals and their masks are the JVM's: the shim only remembers what an app sets, this would change it or meet the default action
+sigblock	c	host-differs	host-differs	mac: not in the NDK's headers; arm64: not in the NDK's headers; x86_64: not in the NDK's headers	signals and their masks are the JVM's: the shim keeps an app's apart (bionic_signals.c), this would change the JVM's or meet the default action
 sigdelset	c	shim	shim
 sigdelset64	c	shim	shim
 sigemptyset	c	shim	shim
 sigemptyset64	c	shim	shim
 sigfillset	c	shim	shim
 sigfillset64	c	shim	shim
-sighold	c	host-differs	host-differs	mac: SIGBUS 7/10, SIGCHLD 17/20, SIGCONT 18/19, SIGIO 29/23 and 6 more	signals and their masks are the JVM's: the shim only remembers what an app sets, this would change it or meet the default action
-sigignore	c	host-differs	host-differs	mac: SIGBUS 7/10, SIGCHLD 17/20, SIGCONT 18/19, SIGIO 29/23 and 6 more	signals and their masks are the JVM's: the shim only remembers what an app sets, this would change it or meet the default action
-siginterrupt	c	host-differs	host-differs	mac: SIGBUS 7/10, SIGCHLD 17/20, SIGCONT 18/19, SIGIO 29/23 and 6 more	signals and their masks are the JVM's: the shim only remembers what an app sets, this would change it or meet the default action
+sighold	c	host-differs	host-differs	mac: SIGBUS 7/10, SIGCHLD 17/20, SIGCONT 18/19, SIGIO 29/23 and 6 more	signals and their masks are the JVM's: the shim keeps an app's apart (bionic_signals.c), this would change the JVM's or meet the default action
+sigignore	c	host-differs	host-differs	mac: SIGBUS 7/10, SIGCHLD 17/20, SIGCONT 18/19, SIGIO 29/23 and 6 more	signals and their masks are the JVM's: the shim keeps an app's apart (bionic_signals.c), this would change the JVM's or meet the default action
+siginterrupt	c	host-differs	host-differs	mac: SIGBUS 7/10, SIGCHLD 17/20, SIGCONT 18/19, SIGIO 29/23 and 6 more	signals and their masks are the JVM's: the shim keeps an app's apart (bionic_signals.c), this would change the JVM's or meet the default action
 sigismember	c	shim	shim
 sigismember64	c	shim	shim
 siglongjmp	c	host-same	shim	mac: void (long*, int) against void (int*, int)	macOS's jmp_buf is smaller (192 bytes) than the app's 256
 signal	c	shim	shim
-signalfd	c	missing	host-same	arm64: sigset_t is 8 bytes against 128; x86_64: int (int, unsigned long const*, int) against int (int, __sigset_t const*, int) noexcept	glibc hands the kernel 8 bytes of its sigset_t, the size of bionic's
-signalfd64	c	missing	missing
+signalfd	c	shim	shim
+signalfd64	c	shim	shim
 signgam	m	host-same	host-same
 significand	m	missing	host-same
 significandf	m	missing	host-same
 significandl	m	missing	host-same/host-differs	x86_64: __float128 (__float128) against long double (long double) noexcept	x86_64 Linux: Android's long double is IEEE quad; glibc's is the x87's
-sigpause	c	host-differs	host-differs	mac: SIGBUS 7/10, SIGCHLD 17/20, SIGCONT 18/19, SIGIO 29/23 and 6 more	signals and their masks are the JVM's: the shim only remembers what an app sets, this would change it or meet the default action
+sigpause	c	host-differs	host-differs	mac: SIGBUS 7/10, SIGCHLD 17/20, SIGCONT 18/19, SIGIO 29/23 and 6 more	signals and their masks are the JVM's: the shim keeps an app's apart (bionic_signals.c), this would change the JVM's or meet the default action
 sigpending	c	shim	shim
-sigpending64	c	missing	missing
+sigpending64	c	shim	shim
 sigprocmask	c	shim	shim
 sigprocmask64	c	shim	shim
-sigqueue	c	missing	host-differs		signals and their masks are the JVM's: the shim only remembers what an app sets, this would change it or meet the default action
-sigrelse	c	host-differs	host-differs	mac: SIGBUS 7/10, SIGCHLD 17/20, SIGCONT 18/19, SIGIO 29/23 and 6 more	signals and their masks are the JVM's: the shim only remembers what an app sets, this would change it or meet the default action
-sigset	c	host-differs	host-differs	mac: SIGBUS 7/10, SIGCHLD 17/20, SIGCONT 18/19, SIGIO 29/23 and 6 more	signals and their masks are the JVM's: the shim only remembers what an app sets, this would change it or meet the default action
+sigqueue	c	shim	shim
+sigrelse	c	host-differs	host-differs	mac: SIGBUS 7/10, SIGCHLD 17/20, SIGCONT 18/19, SIGIO 29/23 and 6 more	signals and their masks are the JVM's: the shim keeps an app's apart (bionic_signals.c), this would change the JVM's or meet the default action
+sigset	c	host-differs	host-differs	mac: SIGBUS 7/10, SIGCHLD 17/20, SIGCONT 18/19, SIGIO 29/23 and 6 more	signals and their masks are the JVM's: the shim keeps an app's apart (bionic_signals.c), this would change the JVM's or meet the default action
 sigsetjmp	c	host-same	shim	mac: int (long*, int) against int (int*, int), SIGBUS 7/10, SIGCHLD 17/20, SIGCONT 18/19, SIGIO 29/23 and 6 more	macOS's jmp_buf is smaller (192 bytes) than the app's 256
-sigsetmask	c	host-differs	host-differs	mac: not in the NDK's headers, SIGBUS 7/10, SIGCHLD 17/20, SIGCONT 18/19, SIGIO 29/23 and 6 more; arm64: not in the NDK's headers; x86_64: not in the NDK's headers	signals and their masks are the JVM's: the shim only remembers what an app sets, this would change it or meet the default action
-sigsuspend	c	host-differs	host-same	mac: int (sigset_t const*) against int (unsigned int const*); arm64: sigset_t is 8 bytes against 128; x86_64: int (unsigned long const*) against int (__sigset_t const*)	Mac: Linux numbers signals another way, and sigset_t is 8 bytes there and 4 here; Linux: glibc hands the kernel 8 bytes of its sigset_t, the size of bionic's
+sigsetmask	c	host-differs	host-differs	mac: not in the NDK's headers, SIGBUS 7/10, SIGCHLD 17/20, SIGCONT 18/19, SIGIO 29/23 and 6 more; arm64: not in the NDK's headers; x86_64: not in the NDK's headers	signals and their masks are the JVM's: the shim keeps an app's apart (bionic_signals.c), this would change the JVM's or meet the default action
+sigsuspend	c	host-differs	host-differs	mac: int (sigset_t const*) against int (unsigned int const*); arm64: sigset_t is 8 bytes against 128; x86_64: int (unsigned long const*) against int (__sigset_t const*)	signals and their masks are the JVM's: the shim keeps an app's apart (bionic_signals.c), this would change the JVM's or meet the default action; no handler ever runs, so it would never return
 sigsuspend64	c	missing	missing
-sigtimedwait	c	missing	host-same	arm64: sigset_t is 8 bytes against 128; x86_64: int (unsigned long const*, siginfo*, timespec const*) against int (__sigset_t const*, siginfo_t*, timespec const*)	glibc hands the kernel 8 bytes of its sigset_t, the size of bionic's
-sigtimedwait64	c	missing	missing
-sigwait	c	host-differs	host-same	mac: int (sigset_t const*, int*) against int (unsigned int const*, int*), SIGBUS 7/10, SIGCHLD 17/20, SIGCONT 18/19, SIGIO 29/23 and 6 more; arm64: sigset_t is 8 bytes against 128; x86_64: int (unsigned long const*, int*) against int (__sigset_t const*, int*)	Mac: Linux numbers signals another way, and sigset_t is 8 bytes there and 4 here; Linux: glibc hands the kernel 8 bytes of its sigset_t, the size of bionic's
-sigwait64	c	missing	missing
-sigwaitinfo	c	missing	host-same	arm64: sigset_t is 8 bytes against 128; x86_64: int (unsigned long const*, siginfo*) against int (__sigset_t const*, siginfo_t*)	glibc hands the kernel 8 bytes of its sigset_t, the size of bionic's
-sigwaitinfo64	c	missing	missing
+sigtimedwait	c	shim	shim
+sigtimedwait64	c	shim	shim
+sigwait	c	shim	shim
+sigwait64	c	shim	shim
+sigwaitinfo	c	shim	shim
+sigwaitinfo64	c	shim	shim
 sin	m	host-same	host-same
 sincos	m	shim	host-same
 sincosf	m	shim	host-same
@@ -2778,7 +2778,7 @@ sync_file_range	c	missing	host-same
 syncfs	c	missing	host-same
 sys_siglist	c	shim	shim
 sys_signame	c	shim	shim
-syscall	c	shim	host-same
+syscall	c	shim	shim
 sysconf	c	shim	shim
 sysinfo	c	missing	host-same
 syslog	c	shim	shim
