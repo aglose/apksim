@@ -637,8 +637,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     pictures than it must, tests that follow the real clock miss their deadlines, `serve`'s drags see 4 video frames,
     and the test app's shader, drawn on the CPU, gives `share-check.py` 1 frame a second beside four other sessions
     instead of 7: each happened while the legs were packed.
-  - A recording's steps wait for `settle` and then 0.4 s, not for a time that is enough on an idle machine (`still` in
-    `replay-check.py`): a replay is compared with the last frame recorded before each step. The sign-in's 0.6 s after
+  - A recording's steps wait for `settle` and then for a second one (`settle 10000 400 600`: the recorder draws a frame it
+    skipped again 200 ms later), not for a time that is enough on an idle machine (`still` in `replay-check.py`): a replay is compared with the last frame recorded before each step. The sign-in's 0.6 s after
     each tap kept a text field's label half way through its animation when five lanes shared an arm64 runner, and every
     replay of it "diverged at point 4" by the same pixels. With the recording held to 0.6 of a core (`docker update
     --cpus`) the old waits fail each time, the new ones leave no pixel, nor at 0.35.
