@@ -991,7 +991,8 @@ Mac" has the rules: when the card shows, what it says, the switches):
   beam is offered and no agent answered, 20 s into a session on the server, or at once when "On this Mac" finds no
   agent. Not with `?install=0`, embedded, on an Intel Mac (`userAgentData`'s architecture, where the browser says it),
   or for 14 days after "Not now".
-- **No prompt, no probe until asked**: the page reaches the agent's port only after a click, as before. With the
+- **No prompt, no probe until asked**: the page reaches the agent's port only after a click, as before (on a page at localhost,
+  also on load where this browser last ran on this Mac). With the
   `loopback-network` permission already given, it also checks once when the tab gets the focus back (from Terminal).
 - **Waiting for the install**: Continue asks the agent and, with none, asks again every 3 s (15 minutes at most), only
   while the browser's permission is granted (each request while its prompt is unanswered would show it again). The
@@ -1117,11 +1118,19 @@ copied. It runs on the Mac before, during and after; only where it is shown chan
 - **What stays**: the app, its data, its screen (the link in a page's address, `open=`, waits beside Open), the device (a
   browser set to "Fill the page" shows it in the size it has until Fill is chosen again, or the page reloaded), and that it is kept when it ends ("Keep on this Mac" stays on; `keep off` works again). What
   starts afresh for the new tab: the stream (its own codec, a keyframe first), the network inspector's list, sound.
+- **A page at localhost** (serve on this Mac, or reached through a tunnel or a sign-in proxy): Chrome never asks such a page for
+  `loopback-network` and reports `prompt` for good, so the page looks for the agent on load where this browser ran on
+  this Mac before (its remembered "On this Mac"). It looked only when the permission was `granted` until 2026-12-22, and such a
+  page, opened again, started a second copy on the server; found on a hosted serve behind `gcloud run services proxy`.
+  On such a page the remembered choice now counts on load as it does on any site with the permission: with nothing in the window the app
+  starts on this Mac, after the agent's dialog where the site is not trusted. The choice and the trust belong to
+  `http://localhost:PORT`, whatever is served there: "Always Allow" for one service holds for the next one on that port.
 - **Checked**: `scripts/beam-check.py APK --only attach` (the protocol: the list, both sites, the dialog, the grant
   used once, a tab that leaves before it showed a frame, a second tab, the same process and screen, H.264 and JPEG, an app that
-  restarted itself in the window, one that crashes once it is back, the window's visibility at each step; the dialog is answered by a stand-in, so its own
-  text has not been seen on screen) and
-  `scripts/beam-attach-page-check.py` (the page itself, in headless Chrome).
+  restarted itself in the window, one that crashes once it is back, the window's visibility at each step; the dialog is answered by a stand-in) and
+  `scripts/beam-attach-page-check.py` (the page itself, in headless Chrome). By hand on a hosted serve (2026-12-22): in
+  Chrome through a sign-in proxy at localhost, with the dialog itself unanswered (the app stays in its window) and allowed (nothing
+  saved, the app's state kept), and over https in headless Chrome with the permission given. Chrome's own prompt for it was not seen.
 - **Measured** (the test app, M-series Mac, busy): from the socket's upgrade to the first frame 18-31 ms in JPEG and
   47-98 ms in H.264, the grant under 10 ms; 1.6 and 1.9 s in two runs for the first H.264
   encoder of a session that began in JPEG.

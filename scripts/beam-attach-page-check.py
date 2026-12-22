@@ -10,7 +10,8 @@ button then says so and `Stop` ends it. Out and back without leaving the tab. St
 runs on and the page offers it again; Start starts another beside it, and the card lists the first; a refusal leaves the
 tab's own session running. A browser that cannot decode the video after all gets the same app in JPEG. A page opened with
 a link, or that fills its page, leaves the app as it is; a socket refused is said to be that; an app chosen in the menu
-while the page asks is not started. A state folder,
+while the page asks is not started. From the visit after that one on the browser reports the permission as not given, as it does for a
+page at localhost. A state folder,
 an agent and a server of its own; the window opens behind the others (APKSIM_BEAM_WINDOW, for checks only).
 """
 import argparse
@@ -155,7 +156,15 @@ def main():
         cdp.call("Target.closeTarget", {"targetId": t0})
         until(lambda: not sessions()[0]["tab"], 10)
 
+        # A page served from this Mac (localhost, a tunnel) is never asked for the permission: it stays "prompt" for good.
+        t0, s0 = tab("")
+        until(lambda: "Take" in text(s0, "detachedList"), 20)
+        cdp.ev(s0, 'pref("mac"); 1')
+        cdp.call("Target.closeTarget", {"targetId": t0})
+        cdp.call("Browser.resetPermissions")
         t2, s2 = tab()
+        state = cdp.ev(s2, "navigator.permissions.query({name: 'loopback-network'}).then(p => p.state)")
+        check(state == "prompt", f"from here on the browser has not been given the permission, as on a page at localhost ({state})")
         check(until(lambda: "running in apksim's window" in text(s2, "overlayText"), 20), f"the site opened again offers it ({text(s2, 'overlayText')!r})")
         time.sleep(1)
         check(len(sessions()) == 1 and cdp.ev(s2, "ws === undefined || ws === null"), "and starts no second one")
@@ -200,6 +209,15 @@ def main():
         until(lambda: not sessions()[0]["tab"], 10)
         _, s3 = tab("")
         check(until(lambda: "Take" in text(s3, "detachedList"), 20) and cdp.ev(s3, "state.app") == "", "a page with no app chosen lists it")
+        subprocess.run([apksim, "beam", "trust", "deny", url], capture_output=True, check=True, env=env)
+        cdp.ev(s3, 'document.querySelector("#detachedList button").click(); 1')
+        until(lambda: "Could not take it back" in text(s3, "overlayText"), 10)
+        box = cdp.ev(s3, """(() => { const b = $("bezel").getBoundingClientRect(), s = $("stage").getBoundingClientRect();
+          return [b.top - s.top, b.left - s.left, s.bottom - b.bottom, s.right - b.right].map(Math.round); })()""")
+        check(text(s3, "overlayText") and min(box) >= 0, f"refused before anything was shown: the empty screen stays in its place (room around it: {box})")
+        subprocess.run([apksim, "beam", "trust", "allow", url], capture_output=True, check=True, env=env)
+        cdp.ev(s3, "listDetached(); 1")
+        until(lambda: "Take" in text(s3, "detachedList"), 10)
         cdp.ev(s3, 'document.querySelector("#detachedList button").click(); 1')
         check(frames(s3) and until(lambda: not sessions()[0]["detached"], 10) and cdp.ev(s3, "state.app") == app, "and has its app chosen once it is back")
         click(s3, "stop")
