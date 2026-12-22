@@ -1005,6 +1005,11 @@ final class DeviceControls {
     return true;
   }
 
+  /** Gives a frame stream what the window shows while the app is hidden. */
+  void streamHidden() {
+    if (hiddenBy != null && FrameStream.active()) FrameStream.frame(placeholder(hiddenBy), w, h);
+  }
+
   private String hide(String why) {
     return hide(why, true);
   }
@@ -1021,8 +1026,8 @@ final class DeviceControls {
     hiddenBy = why;
     AgentEvents.note("screen", why);
     ByteBuffer screen = placeholder(why);
-    // A tab that has the bars' Home button sees where it went (a touch there brings the app back, as in the window).
-    if (FrameStream.drawsBars()) FrameStream.frame(screen, w, h);
+    // A stream shows where the app went (a touch there brings it back, as in the window).
+    if (FrameStream.active()) FrameStream.frame(screen, w, h);
     SimWindow.present(screen);
     return "ok";
   }

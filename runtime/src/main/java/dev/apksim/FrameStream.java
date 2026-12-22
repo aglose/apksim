@@ -21,7 +21,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * so a slow reader gets fewer frames, never older ones. An H.264 subscriber gets every frame from its first keyframe on
  * (each depends on the one before); one that falls behind drops to the next keyframe, which it then asks for. It may
  * also ask for one itself (a `key` line: its viewer's decoder lost its place). Nothing is copied or encoded while no
- * one subscribes.
+ * one subscribes, and the last one to go takes the buffers and the encoder thread with it.
  *
  * <p>For a subscriber that asked with `bars` (apksim serve and beam), the system bars are laid over each frame as it is
  * encoded ({@link StreamBars}); one capture feeds every subscriber, so the others of that instance see them too.
@@ -76,6 +76,7 @@ final class FrameStream {
   /** The bars changed (shown, hidden, their color, the clock): the current screen goes out again, even if still. */
   static void setBars(StreamBars.Overlay o) {
     synchronized (LOCK) {
+      if (SUBSCRIBERS.isEmpty()) return;  // the last one went while they were drawn
       bars = o;
       barsChanged = true;
       wake = true;
@@ -120,6 +121,7 @@ final class FrameStream {
     if (SUBSCRIBERS.isEmpty() || pixels.remaining() != w * h * 4) return;
     long micros = epochMicros();
     synchronized (LOCK) {
+      if (SUBSCRIBERS.isEmpty()) return;  // the last one went meanwhile: nothing is kept for the next
       if (latest == null || latest.length != pixels.remaining()) latest = new byte[pixels.remaining()];
       pixels.duplicate().get(latest);
       if (Device.peek().watch()) roundMask(latest, w, h);
@@ -336,12 +338,13 @@ final class FrameStream {
     }, "apksim-frame-stream-eof");
     eof.setDaemon(true);
     eof.start();
-    startEncoder();
     synchronized (LOCK) {
       FrameStream.quality = Math.max(10, Math.min(100, quality));
       // A first stream with bars: they are drawn afresh at the next tick (the overlay kept may be an old one's).
       if (bars && !drawsBars()) StreamBars.invalidate();
+      s.era = era;
       SUBSCRIBERS.add(s);
+      startEncoder();
       recomputePace();
       recomputeBitrate();
       SimWindow.closeHides(true);
@@ -363,11 +366,13 @@ final class FrameStream {
         if (before != null && !Arrays.equals(before, target(lastW, lastH)) || hadBars && !drawsBars()) {
           for (Subscriber o : SUBSCRIBERS) o.needsFrame = true;
         }
+        // The screen may be another by the time the next one comes: it starts from its own redraw.
+        if (SUBSCRIBERS.isEmpty()) forget();
         recomputePace();  // its pace goes with it
         recomputeBitrate();
         if (s.still && !wantsStill()) Stills.release();
         SimWindow.closeHides(!SUBSCRIBERS.isEmpty());
-        wake = true;  // the encoder lets go of an H.264 encoder no one needs any more
+        wake = true;  // the encoder lets go of an H.264 encoder no one needs any more, or ends
         LOCK.notifyAll();
       }
     }
@@ -385,7 +390,20 @@ final class FrameStream {
   private static int lastW;
   private static int lastH;
 
-  private static synchronized void startEncoder() {
+  /** Counts the times the last subscriber went: a frame taken before one is not for those who come after it. */
+  private static int era;  // guarded by LOCK
+
+  /** Called with LOCK held: no frame is kept (a phone's is 6 MB, twice). */
+  private static void forget() {
+    era++;
+    latest = lastEncoded = null;
+    lastW = lastH = 0;
+    fresh = false;
+    bars = null;
+  }
+
+  /** Called with LOCK held. */
+  private static void startEncoder() {
     if (encoder != null) return;
     encoder = new Thread(FrameStream::encodeLoop, "apksim-frame-stream");
     encoder.setDaemon(true);
@@ -418,6 +436,7 @@ final class FrameStream {
       boolean retry = false;
       boolean repeat;
       boolean needy;
+      int taken;
       boolean redraw;  // the bars changed
       StreamBars.Overlay over;
       int ew;
@@ -425,6 +444,16 @@ final class FrameStream {
       int ek;
       synchronized (LOCK) {
         while (true) {
+          if (SUBSCRIBERS.isEmpty()) {
+            // The thread ends, and its buffers with it: the next subscriber starts another.
+            forget();
+            keyWanted = wake = barsChanged = false;
+            failures = 0;
+            if (video != null) video.close();
+            if (bitmap != null) bitmap.recycle();
+            encoder = null;
+            return;
+          }
           // A frame presented again with the same pixels counts as none (unless someone still needs a frame): it
           // must not hold off a refinement or retry that is due.
           if (fresh && !keyWanted && !wake && latest != null && lastEncoded != null && latestW == lastW
@@ -469,6 +498,7 @@ final class FrameStream {
         barsChanged = false;
         over = drawsBars() ? bars : null;
         key = keyWanted || retry;
+        taken = era;
         boolean source = fresh && latest != null;
         fresh = false;
         keyWanted = false;
@@ -541,7 +571,7 @@ final class FrameStream {
         int encodeMicros = (int) ((System.nanoTime() - t0) / 1000);
         Frame f = new Frame(jpeg.toByteArray(), sized(ew, w, ek > 1), sized(eh, h, ek > 1), micros,
             encodeMicros, true);
-        for (Subscriber s : SUBSCRIBERS) if (!s.video()) s.offer(f);
+        for (Subscriber s : SUBSCRIBERS) if (!s.video() && s.era <= taken) s.offer(f);
       }
       String activeVideo = activeVideoCodec();
       if (activeVideo != null) {
@@ -589,7 +619,7 @@ final class FrameStream {
           Frame f = new Frame(unit, sized(video.width(), w, small), sized(video.height(), h, small), micros, encodeMicros,
               unit[0] == 1);
           long seq = ++videoSeq;  // before the offers: a still encoded from older pixels is no longer offered
-          for (Subscriber s : SUBSCRIBERS) if (activeVideo.equals(s.codec)) s.offer(f);
+          for (Subscriber s : SUBSCRIBERS) if (activeVideo.equals(s.codec) && s.era <= taken) s.offer(f);
           // The screen has settled: this was the last refinement of a still screen, so no video frame of it follows.
           // One lossless picture of exactly these pixels (bars included, at the encoded size) goes to the subscribers
           // that asked, encoded on its own thread so the next motion frame never waits for it. At the video frame's
@@ -606,6 +636,7 @@ final class FrameStream {
       if (bottomLen > 0) System.arraycopy(underBottom, 0, raw, raw.length - bottomLen, bottomLen);
       if (topLen > 0) System.arraycopy(underTop, 0, raw, 0, topLen);
       synchronized (LOCK) {
+        if (taken != era) continue;
         // Kept as the reference for "unchanged": swap rather than copy.
         byte[] previous = lastEncoded;
         lastEncoded = raw;
@@ -876,6 +907,8 @@ final class FrameStream {
     /** This viewer's `viewport` in device pixels (0: full resolution). Guarded by LOCK. */
     int viewW;
     int viewH;
+    /** FrameStream.era when it joined. */
+    volatile int era;
 
     Subscriber(DataOutputStream out, String codec, boolean bars, boolean still, int initialKbps) {
       this.out = out;

@@ -17,7 +17,7 @@ auto`, warm when the standby is ready: by default on the Mac and Linux, `--warm-
 the rest goes to `STATE/serve/logs/<session>.log`). Serve opens two control connections: commands, pipelined, and
 `stream ... bars` (the system bars drawn into the frames, as the Mac window draws them: `StreamBars`, issue 738),
 after which `FrameStream` sends each presented frame that differs from the last as a JPEG (Android's encoder,
-on its own thread; `redraw` makes the Host draw one for a new subscriber), or as VP9 / H.264 when the tab asked
+on its own thread; `redraw` makes the Host draw one for a new subscriber, or, for an app in the background, which draws nothing, gives it the placeholder the window shows; the last subscriber to go takes the buffers and the encoder thread with it, so the next never starts with an old frame: `client-check.sh`), or as VP9 / H.264 when the tab asked
 (`codec=vp9,h264` or `codec=h264`, sent by the page after probing WebCodecs `VideoDecoder.isConfigSupported` for `vp09.00.41.08` and `avc1.640033`) and the instance has a matching encoder (`VideoEncoder`: `Vp9Encoder` via `libvp9enc.so` on Linux, `H264Encoder` via VideoToolbox on macOS or OpenH264/x264 in the image; "Linux encoder" below), answered `c vp9`/`c h264`/`c jpeg`: no reordering, keyframes only at the start, a size change or a `key`
 request, and a still screen encoded twice more to sharpen it; `--bitrate` (4000 kbps, pinned when given; otherwise `serve`
 adapts between 1000 and 16000 kbps with `serve.BitrateAdaptor` via `bitrate KBPS` on the stream connection, updating
