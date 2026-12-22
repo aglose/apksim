@@ -125,6 +125,8 @@ int bionic_host_has(const char *name);  // whether that switch finds it
 int bionic_errno_to_host(int android);
 int bionic_errno_to_android(int host);
 void *sys_lookup(const char *name);  // bionic_sys.c
+struct stat;
+void bionic_stat_to_android(const struct stat *host, void *android);  // bionic.c: into 128 bytes
 int *bionic_errno_location(void);                  // Android's errno, as __errno gives it
 void bionic_errno_restore(int host, int android);  // both copies as they were
 void raw_handler(int signal, void *handler, const void *caller);  // rawsyscalls.c: Linux's SIGSEGV or SIGBUS

@@ -2,7 +2,7 @@
 """PostToolUse hook: after a Bash call that ran `gh pr create`, remind the session to run the pr-reviewer agent.
 
 Hooks cannot start a subagent themselves, so this adds context to the conversation instead (AGENTS.md, "Git and pull
-requests": every PR gets a review by the pr-reviewer agent, on Sonnet).
+requests": every PR gets a review by the pr-reviewer agent, on Sonnet 5.6).
 """
 import json
 import re
@@ -30,7 +30,7 @@ print(json.dumps({
         "hookEventName": "PostToolUse",
         "additionalContext": (
             "A pull request was just created: " + ", ".join(urls) + ". Per AGENTS.md (\"Git and pull requests\"), "
-            "start the `pr-reviewer` agent (Agent tool, subagent_type \"pr-reviewer\", which runs on Sonnet) on it "
+            "start the `pr-reviewer` agent (Agent tool, subagent_type \"pr-reviewer\", which runs on Sonnet 5.6) on it "
             "now, giving it the PR number and this worktree's path. When it reports, fix the confirmed findings on "
             "the PR's branch and push, and tell the user what it found and what was fixed or left (with reasons)."
         ),

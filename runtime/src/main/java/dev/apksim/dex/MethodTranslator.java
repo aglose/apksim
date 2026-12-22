@@ -42,13 +42,17 @@ final class MethodTranslator implements Opcodes {
   private static final int L_OBJECTS = 4;
   private static final int L_BLOCK = 5;
   private static final int L_TMP = 6;
-  private static final int CHUNK_UNITS = 2500; // Dalvik code units per chunk; well under 64 KB of JVM code.
-  private static final String CHUNK_DESC = "([I[J[F[D[Ljava/lang/Object;I)I";
+  // Dalvik code units per chunk, usually well under 64 KB of JVM code; ClassTranslator retries with fewer when it is not.
+  static final int CHUNK_UNITS = 2500;
+  static final String CHUNK_MARK = "$apksim$"; // A chunk's name: chunkBase, this, its number.
+  static final String CHUNK_DESC = "([I[J[F[D[Ljava/lang/Object;I)I";
 
   private final DexFile dex;
   private MethodVisitor mv;
   private final ClassVisitor splitInto; // Non-null if this method exceeds the JVM's size limit.
   private final String methodName;
+  private String chunkBase;
+  private int chunkUnits = CHUNK_UNITS;
   private boolean inChunk;
   private final Predicate<String> isInterface;
   private final Hierarchy hierarchy;
@@ -147,6 +151,12 @@ final class MethodTranslator implements Opcodes {
   private int covMethod;
   private boolean covIface;
   private Map<Integer, Integer> covLines; // source line -> slot, for this method
+
+  /** For a split method: what its chunks are named after (unique in the class) and the code units each may hold. */
+  void chunks(String base, int units) {
+    chunkBase = base;
+    chunkUnits = units;
+  }
 
   /** Where an interface this method's super calls need as a direct superinterface of the class is reported. */
   void superInterfaces(java.util.function.Consumer<String> sink) {
@@ -683,8 +693,10 @@ final class MethodTranslator implements Opcodes {
   private void buildBlocks() {
     BitSet leaders = new BitSet(count + 1);
     leaders.set(0);
+    boolean hasMonitor = false;
     for (int i = 0; i < count; i++) {
       int o = op[i];
+      if (o == 0x1d || o == 0x1e) hasMonitor = true;
       if (isGoto(o)) {
         leaders.set(insnAt(a[i]));
         leaders.set(i + 1);
@@ -706,6 +718,18 @@ final class MethodTranslator implements Opcodes {
         leaders.set(at);
         // A split method resumes after a handler's move-exception, possibly from another chunk.
         if (op[at] == 0x0d) leaders.set(at + 1);
+      }
+    }
+    // A single straight-line block can exceed the JVM limit. Keep move-result with its producer
+    // and avoid adding boundaries inside explicit monitor regions (locks cannot span JVM calls).
+    if (splitInto != null && !hasMonitor) {
+      int start = 0;
+      for (int i = 1; i < count; i++) {
+        if (leaders.get(i)) start = i;
+        else if (addr[i] - addr[start] >= chunkUnits && (op[i] < 0x0a || op[i] > 0x0d)) {
+          leaders.set(i);
+          start = i;
+        }
       }
     }
     blockOf = new int[count + 1];
@@ -1801,7 +1825,7 @@ final class MethodTranslator implements Opcodes {
     int units = 0;
     for (int bl = 0; bl < blockCount; bl++) {
       int size = addr[blockStart[bl + 1]] - addr[blockStart[bl]];
-      if (units > 0 && units + size > CHUNK_UNITS) {
+      if (units > 0 && units + size > chunkUnits) {
         chunks.add(new int[] {first, bl});
         first = bl;
         units = 0;
@@ -1814,8 +1838,7 @@ final class MethodTranslator implements Opcodes {
   }
 
   private String chunkName(int c) {
-    String base = methodName.replace('<', '_').replace('>', '_');
-    return base + "$apksim$" + c;
+    return chunkBase + CHUNK_MARK + c;
   }
 
   private void emitDriver(List<int[]> chunks) {
@@ -2367,7 +2390,21 @@ final class MethodTranslator implements Opcodes {
       case 0x1c: {
         String dt = dex.type(rb);
         if (refSink != null && dt.charAt(0) == 'L') refSink.accept(dt.substring(1, dt.length() - 1));
-        mv.visitLdcInsn(Type.getType(dt));
+        // A JVM class constant names a reference type. Primitive literals use the wrapper's TYPE field.
+        String wrapper = switch (dt) {
+          case "Z" -> "Boolean";
+          case "B" -> "Byte";
+          case "C" -> "Character";
+          case "S" -> "Short";
+          case "I" -> "Integer";
+          case "J" -> "Long";
+          case "F" -> "Float";
+          case "D" -> "Double";
+          case "V" -> "Void";
+          default -> null;
+        };
+        if (wrapper == null) mv.visitLdcInsn(Type.getType(dt));
+        else mv.visitFieldInsn(GETSTATIC, "java/lang/" + wrapper, "TYPE", "Ljava/lang/Class;");
         store(s, i, ra, K_OBJ, false);
         return;
       }
@@ -3060,7 +3097,52 @@ final class MethodTranslator implements Opcodes {
     return SUBSTITUTES.getOrDefault(type, type);
   }
 
+  /** The classes of the platform whose {@code loadClass} is ClassLoader's own (DelegateLastClassLoader has another). */
+  private static final Set<String> CLASS_LOADERS = Set.of("java/lang/ClassLoader", "java/security/SecureClassLoader",
+      "java/net/URLClassLoader", "dalvik/system/BaseDexClassLoader", "dalvik/system/PathClassLoader",
+      "dalvik/system/DexClassLoader", "dalvik/system/InMemoryDexClassLoader");
+  private static final String DELEGATE_LAST = "dalvik/system/DelegateLastClassLoader";
+  private static final String LOAD_CLASS = "(Ljava/lang/String;)Ljava/lang/Class;";
+  private static final String LOAD_CLASS_RESOLVE = "(Ljava/lang/String;Z)Ljava/lang/Class;";
+
+  /**
+   * The method of {@code dev.apksim.JniNames} that makes this call when the class's name is spelled as in JNI, or null
+   * for a call of anything but a class loader's {@code loadClass}. A super call that runs a method of the app's is that
+   * method's, which has the platform's call in it if there is one.
+   */
+  private String byJniName(int opcode, String ownerName, DexFile.MethodRef m) {
+    if (!"loadClass".equals(m.name()) || opcode != INVOKEVIRTUAL && opcode != INVOKESPECIAL) return null;
+    boolean resolve = LOAD_CLASS_RESOLVE.equals(m.descriptor());
+    if (!resolve && !LOAD_CLASS.equals(m.descriptor())) return null;
+    boolean virtual = opcode == INVOKEVIRTUAL;
+    String c = ownerName;
+    for (int depth = 0; depth < 32; depth++) {
+      Hierarchy.Shape s = shape(c, m);
+      if (s == null) break;
+      if (!virtual && s.declares() || s.superclass() == null) return null;
+      c = s.superclass();
+    }
+    if (!CLASS_LOADERS.contains(c) && !(virtual && DELEGATE_LAST.equals(c))) return null;
+    return virtual && !resolve ? "load" : virtual || !resolve ? "loadProtected" : "loadInherited";
+  }
+
   private void call(int opcode, String ownerName, DexFile.MethodRef m, boolean itf) {
+    String byJniName = byJniName(opcode, ownerName, m);
+    if (byJniName != null) {
+      // The loader and the arguments are on the stack: for a name with slashes, which the JDK's loaders refuse, the call
+      // is apksim's; for any other it stays the app's own, in the stack trace too.
+      boolean resolve = LOAD_CLASS_RESOLVE.equals(m.descriptor());
+      Label own = new Label(), done = new Label();
+      mv.visitInsn(resolve ? DUP2 : DUP);
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/JniNames", "is", resolve ? "(Ljava/lang/String;Z)Z" : "(Ljava/lang/String;)Z", false);
+      mv.visitJumpInsn(IFEQ, own);
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/JniNames", byJniName, "(Ljava/lang/ClassLoader;" + m.descriptor().substring(1), false);
+      mv.visitJumpInsn(GOTO, done);
+      mv.visitLabel(own);
+      mv.visitMethodInsn(opcode, ownerName, m.name(), m.descriptor(), itf);
+      mv.visitLabel(done);
+      return;
+    }
     if (opcode == INVOKEVIRTUAL && "android/graphics/Canvas".equals(ownerName) && GPU_DRAWS.contains(m.name() + m.descriptor())) {
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/gpu/GpuCanvas", m.name(), "(Landroid/graphics/Canvas;" + m.descriptor().substring(1), false);
       return;
@@ -3126,6 +3208,14 @@ final class MethodTranslator implements Opcodes {
         && ("(J)V".equals(m.descriptor()) || "(JI)V".equals(m.descriptor()))) {
       // A test sleeping on the main thread lets the main queue run meanwhile, as a device's own main thread would.
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/TestActivities", "sleep", m.descriptor(), false);
+      return;
+    }
+    if ((opcode == INVOKEVIRTUAL || opcode == INVOKESPECIAL) && "java/lang/Thread".equals(ownerName)
+        && "getStackTrace".equals(m.name()) && "()[Ljava/lang/StackTraceElement;".equals(m.descriptor())) {
+      mv.visitInsn(DUP);
+      mv.visitMethodInsn(opcode, ownerName, m.name(), m.descriptor(), false);
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/StackTraces", "withAndroidThreadFrame",
+          "(Ljava/lang/Thread;[Ljava/lang/StackTraceElement;)[Ljava/lang/StackTraceElement;", false);
       return;
     }
     if (opcode == INVOKESTATIC && "java/lang/System".equals(ownerName) && "exit".equals(m.name()) && "(I)V".equals(m.descriptor())) {
@@ -3246,6 +3336,13 @@ final class MethodTranslator implements Opcodes {
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/AppProperties", "getProperty", m.descriptor(), false);
       return;
     }
+    if (opcode == INVOKEVIRTUAL && "java/lang/Class".equals(ownerName)
+        && ("getDeclaredField".equals(m.name()) || "getDeclaredFields".equals(m.name()))) {
+      // java.lang.reflect.Field's own accessFlags, which code written for ART clears FINAL in (ArtFields).
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/dex/ArtAccess", m.name(),
+          "(Ljava/lang/Class;" + m.descriptor().substring(1), false);
+      return;
+    }
     if (opcode == INVOKEVIRTUAL && "java/lang/Runtime".equals(ownerName) && ("loadLibrary".equals(m.name()) || "load".equals(m.name()))) {
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/Natives", "loadLibrary".equals(m.name()) ? "runtimeLoadLibrary" : "runtimeLoad",
           "(Ljava/lang/Runtime;Ljava/lang/String;)V", false);
@@ -3293,7 +3390,6 @@ final class MethodTranslator implements Opcodes {
           && "com/facebook/react/modules/core/JavaTimerManager".equals(owner)
           && ("java/lang/System".equals(ownerName) || "com/facebook/react/common/SystemClock".equals(ownerName))) {
         mv.visitMethodInsn(INVOKESTATIC, "android/os/SystemClock", "uptimeNanos", d, false);
-        mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/FrameTimerClock", "startNanos", "(J)J", false);
         return true;
       }
       if ("java/lang/System".equals(ownerName) && "currentTimeMillis".equals(name)) {

@@ -301,11 +301,21 @@ final class Replay {
     if ("true".equals(plan.getProperty("journey"))) {
       journey = new Journey(out.resolve("journey.json"), app.getResources().getDisplayMetrics().density, manifest, plan.getProperty("bundle"));
     }
+    int count = restoreStack(app, stack, state, notes);
+    String how = count + " activit" + (count == 1 ? "y" : "ies") + " from checkpoint #" + str(checkpoint.get("id"))
+        + ", " + items.size() + " input events and commands, network " + plan.getProperty("network")
+        + ", compare " + (movie == null ? "none (no screen channel)" : compareMode);
+    System.err.println("[apksim] replay: " + how);
+  }
+
+  static int restoreStack(android.app.Application app, ArrayDeque<ActivityController<? extends Activity>> stack,
+      byte[] encoded, List<String> notes) throws Exception {
+    String pkg = app.getPackageName();
     ClassLoader loader = app.getClassLoader();
     List<String> names = new ArrayList<>();
     List<Intent> intents = new ArrayList<>();
     List<Bundle> states = new ArrayList<>();
-    try (DataInputStream in = new DataInputStream(new java.io.ByteArrayInputStream(state))) {
+    try (DataInputStream in = new DataInputStream(new java.io.ByteArrayInputStream(encoded))) {
       int n = in.readInt();
       for (int i = 0; i < n; i++) {
         String name = in.readUTF();
@@ -369,10 +379,7 @@ final class Replay {
       Host.arrange(new ArrayList<>(stack), false);
       return null;
     });
-    String how = names.size() + " activit" + (names.size() == 1 ? "y" : "ies") + " from checkpoint #" + str(checkpoint.get("id"))
-        + ", " + items.size() + " input events and commands, network " + plan.getProperty("network")
-        + ", compare " + (movie == null ? "none (no screen channel)" : compareMode);
-    System.err.println("[apksim] replay: " + how);
+    return names.size();
   }
 
   // ---------------------------------------------------------------- the journal

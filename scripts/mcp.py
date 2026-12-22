@@ -40,7 +40,7 @@ DEVICE = {"appearance": r"dark|light|toggle", "locale": r"[A-Za-z]{2,3}([-_][A-Z
           "network": r"online|offline|3g|lossy|wifi (on|off|toggle|signal -[0-9]{1,3}|signal level [0-4])|cellular (on|off|toggle)", "permission": r"(allow|deny|reset)|(grant|revoke) [A-Za-z0-9_.]+",
           "timezone": r"[A-Za-z0-9_/+:-]+", "animscale": r"[0-9.]+|toggle", "bluetooth": r"on|off|toggle",
           "device": r"phone|foldable|tablet|desktop|tv|watch|watch-small|watch-large|pixel-10-pro-fold|galaxy-s25|galaxy-s25-plus|galaxy-s25-ultra|galaxy-a56|galaxy-z-fold7|galaxy-z-flip7|galaxy-z-trifold|[0-9]+x[0-9]+(@[0-9]+(\.[0-9]+)?)?", "lock": r"", "unlock": r"",
-          "home": r"", "resume": r"", "recreate": r""}
+          "home": r"", "resume": r"", "recreate": r"", "process-death": r""}
 KEYS = re.compile(r"^[A-Za-z0-9_]{1,24}$")
 ANSWER_LINES = 30  # most changed nodes an action's answer lists before pointing at `nodes`
 
@@ -373,7 +373,7 @@ class Instance:
     def alive(self):
         return self.proc.poll() is None
 
-    def cmd(self, text):
+    def cmd(self, text, expect_exit=False):
         if not self.alive():
             self.release()
             raise Fail("instance %s has exited (%s): %s" % (self.id, self.proc.poll(), "; ".join(self.tail(3))))
@@ -396,6 +396,8 @@ class Instance:
                        % (self.id, text.split()[0], "timed out" if isinstance(e, socket.timeout) else e))
         if not r:
             self.drop()  # the next command connects again: the app may have restarted its process
+            if expect_exit:
+                return None
             raise Fail("instance %s closed its control channel (if the app restarted its process, it is being launched again: call nodes)" % self.id)
         if r.startswith("error: write lease") and not text.startswith("settle "):
             raise Fail(r.strip().replace("claim --force", "claim with action force"))
@@ -842,6 +844,18 @@ class Server:
         if s not in DEVICE or not re.fullmatch(DEVICE[s], v):
             raise Fail("setting/value: " + "; ".join("%s %s" % (k, p) for k, p in DEVICE.items()))
         before = self.prepare(i)
+        if s == "process-death":
+            # EOF alone could also mean an app crash. Only the replacement JVM can confirm this task.
+            task = os.urandom(16).hex()
+            reply = i.cmd("kill-restore " + task, expect_exit=True)
+            if reply is not None:
+                raise Fail("process-death: " + reply)
+            lease = i.lease
+            i.lease = None
+            if i.cmd("kill-restore status") != task:
+                raise Fail("process-death: the new process did not confirm restoring this task")
+            note = " (write lease ended, claim again)" if lease else ""
+            return self.answer(i, "process-death: restored in a new JVM" + note, before)
         return self.answer(i, ("%s %s: " % (s, v)).strip() + self.act(i, (s + " " + v).strip()), before)
 
     def t_nodes(self, a):
@@ -1090,7 +1104,7 @@ TOOLS = [
     ("open_url", "Open a deep link in the app.", S({"url": STR}, ["url"])),
     ("device", "Change the device: appearance dark|light, locale fr-FR, fontscale 1.3, rotate left|right|portrait|landscape, "
               "network online|offline|3g|lossy, permission allow|deny|grant NAME|revoke NAME|reset, timezone, animscale, "
-              "bluetooth, device phone|tablet|..., lock, unlock, home, resume, recreate.", S(
+              "bluetooth, device phone|tablet|..., lock, unlock, home, resume, recreate, process-death (background, replace JVM and restore saved task).", S(
         {"setting": {"type": "string", "enum": sorted(DEVICE)}, "value": STR}, ["setting"])),
     ("nodes", "The screen as compact lines: ref \"label\" click|field. text filters by substring; selector lists its "
               "matches with #tag, role and actions.", S({"text": STR, "selector": SEL, "bounds": {"type": "boolean"}})),

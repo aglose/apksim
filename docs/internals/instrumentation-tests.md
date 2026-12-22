@@ -300,7 +300,8 @@ what Flutter's engine and Dart need first (`pipe2`, `eventfd`, epoll level-trigg
 properties, CPU affinity; libandroid's asset calls, `assets`; native.md), ioctl's FIOCLEX with a stale third
 argument, bionic-only fortify calls, h_errno and ATrace (`ioctl`, `bionicExtras`), overloads bound by their long JNI
 names with a nested class in the signature (`overloaded`), bionic's structs (guard bytes after each), flags, signal and
-resource numbers, multibyte and variadic functions and dlopen's failures (`libcfixture.c`, `LoaderFixture.checkLibc`),
+resource numbers, multibyte and variadic functions and dlopen's failures (`libcfixture.c`, `LoaderFixture.checkLibc`), the processors' files and the kernel's others,
+`process_vm_readv` and `nftw` (`processorfixture.c`),
 imports nothing implements (`missingfixture.c`, a library of its own), JNI `IsAssignableFrom`'s argument order (`assignable`), and `onloadfixture.c`'s pair (a library loaded
 first as another's DT_NEEDED, then by the app: its JNI_OnLoad must run; `nativeLibraryDir` and `mapLibraryName` as
 Android's). It is
@@ -421,6 +422,9 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   the peek, where a worker's message posted between the two ended the idle without the frame and a launch had no view
   root (issue 944; `RealTimeClockTest#aLaunchWaitsForItsFirstFrameWhileAWorkerAnswers`), and
   anything moving the clock past real time (idleFor, SystemClock.sleep) waits for it. Off, nothing is registered.
+  Both `uptimeMillis` and `uptimeNanos` report the same advancing uptime to workers without moving the
+  main thread's clock. Previously a worker reading nanoseconds between frames saw the last simulated tick,
+  making a React Native timer due too early (`ReactTimerTest` with `-e realtimeClock true`, issue 1055).
   The test app's suite takes 13 s with it against 5.6 s (`RealTimeClockTest`, run with `-e realtimeClock true`).
   Short waits (`waitOutBarrier`, the wait for real time after `idleFor`, `pumpFor`'s steps) sleep only up to a margin
   before their deadline and spin the rest (`RealTimeClock.waitUntil`) where the OS overshoots sleeps: macOS VM CI
@@ -586,7 +590,11 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   Runnable that posts itself again in either clock mode, and a wait or sleep under one never ended.
 - Views draw after each traversal (`ShadowSimViewRootImpl`: recorded into a display list that is dropped, or kept for a test movie's frames, so
   View.computeScroll runs and Scroller-driven moves finish), a focusable window on top (a dialog) takes the window
-  focus (`ShadowSimWindowManagerImpl`: Espresso looks in the focused window), and Espresso's
+  focus (`ShadowSimWindowManagerImpl`: Espresso looks in the focused window; in running instances too), and when the
+  focused window goes, the topmost window left gets it, never one on its way out: one whose removal is under way (an
+  app can close another window from inside it, a detach callback) or one that is dying (removed in its own traversal,
+  it stays in WindowManagerGlobal's views until its die message runs). Either took the focus with it (issue 1090: a
+  menu popup under two dialogs, all closed together). And Espresso's
   loopMainThreadUntilIdle also waits for the Compose rule's idling resource, as it is registered on a device.
 - Compose lazy layouts prefetch: after a scroll the item past the viewport is composed and measured in idle time, as
   on a device (a suite counted a second "loading more" row only one of which was on screen). Compose picks a

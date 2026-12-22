@@ -1,6 +1,5 @@
 package dev.apksim.video;
 
-import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
@@ -98,8 +97,8 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
       return;
     }
     update();
-    Bitmap picture = texture == null ? null : VideoSurfaces.picture(texture);
-    if (picture != null) canvas.drawBitmap(picture, null, new Rect(0, 0, real.getWidth(), real.getHeight()), FILTER);
+    VideoSurfaces.withPicture(texture, picture ->
+        canvas.drawBitmap(picture, null, new Rect(0, 0, real.getWidth(), real.getHeight()), FILTER));
   }
 
   /**

@@ -61,7 +61,8 @@ public class ShadowSimSurface extends ShadowNativeSurface {
     // Rotate like SimEglRenderer: a full-size ARGB allocation per frame outruns native GC.
     if (frames == null) frames = new Bitmap[3];
     Bitmap frame = frames[next];
-    if (frame == null || frame.getWidth() != size[0] || frame.getHeight() != size[1]) {
+    if (frame == null || frame.getWidth() != size[0] || frame.getHeight() != size[1]
+        || VideoSurfaces.inUse(texture, frame)) {
       frames[next] = frame = Bitmap.createBitmap(size[0], size[1], Bitmap.Config.ARGB_8888);
     } else {
       frame.eraseColor(0);

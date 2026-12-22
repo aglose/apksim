@@ -395,7 +395,7 @@ int raw_ready(void) {
 
 // The kernel's answer is a result or a negative error number of Linux's; errno is nobody's business.
 static long failed(void) { return -(long)bionic_errno_to_android(errno); }
-enum { A_EINVAL = 22, A_ENOSYS = 38, A_ERANGE = 34, A_ENOTDIR = 20 };
+enum { A_EFAULT = 14, A_EINVAL = 22, A_ENOSYS = 38, A_ERANGE = 34, A_ENOTDIR = 20 };
 
 enum { FUTEX_WAIT = 0, FUTEX_WAKE = 1, FUTEX_CMD_MASK = 0x7f };
 static long futex(uint32_t *addr, int op, uint32_t value, const struct timespec *timeout) {
@@ -490,13 +490,13 @@ static const Call calls[] = {
     [204] = {"getsockname", 3}, [205] = {"getpeername", 3}, [206] = {"sendto", 6}, [207] = {"recvfrom", 6}, [208] = {"setsockopt", 5},
     [209] = {"getsockopt", 5}, [210] = {"shutdown", 2}, [211] = {"sendmsg", 3}, [212] = {"recvmsg", 3}, [215] = {"munmap", 2},
     [216] = {"mremap", 5}, [222] = {"mmap", 6}, [226] = {"mprotect", 3}, [227] = {"msync", 3}, [228] = {"mlock", 2}, [229] = {"munlock", 2},
-    [232] = {"mincore", 3}, [233] = {"madvise", 3}, [242] = {"accept4", 4}, [261] = {"prlimit", 4}, [278] = {"getrandom", 3},
+    [232] = {"mincore", 3}, [233] = {"madvise", 3}, [242] = {"accept4", 4}, [261] = {"prlimit", 4}, [270] = {"process_vm_readv", 6}, [271] = {"process_vm_writev", 6}, [278] = {"getrandom", 3},
     [439] = {"faccessat", 4},
 };
 enum { CALLS = sizeof calls / sizeof calls[0] };
 // These answer with more than an int; the others' upper half is not theirs to set.
 static int is_long(long n) {
-  return n == 62 || (n >= 63 && n <= 71) || n == 78 || n == 206 || n == 207 || n == 211 || n == 212 || n == 178 || n == 216 || n == 222 || n == 278;
+  return n == 62 || (n >= 63 && n <= 71) || n == 78 || n == 206 || n == 207 || n == 211 || n == 212 || n == 178 || n == 216 || n == 222 || n == 270 || n == 271 || n == 278;
 }
 
 static long unsupported(long n) {
@@ -548,7 +548,22 @@ long linux_syscall(long n, long a, long b, long c, long d, long e, long f) {
       int (*set)(int, const void *, void *) = bionic_lookup("sigaction");
       return set((int)a, b ? &act : NULL, (void *)c) ? failed() : 0;
     }
+    case 135:  // rt_sigprocmask
+      if (d != 8) return -A_EINVAL;
+      // With a `how` there is none of, a question whether the mask's address can be read (LLVM's libunwind, Abseil's
+      // AddressIsReadable): the kernel copies the mask before it looks at `how`, an int: the register's upper half is
+      // whatever the caller left there.
+      if (b && ((int)a < 0 || (int)a > 2)) {
+        uint64_t mask;
+        long to[2] = {(long)&mask, 8}, from[2] = {b, 8};
+        return linux_syscall(270, getpid(), (long)to, 1, (long)from, 1, 0) == 8 ? -A_EINVAL : -A_EFAULT;
+      }
+      break;
     case 141: return 20;  // getpriority: 20 less the nice value
+    case 168:  // getcpu
+      if (a) *(unsigned *)a = (unsigned)((int (*)(void))bionic_lookup("sched_getcpu"))();
+      if (b) *(unsigned *)b = 0;
+      return 0;
     case 223: return 0;   // fadvise64
     case 276:             // renameat2
       return e ? -A_EINVAL : linux_syscall(38, a, b, c, d, 0, 0);

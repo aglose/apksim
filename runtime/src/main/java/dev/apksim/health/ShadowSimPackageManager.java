@@ -32,6 +32,14 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
 
   @Implementation
   @Override
+  protected android.content.pm.InstrumentationInfo getInstrumentationInfo(android.content.ComponentName name, int flags)
+      throws PackageManager.NameNotFoundException {
+    var info = dev.apksim.Packages.instrumentationInfo(name);
+    return info != null ? info : super.getInstrumentationInfo(name, flags);
+  }
+
+  @Implementation
+  @Override
   protected PackageInfo getPackageInfo(String packageName, int flags) throws PackageManager.NameNotFoundException {
     syncPackageInfo(packageName);
     PackageInfo pi = super.getPackageInfo(packageName, flags);
@@ -256,5 +264,37 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
           ? info.requestedPermissionsFlags[i] | PackageInfo.REQUESTED_PERMISSION_GRANTED
           : info.requestedPermissionsFlags[i] & ~PackageInfo.REQUESTED_PERMISSION_GRANTED;
     }
+  }
+
+  @Implementation
+  @Override
+  protected java.util.List<android.content.pm.ResolveInfo> queryIntentServices(android.content.Intent intent, int flags) {
+    java.util.List<android.content.pm.ResolveInfo> base = super.queryIntentServices(intent, flags);
+    if (!dev.apksim.ExternalBinders.hasEntries()) return base;
+    return mergeExternalServices(base, dev.apksim.ExternalBinders.queryIntentServices(intent));
+  }
+
+  private static java.util.List<android.content.pm.ResolveInfo> mergeExternalServices(
+      java.util.List<android.content.pm.ResolveInfo> base,
+      java.util.List<android.content.pm.ResolveInfo> extra) {
+    if (extra.isEmpty()) return base;
+    java.util.List<android.content.pm.ResolveInfo> merged = new java.util.ArrayList<>(
+        (base != null ? base.size() : 0) + extra.size());
+    java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+    if (base != null) {
+      for (android.content.pm.ResolveInfo ri : base) {
+        merged.add(ri);
+        if (ri != null && ri.serviceInfo != null) {
+          seen.add(ri.serviceInfo.packageName + "/" + ri.serviceInfo.name);
+        }
+      }
+    }
+    for (android.content.pm.ResolveInfo ri : extra) {
+      if (ri != null && ri.serviceInfo != null
+          && seen.add(ri.serviceInfo.packageName + "/" + ri.serviceInfo.name)) {
+        merged.add(ri);
+      }
+    }
+    return merged;
   }
 }

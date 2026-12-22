@@ -540,15 +540,39 @@ public final class LocalSockets {
   /**
    * Robolectric's ShadowOs intercepts Os.lseek before it reaches libcore.io.Linux and records the offset in an
    * in-memory map without moving the real descriptor. Replace it so Os.lseek moves the actual file descriptor while
-   * keeping ShadowOs.sysconf behavior intact.
+   * keeping the values a test gave ShadowOs.setSysconfValue; without one, sysconf answers what a device's does for the
+   * names an app reads /proc or sizes thread pools and caches with. Native code's are bionic.c's (s_sysconf).
    */
   @Implements(android.system.Os.class)
   public static class ShadowSimOs {
     @Implementation
     protected static long sysconf(int name) {
-      return org.robolectric.util.ReflectionHelpers.callStaticMethod(
+      long set = org.robolectric.util.ReflectionHelpers.callStaticMethod(
           org.robolectric.shadows.ShadowOs.class, "sysconf",
           org.robolectric.util.ReflectionHelpers.ClassParameter.from(int.class, name));
+      if (set != -1) return set;
+      // Robolectric knows none, and -1 for the clock ticks of /proc/self/stat or the page size of statm turns a sum negative.
+      if (name == OsConstants._SC_CLK_TCK) return 100;
+      if (name == OsConstants._SC_PAGESIZE || name == OsConstants._SC_PAGE_SIZE) return hostPage();
+      if (name == OsConstants._SC_NPROCESSORS_CONF || name == OsConstants._SC_NPROCESSORS_ONLN) {
+        return Runtime.getRuntime().availableProcessors();
+      }
+      // The memory getMemoryInfo and /proc/meminfo tell of.
+      if (name == OsConstants._SC_PHYS_PAGES) return ShadowSimActivityManager.memory()[0] / hostPage();
+      if (name == OsConstants._SC_AVPHYS_PAGES) return ShadowSimActivityManager.memory()[2] / hostPage();
+      return set;
+    }
+
+    /** The size the JVM maps memory in, the host's: 16 KB on Apple Silicon. */
+    private static long hostPage() {
+      try {
+        Class<?> unsafe = Class.forName("sun.misc.Unsafe");
+        java.lang.reflect.Field f = unsafe.getDeclaredField("theUnsafe");
+        f.setAccessible(true);
+        return (int) unsafe.getMethod("pageSize").invoke(f.get(null));
+      } catch (ReflectiveOperationException e) {
+        return 4096;
+      }
     }
 
     @Implementation
@@ -558,12 +582,17 @@ public final class LocalSockets {
   }
 
   /**
-   * ParcelFileDescriptor.seekTo passes mFd to Os.lseek, which is null on Robolectric's ShadowParcelFileDescriptor
-   * (its real descriptor lives on its RandomAccessFile and is exposed through getFileDescriptor()). Seek through
-   * getFileDescriptor() so ParcelFileDescriptor.seekTo and BlobStoreManager.Session.openWrite move the real offset.
+   * ParcelFileDescriptor on Robolectric's: its mFd is empty when Robolectric opened the file (the real descriptor lives
+   * on a RandomAccessFile, which getFileDescriptor() gives), and only a ParcelFileDescriptor made from a descriptor or
+   * a number (adoptFd, fromFd) has a real mFd. So seekTo, which passes mFd to Os.lseek, goes through
+   * getFileDescriptor() (BlobStoreManager.Session.openWrite too), and so do the calls that hand the number over
+   * ({@link Descriptors}): detachFd gives the caller the number itself, still open whatever happens to this object;
+   * adoptFd and fromFd own theirs, which close and the collector close.
    */
   @Implements(android.os.ParcelFileDescriptor.class)
   public static class ShadowSimParcelFileDescriptor extends org.robolectric.shadows.ShadowParcelFileDescriptor {
+    @org.robolectric.annotation.RealObject private android.os.ParcelFileDescriptor pfd;
+
     @Implementation
     protected long seekTo(long pos) throws IOException {
       try {
@@ -571,6 +600,104 @@ public final class LocalSockets {
       } catch (android.system.ErrnoException e) {
         throw e.rethrowAsIOException();
       }
+    }
+
+    @Implementation
+    protected static android.os.ParcelFileDescriptor adoptFd(int fd) {
+      return new android.os.ParcelFileDescriptor(Descriptors.owning(fd));
+    }
+
+    @Implementation
+    protected static android.os.ParcelFileDescriptor fromFd(int fd) throws IOException {
+      return adoptFd(Descriptors.dup(fd));
+    }
+
+    /**
+     * [pfd]'s descriptor under a listener, told on [handler]'s thread at the close. The framework's own goes through a
+     * socket pair the closer writes to, which there is none of here; Robolectric's open keeps the two the same way.
+     */
+    @Implementation
+    protected static android.os.ParcelFileDescriptor wrap(android.os.ParcelFileDescriptor pfd, android.os.Handler handler,
+        android.os.ParcelFileDescriptor.OnCloseListener listener) throws IOException {
+      if (handler == null) throw new IllegalArgumentException("Handler must not be null");
+      if (listener == null) throw new IllegalArgumentException("Listener must not be null");
+      android.os.ParcelFileDescriptor out = adoptFd(pfd.detachFd());
+      RemoteFds.tell(Shadow.extract(out), handler, listener);
+      return out;
+    }
+
+    /** The one this one wraps (ContentResolver's are such), which the framework asks for everything. */
+    private android.os.ParcelFileDescriptor wrapped() {
+      return org.robolectric.util.ReflectionHelpers.getField(pfd, "mWrapped");
+    }
+
+    @Implementation
+    @Override
+    protected int getFd() {
+      android.os.ParcelFileDescriptor inner = wrapped();
+      if (inner != null) return inner.getFd();
+      if (RemoteFds.closed(this)) throw new IllegalStateException("Already closed");
+      return Descriptors.number(getFileDescriptor());
+    }
+
+    @Implementation
+    @Override
+    protected long getStatSize() {
+      android.os.ParcelFileDescriptor inner = wrapped();
+      if (inner != null) return inner.getStatSize();
+      FileDescriptor fd = getFileDescriptor();
+      if (RemoteFds.hasFile(this)) return super.getStatSize();
+      try {
+        java.nio.channels.FileChannel ch = new java.io.FileInputStream(fd).getChannel();
+        ch.position();  // fails for a pipe or a socket, which has no size
+        return ch.size();
+      } catch (IOException e) {
+        return -1;
+      }
+    }
+
+    /**
+     * A descriptor of its own for the same open file, so with its offset. Robolectric's opens the path again, or, for one
+     * it has no path of (ContentResolver's, one read from a Parcel), wraps this one, which then closes with the copy.
+     */
+    @Implementation
+    @Override
+    protected android.os.ParcelFileDescriptor dup() throws IOException {
+      android.os.ParcelFileDescriptor inner = wrapped();
+      if (inner != null) return inner.dup();
+      FileDescriptor fd = getFileDescriptor();
+      return RemoteFds.hasFile(this) ? RemoteFds.dup(this) : dup(fd);
+    }
+
+    /** Robolectric's gives a descriptor of a copy of the file's content, so what was written to it was lost. */
+    @Implementation
+    protected static android.os.ParcelFileDescriptor dup(FileDescriptor fd) throws IOException {
+      return adoptFd(Descriptors.dup(fd));
+    }
+
+    @Implementation
+    protected int detachFd() {
+      android.os.ParcelFileDescriptor inner = wrapped();
+      if (inner != null) return inner.detachFd();
+      if (RemoteFds.closed(this)) throw new IllegalStateException("Already closed");
+      FileDescriptor fd = getFileDescriptor();
+      try {
+        int number = RemoteFds.inParcel(this) ? Descriptors.takeLeavingCopy(fd) : Descriptors.take(fd);
+        RemoteFds.closesWith(this, new android.os.ParcelFileDescriptor.FileDescriptorDetachedException());
+        close();
+        return number;
+      } catch (IOException e) {
+        throw new IllegalStateException(e);
+      }
+    }
+
+    /**
+     * Where the framework closes the descriptor a ParcelFileDescriptor was made with, in close and in finalize. Its own
+     * way there ends in Os.close, which Robolectric leaves out, so an adopted number stayed open for good.
+     */
+    @Implementation
+    protected static void closeInternal(FileDescriptor fd) {
+      if (!Descriptors.closeOwned(fd)) libcore.io.IoUtils.closeQuietly(fd);
     }
   }
 }

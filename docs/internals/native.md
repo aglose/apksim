@@ -83,10 +83,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   return address, `jt_return`. Checking only for an address in the ELF arena missed these calls: clang had already
   restored HotSpot's return address, and HotSpot read the stack as a jobject instead of the argument register
   (issue 814, SIGBUS in VtableBlob). The 16,384 entry stubs are shared by target and stack layout across repeated
-  registrations. As before, signatures with more than 48 stack arguments bypass adaptation. For the JVM app loader and the current Context’s PathClassLoader,
-  all three JNI forms of `CallObjectMethod` for `ClassLoader.loadClass(String)` use `ElfLoader.loadFromNative` to accept
-  slash-separated names and array descriptors without initializing the class. Custom loaders keep their own lookup.
-  `jnibridge_linux.c` does the same with those three slots of HotSpot's JNI table (libwebrtc asks for `[I` before it calls
+  registrations. As before, signatures with more than 48 stack arguments bypass adaptation. All three JNI forms of `CallObjectMethod` for
+  `ClassLoader.loadClass(String)` use `ElfLoader.loadFromNative`, which is `JniNames.load`: slash-separated names and
+  array descriptors for any loader, without initializing the class (translator-and-caches.md "Class names with
+  slashes"). `jnibridge_linux.c` does the same with those three slots of HotSpot's JNI table (libwebrtc asks for `[I` before it calls
   any Java `VideoEncoder`, and aborts without it); the A form takes its name from the first jvalue.
   An ARM64 split APK failed before its first frame when this path sent a slashed class name to HotSpot.
   `NativeLoaderTest.tailCallFromNativeToClassLoader` (the arm64
@@ -253,6 +253,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     `isspace(0xa0)` are true for a byte, in "C" its `towupper` and `wcwidth` know ASCII only; `strcoll`, `glob` and `strftime`
     sort and name days in the user's language. Byte classes are ASCII here, wide ones Unicode's, the order `strcmp`'s, the
     names English, and the `*_l` functions ignore their locale, as bionic's do (glibc's crash on `LC_GLOBAL_LOCALE`).
+    The legacy ELF data symbol `_ctype_` stores a pointer to the byte classification table. An older GNU C++ runtime
+    dereferences that symbol during stream parsing. `native-stubs-check.py` reads it the same way and checks the masks.
     `MB_CUR_MAX` is 4. Not done: `%ls` and `%s` of the wide formats on Linux.
   - *Static mutex initialisers on x86_64 Linux*: `PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP` has the type in glibc's lock
     word, so the first lock waited for ever. `host_mutex` (`bionic_linux.c`) moves it to where glibc has it.
@@ -271,7 +273,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   EGL diagnostic and exit 10. Before, Impeller used a NULL config after the EGL stubs failed (SIGSEGV).
   Other missing imports include
   `inotify_init1`, `inotify_add_watch`, `inotify_rm_watch` (Dart's `FileSystemEntity.watch`);
-  in some apps also `__poll_chk`, `sched_getcpu` and `libvulkan.so`'s
+  in some apps also `__poll_chk` and `libvulkan.so`'s
   `vk*` (tu-expense's llama.cpp libraries). Android's font files for Skia (`/system/etc/fonts.xml`) are C2.
 - `elfloader.c` logs, once per library as it loads, the imports nothing implements (neither another loaded library,
   the shim nor a `host-same` row of the census): `[apksim] lib/arm64-v8a/NAME.so: N imports have no implementation: a, b, c` (names
@@ -324,6 +326,25 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   ended in a negative length, `%.*s` read up to the NUL), and `fprintf` has no 4 KB limit any more. `ptrace` is 0 for PTRACE_TRACEME (macOS's 0 is PT_TRACE_ME, which
   stops the process at signals) and EPERM otherwise; on Linux PTRACE_TRACEME is 0 too, in the app's process only (the
   launcher would be its tracer and the first signal would stop it), and the rest is the kernel's. `%ls` of other than ASCII on Linux is glibc's, by the process's locale.
+- The processors' files (issue 1045, Mac only): ONNX Runtime 1.22 ended the process as its library loaded. Its static
+  initializer asks cpuinfo (XNNPACK's and PyTorch's too) about the processors and logs a failure before any logger exists;
+  that throws, and nothing catches it. cpuinfo gives up without `/sys/devices/system/cpu/possible` and `present`, and then
+  without `/proc/cpuinfo`: each alone still ended it. `libdevicepaths` answers for both now (storage-and-device.md
+  "The processors' files"). Checked with ONNX Runtime 1.22.0 (1.22.2 is not on Maven Central) in a throwaway app that runs a
+  matrix product on XNNPACK: exit 134 before, the right answer after. The missing imports of the
+  same log were not the cause (with them stubbed it runs), and are there now:
+  - `sched_getcpu` and the getcpu system call (the processor macOS names, below sysconf's count); `lroundl`, `llroundl`
+    (x86_64 Linux too: a long double is an IEEE quad); `nftw`, `ftw` and their 64 forms on both hosts (the callback gets
+    bionic's `struct stat`, and bionic's FTW_ numbers, where glibc has others).
+  - `process_vm_readv` and `process_vm_writev`, and their system calls 270 and 271, for the process's own memory (another
+    process: EPERM). libunwind asks this way whether an address can be read: EFAULT, not a fault. Newer ones, and Abseil,
+    ask `rt_sigprocmask` with a `how` of ~0: EFAULT for an address that cannot be read, else EINVAL.
+  - `processorfixture.c` / `NativeLoaderTest.theProcessorsFilesAreThere`, `javaReadsTheSameProcessors`, `theProcessorsFilesCannotBeChanged`,
+    `theKernelsFilesAreThere` (the files of `/proc` and `/sys` any app may read on a device, and libraries do: add the next one that turns up missing),
+    `aLibraryCanAskWhetherAnAddressIsReadable`, `nftwAndFtwWalkAsAndroids`; `numbersAndLongDoublesAreAndroids` for `lroundl`.
+  - Not done: `getauxval(AT_HWCAP)` is still 0, so a library that asks it (cpuinfo on arm64) sees no optional CPU
+    features. A host function bound as it is (`strtol`) does not reach a copy of errno's address the caller took before the
+    call (clang keeps `__errno()`'s answer): `errno = 0; strtol(...); errno == ERANGE` in one function reads 0 on the Mac.
 - `alooper.c` (Mac and Linux): the NDK's `ALooper_*` (prepare, forThread, acquire, release, addFd, removeFd,
   pollOnce, pollAll, wake), which native SDKs run their event loops on (issue 477: Mapbox's common library ended the
   app at `ALooper_prepare`). Watched fds are polled with poll(2), level-triggered as epoll is, with Android's

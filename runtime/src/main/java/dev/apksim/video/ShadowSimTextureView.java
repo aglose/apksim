@@ -45,24 +45,23 @@ public class ShadowSimTextureView extends ShadowTextureView {
   @Implementation
   @Override
   protected void draw(Canvas canvas) {
-    Bitmap picture = VideoSurfaces.picture(ensureSurface());
-    if (picture == null) return;
-    // The view's transform (setTransform) maps the content in its bounds, as HWUI applies it to the texture layer: a
-    // camera preview (CameraX's PreviewView) turns and scales its picture with it.
-    android.graphics.Matrix m = real.getTransform(null);
-    int save = canvas.save();
-    if (!m.isIdentity()) canvas.concat(m);
-    canvas.drawBitmap(picture, null, new Rect(0, 0, real.getWidth(), real.getHeight()), FILTER);
-    canvas.restoreToCount(save);
+    VideoSurfaces.withPicture(ensureSurface(), picture -> {
+      // The view's transform (setTransform) maps the content in its bounds, as HWUI applies it to the texture layer: a
+      // camera preview (CameraX's PreviewView) turns and scales its picture with it.
+      android.graphics.Matrix m = real.getTransform(null);
+      int save = canvas.save();
+      if (!m.isIdentity()) canvas.concat(m);
+      canvas.drawBitmap(picture, null, new Rect(0, 0, real.getWidth(), real.getHeight()), FILTER);
+      canvas.restoreToCount(save);
+    });
   }
 
   @Implementation
   protected Bitmap getBitmap(Bitmap bitmap) {
-    Bitmap picture = VideoSurfaces.picture(surface());
-    if (bitmap != null && picture != null) {
+    if (bitmap != null) VideoSurfaces.withPicture(surface(), picture -> {
       bitmap.eraseColor(0);
       new Canvas(bitmap).drawBitmap(picture, null, new Rect(0, 0, bitmap.getWidth(), bitmap.getHeight()), FILTER);
-    }
+    });
     return bitmap;
   }
 

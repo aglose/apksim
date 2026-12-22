@@ -271,7 +271,8 @@ A native worker may enter the next lock as the UI releases the texture. Rive imm
 canvas width even if the lock threw. For a previously active texture with a direct JNI caller, the
 shadow lets that late draw finish on a private 1x1 bitmap and drops the post. Java callers still get
 the released-surface exception. Frames locked before release also skip publishing after release.
-`SurfaceCanvasTest` checks the posted pixels and invalid lock calls. Hardware canvas locks remain unsupported.
+View draws and bitmap copies pin the picture until the read returns. If a slow reader still holds a pool
+slot, the Canvas producer replaces that slot. `SurfaceCanvasTest` holds a draw across reuse, resize and release. Hardware canvas locks remain unsupported.
 
 Two framework gaps this needed: a Surface made from a SurfaceTexture had no native object, so `isValid()` was false and
 CameraX's SurfaceRequest refused the preview ("invalid surface"): `video.ShadowSimSurface` gives it a negative handle that

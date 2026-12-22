@@ -4,6 +4,7 @@ import android.graphics.Bitmap;
 import android.graphics.SurfaceTexture;
 import android.view.TextureView;
 import android.view.View;
+import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import org.robolectric.util.ReflectionHelpers;
@@ -130,6 +131,36 @@ public final class VideoSurfaces {
 
   static void detach(SurfaceTexture surface) {
     ENTRIES.remove(surface);
+  }
+
+  // Pin the selected bitmap before the producer can reclaim it. Never hold the lock while
+  // drawing: a client Canvas can wait for the next frame. A pin survives resize and detach.
+  private static final Map<Bitmap, Integer> readers = new IdentityHashMap<>();
+
+  static void withPicture(SurfaceTexture surface, java.util.function.Consumer<Bitmap> draw) {
+    Bitmap frame;
+    synchronized (readers) {
+      frame = picture(surface);
+      if (frame == null) return;
+      readers.merge(frame, 1, Integer::sum);
+    }
+    try {
+      draw.accept(frame);
+    } finally {
+      synchronized (readers) {
+        int left = readers.get(frame) - 1;
+        if (left == 0) readers.remove(frame);
+        else readers.put(frame, left);
+      }
+    }
+  }
+
+  // Called by the sole writer of this buffer pool. After a new volatile picture is
+  // published no new reader can select the old one, but an earlier draw may still hold it.
+  static boolean inUse(SurfaceTexture surface, Bitmap frame) {
+    synchronized (readers) {
+      return frame == picture(surface) || readers.containsKey(frame);
+    }
   }
 
   static Bitmap picture(SurfaceTexture surface) {

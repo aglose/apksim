@@ -54,7 +54,7 @@ Tools that run an on-device server, such as the Android CLI's `android layout`, 
 `scripts/adb-check.py` checks all of this.
 
 **Not supported:** other apps alongside the running one, installing a new build or new splits into a running instance (relaunch with them), `am force-stop`, `jdwp` (use `--debug`), and
-shell_v2 exit codes.
+interactive shell v2 or separate stderr.
 
 ## In Android Studio's Device Manager
 
@@ -95,3 +95,34 @@ What does not work, or works differently:
 
 Checked with Android Studio 2026.2.2: Start and Stop clicked in its Device Manager, and Studio's own classes run
 against the AVD (`scripts/avd-check.py`).
+
+## Maestro
+
+Use `apksim maestro` for flows that stop the app, launch it cold or clear its data. Put `adb` and the Maestro CLI
+on PATH. This integration was tested on macOS with Maestro 2.2.0, Python 3.11 and grpcio. It depends on that
+version's Android driver. Install grpcio in a virtual environment, then run the flow with the APK it targets.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install grpcio
+apksim maestro app.apk flow.yaml
+```
+
+The runner looks for `~/.maestro/lib/maestro-client.jar`. For another installation pass `--client PATH` before
+the APK. It runs `maestro test` headless on a temporary device with its own app data. Each invocation starts clean
+and discards that device on exit. One invocation can take a flow directory. Use the default local adb server.
+The temporary adb and driver listeners are unauthenticated on loopback. Run on a trusted host.
+The runner replays Maestro's runtime permission commands after restart. Grants made only through an app
+dialog do not carry over.
+
+- `stopApp` ends the app JVM. A subsequent `launchApp` runs a new process with the same files and databases.
+- `clearState` or `launchApp` with `clearState: true` also clears the package's private data and its external
+  data and media folders. Shared files and device settings survive within the run.
+- The runner supports one app. It starts the app once to set up the driver. A restart also starts a new copy of
+  the driver, which can take several seconds. Cross-app flows and parallel shards are outside this mode.
+
+For a running instance with `--adb 5600`, use `adb connect localhost:5600` and
+`maestro --device localhost:5600 test flow.yaml`. This simpler mode supports taps and visibility assertions.
+It shares the app's process, so it cannot cold-start the app or clear live data. A successful `launchApp` in
+that mode can leave the existing process running.

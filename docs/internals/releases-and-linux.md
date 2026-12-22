@@ -46,10 +46,13 @@ binds (the shims' names and the census's `host-same` ones, per ABI) and the syst
 `.github/workflows/release.yml` builds a release candidate on every push to `main` that changes more than the docs, and
 a `v*` tag makes the *draft* release out of it ("Releases from candidates" below); publishing the draft pushes
 `packaging/homebrew/apksim.rb` (filled in) to the `aglose/homebrew-apksim` tap
-as `Casks/apksim.rb` (it pushes with the `TAP_DEPLOY_KEY` secret: a deploy key with write access to the tap only); users run `brew tap aglose/apksim`, `brew trust aglose/apksim` (Homebrew 7 refuses casks from untrusted taps:
-"Refusing to load cask ... from untrusted tap"; a local `brew tap-new` tap is trusted, so a local test does not show it), then
-`brew install apksim`
-(a third-party tap has no shorter form: Homebrew takes `user/tap/name` or a bare name from its own repos). A cask, not a formula: Homebrew installs a bottle-less formula
+as `Casks/apksim.rb` (it pushes with the `TAP_DEPLOY_KEY` secret: a deploy key with write access to the tap only); users run
+`brew install aglose/apksim/apksim`. The full name adds the tap and trusts that one cask (Homebrew's `trust_fully_qualified_items!`):
+in a terminal it asks y/n once (from 7.0.21), reading single keys, so commands to paste after it go on the same line with `&&`. Checked with Homebrew
+7.0.22 in a fresh prefix and home folder; afterwards `brew upgrade apksim` works by the short name. The bare `brew install apksim` first
+needs `brew tap aglose/apksim` and `brew trust aglose/apksim` ("Refusing to load cask ... from untrusted tap"; a local `brew tap-new`
+tap is trusted, so a local test does not show it).
+A cask, not a formula: Homebrew installs a bottle-less formula
 only with current Command Line Tools ("CLT does not support macOS 26" stopped it here). The cask leaves quarantine in place. On publication the tap job downloads
 the Mac tarball and checks its checksum and tickets before pushing the new cask.
 

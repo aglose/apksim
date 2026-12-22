@@ -9,7 +9,8 @@ then finish and uninstall. The server is the test app project's `uiserver` modul
 Runs against the test app (phone device): it opens the Home tab, reads it with `uiautomator dump` (to /sdcard and to
 /dev/tty, full and --compressed), taps the FAB, then presses and holds it with `input swipe`; then `pm list features`
 and `svc bluetooth disable|enable` on the app's apksim://bluetooth screen; then opens dialogs from `apksim://dialogs` and
-checks which windows UiAutomation, `uiautomator dump --windows` and `nodes` report. With APP_APK (the APK the instance
+checks which windows UiAutomation, `uiautomator dump --windows` and `nodes` report; and opens its `apksim-qa://` links with
+`open`, `restart` and `am start` (deep_links). With APP_APK (the APK the instance
 runs), `adb install -g` of it grants its runtime permissions, pushed or in an install session, and a plain install does not. Exits non-zero with the reason on the
 first failure. adb comes from PATH, or $ADB.
 """
@@ -415,6 +416,45 @@ def activity_flags(serial):
     expect(["MainActivity=resumed"], "a clear-task start left the task's earlier activities")
 
 
+def deep_links(serial):
+    """VIEW links by what their filter takes (issues 1046 and 1058): `open`, `restart`, `am start -d`, and that with
+    `-p PACKAGE` agree on a filter with DEFAULT alone and one with BROWSABLE too, and all refuse an unmatched host. A
+    browser's intent (`-c BROWSABLE`) still needs the BROWSABLE filter. Ends with MainActivity alone, as it began."""
+    view = "am start -W -a android.intent.action.VIEW"
+    alias, second = f"{APP}.QaLinks", f"{APP}.SecondActivity"
+
+    def alone():
+        adb(serial, "shell", "am", "start", "-W", "-n", f"{APP}/.MainActivity", "--activity-new-task", "--activity-clear-task")
+        stack = adb(serial, "shell", "apksim", "stack").strip()
+        if stack != f"{APP}.MainActivity=resumed":
+            fail(f"deep links: the stack before a link: {stack[:300]!r}")
+
+    ways = {
+        "open": (lambda u: f"apksim open {u}", f"opening in {alias}"),
+        "restart": (lambda u: f"apksim restart {u}", f"ok, {second}"),
+        "am start": (lambda u: f"{view} -d {u}", f"Activity: {alias}\n"),
+        "am start -p": (lambda u: f"{view} -d {u} -p {APP}", f"Activity: {APP}/{alias}\n"),
+        "am start -c BROWSABLE": (lambda u: f"{view} -c android.intent.category.BROWSABLE -d {u} -p {APP}", f"Activity: {APP}/{alias}\n"),
+        "am start -p another package": (lambda u: f"{view} -d {u} -p com.example.other", None),
+    }
+    plain = {"open", "restart", "am start", "am start -p"}
+    # The host, and the ways that reach it.
+    for link, reached in (("home", plain), ("item/123", plain), ("late", plain), ("web", plain | {"am start -c BROWSABLE"}),
+                          ("nope", set()), ("nodefault", set())):
+        for way, (command, opened) in ways.items():
+            if link == "nodefault" and way == "am start -p":
+                continue  # (its resolution does not ask for DEFAULT, as a device's does: not what this checks)
+            alone()
+            out = adb(serial, "shell", command(f"apksim-qa://{link}"), check=False)
+            stack = adb(serial, "shell", "apksim", "stack").strip()
+            if way in reached:
+                if opened not in out or not stack.startswith(f"{second}=resumed"):
+                    fail(f"{way} of apksim-qa://{link} did not open it: {out[:300]!r}, stack {stack[:200]!r}")
+            elif not re.search("no activity in |unable to resolve", out) or stack != f"{APP}.MainActivity=resumed":
+                fail(f"{way} of apksim-qa://{link}, which no filter takes, was not refused: {out[:300]!r}, stack {stack[:200]!r}")
+    alone()
+
+
 def dumpsys(serial):
     """`dumpsys activity activities|top`, `window windows`, `package`, `alarm`, `jobscheduler` and `notification`, in the
     formats tools grep: ActivityRecord and Window lines, Package [..] with versionName, Alarm and JOB and
@@ -587,6 +627,7 @@ def main():
     screenrecord(serial)
     logcat_formats(serial)
     activity_flags(serial)
+    deep_links(serial)
 
     out = adb(serial, "install", "-t", "-g", apk)
     if "Success" not in out:
@@ -669,7 +710,7 @@ def main():
     if len(sys.argv) == 4:
         granting_install(serial, sys.argv[3])
     print("adb check passed: uiautomator dump, install, am instrument, am broadcast, forward to a local socket,"
-          " UiAutomation read and tap, input swipe hold, clear-task, no-history and clear-top starts, pm list features, svc bluetooth, dumpsys, windows covered by dialogs")
+          " UiAutomation read and tap, input swipe hold, clear-task, no-history and clear-top starts, deep links, pm list features, svc bluetooth, dumpsys, windows covered by dialogs")
 
 
 if __name__ == "__main__":

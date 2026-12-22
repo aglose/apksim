@@ -26,6 +26,47 @@ public final class DevicePaths {
 
   private static native boolean nativeMap(String folder, String skeleton);
 
+  private static native void nativeProcess(String folder, String name, int uid, boolean starts, long startMs, long memTotal, long memAvailable, long memFree, int cpus);
+
+  /** The process as the library knows it, or null. */
+  private static volatile String process;
+  private static int processUid;
+
+  /**
+   * Names the app's process to the library, before the app's first code runs (its Application's static initializer): from
+   * then on an app that reads {@code /proc/self/stat}, {@code status} and the like is told of itself, whatever it opens them with (devicepaths.c).
+   * A Mac has no /proc, and in the Linux image it is the JVM's. Without the library (APKSIM_DEVICE_PATHS=0) they are the
+   * host's, as before, but for {@code cmdline} ({@link SysFiles}).
+   */
+  static void processStarts(String name) {
+    process(name, true);
+  }
+
+  /** The Application is about to be attached: puts right what its manifest did not say at the start. */
+  static void processIs(String name) {
+    if (!name.equals(process) || android.os.Process.myUid() != processUid) process(name, false);
+  }
+
+  private static void process(String name, boolean starts) {
+    try {
+      System.load(HostOs.runtimeLib("libdevicepaths").toString());
+      if (!nativePreloaded()) return;
+      long[] memory = ShadowSimActivityManager.memory();
+      int uid = android.os.Process.myUid();
+      nativeProcess(Storage.scratch().toAbsolutePath() + "/device-proc", name, uid, starts,
+          android.os.Process.getStartElapsedRealtime(), memory[0], memory[1], memory[2], Runtime.getRuntime().availableProcessors());
+      processUid = uid;
+      process = name;
+    } catch (Throwable e) {
+      // no library, or one from before this: /proc is the host's
+    }
+  }
+
+  /** Whether the app's own /proc files, cmdline among them, are served to every file call (a Mac's; Linux has its own). */
+  static boolean servesProc() {
+    return process != null && HostOs.MAC;
+  }
+
   /**
    * Maps the device prefixes to [sdcard] (the slot's sdcard folder, which exists) for this process, and the rest of
    * /storage to a skeleton in the scratch folder (storage/emulated/0 and storage/self/primary, empty), so its ancestors

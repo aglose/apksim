@@ -1159,8 +1159,8 @@ fts_close	c	host-differs	host-differs	mac: FTS is 80 bytes against 72, FTS_MAXLE
 fts_open	c	host-differs	host-differs	mac: FTS is 80 bytes against 72, _ftsent is 128 bytes against 112, FTS_MAXLEVEL 32767/2147483647, FTS_NAMEONLY 4096/256, FTS_OPTIONMASK 255/3327, FTS_STOP 8192/512; arm64: FTS is 80 bytes against 72, _ftsent is 128 bytes against 120, FTS_NAMEONLY 4096/256, FTS_STOP 8192/512; x86_64: FTS is 80 bytes against 72, _ftsent is 128 bytes against 120, FTS_NAMEONLY 4096/256, FTS_STOP 8192/512	FTS, FTSENT and FTS_* differ
 fts_read	c	host-differs	host-differs	mac: FTS is 80 bytes against 72, _ftsent is 128 bytes against 112, FTS_MAXLEVEL 32767/2147483647, FTS_NAMEONLY 4096/256, FTS_OPTIONMASK 255/3327, FTS_STOP 8192/512; arm64: FTS is 80 bytes against 72, _ftsent is 128 bytes against 120, FTS_NAMEONLY 4096/256, FTS_STOP 8192/512; x86_64: FTS is 80 bytes against 72, _ftsent is 128 bytes against 120, FTS_NAMEONLY 4096/256, FTS_STOP 8192/512	FTS, FTSENT and FTS_* differ
 fts_set	c	host-differs	host-differs	mac: FTS is 80 bytes against 72, _ftsent is 128 bytes against 112, FTS_MAXLEVEL 32767/2147483647, FTS_NAMEONLY 4096/256, FTS_OPTIONMASK 255/3327, FTS_STOP 8192/512; arm64: FTS is 80 bytes against 72, _ftsent is 128 bytes against 120, FTS_NAMEONLY 4096/256, FTS_STOP 8192/512; x86_64: FTS is 80 bytes against 72, _ftsent is 128 bytes against 120, FTS_NAMEONLY 4096/256, FTS_STOP 8192/512	FTS, FTSENT and FTS_* differ
-ftw	c	host-differs	host-differs	mac: stat is 128 bytes against 144; arm64: stat.__unused4 (4 bytes at 120 against __glibc_reserved, 8 at 120), FTW_CHDIR 8/4, FTW_DEPTH 4/8, FTW_DP 3/5, FTW_NS 4/3 and 1 more; x86_64: FTW_CHDIR 8/4, FTW_DEPTH 4/8, FTW_DP 3/5, FTW_NS 4/3 and 1 more	Mac: stat is another struct; Linux: FTW_* are other numbers
-ftw64	c	missing	host-differs	arm64: stat64.__unused4 (4 bytes at 120 against __glibc_reserved, 8 at 120), FTW_CHDIR 8/4, FTW_DEPTH 4/8, FTW_DP 3/5, FTW_NS 4/3 and 1 more; x86_64: FTW_CHDIR 8/4, FTW_DEPTH 4/8, FTW_DP 3/5, FTW_NS 4/3 and 1 more	FTW_* are other numbers
+ftw	c	shim	shim
+ftw64	c	shim	shim
 funlockfile	c	shim	shim
 funopen	c	host-same	missing
 funopen64	c	missing	missing
@@ -2112,7 +2112,7 @@ llrintf	m	host-same	host-same
 llrintl	m	host-differs	host-same/host-differs	mac: long double is 16 bytes, IEEE quad, against 8; x86_64: long long (__float128) against long long (long double) noexcept	Mac: Android's long double is IEEE quad; macOS's is a double; x86_64 Linux: Android's long double is IEEE quad; glibc's is the x87's
 llround	m	host-same	host-same
 llroundf	m	host-same	host-same
-llroundl	m	host-differs	host-same/host-differs	mac: long double is 16 bytes, IEEE quad, against 8; x86_64: long long (__float128) against long long (long double) noexcept	Mac: Android's long double is IEEE quad; macOS's is a double; x86_64 Linux: Android's long double is IEEE quad; glibc's is the x87's
+llroundl	m	shim	host-same/shim
 localeconv	c	shim	shim
 localtime	c	host-same	host-same
 localtime_r	c	host-same	host-same
@@ -2143,7 +2143,7 @@ lrintf	m	host-same	host-same
 lrintl	m	host-differs	host-same/host-differs	mac: long double is 16 bytes, IEEE quad, against 8; x86_64: long (__float128) against long (long double) noexcept	Mac: Android's long double is IEEE quad; macOS's is a double; x86_64 Linux: Android's long double is IEEE quad; glibc's is the x87's
 lround	m	host-same	host-same
 lroundf	m	host-same	host-same
-lroundl	m	host-differs	host-same/host-differs	mac: long double is 16 bytes, IEEE quad, against 8; x86_64: long (__float128) against long (long double) noexcept	Mac: Android's long double is IEEE quad; macOS's is a double; x86_64 Linux: Android's long double is IEEE quad; glibc's is the x87's
+lroundl	m	shim	host-same/shim
 lsearch	c	host-same	host-same
 lseek	c	shim	host-same
 lseek64	c	shim	host-same
@@ -2239,8 +2239,8 @@ nextafterl	m	host-differs	host-same/host-differs	mac: long double is 16 bytes, I
 nexttoward	m	host-differs	host-same/host-differs	mac: long double is 16 bytes, IEEE quad, against 8; x86_64: double (double, __float128) against double (double, long double) noexcept	Mac: Android's long double is IEEE quad; macOS's is a double; x86_64 Linux: Android's long double is IEEE quad; glibc's is the x87's
 nexttowardf	m	host-differs	host-same/host-differs	mac: long double is 16 bytes, IEEE quad, against 8; x86_64: float (float, __float128) against float (float, long double) noexcept	Mac: Android's long double is IEEE quad; macOS's is a double; x86_64 Linux: Android's long double is IEEE quad; glibc's is the x87's
 nexttowardl	m	host-differs	host-same/host-differs	mac: long double is 16 bytes, IEEE quad, against 8; x86_64: __float128 (__float128, __float128) against long double (long double, long double) noexcept	Mac: Android's long double is IEEE quad; macOS's is a double; x86_64 Linux: Android's long double is IEEE quad; glibc's is the x87's
-nftw	c	host-differs	host-differs	mac: stat is 128 bytes against 144; arm64: stat.__unused4 (4 bytes at 120 against __glibc_reserved, 8 at 120), FTW_CHDIR 8/4, FTW_DEPTH 4/8, FTW_DP 3/5, FTW_NS 4/3 and 1 more; x86_64: FTW_CHDIR 8/4, FTW_DEPTH 4/8, FTW_DP 3/5, FTW_NS 4/3 and 1 more	Mac: stat is another struct; Linux: FTW_* are other numbers
-nftw64	c	missing	host-differs	arm64: stat64.__unused4 (4 bytes at 120 against __glibc_reserved, 8 at 120), FTW_CHDIR 8/4, FTW_DEPTH 4/8, FTW_DP 3/5, FTW_NS 4/3 and 1 more; x86_64: FTW_CHDIR 8/4, FTW_DEPTH 4/8, FTW_DP 3/5, FTW_NS 4/3 and 1 more	FTW_* are other numbers
+nftw	c	shim	shim
+nftw64	c	shim	shim
 nice	c	host-same	host-same
 nl_langinfo	c	shim	shim
 nl_langinfo_l	c	shim	shim
@@ -2346,8 +2346,8 @@ printf	c	shim	host-same
 prlimit	c	shim	host-same	arm64: int (int, int, rlimit const*, rlimit*) against int (int, __rlimit_resource, rlimit const*, rlimit*) noexcept; x86_64: int (int, int, rlimit const*, rlimit*) against int (int, __rlimit_resource, rlimit const*, rlimit*) noexcept	an int for an enum or a long, the same numbers
 prlimit64	c	shim	host-same	arm64: int (int, int, rlimit64 const*, rlimit64*) against int (int, __rlimit_resource, rlimit64 const*, rlimit64*) noexcept; x86_64: int (int, int, rlimit64 const*, rlimit64*) against int (int, __rlimit_resource, rlimit64 const*, rlimit64*) noexcept	an int for an enum or a long, the same numbers
 process_madvise	c	missing	host-same
-process_vm_readv	c	missing	host-same
-process_vm_writev	c	missing	host-same
+process_vm_readv	c	shim	host-same
+process_vm_writev	c	shim	host-same
 pselect	c	host-differs	host-same	mac: int (int, fd_set*, fd_set*, fd_set*, timespec const*, sigset_t const*) against int (int, fd_set*, fd_set*, fd_set*, timespec const*, unsigned int const*); arm64: sigset_t is 8 bytes against 128; x86_64: int (int, fd_set*, fd_set*, fd_set*, timespec const*, unsigned long const*) against int (int, fd_set*, fd_set*, fd_set*, timespec const*, __sigset_t const*)	Mac: sigset_t is 8 bytes there, 4 here; Linux: glibc hands the kernel 8 bytes of its sigset_t, the size of bionic's
 pselect64	c	missing	missing
 psiginfo	c	missing	host-same
@@ -2544,7 +2544,7 @@ scanf	c	shim	shim
 sched_get_priority_max	c	shim	host-same
 sched_get_priority_min	c	shim	host-same
 sched_getaffinity	c	shim	host-same
-sched_getcpu	c	missing	host-same
+sched_getcpu	c	shim	host-same
 sched_getparam	c	missing	host-same
 sched_getscheduler	c	shim	host-same
 sched_rr_get_interval	c	missing	host-same

@@ -3,6 +3,7 @@ package dev.apksim.composeapp
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Rect
 import android.os.Build
 import android.view.Surface
@@ -10,6 +11,8 @@ import android.view.TextureView
 import androidx.activity.ComponentActivity
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assume.assumeTrue
@@ -102,5 +105,35 @@ class SurfaceCanvasTest {
     assertThrows(IllegalArgumentException::class.java) { surface.unlockCanvasAndPost(Canvas()) }
     surface.unlockCanvasAndPost(canvas)
     assertThrows(IllegalStateException::class.java) { surface.unlockCanvasAndPost(canvas) }
+  }
+
+  @Test fun slowDrawKeepsItsPixelsThroughReuseResizeAndRelease() = withSurface { surface, view ->
+    val texture = checkNotNull(view.surfaceTexture)
+    val output = Bitmap.createBitmap(48, 32, Bitmap.Config.ARGB_8888)
+    fun post(color: Int) {
+      val frame = surface.lockCanvas(null)
+      frame.drawColor(color)
+      surface.unlockCanvasAndPost(frame)
+    }
+    post(Color.RED)
+    val slow = object : Canvas(output) {
+      override fun drawBitmap(bitmap: Bitmap, src: Rect?, dst: Rect, paint: Paint?) {
+        // Hold the selected frame while another thread laps the buffer pool, resizes and releases.
+        val producer = FutureTask {
+          repeat(24) { post(Color.BLUE) }
+          texture.setDefaultBufferSize(24, 16)
+          repeat(12) { post(Color.GREEN) }
+          surface.release()
+        }
+        Thread(producer).start()
+        producer.get(10, TimeUnit.SECONDS)
+        super.drawBitmap(bitmap, src, dst, paint)
+      }
+    }
+    view.draw(slow)
+    assertEquals(Color.RED, output.getPixel(24, 16))
+    view.draw(Canvas(output))
+    assertEquals(Color.GREEN, output.getPixel(24, 16))
+    assertThrows(IllegalStateException::class.java) { surface.lockCanvas(null) }
   }
 }

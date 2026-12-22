@@ -172,8 +172,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   SystemClock's at the launch (0 made a startup SDK report the uptime as a cold start). Set at the start of
   `setUpApplicationState`, so a warm launch's are its own and not the standby's, and before the first permission is granted: Robolectric keeps
   grants by pid. `/proc/PID/cmdline` of that pid (or `self`), opened by an app's `File`, `FileInputStream` or `FileReader` of a String, is a file with the
-  process's name (`SysFiles.map`): crash SDKs tell the main process by it, and in the Linux image it named the JVM. Not covered: native code reading
-  it, and `status`, `stat` and the rest, which on Linux are the JVM's. `getElapsedCpuTime` is read when asked (about 10 ms the first time, then 0.1 ms) and includes the JVM's start, a
+  process's name (`SysFiles.map`; on a Mac libdevicepaths): crash SDKs tell the main process by it, and in the Linux image it named the JVM. Native code there
+  still reads the JVM's. `stat`, `status` and the rest: storage-and-device.md "`/proc`". `getElapsedCpuTime` is read when asked (about 10 ms the first time, then 0.1 ms) and includes the JVM's start, a
   standby's too: what apps use is a difference.
 - Screenshot tests (docs/snapshots.md): `Snapshot` (`--snapshot`: CPU-only drawing, carets drawn and not
   blinking; headless running instances' carets are steady too, `-Dapksim.caretBlink=true|false` decides for any running instance, read when a caret is made, on the launcher's warm list), `SimClock` (`clock`, `--clock`), `ImageDiff` (`diff`), and in `Host` the

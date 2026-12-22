@@ -410,8 +410,14 @@ const char *check_numbers(void);
 const char *check_locale(void);
 const char *check_glob(const char *dir);
 const char *check_traceme(void);
+const char *check_proc(void);
 const char *check_text(const char *dir);
 const char *check_transfers(const char *dir);
+// processorfixture.c
+const char *check_processors(void);
+const char *check_kernel_files(void);
+const char *check_own_memory(void);
+const char *check_walk(const char *dir);
 
 JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_checkLibc(JNIEnv *env, jobject self, jstring jname, jstring jdir) {
   (void)self;
@@ -431,8 +437,13 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_checkLibc(JNI
                   : !strcmp(name, "locale")       ? check_locale()
                   : !strcmp(name, "glob")         ? check_glob(dir)
                   : !strcmp(name, "traceme")      ? check_traceme()
+                  : !strcmp(name, "proc")         ? check_proc()
                   : !strcmp(name, "text")         ? check_text(dir)
                   : !strcmp(name, "transfers")    ? check_transfers(dir)
+                  : !strcmp(name, "processors")   ? check_processors()
+                  : !strcmp(name, "kernelFiles")  ? check_kernel_files()
+                  : !strcmp(name, "ownMemory")    ? check_own_memory()
+                  : !strcmp(name, "walk")         ? check_walk(dir)
                   : !strcmp(name, "dlopen")       ? check_dlopen(dir)
                   : !strcmp(name, "unimplemented") ? probe_unimplemented()
                                                   : "no such check";

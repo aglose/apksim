@@ -215,6 +215,16 @@ public class Host {
     String shaders = System.getProperty("apksim.prewarmShaders");
     if (shaders != null) dev.apksim.gpu.ShaderProfile.start(shaders);
 
+    if (Boolean.getBoolean("apksim.experimental.gmsWearable")) {
+      try {
+        Class.forName("dev.apksim.WearablePilot", true, ClassLoader.getSystemClassLoader())
+            .getMethod("install", Application.class)
+            .invoke(null, app);
+      } catch (ReflectiveOperationException e) {
+        throw new IllegalStateException("Failed to install --experimental-gms-wearable pilot", e);
+      }
+    }
+
     boolean background = AppInfo.noActivity();
     // apksim replay BUNDLE (docs/replay.md): the checkpoint's stack instead of the start activity.
     Replay replay = Replay.load();
@@ -227,7 +237,18 @@ public class Host {
         // --record-deps, docs/crawl.md); the first activity's span begins now.
         if (dev.apksim.dex.Probes.ON) dev.apksim.dex.Probes.endStartSpan();
         // --no-activity: the process alone. An activity comes when the system hands it an intent (`system deliver`).
-        if (!background) start(System.getProperty("apksim.startActivity"), startIntent());
+        String restore = Restarts.restoreId();
+        if (restore != null) {
+          Path task = taskFile(restore);
+          byte[] saved;
+          try {
+            saved = Files.readAllBytes(task);
+          } finally {
+            Files.deleteIfExists(task);
+          }
+          Replay.restoreStack(app, stack, saved, new ArrayList<>());
+          restoredTask = restore;
+        } else if (!background) start(System.getProperty("apksim.startActivity"), startIntent());
       } else {
         try {
           replay.restore(app, stack, controls);
@@ -449,9 +470,6 @@ public class Host {
           last += (availableMs - MAX_CATCH_UP_MS) * 1_000_000;
           stepMs = Math.min(stepMs, MAX_CATCH_UP_MS);
         }
-        // A worker can start a timer midway through idleFor or a draw. Its deadline must include
-        // time since the last clock advance. Rebase after dropped time and fast transitions.
-        FrameTimerClock.anchor(nowMs + (boosting ? stepMs : 0), last);
         if (stepMs > 0) {
           if (!boosting) last += stepMs * 1_000_000;
           looper.idleFor(Duration.ofMillis(stepMs));
@@ -905,10 +923,8 @@ public class Host {
     Intent intent = url == null ? startIntent() : null;
     if (url != null) {
       // Resolved first: with no activity left the process would end.
-      intent = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(pkg);
-      android.content.pm.ResolveInfo r = app.getPackageManager().resolveActivity(intent, 0);
-      if (r == null || r.activityInfo == null) return "error: no activity in " + pkg + " handles " + url;
-      intent.setComponent(new ComponentName(pkg, r.activityInfo.name));  // an alias stays the alias (see start)
+      intent = DeviceControls.link(app, url);
+      if (intent == null) return "error: no activity in " + pkg + " handles " + url;
     }
     String name = intent.getComponent().getClassName();
     if (controls.hidden()) controls.show();
@@ -2999,9 +3015,39 @@ public class Host {
     return cursor != null ? cursor : FlightRecorder.input;
   }
 
+  private String restoredTask;
+
+  private static Path taskFile(String id) {
+    return SlotDevice.currentDir().resolve("task-" + id);
+  }
+
+  private String killRestore(String[] a) throws Exception {
+    if (a.length == 2 && a[1].equals("status")) return restoredTask == null ? "none" : restoredTask;
+    if (a.length != 2 || !a[1].matches("[a-f0-9]{32}")) return "error: expected a task id";
+    if (stack.isEmpty() || dataDir == null || Control.port() == 0 || Restarts.mode() == Restarts.SESSION
+        || System.getProperty("apksim.replay") != null) return "error: need a standalone app with a task";
+    boolean foreground = !controls.hidden();
+    Path task = Files.createFile(taskFile(a[1]), java.nio.file.attribute.PosixFilePermissions.asFileAttribute(
+        java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")));
+    try {
+      if (foreground) controls.run(new String[] {"home"});
+      recorder.saveTask(task);
+      // Success replaces this JVM and closes the requesting socket. No onDestroy or app shutdown hooks.
+      return "error: could not restart: " + Restarts.restoreTask(a[1]);
+    } finally {
+      try {
+        Files.deleteIfExists(task);
+      } finally {
+        // Only reached on failure. Leave an already backgrounded task alone.
+        if (foreground && controls.hidden()) controls.run(new String[] {"resume"});
+      }
+    }
+  }
+
   private String runCommand(String[] a) throws Exception {
     FlightRecorder.commandRan(a);
     switch (a[0]) {
+      case "kill-restore" -> { return killRestore(a); }
       case "events", "what-happened" -> {
         String result = AgentEvents.command(a, stack.isEmpty() ? null : stack.peek().get());
         events = AgentEvents.current();
@@ -3226,6 +3272,7 @@ public class Host {
       }
       case "selftest" -> {
         if (a.length == 2 && a[1].equals("gpu")) return dev.apksim.gpu.GpuFallbackCheck.run(app);
+        if (a.length == 2 && a[1].equals("external-binders")) return ExternalBinders.selftest(app);
         // selftest [file]: libwebrtc's native scaler (19 arguments: stack arguments must be translated; needs an APK with
         // libwebrtc), and with a file, MediaCodec as media players use it: H.264 (.h264) or HEVC (.h265) to a Surface,
         // AAC (.aac, ADTS) or MP3 (.mp3) through AudioTrack to the speakers.

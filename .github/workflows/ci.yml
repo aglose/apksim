@@ -74,7 +74,7 @@ jobs:
           docs='(\.md|\.txt)$|^docs/|^\.claude/|^website/|^scripts/docs-site\.py$|^\.github/workflows/docs\.yml$|^(LICENSE|NOTICE)(\.md|\.txt)?$'
           linux_only='^(testapks/|docker/|native/linux/|packaging/|\.github/actions/|\.github/workflows/(release|corpus|retry-hosted-runner|throughput)\.yml$|scripts/hooks/|scripts/jdi/)|^scripts/[^/]+\.(py|java|json)$|^scripts/(ci-smoke|docker-build|check-[a-z0-9-]+|[a-z0-9-]+-check)\.sh$'
           arm='^(native/|docker/|build\.gradle\.kts$|settings\.gradle|gradle/|\.github/actions/linux-build/|testapks/[a-z0-9-]+-fixture/|scripts/(ci-smoke|docker-build)\.sh$)'
-          loader_re='^(apksim$|native/[^/]+$|scripts/((build-native|prepare-runtime|setup|native-loader-check|native-overflow-check)\.sh|(instrument|canvas-check|ctl|native-census|native-stubs-check|so-imports)\.py)$|runtime/src/main/java/dev/apksim/(AppLoader|DexLoading|ElfLoader|FastNativeLoader|Native[A-Za-z]*|ReplacedClasses|SystemLoader|DevicePaths|Crashes|SimWindow|Restarts|Main)\.java$|testapks/(loader|bitmap)-fixture/|testapks/composeapp/plugin/src/main/jniLibs/|testapks/composeapp/app/src/main/(jniLibs/|assets/loader-fixture/|kotlin/.*/(Loader|OnLoad|Page|Bitmap)Fixtures?\.kt$)|testapks/composeapp/app/src/androidTest/kotlin/.*/(Native[A-Za-z]*|DexLoading)Test\.kt$|\.github/workflows/ci\.yml$)'
+          loader_re='^(apksim$|native/[^/]+$|scripts/((build-native|prepare-runtime|setup|native-loader-check|native-overflow-check)\.sh|(instrument|canvas-check|ctl|native-census|native-stubs-check|so-imports)\.py)$|runtime/src/main/java/dev/apksim/(AppLoader|DexLoading|ElfLoader|FastNativeLoader|JniNames|Native[A-Za-z]*|ReplacedClasses|SystemLoader|DevicePaths|Crashes|SimWindow|Restarts|Main)\.java$|testapks/(loader|bitmap)-fixture/|testapks/composeapp/plugin/src/main/jniLibs/|testapks/composeapp/app/src/main/(jniLibs/|assets/loader-fixture/|kotlin/.*/(Loader|OnLoad|Page|Bitmap)Fixtures?\.kt$)|testapks/composeapp/app/src/androidTest/kotlin/.*/(Native[A-Za-z]*|DexLoading)Test\.kt$|\.github/workflows/ci\.yml$)'
           if [ -n "$files" ]; then
             printf '%s\n' "$files" | grep -qvE "$docs" || code=false
             mac=$(printf '%s\n' "$files" | grep -vE "$docs" | grep -vE "$linux_only" || true)
@@ -796,13 +796,18 @@ jobs:
 
   # The Mac's ELF loader and bionic shim (native/) on the fixture libraries of the test app: NativeLoaderTest and
   # NativeBitmapTest, which the `tests` leg runs on Linux's shim only, and a native stack overflow's report
-  # (scripts/native-loader-check.sh). GitHub's own runner always, never STARTUP_GATE_RUNNER's, and not a step of
-  # startup-gate, whose timings it would disturb. Built as release.yml's `package` job does: no Android SDK in sight,
+  # (scripts/native-loader-check.sh). Separate from startup-gate so it cannot disturb the timings.
+  # Built as release.yml's `package` job does: no Android SDK in sight,
   # so setup.sh builds no test app; the APKs are `build`'s. Not a required check.
   mac-native:
     needs: [changes, build]
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.loader != 'false' && needs.build.result == 'success' }}
-    runs-on: macos-15
+    # An operator can reserve one job on a disposable Mac for a reviewed PR head and attempt.
+    # The runner must check the approval independently, before checkout (docs/startup-gate.md).
+    runs-on: >-
+      ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
+          vars[format('MAC_NATIVE_{0}_{1}_{2}', github.event.pull_request.head.sha,
+                      github.run_attempt == '1' && 'NEW' || github.run_id, github.run_attempt)] || 'macos-15' }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -854,7 +859,13 @@ jobs:
     # branches; a fork's pull request gets GitHub's runner. That is only routing: a fork can rewrite this file, so
     # what keeps its code off the Mac is the runner's own job-started hook (scripts/runner-job-started.sh).
     # Delete the variable when that Mac is off, or the job waits for it (docs/startup-gate.md, "A self-hosted Mac").
-    runs-on: ${{ fromJSON((vars.STARTUP_GATE_RUNNER && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && vars.STARTUP_GATE_RUNNER || '"macos-15"') }}
+    # A one-job reservation takes precedence over the persistent runner setting.
+    runs-on: >-
+      ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
+          vars[format('MAC_STARTUP_GATE_{0}_{1}_{2}', github.event.pull_request.head.sha,
+                      github.run_attempt == '1' && 'NEW' || github.run_id, github.run_attempt)] ||
+          fromJSON((vars.STARTUP_GATE_RUNNER && (github.event_name != 'pull_request' ||
+          github.event.pull_request.head.repo.full_name == github.repository)) && vars.STARTUP_GATE_RUNNER || '"macos-15"') }}
     timeout-minutes: 60
     env:
       GH_TOKEN: ${{ github.token }}

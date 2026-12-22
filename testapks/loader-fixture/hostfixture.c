@@ -83,6 +83,12 @@ const char *check_numbers(void) {
   volatile double zero = 0, nothing = NAN;
   if (ilogb(zero) != FP_ILOGB0 || ilogb(nothing) != FP_ILOGBNAN || ilogbf((float)zero) != FP_ILOGB0) FAIL("ilogb(0) is %d, of NAN %d", ilogb(zero), ilogb(nothing));
   if (ilogb(1024) != 10 || ilogbf(0.5f) != -1) FAIL("ilogb(1024) is %d", ilogb(1024));
+  // A half goes away from zero, and a fraction a double cannot hold beside its integer counts.
+  volatile long double wide[] = {0.5L, -2.5L, 0.4999999999999999999999999L, 4611686018427387904.5L, -9223372036854775807.6L, 0x1p-16000L, 1e30L};
+  static const long long nearest[] = {1, -3, 0, 4611686018427387905LL, LLONG_MIN, 0, LLONG_MAX};
+  for (size_t i = 0; i < sizeof nearest / sizeof nearest[0]; i++) {
+    if (llroundl(wide[i]) != nearest[i] || lroundl(wide[i]) != nearest[i]) FAIL("llroundl of number %zu is %lld", i, llroundl(wide[i]));
+  }
   static const int modes[] = {FE_UPWARD, FE_DOWNWARD, FE_TOWARDZERO, FE_TONEAREST};
   static const double up[] = {2, 1, 1, 1}, down[] = {-1, -2, -1, -1};
   volatile double plus = 1.2, minus = -1.2;
@@ -335,5 +341,55 @@ const char *check_traceme(void) {
   while (f && fgets(line, sizeof line, f)) sscanf(line, "TracerPid: %d", &tracer);
   if (f) fclose(f);
   if (tracer) FAIL("process %d traces this one", tracer);
+  return "ok";
+}
+
+// What crash reporters and metrics libraries read of their own process, with fopen and with open: the pid, and a start
+// that fits the clock native code reads (CLOCK_BOOTTIME, in ticks of _SC_CLK_TCK).
+static const char *stat_of_self(char *stat) {
+  int pid = 0;
+  long long start = -1, hz = sysconf(_SC_CLK_TCK);
+  const char *p = strrchr(stat, ')');
+  if (sscanf(stat, "%d (", &pid) != 1 || pid != getpid() || !p) FAIL("not this process's stat: %s", stat);
+  for (int field = 2; p && field < 22; field++) p = strchr(p + 1, ' ');
+  if (!p || sscanf(p, " %lld", &start) != 1) FAIL("no start time: %s", stat);
+  struct timespec now;
+  clock_gettime(CLOCK_BOOTTIME, &now);
+  long long age = now.tv_sec - start / hz;
+  // A test's process is minutes old at most, a machine that counts from its own boot seldom. In apksim's Linux image, whose
+  // /proc/version can be read (a device refuses it, a Mac has none), it is the kernel's own answer, of a JVM of any age.
+  long long most = access("/proc/version", R_OK) ? 300 : 24 * 3600;
+  if (age < -1 || age > most) FAIL("started %lld s ago (start %lld, %lld a second)", age, start, hz);
+  return NULL;
+}
+const char *check_proc(void) {
+  char stat[1024] = "", line[256];
+  FILE *f = fopen("/proc/self/stat", "re");
+  if (!f) FAIL("fopen /proc/self/stat: errno %d", errno);
+  size_t n = fread(stat, 1, sizeof stat - 1, f);
+  fclose(f);
+  stat[n] = 0;
+  const char *bad = stat_of_self(stat);
+  if (bad) return bad;
+  snprintf(line, sizeof line, "/proc/%d/stat", getpid());
+  int fd = open(line, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) FAIL("open %s: errno %d", line, errno);
+  ssize_t r = read(fd, stat, sizeof stat - 1);
+  close(fd);
+  stat[r < 0 ? 0 : r] = 0;
+  if ((bad = stat_of_self(stat))) return bad;
+
+  int pid = 0, tracer = -1, threads = 0;
+  if (!(f = fopen("/proc/self/status", "re"))) FAIL("fopen /proc/self/status: errno %d", errno);
+  while (fgets(line, sizeof line, f)) {
+    sscanf(line, "Pid: %d", &pid);
+    sscanf(line, "TracerPid: %d", &tracer);
+    sscanf(line, "Threads: %d", &threads);
+  }
+  fclose(f);
+  if (pid != getpid() || tracer != 0 || threads < 2) FAIL("status: Pid %d, TracerPid %d, Threads %d", pid, tracer, threads);
+  if (access("/proc/self/stat", R_OK) || access("/proc/self/no-such-file", F_OK) != -1) FAIL("access: errno %d", errno);
+  if ((fd = open("/proc/self/apksim-probe", O_RDWR | O_CREAT, 0600)) >= 0) FAIL("a file was made in /proc/self");
+  if (!unlink("/proc/self/stat") || !rename("/proc/self/stat", "/proc/self/apksim-probe") || access("/proc/self/stat", R_OK)) FAIL("/proc/self/stat could be deleted or renamed");
   return "ok";
 }

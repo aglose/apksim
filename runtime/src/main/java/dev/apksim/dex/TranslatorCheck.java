@@ -19,7 +19,15 @@ public final class TranslatorCheck {
 
   public static void main(String[] args) throws Exception {
     boolean failed = false;
-    for (String path : args) failed |= !check(Path.of(path));
+    for (String path : args) {
+      Path file = Path.of(path);
+      // What an app may do to a final field follows its targetSdk (fixture.FinalFields): once below the change, once at it.
+      for (int target : Files.isDirectory(file) ? new int[] {36} : new int[] {36, 37}) {
+        dev.apksim.CompatTable.configure("fixture", target);
+        System.setProperty("fixture.target", Integer.toString(target));
+        failed |= !check(file);
+      }
+    }
     if (failed) System.exit(1);
   }
 

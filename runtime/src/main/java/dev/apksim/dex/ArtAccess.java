@@ -17,7 +17,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * Native's prop setters on react-native-svg's view managers). Where ART would allow the call and the JDK's quick check
  * would not, this returns an accessible copy of the member; otherwise the member itself, and the JDK decides as before.
  * The app's own object is never made accessible, so what ART refuses to another caller, or to a write of a final
- * field, stays refused.
+ * field, stays refused. What ART allows of a final field the app made accessible, or cleared FINAL of, is
+ * {@link ArtFields}'s.
  */
 public final class ArtAccess {
   private ArtAccess() {}
@@ -35,23 +36,74 @@ public final class ArtAccess {
   }
 
   public static Field fieldRead(Field f, Object receiver, Class<?> caller) {
-    return f == null ? null : open(f, f, receiver, caller, false);
+    if (f == null) return null;
+    return open(flagsGiven ? ArtFields.forRead(f) : f, f, receiver, caller, false);
   }
 
   public static Field fieldWrite(Field f, Object receiver, Class<?> caller) {
-    return f == null ? null : open(f, f, receiver, caller, true);
+    if (f == null) return null;
+    int mods = f.getModifiers();
+    if (flagsGiven || (Modifier.isFinal(mods) && Modifier.isStatic(mods) && accessible(f))) {
+      Field w = ArtFields.forWrite(f, receiver, caller);
+      if (w != null) return w;
+    }
+    return open(f, f, receiver, caller, true);
+  }
+
+  /** Whether the app has had ART's Field.accessFlags: only then can a Field's modifiers differ from its field's. */
+  private static volatile boolean flagsGiven;
+
+  /** App code's {@code Class.getDeclaredField}: Field's own {@code accessFlags} is there, as on ART ({@link ArtFields}). */
+  public static Field getDeclaredField(Class<?> c, String name) throws NoSuchFieldException {
+    if (c == Field.class && "accessFlags".equals(name)) {
+      Field flags = accessFlags();
+      if (flags != null) return flags;
+    }
+    return c.getDeclaredField(name);
+  }
+
+  /** App code's {@code Class.getDeclaredFields}, which lists what {@link #getDeclaredField} finds. */
+  public static Field[] getDeclaredFields(Class<?> c) {
+    if (c == Field.class) {
+      Field flags = accessFlags();
+      if (flags != null) return new Field[] {flags};
+    }
+    return c.getDeclaredFields();
+  }
+
+  private static Field accessFlags() {
+    Field flags = ArtFields.accessFlags();
+    if (flags != null) flagsGiven = true;
+    return flags;
+  }
+
+  @SuppressWarnings("deprecation") // the override flag itself, whatever the caller
+  static boolean accessible(AccessibleObject ao) {
+    return ao.isAccessible();
+  }
+
+  /** The cached accessible copy of a field, its modifiers as declared; the field itself when the JDK will not open it. */
+  static Field opened(Field f) {
+    Object copy = OPENED.computeIfAbsent(f, ArtAccess::copy);
+    return copy != CLOSED ? (Field) copy : f;
+  }
+
+  /** An accessible copy of a field that nobody else holds; null when the JDK will not open it. */
+  static Field fresh(Field f) {
+    Object copy = copy(f);
+    return copy != CLOSED ? (Field) copy : null;
   }
 
   /**
    * {@code ao} itself when the JDK's quick check passes (a public member of a public class), it is accessible already,
    * or ART would refuse the call too; else an accessible copy. The usual call costs two flag reads.
    */
-  @SuppressWarnings({"deprecation", "unchecked"}) // isAccessible: the override flag itself, whatever the caller
+  @SuppressWarnings("unchecked")
   private static <T extends AccessibleObject> T open(T ao, Member m, Object receiver, Class<?> caller, boolean write) {
     int mods = m.getModifiers();
     Class<?> declaring = m.getDeclaringClass();
     if (Modifier.isPublic(mods) && Modifier.isPublic(declaring.getModifiers())) return ao;
-    if (ao.isAccessible()) return ao;
+    if (accessible(ao)) return ao;
     if (write && Modifier.isFinal(mods)) return ao; // ART refuses it unless the app made the field accessible itself.
     if (!artAllows(caller, declaring, mods, Modifier.isStatic(mods) ? null : receiver)) return ao;
     Object copy = OPENED.computeIfAbsent(m, ArtAccess::copy);

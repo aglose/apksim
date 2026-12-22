@@ -218,7 +218,7 @@ BIND_AUTO_CREATE waits there for the service to be created, as on a device; the 
 
 Not done yet: a bare file descriptor in a Parcel (`Parcel.writeFileDescriptor`; Robolectric's Parcel holds one as its
 number, so the other app reads a number that means nothing in its process) and a ParcelFileDescriptor made from one
-(`fromFd`, `adoptFd`), which crosses as that number, and a service's binders released when no other app holds them (an
+(`fromFd`, `adoptFd`, `dup(FileDescriptor)`), which crosses as that number, and a service's binders released when no other app holds them (an
 app keeps each binder it handed out until it ends).
 
 ### Broadcasts across apps

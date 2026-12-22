@@ -740,7 +740,7 @@ The tab sends commands in the control channel's own words, and serve passes on o
 | Rotate buttons | `rotate left\|right` |
 | Dark mode toggle | `appearance dark\|light` |
 | Device menu | `device phone\|foldable\|tablet\|desktop\|tv\|watch\|watch-small\|watch-large` (or a named device: `pixel-10-pro-fold`, `galaxy-...`; the page's menu has the generic ones) (also `rotary N`, `ambient on\|off`), a `--device-size` name or the app's own default size |
-| Open URL field | `open URL` (a URL without spaces) |
+| Open URL field | `open URL` (a URL without spaces); it and a page's `open=` parameter also open links whose filter lacks `BROWSABLE` (Security, below) |
 | A page's saved sign-in (see below) | `autofill fill FIELDS`, `autofill`, `autofill off` |
 | A page's script tapping an element by its text | `tap-text TEXT` (answered `tapped X,Y` or `not found: TEXT`) |
 | Locale, text size | `locale xx-YY`, `fontscale N` |
@@ -834,6 +834,10 @@ Not done: a structured message, and a push when it changes.
   A tab's `shell` message ("Shell commands" above) is not that device: four allowlisted commands for the session's own
   app, checked in the instance, off with `--no-shell`.
   In a container, only serve's port is published.
+- A tab's `open URL`, and the `open=` parameter of a link to the page, reach the app's deep links whether or not their
+  filter has `BROWSABLE` (issue 1046; without it the filter needs `DEFAULT`), so also links an app keeps from web pages,
+  such as test automation's. `--no-shell` does not narrow this. Leave such filters out of a build whose visitors should
+  not reach them.
 - With `--allow-share`, a session's link (`/?join=ID&key=KEY`, 128 random bits, told to that session's tab alone) lets
   its holder load the page and watch that one session without the token, until the session ends; it opens no `/api`
   route and a viewer's socket takes no input ("Shared sessions" above). Whoever has it sees that screen.
@@ -891,8 +895,9 @@ store), which the agent uses only for addresses its owner allowed (`apksim beam 
 
 `--offer-install` (needs `--allow-beam`; off by default) also shows how to get apksim to a visitor who has none: a
 public server where people try an app before installing anything is where they would want to go on on their own Mac
-(120 fps, adb, offline). The page shows a "Run it on your Mac" card, with the README's install commands (`brew tap
-aglose/apksim && brew trust aglose/apksim && brew install apksim`, then `apksim beam install`) and a Copy button, when
+(120 fps, adb, offline). The page shows a "Run it on your Mac" card, with the README's install commands (`brew install
+aglose/apksim/apksim && apksim beam install`, one line: Homebrew's trust prompt reads single keys, so a second pasted
+line could answer it) and a Copy button, when
 all of these hold: the browser says it runs on a Mac (not one that says it is Intel), it is one where beam is offered
 (it knows the `loopback-network` permission, and the visitor has not refused it), no agent of a protocol in common has
 answered, and a session on the server has shown frames for 20 s (or at once, when the visitor picks "On this Mac" and no

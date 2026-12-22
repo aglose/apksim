@@ -109,9 +109,10 @@ Save the moments before a failure in a flight recording. Scrub through taps, log
 ## Install with Homebrew
 
 ```bash
-brew tap aglose/apksim
-brew trust aglose/apksim
-brew install apksim
+brew install aglose/apksim/apksim
+```
+
+```bash
 apksim app-debug.apk
 ```
 

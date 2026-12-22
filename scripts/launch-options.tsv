@@ -48,6 +48,7 @@ option	value	cli	serve	beam	mcp	note
 --jvm	value	yes	no: the beam agent's own (its build cache)	server-only	no: changes the JVM	
 --locale	value	yes	yes	yes	yes	as a session option on serve and beam
 --location	value	yes	no: a device profile field; an app on serve or beam sets it with the `location` command	no: a device profile field; an app on serve or beam sets it with the `location` command	no: a device profile field; mcp has the `location` command	
+--experimental-gms-location	flag	yes	no: opt-in local pilot (#1011)	no: opt-in local pilot (#1011)	no: opt-in local pilot (#1011)	
 --max-fps	value	yes	yes	yes	yes	
 --mock-maker	value	yes	no: test runs only	no: test runs only	no: test runs only	
 --move-shared-data	flag	yes	yes	yes	no: undecided	
@@ -123,3 +124,4 @@ option	value	cli	serve	beam	mcp	note
 --record-profile	value	yes	no: writes files	no: writes files	no: writes files	
 --record-startup-profile	value	yes	no: writes files	no: writes files	no: writes files	
 --profile-hot	value	yes	no: only with --record-profile (writes files)	no: only with --record-profile (writes files)	no: only with --record-profile (writes files)	
+--experimental-gms-wearable	flag	yes	no: experimental opt-in pilot	no: experimental opt-in pilot	no: experimental opt-in pilot	issue 1026 / 1054 GMS Wearable pilot
