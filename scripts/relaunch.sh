@@ -15,7 +15,7 @@ usage() { echo "usage: scripts/relaunch.sh PORT APK [LOG] [OPTIONS...]" >&2; exi
 PORT="$1" APK="$2"
 shift 2
 LOG="$ROOT/work/run-$PORT.log"
-if [ $# -gt 0 ] && [[ "$1" != -* ]]; then LOG="$1"; shift; fi
+if [ $# -gt 0 ] && [[ "$1" != -* ]]; then LOG="${1:-$LOG}"; shift; fi  # an empty LOG means the default, as before
 if [ $# -gt 0 ]; then OPTS=("$@"); else OPTS=(--window-x 900); fi
 # Only ask an instance to quit when something listens: drive.py retries a free port for ~20 s before giving up.
 if nc -z 127.0.0.1 "$PORT" 2>/dev/null; then
@@ -26,9 +26,20 @@ fi
 mkdir -p "$(dirname "$LOG")"
 : > "$LOG"  # an old log's first-frame must not count as this launch's
 nohup "$ROOT/apksim" --control "$PORT" "${OPTS[@]}" "$APK" > "$LOG" 2>&1 &
+# The launcher stays this process for the instance's life, cold or warm (apksim-client hands the launch to a standby and
+# takes its exit status), so its end is the instance's.
+pid=$!
+up() { if grep -q -e "first-frame" -- "$LOG" 2>/dev/null; then echo "up: $(grep -m1 -e first-frame -- "$LOG")"; exit 0; fi; }
 for _ in $(seq 1 240); do
-  grep -q -e "first-frame" -- "$LOG" 2>/dev/null && { echo "up: $(grep -m1 -e first-frame -- "$LOG")"; exit 0; }
+  up
   grep -qE -e "Address already in use|fatal error" -- "$LOG" 2>/dev/null && { echo "failed to start, see $LOG" >&2; exit 1; }
+  if ! kill -0 "$pid" 2>/dev/null; then
+    up  # it may have drawn its frame and quit since the check above
+    status=0
+    wait "$pid" || status=$?
+    echo "apksim exited (status $status) before its first frame: $(grep -v '^[[:space:]]*$' -- "$LOG" | tail -1), see $LOG" >&2
+    exit 1
+  fi
   sleep 0.25
 done
 echo "no first frame within 60 s, see $LOG" >&2
