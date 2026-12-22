@@ -789,7 +789,7 @@ static EGLContext e_create_context(EGLDisplay display, EGLConfig config, EGLCont
   if (!ready()) return NULL;
   static const EGLint android[] = {EGL_CONTEXT_PRIORITY_LEVEL_IMG, EGL_NONE};
   EGLint copy[65];
-  return LOCKED(real.CreateContext(display, config, share, without(attributes, android, copy, 65)));
+  return LOCKED(externaltex_context(real.CreateContext(display, config, share, without(attributes, android, copy, 65)), share));
 }
 
 static EGLSurface pbuffer(EGLDisplay display, EGLConfig config, int w, int h) {
@@ -1146,7 +1146,7 @@ static void *override_lookup(const char *name) {
   for (size_t i = 0; i < sizeof overrides / sizeof overrides[0]; i++) {
     if (!strcmp(name, overrides[i].name)) return overrides[i].fn;
   }
-  return NULL;
+  return externaltex_egl(name);  // EGLImages
 }
 
 void *nativegl_lookup(const char *name) {

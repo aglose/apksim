@@ -20,9 +20,9 @@ import org.robolectric.util.reflector.Static;
  * camera draws its preview at (issue 414). The call itself goes on as before.
  *
  * <p>One that the app reads itself has a queue of frames: each frame drawn into its Surface calls the listener, and
- * updateTexImage puts the next one into the texture it is attached to, if a GLES context is current (native EGL's: a
- * Java one has no external textures here). The transform matrix is a device's: the identity before the first frame,
- * then the turn that puts the top row at the top (a buffer's first row is the top one, a GL texture's the bottom one).
+ * updateTexImage puts the next one into the texture it is attached to, if a real GLES context is current. The transform
+ * matrix is a device's: the identity before the first frame, then the turn that puts the top row at the top (a buffer's
+ * first row is the top one, a GL texture's the bottom one).
  */
 @Implements(value = SurfaceTexture.class, isInAndroidSdk = false)
 public class ShadowSimSurfaceTexture extends ShadowSurfaceTexture {

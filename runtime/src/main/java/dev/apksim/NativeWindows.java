@@ -2,7 +2,6 @@ package dev.apksim;
 
 import android.graphics.Bitmap;
 import android.graphics.PixelFormat;
-import android.graphics.SurfaceTexture;
 import android.view.Surface;
 import android.view.SurfaceView;
 import android.view.TextureView;
@@ -10,9 +9,8 @@ import android.view.View;
 import dev.apksim.video.EglWindow;
 import dev.apksim.video.PicturePool;
 import dev.apksim.video.InputSurface;
-import dev.apksim.video.ShadowSimSurface;
-import dev.apksim.video.ShadowSimSurfaceTexture;
 import dev.apksim.video.ShadowSimSurfaceView;
+import dev.apksim.video.SurfaceTarget;
 import dev.apksim.video.VideoSurfaces;
 import java.nio.ByteBuffer;
 import java.nio.file.Path;
@@ -20,8 +18,8 @@ import java.nio.file.Path;
 /**
  * The Java side of native code's windows (native/nativegl.c: libandroid's ANativeWindow_* and the window surfaces of
  * its EGL): which view shows a Surface, how large its buffers are, and the frames native code posts to it, which go to
- * {@link VideoSurfaces} as a decoded video frame does and are drawn by the view with the rest of the window. Only
- * called from native code, on whatever thread it draws on.
+ * {@link VideoSurfaces} as a decoded video frame does and are drawn by the view with the rest of the window, or to the
+ * ImageReader or SurfaceTexture the Surface belongs to. Only called from native code, on whatever thread it draws on.
  */
 final class NativeWindows {
   private NativeWindows() {}
@@ -57,17 +55,17 @@ final class NativeWindows {
   /** One ANativeWindow: a Surface, and the pictures its frames are copied into. */
   static final class Window {
     final Surface surface;
-    /** What the Surface was made from; null for a Surface of another kind (an ImageReader's), whose frames go nowhere. */
-    final SurfaceTexture texture;
+    /** Who takes the frames; null for a Surface of another kind, whose frames go nowhere. */
+    final SurfaceTarget target;
     private final PicturePool pictures = new PicturePool();
     /** For nativegl.c to tell one from another without a call of Java. */
     final long id = ++ids;  // under OPEN
     private static long ids;
     private int opened;  // under OPEN: calls of open less those of close
 
-    Window(Surface surface, SurfaceTexture texture) {
+    Window(Surface surface, SurfaceTarget target) {
       this.surface = surface;
-      this.texture = texture;
+      this.target = target;
     }
   }
 
@@ -81,12 +79,11 @@ final class NativeWindows {
    */
   static Object open(Surface surface) {
     if (surface == null || !surface.isValid()) return null;
-    SurfaceTexture texture = ShadowSimSurface.textureOf(surface);
-    if (texture == null) texture = VideoSurfaces.textureOf(surface);
+    SurfaceTarget target = SurfaceTarget.of(surface);
     synchronized (OPEN) {
       Window w = null;
-      for (Window o : OPEN) if (o.surface == surface && o.texture == texture) w = o;
-      if (w == null) OPEN.add(w = new Window(surface, texture));
+      for (Window o : OPEN) if (o.surface == surface && java.util.Objects.equals(o.target, target)) w = o;
+      if (w == null) OPEN.add(w = new Window(surface, target));
       w.opened++;
       return w;
     }
@@ -100,38 +97,24 @@ final class NativeWindows {
     return ((Window) window).surface;
   }
 
-  /**
-   * The size of the window's buffers, width in the high half: what the app fixed (SurfaceHolder.setFixedSize,
-   * SurfaceTexture.setDefaultBufferSize), else the size of the view showing it; 1x1 for a Surface with neither, as a
-   * SurfaceTexture's default.
-   */
+  /** The size of the window's buffers ({@link SurfaceTarget#size}), width in the high half. */
   static long size(Object window) {
-    SurfaceTexture t = ((Window) window).texture;
-    int[] size = t == null ? null : VideoSurfaces.bufferSize(t);
-    if (size == null) {
-      View view = t == null ? null : VideoSurfaces.viewOf(t);
-      if (view != null && view.getWidth() > 0 && view.getHeight() > 0) size = new int[] {view.getWidth(), view.getHeight()};
-    }
-    if (size == null) size = ShadowSimSurfaceTexture.defaultSize(t);
-    if (size == null) size = new int[] {1, 1};
+    SurfaceTarget t = ((Window) window).target;
+    int[] size = t == null ? new int[] {1, 1} : t.size();
     return (long) size[0] << 32 | size[1];
   }
 
   /**
    * The WINDOW_FORMAT_* of the window's buffers when native code sets none: a SurfaceView's is what its holder was given
-   * (RGB_565 for one that was given none or OPAQUE), a TextureView's RGBA_8888.
+   * (RGB_565 for one that was given none or OPAQUE), an ImageReader's what it was made with, any other's RGBA_8888.
    */
   static int format(Object window) {
-    Window w = (Window) window;
-    View view = w.texture == null ? null : VideoSurfaces.viewOf(w.texture);
-    int format = view instanceof SurfaceView ? ShadowSimSurfaceView.format((SurfaceView) view) : PixelFormat.TRANSLUCENT;
-    if (format == PixelFormat.RGB_565) return 4;
-    return PixelFormat.formatHasAlpha(format) ? 1 : 2;
-  }
-
-  private static boolean opaque(Window w) {
-    View view = w.texture == null ? null : VideoSurfaces.viewOf(w.texture);
-    return view instanceof SurfaceView && !ShadowSimSurfaceView.translucent((SurfaceView) view);
+    SurfaceTarget t = ((Window) window).target;
+    SurfaceView view = t != null && t.view() instanceof SurfaceView v ? v : null;
+    int format = view != null ? ShadowSimSurfaceView.format(view)
+        : t != null && t.reader() != null ? t.reader().getImageFormat() : PixelFormat.RGBA_8888;
+    if (format == PixelFormat.RGB_565 || format == PixelFormat.RGBX_8888) return format;  // the WINDOW_FORMAT_* too
+    return view != null && !PixelFormat.formatHasAlpha(format) ? PixelFormat.RGBX_8888 : PixelFormat.RGBA_8888;
   }
 
   /**
@@ -139,23 +122,28 @@ final class NativeWindows {
    * Native code then hands over opaque pixels: Bitmap.setHasAlpha alone leaves their alpha for whoever copies them.
    */
   static boolean covers(Object window) {
-    Window w = (Window) window;
-    View view = w.texture == null ? null : VideoSurfaces.viewOf(w.texture);
-    return view instanceof TextureView ? ((TextureView) view).isOpaque() : opaque(w);
+    SurfaceTarget t = ((Window) window).target;
+    View view = t == null ? null : t.view();
+    return view instanceof TextureView ? view.isOpaque() : t != null && t.opaque();
   }
 
   /**
    * A frame of [width] x [height] pixels in a Bitmap's byte order, top row first: shown by the view of the window's
-   * Surface, or taken by the encoder whose Surface it is, with [time] (nanoseconds, or InputSurface.NOW). Returns the display's frame time in nanoseconds, which eglSwapBuffers waits out before the next frame, or
-   * 0 when nothing shows the frames or in a test run (which draws as fast as it can).
+   * Surface, queued in its ImageReader or SurfaceTexture, or taken by the encoder whose Surface it is, with [time]
+   * (nanoseconds, or InputSurface.NOW). Returns the display's frame time in nanoseconds, which eglSwapBuffers waits out
+   * before the next frame, or 0 when nothing shows the frames or in a test run (which draws as fast as it can).
    */
   static long post(Object window, ByteBuffer pixels, int width, int height, long time) {
     Window w = (Window) window;
-    SurfaceTexture t = w.texture;
-    View view = t == null ? null : VideoSurfaces.viewOf(t);
-    InputSurface input = view == null ? InputSurface.of(t) : null;
-    if (view == null && input == null || width <= 0 || height <= 0) return 0;
-    if (input != null) input.awaitRoom();
+    SurfaceTarget t = w.target;
+    if (t == null || width <= 0 || height <= 0 || !t.open()) return 0;
+    InputSurface input = InputSurface.of(t.texture());
+    if (input != null) {
+      input.awaitRoom();
+    } else if (!t.keeps()) {
+      t.post(pixels, width, height, time);
+      return 0;
+    }
     Bitmap b;
     synchronized (w) {
       b = w.pictures.spare(width, height);
@@ -163,10 +151,10 @@ final class NativeWindows {
       if (b.hasAlpha() != alpha) b.setHasAlpha(alpha);
       pixels.position(0);
       b.copyPixelsFromBuffer(pixels);
-      if (input != null) VideoSurfaces.publish(t, b, time);  // read before the next frame is filled in
+      if (input != null) VideoSurfaces.publish(t.texture(), b, time);  // read before the next frame is filled in
     }
     if (input != null) return 0;
-    VideoSurfaces.publish(t, b);
+    VideoSurfaces.publish(t.texture(), b);
     if (!drawn) {
       drawn = true;
       Timing.mark("native-frame");  // a Flutter app's first content: the window's first-frame may come before it

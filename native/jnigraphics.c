@@ -70,6 +70,7 @@ void jnigraphics_init(void *jenv) {
     return;
   }
   helper = (*env)->NewGlobalRef(env, c);
+  hwbuffer_init(env);
 }
 
 // A Java exception from a call of ours is reported and cleared: native code calling the NDK does not expect one.
@@ -364,6 +365,18 @@ static void gl_lock(int64_t wait) {}
 void gles_lock(void) {}
 void gles_unlock(void) {}
 #endif
+// The function of this name that takes the place of the library's in Java's calls too, or 0.
+JNIEXPORT jlong JNICALL Java_dev_apksim_gl_Gl_00024Native_replacement(JNIEnv *env, jclass c, jstring name, jlong proc) {
+  jlong fn = 0;
+#if defined(__APPLE__) && defined(__aarch64__)
+  const char *chars = (*env)->GetStringUTFChars(env, name, NULL);
+  if (!chars) return 0;
+  gles_library((GlesProc)(uintptr_t)proc);
+  fn = (jlong)(uintptr_t)externaltex_function(chars);
+  (*env)->ReleaseStringUTFChars(env, name, chars);
+#endif
+  return fn;
+}
 JNIEXPORT void JNICALL Java_dev_apksim_gl_Gl_00024Native_lock(JNIEnv *env, jclass c) { gl_lock(0); }
 JNIEXPORT void JNICALL Java_dev_apksim_gl_Gl_00024Native_unlock(JNIEnv *env, jclass c) { gles_unlock(); }
 
@@ -388,7 +401,7 @@ static unsigned initialize(int64_t wait, void *fn, void *display, int *major, in
 
 // [ended]: whether the display went, with every surface and context on it.
 static unsigned terminate(int64_t wait, void *fn, void *display, int *ended) {
-  void *surfaces = NULL;
+  void *surfaces = NULL, *images = NULL;
   unsigned ok = 1;
   gl_lock(wait);
   pthread_mutex_lock(&users_lock);
@@ -397,10 +410,12 @@ static unsigned terminate(int64_t wait, void *fn, void *display, int *ended) {
     if (ours) surfaces = nativegl_surfaces_end();
     ok = ((unsigned (*)(void *))fn)(display);
     *ended = ok != 0;
+    if (ours) images = externaltex_display_end();
   }
   pthread_mutex_unlock(&users_lock);
   gles_unlock();
   nativegl_surfaces_free(surfaces);
+  externaltex_images_free(images);
   return ok;
 }
 
@@ -425,7 +440,7 @@ JNIEXPORT jint JNICALL Java_dev_apksim_gl_Gl_00024Native_terminate(JNIEnv *env, 
 // Linux's libEGL is libglvnd's, whose eglGetProcAddress makes a function that does nothing for any gl* name it does not
 // know. Its libGLESv2 exports OpenGL ES 3.2, so another name is asked for only if it ends as an extension's does (OES,
 // NV). Of those it may still say yes to one the driver lacks: as in EGL's specification, the extension list decides.
-static void *gles_function(const char *name) {
+void *gles_library_function(const char *name) {
   GlesProc proc = get_proc;
   if (!proc && nativegl_load()) proc = get_proc;
   if (!proc) return NULL;
@@ -437,6 +452,15 @@ static void *gles_function(const char *name) {
   }
 #endif
   return proc(name);
+}
+
+// What a call by that name goes to: an external texture's calls are ours on the Mac (externaltex.c).
+static void *gles_function(const char *name) {
+#if defined(__APPLE__) && defined(__aarch64__)
+  void *ours = externaltex_function(name);
+  if (ours) return ours;
+#endif
+  return gles_library_function(name);
 }
 
 int gles_has(const char *name) {
@@ -505,7 +529,11 @@ int gles_enter(const GlesCall *call, uint64_t *x, const uint64_t *stack, uint64_
 
 // Its strings are the real library's. With the EGL stand-in only GL_VERSION is known.
 static const unsigned char *gl_get_string(unsigned name) {
+#if defined(__APPLE__) && defined(__aarch64__)
+  if (get_string) return externaltex_string(name, get_string(name));
+#else
   if (get_string) return get_string(name);
+#endif
   if (name != 0x1f02 /* GL_VERSION */) return NULL;
   if (stub_version == 2) return (const unsigned char *)"OpenGL ES 2.0 (apksim stub)";
   if (stub_version == 3) return (const unsigned char *)"OpenGL ES 3.0 (apksim stub)";
@@ -514,6 +542,8 @@ static const unsigned char *gl_get_string(unsigned name) {
 
 void *jnigraphics_lookup(const char *name) {
   if (!strcmp(name, "glGetString")) return (void *)gl_get_string;
+  void *buffers = hwbuffer_lookup(name);
+  if (buffers) return buffers;
   if (strncmp(name, "AndroidBitmap_", 14)) return NULL;
   static const struct { const char *name; void *fn; } table[] = {
       {"getInfo", (void *)bm_get_info}, {"lockPixels", (void *)bm_lock_pixels}, {"unlockPixels", (void *)bm_unlock_pixels},

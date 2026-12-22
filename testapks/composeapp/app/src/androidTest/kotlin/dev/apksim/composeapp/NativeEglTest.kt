@@ -4,18 +4,24 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ImageFormat
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.SurfaceTexture
+import android.hardware.HardwareBuffer
+import android.media.ImageReader
 import android.opengl.EGL14
 import android.opengl.EGLConfig
 import android.opengl.GLES20
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.Surface
 import android.view.TextureView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
@@ -220,6 +226,58 @@ class NativeEglTest {
       assertEquals("ok", EglFixture.stop(renderer))
     }
     assertEquals("ok", EglFixture.software(surface))
+    awaitQuarters(view, Color.GREEN)
+  }
+
+  // An ImageReader's frame as a texture, as a Flutter engine shows a plugin's: AHardwareBuffer, EGLImage, samplerExternalOES.
+  @Test fun aHardwareBufferIsAnExternalTexture() {
+    val usage = HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT
+    ImageReader.newInstance(32, 24, ImageFormat.PRIVATE, 3, usage).use { reader ->
+      quarters(reader.surface)
+      val deadline = SystemClock.elapsedRealtime() + 20_000
+      var image = reader.acquireNextImage()
+      while (image == null && SystemClock.elapsedRealtime() < deadline) {
+        Thread.sleep(10)
+        image = reader.acquireNextImage()
+      }
+      image.use { it.hardwareBuffer!!.use { buffer -> assertEquals("ok", EglFixture.external(buffer)) } }
+    }
+  }
+
+  // A SurfaceTexture no view shows, attached to a texture of a native context.
+  @Test fun aSurfaceTexturesFrameIsAnExternalTexture() {
+    val texture = SurfaceTexture(false)
+    texture.setDefaultBufferSize(32, 24)
+    val surface = Surface(texture)
+    val came = CountDownLatch(1)
+    texture.setOnFrameAvailableListener({ came.countDown() }, Handler(Looper.getMainLooper()))
+    quarters(surface)
+    assertTrue("no frame", came.await(20, TimeUnit.SECONDS))
+    assertEquals("ok", EglFixture.surfaceTexture(texture))
+    surface.release()
+    texture.release()
+  }
+
+  /** 32x24: blue with the top left quarter red. */
+  private fun quarters(surface: Surface) {
+    val c = surface.lockHardwareCanvas()
+    c.drawColor(Color.BLUE)
+    c.drawRect(0f, 0f, 16f, 12f, Paint().apply { color = Color.RED })
+    surface.unlockCanvasAndPost(c)
+  }
+
+  // Canvas frames into a view's Surface: SurfaceTexture's, which TextureView.lockCanvas draws into as well.
+  @Test fun aCanvasDrawsIntoTheTextureView() = onTexture { view, surface ->
+    fun draw(c: Canvas, rest: Int) {
+      c.drawColor(rest)
+      c.drawRect(0f, 0f, c.width / 2f, c.height / 2f, Paint().apply { color = Color.RED })
+    }
+    surface.lockCanvas(null).let { draw(it, Color.GREEN); surface.unlockCanvasAndPost(it) }
+    awaitQuarters(view, Color.GREEN)
+    surface.lockHardwareCanvas().let { draw(it, Color.BLUE); surface.unlockCanvasAndPost(it) }
+    awaitQuarters(view, Color.BLUE)
+    surface.release()  // one producer at a time
+    view.lockCanvas()!!.let { draw(it, Color.GREEN); view.unlockCanvasAndPost(it) }
     awaitQuarters(view, Color.GREEN)
   }
 

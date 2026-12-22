@@ -126,6 +126,8 @@ public final class Gl {
     /** Loads the library, whose pthread key must be older than ANGLE's (jnigraphics.c, thread_ended). */
     static void beforeAngle() {}
     static native void bind(long getString, long getProcAddress, int stubVersion);
+    /** The function native/externaltex.c has in the place of the library's [name], or 0. */
+    static native long replacement(String name, long getProcAddress);
     static native void lock();
     static native void unlock();
     static native boolean initialize(long eglInitialize, long display, int[] version);
@@ -193,6 +195,10 @@ public final class Gl {
   private static MethodHandle handle(String name, String sig) {
     SymbolLookup lib = name.startsWith("egl") ? egl : gles;
     MemorySegment fn = lib.find(name).orElseThrow(() -> new UnsupportedOperationException("GLES has no " + name));
+    if (dev.apksim.HostOs.MAC) {
+      long ours = Native.replacement(name, egl.find("eglGetProcAddress").orElseThrow().address());
+      if (ours != 0) fn = MemorySegment.ofAddress(ours);
+    }
     MemoryLayout[] params = new MemoryLayout[sig.length() - 1];
     for (int i = 1; i < sig.length(); i++) params[i - 1] = layout(sig.charAt(i));
     FunctionDescriptor d = sig.charAt(0) == 'V' ? FunctionDescriptor.ofVoid(params) : FunctionDescriptor.of(layout(sig.charAt(0)), params);

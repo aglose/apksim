@@ -1,0 +1,752 @@
+// GL_TEXTURE_EXTERNAL_OES on ANGLE's Metal back end, which has no GL_OES_EGL_image_external, and EGLImages of
+// AHardwareBuffers. It is how a device's engine shows a camera, a video or an Android view: the producer's buffer is a
+// texture of that target, sampled with a samplerExternalOES. Here an external texture is a GL_TEXTURE_2D whose contents
+// are copied from the buffer (native/hwbuffer.c) when a device would bind the buffer to it.
+//
+// The functions below take the place of the library's of the same name (gles_target, dev.apksim.gl.Gl), called with
+// its lock held and nothing of JNI. Until a context uses the target they only pass the call on.
+// - A shader's samplerExternalOES becomes sampler2D, and the extension's directives go: its source is as a device's
+//   compiler would take it.
+// - The target is GL_TEXTURE_2D in every call that takes one. A texture unit of a device has a binding for each target,
+//   and code relies on that: Skia keeps count of both and binds neither again. So both are kept here for a unit that has
+//   had an external one, and the right one is bound for a call on a texture (`aim`) and for a draw (`settle`), by the
+//   program's external samplers.
+// - A 2D texture's default filter and wrap modes, which an external one cannot have, become an external one's.
+// Not done: a texture does not follow a buffer written to after it was bound, drawing into a buffer through its EGLImage,
+// YUV buffers, programs from glProgramBinary (the unit's last binding is what they sample).
+#include "elfloader.h"
+#if defined(__APPLE__) && defined(__aarch64__)
+#include <jni.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef unsigned GLenum, GLuint;
+typedef int GLint, GLsizei;
+enum {
+  T2D = 0x0DE1, EXTERNAL = 0x8D65, SAMPLER_2D = 0x8B5E, SAMPLER_EXTERNAL = 0x8D66, BINDING_2D = 0x8069, BINDING_EXTERNAL = 0x8D67,
+  ACTIVE_TEXTURE = 0x84E0, TEXTURE0 = 0x84C0, CURRENT_PROGRAM = 0x8B8D, LINK_STATUS = 0x8B82, NUM_EXTENSIONS = 0x821D,
+  EXTENSIONS = 0x1F03, VERSION = 0x1F02, MIN_FILTER = 0x2801, WRAP_S = 0x2802, WRAP_T = 0x2803, SWIZZLE_A = 0x8E45,
+  LINEAR = 0x2601, NEAREST_MIPMAP_LINEAR = 0x2702, REPEAT = 0x2901, CLAMP_TO_EDGE = 0x812F, REQUIRED_UNITS = 0x8D68,
+  UNPACK_ALIGNMENT = 0x0CF5, UNPACK_ROW_LENGTH = 0x0CF2, UNPACK_SKIP_ROWS = 0x0CF3, UNPACK_SKIP_PIXELS = 0x0CF4,
+  PIXEL_UNPACK_BUFFER = 0x88EC, PIXEL_UNPACK_BUFFER_BINDING = 0x88EF, INVALID_ENUM = 0x0500,
+};
+
+// ---------------------------------------------------------------- the library's own
+static struct {
+  void *(*eglGetCurrentContext)(void);
+  void (*glGetIntegerv)(GLenum, GLint *);
+  const unsigned char *(*glGetString)(GLenum);
+  void (*glActiveTexture)(GLenum);
+  void (*glBindTexture)(GLenum, GLuint);
+  void (*glBindBuffer)(GLenum, GLuint);
+  void (*glDeleteTextures)(GLsizei, const GLuint *);
+  void (*glPixelStorei)(GLenum, GLint);
+  void (*glTexImage2D)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *);
+  void (*glTexSubImage2D)(GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void *);
+  void (*glTexParameteri)(GLenum, GLenum, GLint);
+  void (*glGetTexParameteriv)(GLenum, GLenum, GLint *);
+  void (*glShaderSource)(GLuint, GLsizei, const char *const *, const GLint *);
+  void (*glLinkProgram)(GLuint);
+  void (*glGetProgramiv)(GLuint, GLenum, GLint *);
+  void (*glGetAttachedShaders)(GLuint, GLsizei, GLsizei *, GLuint *);
+  GLint (*glGetUniformLocation)(GLuint, const char *);
+  void (*glGetUniformiv)(GLuint, GLint, GLint *);
+  void (*glGetActiveUniform)(GLuint, GLuint, GLsizei, GLsizei *, GLint *, GLenum *, char *);
+} gl;
+
+static int load(void) {
+  static atomic_int state;  // 1: have them all
+  if (atomic_load(&state)) return 1;
+#define GET(name) if (!(gl.name = gles_library_function(#name))) return 0
+  GET(eglGetCurrentContext); GET(glGetIntegerv); GET(glGetString); GET(glActiveTexture); GET(glBindTexture);
+  GET(glBindBuffer); GET(glDeleteTextures); GET(glPixelStorei); GET(glTexImage2D); GET(glTexSubImage2D);
+  GET(glTexParameteri); GET(glGetTexParameteriv); GET(glShaderSource); GET(glLinkProgram); GET(glGetProgramiv);
+  GET(glGetAttachedShaders); GET(glGetUniformLocation); GET(glGetUniformiv); GET(glGetActiveUniform);
+#undef GET
+  atomic_store(&state, 1);
+  return 1;
+}
+
+// ---------------------------------------------------------------- what is known of contexts, shaders and programs
+// Entries are only added (and used again), so a call that went ahead without the lock (gles_lock) finds whole lists.
+static atomic_int used;  // something here has had to do with an external texture
+
+enum { UNITS = 32, SAMPLERS = 8 };
+typedef struct { GLuint plain, external, bound; char known; } Unit;  // what the app bound, and what is
+typedef struct Context {
+  struct Context *next;
+  void *_Atomic egl;  // NULL: destroyed, for the next one
+  int group;          // the same number: they share shaders and programs
+  int version;        // of OpenGL ES, once it has been current
+  int mixed;          // some unit is known
+  Unit units[UNITS];
+} Context;
+static _Atomic(Context *) contexts;
+
+// A shader's external samplers by name, and a program's with their locations, by the group of the context they were made
+// in: its number is another shader's in a context that shares nothing with it.
+typedef struct Samplers {
+  struct Samplers *next;
+  _Atomic int group;  // 0: its contexts are gone, for the next one
+  GLuint id;
+  int count;
+  GLint location[SAMPLERS];
+  char *name[SAMPLERS];
+} Samplers;
+static _Atomic(Samplers *) shaders, programs;
+
+// The entry of context [egl]; a new one shares with [share], or with none.
+static Context *known(void *egl, const Context *share) {
+  static atomic_int groups;
+  for (Context *c = atomic_load(&contexts); c; c = c->next) {
+    if (c->egl == egl) return c;
+  }
+  Context *c = atomic_load(&contexts);
+  for (void *none = NULL; c && !atomic_compare_exchange_strong(&c->egl, &none, egl); none = NULL) c = c->next;
+  if (!c) {
+    if (!(c = calloc(1, sizeof *c))) return NULL;
+    c->egl = egl;
+    c->next = atomic_load(&contexts);
+    while (!atomic_compare_exchange_weak(&contexts, &c->next, c)) {}
+  }
+  c->group = share ? share->group : ++groups;
+  return c;
+}
+
+static Context *context(void) {
+  static __thread Context *last;
+  void *egl = gl.eglGetCurrentContext();
+  if (!egl) return NULL;
+  if (last && last->egl == egl && last->version) return last;
+  if (!(last = known(egl, NULL)) || last->version) return last;
+  const char *version = (const char *)gl.glGetString(VERSION);
+  last->version = version && !strncmp(version, "OpenGL ES ", 10) && version[10] >= '3' ? 3 : 2;
+  return last;
+}
+
+static void forget(Context *c) {
+  memset(c->units, 0, sizeof c->units);
+  c->mixed = c->version = 0;
+  c->egl = NULL;
+}
+
+// The context [egl] is gone, NULL: all are. The library may give its address to the next one.
+static void forget_context(void *egl) {
+  for (Context *c = atomic_load(&contexts); c; c = c->next) {
+    if (c->egl && (!egl || c->egl == egl)) forget(c);
+  }
+  for (int list = 0; list < 2; list++) {
+    for (Samplers *s = atomic_load(list ? &programs : &shaders); s; s = s->next) {
+      Context *c = atomic_load(&contexts);
+      while (c && !(c->egl && c->group == s->group)) c = c->next;
+      if (!c) s->count = 0, s->group = 0;  // else still the other contexts' that share it
+    }
+  }
+}
+
+// A context was made, NULL when it was not.
+void *externaltex_context(void *egl, void *share) {
+  if (!egl) return NULL;
+  forget_context(egl);
+  known(egl, share ? known(share, NULL) : NULL);
+  return egl;
+}
+
+// The active unit of the context current here, or NULL: also, without asking, in one that never bound an external texture.
+static Unit *active(Context *c, int first) {
+  if (!c || (!c->mixed && !first)) return NULL;
+  GLint unit = 0;
+  gl.glGetIntegerv(ACTIVE_TEXTURE, &unit);
+  unit -= TEXTURE0;
+  return unit >= 0 && unit < UNITS ? &c->units[unit] : NULL;
+}
+
+static Samplers *samplers(_Atomic(Samplers *) *list, const Context *c, GLuint id, int add) {
+  if (!c) return NULL;
+  for (Samplers *s = atomic_load(list); s; s = s->next) {
+    if (s->id == id && s->group == c->group) return s;
+  }
+  if (!add) return NULL;
+  Samplers *s = atomic_load(list);
+  for (int none = 0; s && !atomic_compare_exchange_strong(&s->group, &none, -1); none = 0) s = s->next;
+  if (!s) {
+    if (!(s = calloc(1, sizeof *s))) return NULL;
+    s->next = atomic_load(list);
+    while (!atomic_compare_exchange_weak(list, &s->next, s)) {}
+  }
+  s->id = id;
+  s->group = c->group;
+  return s;
+}
+
+static void add_sampler(Samplers *s, const char *name, size_t n, GLint location) {
+  if (s->count == SAMPLERS) return;
+  char *copy = strndup(name, n);
+  if (!copy) return;
+  free(s->name[s->count]);
+  s->name[s->count] = copy;
+  s->location[s->count++] = location;
+}
+
+// ---------------------------------------------------------------- bindings
+// The target the library knows, with the texture bound that the app bound to [target].
+static GLenum aim(GLenum target) {
+  if (!atomic_load(&used) || (target != T2D && target != EXTERNAL)) return target == EXTERNAL ? T2D : target;
+  Unit *u = active(context(), 0);
+  if (u && u->known) {
+    GLuint want = target == EXTERNAL ? u->external : u->plain;
+    if (u->bound != want) gl.glBindTexture(T2D, u->bound = want);
+  }
+  return T2D;
+}
+
+// For a draw: each unit has the texture its program samples there.
+static void settle(void) {
+  if (!atomic_load(&used)) return;
+  Context *c = context();
+  if (!c || !c->mixed) return;
+  GLint program = 0, unit = 0, active = 0;
+  gl.glGetIntegerv(CURRENT_PROGRAM, &program);
+  if (!program) return;
+  Samplers *s = samplers(&programs, c, (GLuint)program, 0);
+  uint32_t external = 0;
+  for (int i = 0; s && i < s->count; i++) {
+    gl.glGetUniformiv((GLuint)program, s->location[i], &unit);
+    if (unit >= 0 && unit < UNITS) external |= 1u << unit;
+  }
+  for (int i = 0; i < UNITS; i++) {
+    Unit *u = &c->units[i];
+    if (!u->known) continue;
+    GLuint want = external >> i & 1 ? u->external : u->plain;
+    if (!want || want == u->bound) continue;
+    if (!active) gl.glGetIntegerv(ACTIVE_TEXTURE, &active);
+    gl.glActiveTexture(TEXTURE0 + (GLenum)i);
+    gl.glBindTexture(T2D, u->bound = want);
+  }
+  if (active) gl.glActiveTexture((GLenum)active);
+}
+
+static void x_glBindTexture(GLenum target, GLuint texture) {
+  if (target != EXTERNAL) {
+    gl.glBindTexture(target, texture);
+    if (target != T2D || !atomic_load(&used)) return;
+    Unit *u = active(context(), 0);
+    if (u && u->known) u->plain = u->bound = texture;
+    return;
+  }
+  atomic_store(&used, 1);
+  Context *c = context();
+  Unit *u = active(c, 1);
+  if (u && !u->known) {
+    GLint plain = 0;
+    gl.glGetIntegerv(BINDING_2D, &plain);
+    u->plain = (GLuint)plain;
+    u->known = 1;
+    c->mixed = 1;
+  }
+  gl.glBindTexture(T2D, texture);
+  if (u) u->external = u->bound = texture;
+  if (!texture) return;
+  GLint now = 0;
+  gl.glGetTexParameteriv(T2D, MIN_FILTER, &now);
+  if (now == NEAREST_MIPMAP_LINEAR) gl.glTexParameteri(T2D, MIN_FILTER, LINEAR);
+  gl.glGetTexParameteriv(T2D, WRAP_S, &now);
+  if (now == REPEAT) gl.glTexParameteri(T2D, WRAP_S, CLAMP_TO_EDGE);
+  gl.glGetTexParameteriv(T2D, WRAP_T, &now);
+  if (now == REPEAT) gl.glTexParameteri(T2D, WRAP_T, CLAMP_TO_EDGE);
+}
+
+static void x_glDeleteTextures(GLsizei n, const GLuint *textures) {
+  Context *c = atomic_load(&used) && textures ? context() : NULL;
+  gl.glDeleteTextures(n, textures);
+  for (int i = 0; c && c->mixed && i < UNITS; i++) {
+    Unit *u = &c->units[i];
+    for (GLsizei t = 0; u->known && t < n; t++) {
+      if (u->plain == textures[t]) u->plain = 0;
+      if (u->external == textures[t]) u->external = 0;
+      if (u->bound == textures[t]) u->bound = 0;
+    }
+  }
+}
+
+// The calls that only need the target's texture bound, or a draw's. The library's function is found at its first call.
+#define REAL(name, params) typedef void (*Real) params; static Real real; if (!real && !(real = (Real)gles_library_function(#name))) return
+#define TEXTURE_CALL(name, params, ...) \
+  static void x_##name params { REAL(name, params); target = aim(target); real(__VA_ARGS__); }
+#define DRAW_CALL(name, params, ...) \
+  static void x_##name params { REAL(name, params); settle(); real(__VA_ARGS__); }
+
+TEXTURE_CALL(glTexParameterf, (GLenum target, GLenum name, float v), target, name, v)
+TEXTURE_CALL(glTexParameterfv, (GLenum target, GLenum name, const float *v), target, name, v)
+TEXTURE_CALL(glTexParameteri, (GLenum target, GLenum name, GLint v), target, name, v)
+TEXTURE_CALL(glTexParameteriv, (GLenum target, GLenum name, const GLint *v), target, name, v)
+TEXTURE_CALL(glTexParameterIiv, (GLenum target, GLenum name, const GLint *v), target, name, v)
+TEXTURE_CALL(glTexParameterIuiv, (GLenum target, GLenum name, const GLuint *v), target, name, v)
+TEXTURE_CALL(glGetTexParameterfv, (GLenum target, GLenum name, float *v), target, name, v)
+TEXTURE_CALL(glGetTexLevelParameteriv, (GLenum target, GLint level, GLenum name, GLint *v), target, level, name, v)
+TEXTURE_CALL(glTexImage2D, (GLenum target, GLint level, GLint internal, GLsizei w, GLsizei h, GLint border, GLenum format, GLenum type, const void *p),
+             target, level, internal, w, h, border, format, type, p)
+TEXTURE_CALL(glTexSubImage2D, (GLenum target, GLint level, GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLenum type, const void *p),
+             target, level, x, y, w, h, format, type, p)
+TEXTURE_CALL(glCompressedTexImage2D, (GLenum target, GLint level, GLenum internal, GLsizei w, GLsizei h, GLint border, GLsizei size, const void *p),
+             target, level, internal, w, h, border, size, p)
+TEXTURE_CALL(glCompressedTexSubImage2D, (GLenum target, GLint level, GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLsizei size, const void *p),
+             target, level, x, y, w, h, format, size, p)
+TEXTURE_CALL(glCopyTexImage2D, (GLenum target, GLint level, GLenum internal, GLint x, GLint y, GLsizei w, GLsizei h, GLint border),
+             target, level, internal, x, y, w, h, border)
+TEXTURE_CALL(glCopyTexSubImage2D, (GLenum target, GLint level, GLint tx, GLint ty, GLint x, GLint y, GLsizei w, GLsizei h),
+             target, level, tx, ty, x, y, w, h)
+TEXTURE_CALL(glTexStorage2D, (GLenum target, GLsizei levels, GLenum internal, GLsizei w, GLsizei h), target, levels, internal, w, h)
+TEXTURE_CALL(glTexStorage2DEXT, (GLenum target, GLsizei levels, GLenum internal, GLsizei w, GLsizei h), target, levels, internal, w, h)
+TEXTURE_CALL(glGenerateMipmap, (GLenum target), target)
+
+DRAW_CALL(glDrawArrays, (GLenum mode, GLint first, GLsizei n), mode, first, n)
+DRAW_CALL(glDrawElements, (GLenum mode, GLsizei n, GLenum type, const void *i), mode, n, type, i)
+DRAW_CALL(glDrawRangeElements, (GLenum mode, GLuint from, GLuint to, GLsizei n, GLenum type, const void *i), mode, from, to, n, type, i)
+DRAW_CALL(glDrawArraysInstanced, (GLenum mode, GLint first, GLsizei n, GLsizei many), mode, first, n, many)
+DRAW_CALL(glDrawArraysInstancedEXT, (GLenum mode, GLint first, GLsizei n, GLsizei many), mode, first, n, many)
+DRAW_CALL(glDrawElementsInstanced, (GLenum mode, GLsizei n, GLenum type, const void *i, GLsizei many), mode, n, type, i, many)
+DRAW_CALL(glDrawElementsInstancedEXT, (GLenum mode, GLsizei n, GLenum type, const void *i, GLsizei many), mode, n, type, i, many)
+DRAW_CALL(glDrawElementsBaseVertex, (GLenum mode, GLsizei n, GLenum type, const void *i, GLint base), mode, n, type, i, base)
+DRAW_CALL(glDrawElementsInstancedBaseVertex, (GLenum mode, GLsizei n, GLenum type, const void *i, GLsizei many, GLint base), mode, n, type, i, many, base)
+DRAW_CALL(glDrawArraysIndirect, (GLenum mode, const void *i), mode, i)
+DRAW_CALL(glDrawElementsIndirect, (GLenum mode, GLenum type, const void *i), mode, type, i)
+DRAW_CALL(glDispatchCompute, (GLuint x, GLuint y, GLuint z), x, y, z)
+
+static void x_glGetTexParameteriv(GLenum target, GLenum name, GLint *v) {
+  if (target == EXTERNAL && name == REQUIRED_UNITS && v) *v = 1;
+  else gl.glGetTexParameteriv(aim(target), name, v);
+}
+
+// ---------------------------------------------------------------- shaders and programs
+static const char SAMPLER[] = "samplerExternalOES", EXTENSION[] = "GL_OES_EGL_image_external";
+
+static int word(char c) { return c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+
+static char *replace(char *at, size_t n, const char *with) {
+  size_t m = strlen(with);
+  memcpy(at, with, m);
+  memset(at + m, ' ', n - m);
+  return at + n;
+}
+
+// The names after `uniform [precision] samplerExternalOES`, from after the type to its semicolon.
+static void declared(Samplers *s, const char *p) {
+  while (*p && *p != ';' && *p != ')' && *p != '(') {
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r' || *p == ',') p++;
+    const char *name = p;
+    while (word(*p)) p++;
+    if (p == name) return;
+    add_sampler(s, name, (size_t)(p - name), -1);
+    while (*p && *p != ',' && *p != ';' && *p != ')') p++;  // an array's size
+  }
+}
+
+// In place, and no line moves: a compiler's messages name the app's lines.
+static void rewrite(char *source, Samplers *s) {
+  for (char *line = source; *line;) {
+    size_t n = strcspn(line, "\n");
+    char *p = line + strspn(line, " \t");
+    if (*p == '#') {
+      char end = line[n];
+      line[n] = 0;
+      char *name = strstr(p, EXTENSION);
+      if (name && strstr(p, "extension")) {
+        memset(line, ' ', strcspn(line, "\r"));
+      } else {
+        // #ifdef and defined(): as where there is the extension. GL_ES is always defined.
+        for (; name; name = strstr(name, EXTENSION)) {
+          size_t m = sizeof EXTENSION - 1;
+          while (word(name[m])) m++;
+          name = replace(name, m, "GL_ES");
+        }
+      }
+      line[n] = end;
+    }
+    line += n + (line[n] != 0);
+  }
+  for (char *p = strstr(source, SAMPLER); p; p = strstr(p, SAMPLER)) {
+    size_t n = sizeof SAMPLER - 1;
+    if ((p > source && word(p[-1])) || word(p[n])) {
+      p += n;
+      continue;
+    }
+    char *after = p + n, *before = p;
+    replace(p, n, "sampler2D");
+    // `uniform`, perhaps with a precision between.
+    for (int words = 0; words < 2; words++) {
+      while (before > source && !word(before[-1]) && !strchr(";{}#(,", before[-1])) before--;
+      char *end = before;
+      while (before > source && word(before[-1])) before--;
+      if (end - before == 7 && !memcmp(before, "uniform", 7)) {
+        if (s) declared(s, after);
+        break;
+      }
+    }
+    p = after;
+  }
+}
+
+static void x_glShaderSource(GLuint shader, GLsizei count, const char *const *strings, const GLint *lengths) {
+  size_t size = 0;
+  for (GLsizei i = 0; strings && i < count; i++) size += lengths && lengths[i] >= 0 ? (size_t)lengths[i] : strings[i] ? strlen(strings[i]) : 0;
+  char *source = strings && count > 0 ? malloc(size + 1) : NULL;
+  size_t at = 0;
+  for (GLsizei i = 0; source && i < count; i++) {
+    size_t n = lengths && lengths[i] >= 0 ? (size_t)lengths[i] : strings[i] ? strlen(strings[i]) : 0;
+    memcpy(source + at, strings[i], n);
+    at += n;
+  }
+  if (source) source[at] = 0;
+  int external = source && (strstr(source, SAMPLER) || strstr(source, EXTENSION));
+  if (external) atomic_store(&used, 1);
+  // A shader's number may be one that had such a source.
+  if (atomic_load(&used)) {
+    Samplers *s = samplers(&shaders, context(), shader, external);
+    if (s) s->count = 0;
+    if (external) rewrite(source, s);
+  }
+  if (external) gl.glShaderSource(shader, 1, (const char *const *)&source, NULL);
+  else gl.glShaderSource(shader, count, strings, lengths);
+  free(source);
+}
+
+static void x_glLinkProgram(GLuint program) {
+  gl.glLinkProgram(program);
+  if (!atomic_load(&used)) return;
+  Context *c = context();
+  GLuint attached[8];
+  GLsizei n = 0;
+  gl.glGetAttachedShaders(program, 8, &n, attached);
+  int external = 0;
+  for (GLsizei i = 0; i < n; i++) {
+    Samplers *s = samplers(&shaders, c, attached[i], 0);
+    external |= s && s->count;
+  }
+  Samplers *p = samplers(&programs, c, program, external);
+  if (!p) return;
+  p->count = 0;
+  GLint linked = 0;
+  if (external) gl.glGetProgramiv(program, LINK_STATUS, &linked);
+  for (GLsizei i = 0; linked && i < n; i++) {
+    Samplers *s = samplers(&shaders, c, attached[i], 0);
+    for (int j = 0; s && j < s->count; j++) {
+      GLint location = gl.glGetUniformLocation(program, s->name[j]);
+      if (location >= 0) add_sampler(p, s->name[j], strlen(s->name[j]), location);
+    }
+  }
+}
+
+static void x_glGetActiveUniform(GLuint program, GLuint index, GLsizei size, GLsizei *length, GLint *count, GLenum *type, char *name) {
+  gl.glGetActiveUniform(program, index, size, length, count, type, name);
+  if (!atomic_load(&used) || !type || *type != SAMPLER_2D || !name || size < 1) return;
+  Samplers *s = samplers(&programs, context(), program, 0);
+  for (int i = 0; s && i < s->count; i++) {
+    size_t n = strlen(s->name[i]);
+    if (!strncmp(name, s->name[i], n) && (!name[n] || name[n] == '[')) *type = SAMPLER_EXTERNAL;
+  }
+}
+
+// ---------------------------------------------------------------- what the library says it has
+static const char *const added[] = {"GL_OES_EGL_image", "GL_OES_EGL_image_external", "GL_OES_EGL_image_external_essl3"};
+enum { ADDED = sizeof added / sizeof added[0] };
+
+static int in_list(const char *list, const char *name) {
+  size_t n = strlen(name);
+  for (const char *p = list; p && (p = strstr(p, name)); p += n) {
+    if ((p == list || p[-1] == ' ') && (!p[n] || p[n] == ' ')) return 1;
+  }
+  return 0;
+}
+
+// The list with what is ours. A list lives as long as the context's own; there are as many as kinds of context.
+static const char *longer(const char *list, const char *const *names, int count) {
+  static struct { const char *from, *to; } known[16];
+  static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;  // glGetString comes here without the library's lock
+  if (!list) return NULL;
+  pthread_mutex_lock(&lock);
+  const char *found = NULL;
+  for (int i = 0; !found && i < 16 && known[i].from; i++) {
+    if (!strcmp(known[i].from, list)) found = known[i].to;
+  }
+  if (found) return pthread_mutex_unlock(&lock), found;
+  size_t size = strlen(list) + 1;
+  for (int i = 0; i < count; i++) size += strlen(names[i]) + 1;
+  char *to = malloc(size + 1), *from = strdup(list);
+  if (!to || !from) return pthread_mutex_unlock(&lock), free(to), free(from), list;
+  strcpy(to, list);
+  for (int i = 0; i < count; i++) {
+    if (in_list(list, names[i])) continue;
+    size_t n = strlen(to);
+    snprintf(to + n, size + 1 - n, "%s%s", n && to[n - 1] != ' ' ? " " : "", names[i]);
+  }
+  for (int i = 0; i < 16; i++) {
+    if (known[i].from) continue;
+    known[i].to = to;
+    known[i].from = from;
+    break;
+  }
+  pthread_mutex_unlock(&lock);
+  return to;
+}
+
+const unsigned char *externaltex_string(GLenum name, const unsigned char *s) {
+  return name == EXTENSIONS ? (const unsigned char *)longer((const char *)s, added, ADDED) : s;
+}
+static const unsigned char *x_glGetString(GLenum name) { return externaltex_string(name, gl.glGetString(name)); }
+
+static const unsigned char *x_glGetStringi(GLenum name, GLuint i) {
+  static const unsigned char *(*real)(GLenum, GLuint);
+  if (!real && !(real = (const unsigned char *(*)(GLenum, GLuint))gles_library_function("glGetStringi"))) return NULL;
+  GLint n = 0;
+  if (name == EXTENSIONS) gl.glGetIntegerv(NUM_EXTENSIONS, &n);
+  return name == EXTENSIONS && n > 0 && i >= (GLuint)n && i < (GLuint)n + ADDED ? (const unsigned char *)added[i - (GLuint)n] : real(name, i);
+}
+
+static void x_glGetIntegerv(GLenum name, GLint *v) {
+  if (v && (name == BINDING_EXTERNAL || (name == BINDING_2D && atomic_load(&used)))) {
+    Unit *u = active(context(), 0);
+    if (u && u->known) *v = (GLint)(name == BINDING_2D ? u->plain : u->external);
+    else if (name == BINDING_2D) gl.glGetIntegerv(name, v);
+    else *v = 0;
+    return;
+  }
+  gl.glGetIntegerv(name, v);
+  if (name == NUM_EXTENSIONS && v && *v > 0) *v += ADDED;
+}
+
+// ---------------------------------------------------------------- contents
+// The bound texture's new contents, leaving the context's state as it was.
+static void upload(Context *c, const HwPixels *p, int again) {
+  int es3 = c && c->version == 3, bytes = 4;
+  GLint internal = 0x1908 /* RGBA */;
+  GLenum format = 0x1908, type = 0x1401 /* UNSIGNED_BYTE */;
+  switch (p->format) {
+    case 1: case 2:
+      if (p->bgra) internal = (GLint)(format = 0x80E1 /* BGRA_EXT */);
+      break;
+    case 3: internal = (GLint)(format = 0x1907 /* RGB */), bytes = 3; break;
+    case 4: internal = (GLint)(format = 0x1907), type = 0x8363 /* UNSIGNED_SHORT_5_6_5 */, bytes = 2; break;
+    case 0x16: internal = 0x881A /* RGBA16F */, type = 0x140B /* HALF_FLOAT */, bytes = 8; break;
+    case 0x2b: internal = 0x8059 /* RGB10_A2 */, type = 0x8368 /* UNSIGNED_INT_2_10_10_10_REV */; break;
+    case 0x38: internal = 0x8229 /* R8 */, format = 0x1903 /* RED */, bytes = 1; break;
+    default: bytes = 0;
+  }
+  if (!bytes || (!es3 && p->format > 4)) {
+    static int said;
+    if (!said) fprintf(stderr, "[apksim] a hardware buffer of format 0x%x is not a texture here\n", p->format);
+    said = 1;
+    return;
+  }
+  static const GLenum state[] = {UNPACK_ALIGNMENT, UNPACK_ROW_LENGTH, UNPACK_SKIP_ROWS, UNPACK_SKIP_PIXELS};
+  GLint was[4] = {4, 0, 0, 0}, want[4] = {bytes >= 4 ? 4 : bytes == 2 ? 2 : 1, 0, 0, 0}, buffer = 0;
+  int n = es3 ? 4 : 1;
+  for (int i = 0; i < n; i++) {
+    gl.glGetIntegerv(state[i], &was[i]);
+    if (was[i] != want[i]) gl.glPixelStorei(state[i], want[i]);
+  }
+  if (es3) gl.glGetIntegerv(PIXEL_UNPACK_BUFFER_BINDING, &buffer);
+  if (buffer) gl.glBindBuffer(PIXEL_UNPACK_BUFFER, 0);
+  if (again) gl.glTexSubImage2D(T2D, 0, 0, 0, p->width, p->height, format, type, p->pixels);
+  else gl.glTexImage2D(T2D, 0, internal, p->width, p->height, 0, format, type, p->pixels);
+  if (es3 && !again) gl.glTexParameteri(T2D, SWIZZLE_A, p->format == 2 ? 1 /* ONE: RGBX */ : 0x1906 /* ALPHA */);
+  if (buffer) gl.glBindBuffer(PIXEL_UNPACK_BUFFER, (GLuint)buffer);
+  for (int i = 0; i < n; i++) {
+    if (was[i] != want[i]) gl.glPixelStorei(state[i], was[i]);
+  }
+}
+
+// SurfaceTexture.updateTexImage, on the thread that has the context (dev.apksim.video.GraphicFrame).
+JNIEXPORT void JNICALL Java_dev_apksim_video_GraphicFrame_upload(JNIEnv *env, jclass cls, jint texture, jobject pixels, jint w, jint h,
+                                                                 jint format, jboolean bgra, jboolean again) {
+  HwPixels p = {(*env)->GetDirectBufferAddress(env, pixels), w, h, format, bgra};
+  if (!gles_current() || !p.pixels) return;
+  gles_lock();
+  if (load()) {
+    x_glBindTexture(EXTERNAL, (GLuint)texture);
+    upload(context(), &p, again);
+  }
+  gles_unlock();
+}
+
+JNIEXPORT void JNICALL Java_dev_apksim_video_GraphicFrame_bind(JNIEnv *env, jclass cls, jint texture) {
+  if (!gles_current()) return;
+  gles_lock();
+  if (load()) x_glBindTexture(EXTERNAL, (GLuint)texture);
+  gles_unlock();
+}
+
+JNIEXPORT void JNICALL Java_dev_apksim_video_GraphicFrame_delete(JNIEnv *env, jclass cls, jint texture) {
+  if (!gles_current()) return;
+  gles_lock();
+  if (load()) x_glDeleteTextures(1, (GLuint *)&texture);
+  gles_unlock();
+}
+
+// ---------------------------------------------------------------- EGLImages
+// Of an AHardwareBuffer ours, which holds the buffer; of a texture the library's own.
+typedef struct Image {
+  struct Image *next;
+  HwBuffer *buffer;
+} Image;
+static Image *images;
+static pthread_mutex_t images_lock = PTHREAD_MUTEX_INITIALIZER;
+enum { NATIVE_BUFFER = 0x3140, BAD_PARAMETER = 0x300C };
+
+static HwBuffer *image_buffer(void *image, int take) {
+  pthread_mutex_lock(&images_lock);
+  Image **i = &images;
+  while (*i && *i != image) i = &(*i)->next;
+  Image *found = image ? *i : NULL;
+  HwBuffer *b = found ? found->buffer : NULL;
+  if (found && take) {
+    *i = found->next;
+    free(found);
+  }
+  pthread_mutex_unlock(&images_lock);
+  return b;
+}
+
+static void *create_image(HwBuffer *buffer) {
+  HwPixels p;
+  if (!hwbuffer_pixels(buffer, &p)) return NULL;
+  hwbuffer_pixels_done(buffer);
+  Image *i = calloc(1, sizeof *i);
+  if (!i) return NULL;
+  hwbuffer_acquire(buffer);
+  i->buffer = buffer;
+  pthread_mutex_lock(&images_lock);
+  i->next = images;
+  images = i;
+  pthread_mutex_unlock(&images_lock);
+  return i;
+}
+
+#define LIBRARY(name, type) ((type)gles_library_function(name))
+static void *e_create_image_khr(void *display, void *context, GLenum target, void *buffer, const GLint *attributes) {
+  if (target == NATIVE_BUFFER) return create_image(buffer);
+  void *(*real)(void *, void *, GLenum, void *, const GLint *) = LIBRARY("eglCreateImageKHR", void *(*)(void *, void *, GLenum, void *, const GLint *));
+  if (!real) return NULL;
+  gles_lock();
+  void *image = real(display, context, target, buffer, attributes);
+  gles_unlock();
+  return image;
+}
+
+static void *e_create_image(void *display, void *context, GLenum target, void *buffer, const intptr_t *attributes) {
+  if (target == NATIVE_BUFFER) return create_image(buffer);
+  void *(*real)(void *, void *, GLenum, void *, const intptr_t *) = LIBRARY("eglCreateImage", void *(*)(void *, void *, GLenum, void *, const intptr_t *));
+  if (!real) return NULL;
+  gles_lock();
+  void *image = real(display, context, target, buffer, attributes);
+  gles_unlock();
+  return image;
+}
+
+static unsigned e_destroy_image(void *display, void *image) {
+  HwBuffer *b = image_buffer(image, 1);
+  if (b) {
+    hwbuffer_release(b);
+    return 1;
+  }
+  unsigned (*real)(void *, void *) = LIBRARY("eglDestroyImageKHR", unsigned (*)(void *, void *));
+  if (!real) return 0;
+  gles_lock();
+  unsigned r = real(display, image);
+  gles_unlock();
+  return r;
+}
+
+static void *e_native_client_buffer(HwBuffer *buffer) { return buffer; }
+
+static const char *e_query_string(void *display, GLint name) {
+  static const char *const ours[] = {"EGL_KHR_image_base", "EGL_ANDROID_image_native_buffer", "EGL_ANDROID_get_native_client_buffer"};
+  const char *(*real)(void *, GLint) = LIBRARY("eglQueryString", const char *(*)(void *, GLint));
+  if (!real) return NULL;
+  gles_lock();
+  const char *s = real(display, name);
+  if (display && name == 0x3055 /* EGL_EXTENSIONS */) s = longer(s, ours, 3);
+  gles_unlock();
+  return s;
+}
+
+static void x_glEGLImageTargetTexture2DOES(GLenum target, void *image) {
+  GLenum real_target = aim(target);
+  HwBuffer *b = image_buffer(image, 0);
+  HwPixels p;
+  if (!b) {
+    REAL(glEGLImageTargetTexture2DOES, (GLenum, void *));
+    real(real_target, image);
+    return;
+  }
+  Context *c = context();
+  if (!hwbuffer_pixels(b, &p)) return;
+  upload(c, &p, 0);
+  hwbuffer_pixels_done(b);
+}
+
+static void *x_eglCreateContext(void *display, void *config, void *share, const GLint *attributes) {
+  static void *(*real)(void *, void *, void *, const GLint *);
+  if (!real && !(real = LIBRARY("eglCreateContext", void *(*)(void *, void *, void *, const GLint *)))) return NULL;
+  return externaltex_context(real(display, config, share, attributes), share);
+}
+
+static unsigned x_eglDestroyContext(void *display, void *egl) {
+  static unsigned (*real)(void *, void *);
+  if (!real && !(real = LIBRARY("eglDestroyContext", unsigned (*)(void *, void *)))) return 0;
+  if (egl) forget_context(egl);
+  return real(display, egl);
+}
+
+void *externaltex_display_end(void) {
+  forget_context(NULL);
+  pthread_mutex_lock(&images_lock);
+  Image *all = images;
+  images = NULL;
+  pthread_mutex_unlock(&images_lock);
+  return all;
+}
+
+void externaltex_images_free(void *all) {
+  for (Image *i = all, *next; i; i = next) {
+    next = i->next;
+    hwbuffer_release(i->buffer);
+    free(i);
+  }
+}
+
+// ---------------------------------------------------------------- lookup
+void *externaltex_function(const char *name) {
+  static const struct { const char *name; void *fn; } table[] = {
+#define X(name) {#name, (void *)x_##name}
+      X(glBindTexture), X(glDeleteTextures), X(glTexParameterf), X(glTexParameterfv), X(glTexParameteri), X(glTexParameteriv),
+      X(glTexParameterIiv), X(glTexParameterIuiv), X(glGetTexParameterfv), X(glGetTexParameteriv), X(glGetTexLevelParameteriv),
+      X(glTexImage2D), X(glTexSubImage2D), X(glCompressedTexImage2D), X(glCompressedTexSubImage2D), X(glCopyTexImage2D),
+      X(glCopyTexSubImage2D), X(glTexStorage2D), X(glTexStorage2DEXT), X(glGenerateMipmap), X(glDrawArrays), X(glDrawElements),
+      X(glDrawRangeElements), X(glDrawArraysInstanced), X(glDrawArraysInstancedEXT), X(glDrawElementsInstanced),
+      X(glDrawElementsInstancedEXT), X(glDrawElementsBaseVertex), X(glDrawElementsInstancedBaseVertex), X(glDrawArraysIndirect),
+      X(glDrawElementsIndirect), X(glDispatchCompute), X(glShaderSource), X(glLinkProgram), X(glGetActiveUniform), X(glGetString),
+      X(glGetStringi), X(glGetIntegerv), X(glEGLImageTargetTexture2DOES), X(eglCreateContext),
+      X(eglDestroyContext),
+#undef X
+  };
+  for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
+    if (!strcmp(name, table[i].name)) return load() && gles_library_function(name) ? table[i].fn : NULL;
+  }
+  return NULL;
+}
+
+void *externaltex_egl(const char *name) {
+  static const struct { const char *name; void *fn; } table[] = {
+      {"eglCreateImageKHR", (void *)e_create_image_khr}, {"eglCreateImage", (void *)e_create_image},
+      {"eglDestroyImageKHR", (void *)e_destroy_image}, {"eglDestroyImage", (void *)e_destroy_image},
+      {"eglGetNativeClientBufferANDROID", (void *)e_native_client_buffer}, {"eglQueryString", (void *)e_query_string},
+  };
+  for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
+    if (!strcmp(name, table[i].name)) return table[i].fn;
+  }
+  return NULL;
+}
+#endif

@@ -1,5 +1,7 @@
 package dev.apksim.composeapp
 
+import android.graphics.SurfaceTexture
+import android.hardware.HardwareBuffer
 import android.view.Surface
 
 /**
@@ -76,4 +78,13 @@ object EglFixture {
 
   /** Stops and frees the renderer: "ok", or what its thread failed with. */
   external fun stop(renderer: Long): String
+
+  /**
+   * [buffer] (blue with the top left quarter red) as an AHardwareBuffer, an EGLImage and a GL_TEXTURE_EXTERNAL_OES
+   * texture sampled with samplerExternalOES, on a unit that has a 2D texture too; and a buffer written by the CPU.
+   */
+  external fun external(buffer: HardwareBuffer): String
+
+  /** The frame in [texture]'s queue (the same picture) in a texture it is attached to, sampled through its matrix. */
+  external fun surfaceTexture(texture: SurfaceTexture): String
 }

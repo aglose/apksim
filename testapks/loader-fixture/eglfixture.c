@@ -2,14 +2,19 @@
 // a context on a pbuffer drawn into and read back, functions found through eglGetProcAddress, calls with arguments on
 // the stack (glBlitFramebuffer's ten, glTexSubImage3D's eleven), a window surface on a view's Surface whose frames the
 // view shows after eglSwapBuffers, the same Surface drawn in software (ANativeWindow_lock, unlockAndPost), and a render
-// thread that draws frames until it is stopped. Each check returns "ok" (the window ones "ok WIDTHxHEIGHT") or what
+// thread that draws frames until it is stopped; and textures of an AHardwareBuffer (EGLImage) and of a SurfaceTexture,
+// sampled with samplerExternalOES. Each check returns "ok" (the window ones "ok WIDTHxHEIGHT") or what
 // went wrong. A device passes them all. The test app's NativeEglTest and its apksim://nativegl screen call them through
 // EglFixture. Built by build.sh into the test app's jniLibs.
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
+#include <GLES2/gl2ext.h>
+#include <android/hardware_buffer.h>
+#include <android/hardware_buffer_jni.h>
 #include <android/native_window.h>
 #include <android/native_window_jni.h>
+#include <dlfcn.h>
 #include <jni.h>
 #include <pthread.h>
 #include <sched.h>
@@ -229,7 +234,8 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_offscreen(JNIEnv
 
 // Two users of the display, as two libraries of an app are: the first one's eglTerminate leaves the second's context and
 // window surface drawing. With [last] (apksim, where nobody else is left) the second leaves without destroying them, and
-// they are gone, as is what they held of the window.
+// they are gone, as is what they held of the window. The next contexts, which may have the addresses of those, start with
+// no external texture bound (native/externaltex.c keeps note of them by context).
 static const char *users(JNIEnv *env, jobject surface, int last) {
   Egl a = {EGL_NO_DISPLAY, NULL, EGL_NO_CONTEXT, 0}, b = a;
   ANativeWindow *native = ANativeWindow_fromSurface(env, surface);
@@ -248,6 +254,9 @@ static const char *users(JNIEnv *env, jobject surface, int last) {
     ANativeWindow_release(native);
     return "ok";
   }
+  GLuint texture = 0;
+  glGenTextures(1, &texture);
+  glBindTexture(GL_TEXTURE_EXTERNAL_OES, texture);
   eglMakeCurrent(b.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
   if (!eglTerminate(b.display)) FAIL("the last eglTerminate failed: 0x%x", eglGetError());
   if (!eglTerminate(b.display)) FAIL("eglTerminate of a display that nobody uses failed: 0x%x", eglGetError());
@@ -255,6 +264,19 @@ static const char *users(JNIEnv *env, jobject surface, int last) {
   if (!eglInitialize(b.display, NULL, NULL)) FAIL("eglInitialize again: 0x%x", eglGetError());
   if (eglQuerySurface(b.display, egl, EGL_WIDTH, &width)) r = "the window surface outlived the display";
   else if (eglMakeCurrent(b.display, EGL_NO_SURFACE, EGL_NO_SURFACE, b.context)) r = "the context outlived the display";
+  Egl next[8];
+  for (int i = 0; i < 8; i++) {
+    next[i] = (Egl){EGL_NO_DISPLAY, NULL, EGL_NO_CONTEXT, 0};
+    const EGLint size[] = {EGL_WIDTH, 4, EGL_HEIGHT, 4, EGL_NONE};
+    const char *failed = egl_open(&next[i]);
+    EGLSurface small = failed ? EGL_NO_SURFACE : eglCreatePbufferSurface(b.display, next[i].config, size);
+    GLint bound = -1;
+    if (small != EGL_NO_SURFACE && eglMakeCurrent(b.display, small, small, next[i].context)) glGetIntegerv(GL_TEXTURE_BINDING_EXTERNAL_OES, &bound);
+    if (!r && bound) r = failed ? failed : "a new context has an external texture bound";
+    eglMakeCurrent(b.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    if (small != EGL_NO_SURFACE) eglDestroySurface(b.display, small);
+  }
+  for (int i = 0; i < 8; i++) egl_close(&next[i], EGL_NO_SURFACE);
   eglTerminate(b.display);
   ANativeWindow_release(native);
   return r ? r : "ok";
@@ -694,4 +716,271 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_stop(JNIEnv *env
   jstring result = (*env)->NewStringUTF(env, atomic_load(&r->failed) ? r->error : "ok");
   free(r);
   return result;
+}
+
+// ---------------------------------------------------------------- GL_TEXTURE_EXTERNAL_OES
+enum { E_N = 16 };  // the pbuffer's sides
+static const char EXTERNAL_FRAGMENT[] =
+    "#extension GL_OES_EGL_image_external : require\n"
+    "#ifndef GL_OES_EGL_image_external\n#error no extension\n#endif\n"
+    "precision mediump float; varying vec2 at; uniform samplerExternalOES image; uniform sampler2D plain;\n"
+    "void main() { gl_FragColor = texture2D(image, at) + texture2D(plain, at) * 0.0; }";
+static const char PLAIN_FRAGMENT[] =
+    "precision mediump float; varying vec2 at; uniform sampler2D plain; void main() { gl_FragColor = texture2D(plain, at); }";
+// A 2D sampler with the name EXTERNAL_FRAGMENT's external one has.
+static const char NAMESAKE_FRAGMENT[] =
+    "precision mediump float; varying vec2 at; uniform sampler2D image; void main() { gl_FragColor = texture2D(image, at); }";
+static const char TEXTURE_VERTEX[] =
+    "attribute vec2 position; varying vec2 at; uniform mat4 matrix;\n"
+    "void main() { gl_Position = vec4(position, 0.0, 1.0); at = (matrix * vec4(position * 0.5 + 0.5, 0.0, 1.0)).xy; }";
+
+// The target filled with a program's texture, turned by [matrix], and read back.
+static void sample(GLuint p, const float *matrix, uint8_t px[E_N * E_N * 4]) {
+  static const GLfloat corners[] = {-1, -1, 3, -1, -1, 3};
+  glViewport(0, 0, E_N, E_N);
+  glClearColor(0, 0, 0, 1);
+  glClear(GL_COLOR_BUFFER_BIT);
+  glUseProgram(p);
+  glUniformMatrix4fv(glGetUniformLocation(p, "matrix"), 1, GL_FALSE, matrix);
+  glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, corners);
+  glEnableVertexAttribArray(0);
+  glDrawArrays(GL_TRIANGLES, 0, 3);
+  glReadPixels(0, 0, E_N, E_N, GL_RGBA, GL_UNSIGNED_BYTE, px);
+}
+
+#define PIXEL(px, x, y) ((px) + ((E_N - 1 - (y)) * E_N + (x)) * 4)
+// Blue with the top left quarter red.
+static const char *quarters(const uint8_t *px, const char *what) {
+  const int at[4][2] = {{3, 3}, {12, 3}, {3, 12}, {12, 12}};
+  for (int i = 0; i < 4; i++) {
+    const uint8_t *p = PIXEL(px, at[i][0], at[i][1]);
+    if (!is(p, i ? 0 : 255, 0, i ? 255 : 0)) FAIL("%s: %d %d %d at %d, %d", what, p[0], p[1], p[2], at[i][0], at[i][1]);
+  }
+  return NULL;
+}
+
+static int has(const char *list, const char *name) {
+  size_t n = strlen(name);
+  for (const char *p = list; p && (p = strstr(p, name)); p += n) {
+    if (p[n] == ' ' || !p[n]) return 1;
+  }
+  return 0;
+}
+
+static const float UPRIGHT[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+static const float TURNED[16] = {1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1};  // the first row at the top
+
+// 2x2 pixels of green, bound to GL_TEXTURE_2D.
+static void green_texture(GLuint texture) {
+  static const uint8_t green[16] = {0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255};
+  glBindTexture(GL_TEXTURE_2D, texture);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 2, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, green);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+}
+
+static EGLContext another_context(Egl *e, EGLContext share) {
+  const EGLint version[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+  EGLSurface surface = eglGetCurrentSurface(EGL_DRAW);
+  EGLContext c = eglCreateContext(e->display, e->config, share, version);
+  if (c != EGL_NO_CONTEXT) eglMakeCurrent(e->display, surface, surface, c);
+  return c;
+}
+
+// In a context that shares nothing, whose first program is a 2D one: its names are numbers of the other context's external
+// program and shaders. The unit has an external texture too.
+static const char *namesake_drawn(void) {
+  uint8_t px[E_N * E_N * 4];
+  GLuint p = program(TEXTURE_VERTEX, NAMESAKE_FRAGMENT), textures[2];
+  if (!p) FAIL("the other context's 2D program did not link");
+  glGenTextures(2, textures);
+  green_texture(textures[0]);
+  glBindTexture(GL_TEXTURE_EXTERNAL_OES, textures[1]);
+  sample(p, UPRIGHT, px);
+  if (!is(PIXEL(px, 8, 8), 0, 255, 0)) FAIL("the 2D texture of another context's program: %d %d %d", PIXEL(px, 8, 8)[0], PIXEL(px, 8, 8)[1], PIXEL(px, 8, 8)[2]);
+  GLint uniforms = 0;
+  glGetProgramiv(p, GL_ACTIVE_UNIFORMS, &uniforms);
+  for (GLint i = 0; i < uniforms; i++) {
+    char name[32];
+    GLint size;
+    GLenum type;
+    glGetActiveUniform(p, (GLuint)i, sizeof name, NULL, &size, &type, name);
+    if (!strcmp(name, "image") && type != GL_SAMPLER_2D) FAIL("the type of another context's 2D sampler is 0x%x", type);
+  }
+  return NULL;
+}
+
+static const char *external_drawn(JNIEnv *env, Egl *e, jobject java) {
+  uint8_t px[E_N * E_N * 4];
+  if (!has((const char *)glGetString(GL_EXTENSIONS), "GL_OES_EGL_image_external")) FAIL("no GL_OES_EGL_image_external");
+  if (!has(eglQueryString(e->display, EGL_EXTENSIONS), "EGL_ANDROID_image_native_buffer")) FAIL("no EGL_ANDROID_image_native_buffer");
+  PFNEGLGETNATIVECLIENTBUFFERANDROIDPROC client = (PFNEGLGETNATIVECLIENTBUFFERANDROIDPROC)eglGetProcAddress("eglGetNativeClientBufferANDROID");
+  PFNEGLCREATEIMAGEKHRPROC create = (PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
+  PFNEGLDESTROYIMAGEKHRPROC destroy = (PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
+  PFNGLEGLIMAGETARGETTEXTURE2DOESPROC target = (PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)eglGetProcAddress("glEGLImageTargetTexture2DOES");
+  if (!client || !create || !destroy || !target) FAIL("eglGetProcAddress lacks an EGLImage function");
+
+  AHardwareBuffer *buffer = AHardwareBuffer_fromHardwareBuffer(env, java);
+  if (!buffer) FAIL("AHardwareBuffer_fromHardwareBuffer returned NULL");
+  if (AHardwareBuffer_fromHardwareBuffer(env, java) != buffer) FAIL("two AHardwareBuffers of one HardwareBuffer");
+  AHardwareBuffer_Desc d;
+  AHardwareBuffer_describe(buffer, &d);
+  if (d.layers != 1 || !(d.usage & AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE)) FAIL("the buffer has %u layers and usage 0x%llx", d.layers, (unsigned long long)d.usage);
+  int (*get_id)(const AHardwareBuffer *, uint64_t *) = (int (*)(const AHardwareBuffer *, uint64_t *))dlsym(RTLD_DEFAULT, "AHardwareBuffer_getId");
+  uint64_t id = 0;
+  if (get_id && (get_id(buffer, &id) || !id)) FAIL("AHardwareBuffer_getId: %llu", (unsigned long long)id);
+
+  GLuint external = program(TEXTURE_VERTEX, EXTERNAL_FRAGMENT), plain = program(TEXTURE_VERTEX, PLAIN_FRAGMENT);
+  if (!external || !plain) FAIL("a program with a %s sampler did not link", external ? "2D" : "samplerExternalOES");
+  GLint uniforms = 0;
+  glGetProgramiv(external, GL_ACTIVE_UNIFORMS, &uniforms);
+  for (GLint i = 0; i < uniforms; i++) {
+    char name[32];
+    GLint size;
+    GLenum type;
+    glGetActiveUniform(external, (GLuint)i, sizeof name, NULL, &size, &type, name);
+    if (!strcmp(name, "image") && type != GL_SAMPLER_EXTERNAL_OES) FAIL("the external sampler's type is 0x%x", type);
+  }
+
+  // Unit 0 has a green 2D texture and the buffer's external one, bound once each.
+  GLuint textures[2];
+  glGenTextures(2, textures);
+  green_texture(textures[0]);
+  const EGLint preserved[] = {EGL_IMAGE_PRESERVED_KHR, EGL_TRUE, EGL_NONE};
+  EGLImageKHR image = create(e->display, EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID, client(buffer), preserved);
+  if (image == EGL_NO_IMAGE_KHR) FAIL("eglCreateImageKHR failed: 0x%x", eglGetError());
+  glBindTexture(GL_TEXTURE_EXTERNAL_OES, textures[1]);
+  target(GL_TEXTURE_EXTERNAL_OES, (GLeglImageOES)image);
+  if (!destroy(e->display, image)) FAIL("eglDestroyImageKHR failed: 0x%x", eglGetError());
+  GLint bound[2] = {0, 0};
+  glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound[0]);
+  glGetIntegerv(GL_TEXTURE_BINDING_EXTERNAL_OES, &bound[1]);
+  if (bound[0] != (GLint)textures[0] || bound[1] != (GLint)textures[1]) FAIL("unit 0 has textures %d and %d, not %u and %u", bound[0], bound[1], textures[0], textures[1]);
+  glUseProgram(external);
+  glUniform1i(glGetUniformLocation(external, "image"), 0);
+  glUniform1i(glGetUniformLocation(external, "plain"), 1);
+  for (int round = 0; round < 2; round++) {
+    sample(external, TURNED, px);
+    const char *bad = quarters(px, "the external texture");
+    if (bad) return bad;
+    sample(plain, UPRIGHT, px);
+    if (!is(PIXEL(px, 8, 8), 0, 255, 0)) FAIL("the 2D texture of the same unit: %d %d %d", PIXEL(px, 8, 8)[0], PIXEL(px, 8, 8)[1], PIXEL(px, 8, 8)[2]);
+  }
+  // A call on the 2D texture with the external one bound last changes the 2D one.
+  static const uint8_t white[4] = {255, 255, 255, 255};
+  glBindTexture(GL_TEXTURE_EXTERNAL_OES, textures[1]);
+  glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, white);
+  sample(plain, UPRIGHT, px);
+  if (!is(PIXEL(px, 3, 12), 255, 255, 255)) FAIL("glTexSubImage2D went into another texture");
+  sample(external, TURNED, px);
+  const char *bad = quarters(px, "the external texture after glTexSubImage2D");
+  if (bad) return bad;
+
+  // Another context's program of the same number is not this one's. One that shares this one's is, also once it is all
+  // that is left: the rest runs there.
+  EGLSurface surface = eglGetCurrentSurface(EGL_DRAW);
+  EGLContext other = another_context(e, EGL_NO_CONTEXT);
+  if (other == EGL_NO_CONTEXT) FAIL("no second context");
+  bad = namesake_drawn();
+  eglMakeCurrent(e->display, surface, surface, e->context);
+  eglDestroyContext(e->display, other);
+  if (bad) return bad;
+  other = another_context(e, e->context);
+  if (other == EGL_NO_CONTEXT) FAIL("no context that shares");
+  eglDestroyContext(e->display, e->context);
+  e->context = other;
+  glBindTexture(GL_TEXTURE_2D, textures[0]);
+  glBindTexture(GL_TEXTURE_EXTERNAL_OES, textures[1]);
+  sample(plain, UPRIGHT, px);
+  sample(external, TURNED, px);
+  bad = quarters(px, "the external texture in a context that shares it");
+  if (bad) return bad;
+
+  // A buffer of native code's own, written by the CPU: yellow, its rows as long as the stride says.
+  AHardwareBuffer_Desc mine = {.width = 5, .height = 3, .layers = 1, .format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM,
+                               .usage = AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE};
+  AHardwareBuffer *own = NULL;
+  uint8_t *bits = NULL;
+  if (AHardwareBuffer_allocate(&mine, &own) || !own) FAIL("AHardwareBuffer_allocate failed");
+  AHardwareBuffer_describe(own, &mine);
+  if (AHardwareBuffer_lock(own, AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN, -1, NULL, (void **)&bits) || !bits) FAIL("AHardwareBuffer_lock failed");
+  for (uint32_t y = 0; y < mine.height; y++) {
+    for (uint32_t x = 0; x < mine.width; x++) memcpy(bits + (y * mine.stride + x) * 4, (uint8_t[]){255, 255, 0, 255}, 4);
+  }
+  if (AHardwareBuffer_unlock(own, NULL)) FAIL("AHardwareBuffer_unlock failed");
+  jobject view = AHardwareBuffer_toHardwareBuffer(env, own);
+  if (!view || AHardwareBuffer_fromHardwareBuffer(env, view) != own) FAIL("AHardwareBuffer_toHardwareBuffer is not the buffer");
+  image = create(e->display, EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID, client(own), preserved);
+  target(GL_TEXTURE_EXTERNAL_OES, (GLeglImageOES)image);
+  destroy(e->display, image);
+  AHardwareBuffer_release(own);
+  sample(external, TURNED, px);
+  if (!is(PIXEL(px, 8, 8), 255, 255, 0)) FAIL("the buffer written by the CPU: %d %d %d", PIXEL(px, 8, 8)[0], PIXEL(px, 8, 8)[1], PIXEL(px, 8, 8)[2]);
+
+  glDeleteTextures(2, textures);
+  glDeleteProgram(external);
+  glDeleteProgram(plain);
+  GLenum error = glGetError();
+  if (error) FAIL("a GL error was left: 0x%x", error);
+  return "ok";
+}
+
+// A SurfaceTexture with a frame in its queue, attached to a texture of this context, as an engine's raster thread does.
+static const char *surface_texture_drawn(JNIEnv *env, Egl *e, jobject java) {
+  (void)e;
+  uint8_t px[E_N * E_N * 4];
+  jclass c = (*env)->GetObjectClass(env, java);
+  jmethodID attach = (*env)->GetMethodID(env, c, "attachToGLContext", "(I)V"), update = (*env)->GetMethodID(env, c, "updateTexImage", "()V");
+  jmethodID matrix = (*env)->GetMethodID(env, c, "getTransformMatrix", "([F)V"), detach = (*env)->GetMethodID(env, c, "detachFromGLContext", "()V");
+  GLuint external = program(TEXTURE_VERTEX, EXTERNAL_FRAGMENT), texture = 0;
+  if (!external) FAIL("a program with a samplerExternalOES did not link");
+  glGenTextures(1, &texture);
+  (*env)->CallVoidMethod(env, java, attach, (jint)texture);
+  if (!(*env)->ExceptionCheck(env)) (*env)->CallVoidMethod(env, java, update);
+  if ((*env)->ExceptionCheck(env)) return "attachToGLContext or updateTexImage threw";
+  GLint bound = 0;
+  glGetIntegerv(GL_TEXTURE_BINDING_EXTERNAL_OES, &bound);
+  if (bound != (GLint)texture) FAIL("updateTexImage left texture %d bound, not %u", bound, texture);
+  jfloatArray array = (*env)->NewFloatArray(env, 16);
+  float m[16];
+  (*env)->CallVoidMethod(env, java, matrix, array);
+  if ((*env)->ExceptionCheck(env)) return "getTransformMatrix threw";
+  (*env)->GetFloatArrayRegion(env, array, 0, 16, m);
+  glUseProgram(external);
+  glUniform1i(glGetUniformLocation(external, "image"), 0);
+  glUniform1i(glGetUniformLocation(external, "plain"), 1);
+  sample(external, m, px);
+  const char *bad = quarters(px, "the SurfaceTexture's frame");
+  if (bad) return bad;
+  (*env)->CallVoidMethod(env, java, detach);
+  if ((*env)->ExceptionCheck(env)) return "detachFromGLContext threw";
+  if (glIsTexture(texture)) FAIL("detachFromGLContext left the texture");
+  glDeleteProgram(external);
+  GLenum error = glGetError();
+  if (error) FAIL("a GL error was left: 0x%x", error);
+  return "ok";
+}
+
+static const char *with_context(JNIEnv *env, jobject java, const char *(*body)(JNIEnv *, Egl *, jobject)) {
+  Egl e = {EGL_NO_DISPLAY, NULL, EGL_NO_CONTEXT};
+  const char *r = egl_open(&e);
+  if (r) return r;
+  const EGLint size[] = {EGL_WIDTH, E_N, EGL_HEIGHT, E_N, EGL_NONE};
+  EGLSurface surface = eglCreatePbufferSurface(e.display, e.config, size);
+  if (surface == EGL_NO_SURFACE || !eglMakeCurrent(e.display, surface, surface, e.context)) r = "no pbuffer";
+  else r = body(env, &e, java);
+  egl_close(&e, surface);
+  return r;
+}
+
+JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_external(JNIEnv *env, jobject self, jobject buffer) {
+  (void)self;
+  const char *r = with_context(env, buffer, external_drawn);
+  return (*env)->ExceptionCheck(env) ? NULL : (*env)->NewStringUTF(env, r);
+}
+
+JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_surfaceTexture(JNIEnv *env, jobject self, jobject texture) {
+  (void)self;
+  const char *r = with_context(env, texture, surface_texture_drawn);
+  return (*env)->ExceptionCheck(env) ? NULL : (*env)->NewStringUTF(env, r);
 }
