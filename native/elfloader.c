@@ -581,6 +581,53 @@ static void load_segment(uintptr_t base, const Phdr *p, const uint8_t *file, int
 }
 
 #ifdef __APPLE__
+// A debug Flutter engine runs Dart's JIT, and on Android it starts the VM with --no_write_protect_code: code pages are
+// mapped writable and executable at once, which macOS refuses (the VM aborts: "mmap failed: 13"). The VM can keep them
+// one or the other as well, as it does in Flutter's engines for Apple's systems: it stops its threads and flips the
+// pages it writes. That is a flag of the VM's, but the engine takes none of the app's or the tool's for it (its list of
+// allowed flags ends the process at this one). So what the engine passes itself is changed, in this process's copy of its
+// constants: "--no_write_protect_code" becomes a flag the VM does not know, which the engine has it ignore
+// (--ignore-unrecognized-flags), and "--background_compilation", which is the VM's default, becomes
+// "--write-protect-code". The end of the first string is the flag's own name in the VM's table (lld merges strings that
+// end alike), so only the bytes in front of it change. The second's end is a flag's name too, so background_compilation is
+// renamed as well, to "write-protect-code": nothing finds it by that name, as the VM turns '-' into '_' before it looks
+// a flag up, and it keeps its default, true. Hence the hyphens: with underscores two flags would have one name.
+// Release and profile engines have no JIT and no --no_write_protect_code, and are left alone. The engines of 13 Flutter
+// versions, 3.13 to 3.52, have the strings in this form (scripts/flutter-engine-strings.py asks others).
+static const char *find_string(const uint8_t *file, size_t size, const Phdr *ph, int phnum, const char *s, uint64_t *va) {
+  // With the NUL before it, so that a longer string's end is not taken for it.
+  char want[64];
+  size_t n = strlen(s) + 2;
+  want[0] = 0;
+  memcpy(want + 1, s, n - 1);
+  for (int i = 0; i < phnum; i++) {
+    if (ph[i].type != PT_LOAD || (ph[i].flags & 2) || ph[i].offset + ph[i].filesz > size) continue;  // constants and code share one
+    const uint8_t *at = memmem(file + ph[i].offset, ph[i].filesz, want, n);
+    if (at) return *va = ph[i].vaddr + (uint64_t)(at + 1 - (file + ph[i].offset)), (const char *)at + 1;
+  }
+  return NULL;
+}
+
+static void dart_write_protect(uintptr_t base, const uint8_t *file, size_t size, const Phdr *ph, int phnum) {
+  static const char flag[] = "--background_compilation";
+  uint64_t no = 0, bg = 0, at;
+  int has_no = find_string(file, size, ph, phnum, "--no_write_protect_code", &no) != NULL;
+  if (has_no && find_string(file, size, ph, phnum, flag, &bg)) {
+    memcpy((char *)base + no + 2, "xx_", 3);
+    memset((char *)base + bg, 0, sizeof flag);
+    strcpy((char *)base + bg, "--write-protect-code");
+    return;
+  }
+  // The service that compiles Dart while the app runs: only a debug engine has it (a profile one has neither).
+  if (!has_no && !find_string(file, size, ph, phnum, "kernel-service", &at)) return;
+  const char *end = memmem(file, size, " on \"android_arm64\"", 19), *from = end;
+  while (from && end - from < 100 && from > (const char *)file && from[-1]) from--;
+  fprintf(stderr, "[apksim] " APK_ENTRY " is a debug Flutter engine (Dart %.*s) that does not pass its VM the settings apksim knows"
+          " how to change, so the VM will probably end the app with \"mmap failed: 13\": macOS has no memory that is"
+          " writable and executable at once. A profile or release build of the app needs none"
+          " (https://apksim.dev/latest/limitations/)\n", "libflutter.so", end ? (int)(end - from) : 7, end ? from : "unknown");
+}
+
 // macOS on Apple Silicon maps memory in 16 KB pages and never makes a page writable and executable at once: mprotect
 // and mmap refuse RWX, and MAP_JIT memory is writable or executable per thread, never both (checked on macOS 26). A
 // library linked for 4 KB pages (an NDK before r27, -z max-page-size=4096) has 16 KB pages that hold the end of its
@@ -1188,6 +1235,9 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
   for (int i = 0; i < phnum; i++) {
     if (ph[i].type == PT_LOAD) load_segment(base, &ph[i], file, fd, page);
   }
+#if defined(__APPLE__) && defined(__aarch64__)
+  if (!strcmp(base_name, "libflutter.so")) dart_write_protect(base, file, st.st_size, ph, phnum);
+#endif
   close(fd);
   Module *m = calloc(1, sizeof(Module));
   strlcpy(m->name, base_name, sizeof m->name);

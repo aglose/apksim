@@ -217,7 +217,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   instance and forgets a closed fd in every instance, and so does `dup2` or `dup3` over one. A descriptor below 0 is in no table:
   Flutter's file code closes AT_FDCWD (-100) as it starts, which wrote a zero byte 796 bytes before each instance's table of
   watched descriptors, in whatever the heap had there (LocalSend: 5 of 43 launches ended in a SIGSEGV, in three different
-  libraries; 0 of 55 since. Guard Malloc, `DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib`, stops at the write itself).
+  libraries; 0 of 55 since. Guard Malloc, `DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib`, stops at the write itself). The zero byte is the 5th of an 8-byte word, so a pointer
+  that lay there lost bits 32 to 39: the rare crashes at GPU start-up at addresses with their upper half gone. 340 launches of the Flutter fixture's release
+  build, with the check and without it by turns, three at a time: 0 of 170 failed with it (under 1.8% at 95%); 7 of 170 without (p = 0.007), and in 6 of the 7
+  the fault address was the very word the write had changed, that byte cleared (in CoreFoundation five times, once in the JVM's class dictionary); the
+  seventh had a class name cut short. The debug build, with the check: 0 of 300 (under 1.0%).
   A duplicate of an epoll descriptor (`dup`, `dup2`, `dup3`, `fcntl` F_DUPFD) is the same instance (`events_duplicated`): Rust's tokio
   registers through one, and its runtime could not be made. Not done: an eventfd or watched fd `dup`ed (the copy is a plain
   socket, and epoll does not follow it), EPOLLPRI, EPOLLEXCLUSIVE and EPOLLWAKEUP (ignored), the signal mask of
@@ -343,7 +347,17 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     raster thread's 2.5 s are in `glLinkProgram`, waiting for Metal's compiler; the same without the sandbox). Impeller's external-texture pipeline does not link (ANGLE's Metal has no
     `GL_OES_EGL_image_external_essl3`): a line in the log, and video or camera textures are not drawn. A descriptor that is ready on the main ALooper (the engine's tasks are a timerfd there) is a message to the main Looper, which waits for
     Host's next vsync line while something animates, and a frame takes several: animations miss frames. Vulkan: the engine asks `dlopen` for `libvulkan.so`, gets NULL and draws with GLES; TU Expense's llama.cpp
-    plugin imports six `vk*` functions, which the app never calls (open-work.md). Debug builds (Dart's JIT) were not tried.
+    plugin imports six `vk*` functions, which the app never calls (open-work.md).
+  - *Debug builds* (Dart's JIT; `flutter attach`, hot reload and hot restart: adb.md). The engine starts Dart's VM with `--no_write_protect_code`,
+    code pages writable and executable at once, and macOS refuses those: "mmap failed: 13 (Permission denied)", exit 134. The VM can also flip its
+    pages between the two (its engines for Apple's systems do), but the engine takes no VM flag from outside but those on its own list, and ends the
+    process at this one. So `dart_write_protect` (`elfloader.c`, `libflutter.so` only) changes two of the engine's constants in this process's copy:
+    `--no_write_protect_code` becomes a flag the VM does not know (which the engine tells it to ignore), and `--background_compilation`, the VM's default
+    anyway, `--write-protect-code`. The VM's own name for that flag is the end of the second string, so it is renamed too, which is harmless: the VM turns
+    `-` into `_` before it looks a flag up, so nothing finds the hyphenated name, and the flag keeps its default. An engine without both strings that has the VM's compiler service (`kernel-service`, only in debug engines) gets a line that
+    names its Dart version and what will happen, and is started as it is. `scripts/flutter-engine-strings.py VERSION|FILE...` asks Google's published engines (MD5 as the server
+    says): the debug ones of 13 Flutter versions, 3.13.9 to 3.52.0-0.2.pre (Dart 3.1.5 to 3.15 beta), have both strings once; two profile and five release engines have no
+    `--no_write_protect_code` and are not touched. A debug engine reads `CTR_EL0` too, 1 to 15 times (`raw_patch_cache_type` below). Only 3.50.4 was run.
 - `elfloader.c` logs, once per library as it loads, the imports nothing implements (neither another loaded library,
   the shim nor a `host-same` row of the census): `[apksim] lib/arm64-v8a/NAME.so: N imports have no implementation: a, b, c` (names
   counted once each, the list cut at ~400 characters with `(list cut)`, weak imports left out), and after it those the
