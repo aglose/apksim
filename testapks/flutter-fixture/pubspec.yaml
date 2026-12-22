@@ -1,0 +1,22 @@
+name: flutterfixture
+description: apksim's Flutter regression app, one route per feature (scripts/flutter-check.py). Only the Flutter SDK, no packages.
+publish_to: none
+version: 1.0.0+1
+environment:
+  sdk: ^3.10.0
+dependencies:
+  flutter:
+    sdk: flutter
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/quad.png
+    - assets/quad.jpg
+    - assets/quad.webp
+    - assets/blink.gif
+  shaders:
+    - shaders/cells.frag
+  fonts:
+    - family: FixtureBlocks
+      fonts:
+        - asset: assets/fixture-blocks.ttf

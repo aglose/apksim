@@ -1,0 +1,8 @@
+.dart_tool/
+.flutter-plugins-dependencies
+*.iml
+android/.gradle/
+android/gradlew
+android/gradlew.bat
+android/gradle/wrapper/gradle-wrapper.jar
+android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java
