@@ -5,12 +5,7 @@ import android.app.Application;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.Process;
-import android.telecom.TelecomManager;
-import android.telephony.CarrierConfigManager;
-import android.telephony.SubscriptionManager;
-import android.telephony.TelephonyManager;
 import org.robolectric.RuntimeEnvironment;
-import org.robolectric.Shadows;
 import org.robolectric.shadows.ShadowCarrierConfigManager;
 import org.robolectric.shadows.ShadowSubscriptionManager;
 import org.robolectric.shadows.ShadowTelecomManager;
@@ -74,60 +69,47 @@ public final class PermissionGuards {
   }
 
   /**
-   * Robolectric's telephony flags follow the grant. Called after installing permissions and after every grant or
-   * revoke ({@link TestActivities.ShadowSimInstrumentation}).
+   * Robolectric's telephony flags follow the grant. The setters write static fields, so this does not look up
+   * TelephonyManager or the other services: an app that never uses them still creates them lazily. Called at
+   * install (flags default to granted) and after a grant or revoke of a telephony permission.
    */
   public static void syncTelephony() {
-    Application app = app();
-    if (app == null) return;
     boolean phoneState = granted(Manifest.permission.READ_PHONE_STATE);
     boolean phoneNumbers = granted(Manifest.permission.READ_PHONE_NUMBERS);
     boolean callPhone = granted(Manifest.permission.CALL_PHONE);
-    try {
-      TelephonyManager tm = app.getSystemService(TelephonyManager.class);
-      if (tm != null) Shadows.shadowOf(tm).setReadPhoneStatePermission(phoneState);
-      else new ShadowTelephonyManager().setReadPhoneStatePermission(phoneState);
-    } catch (RuntimeException e) {
-      new ShadowTelephonyManager().setReadPhoneStatePermission(phoneState);
+    new ShadowTelephonyManager().setReadPhoneStatePermission(phoneState);
+    ShadowTelecomManager telecom = new ShadowTelecomManager();
+    telecom.setReadPhoneStatePermission(phoneState);
+    telecom.setCallPhonePermission(callPhone);
+    ShadowSubscriptionManager subscriptions = new ShadowSubscriptionManager();
+    subscriptions.setReadPhoneStatePermission(phoneState);
+    subscriptions.setReadPhoneNumbersPermission(phoneNumbers);
+    new ShadowCarrierConfigManager().setReadPhoneStatePermission(phoneState);
+  }
+
+  /** {@link #syncTelephony} only when [permissions] includes one those flags follow. */
+  public static void syncTelephony(String... permissions) {
+    if (permissions == null) {
+      syncTelephony();
+      return;
     }
-    try {
-      TelecomManager telecom = app.getSystemService(TelecomManager.class);
-      if (telecom != null) {
-        ShadowTelecomManager s = Shadows.shadowOf(telecom);
-        s.setReadPhoneStatePermission(phoneState);
-        s.setCallPhonePermission(callPhone);
-      } else {
-        ShadowTelecomManager s = new ShadowTelecomManager();
-        s.setReadPhoneStatePermission(phoneState);
-        s.setCallPhonePermission(callPhone);
+    for (String p : permissions) {
+      if (telephonyPermission(p)) {
+        syncTelephony();
+        return;
       }
-    } catch (RuntimeException e) {
-      ShadowTelecomManager s = new ShadowTelecomManager();
-      s.setReadPhoneStatePermission(phoneState);
-      s.setCallPhonePermission(callPhone);
-    }
-    try {
-      SubscriptionManager sm = app.getSystemService(SubscriptionManager.class);
-      ShadowSubscriptionManager s = sm != null ? Shadows.shadowOf(sm) : new ShadowSubscriptionManager();
-      s.setReadPhoneStatePermission(phoneState);
-      s.setReadPhoneNumbersPermission(phoneNumbers);
-    } catch (RuntimeException e) {
-      ShadowSubscriptionManager s = new ShadowSubscriptionManager();
-      s.setReadPhoneStatePermission(phoneState);
-      s.setReadPhoneNumbersPermission(phoneNumbers);
-    }
-    try {
-      CarrierConfigManager cm = app.getSystemService(CarrierConfigManager.class);
-      ShadowCarrierConfigManager s = cm != null ? Shadows.shadowOf(cm) : new ShadowCarrierConfigManager();
-      s.setReadPhoneStatePermission(phoneState);
-    } catch (RuntimeException e) {
-      new ShadowCarrierConfigManager().setReadPhoneStatePermission(phoneState);
     }
   }
 
+  static boolean telephonyPermission(String permission) {
+    return Manifest.permission.READ_PHONE_STATE.equals(permission)
+        || Manifest.permission.READ_PHONE_NUMBERS.equals(permission)
+        || Manifest.permission.CALL_PHONE.equals(permission);
+  }
+
   /**
-   * {@link TelephonyManager#getLine1Number}: READ_PHONE_NUMBERS, READ_SMS, or READ_PHONE_STATE below target 30.
-   * Robolectric's shadow only looks at the READ_PHONE_STATE flag.
+   * {@link android.telephony.TelephonyManager#getLine1Number}: READ_PHONE_NUMBERS, READ_SMS, or READ_PHONE_STATE
+   * below target 30. Robolectric's shadow only looks at the READ_PHONE_STATE flag.
    */
   static void needLine1Number() {
     Application app = app();

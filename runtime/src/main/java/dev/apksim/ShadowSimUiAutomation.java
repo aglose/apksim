@@ -493,7 +493,7 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
   @Override
   protected void grantRuntimePermission(String packageName, String permission) {
     super.grantRuntimePermission(packageName, permission);
-    PermissionGuards.syncTelephony();
+    PermissionGuards.syncTelephony(permission);
   }
 
   /**

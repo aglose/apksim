@@ -247,6 +247,9 @@ final class InstallState {
       }
     }
     org.robolectric.Shadows.shadowOf(app).grantPermissions(permissions.toArray(new String[0]));
+    // Flags default to granted, and install often grants no telephony permission: set them from the real grant
+    // without looking up the services (grantPermissions only syncs when a telephony permission is in the list).
+    PermissionGuards.syncTelephony();
   }
 
   /** The permissions the app asks for that an install grants: the normal ones, and with [runtime] (`adb install -g`) the runtime ones. */

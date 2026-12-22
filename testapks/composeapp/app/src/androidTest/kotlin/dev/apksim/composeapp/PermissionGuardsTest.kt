@@ -14,7 +14,12 @@ import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -25,7 +30,8 @@ import org.junit.runner.RunWith
 /**
  * Calls a device guards with a permission throw [SecurityException] here too when the app does not hold it, succeed
  * once it is granted, and throw again after a revoke (issue 955). Runtime permissions start denied; the normal ones
- * this class grants are not in the test app's manifest, so they start denied as well.
+ * this class grants are not in the test app's manifest, so they start denied as well, except USE_BIOMETRIC, which the
+ * app declares for Settings → Unlock and which this class revokes before the denied assertion.
  */
 @RunWith(AndroidJUnit4::class)
 class PermissionGuardsTest {
@@ -67,6 +73,71 @@ class PermissionGuardsTest {
     tm.line1Number  // null with no SIM, but not a SecurityException
     revoke(Manifest.permission.READ_PHONE_NUMBERS)
     denied { tm.line1Number }
+  }
+
+  /**
+   * getLine1Number and getMeid answer without READ_PHONE_STATE. A concurrent getCallState must still throw: those
+   * getters must not flip Robolectric's shared phone-state flag.
+   */
+  @Test
+  fun overlappingTelephonyCallsDoNotLeakAGrant() {
+    val tm = context.getSystemService(TelephonyManager::class.java)
+    revoke(Manifest.permission.READ_PHONE_STATE)
+    grant(Manifest.permission.READ_PHONE_NUMBERS)
+    val start = CountDownLatch(1)
+    val leaked = AtomicInteger()
+    val pool = Executors.newFixedThreadPool(2)
+    try {
+      val unguarded = pool.submit {
+        start.await()
+        repeat(2_000) {
+          tm.line1Number
+          tm.meid
+        }
+      }
+      val guarded = pool.submit {
+        start.await()
+        repeat(2_000) {
+          try {
+            tm.callState
+            leaked.incrementAndGet()
+          } catch (_: SecurityException) {
+          }
+        }
+      }
+      start.countDown()
+      unguarded.get(30, TimeUnit.SECONDS)
+      guarded.get(30, TimeUnit.SECONDS)
+    } finally {
+      pool.shutdownNow()
+      revoke(Manifest.permission.READ_PHONE_NUMBERS)
+    }
+    assertEquals("getCallState observed a temporary READ_PHONE_STATE grant", 0, leaked.get())
+  }
+
+  /**
+   * Runtime telephony starts denied at install. A Maestro cold restart applies `apksim.maestroPermissions` before
+   * Application.onCreate, so a saved grant or revoke is already in force when this test reads TelephonyManager.
+   */
+  @Test
+  fun telephonyFollowsInstallAndMaestroRestart() {
+    val tm = context.getSystemService(TelephonyManager::class.java)
+    val changes = System.getProperty("apksim.maestroPermissions") ?: ""
+    val granted = context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
+    when {
+      changes.split(',').any { it == "+${Manifest.permission.READ_PHONE_STATE}" } -> {
+        assertTrue("cold restart kept the Maestro grant", granted)
+        tm.callState
+      }
+      changes.split(',').any { it == "-${Manifest.permission.READ_PHONE_STATE}" } -> {
+        assertFalse("cold restart kept the Maestro revoke", granted)
+        denied { tm.callState }
+      }
+      else -> {
+        assertFalse("READ_PHONE_STATE waits for a grant at install", granted)
+        denied { tm.callState }
+      }
+    }
   }
 
   @Test
@@ -129,6 +200,7 @@ class PermissionGuardsTest {
   @Test
   fun biometricCanAuthenticateNeedsUseBiometric() {
     val biometric = context.getSystemService(BiometricManager::class.java)
+    revoke(Manifest.permission.USE_BIOMETRIC)
     denied { biometric.canAuthenticate() }
     grant(Manifest.permission.USE_BIOMETRIC)
     biometric.canAuthenticate()

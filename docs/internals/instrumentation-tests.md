@@ -498,8 +498,9 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   -e permissions grant`.
 - **Telephony, Bluetooth and a few other permission checks** (issue 955): Robolectric's telephony, telecom, subscription
   and carrier-config shadows read static flags that default to granted. Those flags follow the app's real grant at
-  launch, at a test's setup, and at each grant or revoke (`PermissionGuards.syncTelephony`, from `InstallState` and
-  from `ShadowContextWrapper` / `UiAutomation`). `TelephonyManager.getLine1Number` wants READ_PHONE_NUMBERS (READ_SMS,
+  launch, at a test's setup, and at each grant or revoke of a telephony permission (`PermissionGuards.syncTelephony`,
+  from `InstallState` and from `ShadowContextWrapper` / `UiAutomation`). The setters write static fields, so a grant
+  of an unrelated permission does not look up TelephonyManager and the other services. `TelephonyManager.getLine1Number` wants READ_PHONE_NUMBERS (READ_SMS,
   or READ_PHONE_STATE below target 30). BluetoothAdapter getters a device guards (`getName`, `getBondedDevices`,
   `getScanMode`, `isDiscovering`...) check BLUETOOTH_CONNECT or BLUETOOTH_SCAN beside `Ble`'s checks. The same for
   `BiometricManager.canAuthenticate` (USE_BIOMETRIC), `DevicePolicyManager.getPasswordComplexity`

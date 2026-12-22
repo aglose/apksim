@@ -434,3 +434,4 @@ first call on the manager then crashed. The answers below were compared with an 
   sticky `SIM_STATE_CHANGED = ABSENT` broadcast in `SystemBroadcasts` return consistent no-SIM answers
   (`NoSimTelephonyTest`). Robolectric's telephony permission flags follow the real grant (issue 955,
   `PermissionGuards`); `getLine1Number` checks READ_PHONE_NUMBERS, and `getOwnSelfManagedPhoneAccounts` MANAGE_OWN_CALLS.
+  Getters a device answers without READ_PHONE_STATE read the shadow fields directly, so they never flip the shared flag.

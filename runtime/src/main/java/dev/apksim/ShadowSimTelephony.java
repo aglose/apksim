@@ -20,6 +20,7 @@ import org.robolectric.annotation.Implements;
 import org.robolectric.shadows.ShadowSubscriptionManager;
 import org.robolectric.shadows.ShadowTelecomManager;
 import org.robolectric.shadows.ShadowTelephonyManager;
+import org.robolectric.util.ReflectionHelpers;
 
 /**
  * Keeps apksim consistent as a phone with no SIM: TelephonyManager returns "" for getSimOperatorName(), an
@@ -67,77 +68,52 @@ public final class ShadowSimTelephony {
 
     /**
      * A device wants READ_PHONE_NUMBERS (READ_SMS, or READ_PHONE_STATE below target 30). Robolectric's shadow only
-     * looks at its READ_PHONE_STATE flag (issue 955).
+     * looks at its READ_PHONE_STATE flag (issue 955). Read the stored number here: flipping that flag would let a
+     * concurrent permission-checked call through.
      */
     @Implementation
     @Override
     protected String getLine1Number() {
       PermissionGuards.needLine1Number();
-      boolean phoneState = PermissionGuards.granted(Manifest.permission.READ_PHONE_STATE);
-      setReadPhoneStatePermission(true);
-      try {
-        return super.getLine1Number();
-      } finally {
-        setReadPhoneStatePermission(phoneState);
-      }
+      return ReflectionHelpers.getField(this, "line1Number");
     }
 
     /** Robolectric checks READ_PHONE_STATE here; the API 37 emulator does not (device-difference probe). */
-    private void withoutPhoneStateCheck(Runnable body) {
-      setReadPhoneStatePermission(true);
-      try {
-        body.run();
-      } finally {
-        PermissionGuards.syncTelephony();
-      }
-    }
-
     @Implementation
     @Override
     protected String getMeid() {
-      final String[] out = new String[1];
-      withoutPhoneStateCheck(() -> out[0] = super.getMeid());
-      return out[0];
+      return ReflectionHelpers.getField(this, "meid");
     }
 
     @Implementation
     @Override
     protected String getMeid(int slotIndex) {
-      final String[] out = new String[1];
-      withoutPhoneStateCheck(() -> out[0] = super.getMeid(slotIndex));
-      return out[0];
+      Map<Integer, String> bySlot = ReflectionHelpers.getStaticField(ShadowTelephonyManager.class, "slotIndexToMeid");
+      return bySlot.get(slotIndex);
     }
 
     @Implementation
     @Override
     protected boolean isDataEnabled() {
-      final boolean[] out = new boolean[1];
-      withoutPhoneStateCheck(() -> out[0] = super.isDataEnabled());
-      return out[0];
+      return ReflectionHelpers.getField(this, "dataEnabled");
     }
 
     @Implementation
     @Override
     protected boolean isDataConnectionAllowed() {
-      final boolean[] out = new boolean[1];
-      withoutPhoneStateCheck(() -> out[0] = super.isDataConnectionAllowed());
-      return out[0];
+      return ReflectionHelpers.getField(this, "isDataConnectionAllowed");
     }
 
     @Implementation
     @Override
     protected boolean isDataRoamingEnabled() {
-      final boolean[] out = new boolean[1];
-      withoutPhoneStateCheck(() -> out[0] = super.isDataRoamingEnabled());
-      return out[0];
+      return ReflectionHelpers.getStaticField(ShadowTelephonyManager.class, "isDataRoamingEnabled");
     }
 
     @Implementation
     @Override
     protected boolean isTtyModeSupported() {
-      final boolean[] out = new boolean[1];
-      withoutPhoneStateCheck(() -> out[0] = super.isTtyModeSupported());
-      return out[0];
+      return ReflectionHelpers.getStaticField(ShadowTelephonyManager.class, "isTtyModeSupported");
     }
 
     /** Device checks Robolectric's shadow skips (issue 955). */
@@ -232,12 +208,9 @@ public final class ShadowSimTelephony {
     @Implementation
     @Override
     protected List<SubscriptionInfo> getActiveSubscriptionInfoList() {
-      setReadPhoneStatePermission(true);
-      try {
-        return super.getActiveSubscriptionInfoList();
-      } finally {
-        PermissionGuards.syncTelephony();
-      }
+      RuntimeException thrown = ReflectionHelpers.getField(this, "throwException");
+      if (thrown != null) throw thrown;
+      return ReflectionHelpers.getStaticField(ShadowSubscriptionManager.class, "subscriptionList");
     }
 
     @Implementation

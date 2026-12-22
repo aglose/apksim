@@ -3,6 +3,10 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Settings → Unlock: BiometricPrompt.authenticate (USE_BIOMETRIC is normal, granted at install). -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- PermissionGuardsTest: runtime, denied at install; Maestro can restore a grant across a cold restart. -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <!-- AudioRecordProbeTest: synthetic microphone capture probe with RECORD_AUDIO granted and denied. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.BODY_SENSORS" />
