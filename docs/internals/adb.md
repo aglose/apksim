@@ -253,3 +253,10 @@ Check with `./apksim maestro testapks/composeapp/app/build/outputs/apk/debug/app
 rename a SQLite row, stop and launch (new PID, rename kept), clear and launch (original name again).
 A grant made through an in-app dialog is not recorded by this path. The temporary listeners are loopback-only
 and unauthenticated, like the worker's adb port. This local check needs Maestro 2.2.0. The proxy handles the services this client uses, not arbitrary adb clients.
+
+The temporary APKSIM_HOME has no startup cache, so the launcher passes its own state folder (`--startup-cache`, only
+when the cache there fits this install) and the script links `app.aot` and its two stamps. With no cache that fits, the
+starts go without: `APKSIM_NO_TRAIN=1` keeps an installed Mac release from training one in the folder that the end of the
+run deletes. (Not `APKSIM_NOCACHE`, which also leaves the sandbox off.) Translated classes are not shared: each run
+translates the app again.
+In the Linux image, `docs/linux-docker.md` "Maestro in Docker" has what to add; the script names every missing thing at once.

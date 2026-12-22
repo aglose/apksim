@@ -99,8 +99,9 @@ against the AVD (`scripts/avd-check.py`).
 ## Maestro
 
 Use `apksim maestro` for flows that stop the app, launch it cold or clear its data. Put `adb` and the Maestro CLI
-on PATH. This integration was tested on macOS with Maestro 2.2.0, Python 3.11 and grpcio. It depends on that
-version's Android driver. Install grpcio in a virtual environment, then run the flow with the APK it targets.
+on PATH. This integration was tested on macOS and in the Linux image (arm64) with Maestro 2.2.0. It depends on that
+version's Android driver. Install grpcio in a virtual environment, then run the flow with the APK it targets. In a
+container, use [an image built on apksim's](linux-docker.md#maestro-in-docker).
 
 ```bash
 python3 -m venv .venv
@@ -109,9 +110,9 @@ python3 -m pip install grpcio
 apksim maestro app.apk flow.yaml
 ```
 
-The runner looks for `~/.maestro/lib/maestro-client.jar`. For another installation pass `--client PATH` before
-the APK. It runs `maestro test` headless on a temporary device with its own app data. Each invocation starts clean
-and discards that device on exit. One invocation can take a flow directory. Use the default local adb server.
+The runner takes `maestro-client.jar` from the Maestro on PATH, else from `~/.maestro/lib`. For another installation
+pass `--client PATH` before the APK. It runs `maestro test` headless on a temporary device with its own app data.
+Each invocation starts clean and discards that device on exit. One invocation can take a flow directory. Use the default local adb server.
 The temporary adb and driver listeners are unauthenticated on loopback. Run on a trusted host.
 The runner replays Maestro's runtime permission commands after restart. Grants made only through an app
 dialog do not carry over.

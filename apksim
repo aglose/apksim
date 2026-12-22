@@ -44,19 +44,27 @@ elif [[ -f "$ROOT/work/release" ]]; then
     "$ROOT/scripts/migrate-state.sh" "$HOME/.apksim" "$STATE" >&2 || true
   fi
 else STATE="$ROOT/work"; fi
+# has_script COMMAND SCRIPT, in front of a Mac-only command's script: the Linux image has only the scripts of commands that
+# work there (docker-build.sh; scripts/check-shipped-scripts.py finds a script this file runs that is in neither).
+has_script() {
+  [[ -e "$ROOT/scripts/$2" ]] && return 0
+  if [[ "$OS" == Darwin ]]; then echo "apksim $1: scripts/$2 is missing from this copy of apksim ($ROOT): install it again" >&2
+  else echo "apksim $1: Mac only (scripts/$2 is not in the Linux image)" >&2; fi
+  exit 2
+}
 # Two short commands, handled here so they work whatever version is pinned: `apksim use` (scripts/use.sh) pins this Mac
 # to a release, and `apksim inspect` lets a web app's sessions ask for the network inspector.
 case "${1:-}" in
-  use) shift; exec "$ROOT/scripts/use.sh" "$ROOT" "${BASH_SOURCE[0]}" "$@" ;;
+  use) has_script use use.sh; shift; exec "$ROOT/scripts/use.sh" "$ROOT" "${BASH_SOURCE[0]}" "$@" ;;
   # Saved launch options (docs/saved-options.md) and the Finder opener; both are run by scripts, not the launcher.
   config) shift; exec "$ROOT/scripts/launch-config.sh" "${APKSIM_CONFIG_DIR:-${XDG_CONFIG_HOME:-${HOME:-/nonexistent}/.config}/apksim}" "$@" ;;
-  finder) shift; exec "$ROOT/scripts/finder.sh" "${BASH_SOURCE[0]}" "$@" ;;
+  finder) has_script finder finder.sh; shift; exec "$ROOT/scripts/finder.sh" "${BASH_SOURCE[0]}" "$@" ;;
   # An AVD that Android Studio's Device Manager lists and starts (docs/internals/adb.md "Android Studio's Device
   # Manager"): `avd install|uninstall|list|status`, and `emulator`, what the AVD's shim runs for Studio's Start. Both
   # here, ahead of the pin, as `beam install` is: the shim names this launcher, and `emulator` ends by launching it
   # again with --avd, which the pin then applies to.
-  avd) shift; exec "$ROOT/scripts/avd.sh" "${BASH_SOURCE[0]}" "$@" ;;
-  emulator) shift; exec "$ROOT/scripts/avd.sh" "${BASH_SOURCE[0]}" emulator "$@" ;;
+  avd) has_script avd avd.sh; shift; exec "$ROOT/scripts/avd.sh" "${BASH_SOURCE[0]}" "$@" ;;
+  emulator) has_script emulator avd.sh; shift; exec "$ROOT/scripts/avd.sh" "${BASH_SOURCE[0]}" emulator "$@" ;;
   inspect)
     case "${2:-optional}" in on|optional|off) ;; *) echo "apksim inspect [optional|on|off]" >&2; exit 2 ;; esac
     "${BASH_SOURCE[0]}" beam config inspect-network "${2:-optional}"
@@ -177,10 +185,11 @@ build_base_cp() {
 }
 # An installed release builds the startup cache in the background (once, and after an upgrade: a new folder or release), from the
 # first launch that finds app.aot.root naming another folder, or when the beam agent starts. Detached, so the launch goes
-# ahead without it. A source checkout builds it with scripts/train.sh.
+# ahead without it. A source checkout builds it with scripts/train.sh. APKSIM_NO_TRAIN: never, for a state folder that is
+# deleted after the run (maestro.py); APKSIM_NOCACHE would also leave the sandbox off.
 start_training() {
   local train_pid=""
-  [[ -f "$ROOT/work/release" && "$OS" == Darwin && -z "${APKSIM_NOCACHE:-}" ]] || return 0
+  [[ -f "$ROOT/work/release" && "$OS" == Darwin && -z "${APKSIM_NOCACHE:-}${APKSIM_NO_TRAIN:-}" ]] || return 0
   read_aot_root
   [[ "$AOT_ROOT" != "$ROOT" ]] || return 0
   { read -r train_pid < "$STATE/train.pid"; } 2>/dev/null || true
@@ -373,7 +382,10 @@ EOF
     [[ -x "$ROOT/work/runtime/apksim-shell" ]] || { echo "apksim os: work/runtime/apksim-shell is missing (scripts/build-native.sh)" >&2; exit 2; }
     [[ $# -gt 0 ]] || { echo "usage: apksim os [--control PORT|auto] [--theme light|dark] [--wallpaper IMAGE] [--nav gestures|buttons] [--weather off|LAT,LON] APP.apk [APP.apk...]" >&2; exit 2; }
     exec "$ROOT/work/runtime/apksim-shell" --root "$ROOT" --cache "$STATE/cache/shell" "$@" ;;
-  maestro) refuse_engine "$@"; shift; exec python3 "$ROOT/scripts/maestro.py" "$@" ;;
+  # Its device has a state folder of its own, deleted at the end: the script links this install's startup cache into it.
+  maestro) refuse_engine "$@"; shift; read_aot_root
+    if [[ "$AOT_ROOT" == "$ROOT" ]]; then set -- --startup-cache "$STATE" "$@"; fi
+    exec python3 "$ROOT/scripts/maestro.py" "$@" ;;
   # An MCP server over stdio so AI agents can drive instances (docs/mcp.md): a stdlib Python script.
   mcp) refuse_engine "$@"; shift; exec python3 "$ROOT/scripts/mcp.py" --apksim "$ROOT/apksim" "$@" ;;
   # Device skins (docs/skins.md): the local store and its commands, on a plain JVM like serve.
@@ -389,6 +401,9 @@ EOF
   rec) if [[ "${2:-}" == view ]]; then SERVE=1; TRACEVIEW=1; shift 2
        elif [[ "${2:-}" == secrets ]]; then SERVE=1; RECSECRETS=1; shift 2; fi ;;
   beam) refuse_engine "$@"; SERVE=1; shift; set -- --beam "$@"
+    if [[ "$OS" != Darwin && ( "${2:-}" == install || "${2:-}" == uninstall ) ]]; then
+      echo "apksim beam $2: Mac only (launchd starts the agent)" >&2; exit 2
+    fi
     APKSIM_LAUNCHER_PATH="${BASH_SOURCE[0]}"; [[ "$APKSIM_LAUNCHER_PATH" == /* ]] || APKSIM_LAUNCHER_PATH="$PWD/$APKSIM_LAUNCHER_PATH"
     export APKSIM_LAUNCHER_PATH
     # The agent itself (not `beam config`, `beam saved`...) is not sandboxed: it builds the startup cache after an

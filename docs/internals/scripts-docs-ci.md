@@ -95,6 +95,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   repository: a squash without an author email, auto-merge, `pkill` on apksim's JVMs, and discarding uncommitted work in
   the main checkout but not in a linked worktree, dropping stashes. It reads the command's text, so `sh -c '...'` or a script passes it. A
   pull request that changes only `.claude/` skips the quick checks: run it by hand),
+  `check-shipped-scripts.py` (CI quick check, by reading: every script the launcher runs is in the release, and in the Linux
+  image or, at each place that runs it, behind `has_script`, which refuses; docker-build.sh and the Dockerfile list the same
+  ones; issue 1130),
   `check-launch-options.py` (CI quick check: every option the launcher parses has a row in `launch-options.tsv`, yes /
   server-only (the server adds it itself; a page cannot name it) / `no: REASON` for serve, beam (a surface of its own:
   its few `serve.beam` branches are named in the script) and mcp, matched by line against `Catalog.LAUNCH_OPTIONS`, what Session/Serve add and
