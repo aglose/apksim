@@ -604,7 +604,7 @@ static void net_freeifaddrs(struct ifaddrs *a) {
 // share offsets. Flags agree except IFF_MULTICAST.
 // The interface requests (a struct ifreq argument); anything else is ENOTTY without touching arg, which a request
 // that takes no argument leaves holding garbage (issue 829: FIOCLEX crashed in the memcpy below).
-int net_ioctl(int fd, unsigned long req, void *arg) {
+static int if_ioctl(int fd, unsigned long req, void *arg) {
   if (req != 0x8913 && req != 0x8933 && req != 0x8921) {
     errno = ENOTTY;
     return -1;
@@ -640,6 +640,12 @@ int net_ioctl(int fd, unsigned long req, void *arg) {
       errno = ENOTTY;
       return -1;
   }
+}
+
+int net_ioctl(int fd, unsigned long req, void *arg) {
+  int r = if_ioctl(fd, req, arg);
+  if (r < 0) bionic_set_errno(errno);  // as REPORTED does below
+  return r;
 }
 
 // A failure goes to Android code's own errno at once (bionic.c set_errno). Code that sets errno to 0 through a pointer it

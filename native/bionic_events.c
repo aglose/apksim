@@ -162,8 +162,8 @@ ssize_t events_read(int fd, void *buf, size_t n) {
   if (e) return efd_read(e, buf, n);
   ssize_t r = read(fd, buf, n);
   if (r < 0 && errno == EAGAIN) {
-    if (timerfd_settled(fd)) return read(fd, buf, n);
-    errno = EAGAIN;
+    if (timerfd_settled(fd)) r = read(fd, buf, n);
+    else errno = EAGAIN;
   }
   if (r < 0) bionic_set_errno(errno);  // Android code may have cleared its errno before the call (bionic_net.c)
   return r;
@@ -259,7 +259,7 @@ static void ep_closing(int fd) {
       free(e);
       continue;
     }
-    if (fd < e->cap) e->regs[fd].added = 0;  // the kernel drops a closed fd's knotes, as epoll forgets it
+    if (fd >= 0 && fd < e->cap) e->regs[fd].added = 0;  // the kernel drops a closed fd's knotes, as epoll forgets it
     p = &e->next;
   }
   pthread_mutex_unlock(&ep_mu);

@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <jni.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <signal.h>
@@ -16,6 +17,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/epoll.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -23,6 +26,7 @@
 #include <sys/statfs.h>
 #include <sys/statvfs.h>
 #include <sys/time.h>
+#include <sys/timerfd.h>
 #include <sys/uio.h>
 #include <sys/utsname.h>
 #include <termios.h>
@@ -121,8 +125,16 @@ static const char *check_socket_errno(void) {
   FAILS(write(-1, b, 1), EBADF);
   FAILS(getsockopt(-1, SOL_SOCKET, SO_ERROR, b, &(socklen_t){4}), EBADF);
   FAILS(getpeername(-1, (struct sockaddr *)&(struct sockaddr_storage){0}, &(socklen_t){sizeof(struct sockaddr_storage)}), EBADF);
-  FAILS(close(-1), EBADF);
+  struct ifreq none = {.ifr_name = "nosuch0"};
+  FAILS(ioctl(sv[0], SIOCGIFINDEX, &none), ENODEV);
+  int timer = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK), epoll = epoll_create1(0);
+  uint64_t expired;
+  if (timer < 0 || epoll < 0) FAIL("timerfd_create, epoll_create1: errno %d", errno);
+  FAILS(read(timer, &expired, sizeof expired), EAGAIN);
+  FAILS(close(-1), EBADF);  // with an epoll instance open, which looks up every fd that closes
 #undef FAILS
+  close(timer);
+  close(epoll);
   close(sv[0]);
   close(sv[1]);
   return "ok";
