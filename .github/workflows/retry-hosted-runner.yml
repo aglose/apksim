@@ -1,11 +1,11 @@
-# Automatically reruns failed jobs on main and on pull requests when a `ci` or `release` run failed solely because GitHub
-# could not acquire a hosted runner (e.g. macOS arm64 capacity timeouts: "The job was not acquired by Runner of type
-# hosted"): a pull request's required checks stayed red until somebody saw why.
+# Automatically reruns failed jobs on main and on pull requests when a `ci`, `startup-gate` or `release` run failed
+# solely because GitHub could not acquire a hosted runner (e.g. macOS arm64 capacity timeouts: "The job was not acquired
+# by Runner of type hosted"): a pull request's required checks stayed red until somebody saw why.
 # Never reruns real test/build failures, never reruns superseded commits, and caps reruns at 2 (3 total attempts).
 name: retry-hosted-runner
 on:
   workflow_run:
-    workflows: [ci, release]
+    workflows: [ci, startup-gate, release]
     types: [completed]
 
 permissions:

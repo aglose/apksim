@@ -1,6 +1,7 @@
 #!/bin/bash
-# The test app's androidTest suite in the Linux image, every way CI runs it (ci.yml's `tests-*` legs), in lanes side by
-# side: a test process waits more than it computes (0.8 of a core), so one after another they left the runner idle.
+# The test app's androidTest suite in the Linux image, every way CI runs it (scripts/ci-leg.sh: the legs `app`, `suites`,
+# `options` and `tools`), in lanes side by side: a test process waits more than it computes (0.8 of a core), so one after
+# another they left the runner idle.
 #   scripts/ci-tests.sh IMAGE PART...
 # observer  a suite with bundles, movies and the recorder against one without: alone, as it compares times
 # suites    the whole suite in one process, and in 3 shards with two tests that end theirs (-e crashOnPurpose), which must

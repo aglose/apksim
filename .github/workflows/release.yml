@@ -25,10 +25,11 @@
 #   TAP_DEPLOY_KEY secret, the private half of a deploy key with write access to that repository only, and is skipped
 #   without one. The image package must be public once (its settings on GitHub) for other repositories' CI to pull it
 #   without a token.
-# - Pull requests check what they can break without releasing (`apks` decides): the Mac package when they change
-#   what it is built from or ships, the images and their legs only when they change how the images are built (ci.yml
-#   already builds and checks the amd64 image, and the arm64 one for changes that can differ there, on every code
-#   change; so of the amd64 legs only a fifth of the suite runs here), and, when both are built, `promote-check`:
+# - Pull requests check what they can break without releasing (scripts/ci-changes.sh `package` and `image` decide): the Mac
+#   package when they change what it is built from or ships, the images and their legs only when they change how the images
+#   are built (ci.yml already builds and checks the amd64 image, and the arm64 one for changes that can differ there, on
+#   every code change; so of the amd64 legs only a fifth of the suite runs here), of them the arm64 image and its `app` leg
+#   when they change only `apksim compat`, and, when both images and the package are built, `promote-check`:
 #   promoting them in a registry of the job's own. `release-checks`
 #   passes when every job that ran passed, so it can be a required check; a path filter on pull requests would leave it
 #   pending for ever on the ones it skips.
@@ -336,9 +337,7 @@ jobs:
   # What a pull request changed (main, tags and manual runs run everything), and for that the test app's APKs, once, for
   # the Mac package, both images (each trains its startup cache on the app) and the checks (after a promotion, from the
   # candidate's run). One job, as every job is a wait for a runner more on a pull request's longest chain.
-  # - package: what the Mac package is built from or ships (the launcher, setup, training, packaging, the scripts).
-  # - image: how the release images are built, loaded and checked (this file, docker/, the scripts for it, the Linux build
-  #   action). Other changes reach the same image through ci.yml's legs.
+  # scripts/ci-changes.sh says what `package` and `image` mean.
   # If the diff step fails, so does this job, and with it `release-checks`.
   apks:
     needs: promote
@@ -357,24 +356,21 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          package=true image=true
-          if [ "${{ github.event_name }}" = pull_request ]; then
-            files=$(git diff --no-renames --name-only "$BASE...$HEAD_SHA")
-            img='^(\.github/workflows/release\.yml|docker/|scripts/(docker-build\.sh|ci-(builder|class-apks|load-image)\.sh|ci-fetch-artifact\.py|promote-release\.py|throughput\.py)$|\.github/actions/linux-build/)'
-            pkg='^(\.github/workflows/release\.yml|scripts/(package-release|notarize-release|setup|train|jdk|use)\.sh|apksim|install\.sh|scripts/(ctl|drive|instrument|throughput|affected|accounting|suites|suitetimes|workers|coverage|snapshot|crawl|crawl-select|pr-evidence|device-profile|replay-adb|mcp|sign-macos|sign-macos-check|promote-release)\.py)$|^packaging/'
-            compat='^scripts/(compat-stubs\.tsv|(compat|compat-check|so-imports|subsystem-audit)\.py)$'
-            printf '%s\n' "$files" | grep -qE "$img|$compat" || image=false
-            printf '%s\n' "$files" | grep -qE "$pkg|$compat" || package=false
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            scripts/ci-changes.sh pull_request "$GITHUB_REF" "$BASE" "$HEAD_SHA"
+          else
+            { echo package=true; echo image=true; } | tee -a "$GITHUB_OUTPUT"
           fi
-          { echo "package=$package"; echo "image=$image"; } >> "$GITHUB_OUTPUT"
-          echo "package: $package, image: $image"
       - name: Build the test app
-        if: steps.diff.outputs.package == 'true' || steps.diff.outputs.image == 'true'
+        if: steps.diff.outputs.package != 'false' || steps.diff.outputs.image != 'false'
         uses: ./.github/actions/linux-build
         with:
           runtime: 'false'  # the image jobs compile it on their own architectures
+          # Not used here: it makes the cache's key the one of ci.yml's `build`. This job runs at every push to main, that one
+          # waits for the run before, and the pull requests take the app from the cache that main fills.
+          target-28: 'true'
       - uses: actions/upload-artifact@v4
-        if: steps.diff.outputs.package == 'true' || steps.diff.outputs.image == 'true'
+        if: steps.diff.outputs.package != 'false' || steps.diff.outputs.image != 'false'
         with:
           name: testapp
           path: |
@@ -398,7 +394,7 @@ jobs:
       packages: write   # main's candidates
     strategy:
       matrix:
-        arch: [amd64, arm64]
+        arch: ${{ fromJSON(needs.apks.outputs.image == 'compat' && '["arm64"]' || '["amd64","arm64"]') }}
     env:
       IMAGE: ghcr.io/${{ github.repository }}
       ARCH: ${{ matrix.arch }}
@@ -477,7 +473,7 @@ jobs:
   # they check the released images themselves, pulled by digest, with the candidate's test app; not on main (candidates).
   check:
     if: ${{ !cancelled() && github.event_name != 'release' && !(github.event_name == 'push' && github.ref == 'refs/heads/main') && (needs.image.result == 'success' || needs.promote.outputs.promoted == 'true') }}
-    needs: [promote, image]
+    needs: [promote, apks, image]  # (after a promotion there is no `apks`, and its output is empty: every leg)
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 30
     permissions:
@@ -487,8 +483,8 @@ jobs:
     strategy:
       fail-fast: false  # every leg's failures from one run
       matrix:
-        arch: [amd64, arm64]
-        leg: [app, serve, device, replay, crawl, sweep, tests-0, tests-1, tests-2, tests-3]
+        arch: ${{ fromJSON(needs.apks.outputs.image == 'compat' && '["arm64"]' || '["amd64","arm64"]') }}
+        leg: ${{ fromJSON(needs.apks.outputs.image == 'compat' && '["app"]' || '["app","serve","device","replay","crawl","sweep","tests-0","tests-1","tests-2","tests-3"]') }}
         # On a pull request not the smoke parts on the amd64 image: ci.yml's `linux` legs, required too, run them on the
         # image the same Dockerfile makes there, and the whole suite. What they do not cover is the image's own
         # instrument.py with a process per test on x86_64, whose runners take 15 minutes for the suite that way: here a
@@ -572,8 +568,8 @@ jobs:
   # with promote-release.py, the amd64 one run, and the tarball unpacked. A tag's own `promote` adds finding the
   # candidate's run and ghcr.io.
   promote-check:
-    needs: [package, image]
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.package.result == 'success' && needs.image.result == 'success' }}
+    needs: [apks, package, image]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.apks.outputs.image == 'true' && needs.package.result == 'success' && needs.image.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:

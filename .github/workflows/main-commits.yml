@@ -1,0 +1,28 @@
+# The personal-information check (scripts/hooks/check-private) of the commits a push brings to main: their messages, their
+# authors' and committers' addresses and their added lines. A squash commit is made by the merge, so no check of its pull
+# request has seen it. A workflow of its own and without `concurrency`: ci.yml checks only the newest of the pushes that
+# came during a run on main, which is enough for files but would let the other commits through unread.
+name: main-commits
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  no-personal-information:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # every commit of the push
+      # (This push's own commits, not all since the last passed run: a message cannot be changed once it is on main, and
+      # would keep every later run there from passing. The terms are never printed, see ci.yml.)
+      - env:
+          PRIVATE_DENYLIST: ${{ secrets.PRIVATE_DENYLIST }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          git cat-file -e "$BEFORE^{commit}" 2>/dev/null || BEFORE="$GITHUB_SHA~1"  # a push that rewrote main
+          scripts/hooks/check-private --commits "$BEFORE..$GITHUB_SHA"

@@ -47,10 +47,12 @@ cp -R "$ROOT/native" "$CTX/native"
 ln "$ROOT"/work/runtime/lib/*.jar "$CTX/lib/" 2>/dev/null || cp "$ROOT"/work/runtime/lib/*.jar "$CTX/lib/"
 cp "$ROOT/apksim" "$CTX/apksim"
 cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$ROOT/THIRD-PARTY-NOTICES.md" "$CTX/"
-cp "$ROOT/scripts/train.sh" "$ROOT/scripts/instrument.py" "$ROOT/scripts/throughput.py" "$ROOT/scripts/affected.py" "$ROOT/scripts/accounting.py" "$ROOT/scripts/suitetimes.py" "$ROOT/scripts/suites.py" "$ROOT/scripts/launch-options.tsv" "$ROOT/scripts/capacity.py" "$ROOT/scripts/workers.py" "$ROOT/scripts/coverage.py" "$ROOT/scripts/baseline-profile.py" "$ROOT/scripts/snapshot.py" \
-  "$ROOT/scripts/crawl.py" "$ROOT/scripts/crawl-select.py" "$ROOT/scripts/pr-evidence.py" "$ROOT/scripts/subsystem-audit.py" "$ROOT/scripts/drive.py" "$ROOT/scripts/journey.py" "$ROOT/scripts/flake-hunt.py" "$ROOT/scripts/device-profile-args.py" "$ROOT/scripts/droidsim-engine.py" "$ROOT/scripts/launch-config.sh" "$ROOT/scripts/maestro.py" "$ROOT/scripts/mcp.py" "$CTX/"
-cp "$ROOT/scripts/compat.py" "$ROOT/scripts/compat-stubs.tsv" "$ROOT/scripts/so-imports.py" "$CTX/"
-python3 -I "$ROOT/scripts/so-imports.py" --loader-tables linux > "$CTX/compat-loader.json"
+mkdir -p "$CTX/scripts"
+# (A list of its own, not names here and in the Dockerfile: a change of either of those has the release's checks run on
+# both architectures, which a Python script more does not need. scripts/ci-changes.sh `image`.)
+while read -r f; do cp "$ROOT/scripts/$f" "$CTX/scripts/"; done < <(grep -v '^#' "$ROOT/docker/scripts.list")
+"$ROOT/scripts/shipped-scripts-check.sh" "$CTX/scripts" "the image" || { echo "docker-build.sh: add it to docker/scripts.list" >&2; exit 1; }
+python3 -I "$ROOT/scripts/so-imports.py" --loader-tables linux > "$CTX/scripts/compat-loader.json"
 [[ -n "$PREFETCH" ]] || cp "$ROOT/work/apksim.jar" "$CTX/apksim.jar"
 # The clips the build stage's decoder checks (native/linux/avdecoder_check.c, avaudio_check.c) decode; they are not shipped.
 mkdir -p "$CTX/media"
