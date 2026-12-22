@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/ptrace.h>
 #include <sys/select.h>
 #include <sys/socket.h>
@@ -371,6 +372,28 @@ static int s_no_terminal(int fd) {
   return -1;
 }
 
+// The kernel's, but for what a region of shared memory still allows (../sharedmem.c). A map to read of one that may no
+// longer be written is made from a descriptor open for reading only, so that mprotect cannot give it back: EACCES. The
+// kernel does not refuse it for a private map, nor PROT_EXEC for any.
+static void *s_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off) {
+  int may = flags & MAP_ANONYMOUS || fd < 0 ? PROT_WRITE : sharedmem_limit(fd, len, prot);
+  if (may < 0) {
+    errno = -may;
+    return MAP_FAILED;
+  }
+  int reader = -1;
+  if (!(may & PROT_WRITE)) {
+    char path[32];
+    snprintf(path, sizeof path, "/proc/self/fd/%d", fd);
+    reader = open(path, O_RDONLY | O_CLOEXEC);
+  }
+  void *p = mmap(addr, len, prot, flags, reader < 0 ? fd : reader, off);
+  int e = errno;
+  if (reader >= 0) close(reader);
+  errno = e;
+  return p;
+}
+
 // setjmp: bionic's jmp_buf is 88 bytes on x86_64 and 256 on arm64, while glibc's setjmp and sigsetjmp also save the
 // signal mask after the registers, 200 and 312 bytes in all: past the end of Android's buffer (libpng keeps one in its
 // png_struct). glibc's _setjmp saves the registers only (68 and 180 bytes), and the mask is the JVM's anyway: the
@@ -635,7 +658,7 @@ static const Entry table[] = {
     E("pthread_mutex_lock", s_mutex_lock), E("pthread_mutex_trylock", s_mutex_trylock),
     E("pthread_mutex_timedlock", s_mutex_timedlock), E("pthread_mutex_clocklock", s_mutex_clocklock),
 #endif
-    E("__errno", s_errno), E("dup2", s_dup2), E("dup3", s_dup3),
+    E("__errno", s_errno), E("mmap", s_mmap), E("mmap64", s_mmap), E("dup2", s_dup2), E("dup3", s_dup3),
     E("pthread_cond_init", s_cond_init), E("pthread_cond_destroy", s_cond_destroy), E("pthread_cond_signal", s_cond_signal),
     E("pthread_cond_broadcast", s_cond_broadcast), E("pthread_cond_wait", s_cond_wait), E("pthread_cond_timedwait", s_cond_timedwait), E("pthread_cond_clockwait", s_cond_clockwait),
     E("pthread_cond_timedwait_monotonic_np", s_cond_timedwait_monotonic),
@@ -708,6 +731,8 @@ void *bionic_lookup(const char *name) {
   if (looper) return looper;
   void *atrace = atrace_lookup(name);
   if (atrace) return atrace;
+  void *shared = sharedmem_lookup(name);
+  if (shared) return shared;
   for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
     if (!strcmp(table[i].name, name)) return table[i].fn;
   }

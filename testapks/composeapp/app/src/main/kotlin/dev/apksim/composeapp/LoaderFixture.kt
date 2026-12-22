@@ -19,10 +19,21 @@ object LoaderFixture {
   /**
    * Bionic calls whose structs, constants or calling convention differ from the host's, in [dir] (a writable folder):
    * uname, statfs, times, termios, sigaltstack, rlimits, multibyte, files, signals, variadics, wideText, dlopen, numbers, locale, glob, text,
-   * transfers, processors, kernelFiles, ownMemory, walk; `unimplemented`
+   * transfers, processors, kernelFiles, ownMemory, walk, sharedMemory; `unimplemented`
    * says "none" when dlopen finds none of the system libraries apksim has nothing of.
    */
   external fun checkLibc(name: String, dir: String): String
+
+  /** ASharedMemory_dupFromJava: a descriptor to close, or -1. */
+  external fun sharedFromJava(memory: Any?): Int
+
+  external fun sharedSize(fd: Int): Int
+
+  /** ASharedMemory_setProt: 0 or the errno. */
+  external fun sharedProtect(fd: Int, prot: Int): Int
+
+  /** The first byte of a new map of the region, which is then set to [value] unless that is 0; or minus mmap's errno. */
+  external fun sharedByte(fd: Int, value: Int): Int
 
   /** Bionic-only fortified stdio/unistd calls, h_errno and ATrace, on a file in [dir] (a writable folder). */
   external fun bionicExtras(dir: String): String

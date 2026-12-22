@@ -4,9 +4,11 @@ import android.os.SharedMemory;
 import android.system.ErrnoException;
 import android.system.OsConstants;
 import java.io.FileDescriptor;
+import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
@@ -17,36 +19,53 @@ import org.robolectric.shadows.ShadowSharedMemory;
  * whatever was asked for, and setProtect had no shadow: it answered true and took nothing away, so what an app shared
  * read-only could still be written. The rules are ashmem's: every later map may do no more than the last setProtect left
  * (EPERM), what was taken away does not come back (false), and maps made before keep what they could do.
+ *
+ * <p>What is still allowed is kept in the file's permission bits, where native code reads and writes it too
+ * (native/sharedmem.c): so every descriptor of the memory, whoever has it, gives the same answer.
  */
 @Implements(SharedMemory.class)
 public class ShadowSimSharedMemory extends ShadowSharedMemory {
   private static final int ALL = 7;  // PROT_READ | PROT_WRITE | PROT_EXEC
-  /** What each memory's maps may do where that is not all, by its descriptor's number, which a Parcel's copy has too. */
-  private static final Map<Integer, Integer> allowed = new ConcurrentHashMap<>();
-
-  /** Between tests (SimTestEnvironment.resetState). */
-  static void resetAllowed() {
-    allowed.clear();
-  }
+  /** The owner's and the group's bits, which say that a file is shared memory; the others' are what its maps may do. */
+  private static final String MARK = "rw--wx";
 
   @RealObject private SharedMemory memory;
 
   @Implementation
   protected static FileDescriptor nCreate(String name, int size) throws ErrnoException {
     FileDescriptor fd = ShadowSharedMemory.nCreate(name, size);
-    allowed.remove(Descriptors.number(fd));  // the number may have been another's
+    allow(fd, ALL);
     return fd;
   }
 
   private static int allowed(FileDescriptor fd) {
-    return allowed.getOrDefault(Descriptors.number(fd), ALL);
+    try {
+      String bits = PosixFilePermissions.toString(Files.getPosixFilePermissions(Path.of(RemoteFds.pathOf(fd))));
+      if (bits.startsWith(MARK)) {
+        return (bits.charAt(6) == 'r' ? OsConstants.PROT_READ : 0) | (bits.charAt(7) == 'w' ? OsConstants.PROT_WRITE : 0)
+            | (bits.charAt(8) == 'x' ? OsConstants.PROT_EXEC : 0);
+      }
+    } catch (IOException | ReflectiveOperationException e) {
+      // The file is gone, and Robolectric maps it by its path.
+    }
+    return ALL;
+  }
+
+  private static boolean allow(FileDescriptor fd, int prot) {
+    String bits = MARK + ((prot & OsConstants.PROT_READ) != 0 ? "r" : "-") + ((prot & OsConstants.PROT_WRITE) != 0 ? "w" : "-")
+        + ((prot & OsConstants.PROT_EXEC) != 0 ? "x" : "-");
+    try {
+      Files.setPosixFilePermissions(Path.of(RemoteFds.pathOf(fd)), PosixFilePermissions.fromString(bits));
+      return true;
+    } catch (IOException | ReflectiveOperationException e) {
+      return false;
+    }
   }
 
   /** 0, or the errno: only what is still allowed can be kept. */
   @Implementation
-  protected static int nSetProt(FileDescriptor fd, int prot) {
-    Integer now = allowed.compute(Descriptors.number(fd), (n, was) -> (prot & ~(was == null ? ALL : was)) == 0 ? (Integer) prot : was);
-    return now != null && now == prot ? 0 : OsConstants.EINVAL;
+  protected static synchronized int nSetProt(FileDescriptor fd, int prot) {
+    return (prot & ~allowed(fd)) == 0 && allow(fd, prot) ? 0 : OsConstants.EINVAL;
   }
 
   @Implementation

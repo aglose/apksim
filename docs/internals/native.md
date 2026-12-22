@@ -470,6 +470,30 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   imports, the last of them called, and on macOS the line for a library's own system call (host.md "Fatal signals").
 - `jnigraphics.c` (Mac and Linux): libjnigraphics' `AndroidBitmap_*` for ELF code, through `NativeBitmaps` (see "Video").
 - `atrace.c` (Mac and Linux): libandroid's `<android/trace.h>` (`ATrace_isEnabled`, `ATrace_beginSection`, `ATrace_endSection`, `ATrace_beginAsyncSection`, `ATrace_endAsyncSection`, `ATrace_setCounter`), through `NativeTrace` into `PerfettoTracer`; `ATrace_isEnabled` is a single atomic load when tracing is off.
+- `sharedmem.c` (Mac and Linux), "Shared memory" (issue 1173): the NDK's `ASharedMemory_create`, `getSize`, `setProt` and
+  `dupFromJava`, all four missing imports before. A region is an unlinked file in the scratch folder (`Storage.scratch`, which
+  `ElfLoader.nativeSetScratch` hands over: a beamed instance may write nowhere else, and has no `APKSIM_SCRATCH`), as Robolectric's
+  `android.os.SharedMemory` is a file. The file's permission bits hold the rest: 063x says that it is a region, and the last
+  three are what its maps may still do (r, w, x). So there is no table to keep right: a duplicate, a Parcel's copy, a number
+  used again and a region that Java made (`ShadowSimSharedMemory`, which marks and reads the same bits by the file's path)
+  all give the same answer, and nothing has to be handed over when the native library loads. The rules are ashmem's driver's:
+  `setProt` only takes away (EINVAL for giving back), a map that asks for more than is left is EPERM and one longer than the
+  region EINVAL, maps made before keep what they had, and `mprotect` cannot give a later map what the region lost (EACCES;
+  on Linux only for writing to a shared map: the kernel allows it for a private one, and PROT_EXEC for any, where a device does not).
+  - `mmap` asks `sharedmem_limit` for every map of a descriptor (one `fstat`; none for anonymous memory). On Linux `mmap`
+    was the host's own and is a shim now. What a later `mprotect` may do: on the Mac the map's maximum protection
+    (`mach_vm_protect`), on Linux a map of a region that lost PROT_WRITE is made from a descriptor open for reading only.
+  - The Mac's `mprotect` and `access` got shims for their errno alone: code built against bionic may ask `__errno` for its
+    address before a call and read there after it (as "socketErrno" checks), which a host's own function does not write to.
+    That holds for the other `host-same` functions as well; these two have a test that saw it.
+  - Errors: size 0 is -22 (not -1 with an errno), `getSize` of anything else is 0, `dupFromJava` of NULL, another class or a closed
+    one is -1. `setProt` of a descriptor that is no region is -1 with ENOTTY, where a device ends the process.
+  - Not done: a PROT_EXEC map of a region on the Mac is separate memory (macOS refuses to run a shared file's pages; the
+    dual mapping above), `/dev/ashmem` and its ioctls, `memfd_create` on the Mac (ENOSYS: with one, libffi and other JITs would take another way
+    through `mmap`, which needs a check of its own), a raw `mmap` system call on Linux (the kernel answers it, and knows no regions).
+  - Tests: `sharedfixture.c` / `NativeLoaderTest.sharedMemoryIsAndroids`, `sharedMemoryGoesBetweenJavaAndNativeCode`, both also in beam's sandbox
+    (`native-loader-check.sh`). The rules are from
+    AOSP's sources (android16-release's sharedmem.cpp, the kernel's ashmem.c), not compared with a device.
 
 ## Libraries that make their own system calls
 

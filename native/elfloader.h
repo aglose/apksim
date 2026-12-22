@@ -206,3 +206,7 @@ void *alooper_lookup(const char *name);
 // atrace.c: libandroid's ATrace_*, through dev.apksim.NativeTrace -> PerfettoTracer.
 void atrace_init(void *env);
 void *atrace_lookup(const char *name);
+// sharedmem.c: libandroid's ASharedMemory_*, and what mmap asks of a descriptor: minus the errno (the host's) it fails
+// with, else what the map may ever do (PROT_*).
+void *sharedmem_lookup(const char *name);
+int sharedmem_limit(int fd, size_t length, int prot);

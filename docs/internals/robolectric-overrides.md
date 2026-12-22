@@ -78,7 +78,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   - `SharedMemory.nSetProt` (`ShadowSimSharedMemory`; the font map's, `FastNativeLoader.saveFontMapAsync`): `setProtect` answered true and took
     nothing away. Now a later map that asks for more than is allowed is EPERM, a wider protection is refused (false), as ashmem's
     driver does, a map without PROT_WRITE is a read-only buffer (it was writable), and `isRegionReadOnly` follows. It is
-    kept by the descriptor's number, which a Parcel's copy shares. Not done: `fromFileDescriptor` of a duplicate (Robolectric knows
+    kept in the file's permission bits, which native code reads and writes too (native.md "Shared memory"), so any descriptor of the memory has it. Not done: `fromFileDescriptor` of a duplicate (Robolectric knows
     memory by that number: a NullPointerException), a memory sent to another app, PROT_EXEC and PROT_NONE of the map itself.
   - `libcore.io.Linux.chown`, with `lchown` and `fchown` (`FileAttributes`): the app's own uid, its own, cache, shared and user
     groups and -1 succeed and change nothing, any other id is EPERM, a missing file ENOENT; before, all succeeded.

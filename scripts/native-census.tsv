@@ -313,10 +313,10 @@ ASensor_getType	android	missing	missing
 ASensor_getVendor	android	missing	missing
 ASensor_isDirectChannelTypeSupported	android	missing	missing
 ASensor_isWakeUpSensor	android	missing	missing
-ASharedMemory_create	android	missing	missing
-ASharedMemory_dupFromJava	android	missing	missing
-ASharedMemory_getSize	android	missing	missing
-ASharedMemory_setProt	android	missing	missing
+ASharedMemory_create	android	shim	shim
+ASharedMemory_dupFromJava	android	shim	shim
+ASharedMemory_getSize	android	shim	shim
+ASharedMemory_setProt	android	shim	shim
 AStorageManager_delete	android	missing	missing
 AStorageManager_getMountedObbPath	android	missing	missing
 AStorageManager_isObbMounted	android	missing	missing
@@ -651,7 +651,7 @@ abort	c	host-same	host-same
 abs	c	host-same	host-same
 accept	c	shim	host-same
 accept4	c	shim	host-same
-access	c	host-same	host-same
+access	c	shim	host-same
 acct	c	host-same	host-same
 acos	m	host-same	host-same
 acosf	m	host-same	host-same
@@ -2211,13 +2211,13 @@ mktime_z	c	missing	missing
 mlock	c	host-same	host-same
 mlock2	c	missing	host-same
 mlockall	c	host-same	host-same
-mmap	c	shim	host-same
-mmap64	c	shim	host-same
+mmap	c	shim	shim
+mmap64	c	shim	shim
 modf	m	host-same	host-same
 modff	m	host-same	host-same
 modfl	m	host-differs	host-same/host-differs	mac: long double is 16 bytes, IEEE quad, against 8; x86_64: __float128 (__float128, __float128*) against long double (long double, long double*) noexcept	Mac: Android's long double is IEEE quad; macOS's is a double; x86_64 Linux: Android's long double is IEEE quad; glibc's is the x87's
 mount	c	host-differs	host-same	mac: int (char const*, char const*, char const*, unsigned long, void const*) against int (char const*, char const*, int, void*), MNT_FORCE 1/524288, MS_SYNC 4/16	Mac: another call under the same name
-mprotect	c	host-same	host-same
+mprotect	c	shim	host-same
 mrand48	c	host-same	host-same
 mremap	c	shim	host-same
 msgctl	c	host-differs	host-same	mac: msqid64_ds is 120 bytes against 116, GETALL 13/6, GETNCNT 14/3, GETPID 11/4, GETVAL 12/5 and 3 more; arm64: ipc64_perm.__pad1 (0 bytes at 24 against __seq, 2 at 24); x86_64: ipc64_perm.__pad1 (0 bytes at 24 against __seq, 2 at 24)	Mac: System V IPC: structs and numbers differ, and Android refuses it to apps; Linux: the kernel's struct (statvfs: the fields both have); only reserved fields differ

@@ -3,7 +3,7 @@
 # NativeBitmapTest as they are, with DexLoadingTest (libraries of a class loader the app made), ProcFilesTest (/proc,
 # which on a Mac is all native/devicepaths.c's), CaFolderTest (the system's certificates as files) and InotifyTest, the
 # loader tests again with --move-shared-data, --skip-library and -Dapksim.nativeFallthrough=true, which they need for
-# the rest, two of them in French, NativeEglTest (which needs a GLES library on this Mac), and native code that
+# the rest, two of them in French, three in beam's sandbox, NativeEglTest (which needs a GLES library on this Mac), and native code that
 # overflows its stack (native-overflow-check.sh); first the stubs (native-stubs-check.py). Between the runs every test
 # must have run: one that is skipped in all of them fails the check, but for NativeEglTest's with no GLES library. The
 # Linux image runs the same classes in ci.yml's `suites` leg, on Linux's shim; this is ci.yml's `mac-native` job.
@@ -27,6 +27,11 @@ echo "== stubs and the census"
 python3 "$ROOT/scripts/native-stubs-check.py" > "$OUT/stubs.txt" || { grep -v '^ok: ' "$OUT/stubs.txt" || true; fail=1; }
 run default "$LOADER,dev.apksim.composeapp.NativeBitmapTest,dev.apksim.composeapp.DexLoadingTest,dev.apksim.composeapp.ProcFilesTest,dev.apksim.composeapp.CaFolderTest,dev.apksim.composeapp.InotifyTest"
 run moved "$LOADER" -- --move-shared-data
+# In the sandbox of `apksim beam`, where a region's file can be made in the scratch folder alone. What the test app's
+# listener writes goes to a folder named as a beamed app's data slot, which may be written too.
+SLOT="${APKSIM_HOME:-$ROOT/work}/cache/data/native-check"
+APKSIM_BEAM_SANDBOX=1 run beam "$LOADER#sharedMemoryIsAndroids,$LOADER#sharedMemoryGoesBetweenJavaAndNativeCode" -- --test-outputs "$SLOT/beam-0"
+rm -rf "$SLOT"
 # In a user's language, whose names of days and order of letters are not Android's.
 LC_ALL=fr_FR.UTF-8 run french "$LOADER#localeFunctionsAreAndroids,$LOADER#globAndOtherHostFunctionsAreAndroids"
 run skipped "$LOADER#aSkippedLibraryIsALinkErrorNamingItsEntry" -e skipLibrary true -- --skip-library pagefixtureskipped

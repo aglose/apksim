@@ -1,6 +1,10 @@
 package dev.apksim.composeapp
 
 import android.graphics.SurfaceTexture
+import android.os.ParcelFileDescriptor
+import android.os.SharedMemory
+import android.system.ErrnoException
+import android.system.OsConstants
 import android.view.Surface
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -632,6 +636,46 @@ class NativeLoaderTest {
 
   // nftw's struct stat (macOS) and FTW_ numbers (glibc).
   @Test fun nftwAndFtwWalkAsAndroids() = assertEquals("ok", libc("walk"))
+
+  // android/sharedmem.h (issue 1173): made, mapped twice, protected and closed in native code.
+  @Test fun sharedMemoryIsAndroids() = assertEquals("ok", libc("sharedMemory"))
+
+  // The same region in Java and in native code, whichever takes its protection away.
+  @Test fun sharedMemoryGoesBetweenJavaAndNativeCode() {
+    val (read, write) = OsConstants.PROT_READ to OsConstants.PROT_WRITE
+    SharedMemory.create("java", 5000).use { memory ->
+      val before = memory.mapReadWrite()
+      before.put(0, 7)
+      val fd = LoaderFixture.sharedFromJava(memory)
+      assertTrue("dupFromJava is $fd", fd >= 0 && fd != LoaderFixture.sharedFromJava(memory).also { FdFixture.close(it) })
+      assertEquals(5000, LoaderFixture.sharedSize(fd))
+      assertEquals("the byte Java wrote", 7, LoaderFixture.sharedByte(fd, 8))
+      assertEquals("the byte native code wrote", 8.toByte(), before[0])
+      assertTrue(memory.setProtect(read))
+      assertEquals("a native map to write", -OsConstants.EPERM, LoaderFixture.sharedByte(fd, 9))
+      before.put(0, 10)
+      assertEquals(10, LoaderFixture.sharedByte(fd, 0))
+      assertEquals(OsConstants.EINVAL, LoaderFixture.sharedProtect(fd, read or write))
+      FdFixture.close(fd)
+      SharedMemory.unmap(before)
+    }
+    val memory = SharedMemory.create("native", 1)
+    val fd = LoaderFixture.sharedFromJava(memory)
+    assertEquals(0, LoaderFixture.sharedProtect(fd, read))
+    val refused = assertThrows(ErrnoException::class.java) { memory.mapReadWrite() }
+    assertEquals(OsConstants.EPERM, refused.errno)
+    assertFalse("protection given back", memory.setProtect(read or write))
+    assertEquals(0.toByte(), memory.mapReadOnly()[0])
+    memory.close()
+    assertEquals("a duplicate outlives the memory", 1, LoaderFixture.sharedSize(fd))
+    FdFixture.close(fd)
+    assertEquals("a closed SharedMemory", -1, LoaderFixture.sharedFromJava(memory))
+    assertEquals("null", -1, LoaderFixture.sharedFromJava(null))
+    ParcelFileDescriptor.createPipe().forEach {
+      assertEquals("another class with a getFd", -1, LoaderFixture.sharedFromJava(it))
+      it.close()
+    }
+  }
 
   // Overloaded natives bound by their long JNI names, one naming a nested class (LoaderFixture$Callback, spelled
   // _00024 in the symbol): the binder compared against an unescaped '$' and left it unbound (issue 813).

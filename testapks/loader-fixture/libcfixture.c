@@ -617,6 +617,8 @@ const char *check_processors(void);
 const char *check_kernel_files(void);
 const char *check_own_memory(void);
 const char *check_walk(const char *dir);
+// sharedfixture.c
+const char *check_shared_memory(void);
 
 JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_checkLibc(JNIEnv *env, jobject self, jstring jname, jstring jdir) {
   (void)self;
@@ -649,6 +651,7 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_checkLibc(JNI
                   : !strcmp(name, "kernelFiles")  ? check_kernel_files()
                   : !strcmp(name, "ownMemory")    ? check_own_memory()
                   : !strcmp(name, "walk")         ? check_walk(dir)
+                  : !strcmp(name, "sharedMemory") ? check_shared_memory()
                   : !strcmp(name, "dlopen")       ? check_dlopen(dir)
                   : !strcmp(name, "unimplemented") ? probe_unimplemented()
                   : !strcmp(name, "deviceFiles")  ? check_device_files()

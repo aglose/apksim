@@ -1215,6 +1215,12 @@ static int s_openat(int d, const char *p, int flags, int mode) {
   if (p && p[0] == '/' && p[1] == 'p' && !strcmp(p, "/proc/self/auxv") && !(flags & 3)) return open_auxv();
   return openat(d == -100 ? AT_FDCWD : d, p, map_open_flags(flags), mode);
 }
+// The host's own, but for errno: compilers ask __errno for its address before the call and read it there after it.
+static int s_access(const char *p, int mode) {
+  int r = access(p, mode);
+  if (r) set_errno(errno);
+  return r;
+}
 static int s_open(const char *p, int flags, int mode) { return s_openat(-100, p, flags, mode); }
 static int s_open_2(const char *p, int flags) { return s_openat(-100, p, flags, 0); }
 // bionic's names macOS lacks: openat without a mode, as _FORTIFY_SOURCE compiles it; lseek64 (off_t is 64 bits on
@@ -1322,7 +1328,7 @@ typedef struct {
 static pthread_mutex_t g_dual_mu = PTHREAD_MUTEX_INITIALIZER;
 static DualMap g_dual[64];
 
-static void *s_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off) {
+static void *map_file(void *addr, size_t len, int prot, int flags, int fd, off_t off) {
   int d = flags & 3;
   if (flags & 0x10) d |= MAP_FIXED;
   if (flags & 0x20) d |= MAP_ANON;
@@ -1374,6 +1380,19 @@ static void *s_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t o
     }
   }
   return p;
+}
+static void *s_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off) {
+  int all = PROT_READ | PROT_WRITE | PROT_EXEC, may = flags & 0x20 || fd < 0 ? all : sharedmem_limit(fd, len, prot);
+  if (may < 0) { set_errno(-may); return MAP_FAILED; }
+  void *p = map_file(addr, len, prot, flags, fd, off);
+  // Nor may mprotect give the map what the region has lost: EACCES, as on a device.
+  if (p != MAP_FAILED && may != all) mach_vm_protect(mach_task_self(), (mach_vm_address_t)p, len, TRUE, may);
+  return p;
+}
+static int s_mprotect(void *addr, size_t len, int prot) {
+  int r = mprotect(addr, len, prot);
+  if (r) set_errno(errno);
+  return r;
 }
 static void *s_mremap(void *a, size_t o, size_t n, int f, ...) {
   errno = ENOMEM;
@@ -1889,9 +1908,9 @@ static const Entry table[] = {
     E("pthread_getschedparam", s_getschedparam), E("sched_setaffinity", s_sched_setaffinity), E("sched_getaffinity", s_sched_getaffinity), E("__sched_cpucount", s_sched_cpucount), E("sched_getcpu", s_sched_getcpu),
     E("pthread_atfork", s_atfork), E("__register_atfork", s_atfork), E("gettid", s_gettid),
     E("stat", s_stat), E("lstat", s_lstat), E("fstat", s_fstat), E("fstatat", s_fstatat), E("fstatat64", s_fstatat), E("stat64", s_stat), E("lstat64", s_lstat), E("fstat64", s_fstat),
-    E("open", s_open), E("__open_2", s_open_2), E("open64", s_open), E("openat", s_openat), E("openat64", s_openat), E("__openat_2", s_openat_2), E("lseek64", s_lseek64), E("lseek", s_lseek64), E("mkostemp", s_mkostemp), E("mkostemp64", s_mkostemp), E("mkostemps", s_mkostemps), E("mkostemps64", s_mkostemps), E("malloc_usable_size", s_malloc_usable_size), E("fcntl", s_fcntl), E("ioctl", s_ioctl),
+    E("access", s_access), E("open", s_open), E("__open_2", s_open_2), E("open64", s_open), E("openat", s_openat), E("openat64", s_openat), E("__openat_2", s_openat_2), E("lseek64", s_lseek64), E("lseek", s_lseek64), E("mkostemp", s_mkostemp), E("mkostemp64", s_mkostemp), E("mkostemps", s_mkostemps), E("mkostemps64", s_mkostemps), E("malloc_usable_size", s_malloc_usable_size), E("fcntl", s_fcntl), E("ioctl", s_ioctl),
     E("readdir", s_readdir), E("fwrite", s_fwrite), E("__fwrite_chk", s_fwrite_chk), E("fputs", s_fputs), E("fputc", s_fputc), E("fflush", s_fflush),
-    E("mmap", s_mmap), E("mmap64", s_mmap), E("mremap", s_mremap), E("madvise", s_madvise), E("mincore", s_mincore), E("sysconf", s_sysconf), E("getauxval", s_getauxval),
+    E("mmap", s_mmap), E("mmap64", s_mmap), E("mprotect", s_mprotect), E("mremap", s_mremap), E("madvise", s_madvise), E("mincore", s_mincore), E("sysconf", s_sysconf), E("getauxval", s_getauxval),
     E("clock_gettime", s_clock_gettime), E("clock_getres", s_clock_getres), E("syscall", s_syscall), E("prctl", s_prctl),
     E("__memcpy_chk", s_memcpy_chk), E("__memmove_chk", s_memmove_chk), E("__memset_chk", s_memset_chk), E("__strlen_chk", s_strlen_chk),
     E("__strchr_chk", s_strchr_chk), E("__strrchr_chk", s_strrchr_chk), E("__strcpy_chk", s_strcpy_chk), E("__strcat_chk", s_strcat_chk),
@@ -1939,6 +1958,8 @@ void *bionic_lookup(const char *name) {
   void *gl = nativegl_lookup(name);
   if (gl) return gl;
 #endif
+  void *shared = sharedmem_lookup(name);
+  if (shared) return shared;
   for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
     if (!strcmp(table[i].name, name)) return table[i].fn;
   }
