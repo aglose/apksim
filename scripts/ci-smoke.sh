@@ -199,8 +199,8 @@ drive 'open apksim://popup-trace' 'wait 2000' 'tap 168 152' 'wait 500' 'tap 168 
   'swipe 200 392 500 392 300' 'wait 1000' >/dev/null
 shown="$(popup)"
 # The open Popup polls its position every frame and draws nothing: settle answers (issue 612).
-drive 'settle 5000 200' | tail -1 | grep -q 'settled in' \
-  || { echo "settle never answered with a Compose Popup open (its position-polling frame loop)" >&2; exit 1; }
+said="$(drive 'settle 5000 200' | tail -1)"
+[[ "$said" == *'settled in'* ]] || { echo "settle never answered with a Compose Popup open (its position-polling frame loop): $said" >&2; exit 1; }
 drive 'tap 143 632' 'wait 1000' >/dev/null
 tapped="$(popup)"
 # A full-screen FLAG_NOT_TOUCHABLE overlay above the activity takes no touch (issue 323): a tap on Settings lands.
@@ -499,8 +499,8 @@ echo "Sensor rates: UI $((n1 - n0)) in 2 s (15 Hz: 30), GAME on a HandlerThread 
 (( n1 - n0 >= 24 && n1 - n0 <= 36 && b1 - b0 >= 85 && b1 - b0 <= 115 )) \
   || { echo "the sensors did not run at the rate asked" >&2; exit 1; }
 # A screen that registers listeners but does not redraw settles (the sensors' ticks are not work that changes the screen).
-drive 'back' 'open apksim://sensors?redraw=0' 'wait 1500' 'settle 5000 300' | tail -1 | grep -q 'settled in' \
-  || { echo "a screen with sensor listeners never settled" >&2; exit 1; }
+said="$(drive 'back' 'open apksim://sensors?redraw=0' 'wait 1500' 'settle 5000 300' | tail -1)"
+[[ "$said" == *'settled in'* ]] || { echo "a screen with sensor listeners never settled: $said" >&2; exit 1; }
 # A frame's drawing comes before the messages posted while the frame ran, as on a device, whose frame is one message
 # (issue 1079): Compose lays out a text set in one step in the window's draw, and its LaunchedEffect ran first, with the
 # layout of the text before. The same of a View's onDraw and a message posted beside its invalidate();
@@ -509,8 +509,8 @@ drive 'back' 'open apksim://sensors?redraw=0' 'wait 1500' 'settle 5000 300' | ta
 drive 'back' >/dev/null
 # A focused EditText's caret blink (Editor$Blink, every 500 ms) is not pending work either (issue 479). Headless
 # carets are steady unless asked, so this instance runs with -Dapksim.caretBlink=true: without it there is no blink.
-drive 'open apksim://edittext' 'wait 1500' 'settle 5000 300' | tail -1 | grep -q 'settled in' \
-  || { echo "a screen with a focused EditText never settled" >&2; exit 1; }
+said="$(drive 'open apksim://edittext' 'wait 1500' 'settle 5000 300' | tail -1)"
+[[ "$said" == *'settled in'* ]] || { echo "a screen with a focused EditText never settled: $said" >&2; exit 1; }
 # ... and it does blink: the caret repaints every 500 ms. None means the property did not reach the instance (or the
 # window has no focus), and the check above would pass with nothing to ignore.
 blinkframes() { drive stats | grep -oE 'frames=[0-9]+' | cut -d= -f2; }
