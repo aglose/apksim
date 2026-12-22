@@ -643,6 +643,11 @@ class MediaCodecsTest {
     val many = aac(48_000, audio.maxInputChannelCount + 1, 128_000)
     assertFalse("$many is listed", caps.isFormatSupported(many))
     assertFalse("$many opens", opens(info.name, many))
+    val profiles = caps.profileLevels.map { it.profile }
+    for (profile in listOf(CodecProfileLevel.AACObjectHE, CodecProfileLevel.AACObjectHE_PS, CodecProfileLevel.AACObjectELD) - profiles.toSet()) {
+      val other = aac(44_100, 2, 48_000).apply { setInteger(MediaFormat.KEY_AAC_PROFILE, profile) }
+      assertFalse("AAC profile $profile is not listed but opens", opens(info.name, other))
+    }
   }
 
   @Test

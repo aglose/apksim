@@ -77,8 +77,8 @@ wait. The app gets, as on a device, the format with `csd-*`, the same as a CODEC
 end-of-stream buffer; both modes. The list says what works and configure refuses the rest (IllegalArgumentException): the
 AAC rates and channels above, YUV420 flexible (NV12, `getInputImage`), semi-planar and planar, even sizes from 16 to 4096,
 and the profiles the library makes (constrained baseline, baseline, main and high on the Mac; the baselines on Linux, or
-high with x264). A profile the library lacks is not refused: the simplest it makes is used instead, with a line on stderr, and
-the output format says which, as AOSP's encoder does (C2SoftAvcEnc's ProfileLevelSetter). Bit rates outside what the
+high with x264). AAC profiles other than LC are refused. An H.264 profile the library lacks is not: the simplest it makes is
+used instead, with a line on stderr, and the output format says which, as AOSP's encoder does (C2SoftAvcEnc's ProfileLevelSetter). Bit rates outside what the
 converter takes for a rate are moved to the nearest it takes. Key frames come by
 KEY_I_FRAME_INTERVAL and `request-sync`, `video-bitrate` changes the rate while it runs, and the parameter sets leave the
 key frames for `csd-0` and `csd-1` unless KEY_PREPEND_HEADER_TO_SYNC_FRAMES asks, or an encoder made again for a bit rate
