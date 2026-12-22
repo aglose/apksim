@@ -139,6 +139,16 @@ jobs:
         env:
           JAVA_HOME: ${{ env.JAVA_HOME_17_X64 }}
         run: ./gradlew -q -Papksim.targetSdk=28 :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Build the standalone Wear Compose fixture
+        working-directory: testapks/wearapp
+        env:
+          JAVA_HOME: ${{ env.JAVA_HOME_17_X64 }}
+        run: ../composeapp/gradlew -q assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wearapp
+          path: testapks/wearapp/build/outputs/apk
+          retention-days: 1
       - uses: actions/upload-artifact@v4
         with:
           name: testapp
@@ -224,12 +234,11 @@ jobs:
       - name: Load the image
         shell: bash  # -o pipefail: a failed save or a truncated download must fail here
         run: zstd -dc "$RUNNER_TEMP/image.tar.zst" | docker load && rm "$RUNNER_TEMP/image.tar.zst"
-      - name: Build the standalone Wear Compose fixture
+      - uses: actions/download-artifact@v4
         if: matrix.leg == 'app'
-        working-directory: testapks/wearapp
-        env:
-          JAVA_HOME: ${{ env.JAVA_HOME_17_X64 }}
-        run: ../composeapp/gradlew -q assembleDebug
+        with:
+          name: wearapp
+          path: testapks/wearapp/build/outputs/apk
       - name: Smoke test (${{ matrix.leg }})
         if: matrix.leg == 'app' || matrix.leg == 'serve' || matrix.leg == 'device-replay' || matrix.leg == 'crawl'
         env:
@@ -562,6 +571,7 @@ jobs:
             smoke/snapshots/*/actual/**
             smoke/snapshots/*/golden/**
             smoke/snapshots/*/diff/**
+            smoke/wear*/**
             tests/junit.xml
             tests/junit-network.xml
             tests/junit-realtime.xml
@@ -753,6 +763,11 @@ jobs:
         with:
           name: image-arm64
           path: ${{ runner.temp }}
+      - uses: actions/download-artifact@v4
+        if: matrix.leg == 'app'
+        with:
+          name: wearapp
+          path: testapks/wearapp/build/outputs/apk
       - name: Load the image
         shell: bash
         run: |
@@ -762,6 +777,7 @@ jobs:
         env:
           SMOKE_PARTS: ${{ fromJSON('{"app":"app","serve-tests":"serve","device-replay":"device replay","crawl":"crawl"}')[matrix.leg] }}
           GAPS_CHECK: strict  # as the x86_64 app leg
+          SMOKE_WEAR: required
           SMOKE_WEBRTC: required
         run: scripts/ci-smoke.sh apksim:ci testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk smoke
       - name: Test run (androidTest suite, GLES on Mesa, 2 shards)
@@ -785,6 +801,7 @@ jobs:
             smoke/network/*.log
             smoke/snapshots/*/report.html
             smoke/snapshots/*/results.json
+            smoke/wear*/**
             tests/junit.xml
 
   linux-smoke-arm64:

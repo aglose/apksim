@@ -9,9 +9,18 @@ cp "$1" "$out/wear.apk"
 args=(--headless --device watch --control "$port")
 if [[ "${WEAR_MODERN:-0}" == 1 ]]; then args+=(--activity .ModernActivity); fi
 drive() { APKSIM_DRIVE_TRIES=900 python3 "$root/scripts/drive.py" "$port" "$@"; }
+wait_ping() {
+  local max="${1:-480}"
+  for _ in $(seq 1 "$max"); do
+    APKSIM_DRIVE_TRIES=1 python3 "$root/scripts/drive.py" "$port" ping 2>/dev/null | grep -q pong && return 0
+    sleep 0.25
+  done
+  return 1
+}
 if [[ -n "${3:-}" ]]; then
   name=apksim-wear-$$
-  docker run -d --name "$name" -p "127.0.0.1:$port:$port" -v "$out:/work" "$3" \
+  platform="linux/$(docker image inspect -f '{{.Architecture}}' "$3")"
+  docker run -d --name "$name" --platform "$platform" -p "127.0.0.1:$port:$port" -v "$out:/work" "$3" \
     "${args[@]}" --control-bind 0.0.0.0 wear.apk >/dev/null
   trap 'docker logs "$name" >"$out/runtime.log" 2>&1 || true; docker rm -f "$name" >/dev/null || true' EXIT
   shots=/work
@@ -21,6 +30,8 @@ else
   trap 'if kill -0 "$pid" 2>/dev/null; then kill "$pid" || true; fi' EXIT
   shots=$out
 fi
+# Docker's port proxy accepts before the app listens, so wait for an answer rather than a connection.
+wait_ping || { echo "Wear app never answered on the control channel" >&2; exit 1; }
 
 # Wait for the animation to settle before comparing visible content and pixels.
 capture() {

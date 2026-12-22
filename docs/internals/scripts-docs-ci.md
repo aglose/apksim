@@ -661,5 +661,5 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 
 `scripts/wear-check.sh APK OUT [IMAGE]` drives a round watch without plugins, checks the visible
 rows after rotary input and compares the PNG before ambient with the restored frame.
-The Linux app leg builds the fixture and requires it with `SMOKE_WEAR=required`. It also runs
+The CI `build` job builds the fixture once (sharing Gradle's cache) and uploads it as `wearapp`; both the `linux` and `linux-arm64` `app` legs download it and require it with `SMOKE_WEAR=required`. It also runs
 the modern activity when the runtime includes AmbientManager.
