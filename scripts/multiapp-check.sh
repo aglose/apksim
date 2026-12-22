@@ -370,6 +370,12 @@ if [[ -n "$PEER" ]]; then
     sh "open $leave" >/dev/null
     wait_for "$leave in front again" 20 front "$leave"
   }
+  # nodes lists only VISIBLE windows, and a stopped caller defers a result until it starts again.
+  show_caller() {
+    sh "open $APP" >/dev/null
+    wait_for "the test app in front" 20 front "$APP"
+    python3 "$ROOT/scripts/drive.py" "$P1" settle >/dev/null
+  }
 
   # No-switch control: unique answer, then cancellation.
   ask_uniquely
@@ -386,7 +392,7 @@ if [[ -n "$PEER" ]]; then
   # Leave the peer before it answers, visit the unrelated app, come back: no early result.
   ask_uniquely
   switch_through_other peer-debug
-  python3 "$ROOT/scripts/drive.py" "$P1" settle >/dev/null
+  show_caller
   pending_unanswered || fail "leaving the peer and switching apps delivered a result early: $(python3 "$ROOT/scripts/drive.py" "$P1" nodes)"
   ok "a pending request is not answered by leaving the peer and switching apps"
   sh "open peer-debug" >/dev/null
@@ -395,12 +401,13 @@ if [[ -n "$PEER" ]]; then
   wait_for "the test app back in front" 20 front "$APP"
   wait_for "one unique answer after the pending switch" 20 answered_once "answer: ok, $TOKEN from dev.apksim.peer"
   switch_through_other "$APP"
+  python3 "$ROOT/scripts/drive.py" "$P1" settle >/dev/null
   answered_once "answer: ok, $TOKEN from dev.apksim.peer" || fail "another switch delivered the unique answer again: $(python3 "$ROOT/scripts/drive.py" "$P1" nodes)"
   ok "after a pending switch, the unique answer arrives once and stays once ($TOKEN)"
 
   ask_uniquely
   switch_through_other peer-debug
-  python3 "$ROOT/scripts/drive.py" "$P1" settle >/dev/null
+  show_caller
   pending_unanswered || fail "leaving the peer and switching apps cancelled the request early: $(python3 "$ROOT/scripts/drive.py" "$P1" nodes)"
   ok "a pending request is not cancelled by leaving the peer and switching apps"
   sh "open peer-debug" >/dev/null
@@ -409,6 +416,7 @@ if [[ -n "$PEER" ]]; then
   wait_for "the test app back in front" 20 front "$APP"
   wait_for "one cancelled callback after the pending switch" 20 answered_once "answer: cancelled"
   switch_through_other "$APP"
+  python3 "$ROOT/scripts/drive.py" "$P1" settle >/dev/null
   answered_once "answer: cancelled" || fail "another switch delivered the cancellation again: $(python3 "$ROOT/scripts/drive.py" "$P1" nodes)"
   ok "after a pending switch, cancellation arrives once and stays once"
 
