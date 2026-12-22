@@ -35,10 +35,23 @@ final class NativeWindows {
     return d == null ? null : d.toString();
   }
 
+  /**
+   * Where the shaders ANGLE compiles are kept between launches (native/glcache.m), beside the class cache: the folder
+   * and the app's name in it. "" keeps none: {@code -Dapksim.shaderCache=false}, and a beamed instance, which may not
+   * write where other launches read.
+   */
+  static String shaderCache() {
+    String pkg = System.getProperty("apksim.package"), root = System.getProperty("apksim.cacheRoot");
+    if (pkg == null || root == null || BeamSandbox.ON || "false".equals(System.getProperty("apksim.shaderCache"))) return "";
+    return Storage.absolute(root + "/shaders/" + pkg).toString();
+  }
+
   /** Whether a Bitmap's bytes run B, G, R, A here: the order frames are posted in. */
   static boolean bgra() {
     return NativeBitmaps.bgra();
   }
+
+  private static volatile boolean drawn;
 
   /** One ANativeWindow: a Surface, and the pictures its frames are copied into. */
   static final class Window {
@@ -157,6 +170,10 @@ final class NativeWindows {
     }
     if (input != null) return 0;
     VideoSurfaces.publish(t, b);
+    if (!drawn) {
+      drawn = true;
+      Timing.mark("native-frame");  // a Flutter app's first content: the window's first-frame may come before it
+    }
     return System.getProperty("apksim.instrument") != null ? 0 : 1_000_000_000L / Features.maxFps();
   }
 

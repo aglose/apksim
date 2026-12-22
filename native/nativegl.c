@@ -58,7 +58,7 @@ typedef struct {
 // ---------------------------------------------------------------- Java (dev.apksim.NativeWindows)
 static JavaVM *vm;
 static jclass helper;
-static jmethodID m_dir, m_open, m_size, m_format, m_covers, m_post, m_close, m_bgra, m_surface, m_java_windows, m_display_ended, m_id;
+static jmethodID m_dir, m_open, m_size, m_format, m_covers, m_post, m_close, m_bgra, m_surface, m_java_windows, m_display_ended, m_id, m_shaders;
 
 void nativegl_init(void *jenv) {
   JNIEnv *env = jenv;
@@ -82,6 +82,7 @@ void nativegl_init(void *jenv) {
   m_java_windows = !m_surface ? NULL : (*env)->GetStaticMethodID(env, c, "javaWindows", "(J)Ljava/lang/Object;");
   m_display_ended = !m_java_windows ? NULL : (*env)->GetStaticMethodID(env, c, "displayEnded", "(Ljava/lang/Object;)V");
   m_id = !m_display_ended ? NULL : (*env)->GetStaticMethodID(env, c, "id", "(Ljava/lang/Object;)J");
+  m_shaders = !m_id ? NULL : (*env)->GetStaticMethodID(env, c, "shaderCache", "()Ljava/lang/String;");
   if ((*env)->ExceptionCheck(env)) {
     (*env)->ExceptionDescribe(env);
     return;
@@ -133,20 +134,24 @@ static JNIEnv *env_for_call(void) {
 static char angle_dir[1024];
 static char problem[1500];  // follows "NAME draws with OpenGL ES": the exit line of an app that needs it (ElfLoader.refusal) too
 static pthread_once_t dir_once = PTHREAD_ONCE_INIT;
-static void find_dir(void) {
+// What a method of NativeWindows without arguments answers, in [out]; 0 for null.
+static int java_string(jmethodID method, char *out, size_t size) {
   JNIEnv *env = env_for_call();
-  strlcpy(problem, ", and this Mac has no library for it (ANGLE). To get it, run: apksim gles install", sizeof problem);
-  if (!env) return;
+  if (!env) return 0;
   jthrowable app = hold(env);
-  jstring dir = (*env)->CallStaticObjectMethodA(env, helper, m_dir, NULL);
-  const char *chars = threw(env, "native EGL") || !dir ? NULL : (*env)->GetStringUTFChars(env, dir, NULL);
+  jstring s = (*env)->CallStaticObjectMethodA(env, helper, method, NULL);
+  const char *chars = threw(env, "native EGL") || !s ? NULL : (*env)->GetStringUTFChars(env, s, NULL);
   if (chars) {
-    strlcpy(angle_dir, chars, sizeof angle_dir);
-    if (!chars[0]) strlcpy(problem, ", which --gles off turns off", sizeof problem);
-    (*env)->ReleaseStringUTFChars(env, dir, chars);
+    strlcpy(out, chars, size);
+    (*env)->ReleaseStringUTFChars(env, s, chars);
   }
-  if (dir) (*env)->DeleteLocalRef(env, dir);
+  if (s) (*env)->DeleteLocalRef(env, s);
   let_go(env, app);
+  return chars != NULL;
+}
+static void find_dir(void) {
+  strlcpy(problem, ", and this Mac has no library for it (ANGLE). To get it, run: apksim gles install", sizeof problem);
+  if (java_string(m_dir, angle_dir, sizeof angle_dir) && !angle_dir[0]) strlcpy(problem, ", which --gles off turns off", sizeof problem);
 }
 
 // Asked at the load of a library that imports GL or EGL, before anything is loaded.
@@ -204,6 +209,28 @@ static void first_reason(const char *why, char *out, size_t len) {
   snprintf(out, len, "%.*s", to ? (int)(to - from) : (int)strlen(from), from);
 }
 
+// ANGLE's compiled shaders, kept between launches (glcache.m), set up on a thread of its own: Metal's device takes 50 ms.
+static char shader_cache[1024];  // the folder / the app's name, "" for none
+static pthread_t shader_thread;
+static void *start_shader_cache(void *unused) {
+  (void)unused;
+  pthread_setname_np("apksim-gl-cache");
+  Dl_info self;
+  char path[1100], *name = strrchr(shader_cache, '/');
+  const char *end = dladdr((void *)start_shader_cache, &self) ? strrchr(self.dli_fname, '/') : NULL;
+  snprintf(path, sizeof path, "%.*s/libglcache.dylib", end ? (int)(end - self.dli_fname) : 0, self.dli_fname);
+  void *lib = end && name ? dlopen(path, RTLD_NOW | RTLD_LOCAL) : NULL;
+  void (*start)(const char *, const char *, void *) = lib ? (void (*)(const char *, const char *, void *))dlsym(lib, "glcache_start") : NULL;
+  if (!start) return NULL;
+  *name = 0;
+  start(shader_cache, name + 1, (void *)real.glGetString);
+  return NULL;
+}
+static pthread_once_t shader_once = PTHREAD_ONCE_INIT;
+static void await_shader_cache(void) {
+  if (shader_cache[0]) pthread_join(shader_thread, NULL);
+}
+
 static pthread_once_t load_once = PTHREAD_ONCE_INIT;
 static void load_library(void) {
   if (!nativegl_available()) return;
@@ -240,6 +267,8 @@ static void load_library(void) {
   }
   fprintf(stderr, "[apksim] native EGL: %s\n", angle_dir);
   gles_library(real.GetProcAddress);
+  java_string(m_shaders, shader_cache, sizeof shader_cache);
+  if (shader_cache[0] && pthread_create(&shader_thread, NULL, start_shader_cache, NULL)) shader_cache[0] = 0;
   atomic_store(&loaded, 1);
 }
 
@@ -666,6 +695,7 @@ static EGLint e_get_error(void) {
 // Android has one display. The library's default one on a Mac is desktop OpenGL (rendering.md "GLES"): its Metal one.
 static EGLDisplay e_get_display(void *native) {
   if (native || !nativegl_load()) return NULL;
+  pthread_once(&shader_once, await_shader_cache);  // before ANGLE's display, which compiles shaders of its own
   if (real.GetPlatformDisplayEXT) {
     static const EGLint metal[] = {EGL_PLATFORM_ANGLE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_TYPE_METAL_ANGLE, EGL_NONE};
     EGLDisplay d = LOCKED(real.GetPlatformDisplayEXT(EGL_PLATFORM_ANGLE_ANGLE, NULL, metal));
