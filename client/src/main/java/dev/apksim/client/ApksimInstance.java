@@ -3,11 +3,6 @@ package dev.apksim.client;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
-import java.io.Writer;
-import java.io.OutputStreamWriter;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
@@ -130,7 +125,7 @@ public final class ApksimInstance implements AutoCloseable {
    * run one after another.
    *
    * @throws IOException if the app has ended, with how, or did not answer in time
-   * @throws IllegalArgumentException for a command that answers with a feed ({@code stream}, {@code netwatch} and the
+   * @throws IllegalArgumentException for a command that answers with a feed ({@code stream}, which is {@link #frames()}, {@code netwatch} and the
    *     other {@code ...watch} ones), which one line cannot return
    */
   public String command(String line) throws IOException {
@@ -146,7 +141,7 @@ public final class ApksimInstance implements AutoCloseable {
       // Not dialed once it has ended: another instance may have its port by now.
       if (!process.isAlive()) throw ended(new IOException("the app has ended"));
       try {
-        if (channel == null) channel = new Channel(timeoutMs);
+        if (channel == null) channel = connect(timeoutMs);
         return channel.exchange(line, timeoutMs);
       } catch (IOException e) {
         if (channel != null) channel.close(); // an answer that comes later must not be taken for the next command's
@@ -173,45 +168,10 @@ public final class ApksimInstance implements AutoCloseable {
     }
   }
 
-  /** One authenticated connection to the instance. */
-  private final class Channel implements AutoCloseable {
-    private final Socket socket = new Socket();
-    private final BufferedReader in;
-    private final Writer out;
-
-    Channel(int timeoutMs) throws IOException {
-      try {
-        Integer number = port.getNow(null);
-        if (number == null) throw new IOException("no control port yet");
-        socket.connect(new InetSocketAddress(InetAddress.getLoopbackAddress(), number), timeoutMs);
-        socket.setTcpNoDelay(true);
-        in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
-        out = new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8);
-        String answer = exchange("auth " + token, timeoutMs);
-        if (!answer.equals("ok")) throw new IOException("the instance refused the client's token: " + answer);
-      } catch (IOException e) {
-        close();
-        throw e;
-      }
-    }
-
-    String exchange(String line, int timeoutMs) throws IOException {
-      socket.setSoTimeout(timeoutMs);
-      out.write(line + "\n");
-      out.flush();
-      String answer = in.readLine();
-      if (answer == null) throw new IOException("the control channel closed");
-      return answer;
-    }
-
-    @Override
-    public void close() {
-      try {
-        socket.close();
-      } catch (IOException e) {
-        // Nothing is left to say on it.
-      }
-    }
+  private Channel connect(int timeoutMs) throws IOException {
+    Integer number = port.getNow(null);
+    if (number == null) throw new IOException("no control port yet");
+    return new Channel(number, token, timeoutMs);
   }
 
   /** The screen as a PNG. {@code settle} first for one that has come to rest. */
@@ -224,6 +184,41 @@ public final class ApksimInstance implements AutoCloseable {
     } finally {
       Files.deleteIfExists(file);
     }
+  }
+
+  /** The screen as it changes, as JPEGs of quality 80 without the system bars. */
+  public ApksimFrames frames() throws IOException {
+    return frames(80, false);
+  }
+
+  /**
+   * The screen as it changes.
+   *
+   * @param quality the JPEGs', 10 to 100; the last one asked for is every open stream's
+   * @param bars draws the status and navigation bars into the frames, as apksim's own window does; while such a stream
+   *     is open the navigation bar's buttons take touches. Every open stream then shows them.
+   * @throws IOException if the instance has ended or did not answer in time
+   */
+  public ApksimFrames frames(int quality, boolean bars) throws IOException {
+    int timeoutMs = (int) Math.min(Integer.MAX_VALUE, commandTimeout.toMillis());
+    if (!process.isAlive()) throw ended(new IOException("the app has ended"));
+    Channel stream = null;
+    try {
+      stream = connect(timeoutMs); // its own: commands go on beside it
+      String answer = stream.exchange("stream " + quality + (bars ? " bars" : ""), timeoutMs);
+      if (!answer.equals("ok stream")) throw new IOException("stream: " + answer);
+    } catch (IOException e) {
+      if (stream != null) stream.close();
+      throw e instanceof SocketTimeoutException && !exit.isDone() ? e : ended(e);
+    }
+    return new ApksimFrames(stream, () -> {
+      try {
+        // The connection closes a moment before the process is gone.
+        return "the app has ended (" + exit.get(5, TimeUnit.SECONDS) + ")";
+      } catch (InterruptedException | java.util.concurrent.ExecutionException | TimeoutException e) {
+        return "the frame stream ended";
+      }
+    });
   }
 
   /** Completes when the app ends, by itself or not. Cancelling or completing the returned future changes nothing. */
@@ -251,7 +246,7 @@ public final class ApksimInstance implements AutoCloseable {
     if (process.isAlive()) {
       if (port.isDone()) {
         // A connection of its own: the open one may wait for an answer that never comes.
-        try (Channel own = new Channel(idle ? 5000 : 2000)) {
+        try (Channel own = connect(idle ? 5000 : 2000)) {
           own.exchange("quit", idle ? 5000 : 2000);
         } catch (IOException e) {
           // It ended first, or hangs: waited for and killed below.

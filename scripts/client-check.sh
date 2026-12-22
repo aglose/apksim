@@ -1,7 +1,7 @@
 #!/bin/bash
 # The JVM client (client/, scripts/build-client.sh) as another project would use it: scripts/client-check/ClientCheck.java
 # compiled and run with only apksim-launcher.jar on its class path, against a real launcher.
-# Usage: scripts/client-check.sh [LAUNCHER [APK]]   (default: this checkout's, and testapks/library-fixture)
+# Usage: scripts/client-check.sh [LAUNCHER [APK]]   (default: this checkout's, and testapks/gaps-fixture, which can be turned)
 #        scripts/client-check.sh --image IMAGE      the launcher in the Linux image, on the image's JRE (ci-smoke's app leg)
 #        scripts/client-check.sh --no-launch        only what needs no app: it compiles, and launchers that cannot start one
 #                                                   (the CI quick check: that job has the jars, not the native runtime)
@@ -9,19 +9,22 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "$ROOT/scripts/jdk.sh"
-APK="$ROOT/testapks/library-fixture/library-fixture.apk"
+APK="$ROOT/testapks/gaps-fixture/gaps-fixture-quiet.apk"
 "$ROOT/scripts/build-client.sh"
 JAR="$ROOT/work/dist/apksim-launcher.jar"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 "$JDK/bin/javac" --release 17 -cp "$JAR" -d "$TMP" "$ROOT/scripts/client-check/ClientCheck.java"
+# The example in docs/jvm-client.md. It needs a screen, so it is only compiled.
+mkdir "$TMP/example"
+"$JDK/bin/javac" --release 17 -cp "$JAR" -d "$TMP/example" "$ROOT/client/examples/LiveView.java"
 if [[ "${1:-}" == --image ]]; then
   # Copied, for a Docker whose VM shares only some folders. --init reaps what the launcher leaves, as an init does.
   IMAGE="${2:?usage: client-check.sh --image IMAGE}"
   cp "$JAR" "$APK" "$TMP/"
   chmod -R a+rX "$TMP"
   CID="$(docker create --init --entrypoint java "$IMAGE" -cp /client-check/apksim-launcher.jar:/client-check ClientCheck \
-    /opt/apksim/apksim /client-check/library-fixture.apk)"
+    /opt/apksim/apksim /client-check/gaps-fixture-quiet.apk)"
   trap 'docker rm -f "$CID" >/dev/null; rm -rf "$TMP"' EXIT
   docker cp -q "$TMP" "$CID:/client-check"
   docker start -a "$CID"

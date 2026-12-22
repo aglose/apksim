@@ -1,4 +1,6 @@
 import dev.apksim.client.ApksimExit;
+import dev.apksim.client.ApksimFrame;
+import dev.apksim.client.ApksimFrames;
 import dev.apksim.client.ApksimInstance;
 import dev.apksim.client.ApksimLaunch;
 import java.io.BufferedReader;
@@ -12,6 +14,8 @@ import java.net.Socket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -55,7 +59,10 @@ public class ClientCheck {
       System.out.println(left.pid());
       System.exit(0);
     }
-    if (args.length > 0) launches(Path.of(args[0]), Path.of(args[1]));
+    if (args.length > 0) {
+      launches(Path.of(args[0]), Path.of(args[1]));
+      frames(Path.of(args[0]), Path.of(args[1]));
+    }
     badLaunchers();
     badApps();
     check("no launch is left running", ProcessHandle.current().descendants().noneMatch(ProcessHandle::isAlive),
@@ -154,6 +161,130 @@ public class ClientCheck {
     } catch (IllegalArgumentException e) {
       check("refuses a command timeout under 1 ms", true, e);
     }
+  }
+
+  /** The next frame that {@code wanted} holds for, or null when none comes in 10 s. */
+  private static ApksimFrame until(ApksimFrames frames, java.util.function.Predicate<ApksimFrame> wanted) throws Exception {
+    long deadline = System.nanoTime() + 10_000_000_000L;
+    while (System.nanoTime() < deadline) {
+      ApksimFrame frame = frames.next(Duration.ofSeconds(1));
+      if (frame != null && wanted.test(frame)) return frame;
+    }
+    return null;
+  }
+
+  /** The app's threads for frame streams: Linux only, else none are seen. */
+  private static List<String> streamThreads(ApksimInstance app) throws IOException {
+    List<String> names = new java.util.ArrayList<>();
+    Path tasks = Path.of("/proc/" + app.pid() + "/task");
+    if (!Files.isDirectory(tasks)) return names;
+    try (var all = Files.newDirectoryStream(tasks)) {
+      for (Path task : all) {
+        try {
+          String name = Files.readString(task.resolve("comm")).trim();
+          if (name.startsWith("apksim-frame")) names.add(name);
+        } catch (IOException e) {
+          // It ended meanwhile.
+        }
+      }
+    }
+    return names;
+  }
+
+  private static boolean black(ApksimFrame frame) throws IOException {
+    var image = ImageIO.read(new ByteArrayInputStream(frame.jpeg()));
+    return Arrays.stream(image.getRGB(0, 0, image.getWidth(), image.getHeight(), null, 0, image.getWidth()))
+        .allMatch(p -> (p & 0xFFFFFF) == 0);
+  }
+
+  /** What a viewer does: watches the screen while something else drives the app. A turn of the display changes it. */
+  private static void frames(Path launcher, Path apk) throws Exception {
+    ApksimInstance app = ApksimLaunch.of(launcher, apk).options("--headless", "--device", "tablet").start();
+    ApksimFrames last;
+    try (app) {
+      app.command("settle");
+      var shot = ImageIO.read(new ByteArrayInputStream(app.screenshot()));
+      int w = shot.getWidth(), h = shot.getHeight();
+      check("no stream, no thread for one", streamThreads(app).isEmpty(), streamThreads(app));
+      ApksimFrames frames = app.frames();
+      ApksimFrame first = frames.next(Duration.ofSeconds(10));
+      check("a still screen is sent at once", first != null && first.number() == 1, first);
+      var image = ImageIO.read(new ByteArrayInputStream(first.jpeg()));
+      check("a frame is a JPEG of the whole screen", image.getWidth() == w && image.getHeight() == h
+          && first.width() == w && first.height() == h && first.deviceWidth() == w && first.deviceHeight() == h, first);
+      Duration age = Duration.between(first.presented(), Instant.now());
+      check("a frame says when it was presented", !age.isNegative() && age.toSeconds() < 10, age);
+      while (frames.next(Duration.ofSeconds(1)) != null) { } // the redraw that a new stream asks for
+      check("a screen that stays the same sends nothing", frames.next(Duration.ofMillis(300)) == null, "a frame");
+      frames.viewport(w / 2, h / 2);
+      ApksimFrame half = until(frames, f -> f.width() < w);
+      check("a small viewport gets small frames that say the display's size", half != null
+          && Math.abs(half.width() - w / 2) < 2 && half.deviceWidth() == w && half.deviceHeight() == h, half);
+      frames.viewport(0, 0);
+      check("and full ones again", until(frames, f -> f.width() == w) != null, "no frame");
+
+      try (ApksimFrames second = app.frames(50, true)) {
+        app.command("rotate right");
+        check("a change is seen", until(frames, f -> f.deviceWidth() == h && f.deviceHeight() == w) != null, "no frame");
+        check("and by a second stream", until(second, f -> f.deviceWidth() == h && f.deviceHeight() == w) != null, "no frame");
+      }
+      while (frames.next(Duration.ofSeconds(1)) != null) { } // the bars go with the second stream
+      app.command("rotate left");
+      ApksimFrame turned = until(frames, f -> f.deviceWidth() == w);
+      app.command("settle");
+      app.command("rotate right");
+      app.command("settle");
+      app.command("rotate left");
+      app.command("settle");
+      app.command("rotate right");
+      app.command("settle");
+      Thread.sleep(500);
+      ApksimFrame late = frames.next(Duration.ZERO);
+      check("a slow reader gets the newest, and can tell it missed some", late != null && late.deviceWidth() == h
+          && turned != null && late.number() > turned.number() + 1 && frames.next(Duration.ZERO) == null, late);
+
+      ApksimFrames other = app.frames();
+      CompletableFuture<String> waiting = CompletableFuture.supplyAsync(() -> {
+        try {
+          return failure(() -> { while (true) other.next(Duration.ofSeconds(20)); });
+        } catch (Exception e) {
+          return e.toString();
+        }
+      });
+      Thread.sleep(300);
+      other.close();
+      String closed = waiting.get(5, TimeUnit.SECONDS);
+      check("closing a stream ends a wait on it", closed.equals("the frame stream is closed"), closed);
+      check("and leaves the app running", app.command("ping").equals("pong"), app.onExit());
+
+      check("an open stream has its threads", !Files.isDirectory(Path.of("/proc")) || !streamThreads(app).isEmpty(), "none");
+      frames.close();
+      for (int i = 0; i < 50 && !streamThreads(app).isEmpty(); i++) Thread.sleep(100);
+      check("the last stream closed, its threads are gone", streamThreads(app).isEmpty(), streamThreads(app));
+      app.command("rotate left");
+      app.command("settle");
+      last = app.frames();
+      ApksimFrame reopened = last.next(Duration.ofSeconds(10));
+      check("a stream opened after all were closed starts with the screen as it is now",
+          reopened != null && reopened.deviceWidth() == w && reopened.deviceHeight() == h, reopened);
+      while (last.next(Duration.ofSeconds(1)) != null) { }
+      app.command("home");
+      ApksimFrame home = last.next(Duration.ofSeconds(10));
+      check("an open stream shows the home screen when the app goes to the background", home != null
+          && !Arrays.equals(home.jpeg(), reopened.jpeg()) && !black(home), home);
+      last.close();
+      Thread.sleep(4000); // past the idle trim, which drops the app's last picture
+      app.command("settle");
+      last = app.frames();
+      ApksimFrame behind = last.next(Duration.ofSeconds(10));
+      check("and with the home screen while the app is in the background", behind != null && behind.deviceWidth() == w
+          && !Arrays.equals(behind.jpeg(), reopened.jpeg()) && !black(behind), behind);
+    }
+    ApksimFrames open = last;
+    String ended = failure(() -> { while (true) open.next(Duration.ofSeconds(10)); });
+    check("a stream ends with the app and says how", ended.startsWith("the app has ended (exit 0"), ended);
+    String after = failure(app::frames);
+    check("a stream asked for after the end says the same", after.startsWith("the app has ended (exit 0"), after);
   }
 
   private static void launches(Path launcher, Path apk) throws Exception {
