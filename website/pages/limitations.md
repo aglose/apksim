@@ -23,7 +23,7 @@ This page is about apksim, the open-source project at [github.com/aglose/apksim]
 
 | Area | How apksim handles it |
 |---|---|
-| **Android framework & UI** | Real AOSP Android 17 (API 37), Skia, HWUI, and SQLite. |
+| **Android framework & UI** | Real AOSP Android 17 (API 37), Skia, HWUI, and SQLite. In running apps, hardware-accelerated windows receive one-shot `registerFrameCommitCallback` callbacks when a frame reaches the image reader. Instrumentation-only draws do not deliver them. |
 | **Thread stack traces** | Direct calls to `Thread.getStackTrace()` on the current thread include Android's native `VMStack` frame, so logging libraries can locate their callers at the expected stack depth. |
 | **Text selection** | You can select and edit text. The floating magnifying lens stays hidden. |
 | **Google Play Services** | Not present. Apps that require Play Services at launch must guard or mock those calls. A source checkout has two experimental stand-ins, off by default and not in releases: `--experimental-gms-location` answers `getLastLocation()`, and `--experimental-gms-wearable` answers connected nodes and messages once `Application.onCreate` has returned, but not in `--instrument` runs. |

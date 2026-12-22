@@ -4,6 +4,16 @@ Agent reference notes, moved out of AGENTS.md so they are read only when needed.
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
 ## Code notes
+- The host draws into its own surface. ViewRootImpl never gets a valid surface on which to
+  submit its frame commit callbacks. Before drawing, take the one-shot lists from visible
+  hardware roots on the main thread. A pending callback forces a raster even in lazy mode.
+  The raster thread posts the batch to the front of the main queue on acquiring an image,
+  keeping the batch across a skipped frame. `scripts/frame-order-check.sh` taps Commit on
+  `apksim://frame-order`. A callback registers a second one and invalidates the view.
+  The probe sees draw, commit, draw, next. Late registers in a message after the traversal
+  recorded a draw. Collecting at submission acknowledged that earlier draw. Collecting before
+  each window's dispatchOnDraw gives draw, message, draw, commit. Instrumentation-only draws
+  do not use this path.
 - `HwRenderer`: Android's real HWUI pipeline (CPU Skia). A window ViewRootImpl did not make hardware accelerated
   (no FLAG_HARDWARE_ACCELERATED: every window of an app targeting API 13 or lower, `android:hardwareAccelerated="false"`)
   has no ThreadedRenderer, so `updateDisplayListIfDirty` records nothing for it and it drew blank; `displayList`

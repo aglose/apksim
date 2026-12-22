@@ -10,9 +10,11 @@ import android.media.Image;
 import android.media.ImageReader;
 import android.util.DisplayMetrics;
 import android.view.View;
+import android.view.ViewTreeObserver;
 import android.view.WindowManager;
 import com.android.internal.R;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
@@ -54,6 +56,10 @@ final class HwRenderer {
   private final Object frameLock = new Object();
   private final AtomicBoolean syncSignalled = new AtomicBoolean();
   private Image current;
+  // Main thread until go.release(), then the raster thread until idle.release().
+  private volatile ArrayList<Runnable> inFlightCommits;
+  private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+
   private boolean renderThreadBoosted;
   private volatile boolean closed;
   private volatile boolean surfaceTrimmed;
@@ -93,6 +99,11 @@ final class HwRenderer {
       long t1 = System.nanoTime();
       Image next = reader.acquireNextImage();
       if (next != null) {
+        var commits = inFlightCommits;
+        if (commits != null) {
+          inFlightCommits = null;
+          main.postAtFrontOfQueue(() -> commits.forEach(Runnable::run));
+        }
         SimWindow.present(next.getPlanes()[0].getBuffer());
         if (FrameStream.active()) FrameStream.frame(next.getPlanes()[0].getBuffer(), next.getWidth(), next.getHeight());
         if (SharedSurface.active()) SharedSurface.frame(next.getPlanes()[0].getBuffer(), next.getWidth(), next.getHeight());
@@ -236,8 +247,56 @@ final class HwRenderer {
     return node;
   }
 
+  private static final java.lang.reflect.Method CAPTURE_COMMITS = captureMethod();
+
+  private static java.lang.reflect.Method captureMethod() {
+    try {
+      var method = ViewTreeObserver.class.getDeclaredMethod("captureFrameCommitCallbacks");
+      method.setAccessible(true);
+      return method;
+    } catch (ReflectiveOperationException e) {
+      throw new ExceptionInInitializerError(e);
+    }
+  }
+
+  // ViewRootImpl has no valid surface here. Take the one-shot list before dispatchOnDraw, while
+  // recording this window. A message after its traversal can already be preparing the next frame.
+  private final java.util.Map<View, ArrayList<Runnable>> recordedCommits = new java.util.IdentityHashMap<>();
+
+  @SuppressWarnings("unchecked")
+  void captureCommits(View root) {
+    if (!root.isHardwareAccelerated()) return;
+    try {
+      var callbacks = (ArrayList<Runnable>) CAPTURE_COMMITS.invoke(root.getViewTreeObserver());
+      if (callbacks == null || callbacks.isEmpty()) return;
+      var previous = recordedCommits.putIfAbsent(root, callbacks);
+      if (previous != null) previous.addAll(callbacks);
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  ArrayList<Runnable> takeCommits(List<View> roots) {
+    if (recordedCommits.isEmpty()) return null;
+    ArrayList<Runnable> result = null;
+    for (View root : roots) {
+      if (!drawn(root)) continue;
+      var callbacks = recordedCommits.remove(root);
+      if (callbacks == null) continue;
+      if (result == null) result = callbacks;
+      else result.addAll(callbacks);
+    }
+    recordedCommits.clear();
+    return result;
+  }
+
+  // A skipped raster can leave an earlier batch waiting even when no window registered a new one.
+  boolean hasPendingCommits() {
+    return inFlightCommits != null;
+  }
+
   /** Records the windows bottom-to-top and starts rasterizing them; returns once HWUI has synced. */
-  void draw(List<View> roots, Placer placer) {
+  void draw(List<View> roots, Placer placer, ArrayList<Runnable> commits) {
     boolean tracing = dev.apksim.trace.PerfettoTracer.enabled;
     if (tracing) dev.apksim.trace.PerfettoTracer.beginSection("gfx", "HwRenderer.draw");
     try {
@@ -275,6 +334,9 @@ final class HwRenderer {
     long t1 = System.nanoTime();
     // Recording may overlap the previous frame's raster, but HWUI takes one frame at a time.
     idle.acquireUninterruptibly();
+    // A skipped frame produced no image. Keep its callbacks until the next actual submission.
+    if (inFlightCommits == null) inFlightCommits = commits;
+    else if (commits != null) inFlightCommits.addAll(commits);
     if (reader == null) {
       reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2);
       surface = reader.getSurface();
