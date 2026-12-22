@@ -465,6 +465,90 @@ static const char *check_variadics(const char *dir) {
   return "ok";
 }
 
+// The scanf family stores through as many pointers as the format has. A UUID parser's has 17: apksim passed 12 on, and
+// the rest was stored through whatever was on the stack.
+#define UUID "00112233-4455-6677-8899-aabbccddeeff"
+#define UUID_FORMAT(x, n) x x x x "-" x x "-" x x "-" x x "-" x x x x x x n
+#define UUID_POINTERS(u, n) &u[0], &u[1], &u[2], &u[3], &u[4], &u[5], &u[6], &u[7], &u[8], &u[9], &u[10], &u[11], &u[12], &u[13], &u[14], &u[15], &n
+static int call_vsscanf(const char *s, const char *f, ...) {
+  va_list v;
+  va_start(v, f);
+  int r = vsscanf(s, f, v);
+  va_end(v);
+  return r;
+}
+static int call_vfscanf(FILE *in, const char *f, ...) {
+  va_list v;
+  va_start(v, f);
+  int r = vfscanf(in, f, v);
+  va_end(v);
+  return r;
+}
+static int call_vswscanf(const wchar_t *s, const wchar_t *f, ...) {
+  va_list v;
+  va_start(v, f);
+  int r = vswscanf(s, f, v);
+  va_end(v);
+  return r;
+}
+static int call_vfwscanf(FILE *in, const wchar_t *f, ...) {
+  va_list v;
+  va_start(v, f);
+  int r = vfwscanf(in, f, v);
+  va_end(v);
+  return r;
+}
+static const char *check_scans(const char *dir) {
+  char path[512];
+  snprintf(path, sizeof path, "%s/libcfixture-uuid.txt", dir);
+  FILE *f = fopen(path, "w+e");
+  if (!f) FAIL("fopen: errno %d", errno);
+  if (fputs(UUID, f) < 0) FAIL("fputs: errno %d", errno);
+  static const char *const names[] = {"sscanf", "vsscanf", "fscanf", "vfscanf", "swscanf", "vswscanf", "fwscanf", "vfwscanf"};
+  for (int i = 0; i < 8; i++) {
+    unsigned char u[17];
+    memset(u, 0xee, sizeof u);
+    int n = -1, r = -1;
+    if (i == 6 && !(f = freopen(path, "re", f))) FAIL("freopen: errno %d", errno);  // a stream is of bytes or of wide characters
+    rewind(f);
+    static const char format[] = UUID_FORMAT("%2hhx", "%n");
+    static const wchar_t wide[] = UUID_FORMAT(L"%2hhx", L"%n");
+    switch (i) {
+      case 0: r = sscanf(UUID, format, UUID_POINTERS(u, n)); break;
+      case 1: r = call_vsscanf(UUID, format, UUID_POINTERS(u, n)); break;
+      case 2: r = fscanf(f, format, UUID_POINTERS(u, n)); break;
+      case 3: r = call_vfscanf(f, format, UUID_POINTERS(u, n)); break;
+      case 4: r = swscanf(L"" UUID, wide, UUID_POINTERS(u, n)); break;
+      case 5: r = call_vswscanf(L"" UUID, wide, UUID_POINTERS(u, n)); break;
+      case 6: r = fwscanf(f, wide, UUID_POINTERS(u, n)); break;
+      case 7: r = call_vfwscanf(f, wide, UUID_POINTERS(u, n)); break;
+    }
+    if (r != 16 || n != 36) FAIL("%s of a UUID gave %d and %d characters", names[i], r, n);
+    for (int k = 0; k < 16; k++) if (u[k] != k * 0x11) FAIL("%s of a UUID: byte %d is %02x", names[i], k, u[k]);
+    if (u[16] != 0xee) FAIL("%s of a UUID wrote past it", names[i]);
+  }
+  fclose(f);
+  unlink(path);
+  // What takes a pointer and what takes none: %*, %%, and sets with a ] or a %d of their own. The last one's is on the
+  // stack, so one too many or too few before it is another's.
+  int a = 0, b = 0, c = 0, d = 0, e = 0, last = 0, end = 0;
+  char set[8] = "", not[8] = "", s[8] = "";
+  int r = sscanf("1 2 3% ]%d zy] 4 5 word 6 7", "%d %*d %d%% %[]%d] %[^]]] %*[0-9] %d %*s %d %d%n%s", &a, &b, set, not, &c, &d, &e, &end, s);
+  if (r != 7 || a != 1 || b != 3 || strcmp(set, "]%d") || strcmp(not, "zy") || c != 5 || d != 6 || e != 7 || end != 27 || s[0]) FAIL("sscanf with %%*, %%%% and sets gave %d: %d %d \"%s\" \"%s\" %d %d %d, %d characters", r, a, b, set, not, c, d, e, end);
+  // More than any list written out: 40 numbers and the count.
+  int many[41];
+  memset(many, 0, sizeof many);
+#define TEN "%d%d%d%d%d%d%d%d%d%d"
+#define AT(i) &many[i], &many[i + 1], &many[i + 2], &many[i + 3], &many[i + 4], &many[i + 5], &many[i + 6], &many[i + 7], &many[i + 8], &many[i + 9]
+  r = sscanf(" 1 2 3 4 5 6 7 8 9 10 1 2 3 4 5 6 7 8 9 10 1 2 3 4 5 6 7 8 9 10 1 2 3 4 5 6 7 8 9 10", TEN TEN TEN TEN "%n", AT(0), AT(10), AT(20), AT(30), &last);
+  if (r != 40 || last != 84) FAIL("sscanf of 40 numbers gave %d, %d characters", r, last);
+  for (int i = 0; i < 41; i++) if (many[i] != (i < 40 ? i % 10 + 1 : 0)) FAIL("sscanf of 40 numbers: number %d is %d", i, many[i]);
+  // Fewer than the format has: only those are stored.
+  a = b = -1;
+  if (sscanf("8 x", "%d %d", &a, &b) != 1 || a != 8 || b != -1 || sscanf("", "%d", &a) != EOF) FAIL("sscanf of a short text gave %d and %d", a, b);
+  return "ok";
+}
+
 // Characters past ASCII through %ls and %lc: Android's locale is always UTF-8.
 static const char *check_wide_text(void) {
   wchar_t w[16], word[16];
@@ -808,6 +892,7 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_checkLibc(JNI
                   : !strcmp(name, "files")        ? check_files(dir)
                   : !strcmp(name, "signals")      ? check_signals()
                   : !strcmp(name, "variadics")    ? check_variadics(dir)
+                  : !strcmp(name, "scans")        ? check_scans(dir)
                   : !strcmp(name, "wideText")     ? check_wide_text()
                   : !strcmp(name, "numbers")      ? check_numbers()
                   : !strcmp(name, "locale")       ? check_locale()

@@ -404,7 +404,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   buffers), else it would be libSystem's, which reads its arguments from the stack. `scripts/native-census.py`
   (CI quick check) fails when one that `scripts/ndk-variadics.tsv` names is `host-same` on the Mac; `clone`, `error` and
   `error_at_line` are `missing`, macOS has none. Wide formats go through UTF-8 (`a_format`'s `wide`), strings are formatted by apksim (`%ls` by the host's locale
-  ended in a negative length, `%.*s` read up to the NUL), and `fprintf` has no 4 KB limit any more. `ptrace` is 0 for PTRACE_TRACEME (macOS's 0 is PT_TRACE_ME, which
+  ended in a negative length, `%.*s` read up to the NUL), and `fprintf` has no 4 KB limit any more. The scanf family passes on as many pointers as the
+  format has (`scan_pointers`; `libcfixture.c` `scans`): a UUID parser's 17 were cut to 12, and `vfscanf` stored the rest wherever the stack said. macOS's scanf ends at
+  `%m` and `%b`, storing nothing, and reads only the `0` of a `0b` number for `%i`; Android's reads all three. `ptrace` is 0 for PTRACE_TRACEME (macOS's 0 is PT_TRACE_ME, which
   stops the process at signals) and EPERM otherwise; on Linux PTRACE_TRACEME is 0 too, in the app's process only (the
   launcher would be its tracer and the first signal would stop it), and the rest is the kernel's. `%ls` of other than ASCII on Linux is glibc's, by the process's locale.
 - The processors' files (issue 1045, Mac only): ONNX Runtime 1.22 ended the process as its library loaded. Its static
