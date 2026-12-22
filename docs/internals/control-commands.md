@@ -280,7 +280,7 @@ and the framework scroll factors across device switches in `ci-smoke.sh`.
 ambient mode through `com.google.android.wearable.compat.WearableActivityController`, apksim's stand-in for the watch's shared
 library, which androidx.wear.ambient finds; never entered unless asked). `--device watch|watch-small|watch-large`: round
 (qualifier `round`), UI_MODE_TYPE_WATCH, `android.hardware.type.watch`, no bars; `FrameStream.roundMask` clears the corners of
-streamed frames. Not done: a round mask in the Mac window, tiles and complications, a Wear test app.
+streamed frames and default `shot` / first-frame `--shot` captures (unless `shot --raw`). Not done: a round mask in the Mac window, tiles and complications, a Wear test app.
 `bars [status on|off|toggle] [nav gesture|buttons|off|toggle]` (`SystemBars`; `buttons`: three-button navigation, a
 48 dp bar as a Pixel's, which Robolectric's THREE_BUTTON_NAVIGATION would make 56 dp on any display taller than 600 dp,
 so apksim gives SystemUi a behaviour of its own (a proxy: bottom, or the side of a phone turned sideways), and

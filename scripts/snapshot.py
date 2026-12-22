@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Screenshot (golden) tests for an APK: every screen in every combination of a device matrix, against goldens.
 
-Usage: snapshot.py SPEC.json [--apk APK] [--update] [-j N] [--out DIR] [--screens a,b] [--goldens DIR]
+Usage: snapshot.py SPEC.json [--apk APK] [--update] [--raw] [-j N] [--out DIR] [--screens a,b] [--goldens DIR]
                    [-- APKSIM_OPTION...]
 
 SPEC.json names the screens (a deep link and/or control commands each), the matrix (device, appearance, locale,
@@ -9,7 +9,7 @@ fontscale) and the golden folder; paths in it are relative to the spec's own fol
 and what makes captures deterministic. Starts N headless instances (`apksim --headless --snapshot --fresh`), each
 taking every Nth combination: it applies the combination with configuration changes, then for each screen sets the
 clock, restarts the app's activity (`restart URL`: no state from the screen before), runs the steps, waits for the UI
-to settle (`settle`) and takes `shot`. Each capture is compared with GOLDENS/<screen>/<combination>.png (the
+to settle (`settle`) and takes `shot` (or `shot --raw` when `--raw` or the spec/screen's `"raw": true` is set). Each capture is compared with GOLDENS/<screen>/<combination>.png (the
 instance's `diff`, so no imaging library is needed here).
 
 Writes OUT/report.html (golden, capture and a difference map side by side), OUT/results.json, and OUT/actual,
@@ -46,7 +46,7 @@ def fail(msg, code=2):
 
 
 def parse_args(argv):
-    opts = {"update": False, "jobs": None, "out": None, "screens": None, "apk": None, "goldens": None, "apksim": []}
+    opts = {"update": False, "raw": False, "jobs": None, "out": None, "screens": None, "apk": None, "goldens": None, "apksim": []}
     if "--" in argv:
         i = argv.index("--")
         argv, opts["apksim"] = argv[:i], argv[i + 1:]
@@ -55,6 +55,8 @@ def parse_args(argv):
     for a in it:
         if a == "--update":
             opts["update"] = True
+        elif a == "--raw":
+            opts["raw"] = True
         elif a == "-j":
             try:
                 opts["jobs"] = int(next(it, ""))
@@ -321,7 +323,8 @@ class Worker:
                     settled = reply
                 elif not explicit[i + 1]:
                     settled = self.expect("settle")
-            self.expect(f"shot {staged}")
+            use_raw = ctx["raw"] or bool(screen.get("raw", ctx["spec"].get("raw", False)))
+            self.expect(f"shot --raw {staged}" if use_raw else f"shot {staged}")
             shutil.move(staged, actual)
         except StepFailed as e:
             return capture_result(screen, combo, "error", str(e), actual=None)
@@ -513,7 +516,7 @@ def main():
             print(f"{mark:>8}  {r['screen']:<16} {r['combo']:<32} {r.get('detail', '')}", flush=True)
 
     ctx = {"spec": spec, "apk": apk, "goldens": goldens, "screens": screens, "out": out, "update": opts["update"],
-           "apksim": opts["apksim"], "record": record}
+           "raw": opts["raw"], "apksim": opts["apksim"], "record": record}
     # Each instance takes a run of combinations in matrix order (device outermost), so it changes devices seldom.
     workers = [Worker(i, combos[len(combos) * i // jobs:len(combos) * (i + 1) // jobs], ctx) for i in range(jobs)]
     total = sum(len(applicable(screens, c)) for c in combos)

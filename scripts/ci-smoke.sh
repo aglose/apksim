@@ -87,6 +87,9 @@ app_first_checks() {
   elif grep -q "Mapped static  *region #0" "$OUT/first.log"; then echo "startup cache: mapped at its requested address"
   else echo "startup cache: not mapped"; fi
   test -s "$OUT/first.png" || { echo "no screenshot after the first frame" >&2; exit 1; }
+  docker run --rm --platform "$PLATFORM" -v "$OUT:/work" "$IMAGE" --device watch --exit-after-first-frame --shot watch-first.png app.apk \
+    > "$OUT/watch-first.log" 2>&1 || { cat "$OUT/watch-first.log"; exit 1; }
+  python3 "$ROOT/scripts/watch-round-check.py" "$OUT/watch-first.png"
   # An app's own copy of a library the runtime uses (Guava) is the one its code gets, in the image's relocated class path
   # too (testapks/library-fixture; a hidden Joiner throws NoSuchMethodError before the first frame).
   cp "$ROOT/testapks/library-fixture/library-fixture.apk" "$OUT/"

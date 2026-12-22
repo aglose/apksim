@@ -108,7 +108,7 @@ takes it away. `skin NAME` for a skin with another device switches to that devic
   `getRoundedCorner()` and in every window's `WindowInsets` (`getDisplayCutout()`, `getRoundedCorner()`, and
   `getInsets(Type.displayCutout())`, from insets sources as a device's window manager adds them). They follow the
   rotation. With no skin the app sees none, as before. `insets` shows them as the app's windows have them.
-- **Screenshots.** `shot FILE` is still the app's pixels alone. `shot --skin FILE` (File > Save Screen with Skin,
+- **Screenshots.** `shot FILE` is still the app's pixels alone (clipped to a circle on round watches unless `--raw` is passed). `shot --skin FILE` (File > Save Screen with Skin,
   Cmd+Opt+S) is the screen in the frame, at the frame's size scaled to the display, transparent outside the device.
 - **Headless and Linux** there is no window, but the device, what the app is told and `shot --skin` are the same.
 - **`--device-kind KIND`** (phone, foldable, tablet, desktop, tv, watch) gives a launch that cannot read the skin store
