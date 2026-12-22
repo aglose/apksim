@@ -478,7 +478,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   all give the same answer, and nothing has to be handed over when the native library loads. The rules are ashmem's driver's:
   `setProt` only takes away (EINVAL for giving back), a map that asks for more than is left is EPERM and one longer than the
   region EINVAL, maps made before keep what they had, and `mprotect` cannot give a later map what the region lost (EACCES;
-  on Linux only for writing to a shared map: the kernel allows it for a private one, and PROT_EXEC for any, where a device does not).
+  on Linux only for writing to a shared map: the kernel allows it for a private one, and PROT_EXEC for any, where a device does not). A region mapped by Java's `Os.mmap` (`OsMemory`) is refused as above when the map asks
+  for more than is left, but native `mprotect` can still make a read-only map of it writable, also after the region lost PROT_WRITE.
   - `mmap` asks `sharedmem_limit` for every map of a descriptor (one `fstat`; none for anonymous memory). On Linux `mmap`
     was the host's own and is a shim now. What a later `mprotect` may do: on the Mac the map's maximum protection
     (`mach_vm_protect`), on Linux a map of a region that lost PROT_WRITE is made from a descriptor open for reading only.
