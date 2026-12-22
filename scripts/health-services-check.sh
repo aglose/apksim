@@ -86,6 +86,26 @@ if [[ -n "$samples" ]]; then
   drive 'settle 5000 300' 'swipe 100 227 400 227' 'settle 5000 300' 'tap-text End'
   shows 'Workout complete' 1.2 bpm
   stop
+  # In the background: a listener service of the app is told the heart rate, and goals for the day.
+  launch PassiveData "$samples/PassiveDataCompose/app/build/outputs/apk/debug/app-debug.apk" --permissions grant
+  shows 'Last measurement'
+  drive 'tap-text Heart rate' 'wait 1000' 'sensor heart-rate 91'
+  shows 91
+  drive 'sensor heart-rate 117'
+  shows 117
+  drive 'tap-text Heart rate' 'wait 1000' 'sensor heart-rate 64'
+  never 'text="64"'
+  stop
+
+  launch PassiveGoals "$samples/PassiveGoalsCompose/app/build/outputs/apk/debug/app-debug.apk" --permissions grant
+  shows 'Keep going!' 'Waiting!'
+  drive 'tap-text Goals' 'wait 1000' 'sensor steps +9000' 'whs floors 2'
+  never 'Great!'
+  shows 'Waiting!'
+  drive 'sensor steps +1000' 'whs floors 1'
+  shows 'Great!'
+  never 'Waiting!'
+  stop
   echo "health-services-check: Google's samples passed"
   exit 0
 fi
@@ -159,7 +179,6 @@ drive 'tap-text End'
 shows 'state ENDED 4' 'steps 110 of 110'
 drive 'sensor steps +9'
 never 'steps 119'
-drive 'whs distance 5' | grep -q 'error: no exercise is active' || fail "whs distance without an exercise did not say so"
 stop
 
 # the launch's steps, back after a reset, are not walked
@@ -172,5 +191,41 @@ shows 'steps 7 of 7'
 # while the device is a phone nothing counts, and as a watch again it does
 drive 'device phone' 'sensor steps +9' 'device watch' 'sensor steps +1'
 shows 'of 8'
+stop
+
+# PassiveMonitoringClient: a callback, and a service of the app with a goal for the day
+launch passive "$apk" --activity .PassiveActivity
+shows 'can 9 types, goals 4'
+drive 'tap-text Listen'
+shows 'callback SecurityException Missing permissions: android.permission.health.READ_HEART_RATE'
+for p in health.READ_HEART_RATE ACTIVITY_RECOGNITION; do drive "permission grant android.permission.$p"; done
+drive 'tap-text Unknown'
+shows 'callback HealthServicesException VO2 Max is not supported on this device'
+drive 'clock 2027-03-01T10:00:00Z' 'sensor heart-rate 71' 'tap-text Listen'
+shows 'callback registered' 'heart 71'
+drive 'sensor steps +300' 'whs distance 250' 'sensor heart-rate 74'
+shows 'steps +300' 'walked 250 m today' 'heart 74'
+drive 'tap-text Serve'
+shows 'said Serve ok' 'service 300 steps today'
+drive 'sensor steps +650'
+shows 'steps +650' 'service 950 steps today'
+never 'goal 1'
+drive 'sensor steps +50'
+shows 'service 1000 steps today' 'goal 1: Daily Steps 1000'
+drive 'sensor steps +500' 'tap-text Flush'
+shows 'service 1500 steps today' 'said Flush ok'
+never 'goal 2'
+drive 'clock 2027-03-02T08:00:00Z' 'sensor steps +400' 'whs distance 10'  # the next day starts from nothing
+shows 'service 400 steps today' 'walked 10 m today'
+drive 'sensor steps +700'
+shows 'goal 2: Daily Steps 1000'
+drive 'tap-text Clear'
+shows 'said Clear ok'
+drive 'sensor steps +5'
+shows 'steps +5' 'service 1100 steps today'
+drive 'tap-text Quiet'
+shows 'said Quiet ok'
+drive 'sensor steps +6'
+never 'steps +6'
 stop
 echo "health-services-check: passed"

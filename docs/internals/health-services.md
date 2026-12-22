@@ -11,10 +11,10 @@ its capabilities first stays on a blank screen. On a watch device apksim provide
   health-services-client 1.0.0 and 1.1.0 and are the same in both.
 - **Values** are the device's own: the heart rate and steps from `Sensors` (`sensor heart-rate 72`, `sensor steps +60`
   reach a `SensorManager` listener and Health Services alike) and fixes from `LocationSim` (`location run`). What no sensor
-  gives, a command does: `whs distance METRES` and `whs calories KCAL` add to what there was (an error while no exercise is
-  active). `whs` alone prints the exercise.
+  gives, a command does: `whs distance METRES`, `whs calories KCAL` and `whs floors N` add to what there was. `whs` alone prints the exercise
+  and the day's totals (`Today`), which start again at midnight by the app's clock (`clock`, `timezone`).
   A test run reaches both with `executeShellCommand("apksim whs distance 100")`.
-- **Permissions.** Steps, distance and calories need `ACTIVITY_RECOGNITION`, a location or GPS `ACCESS_FINE_LOCATION`. A heart rate needs `BODY_SENSORS`, or `READ_HEART_RATE` for an app targeting 36 or later. Without it
+- **Permissions.** Steps, distance, calories and floors need `ACTIVITY_RECOGNITION`, a location or GPS `ACCESS_FINE_LOCATION`. A heart rate needs `BODY_SENSORS`, or `READ_HEART_RATE` for an app targeting 36 or later. Without it
   the registration fails with a `SecurityException`, which the client makes of any failure that starts with
   "Missing permissions".
 - **Between tests** `SimRunner.resetState` drops the registrations but keeps the Binders: the client is a static of the
@@ -50,6 +50,22 @@ the active duration. Anything else is refused, as Health Services rejects what i
 Google's ExerciseSample binds its workout service and starts it, so it needs the two to be one instance
 (`BoundServices.start`).
 
+## PassiveMonitoringClient (`PassiveService`)
+
+Data types are the heart rate, and steps, distance, calories and floors, each as an amount and as the day's total; goals
+are for the day's totals. User activity and health events are not in the capabilities, and asking for one fails.
+
+- **Two registrations**, a callback and a `PassiveListenerService` of the app, each with its own config. Setting one
+  again replaces it. The service is bound at its first event and stays bound until the registration ends. It is called on
+  a thread of its own (`apksim-whs-binder`), as on a watch, where that is a binder thread and not the main one.
+- **Events** go out as things happen, to the service too, where a watch batches its data. `flushAsync` so has nothing to
+  send. A new registration first hears the current heart rate, the day's totals that are not zero and goals already reached.
+- **Goals** are reached once a day each, and again the next day. Registering again starts over: a goal the day has already
+  reached is told once more. What a watch does then was not checked.
+- **Distance** between location fixes counts for the day only while an exercise measures it; otherwise give it with
+  `whs distance`.
+- `getApiVersion` answers 4, the least the client registers a listener with.
+
 ## Checks
 
 `scripts/health-services-check.sh APK OUT [IMAGE]` drives `testapks/wearapp` (client 1.1.0, target 36) and reads what the
@@ -60,6 +76,7 @@ at commit 32035271.
 
 ## Not done
 
-- PassiveMonitoringClient: binding it fails, as binding a service that is not installed does.
+- Passive monitoring: user activity (asleep, exercising), health events, a registration kept after the app's process ends,
+  `onPermissionLost`.
 - Exercises: auto-pause, other apps' exercises, elevation, speed, pace, floors and the sport-specific types, ending one
   after five minutes without a listener, keeping one over a process restart.

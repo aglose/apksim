@@ -63,7 +63,9 @@ same names, with each phone's punch-hole camera reported to the app as its displ
 - **Ambient mode:** `ambient on|off` (`ambient on burnin lowbit` for a display that asks for burn-in protection or low-bit drawing) enters it through a stand-in `com.google.android.wearable` library and Wear Compose's `rememberAmbientModeManager()`.
 - **Health Services:** `MeasureClient` works, and measures the heart rate that `sensor heart-rate 72` sets
     (`off`: no reading). `ExerciseClient` tracks a workout with steps from `sensor steps +N`, distance from `location run` or
-    `whs distance METRES`, and calories from `whs calories KCAL`; `whs` prints it. `PassiveMonitoringClient` is not there yet.
+    `whs distance METRES`, and calories from `whs calories KCAL`; `whs` prints it.
+    `PassiveMonitoringClient` tells a callback or a listener service the same values, floors (`whs floors N`), the day's
+    totals and daily goals; it has no sleep or exercise state and no health events.
 - **Tiles** (from a source checkout, after `scripts/build-tile-host.sh`): `tile list` names the app's tiles and `tile show COMPONENT` draws one as a watch does. Taps, screenshots and `nodes` work on it, and an activity it opens goes above it. `tile` says whether it is shown or why not, `tile refresh` asks for it again, `tile remove` takes it away as the user can. Start with `--no-activity` to run the tile alone.
 - **Shape:** On round watches, `shot watch.png` and first-frame `--shot watch.png` save a PNG with transparent
     corners, using the same circle as `serve`. Use `shot --raw watch.png` to keep the full rectangular frame

@@ -45,6 +45,11 @@ final class HealthData {
   static final Type STEPS = new Type("Steps", INTERVAL, LONG);
   static final Type DISTANCE = new Type("Distance", INTERVAL, DOUBLE);
   static final Type CALORIES = new Type("Calories", INTERVAL, DOUBLE);
+  static final Type FLOORS = new Type("Floors", INTERVAL, DOUBLE);
+  static final Type STEPS_DAILY = new Type("Daily Steps", INTERVAL, LONG);
+  static final Type DISTANCE_DAILY = new Type("Daily Distance", INTERVAL, DOUBLE);
+  static final Type CALORIES_DAILY = new Type("Daily Calories", INTERVAL, DOUBLE);
+  static final Type FLOORS_DAILY = new Type("Daily Floors", INTERVAL, DOUBLE);
   /** For goals only, in seconds: an app reads the duration from the update itself. */
   static final Type ACTIVE_DURATION = new Type("Active Exercise Duration", INTERVAL, LONG);
 
