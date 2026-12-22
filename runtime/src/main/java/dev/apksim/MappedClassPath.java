@@ -992,7 +992,7 @@ final class MappedClassPath {
     int pct = s.indexOf('%');
     if (pct < 0) return s;
     int n = s.length();
-    byte[] out = new byte[n];
+    byte[] out = new byte[n * 3]; // a char is 3 bytes at most in UTF-8
     int o = 0;
     for (int i = 0; i < n; ) {
       char c = s.charAt(i);
@@ -1010,7 +1010,6 @@ final class MappedClassPath {
         i++;
       } else {
         byte[] u = String.valueOf(c).getBytes(StandardCharsets.UTF_8);
-        if (o + u.length > out.length) out = Arrays.copyOf(out, Math.max(out.length * 2, o + u.length));
         System.arraycopy(u, 0, out, o, u.length);
         o += u.length;
         i++;
