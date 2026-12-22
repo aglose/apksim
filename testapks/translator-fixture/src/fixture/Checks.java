@@ -21,9 +21,13 @@ public final class Checks {
       SystemClock.reads = 0;
       expect(out, "timer via React Native clock", 123_000_000L, JavaTimerManager.createTimer(false));
       expect(out, "timer with inlined clock", 123_000_000L, JavaTimerManager.createTimer(true));
-      expect(out, "timer uptime reads", 2, SystemClock.reads);
+      expect(out, "relocated timer wrapper", 123_000_000L, fixture.react.modules.core.JavaTimerManager.createTimer(false));
+      expect(out, "relocated inlined timer", 123_000_000L, fixture.react.modules.core.JavaTimerManager.createTimer(true));
+      expect(out, "timer uptime reads", 4, SystemClock.reads);
       SystemClock.reads = 0;
       JavaTimerManager.poll();
+      fixture.react.modules.core.JavaTimerManager.poll();
+      fixture.react.modules.core.JavaTimerManager.createTimer();  // another namespace's clock
       createTimer();
       expect(out, "other methods and other owners keep host time", 0, SystemClock.reads);
     } catch (RuntimeException | LinkageError e) {

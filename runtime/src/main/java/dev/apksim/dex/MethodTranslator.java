@@ -3545,9 +3545,12 @@ final class MethodTranslator implements Opcodes {
       // React Native compares timer deadlines to Choreographer frame times, which use simulated uptime.
       // R8 can inline the static clock wrapper. Keep other nanoTime reads on host time: a polling loop
       // on the main thread cannot advance the simulated clock.
+      // Apps can ship multiple React Native copies. Match the wrapper in the caller's own namespace.
       if ("nanoTime".equals(name) && "()J".equals(d) && "createTimer".equals(methodName)
-          && "com/facebook/react/modules/core/JavaTimerManager".equals(owner)
-          && ("java/lang/System".equals(ownerName) || "com/facebook/react/common/SystemClock".equals(ownerName))) {
+          && owner.endsWith("/react/modules/core/JavaTimerManager")
+          && ("java/lang/System".equals(ownerName)
+              || ownerName.equals(owner.substring(0, owner.length() - "/modules/core/JavaTimerManager".length())
+                  + "/common/SystemClock"))) {
         mv.visitMethodInsn(INVOKESTATIC, "android/os/SystemClock", "uptimeNanos", d, false);
         mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/FrameTimerClock", "startNanos", "(J)J", false);
         return true;

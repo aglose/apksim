@@ -247,8 +247,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   the amount Host can catch up. Before polling, Host adds the requested idle sleep to the 50 ms
   allowance. The next frame anchor resets it. Instrumentation has no Host anchor and keeps its existing clock.
   `scripts/worker-timer-check.sh` exercises both call sites during one main-thread turn.
-  The match needs the timer class and method names. The D8 and R8 fixtures count both clock reads and check
-  that a different caller or method still uses host time. In React Native 0.86.3, repeating timers reschedule
+  The match follows a relocated `react/modules/core/JavaTimerManager` and its own `react/common/SystemClock`.
+  In a video player, a relocated copy scheduled a 295 ms tap timer six days ahead of the frame clock. With both on uptime,
+  tapping the video paused it, resumed it and paused it again. The D8 and R8 fixtures count both clock reads
+  and check that a different caller, method or wrapper namespace still uses host time.
+  In React Native 0.86.3, repeating timers reschedule
   from the frame itself and idle callbacks already use Android uptime. To check the full path, use the
   [Expo example in #1055](https://github.com/aglose/apksim/issues/1055) and verify the rendered text contains
   `setTimeout-0`, `setTimeout-200`, `setTimeout-3000` and `requestAnimationFrame` after the first frame.
