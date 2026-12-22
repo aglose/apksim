@@ -1042,8 +1042,7 @@ final class DeviceControls {
   }
 
   /**
-   * The app's own launcher icon, from its resources: Robolectric's PackageManager answers getApplicationIcon with the
-   * framework's default icon for every app, so the shell's home screen showed the same robot for all of them.
+   * The app's own launcher icon, from its resources, in its theme (which PackageManager.getApplicationIcon does not use).
    */
   private Drawable launcherIcon() {
     android.content.pm.ApplicationInfo info = app.getApplicationInfo();
