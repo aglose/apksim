@@ -179,6 +179,7 @@ only the 6-arg `WorkSource` overload), enforcing the AOSP null checks and forwar
 `apksim://composeapp/trips?overlay=1` adds an empty, non-focusable overlay window after the activity's window (issue 123); `?overlay=full` adds a full-screen `FLAG_NOT_TOUCHABLE` one (issue 323: a window flagged so takes no touch or wheel, inside it or not, as InputDispatcher decides; `ci-smoke.sh` taps through it);
 `scripts/overlay-input-check.py PORT` types into the Trip note field under it over `--control` and expects "ab", so typing
 that reaches the wrong window fails it (`keyTarget` in `Host`: keys go to the topmost shown, sized, focusable window).
+It also opens a detail under a full overlay and checks that Back and the Back gesture close it.
 `apksim://frame-order` (`FrameOrderActivity`) shows whether a frame's drawing comes before the messages posted while the
 frame ran (issue 1079), for a Compose text set in one step and for a View, and that a view which asks for its next
 draw from `onDraw` is drawn once a frame; `?move=1` moves a view in a message posted by its frame, for the frame then shown, and `?move=layer` makes a Compose layer again there (`scripts/frame-order-check.sh PORT`, in `ci-smoke.sh`; host.md `Host.recordIfRunning`).

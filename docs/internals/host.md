@@ -75,6 +75,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   and finishing the top of a recreated stack left nothing on screen. In test runs a finish only brings activities
   up (a test may have launched several side by side), and UiDevice rotation restores each activity's own state
   (Robolectric's instrumentation recreates ActivityScenario's activities itself on `setQualifiers`).
+- Both plain Back and gesture preview use `keyTarget` before querying a window's back dispatcher. The last root
+  can be a hidden, empty or non-focusable overlay with a callback of its own. Sending Back there could leave
+  the activity below resumed. A visible, sized, focusable dialog still takes priority over the activity.
+  `scripts/overlay-input-check.py` opens a detail under a full overlay and closes it by both routes.
 - `Host.recordIfRunning` (issue 1079): a window's display list is recorded at the end of its traversal, where
   ViewRootImpl draws it (`ShadowSimViewRootImpl.draw`), so its views' draw code runs inside the Choreographer's frame. On a device
   the whole frame (callbacks, measure, layout, draw) is one message of the main looper, before any the frame posted. The

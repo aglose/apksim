@@ -4,6 +4,7 @@
 Usage: overlay-input-check.py PORT [APK-NAME]
 Drives a running instance of the test app over its --control port: opens Trips with the overlay
 (apksim://composeapp/trips?overlay=1), taps the Trip note field, types 'abc' and presses DEL. The field must read 'ab'.
+Also open a detail under a full-size non-focusable overlay and check both Back paths.
 Start the instance with --soft-keyboard off or on; the field is at the device coordinates of a 822x1782 phone.
 Exit 0 when it passes, 1 otherwise.
 """
@@ -51,8 +52,30 @@ def main():
     text = field_text(send(sock, "nodes"))
     print("field text:", repr(text))
     ok = text == "ab"
-    print("PASS" if ok else "FAIL: typed text did not reach the focused field under the overlay")
-    return 0 if ok else 1
+    if not ok:
+        print("FAIL: typed text did not reach the focused field under the overlay")
+        return 1
+    send(sock, "open apksim://composeapp/home?overlay=full")
+    time.sleep(1.5)
+    if "FrameLayout@" not in send(sock, "windows"):
+        sys.exit("FAIL: no overlay")
+    for gesture in (False, True):
+        send(sock, "tap 718 870")  # Open Item 1
+        time.sleep(0.7)
+        if 'text="Lisbon"' not in send(sock, "nodes"):
+            sys.exit("FAIL: detail did not open")
+        if gesture:
+            target = send(sock, "backgesture start 5 900 left")
+            if "target=app" not in target:
+                sys.exit("FAIL: wrong gesture target: " + target)
+            send(sock, "backgesture commit")
+        else:
+            send(sock, "back")
+        time.sleep(0.7)
+        if 'desc="Open Item 1"' not in send(sock, "nodes"):
+            sys.exit("FAIL: Back did not close detail under the overlay")
+    print("PASS")
+    return 0
 
 
 if __name__ == "__main__":

@@ -2065,12 +2065,7 @@ public class Host {
 
   /** Apps with predictive back never see the key: ViewRootImpl hands it to their top callback. */
   private boolean dispatchPredictiveBack() {
-    List<View> roots = rootViews();
-    if (roots.isEmpty()) return false;
-    ViewRootImpl root = roots.get(roots.size() - 1).getViewRootImpl();
-    if (root == null) return false;
-    Object dispatcher = root.getOnBackInvokedDispatcher();
-    OnBackInvokedCallback top = ReflectionHelpers.callInstanceMethod(dispatcher, "getTopCallback");
+    OnBackInvokedCallback top = topBackCallback();
     if (top == null) return false;
     top.onBackInvoked();
     return true;
@@ -2241,14 +2236,8 @@ public class Host {
 
   /** Whether the top window that takes Back is the activity's own (a dialog over it takes Back first). */
   private boolean isActivityWindowOnTop(Activity act) {
-    List<View> roots = rootViews();
-    for (int i = roots.size() - 1; i >= 0; i--) {
-      View r = roots.get(i);
-      if (r.getVisibility() != View.VISIBLE) continue;
-      if (r.getLayoutParams() instanceof WindowManager.LayoutParams lp && (lp.flags & WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0) continue;
-      return r == act.getWindow().getDecorView();
-    }
-    return true;
+    View target = keyTarget(rootViews());
+    return target == null || target == act.getWindow().getDecorView();
   }
 
   /** androidx's BackEventCompat(touchX, touchY, progress, swipeEdge), from the app's class loader. */
@@ -2264,9 +2253,10 @@ public class Host {
 
   /** The callback Back goes to now: the top window's dispatcher's top callback. */
   private OnBackInvokedCallback topBackCallback() {
-    List<View> roots = rootViews();
-    if (roots.isEmpty()) return null;
-    ViewRootImpl root = roots.get(roots.size() - 1).getViewRootImpl();
+    // A toast can have a back dispatcher even though it cannot receive keys.
+    View target = keyTarget(rootViews());
+    if (target == null) return null;
+    ViewRootImpl root = target.getViewRootImpl();
     if (root == null) return null;
     return ReflectionHelpers.callInstanceMethod(root.getOnBackInvokedDispatcher(), "getTopCallback");
   }
