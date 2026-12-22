@@ -234,6 +234,15 @@ def native(z, entries, abi, add):
     return rows
 
 
+def has_native_activity(tags):
+    """Whether a parsed manifest declares the framework's NativeActivity."""
+    return any(
+        tag in ("activity", "activity-alias")
+        and attrs.get("name") == "android.app.NativeActivity"
+        for tag, attrs in tags
+    )
+
+
 def scan(path, abi=ABI):
     findings = []
 
@@ -252,12 +261,20 @@ def scan(path, abi=ABI):
         info = audit.manifest_info(manifest)
         if not isinstance(info["package"], str) or not info["package"]:
             raise ValueError("missing manifest package")
-        for tag, attrs in audit.parse_axml(manifest):
+        tags = list(audit.parse_axml(manifest))
+        for tag, attrs in tags:
             if ((tag == "manifest" and attrs.get("split")) or tag == "uses-split" or
                     (tag in ("manifest", "application") and (attrs.get("isSplitRequired") or attrs.get("requiredSplitTypes"))) or
                     (tag == "meta-data" and attrs.get("name") == "com.android.vending.splits.required" and attrs.get("value"))):
                 add(2, "splits", "Split package. Launch the complete .apks archive or folder of APKs.")
                 break
+        if has_native_activity(tags):
+            add(
+                2,
+                "native-activity",
+                "android.app.NativeActivity is not implemented: NativeActivity.loadNativeCode/"
+                "getDlError are unshadowed, so the native library cannot load.",
+            )
         ignored = declared(manifest)
         if ignored:
             add(1, "manifest", f"apksim ignores what the manifest declares: {ignored}.")

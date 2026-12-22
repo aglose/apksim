@@ -106,6 +106,10 @@ Libraries must match the host CPU (`arm64-v8a` on Apple Silicon & arm64 Linux; `
 **Partial bionic &amp; native stubs**
 
 `libjnigraphics` (`AndroidBitmap_*`) works (no hardware bitmaps), and so do libandroid's asset calls (`AAssetManager_*`, `AAsset_*`), which read the APK's assets. Test runs and `--gles on` use real offscreen GLES when available. Native code can then call OpenGL ES 2 and 3 in a context made current through Java EGL. Without it, native GL calls do nothing: they report no extensions, and a labelled ES version. Native EGL (a library that makes its own context) and OpenSL ES remain unsupported. On macOS, `APKSIM_AAUDIO=1` enables muted AAudio PCM callback output on the default device. It also reports SDK 37 to native property queries. AAudio recording and blocking writes remain unsupported. Java `AudioTrack` plays audio. A native function apksim does not implement logs its name when called and fails as that function does (`NULL`, 0, an error number or -1). `dlopen` returns `NULL` for system libraries apksim has nothing of (Vulkan, AAudio by default, OpenSL ES, NNAPI, `libmediandk`, `libcamera2ndk`), so an app that probes for one takes its other path. The same holds for functions macOS or Linux has under an Android name but with another behaviour, `ANativeWindow_fromSurface` among them: they fail instead of crashing the app. The line apksim prints as a library loads names them, and `--jvm -Dapksim.nativeFallthrough=true` binds them to the Mac's or Linux's own again (for one release: say what broke in an issue). Signal handlers a native library installs never run.
+
+**NativeActivity**
+
+An `android.app.NativeActivity` launcher is not supported: its `loadNativeCode` and `getDlError` framework natives are unshadowed, so the APK's native library cannot load. `apksim compat` reports it as a likely blocker.
 </div>
 <div class="sim-card" markdown>
 <div class="sim-card-label">Rendering &amp; test threading</div>

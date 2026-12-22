@@ -62,6 +62,15 @@ def check_dex():
         assert defaults == ({"android.graphics.Movie.duration()I"} if result else set()), defaults
 
 
+def check_native_activity():
+    assert compat["has_native_activity"]([("activity", {"name": "android.app.NativeActivity"})])
+    assert compat["has_native_activity"]([("activity-alias", {"name": "android.app.NativeActivity"})])
+    assert not compat["has_native_activity"]([
+        ("activity", {"name": "com.example.Main"}),
+        ("activity", {"name": "NativeActivity"}),
+    ])
+
+
 def check_imports():
     symbols = {"eglInitialize", "glBindBuffer", "slCreateEngine", "SL_IID_PLAY", "__unknown_bionic"}
     libs = {"client": ([], symbols | {"optional", "provided", "shim", "glGetString"}, [], {"optional"}),
@@ -150,6 +159,7 @@ if __name__ == "__main__":
     apk = Path(sys.argv[1]).resolve()
     check_app(json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else compat["scan"](apk))
     check_dex()
+    check_native_activity()
     check_imports()
     with tempfile.TemporaryDirectory() as tmp:
         check_inputs(apk, Path(tmp), Path(sys.argv[3]).absolute() if len(sys.argv) > 3 else ROOT / "apksim")
