@@ -14,8 +14,36 @@
 # called through AIDL, its app started in the background, and its death seen by the test app (phase 4). Mac only (shared
 # IOSurfaces).
 # Needs scripts/build.sh and scripts/build-native.sh. Usage: scripts/multiapp-check.sh [APK] [OUT] [PEER_APK]
+# scripts/multiapp-check.sh --parse-check   (Linux or Mac: the nodes parsers below, against representative dumps)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+
+# nodes dumps quote each label: text="token: ask-1-123" role="text". The token stops before that closing quote.
+parse_peer_token() { sed -n 's/.*token: \([^" |]*\).*/\1/p' | head -1; }
+# Exact count: callbacks: 10 must not pass as callbacks: 1.
+has_callbacks() { grep -Eq "callbacks: $1([^0-9]|$)"; }
+
+if [[ "${1:-}" == --parse-check ]]; then
+  fail_parse() { echo "multiapp-check: FAIL parse $1" >&2; exit 1; }
+  token_nodes='[10,20,30,40] text="token: ask-1-123" role="text" ; '
+  got="$(printf '%s\n' "$token_nodes" | parse_peer_token)"
+  [[ "$got" == "ask-1-123" ]] || fail_parse "token from $token_nodes was '$got', wanted ask-1-123"
+  none="$(printf '%s\n' '[0,0,1,1] text="token: (none)" role="text" ; ' | parse_peer_token)"
+  [[ "$none" == "(none)" ]] || fail_parse "missing token was '$none', wanted (none)"
+  printf '%s\n' '[0,0,1,1] text="callbacks: 1" role="text" ; ' | has_callbacks 1 \
+    || fail_parse "callbacks: 1 did not match an exact count of 1"
+  if printf '%s\n' '[0,0,1,1] text="callbacks: 10" role="text" ; ' | has_callbacks 1; then
+    fail_parse "callbacks: 10 passed as callbacks: 1"
+  fi
+  if printf '%s\n' '[0,0,1,1] text="callbacks: 20" role="text" ; ' | has_callbacks 2; then
+    fail_parse "callbacks: 20 passed as callbacks: 2"
+  fi
+  printf '%s\n' '[0,0,1,1] text="callbacks: 0" role="text" ; [0,0,1,1] text="answer: asking" role="text" ; ' | has_callbacks 0 \
+    || fail_parse "callbacks: 0 did not match an exact count of 0"
+  echo "multiapp-check: parse ok"
+  exit 0
+fi
+
 APK="${1:-$ROOT/testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk}"
 OUT="${2:-}"; [[ -n "$OUT" ]] || OUT="$(mktemp -d -t multiapp-check)"
 OUT="$(mkdir -p "$OUT" && cd "$OUT" && pwd)"
@@ -309,7 +337,7 @@ if [[ -n "$PEER" ]]; then
   # request left pending while the peer is left and an unrelated app (the second test-app instance) is visited must
   # not arrive early, must arrive once, and must stay once after another switch. Same for cancellation.
   # This is the macOS shell path. scripts/crossapp-check.py covers the same scenarios on the headless protocol path.
-  peer_token() { python3 "$ROOT/scripts/drive.py" "$PP" nodes | sed -n 's/.*token: \([^ |]*\).*/\1/p' | head -1; }
+  peer_token() { python3 "$ROOT/scripts/drive.py" "$PP" nodes | parse_peer_token; }
   ask_uniquely() {
     sh "open $APP" >/dev/null
     wait_for "the test app in front" 20 running "$APP"
@@ -322,12 +350,14 @@ if [[ -n "$PEER" ]]; then
     [[ -n "$TOKEN" && "$TOKEN" != "(none)" ]] || fail "the peer did not show a unique token: $(python3 "$ROOT/scripts/drive.py" "$PP" nodes)"
   }
   pending_unanswered() {
-    python3 "$ROOT/scripts/drive.py" "$P1" nodes | grep -q "callbacks: 0" \
-      && python3 "$ROOT/scripts/drive.py" "$P1" nodes | grep -q "answer: asking"
+    local nodes
+    nodes="$(python3 "$ROOT/scripts/drive.py" "$P1" nodes)"
+    has_callbacks 0 <<<"$nodes" && grep -q "answer: asking" <<<"$nodes"
   }
   answered_once() {
-    python3 "$ROOT/scripts/drive.py" "$P1" nodes | grep -q "callbacks: 1" \
-      && python3 "$ROOT/scripts/drive.py" "$P1" nodes | grep -q "$1"
+    local nodes
+    nodes="$(python3 "$ROOT/scripts/drive.py" "$P1" nodes)"
+    has_callbacks 1 <<<"$nodes" && grep -q "$1" <<<"$nodes"
   }
   switch_through_other() {
     local leave="$1"
