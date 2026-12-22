@@ -328,6 +328,9 @@ class NativeLoaderTest {
 
   @Test fun epollLevelEdgeAndOneShot() = assertEquals("ok", LoaderFixture.check("epoll"))
 
+  // close(-1) and close(AT_FDCWD), which Flutter's file code does, are EBADF and write to no table.
+  @Test fun closeOfANegativeDescriptorWritesNothing() = assertEquals("ok", LoaderFixture.check("closebadfd"))
+
   @Test fun systemPropertiesFindAndReadBack() = assertEquals("ok", LoaderFixture.check("properties"))
 
   // __openat_2, lseek64, malloc_usable_size: bionic names macOS lacks, which Dart's file code calls next.

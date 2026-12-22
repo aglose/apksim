@@ -1336,6 +1336,38 @@ static const char *check_epoll(void) {
   return "ok";
 }
 
+// close of what is not a descriptor (-1, or AT_FDCWD, which Flutter's file code holds as a base folder and closes) is
+// EBADF and touches nothing: the epoll shim keeps a table by descriptor, and once cleared a byte in front of it. Blocks
+// of the table's size, on both sides of it, show such a write.
+static const char *check_close_bad_fd(void) {
+  enum { BLOCKS = 256, SIZE = 512 };
+  unsigned char *near[BLOCKS];
+  int fds[2], ep = -1;
+  if (pipe(fds)) FAIL("pipe: errno %d", errno);
+  for (int i = 0; i < BLOCKS; i++) {
+    if (i == BLOCKS / 2) {
+      ep = epoll_create1(EPOLL_CLOEXEC);
+      struct epoll_event e = {.events = EPOLLIN};
+      if (ep < 0 || epoll_ctl(ep, EPOLL_CTL_ADD, fds[0], &e)) FAIL("epoll: errno %d", errno);
+    }
+    if (!(near[i] = malloc(SIZE))) FAIL("malloc");
+    memset(near[i], 0xee, SIZE);
+  }
+  if (close(AT_FDCWD) != -1 || errno != EBADF) FAIL("close(AT_FDCWD) was not EBADF (errno %d)", errno);
+  int written = 0;
+  for (int fd = -1; fd >= -1024; fd--)
+    if (close(fd) != -1 || errno != EBADF) FAIL("close(%d) was not EBADF (errno %d)", fd, errno);
+  for (int i = 0; i < BLOCKS; i++) {
+    for (int j = 0; j < SIZE; j++) written += near[i][j] != 0xee;
+    free(near[i]);
+  }
+  close(ep);
+  close(fds[0]);
+  close(fds[1]);
+  if (written) FAIL("closing negative descriptors wrote %d bytes of other blocks", written);
+  return "ok";
+}
+
 // libc entry points bionic has and macOS does not, which Dart's file code reaches first: the fortified openat
 // (__openat_2, what openat without a mode compiles to), lseek64 and malloc_usable_size.
 int __openat_2(int, const char *, int);
@@ -1723,6 +1755,7 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_check(JNIEnv 
                   : !strcmp(name, "pipe2")    ? check_pipe2()
                   : !strcmp(name, "eventfd")  ? check_eventfd()
                   : !strcmp(name, "epoll")    ? check_epoll()
+                  : !strcmp(name, "closebadfd") ? check_close_bad_fd()
                   : !strcmp(name, "properties") ? check_properties()
                   : !strcmp(name, "libcNames") ? check_libc_names()
                   : !strcmp(name, "ioctl")    ? check_ioctl()
