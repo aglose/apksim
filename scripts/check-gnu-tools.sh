@@ -10,7 +10,6 @@
 # Usage: scripts/check-gnu-tools.sh             (CI quick check)
 #        scripts/check-gnu-tools.sh --shims DIR  only write the stand-ins into DIR, to put before /usr/bin in PATH
 set -euo pipefail
-cd "$(dirname "$0")/.."
 
 # What GNU coreutils' stat, cp, date, mktemp and base64 do with the options macOS's give another meaning; anything else
 # goes to the system's own tool. Not the GNU programs: none is needed to run this.
@@ -67,12 +66,13 @@ exec /usr/bin/mktemp "$@"
 EOF
   cat > "$1/base64" <<'EOF'
 #!/bin/bash
-for a; do case "$a" in --*) ;; -*D*) echo "base64: invalid option -- 'D'" >&2; exit 1 ;; esac; done
+for a; do case "$a" in --*) ;; -*[Dbo]*) echo "base64: invalid option -- '${a:1}'" >&2; exit 1 ;; esac; done
 exec /usr/bin/base64 "$@"
 EOF
   chmod 755 "$1"/{stat,cp,date,mktemp,base64}
 }
-if [[ "${1:-}" == --shims ]]; then shims "${2:?--shims takes a folder}"; exit 0; fi
+if [[ "${1:-}" == --shims ]]; then shims "${2:?--shims takes a folder}"; exit 0; fi  # DIR as the caller means it: before the cd
+cd "$(dirname "$0")/.."
 
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 fails=0
@@ -81,17 +81,21 @@ bad() { echo "FAIL $1"; fails=1; }
 
 # 1. Each BSD-only form, as an extended regular expression after a tool name that no path precedes.
 W='(^|[^A-Za-z0-9_./$-])'  # not /usr/bin/stat, not a longer name
-O='([[:space:]]+-[A-Za-z]+)*[[:space:]]+-[A-Za-z]*'  # options before, then the letters before the telling one
-Q="[\"'],[[:space:]]*[\"']-[A-Za-z]*"  # the same between the words of a Python or Java list
+A="[[:space:]]+('[^']*'|\"[^\"]*\"|[^][:space:]'\"|;&)-][^][:space:]|;&)]*)"  # an option's value
+O='([[:space:]]+-[A-Za-z0-9]+)*[[:space:]]+-[A-Za-z0-9]*'  # options before, then the letters before the telling one
+V="([[:space:]]+-[A-Za-z0-9]+($A)?)*[[:space:]]+-[A-Za-z0-9]*"  # the same for a tool whose options take values
+# xargs: a word is a value only after an option that takes one, else it is the command, with options of its own.
+X="([[:space:]]+-([^[:space:]]*[EILPRSJns]$A|[^[:space:]]+))*[[:space:]]+-[0oprtx]*"
+Q="[\"'](,[[:space:]]*[\"']-[A-Za-z0-9]+[\"'])*,[[:space:]]*[\"']-[A-Za-z0-9]*"  # O between the words of a Python or Java list
 RULES=(
-  "${W}stat${O}f" "[\"']stat${Q}f"                    # GNU: file system status; a format is -c
+  "${W}stat${V}f" "[\"']stat${Q}f"                    # GNU: file system status; a format is -c
   "${W}cp${O}c" "[\"']cp${Q}c"                        # GNU: refused; a clone is --reflink
   "${W}date${O}[rvj]([[:space:]\"']|[+-]?[0-9])" "[\"']date${Q}[rvj]"  # GNU: -r is a file's time, no -v, no -j
-  "${W}base64${O}D"                                   # GNU: refused; both take -d
-  "${W}mktemp${O}t[[:space:]]+[\"']?[A-Za-z0-9_.-]+([\"')[:space:]]|$)"  # GNU: a template needs its X's
-  "${W}sed${O}i[[:space:]]+(''|\"\")"                 # GNU: the empty suffix is the script
-  "${W}(md5|jot)[[:space:]]+-" "${W}tail${O}r"        # not in coreutils, or refused
-  "${W}ln${O}h" "${W}xargs${O}[JR]" "${W}find[[:space:]]+-[EXdsx]+[[:space:]]"
+  "${W}base64${V}[Dbo]" "[\"']base64${Q}[Dbo]"        # GNU: refused; both take -d, and > for -o
+  "${W}mktemp${V}t[[:space:]]+[\"']?[A-Za-z0-9_.-]+([\"')[:space:]]|$)"  # GNU: a template needs its X's
+  "${W}sed[[:space:]](.*[[:space:]])?-[A-Za-z]*i[[:space:]]+(''|\"\")"  # GNU: the empty suffix is the script
+  "${W}(md5|jot)[[:space:]]+-" "${W}tail${V}r"        # not in coreutils, or refused
+  "${W}ln${O}h" "${W}xargs${X}[JRS]" "${W}find[[:space:]]+(-[HLP]+[[:space:]]+)*-[HLP]*[EXdsx]+[[:space:]]"
 )
 args=(); for r in "${RULES[@]}"; do args+=(-e "$r"); done
 scan() { grep -nE "${args[@]}" "$@" /dev/null | grep -vE '^[^:]*:[0-9]+:[[:space:]]*(#|//|\*)' || true; }
@@ -99,15 +103,31 @@ scan() { grep -nE "${args[@]}" "$@" /dev/null | grep -vE '^[^:]*:[0-9]+:[[:space
 cat > "$T/bsd" <<'EOF'
 n=$(stat -L -f '%i' "$f")
 n=$((n + $(stat -f %z "$f")))
+stat -t '%F %T' -f %Sm f
+List.of("stat", "-L", "-f", "%z", src)
 cp -Rc a b
 subprocess.run(["cp", "-cR", src, dst])
 List.of("cp", "-c", src, dst)
 touch -t "$(date -r "$t" +%H)" f
 date -v-1d
+subprocess.run(["date", "-u", "-r", "0"])
 printf x | base64 -D
+base64 -i f -D
+base64 -i f -o out
+subprocess.run(["base64", "-D", src])
 LOG="$(mktemp -t name)"
 D="$(mktemp -d -t name)"
 sed -i '' s/a/b/ f
+sed -E -e 's/a b/c/' -i "" f
+md5 -q f
+tail -r f
+tail -n 5 -r f
+ln -sfh a b
+find d -print0 | xargs -0 -J % cp % out/
+find d -print0 | xargs -0 -R 3 echo
+find d | xargs -n 1 -P8 -J % cp % out/
+find -E d -regex x
+find -L -E d -regex x
 EOF
 cat > "$T/both" <<'EOF'
 /usr/bin/stat -L -f '%i' "$f"
@@ -120,10 +140,18 @@ date -u +%G
 printf x | base64 -d
 D="$(mktemp -d "${TMPDIR:-/tmp}/name.XXXXXX")"
 sed -i s/a/b/ f
+base64 -i f
+base64 -w0 f > out
+tail -n 5 f
+ln -sfn a b
+find d -print0 | xargs -0 grep -R x
+find d | xargs -n 1 -P8 -I{} cp -R {} out/
+find -L d -type d -exec ls {} +
 EOF
-found="$(scan "$T/bsd" | wc -l | tr -d ' ')"
-if [[ "$found" == "$(wc -l < "$T/bsd" | tr -d ' ')" && -z "$(scan "$T/both")" ]]; then ok "the patterns find BSD-only calls and nothing else"
-else bad "the patterns find $found BSD-only calls of $(wc -l < "$T/bsd" | tr -d ' '), and in portable ones: $(scan "$T/both")"; fi
+missed="$(grep -vE "${args[@]}" "$T/bsd" || true)"
+for r in "${RULES[@]}"; do grep -qE -e "$r" "$T/bsd" || missed+=$'\n'"(no line above for the pattern $r)"; done
+if [[ -z "$missed" && -z "$(scan "$T/both")" ]]; then ok "the patterns find BSD-only calls and nothing else"
+else bad "the patterns miss BSD-only calls: $missed; and find portable ones: $(scan "$T/both")"; fi
 FILES=()
 while IFS= read -r f; do
   case "$f" in
@@ -138,7 +166,9 @@ if [[ -z "$calls" ]]; then ok "no BSD-only call through PATH in ${#FILES[@]} fil
 else bad "BSD-only calls through PATH (name the system's tool, /usr/bin/stat, or use a form GNU's takes too):"; echo "$calls"; fi
 
 # 2. The launcher's own function, over files of a stand-in install.
-shims "$T/gnubin"
+self="$PWD/scripts/check-gnu-tools.sh"
+(cd "$T" && "$self" --shims gnubin)  # a relative DIR is the caller's
+[[ -x "$T/gnubin/stat" ]] || bad "--shims DIR did not write into the caller's folder"
 mkdir -p "$T/root/work/runtime" "$T/state" "$T/odd"
 for f in app.apk test.apk root/work/apksim.jar root/work/runtime/android-all-flat.jar state/app.aot; do echo "$f" > "$T/$f"; done
 {
@@ -163,6 +193,10 @@ printf '#!/bin/bash\nfor i in 1 2 3 4 5; do echo "  File: ../x y"; done\n' > "$T
 sed "s#/usr/bin/stat#stat#" "$T/info.sh" > "$T/info2.sh"; mv "$T/info2.sh" "$T/info.sh"
 got="$(info "$T/odd" "$T/app.apk")"
 if [[ "$got" == "none key= runtime=" ]]; then ok "no key from a stat that answers something else"; else bad "a key from a stat that answers something else: $got"; fi
+# Nor may a line more than was asked for: it would go into the key as a test APK's.
+printf '#!/bin/bash\nfor i in 1 2 3 4; do echo "${i}_2_3"; done; echo "noise: ../x y"\n' > "$T/odd/stat"
+got="$(info "$T/odd" "$T/app.apk")"
+if [[ "$got" == "key=1_2_3 runtime=2_2_3:3_2_3:4_2_3" ]]; then ok "a stat's extra line stays out of the key"; else bad "a stat's extra line in the key: $got"; fi
 
 [[ "$fails" == 0 ]] && echo "gnu tools: ok"
 exit "$fails"

@@ -163,7 +163,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `gnubin`. Fails on a BSD-only call through PATH in any script, workflow or runtime class (`stat -f`, `cp -c`, `date -r`,
   `base64 -D`, `mktemp -t NAME`, `sed -i ''`...: name the system's tool, `/usr/bin/stat`, or use a form both take; by
   pattern, so not a command put together from variables), and runs the launcher's `apk_cds_info` with GNU-style
-  stand-ins and with a `stat` that answers something else. `--shims DIR` writes the stand-ins, with which release.yml's
+  stand-ins and with a `stat` that answers something else or a line too many. A pattern needs a line in the script's own
+  list of BSD-only calls, or the check fails. `--shims DIR` writes the stand-ins, with which release.yml's
   package job trains the installed release and looks for a per-APK cache with a numeric name),
   `check-state-folders.sh` (CI quick check: where an installed release keeps its state, the one-time move out of `~/.apksim` that leaves droidsim's files, `APKSIM_HOME` and a checkout, on stand-in installs in a HOME of its own, a space in the Mac's path included; `--e2e APK` on a Mac also launches the APK from an installed release made of this checkout, cold and with a standby, and crashes it for the hook),
   `skin-check.py` (`apksim skin` against a frame drawn with a known hole), `share-check.py` and `share-swarm.java` (a

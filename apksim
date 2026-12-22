@@ -126,7 +126,7 @@ apk_cds_info() {
   fi
   local f n='^[0-9]+_[0-9]+_[0-9]+$'
   for f in "$s1" "$s2" "$s3" "$s4" ${test:+"$s5"}; do [[ "$f" =~ $n ]] || return 1; done
-  APK_CDS_KEY="$s1${s5:+-$s5}"
+  APK_CDS_KEY="$s1${test:+-$s5}"
   APK_CDS_RT_STAT="$s2:$s3:$s4"
 }
 # Whether a build of APK_CDS_KEY failed with this runtime (ApkAot.markFailed): a first timeout does not count.
