@@ -4,20 +4,24 @@
 // landed on whatever the caller kept next to it. Also the variadic functions (Android passes their arguments in
 // registers, macOS on the stack) and dlopen's failures. A device passes all of it. NativeLoaderTest runs it.
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <jni.h>
+#include <linux/futex.h>
 #include <net/if.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/epoll.h>
+#include <sys/eventfd.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
@@ -25,6 +29,7 @@
 #include <sys/stat.h>
 #include <sys/statfs.h>
 #include <sys/statvfs.h>
+#include <sys/syscall.h>
 #include <sys/time.h>
 #include <sys/timerfd.h>
 #include <sys/uio.h>
@@ -457,6 +462,143 @@ static const char *probe_unimplemented(void) {
   return "none";
 }
 
+// What every app process of a device has in its environment and file system: ANDROID_ROOT, the /proc/self/exe link
+// (the Dart VM lstats and reads it as it starts, and copied -1 bytes when it was not there) and the system's fonts
+// (Skia's Android font manager: /system/etc/fonts.xml, then each file under $ANDROID_ROOT/fonts).
+static const char *check_device_files(void) {
+  const char *root = getenv("ANDROID_ROOT");
+  if (!root || strcmp(root, "/system")) FAIL("ANDROID_ROOT is %s", root ? root : "NULL");
+  struct stat s;
+  if (lstat("/proc/self/exe", &s)) FAIL("lstat(/proc/self/exe): errno %d", errno);
+  if (!S_ISLNK(s.st_mode)) FAIL("/proc/self/exe has mode %o, not a link's", (unsigned)s.st_mode);
+  char exe[256];
+  ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+  if (n <= 0) FAIL("readlink(/proc/self/exe): %zd, errno %d", n, errno);
+  exe[n] = 0;
+  if (strncmp(exe, "/system/bin/app_process", 23)) FAIL("/proc/self/exe is %s", exe);
+  FILE *f = fopen("/system/etc/fonts.xml", "r");
+  if (!f) FAIL("fopen(/system/etc/fonts.xml): errno %d", errno);
+  static char xml[8192];
+  size_t got = fread(xml, 1, sizeof xml - 1, f);
+  fclose(f);
+  xml[got] = 0;
+  if (!strstr(xml, "<familyset")) FAIL("/system/etc/fonts.xml has no <familyset> in its first %zu bytes", got);
+  char path[256];
+  snprintf(path, sizeof path, "%s/fonts/Roboto-Regular.ttf", root);
+  int fd = open(path, O_RDONLY);
+  if (fd < 0) FAIL("open(%s): errno %d", path, errno);
+  unsigned char head[4] = {9, 9, 9, 9};
+  ssize_t r = read(fd, head, sizeof head);
+  close(fd);
+  if (r != 4 || memcmp(head, "\0\1\0\0", 4)) FAIL("%s does not start as a TrueType file (%zd bytes read)", path, r);
+  if (stat(path, &s) || !S_ISREG(s.st_mode) || s.st_size < 1000) FAIL("stat(%s): errno %d, mode %o", path, errno, (unsigned)s.st_mode);
+  DIR *d = opendir("/system/fonts");
+  if (!d) FAIL("opendir(/system/fonts): errno %d", errno);
+  int fonts = 0;
+  for (struct dirent *e; (e = readdir(d));) fonts += strstr(e->d_name, ".ttf") != NULL;
+  closedir(d);
+  if (fonts < 10) FAIL("/system/fonts lists %d .ttf files", fonts);
+  return "ok";
+}
+
+// The calls a Rust async runtime (tokio, through mio) makes as it is built, in its order: the poller, its waker, the
+// signal pipe's two ends and a duplicate of the reading one, each registered edge-triggered. One of them failing is the
+// runtime's creation failing, which an app's Rust library unwraps.
+static const char *check_async_runtime(void) {
+  int ep = epoll_create1(EPOLL_CLOEXEC);
+  if (ep < 0) FAIL("epoll_create1: errno %d", errno);
+  int waker = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+  if (waker < 0) FAIL("eventfd: errno %d", errno);
+  struct epoll_event ev = {.events = EPOLLIN | EPOLLRDHUP | EPOLLET, .data.u64 = 1};
+  if (epoll_ctl(ep, EPOLL_CTL_ADD, waker, &ev)) FAIL("epoll_ctl(waker): errno %d", errno);
+  int pair[2];
+  if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, pair)) FAIL("socketpair: errno %d", errno);
+  int copy = fcntl(pair[0], F_DUPFD_CLOEXEC, 3);
+  if (copy < 0) FAIL("fcntl(F_DUPFD_CLOEXEC): errno %d", errno);
+  // The registry the runtime keeps is a duplicate of the poller's descriptor: the same epoll instance.
+  int registry = fcntl(ep, F_DUPFD_CLOEXEC, 3);
+  if (registry < 0) FAIL("fcntl(epoll, F_DUPFD_CLOEXEC): errno %d", errno);
+  ev.data.u64 = 2;
+  if (epoll_ctl(registry, EPOLL_CTL_ADD, copy, &ev)) FAIL("epoll_ctl(the duplicate, signal pipe): errno %d", errno);
+  if (epoll_ctl(ep, EPOLL_CTL_ADD, copy, &ev) != -1 || errno != EEXIST) FAIL("the duplicate is another epoll: adding twice gave errno %d", errno);
+  struct epoll_event got[4];
+  if (epoll_wait(ep, got, 4, 0) != 0) FAIL("events before anything was written");
+  uint64_t one = 1;
+  if (write(waker, &one, sizeof one) != sizeof one) FAIL("write(waker): errno %d", errno);
+  if (write(pair[1], "x", 1) != 1) FAIL("write(signal pipe): errno %d", errno);
+  int n = epoll_wait(ep, got, 4, 1000), seen = 0;
+  for (int i = 0; i < n; i++) seen |= (int)got[i].data.u64;
+  if (seen != 3) FAIL("epoll_wait: %d events, tokens %d", n, seen);
+  // The duplicate outlives the first descriptor, and a dup's own duplicate is the instance too.
+  close(ep);
+  int third = dup(registry);
+  if (third < 0) FAIL("dup(epoll): errno %d", errno);
+  close(registry);
+  if (write(pair[1], "y", 1) != 1) FAIL("write(signal pipe): errno %d", errno);
+  n = epoll_wait(third, got, 4, 1000);
+  if (n != 1 || got[0].data.u64 != 2) FAIL("epoll_wait on a duplicate: %d events", n);
+  if (epoll_ctl(third, EPOLL_CTL_DEL, copy, NULL)) FAIL("epoll_ctl(DEL) on a duplicate: errno %d", errno);
+  close(copy), close(pair[0]), close(pair[1]), close(waker), close(third);
+  return "ok";
+}
+
+// Rust's thread parking and its mutexes and condition variables (std, parking_lot, so every tokio worker): the futex
+// system call with FUTEX_WAIT_BITSET, whose deadline is absolute on CLOCK_MONOTONIC. Answered with ENOSYS, each parked
+// thread took it for a wake-up and asked again: a core per idle thread.
+static _Atomic uint32_t futex_word;
+static void *futex_waker(void *arg) {
+  (void)arg;
+  usleep(60000);
+  atomic_store(&futex_word, 1);
+  syscall(SYS_futex, &futex_word, FUTEX_WAKE | FUTEX_PRIVATE_FLAG, 1);
+  return NULL;
+}
+static long ms_since(const struct timespec *start) {
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return (now.tv_sec - start->tv_sec) * 1000 + (now.tv_nsec - start->tv_nsec) / 1000000;
+}
+static const char *check_futex(void) {
+  struct timespec start, deadline;
+  clock_gettime(CLOCK_MONOTONIC, &start);
+  deadline = start;
+  deadline.tv_nsec += 80 * 1000000;
+  if (deadline.tv_nsec >= 1000000000) deadline.tv_nsec -= 1000000000, deadline.tv_sec++;
+  atomic_store(&futex_word, 0);
+  long r;
+  do {
+    errno = 0;
+    r = syscall(SYS_futex, &futex_word, FUTEX_WAIT_BITSET | FUTEX_PRIVATE_FLAG, 0, &deadline, NULL, FUTEX_BITSET_MATCH_ANY);
+  } while (r == 0 || (r == -1 && errno == EINTR));  // a wake-up nobody sent is allowed; the deadline stays
+  if (r != -1 || errno != ETIMEDOUT) FAIL("FUTEX_WAIT_BITSET until a deadline: %ld, errno %d", r, errno);
+  long waited = ms_since(&start);
+  if (waited < 70 || waited > 5000) FAIL("FUTEX_WAIT_BITSET until a deadline 80 ms away returned after %ld ms", waited);
+  errno = 0;
+  r = syscall(SYS_futex, &futex_word, FUTEX_WAIT_BITSET | FUTEX_PRIVATE_FLAG, 0, &deadline, NULL, FUTEX_BITSET_MATCH_ANY);
+  if (r != -1 || errno != ETIMEDOUT) FAIL("FUTEX_WAIT_BITSET with a deadline that has passed: %ld, errno %d", r, errno);
+  atomic_store(&futex_word, 5);
+  errno = 0;
+  r = syscall(SYS_futex, &futex_word, FUTEX_WAIT_BITSET | FUTEX_PRIVATE_FLAG, 0, NULL, NULL, FUTEX_BITSET_MATCH_ANY);
+  if (r != -1 || errno != EAGAIN) FAIL("FUTEX_WAIT_BITSET on a word that changed: %ld, errno %d", r, errno);
+  // Parked with no deadline until another thread wakes it: few returns, not one per turn of a spinning loop.
+  atomic_store(&futex_word, 0);
+  clock_gettime(CLOCK_MONOTONIC, &start);
+  pthread_t waker;
+  if (pthread_create(&waker, NULL, futex_waker, NULL)) FAIL("pthread_create failed");
+  int returns = 0;
+  while (atomic_load(&futex_word) == 0) {
+    errno = 0;
+    r = syscall(SYS_futex, &futex_word, FUTEX_WAIT_BITSET | FUTEX_PRIVATE_FLAG, 0, NULL, NULL, FUTEX_BITSET_MATCH_ANY);
+    if (r == -1 && errno != EAGAIN && errno != EINTR) { pthread_join(waker, NULL); FAIL("FUTEX_WAIT_BITSET with no deadline: errno %d", errno); }
+    if (++returns > 1000) { pthread_join(waker, NULL); FAIL("FUTEX_WAIT_BITSET returned %d times before anything woke it", returns); }
+  }
+  pthread_join(waker, NULL);
+  waited = ms_since(&start);
+  if (waited < 50) FAIL("woken after %ld ms by a thread that waits 60", waited);
+  if (syscall(SYS_futex, &futex_word, FUTEX_WAKE_BITSET | FUTEX_PRIVATE_FLAG, 1, NULL, NULL, FUTEX_BITSET_MATCH_ANY) != 0) FAIL("FUTEX_WAKE_BITSET with nobody waiting: errno %d", errno);
+  return "ok";
+}
+
 // hostfixture.c
 const char *check_numbers(void);
 const char *check_locale(void);
@@ -509,6 +651,9 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_checkLibc(JNI
                   : !strcmp(name, "walk")         ? check_walk(dir)
                   : !strcmp(name, "dlopen")       ? check_dlopen(dir)
                   : !strcmp(name, "unimplemented") ? probe_unimplemented()
+                  : !strcmp(name, "deviceFiles")  ? check_device_files()
+                  : !strcmp(name, "asyncRuntime") ? check_async_runtime()
+                  : !strcmp(name, "futex")        ? check_futex()
                                                   : "no such check";
   (*env)->ReleaseStringUTFChars(env, jname, name);
   (*env)->ReleaseStringUTFChars(env, jdir, dir);

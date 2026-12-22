@@ -433,6 +433,18 @@ static int s_log_is_loggable(int priority, const char *tag, int otherwise) {
 }
 static int s_log_is_loggable_len(int priority, const char *tag, size_t n, int otherwise) { return s_log_is_loggable(priority, tag, otherwise); }
 
+// ---------------------------------------------------------------- the environment
+// What init gives every app process, which native code reads with no fallback (Skia's Android font manager opens
+// getenv("ANDROID_ROOT") + "/fonts/" + each file of fonts.xml; DevicePaths maps /system/fonts). The rest is the host's.
+static char *s_getenv(const char *name) {
+  if (name && !strncmp(name, "ANDROID_", 8)) {
+    if (!strcmp(name, "ANDROID_ROOT")) return "/system";
+    if (!strcmp(name, "ANDROID_DATA")) return "/data";
+    if (!strcmp(name, "ANDROID_STORAGE")) return "/storage";
+  }
+  return getenv(name);
+}
+
 typedef struct { const char *name; void *fn; } Entry;
 #define E(a, b) {a, (void *)b}
 void *common_lookup(const char *name) {
@@ -448,6 +460,7 @@ void *common_lookup(const char *name) {
       E("sys_siglist", signal_texts), E("sys_signame", signal_names),
       E("__android_log_is_loggable", s_log_is_loggable), E("__android_log_is_loggable_len", s_log_is_loggable_len),
       E("__android_log_set_minimum_priority", s_log_set_minimum), E("__android_log_get_minimum_priority", s_log_get_minimum),
+      E("getenv", s_getenv),
   };
   for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
     if (!strcmp(table[i].name, name)) return table[i].fn;

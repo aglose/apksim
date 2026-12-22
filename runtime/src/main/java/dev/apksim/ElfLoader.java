@@ -166,6 +166,7 @@ final class ElfLoader {
       throw new UnsatisfiedLinkError("Shared library \"" + name + "\" already opened by ClassLoader " + id(had)
           + "; can't open in ClassLoader " + id(of));
     }
+    DevicePaths.fonts();
     // --move-shared-data, read at each load (a warm launch's properties arrive after the standby booted).
     if (HostOs.MAC) {
       nativeSetMoveSharedData(Boolean.getBoolean("apksim.moveSharedData"));

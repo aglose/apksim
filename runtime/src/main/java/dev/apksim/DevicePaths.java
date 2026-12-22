@@ -151,6 +151,33 @@ public final class DevicePaths {
     return off("file calls on " + ROOT + " did not reach the slot (dyld or ld.so ignored the library?)");
   }
 
+  private static native boolean nativeFonts(String folder);
+
+  private static boolean fontsDone;
+
+  /**
+   * Puts the runtime's fonts where every device has the system's, {@code /system/fonts} and their list
+   * {@code /system/etc/fonts.xml}, for every file call of this process. Skia's Android font manager, in a Flutter
+   * engine, reads the list and then each file under {@code $ANDROID_ROOT/fonts} (bionic_common.c answers that
+   * variable): without them it drew no text. Called once a process, before an app's first native library is loaded
+   * (ElfLoader), so an app without one is left as it was. Nothing is said when the library is not in the process or
+   * {@code -Dapksim.devicePaths=false} turned it off: the paths are then missing, as before.
+   */
+  static synchronized void fonts() {
+    if (fontsDone) return;
+    fontsDone = true;
+    String runtime = System.getProperty("apksim.runtime");
+    if (runtime == null || "false".equals(System.getProperty("apksim.devicePaths"))) return;
+    Path fonts = Path.of(runtime, "fonts").toAbsolutePath();
+    if (!Files.isRegularFile(fonts.resolve("fonts.xml"))) return;
+    try {
+      System.load(HostOs.runtimeLib("libdevicepaths").toString());
+      if (nativePreloaded()) nativeFonts(fonts.toString());
+    } catch (Throwable e) {
+      // no library, or one from before this
+    }
+  }
+
   private static boolean off(String why) {
     System.err.println("[apksim] device paths off: " + why + "; the app sees its external storage at the host folder");
     return false;

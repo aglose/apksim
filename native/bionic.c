@@ -37,6 +37,7 @@ void *net_lookup(const char *name);
 void *aaudio_lookup(const char *name);
 int aaudio_enabled(void);
 void *events_lookup(const char *name);
+int events_duplicated(int fd, int copy);  // bionic_events.c: [copy], a duplicate of [fd] (or -1), is its epoll instance too
 ssize_t events_read(int fd, void *buf, size_t n);
 ssize_t events_write(int fd, const void *buf, size_t n);
 int net_ioctl(int fd, unsigned long req, void *arg);
@@ -1230,7 +1231,7 @@ typedef struct { short l_type, l_whence; int64_t l_start, l_len; int l_pid; } AF
 
 static int s_fcntl(int fd, int cmd, long arg) {
   switch (cmd) {
-    case 0: return fcntl(fd, F_DUPFD, (int)arg);
+    case 0: return events_duplicated(fd, fcntl(fd, F_DUPFD, (int)arg));
     case 1: return fcntl(fd, F_GETFD);
     case 2: return fcntl(fd, F_SETFD, (int)arg);
     case 3: {
@@ -1257,7 +1258,7 @@ static int s_fcntl(int fd, int cmd, long arg) {
       }
       return r;
     }
-    case 1030: return fcntl(fd, F_DUPFD_CLOEXEC, (int)arg);
+    case 1030: return events_duplicated(fd, fcntl(fd, F_DUPFD_CLOEXEC, (int)arg));
     default:
       errno = EINVAL;
       return -1;

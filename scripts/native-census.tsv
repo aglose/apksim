@@ -537,7 +537,7 @@ __p_secstodate	c	missing	missing
 __p_time	c	missing	missing
 __p_type	c	missing	missing
 __p_type_syms	c	missing	missing
-__poll_chk	c	missing	host-same	arm64: declared nowhere; x86_64: declared nowhere	FORTIFY's: glibc has the same arguments
+__poll_chk	c	shim	host-same	arm64: declared nowhere; x86_64: declared nowhere	FORTIFY's: glibc has the same arguments
 __ppoll64_chk	c	missing	missing
 __ppoll_chk	c	missing	host-same	arm64: declared nowhere; x86_64: declared nowhere	FORTIFY's: glibc has the same arguments
 __pread64_chk	c	missing	host-same	arm64: declared nowhere; x86_64: declared nowhere	FORTIFY's: glibc has the same arguments
@@ -897,7 +897,7 @@ dprintf	c	shim	host-same
 drand48	c	host-same	host-same
 drem	m	missing	host-same
 dremf	m	missing	host-same
-dup	c	host-same	host-same
+dup	c	shim	host-same
 dup2	c	shim	shim
 dup3	c	shim	shim
 duplocale	c	host-same	host-same
@@ -1193,7 +1193,7 @@ getdelim	c	shim	shim
 getdomainname	c	host-same	host-same	mac: int (char*, unsigned long) against int (char*, int)	Mac: the length is an int here: the low half of the size_t there
 getegid	c	host-same	host-same
 getentropy	c	host-same	host-same
-getenv	c	host-same	host-same
+getenv	c	shim	shim
 geteuid	c	host-same	host-same
 getgid	c	host-same	host-same
 getgrent	c	host-differs	host-differs		the Mac's or the image's user database (getpwuid, getpwnam, getgrgid and getgrnam are shims)

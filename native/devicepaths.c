@@ -18,7 +18,8 @@
 // the mapping).
 //
 // The same calls serve the files of /proc an app reads about itself ("/proc" below): a Mac has none, and Linux's
-// describe the JVM. And, on a Mac, those under /sys/devices/system/cpu ("The processors" below).
+// describe the JVM. And, on a Mac, those under /sys/devices/system/cpu ("The processors" below), and Android's fonts
+// (/system/fonts and /system/etc/fonts.xml, nativeFonts), which native code reads by path.
 #include <jni.h>
 #include <errno.h>
 #include <limits.h>
@@ -77,6 +78,17 @@ static size_t proc_root_len;
 static char proc_root_real[PATH_MAX];
 static size_t proc_root_real_len;
 
+// The system's fonts, which every device has: /system/fonts and their list, /system/etc/fonts.xml, are the runtime's
+// fonts folder. Native code reads them itself (Skia's Android font manager, in a Flutter engine: the list, then each
+// file). Set at the first native library an app loads (DevicePaths.fonts). Only these exact prefixes, not folded.
+#define FONTS "/system/fonts"
+#define FONTS_XML "/system/etc/fonts.xml"
+static volatile int fonts_on;
+static char fonts[PATH_MAX];
+static size_t fonts_len;
+static char fonts_real[PATH_MAX];
+static size_t fonts_real_len;
+
 /** Whether [p] is [root] or below it. */
 static int under(const char *p, const char *root) {
   size_t n = strlen(root);
@@ -105,8 +117,11 @@ static int proc_path(const char *p) {
 }
 static const char *map_proc(const char *p, char *buf);
 
+/** Whether [p] is one of the system's fonts, or their list. */
+static int font_path(const char *p) { return fonts_on && p && p[0] == '/' && p[1] == 's' && (under(p, FONTS) || !strcmp(p, FONTS_XML)); }
+
 /** Whether the answer to a call on [p] has to be turned back into a device path. */
-static int answers_device(const char *p) { return (active && device_path(p)) || proc_path(p); }
+static int answers_device(const char *p) { return (active && device_path(p)) || proc_path(p) || font_path(p); }
 
 /** [in] (absolute) folded lexically into [out]: "//", "." and ".." taken out, a trailing '/' kept. 0 when too long. */
 static int fold(const char *in, char *out) {
@@ -153,6 +168,7 @@ static int join(char *buf, const char *base, size_t base_len, const char *rest) 
  */
 static const char *map(const char *p, char *buf) {
   if (proc_path(p)) return map_proc(p, buf);
+  if (font_path(p)) return join(buf, fonts, fonts_len, under(p, FONTS) ? p + strlen(FONTS) : "/fonts.xml") ? buf : p;
   if (!active || !device_path(p)) return p;
   char d[PATH_MAX], f[PATH_MAX];
   const char *src = p;
@@ -185,6 +201,7 @@ static int swap_prefix(char *out, const char *base, size_t len, const char *put)
 static void unmap(char *out) {
   if (!out) return;
   if (proc_on && (swap_prefix(out, proc_root_real, proc_root_real_len, "") || swap_prefix(out, proc_root, proc_root_len, ""))) return;
+  if (fonts_on && (swap_prefix(out, fonts_real, fonts_real_len, FONTS) || swap_prefix(out, fonts, fonts_len, FONTS))) return;
   if (!active) return;
   if (swap_prefix(out, host_real, host_real_len, DEVICE_ROOT) || swap_prefix(out, host, host_len, DEVICE_ROOT)) return;
   if (swap_prefix(out, skel_real, skel_real_len, "") || swap_prefix(out, skel, skel_len, "")) return;
@@ -606,7 +623,7 @@ static void empty_folder(const char *d, int deep) {
   closedir(o);
 }
 
-/** The folder behind /proc, made at the first look: proc/PID with the served names, proc/self a link to it. */
+/** The folder behind /proc, made at the first look: proc/PID with the served names and exe, proc/self a link to it. */
 static int proc_folder(void) {
   static int made;
   pthread_mutex_lock(&proc_lock);
@@ -630,7 +647,11 @@ static int proc_folder(void) {
       if (i > 1) close(open(f, O_CREAT | O_WRONLY, 0444));
       else if (mkdir(f, 0755) && errno == EEXIST) empty_folder(f, 1);
     }
+    // The link every app process has. The Dart VM reads it as it starts, and where there was none copied -1 bytes.
+    snprintf(f, sizeof f, "%s/exe", d);
+    symlink("/system/bin/app_process64", f);
     if (realpath(proc_root, proc_root_real)) proc_root_real_len = strlen(proc_root_real);
+    snprintf(f, sizeof f, "%s/cmdline", d);
     made = access(f, F_OK) == 0;
   }
   int ok = made;
@@ -1002,9 +1023,10 @@ static const char *map_proc(const char *p, char *buf) {
   return proc_folder() && (!under(f, CPU_DIR) || cpu_folder()) && join(buf, proc_root, proc_root_len, f) ? buf : p;
 }
 
-/** Whether [p] is one of the kernel's files or folders (proc_path), where a call that would change something is refused: 1 with errno set. */
+/** Whether [p] is one of the kernel's files or folders (proc_path), or a system font, where a call that would change something is refused: 1 with errno set. */
 static int proc_refuses(const char *p) {
   char f[PATH_MAX];
+  if (font_path(p)) return errno = EROFS, 1;
   if (!proc_path(p) || !fold(p, f) || !kernels(f)) return 0;
   errno = EACCES;
   return 1;
@@ -1906,4 +1928,16 @@ JNIEXPORT void JNICALL Java_dev_apksim_DevicePaths_nativeFolders(JNIEnv *env, jc
 #else
   (void)env, (void)data, (void)made, (void)tmp, (void)apks;
 #endif
+}
+
+/** The system's fonts are the files of [folder] (absolute, existing, with fonts.xml in it) from now on. */
+JNIEXPORT jboolean JNICALL Java_dev_apksim_DevicePaths_nativeFonts(JNIEnv *env, jclass c, jstring folder) {
+  (void)c;
+  const char *f = (*env)->GetStringUTFChars(env, folder, NULL);
+  if (!f) return JNI_FALSE;
+  int ok = set_folder(f, fonts, &fonts_len, fonts_real, &fonts_real_len);
+  (*env)->ReleaseStringUTFChars(env, folder, f);
+  __sync_synchronize();
+  fonts_on = ok;
+  return ok ? JNI_TRUE : JNI_FALSE;
 }

@@ -397,22 +397,35 @@ int raw_ready(void) {
 static long failed(void) { return -(long)bionic_errno_to_android(errno); }
 enum { A_EFAULT = 14, A_EINVAL = 22, A_ENOSYS = 38, A_ERANGE = 34, A_ENOTDIR = 20 };
 
-enum { FUTEX_WAIT = 0, FUTEX_WAKE = 1, FUTEX_CMD_MASK = 0x7f };
-static long futex(uint32_t *addr, int op, uint32_t value, const struct timespec *timeout) {
-  op &= FUTEX_CMD_MASK;
-  if (op == FUTEX_WAKE) {
+// The BITSET ones are Rust's (std's parking, mutexes and condition variables: every tokio worker) and take a deadline on
+// CLOCK_MONOTONIC, or on CLOCK_REALTIME with that flag, where FUTEX_WAIT takes a time from now. Their bits are not
+// looked at: a wake reaches every waiter of the word, and one nobody meant is allowed.
+enum { FUTEX_WAIT = 0, FUTEX_WAKE = 1, FUTEX_WAIT_BITSET = 9, FUTEX_WAKE_BITSET = 10, FUTEX_CMD_MASK = 0x7f, FUTEX_CLOCK_REALTIME = 256 };
+static long futex(uint32_t *addr, int operation, uint32_t value, const struct timespec *timeout) {
+  int op = operation & FUTEX_CMD_MASK;
+  if (op == FUTEX_WAKE || op == FUTEX_WAKE_BITSET) {
     if ((int)value < 1) return 0;
     // How many woke is not known; callers only ask whether one did.
     return (value == 1 ? os_sync_wake_by_address_any(addr, 4, OS_SYNC_WAKE_BY_ADDRESS_NONE)
                        : os_sync_wake_by_address_all(addr, 4, OS_SYNC_WAKE_BY_ADDRESS_NONE)) == 0;
   }
-  if (op != FUTEX_WAIT) return -A_ENOSYS;
+  if (op != FUTEX_WAIT && op != FUTEX_WAIT_BITSET) return -A_ENOSYS;
   if (atomic_load((_Atomic uint32_t *)addr) != value) return -11;  // EAGAIN
   if (timeout && (timeout->tv_sec < 0 || timeout->tv_nsec < 0 || timeout->tv_nsec >= 1000000000)) return -A_EINVAL;
-  // Relative, and the same struct as Linux arm64's. macOS refuses a wait of nothing.
-  uint64_t ns = !timeout ? 0 : timeout->tv_sec > 1000000000 ? 1000000000000000000ull : (uint64_t)timeout->tv_sec * 1000000000ull + (uint64_t)timeout->tv_nsec;
-  if (timeout && !ns) return -110;  // ETIMEDOUT
-  int r = timeout ? os_sync_wait_on_address_with_timeout(addr, value, 4, OS_SYNC_WAIT_ON_ADDRESS_NONE, OS_CLOCK_MACH_ABSOLUTE_TIME, ns)
+  // The same struct as Linux arm64's. macOS refuses a wait of nothing.
+  int64_t ns = 0;
+  if (timeout) {
+    int64_t s = timeout->tv_sec, n = timeout->tv_nsec;
+    if (op == FUTEX_WAIT_BITSET) {
+      int (*gettime)(int, struct timespec *) = bionic_lookup("clock_gettime");  // the clock the app has its deadline from
+      struct timespec now;
+      if (gettime(operation & FUTEX_CLOCK_REALTIME ? 0 : 1, &now)) return failed();
+      s -= now.tv_sec, n -= now.tv_nsec;
+    }
+    ns = s > 1000000000 ? 1000000000000000000 : s < -1000000000 ? -1 : s * 1000000000 + n;
+    if (ns <= 0) return -110;  // ETIMEDOUT
+  }
+  int r = timeout ? os_sync_wait_on_address_with_timeout(addr, value, 4, OS_SYNC_WAIT_ON_ADDRESS_NONE, OS_CLOCK_MACH_ABSOLUTE_TIME, (uint64_t)ns)
                   : os_sync_wait_on_address(addr, value, 4, OS_SYNC_WAIT_ON_ADDRESS_NONE);
   return r < 0 ? failed() : 0;  // a spurious return is allowed: callers check the word again
 }

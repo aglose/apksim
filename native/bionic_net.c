@@ -560,6 +560,15 @@ static int net_poll(struct pollfd *fds, nfds_t n, int timeout) {
   return poll(fds, n, timeout);
 }
 
+// _FORTIFY_SOURCE's poll (libflutter.so's and a Rust library's): the array's size in bytes comes last.
+static int net_poll_chk(struct pollfd *fds, nfds_t n, int timeout, size_t size) {
+  if (size / sizeof *fds < n) {
+    fprintf(stderr, "F/libc: FORTIFY: poll: %lu-element pollfd array in a %zu-byte buffer\n", (unsigned long)n, size);
+    abort();
+  }
+  return net_poll(fds, n, timeout);
+}
+
 static int net_inet_pton(int af, const char *src, void *dst) { return inet_pton(af_a2m(af), src, dst); }
 static const char *net_inet_ntop(int af, const void *src, char *dst, socklen_t size) {
   return inet_ntop(af_a2m(af), src, dst, size);
@@ -733,6 +742,7 @@ REPORTED(net_recvmsg, ssize_t, (int fd, AMsgHdr *m, int f), (fd, m, f))
 REPORTED(net_setsockopt, int, (int fd, int l, int o, const void *v, socklen_t n), (fd, l, o, v, n))
 REPORTED(net_getsockopt, int, (int fd, int l, int o, void *v, socklen_t *n), (fd, l, o, v, n))
 REPORTED(net_poll, int, (struct pollfd *fds, nfds_t n, int t), (fds, n, t))
+REPORTED(net_poll_chk, int, (struct pollfd *fds, nfds_t n, int t, size_t size), (fds, n, t, size))
 
 typedef struct { const char *name; void *fn; } NetEntry;
 static const NetEntry net_table[] = {
@@ -741,7 +751,8 @@ static const NetEntry net_table[] = {
     {"getpeername", net_getpeername_r}, {"send", net_send_r}, {"sendto", net_sendto_r}, {"sendmsg", net_sendmsg_r},
     {"recv", net_recv_r}, {"recvfrom", net_recvfrom_r}, {"recvmsg", net_recvmsg_r}, {"recvmmsg", net_recvmmsg},
     {"sendmmsg", net_sendmmsg}, {"setsockopt", net_setsockopt_r},
-    {"getsockopt", net_getsockopt_r}, {"poll", net_poll_r}, {"inet_pton", net_inet_pton},
+    {"getsockopt", net_getsockopt_r}, {"poll", net_poll_r}, {"__poll_chk", net_poll_chk_r},
+    {"inet_pton", net_inet_pton},
     {"inet_ntop", net_inet_ntop}, {"getaddrinfo", net_getaddrinfo}, {"freeaddrinfo", net_freeaddrinfo},
     {"getnameinfo", net_getnameinfo}, {"getifaddrs", net_getifaddrs}, {"freeifaddrs", net_freeifaddrs},
 };
