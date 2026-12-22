@@ -613,11 +613,12 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
 
   /**
    * An event the app does not get: false, as injection fails on a device, and said once a reason (tools ignore it). A
-   * key is told without its name: it may be a password's (CommandLog).
+   * key is told without its name: it may be a password's (CommandLog). Not the event's toString(): it asks natives that
+   * have no shadow (nativeGetId, nativeGetDisplayId).
    */
   private static boolean dropped(android.view.InputEvent event, String why) {
     if (DROPPED.add(why)) {
-      System.err.println("[apksim] UiAutomation.injectInputEvent: not delivered (" + why + ")" + (event instanceof KeyEvent ? "" : ": " + event));
+      System.err.println("[apksim] UiAutomation.injectInputEvent: not delivered (" + why + ")" + (event instanceof android.view.MotionEvent m ? ": " + android.view.MotionEvent.actionToString(m.getAction()) : ""));
     }
     return false;
   }
