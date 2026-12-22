@@ -8,7 +8,7 @@ so a script or a CI job can tell a finished run from a crashed one from a hung o
 | 0 | The run finished: the last activity finished, the window closed, `quit`, `--exit-after-first-frame`, or the app called `System.exit(0)` | `[apksim] exit 0: ...` names which |
 | 1 | The main loop ended with an error (an exception outside the app's code, printed above the line) | |
 | 2 | A bad command line, a bad `--sysfs` or `--health` value, an APK that cannot be read, or a replay that could not start | the launcher or `Main`, before the app runs |
-| 10 | The app crashed: an uncaught exception, `FATAL EXCEPTION` above the line, as on a device | `Crashes` |
+| 10 | The app crashed: an uncaught exception, `FATAL EXCEPTION` above the line, as on a device. When it names a library that did not load earlier, the line ends with why | `Crashes` |
 | **11** | **The main thread stopped answering** (`--anr-timeout`, below) | the watchdog; every thread's stack is under the line |
 | **124** | **The run lasted longer than `--timeout SEC`** (the status `timeout(1)` gives) | the watchdog; the main thread's stack is under the line |
 | 130 | The launcher's client went away: Ctrl-C, its terminal closed, or it was killed | a warm launch's client |

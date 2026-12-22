@@ -123,7 +123,7 @@ final class ElfLoader {
     // treats its native part as optional catches (a debug-only one that cannot load here, say). Only the app's own
     // loads: a library another one needs, or dlopens, still loads.
     if (skipped(soName)) {
-      throw new UnsatisfiedLinkError(ABI_DIR + soName + " is skipped (--skip-library)");
+      throw refused(soName, new UnsatisfiedLinkError(ABI_DIR + soName + " is skipped (--skip-library)"));
     }
     try {
       Path dir = extracted();
@@ -161,7 +161,7 @@ final class ElfLoader {
   static synchronized void loadFile(String file, ClassLoader loader) {
     Path at = Path.of(file);
     String name = at.getFileName().toString();
-    if (skipped(name)) throw new UnsatisfiedLinkError(file + " is skipped (--skip-library)");
+    if (skipped(name)) throw refused(name, new UnsatisfiedLinkError(file + " is skipped (--skip-library)"));
     try {
       Path dir = extracted();
       int zip = file.indexOf("!/");
@@ -197,10 +197,43 @@ final class ElfLoader {
     // takes it from the host's libraries again.
     nativeSetFallthrough(Boolean.getBoolean("apksim.nativeFallthrough"));
     long space = loader == null ? 0 : SPACES.computeIfAbsent(loader, l -> ++spaces);
-    long handle = nativeLoad(so.toString(), dir.toString(), space);
-    OPENED_BY.put(name, new java.lang.ref.WeakReference<>(of));
-    bindJavaSymbols(handle, of);
-    nativeOnLoad(handle, of);
+    try {
+      long handle = nativeLoad(so.toString(), dir.toString(), space);
+      OPENED_BY.put(name, new java.lang.ref.WeakReference<>(of));
+      bindJavaSymbols(handle, of);
+      nativeOnLoad(handle, of);
+    } catch (UnsatisfiedLinkError e) {
+      throw refused(so.getFileName().toString(), e);
+    }
+  }
+
+  /** The last library of the app's that would not load here, and why. */
+  private static volatile String[] refused;
+
+  private static UnsatisfiedLinkError refused(String soName, UnsatisfiedLinkError why) {
+    if (why.getMessage() != null) refused = new String[] {soName, why.getMessage()};
+    return why;
+  }
+
+  /**
+   * For the exit line after a crash with {@code t}: why the library it names did not load, or null when it names none, or
+   * says so itself. A loader helper (ReLinker, SoLoader) catches the UnsatisfiedLinkError with the reason and
+   * throws its own exception later, which guesses at another: Flutter's "Could not find 'libflutter.so'. Looked for:
+   * [armeabi-v7a]" stood last in the log of an app that only lacked a GLES library.
+   */
+  static String refusal(Throwable t) {
+    String[] last = refused;
+    if (last == null) return null;
+    String name = last[0], why = last[1];
+    boolean about = false;
+    int depth = 0;
+    for (Throwable x = t; x != null && depth++ < 20; x = x.getCause()) {
+      String m = x.getMessage();
+      if (m == null) continue;
+      if (m.contains(why)) return null;
+      about |= m.contains(name);
+    }
+    return !about ? null : why.contains(name) ? why : name + ": " + why;
   }
 
   private static String id(ClassLoader l) {

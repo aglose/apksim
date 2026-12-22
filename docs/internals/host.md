@@ -201,7 +201,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   with `--debug` (`-Dapksim.debugInfo`) and a `jdwp` `--jvm` (the launcher adds `-Dapksim.anrTimeout=0`); at least 30 s
   through the whole turn that draws the first frame (#952, cold translation runs on the main thread). Ends with `Standby.haltNow` (no lock the stuck
   thread may hold). Both are read after the hand-off, so warm launches take them. Checked by
-  `scripts/check-exit-statuses.sh` on the test app's `apksim://anr?kind=sleep|spin&ms=N` and a first screenshot blocked on a pipe for 2 s with a 1 s limit.
+  `scripts/check-exit-statuses.sh` (which also holds the exit line of a crash over a library that did not load to that library's reason) on the test app's `apksim://anr?kind=sleep|spin&ms=N` and a first screenshot blocked on a pipe for 2 s with a 1 s limit.
 - `Exits`: why a running instance ends, one `[apksim] exit N: REASON` line on stderr for every way (issue 116: a
   process ended 0 with nothing in the log). The last activity finishing names it and the call, with the stack of
   the code that made it (`finish`, `finishAffinity`, `finishAndRemoveTask` shadows in `TestActivities.ShadowSimActivity`,
