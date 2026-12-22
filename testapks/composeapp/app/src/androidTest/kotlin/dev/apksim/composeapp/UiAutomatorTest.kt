@@ -59,17 +59,23 @@ class UiAutomatorTest {
     ActivityScenario.launch(MainActivity::class.java).use {
       val item = Pattern.compile("Item (\\d+)")
       assertNotNull(device.wait(Until.findObject(By.text("Item 1")), 5_000))
+      // With --realtime-clock the list may still be settling after the swipe, so a row matched by text can have none
+      // when read again: skip it.
+      fun firstItem() = device.findObjects(By.text(item)).mapNotNull { it.text }
+        .minOf { item.matcher(it).also { m -> m.find() }.group(1).toInt() }
+      val before = firstItem()
       val start = System.nanoTime()
       val x = device.displayWidth / 2
       assertTrue(device.swipe(x, device.displayHeight * 3 / 4, x, device.displayHeight / 4, 20))
       device.waitForIdle()
       val ms = (System.nanoTime() - start) / 1_000_000
       assertTrue("swipe took $ms ms", ms < 5_000)
-      // The list moved: the first item on screen is further down it. With --realtime-clock the list may still be
-      // settling, so a row matched by text can have none when read again: skip it.
-      val first = device.findObjects(By.text(item)).mapNotNull { it.text }
-        .minOf { item.matcher(it).also { m -> m.find() }.group(1).toInt() }
-      assertTrue("first item on screen: $first", first > 3)
+      // The list moved: the first item on screen is further down it, and past item 3 only if it was flung too. In real
+      // time that is up to the machine: 40 ms without a step just before the finger lifts is a finger that had stopped
+      // to Compose's velocity tracker (on a device as well), and the list stays where it was let go.
+      val realTime = InstrumentationRegistry.getArguments().getString("realtimeClock") == "true"
+      val first = firstItem()
+      assertTrue("first item on screen: $first, before the swipe $before", first > if (realTime) before else 3)
     }
   }
 
