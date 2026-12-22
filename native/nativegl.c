@@ -94,6 +94,19 @@ static int threw(JNIEnv *env, const char *fn) {
   return 1;
 }
 
+// A JNI method of the app's may tidy up here with an exception pending, which is its caller's: no call of Java may be made
+// with it, so it is held during ours and thrown again after.
+static jthrowable hold(JNIEnv *env) {
+  jthrowable app = env ? (*env)->ExceptionOccurred(env) : NULL;
+  if (app) (*env)->ExceptionClear(env);
+  return app;
+}
+static void let_go(JNIEnv *env, jthrowable app) {
+  if (!app) return;
+  (*env)->Throw(env, app);
+  (*env)->DeleteLocalRef(env, app);
+}
+
 // A thread the JVM never saw (an engine's raster thread) is attached at its first call and detached when it ends.
 static pthread_key_t attached_key;
 static pthread_once_t attached_once = PTHREAD_ONCE_INIT;
@@ -121,15 +134,16 @@ static void find_dir(void) {
   JNIEnv *env = env_for_call();
   strlcpy(problem, "no GLES library was found: " GET_ONE, sizeof problem);
   if (!env) return;
+  jthrowable app = hold(env);
   jstring dir = (*env)->CallStaticObjectMethodA(env, helper, m_dir, NULL);
-  if (threw(env, "native EGL") || !dir) return;
-  const char *chars = (*env)->GetStringUTFChars(env, dir, NULL);
+  const char *chars = threw(env, "native EGL") || !dir ? NULL : (*env)->GetStringUTFChars(env, dir, NULL);
   if (chars) {
     strlcpy(angle_dir, chars, sizeof angle_dir);
     if (!chars[0]) strlcpy(problem, "--gles off turns native code's GLES off too", sizeof problem);
     (*env)->ReleaseStringUTFChars(env, dir, chars);
   }
-  (*env)->DeleteLocalRef(env, dir);
+  if (dir) (*env)->DeleteLocalRef(env, dir);
+  let_go(env, app);
 }
 
 // Asked at the load of a library that imports GL or EGL, before anything is loaded.
@@ -144,6 +158,8 @@ static _Atomic int loaded;  // 1 once `real` is filled
 static struct {
   EGLDisplay (*GetPlatformDisplayEXT)(int, void *, const EGLint *);
   EGLDisplay (*GetDisplay)(void *);
+  EGLBoolean (*Initialize)(EGLDisplay, EGLint *, EGLint *);
+  EGLBoolean (*Terminate)(EGLDisplay);
   EGLBoolean (*ChooseConfig)(EGLDisplay, const EGLint *, EGLConfig *, EGLint, EGLint *);
   EGLBoolean (*GetConfigAttrib)(EGLDisplay, EGLConfig, EGLint, EGLint *);
   EGLSurface (*CreatePbufferSurface)(EGLDisplay, EGLConfig, const EGLint *);
@@ -181,7 +197,7 @@ static void load_library(void) {
 #define EGL(name) real.name = dlsym(egl, "egl" #name)
 #define GL(name) real.name = dlsym(gles, #name)
   if (gles) {
-    EGL(GetPlatformDisplayEXT); EGL(GetDisplay); EGL(ChooseConfig); EGL(GetConfigAttrib); EGL(CreatePbufferSurface);
+    EGL(GetPlatformDisplayEXT); EGL(GetDisplay); EGL(Initialize); EGL(Terminate); EGL(ChooseConfig); EGL(GetConfigAttrib); EGL(CreatePbufferSurface);
     EGL(DestroySurface); EGL(QuerySurface); EGL(SurfaceAttrib); EGL(MakeCurrent); EGL(ReleaseThread);
     EGL(GetCurrentSurface); EGL(GetCurrentContext); EGL(SwapBuffers); EGL(GetError); EGL(GetProcAddress);
     EGL(CreateContext); EGL(CopyBuffers); EGL(BindTexImage); EGL(ReleaseTexImage);
@@ -256,7 +272,7 @@ typedef struct Window {
   struct Window *next;
   _Atomic int refs;
   jobject java;  // global reference to the NativeWindows.Window
-  int format;  // WINDOW_FORMAT_*, as the Surface's view has it or setBuffersGeometry set it
+  int format;  // WINDOW_FORMAT_* as setBuffersGeometry set it, 0: as the Surface's view has it now
   int fixed_w, fixed_h;  // setBuffersGeometry's size, 0: the window's own
   // ANativeWindow_lock's buffer, in the app's byte order, and what is posted of it (the Bitmap's order).
   uint8_t *bits, *posted;
@@ -328,17 +344,31 @@ static void window_size(Window *w, int *width, int *height) {
   *width = *height = 0;
   JNIEnv *env = env_for_call();
   if (env) {
+    jthrowable app = hold(env);
     jvalue a[1] = {{.l = w->java}};
     jlong size = (*env)->CallStaticLongMethodA(env, helper, m_size, a);
     if (!threw(env, "ANativeWindow")) {
       *width = (int)(size >> 32);
       *height = (int)(size & 0xffffffff);
     }
+    let_go(env, app);
   }
   if (w->fixed_w > 0 && w->fixed_h > 0) {
     *width = w->fixed_w;
     *height = w->fixed_h;
   }
+}
+
+// The format of the window's next buffer.
+static int window_format(Window *w) {
+  JNIEnv *env = w->format ? NULL : env_for_call();
+  if (!env) return w->format ? w->format : WINDOW_FORMAT_RGBA_8888;
+  jthrowable app = hold(env);
+  jvalue a[1] = {{.l = w->java}};
+  int format = (*env)->CallStaticIntMethodA(env, helper, m_format, a);
+  if (threw(env, "ANativeWindow")) format = WINDOW_FORMAT_RGBA_8888;
+  let_go(env, app);
+  return format;
 }
 
 // Whether the view that shows the window ignores its pixels' alpha.
@@ -358,20 +388,17 @@ static uint64_t post(JNIEnv *env, Window *w, jobject buffer, int width, int heig
 
 static Window *w_from_surface(JNIEnv *env, jobject surface) {
   if (!env || !surface || !helper) return NULL;
+  jthrowable app = hold(env);
   jvalue a[1] = {{.l = surface}};
   jobject java = (*env)->CallStaticObjectMethodA(env, helper, m_open, a);
-  if (threw(env, "ANativeWindow_fromSurface") || !java) return NULL;
-  Window *w = calloc(1, sizeof *w);
+  Window *w = threw(env, "ANativeWindow_fromSurface") || !java ? NULL : calloc(1, sizeof *w);
   if (w) w->java = (*env)->NewGlobalRef(env, java);
+  if (java) (*env)->DeleteLocalRef(env, java);
+  let_go(env, app);
   if (!w || !w->java) {
-    (*env)->DeleteLocalRef(env, java);
     free(w);
     return NULL;
   }
-  jvalue f[1] = {{.l = w->java}};
-  w->format = (*env)->CallStaticIntMethodA(env, helper, m_format, f);
-  if (threw(env, "ANativeWindow_fromSurface") || !w->format) w->format = WINDOW_FORMAT_RGBA_8888;
-  (*env)->DeleteLocalRef(env, java);
   atomic_store(&w->refs, 1);
   pthread_mutex_lock(&lock);
   w->next = windows;
@@ -396,11 +423,13 @@ static void w_release(Window *w) {
   pthread_mutex_unlock(&lock);
   JNIEnv *env = env_for_call();
   if (env) {
+    jthrowable app = hold(env);
     jvalue a[1] = {{.l = w->java}};
     (*env)->CallStaticVoidMethodA(env, helper, m_close, a);
     threw(env, "ANativeWindow_release");
     if (w->posted_buffer) (*env)->DeleteGlobalRef(env, w->posted_buffer);
     (*env)->DeleteGlobalRef(env, w->java);
+    let_go(env, app);
   }
   free(w->bits);
   free(w->posted);
@@ -421,14 +450,15 @@ static int32_t w_height(Window *w) {
   return height;
 }
 
-static int32_t w_format(Window *w) { return window_find(w) ? w->format : -EINVAL; }
+static int32_t w_format(Window *w) { return window_find(w) ? window_format(w) : -EINVAL; }
 
 static int32_t w_set_geometry(Window *w, int32_t width, int32_t height, int32_t format) {
   if (!window_find(w) || width < 0 || height < 0) return -EINVAL;
   // Both or neither, as libnativewindow: a size of 0 is the window's own again.
   w->fixed_w = width && height ? width : 0;
   w->fixed_h = width && height ? height : 0;
-  if (format == WINDOW_FORMAT_RGBA_8888 || format == WINDOW_FORMAT_RGBX_8888 || format == WINDOW_FORMAT_RGB_565) w->format = format;
+  // 0 is the Surface's own again.
+  if (!format || format == WINDOW_FORMAT_RGBA_8888 || format == WINDOW_FORMAT_RGBX_8888 || format == WINDOW_FORMAT_RGB_565) w->format = format;
   return 0;
 }
 
@@ -437,8 +467,8 @@ static int32_t w_lock(Window *w, WindowBuffer *out, void *dirty) {
   int width, height;
   window_size(w, &width, &height);
   if (width <= 0 || height <= 0 || width > 16384 || height > 16384) return -EINVAL;
-  int bpp = w->format == WINDOW_FORMAT_RGB_565 ? 2 : 4;
-  if (!w->bits || w->bits_w != width || w->bits_h != height || w->bits_format != w->format) {
+  int format = window_format(w), bpp = format == WINDOW_FORMAT_RGB_565 ? 2 : 4;
+  if (!w->bits || w->bits_w != width || w->bits_h != height || w->bits_format != format) {
     // A new size or format starts from black: a device's first buffer of a size has nothing of the last frame either.
     uint8_t *bits = calloc((size_t)width * height, bpp);
     uint8_t *posted = malloc((size_t)width * height * 4);
@@ -456,13 +486,13 @@ static int32_t w_lock(Window *w, WindowBuffer *out, void *dirty) {
     w->posted = posted;
     w->bits_w = width;
     w->bits_h = height;
-    w->bits_format = w->format;
+    w->bits_format = format;
   }
   w->locked = 1;
   out->width = width;
   out->height = height;
   out->stride = width;
-  out->format = w->format;
+  out->format = format;
   out->bits = w->bits;
   if (dirty) {  // ARect: the whole buffer is redrawn
     int32_t *r = dirty;
@@ -473,11 +503,7 @@ static int32_t w_lock(Window *w, WindowBuffer *out, void *dirty) {
   return 0;
 }
 
-static int32_t w_unlock_and_post(Window *w) {
-  if (!window_find(w) || !w->locked) return -EINVAL;
-  w->locked = 0;
-  JNIEnv *env = env_for_call();
-  if (!env) return -EINVAL;
+static int32_t w_post(JNIEnv *env, Window *w) {
   size_t n = (size_t)w->bits_w * w->bits_h;
   int swap = bgra(env);
   if (w->bits_format == WINDOW_FORMAT_RGB_565) {
@@ -513,11 +539,25 @@ static int32_t w_unlock_and_post(Window *w) {
   return 0;
 }
 
+static int32_t w_unlock_and_post(Window *w) {
+  if (!window_find(w) || !w->locked) return -EINVAL;
+  w->locked = 0;
+  JNIEnv *env = env_for_call();
+  if (!env) return -EINVAL;
+  jthrowable app = hold(env);
+  int32_t r = w_post(env, w);
+  let_go(env, app);
+  return r;
+}
+
 static jobject w_to_surface(JNIEnv *env, Window *w) {
   if (!env || !window_find(w)) return NULL;
+  jthrowable app = hold(env);
   jvalue a[1] = {{.l = w->java}};
   jobject surface = (*env)->CallStaticObjectMethodA(env, helper, m_surface, a);
-  return threw(env, "ANativeWindow_toSurface") ? NULL : surface;
+  if (threw(env, "ANativeWindow_toSurface")) surface = NULL;
+  let_go(env, app);
+  return surface;
 }
 
 static int32_t w_ok(void) { return 0; }
@@ -564,12 +604,11 @@ static EGLDisplay e_get_platform_display(unsigned platform, void *native, const 
   return e_get_display(native);
 }
 
-// The display is the process's: Java's EGL14 and every library share it, and the library's terminate would take their
-// contexts with it. A device counts its users.
-static EGLBoolean e_terminate(EGLDisplay display) {
-  (void)display;
-  return EGL_TRUE;
+static EGLBoolean e_initialize(EGLDisplay display, EGLint *major, EGLint *minor) {
+  return ready() ? gles_initialize((void *)real.Initialize, display, major, minor) : EGL_FALSE;
 }
+
+static EGLBoolean e_terminate(EGLDisplay display) { return ready() ? gles_terminate((void *)real.Terminate, display) : EGL_FALSE; }
 
 // Attributes without those [drop] names, in [out] (room for [n] ints).
 static const EGLint *without(const EGLint *in, const EGLint *drop, EGLint *out, size_t n) {
@@ -677,6 +716,21 @@ static void surface_done(WinSurface *ws) {
   surface_buffers_free(env_for_call(), ws);
   w_release(ws->window);
   free(ws);
+}
+
+// The library destroys the pbuffers with the display. What is ours goes when no call uses it.
+void *nativegl_surfaces_end(void) {
+  pthread_mutex_lock(&lock);
+  WinSurface *all = surfaces;
+  surfaces = NULL;
+  pthread_mutex_unlock(&lock);
+  return all;
+}
+void nativegl_surfaces_free(void *all) {
+  for (WinSurface *ws = all, *next; ws; ws = next) {
+    next = ws->next;
+    surface_done(ws);
+  }
 }
 
 static EGLBoolean e_destroy_surface(EGLDisplay display, EGLSurface surface) {
@@ -869,7 +923,9 @@ static EGLBoolean e_swap_buffers(EGLDisplay display, EGLSurface surface) {
     r = fail(EGL_BAD_SURFACE);
   } else {
     JNIEnv *env = env_for_call();
+    jthrowable app = hold(env);
     if (env && read_frame(env, ws)) ws->pace_ns = post(env, ws->window, ws->buffer, ws->w, ws->h);
+    let_go(env, app);
     await_display(ws);
     follow_window(ws);
   }
@@ -905,7 +961,7 @@ static void *e_get_proc_address(const char *name) {
 
 static const struct { const char *name; void *fn; } overrides[] = {
     {"eglGetDisplay", (void *)e_get_display}, {"eglGetPlatformDisplay", (void *)e_get_platform_display},
-    {"eglGetPlatformDisplayEXT", (void *)e_get_platform_display}, {"eglTerminate", (void *)e_terminate},
+    {"eglGetPlatformDisplayEXT", (void *)e_get_platform_display}, {"eglInitialize", (void *)e_initialize}, {"eglTerminate", (void *)e_terminate},
     {"eglChooseConfig", (void *)e_choose_config}, {"eglGetConfigAttrib", (void *)e_get_config_attrib},
     {"eglCreateContext", (void *)e_create_context}, {"eglCreateWindowSurface", (void *)e_create_window_surface},
     {"eglCreatePlatformWindowSurface", (void *)e_create_platform_window_surface},

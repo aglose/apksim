@@ -31,8 +31,24 @@ object EglFixture {
   /** One 32x24 frame drawn in software (ANativeWindow_lock, unlockAndPost): green with the top left quarter red. [rgbx]: into RGBX_8888. */
   external fun software(surface: Surface, rgbx: Boolean = false): String
 
-  /** Starts a render thread drawing [window]'s picture, with a white bar that moves, into [surface]; 0 when it could not. */
-  external fun start(surface: Surface): Long
+  /**
+   * Two users of the EGL display: one's eglTerminate leaves the other's context and window surface working, "ok". With
+   * [last] the other then leaves them behind, and they must be gone: only where nobody else in the process has the
+   * display (on a device the app's own renderer may).
+   */
+  external fun users(surface: Surface, last: Boolean): String
+
+  /** Throws IllegalStateException("the app's own"), pending while the native code asks for a window's size and releases it. */
+  external fun throwAndRelease(surface: Surface)
+
+  /**
+   * Starts a render thread drawing [window]'s picture, with a white bar that moves, into [surface]; 0 when it could not.
+   * [alpha] is what the picture has in the alpha channel.
+   */
+  external fun start(surface: Surface, alpha: Float = 1f): Long
+
+  /** The WINDOW_FORMAT_* (ANativeWindow_getFormat) of the renderer's window, which it leaves as the Surface has it. */
+  external fun format(renderer: Long): Int
 
   /** Frames the thread has shown so far, -1 once it has failed. */
   external fun frames(renderer: Long): Int

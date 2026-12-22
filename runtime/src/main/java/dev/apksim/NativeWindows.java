@@ -1,6 +1,7 @@
 package dev.apksim;
 
 import android.graphics.Bitmap;
+import android.graphics.PixelFormat;
 import android.graphics.SurfaceTexture;
 import android.view.Surface;
 import android.view.SurfaceView;
@@ -81,9 +82,16 @@ final class NativeWindows {
     return (long) size[0] << 32 | size[1];
   }
 
-  /** WINDOW_FORMAT_RGBX_8888 (2) for an opaque SurfaceView's surface, else RGBA_8888 (1). */
+  /**
+   * The WINDOW_FORMAT_* of the window's buffers when native code sets none: a SurfaceView's is what its holder was given
+   * (RGB_565 for one that was given none or OPAQUE), a TextureView's RGBA_8888.
+   */
   static int format(Object window) {
-    return opaque((Window) window) ? 2 : 1;
+    Window w = (Window) window;
+    View view = w.texture == null ? null : VideoSurfaces.viewOf(w.texture);
+    int format = view instanceof SurfaceView ? ShadowSimSurfaceView.format((SurfaceView) view) : PixelFormat.TRANSLUCENT;
+    if (format == PixelFormat.RGB_565) return 4;
+    return PixelFormat.formatHasAlpha(format) ? 1 : 2;
   }
 
   private static boolean opaque(Window w) {

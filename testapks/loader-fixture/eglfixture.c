@@ -25,6 +25,7 @@ typedef struct {
   EGLDisplay display;
   EGLConfig config;
   EGLContext context;
+  int initialized;
 } Egl;
 
 static const char *egl_open(Egl *e) {
@@ -32,6 +33,7 @@ static const char *egl_open(Egl *e) {
   if (e->display == EGL_NO_DISPLAY) FAIL("eglGetDisplay: no display (error 0x%x)", eglGetError());
   EGLint major = 0, minor = 0;
   if (!eglInitialize(e->display, &major, &minor)) FAIL("eglInitialize failed: 0x%x", eglGetError());
+  e->initialized = 1;
   if (major != 1 || minor < 4) FAIL("EGL %d.%d", major, minor);
   if (!eglQueryString(e->display, EGL_EXTENSIONS) || !eglQueryString(e->display, EGL_VENDOR)) FAIL("eglQueryString is NULL");
   // What Flutter's engine asks for its window: RGBA 8888 with a stencil buffer, drawn by OpenGL ES 2 or later.
@@ -53,6 +55,7 @@ static void egl_close(Egl *e, EGLSurface surface) {
   eglMakeCurrent(e->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
   if (surface != EGL_NO_SURFACE) eglDestroySurface(e->display, surface);
   if (e->context != EGL_NO_CONTEXT) eglDestroyContext(e->display, e->context);
+  if (e->initialized) eglTerminate(e->display);  // one user less: others go on drawing
   eglReleaseThread();
 }
 
@@ -181,9 +184,12 @@ static const char *offscreen_drawn(Egl *e, EGLSurface surface) {
 }
 
 static const char *offscreen(void) {
-  Egl e = {EGL_NO_DISPLAY, NULL, EGL_NO_CONTEXT};
+  Egl e = {EGL_NO_DISPLAY, NULL, EGL_NO_CONTEXT, 0};
   const char *bad = egl_open(&e);
-  if (bad) return bad;
+  if (bad) {
+    egl_close(&e, EGL_NO_SURFACE);
+    return bad;
+  }
   const EGLint size[] = {EGL_WIDTH, 16, EGL_HEIGHT, 16, EGL_NONE};
   EGLSurface surface = eglCreatePbufferSurface(e.display, e.config, size);
   if (surface == EGL_NO_SURFACE) {
@@ -209,12 +215,63 @@ JNIEXPORT jboolean JNICALL Java_dev_apksim_composeapp_EglFixture_available(JNIEn
   (void)env, (void)self;
   EGLDisplay display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
   EGLint major = 0, minor = 0;
-  return display != EGL_NO_DISPLAY && (intptr_t)display != -1 && eglInitialize(display, &major, &minor) == EGL_TRUE && major == 1;
+  if (display == EGL_NO_DISPLAY || (intptr_t)display == -1 || eglInitialize(display, &major, &minor) != EGL_TRUE) return 0;
+  eglTerminate(display);
+  return major == 1;
 }
 
 JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_offscreen(JNIEnv *env, jobject self) {
   (void)self;
   return (*env)->NewStringUTF(env, offscreen());
+}
+
+// Two users of the display, as two libraries of an app are: the first one's eglTerminate leaves the second's context and
+// window surface drawing. With [last] (apksim, where nobody else is left) the second leaves without destroying them, and
+// they are gone, as is what they held of the window.
+static const char *users(JNIEnv *env, jobject surface, int last) {
+  Egl a = {EGL_NO_DISPLAY, NULL, EGL_NO_CONTEXT, 0}, b = a;
+  ANativeWindow *native = ANativeWindow_fromSurface(env, surface);
+  if (!native) FAIL("ANativeWindow_fromSurface returned NULL");
+  const char *r = egl_open(&a);
+  if (!r) r = egl_open(&b);
+  if (r) return r;
+  EGLSurface egl = eglCreateWindowSurface(b.display, b.config, native, NULL);
+  if (egl == EGL_NO_SURFACE) FAIL("eglCreateWindowSurface failed: 0x%x", eglGetError());
+  egl_close(&a, EGL_NO_SURFACE);
+  if (!eglMakeCurrent(b.display, egl, egl, b.context)) FAIL("eglMakeCurrent after another user's eglTerminate: 0x%x", eglGetError());
+  draw_quarters(ANativeWindow_getWidth(native), ANativeWindow_getHeight(native), 1);
+  if (!eglSwapBuffers(b.display, egl)) FAIL("eglSwapBuffers after another user's eglTerminate: 0x%x", eglGetError());
+  if (!last) {
+    egl_close(&b, egl);
+    ANativeWindow_release(native);
+    return "ok";
+  }
+  eglMakeCurrent(b.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+  if (!eglTerminate(b.display)) FAIL("the last eglTerminate failed: 0x%x", eglGetError());
+  if (!eglTerminate(b.display)) FAIL("eglTerminate of a display that nobody uses failed: 0x%x", eglGetError());
+  EGLint width = 0;
+  if (!eglInitialize(b.display, NULL, NULL)) FAIL("eglInitialize again: 0x%x", eglGetError());
+  if (eglQuerySurface(b.display, egl, EGL_WIDTH, &width)) r = "the window surface outlived the display";
+  else if (eglMakeCurrent(b.display, EGL_NO_SURFACE, EGL_NO_SURFACE, b.context)) r = "the context outlived the display";
+  eglTerminate(b.display);
+  ANativeWindow_release(native);
+  return r ? r : "ok";
+}
+
+JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_users(JNIEnv *env, jobject self, jobject surface, jboolean last) {
+  (void)self;
+  return (*env)->NewStringUTF(env, users(env, surface, last));
+}
+
+// Tidies up with an exception of the app's pending, which the caller is to get: the size and the last release.
+JNIEXPORT void JNICALL Java_dev_apksim_composeapp_EglFixture_throwAndRelease(JNIEnv *env, jobject self, jobject surface) {
+  (void)self;
+  ANativeWindow *native = ANativeWindow_fromSurface(env, surface);
+  (*env)->ThrowNew(env, (*env)->FindClass(env, "java/lang/IllegalStateException"), "the app's own");
+  if (!native) return;
+  int32_t width = ANativeWindow_getWidth(native);
+  ANativeWindow_release(native);
+  if (width <= 0) (*env)->ExceptionClear(env);  // the caller then hears of no exception, and fails
 }
 
 // A window surface on [surface], with buffers of [fixed_w] x [fixed_h] (0: the window's own size): two frames of
@@ -228,7 +285,7 @@ static const char *window(JNIEnv *env, jobject surface, int fixed_w, int fixed_h
   int width = ANativeWindow_getWidth(native), height = ANativeWindow_getHeight(native), format = ANativeWindow_getFormat(native);
   static char result[64];
   const char *r = NULL;
-  Egl e = {EGL_NO_DISPLAY, NULL, EGL_NO_CONTEXT};
+  Egl e = {EGL_NO_DISPLAY, NULL, EGL_NO_CONTEXT, 0};
   EGLSurface egl = EGL_NO_SURFACE;
   if (width <= 0 || height <= 0) {
     snprintf(err, sizeof err, "the window is %dx%d", width, height);
@@ -333,12 +390,13 @@ typedef struct {
   ANativeWindow *native;
   pthread_t thread;
   atomic_int stop, frames, failed;
+  float alpha;
   char error[256];
 } Renderer;
 
 static void *render(void *arg) {
   Renderer *r = arg;
-  Egl e = {EGL_NO_DISPLAY, NULL, EGL_NO_CONTEXT};
+  Egl e = {EGL_NO_DISPLAY, NULL, EGL_NO_CONTEXT, 0};
   EGLSurface egl = EGL_NO_SURFACE;
   const char *bad = egl_open(&e);
   if (!bad && (egl = eglCreateWindowSurface(e.display, e.config, r->native, NULL)) == EGL_NO_SURFACE) bad = "eglCreateWindowSurface failed";
@@ -348,7 +406,7 @@ static void *render(void *arg) {
     EGLint width = 0, height = 0;
     eglQuerySurface(e.display, egl, EGL_WIDTH, &width);
     eglQuerySurface(e.display, egl, EGL_HEIGHT, &height);
-    draw_quarters(width, height, 1);
+    draw_quarters(width, height, r->alpha);
     glEnable(GL_SCISSOR_TEST);
     glScissor(atomic_load(&r->frames) % (width > 8 ? width - 8 : 1), 0, 8, height / 8);
     glClearColor(1, 1, 1, 1);
@@ -365,10 +423,11 @@ static void *render(void *arg) {
   return NULL;
 }
 
-JNIEXPORT jlong JNICALL Java_dev_apksim_composeapp_EglFixture_start(JNIEnv *env, jobject self, jobject surface) {
+JNIEXPORT jlong JNICALL Java_dev_apksim_composeapp_EglFixture_start(JNIEnv *env, jobject self, jobject surface, jfloat alpha) {
   (void)self;
   Renderer *r = calloc(1, sizeof *r);
   if (!r) return 0;
+  r->alpha = alpha;
   r->native = ANativeWindow_fromSurface(env, surface);
   if (!r->native || pthread_create(&r->thread, NULL, render, r)) {
     if (r->native) ANativeWindow_release(r->native);
@@ -383,6 +442,14 @@ JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_EglFixture_frames(JNIEnv *env,
   (void)self;
   Renderer *r = (Renderer *)(intptr_t)handle;
   return !r ? -1 : atomic_load(&r->failed) ? -1 : atomic_load(&r->frames);
+}
+
+// The WINDOW_FORMAT_* its window has now: nothing here sets one, so it is the Surface's own.
+JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_EglFixture_format(JNIEnv *env, jobject self, jlong handle) {
+  (void)env;
+  (void)self;
+  Renderer *r = (Renderer *)(intptr_t)handle;
+  return r ? ANativeWindow_getFormat(r->native) : -1;
 }
 
 // Stops the thread and frees the renderer: "ok", or what its thread failed with.

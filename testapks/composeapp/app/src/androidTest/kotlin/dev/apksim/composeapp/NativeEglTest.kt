@@ -3,6 +3,7 @@ package dev.apksim.composeapp
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.opengl.EGL14
 import android.os.SystemClock
 import android.view.Surface
 import android.view.TextureView
@@ -26,12 +27,13 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 class NativeEglTest {
+  private val apksim = System.getProperties().stringPropertyNames().any { it.startsWith("apksim.") }
+
   @get:Rule val timeout: Timeout = Timeout.seconds(60)
 
   // apksim has EGL for native code on an Apple Silicon Mac with a GLES library (ANGLE) only: the Linux image and a Mac
   // without one skip these (scripts/native-loader-check.sh says so, and fails where one was found and they did not run).
   @Before fun nativeEglIsHere() {
-    val apksim = System.getProperties().stringPropertyNames().any { it.startsWith("apksim.") }
     assumeTrue("no EGL for native code on this machine", !apksim || EglFixture.available())
   }
 
@@ -59,7 +61,9 @@ class NativeEglTest {
   }
 
   // RGBX_8888's fourth byte means nothing, and players leave it 0: the pixels cover what is behind them all the same.
+  // The view is not opaque here, so that it is the format that makes them so.
   @Test fun anRgbxBufferIsOpaque() = onTexture { view, surface ->
+    InstrumentationRegistry.getInstrumentation().runOnMainSync { view.isOpaque = false }
     assertEquals("ok", EglFixture.software(surface, rgbx = true))
     awaitQuarters(view, Color.GREEN)
   }
@@ -69,6 +73,40 @@ class NativeEglTest {
     val drawn = EglFixture.window(surface, alpha = 0f)
     assertTrue(drawn, drawn.startsWith("ok "))
     awaitQuarters(view, Color.BLUE)
+  }
+
+  // The display is the process's, and goes with its last user: Java's EGL14 here, then two of native code.
+  @Test fun aTerminateLeavesTheOthersDrawing() = onTexture { view, surface ->
+    val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+    val version = IntArray(2)
+    assertTrue(EGL14.eglInitialize(display, version, 0, version, 1))
+    val renderer = EglFixture.start(surface)
+    try {
+      awaitQuarters(view, Color.BLUE)
+      assertTrue(EGL14.eglTerminate(display))
+      val before = EglFixture.frames(renderer)
+      val deadline = SystemClock.elapsedRealtime() + 20_000
+      while (EglFixture.frames(renderer) in 0..before + 3 && SystemClock.elapsedRealtime() < deadline) Thread.sleep(20)
+      assertTrue("frames after Java's eglTerminate: ${EglFixture.frames(renderer)}, $before before it", EglFixture.frames(renderer) > before + 3)
+    } finally {
+      assertEquals("ok", EglFixture.stop(renderer))
+    }
+    assertEquals("ok", EglFixture.users(surface, last = false))
+  }
+
+  // What an app leaves behind goes with the display. On a device its own renderer (HWUI) may be another user of it.
+  @Test fun theLastTerminateFreesWhatIsLeft() {
+    assumeTrue("the process may have other users of the display", apksim)
+    val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+    repeat(1000) { EGL14.eglTerminate(display) }  // the users other tests left
+    onTexture { _, surface -> assertEquals("ok", EglFixture.users(surface, last = true)) }
+    assertEquals("ok", EglFixture.offscreen())
+  }
+
+  // A JNI method that failed tidies up with its exception pending: the caller gets it.
+  @Test fun aPendingExceptionIsTheCallers() = onTexture { _, surface ->
+    val thrown = runCatching { EglFixture.throwAndRelease(surface) }.exceptionOrNull()
+    assertTrue("$thrown", thrown is IllegalStateException && thrown.message == "the app's own")
   }
 
   // A render thread, as an engine's: frames until it is stopped, and the surface freed for the next producer.

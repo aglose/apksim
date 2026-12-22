@@ -108,6 +108,39 @@ class GlesTest {
     assertEquals(emptyList<String>(), failed.toList())
   }
 
+  /**
+   * The display counts its users, as Android's does: a context works after another user's eglTerminate, and one nobody
+   * destroyed is freed by the last. That is on apksim only: on a device the app's own renderer may be a user too.
+   */
+  @Test
+  fun theDisplayGoesWithItsLastUser() {
+    val dpy = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+    val apksim = System.getProperties().stringPropertyNames().any { it.startsWith("apksim.") }
+    if (apksim) repeat(1000) { EGL14.eglTerminate(dpy) }  // the users other tests left
+    val version = IntArray(2)
+    repeat(2) { assertTrue("eglInitialize: ${EGL14.eglGetError()}", EGL14.eglInitialize(dpy, version, 0, version, 1)) }
+    assertEquals(1, version[0])
+    val configs = arrayOfNulls<EGLConfig>(1)
+    assertTrue(EGL14.eglChooseConfig(dpy, intArrayOf(EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT, EGL14.EGL_SURFACE_TYPE,
+      EGL14.EGL_PBUFFER_BIT, EGL14.EGL_NONE), 0, configs, 0, 1, IntArray(1), 0))
+    val ctx = EGL14.eglCreateContext(dpy, configs[0], EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE), 0)
+    val surface = EGL14.eglCreatePbufferSurface(dpy, configs[0], intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
+    assertTrue(EGL14.eglTerminate(dpy))
+    assertTrue("eglMakeCurrent after another user's eglTerminate: ${EGL14.eglGetError()}", EGL14.eglMakeCurrent(dpy, surface, surface, ctx))
+    GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+    assertEquals(GLES20.GL_NO_ERROR, GLES20.glGetError())
+    EGL14.eglMakeCurrent(dpy, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+    assertTrue(EGL14.eglTerminate(dpy))
+    assertTrue("eglTerminate of a display nobody uses", EGL14.eglTerminate(dpy))
+    assertTrue(EGL14.eglInitialize(dpy, version, 0, version, 1))
+    try {
+      if (apksim) assertTrue("the context outlived the display", !EGL14.eglMakeCurrent(dpy, surface, surface, ctx))
+    } finally {
+      EGL14.eglMakeCurrent(dpy, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+      EGL14.eglTerminate(dpy)
+    }
+  }
+
   /** Makes an ES 3 context and a pbuffer, or a surface on [window], current on this thread for [body]. */
   private fun <T> inEs3Context(window: Any? = null, body: () -> T): T {
     val dpy = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
@@ -128,6 +161,7 @@ class GlesTest {
       EGL14.eglMakeCurrent(dpy, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
       EGL14.eglDestroySurface(dpy, surface)
       EGL14.eglDestroyContext(dpy, ctx)
+      EGL14.eglTerminate(dpy)
     }
   }
 

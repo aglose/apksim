@@ -99,23 +99,17 @@ public class ShadowSimEGL14 extends ShadowEGL14 {
   @Implementation
   protected static boolean eglInitialize(EGLDisplay dpy, int[] major, int majorOffset, int[] minor, int minorOffset) {
     if (!on()) return ShadowEGL14.eglInitialize(dpy, major, majorOffset, minor, minorOffset);
-    try (Arena a = Arena.ofConfined()) {
-      MemorySegment ma = a.allocate(ValueLayout.JAVA_INT);
-      MemorySegment mi = a.allocate(ValueLayout.JAVA_INT);
-      boolean r = ok(Gl.call("eglInitialize", "IPPP", ptr(dpy), ma, mi));
-      if (major != null) major[majorOffset] = ma.get(ValueLayout.JAVA_INT, 0);
-      if (minor != null) minor[minorOffset] = mi.get(ValueLayout.JAVA_INT, 0);
-      return r;
-    }
+    int[] version = new int[2];
+    boolean r = Gl.initialize(ptr(dpy).address(), version);
+    if (major != null) major[majorOffset] = version[0];
+    if (minor != null) minor[minorOffset] = version[1];
+    return r;
   }
 
   @Implementation
   protected static boolean eglTerminate(EGLDisplay dpy) {
     if (!on()) return true;
-    // On a Mac native code draws on the same display (nativegl.c, whose own eglTerminate does nothing either). A device
-    // counts who has it initialized, so one user's eglTerminate leaves the other's contexts and surfaces working.
-    if (dev.apksim.HostOs.MAC) return true;
-    return ok(Gl.call("eglTerminate", "IP", ptr(dpy)));
+    return Gl.terminate(ptr(dpy).address());
   }
 
   @Implementation

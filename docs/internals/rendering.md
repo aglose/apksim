@@ -150,7 +150,7 @@ one that native code made current alone.
   `eglGetProcAddress` (which `dlsym` finds too). An import is bound when its library loads, perhaps before Java has touched GL, so it stays a
   `missing_stub` (native.md): on a thread with a real context the stub calls the library's function (looked up at
   its first call, `gles_target`), on any other it fails as before. `dlsym` and `eglGetProcAddress` give that stub once a real
-  context has been current, else NULL. Linux's libEGL is libglvnd's, whose `eglGetProcAddress` answers any `gl*` name with a
+  context has been current, else NULL; with native EGL (native.md) at any time, loading ANGLE for the first. Linux's libEGL is libglvnd's, whose `eglGetProcAddress` answers any `gl*` name with a
   function that does nothing: there a name must be one `libGLESv2` exports (OpenGL ES 3.2) or end as an extension's does
   (`gles_function`). A vendor function Mesa lacks is still found and does nothing, without a log line or zeroed results, so
   the extension list decides, as EGL's specification has it. Nothing is loaded or looked up for an app that makes no GL call.
@@ -161,7 +161,7 @@ one that native code made current alone.
 - *The lock on a Mac* is Java's and native code's together, with the exceptions for `glFinish` and `glClientWaitSync` on both sides, and for native code `eglWaitClient`, `eglWaitGL` and `eglClientWaitSync` too. A
   native call waits 2 s for it and then goes ahead: inside `GetPrimitiveArrayCritical` it holds off the garbage
   collection that the lock's holder, in Java, may be waiting for.
-- *With the stand-in* (no `--gles on`, or no library) native code gets no extensions, no error and NULL, as Java does, and a
+- *With the stand-in* (no `--gles on`, or no library) native code gets no extensions, no error and NULL (with native EGL, functions that need a context of its own), as Java does, and a
   labelled `glGetString(GL_VERSION)`. macOS's desktop GL entry points assume a CGL context and crashed: `bionic_lookup`
   never binds them.
 - *Checks*: `GlesTest` (`glesfixture.c`: version, extensions and errors against Java's, a draw with calls of each shape on a pbuffer,

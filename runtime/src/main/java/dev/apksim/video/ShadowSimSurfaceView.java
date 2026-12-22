@@ -49,12 +49,17 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
   private int fixedHeight;
   // SurfaceHolder.setFormat: what was asked for, which is what surfaceChanged reports. A SurfaceView is opaque unless that
   // has alpha.
-  private int format = PixelFormat.RGB_565;
+  private volatile int format = PixelFormat.RGB_565;  // a render thread reads it (NativeWindows.format)
 
   /** Whether [view]'s surface was given a format with alpha (SurfaceHolder.setFormat): its pictures are then blended. */
   public static boolean translucent(SurfaceView view) {
+    return PixelFormat.formatHasAlpha(format(view));
+  }
+
+  /** The PixelFormat [view]'s surface was given. */
+  public static int format(SurfaceView view) {
     Object shadow = org.robolectric.shadow.api.Shadow.extract(view);
-    return shadow instanceof ShadowSimSurfaceView && PixelFormat.formatHasAlpha(((ShadowSimSurfaceView) shadow).format);
+    return shadow instanceof ShadowSimSurfaceView ? ((ShadowSimSurfaceView) shadow).format : PixelFormat.RGB_565;
   }
 
   /**

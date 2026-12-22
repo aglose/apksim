@@ -3,7 +3,7 @@
 screen, where a native thread renders into a SurfaceView through ANativeWindow_fromSurface, eglCreateWindowSurface and
 eglSwapBuffers, and a TextureView is drawn once with ANativeWindow_lock (testapks/loader-fixture/eglfixture.c). Checks
 that frames keep coming at the display's pace, that `shot` shows both pictures the right way up and in the right
-colours, that the EGL surface follows its window when the screen is rotated (the activity handles the change itself, as
+colours (the SurfaceView's though its alpha is 0), that the window has the format of the view's holder, that the EGL surface follows its window when the screen is rotated (the activity handles the change itself, as
 a Flutter activity does), that the screen opens again after `back` (the surface destroyed, a new one made), and that the
 instance quits with no crash.
 
@@ -92,7 +92,12 @@ def near(p, want):
 
 
 def frames():
-    m = re.search(r'text="native: frames (\d+)"', command("nodes"))
+    m = re.search(r'text="native: frames (\d+) format \d+"', command("nodes"))
+    return int(m[1]) if m else -1
+
+
+def window_format():
+    m = re.search(r'text="native: frames \d+ format (\d+)"', command("nodes"))
     return int(m[1]) if m else -1
 
 
@@ -152,6 +157,7 @@ def main():
         time.sleep(2)
         rate = (frames() - first) / (time.monotonic() - t0)
         check(rate >= 30, f"frames keep coming: {rate:.0f} a second")
+        check(window_format() == 4, f"the SurfaceView's window is RGB_565 (4), as its holder is by default ({window_format()})")
         pictures(scratch, "portrait")
         before = views().get("SurfaceView")
         command("rotate landscape")
@@ -170,6 +176,12 @@ def main():
         wait_for(frames, lambda m: m >= 30)
         check(frames() >= 30, "opened again after back: a new surface, a new render thread")
         pictures(scratch, "reopened")
+        command("back")
+        wait_for(lambda: command("activity"), lambda s: "NativeSurfaceActivity" not in s)
+        command("open apksim://nativegl?translucent")
+        wait_for(frames, lambda m: m >= 30)
+        got = wait_for(window_format, lambda f: f == 1, timeout=10)
+        check(got == 1, f"a window made before SurfaceHolder.setFormat(TRANSLUCENT) has its format, RGBA_8888 (1) ({got})")
         stats = command("stats")
         print("    " + re.sub(r" data=\S+", "", stats))
         try:

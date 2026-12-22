@@ -343,6 +343,51 @@ void gles_unlock(void) {}
 JNIEXPORT void JNICALL Java_dev_apksim_gl_Gl_00024Native_lock(JNIEnv *env, jclass c) { gl_lock(0); }
 JNIEXPORT void JNICALL Java_dev_apksim_gl_Gl_00024Native_unlock(JNIEnv *env, jclass c) { gles_unlock(); }
 
+// The process has one display, Java's and every library's. As Android's libEGL does, this counts who initialized it: an
+// eglTerminate before the last one's changes nothing, and the last frees the contexts and surfaces that are left.
+static pthread_mutex_t users_lock = PTHREAD_MUTEX_INITIALIZER;  // inside gles_lock, which Linux has none of
+static void *users_display;
+static int users;
+
+unsigned gles_initialize(void *fn, void *display, int *major, int *minor) {
+  gles_lock();
+  pthread_mutex_lock(&users_lock);
+  unsigned ok = ((unsigned (*)(void *, int *, int *))fn)(display, major, minor);
+  if (ok) {
+    users = display == users_display ? users + 1 : 1;
+    users_display = display;
+  }
+  pthread_mutex_unlock(&users_lock);
+  gles_unlock();
+  return ok;
+}
+
+unsigned gles_terminate(void *fn, void *display) {
+  void *surfaces = NULL;
+  unsigned ok = 1;
+  gles_lock();
+  pthread_mutex_lock(&users_lock);
+  int ours = display && display == users_display;
+  if (!ours || (users && !--users)) {  // another display's answer is the library's: EGL_BAD_DISPLAY
+    if (ours) surfaces = nativegl_surfaces_end();
+    ok = ((unsigned (*)(void *))fn)(display);
+  }
+  pthread_mutex_unlock(&users_lock);
+  gles_unlock();
+  nativegl_surfaces_free(surfaces);
+  return ok;
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_apksim_gl_Gl_00024Native_initialize(JNIEnv *env, jclass c, jlong fn, jlong display, jintArray version) {
+  jint v[2] = {0, 0};
+  unsigned ok = gles_initialize((void *)(uintptr_t)fn, (void *)(uintptr_t)display, &v[0], &v[1]);
+  (*env)->SetIntArrayRegion(env, version, 0, 2, v);
+  return ok != 0;
+}
+JNIEXPORT jboolean JNICALL Java_dev_apksim_gl_Gl_00024Native_terminate(JNIEnv *env, jclass c, jlong fn, jlong display) {
+  return gles_terminate((void *)(uintptr_t)fn, (void *)(uintptr_t)display) != 0;
+}
+
 // The library's function of this name, loading the library if native code has one of its own (nativegl.c).
 // Linux's libEGL is libglvnd's, whose eglGetProcAddress makes a function that does nothing for any gl* name it does not
 // know. Its libGLESv2 exports OpenGL ES 3.2, so another name is asked for only if it ends as an extension's does (OES,

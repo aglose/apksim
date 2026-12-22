@@ -121,6 +121,17 @@ public final class Gl {
     static native void bind(long getString, long getProcAddress, int stubVersion);
     static native void lock();
     static native void unlock();
+    static native boolean initialize(long eglInitialize, long display, int[] version);
+    static native boolean terminate(long eglTerminate, long display);
+  }
+
+  /** eglInitialize, counted with native code's (jnigraphics.c): the display ends with the last {@link #terminate}. [version]: major, minor. */
+  static boolean initialize(long display, int[] version) {
+    return Native.initialize(egl.find("eglInitialize").orElseThrow().address(), display, version);
+  }
+
+  static boolean terminate(long display) {
+    return Native.terminate(egl.find("eglTerminate").orElseThrow().address(), display);
   }
 
   static void current(long context) {
