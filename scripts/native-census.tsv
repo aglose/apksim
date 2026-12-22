@@ -2349,7 +2349,7 @@ pread	c	host-same	host-same
 pread64	c	shim	host-same
 preadv	c	host-same	host-same
 preadv2	c	missing	host-same
-preadv64	c	missing	host-same
+preadv64	c	shim	host-same
 preadv64v2	c	missing	host-same
 printf	c	shim	host-same
 prlimit	c	shim	host-same	arm64: int (int, int, rlimit const*, rlimit*) against int (int, __rlimit_resource, rlimit const*, rlimit*) noexcept; x86_64: int (int, int, rlimit const*, rlimit*) against int (int, __rlimit_resource, rlimit const*, rlimit*) noexcept	an int for an enum or a long, the same numbers
@@ -2481,7 +2481,7 @@ pwrite	c	host-same	host-same
 pwrite64	c	shim	host-same
 pwritev	c	host-same	host-same
 pwritev2	c	missing	host-same
-pwritev64	c	missing	host-same
+pwritev64	c	shim	host-same
 pwritev64v2	c	missing	host-same
 qsort	c	host-same	host-same
 quick_exit	c	host-same	host-same

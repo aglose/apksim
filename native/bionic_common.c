@@ -353,10 +353,18 @@ static void *s_dlopen(const char *name, int flags) {
   // From a library of a class loader the app made (a plugin's): the file it names, or its neighbour, before the app's.
   Module *caller = elf_module_for(__builtin_return_address(0));
   if (caller && caller->space && elf_system_lib(base) != ELF_SYSTEM) {
+    if ((m = elf_loaded_in(caller->space, base))) return m;
     char own[1200], why[400] = "";
-    if (base != name) strlcpy(own, name, sizeof own);
-    else snprintf(own, sizeof own, "%s/%s", caller->dir, base);
-    if (!access(own, F_OK)) {
+    int found = 0;
+    if (base != name) {
+      strlcpy(own, name, sizeof own);
+      found = !access(own, F_OK);
+    } else {
+      snprintf(own, sizeof own, "%s/%s", caller->dir, base);
+      found = !access(own, F_OK) || (!(flags & A_RTLD_NOLOAD) && elf_find_by_soname(caller->dir, base, own, sizeof own));
+    }
+    if (found) {
+      if (flags & A_RTLD_NOLOAD) return DL_FAIL("dlopen failed: library \"%s\" wasn't loaded and RTLD_NOLOAD prevented it", name);
       if ((m = elf_load_for(caller->space, own, why, sizeof why))) return m;
       return DL_FAIL("dlopen failed: %s", why);
     }
@@ -369,6 +377,9 @@ static void *s_dlopen(const char *name, int flags) {
   char path[1200], err[400] = "";
   snprintf(path, sizeof path, "%s/%s", elf_search_dir(), base);
   int packaged = !access(path, F_OK);  // in the APK, whose own copy goes ahead of a system library, as on a device
+  if (!packaged && !system && !(flags & A_RTLD_NOLOAD)) {
+    packaged = elf_find_by_soname(elf_search_dir(), base, path, sizeof path);
+  }
   if (system && !packaged && (base == name || !strncmp(name, "/system/", 8) || !strncmp(name, "/apex/", 6))) {
     if (system == ELF_SYSTEM) return &system_library;
     static _Atomic int said;

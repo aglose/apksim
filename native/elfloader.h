@@ -28,6 +28,7 @@ static inline size_t apksim_strlcat(char *d, const char *s, size_t n) {
 typedef struct Module {
   struct Module *next;
   char name[128];
+  char soname[128];  // DT_SONAME if present, else ""
   // The class loader it was loaded for (ElfLoader numbers them; 0 is the app's own), as Android's linker keeps a
   // namespace for each: libraries of one name may be in several, and a loader's see their own and then the app's.
   uint64_t space;
@@ -82,7 +83,9 @@ void elf_set_search_dir(const char *dir);
 void elf_set_move_shared_data(int on);  // --move-shared-data
 #endif
 Module *elf_modules(void);
-Module *elf_loaded(const char *basename);  // of the app's own libraries
+Module *elf_loaded(const char *basename);  // of the app's own libraries (filename or DT_SONAME)
+Module *elf_loaded_in(uint64_t space, const char *name);
+int elf_find_by_soname(const char *dir, const char *soname, char *out, size_t outlen);
 Module *elf_module_for(const void *addr);
 void *elf_find(Module *m, const char *name);
 int elf_local_group(Module *root, Module **group, int max);  // root and its transitive DT_NEEDEDs, breadth first

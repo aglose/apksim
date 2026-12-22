@@ -51,6 +51,21 @@ class NativeLoaderTest {
     assertEquals(false, DepJavaFixture.childOnLoadRan)
   }
 
+  // Packaged libraries whose DT_SONAME differs from their filename (e.g. libfoo.so with DT_SONAME libfoo.so.1):
+  // DT_NEEDED and dlopen match both loaded libraries and unloaded packaged files by DT_SONAME without double-loading.
+  @Test fun dtNeededAndDlopenMatchPackagedLibrariesBySoname() {
+    SonameFixture.loadDep1ThenUser1()
+    assertEquals(43, SonameFixture.user1Value())
+    assertEquals(42, SonameFixture.dlopenLoadedBySoname())
+    assertEquals(77, SonameFixture.dlopenUnloadedBySoname())
+    SonameFixture.loadUser2Only()
+    assertEquals(99, SonameFixture.user2Value())
+    assertEquals(99, SonameFixture.dlopenDep2BySoname())
+    assertEquals(1, SonameFixture.dep2Inits())
+    SonameFixture.loadDep2()
+    assertEquals(1, SonameFixture.dep2Inits())
+  }
+
   // dlsym(RTLD_NEXT) from an interposer (a library defining __cxa_throw or getpagesize that forwards to the real one):
   // the next definition, never the caller's own (issue 875: apksim's returned it, and the call recursed until the
   // stack overflowed). In a dependency of the caller, in a dependency of that, in a library opened RTLD_GLOBAL after

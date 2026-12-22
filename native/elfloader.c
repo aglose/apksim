@@ -3,6 +3,7 @@
 // on macOS, linux/bionic_linux.c on Linux), the thread pointer on arm64 and, on macOS, the variadic ABI.
 #include "elfloader.h"
 
+#include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -35,7 +36,9 @@
 #define DT_SYMTAB 6
 #define DT_RELA 7
 #define DT_RELASZ 8
+#define DT_STRSZ 10
 #define DT_INIT 12
+#define DT_SONAME 14
 #define DT_JMPREL 23
 #define DT_INIT_ARRAY 25
 #define DT_INIT_ARRAYSZ 27
@@ -188,11 +191,14 @@ void *elf_find_global(const char *name) {
 // with no Module (system ones) are left out: the shim has their symbols. At most GROUP_MAX: a group past that (no
 // app comes near it) is cut short, and a symbol only its tail defines falls through to the shim and host libraries.
 enum { GROUP_MAX = 256 };
-static Module *loaded_in(uint64_t space, const char *basename) {
+static Module *loaded_in(uint64_t space, const char *name) {
+  Module *by_soname = NULL;
   for (Module *m = modules; m; m = m->next) {
-    if (m->space == space && !strcmp(m->name, basename)) return m;
+    if (m->space != space) continue;
+    if (!strcmp(m->name, name)) return m;
+    if (!by_soname && m->soname[0] && !strcmp(m->soname, name)) by_soname = m;
   }
-  return NULL;
+  return by_soname;
 }
 
 // The library a DT_NEEDED name of m's means: its own loader's, else the app's.
@@ -1039,7 +1045,91 @@ void elf_set_move_shared_data(int on) { move_shared_data = on; }
 
 void elf_set_search_dir(const char *dir) { strlcpy(search_dir, dir, sizeof search_dir); }
 
-Module *elf_loaded(const char *basename) { return loaded_in(0, basename); }
+Module *elf_loaded_in(uint64_t space, const char *name) {
+  pthread_mutex_lock(&load_lock);
+  Module *m = loaded_in(space, name);
+  pthread_mutex_unlock(&load_lock);
+  return m;
+}
+
+Module *elf_loaded(const char *basename) { return elf_loaded_in(0, basename); }
+
+// Reads a 64-bit ELF file's DT_SONAME without mapping it into the arena. Returns 1 if it matches `want`.
+static int file_has_soname(const char *path, const char *want) {
+  int fd = open(path, O_RDONLY);
+  if (fd < 0) return 0;
+  struct stat st;
+  if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size < 64) {
+    close(fd);
+    return 0;
+  }
+  size_t sz = (size_t)st.st_size;
+  uint8_t *file = mmap(NULL, sz, PROT_READ, MAP_PRIVATE, fd, 0);
+  close(fd);
+  if (file == MAP_FAILED) return 0;
+  int match = 0;
+  if (!memcmp(file, "\177ELF", 4) && file[4] == 2 && file[5] == 1 && *(uint16_t *)(file + 18) == ELF_MACHINE) {
+    uint64_t phoff = *(uint64_t *)(file + 32);
+    uint16_t phentsize = *(uint16_t *)(file + 54), phnum = *(uint16_t *)(file + 56);
+    if (phentsize == sizeof(Phdr) && phoff <= sz && (uint64_t)phnum * sizeof(Phdr) <= sz - phoff) {
+      const Phdr *ph = (const Phdr *)(file + phoff);
+      const Phdr *dyn = NULL;
+      for (int i = 0; i < phnum; i++) {
+        if (ph[i].type == PT_DYNAMIC) { dyn = &ph[i]; break; }
+      }
+      if (dyn && dyn->offset <= sz && dyn->filesz <= sz - dyn->offset) {
+        uint64_t strtab = 0, strsz = 0, sn = 0;
+        int has_strtab = 0, has_soname = 0;
+        const uint64_t *d = (const uint64_t *)(file + dyn->offset);
+        size_t count = (size_t)(dyn->filesz / 16);
+        for (size_t i = 0; i < count && d[i * 2] != DT_NULL; i++) {
+          uint64_t tag = d[i * 2], val = d[i * 2 + 1];
+          if (tag == DT_STRTAB) { strtab = val; has_strtab = 1; }
+          else if (tag == DT_STRSZ) strsz = val;
+          else if (tag == DT_SONAME) { sn = val; has_soname = 1; }
+        }
+        if (has_strtab && has_soname && want[0]) {
+          for (int i = 0; i < phnum; i++) {
+            if (ph[i].type != PT_LOAD) continue;
+            if (ph[i].offset > sz || ph[i].filesz > sz - ph[i].offset) continue;
+            if (strtab < ph[i].vaddr || strtab >= ph[i].vaddr + ph[i].filesz) continue;
+            uint64_t str_off = ph[i].offset + (strtab - ph[i].vaddr);
+            if (str_off > sz || sn >= sz - str_off || (strsz && sn >= strsz)) break;
+            size_t avail = sz - (size_t)(str_off + sn);
+            if (strsz && strsz - sn < avail) avail = (size_t)(strsz - sn);
+            const char *s = (const char *)(file + str_off + sn);
+            if (memchr(s, '\0', avail) && !strcmp(s, want)) match = 1;
+            break;
+          }
+        }
+      }
+    }
+  }
+  munmap(file, sz);
+  return match;
+}
+
+// Finds a packaged *.so file in `dir` whose DT_SONAME equals `soname`, writing its path to `out`.
+int elf_find_by_soname(const char *dir, const char *soname, char *out, size_t outlen) {
+  if (!dir || !dir[0] || !soname || !soname[0]) return 0;
+  DIR *d = opendir(dir);
+  if (!d) return 0;
+  int found = 0;
+  struct dirent *e;
+  while ((e = readdir(d))) {
+    size_t len = strlen(e->d_name);
+    if (len < 4 || strcmp(e->d_name + len - 3, ".so")) continue;
+    char cand[1200];
+    if (snprintf(cand, sizeof cand, "%s/%s", dir, e->d_name) >= (int)sizeof cand) continue;
+    if (file_has_soname(cand, soname)) {
+      strlcpy(out, cand, outlen);
+      found = 1;
+      break;
+    }
+  }
+  closedir(d);
+  return found;
+}
 
 static Module *load_in(uint64_t space, const char *path, char *err, size_t errlen);
 
@@ -1261,13 +1351,15 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
 
   const uint64_t *d = (const uint64_t *)at(m, base + dyn->vaddr);
   m->dynamic = d;
-  uint64_t rela = 0, relasz = 0, jmprel = 0, pltsz = 0, relr = 0, relrsz = 0, arela = 0, arelasz = 0, init = 0, inita = 0, initasz = 0;
+  uint64_t rela = 0, relasz = 0, jmprel = 0, pltsz = 0, relr = 0, relrsz = 0, arela = 0, arelasz = 0, init = 0, inita = 0, initasz = 0, soname = 0;
+  int has_soname = 0;
   for (const uint64_t *e = d; e[0] != DT_NULL; e += 2) {
     switch (e[0]) {
       case DT_STRTAB: m->strtab = (const char *)at(m, base + e[1]); break;
       case DT_SYMTAB: m->symtab = (const void *)at(m, base + e[1]); break;
       case DT_HASH: m->sysv_hash = (const uint32_t *)at(m, base + e[1]); break;
       case DT_GNU_HASH: m->gnu_hash = (const uint32_t *)at(m, base + e[1]); break;
+      case DT_SONAME: soname = e[1]; has_soname = 1; break;
       case DT_RELA: rela = e[1]; break;
       case DT_RELASZ: relasz = e[1]; break;
       case DT_JMPREL: jmprel = e[1]; break;
@@ -1281,6 +1373,7 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
       case DT_INIT_ARRAYSZ: initasz = e[1]; break;
     }
   }
+  if (has_soname && m->strtab && m->strtab[soname]) strlcpy(m->soname, m->strtab + soname, sizeof m->soname);
   for (int i = 0; i < phnum; i++) {
     if (ph[i].type == PT_TLS) {
       m->tls_image = (const void *)at(m, base + ph[i].vaddr);
@@ -1292,6 +1385,7 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
   for (const uint64_t *e = d; e[0] != DT_NULL; e += 2) {
     if (e[0] != DT_NEEDED) continue;
     const char *dep = m->strtab + e[1];
+    if (!strcmp(dep, m->name) || (m->soname[0] && !strcmp(dep, m->soname))) continue;
     // Without a GLES library the EGL calls are stubs, and Impeller goes on with an invalid config after they fail,
     // then crashes in libflutter (#845). Refuse only the engine that needs native EGL: merely packaging Flutter or
     // using Java's EGL is harmless. It always draws with GL, so the library is loaded here to know that it can be.
@@ -1311,14 +1405,19 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
         // A loader's library needs its neighbours first, whatever the app has of that name.
         if (loaded_in(space, dep)) continue;
         snprintf(dep_path, sizeof dep_path, "%s/%s", m->dir, dep);
-        if (!access(dep_path, F_OK)) {
+        if (!access(dep_path, F_OK) || elf_find_by_soname(m->dir, dep, dep_path, sizeof dep_path)) {
           if (load_in(space, dep_path, err, errlen)) continue;
           goto dep_failed;
         }
       }
+      if (system == ELF_SYSTEM || elf_loaded(dep)) continue;
       snprintf(dep_path, sizeof dep_path, "%s/%s", search_dir, dep);
       // The APK's own copy of one nothing here implements goes ahead of stubs, as it does on a device.
-      if (system == ELF_SYSTEM || elf_loaded(dep) || (system && access(dep_path, F_OK))) continue;
+      if (access(dep_path, F_OK) && (system || !elf_find_by_soname(search_dir, dep, dep_path, sizeof dep_path))) {
+        if (system) continue;
+        snprintf(err, errlen, APK_ENTRY " is not in the APK", dep);
+        goto dep_failed;
+      }
       if (elf_load(dep_path, err, errlen)) continue;
     }
   dep_failed:
