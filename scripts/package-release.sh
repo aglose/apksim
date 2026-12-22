@@ -41,18 +41,7 @@ cp "$ROOT/scripts/use.sh" "$ROOT/scripts/launch-config.sh" "$ROOT/scripts/finder
   "$ROOT/scripts/affected.py" "$ROOT/scripts/suitetimes.py" "$ROOT/scripts/suites.py" "$ROOT/scripts/launch-options.tsv" "$ROOT/scripts/capacity.py" "$ROOT/scripts/workers.py" "$ROOT/scripts/accounting.py" "$ROOT/scripts/coverage.py" "$ROOT/scripts/baseline-profile.py" "$ROOT/scripts/snapshot.py" "$ROOT/scripts/crawl.py" "$ROOT/scripts/crawl-select.py" "$ROOT/scripts/pr-evidence.py" "$ROOT/scripts/device-profile.py" "$ROOT/scripts/device-profile-args.py" "$ROOT/scripts/droidsim-engine.py" "$ROOT/scripts/replay-adb.py" "$ROOT/scripts/maestro.py" "$ROOT/scripts/mcp.py" \
   "$ROOT/scripts/subsystem-audit.py" "$ROOT/scripts/compat.py" "$ROOT/scripts/compat-stubs.tsv" "$ROOT/scripts/so-imports.py" "$D/scripts/"
 python3 -I "$ROOT/scripts/so-imports.py" --loader-tables mac > "$D/scripts/compat-loader.json"
-# Every script a shipped one loads (`import NAME` of a sibling, or a quoted "NAME.py" / "NAME.sh" it opens by path)
-# must ship too: 0.60.0 left out subsystem-audit.py, and every crawl.py --keep-data walk failed in an installed copy.
-for f in "$D"/scripts/*.py; do
-  # A heuristic: names built at run time (importlib with a variable, a path joined with a separator) are not seen.
-  for n in $( (grep -E "^[[:space:]]*(import|from)[[:space:]]+[A-Za-z0-9_]" "$f" | sed -E 's/^[[:space:]]*(import|from)[[:space:]]+//; s/[[:space:]]+(import|as)[[:space:]].*//' \
-                 | tr ',' '\n' | awk '{print $1 ".py"}'
-               grep -oE "[\"'][A-Za-z0-9_-]+\.(py|sh)[\"']" "$f" | tr -d "\"'") | sort -u); do
-    if [[ -e "$ROOT/scripts/$n" && ! -e "$D/scripts/$n" ]]; then
-      fail "scripts/$(basename "$f") loads $n, which the release does not ship"
-    fi
-  done
-done
+"$ROOT/scripts/shipped-scripts-check.sh" "$D/scripts" "the release" || fail "a script is missing from the list above"
 cp "$ROOT/work/apksim.jar" "$D/work/"
 # The runtime's class path is work/runtime/lib (build.sh: work/lib with the runtime's own libraries relocated); work/lib,
 # what Gradle fetched, is never read by a launch and does not ship. Robolectric's native runtime is unpacked into

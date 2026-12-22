@@ -16,6 +16,7 @@ CHECKS = [
     ("Test-run CPU gate self-test", [sys.executable, "scripts/test-cpu-gate.py", "--self-test"]),
     ("throughput.py check", [sys.executable, "scripts/throughput-check.py"]),
     ("Every image check has a CI leg", ["scripts/ci-leg.sh", "--check"]),
+    ("What a change makes CI run", ["scripts/ci-changes-check.sh"]),
     ("Test suites file check", [sys.executable, "scripts/suites-check.py"]),
     ("network tap check", ["scripts/check-net-tap.sh"]),
     ("h2 check", ["scripts/check-h2-tunnel.sh"]),

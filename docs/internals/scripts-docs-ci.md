@@ -44,7 +44,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (docs/parallel.md "Runner recipes"). The experiment and the remaining measurements are in docs/throughput-plan.md.
   Other scripts include `scene.py` (a scene: roles with their own APK, device and options driven step by step,
   waiting on one another, against one shared fixture; `scene-check.sh` in CI; docs/scenes.md), `snapshot.py` (ci-smoke.sh keeps the instance logs from each pass as snapshot-*.log, #952; screenshot tests: screens × device/appearance/locale/fontscale matrix against
-  goldens, HTML report, `--update`; see docs/snapshots.md), `visual-diff.py` (the pull request's visual diff against the default branch: `report`, `default-branch`, `guard`; `visual-diff-check.py` checks it with a stand-in run; `.github/workflows/visual-diff.yml`; docs/visual-diff.md), `instrument.py` (androidTest suites, JUnit XML;
+  goldens, HTML report, `--update`; see docs/snapshots.md), `visual-diff.py` (the pull request's visual diff against the default branch: `report`, `default-branch`, `guard`; `visual-diff-check.py` checks it with a stand-in run; ci.yml's `visual-diff` job, and `.github/workflows/visual-diff.yml` for the goldens guard; docs/visual-diff.md), `instrument.py` (androidTest suites, JUnit XML;
   `--apksim CMD` runs the Linux image instead; `--test-timeout SEC` kills a process stuck SEC s on one test;
   `instrument-check.py` checks how it handles a process that dies or hangs,
   against a stand-in apksim), `accounting.py` (what instrument.py says bounded a run: docs/parallel.md, "What bounded a run"),
@@ -96,8 +96,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   the main checkout but not in a linked worktree, dropping stashes. It reads the command's text, so `sh -c '...'` or a script passes it. A
   pull request that changes only `.claude/` skips the quick checks: run it by hand),
   `check-shipped-scripts.py` (CI quick check, by reading: every script the launcher runs is in the release, and in the Linux
-  image or, at each place that runs it, behind `has_script`, which refuses; docker-build.sh and the Dockerfile list the same
-  ones; issue 1130),
+  image or, at each place that runs it, behind `has_script`, which refuses; the image's list is
+  `docker/scripts.list`; issue 1130),
   `check-launch-options.py` (CI quick check: every option the launcher parses has a row in `launch-options.tsv`, yes /
   server-only (the server adds it itself; a page cannot name it) / `no: REASON` for serve, beam (a surface of its own:
   its few `serve.beam` branches are named in the script) and mcp, matched by line against `Catalog.LAUNCH_OPTIONS`, what Session/Serve add and
@@ -610,7 +610,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   otherwise only in the changelog page (GitHub's release notes link to the site) and its entry in `search.json`;
   the version picker, `versions.json` and every link between pages are relative.
 - `.github/workflows/ci.yml` (why it is cut up this way: "How long a pull request waits" below). `changes`
-  (`scripts/ci-changes.sh`) says what a change can affect and runs the personal-information check. `build` does not wait
+  (`scripts/ci-changes.sh`, which `release.yml` and `startup-gate.yml` ask too; `ci-changes-check.sh`, a quick check, holds
+  its answer for a file of each kind) says what a change can affect and runs the personal-information check (of `main`'s commits:
+  `.github/workflows/main-commits.yml`). `build` does not wait
   for it (it works out its own answer): the runtime, the test app with its target-28 build, and the Linux
   image with the GHCR BuildKit cache `ghcr.io/aglose/apksim-candidate:buildcache-amd64`. `quick-checks`
   (`scripts/run-quick-checks.py -j 4`) runs after it: add an image-free check to `CHECKS` there, not as a step in
@@ -649,13 +651,14 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   hide another shard's absence. `coverage-diff.py` merges even after a failed run, marks it partial and writes the job
   summary and `coverage-diff` artifact. A depth-two checkout includes the base parent of the merge commit the APK came
   from. Checked on a three-shard Mac run and the diff of PR 831 against JaCoCo XML (docs/coverage.md).
-  `build-arm64`, `linux-arm64` (`app`, `serve-tests`, `device-replay`, `crawl`: all of `ci-smoke.sh`'s parts and the suite) and `linux-smoke-arm64` (the arm64 image built on an arm64 runner with `buildcache-arm64`, then checked in four parallel legs; on pull requests after `linux-smoke` and only when natives, the image, the Gradle build, a native fixture or the scripts these jobs run change, always on `main`; not required, but `release-checks` is, and it runs every part on the arm64 image when `docker/` or the image's build changes), and
-  `startup-gate` on an Apple Silicon runner (`macos-15`, or a self-hosted Mac while the `STARTUP_GATE_RUNNER` repository variable is set; caches `work/jdk-24` and the runtime's libraries (`work/lib`, `work/runtime/lib`) on GitHub-hosted runners only, trains the anchor while this commit builds, packages with `APKSIM_PACKAGE_DIR_ONLY=1` to skip tar/untar, snapshots fresh APFS clones of the newly trained homes for `footprint-gate` when both gates name the same anchor release; the Mac's job-started hook, `scripts/runner-job-started.sh`, refuses every other job and forks' pull requests: docs/startup-gate.md). A `changes` job runs the personal-information check and skips the build, test and Mac jobs for a pull request or push to `main` that
-  touches only Markdown, `.txt`, `docs/`, `.claude/`, LICENSE or NOTICE, and `startup-gate` for one that touches
+  `build-arm64`, `linux-arm64` (`app`, `serve-tests`, `device-replay`, `crawl`: all of `ci-smoke.sh`'s parts and the suite) and `linux-smoke-arm64` (the arm64 image built on an arm64 runner with `buildcache-arm64`, then checked in four parallel legs; on pull requests after `linux-smoke` and only when natives, the image, the Gradle build, a native fixture or the scripts these jobs run change, always on `main`; not required, but `release-checks` is, and it runs every part on the arm64 image when `docker/Dockerfile` or the image's build changes).
+  `.github/workflows/startup-gate.yml` runs
+  `startup-gate` on an Apple Silicon runner (`macos-15`, or a self-hosted Mac while the `STARTUP_GATE_RUNNER` repository variable is set; caches `work/jdk-24` on GitHub-hosted runners only, takes the runtime's libraries (`work/lib`, `work/runtime/lib`) on every Mac from the cache the Linux builds fill (a self-hosted Mac that is a fresh virtual machine for each job fetched them from Maven Central every time, and got 429s), trains the anchor while this commit builds, packages with `APKSIM_PACKAGE_DIR_ONLY=1` to skip tar/untar, snapshots fresh APFS clones of the newly trained homes for `footprint-gate` when both gates name the same anchor release; the Mac's job-started hook, `scripts/runner-job-started.sh`, refuses every other job and forks' pull requests: docs/startup-gate.md). ci.yml's `changes` job skips the build, test and Mac jobs for a pull request or push to `main` that
+  touches only Markdown, `.txt`, `docs/`, `.claude/`, LICENSE or NOTICE, and startup-gate.yml's `gate-changes` skips `startup-gate` for one that touches
   nothing a packaged Mac launch is built from (only the test app, `docker/`, `native/linux/`, CI's check scripts or
   Python tools; skipped jobs count as passed for the required checks, which a workflow path filter would leave pending).
-  Concurrency cancels superseded runs on both pull requests and pushes to `main` (scoped by `event_name` so a push never cancels a manual `workflow_dispatch` run).
-  `.github/workflows/retry-hosted-runner.yml`: when a `ci` or `release` run of a push to `main` or of a pull request
+  A new push cancels a pull request's older run. On `main` the run that is going is finished and the newest push waits for it (scoped by `event_name`, so a push never waits for or replaces a manual `workflow_dispatch` run).
+  `.github/workflows/retry-hosted-runner.yml`: when a `ci`, `startup-gate` or `release` run of a push to `main` or of a pull request
   completes, if its commit is still `main`'s or an open pull request's head, `run_attempt < 3`, and every non-success/non-skipped
   non-gate job was cancelled with `"not acquired by Runner of type hosted"`, reruns the failed jobs (`gh run rerun --failed`);
   never reruns real test/build failures. GitHub gives up on a job after about 25 minutes without a Mac, and a pull
@@ -664,7 +667,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `mac-native` by head SHA and attempt (`MAC_STARTUP_GATE_<sha>_<run>_<attempt>` or
   `MAC_NATIVE_<sha>_<run>_<attempt>`, docs/startup-gate.md). This takes precedence over the usual runner.
   `mac-native` (by default on `macos-15`; after `build`, for its APKs; on pull requests only when `native/`,
-  the Java of the loader, `/proc` or file descriptors (`loader_re` in ci.yml lists the classes), the fixture libraries or their tests, or MediaCodec's encoders
+  the Java of the loader, `/proc` or file descriptors (`loader_re` in scripts/ci-changes.sh lists the classes), the fixture libraries or their tests, or MediaCodec's encoders
   change, always on `main`; not required): `setup.sh --no-train`
   with no SDK in sight, as release.yml's `package` job builds, then `native-loader-check.sh` and `MediaCodecsTest` (media.md "Encoders"). Its first runs here found
   the timerfd race native.md describes.
@@ -758,7 +761,9 @@ What was changed, and what keeps it short:
   the suite is in four shards on arm64. On x86_64 a pull request runs a fifth of it: `ci.yml`'s `suites` runs all of it
   on that image, and in ~60 releases a tag's legs never failed what a pull request's had passed.
 - **Nothing advisory before `linux-smoke`.** `test-cpu-gate`, `visual-diff`, `changed-lines`, `mac-native` and the arm64
-  jobs start after it on a pull request; `affected`, `test-cpu-gate` and the arm64 jobs run only for changes that can reach them. A job
+  jobs start after it on a pull request; `affected`, `test-cpu-gate` and the arm64 jobs run only for changes that can reach them.
+  `affected` runs for every change to the device tests too, 28 of `main`'s last 66 commits: it runs them all, and a new one
+  that notices a file it breaks would otherwise fail on `main` first. A job
   after `linux-smoke` needs `!cancelled()` in its `if:`: without a status function GitHub skips a job when any job it
   needs, directly or not, was skipped, as `affected` often is.
 - **No job waits for another of its run inside a runner.** `quick-checks` once started beside `build`, and the release's image and Mac
@@ -768,17 +773,52 @@ What was changed, and what keeps it short:
 - **`startup-gate` stops when it knows.** A commit well within its budget is accepted before the 20 rounds are over
   (docs/startup-gate.md); one near or over it is measured as long as before. The anchor is fetched and trained in the
   background from the job's first step, at a low priority; launches that only warm up run on both sides at once.
-- **`main` checks what a cancelled run left.** Several checks run for every code change only on `main`, whose runs cancel
-  each other: on 22 December 13 in a row did not finish. `ci-changes.sh` therefore compares a push to `main` with the
-  last commit whose run passed, not with the push before (a docs commit after a cancelled run used to check nothing).
+- **What is advisory waits for its turn.** After `linux-smoke` those jobs still took runners from the pull requests that
+  were not done. Each kind now has a queue that all pull requests share (`concurrency` with `queue: max` on the job:
+  `advisory-changed-lines`, `-test-cpu-gate`, `-visual-diff`, `-mac-native`, and `-arm64-…` for each leg, the image's build in
+  `app`'s), so they hold 8 of the 20 places at most. A job in a queue holds none, and none is dropped (up to 100 wait).
+  Replayed (below), the small ones were done 3 minutes after the pull request's green in the median and within 11 in 9 of 10,
+  the arm64 legs after 14 and 66 minutes (without queues 11 and 24): **wait for them, or look at `main`'s, after a change they are the
+  only check of.** Two arm64 queues in place of four made that 34 and 113, for a third of a minute of the others' time.
+- **`main` has queues of its own** (`github.event_name` in the group's name). In the pull requests' queues its run
+  stayed open for an hour or two, and the next push waits for all of it: a merge that breaks `main` was seen after 36
+  minutes in the median and up to 196. With its own it is 27 and 73.
+- **A job that waits for a reserved Mac takes no turn** (`mac-native`; docs/startup-gate.md): a turn begins before there is a runner,
+  so a reservation for a Mac that has gone would hold the queue for up to a day.
+- **`main`'s run is finished, with three legs at a time.** Each push to `main` cancelled the run before: 105 of the 137 runs
+  of 20 to 22 December did not finish and 26 passed, so the runners they took checked nothing. Now the newest push waits
+  for the run that is going, and `ci-changes.sh` compares it with the last commit whose run of that workflow passed, not
+  with the push before, so what was left out or failed is checked then. Nobody waits for `main`'s legs: `max-parallel` 3.
+  What must be read for each push, the commits' messages and addresses, is `main-commits.yml`, which has no queue. The test
+  app's cache, which pull requests read, is filled by `release.yml`'s `apks` too, with the same key, as that starts at once.
+- **`startup-gate` is a workflow of its own.** GitHub re-runs a failed job only when its whole run has ended. A Mac that
+  never came (retry-hosted-runner.yml asks again) or a failed check then waited for the rest of the run, now with
+  the queues above in it.
+- **The release's images are built for what makes them.** Of 136 pull request pushes that built and checked both, 24 had only
+  added a script to the image, by its name in the Dockerfile, and 26 had only changed `apksim compat`. The names are in
+  `docker/scripts.list` now, which does not count (`shipped-scripts-check.sh` fails the image's build, so `build`, when a script
+  that a shipped one loads is not in it), and a change of `compat` builds the arm64 image and runs the one leg that reads its
+  report there (it looks at the APK's libraries for its own architecture; ci.yml's `app` leg reads the other). Both still run in
+  full on what a tag promotes.
+- **Not packed tighter.** Nine legs as seven would save the average pull request a minute. The legs were measured on 4
+  cores with nothing else running: `sweep` kept 3.4 of them busy, `replay`, `tools` and `suites` 2.6 to 2.9, `app` and `serve`
+  about 2. Seven legs would need three quarters of every core for the whole leg, and the checks that fail on a full machine (above) then
+  cost more than the minute: a pull request with a job run again waited 146 minutes on average, one without 47.
 - **The same suite, or walk, is not run for each question.** The run with two tests that end their process is also the
   sharded run (`ci-tests.sh`, `suite_sharded`). `crawl-check.py`'s second walk is also the one with `--record-deps`, its
   allow-list is matched against the full sweep's findings and walked with for one perturbation, and with `--quick` it has no
   walk that only prints a time. `affected-check.py` breaks its three files in one build and runs the broken suite once, which
   is also the run in shards balanced by time.
 
-Not done: Macs and runners are the account's. With 40 jobs at once (GitHub Pro) the same jobs, replayed through the
-recorded pushes, wait about a minute less in the median and much less at the worst.
+The numbers after the changes are replays, not measurements: a simulator ran the pushes of 20 to 22 December 2026 through
+these job graphs, with the jobs' measured lengths and 20 places. Measured in those days, from the push to every required
+check green, runs again included: 83 minutes on average, 50 in the median (149 pushes that ended green). Replayed, for one
+attempt each: 45 with the workflows of 20 December, 14 with the shorter legs alone, 13 with what is above (10 in the median, 28 for
+the slowest tenth; 12 before `affected` ran for device tests again), and 7.5 with 40 places (GitHub Pro). It does not know how long GitHub takes to find a Mac, which on 22 December was 7 to 19 minutes in the
+median and for some jobs never.
+
+Not done: Macs and runners are the account's. With 40 jobs at once (GitHub Pro) the same replay gives 7.5 on average;
+with no limit it would be under 7, which is `changes`, `build` and one leg.
 
 ## Wear activity checks
 

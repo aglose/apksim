@@ -1,11 +1,12 @@
 # Startup gate
 
 Launch time is apksim's first goal (a warm launch's first frame in ~0.22 s for the test app), and nothing else in CI
-would notice it creeping back up. The `startup-gate` job in `.github/workflows/ci.yml` times launches of pull
-requests and pushes to main on an Apple Silicon runner and fails when startup gets slower than its budget. One
+would notice it creeping back up. The `startup-gate` job, in a workflow of its own
+(`.github/workflows/startup-gate.yml`), times launches of pull requests and pushes to main on an Apple Silicon runner and
+fails when startup gets slower than its budget. One
 that changes nothing a packaged Mac launch is built from (only docs, the test app, `docker/`, `native/linux/`, CI's
-check scripts or Python tools: the `changes` job decides) skips it, which counts as passed. A newer push to main
-cancels the older run.
+check scripts or Python tools: the `gate-changes` job decides) skips it, which counts as passed. On main a run is
+finished, and the newest push meanwhile is measured after it.
 The same job then holds memory: the test app's idle footprint, and its standby's, against a second anchor ("Memory"
 below). What a test run costs in CPU has a gate of its own, on the Linux runners: [test-cpu-gate.md](test-cpu-gate.md).
 
@@ -191,7 +192,8 @@ GitHub's workflow approvals and PR reviews.
    `MAC_STARTUP_GATE_<head SHA>_<run>_<attempt>` for `startup-gate` or `MAC_NATIVE_<head SHA>_<run>_<attempt>`
    for `mac-native`. Use the full PR head SHA. For the first attempt, use `NEW_1` after the SHA and set the
    variable **before opening the PR or pushing the reviewed update**. GitHub can route `startup-gate` within
-   seconds. For a retry, use the numeric workflow run ID and next attempt number before requesting the rerun.
+   seconds. For a retry, use the numeric workflow run ID (the `startup-gate` workflow's, or `ci`'s for `mac-native`) and
+   next attempt number before requesting the rerun.
 3. Delete the variable when the job starts or the reservation expires. The normal path filters can skip the job.
    Discard the VM after one job. If the runner disappears, remove the variable, cancel any run still waiting for
    that runner and rerun the job on GitHub.
@@ -218,14 +220,16 @@ gh variable delete STARTUP_GATE_RUNNER                                         #
 ```
 
 GitHub has no fallback: with the variable set and the Mac asleep, off or its runner stopped, the job waits for it
-(up to a day). Delete the variable before closing the Mac, or start a waiting job again after deleting it.
+(up to a day). Delete the variable before closing the Mac, or start a waiting job again after deleting it. On `main`,
+cancel the waiting run too (`gh run cancel RUN`): the runs of later pushes wait for it to end, a new push does not cancel it.
 
-The repository is public, so a pull request's code is anyone's code, its workflow files included. `ci.yml` sends the
+The repository is public, so a pull request's code is anyone's code, its workflow files included. `startup-gate.yml` sends the
 job to the Mac only for pushes, manual runs and pull requests from this repository's own branches, but that is only
-routing: a fork's pull request runs the fork's `ci.yml`, which could name the runner's labels in any job. A personal
+routing: a fork's pull request runs the fork's workflows, which could name the runner's labels in any job. A personal
 account's repository has no runner groups to restrict a runner to a workflow, so the Mac enforces it itself, outside
 anything a pull request can change: `scripts/runner-job-started.sh`, installed as the runner's job-started hook, fails
-every job before its first step unless it is `ci.yml`'s `startup-gate` of this repository for a push, a manual run, or
+every job before its first step unless it is this repository's `startup-gate` (`startup-gate.yml`'s, or `ci.yml`'s, where
+the job was before) for a push, a manual run, or
 a pull request whose head branch is in this repository (read from GitHub's event payload, which a fork cannot change).
 The runner runs the hook as a step of the job, and a failed step only fails the job: a later step with `if: always()`
 or `failure()` would still run. So the hook does not just exit non-zero: it kills the job's `Runner.Worker`, and the
@@ -243,6 +247,8 @@ Setting the Mac up, once:
 - The job-started hook: copy `scripts/runner-job-started.sh` outside the runner's folder
   (`~/actions-runner-hooks/job-started.sh`; a job must not be able to rewrite it) and add
   `ACTIONS_RUNNER_HOOK_JOB_STARTED=/Users/USER/actions-runner-hooks/job-started.sh` to the runner's `.env`.
+  Copy it again whenever the script changes in the repository. (A copy made before `startup-gate.yml` existed knows only
+  `ci.yml` and refuses every run now; the script since takes both.)
 - Only then `./svc.sh install` and `./svc.sh start`. A job's log starts with "self-hosted runner hook: ... allowed";
   a refused one ends right there, failed. After changing `.env` later, restart it (`./svc.sh stop`, `./svc.sh start`).
 - Check the hook once on the real runner before setting the variable: push a scratch branch with a workflow that
@@ -251,10 +257,12 @@ Setting the Mac up, once:
   `on: push` / `jobs: probe: runs-on: [self-hosted, macOS, ARM64]` / `steps: - if: always()` /
   `run: touch /tmp/hook-check-ran`. The job must end failed after "refusing this job ... ending the job", with no
   `/tmp/hook-check-ran` on the Mac, and the runner must show Idle again (Settings → Actions → Runners). Then delete
-  the branch and run `ci.yml` by hand on main (`gh workflow run ci.yml`, with the variable set for that run) to see
+  the branch and run the gate by hand on main (`gh workflow run startup-gate.yml`, with the variable set for that run) to see
   `startup-gate` allowed.
-- The job needs the Xcode command-line tools (system-wide), `python3` and `gh` on the runner's
-  `PATH` (`config.sh` records the `PATH` it was run with in `.path`: include `/opt/homebrew/bin`).
+- The job needs the Xcode command-line tools (system-wide), `python3`, `gh` and `zstd` on the runner's
+  `PATH` (`config.sh` records the `PATH` it was run with in `.path`: include `/opt/homebrew/bin`). Without `zstd` the
+  job does not find the libraries in Actions' cache and fetches them from Maven Central, which turns a Mac away that asks
+  for them job after job (HTTP 429).
 - On power, the Mac must not sleep: System Settings → Battery → Options → "Prevent automatic sleeping on power adapter
   when the display is off". The job holds it awake itself while it runs (`caffeinate`), but a sleeping Mac never
   picks a job up.

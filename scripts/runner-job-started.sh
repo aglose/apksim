@@ -2,8 +2,9 @@
 # A self-hosted runner's job-started hook (docs/startup-gate.md, "A self-hosted Mac"): it runs on the runner before
 # every job's own steps, outside anything a pull request can change.
 # The repository is public, and a fork's pull request may rewrite .github/workflows itself, so the `runs-on` condition
-# in ci.yml is not what keeps forks off the Mac: this is. It lets through only ci.yml's startup-gate job of this
-# repository, for a push, a manual run, or a pull request whose head branch is in this repository.
+# in startup-gate.yml is not what keeps forks off the Mac: this is. It lets through only the startup-gate job of this
+# repository, for a push, a manual run, or a pull request whose head branch is in this repository. The job was in ci.yml
+# before it had startup-gate.yml, and a run made then can still be started again: both pass.
 #
 # Exiting non-zero is not enough: the runner runs the hook as a step of the job, and a failed step only fails the job,
 # so a later step with `if: always()` or `failure()` (or an action's `pre-if`) still runs (actions/runner,
@@ -34,8 +35,8 @@ refuse() {
 [ -r "${GITHUB_EVENT_PATH:-}" ] || refuse "no event payload (GITHUB_EVENT_PATH)"
 [ "${GITHUB_JOB:-}" = startup-gate ] || refuse "job '${GITHUB_JOB:-}' is not startup-gate"
 case "${GITHUB_WORKFLOW_REF:-}" in
-  "$GITHUB_REPOSITORY/.github/workflows/ci.yml@"*) ;;
-  *) refuse "workflow '${GITHUB_WORKFLOW_REF:-}' is not this repository's ci.yml" ;;
+  "$GITHUB_REPOSITORY/.github/workflows/startup-gate.yml@"* | "$GITHUB_REPOSITORY/.github/workflows/ci.yml@"*) ;;
+  *) refuse "workflow '${GITHUB_WORKFLOW_REF:-}' is not this repository's startup-gate.yml or ci.yml" ;;
 esac
 
 # The event payload is GitHub's, not the workflow's: a fork cannot change who the head repository is.

@@ -231,8 +231,8 @@ ENV APKSIM_HOME=/opt/apksim/work
 COPY --from=build /opt/apksim /opt/apksim
 COPY apksim /opt/apksim/apksim
 COPY LICENSE NOTICE THIRD-PARTY-NOTICES.md /opt/apksim/
-COPY compat.py compat-stubs.tsv compat-loader.json so-imports.py /opt/apksim/scripts/
-COPY train.sh instrument.py throughput.py affected.py accounting.py suitetimes.py suites.py launch-options.tsv capacity.py workers.py coverage.py baseline-profile.py snapshot.py crawl.py crawl-select.py pr-evidence.py subsystem-audit.py drive.py journey.py flake-hunt.py device-profile-args.py droidsim-engine.py launch-config.sh maestro.py mcp.py /opt/apksim/scripts/
+# docker/scripts.list lists them.
+COPY scripts/ /opt/apksim/scripts/
 COPY apksim.jar /opt/apksim/work/apksim.jar
 
 # For CI only (docker-build.sh --classes; no other target builds it): the translated classes of the APKs in the build

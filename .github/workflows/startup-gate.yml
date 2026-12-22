@@ -1,0 +1,211 @@
+# Times launches on an Apple Silicon runner against a fixed anchor release and fails when startup gets slower than its budget,
+# then the test app's idle footprint against another (docs/startup-gate.md). A required check.
+# A workflow of its own, not a job of ci.yml: GitHub re-runs a failed job only once its whole run has ended. A Mac can take
+# half an hour to come, or never does (retry-hosted-runner.yml then starts the job again), and a failed Linux check waited
+# for that, as this one waited for ci.yml's advisory jobs.
+name: startup-gate
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      startup_anchor:
+        description: Release tag to measure against (default scripts/startup-gate.json's anchor)
+        required: false
+
+# A new push to a pull request cancels its older run. On main a run is finished and the newest push waits for it: one Mac
+# at most, and what the pushes between changed is the next run's to check (scripts/ci-changes.sh).
+concurrency:
+  group: startup-gate-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  actions: read  # scripts/ci-changes.sh
+  contents: read
+
+jobs:
+  # Whether the change can reach a packaged Mac launch (`startup` in scripts/ci-changes.sh), so that others take no Mac: a
+  # skipped job counts as passed for a required check. If this fails, its output is empty and the gate runs.
+  gate-changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      startup: ${{ steps.diff.outputs.startup }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the diff
+      - id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}  # main's last passed run
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: scripts/ci-changes.sh "$GITHUB_EVENT_NAME" "$GITHUB_REF" "$BASE" "$HEAD_SHA"
+
+  # Launch times of this commit against the anchor release named in scripts/startup-gate.json, on the same runner,
+  # interleaved: the gate judges only the ratio, since runners differ by tens of percent (docs/startup-gate.md). Both
+  # sides are packaged releases trained the same way, and both launch the anchor's own test app. Then the same for the
+  # idle footprint (instance and standby) against scripts/footprint-gate.json's anchor ("Memory" in that doc).
+  startup-gate:
+    needs: gate-changes
+    if: ${{ !cancelled() && needs.gate-changes.outputs.startup != 'false' }}
+    # Apple Silicon: warm launches (standbys) and the startup cache are Mac-only. GitHub's macos-15 by default; the
+    # repository variable STARTUP_GATE_RUNNER (JSON: a label or a list of labels, e.g. ["self-hosted","macOS","ARM64"])
+    # sends it to a self-hosted Mac instead, for pushes, manual runs and pull requests from this repository's own
+    # branches; a fork's pull request gets GitHub's runner. That is only routing: a fork can rewrite this file, so
+    # what keeps its code off the Mac is the runner's own job-started hook (scripts/runner-job-started.sh).
+    # Delete the variable when that Mac is off, or the job waits for it (docs/startup-gate.md, "A self-hosted Mac").
+    # A one-job reservation takes precedence over the persistent runner setting.
+    runs-on: >-
+      ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
+          vars[format('MAC_STARTUP_GATE_{0}_{1}_{2}', github.event.pull_request.head.sha,
+                      github.run_attempt == '1' && 'NEW' || github.run_id, github.run_attempt)] ||
+          fromJSON((vars.STARTUP_GATE_RUNNER && (github.event_name != 'pull_request' ||
+          github.event.pull_request.head.repo.full_name == github.repository)) && vars.STARTUP_GATE_RUNNER || '"macos-15"') }}
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      # Spotlight indexes what the build writes and competes with the launches being timed. Not on a self-hosted Mac:
+      # that is the owner's setting, and sudo there would need a password.
+      - name: Quiet the runner
+        if: runner.environment == 'github-hosted'
+        run: nohup sudo -n mdutil -a -i off >/dev/null 2>&1 &  # (13 s, done long before the first timing)
+      # A self-hosted Mac must not sleep mid-run (the runner kills this with the job's other leftover processes).
+      - name: Keep the Mac awake
+        if: runner.environment == 'self-hosted'
+        run: nohup caffeinate -dims -t 3600 >/dev/null 2>&1 &
+      # In the background, while the caches are fetched and this commit is built: the anchor's download, then its training
+      # (both sides train on the benchmark APK, below), out of the build's way. "Train both startup caches" waits for its
+      # exit status, prints its log and fails when it failed.
+      - name: Fetch the anchor release and train it, in the background
+        env:
+          ANCHOR_INPUT: ${{ inputs.startup_anchor }}
+        run: |
+          ANCHOR="${ANCHOR_INPUT:-$(python3 -c 'import json; print(json.load(open("scripts/startup-gate.json"))["anchor"])')}"
+          V="${ANCHOR#v}"
+          D="$RUNNER_TEMP/anchor"
+          ANCHOR_DIR="$RUNNER_TEMP/inst/apksim-$V-macos-arm64"
+          BENCH_APK="$D/apksim-testapp-$V.apk"
+          { echo "ANCHOR=$ANCHOR"; echo "ANCHOR_DIR=$ANCHOR_DIR"; echo "BENCH_APK=$BENCH_APK"; } >> "$GITHUB_ENV"
+          mkdir -p "$D" "$RUNNER_TEMP/inst"
+          rm -f "$RUNNER_TEMP/anchor-trained"
+          export ANCHOR V D ANCHOR_DIR BENCH_APK
+          nohup bash -c '
+            trap "echo \$? > \"$RUNNER_TEMP/anchor-trained\"" EXIT
+            set -euo pipefail
+            gh release download "$ANCHOR" -R "$GITHUB_REPOSITORY" -D "$D" \
+              -p "apksim-$V-macos-arm64.tar.gz" -p "apksim-testapp-$V.apk" -p SHA256SUMS
+            (cd "$D" && shasum -a 256 -c SHA256SUMS)
+            tar -xzf "$D/apksim-$V-macos-arm64.tar.gz" -C "$RUNNER_TEMP/inst"
+            APKSIM_STANDBY=0 APKSIM_HOME="$RUNNER_TEMP/state-anchor" nice -n 10 "$ANCHOR_DIR/apksim" --train --headless "$BENCH_APK"
+          ' > "$RUNNER_TEMP/anchor-train.log" 2>&1 &
+      - name: Cache JDK 24
+        uses: actions/cache@v4
+        if: runner.environment == 'github-hosted'
+        with:
+          path: work/jdk-24
+          key: mac-arm64-jdk-${{ hashFiles('scripts/fetch-jdk.sh') }}
+      # As .github/actions/linux-build, whose runs keep it filled: the libraries are the same files on both systems. On a
+      # self-hosted Mac too: one that is a fresh virtual machine for each job has kept nothing, and with every job
+      # fetching 430 MB from Maven Central it answers "429 Too Many Requests". Read only: uploading them from there is slow.
+      - name: The runtime's libraries, from the cache
+        id: libs
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            work/lib
+            work/runtime/lib
+          key: apksim-libs-v1-${{ hashFiles('build.gradle.kts', 'settings.gradle.kts', 'scripts/relocate-libs.java', '.github/actions/linux-build/action.yml') }}
+      - name: Sandbox writes (nothing that runs outside the sandbox is writable from it)
+        run: scripts/check-sandbox-writes.sh
+      # As release.yml's package job: no training here, both sides train below the same way. With no Android SDK in
+      # sight setup.sh downloads the released test app rather than building it (~3 of its ~4 min): the package needs
+      # one, the gate launches only the anchor's.
+      - name: Build this commit
+        env:
+          ANDROID_HOME: ${{ runner.temp }}/no-sdk
+          ANDROID_SDK_ROOT: ''
+          APKSIM_LIBS_READY: ${{ steps.libs.outputs.cache-hit }}
+        run: scripts/setup.sh --no-train
+      - name: Package this commit
+        env:
+          APKSIM_PACKAGE_DIR_ONLY: '1'
+        run: |
+          scripts/package-release.sh 0.0.0-gate "$RUNNER_TEMP/inst"
+          echo "HEAD_DIR=$RUNNER_TEMP/inst/apksim-0.0.0-gate-macos-arm64" >> "$GITHUB_ENV"
+      # On the benchmark APK, not each install's own test app (this commit's may differ from the anchor's): the cache
+      # holds what training touched, so the workload must be the same on both sides (disjoint APKSIM_HOME folders and
+      # temp dirs). The anchor's was started above; a training that failed must fail here, not be measured.
+      - name: Train both startup caches
+        shell: bash
+        run: |
+          set -euo pipefail
+          APKSIM_STANDBY=0 APKSIM_HOME="$RUNNER_TEMP/state-head" "$HEAD_DIR/apksim" --train --headless "$BENCH_APK"
+          for _ in $(seq 1 1200); do [ -s "$RUNNER_TEMP/anchor-trained" ] && break; sleep 0.25; done
+          cat "$RUNNER_TEMP/anchor-train.log"
+          [ "$(cat "$RUNNER_TEMP/anchor-trained")" = 0 ]
+          # Snapshot untouched copies of the newly trained homes before Startup gate populates class caches and slots,
+          # so Footprint gate measures fresh homes when both gates share the same anchor release.
+          /bin/cp -Rc "$RUNNER_TEMP/state-anchor" "$RUNNER_TEMP/state-mem-anchor"
+          /bin/cp -Rc "$RUNNER_TEMP/state-head" "$RUNNER_TEMP/state-mem-head"
+      - name: Startup gate
+        run: |
+          python3 scripts/startup-gate.py --self-test
+          python3 scripts/startup-gate.py --base "$ANCHOR_DIR" --base-home "$RUNNER_TEMP/state-anchor" \
+            --head "$HEAD_DIR" --head-home "$RUNNER_TEMP/state-head" --apk "$BENCH_APK" --base-name "$ANCHOR" \
+            --head-name "${GITHUB_SHA::7}" --json startup-gate.json --summary "$GITHUB_STEP_SUMMARY"
+      # Its own anchor: reuse the startup anchor and trained caches directly when both configs name the same release.
+      - name: Fetch the memory anchor release
+        if: ${{ !cancelled() && env.HEAD_DIR != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          MEM_ANCHOR="$(python3 -c 'import json; print(json.load(open("scripts/footprint-gate.json"))["anchor"])')"
+          if [ "$MEM_ANCHOR" = "$ANCHOR" ]; then
+            echo "Reusing startup anchor $ANCHOR and fresh snapshots of its trained startup caches for footprint gate"
+            { echo "MEM_ANCHOR=$ANCHOR"; echo "MEM_ANCHOR_DIR=$ANCHOR_DIR"; echo "MEM_APK=$BENCH_APK"
+              echo "MEM_BASE_HOME=$RUNNER_TEMP/state-mem-anchor"; echo "MEM_HEAD_HOME=$RUNNER_TEMP/state-mem-head"; } >> "$GITHUB_ENV"
+            exit 0
+          fi
+          rm -rf "$RUNNER_TEMP/state-mem-anchor" "$RUNNER_TEMP/state-mem-head"
+          V="${MEM_ANCHOR#v}"
+          D="$RUNNER_TEMP/mem-anchor"
+          mkdir -p "$D"
+          gh release download "$MEM_ANCHOR" -R "$GITHUB_REPOSITORY" -D "$D" \
+            -p "apksim-$V-macos-arm64.tar.gz" -p "apksim-testapp-$V.apk" -p SHA256SUMS
+          (cd "$D" && shasum -a 256 -c SHA256SUMS)
+          tar -xzf "$D/apksim-$V-macos-arm64.tar.gz" -C "$D"
+          APKSIM_STANDBY=0 APKSIM_HOME="$RUNNER_TEMP/state-mem-anchor" "$D/apksim-$V-macos-arm64/apksim" --train \
+            --headless "$D/apksim-testapp-$V.apk" & p1=$!
+          APKSIM_STANDBY=0 APKSIM_HOME="$RUNNER_TEMP/state-mem-head" "$HEAD_DIR/apksim" --train --headless \
+            "$D/apksim-testapp-$V.apk" & p2=$!
+          rc=0; wait "$p1" || rc=1; wait "$p2" || rc=1; [ "$rc" = 0 ]
+          { echo "MEM_ANCHOR=$MEM_ANCHOR"; echo "MEM_ANCHOR_DIR=$D/apksim-$V-macos-arm64"
+            echo "MEM_APK=$D/apksim-testapp-$V.apk"
+            echo "MEM_BASE_HOME=$RUNNER_TEMP/state-mem-anchor"; echo "MEM_HEAD_HOME=$RUNNER_TEMP/state-mem-head"; } >> "$GITHUB_ENV"
+      - name: Footprint gate
+        if: ${{ !cancelled() && env.MEM_APK != '' }}
+        run: |
+          python3 scripts/startup-gate.py --config scripts/footprint-gate.json --base "$MEM_ANCHOR_DIR" \
+            --base-home "$MEM_BASE_HOME" --head "$HEAD_DIR" --head-home "$MEM_HEAD_HOME" \
+            --apk "$MEM_APK" --base-name "$MEM_ANCHOR" --head-name "${GITHUB_SHA::7}" --json footprint-gate.json \
+            --summary "$GITHUB_STEP_SUMMARY"
+      # The gate stops its standbys itself; a cancelled or failed run may not have. A self-hosted Mac keeps running
+      # after the job, and a standby would idle there for an hour (GitHub's machines are thrown away).
+      - name: Stop standbys
+        if: ${{ always() && runner.environment == 'self-hosted' }}
+        run: |
+          [ -z "$ANCHOR_DIR" ] || APKSIM_HOME="$RUNNER_TEMP/state-anchor" "$ANCHOR_DIR/apksim" --stop-standbys || true
+          [ -z "$HEAD_DIR" ] || APKSIM_HOME="$RUNNER_TEMP/state-head" "$HEAD_DIR/apksim" --stop-standbys || true
+          [ -z "$MEM_ANCHOR_DIR" ] || APKSIM_HOME="$RUNNER_TEMP/state-mem-anchor" "$MEM_ANCHOR_DIR/apksim" --stop-standbys || true
+          [ -z "$HEAD_DIR" ] || APKSIM_HOME="$RUNNER_TEMP/state-mem-head" "$HEAD_DIR/apksim" --stop-standbys || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: startup-gate
+          path: |
+            startup-gate.json
+            footprint-gate.json

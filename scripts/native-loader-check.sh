@@ -5,7 +5,7 @@
 # -Dapksim.nativeFallthrough=true, which they need for the rest, two of them in French, NativeEglTest (which needs a
 # GLES library on this Mac), and native code that overflows its stack (native-overflow-check.sh); first the stubs
 # (native-stubs-check.py). Between the runs every test must have run: one that is skipped in all of them fails the
-# check, but for NativeEglTest's with no GLES library. The Linux image runs the same classes in ci.yml's `tests` leg, on
+# check, but for NativeEglTest's with no GLES library. The Linux image runs the same classes in ci.yml's `suites` leg, on
 # Linux's shim; this is ci.yml's `mac-native` job.
 #   scripts/native-loader-check.sh [APP.apk TEST.apk]   (default: the test app's debug build and its androidTest APK)
 set -euo pipefail

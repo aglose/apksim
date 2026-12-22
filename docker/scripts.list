@@ -1,0 +1,30 @@
+# The files of scripts/ that the image ships, one a line (scripts/docker-build.sh stages them). A script that one of them
+# imports or runs must be here too: scripts/shipped-scripts-check.sh. (Not a .txt: CI takes those for documents, scripts/ci-changes.sh.)
+accounting.py
+affected.py
+baseline-profile.py
+capacity.py
+compat-stubs.tsv
+compat.py
+coverage.py
+crawl-select.py
+crawl.py
+device-profile-args.py
+drive.py
+droidsim-engine.py
+flake-hunt.py
+instrument.py
+journey.py
+launch-config.sh
+launch-options.tsv
+maestro.py
+mcp.py
+pr-evidence.py
+snapshot.py
+so-imports.py
+subsystem-audit.py
+suites.py
+suitetimes.py
+throughput.py
+train.sh
+workers.py

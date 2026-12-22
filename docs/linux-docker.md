@@ -300,7 +300,7 @@ An `--jvm -Xmx` of 32 GB or more still turns the cache off (31 GB keeps it).
 ## CI (GitHub Actions)
 
 `.github/workflows/ci.yml` runs on pushes to `main` and on pull requests, on `ubuntu-latest` (a change to docs alone
-skips the build and the tests, and a newer push cancels the older run): it fetches the libraries (`gradle deps`),
+skips the build and the tests, and a newer push to a pull request cancels its older run): it fetches the libraries (`gradle deps`),
 compiles the runtime with JDK 24 (`scripts/build.sh` takes `JAVA_HOME` on Linux), builds the test app and the image
 (`scripts/docker-build.sh`) in its `build` job, then runs `quick-checks` (`scripts/run-quick-checks.py`) and nine
 `linux` legs side by side (`app`, `timing`, `serve`, `replay`, `crawl`, `sweep`, `suites`, `options`, `tools`), and `linux-minified` for the R8 build. `scripts/ci-leg.sh LEG` runs one: parts
@@ -320,7 +320,7 @@ scripts/docker-build.sh apksim:ci-arm64 --platform linux/arm64   # the arm64 ima
 ```
 
 Keep the output folder under your home folder: Colima shares only that with its VM. The jobs above cover the Linux
-path only. The same workflow's `startup-gate` job times launches on a Mac ([startup gate](startup-gate.md)); the Mac
+path only. A workflow of its own, `startup-gate.yml`, times launches on a Mac ([startup gate](startup-gate.md)); the Mac
 window, Metal and VideoToolbox are not checked in CI.
 
 ## Maestro in Docker
