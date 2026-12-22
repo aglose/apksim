@@ -175,7 +175,7 @@ final class InstallState {
    * Chrome, so the provider is Google's. Apps read its version at startup for diagnostics and crash reports, from
    * WebView.getCurrentWebViewPackage() (Robolectric's ShadowWebView answers null until told) and then from
    * getPackageInfo; both had nothing, and an app whose startup did not catch the NameNotFoundException stopped there
-   * (issue 874). Only the package: no WebView code runs, and apksim's WebView remains Robolectric's.
+   * (issue 874). The update service advertises this package. Page loads still use Robolectric's WebView.
    */
   private static void standInWebView(Application app) {
     try {
@@ -192,12 +192,16 @@ final class InstallState {
         pi.applicationInfo.packageName = WEBVIEW;
         pi.applicationInfo.name = "Android System WebView";
         pi.applicationInfo.enabled = true;
+        pi.applicationInfo.metaData = new android.os.Bundle();
+        pi.applicationInfo.metaData.putString("com.android.webview.WebViewLibrary", "libwebviewchromium.so");
         pi.applicationInfo.flags = android.content.pm.ApplicationInfo.FLAG_SYSTEM
             | android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP;
         org.robolectric.Shadows.shadowOf(pm).addPackage(pi);
         pi = pm.getPackageInfo(WEBVIEW, 0);
       }
       org.robolectric.shadows.ShadowWebView.setCurrentWebViewPackage(pi);
+      org.robolectric.shadows.ShadowServiceManager.addBinderService("webviewupdate",
+          android.webkit.IWebViewUpdateService.class, new WebViewUpdateService(pi));
     } catch (Exception | Error e) {
       System.err.println("[apksim] stand-in WebView: " + e);
     }

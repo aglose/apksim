@@ -33,6 +33,17 @@ class WebViewProviderTest {
     assertEquals(current.versionName, info.versionName)
   }
 
+  @Test fun preloaderGetsProviderContext() {
+    org.junit.Assume.assumeTrue(Build.FINGERPRINT == "robolectric")
+    val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
+    assertNotNull(app.getSystemService("webviewupdate"))
+    val method = Class.forName("android.webkit.WebViewFactory")
+      .getDeclaredMethod("getWebViewContextAndSetProvider")
+    method.isAccessible = true
+    val provider = method.invoke(null) as android.content.Context
+    assertEquals(WebView.getCurrentWebViewPackage()!!.packageName, provider.packageName)
+  }
+
   @Test fun currentProviderIsInstalled() = check()
 
   @Test fun againAfterTheDeviceWasReset() = check()

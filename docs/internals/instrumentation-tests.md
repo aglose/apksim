@@ -560,7 +560,10 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   answers null until told), since apps read its version at startup for diagnostics and one that did not catch the
   NameNotFoundException stopped there. Google's provider rather than the AOSP images' `com.android.webview`: the
   comparison AVDs are Google APIs images and the stand-in browser is Chrome; `com.android.webview` is not there, as on
-  those images. Only the package: no WebView code runs (`WebViewProviderTest`, which holds on an emulator too).
+  those images. `WebViewUpdateService` registers the same package with `webviewupdate` for preloaders calling
+  `WebViewFactory.getWebViewContextAndSetProvider`. The library name is metadata for the framework package check.
+  The provider is fixed and no Chromium library is loaded. `WebViewProviderTest` checks the public package queries
+  on both runtimes and exercises the hidden preload method only on apksim.
 - Room's "Cannot access database on the main thread" check counts the test body as the instrumentation thread it is
   on a device: the translator sends `RoomDatabase`'s `Looper.getThread()` (Room 2.6+) or `ArchTaskExecutor.isMainThread()`
   (older) to `TestActivities.roomMainThread`/`roomIsMainThread`, which answer "not main" only for the test's own code
