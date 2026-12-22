@@ -1276,6 +1276,7 @@ public class Host {
       parked.set(false);
       return true;
     }
+    FrameTimerClock.idle(sleepMs);
     long pollStart = System.nanoTime();
     try {
       ((org.robolectric.shadows.ShadowPausedLooper) shadowOf(Looper.getMainLooper())).poll(sleepMs);

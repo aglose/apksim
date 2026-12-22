@@ -16,6 +16,13 @@ public class FrameTimerClockCheck {
     // The main looper already advanced for a sleep. Never project behind it.
     expect(uptime + 20_000_000L, (long) start.invoke(null, uptime + 20_000_000L, tick + 10_000_000L));
     expect(uptime + 50_000_000L, (long) start.invoke(null, uptime, tick + 1_000_000_000L));
+    Method idle = FrameTimerClock.class.getDeclaredMethod("idle", long.class);
+    idle.setAccessible(true);
+    idle.invoke(null, 250L);
+    expect(uptime + 200_000_000L, (long) start.invoke(null, uptime, tick + 200_000_000L));
+    expect(uptime + 300_000_000L, (long) start.invoke(null, uptime, tick + 400_000_000L));
+    anchor.invoke(null, 500L, tick);
+    expect(uptime + 50_000_000L, (long) start.invoke(null, uptime, tick + 200_000_000L));
     // After dropping a stall, the new frame anchor replaces the old one.
     anchor.invoke(null, 550L, tick + 1_000_000_000L);
     expect(555_000_000L, (long) start.invoke(null, 550_000_000L, tick + 1_005_000_000L));

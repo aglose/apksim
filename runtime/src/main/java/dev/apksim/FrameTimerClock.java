@@ -4,10 +4,17 @@ package dev.apksim;
 public final class FrameTimerClock {
   private FrameTimerClock() {}
 
-  private static volatile long offsetNanos = Long.MIN_VALUE;
+  private record Anchor(long offset, long bound) {}
+  private static volatile Anchor current;
 
   static void anchor(long uptimeMs, long hostNanos) {
-    offsetNanos = uptimeMs * 1_000_000L - hostNanos;
+    current = new Anchor(uptimeMs * 1_000_000L - hostNanos, Host.MAX_CATCH_UP_MS * 1_000_000L);
+  }
+
+  // Host replays the time spent polling in addition to the normal catch-up allowance.
+  static void idle(long sleepMs) {
+    Anchor a = current;
+    if (a != null) current = new Anchor(a.offset, (sleepMs + Host.MAX_CATCH_UP_MS) * 1_000_000L);
   }
 
   /** Called by translated timer code. Outside Host (including instrumentation), use the supplied uptime. */
@@ -16,9 +23,9 @@ public final class FrameTimerClock {
   }
 
   static long startNanos(long uptimeNanos, long hostNanos) {
-    long offset = offsetNanos;
-    if (offset == Long.MIN_VALUE) return uptimeNanos;
+    Anchor a = current;
+    if (a == null) return uptimeNanos;
     // Host drops excess time after a stall. Do not turn that discarded time into a longer timer.
-    return Math.clamp(hostNanos + offset, uptimeNanos, uptimeNanos + Host.MAX_CATCH_UP_MS * 1_000_000L);
+    return Math.clamp(hostNanos + a.offset, uptimeNanos, uptimeNanos + a.bound);
   }
 }

@@ -217,7 +217,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   wrapper and after R8 inlines it (`ReactTimerTest`). Other reads keep host time, so polling loops can make progress.
   During a normal launch a worker can create a timer partway through a looper turn. `FrameTimerClock`
   projects the elapsed part of the turn onto simulated uptime without advancing the looper, bounded by
-  the amount Host can catch up. Instrumentation has no Host anchor and keeps its existing clock.
+  the amount Host can catch up. Before polling, Host adds the requested idle sleep to the 50 ms
+  allowance. The next frame anchor resets it. Instrumentation has no Host anchor and keeps its existing clock.
   `scripts/worker-timer-check.sh` exercises both call sites during one main-thread turn.
   The match needs the timer class and method names. The D8 and R8 fixtures count both clock reads and check
   that a different caller or method still uses host time. In React Native 0.86.3, repeating timers reschedule

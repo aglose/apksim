@@ -52,6 +52,6 @@ javac --release 8 -Xlint:-options -cp "$ANDROID" -d . Probe.java $(find "$src" -
 zip -q test.apk classes.dex
 export APKSIM_HOME="$PWD/state" APKSIM_CONFIG_DIR="$PWD/config" APKSIM_STANDBY=0 APKSIM_NO_PIN=1
 mkdir state config
-"$ROOT/apksim" --window hidden --no-network --timeout 30 "$PWD/test.apk" >probe.log 2>&1 || { tail -40 probe.log; exit 1; }
+"$ROOT/apksim" --headless --no-network --timeout 30 "$PWD/test.apk" >probe.log 2>&1 || { tail -40 probe.log; exit 1; }
 grep '^WORKER_DELTA ' probe.log
 awk '/^WORKER_DELTA / && $2 >= 20 { ok = 1 } END { exit !ok }' probe.log
