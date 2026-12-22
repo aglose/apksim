@@ -176,9 +176,10 @@ final class ElfLoader {
     // takes it from the host's libraries again.
     nativeSetFallthrough(Boolean.getBoolean("apksim.nativeFallthrough"));
     long space = loader == null ? 0 : SPACES.computeIfAbsent(loader, l -> ++spaces);
-    long handle = nativeLoad(so.toString(), dir.toString(), space, of);
+    long handle = nativeLoad(so.toString(), dir.toString(), space);
     OPENED_BY.put(name, new java.lang.ref.WeakReference<>(of));
     bindJavaSymbols(handle, of);
+    nativeOnLoad(handle, of);
   }
 
   private static String id(ClassLoader l) {
@@ -231,8 +232,20 @@ final class ElfLoader {
     return false;
   }
 
-  /** JNI's by-name lookup cannot see ELF symbols, so register each exported Java_* function explicitly. */
+  /**
+   * JNI's by-name lookup cannot see ELF symbols, so register exported Java_* functions explicitly. Walk the loaded
+   * library's transitive DT_NEEDED local group in reverse breadth-first order so the library itself takes precedence
+   * over its dependencies, matching ART's FindNativeMethod (which calls bionic dlsym(handle) on each loaded library).
+   */
   private static void bindJavaSymbols(long handle, ClassLoader loader) {
+    long[] group = nativeLocalGroup(handle);
+    if (group == null) return;
+    for (int i = group.length - 1; i >= 0; i--) {
+      bindModuleSymbols(group[i], loader);
+    }
+  }
+
+  private static void bindModuleSymbols(long handle, ClassLoader loader) {
     String all = nativeJavaSymbols(handle);
     if (all.isEmpty()) return;
     for (String sym : all.split("\n")) {
@@ -355,8 +368,14 @@ final class ElfLoader {
     return b.append(')').append(m.getReturnType().descriptorString()).toString();
   }
 
-  /** {@code loader} always owns the library. Space 0 marks the app's own libraries. */
-  private static native long nativeLoad(String path, String searchDir, long space, ClassLoader loader);
+  /** Space 0 marks the app's own libraries. */
+  private static native long nativeLoad(String path, String searchDir, long space);
+
+  /** Runs JNI_OnLoad once for this library, resolving classes in {@code loader}. */
+  private static native void nativeOnLoad(long handle, ClassLoader loader);
+
+  /** This library and its transitive DT_NEEDED dependencies, breadth first. */
+  private static native long[] nativeLocalGroup(long handle);
 
   private static native void nativeSetOffline(boolean offline);
 

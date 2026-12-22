@@ -5,6 +5,8 @@
 
 #ifdef PART
 int plugin_part(void) { return 40; }
+
+JNIEXPORT jint JNICALL Java_dev_apksim_plugin_PluginNative_depAnswer(JNIEnv *env, jclass c) { return plugin_part(); }
 #else
 int plugin_part(void);
 

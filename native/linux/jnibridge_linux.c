@@ -120,7 +120,7 @@ static void install_class_lookup(JNIEnv *env, jclass cls) {
   (*jvmti)->DisposeEnvironment(jvmti);
 }
 
-JNIEXPORT jlong JNICALL Java_dev_apksim_ElfLoader_nativeLoad(JNIEnv *env, jclass c, jstring jpath, jstring jdir, jlong space, jobject loader) {
+JNIEXPORT jlong JNICALL Java_dev_apksim_ElfLoader_nativeLoad(JNIEnv *env, jclass c, jstring jpath, jstring jdir, jlong space) {
   if (!vm) {
     (*env)->GetJavaVM(env, &vm);
     install_class_lookup(env, c);
@@ -141,8 +141,13 @@ JNIEXPORT jlong JNICALL Java_dev_apksim_ElfLoader_nativeLoad(JNIEnv *env, jclass
     (*env)->ThrowNew(env, (*env)->FindClass(env, "java/lang/UnsatisfiedLinkError"), err);
     return 0;
   }
-  // Once per library, at its first load from Java, even when it came in earlier as another's dependency: ART keeps its
-  // own list of libraries System.load'ed and runs JNI_OnLoad for one not on it (fbjni registers its natives there).
+  return (jlong)m;
+}
+
+// Once per library, at its first load from Java, even when it came in earlier as another's dependency: ART keeps its
+// own list of libraries System.load'ed and runs JNI_OnLoad for one not on it (fbjni registers its natives there).
+JNIEXPORT void JNICALL Java_dev_apksim_ElfLoader_nativeOnLoad(JNIEnv *env, jclass c, jlong handle, jobject loader) {
+  Module *m = (Module *)handle;
   if (!m->jni_onload_done) {
     m->jni_onload_done = 1;
     jint (*onload)(JavaVM *, void *) = elf_find(m, "JNI_OnLoad");
@@ -153,13 +158,24 @@ JNIEXPORT jlong JNICALL Java_dev_apksim_ElfLoader_nativeLoad(JNIEnv *env, jclass
       onload_loader = outer;
     }
   }
-  return (jlong)m;
+}
+
+// The module and its transitive DT_NEEDED dependencies, breadth first, for binding exported Java_* symbols.
+JNIEXPORT jlongArray JNICALL Java_dev_apksim_ElfLoader_nativeLocalGroup(JNIEnv *env, jclass c, jlong handle) {
+  Module *group[256];
+  int n = elf_local_group((Module *)handle, group, 256);
+  jlongArray out = (*env)->NewLongArray(env, n);
+  if (!out) return NULL;
+  jlong handles[256];
+  for (int i = 0; i < n; i++) handles[i] = (jlong)group[i];
+  (*env)->SetLongArrayRegion(env, out, 0, n, handles);
+  return out;
 }
 
 // Exported Java_* names, newline-separated, for the Java side to bind.
 JNIEXPORT jstring JNICALL Java_dev_apksim_ElfLoader_nativeJavaSymbols(JNIEnv *env, jclass c, jlong handle) {
   Module *m = (Module *)handle;
-  size_t count = 0;
+  size_t start = 1, count = 0;
   if (m->gnu_hash) {
     const uint32_t *h = m->gnu_hash;
     uint32_t nbuckets = h[0], symoff = h[1], bloom = h[2];
@@ -169,6 +185,7 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_ElfLoader_nativeJavaSymbols(JNIEnv *en
     for (uint32_t i = 0; i < nbuckets; i++) {
       if (buckets[i] > last) last = buckets[i];
     }
+    if (symoff > 1) start = symoff;
     if (last >= symoff) {
       while (!(chain[last - symoff] & 1)) last++;
       count = last + 1;
@@ -180,10 +197,11 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_ElfLoader_nativeJavaSymbols(JNIEnv *en
   }
   typedef struct { uint32_t name; uint8_t info, other; uint16_t shndx; uint64_t value, size; } Sym;
   const Sym *syms = m->symtab;
+  if (!syms || !m->strtab) count = 0;
   size_t cap = 4096, len = 0;
   char *out = malloc(cap);
   out[0] = 0;
-  for (size_t i = 1; i < count; i++) {
+  for (size_t i = start; i < count; i++) {
     if (!syms[i].shndx) continue;
     const char *n = m->strtab + syms[i].name;
     if (strncmp(n, "Java_", 5)) continue;
@@ -206,8 +224,11 @@ JNIEXPORT void JNICALL Java_dev_apksim_ElfLoader_nativeBind(JNIEnv *env, jclass 
   const char *name = (*env)->GetStringUTFChars(env, jname, NULL);
   const char *sig = (*env)->GetStringUTFChars(env, jsig, NULL);
   const char *sym = (*env)->GetStringUTFChars(env, jsym, NULL);
-  JNINativeMethod method = {(char *)name, (char *)sig, elf_find((Module *)handle, sym)};
-  (*env)->RegisterNatives(env, target, &method, 1);
+  void *fn = elf_find((Module *)handle, sym);
+  if (fn) {
+    JNINativeMethod method = {(char *)name, (char *)sig, fn};
+    (*env)->RegisterNatives(env, target, &method, 1);
+  }
   (*env)->ReleaseStringUTFChars(env, jname, name);
   (*env)->ReleaseStringUTFChars(env, jsig, sig);
   (*env)->ReleaseStringUTFChars(env, jsym, sym);

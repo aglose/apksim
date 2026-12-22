@@ -570,6 +570,7 @@ class DexLoadingTest {
   private fun assertPluginNatives(natives: Class<*>) {
     // 2 of its own, 40 of the library it needs: the plugin's libonloadgrand.so, though the app has one of that name.
     assertEquals(42, natives.getMethod("answer").invoke(null))
+    assertEquals(40, natives.getMethod("depAnswer").invoke(null))
     assertEquals(14, natives.getMethod("registered", Int::class.java).invoke(null, 7))
     assertEquals(1, natives.getMethod("loads").invoke(null))
   }

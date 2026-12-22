@@ -38,6 +38,19 @@ class NativeLoaderTest {
     assertEquals(43, OnLoadFixture.parentValue())
   }
 
+  // Exported Java_* functions in direct and transitive DT_NEEDED dependencies are bound when their dependent library is
+  // loaded (matching ART's FindNativeMethod -> bionic dlsym(handle)), with the loaded library taking precedence over its
+  // dependencies and without running a dependency's JNI_OnLoad prematurely.
+  @Test fun javaSymbolsInDtNeededDependenciesAreBound() {
+    DepJavaFixture.loadParentOnly()
+    assertEquals(10, DepJavaFixture.parentValue())
+    assertEquals(20, DepJavaFixture.childValue())
+    assertEquals(30, DepJavaFixture.grandValue())
+    assertEquals(1, DepJavaFixture.shadowedValue())
+    assertEquals(30, DepJavaFixture.dlsymHandleDep())
+    assertEquals(false, DepJavaFixture.childOnLoadRan)
+  }
+
   // dlsym(RTLD_NEXT) from an interposer (a library defining __cxa_throw or getpagesize that forwards to the real one):
   // the next definition, never the caller's own (issue 875: apksim's returned it, and the call recursed until the
   // stack overflowed). In a dependency of the caller, in a dependency of that, in a library opened RTLD_GLOBAL after
