@@ -593,6 +593,34 @@ class DexLoadingTest {
     System.loadLibrary("onloadgrand")
   }
 
+  /**
+   * A plugin's library needs one of the app's that nobody has loaded: that one is the app's as ever, and finds nothing of the plugin's.
+   * Here only: on a device the plugin's namespace may not reach the app's libraries at all (not checked on one).
+   */
+  @Test
+  fun anAppsLibraryAPluginNeedsIsNotGivenThePlugins() {
+    assumeTrue(System.getProperties().stringPropertyNames().any { it.startsWith("apksim.") })
+    ScopeFixture.loadOther() // the app's libscopeother.so, whose function answers 999
+    val natives = native(DexClassLoader(pluginApk().path, null, pluginLibraries("scope").path, host))
+    load(natives, "scopeplugin")
+    assertEquals(777, natives.getMethod("scope").invoke(null))
+    ScopeFixture.loadLate()
+    assertFalse(ScopeFixture.lateFindsThePlugins())
+  }
+
+  /**
+   * A library of the app's that was linked with -z global is in the global group of a plugin's libraries too: Android's
+   * linker gives a new namespace its parent's. Here only, as the plugin's library needs one of the app's (above).
+   */
+  @Test
+  fun aPluginsLibraryFindsTheAppsGlobalGroup() {
+    assumeTrue(System.getProperties().stringPropertyNames().any { it.startsWith("apksim.") })
+    ScopeFixture.loadGlobal()
+    val natives = native(DexClassLoader(pluginApk().path, null, pluginLibraries("scopeglobal").path, host))
+    load(natives, "scopeplugin")
+    assertEquals(3, natives.getMethod("scopeEverywhere").invoke(null))
+  }
+
   @Test
   fun aLibraryInsideTheApkIsLoaded() {
     val apk = pluginApk("inside.apk")
