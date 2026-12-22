@@ -11,7 +11,10 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import javax.imageio.ImageIO;
 
-/** scripts/client-check.sh's program: what a harness or an IDE does with the client, and what it is told when that fails. */
+/**
+ * scripts/client-check.sh's program: what a harness or an IDE does with the client, and what it is told when that fails.
+ * Arguments: LAUNCHER APK, or none for the failures that need no app.
+ */
 public class ClientCheck {
   private static int failures;
 
@@ -35,9 +38,32 @@ public class ClientCheck {
   }
 
   public static void main(String[] args) throws Exception {
-    Path launcher = Path.of(args[0]);
-    Path apk = Path.of(args[1]);
+    if (args.length > 0) launches(Path.of(args[0]), Path.of(args[1]));
+    badLaunchers();
+    check("no launch is left running", ProcessHandle.current().descendants().noneMatch(ProcessHandle::isAlive),
+        ProcessHandle.current().descendants().map(p -> p.info().commandLine().orElse("")).toList());
+    try (var files = Files.list(Path.of(System.getProperty("java.io.tmpdir")))) {
+      List<Path> left = files.filter(f -> f.getFileName().toString().startsWith("apksim-client-")).toList();
+      check("no file is left behind", left.isEmpty(), left);
+    }
+    if (failures > 0) System.exit(1);
+    System.out.println("client-check: passed");
+  }
 
+  private static void badLaunchers() throws Exception {
+    Path apk = Files.createTempFile("client-check", ".apk");
+    String missing = failure(() -> ApksimLaunch.of(Path.of("/no/such/apksim"), apk).start());
+    check("a launcher that is not there", missing.contains("/no/such/apksim"), missing);
+    Path broken = Files.writeString(Files.createTempFile("client-check", ".sh"), "#!/bin/bash\necho no JDK here\nexit 3\n");
+    check("could make a script", broken.toFile().setExecutable(true), broken);
+    String ended = failure(() -> ApksimLaunch.of(broken, apk).start());
+    check("a launcher that ends at once is quoted", ended.startsWith("ended before it was ready: exit 3") && ended.contains("no JDK here"), ended);
+    Files.writeString(broken, "#!/bin/bash\nexec sleep 60\n");
+    String silent = failure(() -> ApksimLaunch.of(broken, apk).readyTimeout(Duration.ofMillis(500)).start());
+    check("a launcher that never answers is stopped", silent.startsWith("not ready after 500 ms"), silent);
+  }
+
+  private static void launches(Path launcher, Path apk) throws Exception {
     List<String> output = new CopyOnWriteArrayList<>();
     List<ApksimLaunch.Command> commands = new CopyOnWriteArrayList<>();
     ApksimInstance app = ApksimLaunch.of(launcher, apk).options("--headless", "--device", "tablet").output(output::add)
@@ -84,11 +110,5 @@ public class ClientCheck {
     check("a launch that fails says why", bad.startsWith("ended before it was ready: exit ") && bad.contains("\n"), bad);
     String slow = failure(() -> ApksimLaunch.of(launcher, apk).options("--headless").readyTimeout(Duration.ofMillis(50)).start());
     check("a launch that takes too long is stopped", slow.startsWith("not ready after 50 ms"), slow);
-    String missing = failure(() -> ApksimLaunch.of(Path.of("/no/such/apksim"), apk).start());
-    check("a launcher that is not there", missing.contains("/no/such/apksim"), missing);
-    check("no launch is left running", ProcessHandle.current().descendants().noneMatch(ProcessHandle::isAlive),
-        ProcessHandle.current().descendants().map(p -> p.info().commandLine().orElse("")).toList());
-    if (failures > 0) System.exit(1);
-    System.out.println("client-check: passed");
   }
 }

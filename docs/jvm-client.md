@@ -31,4 +31,5 @@ try (ApksimInstance app = ApksimLaunch.of(Path.of("/opt/apksim/apksim"), Path.of
   and screenshots), and returns the process to start: wrap the command in `bwrap`, or set a working folder or environment.
 - **Warm launches** work as from a shell: on Linux set `APKSIM_STANDBY=1` in that process's environment.
 
-`scripts/client-check.sh [LAUNCHER [APK]]` compiles a program against the jar alone and runs it against a real launcher.
+`scripts/client-check.sh [LAUNCHER [APK]]` compiles a program against the jar alone and runs it against a real launcher
+(`--image IMAGE`: the Linux image's).

@@ -2,16 +2,32 @@
 # The JVM client (client/, scripts/build-client.sh) as another project would use it: scripts/client-check/ClientCheck.java
 # compiled and run with only apksim-launcher.jar on its class path, against a real launcher.
 # Usage: scripts/client-check.sh [LAUNCHER [APK]]   (default: this checkout's, and testapks/library-fixture)
+#        scripts/client-check.sh --image IMAGE      the launcher in the Linux image, on the image's JRE (ci-smoke's app leg)
+#        scripts/client-check.sh --no-launch        only what needs no app: it compiles, and launchers that cannot start one
+#                                                   (the CI quick check: that job has the jars, not the native runtime)
 # LAUNCHER may be an unpacked release's.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "$ROOT/scripts/jdk.sh"
-LAUNCHER="${1:-$ROOT/apksim}" APK="${2:-$ROOT/testapks/library-fixture/library-fixture.apk}"
+APK="$ROOT/testapks/library-fixture/library-fixture.apk"
 "$ROOT/scripts/build-client.sh"
+JAR="$ROOT/work/dist/apksim-launcher.jar"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-"$JDK/bin/javac" --release 17 -cp "$ROOT/work/dist/apksim-launcher.jar" -d "$TMP" "$ROOT/scripts/client-check/ClientCheck.java"
+"$JDK/bin/javac" --release 17 -cp "$JAR" -d "$TMP" "$ROOT/scripts/client-check/ClientCheck.java"
+if [[ "${1:-}" == --image ]]; then
+  # Copied, for a Docker whose VM shares only some folders. --init reaps what the launcher leaves, as an init does.
+  IMAGE="${2:?usage: client-check.sh --image IMAGE}"
+  cp "$JAR" "$APK" "$TMP/"
+  chmod -R a+rX "$TMP"
+  CID="$(docker create --init --entrypoint java "$IMAGE" -cp /client-check/apksim-launcher.jar:/client-check ClientCheck \
+    /opt/apksim/apksim /client-check/library-fixture.apk)"
+  trap 'docker rm -f "$CID" >/dev/null; rm -rf "$TMP"' EXIT
+  docker cp -q "$TMP" "$CID:/client-check"
+  docker start -a "$CID"
+  exit
+fi
+RUN=("$JDK/bin/java" -Djava.io.tmpdir="$TMP" -cp "$JAR:$TMP" ClientCheck)
+if [[ "${1:-}" == --no-launch ]]; then "${RUN[@]}"; exit; fi
 [[ "$(uname -s)" == Darwin ]] || export JAVA_HOME="$JDK"  # a checkout's launcher takes its JVM from there on Linux
-"$JDK/bin/java" -Djava.io.tmpdir="$TMP" -cp "$ROOT/work/dist/apksim-launcher.jar:$TMP" ClientCheck "$LAUNCHER" "$APK"
-LEFT="$(find "$TMP" -maxdepth 1 -name 'apksim-client-*')"
-[[ -z "$LEFT" ]] || { echo "client-check.sh: files left behind: $LEFT" >&2; exit 1; }
+"${RUN[@]}" "${1:-$ROOT/apksim}" "${2:-$APK}"
