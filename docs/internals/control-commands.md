@@ -4,6 +4,11 @@ Agent reference notes, moved out of AGENTS.md so they are read only when needed.
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
 ## Control commands
+`touch down X Y` starts a contact. While held, `touch second-down X Y` adds a stationary second finger in the same
+window. `touch move X Y` moves the first finger, `touch second-up X Y` lifts the second, and `touch up X Y`
+ends the gesture (lifting a still-held second finger first). `touch cancel X Y` cancels both. Run
+`scripts/second-touch-check.sh` to check the pointer IDs, action indices, coordinates and down times.
+
 Control commands: `tap x y`, `swipe x1 y1 x2 y2 [ms]` (a finger moving over ms of real time, 300 by default as `input swipe`, lifting in the same turn as the last move (#948) so the release
 velocity flings as on a device; Host's `Drag` follows the clock, not a count of queued events; before 2026-11-13 it held
 120 ms before every lift, so a timed swipe never flung), `drag x1 y1 x2 y2 [ms]` (the same path, then still at the end for 120 ms and 24 moves, or 250 ms, before lifting:

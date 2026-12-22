@@ -106,6 +106,9 @@ public class Host {
   private long windowStart = System.nanoTime();
   private long windowPresented;
   private View touchTarget;
+  private float primaryX;
+  private float primaryY;
+  private SimWindow.Event secondContact;
   private int touchDx;
   private int touchDy;
   /** Under a frame-rate cap (< 120 Hz), let the first couple of reaction frames after input/restart run at 120 Hz. */
@@ -2015,6 +2018,13 @@ public class Host {
           if (Boolean.getBoolean("apksim.fastTransitions")) fastTransitionMs = 220;
         }
       }
+      case SimWindow.SECOND_DOWN, SimWindow.SECOND_UP -> {
+        boolean down = e.type() == SimWindow.SECOND_DOWN;
+        if (touchTarget != null && down == (secondContact == null)) {
+          secondContact = down ? e : null;
+          sendPair(down ? MotionEvent.ACTION_POINTER_DOWN : MotionEvent.ACTION_POINTER_UP, now, e);
+        }
+      }
       case SimWindow.TOUCH2_CENTRE, SimWindow.TOUCH2_DOWN, SimWindow.TOUCH2_MOVE, SimWindow.TOUCH2_UP -> dispatchTouch2(e, now);
       case SimWindow.WHEEL -> dispatchWheel(e, now, Device.current().watch());
       case SimWindow.ROTARY -> dispatchWheel(e, now, true);
@@ -2267,6 +2277,7 @@ public class Host {
     }
     SystemBars.touch(e.type(), e.x(), e.y(), rootViews(), h);  // a swipe in from a bar the app hid shows it
     if (e.type() == SimWindow.DOWN) {
+      secondContact = null;
       downTime = now;
       lastDown = Math.round(e.x()) + "," + Math.round(e.y());
       List<View> roots = rootViews();
@@ -2292,6 +2303,23 @@ public class Host {
       sendOutsideTouches(roots, touchTarget, e, now);
     }
     if (touchTarget == null) return;
+    primaryX = e.x();
+    primaryY = e.y();
+    if (secondContact != null) {
+      if (e.type() == SimWindow.MOVE) {
+        sendPair(MotionEvent.ACTION_MOVE, now, secondContact);
+        return;
+      }
+      if (e.type() == SimWindow.CANCEL) {
+        sendPair(MotionEvent.ACTION_CANCEL, now, secondContact);
+        secondContact = null;
+        touchTarget = null;
+        return;
+      }
+      // A primary release ends the gesture even if a client omitted second-up.
+      sendPair(MotionEvent.ACTION_POINTER_UP, now, secondContact);
+      secondContact = null;
+    }
     int action = e.type() == SimWindow.CANCEL ? MotionEvent.ACTION_CANCEL : e.type();
     // As a device delivers it: raw coordinates on the screen, x and y in the window (Compose reads the raw ones and
     // takes the window's position off them).
@@ -2388,6 +2416,15 @@ public class Host {
     }
   }
 
+  private void sendPair(int action, long now, SimWindow.Event second) {
+    MotionEvent event = twoFingers(action, now, primaryX, primaryY, second.x(), second.y());
+    try {
+      touchTarget.dispatchTouchEvent(event);
+    } finally {
+      event.recycle();
+    }
+  }
+
   private MotionEvent twoFingers(int action, long now, float x1, float y1, float x2, float y2) {
     MotionEvent.PointerProperties[] props = new MotionEvent.PointerProperties[2];
     MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[2];
@@ -2402,7 +2439,8 @@ public class Host {
       coords[i].pressure = 1;
       coords[i].size = 1;
     }
-    int masked = action == MotionEvent.ACTION_MOVE ? action : action | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT);
+    int masked = action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_POINTER_UP
+        ? action | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT) : action;
     MotionEvent m = MotionEvent.obtain(downTime, now, masked, 2, props, coords, 0, 0, 1f, 1f,
         ShadowSimInputManagerGlobal.TOUCHSCREEN_ID, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
     m.offsetLocation(-touchDx, -touchDy);  // raw on the screen, x and y in the window
@@ -3097,14 +3135,16 @@ public class Host {
         return "ok";
       }
       case "touch" -> {
-        // touch down|move|up|cancel X Y: one finger's event, for input that arrives as separate events
+        // touch ACTION X Y: individual events, including an optional second finger
         // (UiAutomation's injectInputEvent from an instrumentation started over adb).
         int type = switch (a[1]) {
           case "down" -> SimWindow.DOWN;
           case "move" -> SimWindow.MOVE;
           case "up" -> SimWindow.UP;
           case "cancel" -> SimWindow.CANCEL;
-          default -> throw new IllegalArgumentException("touch down|move|up|cancel X Y");
+          case "second-down" -> SimWindow.SECOND_DOWN;
+          case "second-up" -> SimWindow.SECOND_UP;
+          default -> throw new IllegalArgumentException("touch down|move|up|cancel|second-down|second-up X Y");
         };
         pendingScript.add(new SimWindow.Event(type, Float.parseFloat(a[2]), Float.parseFloat(a[3]), 0));
       }
