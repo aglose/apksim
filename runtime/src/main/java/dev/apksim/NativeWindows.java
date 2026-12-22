@@ -8,6 +8,7 @@ import android.view.SurfaceView;
 import android.view.TextureView;
 import android.view.View;
 import dev.apksim.video.EglWindow;
+import dev.apksim.video.PicturePool;
 import dev.apksim.video.InputSurface;
 import dev.apksim.video.ShadowSimSurface;
 import dev.apksim.video.ShadowSimSurfaceTexture;
@@ -58,9 +59,7 @@ final class NativeWindows {
     final Surface surface;
     /** What the Surface was made from; null for a Surface of another kind (an ImageReader's), whose frames go nowhere. */
     final SurfaceTexture texture;
-    // One being filled, the one the view shows, and the last two it recorded (VideoSurfaces).
-    private final Bitmap[] pool = new Bitmap[4];
-    private int next;
+    private final PicturePool pictures = new PicturePool();
     /** For nativegl.c to tell one from another without a call of Java. */
     final long id = ++ids;  // under OPEN
     private static long ids;
@@ -159,9 +158,7 @@ final class NativeWindows {
     if (input != null) input.awaitRoom();
     Bitmap b;
     synchronized (w) {
-      int slot = VideoSurfaces.spare(w.pool, w.next, width, height);
-      b = w.pool[slot];
-      w.next = (slot + 1) % w.pool.length;
+      b = w.pictures.spare(width, height);
       boolean alpha = !covers(w);
       if (b.hasAlpha() != alpha) b.setHasAlpha(alpha);
       pixels.position(0);
@@ -200,10 +197,7 @@ final class NativeWindows {
       OPEN.remove(w);
     }
     synchronized (w) {
-      for (int i = 0; i < w.pool.length; i++) {
-        if (w.pool[i] != null) VideoSurfaces.retire(w.pool[i]);
-        w.pool[i] = null;
-      }
+      w.pictures.retire();
     }
   }
 }

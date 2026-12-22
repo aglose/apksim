@@ -194,6 +194,7 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
       for (SurfaceHolder.Callback c : holder.callbacks) c.surfaceDestroyed(holder);
       VideoSurfaces.detach(texture);
       surface.release();
+      texture.release();  // a producer that is late would queue its frames in it, for nobody
       texture = null;
       width = height = 0;
       heard.clear();

@@ -3,7 +3,6 @@ package dev.apksim.gpu;
 import android.graphics.Bitmap;
 import android.graphics.HardwareRenderer;
 import android.graphics.Paint;
-import android.graphics.PixelFormat;
 import android.graphics.PorterDuff;
 import android.graphics.RecordingCanvas;
 import android.graphics.RenderEffect;
@@ -653,7 +652,7 @@ public class GpuRenderNode extends RenderNode {
       GpuNative.ensureLoaded();
       input = GpuNative.newInput(w, h);
       if (input == 0) throw new IllegalStateException("no Metal texture " + w + "x" + h);
-      reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2);
+      reader = dev.apksim.camera.ShadowSimImageReader.raster(w, h, 2);
       renderer.setOpaque(false);
       renderer.setSurface(reader.getSurface());
       root.setPosition(0, 0, w, h);

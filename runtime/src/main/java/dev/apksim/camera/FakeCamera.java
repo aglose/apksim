@@ -16,6 +16,8 @@ import android.media.ImageReader;
 import android.os.SystemClock;
 import android.view.Surface;
 import android.view.WindowManager;
+import dev.apksim.video.ShadowSimSurfaceTexture;
+import dev.apksim.video.SurfaceTarget;
 import dev.apksim.video.VideoSurfaces;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -600,7 +602,7 @@ public final class FakeCamera {
       else dropped.incrementAndGet();
       return;
     }
-    ImageReader reader = readerOf(target);
+    ImageReader reader = ShadowSimImageReader.readerOf(target);
     if (reader != null) {
       int w = reader.getWidth(), h = reader.getHeight(), format = reader.getImageFormat();
       outputs.put("reader@" + Integer.toHexString(System.identityHashCode(reader)), ShadowSimImageReader.formatName(format) + " " + w + "x" + h);
@@ -616,8 +618,9 @@ public final class FakeCamera {
       }
       return;
     }
-    SurfaceTexture texture = VideoSurfaces.textureOf(target);
-    if (texture == null) return;
+    SurfaceTarget consumer = SurfaceTarget.of(target);
+    if (consumer == null || !consumer.open()) return;
+    SurfaceTexture texture = consumer.texture();
     // What the view shows, in the window's coordinates. A TextureView shows the buffer as the camera's transform turns
     // it (by the sensor orientation into the display's natural orientation, mirrored for a front camera), and CameraX's
     // PreviewView corrects for the display's rotation with the view's transform. A SurfaceView's buffer is composited
@@ -629,7 +632,7 @@ public final class FakeCamera {
     // The stream's size is the Surface's buffer size when the camera lists it (CameraX gives the Surface the
     // resolution it chose: setDefaultBufferSize, or the SurfaceView's own size), in the sensor's orientation; any other
     // (a view-sized surface nobody sized for the camera) gets the default, where a device picks a listed size near it.
-    int[] stream = listed(VideoSurfaces.bufferSize(texture));
+    int[] stream = listed(consumer.view() == null ? ShadowSimSurfaceTexture.defaultSize(texture) : VideoSurfaces.bufferSize(texture));
     int sw = stream != null ? stream[0] : PREVIEW_W, sh = stream != null ? stream[1] : PREVIEW_H;
     int pw = surfaceView && sideways ? sw : sh, ph = surfaceView && sideways ? sh : sw;
     int turn = surfaceView ? 0 : (sensorOrientation(cameraId) - imageRotation(cameraId) + 360) % 360;
@@ -671,18 +674,6 @@ public final class FakeCamera {
       return wm == null ? 0 : wm.getDefaultDisplay().getRotation() * 90;
     } catch (RuntimeException e) {
       return 0;
-    }
-  }
-
-  /** The ImageReader a Surface belongs to: Robolectric's native Surface shadow keeps it (ImageReader.getSurface). */
-  static ImageReader readerOf(Surface surface) {
-    try {
-      Object shadow = Shadow.extract(surface);
-      if (shadow == null) return null;
-      Object ref = ReflectionHelpers.getField(shadow, "containerImageReader");
-      return ref instanceof java.util.concurrent.atomic.AtomicReference<?> r && r.get() instanceof ImageReader ir ? ir : null;
-    } catch (RuntimeException e) {
-      return null;
     }
   }
 

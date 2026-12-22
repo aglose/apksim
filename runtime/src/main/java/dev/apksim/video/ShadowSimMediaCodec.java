@@ -960,16 +960,22 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
 
     private void draw(long picture, long timestampNs) {
       Surface s = surface;
-      SurfaceTexture target = VideoSurfaces.textureOf(s);
+      SurfaceTarget target = SurfaceTarget.of(s);
       if (target == null && !(s instanceof ShadowSimMediaSync.Input)) {
         STATS.incrementAndGet(5);
-        if (!drewOne) System.err.println("[apksim] MediaCodec output surface " + s + " has no TextureView");
+        if (!drewOne) System.err.println("[apksim] MediaCodec output surface " + s + " has no consumer");
         drewOne = true;
         return;
       }
       int w = VideoToolbox.nativePictureWidth(picture);
       int h = VideoToolbox.nativePictureHeight(picture);
-      int[] view = VideoSurfaces.viewSize(target);
+      if (target != null && !target.open()) return;
+      if (target != null && !target.drawable()) {
+        // An ImageReader's YUV buffers, which have its size.
+        w = target.size()[0];
+        h = target.size()[1];
+      }
+      int[] view = target == null ? null : VideoSurfaces.viewSize(target.texture());
       if (view != null && AT_VIEW_SIZE) {
         // Converted at the view's size, which the view draws 1:1: scaling on the raster thread every frame (a 4K
         // picture down, or a small one up into a large view) is far slower than in VideoToolbox's transfer here.
@@ -1015,7 +1021,7 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
         b.copyPixelsFromBuffer(rgba);
       }
       if (s instanceof ShadowSimMediaSync.Input sync) sync.owner.enqueue(b, timestampNs);
-      else VideoSurfaces.publish(target, b, timestampNs);
+      else target.post(b, timestampNs);
       if (!drewOne) {
         drewOne = true;
         System.err.println("[apksim] MediaCodec " + name + " drew its first picture, " + w + "x" + h);

@@ -129,6 +129,15 @@ class SurfaceCanvasTest {
     assertEquals(Color.BLUE, output.getPixel(24, 16))
   }
 
+  // A panel that is folded away: its producer draws on, into buffers of some size.
+  @Test fun aViewWithNoHeightStillHasBuffers() = withSurface { surface, view ->
+    view.layout(0, 0, 48, 0)
+    val canvas = surface.lockHardwareCanvas()
+    canvas.drawColor(Color.RED)
+    assertTrue("${canvas.width}x${canvas.height}", canvas.width > 0 && canvas.height > 0)
+    surface.unlockCanvasAndPost(canvas)
+  }
+
   @Test fun aHardwareCanvasReachesTheTextureView() = withSurface { surface, view ->
     val canvas = surface.lockHardwareCanvas()
     assertEquals(48, canvas.width)
@@ -335,5 +344,38 @@ class SurfaceCanvasTest {
     assertEquals(Color.GREEN, view.posted().getPixel(4, 4))
     (view.parent as ViewGroup).removeView(view)
     assertTrue(slots.last().isRecycled)
+  }
+
+  // A frame is as large as the view, and HotSpot does not count its pixels towards a collection.
+  @Test fun hardwareCanvasFramesTakeTurnsAndGoWithTheirSurface() = withSurface { surface, view ->
+    assumeTrue(Build.VERSION.SDK_INT >= 29)
+    val frames = java.util.IdentityHashMap<Bitmap, Boolean>()
+    fun post(color: Int) {
+      val canvas = surface.lockHardwareCanvas()
+      canvas.drawColor(color)
+      surface.unlockCanvasAndPost(canvas)
+      frames[view.posted()] = true
+    }
+    post(Color.RED)
+    val red = view.posted()
+    val picture = Picture()
+    view.draw(picture.beginRecording(48, 32))
+    picture.endRecording()
+    repeat(24) { post(Color.BLUE) }
+    assertEquals("a recorded frame keeps its pixels", Color.RED, red.getPixel(24, 16))
+    assertEquals(Color.BLUE, view.posted().getPixel(24, 16))
+    assertTrue("${frames.size} Bitmaps for 25 frames", frames.size <= 4)
+
+    checkNotNull(view.surfaceTexture).setDefaultBufferSize(24, 16)
+    repeat(8) { post(Color.GREEN) }
+    assertEquals(24, view.posted().width)
+    assertTrue("frames of the old size but the recorded one", frames.keys.all { it.isRecycled || it.width == 24 || it === red })
+
+    val last = view.posted()
+    surface.release()
+    assertFalse("the view shows the last one", last.isRecycled)
+    assertTrue("the others", frames.keys.all { it.isRecycled || it === last || it === red })
+    (view.parent as ViewGroup).removeView(view)
+    assertTrue(frames.keys.all { it.isRecycled })
   }
 }

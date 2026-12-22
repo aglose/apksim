@@ -1,0 +1,402 @@
+package dev.apksim.composeapp
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorSpace
+import android.graphics.HardwareRenderer
+import android.graphics.ImageFormat
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.RenderNode
+import android.graphics.SurfaceTexture
+import android.hardware.HardwareBuffer
+import android.media.Image
+import android.media.ImageReader
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Parcel
+import android.os.SystemClock
+import android.view.Surface
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.lang.ref.WeakReference
+import java.nio.ByteBuffer
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.Timeout
+import org.junit.runner.RunWith
+
+/**
+ * Surfaces that no view shows: an ImageReader's and a SurfaceTexture's, drawn into with a Canvas, and what their
+ * consumer gets. A Flutter engine composes platform views and plugins' textures this way.
+ */
+@RunWith(AndroidJUnit4::class)
+class SurfaceProducerTest {
+  @get:Rule val timeout: Timeout = Timeout.seconds(60)
+
+  private val thread = HandlerThread("surface-producer-test").apply { start() }
+  private val handler = Handler(thread.looper)
+
+  @After fun tearDown() {
+    thread.quitSafely()
+  }
+
+  private fun waitFor(what: String, done: () -> Boolean) {
+    val until = System.nanoTime() + 10_000_000_000L
+    while (!done()) {
+      if (System.nanoTime() > until) fail("timed out waiting for $what")
+      SystemClock.sleep(5)
+      Thread.sleep(5)
+    }
+  }
+
+  /** A new reader whose frames [events] counts; closed at the end. */
+  private fun reader(format: Int, images: Int, body: (ImageReader, AtomicInteger) -> Unit) {
+    ImageReader.newInstance(W, H, format, images).use { r ->
+      val events = AtomicInteger()
+      r.setOnImageAvailableListener({ events.incrementAndGet() }, handler)
+      body(r, events)
+    }
+  }
+
+  /** Left half [left], right half red. */
+  private fun halves(c: Canvas, left: Int) {
+    c.drawColor(Color.RED)
+    c.drawRect(0f, 0f, W / 2f, H.toFloat(), Paint().apply { color = left })
+  }
+
+  private fun software(surface: Surface, left: Int) {
+    val c = surface.lockCanvas(null)
+    assertEquals("the canvas's size", "${W}x$H", "${c.width}x${c.height}")
+    halves(c, left)
+    surface.unlockCanvasAndPost(c)
+  }
+
+  private fun hardware(surface: Surface, left: Int) {
+    val c = surface.lockHardwareCanvas()
+    halves(c, left)
+    surface.unlockCanvasAndPost(c)
+  }
+
+  /** Through a Bitmap, as apps read a drawn image: apksim has the bytes of both blue first on a Mac, a device red first. */
+  private fun assertHalves(image: Image, left: Int) {
+    assertEquals("${W}x$H", "${image.width}x${image.height}")
+    assertEquals(PixelFormat.RGBA_8888, image.format)
+    val plane = image.planes.single()
+    val rows = ByteBuffer.allocate(plane.rowStride * H).apply { put(plane.buffer); rewind() }
+    val padded = Bitmap.createBitmap(plane.rowStride / plane.pixelStride, H, Bitmap.Config.ARGB_8888)
+    padded.copyPixelsFromBuffer(rows)
+    assertHalves(Bitmap.createBitmap(padded, 0, 0, W, H), left)
+  }
+
+  /** From the bytes, red first: what a Canvas drew (software lockCanvas) has them so here too. */
+  private fun assertCanvasHalves(image: Image, left: Int) {
+    assertEquals("${W}x$H", "${image.width}x${image.height}")
+    val plane = image.planes.single()
+    fun pixel(x: Int, y: Int): Int {
+      val b = plane.buffer
+      val at = y * plane.rowStride + x * plane.pixelStride
+      return Color.argb(b.get(at + 3).toInt() and 255, b.get(at).toInt() and 255, b.get(at + 1).toInt() and 255, b.get(at + 2).toInt() and 255)
+    }
+    assertEquals("the left half", Integer.toHexString(left), Integer.toHexString(pixel(2, H - 1)))
+    assertEquals("the right half", Integer.toHexString(Color.RED), Integer.toHexString(pixel(W - 2, 0)))
+  }
+
+  private fun assertHalves(b: Bitmap, left: Int) {
+    val soft = b.copy(Bitmap.Config.ARGB_8888, false)
+    assertEquals("the left half", Integer.toHexString(left), Integer.toHexString(soft.getPixel(2, H - 1)))
+    assertEquals("the right half", Integer.toHexString(Color.RED), Integer.toHexString(soft.getPixel(W - 2, 0)))
+  }
+
+  @Test fun aReaderNothingDrewIntoHasNoImage() {
+    for (format in intArrayOf(PixelFormat.RGBA_8888, ImageFormat.PRIVATE)) reader(format, 3) { r, _ ->
+      assertNull(r.acquireNextImage())
+      assertNull(r.acquireLatestImage())
+      assertTrue(r.surface.isValid)
+      assertNull(r.acquireLatestImage())
+    }
+  }
+
+  // An app's listener may find its reader closed by another thread since it was called.
+  @Test fun aClosedReaderHasNoImage() = reader(PixelFormat.RGBA_8888, 1) { r, _ ->
+    software(r.surface, Color.BLUE)
+    val image = r.acquireNextImage()
+    r.close()
+    assertThrows(IllegalStateException::class.java) { image.width }
+    assertNull(r.acquireNextImage())
+    assertNull(r.acquireLatestImage())
+  }
+
+  // One the app drops without close() goes with the garbage collector, and what was drawn into it.
+  @Test fun aReaderLeftOpenGoesWithTheCollector() {
+    fun leave() = WeakReference(ImageReader.newInstance(W, H, PixelFormat.RGBA_8888, 2).also { software(it.surface, Color.BLUE) })
+    val left = leave()
+    waitFor("the reader to go") {
+      System.gc()
+      left.get() == null
+    }
+  }
+
+  @Test fun aCanvasDrawsIntoAReader() = reader(PixelFormat.RGBA_8888, 3) { r, events ->
+    software(r.surface, Color.BLUE)
+    waitFor("the first image") { events.get() == 1 }
+    val image = r.acquireNextImage()
+    assertCanvasHalves(image, Color.BLUE)
+    assertTrue("a timestamp", image.timestamp > 0)
+    image.close()
+    assertNull(r.acquireNextImage())
+
+    // The latest of two; the one before it is let go. A dirty rectangle leaves the rest as it was drawn last.
+    software(r.surface, Color.GREEN)
+    val dirty = Rect(0, 0, W / 2, H)
+    val c = r.surface.lockCanvas(dirty)
+    halves(c, Color.WHITE)
+    r.surface.unlockCanvasAndPost(c)
+    waitFor("two more images") { events.get() == 3 }
+    r.acquireLatestImage().use { assertCanvasHalves(it, Color.WHITE) }
+    assertNull(r.acquireLatestImage())
+    SystemClock.sleep(50)
+    assertEquals("one call for each frame", 3, events.get())
+  }
+
+  @Test fun aHardwareCanvasDrawsIntoAReader() = reader(PixelFormat.RGBA_8888, 3) { r, events ->
+    for ((i, left) in listOf(Color.BLUE, Color.GREEN).withIndex()) {
+      hardware(r.surface, left)
+      waitFor("image ${i + 1}") { events.get() == i + 1 }
+      r.acquireLatestImage().use { assertHalves(it, left) }
+    }
+    assertNull(r.acquireLatestImage())
+    SystemClock.sleep(50)
+    assertEquals("one call for each frame", 2, events.get())
+  }
+
+  // A device's producer waits while the reader is full; here its oldest image goes, and so must the call for it.
+  @Test fun aFullReaderCallsItsListenerOnceForEachImage() {
+    assumeTrue(Build.FINGERPRINT == "robolectric")
+    ImageReader.newInstance(W, H, PixelFormat.RGBA_8888, 2).use { r ->
+      val busy = CountDownLatch(1)
+      handler.post { busy.await() }
+      val images = CopyOnWriteArrayList<Boolean>()
+      var last: Int? = null
+      r.setOnImageAvailableListener({
+        val image = it.acquireNextImage()
+        images.add(image != null)
+        image?.use { i -> last = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(i.planes[0].buffer) }.getPixel(2, 2) }
+      }, handler)
+      for (left in intArrayOf(Color.BLUE, Color.BLUE, Color.BLUE, Color.GREEN)) hardware(r.surface, left)
+      busy.countDown()
+      waitFor("the images") { images.size >= 2 }
+      hardware(r.surface, Color.WHITE)
+      waitFor("the next one") { last == Color.WHITE }
+      SystemClock.sleep(50)
+      assertEquals("whether each call had an image", listOf(true, true, true), images)
+    }
+    // One that takes no image at its calls still hears of each new frame.
+    reader(PixelFormat.RGBA_8888, 2) { r, events ->
+      for (i in 1..4) {
+        hardware(r.surface, Color.BLUE)
+        waitFor("call $i") { events.get() == i }
+      }
+    }
+  }
+
+  // The calls that were on their way to a listener are not the next one's: its first would never come.
+  @Test fun aNewListenerIsCalledThoughTheOldOnesCallsWereLost() {
+    assumeTrue(Build.FINGERPRINT == "robolectric")
+    ImageReader.newInstance(W, H, PixelFormat.RGBA_8888, 2).use { r ->
+      val gone = HandlerThread("gone").apply { start() }
+      val busy = CountDownLatch(1)
+      val late = AtomicInteger()
+      Handler(gone.looper).post { busy.await() }
+      r.setOnImageAvailableListener({ late.incrementAndGet() }, Handler(gone.looper))
+      repeat(3) { hardware(r.surface, Color.BLUE) }
+      gone.quit()
+      busy.countDown()
+      gone.join()
+      assertEquals("calls after quit", 0, late.get())
+      val events = AtomicInteger()
+      r.setOnImageAvailableListener({ it.acquireLatestImage()?.close(); events.incrementAndGet() }, handler)
+      hardware(r.surface, Color.GREEN)
+      waitFor("the new listener's call") { events.get() == 1 }
+    }
+  }
+
+  @Test fun aHardwareRendererDrawsIntoAReader() = reader(PixelFormat.RGBA_8888, 3) { r, events ->
+    val node = RenderNode("content").apply { setPosition(0, 0, W, H) }
+    halves(node.beginRecording(), Color.BLUE)
+    node.endRecording()
+    val renderer = HardwareRenderer()
+    renderer.setSurface(r.surface)
+    renderer.setContentRoot(node)
+    renderer.createRenderRequest().setWaitForPresent(true).syncAndDraw()
+    waitFor("the image") { events.get() == 1 }
+    r.acquireNextImage().use { assertHalves(it, Color.BLUE) }
+    renderer.destroy()
+  }
+
+  @Test fun anOpaqueReadersImagesAreHardwareBuffers() {
+    val usage = HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT
+    ImageReader.newInstance(W, H, ImageFormat.PRIVATE, 4, usage).use { r ->
+      val ids = HashSet<Long>()
+      for (left in intArrayOf(Color.BLUE, Color.GREEN)) {
+        hardware(r.surface, left)
+        var image: Image? = null
+        waitFor("an image") { r.acquireNextImage().also { image = it } != null }
+        assertEquals("planes", 0, image!!.planes.size)
+        val buffer = image!!.hardwareBuffer!!
+        assertEquals("${W}x$H", "${buffer.width}x${buffer.height}")
+        assertTrue("usage ${buffer.usage}", buffer.usage and HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE != 0L)
+        ids.add(buffer.id)
+        val bitmap = Bitmap.wrapHardwareBuffer(buffer, ColorSpace.get(ColorSpace.Named.SRGB))!!
+        assertFalse("mutable", bitmap.isMutable)
+        // The Bitmap keeps the buffer after its image and its HardwareBuffer are closed.
+        buffer.close()
+        assertTrue(buffer.isClosed)
+        assertHalves(bitmap, left)
+        image!!.close()
+      }
+      assertEquals("two frames are two buffers", 2, ids.size)
+    }
+  }
+
+  @Test fun aHardwareBufferIsWhatItWasCreatedAs() {
+    val usage = HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT or HardwareBuffer.USAGE_CPU_WRITE_OFTEN
+    HardwareBuffer.create(4, 3, HardwareBuffer.RGBA_8888, 1, usage).use { a ->
+      HardwareBuffer.create(4, 3, HardwareBuffer.RGBA_8888, 1, usage).use { b ->
+        assertNotEquals("ids", a.id, b.id)
+        assertEquals("4x3x1 format 1 usage $usage", "${a.width}x${a.height}x${a.layers} format ${a.format} usage ${a.usage}")
+      }
+    }
+    val red = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
+    halves(Canvas(red), Color.BLUE)
+    red.copy(Bitmap.Config.HARDWARE, false).hardwareBuffer.use { buffer ->
+      assertEquals("${W}x$H", "${buffer.width}x${buffer.height}")
+      assertHalves(Bitmap.wrapHardwareBuffer(buffer, null)!!, Color.BLUE)
+    }
+  }
+
+  // An app may leave the closing to the garbage collector. A parcel names a buffer by its id: while anything holds it, it is
+  // the same one to who reads the parcel.
+  @Test fun aHardwareBufferLeftOpenGoesWithTheCollector() {
+    assumeTrue(Build.FINGERPRINT == "robolectric")
+    val parcel = Parcel.obtain()
+    fun read(): Long {
+      parcel.setDataPosition(0)
+      return HardwareBuffer.CREATOR.createFromParcel(parcel).use { it.id }
+    }
+    fun leave(): Long = HardwareBuffer.create(4, 3, HardwareBuffer.RGBA_8888, 1, HardwareBuffer.USAGE_CPU_READ_OFTEN).run {
+      writeToParcel(parcel, 0)
+      assertEquals("the buffer while it is open", id, read())
+      id
+    }
+    val left = leave()
+    waitFor("the buffer to go") {
+      System.gc()
+      read() != left
+    }
+    parcel.recycle()
+  }
+
+  @Test fun aCanvasDrawsIntoASurfaceTexture() {
+    val texture = SurfaceTexture(false)
+    val events = AtomicInteger()
+    texture.setOnFrameAvailableListener({ events.incrementAndGet() }, handler)
+    texture.setDefaultBufferSize(W, H)
+    val matrix = FloatArray(16)
+    texture.getTransformMatrix(matrix)
+    assertArrayEquals("the matrix before a frame", FloatArray(16) { if (it % 5 == 0) 1f else 0f }, matrix, 0f)
+    val surface = Surface(texture)
+    software(surface, Color.BLUE)
+    waitFor("a frame") { events.get() == 1 }
+    hardware(surface, Color.GREEN)
+    waitFor("the next frame") { events.get() == 2 }
+    assertFalse(texture.isReleased)
+    surface.release()
+    texture.release()
+    assertTrue(texture.isReleased)
+  }
+
+  /** Decodes frames of res/raw/clip.mp4 into [surface] until [done]; the video's size. */
+  private fun decodeInto(surface: Surface, done: () -> Boolean): String {
+    val context = InstrumentationRegistry.getInstrumentation().targetContext
+    val extractor = MediaExtractor()
+    context.resources.openRawResourceFd(R.raw.clip).use { extractor.setDataSource(it.fileDescriptor, it.startOffset, it.length) }
+    val track = (0 until extractor.trackCount).first { extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)!!.startsWith("video/") }
+    extractor.selectTrack(track)
+    val format = extractor.getTrackFormat(track)
+    val codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
+    try {
+      codec.configure(format, surface, null, 0)
+      codec.start()
+      val info = MediaCodec.BufferInfo()
+      var ended = false
+      waitFor("decoded frames") {
+        val input = if (ended) -1 else codec.dequeueInputBuffer(0)
+        if (input >= 0) {
+          val n = extractor.readSampleData(codec.getInputBuffer(input)!!, 0)
+          ended = n < 0
+          codec.queueInputBuffer(input, 0, maxOf(n, 0), extractor.sampleTime, if (ended) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0)
+          extractor.advance()
+        }
+        val output = codec.dequeueOutputBuffer(info, 0)
+        if (output >= 0) codec.releaseOutputBuffer(output, true)
+        done()
+      }
+    } finally {
+      codec.release()
+      extractor.release()
+    }
+    return "${format.getInteger(MediaFormat.KEY_WIDTH)}x${format.getInteger(MediaFormat.KEY_HEIGHT)}"
+  }
+
+  // As a Flutter app's video player: the codec's Surface is an opaque ImageReader's, or a SurfaceTexture's.
+  @Test fun aDecodedVideoReachesAReaderAndASurfaceTexture() {
+    val usage = HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE
+    ImageReader.newInstance(W, H, ImageFormat.PRIVATE, 4, usage).use { r ->
+      var picture: Bitmap? = null
+      var size = ""
+      val video = decodeInto(r.surface) {
+        r.acquireLatestImage()?.use { image ->
+          size = "${image.width}x${image.height}"
+          image.hardwareBuffer!!.use { picture = Bitmap.wrapHardwareBuffer(it, null) }
+        }
+        picture != null
+      }
+      assertEquals("a picture is as large as the video, not the reader", video, size)
+      val b = picture!!.copy(Bitmap.Config.ARGB_8888, false)
+      val colours = (0 until 64).map { b.getPixel((it % 8 * 2 + 1) * b.width / 16, (it / 8 * 2 + 1) * b.height / 16) }.toSet()
+      assertTrue("the picture is one colour: $colours", colours.size > 1)
+    }
+    val texture = SurfaceTexture(false)
+    val events = AtomicInteger()
+    texture.setOnFrameAvailableListener({ events.incrementAndGet() }, handler)
+    val surface = Surface(texture)
+    decodeInto(surface) { events.get() >= 3 }
+    surface.release()
+    texture.release()
+  }
+
+  companion object {
+    private const val W = 20
+    private const val H = 10
+  }
+}

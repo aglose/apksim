@@ -453,11 +453,11 @@ android.graphics.Bitmap	nativeCopyPixelsToBuffer	(JLjava/nio/Buffer;)V	native-ru
 android.graphics.Bitmap	nativeCopyPreserveInternalConfig	(J)Landroid/graphics/Bitmap;	native-runtime	internal
 android.graphics.Bitmap	nativeCreate	([IIIIIIZJ)Landroid/graphics/Bitmap;	native-runtime	internal
 android.graphics.Bitmap	nativeCreateEmptyAshmemBitmap	(IIIJ)Landroid/graphics/Bitmap;	unshadowed	internal
-android.graphics.Bitmap	nativeCreateFromParcel	(Landroid/os/Parcel;)Landroid/graphics/Bitmap;	native-runtime	internal
+android.graphics.Bitmap	nativeCreateFromParcel	(Landroid/os/Parcel;)Landroid/graphics/Bitmap;	shadowed-by dev.apksim.video.ShadowSimBitmap	internal
 android.graphics.Bitmap	nativeErase	(JI)V	native-runtime	internal
 android.graphics.Bitmap	nativeErase	(JJJ)V	native-runtime	internal
 android.graphics.Bitmap	nativeExtractAlpha	(JJ[I)Landroid/graphics/Bitmap;	native-runtime	internal
-android.graphics.Bitmap	nativeExtractGainmap	(J)Landroid/graphics/Gainmap;	native-runtime	internal
+android.graphics.Bitmap	nativeExtractGainmap	(J)Landroid/graphics/Gainmap;	shadowed-by dev.apksim.video.ShadowSimBitmap	internal
 android.graphics.Bitmap	nativeGenerationId	(J)I	native-runtime	internal
 android.graphics.Bitmap	nativeGetAllocationByteCount	(J)I	native-runtime	internal
 android.graphics.Bitmap	nativeGetAshmemFD	(J)I	native-runtime	internal
@@ -629,7 +629,7 @@ android.graphics.HardwareBufferRenderer	nSetLightAlpha	(JFF)V	unshadowed	interna
 android.graphics.HardwareBufferRenderer	nSetLightGeometry	(JFFFF)V	unshadowed	internal
 android.graphics.HardwareRenderer	disableVsync	()V	native-runtime	public
 android.graphics.HardwareRenderer	isWebViewOverlaysEnabled	()Z	native-runtime	public
-android.graphics.HardwareRenderer	nAddObserver	(JJ)V	native-runtime	internal
+android.graphics.HardwareRenderer	nAddObserver	(JJ)V	shadowed-by dev.apksim.video.ShadowSimHardwareRenderer	internal
 android.graphics.HardwareRenderer	nAddRenderNode	(JJZ)V	native-runtime	internal
 android.graphics.HardwareRenderer	nAllocateBuffers	(J)V	native-runtime	internal
 android.graphics.HardwareRenderer	nApplyPendingTransactions	(JJ)V	unshadowed	internal
@@ -666,7 +666,7 @@ android.graphics.HardwareRenderer	nPause	(J)Z	native-runtime	internal
 android.graphics.HardwareRenderer	nPushLayerUpdate	(JJ)V	native-runtime	internal
 android.graphics.HardwareRenderer	nRegisterAnimatingRenderNode	(JJ)V	native-runtime	internal
 android.graphics.HardwareRenderer	nRegisterVectorDrawableAnimator	(JJ)V	native-runtime	internal
-android.graphics.HardwareRenderer	nRemoveObserver	(JJ)V	native-runtime	internal
+android.graphics.HardwareRenderer	nRemoveObserver	(JJ)V	shadowed-by dev.apksim.video.ShadowSimHardwareRenderer	internal
 android.graphics.HardwareRenderer	nRemoveRenderNode	(JJ)V	native-runtime	internal
 android.graphics.HardwareRenderer	nRotateProcessStatsBuffer	()V	native-runtime	internal
 android.graphics.HardwareRenderer	nSetASurfaceTransactionCallback	(JLandroid/graphics/HardwareRenderer$ASurfaceTransactionCallback;)V	native-runtime	internal
@@ -701,7 +701,7 @@ android.graphics.HardwareRenderer	nSetRtAnimationsEnabledForContext	(JZ)V	unshad
 android.graphics.HardwareRenderer	nSetSdrWhitePoint	(JF)V	native-runtime	internal
 android.graphics.HardwareRenderer	nSetStopped	(JZ)V	native-runtime	internal
 android.graphics.HardwareRenderer	nSetSurface	(JLandroid/view/Surface;Z)V	native-runtime	internal
-android.graphics.HardwareRenderer	nSetSurfaceControl	(JJ)V	native-runtime	internal
+android.graphics.HardwareRenderer	nSetSurfaceControl	(JJ)V	shadowed-by dev.apksim.video.ShadowSimHardwareRenderer	internal
 android.graphics.HardwareRenderer	nSetTargetSdrHdrRatio	(JF)V	native-runtime	internal
 android.graphics.HardwareRenderer	nSetWaitForBufferReleaseCallback	(JLandroid/graphics/HardwareRenderer$WaitForBufferReleaseCallback;)V	unshadowed	internal
 android.graphics.HardwareRenderer	nStopDrawing	(J)V	native-runtime	internal
@@ -710,7 +710,7 @@ android.graphics.HardwareRenderer	nSyncNextTransaction	(JLjava/util/function/Con
 android.graphics.HardwareRenderer	nTrimCaches	(I)V	native-runtime	internal
 android.graphics.HardwareRenderer	nTrimMemory	(I)V	native-runtime	internal
 android.graphics.HardwareRenderer	nUpdateRenderTargetSize	(JJJ)V	unshadowed	internal
-android.graphics.HardwareRenderer	preInitBufferAllocator	()V	native-runtime	public
+android.graphics.HardwareRenderer	preInitBufferAllocator	()V	shadowed-by dev.apksim.video.ShadowSimHardwareRenderer	public
 android.graphics.HardwareRenderer	preload	()I	native-runtime	public
 android.graphics.HardwareRenderer	setupPersistentGraphicsCache	(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V	unshadowed	public
 android.graphics.HardwareRendererObserver	nCreateObserver	(Ljava/lang/ref/WeakReference;Z)J	native-runtime	internal
@@ -1132,18 +1132,18 @@ android.graphics.RuntimeXfermode	nativeUpdateUniforms	(JLjava/lang/String;[FZ)V	
 android.graphics.RuntimeXfermode	nativeUpdateUniforms	(JLjava/lang/String;[I)V	unshadowed	internal
 android.graphics.Shader	nativeGetFinalizer	()J	native-runtime	internal
 android.graphics.SumPathEffect	nativeCreate	(JJ)J	native-runtime	internal
-android.graphics.SurfaceTexture	nativeAttachToGLContext	(I)I	unshadowed	internal
-android.graphics.SurfaceTexture	nativeDetachFromGLContext	()I	unshadowed	internal
-android.graphics.SurfaceTexture	nativeFinalize	()V	unshadowed	internal
+android.graphics.SurfaceTexture	nativeAttachToGLContext	(I)I	shadowed-by dev.apksim.video.ShadowSimSurfaceTexture	internal
+android.graphics.SurfaceTexture	nativeDetachFromGLContext	()I	shadowed-by dev.apksim.video.ShadowSimSurfaceTexture	internal
+android.graphics.SurfaceTexture	nativeFinalize	()V	shadowed-by dev.apksim.video.ShadowSimSurfaceTexture	internal
 android.graphics.SurfaceTexture	nativeGetDataSpace	()I	unshadowed	internal
-android.graphics.SurfaceTexture	nativeGetTimestamp	()J	unshadowed	internal
-android.graphics.SurfaceTexture	nativeGetTransformMatrix	([F)V	unshadowed	internal
-android.graphics.SurfaceTexture	nativeInit	(ZIZLjava/lang/ref/WeakReference;)V	unshadowed	internal
-android.graphics.SurfaceTexture	nativeIsReleased	()Z	unshadowed	internal
-android.graphics.SurfaceTexture	nativeRelease	()V	unshadowed	internal
-android.graphics.SurfaceTexture	nativeReleaseTexImage	()V	unshadowed	internal
+android.graphics.SurfaceTexture	nativeGetTimestamp	()J	shadowed-by dev.apksim.video.ShadowSimSurfaceTexture	internal
+android.graphics.SurfaceTexture	nativeGetTransformMatrix	([F)V	shadowed-by dev.apksim.video.ShadowSimSurfaceTexture	internal
+android.graphics.SurfaceTexture	nativeInit	(ZIZLjava/lang/ref/WeakReference;)V	shadowed-by dev.apksim.video.ShadowSimSurfaceTexture	internal
+android.graphics.SurfaceTexture	nativeIsReleased	()Z	shadowed-by dev.apksim.video.ShadowSimSurfaceTexture	internal
+android.graphics.SurfaceTexture	nativeRelease	()V	shadowed-by dev.apksim.video.ShadowSimSurfaceTexture	internal
+android.graphics.SurfaceTexture	nativeReleaseTexImage	()V	shadowed-by dev.apksim.video.ShadowSimSurfaceTexture	internal
 android.graphics.SurfaceTexture	nativeSetDefaultBufferSize	(II)V	unshadowed	internal
-android.graphics.SurfaceTexture	nativeUpdateTexImage	()V	unshadowed	internal
+android.graphics.SurfaceTexture	nativeUpdateTexImage	()V	shadowed-by dev.apksim.video.ShadowSimSurfaceTexture	internal
 android.graphics.SweepGradient	nativeCreate	(JFF[J[FJ)J	native-runtime	internal
 android.graphics.TableMaskFilter	nativeNewClip	(II)J	native-runtime	internal
 android.graphics.TableMaskFilter	nativeNewGamma	(F)J	native-runtime	internal
@@ -1433,19 +1433,19 @@ android.hardware.Camera	startSmoothZoom	(I)V	unshadowed	public
 android.hardware.Camera	stopSmoothZoom	()V	unshadowed	public
 android.hardware.Camera	unlock	()V	shadowed-by org.robolectric.shadows.ShadowCamera	public
 android.hardware.HardwareBuffer	nCreateFromGraphicBuffer	(Landroid/graphics/GraphicBuffer;)J	unshadowed	internal
-android.hardware.HardwareBuffer	nCreateHardwareBuffer	(IIIIJ)J	shadowed-by org.robolectric.shadows.ShadowHardwareBuffer	internal
-android.hardware.HardwareBuffer	nEstimateSize	(J)J	unshadowed	internal
-android.hardware.HardwareBuffer	nGetFormat	(J)I	shadowed-by org.robolectric.shadows.ShadowHardwareBuffer	internal
-android.hardware.HardwareBuffer	nGetHeight	(J)I	shadowed-by org.robolectric.shadows.ShadowHardwareBuffer	internal
-android.hardware.HardwareBuffer	nGetId	(J)J	unshadowed	internal
-android.hardware.HardwareBuffer	nGetLayers	(J)I	shadowed-by org.robolectric.shadows.ShadowHardwareBuffer	internal
-android.hardware.HardwareBuffer	nGetNativeFinalizer	()J	unshadowed	internal
-android.hardware.HardwareBuffer	nGetUsage	(J)J	shadowed-by org.robolectric.shadows.ShadowHardwareBuffer	internal
-android.hardware.HardwareBuffer	nGetWidth	(J)I	shadowed-by org.robolectric.shadows.ShadowHardwareBuffer	internal
-android.hardware.HardwareBuffer	nIsSupported	(IIIIJ)Z	unshadowed	internal
-android.hardware.HardwareBuffer	nReadHardwareBufferFromParcel	(Landroid/os/Parcel;)J	shadowed-by org.robolectric.shadows.ShadowHardwareBuffer	internal
+android.hardware.HardwareBuffer	nCreateHardwareBuffer	(IIIIJ)J	shadowed-by dev.apksim.video.ShadowSimHardwareBuffer	internal
+android.hardware.HardwareBuffer	nEstimateSize	(J)J	shadowed-by dev.apksim.video.ShadowSimHardwareBuffer	internal
+android.hardware.HardwareBuffer	nGetFormat	(J)I	shadowed-by dev.apksim.video.ShadowSimHardwareBuffer	internal
+android.hardware.HardwareBuffer	nGetHeight	(J)I	shadowed-by dev.apksim.video.ShadowSimHardwareBuffer	internal
+android.hardware.HardwareBuffer	nGetId	(J)J	shadowed-by dev.apksim.video.ShadowSimHardwareBuffer	internal
+android.hardware.HardwareBuffer	nGetLayers	(J)I	shadowed-by dev.apksim.video.ShadowSimHardwareBuffer	internal
+android.hardware.HardwareBuffer	nGetNativeFinalizer	()J	shadowed-by dev.apksim.video.ShadowSimHardwareBuffer	internal
+android.hardware.HardwareBuffer	nGetUsage	(J)J	shadowed-by dev.apksim.video.ShadowSimHardwareBuffer	internal
+android.hardware.HardwareBuffer	nGetWidth	(J)I	shadowed-by dev.apksim.video.ShadowSimHardwareBuffer	internal
+android.hardware.HardwareBuffer	nIsSupported	(IIIIJ)Z	shadowed-by dev.apksim.video.ShadowSimHardwareBuffer	internal
+android.hardware.HardwareBuffer	nReadHardwareBufferFromParcel	(Landroid/os/Parcel;)J	shadowed-by dev.apksim.video.ShadowSimHardwareBuffer	internal
 android.hardware.HardwareBuffer	nSetSmpte2094_50	(J[BII)V	unshadowed	internal
-android.hardware.HardwareBuffer	nWriteHardwareBufferToParcel	(JLandroid/os/Parcel;)V	shadowed-by org.robolectric.shadows.ShadowHardwareBuffer	internal
+android.hardware.HardwareBuffer	nWriteHardwareBufferToParcel	(JLandroid/os/Parcel;)V	shadowed-by dev.apksim.video.ShadowSimHardwareBuffer	internal
 android.hardware.OverlayProperties	nCreateDefault	()J	unshadowed	internal
 android.hardware.OverlayProperties	nGetDestructor	()J	unshadowed	internal
 android.hardware.OverlayProperties	nGetLutProperties	(J)[Landroid/hardware/LutProperties;	unshadowed	internal

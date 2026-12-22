@@ -177,9 +177,9 @@ public class ShadowSimMediaSync {
       return;
     }
     Bitmap b = pictures.removeFirst().bitmap;
-    SurfaceTexture t = VideoSurfaces.textureOf(output);
-    if (t == null) b.recycle();
-    else VideoSurfaces.publish(t, b);
+    SurfaceTarget t = SurfaceTarget.of(output);
+    if (t != null) t.post(b, InputSurface.NOW);
+    if (t == null || !t.keeps()) b.recycle();
     schedule();
   }
 

@@ -27,9 +27,6 @@ public final class EglWindow {
   private static final int EGL_READ = 0x305A;
   private static final int GL_BACK = 0x0405;
 
-  /** Pictures in rotation: one being filled, the one published, and the last two the view recorded ({@link VideoSurfaces}). */
-  private static final int POOL = 4;
-
   /** Open windows, by the handle the app has. */
   private static final Map<Long, EglWindow> WINDOWS = new ConcurrentHashMap<>();
 
@@ -43,8 +40,7 @@ public final class EglWindow {
   private volatile long pbuffer;
   private int width;
   private int height;
-  private final Bitmap[] pool = new Bitmap[POOL];
-  private int next;
+  private final PicturePool pictures = new PicturePool();
   private ByteBuffer pixels;
   private boolean closed;
   /** eglPresentationTimeANDROID's, in nanoseconds: for every swap from then on, as on a device. */
@@ -136,10 +132,7 @@ public final class EglWindow {
     closed = true;
     DirectBuffers.free(pixels);
     pixels = null;
-    for (int i = 0; i < POOL; i++) {
-      if (pool[i] != null) VideoSurfaces.retire(pool[i]);
-      pool[i] = null;
-    }
+    pictures.retire();
   }
 
   private synchronized void present() {
@@ -209,9 +202,7 @@ public final class EglWindow {
       MemorySegment.copy(top, 0, px, ValueLayout.JAVA_INT, up, width);
       MemorySegment.copy(bottom, 0, px, ValueLayout.JAVA_INT, down, width);
     }
-    int slot = VideoSurfaces.spare(pool, next, width, height);
-    next = (slot + 1) % POOL;
-    Bitmap b = pool[slot];
+    Bitmap b = pictures.spare(width, height);
     b.copyPixelsFromBuffer(pixels);
     return b;
   }

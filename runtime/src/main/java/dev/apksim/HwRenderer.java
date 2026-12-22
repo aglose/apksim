@@ -3,7 +3,6 @@ package dev.apksim;
 import android.content.Context;
 import android.content.res.TypedArray;
 import android.graphics.HardwareRenderer;
-import android.graphics.PixelFormat;
 import android.graphics.RecordingCanvas;
 import android.graphics.RenderNode;
 import android.media.Image;
@@ -71,7 +70,7 @@ final class HwRenderer {
   HwRenderer(Context context, int w, int h) {
     width = w;
     height = h;
-    reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2);
+    reader = dev.apksim.camera.ShadowSimImageReader.raster(w, h, 2);
     surface = reader.getSurface();
     renderer.setSurface(surface);
     rootNode.setPosition(0, 0, w, h);
@@ -338,7 +337,7 @@ final class HwRenderer {
     idle.acquireUninterruptibly();
     inFlightCommits = commits;
     if (reader == null) {
-      reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2);
+      reader = dev.apksim.camera.ShadowSimImageReader.raster(width, height, 2);
       surface = reader.getSurface();
       renderer.setSurface(surface);
       surfaceTrimmed = false;
@@ -414,7 +413,7 @@ final class HwRenderer {
       }
       ImageReader old = reader;
       android.view.Surface oldSurface = surface;
-      reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2);
+      reader = dev.apksim.camera.ShadowSimImageReader.raster(w, h, 2);
       surface = reader.getSurface();
       renderer.setSurface(surface);
       surfaceTrimmed = false;

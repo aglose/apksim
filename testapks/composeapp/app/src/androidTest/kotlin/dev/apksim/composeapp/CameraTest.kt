@@ -5,7 +5,10 @@ import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
+import android.graphics.Bitmap
 import android.graphics.ImageFormat
+import android.graphics.SurfaceTexture
+import android.hardware.HardwareBuffer
 import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -25,9 +28,11 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.view.Surface
 import androidx.test.core.app.ActivityScenario
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.Executor
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -377,6 +382,51 @@ class CameraTest {
     }
     shell("pm grant ${context.packageName} ${Manifest.permission.CAMERA}")
     open(cm).close()
+  }
+
+  // Where a Flutter app's camera preview goes: an opaque ImageReader, whose images are hardware buffers, or a
+  // SurfaceTexture that no view shows.
+  @Test
+  fun aPreviewFillsAnOpaqueReaderAndASurfaceTexture() {
+    assumeTrue(mode == "fake")
+    shell("pm grant ${context.packageName} ${Manifest.permission.CAMERA}")
+    val device = open(context.getSystemService(Context.CAMERA_SERVICE) as CameraManager)
+    val reader = ImageReader.newInstance(640, 480, Formats.PRIVATE, 4, HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE)
+    val texture = SurfaceTexture(false).apply { setDefaultBufferSize(640, 480) }
+    val surface = Surface(texture)
+    val colours = CopyOnWriteArrayList<Int>()
+    val frames = AtomicInteger()
+    reader.setOnImageAvailableListener({ r ->
+      r.acquireLatestImage()?.use { image ->
+        val b = image.hardwareBuffer!!.use { Bitmap.wrapHardwareBuffer(it, null)!!.copy(Bitmap.Config.ARGB_8888, false) }
+        if (colours.isEmpty()) for (i in 0 until 64) colours.addIfAbsent(b.getPixel((i % 8 * 2 + 1) * 40, (i / 8 * 2 + 1) * 30))
+      }
+    }, handler)
+    texture.setOnFrameAvailableListener({ frames.incrementAndGet() }, handler)
+    var session: CameraCaptureSession? = null
+    try {
+      val outputs = listOf(OutputConfiguration(reader.surface), OutputConfiguration(surface))
+      device.createCaptureSession(SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outputs, { handler.post(it) },
+        object : CameraCaptureSession.StateCallback() {
+          override fun onConfigured(s: CameraCaptureSession) { session = s }
+          override fun onConfigureFailed(s: CameraCaptureSession) { fail("session configure failed") }
+        }))
+      waitFor("camera session") { session != null }
+      val request = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+        addTarget(reader.surface)
+        addTarget(surface)
+      }.build()
+      session!!.setRepeatingRequest(request, null, handler)
+      waitFor("the reader's frame") { colours.isNotEmpty() }
+      assertTrue("the preview is one colour: $colours", colours.size > 1)
+      waitFor("the SurfaceTexture's frames") { frames.get() >= 3 }
+    } finally {
+      session?.close()
+      device.close()
+      reader.close()
+      surface.release()
+      texture.release()
+    }
   }
 
   @Test

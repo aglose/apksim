@@ -240,7 +240,7 @@ way to swap (a library's own `eglSwapBuffers`) can end there too. Windows native
 - *eglTerminate* closes the display's windows only when its last user leaves (native.md: the count is Java's and native code's
   together), whichever side that is (`e_terminate`, `NativeWindows.displayEnded`). `GlesTest.aViewsWindowOutlivesAnotherUsersEglTerminate`,
   `NativeEglTest.javasWindowGoesWithTheDisplayNativeCodeEnds`.
-- *The pictures* are four in rotation (`VideoSurfaces.spare`, native code's windows too), under `VideoSurfaces`' pins (media.md): one that a view or a display list still reads is passed
+- *The pictures* are four in rotation (`PicturePool`, native code's windows too), under `VideoSurfaces`' pins (media.md): one that a view or a display list still reads is passed
   over, or replaced when all are read. One replaced or resized is recycled after its last reader, as all are when the window is
   destroyed; the last one stays until its view goes.
 - *Every frame is read*, none dropped to save time: an app that draws on demand would lose its last one. Swaps are paced to the

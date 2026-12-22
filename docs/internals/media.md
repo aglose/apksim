@@ -14,10 +14,38 @@ for every app (startup, shadows) must not touch a class that references org.webr
 to start (NoClassDefFoundError). `VideoToolbox` holds the natives for both paths and references no APK library.
 `scripts/train.sh` trains on the test app, so a regression like that shows up there as a failed stage.
 
-On ImageReader surfaces, the direct framework post is followed by ShadowNativeSurface's listener filter.
-If the runtime lacks SurfaceNatives.nativeLockCanvas, an RGBA_8888 reader takes the software bitmap through
-the same bounded image queue as the fake camera. The reader keeps premultiplied RGBA bytes. A full queue
-or a concurrent close drops the incoming frame. SurfaceCanvasTest checks notification, pixels and queue reuse.
+A Surface leads to one of two consumers, whoever draws into it (`SurfaceTarget`: a Canvas, HWUI, native EGL, a codec, the
+fake camera): an app's ImageReader, or a SurfaceTexture, shown by a view (`VideoSurfaces`) or read by the app.
+- *ImageReader* (`ShadowSimImageReader`): an app's reader hands out the frames queued in it, and null when there is none.
+  Robolectric's gave an Image whenever it was asked, so `acquireLatestImage`, which acquires until there is no more, never
+  returned. Each RGB or PRIVATE image is a `GraphicFrame`, a direct buffer that a `HardwareBuffer` (`ShadowSimHardwareBuffer`),
+  a Bitmap (`Bitmap.wrapHardwareBuffer`: a copy, `ShadowSimBitmap`) and native code's `AHardwareBuffer` share. A frame of a Canvas or the camera is dropped
+  while every buffer is queued or acquired; HWUI, EGL and codecs, which a device makes wait there, lose their oldest queued frame
+  instead, so the last one drawn is what the app gets. The listener's call for the frame that went stands for the new one while it is
+  still to come or running: an app that acquires once a call got null for each frame dropped. A listener that returned without taking an image is called
+  again (it may only have been busy, and would hear of no other frame), so one that leaves its images to another thread can still find none there,
+  which `acquireNextImage` may answer on a device too. Calls are counted for each listener: those a quit thread never made say nothing to the next one.
+  The readers HWUI itself renders into here (`ShadowSimImageReader.raster`, and those Robolectric's shadows
+  make) stay the native ones.
+- *Plane bytes*: a Canvas's and the camera's images are R, G, B, A (premultiplied), as on a device. HWUI's, EGL's and a codec's are in a Bitmap's
+  order, blue first on a Mac: apps read them with `Bitmap.copyPixelsFromBuffer`, which takes that order here
+  (`RenderingUpgradeTest`). An app that reads those bytes itself has red and blue exchanged. Not done: a device's order for both.
+- *SurfaceTexture* (`ShadowSimSurfaceTexture`): one no view shows queues up to three frames, calls the listener, and `updateTexImage` puts the oldest in the
+  app's texture (native.md "External textures"; without a GLES library it only moves the queue). `getTransformMatrix` is the identity until there is a
+  frame, then a device's upside-down one. It was all zeroes, which Flutter's engine inverts, and ended the app on.
+- *HardwareRenderer* (`ShadowSimHardwareRenderer`; `lockHardwareCanvas` is one): `setSurface` on a consumer's Surface draws into a native reader of
+  apksim's, and each synced frame is copied to the consumer. The app's draws go through HWUI's CPU pipeline. A view keeps the picture it
+  shows, so its frames take turns in a `PicturePool` (four, under the pins below; `EglWindow` has one too). A new Bitmap for each made
+  `apksim://nativegl?draw=hardware` collect garbage 126 times in 45 s, the footprint going between 199 and 265 MB; now it collects
+  nothing and stays at 232 MB.
+- *HardwareBuffers left open* go with the garbage collector (HardwareBuffer's `finalize` calls `close`), and each new one is reported to
+  `NativeMemory` (which counts those of 300,000 bytes or more; smaller ones wait for the next collection): the framework's registry reports only what has a native free function, and these have none. An app that closes none of
+  120 buffers of 4 MB a second went past 5 GB; now it stays below 270 MB.
+- *lockCanvas* (`ShadowSimSurface`; `SurfaceHolder`'s and `TextureView`'s too): a reader or lone SurfaceTexture gets a copy of a Bitmap the
+  Surface keeps, so what is outside a dirty rectangle stays; a view's has the pool below.
+- *Checks*: `SurfaceProducerTest` (every producer into a reader and a SurfaceTexture), `SurfaceCanvasTest`, `CameraTest`, and `scripts/native-gl-check.py` for
+  the holder's canvases, as a test run has Robolectric's holder.
+- *Not done*: a producer never waits for a free buffer; `ImageWriter`; YUV `HardwareBuffer`s; a hardware Bitmap is an immutable ARGB_8888 one.
 
 A software producer can lock the Surface of a registered texture. `ShadowSimSurface` uses the buffer
 size or the view size, widens the dirty region to the full frame and publishes on unlock through `VideoSurfaces`.
@@ -34,7 +62,7 @@ A direct JNI worker can enter lock before layout or during teardown, even before
 the canvas width even if lock threw. Return a private 1x1 discard canvas in that case and recycle it on unlock.
 Java callers still get the normal exception when locking a released surface. `SurfaceCanvasTest` covers Java
 release, slow reads, resizing and deferred rasterization. It does not exercise the direct JNI late lock.
-Hardware canvas locks remain unsupported.
+A hardware canvas is a HardwareRenderer's (above).
 
 Recorded video: `ShadowSimMediaCodec` lists `apksim.avc.decoder` (H.264) and `apksim.hevc.decoder` (HEVC Main/Main10),
 both on VideoToolbox, and `apksim.aac.decoder` / `apksim.mp3.decoder` on AudioToolbox (`native/audio.m`) in
@@ -347,12 +375,10 @@ sweeping across every 2 s, frame number and time, a black triangle at the top; o
 (SENSOR_TIMESTAMP, 3A converged, the request's modes echoed) on the callback's handler or executor, then
 onCaptureSequenceCompleted/Aborted as sequences end. Timestamps are SystemClock.elapsedRealtimeNanos, kept strictly
 increasing (the simulated clock may stand still in a test run): CameraX pairs Images with results by timestamp.
-Targets: an ImageReader's Surface (Robolectric's native Surface shadow names its reader) gets an Image from
-`ShadowSimImageReader` (a subclass of Robolectric's native ImageReader shadow; readers fed by neither the camera nor the software
-Canvas fallback, including HWUI's, stay on Robolectric's native path): YUV_420_888 as a device's NV21-backed planes (Y, then U and V views of one interleaved
-buffer, pixel stride 2, direct ByteBuffers for native readers), JPEG, RGBA_8888, or PRIVATE without planes, under the
+Targets: an ImageReader's Surface gets an Image from `ShadowSimImageReader` ("Video" above): YUV_420_888 as a device's NV21-backed planes (Y, then U and V views of one interleaved
+buffer, pixel stride 2, direct ByteBuffers for native readers), JPEG, RGBA_8888, or PRIVATE without planes (its `getHardwareBuffer` has the pixels), under the
 reader's maxImages (a frame with no free buffer is dropped, as the camera stalls on a device). A TextureView's or
-SurfaceView's Surface gets a picture through `VideoSurfaces`, as video does, and an encoder's (`InputSurface`) one of its own size, timed on `System.nanoTime`'s clock ("Encoders"; `OutputConfiguration.setTimestampBase` is not read). Orientation follows the device: an
+SurfaceView's Surface gets a picture through `VideoSurfaces`, as video does, an encoder's (`InputSurface`) one of its own size, timed on `System.nanoTime`'s clock ("Encoders"; `OutputConfiguration.setTimestampBase` is not read), and a SurfaceTexture no view shows a copy for its `updateTexImage`. Orientation follows the device: an
 ImageReader's buffer is the scene turned so that the rotation apps compute ((sensor + display) mod 360 front, (sensor -
 display) back) makes it upright; a TextureView shows the buffer as the camera's transform turns it (mirrored for the
 front camera) and CameraX's PreviewView corrects for the display with the view's transform, which `ShadowSimTextureView`

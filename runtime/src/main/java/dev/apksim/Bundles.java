@@ -776,7 +776,7 @@ public final class Bundles {
     int w = into.getWidth(), h = into.getHeight();
     if (rasterizer == null) rasterizer = new android.graphics.HardwareRenderer();
     try (android.media.ImageReader reader =
-        android.media.ImageReader.newInstance(w, h, android.graphics.PixelFormat.RGBA_8888, 1)) {
+        dev.apksim.camera.ShadowSimImageReader.raster(w, h, 1)) {
       android.view.Surface surface = reader.getSurface();
       try {
         rasterizer.setSurface(surface);

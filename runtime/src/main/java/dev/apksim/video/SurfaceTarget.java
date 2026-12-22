@@ -1,0 +1,98 @@
+package dev.apksim.video;
+
+import android.graphics.Bitmap;
+import android.graphics.SurfaceTexture;
+import android.hardware.HardwareBuffer;
+import android.media.ImageReader;
+import android.view.Surface;
+import android.view.SurfaceView;
+import android.view.View;
+import dev.apksim.camera.ShadowSimImageReader;
+import java.nio.ByteBuffer;
+
+/**
+ * The consumer at the other end of a Surface, whoever draws into it (a Canvas, HWUI, native EGL, a codec, the camera):
+ * an app's ImageReader, or a SurfaceTexture, which a TextureView or SurfaceView shows ({@link VideoSurfaces}), an encoder
+ * takes ({@link InputSurface}) or the app reads itself (updateTexImage). Exactly one of the two is set.
+ */
+public record SurfaceTarget(ImageReader reader, SurfaceTexture texture) {
+
+  /** [surface]'s consumer, or null for a Surface of another kind (a window's own) or one released. */
+  public static SurfaceTarget of(Surface surface) {
+    if (surface == null) return null;
+    ImageReader reader = ShadowSimImageReader.readerOf(surface);
+    if (reader != null) return new SurfaceTarget(reader, null);
+    if (surface instanceof ShadowSimMediaSync.Input) return null;
+    SurfaceTexture texture = ShadowSimSurface.textureOf(surface);
+    if (texture == null) texture = VideoSurfaces.textureOf(surface);
+    return texture == null ? null : new SurfaceTarget(null, texture);
+  }
+
+  /** The view that shows what is drawn, or null. */
+  public View view() {
+    return VideoSurfaces.viewOf(texture);
+  }
+
+  /**
+   * The size of the buffers a producer draws, {width, height}: the ImageReader's, or what the app fixed
+   * (SurfaceTexture.setDefaultBufferSize, SurfaceHolder.setFixedSize), else the size of the view showing it; 1x1 with
+   * neither, as a SurfaceTexture's default.
+   */
+  public int[] size() {
+    if (reader != null) return new int[] {reader.getWidth(), reader.getHeight()};
+    int[] size = VideoSurfaces.bufferSize(texture);
+    if (size == null) size = VideoSurfaces.viewSize(texture);
+    if (size == null) size = ShadowSimSurfaceTexture.defaultSize(texture);
+    return size == null ? new int[] {1, 1} : size;
+  }
+
+  /** Whether anything still takes frames. */
+  public boolean open() {
+    return reader != null ? ShadowSimImageReader.open(reader) : view() != null || ShadowSimSurfaceTexture.open(texture);
+  }
+
+  /** Whether a Canvas can draw into its buffers: not into a reader's YUV or JPEG ones. */
+  boolean drawable() {
+    return reader == null || ShadowSimImageReader.drawable(reader);
+  }
+
+  /** Whether the buffers have no alpha: an opaque SurfaceView's (RGBX_8888). */
+  public boolean opaque() {
+    return view() instanceof SurfaceView v && !ShadowSimSurfaceView.translucent(v);
+  }
+
+  /**
+   * One frame, the size of the buffers or not. The Bitmap is the target's to keep only if a view shows it
+   * ({@link #keeps}); the others get a copy. [timestamp]: nanoseconds, or {@link InputSurface#NOW}.
+   */
+  public void post(Bitmap picture, long timestamp) {
+    if (reader != null) {
+      ShadowSimImageReader.offer(reader, picture, timestamp == InputSurface.NOW ? System.nanoTime() : timestamp);
+      return;
+    }
+    if (keeps() && picture.hasAlpha() == opaque()) picture.setHasAlpha(!opaque());
+    VideoSurfaces.publish(texture, picture, timestamp);
+  }
+
+  /** A copy of [width] x [height] pixels in a Bitmap's byte order as one frame, for a target that is no view's. */
+  public void post(ByteBuffer pixels, int width, int height, long timestamp) {
+    InputSurface input = InputSurface.of(texture);
+    if (input != null) {
+      Bitmap picture = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+      picture.copyPixelsFromBuffer(pixels.duplicate());
+      input.picture(picture, timestamp);
+      picture.recycle();
+      return;
+    }
+    if (timestamp == InputSurface.NOW) timestamp = System.nanoTime();
+    GraphicFrame frame = GraphicFrame.of(pixels, width, height,
+        reader != null ? ShadowSimImageReader.usage(reader) : HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE);
+    if (reader != null) ShadowSimImageReader.offer(reader, frame, timestamp);
+    else VideoSurfaces.queue(texture, frame, timestamp);
+  }
+
+  /** Whether {@link #post} keeps the Bitmap it is given, so the next frame needs another. */
+  public boolean keeps() {
+    return view() != null;
+  }
+}
