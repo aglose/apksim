@@ -306,16 +306,16 @@ change every launch and the AOT cache, and open the JDK's internals to app code.
     `logW` go to logcat.
   - `DateFormat.is24Hour`, a field, is read from `Settings.System.TIME_12_24`, from which ActivityThread sets it on a
     device (`SimpleDateFormatData.getTimeFormat`).
+- `ShadowSimICU`: `ICU.getBestDateTimePattern`, which those time patterns come from. Robolectric's shadow answers four
+  skeletons in US English and gives any other back as it is ("Hm" for "HH:mm"); ICU's own generator answers now.
+  `LocaleDataTest` compares names, weeks, date patterns and number symbols with `android.icu` for 19 locales (right to
+  left, Persian, Buddhist and Japanese calendars, other digits, `-u-fw-` and `-u-nu-`), and a few with CLDR's values.
 - `ShadowSimSystemCleaner`: `android.system.SystemCleaner.cleaner()` (API 33) is one shared `java.lang.ref.Cleaner`,
   made on the first call, with an `apksim-system-cleaner` daemon thread set up as the JDK's common cleaner's is (its
   priority, no context class loader, no inherited thread-locals), whichever thread asks first. The framework's body
   returns `jdk.internal.ref.CleanerFactory.cleaner()`, so the first call threw, and with it every library whose
   uniffi-generated Kotlin bindings free their Rust objects through it (issue 1077, `SystemCleanerTest`). The
   framework's own callers (`JobParameters`, `TaskSnapshotManager`, `CancellationSignalBeamer`) get the same cleaner.
-- `ShadowSimICU`: `ICU.getBestDateTimePattern`, which those time patterns come from. Robolectric's shadow answers four
-  skeletons in US English and gives any other back as it is ("Hm" for "HH:mm"); ICU's own generator answers now.
-  `LocaleDataTest` compares names, weeks, date patterns and number symbols with `android.icu` for 19 locales (right to
-  left, Persian, Buddhist and Japanese calendars, other digits, `-u-fw-` and `-u-nu-`), and a few with CLDR's values.
 
 `JDK_LEFT` names every other reference, class and target, with the reason it stays. **`build.sh` fails** for a reference
 to an internal class, or to a member the JDK's class does not have or keeps to itself, that is in none of the tables, for

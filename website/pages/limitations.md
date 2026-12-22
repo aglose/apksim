@@ -26,7 +26,7 @@ This page is about apksim, the open-source project at [github.com/aglose/apksim]
 | **Android framework & UI** | Real AOSP Android 17 (API 37), Skia, HWUI, and SQLite. |
 | **Thread stack traces** | Direct calls to `Thread.getStackTrace()` on the current thread include Android's native `VMStack` frame, so logging libraries can locate their callers at the expected stack depth. |
 | **Text selection** | You can select and edit text. The floating magnifying lens stays hidden. |
-| **Google Play Services** | Not present. Apps that require Play Services at launch must guard or mock those calls. |
+| **Google Play Services** | Not present. Apps that require Play Services at launch must guard or mock those calls. A source checkout has two experimental stand-ins, off by default and not in releases: `--experimental-gms-location` answers `getLastLocation()`, and `--experimental-gms-wearable` answers connected nodes and messages once `Application.onCreate` has returned, but not in `--instrument` runs. |
 | **Other apps & intents** | A launch runs one app, with no other apps installed; on a Mac, `apksim os` runs several together, with activities, bound services, broadcasts and content providers across them ([Several apps at once](multi-app.md)). `http(s)` and `mailto` open on the Mac; sharing uses macOS share sheet; a stand-in browser answers OAuth browser checks, and a stand-in WebView provider (`com.google.android.webview`, package metadata only) answers `WebView.getCurrentWebViewPackage()` and `getPackageInfo`. Opening Android's general Settings (not for a result) shows a notice that points to the `locale` command and `--locale` for the language; Wi-Fi Settings, and general Settings asked for with a package, throw `ActivityNotFoundException` for the app to catch. |
 | **Camera** | Simulated (`--camera fake`): 30 fps test pattern or static image via Camera2/CameraX, not the Mac's webcam. |
 | **Sensors** | Simulated (`sensor` command): accelerometer follows rotation; light, proximity, steps, hinge angle, and shake can be scripted. |
@@ -100,7 +100,7 @@ Libraries must match the host CPU (`arm64-v8a` on Apple Silicon & arm64 Linux; `
 <div class="sim-card-label">Native graphics &amp; C shim</div>
 **JNI class names**
 
-Native code calling the app loader's `loadClass` through `CallObjectMethod` or `CallObjectMethodV` can pass slash-separated names such as `java/lang/String` and array descriptors such as `[B`. Use binary names such as `java.lang.String` with `CallObjectMethodA`. JNI's `FindClass` accepts slash-separated names and array descriptors.
+`ClassLoader.loadClass` takes JNI names, such as `java/lang/String` and `[B`, from Java and from native code, on the app's loader and on loaders the app wrote. Some indirect calls still refuse them, such as reflection (`Method.invoke`) and JNI's `CallNonvirtualObjectMethod` ([#1097](https://github.com/aglose/apksim/issues/1097)). JNI's `FindClass` accepts them too.
 
 **Partial bionic &amp; native stubs**
 
