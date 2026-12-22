@@ -232,6 +232,16 @@ to its handler (the main thread's without one), as a device; Robolectric called 
 `AudioTrack.getRoutedDevice`, devices coming and going (Bluetooth, a headset); those a test
 adds through Robolectric's shadow are still told from inside its call, not on the handler.
 
+Microphone probe (issue 1013): `AudioRecordProbeTest` in the test app records today's no-input baseline
+(`FEATURE_MICROPHONE` is false, `GET_DEVICES_INPUTS` is empty, `AudioRecord` falls through to Robolectric's
+`ShadowAudioRecord` where `DEFAULT_SOURCE` returns the requested length without writing the buffer, and unshadowed
+`native_setup`/`native_get_buffer_size_in_frames` leave `bufferSizeInFrames == 0` and do not check `RECORD_AUDIO`)
+and holds an opt-in `-e mic synthetic` acceptance gate with a deterministic mono 16-bit PCM pattern. Smallest missing
+input hook: an opt-in flag declaring `FEATURE_MICROPHONE` and a `TYPE_BUILTIN_MIC` in `AudioDevices`, plus a
+`ShadowSimAudioRecord extends ShadowAudioRecord` that checks `RECORD_AUDIO` in `native_setup`, reports
+`native_get_buffer_size_in_frames`, and wires a synthetic `ShadowAudioRecord.AudioRecordSource` via
+`ShadowAudioRecord.setSourceProvider(...)`.
+
 ## Camera
 `--camera fake` (`Cameras`, issue 219; `fake=IMAGE` for a still image, resolved like any path) declares
 android.hardware.camera, camera.any and camera.front and lists two cameras in CameraManager, as an emulator: "0" back

@@ -47,16 +47,18 @@ class AudioRecordProbeTest {
   private val onApksim = Build.FINGERPRINT == "robolectric"
   private val micMode = InstrumentationRegistry.getArguments().getString("mic")
   private var recordAudioGrantedInitially = false
+  private var installedRobolectricSource = false
 
   @Before
   fun savePermissionState() {
+    installedRobolectricSource = false
     recordAudioGrantedInitially =
       context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
   }
 
   @After
   fun restorePermissionState() {
-    if (onApksim) clearRobolectricSource()
+    if (onApksim && installedRobolectricSource) clearRobolectricSource()
     val op = if (recordAudioGrantedInitially) "grant" else "revoke"
     shell("pm $op ${context.packageName} ${Manifest.permission.RECORD_AUDIO}")
   }
@@ -271,7 +273,7 @@ class AudioRecordProbeTest {
    */
   @Test
   fun syntheticMicrophoneEndToEndAcceptance() {
-    assumeTrue("run with -e mic synthetic once simulated microphone input exists", micMode == "synthetic")
+    assumeTrue("run with -e mic synthetic once simulated microphone input exists", onApksim && micMode == "synthetic")
 
     assertTrue(
       "FEATURE_MICROPHONE should be true when synthetic mic is enabled",
@@ -375,12 +377,14 @@ class AudioRecordProbeTest {
       }
     }
     shadowClass.getMethod("setSource", sourceIface).invoke(null, proxy)
+    installedRobolectricSource = true
   }
 
   private fun clearRobolectricSource() {
     runCatching {
       Class.forName("org.robolectric.shadows.ShadowAudioRecord").getMethod("clearSource").invoke(null)
     }
+    installedRobolectricSource = false
   }
 
   private fun shell(command: String): String {
