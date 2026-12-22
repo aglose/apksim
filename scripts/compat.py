@@ -283,36 +283,45 @@ def is_native_activity(descriptor, superclasses):
     return False
 
 
-# What a <activity> or <activity-alias>'s own subtree can contain (parse_axml yields start tags only). The first tag
-# outside it ends that component, so <queries><intent> or another top-level element cannot look like its filter.
-ACTIVITY_CHILDREN = frozenset((
-    "intent-filter", "action", "category", "data", "meta-data", "layout", "property",
-    "grant-uri-permission", "path-permission",
-))
-
-
-def has_launcher_filter(tags, start):
-    """Whether the <activity> or <activity-alias> at tags[start] has an intent filter for MAIN/LAUNCHER."""
-    main = launcher = False
-    for tag, attrs in tags[start + 1:]:
-        if tag not in ACTIVITY_CHILDREN:
-            break
-        if tag == "intent-filter":
-            if main and launcher:
-                return True
-            main = launcher = False
-        elif tag == "action" and attrs.get("name") == "android.intent.action.MAIN":
-            main = True
+def launcher_components(events):
+    """{start index: has MAIN/LAUNCHER filter} for <activity>/<activity-alias> events from parse_axml(ends=True)."""
+    flags = {}
+    stack = []  # [tag, intent MAIN, intent LAUNCHER, component start index or None]
+    for i, (tag, attrs) in enumerate(events):
+        if attrs is None:  # an end tag: its component's subtree is over, which a following tag cannot join
+            if not stack:
+                continue
+            name, main, launcher, component = stack.pop()
+            if name == "intent-filter" and main and launcher:
+                for parent in reversed(stack):
+                    if parent[0] in ("activity", "activity-alias"):
+                        flags[parent[3]] = True
+                        break
+            elif name in ("activity", "activity-alias"):
+                flags.setdefault(component, False)
+            continue
+        stack.append([tag, False, False, i if tag in ("activity", "activity-alias") else None])
+        if tag == "action" and attrs.get("name") == "android.intent.action.MAIN":
+            for parent in reversed(stack):
+                if parent[0] == "intent-filter":
+                    parent[1] = True
+                    break
         elif tag == "category" and attrs.get("name") == "android.intent.category.LAUNCHER":
-            launcher = True
-    return main and launcher
+            for parent in reversed(stack):
+                if parent[0] == "intent-filter":
+                    parent[2] = True
+                    break
+    return flags
 
 
 def native_activities(tags, superclasses, package):
     """Enabled <activity> and <activity-alias> entries targeting NativeActivity, as (name, is_launcher)."""
+    flags = launcher_components(tags)
     found = []
     application_enabled = True
     for i, (tag, attrs) in enumerate(tags):
+        if attrs is None:
+            continue
         if tag == "application" and attrs.get("enabled") is False:
             application_enabled = False
             continue
@@ -322,7 +331,7 @@ def native_activities(tags, superclasses, package):
         name = attrs.get("name")
         target = attrs.get("targetActivity") if tag == "activity-alias" else name
         if tag in ("activity", "activity-alias") and is_native_activity(activity_descriptor(target, package), superclasses):
-            found.append((name, has_launcher_filter(tags, i)))
+            found.append((name, flags.get(i, False)))
     return found
 
 
@@ -344,12 +353,14 @@ def scan(path, abi=ABI):
         info = audit.manifest_info(manifest)
         if not isinstance(info["package"], str) or not info["package"]:
             raise ValueError("missing manifest package")
-        tags = list(audit.parse_axml(manifest))
+        tags = list(audit.parse_axml(manifest, ends=True))
         # Android's DEX order is classes.dex, classes2.dex, ...; a class's first definition wins across them.
         dex = sorted((e for e in files if re.fullmatch(r"classes[0-9]*\.dex", e.filename)),
                      key=lambda e: int(e.filename[len("classes"):-len(".dex")] or "1"))
         dex_data = [z.read(e) for e in dex]
         for tag, attrs in tags:
+            if attrs is None:
+                continue
             if ((tag == "manifest" and attrs.get("split")) or tag == "uses-split" or
                     (tag in ("manifest", "application") and (attrs.get("isSplitRequired") or attrs.get("requiredSplitTypes"))) or
                     (tag == "meta-data" and attrs.get("name") == "com.android.vending.splits.required" and attrs.get("value"))):

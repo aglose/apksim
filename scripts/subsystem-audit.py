@@ -220,9 +220,10 @@ RES_ATTRS = {0x01010003: 'name', 0x0101020c: 'minSdkVersion', 0x01010270: 'targe
              0x0101064d: 'sharedUserMaxSdkVersion', 0x0101000e: 'enabled', 0x01010202: 'targetActivity'}
 
 
-def parse_axml(d):
+def parse_axml(d, ends=False):
     """Yield (element name, {attribute name: value}) for each start tag of a binary manifest. Attributes are keyed by
-    their resource id's name when they have one, else by their name when it is in the android namespace or none."""
+    their resource id's name when they have one, else by their name when it is in the android namespace or none.
+    With ends=True, also yield (element name, None) for each end tag, in document order."""
     typ, hsz, size = struct.unpack_from('<HHI', d, 0)
     if typ != 0x0003:
         raise ValueError('not binary XML')
@@ -282,6 +283,9 @@ def parse_axml(d):
                     val = vdata
                 attrs[key] = val
             yield name, attrs
+        elif t == 0x0103 and ends:
+            idx = struct.unpack_from('<i', d, pos + 20)[0]
+            yield (pool[idx] if 0 <= idx < len(pool) else ''), None
         pos += sz
 
 

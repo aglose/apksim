@@ -195,48 +195,29 @@ def check_native_activity():
         "Lcom/example/Root;": None}
     cycle = synthetic_dex([("Lcom/example/A;", "Lcom/example/B;"), ("Lcom/example/B;", "Lcom/example/A;")])
     assert not compat["is_native_activity"]("Lcom/example/A;", compat["dex_superclasses"]([cycle]))
-    tags = [
-        ("manifest", {"package": "com.example"}),
-        ("application", {}),
-        ("activity", {"name": "android.app.NativeActivity"}),
-        ("intent-filter", {}),
-        ("action", {"name": "android.intent.action.MAIN"}),
-        ("category", {"name": "android.intent.category.LAUNCHER"}),
-        ("activity", {"name": ".Main"}),
-        ("activity", {"name": "android.app.NativeActivity", "enabled": False}),
-    ]
-    assert compat["native_activities"](tags, parents, "com.example") == [
-        ("android.app.NativeActivity", True), (".Main", False)], compat["native_activities"](tags, parents, "com.example")
-    assert not compat["native_activities"]([
-        ("application", {"enabled": False}),
-        ("activity", {"name": "android.app.NativeActivity"}),
-    ], {}, "com.example")
+    def events(*args, **kwargs):
+        return list(compat["audit"].parse_axml(axml_manifest(*args, **kwargs), ends=True))
+
+    assert compat["native_activities"](events([("android.app.NativeActivity", True, True)]), {}, "com.example") == [
+        ("android.app.NativeActivity", True)]
+    assert compat["native_activities"](events([(".Main", True, True)]), parents, "com.example") == [(".Main", True)]
+    assert not compat["native_activities"](events([("android.app.NativeActivity", True, True)],
+                                                  application_enabled=False), {}, "com.example")
     assert not compat["native_activities"]([
         ("activity-alias", {"name": "android.app.NativeActivity"}),
     ], {}, "com.example")
-    alias_tags = [
-        ("application", {}),
-        ("activity", {"name": "android.app.NativeActivity"}),
-        ("activity-alias", {"name": ".Alias", "targetActivity": "android.app.NativeActivity"}),
-        ("intent-filter", {}),
-        ("action", {"name": "android.intent.action.MAIN"}),
-        ("category", {"name": "android.intent.category.LAUNCHER"}),
-    ]
-    assert compat["native_activities"](alias_tags, {}, "com.example") == [
-        ("android.app.NativeActivity", False), (".Alias", True)], compat["native_activities"](alias_tags, {}, "com.example")
-    assert not compat["native_activities"]([
-        ("activity-alias", {"name": ".Alias", "targetActivity": "android.app.NativeActivity", "enabled": False}),
-    ], {}, "com.example")
-    queries_tags = [
-        ("activity", {"name": "android.app.NativeActivity"}),
-        ("queries", {}), ("intent", {}),
-        ("action", {"name": "android.intent.action.MAIN"}),
-        ("category", {"name": "android.intent.category.LAUNCHER"}),
-    ]
-    assert compat["native_activities"](queries_tags, {}, "com.example") == [("android.app.NativeActivity", False)]
+    assert compat["native_activities"](events(
+        [("android.app.NativeActivity", True, False)],
+        aliases=[(".Alias", "android.app.NativeActivity", True, True)]), {}, "com.example") == [
+        ("android.app.NativeActivity", False), (".Alias", True)]
+    assert not compat["native_activities"](events(
+        [], aliases=[(".Alias", "android.app.NativeActivity", False, True)]), {}, "com.example")
+    assert compat["native_activities"](events(
+        [("android.app.NativeActivity", True, False)], queries_launcher=True), {}, "com.example") == [
+        ("android.app.NativeActivity", False)]
     boundary_tags = [
         ("activity", {"name": "android.app.NativeActivity"}),
-        ("uses-feature", {}),
+        ("meta-data", {"name": "x"}), ("meta-data", None), ("activity", None),
         ("action", {"name": "android.intent.action.MAIN"}),
         ("category", {"name": "android.intent.category.LAUNCHER"}),
     ]
