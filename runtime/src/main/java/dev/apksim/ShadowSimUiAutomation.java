@@ -44,8 +44,9 @@ import org.robolectric.util.ReflectionHelpers;
  * {@link AccessibilityNodeInfo#setQueryFromAppProcessEnabled} (API 34), so getChild, getParent, refresh and
  * performAction go through the framework's own AccessibilityInteractionController to the views and virtual nodes
  * (Compose semantics, with testTagsAsResourceId as resource ids), exactly what a service would read. Robolectric's
- * ShadowUiAutomation keeps input injection (taps and gestures reach the windows) and takeScreenshot; rotation
- * delivers a configuration change to the activities as a device does, kept or recreated by their configChanges.
+ * ShadowUiAutomation keeps input injection (taps and gestures reach the windows); takeScreenshot answers with the
+ * screen apksim shows in a running instance; rotation delivers a configuration change to the activities as a device
+ * does, kept or recreated by their configChanges.
  *
  * Shell commands run apksim's adb shell in this process ({@link #executeShellCommand}).
  *
@@ -507,15 +508,19 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
   }
 
   /**
-   * Robolectric reads the windows and the started activities through runOnMainSyncNoIdle, which only leaves the caller's
-   * thread in an instrumentation test run; in a running instance it runs inline, so a screenshot asked from another
-   * thread (Maestro's driver answers on a gRPC thread) read the activity monitor off the main thread and failed with
-   * "Querying activity state off main thread". Taken on the main thread, as every other call here is.
+   * A running instance answers with the screen apksim shows. Robolectric's own screenshot composes the windows itself:
+   * it draws the dialog of a stopped activity (apksim hides it), leaves out the dim behind a dialog, and its redraw
+   * clears the dirty flag so apksim can skip a frame it owed. A test run has no Host and keeps Robolectric's.
+   * Taken on the main thread, as every other call here is: Maestro's driver asks on a gRPC thread, and Robolectric
+   * reads the started activities through the activity monitor, which refuses to be asked off it.
    */
   @Implementation
   @Override
   protected Bitmap takeScreenshot() throws Exception {
-    return onMain(() -> super.takeScreenshot());
+    return onMain(() -> {
+      Bitmap shown = TestActivities.testRun() ? null : Host.runningScreen();
+      return shown != null ? shown : super.takeScreenshot();
+    });
   }
 
   /** Robolectric grants here without going through {@code shadowOf(app)}; telephony flags follow the grant (issue 955). */

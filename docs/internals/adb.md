@@ -365,14 +365,20 @@ case is the letter with META_SHIFT_ON, `!` and its like the key with META_SHIFT_
 `pressKey` is `adb shell input keyevent CODE`. Neither version types other than ASCII here: 2.2.0 refuses it, 2.13.0
 switches to an input method of its own with `ime`, which `AdbShell` does not have. Check with `scripts/maestro-text.yaml`
 (`apksim maestro --client DIR/lib/maestro-client.jar`, that version's `maestro` first on PATH).
-**Screenshots:** `takeScreenshot` is a gRPC call that the driver answers on its own thread with
-`UiAutomation.takeScreenshot`. Robolectric's shadow reads the windows and the started activities through
-`runOnMainSyncNoIdle`, which leaves the caller's thread only in an instrumentation test run, so here it read the
-activity monitor off the main thread and the call failed with "Querying activity state off main thread is not
-allowed". `ShadowSimUiAutomation.takeScreenshot` takes it on the main thread, like the other calls. Check with
-`scripts/maestro-screenshot.yaml` (two PNGs, 822x1782, of the Home and Settings screens).
 Check with `./apksim maestro testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk scripts/maestro-lifecycle.yaml`:
 rename a SQLite row, stop and launch (new PID, rename kept), clear and launch (original name again).
+
+**Screenshots:** `takeScreenshot` is a gRPC call that the driver answers on its own thread with
+`UiAutomation.takeScreenshot`. Robolectric's shadow reads the started activities through the activity monitor, which
+refuses to be asked off the main thread ("Querying activity state off main thread is not allowed"), and its
+`runOnMainSyncNoIdle` leaves the caller's thread only in the looper mode of an instrumentation test run, which apksim
+does not use. `ShadowSimUiAutomation.takeScreenshot` runs on the main thread and, in a running instance, returns the
+screen apksim shows (what `shot` and `adb screencap` read): Robolectric's own composition would draw the dialog of a
+stopped activity, which apksim hides, leave out the dim behind a dialog, and clear the dirty flag of a frame apksim
+still owed. A test run keeps Robolectric's. Check with `python3 scripts/maestro-screenshot-check.py APK`: it runs
+`scripts/maestro-screenshot.yaml` (Home, Settings and an open dialog, 822x1782) and compares the dialog's PNG with
+`screencap`.
+
 A grant made through an in-app dialog is not recorded by this path. The temporary listeners are loopback-only
 and unauthenticated, like the worker's adb port. This local check needs Maestro 2.2.0. `maestro-text.yaml` and `maestro-lifecycle.yaml` also passed with
 2.13.0 on a Mac, as did typing into a React Native `TextInput` (an open-source app) with both; no other version was run. The proxy handles the services this client uses, not arbitrary adb clients.
