@@ -77,6 +77,10 @@ Redirects with caller-supplied headers or cookies are unsupported. The same form
 apply. Framework MediaPlayer reports size, duration and playback position without playing sound or
 drawing frames. `MediaSync` supports normal speed and pause with an AudioTrack and timestamped video.
 
+A video with a rotation, as phones record when held upright, is shown upright in a `TextureView` or `SurfaceView`
+by `MediaCodec` and the players built on it, such as ExoPlayer. A decoder's pictures do not reach an `ImageReader` or a
+`SurfaceTexture` the app reads itself.
+
 ## WebView pages
 
 On an Apple Silicon Mac with macOS 14 or later, a `WebView` shows pages that the app gives it as text, with `loadData` or `loadDataWithBaseURL`. This works with `--headless` and in screenshots too:

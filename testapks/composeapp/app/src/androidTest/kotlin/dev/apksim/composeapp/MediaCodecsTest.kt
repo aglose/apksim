@@ -11,6 +11,8 @@ import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
 import android.media.MediaRecorder
+import android.media.MediaSync
+import android.media.PlaybackParams
 import android.opengl.EGL14
 import android.opengl.EGLConfig
 import android.opengl.EGLExt
@@ -19,7 +21,12 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import android.view.Surface
+import android.view.TextureView
+import android.view.ViewGroup
+import androidx.activity.ComponentActivity
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.ByteArrayOutputStream
@@ -525,15 +532,22 @@ class MediaCodecsTest {
 
   private fun assertPictures(what: String, o: Output, frames: Int) = movie(o) { assertColours(what, it, frames, 0) }
 
-  /** [o] in an MP4 file, opened for [look]. */
-  private fun movie(o: Output, look: (MediaMetadataRetriever) -> Unit) {
+  /** [o] in an MP4 file, to be turned [degrees] clockwise when it is shown. */
+  private fun mp4(o: Output, degrees: Int = 0): File {
     val file = File(context.cacheDir, "encoded.mp4")
     val muxer = MediaMuxer(file.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+    if (degrees != 0) muxer.setOrientationHint(degrees)
     val track = muxer.addTrack(o.format)
     muxer.start()
     for (p in o.packets) muxer.writeSampleData(track, ByteBuffer.wrap(p.bytes), MediaCodec.BufferInfo().apply { set(0, p.bytes.size, p.timeUs, p.flags) })
     muxer.stop()
     muxer.release()
+    return file
+  }
+
+  /** [o] in an MP4 file, opened for [look]. */
+  private fun movie(o: Output, look: (MediaMetadataRetriever) -> Unit) {
+    val file = mp4(o)
     val r = MediaMetadataRetriever()
     r.setDataSource(file.path)
     look(r)
@@ -915,43 +929,129 @@ class MediaCodecsTest {
     }
   }
 
-  /** A transcoder without OpenGL: what a decoder shows goes straight into the encoder, at its own times. */
-  @Test
-  fun aDecodersPicturesGoIntoAnEncodersSurface() {
-    val codec = surfaceEncoder()
-    val source = encodePictures(avc(), 40)
-    val out = mutableListOf<Packet>()
-    val formats = mutableListOf<MediaFormat>()
-    val decoder = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+  /** Decodes [packets] into [surface] to the end, each picture at its own time; [each] runs after every step. */
+  private fun show(format: MediaFormat, packets: List<Packet>, surface: Surface, each: () -> Unit = {}) {
+    val decoder = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
     try {
-      val surface = codec.createInputSurface()
-      codec.start()
-      decoder.configure(source.format, surface, null, 0)
+      decoder.configure(format, surface, null, 0)
       decoder.start()
       val info = MediaCodec.BufferInfo()
       var fed = 0
+      val deadline = System.nanoTime() + 30_000_000_000
       while (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM == 0) {
-        val i = if (fed <= 40) decoder.dequeueInputBuffer(2_000) else -1
+        assertTrue("no end of stream after $fed inputs", System.nanoTime() < deadline)
+        val i = if (fed <= packets.size) decoder.dequeueInputBuffer(2_000) else -1
         if (i >= 0) {
-          val p = source.packets.getOrNull(fed++)
+          val p = packets.getOrNull(fed++)
           if (p != null) decoder.getInputBuffer(i)!!.put(p.bytes)
           decoder.queueInputBuffer(i, 0, p?.bytes?.size ?: 0, p?.timeUs ?: 0, if (p == null) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0)
         }
         val o = decoder.dequeueOutputBuffer(info, 2_000)
         if (o >= 0) decoder.releaseOutputBuffer(o, true)
-        drain(codec, out, formats)
+        each()
       }
-      codec.signalEndOfInputStream()
-      drain(codec, out, formats, toTheEnd = true)
-      surface.release()
     } finally {
       decoder.release()
-      codec.release()
     }
-    val o = Output(formats.single(), out, 0)
-    assertEquals((0 until 40).map(::time), o.packets.map { it.timeUs })
-    assertPictures("decoded and encoded again", o, 40)
   }
+
+  /**
+   * A transcoder without OpenGL: what a decoder shows goes straight into the encoder, at its own times. The rotation in the
+   * decoder's format is a transform given with the Surface's buffers, which an encoder does not look at (AOSP's
+   * GraphicBufferSource): the pictures are encoded as they were decoded, and the app says how to turn the new movie.
+   */
+  @Test
+  fun aDecodersPicturesGoIntoAnEncodersSurface() {
+    surfaceEncoder().release()
+    val source = encodePictures(avc(), 40)
+    for (degrees in listOf(0, 90, 180)) {
+      val codec = surfaceEncoder()
+      val out = mutableListOf<Packet>()
+      val formats = mutableListOf<MediaFormat>()
+      try {
+        val surface = codec.createInputSurface()
+        codec.start()
+        show(MediaFormat(source.format).apply { setInteger(MediaFormat.KEY_ROTATION, degrees) }, source.packets, surface) { drain(codec, out, formats) }
+        codec.signalEndOfInputStream()
+        drain(codec, out, formats, toTheEnd = true)
+        surface.release()
+      } finally {
+        codec.release()
+      }
+      val o = Output(formats.single(), out, 0)
+      assertEquals("rotation $degrees", (0 until 40).map(::time), o.packets.map { it.timeUs })
+      assertPictures("decoded with rotation $degrees and encoded again", o, 40)
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------------ a view
+
+  /** The colour in a quarter of picture 0 turned [degrees] clockwise. */
+  private fun turned(degrees: Int, right: Boolean, below: Boolean) = when (degrees) {
+    90 -> colour(0, below, !right)
+    180 -> colour(0, !right, !below)
+    270 -> colour(0, !below, right)
+    else -> colour(0, right, below)
+  }
+
+  /** What is wrong with [b], picture 0 turned [degrees] clockwise and stretched over it, or null: each quarter's middle and outer corner. */
+  private fun wrong(b: android.graphics.Bitmap, degrees: Int): String? {
+    for (right in listOf(false, true)) for (below in listOf(false, true)) for ((x, y) in listOf(2 to 2, b.width / 4 to b.height / 4)) {
+      val c = b.getPixel(if (right) b.width - 1 - x else x, if (below) b.height - 1 - y else y)
+      val got = listOf(c shr 16 and 255, c shr 8 and 255, c and 255)
+      val want = turned(degrees, right, below).drop(3)
+      if (got.zip(want).any { (g, e) -> abs(g - e) > 16 }) return "${if (below) "below" else "above"} ${if (right) "right" else "left"}, $x and $y from the edges: $got for $want"
+    }
+    return null
+  }
+
+  /** A movie with a rotation, as a phone held upright records one, in a view: its pictures are turned as it says (KEY_ROTATION). */
+  private fun aViewTurns(degrees: Int, sync: Boolean) {
+    val file = mp4(encodePictures(avc(), 10), degrees)
+    val (format, packets) = extract(file.path)
+    assertEquals("the extractor's rotation", degrees, format.getInteger(MediaFormat.KEY_ROTATION, 0))
+    val r = MediaMetadataRetriever()
+    r.setDataSource(file.path)
+    assertEquals("the retriever's picture", null, wrong(r.getFrameAtTime(0)!!, degrees))
+    r.release()
+    file.delete()
+    ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+      lateinit var view: TextureView
+      // Neither side is a multiple of the picture's, and they are not in its proportion.
+      scenario.onActivity { view = TextureView(it).also { v -> it.setContentView(v, ViewGroup.LayoutParams(211, 307)) } }
+      val instrumentation = InstrumentationRegistry.getInstrumentation()
+      val until = System.nanoTime() + 10_000_000_000
+      while (!view.isAvailable && System.nanoTime() < until) instrumentation.waitForIdleSync()
+      assertTrue("the view has no SurfaceTexture", view.isAvailable)
+      val surface = Surface(view.surfaceTexture!!)
+      val mediaSync = if (sync) MediaSync() else null
+      try {
+        mediaSync?.setSurface(surface)
+        val input = mediaSync?.createInputSurface() ?: surface
+        mediaSync?.playbackParams = PlaybackParams().setSpeed(1f)
+        show(format, packets, input)
+        var why: String?
+        do {
+          SystemClock.sleep(20)  // MediaSync shows each at its time; in a test run here this moves the main thread's clock
+          var shown: android.graphics.Bitmap? = null
+          scenario.onActivity { shown = view.bitmap }
+          assertEquals(211 to 307, shown!!.width to shown!!.height)
+          why = wrong(shown!!, degrees)
+        } while (why != null && System.nanoTime() < until)
+        assertEquals("turned $degrees", null, why)
+      } finally {
+        mediaSync?.release()
+        surface.release()
+      }
+    }
+  }
+
+  @Test fun aViewShowsAPictureWithoutARotationAsItIs() = aViewTurns(0, sync = false)
+  @Test fun aViewTurnsAPictureBy90() = aViewTurns(90, sync = false)
+  @Test fun aViewTurnsAPictureBy180() = aViewTurns(180, sync = false)
+  @Test fun aViewTurnsAPictureBy270() = aViewTurns(270, sync = false)
+  /** MediaSync hands each buffer on with its transform (renderOneBufferItem_l). */
+  @Test fun aViewTurnsAPictureThatCameByMediaSync() = aViewTurns(90, sync = true)
 
   /** An app that draws faster than it takes the packets away waits, and goes on when it does. */
   @Test

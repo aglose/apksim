@@ -7,7 +7,8 @@
 # display); what a SurfaceView's callbacks hear (SurfaceActivity: surfaceCreated once for a surface, surfaceChanged once
 # for a size, in the frame and before its draw) and its holder's Surface (one object, never null, valid while there is a
 # surface); and whether views show what EGL drew into their surfaces, on a real GLES
-# (EglPictureActivity, issue 900). Each runs as the start activity and finishes by itself (exit 0). Then GLSurfaceView,
+# (EglPictureActivity, issue 900); and whether a movie with a rotation is upright in a SurfaceView and a TextureView
+# (TurnedVideoActivity: MediaExtractor and MediaCodec, by its pixels). Each runs as the start activity and finishes by itself (exit 0). Then GLSurfaceView,
 # VideoView, TabActivity and a TextureView drawn into all the time in a test run (--instrument
 # replaced-class-fixture-test.apk). What VideoView would show is not checked: it has no picture here. scripts/stub-census.sh
 # finds the next such class without running it.
@@ -103,6 +104,10 @@ prepared, 3000 ms
 playing true, position moved true
 completed after its length true
 playing false"
+check turned-video TurnedVideoActivity "turned 0: in a SurfaceView true, in a TextureView true
+turned 90: in a SurfaceView true, in a TextureView true
+turned 180: in a SurfaceView true, in a TextureView true
+turned 270: in a SurfaceView true, in a TextureView true"
 check ActivityGroup GroupActivity "ActivityGroup made, its activity manager true, inside it null"
 check TabActivity TabsActivity "TabActivity's tabs 3, in the window true, laid out true
 tab two shows true

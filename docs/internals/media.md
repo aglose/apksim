@@ -147,7 +147,7 @@ a SurfaceTexture's Surface with no view, of the encoder's size. Every producer e
 
 Not done: HE-AAC, multichannel AAC and Opus encoders, and encoders of other types. `MediaCodecsTest`: tones by pitch, level and
 channel, pictures by colour after a muxer and a retriever, bit rates on noise, key frames, every listed setting opened, and an input
-Surface, a codec's own and a persistent one, drawn into by OpenGL, a Canvas, a decoder and native code. On
+Surface, a codec's own and a persistent one, drawn into by OpenGL, a Canvas, a decoder and native code, and a decoder's rotation in a view. On
 the image it checks libavcodec's, OpenH264's and libopus's halves, in `mac-native` the Mac's. Not compared with a device.
 In async mode (Media3's default) Robolectric's start hands the app one input buffer and gives each back only when the
 output it became is released, so a player had one picture in flight and ExoPlayer decoded ~40 a second: a 1080p60
@@ -167,7 +167,7 @@ by VideoToolbox at the view's size, up or down (3 pooled Bitmaps of that size pe
 1:1 (a new view size is taken once it has held for 10 pictures, so a window drag does not replace the pool on
 every picture): a 640x360 clip in a 1600x900 view had Skia's upscale at ~40% of raster time (raster 9.4 → 5.9 ms on average,
 `apksim://bitmaps?video=1` on `--device tablet`; `-Dapksim.videoAtViewSize=false` keeps the picture's size when
-smaller); audio ones
+smaller; the format's rotation: "Rotation" below); audio ones
 carry 16-bit PCM. `ShadowSimAudioTrack` plays AudioTrack PCM (16-bit, 8-bit, float) on the Mac's default output
 through a CoreAudio AudioUnit (on Linux a `VirtualOut` clock, nothing played), and its playback head moves only as frames are played: Robolectric's counts everything
 written as played at once, which would let ExoPlayer's audio clock race. Stream volume (issue 755): each track plays at its own gain
@@ -290,6 +290,26 @@ ci-smoke's app leg. The build stage runs `native/linux/avdecoder_check.c` on `te
 (B-frames, pts, size, colours, the I420 conversions, a reset, and `check_widths`: every pixel, and the bytes after
 them, at 70 widths and in five formats; `.h265`
 too when HEVC is built, else it checks HEVC does not open).
+Rotation (`MediaFormat.KEY_ROTATION`, which MediaExtractor and Media3 set from the container: a phone records upright video as a
+landscape picture to be turned by 90). In AOSP (android16-release, read, not compared with a device) a decoder never turns pixels: it
+gives the Surface's buffers a transform (SurfaceUtils.cpp's `setNativeWindowRotation`, Codec2's CCodecBufferChannel.cpp), and whoever
+reads the buffers decides:
+- *A view* shows them turned: SurfaceFlinger for a SurfaceView, HWUI for a TextureView (`getBitmap` and PixelCopy too). So does
+  `Decoder.draw` when a view shows the Surface: the picture is converted at the view's size, with the sides swapped for 90 and 270, into
+  one kept Bitmap (`unturned`), and that is drawn turned into the pooled one, which the view still blits 1:1. Turning as the
+  view draws would need no copy, but the raster thread then samples every pixel. Media3 leaves the turn to the decoder (it only swaps the
+  size it reports), so its views, a `TextureView` or `SurfaceView` of the app's own and Flutter's platform views need nothing else.
+- *MediaSync* hands each buffer on with its transform (MediaSync.cpp's `renderOneBufferItem_l`): turned when its output is a view's.
+- *An encoder's input Surface* takes the buffers as decoded: GraphicBufferSource.cpp never reads the transform. Here too, and the app
+  says how to turn the new movie (`setOrientationHint`).
+- *An ImageReader* gives the pixels as decoded (the transform is a hidden field of the Image), and *a SurfaceTexture an app reads itself* has them
+  so in its texture, with the turn in `getTransformMatrix`. Here both get them unturned too, as no view shows them. Not done: the turn in the matrix, so an
+  app that draws such a texture by its matrix shows the video on its side.
+
+A value that is no multiple of 90 is no turn, and -90 is 270, as there. Cost, a 1080x1920 clip at 60 a second through ExoPlayer in an 822x1461 view on a
+busy M-series Mac: 5.2 ms a picture on the player's thread with a rotation of 90 against 1.6 ms for the same clip coded upright, none dropped; no difference on the raster thread.
+`MediaCodecsTest` checks all of it by pixels (a TextureView for each angle, MediaSync, an encoder's Surface), and `TurnedVideoActivity` of
+`replaced-class-fixture` a SurfaceView, which has a surface only in a running instance. `VideoView` still has no picture (MediaPlayer).
 Control commands: `video` (decoded/drawn counts, surfaces, `codecsConfigured` (all video codecs so far), each view's own `pictures=N` and `no codec attached` until a codec (configured with it or moved to it) or a publisher reaches it; MediaCodec counters with decode/draw ms, the video decoders
 MediaCodecList lists (`listed`), and each live
 codec's output: a view size, or `untracked` when the player moved it to its own placeholder surface, i.e. it has no

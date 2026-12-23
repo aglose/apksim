@@ -148,6 +148,11 @@ public class ShadowSimMediaSync {
     }
   }
 
+  /** Whether a view shows what comes out: MediaSync hands each buffer on with its transform. */
+  synchronized boolean shown() {
+    return VideoSurfaces.viewOf(VideoSurfaces.textureOf(output)) != null;
+  }
+
   /** The decoder reuses its buffers straight away. Keep at most four independent pending pictures. */
   synchronized void enqueue(Bitmap bitmap, long timestampNs) {
     if (released) return;
