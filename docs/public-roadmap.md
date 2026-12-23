@@ -73,9 +73,8 @@ See the [graphics implementation plan](internals/rendering.md#visible-gles-and-n
   a memory budget for the fixture. Measure scrolling at 120 Hz.
 - **WebView pages.** On a Mac, pages given as text load, run JavaScript and appear in headless
   screenshots ([what works](https://apksim.dev/latest/limitations/#webview-pages)). Next: web addresses,
-  navigation callbacks, synchronous JavaScript bridge results, user agent, cookie sharing,
-  touch, scrolling and typing. Check that screenshots include the page in headless runs,
-  that the network tap sees requests and that `--no-network` blocks them. Target under
+  user agent, cookie sharing, touch, scrolling and typing. Check that the network tap sees
+  requests and that `--no-network` blocks them. Target under
   40 MB of added in-process memory for one page and no startup cost for apps without a
   WebView. Track a Linux provider separately.
 
