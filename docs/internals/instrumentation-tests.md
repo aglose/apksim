@@ -344,6 +344,30 @@ the window's back callback as ViewRootImpl would (Robolectric injects past it), 
 to the background, finish() pauses/stops/destroys and resumes the one below, and a start for a running
 singleTask/singleTop activity is delivered to its onNewIntent. More of a device's behaviour that a test run needs
 (each found by a suite that passed on the emulator and failed here):
+- An activity is paused, stopped and destroyed once each, in that order, however apksim's finishing and a controller
+  meet (Robolectric's `ActivityScenario.close`/`moveToState(DESTROYED)`, `recreate`, a Robolectric-style test's own
+  `ActivityController`). `ActivityScenario.close` calls `activity.finish()` itself and then drives pause, stop and
+  destroy; finish() posts apksim's side of it (`TestActivities.finished`). A main-thread park inside onPause or onStop
+  (a logger's `trySendBlocking`, `runBlocking`; see the parks below) runs the main queue in a test run, so that post
+  ran inside the scenario's stop, destroyed the activity before it was stopped, and the scenario then destroyed it
+  again: `NullPointerException ... "this.mHost" is null` in `FragmentManagerImpl.ensureExecReady` from
+  `ActivityScenario.close`, in a third to half of the runs of a suite's test (traced: `finished` under
+  `parkNanos` under the app's `onStop` under `ActivityController.stop` under `LocalActivityInvoker.finishActivity`).
+  On a device such work is a message of its own, which never runs inside a lifecycle callback. Now apksim's copy of
+  `ActivityController` counts its transitions (each lifecycle step, and `visible`/`windowFocusChanged` with their
+  idles, as handleResumeActivity shows the window in the launch's message), and `ActivityController.whenSettled`
+  holds the system's side of a finish (`finish`, `finishAndRemoveTask`, `AppTask.finishAndRemoveTask`), of
+  `recreate()` (Robolectric's posted one, now also dropped once the activity is destroyed, where it threw "destroyed
+  already"), of a start delivered to a running activity and of back on a launcher root until no transition is in
+  progress, then posts it; one that finds the activity destroyed by a controller does nothing. The controller's
+  pause, stop and destroy do nothing to a destroyed activity. A finish() in onResume therefore pauses the activity
+  after its launch has shown and focused it, not inside onResume (before, the launch's focus step found no window:
+  "No activity"). `Activity.finishAndRemoveTask` now destroys the caller as finish() does (Robolectric's only marked
+  it finishing, so it stayed RESUMED until the test ended). `FinishLifecycleTest` (each case parks in a callback; four
+  of the five about finishing failed before, and all five pass here and on an API 36 emulator; the three for `recreate()`, a start for the running
+  activity and back fail with `whenSettled` running its work at once, and have not run on an emulator). Not done: a device would run a `recreate()`
+  asked for in onPause of a finishing activity between its pause and stop (a relaunch, then the destroy); here it
+  waits for the destroy and is dropped. `finishAffinity` still only marks the caller finishing.
 - Compose's test clock posts to the UI thread behind what is queued there on a device; here the test is on the main
   thread, so the translator calls `TestActivities.beforeUiThreadAction` before Compose's `runOnUiThread`, which runs
   the main queue first (GlobalSnapshotManager's apply). Without it, with autoAdvance off, a state set in runOnIdle

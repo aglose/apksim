@@ -52,6 +52,8 @@ public class StandbyWarmup {
         System.err.println("[apksim] standby: warm-up round " + round + " stopped: " + t);
         t.printStackTrace();
         return;
+      } finally {
+        AppTasks.reset();  // the launch's first activity starts task 1, as in a cold launch
       }
       Timing.detail("warm-round-" + round);
     }

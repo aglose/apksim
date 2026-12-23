@@ -1438,18 +1438,21 @@ final class DeviceControls {
     if (top != null && hiddenBy == null) top.pause().stop();
     for (ActivityController<? extends Activity> c : old) Host.destroyActivity(c);
     stack.clear();
-    for (int i = 0; i < old.size(); i++) {
-      Activity was = old.get(i).get();
-      android.os.Bundle b = states.get(i);
-      ActivityController<? extends Activity> c = org.robolectric.Robolectric.buildActivity(was.getClass(), was.getIntent());
-      c.create(b).start().restoreInstanceState(b).postCreate(b);
-      if (i == old.size() - 1 && hiddenBy == null) {
-        c.resume().visible();
-      } else {
-        c.stop();
+    // The system keeps the task through its process's death: the new activities are in it, with its id (AppTasks).
+    AppTasks.rebuild(() -> {
+      for (int i = 0; i < old.size(); i++) {
+        Activity was = old.get(i).get();
+        android.os.Bundle b = states.get(i);
+        ActivityController<? extends Activity> c = org.robolectric.Robolectric.buildActivity(was.getClass(), was.getIntent());
+        c.create(b).start().restoreInstanceState(b).postCreate(b);
+        if (i == old.size() - 1 && hiddenBy == null) {
+          c.resume().visible();
+        } else {
+          c.stop();
+        }
+        stack.push(c);
       }
-      stack.push(c);
-    }
+    });
     Host.arrange(new java.util.ArrayList<>(stack), hiddenBy != null);  // those a see-through top shows, too
     return "ok, " + old.size() + " activit" + (old.size() == 1 ? "y" : "ies") + " rebuilt from saved state";
   }
