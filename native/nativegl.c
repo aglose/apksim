@@ -1,6 +1,6 @@
 // Native code's own EGL and windows on macOS: what a Flutter engine, a game or a video player's native code draws with.
 // libEGL.so, and libGLESv2.so and libGLESv3.so in the contexts it makes, are ANGLE's (GLES on Metal), the library
-// dev.apksim.gl already uses for Java's android.opengl: work/runtime/gles, or the Android SDK emulator's
+// dev.apksim.gl already uses for Java's android.opengl, from `apksim gles install` or the Android SDK's emulator
 // (dev.apksim.gl.Gl.libraryDir). libandroid's ANativeWindow_* needs no such library.
 //
 // - The GL functions, and the EGL ones that need nothing of apksim, are not here: an import of one is a missing_stub that
@@ -130,19 +130,19 @@ static JNIEnv *env_for_call(void) {
 }
 
 // ---------------------------------------------------------------- the library
-static char angle_dir[1024], problem[700];
+static char angle_dir[1024];
+static char problem[1500];  // follows "NAME draws with OpenGL ES": the exit line of an app that needs it (ElfLoader.refusal) too
 static pthread_once_t dir_once = PTHREAD_ONCE_INIT;
-#define GET_ONE "install the Android SDK's emulator, which has ANGLE, or set APKSIM_GLES_DIR to a folder with ANGLE's libEGL.dylib and libGLESv2.dylib"
 static void find_dir(void) {
   JNIEnv *env = env_for_call();
-  strlcpy(problem, "no GLES library was found: " GET_ONE, sizeof problem);
+  strlcpy(problem, ", and this Mac has no library for it (ANGLE). To get it, run: apksim gles install", sizeof problem);
   if (!env) return;
   jthrowable app = hold(env);
   jstring dir = (*env)->CallStaticObjectMethodA(env, helper, m_dir, NULL);
   const char *chars = threw(env, "native EGL") || !dir ? NULL : (*env)->GetStringUTFChars(env, dir, NULL);
   if (chars) {
     strlcpy(angle_dir, chars, sizeof angle_dir);
-    if (!chars[0]) strlcpy(problem, "--gles off turns native code's GLES off too", sizeof problem);
+    if (!chars[0]) strlcpy(problem, ", which --gles off turns off", sizeof problem);
     (*env)->ReleaseStringUTFChars(env, dir, chars);
   }
   if (dir) (*env)->DeleteLocalRef(env, dir);
@@ -188,6 +188,22 @@ static struct {
   void (*glReadPixels)(int, int, int, int, unsigned, unsigned, void *);
 } real;
 
+// dyld's message names every path it tried: the reason for the first, which is the file asked for.
+static void first_reason(const char *why, char *out, size_t len) {
+  const char *from = strstr(why, "tried: '"), *to = NULL;
+  if (from && (from = strstr(from + 8, "' ("))) {
+    from += 3;
+    to = strstr(from, "), '");
+    if (!to && (to = strrchr(from, ')')) == from) to = NULL;
+    // "code signature in <UUID> 'PATH' not valid for use in process: ..."
+    const char *signature = strstr(from, "not valid for use in process");
+    if (signature && (!to || signature < to)) from = signature;
+  } else {
+    from = why;
+  }
+  snprintf(out, len, "%.*s", to ? (int)(to - from) : (int)strlen(from), from);
+}
+
 static pthread_once_t load_once = PTHREAD_ONCE_INIT;
 static void load_library(void) {
   if (!nativegl_available()) return;
@@ -196,7 +212,11 @@ static void load_library(void) {
   void *egl = dlopen(path, RTLD_NOW | RTLD_LOCAL);
   snprintf(path, sizeof path, "%s/libGLESv2.dylib", angle_dir);
   void *gles = egl ? dlopen(path, RTLD_NOW | RTLD_LOCAL) : NULL;
-  const char *why = gles ? NULL : dlerror();
+  char why[400] = "";
+  if (!gles) {
+    const char *said = dlerror();
+    first_reason(said ? said : "dlopen failed", why, sizeof why);
+  }
 #define EGL(name) real.name = dlsym(egl, "egl" #name)
 #define GL(name) real.name = dlsym(gles, #name)
   if (gles) {
@@ -207,14 +227,15 @@ static void load_library(void) {
     GL(glGetString); GL(glGetIntegerv); GL(glBindFramebuffer); GL(glBindBuffer); GL(glPixelStorei); GL(glReadPixels);
     void **all = (void **)&real;
     for (size_t i = 1; i < sizeof real / sizeof(void *); i++) {  // all but eglGetPlatformDisplayEXT, an extension
-      if (!all[i]) why = "it lacks a function this needs";
+      if (!all[i]) strlcpy(why, "it lacks functions this needs", sizeof why);
     }
   }
 #undef EGL
 #undef GL
-  if (why) {
-    snprintf(problem, sizeof problem, "the GLES library in %s cannot be loaded (%.300s): " GET_ONE, angle_dir, why);
-    fprintf(stderr, "[apksim] native EGL: %s\n", problem);
+  if (why[0]) {
+    snprintf(problem, sizeof problem, ", and the library for it in %s cannot be used: %s. To see which one apksim takes: apksim gles", angle_dir, why);
+    fprintf(stderr, "[apksim] native EGL: the library in %s cannot be used: %s\n", angle_dir, why);
+    crash_note_gles(problem);
     return;
   }
   fprintf(stderr, "[apksim] native EGL: %s\n", angle_dir);

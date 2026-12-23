@@ -52,12 +52,14 @@ has_script() {
   else echo "apksim $1: Mac only (scripts/$2 is not in the Linux image)" >&2; fi
   exit 2
 }
-# Two short commands, handled here so they work whatever version is pinned: `apksim use` (scripts/use.sh) pins this Mac
-# to a release, and `apksim inspect` lets a web app's sessions ask for the network inspector.
+# Short commands, handled here so they work whatever version is pinned: `apksim use` (scripts/use.sh) pins this Mac
+# to a release, `apksim inspect` lets a web app's sessions ask for the network inspector, and `apksim gles`
+# (scripts/gles.sh) gets the library that Flutter apps draw with.
 case "${1:-}" in
   use) has_script use use.sh; shift; exec "$ROOT/scripts/use.sh" "$ROOT" "${BASH_SOURCE[0]}" "$@" ;;
   # Saved launch options (docs/saved-options.md) and the Finder opener; both are run by scripts, not the launcher.
   config) shift; exec "$ROOT/scripts/launch-config.sh" "${APKSIM_CONFIG_DIR:-${XDG_CONFIG_HOME:-${HOME:-/nonexistent}/.config}/apksim}" "$@" ;;
+  gles) has_script gles gles.sh; shift; exec "$ROOT/scripts/gles.sh" "$ROOT" "$@" ;;
   finder) has_script finder finder.sh; shift; exec "$ROOT/scripts/finder.sh" "${BASH_SOURCE[0]}" "$@" ;;
   # An AVD that Android Studio's Device Manager lists and starts (docs/internals/adb.md "Android Studio's Device
   # Manager"): `avd install|uninstall|list|status`, and `emulator`, what the AVD's shim runs for Studio's Start. Both
@@ -231,6 +233,7 @@ Usage: apksim [options] APP.apk      (or a set of splits: APP.apks, APP.xapk, AP
        apksim avd install [--name N] [--device D] [--config C] APP.apk | uninstall N | list | status [N]
                                            an AVD Android Studio's Device Manager starts and stops (docs/adb-device.md)
        apksim use [X.Y.Z|latest|default]   switch this Mac to a release, older or newer (a web app's pinned version)
+       apksim gles [status|install|remove]   the OpenGL ES library Flutter apps draw with on a Mac (ANGLE, from Google)
        apksim maestro APP.apk FLOW.yaml   run Maestro headless with cold restarts and clearState
        apksim compat [--json] APP.apk    check compatibility without launching the app
        apksim inspect [optional|on|off]    allow a web app's network inspector, and restart the beam agent
@@ -306,6 +309,8 @@ EOF
         while ((getline l < (dir "elf-missing")) > 0) { split(l, f, " "); lacks[f[1]] = substr(l, length(f[1]) + 2) }
         ncalled = 0; if ((getline l < (dir "elf-called")) > 0) ncalled = split(l, called, " ")
         if ((getline l < (dir "known-gaps")) > 0) gaps = l
+        # Native code wanted OpenGL ES, which this Mac has no library for: what to run, and not another engine.
+        if ((getline l < (dir "elf-gles")) > 0) gles = l
       }
       # A library'"'"'s unimplemented imports, twelve at most, once.
       function missing(e,   n, f, i, s) {
@@ -369,7 +374,8 @@ EOF
           if (ncalled) for (e in lacks) if (index(" " lacks[e] " ", " " called[1] " ")) missing(e)
         }
         if (gaps != "") print gaps
-        if (applib != "" && ncalled && hint != "") print hint
+        if (applib != "" && gles != "") print gles
+        else if (applib != "" && ncalled && hint != "") print hint
         printf "[apksim] the full report: %s\n", file
       }' "$2" >&2 2>/dev/null
     exit 0 ;;
@@ -1132,7 +1138,7 @@ if [[ "$OS" == Darwin ]]; then
 fi
 # Where a GLES library may be (Gl.libraryDir): the launch's own environment, not the one its standby was started with.
 [[ " ${EXTRA[*]+"${EXTRA[*]}"} " == *" -Dapksim.gles.dir="* ]] || EXTRA+=("-Dapksim.gles.dir=${APKSIM_GLES_DIR:-}")
-EXTRA+=("-Dapksim.gles.sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}")
+EXTRA+=("-Dapksim.gles.sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}" "-Dapksim.gles.installed=$VERSIONS/gles")
 # Always pass the preview policy, even on a warm hand-off from a caller with a different setting.
 EXTRA+=("-Dapksim.canvasPreview=${APKSIM_CANVAS_PREVIEW:-local}")
 # A test run is headless; a --window typed on the command line (not APKSIM_WINDOW or a saved option) shows its screen in a
@@ -1208,7 +1214,7 @@ if [[ -n "$STANDBY_ON" && -x "$CLIENT" && -z "${APKSIM_NOCACHE:-}" && -z "${APKS
     case "$e" in
       -Dapksim.activity=*|-Dapksim.noActivity=*|-Dapksim.peer.*|-Dapksim.screenshot=*|-Dapksim.exitAfterFirstFrame=*|-Dapksim.control=*|-Dapksim.controlBind=*|-Dapksim.controlTokenFile=*|-Dapksim.adb=*|-Dapksim.adbServerPort=*|-Dapksim.consoleTokenFile=*|-Dapksim.avdName=*|-Dapksim.avdPath=*|-Dapksim.avdWipe=*) ;;
       -Dapksim.device=*|-Dapksim.fold=*|-Dapksim.deviceKind=*|-Dapksim.skinShape=*|-Dapksim.skin=*|-Dapksim.skinsDir=*|-Dapksim.skinsShared=*|-Dapksim.appearance=*|-Dapksim.locale=*|-Dapksim.timezone=*|-Dapksim.fontScale=*|-Dapksim.permissions=*|-Dapksim.clock=*) ;;
-      -Dapksim.serial=*|-Dapksim.features=*|-Dapksim.skipLibraries=*|-Dapksim.moveSharedData=*|-Dapksim.aaudio=*|-Dapksim.gles.dir=*|-Dapksim.gles.sdk=*|-Dapksim.nativeFallthrough=*|-Dapksim.build.*|-Dapksim.bluetooth=*|-Dapksim.wifi=*|-Dapksim.cellular=*|-Dapksim.wifiSignal=*|-Dapksim.sensors=*|-Dapksim.location=*|-Dapksim.sysfs.*|-Dapksim.ble.*|-Dapksim.health.*|-Dapksim.camera=*|-Dapksim.cameraSizes=*|-Dapksim.setting.*) ;;
+      -Dapksim.serial=*|-Dapksim.features=*|-Dapksim.skipLibraries=*|-Dapksim.moveSharedData=*|-Dapksim.aaudio=*|-Dapksim.gles.dir=*|-Dapksim.gles.sdk=*|-Dapksim.gles.installed=*|-Dapksim.nativeFallthrough=*|-Dapksim.build.*|-Dapksim.bluetooth=*|-Dapksim.wifi=*|-Dapksim.cellular=*|-Dapksim.wifiSignal=*|-Dapksim.sensors=*|-Dapksim.location=*|-Dapksim.sysfs.*|-Dapksim.ble.*|-Dapksim.health.*|-Dapksim.camera=*|-Dapksim.cameraSizes=*|-Dapksim.setting.*) ;;
       # Seeds and broadcasts travel twice in the hand-off's argv (macOS limits it): large ones launch cold.
       -Dapksim.sdcard.*|-Dapksim.dataFile.*|-Dapksim.broadcast.*) SDCARD_BYTES=$((${SDCARD_BYTES:-0} + ${#e})); ((SDCARD_BYTES <= 49152)) || { WARM_OK=""; COLD_OPT="seeds and broadcasts over 48 KB"; } ;;
       -Dapksim.timeout=*|-Dapksim.anrTimeout=*|-Dapksim.maxFps=*|-Dapksim.video=*|-Dapksim.audio=*|-Dapksim.animScale=*|-Dapksim.tabRelay=*|-Dapksim.forwardLink=*) ;;
@@ -1436,6 +1442,8 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
     # process's scratch (a path's metadata only: resolving the APK's path stats the folders above it). Of the caches
     # only the framework's inflated resource table (cache/framework, MappedResources), to map it: public data that
     # other launches wrote and this one cannot.
+    # And the two files of the OpenGL ES library, wherever Gl.libraryDir may find it: a Flutter app draws with nothing
+    # else. The one `apksim gles install` makes is named before it is there, as a standby keeps the profile it started with.
     # Network: what the Mac reaches over IPv4, but not loopback (other instances' control ports, the agent) and no
     # IPv6, through which ::ffff:127.0.0.1 reaches loopback past the rule (the JVM is told to use IPv4 sockets); no
     # local socket but the resolver's and syslog's (not ssh-agent's, a container engine's or a standby's).
@@ -1459,6 +1467,12 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
     BEAM_LB_RULES=""
     for P in ${APKSIM_BEAM_LOOPBACK//,/ }; do BEAM_LB_RULES="$BEAM_LB_RULES(allow network-outbound (remote tcp4 \"localhost:$P\"))
 "; done
+    GLES_FILES=" (literal \"$RH/.apksim-versions/gles/libEGL.dylib\") (literal \"$RH/.apksim-versions/gles/libGLESv2.dylib\")"
+    for P in "${APKSIM_GLES_DIR:-}" "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/nonexistent}}/emulator/lib64/gles_angle" "$HOME/Library/Android/sdk/emulator/lib64/gles_angle"; do
+      [[ -n "$P" && -d "$P" && "$P" != *[\"\\]* ]] || continue
+      P="$(cd "$P" 2>/dev/null && pwd -P)" || continue
+      GLES_FILES="$GLES_FILES (literal \"$P/libEGL.dylib\") (literal \"$P/libGLESv2.dylib\")"
+    done
     mkdir -p "$STATE/beam/out" "$STATE/cache/data"  # made here: the instance may make only what is inside them
     PROFILE="$PROFILE
 (deny file-write*)
@@ -1468,7 +1482,7 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
 (deny file-read* (subpath \"$RH\"))
 (allow file-read-metadata (subpath \"$RH\"))
 (deny file-read* file-write* (literal \"/dev/tty\") (regex #\"^/dev/ttys[0-9]+\$\"))
-(allow file-read* (subpath \"$RR\") (subpath \"$RL\") (subpath \"$RJ\") (subpath \"$RS\"))
+(allow file-read* (subpath \"$RR\") (subpath \"$RL\") (subpath \"$RJ\") (subpath \"$RS\")${GLES_FILES})
 (deny file-read* (subpath \"$RS/autofill\") (subpath \"$RS/beam\") (subpath \"$RS/serve\") (subpath \"$RS/screenshots\") (subpath \"$RS/cache\") (subpath \"$RS/tmp\")
   (subpath \"$RW/autofill\") (subpath \"$RW/beam\") (subpath \"$RW/serve\") (subpath \"$RW/screenshots\") (subpath \"$RW/cache\") (subpath \"$RW/tmp\"))
 (allow file-read* (subpath \"$RS/beam/uploads\") (subpath \"$RS/beam/cache\") (subpath \"$RS/beam/out/$$\") (subpath \"$RS/tmp/$$\") (regex #\"$SLOTS\")

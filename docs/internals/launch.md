@@ -18,6 +18,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   "Android Studio's Device Manager") are handled there too: an AVD's shim names the launcher, and `emulator` ends by
   running the launcher again with `--avd`, which the pin then applies to. The pin and its releases are in `~/.apksim-versions`, never under the state folder: apps
   may write that, and the launcher runs the pin unsandboxed. `scripts/check-use.sh` (CI) checks both.
+  `apksim gles [status|install|remove]` (`scripts/gles.sh`, native.md "Native EGL") is there as well: one copy for every version.
   The beam agent changes the pin too, for a page (`VersionSwitch`, docs/beam.md "Versions", issue 768): the launcher
   gives `apksim beam` the install's folder in `APKSIM_INSTALL`, kept across the hand-off, since a pinned release
   cannot find the install that pinned it, and the agent runs that install's `use.sh --check|--fetch|--pin X.Y.Z`, whose
@@ -108,7 +109,8 @@ docs/droidsim-engine.md is the user's page. `--engine droidsim` hands the whole 
   for the first frame (the log line `DROIDSIM-GPU first frame`, or `windows` after 15 s without it).
 - `EngineHint`: the one-line suggestion when apksim itself could not start an app. Java ends (`Crashes` exit 10, `Main`
   exit 1) give it for a `LinkageError`, `ClassNotFoundException` or their kin in the causes; native ends (the launcher's
-  `--crash-summary`, `crashnotes.c` for an abort) when native code had called a missing import. `Host` creates
+  `--crash-summary`, `crashnotes.c` for an abort) when native code had called a missing import. Neither suggests it when what was
+  missing is OpenGL ES: they say `apksim gles install` (native.md "Flutter", host.md "Fatal signals"). `Host` creates
   `first-frame` in the scratch folder at the first frame, and none speaks once it exists (`Main` creates it at once for `--instrument`, which the engine does not take). The text is in three places
   (Java, C, the launcher); `droidsim-engine-check.py --offline` fails when they differ. `serve/Crash` and
   `pr-evidence.py` skip the line, so it is never a run's reason. Never switch engines by itself: the exit status, the

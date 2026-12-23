@@ -122,7 +122,7 @@ Yes, when you have the app's APKs. An app delivered as splits runs as one app fr
 
 ### Do I need Android Studio or the Android SDK?
 
-No. apksim needs only an APK: a release is self-contained, with its own JDK 24 runtime, libraries and native code. Driving the app with `adb` (`--adb`) or attaching Android Studio's debugger (`--debug`) is optional, and uses the `adb` or Android Studio you already have. See [Installation](installation.md).
+No. apksim needs only an APK: a release is self-contained, with its own JDK 24 runtime, libraries and native code. (Flutter apps need one library more on a Mac: [`apksim gles install`](installation.md#flutter-apps-on-a-mac).) Driving the app with `adb` (`--adb`) or attaching Android Studio's debugger (`--debug`) is optional, and uses the `adb` or Android Studio you already have. See [Installation](installation.md).
 
 ### Why does an APK with native libraries fail to start?
 

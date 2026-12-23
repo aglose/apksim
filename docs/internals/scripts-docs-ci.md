@@ -179,6 +179,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   issue 768: upgrade, downgrade, refusals, busy, failed downloads, in a HOME of its own with stand-ins for launchd,
   `osascript` and GitHub; with an APK also switches before and after running sessions and their saves, with `--page` the
   built-in page's button in Chrome; run by hand on a Mac, CI has only `check-use.sh`),
+  `gles.sh` (`apksim gles`: ANGLE from Google, native.md "Native EGL"), `gles-pin.py URL` (by hand: the lines it pins an emulator package with), `gles-check.py` (quick checks: the installer against a server of its own, the licence question in a terminal, damaged and refused
+  downloads, the search compared with `Gl.libraryDir`; `--launch FLUTTER.apk DIR` by hand on a Mac: what a Flutter app and a native crash (`gaps-fixture`) say without a library, and that Flutter draws with an installed one cold, warm and beamed. The warm case needs normal memory pressure, as standbys quit above it: before it looked for the launcher's `cold launch:` line, it passed without one),
   `check-launch-config.sh` (the launcher's saved-options loader and `launch-config.sh`; `finder.sh` is Mac-only),
   `runner-hook-check.py` (CI quick check: the self-hosted Mac's job-started hook, `runner-job-started.sh`, on 26 made-up events, forks, `main` and
   other jobs among them; a refusal must kill the process that stands for the runner's worker; about 5 s),
@@ -340,7 +342,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   back with libopus within 0.5% of its pitch, 1 dB of its level and 30 dB SINAD, each packet's TOC, the rate on noise,
   `OPUSENC_MIN_SNR=99` failing, only JNI exports and no libopus linked; serve-and-beam.md "Opus"), `network-check.sh` and
   `network-fixture.py` (record, replay and conditions against the test app, see "Network"), `package-release.sh`,
-  `sign-macos-check.py` (offline tests for ticket retries, header detection and submission failures),
+  `sign-macos-check.py` (offline tests for ticket retries, header detection, submission failures, entitlements and what signing may take away),
   `sign-macos.py` and `notarize-release.sh` (Developer ID signing, notarization and verification, releases-and-linux.md),
   `release-local.sh` (a release's signing, draft and Homebrew cask on the owner's Mac; the same file, "Signing on the owner's Mac";
   its image tags come from the `release-images.yml` workflow, which it starts),

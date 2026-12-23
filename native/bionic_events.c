@@ -311,7 +311,14 @@ static int s_epoll_ctl(int epfd, int op, int fd, AEpollEvent *ev) {
   if (S_ISREG(st.st_mode) || S_ISDIR(st.st_mode)) { bionic_set_errno(EPERM); return -1; }
   pthread_mutex_lock(&ep_mu);
   Epoll *e = ep_find_locked(epfd);
-  if (!e || fd == epfd) { pthread_mutex_unlock(&ep_mu); bionic_set_errno(EINVAL); return -1; }
+  // A duplicate names the same epoll instance. Reject it before looking up a registration,
+  // even for DEL and MOD, where we would otherwise return ENOENT without reaching kqueue.
+  Epoll *target = ep_find_locked(fd);
+  if (!e || (target && target->s == e->s)) {
+    pthread_mutex_unlock(&ep_mu);
+    bionic_set_errno(EINVAL);
+    return -1;
+  }
   if (fd >= e->s->cap) {
     int cap = e->s->cap ? e->s->cap : 64;
     while (cap <= fd) cap *= 2;

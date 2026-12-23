@@ -13,6 +13,7 @@ import java.nio.file.Path;
  * <p>A native crash is not seen here. Its summary (the launcher's {@code --crash-summary}) and the abort handler
  * (native/crashnotes.c) print the same line when native code had called a function nobody implements; the
  * {@value #MARKER} file in the scratch folder tells them the first frame was drawn.
+ * Where that code wanted OpenGL ES and this Mac has no library for it, they say {@code apksim gles install} instead.
  */
 final class EngineHint {
   private EngineHint() {}

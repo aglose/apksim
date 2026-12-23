@@ -13,6 +13,7 @@ device-profile-args.py
 drive.py
 droidsim-engine.py
 flake-hunt.py
+gles.sh
 instrument.py
 journey.py
 launch-config.sh

@@ -6,6 +6,9 @@
 // own while the JVM dies. Nothing is written for a library that misses nothing.
 // - first-frame: the app has drawn (EngineHint.java). Without it, and with a missing function called, the end of a native
 //   crash names the other engine.
+// - elf-gles: the line that says what to run when native code wanted OpenGL ES and this Mac has no library for it, or one
+//   that does not load. The crash is then named after that and not another engine, drawn or not: most apps show a screen
+//   before they open a native GL view.
 // And on macOS the end of a library whose own Linux system call the loader did not rewrite (rawsyscalls.c: `svc #0` in
 // its code; not one in code made at run time, nor another immediate): macOS answers with SIGSYS, which HotSpot does not
 // handle, so the process ended with no line at all (issue 914). It still ends: the handler only says why.
@@ -13,6 +16,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -95,6 +99,28 @@ void crash_note_called(const char *name) {
 }
 
 static char drawn_path[1100];  // the first-frame file
+static char gles_line[1700];
+static _Atomic int gles_length;
+
+// [problem]: nativegl_problem(). Called at a failed call, so only the first one does anything.
+void crash_note_gles(const char *problem) {
+  static _Atomic int noted;
+  if (!problem[0] || atomic_exchange(&noted, 1)) return;
+  int saved = errno;
+  int n = snprintf(gles_line, sizeof gles_line, "[apksim] the app's native code draws with OpenGL ES%s\n", problem);
+  if (n >= (int)sizeof gles_line) {
+    n = sizeof gles_line - 1;
+    gles_line[n - 1] = '\n';
+  }
+  atomic_store(&gles_length, n);
+  char path[1100];
+  int fd = scratch(path, sizeof path, "elf-gles") ? open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600) : -1;
+  if (fd >= 0) {
+    (void)!write(fd, gles_line, (size_t)n);
+    close(fd);
+  }
+  errno = saved;
+}
 
 void crash_note_engine_install(void) {
   if (!scratch(drawn_path, sizeof drawn_path, "first-frame")) drawn_path[0] = 0;
@@ -102,6 +128,11 @@ void crash_note_engine_install(void) {
 
 // Only async-signal-safe calls. The text is EngineHint.java's; droidsim runs on macOS arm64 and Linux x86_64.
 void crash_note_engine(void) {
+  int n = atomic_load(&gles_length);
+  if (n) {
+    (void)!write(2, gles_line, (size_t)n);
+    return;
+  }
 #if defined(__APPLE__) || defined(__x86_64__)
   static const char hint[] = "[apksim] another engine may run this app: apksim --engine droidsim APP.apk (Google's Android "
       "CLI, which you install; docs/droidsim-engine.md)\n";

@@ -72,6 +72,7 @@ CHECKS = [
     ("replay match check", ["scripts/check-replay-match.sh"]),
     ("recording passwords check", ["scripts/check-secrets.sh"]),
     ("Pinned releases (apksim use)", ["scripts/check-use.sh"]),
+    ("The OpenGL ES library (apksim gles)", [sys.executable, "scripts/gles-check.py"]),
     ("State folders of an installed release", ["scripts/check-state-folders.sh"]),
     ("GNU tools first in PATH", ["scripts/check-gnu-tools.sh"]),
     ("Exit statuses of training", ["scripts/check-train-status.sh"]),

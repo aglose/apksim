@@ -152,7 +152,8 @@ static inline int bionic_errno_to_android(int host) { return host; }
 void crash_note_missing(const Module *m, const char *name);  // the library's unimplemented imports, at its load
 void crash_note_called(const char *name);                    // native code called one of them
 void crash_note_engine_install(void);                        // and, for an app that ends before it has drawn,
-void crash_note_engine(void);                                // the line that names the other engine
+void crash_note_engine(void);                                // the line that names the other engine,
+void crash_note_gles(const char *problem);                   // or, once this was called, `apksim gles install`
 void crash_notes_install(void);                              // macOS: say why a library's own system call ended the process
 
 // jnigraphics.c: libjnigraphics (AndroidBitmap_*), through dev.apksim.NativeBitmaps. Init takes a JNIEnv *.
@@ -195,7 +196,7 @@ void *nativegl_lookup(const char *name);
 int nativegl_available(void);              // whether there is such a library on this machine; loads nothing
 int nativegl_binds(const char *name);      // whether an import of this gl* or egl* name is that library's
 int nativegl_load(void);                   // loads it, once; 0 if there is none or it cannot be
-const char *nativegl_problem(void);        // why it could not
+const char *nativegl_problem(void);        // why not, for the end of "NAME draws with OpenGL ES"
 int nativegl_current(void);                // whether native code has a context of it current on this thread
 void *nativegl_surfaces_end(void);         // the display ends: takes every window surface off the list, for
 void nativegl_surfaces_free(void *all);    // this, which calls Java: not under gles_lock
@@ -205,6 +206,7 @@ static inline void nativegl_init(void *env) { (void)env; }
 static inline int nativegl_available(void) { return 0; }
 static inline int nativegl_binds(const char *name) { (void)name; return 0; }
 static inline int nativegl_load(void) { return 0; }
+static inline const char *nativegl_problem(void) { return ""; }  // no `apksim gles` there
 static inline int nativegl_current(void) { return 0; }
 static inline void *nativegl_surfaces_end(void) { return NULL; }
 static inline void nativegl_surfaces_free(void *all) { (void)all; }

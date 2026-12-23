@@ -15,9 +15,11 @@ unset APKSIM_HOME APKSIM_NO_PIN APKSIM_SANDBOXED APKSIM_NOCACHE
 fails=0
 check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in: $2"; fails=1; fi; }
 
-# A folder the launcher runs as far as its sandbox: a client that starts no training, a library to link, an APK to name.
+# A folder the launcher runs as far as its sandbox: a client that starts no training, a library to link, an APK to name,
+# and a java of its own as a release has (a beamed app's sandbox names its folder; CI's Macs have no Homebrew one).
 standin() {
-  mkdir -p "$1/scripts" "$1/work/runtime/lib" "$1/work/lib"
+  mkdir -p "$1/scripts" "$1/work/runtime/lib" "$1/work/lib" "$1/work/jdk-24/Contents/Home/bin"
+  printf '#!/bin/sh\n' > "$1/work/jdk-24/Contents/Home/bin/java"; chmod +x "$1/work/jdk-24/Contents/Home/bin/java"
   cp apksim "$1/"; cp scripts/use.sh "$1/scripts/"
   printf '#!/bin/sh\n' > "$1/work/runtime/apksim-client"; chmod +x "$1/work/runtime/apksim-client"
   : > "$1/work/runtime/lib/stand-in.jar"; : > "$1/work/apksim.jar"
@@ -35,6 +37,7 @@ inside() {
 INST="$T/Caskroom/apksim/9.9.9/apksim-9.9.9-macos-arm64"
 standin "$INST"; echo 9.9.9 > "$INST/work/release"
 STATE="$HOME/Library/Application Support/apksim"; mkdir -p "$STATE"; : > "$STATE/app.aot"; : > "$STATE/testapp-9.9.9.apk"
+mkdir -p "$HOME/.apksim-versions/gles"; echo x > "$HOME/.apksim-versions/gles/libEGL.dylib"
 # The temp folder outside the stand-in prefix (the prefix is $T, refused as a whole).
 TMPROBE="$(cd "${TMPDIR:-/tmp}" && pwd -P)/apksim-sandbox-probe.$$"
 trap 'rm -rf "$T" "$TMPROBE"' EXIT
@@ -53,6 +56,7 @@ out="$(inside "$INST" \
   oldlink "ln -s \"$T\" \"$(dirname "$LINK")/apksim-0123456789ab\"" \
   trainlog "ln -s \"$HOME/x\" \"$STATE/train.log\"" \
   trainpid ": > \"$STATE/train.pid\"" \
+  gles ": > \"$HOME/.apksim-versions/gles/libEGL.dylib\"" \
   home ": > \"$HOME/probe\"")"
 check "an install: the state folder is written" "$out" "state: wrote"
 check "an install: the temp folder is written" "$out" "temp: wrote"
@@ -67,7 +71,25 @@ check "an install: another install's library link is not planted" "$out" "otherl
 check "an install: nor one by the links' older name (apksim-HASH)" "$out" "oldlink: refused"
 check "an install: training's log is not linked elsewhere" "$out" "trainlog: refused"
 check "an install: training's pid file is not" "$out" "trainpid: refused"
+check "an install: the library of apksim gles is not" "$out" "gles: refused"
 check "an install: the home folder is not" "$out" "home: refused"
+# A beamed app may read no more of the home folder than the two files it draws with, and write neither.
+echo x > "$HOME/.apksim-versions/gles/other"
+out="$(APKSIM_BEAM_SANDBOX=1 inside "$INST" \
+  angle "cat \"$HOME/.apksim-versions/gles/libEGL.dylib\"" \
+  beside "cat \"$HOME/.apksim-versions/gles/other\"" \
+  planted ": > \"$HOME/.apksim-versions/gles/libEGL.dylib\"")"
+check "a beamed app reads the library of apksim gles" "$out" "angle: wrote"
+check "a beamed app reads nothing beside it" "$out" "beside: refused"
+check "a beamed app does not write it" "$out" "planted: refused"
+mkdir "$HOME/angle"; echo x > "$HOME/angle/libEGL.dylib"; echo x > "$HOME/angle/other"
+out="$(APKSIM_BEAM_SANDBOX=1 APKSIM_GLES_DIR="$HOME/angle" inside "$INST" \
+  angle "cat \"$HOME/angle/libEGL.dylib\"" \
+  beside "cat \"$HOME/angle/other\"" \
+  planted ": > \"$HOME/angle/libEGL.dylib\"")"
+check "a beamed app reads the library in APKSIM_GLES_DIR" "$out" "angle: wrote"
+check "a beamed app reads nothing beside that" "$out" "beside: refused"
+check "a beamed app does not write that" "$out" "planted: refused"
 
 # The real places other programs run from: only refusals are tried, and anything that got through is removed.
 for P in /opt/homebrew /usr/local /Applications; do

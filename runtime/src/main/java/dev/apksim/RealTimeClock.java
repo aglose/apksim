@@ -275,7 +275,8 @@ final class RealTimeClock {
 
   /**
    * Main thread only: how many different sync barriers the looper has found at the head of its queue since it was last
-   * idle, when it found the first (System.nanoTime), and the token of the last.
+   * idle, or since a look more than 100 ms after a streak had ended an idle ({@link #releasedAt}), when it found the
+   * first (System.nanoTime), and the token of the last.
    */
   private static int barriers;
   private static long barrierSince;

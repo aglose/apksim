@@ -113,6 +113,7 @@ Hit stub_hit(int i, Frame *f) {
   }
   if (s->name) {
     if (!no_context) crash_note_called(s->name);  // for a crash's summary
+    if (s->gl && !nativegl_available()) crash_note_gles(nativegl_problem());
     for (const Out *out = &outs[s->out]; out < &outs[s->out_end]; out++) {
       int n = out->count > 0 ? (int)f->x[out->count - 1] : out->count < 0 ? (int)f->x[-out->count - 1] > 0 : 1;
       uint64_t to = out->arg < STUB_REGISTERS ? f->x[out->arg] : f->stack[out->arg - STUB_REGISTERS];
@@ -216,7 +217,17 @@ void *gles_symbol(const char *name) {
   if (!name) return NULL;
   int there = is_gl(name) || (is_egl(name) && nativegl_available()) ? gles_has(name)
                                                                     : !strcmp(name, "eglGetProcAddress") && gles_has(NULL);
-  if (!there) return NULL;
+  if (!there) {
+    // On a Mac without the library. The names were not imported, so nothing was said as the app's library loaded.
+    if ((is_gl(name) || is_egl(name)) && !nativegl_available() && nativegl_problem()[0]) {
+      static _Atomic int said;
+      if (!atomic_exchange(&said, 1)) {
+        fprintf(stderr, "[apksim] dlsym(\"%s\") fails: it is a function of OpenGL ES%s\n", name, nativegl_problem());
+      }
+      crash_note_gles(nativegl_problem());
+    }
+    return NULL;
+  }
   char *stub = missing_stub(name);
   return stub < stub_table + STUB_SIZE * STUBS ? stub : NULL;
 }
@@ -271,7 +282,7 @@ static void *s_dlopen(const char *name, int flags) {
   // asks for libvulkan.so or libaaudio.so this way takes another path when it gets NULL (Oboe: OpenSL ES), where a
   // handle without one working function left it calling NULL.
   int system = elf_system_lib(base);
-  char path[1200], err[400] = "";
+  char path[1200], err[2000] = "";
   snprintf(path, sizeof path, "%s/%s", elf_search_dir(), base);
   int packaged = !access(path, F_OK);  // in the APK, whose own copy goes ahead of a system library, as on a device
   if (base != name && packaged && (m = elf_loaded_file(0, path))) return m;

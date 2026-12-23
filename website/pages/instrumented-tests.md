@@ -176,7 +176,7 @@ A run without `--isolate` is one process, as `am instrument` is on a device: tes
 <div class="sim-card-label">Supported out of the box</div>
 
 - **Frameworks:** Compose UI (`createComposeRule`, `createAndroidComposeRule`), Espresso, `ActivityScenario`, UiAutomator, AndroidX Test rules, `Parameterized`, and custom `AndroidJUnitRunner.newApplication`.
-- **Rendering:** Offscreen GLES 2.0/3.0, EGL14, and legacy EGL10 via ANGLE/Metal (macOS) or Mesa (Linux).
+- **Rendering:** Offscreen GLES 2.0/3.0, EGL14, and legacy EGL10 via ANGLE/Metal (macOS, with [`apksim gles install`](installation.md#flutter-apps-on-a-mac) or the Android SDK's emulator) or Mesa (Linux).
 - **Device environment:** `ANDROID_ID`, granted normal permissions, AndroidX Startup providers, validated network, test APK assets, `--start-activities`, and `UiAutomation` shell commands (`settings`, `getprop`, `logcat`, `am broadcast`).
 - **Clock modes:** Robolectric-style simulated clock by default (skips idle time); pass `--realtime-clock` for UI with real-time delays or timeouts.
 </div>

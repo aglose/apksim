@@ -107,6 +107,16 @@ public final class Main extends Activity {
       case "crash":
         Native.crash();
         break;
+      case "gles-crash":
+        Gles.crash();
+        break;
+      case "gles-abort":
+        Gles.abort();
+        break;
+      case "gles-lookup":
+        Native.lookup();
+        say("found EGL");
+        break;
       case "abort":
         Native.abort();
         break;
@@ -141,6 +151,17 @@ public final class Main extends Activity {
     say("recorded " + (f.exists() ? f.length() + " bytes" : "no file"));
   }
 
+  /** Imports OpenGL ES, which its calls need and a Mac may lack (scripts/gles-check.py). */
+  static final class Gles {
+    static {
+      System.loadLibrary("gapsgles");
+    }
+
+    static native void crash();
+
+    static native void abort();
+  }
+
   /** Loaded on its first use, so the other cases run without the library. */
   static final class Native {
     static {
@@ -152,6 +173,8 @@ public final class Main extends Activity {
     static native void crash();
 
     static native void abort();
+
+    static native void lookup();
 
     static native int syscall();
   }

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import struct
+import subprocess
 import sys
 import zipfile
 import zlib
@@ -187,18 +188,22 @@ def layout(d, abi):
     return aligned, False
 
 
-def flutter_renderer(symbols, abi):
-    # Packaged tables describe host capabilities. Select the mode at scan time, even if
-    # the package was built with a different environment. NativeWindows also works without EGL.
-    if (sys.platform == "darwin" and abi == "arm64-v8a" and "ANativeWindow_lock" in symbols
-            and os.environ.get("APKSIM_FLUTTER_SOFTWARE") == "1"):
-        return 1, "Experimental Flutter software rendering needs a release engine with the Impeller opt-out."
-    if "eglInitialize" in symbols:
-        return 1, "Flutter's engine draws with native EGL, which needs a GLES library: ANGLE, from the Android SDK's emulator or APKSIM_GLES_DIR."
-    return 2, "The loader refuses Flutter's native EGL renderer here."
+def flutter_software_enabled(symbols, abi):
+    # Packaged tables describe host capabilities. Select the renderer at scan time.
+    return (sys.platform == "darwin" and abi == "arm64-v8a" and "ANativeWindow_lock" in symbols
+            and os.environ.get("APKSIM_FLUTTER_SOFTWARE") == "1")
 
 
-def native(z, entries, abi, add):
+def gles_dir():
+    """The folder of the OpenGL ES library a launch would draw with on this Mac, or None (apksim gles)."""
+    try:
+        r = subprocess.run([HERE / "gles.sh", HERE.parent, "dir"], capture_output=True, text=True)
+    except OSError:
+        return None
+    return r.stdout.strip() or None if r.returncode == 0 else None
+
+
+def native(z, entries, abi, add, gles=None):
     selected = [e for e in entries if e.filename.split("/")[1] == abi]
     if not selected:
         if entries:
@@ -226,9 +231,19 @@ def native(z, entries, abi, add):
             row["error"] = str(exc)
             add(2, "elf", f"{name}: unreadable ELF ({exc})")
             continue
-        if name == "libflutter.so" and "libEGL.so" in libs[name][0]:
-            level, message = flutter_renderer(tables["symbols"][abi], abi)
-            add(level, "flutter", message)
+        flutter = name == "libflutter.so" and "libEGL.so" in libs[name][0]
+        if flutter and flutter_software_enabled(tables["symbols"][abi], abi):
+            add(1, "flutter", "Experimental Flutter software rendering needs a release engine with the Impeller opt-out.")
+        elif "eglInitialize" not in tables["symbols"][abi]:
+            if flutter:
+                add(2, "flutter", "The loader refuses Flutter's native EGL renderer here.")
+        elif flutter or any(re.match("egl[A-Z]", s) for s in libs[name][1]):
+            who = "Flutter's engine" if flutter else name
+            if gles:
+                add(0, "gles", f"{who} draws with OpenGL ES. This Mac has the library for it (ANGLE), in {gles}.")
+            else:
+                add(2 if flutter else 1, "gles", f"{who} draws with OpenGL ES, and this Mac has no library for it (ANGLE)"
+                    f"{', so the app does not start' if flutter else ''}. To get it, run: apksim gles install")
     missing = so.missing(libs, set(tables["symbols"][abi]))
     for row in rows:
         if "error" in row:
@@ -238,6 +253,10 @@ def native(z, entries, abi, add):
         if deps:
             add(2, "dependencies", f"{name} cannot load without {', '.join(deps)} for {abi}. Check the ABI split.")
         row["missingImports"] = symbols = missing.get(name, [])
+        vulkan = [s for s in symbols if re.match("vk[A-Z]", s)]
+        if vulkan:
+            add(1, "vulkan", f"{name} uses Vulkan, which apksim does not have: apps that fall back to OpenGL ES or the CPU run, Vulkan-only ones do not.")
+            symbols = [s for s in symbols if s not in vulkan]
         if symbols:
             add(1, "imports", f"{name}: calls to {len(symbols)} unresolved imports may fail, including {', '.join(symbols[:4])}.")
     conflicts = [row["name"] for row in rows if row.get("sharedCodeData16k")]
@@ -410,7 +429,8 @@ def scan(path, abi=ABI):
                     surfaces.add(key)
         libraries = [e for e in files if re.fullmatch(r"lib/[^/]+/[^/]+\.so", e.filename)]
         abis = sorted({e.filename.split("/")[1] for e in libraries})
-        rows = native(z, libraries, abi, add)
+        gles = gles_dir() if sys.platform == "darwin" else None
+        rows = native(z, libraries, abi, add, gles)
         if any("libsqliteJni.so" == row["name"] for row in rows):
             surfaces.add("bundled-sqlite")
         if any(row["name"].startswith("libcronet") for row in rows):
@@ -429,7 +449,7 @@ def scan(path, abi=ABI):
             add(1, "framework", f"{len(defaults)} framework native references return defaults, including {sorted(defaults)[0]}.")
         findings.sort(key=lambda f: (-LEVELS.index(f["status"]), f["check"]))
         return dict(package=info["package"], minSdk=minimum, targetSdk=info["targetSdk"], dexFiles=len(dex),
-                    hostOS=sys.platform, hostAbi=abi, abis=abis, libraries=rows, frameworkDefaults=sorted(defaults), findings=findings)
+                    hostOS=sys.platform, hostAbi=abi, glesLibrary=gles, abis=abis, libraries=rows, frameworkDefaults=sorted(defaults), findings=findings)
 
 
 def printable(value):

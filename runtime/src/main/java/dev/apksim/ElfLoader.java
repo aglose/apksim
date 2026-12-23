@@ -220,7 +220,8 @@ final class ElfLoader {
    * For the exit line after a crash with {@code t}: why the library it names did not load, or null when it names none, or
    * says so itself. A loader helper (ReLinker, SoLoader) catches the UnsatisfiedLinkError with the reason and
    * throws its own exception later, which guesses at another: Flutter's "Could not find 'libflutter.so'. Looked for:
-   * [armeabi-v7a]" stood last in the log of an app that only lacked a GLES library.
+   * [armeabi-v7a]" stood last in the log of an app that only lacked a GLES library. For that one the reason is said again
+   * whatever {@code t} says, as it is what to do about it.
    */
   static String refusal(Throwable t) {
     String[] last = refused;
@@ -231,10 +232,19 @@ final class ElfLoader {
     for (Throwable x = t; x != null && depth++ < 20; x = x.getCause()) {
       String m = x.getMessage();
       if (m == null) continue;
-      if (m.contains(why)) return null;
+      if (m.contains(why) && !why.contains(GLES)) return null;
       about |= m.contains(name);
     }
     return !about ? null : why.contains(name) ? why : name + ": " + why;
+  }
+
+  /** native/elfloader.c's words where a library needs the OpenGL ES library that this Mac lacks or cannot load. */
+  private static final String GLES = " draws with OpenGL ES";
+
+  /** Whether the crash with {@code t} is an app's that found no OpenGL ES library: what is missing is on this Mac, not in apksim. */
+  static boolean lacksGles(Throwable t) {
+    String why = refusal(t);
+    return why != null && why.contains(GLES);
   }
 
   private static String id(ClassLoader l) {

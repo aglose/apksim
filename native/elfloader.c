@@ -1322,11 +1322,11 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
     // then crashes in libflutter (#845). Refuse only the engine that needs native EGL: merely packaging Flutter or
     // using Java's EGL is harmless. The opt-in FlutterJNI software path uses the existing CPU window locks.
     if (!strcmp(base_name, "libflutter.so") && !strcmp(dep, "libEGL.so") && !flutter_software_enabled() && !nativegl_load()) {
-      snprintf(err, errlen, APK_ENTRY " needs native EGL (eglGetDisplay, eglInitialize) for Flutter rendering, "
+      snprintf(err, errlen, APK_ENTRY
 #if defined(__APPLE__) && defined(__aarch64__)
-               "but %s", base_name, nativegl_problem());
+               " draws with OpenGL ES%s", base_name, nativegl_problem());
 #else
-               "which apksim does not support here. --gles on provides Java offscreen rendering only", base_name);
+               " needs native EGL (eglGetDisplay, eglInitialize) for Flutter rendering, which apksim does not support here. --gles on provides Java offscreen rendering only", base_name);
 #endif
       // ReLinker catches UnsatisfiedLinkError and can replace it with a misleading missing-library message.
       fprintf(stderr, "[apksim] %s\n", err);
@@ -1388,8 +1388,17 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
       snprintf(refused, sizeof refused, "; the host has %d of them but not as Android's (%s): --jvm -Dapksim.nativeFallthrough=true binds those, for one release",
                m->refused_count, m->refused_names);
     }
-    int gl = 0;
-    for (int i = 0; i < m->missing_count; i++) gl |= is_gl(m->missing_seen[i]) && !nativegl_available();
+    int gl = 0, egl = 0;
+    for (int i = 0; i < m->missing_count; i++) {
+      gl |= is_gl(m->missing_seen[i]) && !nativegl_available();
+      egl |= is_egl(m->missing_seen[i]) && !nativegl_available();
+    }
+#if defined(__APPLE__) && defined(__aarch64__)
+    if (gl || egl) fprintf(stderr, "[apksim] " APK_ENTRY " draws with OpenGL ES%s\n", base_name, nativegl_problem());
+    gl = 0;  // Java's EGL would have the same library
+#else
+    (void)egl;
+#endif
     fprintf(stderr, "[apksim] " APK_ENTRY ": %d import%s no implementation: %s%s%s%s\n", base_name, m->missing_count,
             m->missing_count == 1 ? " has" : "s have", m->missing_names, m->missing_cut ? " (list cut)" : "",
             gl ? " (the gl* ones work in a context made current from Java, with --gles on or in a test run)" : "", refused);

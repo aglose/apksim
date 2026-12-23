@@ -524,7 +524,7 @@ JNIEXPORT jlong JNICALL Java_dev_apksim_ElfLoader_nativeLoad(JNIEnv *env, jclass
   elf_set_search_dir(dir);
   (*env)->ReleaseStringUTFChars(env, jdir, dir);
   const char *path = (*env)->GetStringUTFChars(env, jpath, NULL);
-  char err[512] = "";
+  char err[2000] = "";  // nativegl_problem may name a folder
   Module *m = space ? elf_load_for((uint64_t)space, path, err, sizeof err) : elf_load(path, err, sizeof err);
   (*env)->ReleaseStringUTFChars(env, jpath, path);
   if (!m) {

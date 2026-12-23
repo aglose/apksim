@@ -111,6 +111,50 @@ def gl_checks(lib, call, check):
     gl_checks.keep = functions, get_proc
 
 
+def epoll_copies(lib, check):
+    """A Rust reactor can register via one descriptor and wait on another."""
+    def fn(name, *args):
+        return C.CFUNCTYPE(C.c_int, *args)(lib.bionic_lookup(name.encode()))
+
+    num, ptr = C.c_int, C.c_void_p
+    create = fn("epoll_create1", num)
+    ctl = fn("epoll_ctl", num, num, num, ptr)
+    wait = fn("epoll_wait", num, ptr, num, num)
+    close = fn("close", num)
+    fcntl = fn("fcntl", num, num, C.c_long)
+    errno = C.CFUNCTYPE(C.POINTER(num))(lib.bionic_lookup(b"__errno"))()
+    rd, wr = os.pipe()
+    live = {rd, wr}
+
+    def keep(fd):
+        if fd < 0:
+            raise RuntimeError(f"epoll fixture descriptor failed: errno {errno[0]}")
+        live.add(fd)
+        return fd
+
+    try:
+        ep = keep(create(0))
+        copy = keep(fcntl(ep, 1030, 3))  # Android F_DUPFD_CLOEXEC
+        other = keep(fn("dup", num)(copy))
+        target = keep(create(0))
+        event = (C.c_uint64 * 2)(1, 123)  # arm64 EPOLLIN, padding, data
+        check("cloned epoll is close-on-exec", fcntl(copy, 1, 0) & 1, 1)
+        check("register on cloned epoll", ctl(copy, 1, rd, event), 0)
+        check("dup2 replaces another epoll", fn("dup2", num, num)(other, target), target)
+        for op, label in ((1, "ADD"), (2, "DEL"), (3, "MOD")):
+            result = ctl(ep, op, target, None if op == 2 else event)
+            check(f"epoll {label} rejects a copy of itself", (result, errno[0]), (-1, 22))
+        os.write(wr, b"x")
+        for fd in (ep, copy, other, target):
+            out = (C.c_uint64 * 2)()
+            check("shared registrations survive close", (wait(fd, out, 1, 100), out[1]), (1, 123))
+            check("close epoll descriptor", close(fd), 0)
+            live.remove(fd)
+    finally:
+        for fd in live:
+            close(fd)
+
+
 def checks(path):
     lib = C.CDLL(path)
     lib.missing_stub.restype = lib.bionic_lookup.restype = C.c_void_p
@@ -219,6 +263,8 @@ def checks(path):
     status = os.waitpid(child, 0)[1]
     check("tgkill with SIGABRT", os.WTERMSIG(status), 0 if sys.platform == "darwin" else signal.SIGABRT)
 
+    if sys.platform == "darwin":
+        epoll_copies(lib, check)
     gl_checks(lib, call, check)
 
     # A slot per name, not per library that imports it, and stubs for every name past them.
