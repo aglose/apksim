@@ -48,7 +48,10 @@ def launch(name, *args):
                            env=dict(os.environ, APKSIM_STANDBY="0"))
         code, output = r.returncode, r.stdout
     except subprocess.TimeoutExpired as e:
-        code, output = 124, (e.stdout or "") + "\n[timed out]\n"
+        out = e.stdout or ""
+        if isinstance(out, bytes):
+            out = out.decode(errors="replace")
+        code, output = 124, out + "\n[timed out]\n"
     (OUT / (name + ".log")).write_text(output)
     return code, output.splitlines()
 
