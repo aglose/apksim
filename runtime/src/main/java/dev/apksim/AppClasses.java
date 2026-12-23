@@ -101,6 +101,11 @@ final class AppClasses {
   private final String root;
   /** Classes of the APK this one is tested against (a test APK calls the app's classes), or null. */
   private final AppClasses target;
+  /**
+   * Whether these classes are a test process's (an {@code --instrument} run, or {@link ApkAot}'s cache for a pair of
+   * APKs, which such a process loads): they keep Kotlin's metadata ({@link #shouldStripKotlinMetadata}).
+   */
+  private final boolean forTests;
   private final String hintName;
   private final CountDownLatch ready = new CountDownLatch(1);
   private volatile IOException initError;
@@ -132,6 +137,12 @@ final class AppClasses {
   private final ThreadLocal<DexFile[]> threadViews = new ThreadLocal<>();
 
   private AppClasses(Path apk, String root, AppClasses target, String hintName, boolean async) throws IOException {
+    this(apk, root, target, hintName, async, target != null || System.getProperty("apksim.instrument") != null);
+  }
+
+  private AppClasses(Path apk, String root, AppClasses target, String hintName, boolean async, boolean forTests)
+      throws IOException {
+    this.forTests = forTests;
     this.apkPath = apk;
     List<Path> all = new ArrayList<>();
     all.add(apk);
@@ -161,6 +172,7 @@ final class AppClasses {
     this.apks = List.of();
     this.root = "/isolated/";
     this.target = null;
+    this.forTests = false;  // (the app's choice decides, below)
     this.hintName = null;
     this.resolver = new java.lang.ref.WeakReference<>(resolver);
     for (ByteBuffer data : dexData) {
@@ -622,17 +634,20 @@ final class AppClasses {
   }
 
   private boolean usesKotlinReflect() {
-    if (hasClassInDexes("kotlin/reflect/jvm/internal/ReflectionFactoryImpl")
+    return hasClassInDexes("kotlin/reflect/jvm/internal/ReflectionFactoryImpl")
         || hasClassInDexes("com/squareup/moshi/kotlin/reflect/KotlinJsonAdapterFactory")
-        || hasClassInDexes("com/fasterxml/jackson/module/kotlin/KotlinModule")) {
-      return true;
-    }
-    return target != null && target.usesKotlinReflect();
+        || hasClassInDexes("com/fasterxml/jackson/module/kotlin/KotlinModule");
   }
 
+  /**
+   * Whether to leave out the classes' {@code @kotlin.Metadata} (it is read only through reflection, and is 15-20% of a
+   * Kotlin class's annotations): in a launch, when the APK brings nothing known to read it. A test process keeps it
+   * whatever the APKs bring, as a device does: its test APK reflects on the app's classes with libraries the app does
+   * not have (MockK brings kotlin-reflect and tells a suspend function by it), and a test may ask for it itself.
+   */
   private boolean shouldStripKotlinMetadata() {
     if ("false".equals(System.getProperty("apksim.stripKotlinMetadata"))) return false;
-    return !usesKotlinReflect();
+    return !forTests && !usesKotlinReflect();
   }
 
   /** Single-pass scan of the APK's ZIP central directory for all classes*.dex entries, or null for zip64. */
@@ -1504,6 +1519,14 @@ final class AppClasses {
   /** Opens the APK's DEX files and class cache offline (no URLClassPath changes, no background threads) for {@link ApkAot}. */
   static AppClasses forHints(Path apk, String hintName) throws IOException {
     return new AppClasses(apk, "/isolated/", null, hintName, false);
+  }
+
+  /**
+   * The app's classes for {@link ApkAot}'s cache for a pair of APKs: as a test process translates them (Kotlin's
+   * metadata kept), since that process loads them from the cache.
+   */
+  static AppClasses forTestHints(Path apk, String hintName) throws IOException {
+    return new AppClasses(apk, "/isolated/", null, hintName, false, true);
   }
 
   /** The same for a test APK, whose classes call {@code app}'s ({@link ApkAot}'s cache for a pair of APKs). */

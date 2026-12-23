@@ -664,10 +664,38 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   `mockito-extensions/org.mockito.plugins.MockMaker` names a maker for ART (mockito-android's, dexmaker's), whose first
   mock threw "Plugins.registry is null" here; `AppClasses` serves that resource through MockMakers. `auto` (default)
   swaps an ART maker for `mock-maker-subclass` (translated classes are JVM classes), `keep` leaves it, `subclass` or
-  `inline` force Mockito's, anything else is used as given. `inline` needs Byte Buddy's agent (`--jvm
-  -Djdk.attach.allowAttachSelf=true --jvm -XX:+EnableDynamicAgentLoading`) and mocks JDK types only: translated
-  classes have no stack map frames, which a retransformed class needs (VerifyError). Final classes cannot be mocked
-  (`MockitoTest`).
+  `inline` force Mockito's, anything else is used as given. `inline` (or `withSettings().mockMaker(MockMakers.INLINE)`
+  for one mock) mocks final classes of the APK too (`MockitoTest`), through the agent below.
+- Inline mocking (MockK, Mockito's inline maker, `ByteBuddyAgent.install()`; `JvmAgent`, `net.bytebuddy.agent.Installer`):
+  on apksim mockk-android takes MockK's JVM path (`java.vendor` has no "android"), whose `JvmMockKGateway.<clinit>` asks
+  Byte Buddy for an `Instrumentation`; that threw "Could not self-attach to current VM using external process"
+  (ExceptionInInitializerError in every test that mocked). Byte Buddy attaches from a separate `java` whose attacher
+  class it writes from the APK's: a translated class without stack map frames, which that JVM refused (VerifyError);
+  attaching in-process needs `-Djdk.attach.allowAttachSelf` and the `jdk.attach` module, which the Linux image's JRE
+  lacks. `ByteBuddyAgent.install()` first asks the system class loader for `net.bytebuddy.agent.Installer`; apksim.jar
+  has its own, ahead of the APK's, whose `getInstrumentation()` loads `JvmAgent` as a Java agent in the running JVM with
+  the `JVMTI.agent_load` diagnostic command (the platform MBean server; no socket, signal or attach module), the first
+  time a test asks: ~40-95 ms, once per process, nothing for processes that never mock. Test runs get
+  `-XX:+EnableDynamicAgentLoading` (the launcher), so the JDK prints no warning. The agent is loaded twice: Byte Buddy
+  gets the first Instrumentation, and the second's only transformer (`JvmAgent.Frames`) computes the stack map frames
+  of every retransformed class, after every other transformer (the JVM calls retransforming agents in the order they
+  were loaded). The JVM verifies a redefined class whatever `-XX:-BytecodeVerificationRemote` says, the boot loader's
+  too (MockK's object mocks retransform java.lang.Object), and neither translated classes nor the advice Byte Buddy
+  inlines from the mocking library's (translated) classes have frames. The advice's writes to its parameters
+  (`returned = callable.call()`, the stubbed answer) reach the advised method only because the translator keeps
+  the parameters an advice may write in their own slots (translator-and-caches.md, "Byte Buddy advice"); before that,
+  every stub answered null, as it still does with a test APK dexed by D8 `--release`, which drops that write.
+  `MockkTest` (final class of the app, suspend function, a suspending operator called from a coroutine
+  the main thread starts, `mockkObject`, `mockkStatic`, `mockkConstructor`, `ByteBuddyAgent.install()`).
+  Checked by a trace: self-attach failing, then a VerifyError from `retransformClasses` (frames), then null answers
+  (the advice's parameter copy). Not done: a JVM started without `jdk.management` (none apksim ships) gets no agent and
+  the old error, after `[apksim] Java agent not loaded: ...`; an agent another library loads after apksim's runs after
+  the frames pass, so its classes keep no frames; a live `am instrument` through `--adb` in a running instance (not a
+  test run) loads it too but prints the JDK's dynamic-agent warning.
+- Kotlin's metadata: a test process keeps every APK's `@kotlin.Metadata`, which launches of an app without kotlin-reflect
+  leave out (translator-and-caches.md, "Kotlin's metadata"): MockK, which brings kotlin-reflect in the test APK only,
+  tells an app's suspend function by it, and failed every `coEvery` on one with a concrete argument ("no answer found",
+  the continuation matched with `eq`). `MockkTest.aSuspendFunctionOfTheAppIsStubbed`, `theAppsClassesKeepKotlinMetadata`.
 - In app code everywhere (the translator): `KeyStore.getDefaultType()` is "BKS", Android's, with Bouncy Castle added
   after the JDK's providers (`KeyStores`), and AES/GCM set up again with the same key and IV is allowed, as Android's
   provider allows it (`Ciphers`: unsafe, but what the app gets on a device); `android.net.ssl.SSLSockets` supports

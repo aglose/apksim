@@ -383,7 +383,9 @@ and backs the app's current data up first. Look at the plan with `--dry-run` bef
 
 **`--mock-maker`** values: `auto` swaps the ART makers a test APK names (mockito-android, dexmaker) for Mockito's
 subclass maker. `keep` leaves the APK's. `subclass` and `inline` force `mock-maker-subclass` and
-`mock-maker-inline`; `inline` needs Byte Buddy's agent and mocks JDK types only, not the APK's translated classes.
+`mock-maker-inline`; `inline` mocks the APK's final classes too, through Byte Buddy's agent, which apksim loads in the
+test process at the first such mock (a Byte Buddy older than the JVM also needs
+`--jvm -Dnet.bytebuddy.experimental=true`). `auto` maps dexmaker's inline maker to the subclass maker as well.
 Any other value is used as given.
 
 ### Screenshot test options

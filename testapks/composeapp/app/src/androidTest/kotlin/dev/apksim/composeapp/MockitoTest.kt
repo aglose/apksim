@@ -1,10 +1,14 @@
 package dev.apksim.composeapp
 
+import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.MockMakers
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.withSettings
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 
@@ -25,6 +29,20 @@ class MockitoTest {
     `when`(greeter.greet("test")).thenReturn("stubbed")
     assertEquals("stubbed", greeter.greet("test"))
     verify(greeter).greet("test")
+  }
+
+  /**
+   * Mockito's inline mock maker for one mock, on a final class of the app: it retransforms the class through Byte
+   * Buddy's agent (apksim's in-process one, JvmAgent). On ART that maker is the JVM's and fails, so apksim only.
+   */
+  @Test
+  fun aFinalClassIsMockedInline() {
+    assumeTrue("Mockito's inline maker is the JVM's", Build.FINGERPRINT == "robolectric")
+    val place = mock(Place::class.java, withSettings().mockMaker(MockMakers.INLINE))
+    `when`(place.name).thenReturn("inline")
+    assertEquals("inline", place.name)
+    verify(place).name
+    assertEquals("Item 2", Place(2).name)
   }
 
   @Test

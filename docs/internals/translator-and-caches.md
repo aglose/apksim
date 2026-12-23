@@ -252,6 +252,44 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   from the frame itself and idle callbacks already use Android uptime. To check the full path, use the
   [Expo example in #1055](https://github.com/aglose/apksim/issues/1055) and verify the rendered text contains
   `setTimeout-0`, `setTimeout-200`, `setTimeout-3000` and `requestAnimationFrame` after the first frame.
+- **Byte Buddy advice** (`MethodTranslator.parametersInPlace`, `ClassTranslator.isAdvice`): a method annotated
+  `@Advice.OnMethodEnter` or `@Advice.OnMethodExit` (any package ending in `/asm/Advice`, so relocated copies too) keeps
+  a parameter it may write in its argument slot, with or without debug info. Byte Buddy
+  inlines advice code into the advised method and maps the advice's parameter slots onto that method's, so MockK's and
+  Mockito's exit advice set the mocked call's answer with `returned = callable.call()`. Other methods' written
+  parameters get a copy at entry (`copyParams`), and the write went to the copy: every inline mock answered null
+  (instrumentation-tests.md, "Inline mocking"). The parameters it may write (`ClassTranslator.writableParams`) are those
+  Byte Buddy takes a write to: `@Advice.Local`, and an `@Advice` annotation with `readOnly = false` (`Return`,
+  `Argument`, `This`, `Enter`, `Exit`, `Thrown`, `FieldValue`, `AllArguments`; the default is true). MockK's and
+  Mockito's answers go to `@Advice.Return(readOnly = false)`. The others keep the copy: D8 `--release` reuses a dead
+  parameter's register, and Mockito's `MockMethodAdvice.enter` got its dispatcher stored in the slot of the
+  `@Identifier String` constant ("Cannot write to constant value", so no inline mock was made). A register D8 also uses
+  for a value of another kind or width keeps its copy even when the parameter is writable, or Byte Buddy would write
+  that value into the advised method's argument; one of the same kind cannot be told from a write and is stored in
+  place (none in MockK 1.14.11 or Mockito 5.11.0). Fixture: `testapks/translator-fixture/advice.dex` (`advice/`:
+  `Checks` built with `javac -g` and D8 `--debug` as a library jar is, `Reuse` with D8 `--release`), in which
+  `TranslatorCheck.adviceParameters` finds a writable parameter copied at entry (7 without any of this) and a store to
+  a read-only parameter's slot (4 with every parameter kept in place). Not done: D8 `--release` removes the exit advice's
+  `returned = callable.call()` itself, as nothing reads the parameter after it, so with a test APK dexed that way an
+  inline mock is made but its stubs answer null, whatever the translator does. `translate-all.java`: the test app and a
+  large app (96,916 classes) identical; in test APKs
+  only the advice classes (MockK's three, Mockito's `MockMethodAdvice` and two nested ones).
+- **Kotlin's metadata** (`AppClasses.shouldStripKotlinMetadata`, `ClassTranslator`'s `stripKotlinMetadata`): a launch
+  leaves out `@kotlin.Metadata` (15-20% of a Kotlin class's annotations, read only through reflection) unless the APK
+  brings kotlin-reflect, Moshi's `KotlinJsonAdapterFactory` or Jackson's `KotlinModule`; `-Dapksim.stripKotlinMetadata=false`
+  keeps it. Classes translated without it are cached apart (`ClassCache.open`'s `-nokm` suffix), and DEX files the
+  app loads at run time follow the app's choice. A test process (`--instrument`, and `ApkAot`'s cache for a pair of
+  APKs, `AppClasses.forTestHints`, whose classes such a process loads) keeps it for every APK whatever they bring, as a
+  device does: the decision used to look at the app APK (and a test APK's target) only, so when only the test APK had
+  kotlin-reflect (MockK brings it), MockK read an app's suspend function as a Java method ending in an ordinary
+  argument, matched the continuation with `eq` and found no answer (`MockKException: no answer found ... eq(continuation
+  {})`). Keeping it for test runs rather than when the test APK has kotlin-reflect covers what reads it without
+  kotlin-reflect too (Moshi's `ClassJsonAdapter` refuses a class with it, a test may ask for it). A test run of an app
+  without kotlin-reflect now uses the cache without the suffix, not the launches'. `MockkTest.aSuspendFunctionOfTheAppIsStubbed`
+  and `theAppsClassesKeepKotlinMetadata` (the app's `Greeter`): both failed before, pass now and on an API 36
+  emulator, and pass on the pair's startup cache (`APKSIM_TEST_AOT=1`), whose app classes carry the annotation where
+  the launch cache's do not. Not done: a launch still leaves it out for a library outside the list that reads it without kotlin-reflect
+  (Moshi's reflective adapter, kotlinx-metadata-jvm).
 - **Super calls to an interface's default**: HotSpot takes an `invokespecial` of an interface method only through a
   direct superinterface of the caller; ART's invoke-super naming an interface runs that interface's default
   (`FindVirtualMethodForInterfaceSuper` on the named interface) whatever the path to it. R8 leaves calls naming an

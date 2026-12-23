@@ -308,3 +308,17 @@ cp "$OUT/monitors/d8/classes.dex" "$HERE/monitors-d8-debug.dex"
 java -cp "$BT/lib/d8.jar" com.android.tools.r8.R8 --release --min-api 26 --lib "$ANDROID_JAR" \
   --pg-conf "$OUT/monitors/rules.pro" --output "$OUT/monitors/r8" "$OUT/monitors/in.jar"
 cp "$OUT/monitors/r8/classes.dex" "$HERE/monitors-r8.dex"
+# Byte Buddy advice methods that write their parameters (advice/fixture/Checks.java), dexed by D8 as a debug test APK's
+# libraries are (MockK's agent, Mockito's inline maker). With local variables (-g), as a library jar has them: D8 then
+# keeps a write to a parameter that is not read again. Reuse.java is dexed with --release, as a minified or release test
+# APK's libraries are: D8 then reuses a dead parameter's register. The last D8 merges the two, their code unchanged.
+mkdir -p "$OUT/advice/classes" "$OUT/advice/debug" "$OUT/advice/release" "$OUT/advice/dex"
+javac --release 11 -nowarn -g -d "$OUT/advice/classes" $(find "$HERE/advice" -name "*.java")
+java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --debug --min-api 26 --lib "$ANDROID_JAR" \
+  --classpath "$OUT/advice/classes" --output "$OUT/advice/debug" \
+  $(find "$OUT/advice/classes" -name "*.class" -not -name "Reuse*")
+java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 26 --lib "$ANDROID_JAR" \
+  --classpath "$OUT/advice/classes" --output "$OUT/advice/release" $(find "$OUT/advice/classes" -name "Reuse*.class")
+java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --debug --min-api 26 --lib "$ANDROID_JAR" \
+  --output "$OUT/advice/dex" "$OUT/advice/debug/classes.dex" "$OUT/advice/release/classes.dex"
+cp "$OUT/advice/dex/classes.dex" "$HERE/advice.dex"

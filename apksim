@@ -1691,6 +1691,9 @@ else
   done
   set +f
   if [[ -n "$JVM_EXIT" ]]; then EXTRA+=("-Dapksim.quickExit=false"); fi
+  # Inline mocking (MockK, Mockito's inline maker) loads apksim's Java agent in the running JVM (JvmAgent): without
+  # this the JVM warns about a dynamically loaded agent on stderr. It changes nothing else (the startup cache still maps).
+  EXTRA=(-XX:+EnableDynamicAgentLoading "${EXTRA[@]+"${EXTRA[@]}"}")
 fi
 exec "${SANDBOX[@]+"${SANDBOX[@]}"}" "${ENVP[@]+"${ENVP[@]}"}" "$JAVA" "${NOCORE[@]+"${NOCORE[@]}"}" "${CRASHREPORT[@]+"${CRASHREPORT[@]}"}" \
   -XX:+UnlockDiagnosticVMOptions -XX:+UseSerialGC -XX:+UseCompressedOops "${HEAP_FLAGS[@]}" -XX:-BytecodeVerificationRemote \

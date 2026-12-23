@@ -159,6 +159,22 @@ final class MethodTranslator implements Opcodes {
     chunkUnits = units;
   }
 
+  /**
+   * Byte Buddy advice (a method annotated {@code @Advice.OnMethodEnter} or {@code @Advice.OnMethodExit}): Byte Buddy
+   * inlines its code into the advised method and maps its parameter slots onto that method's, so a parameter it writes
+   * ({@code returned = callable.call()} in MockK's and Mockito's exit advice) must be stored in the parameter's own slot,
+   * not in a copy made at entry as other methods' written parameters are (the stubbed answer was lost: a mock returned
+   * null). {@code writable} says for each parameter whether Byte Buddy lets the advice write it: those live in their
+   * argument slots unless a def of another kind or width covers the register. The others keep the copy: source code
+   * cannot write them, so a def there is the compiler reusing a dead parameter's register, and Byte Buddy refuses a
+   * store to its slot ("Cannot write to constant value").
+   */
+  void parametersInPlace(boolean[] writable) {
+    writableParams = writable;
+  }
+
+  private boolean[] writableParams; // null: not an advice method
+
   /** Where an interface this method's super calls need as a direct superinterface of the class is reported. */
   void superInterfaces(java.util.function.Consumer<String> sink) {
     superInterfaceSink = sink;
@@ -1724,7 +1740,7 @@ final class MethodTranslator implements Opcodes {
 
   private void emit() {
     boolean doPeep = directPeephole && locals.isEmpty() && cov == null;
-    if (doPeep) computeParamAliases();
+    if (doPeep || writableParams != null) computeParamAliases();
     boolean[] elideStore = doPeep ? computeElideStore() : null;
     MethodVisitor origMv = mv;
     if (doPeep) {
@@ -2186,11 +2202,22 @@ final class MethodTranslator implements Opcodes {
   private void computeParamAliases() {
     if (insWords == 0 || regs == 0) return;
     boolean[] written = new boolean[regs + 1];
+    // For an advice method's written parameters (writableParams): where wide and narrow defs start, and the kinds
+    // written at each register (K_* bits; UNKNOWN_KIND where the def's kind is not known).
+    boolean[] wideDef = new boolean[regs + 1];
+    boolean[] narrowDef = new boolean[regs + 1];
+    int[] defKinds = new int[regs + 1];
     for (int i = 0; i < count; i++) {
       int dr = defReg(i);
       if (dr >= 0) {
         written[dr] = true;
-        if (defWide(i)) written[dr + 1] = true;
+        if (defWide(i)) {
+          written[dr + 1] = true;
+          wideDef[dr] = true;
+        } else {
+          narrowDef[dr] = true;
+        }
+        if (writableParams != null) defKinds[dr] |= defNode != null && defNode[i] >= 0 ? resolved(defNode[i]) : UNKNOWN_KIND;
       }
     }
     int[] alias = new int[regs];
@@ -2206,12 +2233,15 @@ final class MethodTranslator implements Opcodes {
       in++;
       r++;
     }
+    int n = 0;
     for (String p : params) {
+      boolean writable = writableParams != null && writableParams[n++];
       int k = kindOf(p);
       boolean w = wideParam(p);
       int held = blockState[0] != null && blockState[0][r] >= 0 ? resolved(blockState[0][r]) : k;
       boolean needsConvert = held != k && held != K_OBJ && k != K_OBJ;
-      if (!needsConvert && !written[r] && (!w || !written[r + 1])) {
+      boolean unwritten = !written[r] && (!w || !written[r + 1]);
+      if (!needsConvert && (unwritten || writable && inPlace(r, w, k, wideDef, narrowDef, defKinds))) {
         alias[r] = in;
         any = true;
       }
@@ -2219,6 +2249,19 @@ final class MethodTranslator implements Opcodes {
       r += w ? 2 : 1;
     }
     if (any) paramAlias = alias;
+  }
+
+  private static final int UNKNOWN_KIND = 32;
+
+  /**
+   * Whether the register of a parameter the advice may write can live in the parameter's own slot: every def there is
+   * of the parameter's width and kind. D8 reuses a dead parameter's register for other values (an Object parameter's
+   * for a long, an int's for a String): those stay in a local of their own, or Byte Buddy would write them into the
+   * advised method's argument. A reuse for a value of the same kind cannot be told from a write, and is stored in place.
+   */
+  private static boolean inPlace(int r, boolean w, int kind, boolean[] wideDef, boolean[] narrowDef, int[] defKinds) {
+    if (r > 0 && wideDef[r - 1] || (defKinds[r] & ~kind) != 0) return false;
+    return w ? !narrowDef[r] && !narrowDef[r + 1] && !wideDef[r + 1] && defKinds[r + 1] == 0 : !wideDef[r];
   }
 
   private boolean[] computeElideStore() {
