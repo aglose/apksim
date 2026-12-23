@@ -259,7 +259,7 @@ way to swap (a library's own `eglSwapBuffers`) can end there too. Windows native
   `aPictureBeingReadIsNotDrawnInto`).
 - An encoder's Surface (MediaCodec's, MediaRecorder's) has its frames read the same way, opaque and with the time `eglPresentationTimeANDROID` gave
   (media.md "Encoders"). Its swaps wait for the encoder, not for the display.
-- Not done: frames for an ImageReader's surface, or a SurfaceTexture read with `updateTexImage` (issue 1146);
+- Not done: frames that Java's EGL draws into an ImageReader's Surface, or that of a SurfaceTexture read with `updateTexImage` (issue 1146; native EGL's arrive, and so do a Canvas's and a decoder's);
   surfaces of a `TextureView.setSurfaceTexture`; EGL calls of an APK's own libraries on Linux (the plan below).
 
 ### Visible GLES and native EGL plan

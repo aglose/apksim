@@ -52,7 +52,7 @@ fake camera): an app's ImageReader, or a SurfaceTexture, shown by a view (`Video
   device (with another the framework logs a warning at every post), so the `nativeRelease` that ends `unlockCanvasAndPost` is told from the Surface's (`POSTED`).
 - *Checks*: `SurfaceProducerTest` (every producer into a reader and a SurfaceTexture), `SurfaceCanvasTest`, `CameraTest`, and `scripts/native-gl-check.py` for
   the holder's canvases, as a test run has Robolectric's holder.
-- *Not done*: a producer never waits for a free buffer; `ImageWriter`; YUV `HardwareBuffer`s; a hardware Bitmap is an immutable ARGB_8888 one.
+- *Not done*: a producer never waits for a free buffer (an encoder's Surface excepted: "Encoders", *Room*); `ImageWriter`; YUV `HardwareBuffer`s; a hardware Bitmap is an immutable ARGB_8888 one.
 
 A software producer can lock the Surface of a registered texture. `ShadowSimSurface` uses the buffer
 size or the view size, widens the dirty region to the full frame and publishes on unlock through `VideoSurfaces`.
@@ -143,7 +143,7 @@ a SurfaceTexture's Surface with no view, of the encoder's size. Every producer e
   refuses it with a line that names the option.
 - Not done: `eglSwapBuffers` still succeeds on the Surface of a released encoder, where a device gives EGL_BAD_SURFACE; `repeat-previous-frame-after`, `max-fps-to-encoder`, `capture-rate`, `time-offset-us`, a suspension from a given time
   (`drop-start-time-us`). An app that passes its source through OpenGL as an external texture (`SurfaceTexture.updateTexImage`: Media3's
-  Transformer on a video, CameraX's effects) still draws nothing, by rendering.md "Window surfaces" (issue 1146). CameraX's VideoCapture was not tried.
+  Transformer on a video, CameraX's effects) draws nothing on Linux; a Mac has those textures, for Java's GLES too (native.md "External textures"), but neither library was tried. CameraX's VideoCapture was not tried.
 
 Not done: HE-AAC, multichannel AAC and Opus encoders, and encoders of other types. `MediaCodecsTest`: tones by pitch, level and
 channel, pictures by colour after a muxer and a retriever, bit rates on noise, key frames, every listed setting opened, and an input
