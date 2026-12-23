@@ -525,6 +525,9 @@ class NativeLoaderTest {
 
   @Test fun variadicFunctionsReadTheirArguments() = assertEquals("ok", libc("variadics"))
 
+  // As many as the format has: a UUID parser's 17 (12 were passed on, and the rest was stored where the stack said).
+  @Test fun scanfStoresThroughEveryPointer() = assertEquals("ok", libc("scans"))
+
   // On Linux printf's wide conversions are glibc's, by the process's locale ("C" in the image).
   @Test fun wideTextIsUtf8InFormats() {
     assumeTrue(mac)

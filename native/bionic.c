@@ -365,19 +365,50 @@ static int s_log_write(int prio, const char *tag, const char *msg) {
   fprintf(stderr, "%s/%s: %s\n", log_level(prio), tag ? tag : "", msg ? msg : "");
   return 1;
 }
-#define MAX_SCAN 12
-int impl_sscanf(const char *s, const char *f, AVaList *v) {
-  void *p[MAX_SCAN];
-  for (int i = 0; i < MAX_SCAN; i++) p[i] = (void *)va_gr(v);
-  return sscanf(s, f, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11]);
+// How many pointers a call with the scanf format [f] has: one for each conversion but %% and %*. A Mac also takes a position
+// (%2$d), and what has none goes on after the last one given: the highest, and one for each without a position, is enough.
+// -1 for a position past 99.
+static int scan_pointers(const char *f) {
+  int n = 0, most = 0;
+  while ((f = strchr(f, '%'))) {
+    int number = 0, position = 0, skipped = 0;
+    for (f++; *f && strchr("0123456789$*'hlLqjtzm", *f); f++) {
+      if (*f >= '0' && *f <= '9') number = number > 99 ? number : number * 10 + *f - '0';
+      else if (*f == '$') position = number, number = 0;
+      else if (*f == '*') skipped = 1;
+    }
+    if (!*f) break;
+    if (*f == '[') {  // up to its ], which as the first of the set is one of it
+      f += f[1] == '^' ? 2 : 1;
+      if (*f) f = strchr(f + 1, ']');
+      if (!f || !*f) f = "";
+    } else if (*f == '%') {
+      skipped = 1;
+    }
+    if (position > 99) return -1;
+    if (position > most) most = position;
+    if (!skipped && !position) n++;
+    if (*f) f++;
+  }
+  return most ? most + n : n;
 }
+/** Scans [s], or [in], over an AAPCS argument list: Apple's va_list is the address of the arguments, 8 bytes each. */
+static int a_scan(const char *s, FILE *in, const char *f, AVaList *v) {
+  int n = scan_pointers(f);
+  void *few[32], **p = n > 32 ? malloc((size_t)n * sizeof *p) : few;
+  if (n < 0 || !p) {
+    bionic_set_errno(n < 0 ? EINVAL : ENOMEM);
+    return EOF;
+  }
+  for (int i = 0; i < n; i++) p[i] = (void *)va_gr(v);
+  int r = in ? vfscanf(in, f, (va_list)(void *)p) : vsscanf(s, f, (va_list)(void *)p);
+  if (p != few) free(p);
+  return r;
+}
+int impl_sscanf(const char *s, const char *f, AVaList *v) { return a_scan(s, NULL, f, v); }
 THUNK(sscanf_thunk, 2, impl_sscanf)
 int s_vsscanf(const char *s, const char *f, AVaList *v) { AVaList c = *v; return impl_sscanf(s, f, &c); }
-int impl_fscanf(FILE *in, const char *f, AVaList *v) {
-  void *p[MAX_SCAN];
-  for (int i = 0; i < MAX_SCAN; i++) p[i] = (void *)va_gr(v);
-  return fscanf(bionic_file(in), f, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11]);
-}
+int impl_fscanf(FILE *in, const char *f, AVaList *v) { return a_scan(NULL, bionic_file(in), f, v); }
 THUNK(fscanf_thunk, 2, impl_fscanf)
 // Android's syslog goes to the log; here to stderr, like __android_log_print. libSystem's would read the arguments
 // the Apple way and crash (libwebrtc logs through it).
