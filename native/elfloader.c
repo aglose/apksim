@@ -1438,15 +1438,11 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
       gl |= is_gl(m->missing_seen[i]) && !nativegl_available();
       egl |= is_egl(m->missing_seen[i]) && !nativegl_available();
     }
-#if defined(__APPLE__) && defined(__aarch64__)
+    // (Java's EGL would have the same library.)
     if (gl || egl) fprintf(stderr, "[apksim] " APK_ENTRY " draws with OpenGL ES%s\n", base_name, nativegl_problem());
-    gl = 0;  // Java's EGL would have the same library
-#else
-    (void)egl;
-#endif
-    fprintf(stderr, "[apksim] " APK_ENTRY ": %d import%s no implementation: %s%s%s%s\n", base_name, m->missing_count,
+    fprintf(stderr, "[apksim] " APK_ENTRY ": %d import%s no implementation: %s%s%s\n", base_name, m->missing_count,
             m->missing_count == 1 ? " has" : "s have", m->missing_names, m->missing_cut ? " (list cut)" : "",
-            gl ? " (the gl* ones work in a context made current from Java, with --gles on or in a test run)" : "", refused);
+            refused);
     crash_note_missing(m, base_name);
   }
   crash_notes_install();

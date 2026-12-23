@@ -63,8 +63,8 @@ It shows where the library comes from (Google's Android emulator package, of whi
   downloaded one.
 
 apksim takes the first of these that has the library: the folder in `APKSIM_GLES_DIR`, the one from `apksim gles install`, then the
-emulator's in the Android SDK (`ANDROID_HOME`, `ANDROID_SDK_ROOT` or `~/Library/Android/sdk`). The Linux image draws offscreen OpenGL ES with Mesa and
-[does not run Flutter apps](limitations.md).
+emulator's in the Android SDK (`ANDROID_HOME`, `ANDROID_SDK_ROOT` or `~/Library/Android/sdk`). The Linux image has a library of its own
+(Mesa, which draws on the CPU): Flutter apps run there without this step, as [an early version](limitations.md).
 
 ## What gets installed
 
