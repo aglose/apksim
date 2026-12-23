@@ -599,9 +599,7 @@ jobs:
   flutter-apk:
     needs: [changes, build, linux-smoke]
     if: ${{ !cancelled() && needs.build.result == 'success' && needs.changes.outputs.code != 'false' && needs.changes.outputs.flutter != 'false' && (github.event_name != 'pull_request' || needs.linux-smoke.result == 'success') }}
-    concurrency:
-      group: advisory-flutter-${{ github.event_name }}
-      queue: max
+    # No queue: every `linux-arm64` leg waits for this job, and would wait for other pull requests' turns too.
     runs-on: ubuntu-latest
     timeout-minutes: 40
     outputs:

@@ -805,7 +805,7 @@ What was changed, and what keeps it short:
 - **What is advisory waits for its turn.** After `linux-smoke` those jobs still took runners from the pull requests that
   were not done. Each kind now has a queue that all pull requests share (`concurrency` with `queue: max` on the job:
   `advisory-changed-lines`, `-test-cpu-gate`, `-visual-diff`, `-mac-native`, and `-arm64-…` for each leg, the image's build in
-  `app`'s, and `-flutter`, its APKs' build and its leg), so they hold 9 of the 20 places at most. A job in a queue holds none, and none is dropped (up to 100 wait).
+  `app`'s, and `-flutter`), so they hold 9 of the 20 places at most; `flutter-apk`, seconds long, has no queue ("Flutter in CI"). A job in a queue holds none, and none is dropped (up to 100 wait).
   Replayed (below), the small ones were done 3 minutes after the pull request's green in the median and within 11 in 9 of 10,
   the arm64 legs after 14 and 66 minutes (without queues 11 and 24): **wait for them, or look at `main`'s, after a change they are the
   only check of.** Two arm64 queues in place of four made that 34 and 113, for a third of a minute of the others' time.
@@ -866,13 +866,15 @@ with no limit it would be under 7, which is `changes`, `build` and one leg.
   the APK's libraries are other ones there.
 
 *When*: on pull requests for `flutter` in `ci-changes.sh`: native code, the Java beside it, surfaces and GL, `Host`, text input,
-`nodes`, recordings, the fixture and what runs it (48 of `main`'s last 79 code changes on 22 December 2026 would have); on `main` for every code change. After
-`linux-smoke`, in the queue `advisory-flutter`, since neither job is required.
+`nodes`, recordings, the control commands the cases use, the fixture and what runs it (49 of `main`'s last 79 code changes on 22 December 2026 would have); on `main` for every code change. Both start after
+`linux-smoke`, since neither is required. `linux-flutter` waits in the queue `advisory-flutter`. `flutter-apk` has none: all four `linux-arm64` legs need it (a matrix cannot need a job for one leg),
+and in that queue they would wait for other pull requests' Flutter legs. A cache miss does hold them for the build.
 
-*A download that fails* (Google's storage, pub.dev, a Maven repository) is tried again after 30 and 120 s. Then `ready` is false: a warning, no failure, and
+*A download that fails* (Google's storage, pub.dev, a Maven repository, Gradle's own; the host gone, or answering 408, 429 or 5xx) is tried again after 30 and 120 s. Then `ready` is false: a warning, no failure, and
 the checks that need the APKs are left out, on arm64 as well; the next run tries again. A pull request that changes the fixture fails instead,
 as nothing else checks it. A build that fails for any other reason, a wrong checksum or an archive that is not there (404)
-among them, fails at once. `ci-flutter-apk.sh --check` (a quick check) holds these against a stand-in build.
+among them, fails at once. `ci-flutter-apk.sh --check` (a quick check) holds these against a stand-in build,
+with the words the pinned SDK's tool, pub and Gradle's wrapper had for a local server that answered 503: look at them again when the SDK's version changes.
 
 *On failure* the artifact `smoke-flutter` has the launches' logs and the pictures, `smoke-arm64-crawl` on arm64.
 
@@ -885,7 +887,7 @@ Nor was the leg run on x86_64 with two containers side by side.
 
 *Making it required*: add `linux-flutter` and `flutter-apk` to the ruleset's required checks. A skipped job counts as passed there, so a change that
 cannot reach Flutter, or a download that failed, blocks nothing. A pull request that reaches Flutter then waits for the two after `linux-smoke`, three
-minutes or so with the APKs cached (an estimate), and for its turn in the queue: take `concurrency` off both jobs, and `linux-smoke` out of `flutter-apk`'s `needs:` and `if:`, to have them beside the other legs.
+minutes or so with the APKs cached (an estimate), and for its turn in the queue: take `concurrency` off `linux-flutter`, and `linux-smoke` out of `flutter-apk`'s `needs:` and `if:`, to have them beside the other legs.
 
 ## Wear activity checks
 

@@ -14,12 +14,12 @@ if [[ "${1:-}" == --check ]]; then
   repo="$(mktemp -d)"; trap 'rm -rf "$repo"' EXIT
   mkdir -p "$repo/scripts" "$repo/$FIXTURE"
   cp "$0" "$repo/scripts/"
-  # Fails with $FAILS's Nth line at the Nth try ("STATUS MESSAGE"), and builds once there is none.
+  # Fails with $FAILS's Nth line at the Nth try ("STATUS MESSAGE", where \n ends a line), and builds once there is none.
   cat > "$repo/$FIXTURE/build.sh" <<'BUILD'
 #!/bin/bash
 cd "$(dirname "$0")/../.."; echo x >> tries
 fails="$(sed -n "$(($(wc -l < tries)))p" <<<"$FAILS")"
-[ -z "$fails" ] || { echo "${fails#* }"; exit "${fails%% *}"; }
+[ -z "$fails" ] || { printf '%b\n' "${fails#* }"; exit "${fails%% *}"; }
 [ "$1" = release ] && mkdir -p work/flutter-fixture || exit 1
 for abi in arm64-v8a x86_64; do [ "$abi" = "${WITHOUT:-}" ] || echo apk > "work/flutter-fixture/flutter-fixture-$abi-release.apk"; done
 BUILD
@@ -41,9 +41,15 @@ BUILD
   }
   gone='75 build.sh: no SDK'
   busy="1 > Could not GET 'https://repo.maven.apache.org/x.pom'. Received status code 429 from server: Too Many Requests"
+  engine='1 Failed to download https://storage.googleapis.com/flutter_infra_release/x.zip. Ensure you have network connectivity and then try again.\nException:'
+  pub='69 503 Service Unavailable trying to find package meta at https://pub.dev.'
+  wrapper='1 Exception in thread "main" java.io.IOException: Server returned HTTP response code: 503 for URL: https://services.gradle.org/distributions/x.zip'
   broken='1 lib/main.dart:1:1: Error: Expected an identifier'
   want "a build" other-pr 0 true 1 ""
   want "a repository that was busy" other-pr 0 true 3 "$gone"$'\n'"$busy"
+  want "Google's storage and pub.dev busy" other-pr 0 true 3 "$engine 503"$'\n'"$pub"
+  want "Gradle's own download busy" other-pr 0 true 2 "$wrapper"
+  want "an engine archive that is not there" other-pr 1 "" 1 "$engine 404"
   want "no SDK to be had" other-pr 0 false 3 "$gone"$'\n'"$gone"$'\n'"$gone"
   want "no SDK for the pull request that changes the fixture" fixture-pr 1 false 3 "$gone"$'\n'"$gone"$'\n'"$gone"
   want "no SDK on main, for the commit that changed the fixture" fixture 0 false 3 "$gone"$'\n'"$gone"$'\n'"$gone"
@@ -56,8 +62,12 @@ fi
 cd "$(dirname "$0")/.."
 output() { echo "$1" | tee -a "${GITHUB_OUTPUT:-/dev/null}"; }
 log="$(mktemp)"; trap 'rm -f "$log"' EXIT
-# What Gradle, Dart's pub and the Flutter tool say when a host is busy or gone (the SDK's own download: exit 75).
-gone='status code (408|429|5[0-9][0-9])|Connection (reset|refused|timed out|closed|terminated)|([Cc]onnect|[Rr]ead) timed out|SocketException|[Ss]ocket error|UnknownHostException|server unavailable|name resolution'
+# What Gradle, its wrapper, Dart's pub and the Flutter tool say when a host is busy or gone (the SDK's own download: exit 75). The
+# last three were tried against a server that answers 503 and 429.
+busy='(408|429|5[0-9][0-9])'
+gone="(status code|response code:|HTTP error|Exception:) $busy([^0-9]|\$)|$busy .*trying to find package"
+gone+='|TLS error trying to find package|Remote host (terminated|closed)|failed to respond'
+gone+='|Connection (reset|refused|timed out|closed|terminated)|([Cc]onnect|[Rr]ead) timed out|SocketException|[Ss]ocket error|UnknownHostException|server unavailable|name resolution'
 for wait in ${CI_FLUTTER_WAITS:-30 120} last; do
   rc=0
   "$FIXTURE/build.sh" release 2>&1 | tee "$log" || rc=$?

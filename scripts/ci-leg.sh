@@ -57,6 +57,10 @@ if [[ "${1:-}" == --check ]]; then
   } | sort)"
   [[ -n "$legs" && "$ci_legs" == "$legs" ]] \
     || { echo "ci-leg.sh: ci.yml runs the legs" $ci_legs "but there are" $legs >&2; missing=1; }
+  # All `linux-arm64` legs need `flutter-apk`: in `linux-flutter`'s queue it would hold them for other pull requests' turns.
+  queue() { sed -nE "/^  $1:\$/,/^    steps:\$/s/^ +group: *(.*)\$/\1/p" .github/workflows/ci.yml; }
+  [[ -n "$(queue linux-arm64)" && -z "$(queue flutter-apk)" ]] \
+    || { echo "ci-leg.sh: in ci.yml linux-arm64 must have a queue, and flutter-apk, which its legs need, none" >&2; missing=1; }
   # shellcheck disable=SC2086  # words
   [[ "$missing" == 0 ]] && echo "every part has a leg:" $parts
   exit "$missing"

@@ -304,15 +304,16 @@ An `--jvm -Xmx` of 32 GB or more still turns the cache off (31 GB keeps it).
 skips the build and the tests, and a newer push to a pull request cancels its older run): it fetches the libraries (`gradle deps`),
 compiles the runtime with JDK 24 (`scripts/build.sh` takes `JAVA_HOME` on Linux), builds the test app and the image
 (`scripts/docker-build.sh`) in its `build` job, then runs `quick-checks` (`scripts/run-quick-checks.py`) and nine
-`linux` legs side by side (`app`, `timing`, `serve`, `replay`, `crawl`, `sweep`, `suites`, `options`, `tools`), and `linux-minified` for the R8 build. `scripts/ci-leg.sh LEG` runs one: parts
-of `scripts/ci-smoke.sh` (`SMOKE_PARTS`: `app`, `minified`, `timing`, `device`, `replay`, `bisect`, `crawl`, `sweep`, `evidence`, `serve`, `share`) and of
+`linux` legs side by side (`app`, `timing`, `serve`, `replay`, `crawl`, `sweep`, `suites`, `options`, `tools`), `linux-minified` for the R8 build, and `linux-flutter` for a Flutter app, when a change can reach one. `scripts/ci-leg.sh LEG` runs one: parts
+of `scripts/ci-smoke.sh` (`SMOKE_PARTS`: `app`, `minified`, `timing`, `device`, `replay`, `bisect`, `crawl`, `sweep`, `evidence`, `serve`, `share`, `flutter`) and of
 `scripts/ci-tests.sh` (the test app's androidTest suite). The smoke test checks the first
 frame, then over the control channel switches to Trips, renames a trip (a SQLite write) and checks the list shows the
 new name, and goes on from there. Screenshots and logs are uploaded as each leg's `smoke-LEG` artifact. `build-arm64`
 and four `linux-arm64` legs (`app`, `serve-tests`, `device-replay`, `crawl`, rolled up as `linux-smoke-arm64`) run every
-smoke part with the arm64 image on `ubuntu-24.04-arm`, without the adb device check (adb is x86_64-only on Linux), plus the
+smoke part with the arm64 image on `ubuntu-24.04-arm` (`flutter` where a change can reach it), without the adb device check (adb is x86_64-only on Linux), plus the
 test app's suite; its APKs come from `build`, since Google's Android build tools are x86_64-only on Linux too. Run the
-same test locally (all parts unless `SMOKE_PARTS` names some, e.g. `SMOKE_PARTS="app serve"`):
+same test locally (all parts unless `SMOKE_PARTS` names some, e.g. `SMOKE_PARTS="app serve"`). `flutter` is skipped until
+`testapks/flutter-fixture/build.sh release` has built its APKs, which downloads the 1.5 GB Flutter SDK and needs an Android SDK with an NDK:
 
 ```bash
 scripts/docker-build.sh apksim:ci

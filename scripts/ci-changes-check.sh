@@ -39,6 +39,9 @@ want "testapks/flutter-fixture/build.sh" "code flutter"
 want "scripts/ci-flutter-apk.sh scripts/flutter-check.py" "code flutter"
 want "runtime/src/main/java/dev/apksim/Host.java" "code startup flutter"
 want "runtime/src/main/java/dev/apksim/video/ShadowSimSurface.java" "code startup loader flutter"
+# (The commands its cases use: `open`, `rotate`, `fontscale`, `clipboard`, `keyboard`; `ui tree`.)
+want "runtime/src/main/java/dev/apksim/DeviceControls.java" "code startup flutter"
+want "runtime/src/main/java/dev/apksim/Control.java" "code startup flutter"
 want "native/gpushader.m" "code startup arm64 loader"
 # The release images: how they are made, not a script more in them (docker/scripts.list), which is no document either.
 want "docker/Dockerfile" "code arm64 cpu flutter image"
@@ -60,7 +63,7 @@ want ".github/workflows/startup-gate.yml" "code startup"
 want ".github/workflows/main-commits.yml" "code"
 want "scripts/startup-gate.json" "code startup"
 exists testapks/flutter-fixture/lib/main.dart testapks/flutter-fixture/build.sh scripts/ci-flutter-apk.sh scripts/flutter-check.py native/gpushader.m \
-  runtime/src/main/java/dev/apksim/Host.java runtime/src/main/java/dev/apksim/video/ShadowSimSurface.java
+  runtime/src/main/java/dev/apksim/{Host,DeviceControls,Control,video/ShadowSimSurface}.java
 exists docker/Dockerfile docker/scripts.list docker/playground/check.py scripts/ci-load-image.sh scripts/compat-stubs.tsv native/elfloader.c \
   .github/workflows/startup-gate.yml .github/workflows/main-commits.yml scripts/shipped-scripts-check.sh .github/actions/linux-build/action.yml scripts/share-check.py scripts/startup-gate.json \
   testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/CameraLeftOpenTest.kt testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/GlesTest.kt
