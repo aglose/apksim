@@ -19,16 +19,22 @@ import android.widget.TextView
 /**
  * apksim://webview: a page from memory (loadDataWithBaseURL) in a WebView, under four lines that say what the app heard
  * of it: the clients' calls, the title and progress, what the page's script got from a @JavascriptInterface while it
- * waited, and evaluateJavascript's answer. The page is green with a colour in each corner. ?url=URL loads that instead.
+ * waited, and evaluateJavascript's answer. The page is green with a colour in each corner. ?url=URL loads that instead,
+ * ?input a long page with a button, two fields and a list that scrolls, which says in the "bridge" line what it was given.
  * Drives scripts/webview-check.py; WebViewPageTest gives [WebViewActivity] pages of its own (the extra "blank").
  */
 class WebViewActivity : Activity() {
   lateinit var web: WebView
     private set
 
+  private lateinit var bridge: TextView
+
   private inner class Bridge {
     @JavascriptInterface
     fun ask(count: Int, what: String): String = "$what $count"
+
+    @JavascriptInterface
+    fun say(what: String) = web.post { bridge.text = "bridge: $what" }
   }
 
   @SuppressLint("SetJavaScriptEnabled")
@@ -37,7 +43,7 @@ class WebViewActivity : Activity() {
     fun line(text: String) = TextView(this).apply { this.text = text; textSize = 14f; setPadding(24, 4, 24, 4) }
     val page = line("page:")
     val title = line("title:")
-    val bridge = line("bridge:")
+    bridge = line("bridge:")
     val answer = line("evaluate:")
     web = WebView(this)
     web.settings.javaScriptEnabled = true
@@ -49,7 +55,7 @@ class WebViewActivity : Activity() {
 
       override fun onPageFinished(view: WebView, url: String) {
         page.append(" finished")
-        view.evaluateJavascript("document.body ? document.body.getAttribute('data-app') : null") { bridge.text = "bridge: $it" }
+        if (intent.data?.getQueryParameter("input") == null) view.evaluateJavascript("document.body ? document.body.getAttribute('data-app') : null") { bridge.text = "bridge: $it" }
         view.evaluateJavascript("[innerWidth, innerHeight, devicePixelRatio]") { answer.text = "evaluate: $it" }
       }
 
@@ -74,7 +80,8 @@ class WebViewActivity : Activity() {
     })
     if (intent.getBooleanExtra("blank", false)) return
     val url = intent.data?.getQueryParameter("url")
-    if (url != null) web.loadUrl(url) else web.loadDataWithBaseURL(BASE, PAGE, "text/html", "utf-8", null)
+    val html = if (intent.data?.getQueryParameter("input") != null) INPUT else PAGE
+    if (url != null) web.loadUrl(url) else web.loadDataWithBaseURL(BASE, html, "text/html", "utf-8", null)
   }
 
   override fun onDestroy() {
@@ -99,6 +106,30 @@ class WebViewActivity : Activity() {
         <i style="left:0;bottom:0;background:#ffff00"></i><i style="right:0;bottom:0;background:#ff00ff"></i>
         <h1 style="margin:0;padding:60px 20px">A page in a WebView</h1>
         <script>document.body.setAttribute('data-app', app.ask(3, 'answered'));</script>
+      </body></html>
+    """.trimIndent()
+
+    /** Places in CSS pixels: the button at y 20 to 60, the field to 120, the password to 180, the list 200 to 300; 2000 high. */
+    val INPUT = """
+      <!doctype html>
+      <html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>apksim WebView input</title>
+      <style>
+        html, body { margin: 0; height: 2000px; background: linear-gradient(#ffffff, #000000); font: 16px sans-serif; }
+        body > * { position: absolute; left: 20px; width: 300px; height: 40px; box-sizing: border-box; }
+      </style></head>
+      <body>
+        <button style="top:20px" onclick="taps++; say()">tap</button><input id="text" style="top:80px"><input id="secret" type="password" style="top:140px">
+        <div id="list" style="top:200px;height:100px;overflow:auto;background:#ffcc00"><div style="height:600px">list</div></div>
+        <script>
+          let taps = 0;
+          function say() {
+            const of = id => document.getElementById(id);
+            app.say(`taps ${'$'}{taps}, text ${'$'}{of('text').value}, secret ${'$'}{of('secret').value.length}, at ${'$'}{Math.round(scrollY)}, list ${'$'}{Math.round(of('list').scrollTop)}`);
+          }
+          for (const type of ['input', 'scroll']) addEventListener(type, say, true);
+          addEventListener('keydown', e => { if (e.key === 'Tab') for (const t = Date.now(); Date.now() < t + 60;); });  // a page that takes its time
+          say();
+        </script>
       </body></html>
     """.trimIndent()
   }

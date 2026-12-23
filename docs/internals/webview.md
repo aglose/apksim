@@ -8,7 +8,8 @@ WebView work; issue 916 has the wider design). Before, `android.webkit.WebView` 
 what it was given and loaded nothing. Linux, `apksim beam` and `--jvm -Dapksim.webview=false` still have that stand-in
 (`ShadowKnownGaps$ShadowAnnouncedWebView`), which says so once.
 
-**Pages have no network, files, touches, scrolling, typing or dialogs yet,** and each of these says so when an app meets it.
+**Pages have no network, files or dialogs yet,** and each of these says so when an app meets it. Touches, scrolling and typing
+work ("Input" below, the next part of issue 916).
 Back, downloads, cookies and message ports are missing without a word ("Not done" below).
 
 ## The parts
@@ -24,6 +25,8 @@ Back, downloads, cookies and message ports are missing without a word ("Not done
   `removeJavascriptInterface` do is for the next page loaded (`JsBridge.loaded`).
 - `native/webview.m`: the WKWebViews, on the AppKit main thread. Java queues blocks there and never waits for one; WebKit's
   reports go into a queue. Neither main thread waits for the other.
+- `PageInput` (touches, the wheel, scrolling), `PageField` (keys, the input method), `PageScripts` (the two scripts every frame
+  starts with), `SelectDialog` (`<select>`): "Input" below.
 - `JsBridge`: the script a page is given for each `addJavascriptInterface` object. A call is a `prompt()` whose text starts
   with a random prefix; the page's script stands still in it until Java answers, so the method's value is returned
   directly (0.6 ms a call, measured in the probe). `prompt()` works before and during the page's first script.
@@ -47,7 +50,8 @@ a page as any other view. WebKit has no callback for "painted", so the page is l
 a change, 4 times a second for 5 s, then once a second; a picture equal to the last is dropped. While a page loads or its
 picture is not drawn yet `Host.busy()` says so (`Host.drawingElsewhere`), so `settle` and `--snapshot` wait for it.
 
-There are two bitmaps while a page changes, and the one not on screen goes after a second without a new picture.
+There are two bitmaps while a page changes, and the one not on screen goes after a second without a new picture (`EV_STILL`; a
+delayed message of the app's kept `settle` waiting a second longer after each touch).
 `pictures` counts them as they are copied, not as they are shown: counted at the swap, a picture copied just as the second
 passed was recycled and then drawn, which ended the app (`webview-check.py` part `clock`).
 
@@ -60,6 +64,57 @@ open width (HorizontalScrollView) is laid out for the display's width.
 
 A picture has at most 16384 pixels a side and 16 million in all (HWUI throws for a bitmap over 100 MB): a longer page has
 its full height in the layout and is drawn from the top as far as that, which stderr says once.
+
+## Input
+What a view gets as a MotionEvent or KeyEvent goes to the page, so control commands, the window, Espresso, UiAutomator and
+`adb shell input` all take one way. Chromium's behaviour was read from its source (GestureDetector, AwScrollOffsetManager,
+ImeAdapterImpl, ImeUtils, ContentUiEventHandler), not compared with a device.
+
+**The queue.** Java sends each thing with a token (`Mac.nativeCall`, `nativeTap`, `nativeText`, `nativeKey` and so on) and goes on.
+webview.m does one after another (`input:do:`), as WebKit has a queue for mouse events, one for keys and none for scripts.
+Each ends with a script in the page, so what the page said of its focused field is in Java before the answer is
+(`EV_INPUT`). `settle` waits for the answers and for a picture taken after the last (`EV_FRAME` with the count, `EV_SAME` when the
+picture did not change), at most 5 s after the last input: a page in an endless loop takes none on a device either.
+
+**Two scripts.** WebKit on a Mac has no `TouchEvent`, no `ontouchstart` and `maxTouchPoints` 0. `PageScripts.PAGE`, in the page's own
+world, adds them and makes a finger's pointer and touch events (`isTrusted` is false for these). `PageScripts.WATCH`, in a world
+of its own, tells Java of the focused field, `<select>` and the scroll position. Both also run in a page without JavaScript.
+
+**A tap** is the finger's events and then a real mouse event of WebKit's (`clickAt:`), which gives the page a trusted click, the
+focus, links, forms and the user's activation. The pointer events WebKit makes of that mouse are kept from the page. No click
+follows a prevented `touchstart` or `touchend`; a prevented `pointerdown` takes away the mouse events only. A tap that stops
+a fling is none. A link asks `shouldOverrideUrlLoading`. A long press asks the app first (`performLongClick`), then the page
+(`contextmenu`).
+
+**Scrolling.** Every move past the slop goes to the page first. If neither `preventDefault` nor `touch-action` keeps it, the
+innermost element that can go that way scrolls in the page, else the page, and the page's events end with `pointercancel`. The
+page's own scroll is the View's: `overScrollBy`, `onOverScrolled`, `getScrollY`, `onScrollChanged`, `canScrollVertically`, flings by
+an OverScroller on the app's clock. Java leads and numbers its orders (`apksimScrollTo`); a report of an older order is
+dropped, or a drag would jump back. `window.scrollY` is a whole number of CSS pixels, so the two can differ by less than one.
+`requestDisallowInterceptTouchEvent` is not called: Chromium calls it for selection handles and a stylus only. A parent that
+intercepts gives the page `touchcancel`, also when the page had prevented the touch.
+
+**Keys** are NSEvents given to the WKWebView, never posted to the Mac. WebKit asks an `NSTextInputContext` what a key does, which
+would pass it to the Mac's input methods and layout: `PageInputContext` stands there and does what Java said (`PageField.command`).
+WebKit sends a key the page has no use for to `NSApp` again; the hook in `keepInputIn` takes it, and it moves the
+focus or goes to `onUnhandledKeyEvent`. Back, volume and the like never go to the page. Ctrl+A, C, X, V, Z and Y are editing
+commands after the page has left the key alone.
+
+**An input method** gets an InputConnection for the focused field, with Chromium's `inputType` and action for it. Its text is
+a copy, changed at once by its own edits and by the page's when no input is on its way. A commit has `keydown` and `keyup` 229 around
+it, and "\n" is Enter. The keyboard is asked for when a field gets the focus and the page has had a touch or key, and again
+by a tap on it; it is hidden when no field has the focus. After a tap, Tab or Enter the next typed character waits for the page's
+answer (`Host.pageUnanswered`): the flight recorder else took a password's first letters for the field's before.
+
+**Nothing reaches the Mac.** Each of these was seen to happen in a probe (macOS 26.1), and is kept back for pages only:
+- The clipboard: WebKit asks for the general pasteboard by name and gets one of apksim's own, empty but during a copy or paste. A
+  copy goes to the simulated device's clipboard, and a paste comes from it. With a window that one follows the Mac's, for every app.
+  A page's own `readText` and `execCommand('paste')` are refused: WebKit would ask with a menu.
+- A focused password field turns on secure keyboard entry for the whole Mac; it is turned off again in the same call.
+- Typing hides the mouse pointer, a hover changes it.
+- `<select>` opens a menu, an unfilled form a bubble. The first is an AlertDialog of the app's, as in Chromium; the second is dropped.
+- Date, time and colour fields and `<datalist>` open pickers: switched off (`offFeatures`), so such a field takes text.
+- Spelling correction, smart quotes and text replacement change what is typed: off for this process.
 
 ## No network
 WebKit loads in helper processes that launchd starts, **outside the launcher's sandbox**: in the profile of `--no-network` a
@@ -101,8 +156,7 @@ WKWebView's public `evaluateJavaScript:` runs a script as if the user had touche
 the Mac's clipboard, headless too (`navigator.clipboard.writeText` and `execCommand('copy')` both did, in a probe with a
 pasteboard of its own), and `execCommand('paste')` did not return. Android's `evaluateJavascript` gives no such right. So
 every script goes through the private form with `forceUserGesture: NO` (`evaluate` in webview.m), and without that method
-there is no page. Nothing else gives a page a touch yet: when touches come (issue 916), the clipboard must be the simulated
-device's.
+there is no page. A tap and a key do give a page that right, and the clipboard it then writes is the simulated device's ("Input").
 
 ## What the app hears
 - `onPageStarted`, `onProgressChanged`, `onReceivedTitle`, `onPageFinished`, in WebKit's order, on the app's main thread. The
@@ -121,13 +175,19 @@ device's.
 ## Not done
 - Network addresses, `file:`, `content:`, `file:///android_asset/`, `shouldInterceptRequest`, custom headers: known gap
   `webview-network`. The next step needs them to go through apksim's own network layer, for the tap and `--no-network`.
-- Touches, scrolling, typing: `webview-input`. `alert`, `confirm`, `prompt`: `webview-dialogs`, each answered as dismissed.
+- Known gap `webview-input`: pickers for date, time, colour and files, pinch zoom, and selecting text with a long press (no handles,
+  no copy and paste menu). `alert`, `confirm`, `prompt`: `webview-dialogs`, each answered as dismissed.
 - Arguments of a `@JavascriptInterface` method are converted more kindly than Chromium is known to (`JsBridge.toJava`): `'2'`
   for an `int` is 2, where Chromium gives 0, and `undefined` for a `String` is null, where it gives `"undefined"`. That is
   from what is known of Chromium's code: compare with a device before changing it.
 - `getUrl` does not follow `history.pushState` or a move to a `#place`, and `doUpdateVisitedHistory` is not called for them.
 - A view that was never in a window but was measured and laid out has a picture too (an app that draws a receipt by
   itself), but a moment after `onPageFinished`: drawn within that call it is still empty.
+- Touch and pointer events of a finger are not trusted ones; a page that asks `isTrusted` of them sees it. A second tap is a click of
+  its own, not `dblclick`. `matchMedia('(pointer: coarse)')` and `hover` answer for a Mac's mouse.
+- A frame of another origin gets the click and the keys, not the touch events, and nothing scrolls in it by a drag.
+- The page is not in the accessibility tree: `nodes` and `tap-text` do not see its text.
+- An input method's `setSelection` does nothing in a `contenteditable`.
 - `CookieManager` and the page do not share cookies. No back list (`goBack` does nothing), no console messages, downloads,
   find, zoom, `WebMessagePort`. `androidx.webkit`'s feature queries answer as before.
 - The `android.software.webview` feature is still absent and the default user agent still Robolectric's.
@@ -138,7 +198,7 @@ device's.
 
 ## Checks and costs
 `scripts/webview-check.py` (a Mac with somebody logged in; `skipped` elsewhere, so CI does not run it), over
-`WebViewPageTest` (24 tests, only with `-e webview true`) and the test app's screen `apksim://webview`. The lines the
+`WebViewPageTest` (24 tests, only with `-e webview true`), `WebViewInputTest` (29, the same) and the test app's screen `apksim://webview`. The lines the
 stand-in and the pages say: `known-gaps-check.py`.
 
 Measured on one Mac (macOS 26.1, 2026-12-22), 822x1782:
@@ -151,4 +211,6 @@ Measured on one Mac (macOS 26.1, 2026-12-22), 822x1782:
   (not checked in a window).
   A malloc flush after the page went still changed nothing and was not kept.
 - The first page in a process takes ~0.6 s to load (probe: AppKit 0.1 s, the view 0.2 s, the load 0.3 s). `settle` answers
-  about 2.1 s after the screen was opened.
+  about 0.5 s after the screen was opened (2.1 s until the second bitmap went by `EV_STILL`).
+- Each tap, key or drag: `settle` answers in 0.2 to 0.4 s, after a fling in up to 2 s. A page with the focus in a field and one without
+  cost about 1% of a core at rest.

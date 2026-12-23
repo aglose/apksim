@@ -3,6 +3,7 @@ package dev.apksim.webview;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
@@ -11,6 +12,8 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
 import android.webkit.ValueCallback;
 import android.webkit.WebBackForwardList;
 import android.webkit.WebChromeClient;
@@ -23,7 +26,6 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.webkit.WebViewProvider;
 import dev.apksim.KnownGaps;
-import java.lang.ref.WeakReference;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -36,6 +38,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import org.json.JSONObject;
 import org.robolectric.fakes.RoboWebMessagePort;
 import org.robolectric.fakes.RoboWebSettings;
 import org.robolectric.util.ReflectionHelpers;
@@ -53,6 +56,8 @@ import org.robolectric.util.ReflectionHelpers;
  * and for what a page asks for itself in webview.m: the app hears the error a device without a network gives, and
  * {@link KnownGaps} says why in the log.
  *
+ * <p>Touches, the wheel and scrolling are {@link PageInput}'s; keys and the focused field {@link PageField}'s.
+ *
  * <p>The public methods are those of WebViewProvider, its ViewDelegate and its ScrollDelegate that do something;
  * {@link #call} answers the others.
  */
@@ -64,6 +69,9 @@ final class SimWebView {
   private final float density;
   private final WebSettings settings = new RoboWebSettings();
   final JsBridge bridge = new JsBridge();
+  final Handler handler = new Handler(Looper.getMainLooper());
+  private final PageInput input;
+  private final PageField field;
 
   private WebViewClient client;
   private WebChromeClient chrome;
@@ -107,6 +115,8 @@ final class SimWebView {
     this.webView = webView;
     this.view = view;
     this.density = webView.getResources().getDisplayMetrics().density;
+    input = new PageInput(this, webView, view, density);
+    field = new PageField(this, webView);
   }
 
   // ---------------------------------------------------------------- the provider
@@ -116,7 +126,7 @@ final class SimWebView {
   private static final WebViewProvider EMPTY = ReflectionHelpers.createDeepProxy(WebViewProvider.class);
   /** Calls an app would expect something of, which do nothing here: said once each. */
   private static final Set<String> NOT_YET = Set.of("postMessageToMainFrame", "findAllAsync", "saveWebArchive",
-      "createPrintDocumentAdapter", "capturePicture", "documentHasImages", "flingScroll", "pageUp", "pageDown", "zoomIn", "zoomOut", "zoomBy");
+      "createPrintDocumentAdapter", "capturePicture", "documentHasImages", "zoomIn", "zoomOut", "zoomBy");
   private static final Set<String> SAID = ConcurrentHashMap.newKeySet();
 
   static WebViewProvider provider(WebView webView, WebView.PrivateAccess view) {
@@ -189,8 +199,9 @@ final class SimWebView {
     readOpen();
     page = Mac.create(this, webView, Math.min(w, MAX_SIDE), drawnHeight(w, h), openWidth, openHeight, density, settings.getUserAgentString(), dark());
     if (Color.alpha(background) < 255) Mac.nativeTransparent(page.id(), true);
-    shown = false;
+    shown = focused = false;
     updateShown();
+    updateFocus();
     return page;
   }
 
@@ -200,6 +211,11 @@ final class SimWebView {
     page = null;
     again = null;
     loading = undrawn = shown = false;
+    answers.clear();
+    inputDrawn = inputDone;
+    handler.removeCallbacks(lost);
+    input.reset();
+    field.reset();
   }
 
   public void destroy() {
@@ -227,9 +243,14 @@ final class SimWebView {
     busy();
   }
 
-  /** `settle` waits for a page that loads, and for the finished page's picture when it will have one. */
+  /** `settle` waits for a page that loads or has input on its way, and for the picture of what came of it when it will have one. */
   private void busy() {
-    if (page != null) Mac.busy(page.id(), loading || undrawn && shown && webView.getWidth() > 0 && webView.getHeight() > 0);
+    if (page == null) return;
+    boolean drawn = shown && webView.getWidth() > 0 && webView.getHeight() > 0;
+    long left = !answers.isEmpty() || inputDrawn < inputDone && drawn ? sentAt + LOST_NANOS - System.nanoTime() : 0;
+    handler.removeCallbacks(lost);
+    if (left > 0) handler.postDelayed(lost, left / 1_000_000 + 1);
+    Mac.busy(page.id(), loading || undrawn && drawn ? "a WebView page is loading" : left > 0 ? "a WebView page has input" : null);
   }
 
   // ---------------------------------------------------------------- loading
@@ -470,6 +491,9 @@ final class SimWebView {
           if (n[2] == 0) dataUrl = null;  // the page went there itself
           if (dataUrl == null) url = s[0];
         }
+        input.reset();
+        field.reset();
+        view.super_scrollTo(0, 0);
         if (client != null) client.doUpdateVisitedHistory(webView, url, false);
         if (client != null) client.onPageCommitVisible(webView, s[0]);
       }
@@ -515,6 +539,29 @@ final class SimWebView {
         if (scheme(s[0]).startsWith("ws")) KnownGaps.used("webview-network", "WebSocket in a page");
         else refuse(s[0], "a page's own request", false, "GET", false, false);
       }
+      case Mac.EV_INPUT -> {
+        if (n[3] > 0) inputDone = n[3];  // the last there was: a picture taken since shows what came of it
+        java.util.function.Consumer<String> then = answers.remove(n[2]);
+        if (then != null) then.accept(s[0]);
+        if (answers.isEmpty()) field.settled();
+        busy();
+      }
+      case Mac.EV_SAME -> {
+        inputDrawn = n[2];
+        busy();
+      }
+      case Mac.EV_PAGE -> {
+        JSONObject m = json(s[0]);
+        switch (m.optString("k")) {
+          case "field" -> field.report(m, answers.isEmpty());
+          case "scroll" -> input.scrolled(m);
+          case "select" -> SelectDialog.show(webView.getContext(), m, i -> watch("window.apksimChoose?apksimChoose(" + i + "):''", r -> {}));
+          default -> {}
+        }
+      }
+      case Mac.EV_COPIED -> webView.getContext().getSystemService(android.content.ClipboardManager.class)
+          .setPrimaryClip(android.content.ClipData.newPlainText(null, s[0]));
+      case Mac.EV_TAKE_FOCUS -> moveFocus(n[2] != 0 ? View.FOCUS_LEFT : View.FOCUS_RIGHT, n[2] != 0 ? View.FOCUS_UP : View.FOCUS_DOWN);
       case Mac.EV_DIALOG -> KnownGaps.used("webview-dialogs", s[0] + "() in a page");
       case Mac.EV_CRASHED -> {
         System.err.println("[apksim] webview: " + (n[2] != 0 ? "no page can be shown: " + s[0] : "the page's process ended"));
@@ -553,9 +600,8 @@ final class SimWebView {
    * A new picture's pixels, on the event thread: into the bitmap that is not on screen, shown from the main thread. The
    * next one may come after `done`: once this one is on screen, or it would be copied over it.
    */
-  void picture(long id, int w, int h, ByteBuffer pixels, Runnable done) {
+  void picture(long id, int w, int h, long input, ByteBuffer pixels, Runnable done) {
     Bitmap target;
-    int now;
     synchronized (this) {
       if (destroyed) return;
       if (back == null || back.getWidth() != w || back.getHeight() != h) {
@@ -564,7 +610,7 @@ final class SimWebView {
       }
       target = back;
       target.copyPixelsFromBuffer(pixels);
-      now = ++pictures;
+      pictures++;
     }
     Mac.onMain(() -> {
       if (page == null || page.id() != id) return;
@@ -574,30 +620,32 @@ final class SimWebView {
       }
       done.run();
       if (!loading) undrawn = false;
+      inputDrawn = Math.max(inputDrawn, input);
       webView.invalidate();
       busy();
-      // Not View.postDelayed, which keeps what a view in no window is given until it is in one.
-      new Handler(Looper.getMainLooper()).postDelayed(new Still(new WeakReference<>(this), now), 1000);
     });
   }
 
   /**
-   * A page that has been still for a second needs one picture, not two: 6 MB for a phone's screen. It changes nothing on
-   * screen, so `settle` does not wait for it (Host.dueMessage, by this name), and it keeps no view the app let go of.
+   * On the event thread, a second after the last picture: a page that is still needs one bitmap (6 MB for a phone's screen).
+   * Not a delayed message of the app's, which `settle` would wait for after each touch.
    */
-  private record Still(WeakReference<SimWebView> of, int picture) implements Runnable {
-    @Override public void run() {
-      SimWebView v = of.get();
-      if (v == null) return;
-      synchronized (v) {
-        if (v.pictures != picture || v.back == null) return;
-        v.back.recycle();
-        v.back = null;
-      }
+  void still() {
+    int now;
+    synchronized (this) {
+      now = pictures;
     }
+    Mac.onMain(() -> {
+      synchronized (this) {
+        if (pictures != now || back == null) return;
+        back.recycle();
+        back = null;
+      }
+    });
   }
 
   public void onDraw(Canvas canvas) {
+    input.follow();
     int x = webView.getScrollX(), y = webView.getScrollY();
     canvas.save();
     canvas.clipRect(x, y, x + webView.getWidth(), y + webView.getHeight());
@@ -666,11 +714,13 @@ final class SimWebView {
     attached = wasAttached = true;
     unboundedWidth = unboundedHeight = false;  // another parent, perhaps
     updateShown();
+    updateFocus();
   }
 
   public void onDetachedFromWindow() {
     attached = false;
     updateShown();
+    updateFocus();
   }
 
   public void onWindowVisibilityChanged(int visibility) {
@@ -710,16 +760,179 @@ final class SimWebView {
     view.setMeasuredDimension(width, height);
   }
 
-  // ---------------------------------------------------------------- input: not yet
+  // ---------------------------------------------------------------- input, on its way to the page
+
+  static final int INSERT = 0, COMPOSE = 1, KEEP = 2;  // webview.m, nativeText
+
+  /** What was sent and has not been answered, in order: webview.m does one after the other. */
+  private final Map<Long, java.util.function.Consumer<String>> answers = new java.util.LinkedHashMap<>();
+  private long inputDone;    // webview.m's count of the times all input had arrived, and the one the last picture shows
+  private long inputDrawn;
+  private long sentAt;
+  /** A page whose script never ends takes no input, on a device either: `settle` does not wait for that one for good. */
+  private static final long LOST_NANOS = 5_000_000_000L;
+  private final Runnable lost = this::busy;
+
+  boolean there() {
+    return page != null;
+  }
+
+  private long sent(java.util.function.Consumer<String> then) {
+    long token = Mac.next();
+    answers.put(token, then);
+    sentAt = System.nanoTime();
+    busy();
+    return token;
+  }
+
+  private static JSONObject json(String s) {
+    try {
+      return s.isEmpty() ? new JSONObject() : new JSONObject(s);
+    } catch (org.json.JSONException e) {
+      return new JSONObject();
+    }
+  }
+
+  /** Runs a script beside the page's own. `then` gets the object it answers as JSON: an empty one if it fails. */
+  void call(String script, boolean touch, java.util.function.Consumer<JSONObject> then) {
+    if (page != null) Mac.nativeCall(page.id(), sent(r -> then.accept(json(r))), script, false, touch);
+  }
+
+  void callText(String script, java.util.function.Consumer<String> then) {
+    if (page != null) Mac.nativeCall(page.id(), sent(then), script, false, false);
+  }
+
+  /** In the world of PageScripts.WATCH. */
+  void watch(String script, java.util.function.Consumer<String> then) {
+    if (page != null) Mac.nativeCall(page.id(), sent(then), script, true, false);
+  }
+
+  /** The end of a touch that may be a tap: a click there unless the page took the touch. */
+  void tap(String script, float x, float y, java.util.function.Consumer<JSONObject> then) {
+    if (page != null) Mac.nativeTap(page.id(), sent(r -> then.accept(json(r))), script, x, y);
+  }
+
+  void text(int what, String text, int start, int length) {
+    if (page != null) Mac.nativeText(page.id(), sent(r -> {}), what, text, start, length);
+  }
+
+  void delete(int before, int after) {
+    if (page != null) Mac.nativeDelete(page.id(), sent(r -> {}), before, after);
+  }
+
+  /** One of WebKit's editing commands. `clip`: what a paste finds. */
+  void command(String name, String clip) {
+    if (page != null) Mac.nativeCommand(page.id(), sent(r -> {}), name, clip);
+  }
+
+  void key(boolean down, int code, String types, int modifiers, boolean repeat, String command, String clip, KeyEvent e) {
+    if (page != null) Mac.nativeKey(page.id(), sent(r -> {
+      if (r.equals("unhandled")) unhandled(e);
+    }), down, code, types, modifiers, repeat, command, clip);
+  }
+
+  /** A key the page had no use for (AwWebContentsDelegateAdapter.handleKeyboardEvent). */
+  void unhandled(KeyEvent e) {
+    if (e.getAction() == KeyEvent.ACTION_DOWN) {
+      int k = e.getKeyCode(), to = k == KeyEvent.KEYCODE_DPAD_DOWN ? View.FOCUS_DOWN : k == KeyEvent.KEYCODE_DPAD_UP ? View.FOCUS_UP
+          : k == KeyEvent.KEYCODE_DPAD_LEFT ? View.FOCUS_LEFT : k == KeyEvent.KEYCODE_DPAD_RIGHT ? View.FOCUS_RIGHT : 0;
+      if (to != 0 && moveFocus(to)) return;
+    }
+    getWebViewClient().onUnhandledKeyEvent(webView, e);
+  }
+
+  private boolean moveFocus(int... directions) {
+    for (int d : directions) {
+      View next = webView.focusSearch(d);
+      if (next != null && next != webView && next.requestFocus(d)) return true;
+    }
+    return false;
+  }
 
   public boolean onTouchEvent(MotionEvent e) {
-    if (page != null) KnownGaps.used("webview-input", "a touch on a WebView");
+    if (page != null) input.touch(e);
     return true;  // a WebView takes its touches: what is under it does not get them on a device either
   }
 
-  public boolean onKeyDown(int code, KeyEvent e) {
-    if (page != null && !e.isSystem()) KnownGaps.used("webview-input", "a key in a WebView");
-    return false;
+  public boolean onGenericMotionEvent(MotionEvent e) {
+    return page != null && input.generic(e) || view.super_onGenericMotionEvent(e);
+  }
+
+  public boolean dispatchKeyEvent(KeyEvent e) {
+    if (page == null || PageField.theSystems(e) || client != null && client.shouldOverrideKeyEvent(webView, e)) return view.super_dispatchKeyEvent(e);
+    return field.key(e);
+  }
+
+  public boolean onCheckIsTextEditor() {
+    return field.editable();
+  }
+
+  public InputConnection onCreateInputConnection(EditorInfo out) {
+    return field.connection(out);
+  }
+
+  /** The page has the focus as long as the view has it, in a window that has it. */
+  private boolean focused;
+
+  private void updateFocus() {
+    boolean now = webView.hasFocus() && webView.hasWindowFocus();
+    if (page == null || now == focused) return;
+    focused = now;
+    Mac.nativeFocus(page.id(), now);
+  }
+
+  public void onFocusChanged(boolean has, int direction, Rect from) {
+    updateFocus();
+  }
+
+  public void onWindowFocusChanged(boolean has) {
+    updateFocus();
+  }
+
+  // ---------------------------------------------------------------- scrolling
+
+  public void onOverScrolled(int x, int y, boolean clampedX, boolean clampedY) {
+    input.overScrolled(x, y);
+  }
+
+  public void onScrollChanged(int l, int t, int oldl, int oldt) {
+    input.follow();
+  }
+
+  public void computeScroll() {
+    input.computeScroll();
+  }
+
+  public int computeHorizontalScrollRange() {
+    return webView.getWidth() + input.maxX();
+  }
+
+  public int computeHorizontalScrollOffset() {
+    return webView.getScrollX();
+  }
+
+  public int computeVerticalScrollRange() {
+    return webView.getHeight() + input.maxY();
+  }
+
+  public int computeVerticalScrollOffset() {
+    return webView.getScrollY();
+  }
+
+  public int computeVerticalScrollExtent() {
+    return webView.getHeight();
+  }
+
+  public void flingScroll(int vx, int vy) {
+    input.flingScroll(vx, vy);
+  }
+
+  public boolean pageUp(boolean top) {
+    return input.page(false, top);
+  }
+
+  public boolean pageDown(boolean bottom) {
+    return input.page(true, bottom);
   }
 
   // ---------------------------------------------------------------- what the app reads and sets
@@ -796,7 +1009,7 @@ final class SimWebView {
   }
 
   public WebView.HitTestResult getHitTestResult() {
-    return new WebView.HitTestResult();
+    return input.hit();
   }
 
   /** No state is kept, which null says. */

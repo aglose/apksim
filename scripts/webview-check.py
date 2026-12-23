@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A WebView's pages on a Mac (dev.apksim.webview, native/webview.m; docs/internals/webview.md), headless:
 
-    scripts/webview-check.py [--only static,cost,tests,offline,clock,broken,screen] [--out DIR] [--port N]
+    scripts/webview-check.py [--only static,cost,tests,offline,clock,broken,screen,input] [--out DIR] [--port N]
 
 static   libwebview.dylib is built and imports nothing that changes the process's locale (native.md's rule)
 cost     a launch of the test app's home screen loads no class of dev.apksim.webview, so no library and no WebKit;
@@ -9,18 +9,22 @@ cost     a launch of the test app's home screen loads no class of dev.apksim.web
 tests    WebViewPageTest: a page from memory with its callbacks in order, its script, evaluateJavascript, a
          @JavascriptInterface that answers, bounds, pixels, loads that fail, are stopped or replaced; a script has no
          touch's rights (the Mac's clipboard); nothing a page tries reaches a TCP and
-         a UDP listener on this machine. WebViewProviderTest too: the WebView's package, which apps ask for
+         a UDP listener on this machine. WebViewInputTest: touches, scrolling, the wheel, keys, an input method, the
+         clipboard. WebViewProviderTest too: the WebView's package, which apps ask for
 offline  the same under --no-network
 clock    under --realtime-clock, a page that changes as its last picture but one is let go
 broken   a page that cannot be made (WebKit's rules have no folder to go to): an error, and every script gets an answer
 screen   apksim://webview in a cold launch and in a warm one (with --no-network): the callbacks on screen, the page's colours in `shot`
          right after `settle`, the memory it adds to the process (budget 40 MB, against another screen of the app), that
          WebKit's processes end with the app; and a web address, which is an error and a line in the log
+input    apksim://webview?input by control commands: tap, type, key, swipe and wheel, each in the page and in `shot` once `settle`
+         answers; the keyboard comes and goes with the page's field; and the Mac's own
+         clipboard, secure keyboard entry and front app are as they were
 
 Apple Silicon Macs only: elsewhere WebView is a stand-in (known-gaps-check.py), and this prints "skipped" and exits 0.
 Needs the test app and its test APK (testapks/composeapp: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest).
 Exits 1 if a check fails. Standard library only."""
-import argparse, os, platform, re, socket, subprocess, sys, time
+import argparse, json, os, platform, re, socket, subprocess, sys, time, zipfile
 from pathlib import Path
 
 from png_pixels import read_png
@@ -30,7 +34,8 @@ OUTPUTS = ROOT / "testapks/composeapp/app/build/outputs/apk"
 APP, TEST = OUTPUTS / "debug/app-debug.apk", OUTPUTS / "androidTest/debug/app-debug-androidTest.apk"
 BLANK = ROOT / "testapks/gaps-fixture/gaps-fixture-quiet.apk"
 PAGE_TEST = "dev.apksim.composeapp.WebViewPageTest"
-PARTS = ["static", "cost", "tests", "offline", "clock", "broken", "screen"]
+INPUT_TEST = "dev.apksim.composeapp.WebViewInputTest"
+PARTS = ["static", "cost", "tests", "offline", "clock", "broken", "screen", "input"]
 failures = 0
 
 
@@ -67,7 +72,7 @@ def cost(out, port):
               and "Loaded library" in text and ("libwebview.dylib" in text) == want, f"exit {r.returncode}\n{r.stdout[-600:]}")
 
 
-def suite(out, name, *options, tests=f"{PAGE_TEST},dev.apksim.composeapp.WebViewProviderTest", least=24, extras=()):
+def suite(out, name, *options, tests=f"{PAGE_TEST},{INPUT_TEST},dev.apksim.composeapp.WebViewProviderTest", least=54, extras=()):
     r = subprocess.run([str(ROOT / "apksim"), "--headless", *options, "--instrument", str(TEST), "-e", "class",
                         tests, "-e", "webview", "true", *extras, str(APP)],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=900)
@@ -105,6 +110,139 @@ def webkit():
 def screen(out, port):
     for start in ("cold", "warm"):
         launch(out, port, start)
+
+
+def mac():
+    """What a page could change for the whole Mac: how often its clipboard was written (not what is in it), its front app,
+    and whether any app has secure keyboard entry on."""
+    script = ('ObjC.import("AppKit"); ObjC.import("Carbon"); ObjC.bindFunction("IsSecureEventInputEnabled", ["bool", []]);'
+              '[$.NSPasteboard.generalPasteboard.changeCount, $.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier,'
+              ' $.IsSecureEventInputEnabled()].join(" ")')
+    count, front, secure = subprocess.run(["osascript", "-l", "JavaScript", "-e", script], capture_output=True, text=True).stdout.split()
+    return int(count), int(front), secure == "true"
+
+
+def recorded(say, file):
+    """The characters a recording has, and how many it says it left out."""
+    file.unlink(missing_ok=True)
+    say(f"rec save 60 {file}")
+    end = time.monotonic() + 10
+    while not zipfile.is_zipfile(file) and time.monotonic() < end:  # a worker writes it
+        time.sleep(0.05)
+    say("rec off")
+    with zipfile.ZipFile(file) as z:
+        events = [json.loads(line) for line in z.read("input.jsonl").decode().splitlines()]
+    typed = [e for e in events if e.get("ev") == "char"]
+    return "".join(chr(int(e["v"])) for e in typed if not e.get("redacted")), sum(1 for e in typed if e.get("redacted"))
+
+
+def input(out, port):
+    log = out / "input.log"
+    clip_before, _, secure_before = mac()
+    with open(log, "w") as f:
+        proc = subprocess.Popen([str(ROOT / "apksim"), "--headless", "--control", str(port), str(APP)], stdout=f, stderr=subprocess.STDOUT,
+                                env=dict(os.environ, APKSIM_STANDBY="0"))
+
+    def say(line):
+        with socket.create_connection(("127.0.0.1", port), timeout=60) as c:
+            c.sendall((line + "\n").encode())
+            return c.makefile().readline().strip()
+
+    slow = []
+
+    def do(*lines):
+        """The commands and one `settle`, then what the page says of itself."""
+        for line in lines:
+            say(line)
+        at, settled = time.monotonic(), say("settle 8000")
+        slow.append((round(time.monotonic() - at, 1), lines))
+        if not settled.startswith("settled"):
+            check(f"{lines} settles", False, settled)
+        m = re.search(r"bridge: taps (\d+), text (.*?), secret (\d+), at (\d+), list (\d+)", say("nodes"))
+        return (int(m[1]), m[2], int(m[3]), int(m[4]), int(m[5])) if m else (0, "", 0, -1, -1)
+
+    def shot(name):
+        say(f"shot {out}/{name}.png")
+        return read_png(out / f"{name}.png")
+
+    try:
+        end = time.monotonic() + 90
+        while time.monotonic() < end:
+            try:
+                if say("ping"):
+                    break
+            except OSError:
+                time.sleep(0.1)
+        say("settle 10000")
+        say("keyboard soft on")
+        do("open apksim://webview?input")
+        slow.clear()
+        w, h, before = shot("input-before")
+        top, d = max(int(b) for b in re.findall(r"\[\d+,\d+,\d+,(\d+)\]", say("nodes"))), int(re.search(r"(\d+)\] *\"", say("nodes"))[1])
+        x, button, field, secret, items = 170 * d, top + 40 * d, top + 100 * d, top + 160 * d, top + 250 * d  # WebViewActivity.INPUT
+        check("tap: the page's button is clicked, with no keyboard", do(f"tap {x} {button}")[0] == 1 and say("keyboard").endswith("hidden"), say("keyboard"))
+        do(f"tap {x} {field}")
+        check("tap: on a field, the keyboard comes", "showing" in say("keyboard"), say("keyboard"))
+        got = do("type Hello, W0rld \u00e9!")
+        check("type: the text is in the field", got[1] == "Hello, W0rld \u00e9!", got)
+        got = do("key DEL 2", "key MOVE_HOME", "key A 1 shift")
+        check("key: DEL, MOVE_HOME and a letter do in the field what they do on a device", got[1] == "AHello, W0rld ", got)
+        do("key A 1 ctrl", "key C 1 ctrl")
+        copied = say("clipboard")
+        check("key: Ctrl+C is the simulated clipboard's", "AHello, W0rld" in copied, copied)
+        # At once, as a script does: the recorder has to know the field by its first letter, which waits for the page.
+        say("rec on input")
+        do(f"tap {x} {field}", "type qwz")
+        got = do(f"tap {x} {secret}", "type secr")
+        say(f"tap {x} {field}")
+        got = do("key TAB", "type et7")
+        chars = recorded(say, out / "input.apkrec")
+        check("the flight recorder has what was typed in the field and nothing of the password", chars == ("qwz", 7), chars)
+        clip, front, secure = mac()
+        check("a password is typed over the one Tab selected, and turns on no secure keyboard entry for the Mac"
+              + (" (not checked: another app has it on)" if secure_before else ""), got[2] == 3 and (secure_before or not secure), (got, secure))
+        check("the app is not in front", front != int(re.search(r"pid=(\d+)", say("stats"))[1]), front)
+        got = do("back")
+        check("back: takes the keyboard away and leaves the page there", got[2] == 3 and say("keyboard").endswith("hidden"), (got, say("keyboard")))
+        got = do(f"swipe {x} {items + 40 * d} {x} {items - 40 * d} 400")
+        check("swipe: a list in the page scrolls, the page does not", got[4] > 40 and got[3] == 0, got)
+        got = do(f"swipe {x} {h - 200} {x} {h - 700} 300")
+        at = got[3]
+        check("swipe: the page scrolls", at > 200, got)
+        _, _, after = shot("input-scrolled")
+        y = top + 400 * d  # the page goes from white at its top to black, 2000 CSS pixels below
+        want = 255 * (1 - (400 + at) / 2000)
+        check(f"and the shot shows it there ({after(w - 10, y)[0]} at {at}, {before(w - 10, y)[0]} before)", abs(after(w - 10, y)[0] - want) <= 4 < before(w - 10, y)[0] - want, want)
+        got = do(f"wheel {x} {y} 2")
+        check("wheel: up again", 0 <= got[3] < at, got)
+        # A finger put down on a page that flings stops it: read before it is lifted.
+        up, fling = f"swipe {x} {h - 1200} {x} {h - 200} 80", f"swipe {x} {h - 200} {x} {h - 600} 100"
+        do(up)
+        free = do(fling)[3]
+        do(up)
+        say(fling)
+        time.sleep(0.25)
+        say(f"touch down {x} {y}")
+        time.sleep(0.2)
+        held = say("nodes")
+        time.sleep(0.8)
+        still = say("nodes")
+        got = do(f"touch up {x} {y}")
+        check(f"touch down: a page in a fling stands still (at {got[3]}, of {free})", held == still and 0 < got[3] < free - 20, held)
+        check("and that touch is no tap, nor a long press", got[0] == 1, got)
+        check(f"settle answers within 3 s of each (the longest: {max(slow)[0]} s)", max(slow)[0] < 3, slow)
+        if clip != clip_before:  # someone may have copied something meanwhile: once more
+            clip_before = clip
+            do(f"tap {x} {field}", "key A 1 ctrl", "key X 1 ctrl")
+            clip, _, _ = mac()
+        check("the Mac's clipboard was not written", clip == clip_before, (clip_before, clip))
+        say("quit")
+        proc.wait(timeout=30)
+        text = log.read_text(errors="replace")
+        check("nothing of it in the log", "Exception" not in text and "known gaps: the app called" not in text, text[-1500:])
+    finally:
+        if proc.poll() is None:
+            proc.terminate()  # this script's own instance
 
 
 def standby_ready():

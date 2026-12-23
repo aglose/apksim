@@ -71,9 +71,10 @@ See the [graphics implementation plan](internals/rendering.md#visible-gles-and-n
 - **Flutter regression test.** [flutter-check.py](../scripts/flutter-check.py) runs a small app with a
   scrolling list, text fields and an animation, by hand on a Mac. Run it in CI, and set
   a memory budget for the fixture. Measure scrolling at 120 Hz.
-- **WebView pages.** On a Mac, pages given as text load, run JavaScript and appear in headless
-  screenshots ([what works](https://apksim.dev/latest/limitations/#webview-pages)). Next: web addresses,
-  user agent, cookie sharing, touch, scrolling and typing. Check that the network tap sees
+- **WebView pages.** On a Mac, pages given as text load, run JavaScript, appear in headless screenshots,
+  and take touches, scrolling and typing
+  ([what works](https://apksim.dev/latest/limitations/#webview-pages)). Next: web addresses,
+  user agent, cookie sharing and dialogs, and a page's text in `nodes`. Check that the network tap sees
   requests and that `--no-network` blocks them. Target under
   40 MB of added in-process memory for one page and no startup cost for apps without a
   WebView. Track a Linux provider separately.
