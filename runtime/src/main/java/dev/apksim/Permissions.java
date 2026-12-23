@@ -4,30 +4,91 @@ import static org.robolectric.Shadows.shadowOf;
 
 import android.app.Activity;
 import android.app.Application;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.PermissionInfo;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Deque;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import org.robolectric.shadows.ShadowActivity;
+import java.util.concurrent.ConcurrentLinkedDeque;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.util.ReflectionHelpers;
+import org.robolectric.util.ReflectionHelpers.ClassParameter;
 
 /**
  * Runtime permission requests. Robolectric records them and never answers, so an app waiting on one waits forever.
  * Here a request is answered the way a device would: a prompt on the Mac window, the `permission allow|deny` command,
  * or a launch policy (--permissions grant|deny). The answer reaches the app through onRequestPermissionsResult, which
  * androidx's ActivityResult APIs (RequestPermission, RequestMultiplePermissions) receive too.
+ *
+ * <p>An activity's request and a framework Fragment's both start the system's permission screen for a result, under a
+ * name that says who asked ({@link #WHO}); the start is where one is noticed ({@link #asked}), and the answer goes back
+ * under that name, as from the system. They are asked one at a time, in the order they were made.
  */
 final class Permissions {
   private final Application app;
   private final String policy = System.getProperty("apksim.permissions", "ask");
   private final Set<String> granted = new LinkedHashSet<>();
-  private ShadowActivity.PermissionsRequest seen;
-  private Activity pendingActivity;
-  private ShadowActivity.PermissionsRequest pending;
+  /** Activity.REQUEST_PERMISSIONS_WHO_PREFIX: alone for the activity's own request, then the mWho of a Fragment's. */
+  private static final String WHO = "@android:requestPermissions:";
+  private static final Deque<Request> ASKED = new ConcurrentLinkedDeque<>();  // not looked at yet
+
+  private Request pending;
   private int ticket = -1;
+
+  /** One request, by its activity's controller: a recreated activity (or its recreated fragment) gets the answer. */
+  private static final class Request {
+    ActivityController<?> record;
+    final Activity asker;  // for an activity with no controller (one inside an ActivityGroup)
+    final String who;
+    final int code;
+    final String[] permissions;
+
+    Request(Activity asker, String who, int code, String[] permissions) {
+      this.record = TestActivities.controller(asker);
+      this.asker = asker;
+      this.who = who;
+      this.code = code;
+      this.permissions = permissions;
+    }
+
+    Activity activity() {
+      return record != null && record.get() instanceof Activity a ? a : asker;
+    }
+
+    /** What the permission screen's result does (Activity.dispatchActivityResult): an activity or a fragment gone gets none. */
+    void deliver(int[] results) {
+      Activity a = activity();
+      if (a.isDestroyed()) return;
+      Intent data = new Intent(PackageManager.ACTION_REQUEST_PERMISSIONS)
+          .putExtra(PackageManager.EXTRA_REQUEST_PERMISSIONS_NAMES, permissions)
+          .putExtra(PackageManager.EXTRA_REQUEST_PERMISSIONS_RESULTS, results);
+      ReflectionHelpers.callInstanceMethod(Activity.class, a, "dispatchActivityResult",
+          ClassParameter.from(String.class, who), ClassParameter.from(int.class, code),
+          ClassParameter.from(int.class, Activity.RESULT_OK), ClassParameter.from(Intent.class, data),
+          ClassParameter.from(String.class, "permissions"));
+    }
+  }
+
+  /** A start for a result under the name {@code who} (Instrumentation.execStartActivity): kept if it asks for permissions. */
+  static void asked(android.content.Context from, String who, Intent intent, int code) {
+    if (who == null || !who.startsWith(WHO) || !(from instanceof Activity a)) return;
+    String[] permissions = intent.getStringArrayExtra(PackageManager.EXTRA_REQUEST_PERMISSIONS_NAMES);
+    if (permissions == null) return;
+    if (!TestActivities.testRun()) {
+      ASKED.add(new Request(a, who, code, permissions));
+    } else if (!who.equals(WHO)) {
+      // In a test run nobody answers but where no dialog would show (the activity's own: ShadowSimActivity.requestPermissions).
+      int[] results = InstallState.answerWithoutDialog(a, permissions);
+      if (results == null) return;
+      Request r = new Request(a, who, code, permissions);
+      new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> r.deliver(results));
+    }
+  }
 
   Permissions(Application app) {
     this.app = app;
@@ -43,22 +104,15 @@ final class Permissions {
     }
   }
 
-  /** Looks for a new request from the top activity, and for the answer to one on screen. */
-  boolean isPending(Activity top) {
-    if (ticket >= 0) return true;
-    if (pending != null || top == null) return false;
-    ShadowActivity.PermissionsRequest r = shadowOf(top).getLastRequestedPermission();
-    return r != null && r != seen;
+  /** Whether a request waits to be looked at, or one on screen for its answer. */
+  boolean isPending() {
+    return ticket >= 0 || (pending == null && !ASKED.isEmpty());
   }
 
-  void tick(Activity top) {
-    if (top == null) return;
+  void tick() {
     if (pending == null) {
-      ShadowActivity.PermissionsRequest r = shadowOf(top).getLastRequestedPermission();
-      if (r != null && r != seen) {
-        seen = r;
-        request(top, r);
-      }
+      Request r = ASKED.poll();
+      if (r != null) request(r);
     } else if (ticket >= 0) {
       int answer = SimWindow.askAnswer(ticket);
       if (answer >= 0 || answer == -2) {
@@ -68,12 +122,29 @@ final class Permissions {
     }
   }
 
-  private void request(Activity activity, ShadowActivity.PermissionsRequest r) {
+  /** process-death: {@code now} is what {@code was} is rebuilt as, and gets the answers it waits for. */
+  void rebuilt(ActivityController<?> was, ActivityController<?> now) {
+    if (pending != null && pending.record == was) pending.record = now;
+    for (Request r : ASKED) if (r.record == was) r.record = now;
+  }
+
+  /** `restart`: the activities that asked are gone, and the next screen's requests must not queue behind theirs. */
+  void clear() {
+    ASKED.clear();
+    pending = null;
+    dismiss();
+  }
+
+  private void dismiss() {
+    if (ticket >= 0) SimWindow.dismissAsk();
+    ticket = -1;
+  }
+
+  private void request(Request r) {
     List<String> needed = new ArrayList<>();
-    for (String p : r.requestedPermissions) {
-      if (activity.checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) needed.add(p);
+    for (String p : r.permissions) {
+      if (r.activity().checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) needed.add(p);
     }
-    pendingActivity = activity;
     pending = r;
     if (needed.isEmpty() || policy.equals("grant")) {
       answer(true);
@@ -93,10 +164,11 @@ final class Permissions {
 
   private void answer(boolean allow) {
     if (pending == null) return;
-    String[] perms = pending.requestedPermissions;
+    Request r = pending;
+    String[] perms = r.permissions;
     int[] results = new int[perms.length];
     for (int i = 0; i < perms.length; i++) {
-      boolean already = pendingActivity.checkSelfPermission(perms[i]) == PackageManager.PERMISSION_GRANTED;
+      boolean already = r.activity().checkSelfPermission(perms[i]) == PackageManager.PERMISSION_GRANTED;
       boolean grant = already || allow;
       if (grant) {
         shadowOf(app).grantPermissions(perms[i]);
@@ -107,11 +179,8 @@ final class Permissions {
       results[i] = grant ? PackageManager.PERMISSION_GRANTED : PackageManager.PERMISSION_DENIED;
     }
     System.err.println("[apksim] permission " + (allow ? "allowed" : "denied") + ": " + String.join(", ", shortNames(Arrays.asList(perms))));
-    Activity a = pendingActivity;
-    int code = pending.requestCode;
     pending = null;
-    pendingActivity = null;
-    TestActivities.permissionsResult(a, code, perms, results, 0);  // Context.DEVICE_ID_DEFAULT
+    r.deliver(results);
   }
 
   /** permission [allow|deny | grant NAME... | revoke NAME... | reset]: answers or changes permissions. */
@@ -120,10 +189,7 @@ final class Permissions {
     switch (op) {
       case "allow", "deny" -> {
         if (pending == null) return "no permission request is waiting";
-        if (ticket >= 0) {
-          ticket = -1;
-          SimWindow.dismissAsk();
-        }
+        dismiss();
         answer(op.equals("allow"));
         return "ok";
       }
@@ -144,13 +210,14 @@ final class Permissions {
       case "reset" -> {
         shadowOf(app).denyPermissions(granted.toArray(new String[0]));
         granted.clear();
+        // One waiting is asked again: what it holds may have changed.
+        if (pending != null) ASKED.addFirst(pending);
         pending = null;
-        pendingActivity = null;
-        seen = null;
+        dismiss();
         return "ok";
       }
       default -> {
-        String waiting = pending == null ? "none" : String.join(", ", shortNames(Arrays.asList(pending.requestedPermissions)));
+        String waiting = pending == null ? "none" : String.join(", ", shortNames(Arrays.asList(pending.permissions)));
         return "waiting: " + waiting + "; granted: " + (granted.isEmpty() ? "none" : String.join(", ", shortNames(granted)));
       }
     }

@@ -200,6 +200,10 @@ final class DeviceControls {
     return results;
   }
 
+  Permissions permissions() {
+    return permissions;
+  }
+
   private Notifications notifications() {
     if (notifications == null) notifications = new Notifications(app);
     return notifications;
@@ -363,13 +367,12 @@ final class DeviceControls {
   /** Called every loop turn: keeps the app's clipboard and the Mac's in step, and the system bars' colours. */
   /** True while a permission, biometric, file-picker or web sign-in prompt needs timely polling. */
   boolean busy() {
-    Activity top = hiddenBy == null && !stack.isEmpty() ? stack.peek().get() : null;
-    return signingIn || permissions.isPending(top) || Biometrics.isPending() || results.isPending();
+    return signingIn || (hiddenBy == null && !stack.isEmpty() && permissions.isPending()) || Biometrics.isPending() || results.isPending();
   }
 
   void tick() {
     applyWindowResize();
-    if (hiddenBy == null && !stack.isEmpty()) permissions.tick(stack.peek().get());
+    if (hiddenBy == null && !stack.isEmpty()) permissions.tick();
     Biometrics.tick();
     results.tick();
     if (signingIn) {
@@ -1477,6 +1480,7 @@ final class DeviceControls {
         Activity was = old.get(i).get();
         android.os.Bundle b = states.get(i);
         ActivityController<? extends Activity> c = org.robolectric.Robolectric.buildActivity(was.getClass(), was.getIntent());
+        permissions.rebuilt(old.get(i), c);
         c.create(b).start().restoreInstanceState(b).postCreate(b);
         if (i == old.size() - 1 && hiddenBy == null) {
           c.resume().visible();

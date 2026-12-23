@@ -998,6 +998,7 @@ public class Host {
       while (!stack.isEmpty()) destroyActivity(stack.pop());
     });
     controls.results().clear();
+    controls.permissions().clear();
     pendingScript.clear();
     for (AfterInput a; (a = afterInput.poll()) != null; ) a.cmd.finish("error: dropped by a restart");
     drags.clear();

@@ -434,6 +434,9 @@ drive back 'wait 800' >/dev/null  # the stack as it was for the backs below
 drive back 'wait 800' >/dev/null
 drive back 'wait 800' >/dev/null
 drive back 'wait 1000' >/dev/null
+# Runtime permissions asked for by a framework Fragment (as flutter_webrtc does) and by an activity: noticed, answered
+# once, and answered to the new instance after a recreate. Last: it ends on a restarted app.
+python3 "$ROOT/scripts/permission-request-check.py" "$PORT" || { echo "a permission request was not noticed or answered" >&2; exit 1; }
 session_gaps
 }
 

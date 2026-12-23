@@ -524,7 +524,7 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   ConnectivityDiagnostics callbacks. ContentService only logs at 1000 observers of one URI; LocationManager has no
   cap.
 - **Permission requests nobody has to answer** are answered in a test run, as the framework or the system's dialog does
-  without showing anything (`ShadowSimActivity.requestPermissions`, `InstallState.answerWithoutDialog`): the app has every
+  without showing anything (`ShadowSimActivity.requestPermissions`, a framework Fragment's in `Permissions.asked`, `InstallState.answerWithoutDialog`): the app has every
   permission asked for, the manifest lacks the others (denied), or `--permissions deny`. Robolectric only recorded
   requests, so under `--permissions grant` an app that asks anyway waited for ever. One a device would show a dialog for
   still waits. The app's own `PackageInfo.requestedPermissionsFlags` and `PackageManager.checkPermission` answer from the

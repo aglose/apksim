@@ -92,4 +92,31 @@ class InstallPermissionsTest {
       }
     }
   }
+
+  /** The same for a request from a framework Fragment, which has a way of its own to the system and back. */
+  @Suppress("DEPRECATION")
+  @Test
+  fun aFragmentsRequestNobodyHasToAnswerIsAnswered() {
+    ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+      val asker = AskingFragment()
+      scenario.onActivity { activity ->
+        activity.fragmentManager.beginTransaction().add(asker, "asker").commit()
+        activity.fragmentManager.executePendingTransactions()
+        asker.requestPermissions(arrayOf(Manifest.permission.VIBRATE, Manifest.permission.READ_CONTACTS), 5)
+      }
+      assertTrue("the request was not answered", asker.answered.await(10, TimeUnit.SECONDS))
+      assertEquals("5: VIBRATE 0, READ_CONTACTS -1", asker.answer)
+    }
+  }
+
+  @Suppress("DEPRECATION")
+  class AskingFragment : android.app.Fragment() {
+    val answered = CountDownLatch(1)
+    @Volatile var answer: String? = null
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+      answer = "$requestCode: " + permissions.indices.joinToString { "${permissions[it].substringAfterLast('.')} ${grantResults[it]}" }
+      answered.countDown()
+    }
+  }
 }

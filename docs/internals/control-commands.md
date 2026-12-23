@@ -135,6 +135,18 @@ refuses: as a tree /sdcard itself, Download and Android for a targetSdk of 30 or
 answered RESULT_CANCELED, as before. A picker's answer goes to the activity's new instance when it was recreated meanwhile (a rotation; the file kinds too, whose answer was lost),
 and the dialog moves there with its folder and name. One whose activity is gone for good is closed with a line in the log (finished, `restart`; also `process-death`, where a device answers the restored activity: not done).
 Not done: `pick` and the chooser in a test run (a test answers with an ActivityMonitor or Espresso-Intents, as for the other pickers). `DocumentsTest`, `PickerDiscoveryTest`, `apksim://documents` in `ci-smoke.sh`.
+
+Permission requests (`Permissions`; `permission`, `--permissions`, the window's sheet) are noticed where they leave the app:
+`Activity.requestPermissions` and a framework `android.app.Fragment`'s (flutter_webrtc and older SDKs ask from one with no
+view) both start the system's permission screen for a result, under the name `@android:requestPermissions:` plus the
+fragment's `mWho` (`ShadowSimInstrumentation.execStartActivity`), and the answer goes back through
+`Activity.dispatchActivityResult` with that name, as from the system. Before, the last `Activity.requestPermissions` of the top
+activity was read, which a Fragment's request never calls: `permission` said "waiting: none" and the app waited for ever.
+Requests are asked one at a time, in order. One is kept by its activity's controller, so after `recreate` (or a rotation) and
+`process-death` the new instance hears the answer; the old one did, and the new one, whose saved state says a request is
+under way, could never ask again. `restart` drops what waits. An activity or fragment gone for good hears nothing, but
+the permission is granted or denied, as on a device. `scripts/permission-request-check.py` on the test app's
+`apksim://permissions`; a request in a test run: instrumentation-tests.md.
 Background work (`BackgroundWork`): started services run (and stop on stopSelf), JobScheduler jobs run once their
 delay passes (charging/idle ones wait for `jobs run ID`; WorkManager rides on this), alarms fire on the simulated clock
 (Robolectric's auto-schedule) and reach manifest receivers. `jobs [run ID]`, `services`, `alarms` list them.
