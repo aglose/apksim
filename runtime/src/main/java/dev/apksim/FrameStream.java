@@ -501,11 +501,13 @@ final class FrameStream {
           if ((fresh || keyWanted || wake) && !paced) break;
           // No H.264 subscriber left: its encoder (native buffers, a VideoToolbox session) goes now, not at the
           // next frame, which a still screen may never present.
-          if (video != null && !hasCodec(true)) {
-            video.close();
-            video = null;
-            videoCodec = null;
+          if (!hasCodec(true)) {
             skipped = owedKey = false;
+            if (video != null) {
+              video.close();
+              video = null;
+              videoCodec = null;
+            }
           }
           try {
             // H.264 only: after a failed encode, the last frame again as a keyframe, a few times at most.
@@ -692,11 +694,13 @@ final class FrameStream {
         if (unit != null && refines == REFINES && wantsStill()) {
           Stills.post(pix, ew, eh, sized(video.width(), w, ek > 1), sized(video.height(), h, ek > 1), micros, videoSeq);
         }
-      } else if (video != null) {
-        video.close();
-        video = null;
-        videoCodec = null;
+      } else {
         skipped = owedKey = false;
+        if (video != null) {
+          video.close();
+          video = null;
+          videoCodec = null;
+        }
       }
       if (bottomLen > 0) System.arraycopy(underBottom, 0, raw, raw.length - bottomLen, bottomLen);
       if (topLen > 0) System.arraycopy(underTop, 0, raw, 0, topLen);

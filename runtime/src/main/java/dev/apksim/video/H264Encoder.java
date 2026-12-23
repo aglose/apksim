@@ -136,7 +136,8 @@ public final class H264Encoder implements VideoEncoder {
 
   /**
    * Encodes a 4:2:0 frame inside a direct buffer: luma rows [stride] apart from [y], chroma from [u] and [v] with rows [chromaStride] and
-   * samples [step] apart. The caller has checked that the frame is inside the buffer. Returns as {@link #encode} does.
+   * samples [step] apart. The caller has checked that the frame is inside the buffer. Returns as {@link #encode} does, but
+   * null for a skipped frame too.
    */
   byte[] encodeYuv(java.nio.ByteBuffer frame, int y, int stride, int u, int v, int chromaStride, int step, long micros, boolean key) {
     return nativeEncodeYuv(handle, frame, y, stride, u, v, chromaStride, step, micros, key);

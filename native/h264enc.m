@@ -261,7 +261,7 @@ static CVPixelBufferRef mediaFrame(Encoder *e, OSType format) {
 
 /**
  * Encodes one 4:2:0 frame in a direct buffer: luma rows [stride] apart from [y], and chroma from [u] and [v], rows [chromaStride] and samples
- * [step] apart (1: planar, 2: semi-planar). The caller has checked that they are inside the buffer. Returns as nativeEncode.
+ * [step] apart (1: planar, 2: semi-planar). The caller has checked that they are inside the buffer. Returns as nativeEncode, but null for a skipped frame too.
  */
 JNIEXPORT jbyteArray JNICALL Java_dev_apksim_video_H264Encoder_nativeEncodeYuv(JNIEnv *env, jclass c, jlong h, jobject frame, jint y, jint stride,
                                                                                jint u, jint v, jint chromaStride, jint step, jlong micros,
@@ -346,12 +346,15 @@ JNIEXPORT jbyteArray JNICALL Java_dev_apksim_video_H264Encoder_nativeEncode(JNIE
   int ok = encodeFrame(e, buf, micros, key);
   // In a macOS VM (seen with macOS 15 and 26 guests on a macOS 26 host) the paravirtualized encoder opens a low-latency
   // session and then fails each frame (-12908); an ordinary session encodes there. So the first frame decides, and
-  // is encoded again: the new session's first frame is a keyframe whatever was asked for.
-  if (!ok && !e->skipped && e->lowLatency && !e->delivered) {
+  // is encoded again: the new session's first frame is a keyframe whatever was asked for. One that was skipped gets an
+  // ordinary session too, as there is no frame before it to go on from, but says nothing against the next low-latency one.
+  if (!ok && e->lowLatency && !e->delivered) {
+    int skipped = e->skipped;
+    e->skipped = 0;
     closeSession(e);
     if (openSession(e, 0) == noErr) {
       ok = encodeFrame(e, buf, micros, 1);
-      if (ok) lowLatencyFails = 1;
+      if (ok && !skipped) lowLatencyFails = 1;
     }
   }
   CVPixelBufferRelease(buf);

@@ -720,8 +720,8 @@ deadline and stops on the first error. The check counts taps across a timeout an
 - `FrameStream`: the screen as JPEG or H.264 frames for `apksim serve` (see "apksim serve"; H.264 is
   `video/H264Encoder`: VideoToolbox in `native/h264enc.m`, OpenH264 opened at run time in
   `native/linux/h264enc_linux.c`, `libh264enc`). On the Mac it opens a low-latency session, or an ordinary one when
-  that does not open or fails its first frame: a macOS VM's paravirtualized encoder opens a low-latency session and
-  then fails every frame (-12908), which used to leave the stream on JPEG there. That encoder also skips frames to stay
+  that does not open, or fails or skips its first frame (only a failure keeps later encoders off low latency): a macOS VM's paravirtualized encoder opens a low-latency session and
+  then fails every frame (-12908), which used to leave the stream on JPEG there. The low-latency encoder also skips frames to stay
   within its bit rate (no sample, `kVTEncodeInfo_FrameDropped`): `encode` then returns an empty array, and `FrameStream`
   keeps the encoder and encodes the frame again 50 ms later if no newer one comes. Taken for a failure, as it was, each
   skip opened an encoder, whose first keyframe made it skip the next frame: after a bit rate cut a slow tab got only
