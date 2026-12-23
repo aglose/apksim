@@ -139,12 +139,13 @@ apk_cds_info() {
   APK_CDS_KEY="$s1${test:+-$s5}"
   APK_CDS_RT_STAT="$s2:$s3:$s4"
 }
-# Whether a build of APK_CDS_KEY failed with this runtime (ApkAot.markFailed): a first timeout does not count.
+# Whether a build of APK_CDS_KEY failed with this runtime (ApkAot.markFailed): a first timeout does not count, nor a
+# failure with another --gles or --skip-library than this launch has (CDS_GLES, CDS_SKIP), which the app may survive.
 apk_cds_failed() {
   local f="$STATE/cache/cds/$APK_CDS_KEY.failed" rt="" why=""
   [[ -f "$f" ]] || return 1
   { read -r rt; read -r why; } 2>/dev/null < "$f" || true
-  [[ "$rt" == "$APK_CDS_RT_STAT" && "$why" != timeout ]]
+  [[ "$rt" == "$APK_CDS_RT_STAT${CDS_GLES:+ gles}${CDS_SKIP:+ skip $CDS_SKIP}" && "$why" != timeout ]]
 }
 # Resolves the JDK binary into JAVA (shared by --build-apk-aot and normal launches).
 find_java() {
@@ -438,18 +439,22 @@ if [[ "${1:-}" == --build-apk-aot ]]; then
     [[ "$root" == "$ROOT" && "$stat" == "$APK_CDS_RT_STAT" && "$cp" == "$CP" ]]
   }
   shift
-  CDS_BG="" CDS_WAIT_PID="" CDS_TEST=""
+  CDS_BG="" CDS_WAIT_PID="" CDS_TEST="" CDS_GLES="" CDS_SKIP=""
   while [[ $# -gt 1 ]]; do
     case "$1" in
       --background) CDS_BG=1; shift ;;
       --wait-pid) CDS_WAIT_PID="$2"; shift 2 ;;
       # The cache of a pair: the app's and its test APK's classes, for test processes (TestAot).
       --test) CDS_TEST="$2"; [[ "$2" == /* ]] || CDS_TEST="$PWD/${2#./}"; shift 2 ;;
+      # As the launch the cache is for: the recording runs the app, which may crash without them.
+      --gles) [[ "$2" == on || "$2" == off ]] || no_apk_aot 2 "--gles takes on or off"
+        CDS_GLES=""; [[ "$2" == off ]] || CDS_GLES=1; shift 2 ;;
+      --skip-library) CDS_SKIP="${CDS_SKIP:+$CDS_SKIP,}$2"; shift 2 ;;
       *) break ;;
     esac
   done
   CDS_APK="${1:-}"
-  [[ -n "$CDS_APK" ]] || { echo "usage: apksim --build-apk-aot [--background] [--wait-pid PID] [--test TEST.apk] APK" >&2; exit 2; }
+  [[ -n "$CDS_APK" ]] || { echo "usage: apksim --build-apk-aot [--background] [--wait-pid PID] [--test TEST.apk] [--gles on|off] [--skip-library NAME] APK" >&2; exit 2; }
   [[ "$CDS_APK" == /* ]] || CDS_APK="$PWD/${CDS_APK#./}"
   [[ -f "$CDS_APK" ]] || no_apk_aot 2 "there is no APK $CDS_APK"
   [[ "$CDS_APK" == *.apk ]] || no_apk_aot 2 "not an .apk file: $CDS_APK"
@@ -499,7 +504,8 @@ if [[ "${1:-}" == --build-apk-aot ]]; then
   "${PRIO[@]+"${PRIO[@]}"}" "$JAVA" -XX:+UseSerialGC -Xmx2g -XX:TieredStopAtLevel=1 -Djava.awt.headless=true \
     -Drobolectric.dependency.dir="$LIBS" \
     -Dapksim.root="$ROOT" -Dapksim.cacheRoot="$STATE/cache" -Dapksim.runtime="$ROOT/work/runtime" \
-    -Dapksim.apkAot=true -Dapksim.quiet=true -cp "$CP" dev.apksim.ApkAot \
+    -Dapksim.apkAot=true -Dapksim.quiet=true ${CDS_GLES:+-Dapksim.gles=true} \
+    ${CDS_SKIP:+"-Dapksim.skipLibraries=$CDS_SKIP"} -cp "$CP" dev.apksim.ApkAot \
     "$CDS_APK" "$CDS_DIR" "$APK_CDS_KEY" "$ROOT" "$STATE" "$APK_CDS_RT_STAT" "$CP" ${CDS_TEST:+"$CDS_TEST"} || true
   # Not by its status: it says why it built nothing and ends with 0 then.
   apk_aot_current || no_apk_aot 1 "no startup cache was built for $CDS_APK (above)"
@@ -1594,7 +1600,7 @@ elif [[ "$AOT_ROOT" == "$ROOT" ]]; then
         && -z "${APKSIM_BEAM_SANDBOX:-}" && ( -z "${USER_JVM:-}" || -n "${TEST_RUN:-}" && -z "${TEST_JVM:-}" ) && -z "${APK_AOT_OFF:-}" \
         && "${APKSIM_AOT_RELOCATE:-}" != 1 && "${APKSIM_FLAT_FRAMEWORK:-1}" != 0 \
         && "$APK" == *.apk && -f "$APK" ]]; then
-    APK_AOT_OK=1 FILL="" WORKER="" LISTING=""
+    APK_AOT_OK=1 FILL="" WORKER="" LISTING="" CDS_GLES="" CDS_SKIP="${SKIP_LIBS:-}"
     for e in "${EXTRA[@]+"${EXTRA[@]}"}"; do
       case "$e" in
         -Dapksim.deps=*|-Dapksim.debugInfo=*|-Dapksim.coverage=*|-Dapksim.peephole=*|-Dapksim.stripKotlinMetadata=*|-Dapksim.classCache=false|-Dapksim.debugTypes=*|-Djava.system.class.loader=*)
@@ -1602,6 +1608,8 @@ elif [[ "$AOT_ROOT" == "$ROOT" ]]; then
         -Dapksim.prepare=true) FILL=1 ;;
         -Dapksim.testWorker=true) WORKER=1 ;;
         -Dapksim.instrument.log=true) LISTING=1 ;;
+        -Dapksim.gles=true) CDS_GLES=1 ;;
+        -Dapksim.gles=false) CDS_GLES="" ;;
       esac
     done
     # A process that only fills the APKs' caches (--prepare) runs no app code: nothing for an app's cache to give.
@@ -1647,6 +1655,8 @@ elif [[ "$AOT_ROOT" == "$ROOT" ]]; then
           if mkdir -p "$CDS_DIR" 2>/dev/null; then
             [[ -L "$CDS_DIR/build.log" ]] && rm -f "$CDS_DIR/build.log"
             if [[ -n "${TEST_RUN:-}" ]]; then CDS_ARGS=(--test "$TEST_APK"); else CDS_ARGS=(--wait-pid $$); fi
+            [[ -z "$CDS_GLES" ]] || CDS_ARGS+=(--gles on)
+            [[ -z "$CDS_SKIP" ]] || CDS_ARGS+=(--skip-library "$CDS_SKIP")
             APKSIM_SANDBOXED= "$CLIENT" detach "$CDS_DIR/build.log" "$ROOT/apksim" --build-apk-aot --background "${CDS_ARGS[@]}" "$APK" 2>/dev/null || true
           fi
         fi

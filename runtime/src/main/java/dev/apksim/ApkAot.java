@@ -69,6 +69,10 @@ public final class ApkAot {
 
   private static final int TIMED_OUT = 124;  // (the launcher's status for --timeout too)
 
+  /** Two options of the launch this cache is for, which its app may crash without (Gl and ElfLoader read the same properties). */
+  private static final boolean GLES = Boolean.getBoolean("apksim.gles");
+  private static final String SKIP = System.getProperty("apksim.skipLibraries", "");
+
   private ApkAot() {}
 
   public static void main(String[] args) throws Exception {
@@ -392,6 +396,8 @@ public final class ApkAot {
       List<String> launcherArgs, Path logFile, int seconds) throws IOException, InterruptedException {
     List<String> cmd = new ArrayList<>(launcherArgs.size() + 1);
     cmd.add(root + "/apksim");
+    if (GLES) cmd.addAll(List.of("--gles", "on"));
+    if (!SKIP.isEmpty()) cmd.addAll(List.of("--skip-library", SKIP));
     cmd.addAll(launcherArgs);
     ProcessBuilder pb = new ProcessBuilder(cmd);
     Map<String, String> env = pb.environment();
@@ -539,6 +545,7 @@ public final class ApkAot {
    * again), and after a timeout only the second time, since the first may be the machine's load and not the app.
    */
   private static void markFailed(Path failedPath, String rtStat, int rc) {
+    rtStat += (GLES ? " gles" : "") + (SKIP.isEmpty() ? "" : " skip " + SKIP);  // (the launcher's apk_cds_failed)
     try {
       if (Files.isSymbolicLink(failedPath)) Files.delete(failedPath);
       String once = rtStat + "\ntimeout\n";
