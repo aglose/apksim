@@ -621,6 +621,17 @@ final class DeviceControls {
         return "app " + app.getResources().getConfiguration() + " [isScreenRound=" + app.getResources().getConfiguration().isScreenRound()
             + "]" + (top == null ? "" : " | activity " + top.getResources().getConfiguration());
       }
+      case "info" -> {
+        // info: the device and what is on it as KEY=VALUE words, for a program (`device` and `config` are for people). A
+        // name can have spaces, so it comes last.
+        Configuration now = app.getResources().getConfiguration();
+        Device d = Device.current();
+        return "width=" + w + " height=" + h + " density=" + app.getResources().getDisplayMetrics().density + " rotation=" + rotation * 90
+            + " round=" + now.isScreenRound() + " night=" + isNight() + " fontScale=" + now.fontScale + " locales=" + now.getLocales().toLanguageTags()
+            + " api=" + android.os.Build.VERSION.SDK_INT + " package=" + app.getPackageName()
+            + " activity=" + (stack.isEmpty() ? "none" : stack.peek().get().getClass().getName())
+            + " behind=" + (hiddenBy == null ? "none" : hiddenBy) + " kind=" + d.kind() + " name=" + d.name();
+      }
       case "clock" -> {
         // clock [ISO|epoch-ms|real]: the wall clock the app sees starts at that instant and runs on (SimClock)
         return SimClock.command(a);

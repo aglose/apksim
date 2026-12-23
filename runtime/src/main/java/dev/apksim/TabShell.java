@@ -7,7 +7,8 @@ import java.util.List;
 
 /**
  * `tabshell limited|full BASE64`: an `adb shell` command line a browser tab sent (`apksim serve` and `beam`, issue 397),
- * run by the adb shell (AdbShell) without an adb device. Only the server sends it: it is not a command a tab may type.
+ * run by the adb shell (AdbShell) without an adb device. The server sends it, never a tab itself, and so does the JVM client
+ * (`full`: its shell()).
  * Answered `ok STATUS BASE64` (the exit status and what the command printed, at most {@link #MAX_OUT} bytes) or
  * `error: ...`.
  *

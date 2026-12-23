@@ -27,6 +27,10 @@ try (ApksimInstance app = ApksimLaunch.of(Path.of("/opt/apksim/apksim"), Path.of
   Its message has the command's name and that answer, which may repeat a wrong argument, but adds no arguments itself. A tap or a key has succeeded once it is queued. `command` returns
   any answer as it is, `error: ...` included. Commands from several threads take turns. The ones that turn the connection into a feed
   (`stream`, which is `frames()`, `netwatch`, `hostwatch` and the like) are refused.
+- **The device.** `info()` says what the app runs on and shows now: the display's size in pixels, density, rotation, shape and theme, the API level,
+  the app's package and the activity on top.
+- **The device's shell.** `shell("am", "start", "-W", "-n", "com.example/.DetailActivity", "--es", "id", "7")` runs a command as `adb shell` does, with no
+  adb: `am`, `pm`, `settings`, `input`, `dumpsys` ([adb device](https://apksim.dev/latest/adb-device/) has the list). Each argument arrives as it is, spaces and quotes too. A command that fails is a status, not an exception.
 - **The end.** `onExit()` completes with the launcher's status and its reason, such as `exit 10` for a crash or
   `exit 124` for `--timeout` ([exit statuses](exit-statuses.md)). A command in flight at that moment, or sent later, fails and says the same. A launch
   that ends before it is ready fails with the reason and the last lines it printed. End the app with

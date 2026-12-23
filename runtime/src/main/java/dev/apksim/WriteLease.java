@@ -53,7 +53,7 @@ final class WriteLease {
     String sub = a.length > 1 ? a[1] : "";
     return switch (a[0]) {
       case "ping", "nodes", "shot", "wshot", "activity", "stack", "windows", "viewtree", "ui-tree",
-          "stats", "config", "display", "insets", "slop", "shaders", "services", "alarms" -> true;
+          "stats", "config", "info", "display", "insets", "slop", "shaders", "services", "alarms" -> true;
       case "ui" -> switch (sub) {
         case "", "rev", "stats", "tree", "at", "node", "find" -> true;
         default -> false;

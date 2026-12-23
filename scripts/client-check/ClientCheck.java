@@ -2,8 +2,10 @@ import dev.apksim.client.ApksimCommandException;
 import dev.apksim.client.ApksimExit;
 import dev.apksim.client.ApksimFrame;
 import dev.apksim.client.ApksimFrames;
+import dev.apksim.client.ApksimInfo;
 import dev.apksim.client.ApksimInstance;
 import dev.apksim.client.ApksimLaunch;
+import dev.apksim.client.ApksimShellResult;
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -18,6 +20,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -347,6 +350,23 @@ public class ClientCheck {
       check("the app's own text is no failure", app.run("clipboard").equals("error: this is the app's text"), app.command("clipboard"));
       app.run("sysfs /sys/apksim-check usage: a file's text");
       check("a file's text is no failure", app.run("sysfs /sys/apksim-check").equals("usage: a file's text"), app.command("sysfs /sys/apksim-check"));
+      ApksimInfo info = app.info();
+      check("tells the device", info.device().equals("tablet") && info.kind().equals("tablet") && info.width() == image.getWidth()
+          && info.height() == image.getHeight() && info.density() == 2 && info.rotation() == 0 && !info.round() && info.apiLevel() >= 37, info);
+      check("and the app", info.packageName().equals("dev.apksim.gapsfixture") && info.activity().equals(Optional.of("dev.apksim.gapsfixture.Main"))
+          && info.behind().isEmpty(), info);
+      app.run("home");
+      check("and that it is in the background", app.info().behind().equals(Optional.of("home")), app.info());
+      app.run("resume");
+      String odd = "it's \"two  words\" & more; $HOME \\ é\nline 2";
+      ApksimShellResult echo = app.shell("echo", odd);
+      check("the shell gets an argument as it is", echo.status() == 0 && echo.output().equals(odd + "\n"), echo);
+      check("a pipe character is an argument too", app.shell("echo", "a", "|", "b").output().equals("a | b\n"), app.shell("echo", "a", "|", "b"));
+      ApksimShellResult start = app.shell("am", "start", "-W", "-n", "dev.apksim.gapsfixture/.Main");
+      check("starts an activity", start.status() == 0 && start.output().contains("Status: ok"), start);
+      ApksimShellResult noStart = app.shell("am", "start", "-n", "dev.apksim.gapsfixture/.Nope");
+      check("an activity that is not there is a status", noStart.status() != 0 && noStart.output().contains("does not exist"), noStart);
+      check("a command that prints nothing", app.shell("true").equals(new ApksimShellResult(0, "")), app.shell("true"));
       token = Files.readString(commands.get(0).folder().resolve("token"));
       check("keeps the token out of the arguments and the output",
           !commands.get(0).arguments().toString().contains(token) && !output.toString().contains(token), commands);

@@ -451,6 +451,10 @@ one answered later calls `Pending.fail` (`settle`, `wait until`). Input has succ
 `none` or `already home` is no failure. `scripts/check-control-failures.py` (CI quick check) reads the source for an
 `error: ` or `usage: ` answer that is not marked; a failure worded another way it cannot see, so word a new one like that.
 `client-check.sh` tries the older wordings (`not found: `, `no activity in `...) on a running app.
+`info` (`DeviceControls`) is the device and what is on it for a program, KEY=VALUE words: `width=822 height=1782 density=2.0 rotation=0 round=false
+night=false fontScale=1.0 locales=en-US api=37 package=PKG activity=CLASS|none behind=none|home|lock kind=phone name=phone`; new keys go before
+`name`, which comes last as it may have spaces (`ApksimInfo` in the client skips keys it does not know). The client's `shell()` is
+`tabshell full BASE64` with each argument quoted, so it is the adb device's shell without `--adb`.
 A sub-command nobody knows is a `usage: ` answer in `permission`, `notifications`, `keyboard`, `biometrics`, `jobs`,
 `memory`, `logcat` and `debug layout`, which took it for a status question or for their default, and `location` refuses
 a point outside -90 to 90 and -180 to 180.

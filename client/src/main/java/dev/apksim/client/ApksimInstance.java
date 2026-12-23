@@ -12,6 +12,7 @@ import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -209,6 +210,38 @@ public final class ApksimInstance implements AutoCloseable {
     Integer number = port.getNow(null);
     if (number == null) throw new IOException("no control port yet");
     return new Channel(number, token, timeoutMs);
+  }
+
+  /** The device and what is on its screen, now. */
+  public ApksimInfo info() throws IOException {
+    String answer = run("info");
+    try {
+      return ApksimInfo.parse(answer);
+    } catch (IllegalArgumentException e) {
+      throw new IOException("info answered something else: " + answer, e);
+    }
+  }
+
+  /**
+   * Runs a command of the device's shell, as {@code adb shell} does but with no adb: {@code am}, {@code pm},
+   * {@code settings}, {@code input}, {@code dumpsys} and the others apksim has. Each argument reaches it as it is, spaces
+   * and quotes too. For example {@code shell("am", "start", "-W", "-n", "com.example/.DetailActivity", "--es", "id", "7")}.
+   *
+   * <p>A command that fails returns its status and is not an exception. One that goes on for good on a device
+   * ({@code logcat}) prints what there is and ends.
+   *
+   * @throws IOException if the app has ended, with how, or did not answer in time
+   */
+  public ApksimShellResult shell(String... command) throws IOException {
+    if (command.length == 0) throw new IllegalArgumentException("no command");
+    StringBuilder line = new StringBuilder();
+    for (String word : command) line.append(line.length() == 0 ? "'" : " '").append(word.replace("'", "'\\''")).append('\'');
+    Base64.Encoder encoder = Base64.getEncoder();
+    String answer = run("tabshell full " + encoder.encodeToString(line.toString().getBytes(StandardCharsets.UTF_8)));
+    String[] parts = answer.split(" ", 3); // ok STATUS OUTPUT, no output being an empty word
+    if (parts.length < 2 || !parts[0].equals("ok")) throw new IOException("the shell answered something else: " + answer);
+    byte[] output = Base64.getDecoder().decode(parts.length < 3 ? "" : parts[2]);
+    return new ApksimShellResult(Integer.parseInt(parts[1]), new String(output, StandardCharsets.UTF_8));
   }
 
   /** The screen as a PNG. {@code settle} first for one that has come to rest. */

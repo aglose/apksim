@@ -122,7 +122,7 @@ final class AdbShell {
       if (stream != null) stream.at = null;
       if (c.after.equals("&&") && status != 0 || c.after.equals("||") && status == 0) continue;
       if (c.args.isEmpty()) continue;
-      if (c.args.contains("|")) {
+      if (c.piped) {
         print("apksim shell: pipes are not supported; pipe on the Mac instead (adb shell CMD | grep ...)\n");
         status = 1;
         continue;
@@ -200,7 +200,7 @@ final class AdbShell {
     cmds.removeIf(c -> c.args.isEmpty() && c.redirect == null);
     String why;
     if (cmds.isEmpty()) why = "empty command";
-    else if (cmds.size() > 1 || cmds.get(0).redirect != null || cmds.get(0).args.contains("|")) {
+    else if (cmds.size() > 1 || cmds.get(0).redirect != null || cmds.get(0).piped) {
       why = "one command, without ; && || | or >";
     } else why = TabShell.refusal(cmds.get(0).args, pkg());
     if (why != null) {
@@ -329,6 +329,7 @@ final class AdbShell {
     String after = ";";  // the operator before this command
     String redirect;
     boolean append;
+    boolean piped;  // an unquoted | is among the words
   }
 
   /** Splits a line into commands at unquoted ; & && ||, with '' "" and \ quoting, and > / >> redirections. */
@@ -336,6 +337,7 @@ final class AdbShell {
     List<Command> cmds = new ArrayList<>();
     Command c = new Command();
     StringBuilder word = null;
+    boolean quoted = false;  // some of the word was: a quoted | is an argument
     boolean redirectNext = false;
     boolean discardNext = false;  // the target of 2>
     for (int i = 0; i <= line.length(); i++) {
@@ -355,6 +357,8 @@ final class AdbShell {
           if (discardNext) discardNext = false;
           else if (redirectNext) c.redirect = w;
           else c.args.add(w);
+          if (!quoted && w.equals("|")) c.piped = true;
+          quoted = false;
           redirectNext = false;
           word = null;
         }
@@ -384,6 +388,7 @@ final class AdbShell {
         continue;
       }
       if (word == null) word = new StringBuilder();
+      if (ch == '\'' || ch == '"' || ch == '\\') quoted = true;
       if (ch == '\'') {
         int close = line.indexOf('\'', i + 1);
         if (close < 0) close = line.length();
