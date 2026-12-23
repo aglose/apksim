@@ -500,6 +500,9 @@ def text_editing():
     want(app.value("text", "submitted", 3), "plain", "the field Enter submits")
     t.focus("lines")
     t.typed("lines", "type a b; key ENTER; type é; key DPAD_UP; type z", '"az b\\né"')
+    # An arrow sent at once after Enter took the line break away, in 12 of 21 of these on a slow machine.
+    for _ in range(5):
+        t.typed("lines", "key A ctrl; type ab; key ENTER; key DPAD_UP; type z", '"zab\\n"')
     t.focus("password"); t.typed("password", "type Zé9!", '"Zé9!"')
     app.shot("text-edited")
     return t.done("caret, selection, delete, submit, accents and an emoji among keys")

@@ -1614,6 +1614,8 @@ public class Host {
     if (repeat.type() != SimWindow.CHAR) committingRun = null;
     else if (committingRun == null) committingRun = runNeedsCommit();
     if (committingRun != null && now - lastInput < KEY_ANSWER_NANOS && waitsForKey((char) repeat.value(), repeat.y() == SimWindow.PASTED)) return null;
+    if (repeat.type() == SimWindow.KEY && textUnanswered && now - lastInput < KEY_ANSWER_NANOS && !types((int) repeat.value(), (int) repeat.x())
+        && mayAnswerKeysLate(keyTarget(rootViews()))) return null;
     SimWindow.Event e = pendingScript.poll();
     if (e.type() == AFTER_INPUT) {
       answer(afterInput.poll().cmd);
@@ -2321,7 +2323,10 @@ public class Host {
         dispatchTouch(e, now, missed);
         if (e.type() == SimWindow.UP) {
           View focused = focusOf(keyTarget(rootViews()));
-          if (noTextEditor(focused) && LateTrees.drawsItsOwn(focused)) keyUnanswered = focusUnsettled = true;
+          if (noTextEditor(focused) && LateTrees.drawsItsOwn(focused)) {
+            keyUnanswered = focusUnsettled = true;
+            textUnanswered = false;
+          }
           if (gridHz() < 120) postInputFrames = 4;
           if (Boolean.getBoolean("apksim.fastTransitions")) fastTransitionMs = 220;
         }
@@ -2813,6 +2818,7 @@ public class Host {
     sendKeyEvent(root, keyboardEvent(now, KeyEvent.ACTION_DOWN, code, meta));
     sendKeyEvent(root, keyboardEvent(now, KeyEvent.ACTION_UP, code, meta));
     keyUnanswered = true;
+    textUnanswered = types(code, meta);
     focusUnsettled = movesFocus(code, focusOf(keyTarget(rootViews())));
     for (int i = modifiers.length - 1; i >= 0; i--) {
       if ((meta & masks[i]) == 0) continue;
@@ -2891,6 +2897,20 @@ public class Host {
    * still tells of the field before, so FlightRecorder took the first letters of a password for a name's.
    */
   private boolean focusUnsettled;
+
+  /**
+   * Whether the last input put text in a field, which such a view may not have in yet: a key that types nothing waits then.
+   * Flutter's engine asks Dart about a letter and puts it in on the answer, but Dart moves the caret at once, and told the
+   * engine of the text without the letter (an arrow right after Enter took the line break away).
+   */
+  private boolean textUnanswered;
+
+  /** Whether a key puts a character in a text field: not Tab, nor a shortcut. */
+  private static boolean types(int code, int meta) {
+    if ((meta & (KeyEvent.META_CTRL_ON | KeyEvent.META_ALT_ON | KeyEvent.META_META_ON)) != 0) return false;
+    if (code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER) return true;
+    return KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).get(code, meta) >= ' ';
+  }
 
   /** Tab and Enter, and the arrows in a view with widgets of its own (Flutter): in a game they are its controls, and the letters after them may not wait. */
   private static boolean movesFocus(int code, View focused) {
@@ -2971,10 +2991,12 @@ public class Host {
       if (Character.isLowSurrogate(ch)) {
         commitText(root, new String(new char[] {hi, ch}), now, pasted);
         keyUnanswered = false;
+        textUnanswered = true;
         return;
       }
       commitText(root, String.valueOf(hi), now, pasted);
     }
+    textUnanswered = true;
     KeyEvent[] events = keysOf(ch);
     if (hasMappedKey(events) && !commitsForLateKeys(ch, pasted)) {
       for (KeyEvent k : events) {
