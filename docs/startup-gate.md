@@ -232,6 +232,9 @@ gh variable set PACKAGE_RUNNER --body '["self-hosted","macOS","ARM64"]'   # afte
 gh variable delete PACKAGE_RUNNER                                         # back to macos-15
 ```
 
+A Mac that starts a runner only when a job waits has to look for `package` of `release.yml` too, not for `startup-gate`
+alone, or the job waits for a runner that never comes: change that before setting the variable.
+
 Delete both variables before closing the Mac: a waiting `package` holds `release-checks`. A runner takes one job at a
 time, so with both set the two jobs wait for each other, and for other pull requests'. Do not run a second runner on the
 same Mac: it would disturb the gate's timings. There `package` takes the runtime's
