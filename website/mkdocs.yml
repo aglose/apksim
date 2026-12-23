@@ -169,7 +169,8 @@ nav:
   - 'Project':
       - 'System Design': system-design.md
       - 'How It Was Built': how-it-was-built.md
-      - 'Roadmap': public-roadmap.md
+      - 'Roadmap ↗': https://apksim.dev/roadmap/
+      - 'Roadmap details': public-roadmap.md
       - 'Contribution board ↗': https://apksim.dev/contribute/
       - 'Building and Contributing': building-and-contributing.md
       - 'License': license.md

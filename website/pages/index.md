@@ -40,7 +40,7 @@ hide:
 
 ## What you can do with it
 
-[All features](features.md)
+[All features](features.md) · [Roadmap](https://apksim.dev/roadmap/)
 </div>
 
 <div class="showcase" markdown>

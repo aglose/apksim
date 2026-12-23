@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Roadmap · apksim</title>
+<meta name="description" content="Follow the apksim roadmap for running Android apps on macOS and Linux. See current priorities, upcoming work and experiments, with links to individual projects.">
+<link rel="canonical" href="https://apksim.dev/roadmap/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://apksim.dev/roadmap/">
+<meta property="og:title" content="apksim roadmap">
+<meta property="og:description" content="What we’re working on now, what’s next and what we’re exploring for Android apps on macOS and Linux.">
+<meta property="og:image" content="https://apksim.dev/roadmap/preview.png">
+<meta property="og:image:alt" content="The apksim roadmap with a route from the simulator to a finish flag">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/latest/site-assets/logo.svg">
+<link rel="stylesheet" href="roadmap.css">
+<script defer src="roadmap.js"></script>
+</head>
+<body>
+<header>
+  <a class="brand" href="/latest/"><img src="/latest/site-assets/logo.svg" alt="" width="36" height="36">apksim</a>
+  <nav aria-label="Project">
+    <a href="/latest/quickstart/">Docs</a>
+    <a href="/compatibility/">App results</a>
+    <a href="/contribute/">Contribute</a>
+    <a href="https://github.com/aglose/apksim">GitHub ↗</a>
+  </nav>
+</header>
+<main>
+  <div class="hero">
+    <div>
+      <h1>Roadmap</h1>
+      <p>We want Android apps to work the same way in apksim as they do on a device. Here’s where we’re focusing next.</p>
+      <div class="actions">
+        <button type="button" hidden>Copy page link</button>
+        <a href="/dev/public-roadmap/">Detailed plan</a>
+      </div>
+    </div>
+    <img src="route.svg" alt="" width="520" height="260">
+  </div>
+  <nav class="jump" aria-label="Jump to priorities">
+    <a href="#now">Now</a><a href="#next">Next</a><a href="#exploring">Exploring</a>
+  </nav>
+  <!-- Short public summaries of docs/public-roadmap.md. Keep IDs stable when moving a topic. -->
+  <div class="priorities">
+    <section id="now">
+      <h2><a href="#now">Now</a></h2>
+      <p>Unblock everyday tasks in real apps.</p>
+      <details id="webview">
+        <summary>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M2 9h20M6 6.5h.1m3 0h.1M10 12l-2.5 2.5L10 17m4-5 2.5 2.5L14 17"/></svg>
+          <strong>WebView</strong>
+          Open web pages inside apps and keep users signed in.
+        </summary>
+        <p>Offline pages already take input on a Mac. Next, load web addresses, share cookies with the app and check that network controls still apply.</p>
+        <a href="https://github.com/aglose/apksim/issues/916">WebView work #916</a>
+      </details>
+      <details id="flutter">
+        <summary>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 2h6L7 15l-3-3zM14 11h6l-8 8-3-3zM12 19l3-3 5 6h-5z"/></svg>
+          <strong>Flutter</strong>
+          Make scrolling smooth and bring up the first frame faster.
+        </summary>
+        <p>LocalSend can open its Send tab. Compare scrolling and animation with a real device, then check that rotation and resizing keep frames in sync.</p>
+        <a href="/compatibility/#localsend">LocalSend results</a>
+      </details>
+      <details id="native-graphics">
+        <summary>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5"/></svg>
+          <strong>Native graphics</strong>
+          Keep games, maps and video visible through rotation and resume.
+        </summary>
+        <p>Compare pixels from Android surfaces in the window, a headless capture and a browser preview. Check for missing frames under load.</p>
+        <a href="/dev/public-roadmap/#visible-gles-and-native-egl">Graphics milestones</a>
+      </details>
+      <details id="android-framework">
+        <summary>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>
+          <strong>Android framework</strong>
+          Match how Android saves files, asks for permissions and handles typing.
+        </summary>
+        <p>Follow the same document picker steps on a device and in apksim. Compare which folders appear and what the app can read.</p>
+        <a href="https://github.com/aglose/apksim/issues/1008">Document picker #1008</a>
+      </details>
+      <details id="google-play-services">
+        <summary>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M19.5 10c0 5-7.5 12-7.5 12S4.5 15 4.5 10a7.5 7.5 0 1 1 15 0Z"/><circle cx="12" cy="10" r="2.7"/></svg>
+          <strong>Google Play services</strong>
+          Test opt-in simulations for location and phone-to-watch messages.
+        </summary>
+        <p>Both pilots require a source checkout and default to off. Check how an unmodified app handles a missing location, denied permission or an unpaired watch. Full Play services remain unavailable.</p>
+        <a href="https://github.com/aglose/apksim/issues/1011">Location #1011</a>
+        <a href="https://github.com/aglose/apksim/issues/1026">Wearable #1026</a>
+      </details>
+    </section>
+    <section id="next">
+      <h2><a href="#next">Next</a></h2>
+      <p>Cover more of Android’s behavior.</p>
+      <details id="native-libraries">
+        <summary>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><path d="M14 6h2a2 2 0 0 1 2 2v2M10 18H8a2 2 0 0 1-2-2v-2"/></svg>
+          <strong>Libraries and processes</strong>
+          Handle native code and apps that run services in separate processes.
+        </summary>
+        <p>Check whether a remote service can see values set in the main process. Compare both Java and native code with Android.</p>
+        <a href="https://github.com/aglose/apksim/issues/877">Process isolation #877</a>
+      </details>
+      <details id="media-and-peripherals">
+        <summary>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg>
+          <strong>Media and peripherals</strong>
+          Support more video formats and test Bluetooth accessories.
+        </summary>
+        <p>Encode a short clip using a missing codec such as VP8 or HEVC. For Bluetooth, replay a sequence of interactions with a simulated device.</p>
+        <a href="/dev/ble/">Bluetooth testing guide</a>
+      </details>
+      <details id="android-versions">
+        <summary>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M10 5h4m-3 14h2m-4-7 2 2 4-4"/></svg>
+          <strong>Android versions</strong>
+          Reproduce differences in system apps and permission prompts.
+        </summary>
+        <p>Compare notification permissions on API 32 and 33 to see which differences apksim can reproduce with a single Android framework.</p>
+        <a href="https://github.com/aglose/apksim/issues/1016">Permission checks #1016</a>
+      </details>
+      <details id="runtime">
+        <summary>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3M9 9h6v6H9z"/></svg>
+          <strong>Runtime behavior</strong>
+          Match Android when apps load plugins or new code at startup.
+        </summary>
+        <p>Compare the Android runtime and the JVM when a class fails to load. Check reflection, thread behavior and what happens after a relaunch.</p>
+        <a href="https://github.com/aglose/apksim/issues/1017">Class loading #1017</a>
+      </details>
+    </section>
+    <section id="exploring">
+      <h2><a href="#exploring">Exploring</a></h2>
+      <p>Try ideas with no set release date.</p>
+      <details id="performance">
+        <summary>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 19a10 10 0 1 1 18 0H3ZM12 14l5-6M5 12l1 .4M8 7l.8 1"/><circle cx="12" cy="14" r="1.4"/></svg>
+          <strong>Performance</strong>
+          Aim for faster launches, steadier 120 fps and less memory per app.
+        </summary>
+        <p>Can a sample app draw its first frame in under 100 ms on a warm launch? Measure time before app code runs alongside idle memory and frame times.</p>
+        <a href="https://github.com/aglose/apksim/issues/1018">Warm launches #1018</a>
+      </details>
+      <details id="developer-tools">
+        <summary>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 3l-4 18"/></svg>
+          <strong>Developer tools</strong>
+          Shorten the loop from editing code to debugging in Android Studio.
+        </summary>
+        <p>Change one line of text and rebuild with Gradle. Track where app state or breakpoints disappear during redeployment.</p>
+        <a href="https://github.com/aglose/apksim/issues/1019">Edit and debug #1019</a>
+      </details>
+      <details id="testing">
+        <summary>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 3h8m-6 0v6L4 19q-1 2 2 2h12q3 0 2-2L14 9V3M8 14h8"/></svg>
+          <strong>Testing and CI</strong>
+          Run tests in parallel and restore app state between runs.
+        </summary>
+        <p>Compare worker counts on a public test suite. Explore running Maestro flows directly and generating repeatable store screenshots.</p>
+        <a href="https://github.com/aglose/apksim/issues/1020">Parallel tests #1020</a>
+      </details>
+      <details id="device-simulation">
+        <summary>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h5m4 0h9M3 12h12m4 0h2M3 18h3m4 0h11"/><circle cx="10" cy="6" r="2"/><circle cx="17" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg>
+          <strong>Device and OS simulation</strong>
+          Recreate the same conditions when switching between apps.
+        </summary>
+        <p>Return from one app to another and verify that the first app receives each result exactly once.</p>
+        <a href="https://github.com/aglose/apksim/issues/1023">App switching #1023</a>
+      </details>
+      <details id="automation">
+        <summary>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="18" cy="5" r="2.5"/><circle cx="12" cy="19" r="2.5"/><path d="M6 8c0 5 6 2 6 8m6-8c0 5-6 2-6 8"/></svg>
+          <strong>AI and automation</strong>
+          Let agents try several paths from one saved screen.
+        </summary>
+        <p>Drive a sample task through MCP and inspect the UI after each action to decide what to try next.</p>
+        <a href="/dev/mcp/">MCP guide</a>
+      </details>
+      <details id="collaboration">
+        <summary>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="3" width="14" height="13" rx="2"/><path d="M16 8h4q2 0 2 2v9q0 2-2 2H10q-2 0-2-2v-3M6 9h6m-3-3 3 3-3 3"/></svg>
+          <strong>Shared previews</strong>
+          Help reviewers see where two builds start to behave differently.
+        </summary>
+        <p>Replay a recorded task on both builds and share the first visible difference so a teammate can verify the fix.</p>
+        <a href="https://github.com/aglose/apksim/issues/1025">Compare builds #1025</a>
+      </details>
+      <details id="integrations">
+        <summary>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0zm7 10v4"/></svg>
+          <strong>Reusable integrations</strong>
+          Find out which services could share a plugin API.
+        </summary>
+        <p>Trace two independent clients that need the same missing capability. Use what they have in common to design the integration.</p>
+        <a href="https://github.com/aglose/apksim/blob/main/CONTRIBUTING.md#where-should-an-integration-live">Integration guide</a>
+      </details>
+    </section>
+  </div>
+</main>
+<footer>
+  <p>Priorities can change. We track progress by checking what people can do in <a href="/compatibility/">real apps</a>.</p>
+  <a href="/contribute/">Find a task</a>
+</footer>
+<div role="status"></div>
+</body>
+</html>

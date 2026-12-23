@@ -524,7 +524,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
       in `disambiguatingDescription` (`NOT_THIS_TEXT`) and points at that page, and so does `llms.txt`.
     - What the pass adds sits between `<!-- docs-site.py: ... -->` and `<!-- /docs-site.py -->` and is taken out
       and written again by the next run, so a second run changes nothing: keep the two comments' text.
-  The root's `sitemap.xml` lists the dashboard and `/latest/` pages. `robots.txt` allows everything and names
+  The root's `sitemap.xml` lists the dashboard, roadmap and `/latest/` pages. `robots.txt` allows everything and names
   it: old copies are not disallowed, because a crawler has to read a page to see its canonical. Each copy keeps a
   `sitemap.xml` of its own, because the theme's script reads it (`navigation.instant` follows a link without a
   page load only when the list has it, and the version picker stays on the same page when the chosen version's
@@ -533,7 +533,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `/latest/` address that does not exist until the next release. `/latest/404.html`, the one page with absolute
   links, has its `/X.Y.Z/` rewritten to `/latest/` and is also the root's `404.html`. With `--strict` or a deploy
   the build fails when a `/latest/` page has no canonical, more than one, or one that is not its own `/latest/`
-  address, when a `/latest/` `<head>` names `/X.Y.Z/`, when the root sitemap differs from those pages plus the dashboard,
+  address, when a `/latest/` `<head>` names `/X.Y.Z/`, when the root sitemap differs from those pages plus the dashboard and roadmap,
   when a copy's sitemap names an address outside `/latest/`, or when `robots.txt` is missing.
   Checked on the tree of 54 releases and dev (2,763 pages): 2,706 canonicals to `/latest/`, one own address with
   noindex (a page new on main), 56 `404.html` with noindex; outside `<head>` no page changed but
@@ -568,6 +568,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `website/root/` is copied to the tree's root as it is (dot files left out; a name the build makes itself is a
   problem): a search engine's ownership file (`googleXXXX.html`, `BingSiteAuth.xml`) goes there, with no change
   to the script. Do not put a README in it: it would be published.
+  **Public roadmap.** `website/root/roadmap/` is the shareable overview at `/roadmap/`. Keep its short
+  summaries in step with the milestones in `docs/public-roadmap.md` (the detailed plan at
+  `/dev/public-roadmap/`). Move a topic's whole `details` element when its priority changes. Keep its
+  id so that shared links still open it. Native disclosures work without JavaScript. The script opens
+  the linked topic and adds copy buttons. `check_tree` checks the canonical URL those buttons use and
+  each topic's unique id. `website/roadmap-card.html` is the source of the link preview.
   The all-versions build runs `scripts/compatibility.py` once after the root copy. Its template and
   initial public report live in `website/compatibility/`. The docs job refreshes the generated directory
   before deploy with Actions read access, including on Mondays after the weekly launch job. Only complete

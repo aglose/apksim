@@ -4,7 +4,7 @@ Our goal is for any unmodified APK to run in apksim and for the same task to giv
 result on Android. We're starting with the things that stop people finishing a task, from a
 blank sign-in page to a file saved with the wrong contents.
 
-[Find an available task](https://apksim.dev/contribute/) · [See app results](https://apksim.dev/compatibility/) · [Browse open issues](https://github.com/aglose/apksim/issues) · [Build and verify a change](../CONTRIBUTING.md#build-and-verify)
+[Visual roadmap](https://apksim.dev/roadmap/) · [Find an available task](https://apksim.dev/contribute/) · [See app results](https://apksim.dev/compatibility/) · [Browse open issues](https://github.com/aglose/apksim/issues) · [Build and verify a change](../CONTRIBUTING.md#build-and-verify)
 
 ## Pick a first contribution
 
