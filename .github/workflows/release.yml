@@ -759,11 +759,17 @@ jobs:
       contents: read
       packages: write
     steps:
+      # A job can start long after its release was published (no runner, a rerun): it must not put back an older one.
       - name: Point :latest at the published version
         env:
+          GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
           IMAGE: ghcr.io/${{ github.repository }}
         run: |
+          LATEST="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          if [ "$LATEST" != "$TAG" ] && [ "$(printf '%s\n' "$LATEST" "$TAG" | sort -V | tail -1)" = "$LATEST" ]; then
+            echo "::warning::$LATEST was published since: :latest stays at it"; exit 0
+          fi
           echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE:${TAG#v}"
 
@@ -788,6 +794,11 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
         run: |
           if [ -z "$TAP_DEPLOY_KEY" ]; then echo "no TAP_DEPLOY_KEY secret: the tap is not updated"; exit 0; fi
+          # As for :latest.
+          LATEST="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          if [ "$LATEST" != "$TAG" ] && [ "$(printf '%s\n' "$LATEST" "$TAG" | sort -V | tail -1)" = "$LATEST" ]; then
+            echo "::warning::$LATEST was published since: the tap stays at it"; exit 0
+          fi
           V="${TAG#v}"
           SHA="$(shasum -a 256 "dist/apksim-$V-macos-arm64.tar.gz" | cut -d' ' -f1)"
           [ -n "$SHA" ] || { echo "no checksum for apksim-$V-macos-arm64.tar.gz"; exit 1; }
