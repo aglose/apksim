@@ -101,10 +101,6 @@ If promotion fails, the warning is "Promotion failed. Building from the tag inst
 for all image checks and the same notarization job. After promotion succeeds, failures in signing, drafting
 or image tagging stop the run. For a temporary signing service failure, check the Apple submission ID and
 that no release exists before retrying failed jobs. A retry of the signing job submits a new build.
-When the only jobs that failed say "not acquired by Runner of type hosted" (GitHub had no Mac),
-`retry-hosted-runner.yml` starts them again by itself within a few minutes, twice at most: on "run ended", wait for the
-run's next attempt and repeat the loop, and do not push the tag again. After the third attempt, or when a `check` leg
-really failed too, `gh run rerun "$RUN" --failed`.
 **Do not end the turn before the draft is published.** A background wait ends the turn, and the draft then sits
 unpublished until the owner prompts again. Steps 5-7 (publish, tap and `:latest` checks, worktree removal, report) all
 happen in the same turn as the merges.
