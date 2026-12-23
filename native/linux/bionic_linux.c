@@ -712,11 +712,13 @@ static int s_dl_iterate_phdr(int (*cb)(APhdrInfo *, size_t, void *), void *data)
 // gcc_android.c, inittls). Where dlsym finds android_get_device_api_level, Android 10's mark, it takes bionic's
 // TLS_SLOT_APP, %fs:0x10. glibc keeps a pointer to the thread there: a Go library's first call from Java took that for its
 // goroutine and crashed. Told that the function is missing, Go does as it did before Android 10: it makes a pthread key and
-// looks for the key's value in the 128 words from %fs:0, where glibc has its first 15 keys.
+// looks for the key's value in the 384 words from %fs:0. glibc has its first 32 keys there, and later ones elsewhere.
 enum { GO_KEYS = 4 };
 static pthread_key_t go_keys[GO_KEYS];
 static _Atomic int go_keys_left;
 FILE *_Atomic bionic_log_output;
+static _Atomic int log_fd = STDERR_FILENO;
+int bionic_log_fd(void) { return atomic_load(&log_fd); }
 
 // Kept until a Go library asks, as other libraries' keys could take all the low ones by then.
 __attribute__((constructor)) static void keep_go_keys(void) {
@@ -726,7 +728,7 @@ __attribute__((constructor)) static void keep_go_keys(void) {
 static void keep_log_output(void) {
   int fd = fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, 3);
   FILE *out = fd < 0 ? NULL : fdopen(fd, "w");
-  if (out) setvbuf(out, NULL, _IONBF, 0);
+  if (out) setvbuf(out, NULL, _IONBF, 0), atomic_store(&log_fd, fd);
   atomic_store(&bionic_log_output, out);
 }
 
@@ -756,18 +758,26 @@ typedef struct { void *thrown; void *rethrow; } Rethrow;  // returned in rax and
 // reference to one (std::rethrow_exception's).
 #define CXX_EXCEPTION 0x434C4E47432B2B00ull  // "CLNGC++\0"
 
+// The library's own C++ runtime, as another one may be loaded for all to see.
+static void *runtime_function(Module *from, const char *name) {
+  void *p = elf_find_in_group(from, name);
+  return p ? p : elf_find_visible(from, name);
+}
+
 __attribute__((visibility("hidden"), used)) Rethrow bionic_rethrow(uint64_t *exception, void *caller) {
   static __thread void *held;
   static __thread void (*release)(void *);
   Module *from = elf_module_for(caller);
-  void *(*begin)(void *) = elf_find_visible(from, "__cxa_begin_catch");
-  void (*end)(void) = elf_find_visible(from, "__cxa_end_catch");
-  void *(*current)(void) = elf_find_visible(from, "__cxa_current_primary_exception");
-  void (*drop)(void *) = elf_find_visible(from, "__cxa_decrement_exception_refcount");
-  void *rethrow = elf_find_visible(from, "__cxa_rethrow_primary_exception");
-  if ((*exception & ~0xffull) != CXX_EXCEPTION || !begin || !end || !current || !drop || !rethrow) {
-    fprintf(stderr, "[apksim] an exception passed through %s, which uses Android's own unwinder (_Unwind_Resume), and no "
-                    "libc++_shared.so is loaded to go on with it\n", from ? from->name : "a library");
+  void *(*begin)(void *) = runtime_function(from, "__cxa_begin_catch");
+  void (*end)(void) = runtime_function(from, "__cxa_end_catch");
+  void *(*current)(void) = runtime_function(from, "__cxa_current_primary_exception");
+  void (*drop)(void *) = runtime_function(from, "__cxa_decrement_exception_refcount");
+  void *rethrow = runtime_function(from, "__cxa_rethrow_primary_exception");
+  int foreign = (*exception & ~0xffull) != CXX_EXCEPTION;
+  if (foreign || !begin || !end || !current || !drop || !rethrow) {
+    dprintf(bionic_log_fd(), "[apksim] an exception passed through %s, which uses Android's own unwinder (_Unwind_Resume), and %s\n",
+            from ? from->name : "a library",
+            foreign ? "it is not one of libc++'s, the only kind apksim can go on with" : "no libc++_shared.so is loaded to go on with it");
     abort();
   }
   // Caught here, which undoes the throw's count of uncaught exceptions, and kept past the catch.
@@ -776,12 +786,15 @@ __attribute__((visibility("hidden"), used)) Rethrow bionic_rethrow(uint64_t *exc
   end();
   if (!thrown) abort();  // the class above is one libc++ keeps, so this is not reached
   // The rethrow takes a reference of its own, so this one is over once it has. It does not return, so the next exception
-  // on this thread is what lets it go: once the new one is kept, as the old one's destructor can come through here too.
-  void *old = held;
-  void (*let_go)(void *) = release;
+  // on this thread is what lets it go: before the new one is kept, as the old one's destructor can come through here too,
+  // and would let that go. What it leaves here itself goes the same way.
+  while (held) {
+    void *old = held;
+    held = NULL;
+    release(old);
+  }
   held = thrown;
   release = drop;
-  if (old) let_go(old);
   return (Rethrow){thrown, rethrow};
 }
 

@@ -723,17 +723,11 @@ SIGSYS (host.md "Fatal signals"; `gaps-fixture`). A 4 KB-aligned library of this
 
 ### Go on x86_64 Linux
 `bionic_is_go_asking` (`linux/bionic_linux.c`), for a library that defines runtime/cgo's `x_cgo_inittls`. Status (React Native, with a gomobile library) crashed at the library's first call, then hung.
-- *The slot*: Go takes TLS_SLOT_APP, `%fs:0x10`, if `dlsym` finds `android_get_device_api_level`; glibc has a pointer to the thread there. Told that the function is missing, Go makes a pthread key and looks for its value in the 128 words from `%fs:0`, as it does before Android 10. glibc has its first 15 keys there, so
+- *The slot*: Go takes TLS_SLOT_APP, `%fs:0x10`, if `dlsym` finds `android_get_device_api_level`; glibc has a pointer to the thread there. Told that the function is missing, Go makes a pthread key and looks for its value in the 384 words from `%fs:0`, as it does before Android 10. glibc has its first 32 keys there and the rest elsewhere, so
   four are kept from the start for that (Go is told the same in every library, and each takes one).
-- *The log*: gomobile puts its pipe over 1 and 2 with a `syscall` that `bionic_keeps_output` does not see. The log goes to a copy of stderr made when Go first asks, before the pipe. A process with no Go library logs to stderr as before.
+- *The log*: gomobile puts its pipe over 1 and 2 with a `syscall` that `bionic_keeps_output` does not see. The log goes to a copy of stderr made when Go first asks, before the pipe. So do the last words of a process that crashes (`crashnotes.c`), which may end before Go reads its pipe. A process with no Go library logs to stderr as before.
 - `gofixture.c` / `NativeLoaderTest.goGetsAThreadSlotOfItsOwnOnX86` and `loggingGoesOnWithGosPipeOverStderrOnX86`. Not done: file descriptors 1 and 2 themselves stay
   gomobile's, so what apksim, the JVM or a test run prints on them once its library is loaded comes out through Go's reader as `GoLog` lines on stderr, and the last of it can be lost at the end (arm64 does not do the `dup3`, `raw_dup3`); and another library than Go's that puts a pipe over 2 by its own `syscall`.
-
-## C++ exceptions through a library without an unwinder
-Bionic's libc exports `_Unwind_Resume`, and a library linked without the NDK's unwinder imports it (React Native's `libreanimated.so`): what it runs once it has cleaned up after an exception that passes through it. It was a missing import, whose stub returns into code that is not there.
-The host's libgcc cannot go on with it: `libc++_shared.so`'s `__gxx_personality_v0` reads its own unwinder's frames, and that unwinder is hidden. On x86_64 Linux `bionic_unwind_resume` catches the exception with that library's own functions and jumps to its `__cxa_rethrow_primary_exception` from the same frame, so the
-search goes on from there. One reference to the last exception of each thread is kept until the next one, as the rethrow does not return, so its destructor runs then, or never if the thread ends first. An exception that is not C++'s, or no `libc++_shared.so`: a line that names the library, and abort.
-`unwindfixture.cpp` / `NativeLoaderTest.exceptionsPassThroughALibraryWithoutAnUnwinder`: 100 exceptions, rethrown ones among them, 300 cleanups. Not done: arm64, on both hosts (the import is missing there as before).
 
 ### Futexes that know their owner
 `FUTEX_LOCK_PI`, `FUTEX_LOCK_PI2`, `FUTEX_TRYLOCK_PI` and `FUTEX_UNLOCK_PI` (`rawsyscalls.c`, macOS; issue 1166), for `syscall()` and a library's own `svc`.
@@ -759,6 +753,12 @@ realm-java 10.19.0 (issue 1179) opens a database, writes, reads, watches for cha
 - `posix_fallocate` had no implementation on the Mac. It, `posix_fallocate64`, `fallocate` and `fallocate64` (`bionic_sys.c` `set_aside`, and system call 47) set room aside past the end of what the file has with macOS's
   F_PREALLOCATE, then lengthen the file (not with `FALLOC_FL_KEEP_SIZE`) by a 0 at its new end, and answer as Linux's `vfs_fallocate` does (EBADF, EINVAL, ESPIPE, ENODEV, EFBIG, ENOSPC). `ftruncate` for that cut off what another thread wrote past the end meanwhile. Not done: filling holes inside a file, and the modes that
   punch or move (EOPNOTSUPP). In the Linux image they are glibc's. `libcfixture.c` `room` / `NativeLoaderTest.roomIsSetAsideForAFile`.
+
+## C++ exceptions through a library without an unwinder
+Bionic's libc exports `_Unwind_Resume`, and a library linked without the NDK's unwinder imports it (React Native's `libreanimated.so`): what it runs once it has cleaned up after an exception that passes through it. It was a missing import, whose stub returns into code that is not there.
+The host's libgcc cannot go on with it: `libc++_shared.so`'s `__gxx_personality_v0` reads its own unwinder's frames, and that unwinder is hidden. On x86_64 Linux `bionic_unwind_resume` catches the exception with the functions of the C++ library that this one links and jumps to its `__cxa_rethrow_primary_exception` from the same frame, so the
+search goes on from there. One reference to the last exception of each thread is kept until the next one, as the rethrow does not return, so its destructor runs then, or never if the thread ends first. An exception that is not C++'s, or no `libc++_shared.so`: a line that names the library and says which, and abort.
+`unwindfixture.cpp` / `NativeLoaderTest.exceptionsPassThroughALibraryWithoutAnUnwinder`: 100 exceptions, rethrown ones among them, 300 cleanups. Not done: arm64, on both hosts (the import is missing there as before).
 
 ## Native EGL
 `native/nativegl.c` and `NativeWindows` (Apple Silicon Macs): `libEGL.so`, `libGLESv2.so` and `libandroid.so`'s `ANativeWindow_*` for an APK's own

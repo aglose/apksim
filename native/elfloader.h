@@ -132,6 +132,9 @@ int bionic_log(int priority, const char *tag, const char *message);  // a line o
 #if defined(__linux__) && defined(__x86_64__)
 int bionic_is_go_asking(const char *name, const void *caller);  // linux/bionic_linux.c: dlsym then answers NULL
 extern FILE *_Atomic bionic_log_output;  // where the log goes instead of stderr, once a Go library is loaded; or NULL
+int bionic_log_fd(void);                 // its descriptor, or stderr's: for the last words of a process, in a signal handler too
+#else
+static inline int bionic_log_fd(void) { return 2; }
 #endif
 int bionic_keeps_output(int oldfd, int newfd);  // dup2 over 1 or 2, which are apksim's here
 void *wchar_lookup(const char *name);  // bionic_wchar.c

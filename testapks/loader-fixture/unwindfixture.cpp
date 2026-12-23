@@ -8,6 +8,9 @@ extern "C" unsigned *__cxa_get_globals();  // {the caught, how many are uncaught
 
 static int cleaned;
 static int destroyed;
+static int nested;
+enum { WATCHED = 1000 };  // the value of an exception that must not be destroyed before it is caught
+static int watched_gone;
 
 struct Cleans {
   ~Cleans() { cleaned++; }
@@ -17,7 +20,7 @@ struct Thrown {
   int value;
   explicit Thrown(int v) : value(v) {}
   Thrown(const Thrown &o) : value(o.value) {}
-  ~Thrown() { destroyed++; }
+  ~Thrown() { destroyed++, watched_gone |= value == WATCHED; }
 };
 
 __attribute__((noinline)) static void fail(int value) {
@@ -38,6 +41,47 @@ __attribute__((noinline)) static void again(int value) {
   } catch (const Thrown &) {
     throw;
   }
+}
+
+// An exception whose destructor has one of its own to pass through a cleanup. The destructor runs as the next exception
+// on the thread goes by, which must still be there after it.
+struct Nested {
+  Nested() {}
+  Nested(const Nested &) {}
+  ~Nested() {
+    try {
+      through(1, 7);
+    } catch (const Thrown &t) {
+      nested += t.value;
+    }
+  }
+};
+
+__attribute__((noinline)) static void through_nested(int fails) {
+  Cleans here;
+  if (fails) throw Nested();
+}
+
+// "<the value caught after it> <the value its destructor caught> <whether the first was destroyed before it was caught>"
+extern "C" JNIEXPORT jstring JNICALL
+Java_dev_apksim_composeapp_UnwindFixture_nested(JNIEnv *env, jobject) {
+#ifndef __x86_64__
+  return env->NewStringUTF("arm64");
+#endif
+  int caught = 0, early = 0;
+  nested = watched_gone = 0;
+  try {
+    through_nested(1);
+  } catch (const Nested &) {
+  }
+  try {
+    through(2, WATCHED);
+  } catch (const Thrown &t) {
+    caught = t.value, early = watched_gone;
+  }
+  char out[40];
+  snprintf(out, sizeof out, "%d %d %d", caught, nested, early);
+  return env->NewStringUTF(out);
 }
 
 // "<values caught> <cleanups> <exceptions still uncaught> <exceptions still alive>"

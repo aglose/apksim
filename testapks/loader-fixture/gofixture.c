@@ -26,18 +26,22 @@ static long raw_dup3(int from, int to) {
 
 // The word of the thread's block that Go would keep its goroutine in is one that nobody else uses.
 static const char *slot(void) {
+  // As in an app whose other libraries have taken all of glibc's keys that the search below can find.
+  pthread_key_t taken[40];
+  for (int i = 0; i < 40; i++) CHECK(!pthread_key_create(&taken[i], NULL));
   if (dlsym(dlopen("libc.so", RTLD_LAZY), "android_get_device_api_level")) return "it would take TLS_SLOT_APP, glibc's own";
   pthread_key_t key;
   CHECK(!pthread_key_create(&key, NULL));
   void *magic = (void *)0x23581321345589;
   pthread_setspecific(key, magic);
   int found = -1;
-  for (int i = 0; i < 128 && found < 0; i++) {
+  for (int i = 0; i < 384 && found < 0; i++) {
     void *word;
     __asm__("movq %%fs:(%1), %0" : "=r"(word) : "r"((intptr_t)i * 8));
     if (word == magic) found = i;
   }
   pthread_setspecific(key, NULL);
+  for (int i = 0; i < 40; i++) pthread_key_delete(taken[i]);
   CHECK(found >= 0);
   return "ok";
 }

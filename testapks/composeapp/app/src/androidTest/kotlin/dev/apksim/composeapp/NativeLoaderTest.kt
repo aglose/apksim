@@ -1112,4 +1112,10 @@ class NativeLoaderTest {
     val seen = UnwindFixture.exceptions()
     assertTrue(seen, seen == "arm64" || seen == "5050 300 0 1" || seen == "5050 300 0 0")
   }
+
+  // The first exception is destroyed as the second one goes by, and has a third pass through the same function.
+  @Test fun anExceptionsDestructorMayHaveOneOfItsOwn() {
+    val seen = UnwindFixture.nested()
+    assertTrue(seen, seen == "arm64" || seen == "1000 7 0")
+  }
 }
