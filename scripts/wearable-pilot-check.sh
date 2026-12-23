@@ -271,7 +271,12 @@ grep -q 'INBOX empty' <<<"$OUT"
 stop_all
 
 echo "=== 6. Instrumentation (--instrument --experimental-gms-wearable) ==="
-"$ROOT/apksim" --instrument "$TEST_APK" --experimental-gms-wearable "$APK" >"$TMP/instrument.log" 2>&1 || true
-grep -E '^OK \([0-9]+ tests?\)' "$TMP/instrument.log" || { cat "$TMP/instrument.log"; exit 1; }
+# EndsAtOnceTest first: it leaves the client in the middle of connecting. Every test is to have run.
+TESTS="$ROOT/testapks/wearable-fixture/src/androidTest/java/dev/apksim/wearablefixture"
+COUNT="$(cat "$TESTS/EndsAtOnceTest.java" "$TESTS/WearableInstrumentTest.java" | grep -c '^ *@Test')"
+"$ROOT/apksim" --instrument "$TEST_APK" \
+  -e class dev.apksim.wearablefixture.EndsAtOnceTest,dev.apksim.wearablefixture.WearableInstrumentTest \
+  --experimental-gms-wearable "$APK" >"$TMP/instrument.log" 2>&1 || true
+grep -E "^OK \($COUNT tests\)" "$TMP/instrument.log" || { cat "$TMP/instrument.log"; exit 1; }
 
 echo "wearable-pilot-check: ALL PASSED"
