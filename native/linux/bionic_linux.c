@@ -9,6 +9,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <link.h>
 #include <locale.h>
 #include <netdb.h>
 #include <poll.h>
@@ -381,9 +382,26 @@ static int s_no_terminal(int fd) {
 }
 
 // A library's data is a copy here, not its file's pages (load_segment). MADV_DONTNEED, which on a device has them read from
-// the file again when they are next used, would leave zeros: Dart's debug VM does it to the snapshot in libflutter.so.
+// the file again when they are next used, would leave zeros: Dart's debug VM does it to the snapshot in libflutter.so. So
+// the pages with bytes of a loaded file keep what they hold; the rest of a range (.bss, any other memory) is the kernel's.
 static int s_madvise(void *addr, size_t len, int advice) {
-  return advice == MADV_DONTNEED && elf_module_for(addr) ? 0 : madvise(addr, len, advice);
+  uintptr_t page = (uintptr_t)getpagesize(), at = (uintptr_t)addr, end = (at + len + page - 1) & ~(page - 1);
+  if (advice != MADV_DONTNEED || at % page || end <= elf_arena_lo || at >= elf_arena_hi) return madvise(addr, len, advice);
+  while (at < end) {
+    uintptr_t from = end, to = end;  // the next pages to keep
+    for (Module *m = elf_modules(); m; m = m->next) {
+      const ElfW(Phdr) *p = m->phdr;
+      for (int i = 0; i < m->phnum; i++) {
+        if (p[i].p_type != PT_LOAD || !p[i].p_filesz) continue;
+        uintptr_t lo = (m->base + p[i].p_vaddr) & ~(page - 1);
+        uintptr_t hi = (m->base + p[i].p_vaddr + p[i].p_filesz + page - 1) & ~(page - 1);
+        if (hi > at && lo < from) from = lo > at ? lo : at, to = hi;
+      }
+    }
+    if (from > at && madvise((void *)at, from - at, advice)) return -1;
+    at = to;
+  }
+  return 0;
 }
 
 // The kernel's, but for what a region of shared memory still allows (../sharedmem.c). A map to read of one that may no

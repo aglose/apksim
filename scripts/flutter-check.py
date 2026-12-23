@@ -364,10 +364,10 @@ def pace():
     p90 = [int(re.search(r"p90 (\d+)us", s).group(1)) for s in said]
     best = [min(range(i, i + 3), key=p90.__getitem__) for i in (0, 3)]
     line = f"animation: {said[best[0]]}; scrolling: {said[best[1]]}"
-    if max(p90[i] for i in best) > 9000:
-        raise Failed(line) if MAC else Skipped(line)
     if not all(s.endswith("display 120Hz") for s in said):
         raise Failed("the display's rate is not the one frames come at: " + line)
+    if max(p90[i] for i in best) > 9000:
+        raise Failed(line) if MAC else Skipped(line)
     return line
 
 

@@ -70,7 +70,10 @@ import xml.etree.ElementTree as ET
 cases = [c for f in glob.glob(sys.argv[1] + "/*.xml") for c in ET.parse(f).iter("testcase")]
 name = lambda c: c.get("classname").split(".")[-1] + "." + c.get("name")
 ran = {name(c) for c in cases if c.find("skipped") is None}
-never = {name(c) for c in cases} - ran - {"NativeLoaderTest.nativeStackOverflowIsReported"}  # native-overflow-check.sh's
+never = {name(c) for c in cases} - ran - {
+    "NativeLoaderTest.nativeStackOverflowIsReported",  # native-overflow-check.sh's
+    "NativeLoaderTest.aLibrarysUninitialisedDataIsZeroAfterMadvise",  # Linux only: macOS zeroes no memory for MADV_DONTNEED
+}
 if not sys.argv[2]:
     never = {n for n in never if not n.startswith("NativeEglTest.")}
 assert len(ran) >= 40 and not never, f"{len(ran)} tests ran; skipped in every run: {sorted(never)}"

@@ -213,9 +213,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 - `setpriority` answers 0 and changes nothing on the Mac: macOS refuses a Linux tid with ESRCH, and Flutter's engine logs a
   failure for each thread it sets a priority on. On Linux it is the kernel's, but a raise a container's process may not make (EACCES, EPERM), which
   Android lets an app do, is 0 and changes nothing too. `loaderfixture.c` `priority` / `NativeLoaderTest.setpriorityOnOwnThreadsSucceeds`.
-- `madvise(MADV_DONTNEED)` on a loaded library's data does nothing on Linux: on a device those pages come from the file again, here they are an anonymous
-  copy (`load_segment`), which the kernel would leave zeroed. Dart's debug VM does it to the snapshot in `libflutter.so`'s data once it has read it, so
-  every Flutter debug build aborted as it started. (macOS keeps the contents.) `loaderfixture.c` `dontNeed` / `NativeLoaderTest.aLibrarysConstantsOutlastMadvise`.
+- `madvise(MADV_DONTNEED)` on Linux leaves the pages alone that hold bytes of a loaded library's file: on a device they come from the file again, here they
+  are an anonymous copy (`load_segment`), which the kernel would leave zeroed. Dart's debug VM does it to the snapshot in `libflutter.so`'s data once it
+  has read it, so every Flutter debug build aborted as it started. A library's `.bss` past those pages is zeroed, as on a device (an allocator with a static
+  arena counts on it). Not as on a device: `.data` the library has written to keeps what was written. macOS keeps the contents of any memory, `.bss` and
+  the heap too. `loaderfixture.c` `dontNeed`, `dontNeedZeroes` / `NativeLoaderTest.aLibrarysConstantsOutlastMadvise`, `aLibrarysUninitialisedDataIsZeroAfterMadvise`.
 - `bionic_events.c` (Mac only; Linux has glibc's), what Dart's event handler (every Flutter app aborted at `pipe2`,
   `eventhandler_linux.cc: Pipe creation failed`) and Rust's mio need: `pipe2` (O_CLOEXEC, O_NONBLOCK; other flags
   EINVAL); `eventfd` (EFD_SEMAPHORE, EFD_NONBLOCK, EFD_CLOEXEC), a counter kept here behind one end of a socket pair

@@ -1305,6 +1305,19 @@ static const char *check_dont_need(void) {
   return "ok";
 }
 
+// Memory of the library's own that its file has no bytes for (.bss) is zero again after madvise(MADV_DONTNEED), which an
+// allocator with a static arena counts on; what is next to the range stays.
+static const char *check_dont_need_zeroes(void) {
+  static volatile char arena[3 * 16384] __attribute__((aligned(16384)));
+  for (size_t i = 0; i < sizeof arena; i++) arena[i] = 7;
+  if (madvise((void *)(arena + 16384), 16384, MADV_DONTNEED)) FAIL("madvise(MADV_DONTNEED): errno %d", errno);
+  for (size_t i = 0; i < sizeof arena; i++) {
+    int want = i / 16384 == 1 ? 0 : 7;
+    if (arena[i] != want) FAIL("after madvise(MADV_DONTNEED) byte %zu of .bss is %d, not %d", i, arena[i], want);
+  }
+  return "ok";
+}
+
 // pipe2 with Linux's flags, as Dart's event handler makes its wake-up pipe (and every Flutter app aborts without).
 static const char *check_pipe2(void) {
   int p[2];
@@ -1950,6 +1963,7 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_check(JNIEnv 
                   : !strcmp(name, "timerfd")  ? check_timerfd()
                   : !strcmp(name, "priority") ? check_priority()
                   : !strcmp(name, "dontNeed") ? check_dont_need()
+                  : !strcmp(name, "dontNeedZeroes") ? check_dont_need_zeroes()
                   : !strcmp(name, "pipe2")    ? check_pipe2()
                   : !strcmp(name, "eventfd")  ? check_eventfd()
                   : !strcmp(name, "epoll")    ? check_epoll()
