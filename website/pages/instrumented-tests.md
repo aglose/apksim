@@ -186,6 +186,7 @@ A run without `--isolate` is one process, as `am instrument` is on a device: tes
 - **Runtime permissions** start denied, as after a plain `adb install`. Android Gradle's connected tests may install with `-g`, which grants them all: `instrument.py --grant-permissions` (`apksim --permissions grant`) does the same, so the suite takes the path it took there.
 - **Match CI emulators:** pass `--timezone` and `--device tablet` after `--` to mirror your existing emulator config.
 - **Mockito:** `--mock-maker auto` (default) swaps ART mock makers (`dexmaker`/`mockito-android`) for Mockito's JVM subclass maker automatically.
+- **MockK and inline mocks:** `mockk-android`'s final-class, `mockkObject`, `mockkStatic` and `mockkConstructor` mocks, Mockito's inline mock maker, and a test's own `ByteBuddyAgent.install()` get a Java agent that apksim loads in the test process the first time one asks (under 0.1 s, once per process). Nothing to set up.
 - **Not supported:** multi-process tests waiting on another process, and `adb shell am instrument` of external test APKs.
 </div>
 </div>

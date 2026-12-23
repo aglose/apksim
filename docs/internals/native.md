@@ -19,14 +19,32 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   Android's linker keeps a namespace for each. Its libraries are told apart by file and not by name, so a plugin may
   have a `libfoo.so` beside the app's; what one needs (`DT_NEEDED`, `dlopen` by name, imports) is its loader's first
   and then the app's, and nothing of a plugin's answers for the app (`elf_find_visible`, `needed_by`). Its classes'
-  natives are bound in that loader, and `FindClass` in its `JNI_OnLoad` asks that loader (`s_find_class`, both JNI
-  tables). This includes the default app loader in space 0. While JNI_OnLoad runs, the bridge looks up classes
-  without initializing them. Eager initialization can block on a worker that is itself waiting for the same
-  library (merged React Native libraries). NativeLoaderTest checks that FindClass leaves OnLoadProbe uninitialized.
+  natives are bound in that loader, and `FindClass` in its `JNI_OnLoad` asks that loader (next item).
   A file one living loader has open is refused to another with ART's words, "Shared library … already opened by
   ClassLoader …". A library inside an archive (`plugin.apk!/lib/ABI/libfoo.so`) must be stored, as on a device, and is
   copied with its neighbours to the process's scratch folder. Nothing is unloaded. Checked by `DexLoadingTest` on
   `pluginfixture.c`.
+- **`FindClass` and `NewObjectArray` are ART's, not HotSpot's** (`jniclasses.h`, in both bridges): HotSpot's initialize
+  the class, ART's leave it as it is. `FindClass` (`s_find_class`, `ElfLoader.findFromNative`) asks the loader of the
+  class whose native method calls. In `JNI_OnLoad` that is the library's loader, but for a native method `JNI_OnLoad`
+  reaches through Java, which gets its own class's; a thread the library attached, with no Java method running, gets the
+  app's (a device's system loader finds only the framework there). `java/...` names and callers of the boot loader
+  (nearly all of the JDK's natives, whose libraries share the JNI table) get HotSpot's `FindClass`. So does a name
+  `findFromNative` does not find, which leaves HotSpot's NoClassDefFoundError where ART leaves the loader's
+  ClassNotFoundException; should HotSpot find it after all, it initializes it. `NewObjectArray` is `Array.newInstance`.
+  Why (issue 1131): React Native's merged library registers each part's natives in a native method
+  (`OpenSourceMergedSoMapping`), called in `NativeArray`'s or `NativeMap`'s initializer under `staticInit`'s lock. Two
+  threads in the two initializers waited for each other; or the lookup of `ReadableNativeMap` initialized it inside
+  `NativeMap`'s initializer, and another thread could then make a `WritableNativeMap`, whose natives were not registered
+  yet (`UnsatisfiedLinkError: initHybrid`). PR 1109 had fixed the lookups in `JNI_OnLoad` only.
+  Cost, in a loop in a native method on an M-series Mac (JDK 24, C1 only as apps run, medians of 21 interleaved rounds):
+  `FindClass` of a loaded class 0.12 -> 1.1 us, on an attached thread 0.11 -> 2.0, a missing one 4.1 -> 8.8, about 6
+  before the JIT has compiled it; `NewObjectArray` of four 0.07 -> 0.18.
+  Not done: HotSpot's `FromReflectedMethod` and `FromReflectedField` initialize the class too, and ART's do not; the IDs
+  would have to be looked for by name and signature in what JVMTI lists for the class. Checked by `NativeLoaderTest.findClassFromANativeMethodDoesNotInitialize`,
+  `aNativeMethodsArrayDoesNotInitializeItsClass`, `findClassDoesNotWaitForAnotherThreadsInitializer` and
+  `aSubclassIsNotUsableWhileItsBaseRegistersItsNatives` (`onloadfixture.c`), and `DexLoadingTest`'s
+  `aLoadersLibraryPathIsLookedIn` and `aNativeMethodCalledByJniOnLoadFindsItsOwnLoadersClasses` (`pluginfixture.c`).
 - `System.load(path)` from the app's own code loads the file there when it is a library of this machine's and not one of
   the extracted ones; anything else is looked up in the APK by its file name, as all paths were before.
 - `JNI_OnLoad` runs at a library's first `System.load`/`loadLibrary`, even when it is already in the process as another
@@ -90,8 +108,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   nested class (`Outer$Inner`, `_00024` in the symbol) or any other such character was never bound
   (UnsatisfiedLinkError at its first call; issue 813). `loaderfixture.c` `overloaded` /
   `NativeLoaderTest.overloadedNativesWithANestedClassInTheSignatureAreBound`. JNI's own table is HotSpot's apart from the
-  varargs slots and RegisterNatives (`jnibridge.c`), so `IsAssignableFrom(clazz1, clazz2)` is HotSpot's, and right: "can
-  clazz1 be cast to clazz2", as ART's `c2->IsAssignableFrom(c1)` (issue 812 read it the other way round);
+  varargs slots, RegisterNatives (`jnibridge.c`), FindClass and NewObjectArray (`jniclasses.h`), so
+  `IsAssignableFrom(clazz1, clazz2)` is HotSpot's, and right: "can clazz1 be cast to clazz2", as ART's `c2->IsAssignableFrom(c1)` (issue 812 read it the other way round);
   `loaderfixture.c` `assignable` / `NativeLoaderTest.isAssignableFromFollowsTheJniSpec` pins it.
 - On the Mac every registered ELF method enters through `jnibridge.c`'s `jt_common`, including those with all
   arguments in registers (a direct call without a spill). This gives a tail branch to a JNI varargs slot a known
@@ -203,9 +221,20 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   A duplicate of an epoll descriptor (`dup`, `dup2`, `dup3`, `fcntl` F_DUPFD) is the same instance (`events_duplicated`): Rust's tokio
   registers through one, and its runtime could not be made. Not done: an eventfd or watched fd `dup`ed (the copy is a plain
   socket, and epoll does not follow it), EPOLLPRI, EPOLLEXCLUSIVE and EPOLLWAKEUP (ignored), the signal mask of
-  `epoll_pwait` (the JVM's), EPOLLHUP for an fd registered without EPOLLIN. `loaderfixture.c` `pipe2`,
+  `epoll_pwait` (not looked at, as `ppoll`'s), EPOLLHUP for an fd registered without EPOLLIN. `loaderfixture.c` `pipe2`,
   `eventfd`, `epoll`, `closebadfd` / `NativeLoaderTest.pipe2TakesLinuxFlags`, `eventfdCountsLikeLinux`, `epollLevelEdgeAndOneShot`,
   `closeOfANegativeDescriptorWritesNothing`; `libcfixture.c` `asyncRuntime` / `anAsyncRuntimesPollerAndWakersAreBuilt`.
+- `bionic_inotify.c` (Mac only; Linux has glibc's): `inotify_init`/`init1`/`add_watch`/`rm_watch`, which Dart's `Directory.watch` and other file watchers use. The
+  fd is one end of a socket pair, as an eventfd's, so poll, epoll, ALooper and FIONREAD see it; the events are Linux's bytes in it, whole ones per `read` (EINVAL for a
+  buffer too small). One thread (`apksim-inotify`, started by the first watch) has a kqueue with a knote on each watched folder and each file in it, looks at a folder again when it changed and
+  says what came, went and moved (a pair with one cookie, also between two watched folders of an instance; what had the new name is told first, so a log's rotation comes in its order: `gone`), IN_ISDIR, IN_ONESHOT, IN_MASK_ADD, IN_ONLYDIR, and IN_IGNORED at a watch's end. kqueue does not tell of a close: a file that was written to is looked for among this process's
+  descriptors until none has it open for writing, and that is IN_CLOSE_WRITE. Four things under load made a file's story wrong now and then, each traced: a file is born a moment before
+  its folder lists it, so one that a look just missed seemed older than that look, hence moved in (now the time it was added to the folder, ATTR_CMN_ADDEDTIME, must differ from its birth's);
+  NOTE_ATTRIB also comes for a mapped read's access time and for the `com.apple.provenance` macOS gives a new file (IN_ATTRIB needs a new ctime that is not that attribute's); a file is there before
+  the `open()` that makes it has a descriptor (an empty new one is asked about 20 ms later); and a write or close can be seen before its knote's event (IN_MODIFY is then said first, once). A file cut shorter has only a changed attribute for kqueue: its size says it was modified. A file whose name does not lead
+  to it is looked for by its descriptor (F_GETPATH), not only in the names just read, which a rename meanwhile can leave out. IN_Q_OVERFLOW comes as soon as an event is lost, in the room kept for it, since there may be no later event. *Not done*: IN_OPEN, IN_ACCESS and IN_CLOSE_NOWRITE never come; changes in quick succession can be
+  told as one (a file made and deleted between two looks is not told at all; two files that swap names are told as two moves); a `truncate` by path is followed by an IN_CLOSE_WRITE, which Linux does not send; writes to a file by another
+  process are closed at once as far as IN_CLOSE_WRITE goes; at most 4,096 watched files and folders in the process have a descriptor (`MAX_FILES`), and past that a file is followed by name only: its writes, closes and changed attributes are not told; so is a symlink or a pipe always, and one moved to another watched folder is an IN_DELETE there and an IN_MOVED_TO here, not a pair; a `dup` of the fd is a plain socket. `inotifyfixture.c` / `InotifyTest`; an earlier version of the same source as a program (`-DMAIN`) passed on a Linux 6.8 kernel, 3 of 3 runs.
 - Also for Flutter (Mac only): `__system_property_find` answers NULL for every name, as `__system_property_get`
   answers "" (no property has a value; Linux's shim did so already), and `__system_property_read_callback`/`_read` take
   the NULL (before, the stub's -1 came back as a pointer); `sched_setaffinity` succeeds and changes nothing,
@@ -213,7 +242,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   SCHED_OTHER (Linux's 0) at 0; `__openat_2`, `lseek64`, `malloc_usable_size` (`malloc_size`), and `__gnu_strerror_r`
   (Mac and Linux, issue 801: translates Android errno with `a2d_errno` on macOS, unlike host `strerror` fallthrough,
   and falls back to `Unknown error N`).
-  `loaderfixture.c` `properties`, `priority`, `libcNames`. `__poll_chk` (`_FORTIFY_SOURCE`'s `poll`), and `getenv` (Mac and Linux) has
+  `loaderfixture.c` `properties`, `priority`, `libcNames`. What `_FORTIFY_SOURCE` makes of ordinary calls, each with the buffer's size last and an abort past it: `__poll_chk`,
+  `__ppoll_chk`, `__pread64_chk`, `__pwrite64_chk`, `__readlinkat_chk`, `__recvfrom_chk`, `__sendto_chk`, `__mempcpy_chk`, `__memrchr_chk`, `__getcwd_chk`, `__umask_chk` (`__stpncpy_chk2` is still missing); and `ppoll`, whose
+  wait is rounded up to a whole millisecond and whose signal mask is ignored (Linux: only those glibc lacks). `fortifyfixture.c` / `NativeLoaderTest.fortifiedCallsAreThere`. And `getenv` (Mac and Linux) has
   ANDROID_ROOT, ANDROID_DATA and ANDROID_STORAGE, which init gives every app: Skia opens `$ANDROID_ROOT/fonts/...` with no fallback.
   The fonts themselves and `/proc/self/exe`, which the Dart VM reads as it starts, are storage-and-device.md's.
   `libcfixture.c` `deviceFiles` / `NativeLoaderTest.aDevicesEnvironmentAndSystemFilesAreThere`.
@@ -274,7 +305,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     and their kin (the app's user and group, not the Mac's or the image's), `gethostname` (Mac: "localhost"), and every stdio function that
     takes a `FILE`, for code that has `stdin` as `&__sF[0]` (`fgets` read through it as a FILE). The Mac's
     `sendfile`, `accept4`, `getnameinfo`, `getifaddrs`, `mkostemp`, `lseek`'s SEEK_DATA and SEEK_HOLE, and a few names macOS lacks
-    (`ftruncate64`, `pread64`, `memalign`, `getrandom`, `eventfd_read`). An app's `fclose` or `freopen` of a standard stream
+    (`ftruncate64`, `pread64`, `pwrite64`, `preadv64`, `pwritev64`, `memalign`, `getrandom`, `eventfd_read`). An app's `fclose` or `freopen` of a standard stream
     leaves the process's own open. `hsearch` (macOS's `hdestroy` frees the app's keys), `popen` and `fopen` with "e"
     (macOS refuses it, or ignores it), `get_crc_table` (64-bit entries there), `strchrnul` (macOS 15.4), `syslog` on Linux.
   - *Locale* (`bionic_wchar.c`, both hosts): the process's is the user's. In a UTF-8 one macOS's `isalpha(0xe9)` and
@@ -300,13 +331,17 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   - *Without a GLES library* `elf_load` refuses `libflutter.so`, if it has a DT_NEEDED on `libEGL.so`, before its constructors run (issue
     845), as Impeller goes on with a NULL config after EGL failed (SIGSEGV). One line says what is missing (`nativegl_problem`: no library found and how to get one, `--gles off`, or why
     dyld would not load it) and is the UnsatisfiedLinkError's text too: Flutter's ReLinker catches that and blames the ABI ("Could not find
-    'libflutter.so'. Looked for: [armeabi-v7a]"), an uncaught exception, exit 10. Checked with LocalSend for the three. On Linux it is always refused.
-  - *Not done*: typed text does not arrive (TU Expense's search field takes the focus and shows its caret; the control command `type` answers ok and
-    the field stays empty; not traced). The first frame takes 3.2-5.7 s in a cold JVM, the activity being up after 1.0-1.4 (one `sample` of LocalSend: 1.6 of the
+    'libflutter.so'. Looked for: [armeabi-v7a]"), an uncaught exception, exit 10. The exit line, the log's last, says the real reason again (`ElfLoader.refusal`, for any library an uncaught exception names that did not load earlier). Checked with LocalSend for the three. On Linux it is always refused.
+  - *Text*: letters come as keys, which `TextInputPlugin` gives its text field while `InputMethodManager.isAcceptingText()` is true and the
+    view was asked for a connection (robolectric-overrides.md "The served view"), and what no key types is committed, in order (control-commands.md, `Host.sendChar`). `flutter-check.py`
+    `text`, `text_editing`, `text_pasted`, `text_replayed`: plain, password, multi-line and digits-only fields, caret, selection, Backspace and Delete, Enter, accents, CJK, an
+    emoji. Typed into TU Expense's search field and LocalSend's Send > Text dialog too (screenshots looked at, 2026-12-21).
+  - *Semantics*: the first `nodes`, `tap-text`, `ui` or `wait until` turns accessibility on in the app and waits for the tree (control-commands.md, `LateTrees`).
+    LocalSend's journey (`scripts/journeys/localsend/send.json`) passes by its labels.
+  - *Not done*: the first frame takes 3.2-5.7 s in a cold JVM, the activity being up after 1.0-1.4 (one `sample` of LocalSend: 1.6 of the
     raster thread's 2.5 s are in `glLinkProgram`, waiting for Metal's compiler; the same without the sandbox). Impeller's external-texture pipeline does not link (ANGLE's Metal has no
     `GL_OES_EGL_image_external_essl3`): a line in the log, and video or camera textures are not drawn. A descriptor that is ready on the main ALooper (the engine's tasks are a timerfd there) is a message to the main Looper, which waits for
-    Host's next vsync line while something animates, and a frame takes several: animations miss frames. `nodes` and `tap-text` see nothing of a Flutter screen (its semantics are off). Missing imports: `inotify_init1`, `inotify_add_watch`, `inotify_rm_watch` (Dart's
-    `FileSystemEntity.watch`), and `libvulkan.so`'s `vk*` in TU Expense's llama.cpp libraries. Debug builds (Dart's JIT) were not tried.
+    Host's next vsync line while something animates, and a frame takes several: animations miss frames. Missing imports: `libvulkan.so`'s `vk*` in TU Expense's llama.cpp libraries. Debug builds (Dart's JIT) were not tried.
 - `elfloader.c` logs, once per library as it loads, the imports nothing implements (neither another loaded library,
   the shim nor a `host-same` row of the census): `[apksim] lib/arm64-v8a/NAME.so: N imports have no implementation: a, b, c` (names
   counted once each, the list cut at ~400 characters with `(list cut)`, weak imports left out), and after it those the
@@ -327,8 +362,21 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   app read through: issue 897, `glGetStringi` then `strlen`; a `while (glGetError())` without end), each importing
   library took a slot of its own, and past the last (512 then) the import was NULL. Checks: `scripts/native-stubs-check.py` (the
   library loaded in Python; first in `native-loader-check.sh`), `missingfixture.c` / `NativeLoaderTest.missingImportsFailAsTheFunctionDoes`.
+- `DT_SONAME` (`elfloader.c`, `bionic_common.c`, `scripts/so-imports.py`, `scripts/compat.py`): APKs only package
+  `*.so` files under `lib/<abi>/`, while cross-compiled libraries can embed a versioned `DT_SONAME` (e.g.
+  `libfoo.so` with `DT_SONAME` `libfoo.so.1`) referenced by another library's `DT_NEEDED` or `dlopen`. `elfloader.c`
+  saves `DT_SONAME` on `Module.soname`, and `loaded_in` matches bare names (`DT_NEEDED`, bare `dlopen`, `needed_by`,
+  `local_group`) against already-loaded libraries by filename first and then `DT_SONAME` (picking the first-loaded
+  module on duplicates, matching bionic). On-disk search stays strictly by filename (no directory scan by `DT_SONAME`,
+  so missing preloads still fail as on Android). Path loads (`load_in` and `dlopen` with `/`, in both app and plugin
+  spaces, including under `RTLD_NOLOAD`) deduplicate by `(dev, ino)` or load path via `loaded_file_in`/`elf_loaded_file`
+  and never match by `DT_SONAME`. `compat.py` and `so-imports.py` include packaged `DT_SONAME`s in the set of available ABI
+  libraries so `apksim compat` does not misreport them as missing dependencies. `sonamefixture.c` /
+  `NativeLoaderTest.dtNeededAndDlopenMatchLoadedLibrariesBySoname`, `DexLoadingTest.aPluginsPathDlopenDistinguishesDirectories`,
+  and `scripts/compat-check.py` check these paths.
 - `dlopen` (`bionic_common.c`) fails for a library that is not there: NULL, with bionic's message in `dlerror`. In
-  order: a loaded library of that base name; the APK's own; a handle for the NDK's public libraries (`is_system_lib`; by
+  order: for bare names, a loaded library matching that filename or `DT_SONAME`; for paths containing `/`, a loaded
+  library matching that file's `(dev, ino)` or load path; the APK's own; a handle for the NDK's public libraries (`is_system_lib`; by
   name, or under /system or /apex), whose `dlsym` finds the shim's and host's functions ahead of an app library's of the
   same name. `RTLD_NOLOAD` (4) loads nothing. Libraries nothing here implements a function of
   (`elf_system_lib`: Vulkan, AAudio by default, OpenSL ES, OpenMAX AL, NNAPI, media, camera2, AMidi, binder, ICU, sync,
@@ -354,15 +402,16 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `kill`, `raise` and `pthread_kill` translate signal numbers (SIGUSR1 was SIGBUS); one the app has a handler for is
   dropped, since handlers are never installed (but SIGSEGV's and SIGBUS's in a library like Go's, below), unless it is a fatal one. `tgkill` does the same on Linux; on the Mac,
   which has no thread for a Linux tid, it checks the number and sends nothing, so a library that ends the process this
-  way runs on. `sigaltstack` keeps what the library sets and
-  changes nothing: the thread's stack is the JVM's (issue 876). Not done: `sigwait` (refused: the census), and
-  `android.system.Os.uname()` (null: no shadow).
+  way runs on. Blocked signals are "Signals", below. `sigaltstack` keeps what the library sets and
+  changes nothing: the thread's stack is the JVM's (issue 876). Not done: `android.system.Os.uname()` (null: no shadow).
 - Variadic functions on the Mac: every one the NDK declares, and every one taking a `va_list`, has an entry in
   `bionic.c` (`dprintf`, `asprintf`, the wide printf and scanf families, `err.h`, `execl*`, zlib's `gzprintf`, the log
   buffers), else it would be libSystem's, which reads its arguments from the stack. `scripts/native-census.py`
   (CI quick check) fails when one that `scripts/ndk-variadics.tsv` names is `host-same` on the Mac; `clone`, `error` and
   `error_at_line` are `missing`, macOS has none. Wide formats go through UTF-8 (`a_format`'s `wide`), strings are formatted by apksim (`%ls` by the host's locale
-  ended in a negative length, `%.*s` read up to the NUL), and `fprintf` has no 4 KB limit any more. `ptrace` is 0 for PTRACE_TRACEME (macOS's 0 is PT_TRACE_ME, which
+  ended in a negative length, `%.*s` read up to the NUL), and `fprintf` has no 4 KB limit any more. The scanf family passes on as many pointers as the
+  format has (`scan_pointers`; `libcfixture.c` `scans`): a UUID parser's 17 were cut to 12, and `vfscanf` stored the rest wherever the stack said. macOS's scanf ends at
+  `%m` and `%b`, storing nothing, and reads only the `0` of a `0b` number for `%i`; Android's reads all three. `ptrace` is 0 for PTRACE_TRACEME (macOS's 0 is PT_TRACE_ME, which
   stops the process at signals) and EPERM otherwise; on Linux PTRACE_TRACEME is 0 too, in the app's process only (the
   launcher would be its tracer and the first signal would stop it), and the rest is the kernel's. `%ls` of other than ASCII on Linux is glibc's, by the process's locale.
 - The processors' files (issue 1045, Mac only): ONNX Runtime 1.22 ended the process as its library loaded. Its static
@@ -400,7 +449,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     call), and ancillary data is dropped on sending, as `sendmsg` does.
   - `__libc_current_sigrtmin` and `sigrtmax` (`SIGRTMIN`: Sentry's NDK library): 42 and 64, both hosts. Bionic keeps 32 to 41
     (the NDK 29's libc.a, API 36; 41 is the first in NDK 27's); glibc's own answers 34. Such a signal is like any other here: a handler is remembered and never
-    run, sending one that has a handler does nothing (0), and without one is EINVAL on the Mac, where a device ends the
+    run, sending one that has a handler and is not blocked does nothing (0), and without one is EINVAL on the Mac, where a device ends the
     process. So a library that asks another thread for its stack by signal waits until it gives up.
   - The twelve `xattr` calls (Mac; raw 5 to 16 too): macOS's have more arguments and other flags, so they were refused. What
     an app may on a device: `user.` names on files and folders; `trusted.`, `security.` and names without a namespace fail as the
@@ -440,6 +489,62 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   imports, the last of them called, and on macOS the line for a library's own system call (host.md "Fatal signals").
 - `jnigraphics.c` (Mac and Linux): libjnigraphics' `AndroidBitmap_*` for ELF code, through `NativeBitmaps` (see "Video").
 - `atrace.c` (Mac and Linux): libandroid's `<android/trace.h>` (`ATrace_isEnabled`, `ATrace_beginSection`, `ATrace_endSection`, `ATrace_beginAsyncSection`, `ATrace_endAsyncSection`, `ATrace_setCounter`), through `NativeTrace` into `PerfettoTracer`; `ATrace_isEnabled` is a single atomic load when tracing is off.
+- `sharedmem.c` (Mac and Linux), "Shared memory" (issue 1173): the NDK's `ASharedMemory_create`, `getSize`, `setProt` and
+  `dupFromJava`, all four missing imports before. A region is an unlinked file in the scratch folder (`Storage.scratch`, which
+  `ElfLoader.nativeSetScratch` hands over: a beamed instance may write nowhere else, and has no `APKSIM_SCRATCH`), as Robolectric's
+  `android.os.SharedMemory` is a file. The file's permission bits hold the rest: 063x says that it is a region, and the last
+  three are what its maps may still do (r, w, x). So there is no table to keep right: a duplicate, a Parcel's copy, a number
+  used again and a region that Java made (`ShadowSimSharedMemory`, which marks and reads the same bits through the descriptor)
+  all give the same answer, and nothing has to be handed over when the native library loads. The rules are ashmem's driver's:
+  `setProt` only takes away (EINVAL for giving back), a map that asks for more than is left is EPERM and one longer than the
+  region EINVAL, maps made before keep what they had, and `mprotect` cannot give a later map what the region lost (EACCES;
+  on Linux only for writing to a shared map: the kernel allows it for a private one, and PROT_EXEC for any, where a device does not). A region mapped by Java's `Os.mmap` (`OsMemory`) is refused as above when the map asks
+  for more than is left, but native `mprotect` can still make a read-only map of it writable, also after the region lost PROT_WRITE.
+  - `mmap` asks `sharedmem_limit` for every map of a descriptor (one `fstat`; none for anonymous memory). On Linux `mmap`
+    was the host's own and is a shim now. What a later `mprotect` may do: on the Mac the map's maximum protection
+    (`mach_vm_protect`), on Linux a map of a region that lost PROT_WRITE is made from a descriptor open for reading only.
+  - The Mac's `mprotect` and `access` got shims for their errno alone: code built against bionic may ask `__errno` for its
+    address before a call and read there after it (as "socketErrno" checks), which a host's own function does not write to.
+    That holds for the other `host-same` functions as well; these two have a test that saw it.
+  - Errors: size 0 is -22 (not -1 with an errno), `getSize` of anything else is 0, `dupFromJava` of NULL, another class or a closed
+    one is -1. `setProt` of a descriptor that is no region is -1 with ENOTTY, where a device ends the process.
+  - Not done: a PROT_EXEC map of a region on the Mac is separate memory (macOS refuses to run a shared file's pages; the
+    dual mapping above), `/dev/ashmem` and its ioctls, `memfd_create` on the Mac (ENOSYS: with one, libffi and other JITs would take another way
+    through `mmap`, which needs a check of its own), a raw `mmap` system call on Linux (the kernel answers it, and knows no regions).
+  - Tests: `sharedfixture.c` / `NativeLoaderTest.sharedMemoryIsAndroids`, `sharedMemoryGoesBetweenJavaAndNativeCode`, both also in beam's sandbox
+    (`native-loader-check.sh`). The rules are from
+    AOSP's sources (android16-release's sharedmem.cpp, the kernel's ashmem.c), not compared with a device.
+- `bionic_signals.c` (Mac and Linux), "Signals" (issue 1174): masks, pending signals, `sigqueue`, `pthread_sigqueue`, `sigtimedwait`,
+  `sigwaitinfo`, `sigwait`, `sigpending` and `signalfd` (and their 64 forms). Before, a mask that was set read back as empty, a
+  blocked signal ended the process and the rest were missing imports. All of it is kept beside the host's signals, which are HotSpot's: no
+  handler is installed, no mask of the host's changes and none of its signals is waited for (`native-stubs-check.py` compares the
+  host's mask before and after). So a thread that blocks everything still stops at safepoints and reports a crash.
+  - *Masks* are each thread's own. A thread starts with its maker's (`pthread_create`, a shim on x86_64 Linux too now) or, made by
+    Java or first seen here, with what ART blocks: SIGPIPE, SIGQUIT and SIGUSR1. SIGKILL, SIGSTOP and bionic's 32 to 41 are never in one.
+  - *To a thread* (`raise`, `pthread_kill`, `tgkill`, `pthread_sigqueue`): blocked or waited for there, the signal is pending on
+    it; else what it was before (above). On the Mac `tgkill` finds a thread only once it has used one of these calls or was made by
+    `pthread_create`. A signal that ART's mask blocks, for a thread not known here, is lost.
+  - *To the process* (`kill`, `sigqueue` with its own pid): a thread that waits for it gets it. Else SIGQUIT and those that end
+    the process (SIGABRT, SIGSEGV, SIGTERM...) go to the host as before, also when the sender blocks them: another thread takes them on a device.
+    Any other that the sender blocks is pending until it takes or unblocks it; on a device one of ART's
+    threads, which block none, would take it at once. SIGUSR1 does nothing (ART collects garbage).
+  - A standard signal is pending once, real-time ones queue with their values (8192 in all, then EAGAIN), the lowest number first.
+    Unblocked, one is dropped if it has a handler, as no handler ever runs, and else meets its default action.
+  - `signalfd` is a pipe that a blocked signal of its set is written into, so `read`, `poll`, `epoll` and `ALooper_addFd` need nothing
+    new. What is unread there still counts as pending (the size of the pipe's content, which its writing end can tell). Each record is known by the queue it came from (a thread's or
+    the process's), so a standard signal is pending once in each. A thread that waits comes before a descriptor. Closed descriptors are
+    found, and the records that were read counted, whenever a signal is written or one of these calls asks. Different from Linux: any
+    thread reads any thread's signals from it; of two descriptors for one signal only the newest gets it; `sigtimedwait` cannot take back what is in it, and
+    closing it loses that; with 512 signals unread the next ones are written only when another signal comes or a `sigtimedwait` ends; and a `read` of less than 128 bytes
+    takes part of a record where Linux says EINVAL.
+  - System calls: the Mac's `syscall()` and raw `svc` go here too (74, 137, 138, 240 besides those of before). On Linux
+    `syscall()` is a shim for these alone, which keeps a library's `rt_sigprocmask` from the JVM's thread; a raw `svc` (Go's) is still the kernel's
+    there, and does change the host's mask. A `how` there is none of, by which libunwind asks whether memory can be read, is answered as before.
+  - Not done: handlers do not run; a signal from outside (the kernel's SIGCHLD, a timer's, another process's) is never seen; the masks of `ppoll`,
+    `pselect` and `epoll_pwait` (on Linux the kernel's, for the length of the call); EINTR; `sigsuspend` (it returns after a handler, so it is refused, on Linux too now) and
+    the old BSD calls (`sigblock`, `sigpause`...); `killpg`.
+  - Tests: `signalfixture.c` / `NativeLoaderTest.signalMasksAreKeptByThread`, `aBlockedSignalWaitsUntilItIsTaken`, `signalfdReadsBlockedSignals`,
+    `aSignalToTheProcessWaitsForItsSender`, `javaRunsOnAThreadThatBlocksEverySignal`. Written from the kernel's and ART's sources, not compared with a device.
 
 ## Libraries that make their own system calls
 
@@ -490,10 +595,36 @@ memory, and loading read all of it before too (for `mrs`).
 
 Not done: a WireGuard tunnel was not brought up (`VpnService`). On the Mac: Go's SIGURG preemption (a goroutine that loops without
 calls is not interrupted) and its profiler's timers; child processes (`clone` is ENOSYS) and a raw thread `exit`; futex
-operations other than WAIT, WAKE and their BITSET forms (Rust's thread parking, whose deadline is absolute: answered with ENOSYS, each idle
-tokio worker kept a core busy; the bits are not looked at, a wake reaches every waiter; `libcfixture.c` `futex`); inotify, netlink (Go lists no network interfaces, as on Android 11 and
+operations other than WAIT, WAKE, their BITSET forms (Rust's thread parking, whose deadline is absolute: answered with ENOSYS, each idle
+tokio worker kept a core busy; the bits are not looked at, a wake reaches every waiter; `libcfixture.c` `futex`) and the PI locks (next section), so
+REQUEUE, CMP_REQUEUE and WAKE_OP; inotify, netlink (Go lists no network interfaces, as on Android 11 and
 later); a bad pointer is a crash where the kernel says EFAULT. `svc` with another number than 0, or in code made at run time, still ends with
 SIGSYS (host.md "Fatal signals"; `gaps-fixture`). A 4 KB-aligned library of this kind under `--move-shared-data` was not tried. On x86_64 Linux nothing is rewritten: Go's slot there (`fs:0x10`) is glibc's.
+
+### Futexes that know their owner
+`FUTEX_LOCK_PI`, `FUTEX_LOCK_PI2`, `FUTEX_TRYLOCK_PI` and `FUTEX_UNLOCK_PI` (`rawsyscalls.c`, macOS; issue 1166), for `syscall()` and a library's own `svc`.
+libdispatch, under every Swift app, has them for its internal locks: free, a thread puts its `gettid` in the word and takes it out without a call; the first
+time two threads met at one, `FUTEX_LOCK_PI` answered ENOSYS and libdispatch ended the process (SIGTRAP in `_dispatch_unfair_lock_lock_slow`).
+- The rules are those of the kernel's `kernel/futex/pi.c` (read in v6.12): a waiter sets `FUTEX_WAITERS` in the word, so that the owner's own compare-and-swap fails
+  and it calls `FUTEX_UNLOCK_PI`, which puts the longest waiter's tid in the word (with `FUTEX_WAITERS`, always) and wakes only that one. EDEADLK for a lock one has,
+  EPERM for leaving one that is another's, ESRCH for an owner that is no thread of the process, EINVAL when somebody wrote over the word while others waited, EAGAIN from a refused try
+  (which sets `FUTEX_WAITERS` too). `FUTEX_LOCK_PI`'s deadline is absolute on CLOCK_REALTIME, `FUTEX_LOCK_PI2`'s on CLOCK_MONOTONIC unless `FUTEX_CLOCK_REALTIME` is there.
+- The waiters are in a list by the word's address (64 of them, each under an `os_unfair_lock`), each asleep on a word of its own stack.
+- An owner that ends with the lock: the kernel hands it on with `FUTEX_OWNER_DIED` as the thread exits. Here the longest waiter looks twice a second whether the owner is still there
+  (`proc_pidinfo`), so it gets the lock up to half a second later. Robust lists stay ignored (`set_robust_list`): with nobody waiting the word keeps the dead thread's tid, and the next one gets ESRCH.
+- Not done: priority inheritance itself (the waiters queue in the order they came), a word in memory shared with another process, `FUTEX_WAIT_REQUEUE_PI` and `CMP_REQUEUE_PI`,
+  and EDEADLK for a circle of locks: two threads that each wait for the other's stay asleep (or until their deadline), where the kernel follows the owners and refuses the second.
+- `futexfixture.c` / `NativeLoaderTest.piFutexesKeepTheirOwnerInTheWord`, `aPiFutexIsHandedToTheThreadThatWaits` and `contendedPiFutexesLetOneThreadIn` (12 threads, 3 locks); in the Linux image the
+  same tests ask the kernel. Not run: an app with libdispatch.
+
+### Realm
+realm-java 10.19.0 (issue 1179) opens a database, writes, reads, watches for changes from another thread and encrypts, on the Mac. Two things stopped it:
+- `FindClass("io/realm/internal/core/NativeRealmAny")` in its `JNI_OnLoad` answered NULL up to 0.102.0, and Realm asserts on that. The class was found; HotSpot's `FindClass` then ran its static initializer, which calls
+  a native method of the library (`nativeGetFinalizerPtr`), bound only once `JNI_OnLoad` is done: UnsatisfiedLinkError, in an ExceptionInInitializerError nobody printed. ART's `FindClass` initializes nothing, and nor does ours since #1109.
+  Since #1192 the library's `Java_*` functions are bound before its `JNI_OnLoad` too, so a class that is initialized there (by GetStaticMethodID, say) can call them.
+- `posix_fallocate` had no implementation on the Mac. It, `posix_fallocate64`, `fallocate` and `fallocate64` (`bionic_sys.c` `set_aside`, and system call 47) set room aside past the end of what the file has with macOS's
+  F_PREALLOCATE, then lengthen the file (not with `FALLOC_FL_KEEP_SIZE`) by a 0 at its new end, and answer as Linux's `vfs_fallocate` does (EBADF, EINVAL, ESPIPE, ENODEV, EFBIG, ENOSPC). `ftruncate` for that cut off what another thread wrote past the end meanwhile. Not done: filling holes inside a file, and the modes that
+  punch or move (EOPNOTSUPP). In the Linux image they are glibc's. `libcfixture.c` `room` / `NativeLoaderTest.roomIsSetAsideForAFile`.
 
 ## Native EGL
 `native/nativegl.c` and `NativeWindows` (Apple Silicon Macs): `libEGL.so`, `libGLESv2.so` and `libandroid.so`'s `ANativeWindow_*` for an APK's own
@@ -511,25 +642,28 @@ native code (issues 899 and 1010), which makes its context and draws into a view
 - *Nothing until it is used*: the folder is looked for when a library that imports GL or EGL is loaded, and ANGLE is loaded (13 ms) at the first EGL
   call, or with `libflutter.so`. For an app with other native libraries it costs 0.07-0.14 ms once (looking up `NativeWindows`), for one without any nothing. The test app maps no ANGLE.
 - *Windows*: an `ANativeWindow` is a counted handle on a Java `Surface`, with the size of its view, its fixed size or `setBuffersGeometry`'s, and the format of the SurfaceView's holder (RGB_565 unless it was given one) until `setBuffersGeometry` or an EGL surface on it (its config's) sets another.
+  One Surface is one window while a reference is held (`NativeWindows.open`, `Window.id`): the same pointer, and a size or format set through one reference is the other's, until the last EGL surface on it has ended (AOSP's `Surface::disconnect`; a device has one EGL surface on a window at most,
+  here a second may be made while the first one's frame is still being shown). One thread at a time has its software buffer, from `ANativeWindow_lock` to the end of `unlockAndPost`.
   `ANativeWindow_lock` gives memory of ours (RGBA, RGBX, 565) and `unlockAndPost` a picture to the view (`VideoSurfaces`, as a decoded video frame), so `shot`, recordings
   and streams have it. No GLES library is needed for these. The picture is one that nobody reads (rendering.md "Window surfaces").
 - *Opaque means opaque*: an RGBX buffer, and any frame for an opaque SurfaceView or TextureView (the default for both), is handed over with its alpha
   set to 255 (`covers`), as players leave X at 0 and a game may clear to alpha 0. `Bitmap.setHasAlpha(false)` alone did not do: the pixels were copied
   with the alpha they had. It is done in the loop that turns the frame over, which takes no longer for it (0.24 ms for 822x1782).
 - *A window surface is a pbuffer* of the window's size. `eglSwapBuffers` reads it back (`glReadPixels`, the context's state left as it was), turns it over, posts it,
-  waits for the display's next frame (`--max-fps`; not in a test run or at swap interval 0) and takes the window's new size, if it has one. Surfaces and windows are counted, as a surface can be destroyed while another thread swaps it.
+  waits for the display's next frame (`--max-fps`; not in a test run or at swap interval 0) and takes the window's new size, if it has one. Surfaces and windows are counted, as a surface can be destroyed while another thread swaps it. The last user destroys the pbuffer (unless the display ended first): a swap that
+  takes the window's new size after `eglDestroySurface` has put a new one there, which leaked, and destroyed the old one twice (EGL_BAD_SURFACE after a swap that succeeded).
 - *What differs from ANGLE's own answer*: one display (ANGLE's Metal one), whose users are counted as by Android's libEGL (`gles_initialize`, `gles_terminate` in jnigraphics.c, for Java's EGL14 too, on both hosts):
   only the last `eglTerminate` reaches the library, and it frees the contexts and window surfaces that are left (a thread that ends lets go of its context first, by a pthread key older than ANGLE's, `thread_ended`: ANGLE on a Mac hears nothing of it, and does not end a display with a context current;
   the destructors of an app's own keys come after, and their GL calls answer as with no context);
   `EGL_RECORDABLE_ANDROID` and `EGL_FRAMEBUFFER_TARGET_ANDROID` hold for every config; `EGL_NATIVE_VISUAL_ID` is the window format; a
   context's priority is ignored.
-- *No Java call under the GL lock*: a collection may wait for a Java thread that holds it.
+- *No Java call under the GL lock*, nor under nativegl.c's own (which is taken inside it): a collection may wait for a Java thread that holds or wants it.
 - *Checks*: `NativeEglTest` (`eglfixture.c`; in `native-loader-check.sh`, skipped with a line where there is no library): a pbuffer, a program, ten and eleven arguments,
-  window frames in a TextureView, an odd fixed size, alpha 0 in an opaque view, software buffers (RGBA and RGBX), a render thread, two users of the display, Java's window as native code ends it, a picture still being read, a pending exception of the app's. `scripts/native-gl-check.py` (by hand): the test app's
+  window frames in a TextureView, an odd fixed size, alpha 0 in an opaque view, software buffers (RGBA and RGBX), a render thread, two users of the display, Java's window as native code ends it, a picture still being read, a pending exception of the app's, one window for one Surface (its size and format, two EGL surfaces on it, four threads), 200 surfaces destroyed during a swap. `scripts/native-gl-check.py` (by hand): the test app's
   `apksim://nativegl` in a running instance, its pixels, 120 frames a second, a rotation, back and again. `native-stubs-check.py` has the stubs' side.
 - *Not done*: Linux (Mesa is there for Java only: the names stay missing imports). The frame is read back on the thread that swaps, and there is one lock for all contexts, so an engine's IO thread waits for its raster thread. Android's native fences, `AHardwareBuffer` and
-  `eglCreateImageKHR` on one, `EGL_ANDROID_presentation_time` (accepted, not kept), window colour spaces. A pbuffer's EGL_WIDTH is 0 until something is drawn into it
-  (ANGLE's; a window's is right). Frames for a Surface no view shows (an ImageReader's, an encoder's) go nowhere. Java's EGL14 in a plain launch is still a stand-in beside a real native EGL
+  `eglCreateImageKHR` on one, window colour spaces. A pbuffer's EGL_WIDTH is 0 until something is drawn into it
+  (ANGLE's; a window's is right). Frames for an ImageReader's Surface go nowhere; an encoder's get there, with `eglPresentationTimeANDROID`'s time, which nothing else uses (media.md "Encoders"; `MediaCodecsTest`). Java's EGL14 in a plain launch is still a stand-in beside a real native EGL
   unless `--gles on`. Not compared with a device.
 
 ## Checking an APK before launch

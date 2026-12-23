@@ -1,7 +1,9 @@
 package dev.apksim.replacedfixture;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
@@ -9,6 +11,8 @@ import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Intent;
 import android.opengl.GLSurfaceView;
+import android.view.Surface;
+import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TabHost;
@@ -18,8 +22,8 @@ import org.junit.Test;
 
 /**
  * Each class made, used and finished in a test run, where a SurfaceView keeps Robolectric's holder: no surface comes up, so
- * the renderer is not called and the video is not prepared, and neither may throw or hold up the end of the activity. And a
- * TextureView, which does get one there.
+ * the renderer is not called and the video is not prepared, and neither may throw or hold up the end of the activity. The
+ * holder's Surface is an invalid one there, never null. And a TextureView, which does get one there.
  */
 @SuppressWarnings("deprecation")
 public class ReplacedClassesTest {
@@ -38,6 +42,27 @@ public class ReplacedClassesTest {
       view.requestRender();
       view.onPause();  // waits for the GL thread
       view.onResume();
+    });
+    finish(activity);
+  }
+
+  /** What a player that asks while its view is being attached needs (Flutter's video_player in a platform view). */
+  @Test
+  public void aHolderAlwaysHasItsSurface() {
+    Activity activity = start(Child.class);
+    SurfaceView[] view = new SurfaceView[1];
+    Surface[] surface = new Surface[1];
+    instrumentation.runOnMainSync(() -> {
+      view[0] = new SurfaceView(activity);
+      surface[0] = view[0].getHolder().getSurface();
+      assertNotNull(surface[0]);
+      assertFalse(surface[0].isValid());
+      activity.setContentView(view[0], new ViewGroup.LayoutParams(200, 200));
+    });
+    instrumentation.waitForIdleSync();
+    instrumentation.runOnMainSync(() -> {
+      assertTrue(view[0].isAttachedToWindow());
+      assertSame(surface[0], view[0].getHolder().getSurface());
     });
     finish(activity);
   }

@@ -165,11 +165,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   The R8 app's first launch, local, no class cache, medians of 5 interleaved: 633 ms without the profile and 539 ms
   with it (5 threads: 534 ms) one day, 542 and 514 ms another; 355 ms with exact hints and no translations (the main
   thread still translates 500-1,000 classes itself without them), 250 ms cached. `-Dapksim.baselineProfile=false`
-  turns it off (on the launcher's warm list, as is `-Dapksim.speculateThreads`). `ci-smoke.sh`'s minified app leg
+  turns it off (on the launcher's warm list, as is `-Dapksim.speculateThreads`). `ci-smoke.sh`'s `minified` part
   checks that its first launch in the image finds, parses and matches its profile, and
   `scripts/check-baseline-profile.sh` (CI quick checks) reads profiles it encodes back field for field, refuses
-  malformed ones (every cut of the file, sizes past it) in time without allocating what they claim, and matches the
-  minified test app's profile to its DEX files by zip CRC.
+  malformed ones (every cut of the file, sizes past it) in time without allocating what they claim, and with the
+  minified APK there matches its profile to its DEX files by zip CRC (in CI the `minified` leg does that, which has the APK).
   A DEX file with a new CRC is not all new (issue 558): a rebuilt debug app changes nearly every file's checksum while
   ~99.7% of its classes are what they were, a string added anywhere moving every later index. Each saved class is also
   in `<package>.index` (content hash -> the pack holding it, entries whose pack is gone dropped at each save), by
@@ -231,6 +231,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   instruction only with debug info), DEX references sit in arrays by index shared across threads' views. That
   halved translation time and allocation; a translator change must leave `translate-all.java`'s output identical
   unless it means to change the bytecode.
+- **A line counter (`--coverage`) stays out of a try range whose handler reads an object from a register that holds none
+  there** (`MethodTranslator.misleadsHandler`, `coveredTries`). A counter cannot throw, but HotSpot takes its bytecodes for
+  ones that can: a GC that finds the method interpreted follows them to the handler with the registers as they are, and
+  ends the process ("Rewriting method not allowed at this stage") when one is an int where the handler wants a lock. It ended a
+  CI run with `--coverage` in `SystemLimitsTest#networkCallbacksRunOutAt100`, and only when a GC came at that moment. The other counters stay inside: one outside
+  every try while a lock is held would keep the method from being compiled. `check-translator.sh`'s third pass covers D8's
+  debug fixture and collects inside such a method; the translator before the fix ends the JVM there every time.
 - **React Native timers** use a deadline from `nanoTime()` in `JavaTimerManager.createTimer`. The frame
   callback compares it with a Choreographer timestamp. The host JVM can have days of uptime while the simulated frame clock has seconds.
   `MethodTranslator` uses `android.os.SystemClock.uptimeNanos()` for that read, both through the React Native
@@ -240,11 +247,36 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   the amount Host can catch up. Before polling, Host adds the requested idle sleep to the 50 ms
   allowance. The next frame anchor resets it. Instrumentation has no Host anchor and keeps its existing clock.
   `scripts/worker-timer-check.sh` exercises both call sites during one main-thread turn.
-  The match needs the timer class and method names. The D8 and R8 fixtures count both clock reads and check
-  that a different caller or method still uses host time. In React Native 0.86.3, repeating timers reschedule
+  The match follows a relocated `react/modules/core/JavaTimerManager` and its own `react/common/SystemClock`.
+  In a video player, a relocated copy scheduled a 295 ms tap timer six days ahead of the frame clock. With both on uptime,
+  tapping the video paused it, resumed it and paused it again. The D8 and R8 fixtures count both clock reads
+  and check that a different caller, method or wrapper namespace still uses host time.
+  In React Native 0.86.3, repeating timers reschedule
   from the frame itself and idle callbacks already use Android uptime. To check the full path, use the
   [Expo example in #1055](https://github.com/aglose/apksim/issues/1055) and verify the rendered text contains
   `setTimeout-0`, `setTimeout-200`, `setTimeout-3000` and `requestAnimationFrame` after the first frame.
+- **Byte Buddy advice** (`MethodTranslator.parametersInPlace`, `ClassTranslator.isAdvice`): a method annotated
+  `@Advice.OnMethodEnter` or `@Advice.OnMethodExit` (any package ending in `/asm/Advice`, so relocated copies too) keeps
+  a parameter it may write in its argument slot, with or without debug info. Byte Buddy
+  inlines advice code into the advised method and maps the advice's parameter slots onto that method's, so MockK's and
+  Mockito's exit advice set the mocked call's answer with `returned = callable.call()`. Other methods' written
+  parameters get a copy at entry (`copyParams`), and the write went to the copy: every inline mock answered null
+  (instrumentation-tests.md, "Inline mocking"). The parameters it may write (`ClassTranslator.writableParams`) are those
+  Byte Buddy takes a write to: `@Advice.Local`, and an `@Advice` annotation with `readOnly = false` (`Return`,
+  `Argument`, `This`, `Enter`, `Exit`, `Thrown`, `FieldValue`, `AllArguments`; the default is true). MockK's and
+  Mockito's answers go to `@Advice.Return(readOnly = false)`. The others keep the copy: D8 `--release` reuses a dead
+  parameter's register, and Mockito's `MockMethodAdvice.enter` got its dispatcher stored in the slot of the
+  `@Identifier String` constant ("Cannot write to constant value", so no inline mock was made). A register D8 also uses
+  for a value of another kind or width keeps its copy even when the parameter is writable, or Byte Buddy would write
+  that value into the advised method's argument; one of the same kind cannot be told from a write and is stored in
+  place (none in MockK 1.14.11 or Mockito 5.11.0). Fixture: `testapks/translator-fixture/advice.dex` (`advice/`:
+  `Checks` built with `javac -g` and D8 `--debug` as a library jar is, `Reuse` with D8 `--release`), in which
+  `TranslatorCheck.adviceParameters` finds a writable parameter copied at entry (7 without any of this) and a store to
+  a read-only parameter's slot (4 with every parameter kept in place). Not done: D8 `--release` removes the exit advice's
+  `returned = callable.call()` itself, as nothing reads the parameter after it, so with a test APK dexed that way an
+  inline mock is made but its stubs answer null, whatever the translator does. `translate-all.java`: the test app and a
+  large app (96,916 classes) identical; in test APKs
+  only the advice classes (MockK's three, Mockito's `MockMethodAdvice` and two nested ones).
 - **Super calls to an interface's default**: HotSpot takes an `invokespecial` of an interface method only through a
   direct superinterface of the caller; ART's invoke-super naming an interface runs that interface's default
   (`FindVirtualMethodForInterfaceSuper` on the named interface) whatever the path to it. R8 leaves calls naming an
@@ -342,6 +374,26 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     classes, 70 of syncup's 27,429, exactly the callers). The test app's suite passes (1,034 tests, none failed).
     ART's rules are read from its source (android17-release), not compared on a device.
 
+- **`ThreadPoolExecutor.setCorePoolSize` above the pool's maximum** (`dev.apksim.ThreadPools`, issue 1194): the JDK throws
+  IllegalArgumentException, Android took that check out for a library that sets the core size before the maximum
+  ("Android-changed" in libcore's `ojluni` ThreadPoolExecutor, android16-release). Picasso does, from its network listener,
+  and the crash ended an app at startup. A call on the class, on `ScheduledThreadPoolExecutor` or on a subclass of the
+  app's (found with the app's hierarchy, as for `loadClass`), a super call, and a call through an interface of the app's
+  whose receiver turns out to be a pool, first asks whether the size is above the maximum; if so `ThreadPools` sets it as
+  libcore does. Both read the JDK's own fields, as libcore's method does, not getters an app's subclass may override; the
+  package is opened only when one is needed (a size above the maximum, or a pool of a class of the app's). Every other
+  call stays the app's own, an app's override too (its super call is the one replaced). As on Android the maximum stays
+  as it was: a task given to the pool then gets a thread by the core size, while a thread started for a task already
+  waiting finds too many threads and ends.
+  - **Siblings:** android16-release's `java.util.concurrent` compared with JDK 24's, comments left out: no other
+    constructor or setter there takes what the JDK's refuses. Two differences that throw nothing are not handled:
+    `ScheduledThreadPoolExecutor` on Android drops delayed tasks already due when it is shut down with
+    `setExecuteExistingDelayedTasksAfterShutdownPolicy(false)`, and may skip missed runs of `scheduleAtFixedRate` (a
+    compat change). Calls by reflection keep the JDK's check.
+  - **Checks:** `fixture.Pools` in the translator fixture (R8 and D8; both threw before) and `ThreadPoolTest` in the test
+    app, not run on a device. `translate-all.java`: one of the test app's 34,904 classes changes, CameraX's
+    `CameraExecutor`, which makes such a call.
+
 - What the caches leave of a launch (2026-12-12, launch.md "Apps the cache was not trained on"): with a class cache
   and load hints, three corpus apps' warm launches translate nothing on the main thread and define their 2,000-2,600
   classes mostly on the load-ahead threads (4-7% of the main thread's samples are class loading); without the cache
@@ -350,6 +402,44 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   only on the first launch of a build. Known and not handled by the translator: a static initializer that loops over
   its own class's static fields runs each access through HotSpot's resolution path (launch.md "Static initializers
   that loop over their own fields"); caching such reads in locals is sound only between calls.
+
+## Kotlin's metadata
+A launch leaves `@kotlin.Metadata` out of an app that does not read it (`AppClasses.shouldStripKotlinMetadata`; 15-20% of
+the translated bytes of a build that is not minified; packs without it are in a `-nokm` folder of their own, and DEX files
+the app loads at run time follow the app's choice). `AppClasses.readsKotlinMetadata` tells, from all the app's DEX files as
+they are opened, and one sign is enough:
+- **A library's class by its name**: kotlin-reflect, Moshi's and Jackson's Kotlin modules, kotlin-metadata-jvm. In a
+  minified app these have other names: in an Expo app with R8, `KClass.primaryConstructor` was null for every enum and a
+  screen with a video player stayed blank (issue 1162).
+- **The string `kotlin.Metadata`**, which R8 does not change: kotlin-reflect compares the names of a class's annotations with it
+  (`JvmAnnotationNames.METADATA_FQ_NAME`), and Moshi looks the class up by it, also without its Kotlin module (it refuses
+  a Kotlin class no adapter takes, by the annotation). So an app with plain Moshi keeps the annotation now, minified or
+  not. Of about 50 public APKs, the five with kotlin-reflect have the string and no other.
+- **R8's marker**, the string `~~R8{...}`: R8 removes the annotation itself, from every class unless a rule keeps
+  `kotlin.Metadata`, and then from those no rule keeps (`KotlinMetadataEnqueuerExtension.done`). What is left was asked
+  for, and code that names the annotation's class (a renamed kotlin-metadata-jvm, the app's own) has no string to go
+  by. It costs little: 3% of the translated bytes of Markor, whose rules keep it on 1,902 of 8,986 classes and which never reads
+  it; most minified apps have none.
+
+Each is a binary search in a DEX file's sorted tables. `-Dapksim.stripKotlinMetadata=false` always keeps the annotation.
+`scripts/kotlin-reflect-check.sh` covers R8's marker, the string and kotlin-metadata-jvm's two names; no check has
+kotlin-reflect, Moshi's or Jackson's module under its own name.
+
+**A test process** (`--instrument`, and `ApkAot`'s cache for a pair of APKs, `AppClasses.forTestHints`, whose classes such a
+process loads) keeps it for every APK whatever they bring, as a device does. The decision used to look at the app APK (and
+a test APK's target) only, so when only the test APK had kotlin-reflect (MockK brings it), MockK read an app's suspend
+function as a Java method ending in an ordinary argument, matched the continuation with `eq` and found no answer
+(`MockKException: no answer found ... eq(continuation {})`). Keeping it for test runs rather than when the test APK has
+kotlin-reflect covers what reads it without kotlin-reflect too (Moshi's `ClassJsonAdapter` refuses a class with it, a test
+may ask for it). A test run of an app that does not read it uses the cache without the suffix, not the launches'.
+`MockkTest.aSuspendFunctionOfTheAppIsStubbed` and `theAppsClassesKeepKotlinMetadata` (the app's `Greeter`): both failed
+before, pass now and on an API 36 emulator, and pass on the pair's startup cache (`APKSIM_TEST_AOT=1`), whose app classes
+carry the annotation where the launch cache's do not. `scripts/class-cache-fill-check.sh` checks that `--prepare` for
+a test run fills no `-nokm` folder.
+
+Not done, each a launch without the annotation where a device has it: an app that is not minified and reads it only in its
+own code, by the class (`Metadata::class.java`); an app without a sign of it that loads code with kotlin-reflect at run
+time. The property helps in both.
 
 ## The runtime's libraries
 An app's classes are on the same class path as the runtime's (`AppClasses` appends an `apksim:` URL to the system
@@ -477,13 +567,13 @@ with several APKs.
 - **Libraries.** `ElfLoader` extracts `lib/<abi>/` from the base and then each split into the entry's `lib/`.
 - **adb.** `pm path` lists the base and each split. `adb install-multiple` (`pm install-create/-write/-commit` with
   several APKs, or `pm install-multiple`) of the running app succeeds when every APK is the one it runs (a split for
-  another ABI included); another build, a split it was not launched with, or splits of another app are refused with
-  the reason (adb.md).
+  another ABI included); another build of it, or another set of its splits, restarts the instance with that one, and splits
+  of another app are refused with the reason (adb.md).
 - Checked: `testapks/split-fixture` (`scripts/split-fixture-check.sh`): `.apks`, the same with a `toc.pb` of four
   variants (standalone at 21, the base alone at 26, the set at 29, another at 40), `.xapk`, `.apkm` and a folder each
   reach their first frame with `greeting=Hallo density=xhdpi native=42 feature=feature-ok` and four split names, warm
-  and cold; the base alone ends with exit 10; `adb install-multiple` of the running set gives Success, of a changed
-  split a Failure. The test app's debug bundle split by bundletool 1.18.1 (`build-apks`, 93 APKs, two variants): 82
+  and cold; the base alone ends with exit 10; `adb install-multiple` of the running set gives Success, a changed split
+  runs after a restart, and `-p` of one split keeps the others. The test app's debug bundle split by bundletool 1.18.1 (`build-apks`, 93 APKs, two variants): 82
   splits chosen, three ABIs left out, first frame and a `locale de-DE` change. Before this an archive was read as an
   APK and failed (no `AndroidManifest.xml`).
 - Not done: components a feature split's own manifest declares (AGP merges a dynamic feature's into the base's, so

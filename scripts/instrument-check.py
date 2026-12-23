@@ -253,6 +253,10 @@ def fake_run(args, e, sc, state, worker=False):
     if sc == "workers-init-error" and lists_empty:  # (a worker runs it as one process does: it fails)
         block(*empty, 1, 1)
         block(*empty, 1, -2, "java.lang.Exception: Method notPublic() should be public")
+    if sc in TOGETHER and tests:  # (0.05 s a test: a second process that starts late would come after them all)
+        late = time.monotonic() + 30  # (and a limit that lets one in where two may come still fails the scenario)
+        while most_busy(os.environ["CHECK_BUSY"]) < JOBS[sc] and time.monotonic() < late:
+            time.sleep(0.01)
     for n, (c, m) in enumerate(tests):
         if sc == "workers-bad-class" and c == "p.C001":
             print("exits in @BeforeClass", file=sys.stderr)
@@ -760,6 +764,7 @@ USAGE = {"--workers 2 --isolate": "one of them", "--workers 2 -j 3": "-j does no
          "--timings off --timings x.xml": "does not go with", "--workers auto --shards auto": "use --workers auto", "--workers auto --shards 2": "give --shard I", "--workers 2 -j auto": "-j does not go"}
 JOBS = {"jobs-shards": 2, "jobs-isolate": 2, "jobs-one-isolate": 1, "jobs-two-runs": 2, "jobs-workers": 2, "jobs-workers-recycle": 1,
         "jobs-workers-alone": 2, "jobs-workers-ahead": 4, "jobs-two-worker-runs": 2, "jobs-workers-board": 4, "jobs-workers-parked": 1, "jobs-workers-no-place": 1}  # APKSIM_JOBS
+TOGETHER = ("jobs-shards", "jobs-isolate", "jobs-two-runs", "jobs-workers", "jobs-workers-alone")  # as many at once as may be: their tests wait for it
 # The slot-seconds these wait at least: a boot of 0.1 s and tests of 0.05 s each make 0.2 to 0.4, less on a loaded machine,
 # where the processes that wait ask later.
 WAITS = dict.fromkeys(("jobs-shards", "jobs-isolate", "jobs-workers", "jobs-workers-recycle"), 0.05)
@@ -1334,7 +1339,7 @@ def run_scenario(item):
             (f"{len(calls) // 2} processes, not the number printed", sc == "auto-shards"
              and not re.search(rf"^\d.* cores?\b.*: {len(calls) // 2} shards?$", err, re.M)),
             ("not as many workers as printed", sc == "auto-workers" and not re.search(
-                rf"^\d.* cores?\b.*: {len(read(os.path.join(d, 'workers')).split())} workers?$", err, re.M)),
+                rf"^\d.* cores?\b.*: {len(read(os.path.join(d, 'workers')).split())} workers?(, at most \d+ booted ahead)?$", err, re.M)),
             ("the number of processes not printed", sc == "auto-isolate"
              and not re.search(r"^\d.* cores?\b.*: \d+ process(es)? at a time, \d+ booted ahead$", err, re.M)),
             ("not sized for the container engine's machine", sc == "pool-docker-auto"

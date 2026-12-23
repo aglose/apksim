@@ -174,7 +174,7 @@ class FrameworkNativesTest {
           call(s.st_uid, if (s.st_gid == Os.stat(file.path).st_gid) s.st_gid else -1)
         }
       }
-      assertEquals("the system's files are root's", 0, Os.stat("/system").st_uid)
+      assertEquals("the system's files are root's", 0, Os.stat("/").st_uid)  // not /system: the Linux image has none
       for (path in listOf("/proc/self", "/proc/self/stat")) assertEquals("$path is the process's own", own, Os.stat(path).st_uid)
       FileInputStream("/proc/self/stat").use { assertEquals("/proc/self/stat, open", own, Os.fstat(it.fd).st_uid) }
       for (path in listOf("/dev/urandom", "/etc/hosts")) {

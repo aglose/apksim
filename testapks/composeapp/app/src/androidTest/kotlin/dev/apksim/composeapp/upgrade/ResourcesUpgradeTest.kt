@@ -212,6 +212,12 @@ class ResourcesUpgradeTest {
     assertEquals("a string's name is no colour's", 0, res.getIdentifier("upg_place", "color", "dev.apksim.composeapp.test"))
     assertEquals(R.string.upg_place, res.getIdentifier("upg_place", "string", "dev.apksim.composeapp.test"))
     assertEquals(R.string.upg_place, res.getIdentifier("dev.apksim.composeapp.test:string/upg_place", null, null))
+    // As written in XML, which is how a notification plugin names its icon: one leading "@" is not part of the name.
+    assertEquals(R.string.upg_place, res.getIdentifier("@string/upg_place", "drawable", "dev.apksim.composeapp.test"))
+    assertEquals(R.string.upg_place, res.getIdentifier("@dev.apksim.composeapp.test:string/upg_place", null, null))
+    assertEquals(android.R.string.cancel, res.getIdentifier("@android:string/cancel", null, null))
+    assertEquals(0, res.getIdentifier("@@string/upg_place", null, "dev.apksim.composeapp.test"))
+    assertEquals(0, res.getIdentifier("@", "string", "dev.apksim.composeapp.test"))
     assertEquals("dev.apksim.composeapp.test:string/upg_place", res.getResourceName(R.string.upg_place))
     assertEquals("upg_place", res.getResourceEntryName(R.string.upg_place))
     assertEquals("android:string/cancel", res.getResourceName(android.R.string.cancel))

@@ -6,6 +6,7 @@
 #include <limits.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -307,7 +308,7 @@ static int s_msync(void *p, size_t n, int flags) {
 // ioctl(TCGETS) answers (bionic.c). macOS's termios is 72 bytes, Linux's 36.
 static int s_no_terminal(int fd) { return fcntl(fd, F_GETFD) < 0 ? result(-1) : fail(ENOTTY); }
 
-// ---------------------------------------------------------------- signals (the rest is in bionic_common.c)
+// ---------------------------------------------------------------- signals (the rest is in bionic_signals.c)
 // A library's alternate signal stack is for its own handlers, which run for a fault in Go code alone (rawsyscalls.c). The thread's stays the one apksim gave
 // it, for the JVM's (issue 876); what the library set is what it reads back.
 typedef struct { void *sp; int32_t flags; size_t size; } AStack;
@@ -377,6 +378,47 @@ static long s_process_vm_writev(int pid, const struct iovec *l, unsigned long ln
 
 typedef struct { const char *name; void *fn; } Entry;
 #define E(a, b) {a, (void *)b}
+// Room for `n` bytes of the file from `at`, set aside so that writing there cannot find the disk full (a mapped file's
+// writer gets no error to look at: Realm's and other databases' files), and the file at least that long unless `keep`.
+// A host errno, or 0; the order of the checks is Linux's (vfs_fallocate). macOS sets room aside only past what a file
+// has: holes inside it stay holes, as they do on a volume that cannot set any aside (exFAT, a network's).
+// The file grows by a 0 written at its new end, as with glibc's stand-in for file systems without fallocate, and not by
+// ftruncate: that would cut off what another thread wrote past the end since the length was read. The mutex keeps the 0
+// of one call off what was written once another call had grown the file. Left of the race: a write of another thread to
+// that very byte, between the fstat and the pwrite.
+static int set_aside(int fd, int keep, off_t at, off_t n) {
+  static pthread_mutex_t one = PTHREAD_MUTEX_INITIALIZER;
+  int flags = fcntl(fd, F_GETFL);
+  if (flags < 0) return errno;
+  if (at < 0 || n <= 0) return EINVAL;
+  if ((flags & O_ACCMODE) == O_RDONLY) return EBADF;
+  struct stat s;
+  if (fstat(fd, &s)) return errno;
+  if (S_ISFIFO(s.st_mode)) return ESPIPE;
+  if (!S_ISREG(s.st_mode)) return ENODEV;
+  off_t end;
+  if (__builtin_add_overflow(at, n, &end)) return EFBIG;
+  int e = 0;
+  pthread_mutex_lock(&one);
+  if (fstat(fd, &s)) e = errno;
+  off_t has = s.st_blocks * 512 > s.st_size ? s.st_blocks * 512 : s.st_size;
+  fstore_t room = {.fst_flags = F_ALLOCATEALL, .fst_posmode = F_PEOFPOSMODE, .fst_length = end - has};
+  if (!e && end > has && fcntl(fd, F_PREALLOCATE, &room) && errno != ENOTSUP && errno != EOPNOTSUPP) e = errno;
+  if (!e && !keep && (fstat(fd, &s) || (end > s.st_size && pwrite(fd, "", 1, end - 1) < 0))) e = errno;
+  pthread_mutex_unlock(&one);
+  return e;
+}
+enum { A_FALLOC_FL_KEEP_SIZE = 1 };  // the other modes (punching holes and the like) are EOPNOTSUPP, as on a file system without them
+static int s_fallocate(int fd, int mode, off_t at, off_t n) {
+  int e = fcntl(fd, F_GETFD) < 0 ? EBADF : at < 0 || n <= 0 ? EINVAL : mode & ~A_FALLOC_FL_KEEP_SIZE ? EOPNOTSUPP : set_aside(fd, mode, at, n);
+  return e ? fail(e) : 0;
+}
+// The error is the answer; errno is as it was.
+static int s_posix_fallocate(int fd, off_t at, off_t n) {
+  int was = errno, e = set_aside(fd, 0, at, n);
+  errno = was;
+  return bionic_errno_to_android(e);
+}
 void *sys_lookup(const char *name) {
   static const Entry table[] = {
       E("uname", s_uname), E("statfs", s_statfs), E("statfs64", s_statfs), E("fstatfs", s_fstatfs), E("fstatfs64", s_fstatfs),
@@ -390,7 +432,8 @@ void *sys_lookup(const char *name) {
       E("unlinkat", s_unlinkat), E("mkdirat", s_mkdirat), E("faccessat", s_faccessat), E("fchmodat", s_fchmodat),
       E("fchownat", s_fchownat), E("linkat", s_linkat), E("symlinkat", s_symlinkat), E("renameat", s_renameat),
       E("readlinkat", s_readlinkat), E("utimensat", s_utimensat), E("futimens", s_futimens), E("msync", s_msync),
-      E("sendfile", s_sendfile), E("sendfile64", s_sendfile),
+      E("sendfile", s_sendfile), E("sendfile64", s_sendfile), E("fallocate", s_fallocate), E("fallocate64", s_fallocate),
+      E("posix_fallocate", s_posix_fallocate), E("posix_fallocate64", s_posix_fallocate),
       E("tcgetattr", s_no_terminal), E("tcsetattr", s_no_terminal),
       E("sigaltstack", s_sigaltstack),
       E("process_vm_readv", s_process_vm_readv), E("process_vm_writev", s_process_vm_writev),

@@ -57,7 +57,8 @@ import androidx.compose.ui.unit.dp
  *   must be the same object, not a proxy), then 10,000 calls of add: the "latency" line is the mean per call.
  *   The "files" line: openNote returns a ParcelFileDescriptor of the peer's own file, which this app reads; readFile
  *   hands the peer one of this app's files, opened here and read 4 bytes in, which the peer reads from there on; then
- *   copies (dup) of both, which must cross the same way.
+ *   copies (dup) of both, which must cross the same way; then 50 made from a bare descriptor, none of which may stay
+ *   open here once it was sent and closed.
  * - "Bind a private one": the peer's PrivateService is not exported, so the bind throws SecurityException.
  * - "Unbind": unbindService; no onServiceDisconnected, as on a device.
  *
@@ -69,6 +70,9 @@ import androidx.compose.ui.unit.dp
  * - "Ping the peer": an explicit broadcast dev.apksim.peer.PING with this app's SharedProvider URI granted for reading
  *   (the provider is not exported); the peer's manifest receiver reads it and answers dev.apksim.peer.PONG, which this
  *   screen's receiver (RECEIVER_EXPORTED) shows on the "broadcast" line.
+ *
+ * "Pick a sample" starts ACTION_PICK for [SamplePickerActivity]'s type: this app's own picker answers, not the system's
+ * documents app, and "sample" shows what it gave. The peer's main screen has the same button, for the same activity.
  */
 class CrossAppActivity : androidx.activity.ComponentActivity() {
   private var answer by mutableStateOf("none yet")
@@ -87,6 +91,7 @@ class CrossAppActivity : androidx.activity.ComponentActivity() {
   private var providerFile by mutableStateOf("none yet")
   private var privateProvider by mutableStateOf("not tried")
   private var broadcast by mutableStateOf("none yet")
+  private var sample by mutableStateOf("none yet")
   private val pongReceiver = object : android.content.BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
       broadcast = "pong ${intent.getIntExtra("n", 0)} from ${intent.getStringExtra("from")} (sent by ${intent.getStringExtra("sender")}), " +
@@ -163,6 +168,8 @@ class CrossAppActivity : androidx.activity.ComponentActivity() {
     }
   }
 
+  private fun openFiles() = java.io.File("/proc/self/fd").list()!!.size
+
   private fun callService() {
     val p = peer ?: run { calls = "not bound"; return }
     calls = "calling"
@@ -180,7 +187,18 @@ class CrossAppActivity : androidx.activity.ComponentActivity() {
           pfd.use(p::readFile)
         }
         val noteCopy = p.openNote().use { it.dup().use(p::readFile) }
-        val copies = if (copy == read && noteCopy == note) "copies too" else "but the copies: $copy, $noteCopy"
+        val before = openFiles()
+        repeat(50) {
+          val bare = ParcelFileDescriptor.open(mine, ParcelFileDescriptor.MODE_READ_ONLY).use { ParcelFileDescriptor.dup(it.fileDescriptor) }
+          // On a device the peer reads it; apksim does not carry one made from a descriptor (docs/multi-app.md).
+          bare.use { runCatching { p.readFile(it) } }
+        }
+        val kept = openFiles() - before
+        val copies = when {
+          copy != read || noteCopy != note -> "but the copies: $copy, $noteCopy"
+          kept >= 25 -> "but $kept stayed open"
+          else -> "copies too"
+        }
         runOnUiThread { files = "$note, peer read: $read, $copies" }
         val n = 10_000
         val start = System.nanoTime()
@@ -204,6 +222,10 @@ class CrossAppActivity : androidx.activity.ComponentActivity() {
     } else {
       "cancelled"
     }
+  }
+
+  private val pickSample = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+    sample = if (r.resultCode == Activity.RESULT_OK) "${r.data?.data}" else "cancelled"
   }
 
   private fun askPeer(unique: Boolean) {
@@ -317,6 +339,10 @@ class CrossAppActivity : androidx.activity.ComponentActivity() {
               OutlinedButton({ ping() }, Modifier.weight(1f)) {
                 Text("Ping the peer")
               }
+            }
+            Text("sample: $sample", Modifier.padding(top = 24.dp))
+            OutlinedButton({ sample = "asking"; pickSample.launch(Intent(Intent.ACTION_PICK).setType(SamplePickerActivity.TYPE)) }, Modifier.fillMaxWidth().padding(top = 8.dp)) {
+              Text("Pick a sample")
             }
           }
         }

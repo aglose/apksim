@@ -39,6 +39,8 @@ import kotlinx.coroutines.launch
  *   `coroutine`: the app keeps running and the screen says what its handler got.
  * - `chained`: the app installs a handler that records the crash and passes it on to the one before it, as crash
  *   reporters do, then crashes as `coroutine`: the process ends as without it.
+ * - `library`: catches the error of a library that does not load (with `--skip-library loaderfixture`), then crashes
+ *   with a guess at the reason, as loader helpers do; `library-unrelated` crashes over something else after it.
  */
 class CrashActivity : androidx.activity.ComponentActivity() {
   class CrashModel : ViewModel() {
@@ -60,7 +62,6 @@ class CrashActivity : androidx.activity.ComponentActivity() {
 
   override fun onCreate(savedInstanceState: android.os.Bundle?) {
     super.onCreate(savedInstanceState)
-    val kind = intent.data?.getQueryParameter("kind") ?: "coroutine"
     status = "crash: $kind armed"
     val handler = Handler(Looper.getMainLooper())
     when (kind) {
@@ -85,6 +86,14 @@ class CrashActivity : androidx.activity.ComponentActivity() {
         }
         model.crashSoon(0)
       }
+      "library", "library-unrelated" -> handler.postDelayed({
+        try {
+          System.loadLibrary("loaderfixture")
+        } catch (e: UnsatisfiedLinkError) {
+          Log.w(TAG, "crash: ${e.message}")
+        }
+        throw IllegalStateException(if (kind == "library") "Could not find 'libloaderfixture.so'. Looked for: [armeabi-v7a]" else "something else")
+      }, 300)
       "resume", "config", "destroy" -> {}
       else -> status = "crash: unknown kind $kind"
     }
@@ -100,7 +109,9 @@ class CrashActivity : androidx.activity.ComponentActivity() {
     }
   }
 
-  private val kind: String get() = intent.data?.getQueryParameter("kind") ?: "coroutine"
+  // `--activity .CrashActivity --jvm -Ddev.apksim.testapp.crash_kind=KIND` for a launch of its own.
+  private val kind: String
+    get() = intent.data?.getQueryParameter("kind") ?: System.getProperty("dev.apksim.testapp.crash_kind") ?: "coroutine"
 
   override fun onResume() {
     super.onResume()

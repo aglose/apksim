@@ -139,6 +139,39 @@ class ProcFilesTest {
     assertTrue(File("/proc/self").list()!!.toList().containsAll(listOf("stat", "status", "cmdline")))
   }
 
+  /** The program every app process runs, by the link to it (issue 1135). In the Linux image it is the JVM's. */
+  @Test
+  fun exeLeadsToAppProcess() {
+    assumeTrue(mac || !apksim)
+    val program = Files.readSymbolicLink(Paths.get("/proc/self/exe")).toString()
+    assertTrue(program, program.startsWith("/system/bin/app_process"))
+    assertEquals(program, Os.readlink("/proc/$pid/exe"))
+    assertEquals(program, File("/proc/self/exe").canonicalPath)
+    for (path in listOf(program, "/proc/self/exe")) {
+      assertTrue(path, File(path).isFile && File(path).canRead() && !File(path).canWrite())
+      assertEquals(path, "\u007fELF", FileInputStream(path).use { f -> ByteArray(4).also { f.read(it) } }.decodeToString())
+    }
+    assertTrue(File("/system/bin").isDirectory)
+    assertFalse(File("/system/bin/apksim-none").exists())
+    assertThrows(IOException::class.java) { File("/system/bin/apksim-none").createNewFile() }
+  }
+
+  /** A link an app makes to one of a device's programs says what the app gave, whether or not the program is there. */
+  @Test
+  fun aLinkToAProgramSaysWhatItWasGiven() {
+    assertTrue(File("/proc/self").isDirectory)  // so /proc and /system/bin have been looked at
+    val link = File(context.filesDir, "program")
+    for (program in listOf("/system/bin/sh", "/system/bin/app_process64")) {
+      link.delete()
+      Os.symlink(program, link.path)
+      assertEquals(program, Os.readlink(link.path))
+      link.delete()
+      Files.createSymbolicLink(link.toPath(), Paths.get(program))
+      assertEquals(program, Files.readSymbolicLink(link.toPath()).toString())
+    }
+    link.delete()
+  }
+
   @Test
   fun theMachinesMemoryAndProcessorsCanBeRead() {
     val mem = File("/proc/meminfo").readLines().associate { it.substringBefore(':') to it.substringAfter(':').trim() }

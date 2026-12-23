@@ -1,6 +1,6 @@
 package org.robolectric.android.controller;
 
-// apksim's copy of Robolectric 4.18.1's ActivityController, ahead of it on the class path. Two changes:
+// apksim's copy of Robolectric 4.18.1's ActivityController, ahead of it on the class path. Four changes:
 // 1. In configurationChange: no System.gc() after the old activity is destroyed. It is a full stop-the-world collection
 //    inside every rotation, appearance, locale or font-scale change that recreates an activity (any in the stack, shown
 //    or not): ~60 ms on the test app's heap, 180-250 ms with 500 MB live, with every thread stopped, where a device
@@ -10,6 +10,13 @@ package org.robolectric.android.controller;
 //    API 28+ (as Robolectric.buildActivity does) before falling back to ReflectionHelpers.callConstructor, so
 //    constructor-injected activities (no default no-arg constructor) survive window resize, configuration changes and
 //    ActivityScenario.recreate() (issue 867).
+// 3. Lifecycle transitions are counted (transition, invokeWhilePaused, visible, windowFocusChanged), and whenSettled
+//    holds the system's side of a finish, recreate or start until no transition is in progress on the main thread. In
+//    a test run a main-thread park or sleep inside onPause/onStop (a logger's trySendBlocking, runBlocking) runs the
+//    main queue, so apksim's posted finish ran inside the controller's stop and destroyed the activity before it was
+//    stopped, then the controller destroyed it again: an NPE in FragmentManager ("this.mHost" is null) from
+//    ActivityScenario.close.
+// 4. pause, stop and destroy do nothing to an activity that is destroyed already: a device destroys an activity once.
 
 import static android.os.Build.VERSION_CODES.N_MR1;
 import static android.os.Build.VERSION_CODES.O_MR1;
@@ -84,6 +91,56 @@ public class ActivityController<T extends Activity>
   private org.robolectric.shadows.ActivityReflector activityReflector;
   private LifecycleState currentState = LifecycleState.INITIAL;
 
+  /** apksim: lifecycle transitions in progress on the main thread (change 3 at the top). Main thread only. */
+  private static int transitions;
+  private static final java.util.ArrayDeque<Runnable> AFTER_TRANSITIONS = new java.util.ArrayDeque<>();
+
+  /**
+   * apksim: runs {@code work}, the system's side of a finish, recreate or start (what a device's main thread gets as a
+   * message of its own), now when no activity's lifecycle transition is in progress on the main thread, else as a main
+   * thread message once the outermost one has ended. On a device such a message never runs inside onPause or onStop;
+   * here a main-thread park there runs the main queue (TestActivities.parkNanos), and a destroy posted by finish()
+   * ran between ActivityScenario.close's stop and destroy. Main thread only.
+   */
+  public static void whenSettled(Runnable work) {
+    if (transitions == 0) {
+      work.run();
+    } else {
+      AFTER_TRANSITIONS.add(work);
+    }
+  }
+
+  private static void inTransition(Runnable r) {
+    transitions++;
+    try {
+      r.run();
+    } finally {
+      if (--transitions == 0 && !AFTER_TRANSITIONS.isEmpty()) {
+        android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+        for (Runnable w; (w = AFTER_TRANSITIONS.poll()) != null; ) {
+          Runnable work = w;
+          main.post(() -> whenSettled(work));  // after what the transition's caller does next (pause, then stop...)
+        }
+      }
+    }
+  }
+
+  /** apksim: shadowMainLooper.runPaused, counted as a lifecycle transition (change 3). */
+  private void transition(Runnable r) {
+    shadowMainLooper.runPaused(() -> inTransition(r));
+  }
+
+  @Override
+  @CanIgnoreReturnValue
+  protected ActivityController<T> invokeWhilePaused(Runnable r) {
+    return super.invokeWhilePaused(() -> inTransition(r));
+  }
+
+  /** apksim: whether this controller's activity has been destroyed, by it or another (change 4). */
+  private boolean destroyedAlready() {
+    return component.isDestroyed();
+  }
+
   public static <T extends Activity> ActivityController<T> of(
       T activity, Intent intent, @Nullable Bundle activityOptions) {
     return new ActivityController<>(activity, intent).attach(activityOptions);
@@ -144,7 +201,7 @@ public class ActivityController<T extends Activity>
   }
 
   public ActivityController<T> create(@Nullable final Bundle bundle) {
-    shadowMainLooper.runPaused(
+    transition(
         () -> {
           getInstrumentation().callActivityOnCreate(component, bundle);
           currentState = LifecycleState.CREATED;
@@ -189,7 +246,7 @@ public class ActivityController<T extends Activity>
   }
 
   public ActivityController<T> restoreInstanceState(Bundle bundle) {
-    shadowMainLooper.runPaused(
+    transition(
         () -> getInstrumentation().callActivityOnRestoreInstanceState(component, bundle));
     return this;
   }
@@ -234,22 +291,27 @@ public class ActivityController<T extends Activity>
   }
 
   public ActivityController<T> visible() {
-    shadowMainLooper.runPaused(
+    // apksim: its idles are inside the transition (change 3), as handleResumeActivity makes the window visible in the
+    // launch's own message: a finish() in onResume waits until the window is shown and focused.
+    inTransition(
         () -> {
-          // emulate logic of ActivityThread#handleResumeActivity
-          component.getWindow().getAttributes().type =
-              WindowManager.LayoutParams.TYPE_BASE_APPLICATION;
-          activityReflector.setDecor(component.getWindow().getDecorView());
-          activityReflector.makeVisible();
-        });
+          transition(
+              () -> {
+                // emulate logic of ActivityThread#handleResumeActivity
+                component.getWindow().getAttributes().type =
+                    WindowManager.LayoutParams.TYPE_BASE_APPLICATION;
+                activityReflector.setDecor(component.getWindow().getDecorView());
+                activityReflector.makeVisible();
+              });
 
-    shadowMainLooper.idleIfPaused();
-    ViewRootImpl root = getViewRoot();
-    // root can be null if activity does not have content attached, or if looper is paused.
-    // this is unusual but leave the check here for legacy compatibility
-    if (root != null) {
-      shadowMainLooper.idleIfPaused();
-    }
+          shadowMainLooper.idleIfPaused();
+          ViewRootImpl root = getViewRoot();
+          // root can be null if activity does not have content attached, or if looper is paused.
+          // this is unusual but leave the check here for legacy compatibility
+          if (root != null) {
+            shadowMainLooper.idleIfPaused();
+          }
+        });
     return this;
   }
 
@@ -262,28 +324,33 @@ public class ActivityController<T extends Activity>
   }
 
   public ActivityController<T> windowFocusChanged(boolean hasFocus) {
-    ViewRootImpl root = getViewRoot();
-    if (root == null) {
-      // root can be null if looper was paused during visible. Flush the looper and try again
-      shadowMainLooper.idle();
+    // apksim: its idles are inside the transition (change 3), as visible()'s.
+    inTransition(
+        () -> {
+          ViewRootImpl root = getViewRoot();
+          if (root == null) {
+            // root can be null if looper was paused during visible. Flush the looper and try again
+            shadowMainLooper.idle();
 
-      root = requireNonNull(getViewRoot());
-      callDispatchResized(root);
-    }
+            root = requireNonNull(getViewRoot());
+            callDispatchResized(root);
+          }
 
-    ((ShadowViewRootImpl) extract(root)).callWindowFocusChanged(hasFocus);
+          ((ShadowViewRootImpl) extract(root)).callWindowFocusChanged(hasFocus);
 
-    shadowMainLooper.idleIfPaused();
+          shadowMainLooper.idleIfPaused();
+        });
     return this;
   }
 
   public ActivityController<T> userLeaving() {
-    shadowMainLooper.runPaused(() -> getInstrumentation().callActivityOnUserLeaving(component));
+    transition(() -> getInstrumentation().callActivityOnUserLeaving(component));
     return this;
   }
 
   public ActivityController<T> pause() {
-    shadowMainLooper.runPaused(
+    if (destroyedAlready()) return this;  // apksim, change 4
+    transition(
         () -> {
           getInstrumentation().callActivityOnPause(component);
           currentState = LifecycleState.PAUSED;
@@ -292,7 +359,7 @@ public class ActivityController<T extends Activity>
   }
 
   public ActivityController<T> saveInstanceState(Bundle outState) {
-    shadowMainLooper.runPaused(
+    transition(
         () -> getInstrumentation().callActivityOnSaveInstanceState(component, outState));
     return this;
   }
@@ -301,6 +368,7 @@ public class ActivityController<T extends Activity>
     // Stop and start are tricky cases. Unlike other lifecycle methods such as
     // Instrumentation#callActivityOnPause calls Activity#performPause, Activity#performStop calls
     // Instrumentation#callActivityOnStop internally so the dependency direction is the opposite.
+    if (destroyedAlready()) return this;  // apksim, change 4
     invokeWhilePaused(
         () -> {
           if (RuntimeEnvironment.getApiLevel() <= O_MR1) {
@@ -315,7 +383,8 @@ public class ActivityController<T extends Activity>
 
   @Override
   public ActivityController<T> destroy() {
-    shadowMainLooper.runPaused(
+    if (destroyedAlready()) return this;  // apksim, change 4
+    transition(
         () -> {
           getInstrumentation().callActivityOnDestroy(component);
           makeActivityEligibleForGc();
@@ -509,7 +578,7 @@ public class ActivityController<T extends Activity>
     // Can the activity handle itself ALL configuration changes?
     if ((getActivityInfo(component.getApplication()).configChanges & filteredChanges)
         == filteredChanges) {
-      shadowMainLooper.runPaused(
+      transition(
           () -> {
             reflector(ActivityReflector.class, component)
                 .getCurrentConfig()
@@ -539,7 +608,7 @@ public class ActivityController<T extends Activity>
       final org.robolectric.shadows.ActivityReflector activityReflector =
           reflector(org.robolectric.shadows.ActivityReflector.class, recreatedActivity);
 
-      shadowMainLooper.runPaused(
+      transition(
           () -> {
             // Set flags
             this.activityReflector.setChangingConfigurations(true);

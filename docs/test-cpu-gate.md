@@ -27,8 +27,11 @@ release, the anchor:
   ships; the other shapes get their own cache back after it.
 - `--prewarm off`, so that the number of processes is that of the groups and the listing, and no pool's timing is in the figure.
 
-The job has the Linux image that `build` made and pulls the anchor's from GHCR, each in one container. It runs beside the
-`linux` legs, so a pull request waits no longer for `linux-smoke`, and is skipped, as they are, when only docs changed.
+The job has the Linux image that `build` made and pulls the anchor's from GHCR, each in one container. On a
+pull request it runs once `linux-smoke` has passed, so that it takes no runner from one that waits for its checks, and only
+when the change reaches what most of a test run's CPU goes to: the DEX translator, class loading and its caches, the framework
+jar, the test runner, the image's recipe or the gate itself (`cpu` in `scripts/ci-changes.sh`; about a third of code changes).
+Every code change that lands on `main` runs it.
 With one batch of each shape it took 4.2 minutes on the Mac below at a load average of
 31-40 (the same build in both arms, which passed: -12.7%, +3.7%, +1.5%); a second batch of every shape doubles that. On GitHub's `ubuntu-latest` its first run (this
 PR's, the same tests with v0.98.0 against a build of 0.98.0 and these changes) took 3.6 minutes in all, one batch

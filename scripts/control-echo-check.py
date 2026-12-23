@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """What scripts/drive.py and scripts/ctl.py print of the commands they send (#913).
 
-Host.java logs the text of `type`, `type64`, `autofill fill`, `devpush` and `system deliver|result|bind|broadcast` by its
-length only, so that a password or a pasted token stays out of a terminal, a CI log and an agent's transcript. The
+An instance logs the text of `type`, `type64`, `autofill fill`, `devpush`, `system deliver|result|bind|broadcast` and of a
+`key` that types (#1129) by its length only (CommandLog.java), so that a password or a pasted token stays out of a terminal, a CI log and an agent's transcript. The
 `command -> reply` line of the two clients must not undo that. A fake instance (a socket on an ephemeral port that
 answers `ok` and keeps every line it gets) stands in for `--control auto`. For each command the check wants:
   - the instance receives the whole command, as typed;
@@ -18,7 +18,7 @@ N = len(SECRET)
 B64 = base64.b64encode(SECRET.encode()).decode()
 EXTRAS = f"token={SECRET}"
 
-# (command, what the client may print for it). The list comes from Host.java's `shown` (the instance's log line), plus
+# (command, what the client may print for it). The list comes from CommandLog.java (the instance's log line), plus
 # the two the clients also hide; add a row whenever that line or either client's `shown_command` gains a command.
 CASES = [
     (f"type {SECRET}", f"type ({N} characters)"),
@@ -30,6 +30,12 @@ CASES = [
       for verb in ("deliver", "result", "bind", "broadcast")),
     (f"clipboard set {SECRET}", f"clipboard set ({N} characters)"),
     (f"auth {SECRET}", f"auth ({N} characters)"),
+    # A password sent a key at a time: one line a key, without what tells a capital, a symbol or a space from a letter.
+    *((f"key {k}", "key (1 characters)") for k in ("H shift", "h", "A 1 shift", "7", "1 shift", "SPACE", "MINUS shift", "AT",
+                                                 "NUMPAD_ADD", "NUMPAD_7", "SHIFT_LEFT", "E alt", "NUMPAD_7 numlock", "H capslock", "!", "\u00df")),
+    ("key SPACE 3", "key (3 characters)"),
+    *((f"key {k}", f"key {k}") for k in ("ENTER", "DEL 2", "TAB", "BACK", "DPAD_LEFT shift", "NUMPAD_ENTER", "A 1 ctrl", "Z ctrl shift",
+                                         "V meta", "NO_SUCH_KEY")),
     ("tap 733 1533", "tap 733 1533"),
     ("clipboard get", "clipboard get"),
     ("nodes", "nodes"),
@@ -102,7 +108,7 @@ def main():
                 expect(what + " reaches the instance", instance.lines == [cmd], f"the instance got {instance.lines!r}")
                 expect(what + " output", out == want, f"printed {out!r}, wanted {want!r}")
                 expect(what + " stderr", err == "", f"printed {err!r}")
-                if shown != cmd:  # the text itself must not be anywhere, not only missing from the expected line
+                if shown != cmd and not cmd.startswith("key "):  # the text itself must not be anywhere, not only missing from the expected line
                     expect(what + " hides the text", SECRET not in out + err and B64 not in out + err,
                            f"found it in {(out + err)!r}")
 

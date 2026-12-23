@@ -58,7 +58,7 @@ final class Dumpsys {
   }
 
   private static String record(String pkg, String cls, int hash) {
-    return "ActivityRecord{" + Integer.toHexString(hash) + " u0 " + component(pkg, cls) + " t1}";
+    return "ActivityRecord{" + Integer.toHexString(hash) + " u0 " + component(pkg, cls) + " t" + AppTasks.id() + "}";
   }
 
   /** The stack's entries as {class, state} from the top. */
@@ -96,7 +96,7 @@ final class Dumpsys {
     }
     boolean visible = !st.isEmpty() && !st.get(0)[1].equals("stopped");  // Home and lock stop every activity
     if (top) {
-      b.append("TASK ").append(pkg).append(" id=").append(AppTasks.ID).append(" userId=0\n");
+      b.append("TASK ").append(pkg).append(" id=").append(AppTasks.id()).append(" userId=0\n");
       if (!st.isEmpty()) {
         b.append("  ACTIVITY ").append(component(pkg, st.get(0)[0])).append(' ').append(Integer.toHexString(st.get(0)[0].hashCode()))
             .append(" pid=").append(pid).append('\n');
@@ -105,7 +105,7 @@ final class Dumpsys {
       b.append("ACTIVITY MANAGER ACTIVITIES (dumpsys activity activities)\n");
       b.append("Display #0 (activities from top to bottom):\n");
       if (!st.isEmpty()) {
-        b.append("  * Task{").append(Integer.toHexString(pkg.hashCode())).append(" #1 type=standard A=").append(UID).append(':').append(pkg)
+        b.append("  * Task{").append(Integer.toHexString(pkg.hashCode())).append(" #").append(AppTasks.id()).append(" type=standard A=").append(UID).append(':').append(pkg)
             .append(" U=0 visible=" + visible + " mode=fullscreen translucent=false sz=").append(st.size()).append("}\n");
         for (int i = 0; i < st.size(); i++) {
           String[] e = st.get(i);

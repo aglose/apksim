@@ -2,6 +2,7 @@ package dev.apksim.composeapp.upgrade
 
 import android.app.Activity
 import android.app.Instrumentation
+import android.app.UiAutomation
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
@@ -12,6 +13,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.InputDevice
+import android.view.InputEvent
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.View
@@ -241,6 +243,27 @@ class AppUiAutomatorUpgradeTest {
       assertField(scenario, "twoone ", 7, 7)
       device.pressKeyCode(KeyEvent.KEYCODE_DEL)
       assertField(scenario, "twoone", 6, 6)
+    }
+  }
+
+  /** Keys through injectInputEvent's hidden overload, which Maestro 2.13 types by, arrive as the public one's do (issue 1129). */
+  @Test
+  fun keysInjectedWithoutWaitingForAnimationsAreTyped() {
+    val inject = runCatching {
+      UiAutomation::class.java.getMethod("injectInputEvent", InputEvent::class.java, Boolean::class.java, Boolean::class.java)
+    }.getOrNull()
+    assumeTrue("the overload is reachable (API 31, hidden)", inject != null)
+    ActivityScenario.launch(EditTextActivity::class.java).use { scenario ->
+      assertTrue(device.wait(Until.hasObject(By.clazz(EditText::class.java).focused(true)), TIMEOUT))
+      // "!" as Maestro sends it: the left shift key's bit alone.
+      for ((code, meta) in listOf(KeyEvent.KEYCODE_H to 1, KeyEvent.KEYCODE_I to 0, KeyEvent.KEYCODE_1 to KeyEvent.META_SHIFT_LEFT_ON)) {
+        for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+          val now = SystemClock.uptimeMillis()
+          val event = KeyEvent(now, now, action, code, 0, meta, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD)
+          assertEquals(true, inject!!.invoke(instrumentation.uiAutomation, event, true, false))
+        }
+      }
+      assertField(scenario, "Hi!", 3, 3)
     }
   }
 

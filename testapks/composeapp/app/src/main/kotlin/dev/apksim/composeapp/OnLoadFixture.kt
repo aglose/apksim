@@ -36,6 +36,62 @@ object OnLoadFixture {
    * dlsym(RTLD_NEXT): to the first loaded after it (301), not the second (302) nor the child's (309). -3 when an open failed.
    */
   @JvmStatic external fun rtldNextLater(): Int
+
+  /** libonloadchild.so's: JNI FindClass, called while no JNI_OnLoad runs. */
+  @JvmStatic external fun findClass(name: String): Class<*>
+
+  /** The same on a thread the library starts, where no Java method runs: whether it was found. */
+  @JvmStatic external fun findClassOnNativeThread(name: String): Boolean
+
+  /** JNI NewObjectArray: [n] elements of [of], each [initial]. */
+  @JvmStatic external fun newArray(of: Class<*>, n: Int, initial: Any?): Array<Any?>
+
+  /** Finds [LateMiddle], calls [betweenLookups], then finds [LateLeaf] and registers its natives. */
+  @JvmStatic external fun registerLate()
+
+  @JvmField var onBetweenLookups: Runnable? = null
+
+  @JvmStatic fun betweenLookups() {
+    onBetweenLookups?.run()
+  }
+
+  @JvmField var laterProbeInitialized = false
+  @JvmField var elementInitialized = false
+  @JvmField var onColdInitializer: Runnable? = null
+}
+
+/** Looked up by a native method after JNI_OnLoad, which must not initialize it (issue 1131). */
+class LaterProbe {
+  companion object {
+    init { OnLoadFixture.laterProbeInitialized = true }
+  }
+}
+
+/** The class of an array a native method makes, which must not initialize it. */
+class ElementProbe {
+  companion object {
+    init { OnLoadFixture.elementInitialized = true }
+  }
+}
+
+/** Its initializer waits for whatever the test gives it. */
+class ColdClass {
+  companion object {
+    init { OnLoadFixture.onColdInitializer?.run() }
+  }
+}
+
+/** React Native's NativeMap, ReadableNativeMap and WritableNativeMap: the first one's initializer registers all their natives. */
+open class LateBase {
+  companion object {
+    init { OnLoadFixture.registerLate() }
+  }
+}
+
+open class LateMiddle : LateBase()
+
+class LateLeaf : LateMiddle() {
+  external fun value(): Int
 }
 
 class OnLoadProbe {

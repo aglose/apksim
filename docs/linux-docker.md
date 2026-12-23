@@ -22,10 +22,10 @@ apksim but the image. Pin a version: a new release can change how apps translate
 
 ```bash
 # A whole androidTest suite in one container, JUnit XML beside the APKs (one process per test, 4 at a time)
-docker run --rm -v "$PWD/out:/work" --entrypoint instrument.py ghcr.io/aglose/apksim:0.102.0 \
+docker run --rm -v "$PWD/out:/work" --entrypoint instrument.py ghcr.io/aglose/apksim:0.103.0 \
   app-debug.apk app-debug-androidTest.apk --isolate -j 4 --xml junit.xml
 # A library's device-test APK (KMP androidDeviceTest) instruments itself: pass it as both
-docker run --rm -v "$PWD/out:/work" ghcr.io/aglose/apksim:0.102.0 --instrument lib-androidTest.apk lib-androidTest.apk
+docker run --rm -v "$PWD/out:/work" ghcr.io/aglose/apksim:0.103.0 --instrument lib-androidTest.apk lib-androidTest.apk
 ```
 
 A GitHub Actions job (on `ubuntu-24.04`, after the Gradle build of the APKs):
@@ -34,7 +34,7 @@ A GitHub Actions job (on `ubuntu-24.04`, after the Gradle build of the APKs):
       - name: Device tests on apksim
         run: |
           mkdir -p out && cp app/build/outputs/apk/debug/*.apk app/build/outputs/apk/androidTest/debug/*.apk out/
-          docker run --rm -v "$PWD/out:/work" --entrypoint instrument.py ghcr.io/aglose/apksim:0.102.0 \
+          docker run --rm -v "$PWD/out:/work" --entrypoint instrument.py ghcr.io/aglose/apksim:0.103.0 \
             app-debug.apk app-debug-androidTest.apk --xml junit.xml
       - uses: actions/upload-artifact@v4
         if: always()
@@ -138,7 +138,7 @@ itself needs nothing for it: the APK and the data go from the server to the visi
 
 Native libraries go through `native/elfloader.c` (shared with macOS, `#ifdef`s for x86_64 relocations and
 TLS), `native/linux/bionic_linux.c` (bionic→glibc: only what differs, since both use the Linux kernel ABI and
-the same calling convention), `native/bionic_common.c`, `native/bionic_libc.c` and `native/bionic_wchar.c` (shared with
+the same calling convention), `native/bionic_common.c`, `native/bionic_signals.c`, `native/bionic_libc.c` and `native/bionic_wchar.c` (shared with
 macOS: `dlopen`, signals, stubs of missing imports, functions with other numbers or structs, UTF-8 and locales) and `native/linux/jnibridge_linux.c` (no varargs translation needed). A function none of
 them has is taken from glibc only if `scripts/native-census.tsv` says it behaves as Android's; any other is a missing
 import (`docs/internals/native.md` "The native census"). On arm64, Android
@@ -300,15 +300,16 @@ An `--jvm -Xmx` of 32 GB or more still turns the cache off (31 GB keeps it).
 ## CI (GitHub Actions)
 
 `.github/workflows/ci.yml` runs on pushes to `main` and on pull requests, on `ubuntu-latest` (a change to docs alone
-skips the build and the tests, and a newer push cancels the older run): it fetches the libraries (`gradle deps`),
+skips the build and the tests, and a newer push to a pull request cancels its older run): it fetches the libraries (`gradle deps`),
 compiles the runtime with JDK 24 (`scripts/build.sh` takes `JAVA_HOME` on Linux), builds the test app and the image
-(`scripts/docker-build.sh`) in its `build` job, then runs `quick-checks` (`scripts/run-quick-checks.py`) and seven
-`linux` legs (`app`, `serve`, `device-replay`, `crawl`, `affected`, `tests`, `tests-extra`) side by side, splitting
-`scripts/ci-smoke.sh` with `SMOKE_PARTS` (`app`, `device`, `replay`, `crawl`, `serve`). The smoke test checks the first
+(`scripts/docker-build.sh`) in its `build` job, then runs `quick-checks` (`scripts/run-quick-checks.py`) and nine
+`linux` legs side by side (`app`, `timing`, `serve`, `replay`, `crawl`, `sweep`, `suites`, `options`, `tools`), and `linux-minified` for the R8 build. `scripts/ci-leg.sh LEG` runs one: parts
+of `scripts/ci-smoke.sh` (`SMOKE_PARTS`: `app`, `minified`, `timing`, `device`, `replay`, `bisect`, `crawl`, `sweep`, `evidence`, `serve`, `share`) and of
+`scripts/ci-tests.sh` (the test app's androidTest suite). The smoke test checks the first
 frame, then over the control channel switches to Trips, renames a trip (a SQLite write) and checks the list shows the
 new name, and goes on from there. Screenshots and logs are uploaded as each leg's `smoke-LEG` artifact. `build-arm64`
 and four `linux-arm64` legs (`app`, `serve-tests`, `device-replay`, `crawl`, rolled up as `linux-smoke-arm64`) run every
-part with the arm64 image on `ubuntu-24.04-arm`, without the adb device check (adb is x86_64-only on Linux), plus the
+smoke part with the arm64 image on `ubuntu-24.04-arm`, without the adb device check (adb is x86_64-only on Linux), plus the
 test app's suite; its APKs come from `build`, since Google's Android build tools are x86_64-only on Linux too. Run the
 same test locally (all parts unless `SMOKE_PARTS` names some, e.g. `SMOKE_PARTS="app serve"`):
 
@@ -319,26 +320,40 @@ scripts/docker-build.sh apksim:ci-arm64 --platform linux/arm64   # the arm64 ima
 ```
 
 Keep the output folder under your home folder: Colima shares only that with its VM. The jobs above cover the Linux
-path only. The same workflow's `startup-gate` job times launches on a Mac ([startup gate](startup-gate.md)); the Mac
+path only. A workflow of its own, `startup-gate.yml`, times launches on a Mac ([startup gate](startup-gate.md)); the Mac
 window, Metal and VideoToolbox are not checked in CI.
 
 ## Maestro in Docker
 
-The image ships `scripts/maestro.py` and `python3-grpcio`, while leaving out `adb` and the Maestro CLI to keep the base image compact. `scripts/maestro.py` expects Maestro `2.2.0` and looks for `maestro-client.jar` under `~/.maestro/lib/` by default (`/root/.maestro/lib/maestro-client.jar` when running as root). To run `apksim maestro APP.apk FLOW.yaml` inside a container, build a thin derived image that installs `adb` and unpacks Maestro `2.2.0` under `/root/.maestro`:
+`apksim maestro APP.apk FLOW.yaml` works in the image from 0.103.0 on; 0.102.0 and older images
+do not have its script. The image leaves out what only this command needs, to stay small: grpcio, `adb` and the Maestro
+CLI, about 270 MB unpacked. The command names whatever is missing. Build an image of your own that adds them, with the
+version of apksim you pin for `VERSION`. The image already has the Java that Maestro runs on.
 
 ```dockerfile
-FROM ghcr.io/aglose/apksim:latest
-RUN apt-get update && apt-get install -y --no-install-recommends adb curl unzip \
+FROM ghcr.io/aglose/apksim:VERSION
+RUN apt-get update && apt-get install -y --no-install-recommends adb python3-grpcio curl unzip \
  && rm -rf /var/lib/apt/lists/* \
  && curl -fsSL https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.2.0/maestro.zip -o /tmp/maestro.zip \
- && unzip -q /tmp/maestro.zip -d /tmp \
- && mv /tmp/maestro /root/.maestro \
+ && unzip -q /tmp/maestro.zip -d /opt \
  && rm /tmp/maestro.zip
-ENV PATH="/root/.maestro/bin:${PATH}"
+ENV PATH="/opt/maestro/bin:${PATH}" MAESTRO_CLI_NO_ANALYTICS=1
 ```
-
-If you unpack Maestro into a different path (for example `/opt/maestro`), pass `--client /opt/maestro/lib/maestro-client.jar` before the APK. Then run:
 
 ```bash
-docker run --rm --network none -v "$PWD:/work" your-apksim-maestro-image maestro app.apk flow.yaml
+docker build -t apksim-maestro .
+docker run --rm --network none -v "$PWD:/work" apksim-maestro maestro app.apk flow.yaml
 ```
+
+As another user than root, `adb` and Maestro need a home folder they can write:
+
+```bash
+docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/work" apksim-maestro maestro app.apk flow.yaml
+```
+
+The rest of the command is on [the adb device page](https://apksim.dev/latest/adb-device/#maestro).
+
+## Commands that are Mac only
+
+`apksim use`, `finder`, `avd`, `emulator`, `os`, `beam install` and `beam uninstall` refuse in the image, with exit code 2.
+A beamed instance does not start there either, because its sandbox is macOS's.

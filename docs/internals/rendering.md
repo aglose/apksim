@@ -4,6 +4,20 @@ Agent reference notes, moved out of AGENTS.md so they are read only when needed.
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
 ## Code notes
+- The host draws into its own surface. ViewRootImpl never gets a valid surface on which to
+  submit its frame commit callbacks. Before each main-looper hardware window's `dispatchOnDraw`,
+  take its one-shot list on the main thread (matching `ViewRootImpl.performDraw()` calling
+  `captureFrameCommitCallbacks()` before `draw()`). A pending callback forces a raster even in
+  lazy mode, `flushRaster` passes `hw.takeCommits(roots)` so already-captured traversal commits
+  are not orphaned when a screenshot flushes a recorded frame, and `takeCommits` delivers every
+  captured list even if a dialog dismissed before `Host.render`. The raster thread posts the
+  batch to the front of the main queue after `syncAndDraw()` (even when `acquireNextImage()`
+  returns `null` on a still screen). `scripts/frame-order-check.sh` taps Commit, Late and
+  OnDraw on `apksim://frame-order`: Commit registers a second callback and invalidates
+  (`draw, commit, draw, next`); Late registers in a message after the traversal recorded a draw
+  (`draw, message, draw, commit`); OnDraw registers inside `ViewTreeObserver.OnDrawListener.onDraw`
+  and invalidates after 100 ms (`ondraw, draw, draw, commit`). Instrumentation-only draws do not
+  use this path.
 - `HwRenderer`: Android's real HWUI pipeline (CPU Skia). A window ViewRootImpl did not make hardware accelerated
   (no FLAG_HARDWARE_ACCELERATED: every window of an app targeting API 13 or lower, `android:hardwareAccelerated="false"`)
   has no ThreadedRenderer, so `updateDisplayListIfDirty` records nothing for it and it drew blank; `displayList`
@@ -234,16 +248,18 @@ way to swap (a library's own `eglSwapBuffers`) can end there too. Windows native
 - *The main thread* is told once of the frames that came since it last heard (`VideoSurfaces.publish`, for video and the camera
   too): the view shows the latest. The post goes through a Handler of apksim's own. An app can clear its view's
   (`View.getHandler`), and with a post lost there the view heard of no later frame.
-- *Test runs*: a TextureView shows its frames. A SurfaceView or GLSurfaceView does not: Robolectric's SurfaceHolder has no surface
-  and tells its callbacks nothing. Swaps are paced there too, because an idle wait (`waitForIdleSync`) ends only when the main
-  thread has nothing due. With an unpaced thread drawing into a 200 by 200 view and 4 ms of the app's own work for each frame it
+- *Test runs*: a TextureView shows its frames. A SurfaceView or GLSurfaceView does not: no surface comes up there, so
+  Robolectric's SurfaceHolder tells its callbacks nothing and its `getSurface()` is never valid (nor null, media.md).
+  Swaps are paced there too, because an idle wait (`waitForIdleSync`) ends only when the main thread has nothing due. With an unpaced thread drawing into a 200 by 200 view and 4 ms of the app's own work for each frame it
   went on for thousands of frames. A screen whose frame takes longer than the display's (8 ms) can still hold it up:
   `--max-fps 30` leaves more room.
 - A surface whose view is gone is not read. After `eglDestroySurface` the view keeps its last picture.
 - Checked by `EglPictureActivity` and `GlActivity` of `replaced-class-fixture` (`scripts/replaced-class-check.sh`, `--gles on`), and
   in a test run by `ReplacedClassesTest.anIdleWaitEndsWhileAViewIsDrawnAllTheTime` and `GlesTest` (`aViewShowsWhatNativeCodeDraws`,
   `aPictureBeingReadIsNotDrawnInto`).
-- Not done: frames for a MediaCodec's or ImageReader's surface, or a SurfaceTexture read with `updateTexImage` (issue 1146);
+- An encoder's Surface (MediaCodec's, MediaRecorder's) has its frames read the same way, opaque and with the time `eglPresentationTimeANDROID` gave
+  (media.md "Encoders"). Its swaps wait for the encoder, not for the display.
+- Not done: frames for an ImageReader's surface, or a SurfaceTexture read with `updateTexImage` (issue 1146);
   surfaces of a `TextureView.setSurfaceTexture`; EGL calls of an APK's own libraries on Linux (the plan below).
 
 ### Visible GLES and native EGL plan

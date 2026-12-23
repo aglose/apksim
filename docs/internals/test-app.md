@@ -29,14 +29,15 @@ dimming WRAP_CONTENT window with a list taller than the display (`FloatingTallAc
 `apksim://bottomsheet?kind=material|compose|plain[&rows=N]` (`BottomSheetActivity`) a bottom sheet over a screen that counts taps
 behind it: Material Components' BottomSheetDialog (the test app's only use of that library), Material 3's ModalBottomSheet, or a
 framework Dialog with BOTTOM gravity (`ci-smoke.sh` checks it ends at the navigation bar); its sheet has a "Count" button; `--feature dev.apksim.testapp.launch_overlay` has its
-Application add an empty 0x0 overlay window before any activity (`ci-smoke.sh`: the first frame still comes). `snapshots/` has its screenshot-test specs
+Application add an empty 0x0 overlay window before any activity, and `--feature dev.apksim.testapp.frame_monitor` has it post a
+frame callback that posts itself again for as long as it lives, as performance SDKs do (`ci-smoke.sh`: the first frame still comes with either). `snapshots/` has its screenshot-test specs
   (`spec.json`: 5 screens × 16 combinations; `ci.json`, the CI's). Build with `./gradlew :app:assembleDebug` inside it. Its `uiserver` module is an instrumentation-only APK, a
   tool's on-device server in miniature, for `scripts/adb-check.py` (`./gradlew :uiserver:assembleDebug`). Its `peer` module
   (`dev.apksim.peer`, plain views, no libraries) is a second app for cross-app activities: an exported ANSWER activity that
   shows the question it was asked and answers or declines (a request with a `token` extra is answered with that token,
   so a check can tell one delivery from another), one that is not exported, an exported `PeerService` answering
   the AIDL interface `IPeerService` (its `.aidl` files in `peer/src/main/aidl`, which the test app compiles too) and a
-  `PrivateService` that is not, an exported `PeerProvider` (notes, a file, `whoami`) and a `SecretProvider` that is not, a manifest `PingReceiver` answering `dev.apksim.peer.PING` with `PONG`, and no `<queries>`, so the test app stays invisible to it (`./gradlew :peer:assembleDebug`; `scripts/crossapp-check.py`, `scripts/multiapp-check.sh`).
+  `PrivateService` that is not, an exported `PeerProvider` (notes, a file, `whoami`) and a `SecretProvider` that is not, a manifest `PingReceiver` answering `dev.apksim.peer.PING` with `PONG`, a button that picks a sample from the test app's own picker, and no `<queries>`, so the test app stays invisible to it (`./gradlew :peer:assembleDebug`; `scripts/crossapp-check.py`, `scripts/multiapp-check.sh`).
   Its `probe` module (`dev.apksim.probe`, no libraries) is the device-difference probe as a running app: it reads the getters of
   `probe/src/shared`, which `:app`'s androidTest compiles too, from its application context and its Activity, prints them and
   exits (`./gradlew :probe:assembleDebug`; `scripts/device-probe-check.py`, docs/conformance.md).
@@ -125,6 +126,9 @@ so a failure on a newer runtime is either the platform's change (look it up in t
 - `testapks/replaced-class-fixture`: an activity each for GLSurfaceView, VideoView, ActivityGroup and TabActivity, one
   with its own EGL code on a SurfaceView, one that checks what TextureViews and SurfaceViews show of it, one that notes what a SurfaceView's callbacks hear, and a test APK that uses three of them in a test run and waits for idle while a thread draws into a TextureView; both APKs are committed.
   `scripts/replaced-class-check.sh` (robolectric-overrides.md "Replaced shadows").
+- `testapks/kotlin-reflect-fixture`: a Kotlin enum read through kotlin-reflect in an app R8 has minified (all but the enum and
+  the activity renamed), kept by the rules Expo's modules have. Built by its `build.sh` (kotlinc and its own libraries, R8,
+  aapt2; unsigned), the APK committed. `scripts/kotlin-reflect-check.sh` (translator-and-caches.md "Kotlin's metadata").
 - `testapks/gaps-fixture`: an app that declares what apksim ignores (other processes, an isolated service, a shared user
   id) and does one thing apksim lacks per `gapsfixture://NAME` link or `--feature gapsfixture.NAME`: `web-url`, `web-data`,
   `web-post`..., `sms`, `recorder`, `missing`, `crash` (a native crash after missing functions), `syscall` (its own `svc #1`, which the loader does not rewrite),
@@ -175,7 +179,7 @@ it last and both tasks together. The property takes any target (below `minSdk` 2
 by an assumption; its `probe` prints one `t28.KEY=VALUE` status line per observation, which docs/conformance.md tables for
 API 30, API 36 and apksim, with the full-suite comparison). On API 33+ a target-28 app raises the POST_NOTIFICATIONS prompt,
 which takes the focus from later tests of an emulator run: close it (Back) while the run goes. `scripts/target-gate-check.sh
-DEFAULT.apk T28.apk` checks the notification gate of a running instance (`Notifications.allowed()`); CI's `tests-extra` leg runs
+DEFAULT.apk T28.apk` checks the notification gate of a running instance (`Notifications.allowed()`); CI's `options` leg runs
 Target28Test, BleTest, BluetoothTest and InstallPermissionsTest on the target-28 pair.
 
 ## Visual and motion checks
@@ -196,3 +200,4 @@ See docs/conformance.md "Visual and motion checks".
 `testapks/wearapp` builds separately so the phone test app has no Wear dependencies.
 `MainActivity` uses the shared library, `ModernActivity` uses `rememberAmbientModeManager`.
 Both keep the same list state through ambient. See the fixture README for commands.
+`MeasureActivity` shows what Health Services' client is told (health-services.md).

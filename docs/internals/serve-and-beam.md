@@ -29,8 +29,9 @@ PNG flagged 2 at offset 20 (a lossless 4:4:4 picture of the settled screen, crop
 sent with its header, so an odd-sized screen does not resize the page's canvas twice per settle; its own thread, nice
 10 on Linux, which ends once no subscriber asks and nothing is pending and is started again by the next `post`; a job
 that throws, an OutOfMemoryError in `Bitmap.createBitmap` say, loses that still only and is logged once; the previous
-one reused when the pixels and size are the same, dropped when an H.264 frame went out meanwhile or the subscriber is
-behind). Outside the chain everywhere: `Session.readFrames` queues it only when the tab asked (`tabStill`, set again by
+one reused when the pixels and size are the same, dropped when an H.264 frame went out meanwhile or the subscriber waits for a
+keyframe, and sent once what is queued has gone: dropped while the last refinement still waited for a busy machine to
+send it, no other came; with the sender held back 50 ms `share-check.py` failed so every time). Outside the chain everywhere: `Session.readFrames` queues it only when the tab asked (`tabStill`, set again by
 a rejoin's `still` param, under the session's lock once the hold's token matched) and nothing waits, else puts it aside
 (`asideStill`, queued by `acked` once nothing waits: a still dropped there leaves the screen at its H.264 version until
 the next change), a newer frame removes it, its ack skips the pacer and the ack round trips (`flying`'s third value;
@@ -558,7 +559,7 @@ out); 20 ms put silence inside the clip in 2 of 3 runs, 40 in none of 9. A write
 start the page's line again anyway (`JOIN_US`), and in the arm64 image (Colima) that is common: ExoPlayer writes every
 250 ms there, and of 116 gaps between its writes 42 came after the virtual output had played what it had, 17 of them by
 40-147 ms (an underrun of the track itself, which a PCM page hears as a resync too); each such stream ends padded, so `serve-audio-check.py`
-excuses silence at a break only when a parallel raw-PCM `audiowatch` on the same instance shows a matching track gap (> 3 ms, matched within 10 ms on start and 15 ms on end/duration, consumed 1-to-1; issue 947; the short underruns `OpusTap` joined since the stream's start are taken out first, `stream_lag`: they leave its last sound up to 30 ms earlier than the track's, which once failed the check on an 89 ms break), falling back to gaps over 30 ms only when the control port is unreachable. A format change ends the stream; a released track, or one silent for
+excuses silence at a break only when a parallel raw-PCM `audiowatch` on the same instance shows a matching track gap (> 3 ms, matched within 10 ms on start and 15 ms on end/duration, consumed 1-to-1; issue 947; the short underruns `OpusTap` joined since the stream's start are taken out first, `stream_lag`: they leave its last sound up to 30 ms earlier than the track's, which once failed the check on an 89 ms break; where late writes add up to over 30 ms `OpusTap` moves the times of the playing stream, and the lag is still counted from that stream's start, or the last of those writes counts twice), falling back to gaps over 30 ms only when the control port is unreachable. A format change ends the stream; a released track, or one silent for
 30 s, has its encoder closed, and the release is sent only once the track's writers have returned
 (`native_release` waits for them first), with a chunk still queued behind it dropped, so no encoder opens again for a
 released track. A stream whose encoding fails (`encode` < 0 throws) is closed and dropped (the track's next chunk opens

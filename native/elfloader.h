@@ -28,10 +28,12 @@ static inline size_t apksim_strlcat(char *d, const char *s, size_t n) {
 typedef struct Module {
   struct Module *next;
   char name[128];
+  char soname[128];  // DT_SONAME if present, else ""
   // The class loader it was loaded for (ElfLoader numbers them; 0 is the app's own), as Android's linker keeps a
   // namespace for each: libraries of one name may be in several, and a loader's see their own and then the app's.
   uint64_t space;
-  char *dir;  // the folder it came from, where what it needs is looked for first; NULL for the app's
+  char *dir;   // the folder it came from, where what it needs is looked for first; NULL for the app's
+  char *path;  // the path it was loaded from (alongside dev/ino, guards against concurrent cache re-extraction)
   uint64_t file_dev, file_ino;
   uintptr_t base;
   size_t size;
@@ -82,7 +84,9 @@ void elf_set_search_dir(const char *dir);
 void elf_set_move_shared_data(int on);  // --move-shared-data
 #endif
 Module *elf_modules(void);
-Module *elf_loaded(const char *basename);  // of the app's own libraries
+Module *elf_loaded(const char *basename);  // of the app's own libraries (bare name: filename or DT_SONAME)
+Module *elf_loaded_in(uint64_t space, const char *name);
+Module *elf_loaded_file(uint64_t space, const char *path);  // already loaded in `space` for the file at `path` (dev/ino)
 Module *elf_module_for(const void *addr);
 void *elf_find(Module *m, const char *name);
 int elf_local_group(Module *root, Module **group, int max);  // root and its transitive DT_NEEDEDs, breadth first
@@ -117,6 +121,11 @@ void *common_lookup(const char *name);
 void bionic_set_errno(int host);       // errno, and the copy Android code reads (macOS)
 int bionic_keeps_output(int oldfd, int newfd);  // dup2 over 1 or 2, which are apksim's here
 void *wchar_lookup(const char *name);  // bionic_wchar.c
+void *signals_lookup(const char *name);  // bionic_signals.c, as are these: for pthread_create, whose thread has its maker's mask
+void *signals_new_thread(void);          // its state; holds a lock until
+void signals_made(void *state, pthread_t id, int failed);
+void signals_begin(void *state);         // on the thread
+int signal_syscall(long n, long a, long b, long c, long d, long *answer);  // 1: one of its system calls; minus the host's errno
 locale_t bionic_locale(void);          // Android's: Unicode characters, all else as in "C"
 void *libc_lookup(const char *name);   // bionic_libc.c
 extern char bionic_sF[];               // bionic's __sF, and the host's FILE for a place in it
@@ -206,3 +215,7 @@ void *alooper_lookup(const char *name);
 // atrace.c: libandroid's ATrace_*, through dev.apksim.NativeTrace -> PerfettoTracer.
 void atrace_init(void *env);
 void *atrace_lookup(const char *name);
+// sharedmem.c: libandroid's ASharedMemory_*, and what mmap asks of a descriptor: minus the errno (the host's) it fails
+// with, else what the map may ever do (PROT_*).
+void *sharedmem_lookup(const char *name);
+int sharedmem_limit(int fd, size_t length, int prot);

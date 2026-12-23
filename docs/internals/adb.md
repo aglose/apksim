@@ -88,20 +88,69 @@ servers bring their own Kotlin and AndroidX Test; its own package name and asset
 instrument` does; it outlives the adb stream that started it, and its receivers go when it finishes), `am broadcast`
 is ordered and prints the result code and data, `adb forward tcp:N localabstract:NAME` (or `tcp:PORT`) reaches an
 `android.net.LocalServerSocket` (`LocalSockets`: names on loopback ports, `Os.poll` on the server's descriptor, adb's
-connections from the shell uid 2000), and UiAutomation in a running instance reads the windows as in test runs and
-injects through the Host's input queue (`touch down|move|up X Y`) without moving the clock. `scripts/adb-check.py`
-checks all of it with the test app project's `uiserver` module (CI: `ci-smoke.sh`); `-Dapksim.adbTrace=true` logs
-every service a client opens. Test APKs that target the app still run with `--instrument`, not over adb: they need
+connections from the shell uid 2000; a connection's own descriptor, `LocalSocket.getFileDescriptor`, is a duplicate of
+the loopback socket's that closes with it, and `Os.poll`, `recvfrom` and `sendto` on it are the host's calls with
+Android's flags and errno numbers, `SocketIo`, since a server that bounds each read by a deadline reads that way; it
+was null, and agent-device's snapshot helper dropped every connection), and UiAutomation in a running instance reads the windows as in test runs and
+injects through the Host's input queue (`touch down|move|up X Y`, `key NAME`) without moving the clock: by
+`injectInputEvent`'s public overload and by the hidden one of three arguments (API 31), with a modifier told by either of
+its bits, and Num Lock and Caps Lock. An event that cannot be delivered (a second finger, hover, scroll, a mouse button, a code without a name) answers
+false and is logged once a reason. A second finger is not sent as `touch second-down` (#1108): that contact stays where it
+went down while an injected pinch moves both, so the app would get another gesture and the tool a true. A key that types is
+logged by its length (control-commands.md). Not done: `recvfrom` and
+`sendto` on any descriptor but a LocalSocket's (ENOTSOCK), a LocalSocket's `SO_PEERCRED` through `Os`, and `Os.poll` once
+the peer has shut down only its output: a Mac says `POLLHUP` and drops `POLLOUT`, a device's Unix socket says `POLLIN` with
+`POLLOUT` still set. `scripts/adb-check.py`
+checks all of it with the test app project's `uiserver` module (CI: `ci-smoke.sh`), and with `--log FILE` what the
+injected events left in the instance's log; `-Dapksim.adbTrace=true` logs every service a client opens, with the text of an
+`input text` or `input keyevent`. Test APKs that target the app still run with `--instrument`, not over adb: they need
 Robolectric's test environment. The server runs in the app's process, so a crash in it ends the app too.
 A launch from a set of splits (`apksim app.apks`, translator-and-caches.md "Split APKs") is one package with several
 APKs: `pm path` lists the base and each split, and `adb install-multiple` (adb's `pm install-create/-write/-commit`
 with several APKs, or `pm install-multiple` of device paths) of the running app answers Success when every APK is the
-one it runs (a split for another ABI, which the launch left out, included), and refuses another build, a split it was
-not launched with, or another app's splits, with the reason (`Packages.installSplits`; `split-fixture-check.sh`).
-Not supported: other apps beside the running one, installing a new build or new splits into a running instance
-(relaunch with them), an instrumentation with splits, `am force-stop`
+one it runs (a split for another ABI, which the launch left out, included), restarts with another build or another set of
+its splits (below; with `-p PKG` the given splits replace or join the installed ones), and refuses another app's splits
+with the reason (`Packages.install`; `split-fixture-check.sh`).
+Not supported: other apps beside the running one, an instrumentation with splits, `am force-stop`
 (it is this process; `adb shell apksim quit`), `jdwp`, interactive shell_v2 and separate stderr and
 logcat's `--proto`. Bound to loopback, or to the `--control-bind` address (containers). The adb server only discovers emulator ports at its own start, so use `adb connect`, not port 5555, or `--adb emulator`, which tells the server (below).
+
+**Installing another build of the running app** (`adb install -r`, its streamed form, `install-multiple`, `pm install`,
+`cmd package install`, an install session; issue 1143; `Updates`). A device stops the app, puts the new APKs in place and
+keeps its data. Here the instance is the device too, so it restarts as for an app's own restart (host.md "An app's
+restart") with `update=ID` in the state, and `Main` runs `cache/updates/ID/` (`base.apk`, or `app/` for a set) in place of the
+launch's target. The launched file is never written, and a new launch of it runs it again. A build is another one by its content key
+(ApkCache's) against the running one's, which is read at launch: Gradle overwrites the launched file before it installs, and
+comparing the files answered Success with the old build still running. The same content signed with another key is
+another build too, though its key can be the same.
+- Refused as AOSP's PackageManagerService words it: `INSTALL_FAILED_UPDATE_INCOMPATIBLE` (other signing certificates; the
+  new build's signature is verified by `ApkSigners`, a rotated v3 key counts as another), `INSTALL_FAILED_VERSION_DOWNGRADE` (unless `-d`, which a
+  debuggable device image allows for any app), `INSTALL_PARSE_FAILED_NO_CERTIFICATES` (an unsigned build over a signed one, or a signature
+  that does not verify), `INSTALL_FAILED_ALREADY_EXISTS` (`-R`), a session with no base and no `-p`, splits whose version or signer differs. Splits alone (`-p`) are also refused when a file the
+  instance was launched from and would keep has changed since (its key): that build was never installed.
+  An unsigned build updates an unsigned one, since apksim runs those. Refused for apksim's own reasons, with the reason: a test run, a serve
+  or beam session, `--no-relaunch-on-exit`, a replay, a network or profile recording, a `--screenshot` launch, a shell that is not adb's,
+  and a build with no launcher activity.
+- Kept: the data slot, runtime permissions (`-g` grants all), `firstInstallTime`, the instrumentations installed beside
+  the app, `/data/local/tmp` (moved to `ID/tmp` before the old process ends: a booting standby sweeps a dead one's scratch folder), the ports. The app gets `MY_PACKAGE_REPLACED` before its first activity. `--data-file` is not written again.
+- The adb connections go on in the new process (`AdbServer.handOver`, `adopt`), so the serial never goes offline and
+  the install's own stream gets its answer, `Success`, from the new instance once the build is loaded, just before the app's own code
+  (`AdbServer.loaded`): a build that crashes as it starts is installed, as on a device, but the crash ends the instance, as any does.
+  The rest of the command line runs there once the framework is up. A following `logcat` starts again with the new process's log (and adds to the
+  file it writes to, if any), a shell at its prompt goes on;
+  other streams get 1 s to end, then a CLSE (forwards, an `am instrument`). The connection stops between packets, its socket is duplicated and the
+  duplicate passed on: kept open through `execv` for a cold launch, by SCM_RIGHTS through the launcher's client for a warm
+  one (launch.md). java.net must wait for data in poll(), hence the read timeout: on macOS a socket whose descriptor is
+  closed under a blocked read() fails every later wait with EBADF, through a duplicate too (XNU's SS_DRAINING).
+  When the restart fails (the JDK is gone, say), the connections go on in this process on their duplicates (`AdbServer.resume`) and the
+  client gets the `Failure`. A connection that cannot go on in the next process (reset meanwhile) is closed there, and the others go on. An OKAY the old
+  instance still owed for a packet (typed at a `logcat`, which reads no input) is sent by the new one.
+- `ID/handover` holds what the state string cannot (permissions, stream positions) and is read once. The folder is
+  locked while in use, deleted when its instance ends or is updated again, and swept (over 10 minutes old and unlocked) by the next install or cache sweep.
+- The next instance has no per-APK startup cache (`APK_AOT_OFF`; the cached classes are the old build's).
+- Checked: `scripts/adb-check.py --update APK UISERVER_APK [SERIAL]` (a running instance, in CI's image too; without SERIAL cold, warm and
+  `--adb emulator` launches of its own, the refusals, a build that crashes as it starts, a restart that fails), `split-fixture-check.sh`. Not done: `testOnly`, `minSdkVersion` and missing-ABI checks, key rotation,
+  apps other than the running one, `adb install` in serve and beam sessions.
 
 ## Code notes
 - `AdbServer`, `AdbShell`, `AdbLog`, `UiDump`: the adb device (`--adb PORT`, see "adb device").
@@ -223,7 +272,7 @@ front of Studio (`applyWindowMode` also calls `orderFrontRegardless`: macOS may 
 then came up behind Studio's) and the row shows Virtual, running, with Stop; a click on Stop ends the instance (`exit 0:
 adb emu kill`). Not done: the Running Devices window (needs the
 emulator's gRPC `EmulatorController`; the instance shows in apksim's window), Run of another build than the
-registered APK (refused as for any instance; relaunch-on-install is a follow-up), a Wipe Data click (its code is run,
+registered APK keeping it for the next Start (the running device takes it, above; a later Start boots the registered APK), a Wipe Data click (its code is run,
 not its button), cold boot and snapshots (no effect on app data), `-netspeed`/`-netdelay`/`-port`, `apksim os` or several APKs per AVD, and whether Studio's
 Edit wizard keeps `emulatorBinary` (`avd status` says when it is gone; `install` again repairs).
 
@@ -249,7 +298,21 @@ pm clear. Stop waits for exit before deleting anything. Clear removes only this 
 and public files. The package queries and sync RECV of the APK that Maestro issues before launching work while
 stopped. The next launch installs the driver's pair again from the CLI jar. InstallState applies the saved
 `pm grant` and `pm revoke` choices for requested runtime permissions before onCreate (`apksim.maestroPermissions`).
+**Typing** (issue 1129): `inputText` and `eraseText` inject a key press per character through UiAutomation, 2.2.0 by
+`UiDevice.pressKeyCode`, 2.13.0 by reflection on the three-argument `injectInputEvent`, whose answer it ignores. Upper
+case is the letter with META_SHIFT_ON, `!` and its like the key with META_SHIFT_LEFT_ON alone, `+` is NUMPAD_ADD.
+`pressKey` is `adb shell input keyevent CODE`. Neither version types other than ASCII here: 2.2.0 refuses it, 2.13.0
+switches to an input method of its own with `ime`, which `AdbShell` does not have. Check with `scripts/maestro-text.yaml`
+(`apksim maestro --client DIR/lib/maestro-client.jar`, that version's `maestro` first on PATH).
 Check with `./apksim maestro testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk scripts/maestro-lifecycle.yaml`:
 rename a SQLite row, stop and launch (new PID, rename kept), clear and launch (original name again).
 A grant made through an in-app dialog is not recorded by this path. The temporary listeners are loopback-only
-and unauthenticated, like the worker's adb port. This local check needs Maestro 2.2.0. The proxy handles the services this client uses, not arbitrary adb clients.
+and unauthenticated, like the worker's adb port. This local check needs Maestro 2.2.0. `maestro-text.yaml` and `maestro-lifecycle.yaml` also passed with
+2.13.0 on a Mac, as did typing into a React Native `TextInput` (an open-source app) with both; no other version was run. The proxy handles the services this client uses, not arbitrary adb clients.
+
+The temporary APKSIM_HOME has no startup cache, so the launcher passes its own state folder (`--startup-cache`, only
+when the cache there fits this install) and the script links `app.aot` and its two stamps. With no cache that fits, the
+starts go without: `APKSIM_NO_TRAIN=1` keeps an installed Mac release from training one in the folder that the end of the
+run deletes. (Not `APKSIM_NOCACHE`, which also leaves the sandbox off.) Translated classes are not shared: each run
+translates the app again.
+In the Linux image, `docs/linux-docker.md` "Maestro in Docker" has what to add; the script names every missing thing at once.

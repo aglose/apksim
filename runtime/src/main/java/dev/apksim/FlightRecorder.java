@@ -477,13 +477,8 @@ final class FlightRecorder {
   }
 
   private static boolean printableKey(int code) {
-    return (code >= android.view.KeyEvent.KEYCODE_0 && code <= android.view.KeyEvent.KEYCODE_9)
-        || (code >= android.view.KeyEvent.KEYCODE_A && code <= android.view.KeyEvent.KEYCODE_Z)
-        || (code >= android.view.KeyEvent.KEYCODE_COMMA && code <= android.view.KeyEvent.KEYCODE_AT && code != android.view.KeyEvent.KEYCODE_TAB
-            && code != android.view.KeyEvent.KEYCODE_ENTER && code != android.view.KeyEvent.KEYCODE_DEL)
-        || code == android.view.KeyEvent.KEYCODE_PLUS || code == android.view.KeyEvent.KEYCODE_STAR
-        || code == android.view.KeyEvent.KEYCODE_POUND || code == android.view.KeyEvent.KEYCODE_SPACE
-        || (code >= android.view.KeyEvent.KEYCODE_NUMPAD_0 && code <= android.view.KeyEvent.KEYCODE_NUMPAD_RIGHT_PAREN);
+    String name = android.view.KeyEvent.keyCodeToString(code);
+    return name.startsWith("KEYCODE_") && CommandLog.typingKey(name.substring("KEYCODE_".length()));
   }
 
   /** Device commands a replay must repeat: they change what the app sees. Input commands arrive as their events. */
@@ -564,6 +559,11 @@ final class FlightRecorder {
             pw = found[0];
           }
         }
+        // Flutter publishes no tree unless accessibility is on: what the view told the input method of its text field.
+        if (!pw && !(f instanceof TextView)) {
+          android.view.inputmethod.EditorInfo info = ShadowSimInputMethodManager.editorInfo(f);
+          pw = info != null && (password(info.inputType) || LateTrees.drawsItsOwn(f) && passwordBit(info.inputType));
+        }
       }
     } catch (RuntimeException e) {
       pw = unknown;
@@ -572,8 +572,18 @@ final class FlightRecorder {
   }
 
   private static boolean password(TextView tv) {
-    if (tv.getTransformationMethod() instanceof PasswordTransformationMethod) return true;
-    int type = tv.getInputType();
+    return tv.getTransformationMethod() instanceof PasswordTransformationMethod || password(tv.getInputType());
+  }
+
+  /**
+   * Flutter adds the password variation to the keyboard's own: an e-mail address typed unseen has 0xa0, which is a web
+   * page's plain field to the framework. (A number typed unseen has no sign of it: docs/flight-recorder.md.)
+   */
+  private static boolean passwordBit(int type) {
+    return (type & InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT && (type & InputType.TYPE_TEXT_VARIATION_PASSWORD) != 0;
+  }
+
+  private static boolean password(int type) {
     int cls = type & InputType.TYPE_MASK_CLASS;
     int variation = type & InputType.TYPE_MASK_VARIATION;
     return (cls == InputType.TYPE_CLASS_TEXT && (variation == InputType.TYPE_TEXT_VARIATION_PASSWORD

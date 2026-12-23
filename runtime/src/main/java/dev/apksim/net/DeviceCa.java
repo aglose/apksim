@@ -123,7 +123,7 @@ public final class DeviceCa {
     }
   }
 
-  static String pem(byte[] der) {
+  public static String pem(byte[] der) {
     return "-----BEGIN CERTIFICATE-----\n" + Base64.getMimeEncoder(64, new byte[] {'\n'}).encodeToString(der) + "\n-----END CERTIFICATE-----\n";
   }
 
@@ -132,6 +132,11 @@ public final class DeviceCa {
    * hash, the first four bytes of the MD5 of the subject's DER, read little-endian.
    */
   public String subjectHashOld() {
+    return subjectHashOld(cert);
+  }
+
+  /** The same for any certificate: what the system's own are named by too (DevicePaths.cacerts). */
+  public static String subjectHashOld(X509Certificate cert) {
     try {
       byte[] d = MessageDigest.getInstance("MD5").digest(cert.getSubjectX500Principal().getEncoded());
       return String.format("%02x%02x%02x%02x", d[3] & 0xff, d[2] & 0xff, d[1] & 0xff, d[0] & 0xff);

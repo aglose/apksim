@@ -1,6 +1,7 @@
 #!/bin/bash
 # Checks the launcher's own exit statuses (docs/exit-statuses.md): --timeout (124), the ANR watchdog (11, every thread's
-# stack in the exit line), and what must not trip it (a stall below the limit, an idle app, --anr-timeout 0). Uses the
+# stack in the exit line), what must not trip it (a stall below the limit, an idle app, --anr-timeout 0), and the reason a
+# library did not load in the exit line of a crash over it. Uses the
 # test app's apksim://anr screen and runs headless. Exits 1 if any check fails.
 #   scripts/check-exit-statuses.sh [APP.apk]     (default: the test app's debug build)
 set -uo pipefail
@@ -77,6 +78,18 @@ if [[ "$code" != 0 ]]; then kill "$reader" 2>/dev/null || true; fi
 wait "$reader" || true
 echo "slow first screenshot: exit $code"
 [[ "$code" == 0 && -s "$OUT/read.png" ]] || bad "the first frame lost its launch allowance" first.log
+
+# 8. A library that did not load, a crash later that guesses at another reason (as loader helpers' do): the exit line ends
+#    with the real one. A crash about something else says nothing of it.
+lib() { run "$1.log" --activity .CrashActivity --skip-library loaderfixture --jvm "-Ddev.apksim.testapp.crash_kind=$1"; }
+lib library
+line="$(grep '^\[apksim\] exit ' "$OUT/library.log")"
+echo "a crash over a library that did not load: $line"
+[[ "$code" == 10 && "$line" == *"FATAL EXCEPTION above); earlier, lib/"*"/libloaderfixture.so is skipped (--skip-library)" ]] \
+  || bad "the exit line does not say why the library did not load" library.log
+lib library-unrelated
+line="$(grep '^\[apksim\] exit ' "$OUT/library-unrelated.log")"
+[[ "$code" == 10 && "$line" == *"(FATAL EXCEPTION above)" ]] || bad "a crash about something else blames the library: $line" library-unrelated.log
 
 [[ "$fail" == 0 ]] && echo "exit statuses OK"
 exit "$fail"

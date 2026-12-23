@@ -159,6 +159,22 @@ final class MethodTranslator implements Opcodes {
     chunkUnits = units;
   }
 
+  /**
+   * Byte Buddy advice (a method annotated {@code @Advice.OnMethodEnter} or {@code @Advice.OnMethodExit}): Byte Buddy
+   * inlines its code into the advised method and maps its parameter slots onto that method's, so a parameter it writes
+   * ({@code returned = callable.call()} in MockK's and Mockito's exit advice) must be stored in the parameter's own slot,
+   * not in a copy made at entry as other methods' written parameters are (the stubbed answer was lost: a mock returned
+   * null). {@code writable} says for each parameter whether Byte Buddy lets the advice write it: those live in their
+   * argument slots unless a def of another kind or width covers the register. The others keep the copy: source code
+   * cannot write them, so a def there is the compiler reusing a dead parameter's register, and Byte Buddy refuses a
+   * store to its slot ("Cannot write to constant value").
+   */
+  void parametersInPlace(boolean[] writable) {
+    writableParams = writable;
+  }
+
+  private boolean[] writableParams; // null: not an advice method
+
   /** Where an interface this method's super calls need as a direct superinterface of the class is reported. */
   void superInterfaces(java.util.function.Consumer<String> sink) {
     superInterfaceSink = sink;
@@ -1724,7 +1740,7 @@ final class MethodTranslator implements Opcodes {
 
   private void emit() {
     boolean doPeep = directPeephole && locals.isEmpty() && cov == null;
-    if (doPeep) computeParamAliases();
+    if (doPeep || writableParams != null) computeParamAliases();
     boolean[] elideStore = doPeep ? computeElideStore() : null;
     MethodVisitor origMv = mv;
     if (doPeep) {
@@ -1763,13 +1779,14 @@ final class MethodTranslator implements Opcodes {
     mv.visitLabel(start);
     LocalRanges lr = locals.isEmpty() ? null : new LocalRanges(labels);
     tracking = lr;
+    Label[] counted = cov != null && !tries.isEmpty() ? new Label[count] : null; // Ends of counters no try may cover.
     for (Try t : tries) {
       int si = addrToInsn[t.start];
       int ei = t.end <= unitCount ? addrToInsn[t.end] : count;
       if (si < 0 || ei < 0 || si >= ei) continue;
       for (Handler h : t.handlers) {
         Label stub = stubs.computeIfAbsent(h.addr, x -> new Label());
-        mv.visitTryCatchBlock(labels[si], labels[ei], stub, h.type == null ? null : internal(h.type));
+        if (counted == null) mv.visitTryCatchBlock(labels[si], labels[ei], stub, h.type == null ? null : internal(h.type));
       }
     }
     copyParams();
@@ -1788,6 +1805,7 @@ final class MethodTranslator implements Opcodes {
           if (cov != null && lines[i] != covLast) {
             covLast = lines[i];
             covHit(covLines.computeIfAbsent(lines[i], ln -> cov.line(covMethod, ln)));
+            if (counted != null && misleadsHandler(i, s)) mv.visitLabel(counted[i] = new Label());
           }
         }
         if (reachable) {
@@ -1799,6 +1817,7 @@ final class MethodTranslator implements Opcodes {
       if (storeElide != null) storeElide.flush();
     }
     mv.visitLabel(labels[count]);
+    if (counted != null) coveredTries(labels, counted, stubs);
     if (lr != null) lr.finish();
     tracking = null;
     for (var e : stubs.entrySet()) {
@@ -1822,6 +1841,51 @@ final class MethodTranslator implements Opcodes {
     }
     mv.visitMaxs(maxStack(), base + regs + 2);
     mv.visitEnd();
+  }
+
+  /**
+   * Whether a line's counter before instruction i must stay out of the try ranges. A counter never throws, but HotSpot
+   * takes its bytecodes for ones that can, and a GC that finds the method interpreted follows them to the handlers,
+   * with registers no DEX path brings there: where a handler reads an object and the register holds an int, the
+   * process ends ("Rewriting method not allowed at this stage"). Only such counters: one outside every try while a
+   * lock is held would keep the method from being compiled.
+   */
+  private boolean misleadsHandler(int i, int[] s) {
+    int[] hs = handlersOf(i);
+    if (hs == null) return false;
+    for (int h : hs) {
+      int[] in = blockState[h];
+      if (in == null) return true; // Nothing that throws leads there, so it has no code of its own.
+      for (int r = 0; r < regs; r++) {
+        if (in[r] >= 0 && resolved(in[r]) == K_OBJ && (s[r] < 0 || resolved(s[r]) != K_OBJ)) return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The try ranges of a covered method: each runs up to a counter that must stay out and goes on where that ends
+   * ({@code counted}). A run in which nothing can throw needs no handler, and could be empty, which the JVM refuses.
+   */
+  private void coveredTries(Label[] labels, Label[] counted, Map<Integer, Label> stubs) {
+    for (Try t : tries) {
+      int si = addrToInsn[t.start];
+      int ei = t.end <= unitCount ? addrToInsn[t.end] : count;
+      if (si < 0 || ei < 0 || si >= ei) continue;
+      Label from = labels[si];
+      boolean throwing = false;
+      for (int i = si; i <= ei; i++) {
+        if (i == ei || counted[i] != null) {
+          if (throwing) {
+            for (Handler h : t.handlers) mv.visitTryCatchBlock(from, labels[i], stubs.get(h.addr), h.type == null ? null : internal(h.type));
+          }
+          if (i == ei) break;
+          from = counted[i];
+          throwing = false;
+        }
+        throwing |= canThrow(op[i]) && blockState[blockOf[i]] != null;
+      }
+    }
   }
 
   /**
@@ -2138,11 +2202,22 @@ final class MethodTranslator implements Opcodes {
   private void computeParamAliases() {
     if (insWords == 0 || regs == 0) return;
     boolean[] written = new boolean[regs + 1];
+    // For an advice method's written parameters (writableParams): where wide and narrow defs start, and the kinds
+    // written at each register (K_* bits; UNKNOWN_KIND where the def's kind is not known).
+    boolean[] wideDef = new boolean[regs + 1];
+    boolean[] narrowDef = new boolean[regs + 1];
+    int[] defKinds = new int[regs + 1];
     for (int i = 0; i < count; i++) {
       int dr = defReg(i);
       if (dr >= 0) {
         written[dr] = true;
-        if (defWide(i)) written[dr + 1] = true;
+        if (defWide(i)) {
+          written[dr + 1] = true;
+          wideDef[dr] = true;
+        } else {
+          narrowDef[dr] = true;
+        }
+        if (writableParams != null) defKinds[dr] |= defNode != null && defNode[i] >= 0 ? resolved(defNode[i]) : UNKNOWN_KIND;
       }
     }
     int[] alias = new int[regs];
@@ -2158,12 +2233,15 @@ final class MethodTranslator implements Opcodes {
       in++;
       r++;
     }
+    int n = 0;
     for (String p : params) {
+      boolean writable = writableParams != null && writableParams[n++];
       int k = kindOf(p);
       boolean w = wideParam(p);
       int held = blockState[0] != null && blockState[0][r] >= 0 ? resolved(blockState[0][r]) : k;
       boolean needsConvert = held != k && held != K_OBJ && k != K_OBJ;
-      if (!needsConvert && !written[r] && (!w || !written[r + 1])) {
+      boolean unwritten = !written[r] && (!w || !written[r + 1]);
+      if (!needsConvert && (unwritten || writable && inPlace(r, w, k, wideDef, narrowDef, defKinds))) {
         alias[r] = in;
         any = true;
       }
@@ -2171,6 +2249,19 @@ final class MethodTranslator implements Opcodes {
       r += w ? 2 : 1;
     }
     if (any) paramAlias = alias;
+  }
+
+  private static final int UNKNOWN_KIND = 32;
+
+  /**
+   * Whether the register of a parameter the advice may write can live in the parameter's own slot: every def there is
+   * of the parameter's width and kind. D8 reuses a dead parameter's register for other values (an Object parameter's
+   * for a long, an int's for a String): those stay in a local of their own, or Byte Buddy would write them into the
+   * advised method's argument. A reuse for a value of the same kind cannot be told from a write, and is stored in place.
+   */
+  private static boolean inPlace(int r, boolean w, int kind, boolean[] wideDef, boolean[] narrowDef, int[] defKinds) {
+    if (r > 0 && wideDef[r - 1] || (defKinds[r] & ~kind) != 0) return false;
+    return w ? !narrowDef[r] && !narrowDef[r + 1] && !wideDef[r + 1] && defKinds[r + 1] == 0 : !wideDef[r];
   }
 
   private boolean[] computeElideStore() {
@@ -3184,6 +3275,24 @@ final class MethodTranslator implements Opcodes {
       Map.entry("javax/net/ssl/HttpsURLConnection.setSSLSocketFactory(Ljavax/net/ssl/SSLSocketFactory;)V",
           new String[] {"setSSLSocketFactory", "(Ljavax/net/ssl/HttpsURLConnection;Ljavax/net/ssl/SSLSocketFactory;)V"}));
 
+  /**
+   * App calls to javax.xml that Android's own XML classes answer (dev.apksim.AndroidXml): the factories of the parsers,
+   * and what makes a document for the app. Each maps owner.name+descriptor to AndroidXml's static method, which takes
+   * the receiver, if there is one, as its first argument.
+   */
+  private static final Map<String, String> XML_HOOKS = Map.ofEntries(
+      Map.entry("javax/xml/parsers/SAXParserFactory.newInstance()Ljavax/xml/parsers/SAXParserFactory;", "saxFactory"),
+      Map.entry("javax/xml/parsers/DocumentBuilderFactory.newInstance()Ljavax/xml/parsers/DocumentBuilderFactory;", "domFactory"),
+      Map.entry("javax/xml/parsers/DocumentBuilderFactory.newDefaultInstance()Ljavax/xml/parsers/DocumentBuilderFactory;", "domFactory"),
+      Map.entry("javax/xml/parsers/DocumentBuilderFactory.newNSInstance()Ljavax/xml/parsers/DocumentBuilderFactory;", "domNsFactory"),
+      Map.entry("javax/xml/parsers/DocumentBuilderFactory.newDefaultNSInstance()Ljavax/xml/parsers/DocumentBuilderFactory;", "domNsFactory"),
+      Map.entry("javax/xml/transform/Transformer.transform(Ljavax/xml/transform/Source;Ljavax/xml/transform/Result;)V", "transform"),
+      Map.entry("javax/xml/transform/sax/TransformerHandler.setResult(Ljavax/xml/transform/Result;)V", "setResult"),
+      Map.entry("javax/xml/xpath/XPath.evaluate(Ljava/lang/String;Lorg/xml/sax/InputSource;)Ljava/lang/String;", "evaluate"),
+      Map.entry("javax/xml/xpath/XPath.evaluate(Ljava/lang/String;Lorg/xml/sax/InputSource;Ljavax/xml/namespace/QName;)Ljava/lang/Object;", "evaluate"),
+      Map.entry("javax/xml/xpath/XPathExpression.evaluate(Lorg/xml/sax/InputSource;)Ljava/lang/String;", "evaluate"),
+      Map.entry("javax/xml/xpath/XPathExpression.evaluate(Lorg/xml/sax/InputSource;Ljavax/xml/namespace/QName;)Ljava/lang/Object;", "evaluate"));
+
   /** The class app code should instantiate, or extend, in place of [type]. */
   static String instantiated(String type) {
     return SUBSTITUTES.getOrDefault(type, type);
@@ -3209,6 +3318,16 @@ final class MethodTranslator implements Opcodes {
     if (!resolve && !LOAD_CLASS.equals(m.descriptor())) return null;
     if (opcode == INVOKEINTERFACE) return resolve ? "loadProtected" : "load";
     boolean virtual = opcode == INVOKEVIRTUAL;
+    String c = platformOwner(virtual, ownerName, m);
+    if (c == null || !CLASS_LOADERS.contains(c) && !(virtual && DELEGATE_LAST.equals(c))) return null;
+    return virtual && !resolve ? "load" : virtual || !resolve ? "loadProtected" : "loadInherited";
+  }
+
+  /**
+   * The first class above {@code ownerName}, or it, that is not the app's (the platform's, whose method the call runs
+   * unless a class of the app's overrides it), or null for a super call that runs a method of the app's.
+   */
+  private String platformOwner(boolean virtual, String ownerName, DexFile.MethodRef m) {
     String c = ownerName;
     for (int depth = 0; depth < 32; depth++) {
       Hierarchy.Shape s = shape(c, m);
@@ -3216,8 +3335,43 @@ final class MethodTranslator implements Opcodes {
       if (!virtual && s.declares() || s.superclass() == null) return null;
       c = s.superclass();
     }
-    if (!CLASS_LOADERS.contains(c) && !(virtual && DELEGATE_LAST.equals(c))) return null;
-    return virtual && !resolve ? "load" : virtual || !resolve ? "loadProtected" : "loadInherited";
+    return c;
+  }
+
+  /** ThreadPoolExecutor and the platform's subclass of it, which inherits setCorePoolSize. */
+  private static final Set<String> THREAD_POOLS = Set.of("java/util/concurrent/ThreadPoolExecutor",
+      "java/util/concurrent/ScheduledThreadPoolExecutor");
+
+  /**
+   * ThreadPoolExecutor.setCorePoolSize, on a pool or on an app's subclass of one (Picasso's), or a super call of it: a
+   * size above the pool's maximum, which ART takes and the JDK refuses, is set by {@code dev.apksim.ThreadPools}. Any
+   * other stays the app's own call. An interface's setCorePoolSize is one of these when its receiver turns out to be a
+   * pool, which ThreadPools tests. Returns whether it emitted one.
+   */
+  private boolean corePoolSize(int opcode, String ownerName, DexFile.MethodRef m, boolean itf) {
+    if (!"setCorePoolSize".equals(m.name()) || !"(I)V".equals(m.descriptor())
+        || opcode != INVOKEVIRTUAL && opcode != INVOKESPECIAL && opcode != INVOKEINTERFACE) return false;
+    if (opcode != INVOKEINTERFACE) {
+      String c = platformOwner(opcode == INVOKEVIRTUAL, ownerName, m);
+      if (c == null || !THREAD_POOLS.contains(c)) return false;
+    }
+    String pool = "(Ljava/util/concurrent/ThreadPoolExecutor;I)";
+    Label own = new Label(), done = new Label();
+    mv.visitInsn(DUP2);  // the pool and the size
+    mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/ThreadPools", opcode == INVOKESPECIAL ? "superAboveMaximum" : "aboveMaximum",
+        opcode == INVOKESPECIAL ? pool + "Z" : "(Ljava/lang/Object;I)Z", false);
+    mv.visitJumpInsn(IFEQ, own);
+    if (opcode == INVOKEINTERFACE) {  // or the class does not verify, which it must once a mock library changes it
+      mv.visitInsn(SWAP);
+      mv.visitTypeInsn(CHECKCAST, "java/util/concurrent/ThreadPoolExecutor");
+      mv.visitInsn(SWAP);
+    }
+    mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/ThreadPools", "setCorePoolSize", pool + "V", false);
+    mv.visitJumpInsn(GOTO, done);
+    mv.visitLabel(own);
+    mv.visitMethodInsn(opcode, ownerName, m.name(), m.descriptor(), itf);
+    mv.visitLabel(done);
+    return true;
   }
 
   /** Puts the receiver of a {@code loadClass} call on top of the stack, above the call's own operands. */
@@ -3229,6 +3383,24 @@ final class MethodTranslator implements Opcodes {
     } else {
       mv.visitInsn(SWAP);
       mv.visitInsn(DUP_X1);
+    }
+  }
+
+  /**
+   * Makes the receiver below the operands of a {@code loadClass} call a ClassLoader for the verifier, which knows it by an
+   * interface of the app's. It looks only once a mock library changes the class.
+   */
+  private void castReceiver(boolean resolve) {
+    if (resolve) {
+      mv.visitInsn(DUP2_X1);
+      mv.visitInsn(POP2);
+      mv.visitTypeInsn(CHECKCAST, "java/lang/ClassLoader");
+      mv.visitInsn(DUP_X2);
+      mv.visitInsn(POP);
+    } else {
+      mv.visitInsn(SWAP);
+      mv.visitTypeInsn(CHECKCAST, "java/lang/ClassLoader");
+      mv.visitInsn(SWAP);
     }
   }
 
@@ -3246,6 +3418,7 @@ final class MethodTranslator implements Opcodes {
         copyReceiver(resolve);
         mv.visitTypeInsn(INSTANCEOF, "java/lang/ClassLoader");
         mv.visitJumpInsn(IFEQ, own);
+        castReceiver(resolve);
       }
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/JniNames", byJniName, "(Ljava/lang/ClassLoader;" + m.descriptor().substring(1), false);
       mv.visitJumpInsn(GOTO, done);
@@ -3276,6 +3449,14 @@ final class MethodTranslator implements Opcodes {
       }
       if (hook != null) {
         mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/net/Net", hook[0], hook[1], false);
+        return;
+      }
+    }
+    if (opcode != INVOKESPECIAL && ownerName.startsWith("javax/xml/")) {
+      String hook = XML_HOOKS.get(ownerName + "." + m.name() + m.descriptor());
+      if (hook != null) {
+        mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/AndroidXml", hook,
+            opcode == INVOKESTATIC ? m.descriptor() : "(L" + ownerName + ";" + m.descriptor().substring(1), false);
         return;
       }
     }
@@ -3415,6 +3596,7 @@ final class MethodTranslator implements Opcodes {
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/KeyStores", "getDefaultType", "()Ljava/lang/String;", false);
       return;
     }
+    if (corePoolSize(opcode, ownerName, m, itf)) return;
     if (opcode == INVOKEVIRTUAL && "javax/crypto/Cipher".equals(ownerName) && "init".equals(m.name())
         && ("(ILjava/security/Key;Ljava/security/spec/AlgorithmParameterSpec;)V".equals(m.descriptor())
             || "(ILjava/security/Key;Ljava/security/spec/AlgorithmParameterSpec;Ljava/security/SecureRandom;)V".equals(m.descriptor()))) {
@@ -3497,9 +3679,12 @@ final class MethodTranslator implements Opcodes {
       // React Native compares timer deadlines to Choreographer frame times, which use simulated uptime.
       // R8 can inline the static clock wrapper. Keep other nanoTime reads on host time: a polling loop
       // on the main thread cannot advance the simulated clock.
+      // Apps can ship multiple React Native copies. Match the wrapper in the caller's own namespace.
       if ("nanoTime".equals(name) && "()J".equals(d) && "createTimer".equals(methodName)
-          && "com/facebook/react/modules/core/JavaTimerManager".equals(owner)
-          && ("java/lang/System".equals(ownerName) || "com/facebook/react/common/SystemClock".equals(ownerName))) {
+          && owner.endsWith("/react/modules/core/JavaTimerManager")
+          && ("java/lang/System".equals(ownerName)
+              || ownerName.equals(owner.substring(0, owner.length() - "/modules/core/JavaTimerManager".length())
+                  + "/common/SystemClock"))) {
         mv.visitMethodInsn(INVOKESTATIC, "android/os/SystemClock", "uptimeNanos", d, false);
         mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/FrameTimerClock", "startNanos", "(J)J", false);
         return true;

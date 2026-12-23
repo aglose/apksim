@@ -593,6 +593,28 @@ public final class Sensors {
     for (Reg r : REGS) if (r.spec == spec && r.active && spec.mode() != CONTINUOUS) r.post();
   }
 
+  /** Told when the heart rate changes, a reading that stops included: Health Services on a watch, else null. */
+  private static volatile Runnable onHeartRate;
+
+  public static void onHeartRate(Runnable listener) {
+    onHeartRate = listener;
+  }
+
+  /** Beats per minute, NaN while there is no reading. */
+  public static float heartRate() {
+    return heartRate;
+  }
+
+  /** Whether the app may read the heart rate, by either permission. */
+  public static boolean heartRatePermitted() {
+    return permitted(HEART);
+  }
+
+  /** The heart rate permission the app is to ask for: an app targeting 36 or later has one of its own. */
+  public static String heartRatePermission() {
+    return app().getApplicationInfo().targetSdkVersion >= 36 ? "android.permission.health.READ_HEART_RATE" : HEART.permission();
+  }
+
   /** The hinge moved (`fold`): its listeners hear the new angle. */
   static void hingeChanged() {
     changed(HINGE);
@@ -879,6 +901,8 @@ public final class Sensors {
             float before = heartRate;
             heartRate = a[2].equals("off") ? Float.NaN : num(a[2]);
             if (!Float.isNaN(heartRate) && heartRate != before) changed(HEART);
+            Runnable listener = onHeartRate;
+            if (listener != null && Float.compare(heartRate, before) != 0) listener.run();
             return "heart-rate " + (Float.isNaN(heartRate) ? "off" : fmt(new float[] {heartRate}));
           }
         }
@@ -891,6 +915,8 @@ public final class Sensors {
           syncRegs();
           launchOptions();  // the launch's --sensor values again
           for (Spec sp : specs()) if (sp.mode() == ON_CHANGE) changed(sp);  // on-change listeners hear their values back
+          Runnable listener = onHeartRate;
+          if (listener != null) listener.run();
           refreshFeatures();
           return "sensors reset";
         }

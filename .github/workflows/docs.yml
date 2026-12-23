@@ -28,6 +28,7 @@ on:
     branches: [main]
     paths:
       - 'docs/**'
+      - '!docs/internals/**'  # not on the site, and most changes edit them
       - 'website/**'
       - 'scripts/docs-site.py'
       - 'scripts/ci-recipes-check.py'
@@ -42,6 +43,7 @@ on:
   pull_request:
     paths:
       - 'docs/**'
+      - '!docs/internals/**'  # not on the site, and most changes edit them
       - 'website/**'
       - 'scripts/docs-site.py'
       - 'scripts/ci-recipes-check.py'

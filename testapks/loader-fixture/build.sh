@@ -1,12 +1,13 @@
 #!/bin/bash
-# Rebuilds libloaderfixture.so (loaderfixture.c, libcfixture.c, hostfixture.c, processorfixture.c), libmissingfixture.so (missingfixture.c, glesfixture.c), librawfixture.so (rawfixture.c), libeglfixture.so (eglfixture.c), libonload{grand,child,later1,later2,parent}.so (onloadfixture.c), libdepjava{grand,child,parent,other,reg,reguser}.so (depjavafixture.c) for arm64-v8a and x86_64 with the Android NDK, into the test app's
+# Rebuilds libloaderfixture.so (loaderfixture.c, libcfixture.c, hostfixture.c, processorfixture.c, sharedfixture.c, signalfixture.c, futexfixture.c), libmissingfixture.so (missingfixture.c, glesfixture.c), librawfixture.so (rawfixture.c), libeglfixture.so (eglfixture.c), libinotifyfixture.so (inotifyfixture.c), libfortifyfixture.so (fortifyfixture.c), libonload{grand,child,later1,later2,parent}.so (onloadfixture.c), libdepjava{grand,child,parent,other,reg,reguser}.so (depjavafixture.c), libsoname{dep,dep_dup,user,dep2,user2,dep3,clash_v2,clash}.so (sonamefixture.c) for arm64-v8a and x86_64 with the Android NDK, into the test app's
 # jniLibs, where NativeLoaderTest loads it, and lib{pluginfixture,onloadgrand}.so (pluginfixture.c) into the :plugin module's (DexLoadingTest). The libraries are committed so the test app builds without an NDK.
-# NDK: $ANDROID_NDK_HOME, else the newest under the SDK's ndk/ (sdkmanager --install "ndk;29.0.14206865").
+# NDK: $ANDROID_NDK_HOME, else the one below (sdkmanager --install "ndk;29.0.14206865"). Not the newest installed: NDK
+# 30's stdlib.h turns strtod_l and strtold_l into strtod and strtold, and the loader tests then missed those two.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SDK="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
-NDK="${ANDROID_NDK_HOME:-$( (ls -d "$SDK"/ndk/* 2>/dev/null || true) | sort -V | tail -1)}"
-[ -d "$NDK" ] || { echo "no Android NDK under $SDK/ndk (install one, or set ANDROID_NDK_HOME)" >&2; exit 1; }
+NDK="${ANDROID_NDK_HOME:-$SDK/ndk/29.0.14206865}"
+[ -d "$NDK" ] || { echo "no Android NDK at $NDK (install it, or set ANDROID_NDK_HOME)" >&2; exit 1; }
 BIN="$(ls -d "$NDK"/toolchains/llvm/prebuilt/*/bin | head -1)"
 OUT="$HERE/../composeapp/app/src/main/jniLibs"
 PLUGIN_OUT="$HERE/../composeapp/plugin/src/main/jniLibs"
@@ -25,7 +26,7 @@ for pair in arm64-v8a:aarch64 x86_64:x86_64; do
   mkdir -p "$OUT/$abi"
   # 16 KB pages: macOS refuses 4 KB-aligned libraries (no W+X pages). No debug info, so no build paths inside.
   "$BIN/clang" --target="$arch-linux-android29" -O2 -fPIC -shared -fstack-protector-all -Wall -Werror \
-    -Wl,-z,max-page-size=16384 -Wl,--build-id=none -o "$OUT/$abi/libloaderfixture.so" "$HERE/loaderfixture.c" "$HERE/libcfixture.c" "$HERE/hostfixture.c" "$HERE/processorfixture.c" -lz -landroid -lGLESv2 -llog
+    -Wl,-z,max-page-size=16384 -Wl,--build-id=none -o "$OUT/$abi/libloaderfixture.so" "$HERE/loaderfixture.c" "$HERE/libcfixture.c" "$HERE/hostfixture.c" "$HERE/processorfixture.c" "$HERE/sharedfixture.c" "$HERE/signalfixture.c" "$HERE/futexfixture.c" -lz -landroid -lGLESv2 -llog
   "$BIN/llvm-strip" --strip-unneeded "$OUT/$abi/libloaderfixture.so"
   # Imports nothing here implements (missingfixture.c), and GL in a context of Java's (glesfixture.c).
   "$BIN/clang" --target="$arch-linux-android29" -O2 -fPIC -shared -Wall -Werror -Wl,-z,max-page-size=16384 -Wl,--build-id=none \
@@ -39,6 +40,15 @@ for pair in arm64-v8a:aarch64 x86_64:x86_64; do
   "$BIN/clang" --target="$arch-linux-android29" -O2 -fPIC -shared -Wall -Werror -Wl,-z,max-page-size=16384 -Wl,--build-id=none \
     -o "$OUT/$abi/libeglfixture.so" "$HERE/eglfixture.c" -lEGL -lGLESv3 -landroid
   "$BIN/llvm-strip" --strip-unneeded "$OUT/$abi/libeglfixture.so"
+  # inotify (inotifyfixture.c). The same checks as a program, to hold them against a Linux kernel:
+  #   clang --target=aarch64-linux-android29 -static -DMAIN inotifyfixture.c
+  "$BIN/clang" --target="$arch-linux-android29" -O2 -fPIC -shared -Wall -Werror -Wl,-z,max-page-size=16384 -Wl,--build-id=none \
+    -o "$OUT/$abi/libinotifyfixture.so" "$HERE/inotifyfixture.c"
+  "$BIN/llvm-strip" --strip-unneeded "$OUT/$abi/libinotifyfixture.so"
+  # What _FORTIFY_SOURCE makes of ordinary calls, by name (fortifyfixture.c).
+  "$BIN/clang" --target="$arch-linux-android30" -O2 -U_FORTIFY_SOURCE -fPIC -shared -Wall -Werror -Wl,-z,max-page-size=16384 -Wl,--build-id=none \
+    -o "$OUT/$abi/libfortifyfixture.so" "$HERE/fortifyfixture.c"
+  "$BIN/llvm-strip" --strip-unneeded "$OUT/$abi/libfortifyfixture.so"
   # A library first loaded as another's dependency, then by the app (onloadfixture.c): its JNI_OnLoad must still run.
   # With dlsym(RTLD_NEXT) cases: a grandchild only the child needs, and two libraries the parent opens later.
   for v in grand:-DGRAND later1:-DLATER=1 later2:-DLATER=2; do
@@ -64,6 +74,24 @@ for pair in arm64-v8a:aarch64 x86_64:x86_64; do
   "$BIN/clang" --target="$arch-linux-android29" -O2 -fPIC -shared -Wall -Werror -DREGUSER -Wl,-z,max-page-size=16384 \
     -Wl,--build-id=none -o "$OUT/$abi/libdepjavareguser.so" "$HERE/depjavafixture.c" -L"$OUT/$abi" -ldepjavareg
   for name in grand child parent other reg reguser; do "$BIN/llvm-strip" --strip-unneeded "$OUT/$abi/libdepjava$name.so"; done
+  # Libraries packaged as lib*.so whose DT_SONAME differs from their filename, referenced by DT_NEEDED and dlopen.
+  "$BIN/clang" --target="$arch-linux-android29" -O2 -fPIC -shared -Wall -Werror -DDEP1 -Wl,-z,max-page-size=16384 \
+    -Wl,--build-id=none -Wl,-soname,libsonamedep.so.1 -o "$OUT/$abi/libsonamedep.so" "$HERE/sonamefixture.c"
+  "$BIN/clang" --target="$arch-linux-android29" -O2 -fPIC -shared -Wall -Werror -DDEP1DUP -Wl,-z,max-page-size=16384 \
+    -Wl,--build-id=none -Wl,-soname,libsonamedep.so.1 -o "$OUT/$abi/libsonamedep_dup.so" "$HERE/sonamefixture.c"
+  "$BIN/clang" --target="$arch-linux-android29" -O2 -fPIC -shared -Wall -Werror -DUSER1 -Wl,-z,max-page-size=16384 \
+    -Wl,--build-id=none -o "$OUT/$abi/libsonameuser.so" "$HERE/sonamefixture.c" -L"$OUT/$abi" -lsonamedep
+  "$BIN/clang" --target="$arch-linux-android29" -O2 -fPIC -shared -Wall -Werror -DDEP2 -Wl,-z,max-page-size=16384 \
+    -Wl,--build-id=none -Wl,-soname,libsonamedep2.so.2 -o "$OUT/$abi/libsonamedep2.so" "$HERE/sonamefixture.c"
+  "$BIN/clang" --target="$arch-linux-android29" -O2 -fPIC -shared -Wall -Werror -DUSER2 -Wl,-z,max-page-size=16384 \
+    -Wl,--build-id=none -o "$OUT/$abi/libsonameuser2.so" "$HERE/sonamefixture.c" -L"$OUT/$abi" -lsonamedep2
+  "$BIN/clang" --target="$arch-linux-android29" -O2 -fPIC -shared -Wall -Werror -DDEP3 -Wl,-z,max-page-size=16384 \
+    -Wl,--build-id=none -Wl,-soname,libsonamedep3.so.3 -o "$OUT/$abi/libsonamedep3.so" "$HERE/sonamefixture.c"
+  "$BIN/clang" --target="$arch-linux-android29" -O2 -fPIC -shared -Wall -Werror -DCLASH_V2 -Wl,-z,max-page-size=16384 \
+    -Wl,--build-id=none -Wl,-soname,libsonameclash.so -o "$OUT/$abi/libsonameclash_v2.so" "$HERE/sonamefixture.c"
+  "$BIN/clang" --target="$arch-linux-android29" -O2 -fPIC -shared -Wall -Werror -DCLASH -Wl,-z,max-page-size=16384 \
+    -Wl,--build-id=none -Wl,-soname,libsonameclash.so -o "$OUT/$abi/libsonameclash.so" "$HERE/sonamefixture.c"
+  for name in dep dep_dup user dep2 user2 dep3 clash_v2 clash; do "$BIN/llvm-strip" --strip-unneeded "$OUT/$abi/libsoname$name.so"; done
   # 4 KB pages on purpose (pagefixture.c): code sharing a 16 KB page with RELRO, and with writable data (-z norelro),
   # which the loader moves on macOS.
   for v in 4k:check4k: norelro:checkNoRelro:-Wl,-z,norelro; do
@@ -96,4 +124,4 @@ for pair in arm64-v8a:aarch64 x86_64:x86_64; do
     shares_page "$OUT/$abi/libpagefixture$name.so" || { echo "libpagefixture$name.so ($abi): no 16 KB page with code and data" >&2; exit 1; }
   done
 done
-echo "wrote libloaderfixture.so, libmissingfixture.so, librawfixture.so, libeglfixture.so, libonload{grand,child,later1,later2,parent}.so, libdepjava{grand,child,parent,other,reg,reguser}.so and libpagefixture{4k,norelro,far,cxx}.so (and the :plugin module's libpluginfixture.so, libonloadgrand.so) for arm64-v8a and x86_64 with NDK $(basename "$NDK")"
+echo "wrote libloaderfixture.so, libmissingfixture.so, librawfixture.so, libeglfixture.so, libinotifyfixture.so, libfortifyfixture.so, libonload{grand,child,later1,later2,parent}.so, libdepjava{grand,child,parent,other,reg,reguser}.so, libsoname{dep,dep_dup,user,dep2,user2,dep3,clash_v2,clash}.so and libpagefixture{4k,norelro,far,cxx}.so (and the :plugin module's libpluginfixture.so, libonloadgrand.so) for arm64-v8a and x86_64 with NDK $(basename "$NDK")"

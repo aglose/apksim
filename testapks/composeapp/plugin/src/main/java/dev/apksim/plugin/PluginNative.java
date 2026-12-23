@@ -28,4 +28,18 @@ public final class PluginNative {
 
   /** Registered by JNI_OnLoad, which finds this class by name. */
   public static native int registered(int n);
+
+  /** FindClass of {@link Tone}, a class only this loader has. */
+  public static native Class<?> findTone();
+
+  /** What a test has JNI_OnLoad call. */
+  public static Runnable whileLoading;
+
+  /** Called by JNI_OnLoad between two FindClass. */
+  static void loading() {
+    if (whileLoading != null) whileLoading.run();
+  }
+
+  /** Calls dlopen(path, RTLD_NOW | (noload ? RTLD_NOLOAD : 0)) from the plugin's native code, returning the handle. */
+  public static native long dlopenPath(String path, boolean noload);
 }

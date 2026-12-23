@@ -8,6 +8,7 @@ import android.view.SurfaceView;
 import android.view.TextureView;
 import android.view.View;
 import dev.apksim.video.EglWindow;
+import dev.apksim.video.InputSurface;
 import dev.apksim.video.ShadowSimSurface;
 import dev.apksim.video.ShadowSimSurfaceTexture;
 import dev.apksim.video.ShadowSimSurfaceView;
@@ -47,6 +48,10 @@ final class NativeWindows {
     // One being filled, the one the view shows, and the last two it recorded (VideoSurfaces).
     private final Bitmap[] pool = new Bitmap[4];
     private int next;
+    /** For nativegl.c to tell one from another without a call of Java. */
+    final long id = ++ids;  // under OPEN
+    private static long ids;
+    private int opened;  // under OPEN: calls of open less those of close
 
     Window(Surface surface, SurfaceTexture texture) {
       this.surface = surface;
@@ -54,12 +59,29 @@ final class NativeWindows {
     }
   }
 
-  /** A window for [surface], or null for one that is released or null (ANativeWindow_fromSurface's NULL). */
+  /** The windows native code holds references to; nativegl.c's `windows`. */
+  private static final java.util.ArrayList<Window> OPEN = new java.util.ArrayList<>();
+
+  /**
+   * The window of [surface], or null for one that is released or null (ANativeWindow_fromSurface's NULL): the one native
+   * code already has, when it holds a reference, unless the Surface has been made another's since. Each call is ended by
+   * one of close.
+   */
   static Object open(Surface surface) {
     if (surface == null || !surface.isValid()) return null;
     SurfaceTexture texture = ShadowSimSurface.textureOf(surface);
     if (texture == null) texture = VideoSurfaces.textureOf(surface);
-    return new Window(surface, texture);
+    synchronized (OPEN) {
+      Window w = null;
+      for (Window o : OPEN) if (o.surface == surface && o.texture == texture) w = o;
+      if (w == null) OPEN.add(w = new Window(surface, texture));
+      w.opened++;
+      return w;
+    }
+  }
+
+  static long id(Object window) {
+    return ((Window) window).id;
   }
 
   static Surface surface(Object window) {
@@ -112,14 +134,16 @@ final class NativeWindows {
 
   /**
    * A frame of [width] x [height] pixels in a Bitmap's byte order, top row first: shown by the view of the window's
-   * Surface. Returns the display's frame time in nanoseconds, which eglSwapBuffers waits out before the next frame, or
+   * Surface, or taken by the encoder whose Surface it is, with [time] (nanoseconds, or InputSurface.NOW). Returns the display's frame time in nanoseconds, which eglSwapBuffers waits out before the next frame, or
    * 0 when nothing shows the frames or in a test run (which draws as fast as it can).
    */
-  static long post(Object window, ByteBuffer pixels, int width, int height) {
+  static long post(Object window, ByteBuffer pixels, int width, int height, long time) {
     Window w = (Window) window;
     SurfaceTexture t = w.texture;
     View view = t == null ? null : VideoSurfaces.viewOf(t);
-    if (view == null || width <= 0 || height <= 0) return 0;
+    InputSurface input = view == null ? InputSurface.of(t) : null;
+    if (view == null && input == null || width <= 0 || height <= 0) return 0;
+    if (input != null) input.awaitRoom();
     Bitmap b;
     synchronized (w) {
       int slot = VideoSurfaces.spare(w.pool, w.next, width, height);
@@ -129,7 +153,9 @@ final class NativeWindows {
       if (b.hasAlpha() != alpha) b.setHasAlpha(alpha);
       pixels.position(0);
       b.copyPixelsFromBuffer(pixels);
+      if (input != null) VideoSurfaces.publish(t, b, time);  // read before the next frame is filled in
     }
+    if (input != null) return 0;
     VideoSurfaces.publish(t, b);
     return System.getProperty("apksim.instrument") != null ? 0 : 1_000_000_000L / Features.maxFps();
   }
@@ -146,11 +172,16 @@ final class NativeWindows {
   }
 
   /**
-   * The window's last reference is gone: its pictures' pixels are freed now (HotSpot does not count them towards a
-   * collection), but for those its view still reads. The last one stays on screen, as on a device.
+   * The end of one open. With the last, no native code has the window: its pictures' pixels are freed now (HotSpot does
+   * not count them towards a collection), but for those its view still reads. The last one stays on screen, as on a
+   * device.
    */
   static void close(Object window) {
     Window w = (Window) window;
+    synchronized (OPEN) {
+      if (--w.opened > 0) return;
+      OPEN.remove(w);
+    }
     synchronized (w) {
       for (int i = 0; i < w.pool.length; i++) {
         if (w.pool[i] != null) VideoSurfaces.retire(w.pool[i]);

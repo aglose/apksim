@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include "elfloader.h"
+#include "jniclasses.h"
 #include "jninames.h"
 
 uint64_t aapcs_gr(void *v);
@@ -21,7 +22,6 @@ double aapcs_fp(void *v);
 const struct JNINativeInterface_ *jni_orig;
 static jvmtiEnv *jvmti;
 static JavaVM *vm;
-static jclass elf_loader;
 
 // Indices into the JNI table (Java SE spec). Each family is {variadic, V, A} for ten return types.
 enum { NEW_OBJECT = 28, CALL_METHOD = 34, CALL_NONVIRTUAL = 64, CALL_STATIC = 114, FAMILY_SIZE = 30 };
@@ -393,24 +393,6 @@ static jint s_register_natives(JNIEnv *env, jclass c, const JNINativeMethod *met
   return r;
 }
 
-// During JNI_OnLoad use the library's loader, including for the app. HotSpot FindClass
-// initializes the target, which can deadlock against a second class initializer loading
-// this library. ElfLoader.findFromNative resolves without initialization as ART does.
-static __thread jobject onload_loader;
-static jmethodID find_from_elf;
-static jclass (JNICALL *find_class)(JNIEnv *, const char *);
-
-static jclass JNICALL s_find_class(JNIEnv *env, const char *name) {
-  if (onload_loader && name) {
-    jstring n = (*env)->NewStringUTF(env, name);
-    jclass found = n ? (*env)->CallStaticObjectMethod(env, elf_loader, find_from_elf, onload_loader, n) : NULL;
-    (*env)->DeleteLocalRef(env, n);
-    if (found) return found;
-    (*env)->ExceptionClear(env);
-  }
-  return find_class(env, name);
-}
-
 // The A forms already have a jvalue array, but need the same Android class-name handling.
 static jobject JNICALL s_call_object_method_a(JNIEnv *env, jobject o, jmethodID m, const jvalue *args) {
   jobject found;
@@ -433,7 +415,6 @@ static void install_table(JNIEnv *env, jclass cls) {
   jniNativeInterface *orig = NULL;
   (*jvmti)->GetJNIFunctionTable(jvmti, &orig);
   jni_orig = orig;
-  elf_loader = (*env)->NewGlobalRef(env, cls);
   jni_names_init(env);
   jniNativeInterface *copy = malloc(sizeof *copy);
   memcpy(copy, orig, sizeof *copy);
@@ -448,9 +429,7 @@ static void install_table(JNIEnv *env, jclass cls) {
   copy->CallObjectMethodA = s_call_object_method_a;
   copy->CallNonvirtualObjectMethodA = s_call_nonvirtual_object_method_a;
   copy->RegisterNatives = s_register_natives;
-  find_from_elf = (*env)->GetStaticMethodID(env, cls, "findFromNative", "(Ljava/lang/ClassLoader;Ljava/lang/String;)Ljava/lang/Class;");
-  find_class = orig->FindClass;
-  copy->FindClass = s_find_class;
+  jni_classes_install(env, cls, copy);
   (*jvmti)->SetJNIFunctionTable(jvmti, copy);
 }
 

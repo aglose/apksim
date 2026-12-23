@@ -35,6 +35,12 @@ import org.robolectric.shadows.ShadowLinux;
 public final class LocalSockets {
   private static final Map<String, Server> BOUND = new ConcurrentHashMap<>();
   private static final Map<FileDescriptor, Server> BY_FD = new ConcurrentHashMap<>();
+  /**
+   * The descriptors {@link ShadowSimLocalSocket} gave out, with their sockets: Os.poll, recvfrom and sendto on them go
+   * to {@link SocketIo}.
+   */
+  private static final Map<FileDescriptor, Socket> CONNECTIONS =
+      java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
   /** Local ports of connections made for adb forwards: their peer is the shell user, as adbd's are on a device. */
   private static final Set<Integer> FROM_ADB = ConcurrentHashMap.newKeySet();
   private static final int SHELL_UID = 2000;
@@ -102,12 +108,23 @@ public final class LocalSockets {
     return s;
   }
 
+  /** Closes the server [fd] is the descriptor of; false when it is another's. */
+  static boolean close(FileDescriptor fd) {
+    Server s = fd == null ? null : BY_FD.get(fd);
+    try {
+      if (s != null) s.close();
+    } catch (IOException ignored) {
+      // Closed all the same.
+    }
+    return s != null;
+  }
+
   /** A connection to the socket bound to NAME, or an IOException as connect() gives when nothing listens. */
   static Socket connect(String name, boolean fromAdb) throws IOException {
     Server s = BOUND.get(name);
     if (s == null || !s.channel.isOpen()) throw new IOException("Connection refused: no local socket named " + name);
     // Bound first, so the port is marked before the server can accept the connection and ask who it is from.
-    Socket c = new Socket();
+    Socket c = new Socket();  // not a channel's, which closes when a thread that uses it is interrupted
     c.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
     int port = c.getLocalPort();
     if (fromAdb) FROM_ADB.add(port);
@@ -166,6 +183,7 @@ public final class LocalSockets {
     private Socket socket;
     private boolean shellPeer;
     private boolean closed;
+    private FileDescriptor fd;
 
     void attach(Socket s, boolean shell) {
       socket = s;
@@ -193,14 +211,30 @@ public final class LocalSockets {
       return socket;
     }
 
+    // Closing either stream closes the socket, as on a device: with its descriptor, which would keep the connection open.
     @Implementation
     protected InputStream getInputStream() throws IOException {
-      return open().getInputStream();
+      return new java.io.FilterInputStream(open().getInputStream()) {
+        @Override
+        public void close() throws IOException {
+          ShadowSimLocalSocket.this.close();
+        }
+      };
     }
 
     @Implementation
     protected OutputStream getOutputStream() throws IOException {
-      return open().getOutputStream();
+      return new java.io.FilterOutputStream(open().getOutputStream()) {
+        @Override
+        public void write(byte[] b, int off, int len) throws IOException {
+          out.write(b, off, len);  // whole: the filter's own goes byte by byte
+        }
+
+        @Override
+        public void close() throws IOException {
+          ShadowSimLocalSocket.this.close();
+        }
+      };
     }
 
     /** adb's connections come from the shell user (2000), as through adbd; the app's own from the app. */
@@ -212,7 +246,10 @@ public final class LocalSockets {
 
     @Implementation
     protected void close() throws IOException {
-      closed = true;
+      synchronized (this) {
+        closed = true;
+        if (fd != null && fd.valid()) Descriptors.close(fd);  // first: it keeps the connection open as the socket's own does
+      }
       if (socket != null) socket.close();
     }
 
@@ -267,15 +304,40 @@ public final class LocalSockets {
     @Implementation
     protected void setSendBufferSize(int n) {}
 
+    /**
+     * A number of its own for the connection, closed with the socket: null before it is connected and after close, as
+     * LocalSocketImpl's. It was always null, so a server that reads its connections with Os.recvfrom to bound the wait
+     * failed at the first one.
+     */
     @Implementation
-    protected FileDescriptor getFileDescriptor() {
-      return null;
+    protected synchronized FileDescriptor getFileDescriptor() {
+      if (closed || socket == null || socket.isClosed()) return null;
+      if (fd == null) {
+        try {
+          fd = Descriptors.owning(Descriptors.dup(descriptor(socket)));
+        } catch (ReflectiveOperationException | IOException e) {
+          throw new IllegalStateException("apksim: a local socket's descriptor", e);
+        }
+        CONNECTIONS.put(fd, socket);
+      }
+      return fd;
+    }
+
+    /** The JDK's own: an accepted socket is a channel's, and a client's has a SocketImpl. */
+    private static FileDescriptor descriptor(Socket socket) throws ReflectiveOperationException {
+      Object channel = socket.getChannel();
+      java.lang.reflect.Field f = channel != null ? channel.getClass().getDeclaredField("fd") : Socket.class.getDeclaredField("impl");
+      f.setAccessible(true);
+      if (channel != null) return (FileDescriptor) f.get(channel);
+      java.lang.reflect.Method m = java.net.SocketImpl.class.getDeclaredMethod("getFileDescriptor");
+      m.setAccessible(true);
+      return (FileDescriptor) m.invoke(f.get(socket));
     }
   }
 
   /**
-   * Os.poll on a LocalServerSocket's descriptor: readable once a connection waits. Other descriptors keep what
-   * Robolectric gives, and a mix waits on the servers only.
+   * Os.poll on a LocalServerSocket's descriptor, readable once a connection waits, and on a LocalSocket's. Other
+   * descriptors keep what Robolectric gives, and a mix waits on the local sockets only.
    */
   @Implements(className = "libcore.io.Linux", isInAndroidSdk = false, minSdk = 26)
   public static class ShadowSimLinux extends ShadowLinux {
@@ -299,51 +361,176 @@ public final class LocalSockets {
       try {
         return java.nio.file.Files.readSymbolicLink(java.nio.file.Path.of(path)).toString();
       } catch (IOException e) {
-        throw errno("readlink", e);
+        throw Errnos.of("readlink", e);
       }
     }
 
-    private static android.system.ErrnoException errno(String call, IOException e) {
-      return new android.system.ErrnoException(call, switch (e) {
-        case java.nio.file.NotLinkException x -> OsConstants.EINVAL;
-        case java.nio.file.NoSuchFileException x -> OsConstants.ENOENT;
-        case java.nio.file.AccessDeniedException x -> OsConstants.EACCES;
-        default -> OsConstants.EIO;
-      });
-    }
-
-    /**
-     * Os.stat and Os.lstat in /proc say what native code's do. Robolectric's ask java.io.File, for which a descriptor's
-     * path in /proc/self/fd is no link, and a pipe's is nothing at all.
-     */
+    // Files, by name and by descriptor: OsFiles.
     @Implementation
+    @Override
     public android.system.StructStat stat(String path) throws android.system.ErrnoException {
-      return inProc(path) ? procStat("stat", path) : FileAttributes.owned(super.stat(path), path);  // lstat's too, which asks this one
+      return OsFiles.stat("stat", path);
     }
 
     @Implementation
+    @Override
     protected android.system.StructStat lstat(String path) throws android.system.ErrnoException {
-      return inProc(path) ? procStat("lstat", path, java.nio.file.LinkOption.NOFOLLOW_LINKS) : super.lstat(path);
+      return OsFiles.stat("lstat", path, java.nio.file.LinkOption.NOFOLLOW_LINKS);
     }
 
-    private static boolean inProc(String path) {
-      return path != null && (path.equals("/proc") || path.startsWith("/proc/"));
+    @Implementation
+    @Override
+    protected android.system.StructStat fstat(FileDescriptor fd) throws android.system.ErrnoException {
+      return OsFiles.fstat(fd);
     }
 
-    private static android.system.StructStat procStat(String call, String path, java.nio.file.LinkOption... links) throws android.system.ErrnoException {
-      try {
-        java.util.Map<String, Object> a = java.nio.file.Files.readAttributes(java.nio.file.Path.of(path), "unix:*", links);
-        int owner = path.matches("/proc/(self|\\d+)(/.*)?") ? android.os.Process.myUid() : 0;  // the host's user is the app here
-        long size = (Long) a.get("size");
-        return new android.system.StructStat((Long) a.get("dev"), (Long) a.get("ino"), (Integer) a.get("mode"), (Integer) a.get("nlink"), owner, owner,
-            (Long) a.get("rdev"), size, seconds(a, "lastAccessTime"), seconds(a, "lastModifiedTime"), seconds(a, "ctime"), 4096, (size + 511) / 512);
-      } catch (IOException e) {
-        throw errno(call, e);
-      }
+    @Implementation
+    protected android.system.StructStatVfs statvfs(String path) throws android.system.ErrnoException {
+      return OsFiles.statvfs(path);
     }
 
-    private static long seconds(java.util.Map<String, Object> attributes, String name) {
-      return ((java.nio.file.attribute.FileTime) attributes.get(name)).to(java.util.concurrent.TimeUnit.SECONDS);
+    @Implementation
+    protected android.system.StructStatVfs fstatvfs(FileDescriptor fd) throws android.system.ErrnoException {
+      return OsFiles.fstatvfs(fd);
+    }
+
+    @Implementation
+    protected boolean access(String path, int mode) throws android.system.ErrnoException {
+      return OsFiles.access(path, mode);
+    }
+
+    @Implementation
+    @Override
+    protected FileDescriptor open(String path, int flags, int mode) throws android.system.ErrnoException {
+      return OsFiles.open(path, flags, mode);
+    }
+
+    @Implementation
+    @Override
+    public void mkdir(String path, int mode) throws android.system.ErrnoException {
+      OsFiles.mkdir(path, mode);
+    }
+
+    @Implementation
+    protected void mkfifo(String path, int mode) throws android.system.ErrnoException {
+      OsFiles.mkfifo(path, mode);
+    }
+
+    @Implementation
+    protected FileDescriptor[] pipe2(int flags) throws android.system.ErrnoException {
+      return OsFiles.pipe2(flags);
+    }
+
+    @Implementation
+    protected FileDescriptor dup(FileDescriptor fd) throws android.system.ErrnoException {
+      return OsFiles.dup(fd);
+    }
+
+    @Implementation
+    protected FileDescriptor dup2(FileDescriptor fd, int number) throws android.system.ErrnoException {
+      return OsFiles.dup2(fd, number);
+    }
+
+    @Implementation
+    protected int fcntlInt(FileDescriptor fd, int command, int arg) throws android.system.ErrnoException {
+      return OsFiles.fcntl(fd, command, arg);
+    }
+
+    @Implementation
+    protected int fcntlVoid(FileDescriptor fd, int command) throws android.system.ErrnoException {
+      return OsFiles.fcntl(fd, command, 0);
+    }
+
+    @Implementation
+    protected void rename(String from, String to) throws android.system.ErrnoException {
+      OsFiles.rename(from, to);
+    }
+
+    @Implementation
+    protected void link(String from, String to) throws android.system.ErrnoException {
+      OsFiles.link(from, to);
+    }
+
+    @Implementation
+    protected void symlink(String target, String link) throws android.system.ErrnoException {
+      OsFiles.symlink(target, link);
+    }
+
+    @Implementation
+    protected void remove(String path) throws android.system.ErrnoException {
+      OsFiles.remove("remove", path);
+    }
+
+    @Implementation
+    protected void unlink(String path) throws android.system.ErrnoException {
+      OsFiles.remove("unlink", path);
+    }
+
+    @Implementation
+    protected String realpath(String path) throws android.system.ErrnoException {
+      return OsFiles.realpath(path);
+    }
+
+    @Implementation
+    protected long sendfile(FileDescriptor out, FileDescriptor in, android.system.Int64Ref offset, long count) throws android.system.ErrnoException {
+      return OsFiles.sendfile(out, in, offset, count);
+    }
+
+    @Implementation
+    protected long splice(FileDescriptor in, android.system.Int64Ref inOffset, FileDescriptor out, android.system.Int64Ref outOffset, long count, int flags)
+        throws android.system.ErrnoException {
+      return OsFiles.splice(in, inOffset, out, outOffset, count);
+    }
+
+    @Implementation
+    protected int readv(FileDescriptor fd, Object[] buffers, int[] offsets, int[] counts) throws android.system.ErrnoException {
+      return OsFiles.readv(fd, buffers, offsets, counts);
+    }
+
+    @Implementation
+    protected int writev(FileDescriptor fd, Object[] buffers, int[] offsets, int[] counts) throws android.system.ErrnoException {
+      return OsFiles.writev(fd, buffers, offsets, counts);
+    }
+
+    @Implementation
+    protected void posix_fallocate(FileDescriptor fd, long offset, long length) throws android.system.ErrnoException {
+      OsFiles.posix_fallocate(fd, offset, length);
+    }
+
+    // Memory: OsMemory.
+    @Implementation
+    protected long mmap(long address, long count, int prot, int flags, FileDescriptor fd, long offset) throws android.system.ErrnoException {
+      return OsMemory.mmap(address, count, prot, flags, fd, offset);
+    }
+
+    @Implementation
+    protected void munmap(long address, long count) throws android.system.ErrnoException {
+      OsMemory.munmap(address, count);
+    }
+
+    @Implementation
+    protected void msync(long address, long count, int flags) throws android.system.ErrnoException {
+      OsMemory.msync(address, count, flags);
+    }
+
+    @Implementation
+    protected void mincore(long address, long count, byte[] there) throws android.system.ErrnoException {
+      OsMemory.mincore(address, count, there);
+    }
+
+    @Implementation
+    protected void mlock(long address, long count) throws android.system.ErrnoException {
+      OsMemory.lock("mlock", address, count);
+    }
+
+    @Implementation
+    protected void munlock(long address, long count) throws android.system.ErrnoException {
+      OsMemory.lock("munlock", address, count);
+    }
+
+    @Implementation
+    protected String strerror(int errno) {
+      return Errnos.text(errno);
     }
 
     // Os.getuid and the like: as Process.myUid, and as stat tells of the app's files (they answered 0, which is root).
@@ -366,6 +553,36 @@ public final class LocalSockets {
     @Implementation
     protected int getegid() {
       return android.os.Process.myUid();
+    }
+
+    @Implementation
+    protected void setuid(int uid) throws android.system.ErrnoException {
+      OsFiles.setIds("setuid", uid);
+    }
+
+    @Implementation
+    protected void setgid(int gid) throws android.system.ErrnoException {
+      OsFiles.setIds("setgid", gid);
+    }
+
+    @Implementation
+    protected void seteuid(int uid) throws android.system.ErrnoException {
+      OsFiles.setIds("seteuid", uid);
+    }
+
+    @Implementation
+    protected void setegid(int gid) throws android.system.ErrnoException {
+      OsFiles.setIds("setegid", gid);
+    }
+
+    @Implementation
+    protected void setreuid(int real, int effective) throws android.system.ErrnoException {
+      OsFiles.setIds("setreuid", real, effective);
+    }
+
+    @Implementation
+    protected void setregid(int real, int effective) throws android.system.ErrnoException {
+      OsFiles.setIds("setregid", real, effective);
     }
 
     /** Robolectric's own poll, for descriptors that are not a LocalServerSocket's. */
@@ -411,13 +628,6 @@ public final class LocalSockets {
     }
 
     // Who owns a file, and its extended attributes: FileAttributes.
-    @Implementation
-    @Override
-    protected android.system.StructStat fstat(FileDescriptor fd) throws android.system.ErrnoException {
-      android.system.StructStat s = super.fstat(fd);
-      return fd != null && fd.valid() ? FileAttributes.owned(s, fd) : s;
-    }
-
     @Implementation
     protected void chown(String path, int uid, int gid) throws android.system.ErrnoException {
       FileAttributes.chown("chown", path, uid, gid);
@@ -466,7 +676,7 @@ public final class LocalSockets {
     static long doLseek(FileDescriptor fd, long offset, int whence) throws android.system.ErrnoException {
       requireValid(fd, "lseek");
       try {
-        java.nio.channels.FileChannel ch = new java.io.FileInputStream(fd).getChannel();
+        java.nio.channels.FileChannel ch = Descriptors.reads(fd);
         long target;
         if (whence == OsConstants.SEEK_SET) {
           target = offset;
@@ -483,36 +693,22 @@ public final class LocalSockets {
       } catch (android.system.ErrnoException e) {
         throw e;
       } catch (IOException e) {
-        throw new android.system.ErrnoException("lseek", OsConstants.EIO, e);
+        throw Errnos.of("lseek", e);
       }
     }
 
     @Implementation
     protected void ftruncate(FileDescriptor fd, long length) throws android.system.ErrnoException {
-      requireValid(fd, "ftruncate");
-      if (length < 0) throw new android.system.ErrnoException("ftruncate", OsConstants.EINVAL);
-      try {
-        java.nio.channels.FileChannel ch = new java.io.FileOutputStream(fd).getChannel();
-        long size = ch.size();
-        if (length <= size) {
-          ch.truncate(length);
-        } else {
-          long pos = ch.position();
-          ch.write(java.nio.ByteBuffer.wrap(new byte[] {0}), length - 1);
-          ch.position(pos);
-        }
-      } catch (IOException e) {
-        throw new android.system.ErrnoException("ftruncate", OsConstants.EIO, e);
-      }
+      OsFiles.ftruncate(fd, length);
     }
 
     @Implementation
     protected void fsync(FileDescriptor fd) throws android.system.ErrnoException {
       requireValid(fd, "fsync");
       try {
-        new java.io.FileOutputStream(fd).getChannel().force(true);
+        Descriptors.writes(fd).force(true);
       } catch (IOException e) {
-        throw new android.system.ErrnoException("fsync", OsConstants.EIO, e);
+        throw Errnos.of("fsync", e);
       }
     }
 
@@ -520,9 +716,9 @@ public final class LocalSockets {
     protected void fdatasync(FileDescriptor fd) throws android.system.ErrnoException {
       requireValid(fd, "fdatasync");
       try {
-        new java.io.FileOutputStream(fd).getChannel().force(false);
+        Descriptors.writes(fd).force(false);
       } catch (IOException e) {
-        throw new android.system.ErrnoException("fdatasync", OsConstants.EIO, e);
+        throw Errnos.of("fdatasync", e);
       }
     }
 
@@ -531,12 +727,11 @@ public final class LocalSockets {
         throws android.system.ErrnoException, java.io.InterruptedIOException {
       requireValid(fd, "read");
       try {
-        int n = new java.io.FileInputStream(fd).getChannel().read(buffer);
+        int n = Descriptors.reads(fd).read(buffer);
+        if (n == 0 && buffer.hasRemaining()) throw new android.system.ErrnoException("read", OsConstants.EAGAIN);  // it does not block
         return Math.max(0, n);
-      } catch (java.nio.channels.AsynchronousCloseException e) {
-        throw new java.io.InterruptedIOException(e.getMessage());
       } catch (IOException e) {
-        throw new android.system.ErrnoException("read", OsConstants.EIO, e);
+        throw Errnos.of("read", e);
       }
     }
 
@@ -551,11 +746,11 @@ public final class LocalSockets {
         throws android.system.ErrnoException, java.io.InterruptedIOException {
       requireValid(fd, "write");
       try {
-        return new java.io.FileOutputStream(fd).getChannel().write(buffer);
-      } catch (java.nio.channels.AsynchronousCloseException e) {
-        throw new java.io.InterruptedIOException(e.getMessage());
+        int n = Descriptors.writes(fd).write(buffer);
+        if (n == 0 && buffer.hasRemaining()) throw new android.system.ErrnoException("write", OsConstants.EAGAIN);
+        return n;
       } catch (IOException e) {
-        throw new android.system.ErrnoException("write", OsConstants.EIO, e);
+        throw Errnos.of("write", e);
       }
     }
 
@@ -571,12 +766,10 @@ public final class LocalSockets {
       requireValid(fd, "pread");
       if (offset < 0) throw new android.system.ErrnoException("pread", OsConstants.EINVAL);
       try {
-        int n = new java.io.FileInputStream(fd).getChannel().read(buffer, offset);
+        int n = Descriptors.reads(fd).read(buffer, offset);
         return Math.max(0, n);
-      } catch (java.nio.channels.AsynchronousCloseException e) {
-        throw new java.io.InterruptedIOException(e.getMessage());
       } catch (IOException e) {
-        throw new android.system.ErrnoException("pread", OsConstants.EIO, e);
+        throw Errnos.of("pread", e);
       }
     }
 
@@ -593,11 +786,9 @@ public final class LocalSockets {
       requireValid(fd, "pwrite");
       if (offset < 0) throw new android.system.ErrnoException("pwrite", OsConstants.EINVAL);
       try {
-        return new java.io.FileOutputStream(fd).getChannel().write(buffer, offset);
-      } catch (java.nio.channels.AsynchronousCloseException e) {
-        throw new java.io.InterruptedIOException(e.getMessage());
+        return Descriptors.writes(fd).write(buffer, offset);
       } catch (IOException e) {
-        throw new android.system.ErrnoException("pwrite", OsConstants.EIO, e);
+        throw Errnos.of("pwrite", e);
       }
     }
 
@@ -629,10 +820,46 @@ public final class LocalSockets {
       }
     }
 
+    /** What Os.recvfrom calls, with an array or a direct buffer; a stream's sender has no address to report. */
+    @Implementation
+    protected int recvfromBytes(FileDescriptor fd, Object buffer, int offset, int count, int flags, InetSocketAddress from)
+        throws android.system.ErrnoException {
+      return SocketIo.receive(fd, view(buffer, offset, count), flags, timeout(fd, "recvfrom"));
+    }
+
+    /** What Os.sendto calls. A connected stream takes no address (Linux ignores one). */
+    @Implementation
+    protected int sendtoBytes(FileDescriptor fd, Object buffer, int offset, int count, int flags, InetAddress to, int port)
+        throws android.system.ErrnoException {
+      return SocketIo.send(fd, view(buffer, offset, count), flags, timeout(fd, "sendto"));
+    }
+
+    @Implementation
+    protected int sendtoBytes(FileDescriptor fd, Object buffer, int offset, int count, int flags, java.net.SocketAddress to)
+        throws android.system.ErrnoException {
+      return SocketIo.send(fd, view(buffer, offset, count), flags, timeout(fd, "sendto"));
+    }
+
+    private static java.nio.ByteBuffer view(Object buffer, int offset, int count) {
+      return buffer instanceof byte[] b ? java.nio.ByteBuffer.wrap(b, offset, count) : ((java.nio.ByteBuffer) buffer).slice(offset, count);
+    }
+
+    /** How long a call on a connection's descriptor may wait, in ms: what setSoTimeout said, or 0 for ever. */
+    private static int timeout(FileDescriptor fd, String fn) throws android.system.ErrnoException {
+      requireValid(fd, fn);
+      Socket s = CONNECTIONS.get(fd);
+      if (s == null) throw new android.system.ErrnoException(fn, OsConstants.ENOTSOCK);
+      try {
+        return s.getSoTimeout();
+      } catch (java.net.SocketException e) {
+        throw new android.system.ErrnoException(fn, OsConstants.EBADF);
+      }
+    }
+
     @Implementation
     protected int poll(StructPollfd[] fds, int timeoutMs) throws android.system.ErrnoException {
       boolean any = false;
-      for (StructPollfd p : fds) any |= p.fd != null && BY_FD.containsKey(p.fd);
+      for (StructPollfd p : fds) any |= p.fd != null && (BY_FD.containsKey(p.fd) || CONNECTIONS.containsKey(p.fd));
       if (!any) return original(fds, timeoutMs);
       long end = timeoutMs < 0 ? Long.MAX_VALUE : System.nanoTime() + timeoutMs * 1_000_000L;
       while (true) {
@@ -641,6 +868,11 @@ public final class LocalSockets {
         for (StructPollfd p : fds) {
           p.revents = 0;
           Server s = p.fd == null ? null : BY_FD.get(p.fd);
+          if (s == null && p.fd != null && CONNECTIONS.containsKey(p.fd)) {
+            ours++;
+            p.revents = (short) SocketIo.poll(p.fd, p.events, 0);
+            if (p.revents != 0) ready++;
+          }
           if (s == null) continue;
           ours++;
           try {
@@ -659,10 +891,14 @@ public final class LocalSockets {
         if (ready > 0 || ours == 0) return ready;
         long left = end - System.nanoTime();
         if (left <= 0) return 0;
-        // One server waits on its selector; several take turns in short slices.
+        // One server waits on its selector, one connection in poll(2); several take turns in short slices.
         int slice = (int) Math.min(ours == 1 ? Integer.MAX_VALUE : 20, Math.max(1, left / 1_000_000L));
         for (StructPollfd p : fds) {
           Server s = p.fd == null ? null : BY_FD.get(p.fd);
+          if (s == null && p.fd != null && CONNECTIONS.containsKey(p.fd)) {
+            // In slices, so a close from another thread is seen: it leaves the number to the next file.
+            if (SocketIo.poll(p.fd, p.events, Math.min(slice, 100)) != 0 || ours == 1) break;
+          }
           if (s == null) continue;
           try {
             if (s.ready(timeoutMs < 0 && ours == 1 ? -1 : slice)) break;
@@ -702,7 +938,7 @@ public final class LocalSockets {
     }
 
     /** The size the JVM maps memory in, the host's: 16 KB on Apple Silicon. */
-    private static long hostPage() {
+    static long hostPage() {
       try {
         Class<?> unsafe = Class.forName("sun.misc.Unsafe");
         java.lang.reflect.Field f = unsafe.getDeclaredField("theUnsafe");
@@ -742,7 +978,9 @@ public final class LocalSockets {
 
     @Implementation
     protected static android.os.ParcelFileDescriptor adoptFd(int fd) {
-      return new android.os.ParcelFileDescriptor(Descriptors.owning(fd));
+      FileDescriptor own = Descriptors.owning(fd);
+      Descriptors.tell(own);
+      return new android.os.ParcelFileDescriptor(own);
     }
 
     @Implementation
@@ -775,7 +1013,7 @@ public final class LocalSockets {
       android.os.ParcelFileDescriptor inner = wrapped();
       if (inner != null) return inner.getFd();
       if (RemoteFds.closed(this)) throw new IllegalStateException("Already closed");
-      return Descriptors.number(getFileDescriptor());
+      return Descriptors.tell(getFileDescriptor());
     }
 
     @Implementation
@@ -786,7 +1024,7 @@ public final class LocalSockets {
       FileDescriptor fd = getFileDescriptor();
       if (RemoteFds.hasFile(this)) return super.getStatSize();
       try {
-        java.nio.channels.FileChannel ch = new java.io.FileInputStream(fd).getChannel();
+        java.nio.channels.FileChannel ch = Descriptors.reads(fd);
         ch.position();  // fails for a pipe or a socket, which has no size
         return ch.size();
       } catch (IOException e) {
@@ -813,6 +1051,25 @@ public final class LocalSockets {
       return adoptFd(Descriptors.dup(fd));
     }
 
+    private int inTransit;
+
+    /** Robolectric's writes a number its reader finds the file by, but none for one made from a descriptor or its number. */
+    @Implementation
+    @Override
+    protected void writeToParcel(android.os.Parcel out, int flags) {
+      if (!RemoteFds.fromDescriptor(this)) {
+        super.writeToParcel(out, flags);
+        return;
+      }
+      try {
+        inTransit = RemoteFds.send(getFileDescriptor(), inTransit);
+        out.writeInt(inTransit);
+        if ((flags & android.os.Parcelable.PARCELABLE_WRITE_RETURN_VALUE) != 0) close();
+      } catch (IOException e) {
+        throw new IllegalStateException(e);
+      }
+    }
+
     @Implementation
     protected int detachFd() {
       android.os.ParcelFileDescriptor inner = wrapped();
@@ -823,19 +1080,10 @@ public final class LocalSockets {
         int number = RemoteFds.inParcel(this) ? Descriptors.takeLeavingCopy(fd) : Descriptors.take(fd);
         RemoteFds.closesWith(this, new android.os.ParcelFileDescriptor.FileDescriptorDetachedException());
         close();
-        return number;
+        return Descriptors.tell(number);
       } catch (IOException e) {
         throw new IllegalStateException(e);
       }
-    }
-
-    /**
-     * Where the framework closes the descriptor a ParcelFileDescriptor was made with, in close and in finalize. Its own
-     * way there ends in Os.close, which Robolectric leaves out, so an adopted number stayed open for good.
-     */
-    @Implementation
-    protected static void closeInternal(FileDescriptor fd) {
-      if (!Descriptors.closeOwned(fd)) libcore.io.IoUtils.closeQuietly(fd);
     }
   }
 }

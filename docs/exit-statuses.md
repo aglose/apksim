@@ -8,13 +8,16 @@ so a script or a CI job can tell a finished run from a crashed one from a hung o
 | 0 | The run finished: the last activity finished, the window closed, `quit`, `--exit-after-first-frame`, or the app called `System.exit(0)` | `[apksim] exit 0: ...` names which |
 | 1 | The main loop ended with an error (an exception outside the app's code, printed above the line) | |
 | 2 | A bad command line, a bad `--sysfs` or `--health` value, an APK that cannot be read, or a replay that could not start | the launcher or `Main`, before the app runs |
-| 10 | The app crashed: an uncaught exception, `FATAL EXCEPTION` above the line, as on a device | `Crashes` |
+| 10 | The app crashed: an uncaught exception, `FATAL EXCEPTION` above the line, as on a device. When it names a library that did not load earlier, the line ends with why | `Crashes` |
 | **11** | **The main thread stopped answering** (`--anr-timeout`, below) | the watchdog; every thread's stack is under the line |
 | **124** | **The run lasted longer than `--timeout SEC`** (the status `timeout(1)` gives) | the watchdog; the main thread's stack is under the line |
 | 130 | The launcher's client went away: Ctrl-C, its terminal closed, or it was killed | a warm launch's client |
 | 134 | A native crash (a JVM fatal error or a library's abort): `[apksim] exit 134: native crash: SIGNAL in LIBRARY+OFFSET`, or `native crash: stack overflow (SIGNAL) in ...` when native code ran out of stack | `--crash-summary`, from the JVM's crash handler |
 | 137 | The app killed its own process (`Process.killProcess(myPid())`), as a device does | `Exits` |
 | other | The app's own `System.exit(N)` or `Runtime.halt(N)`, with `N` as the app gave it; a test run's (`--instrument`) status is its result | the line says `the app called System.exit(N) on thread ...`, or `native code ended the process` for a Go library's own exit |
+
+`apksim --train` runs no app of yours and has statuses of its own: 1 when it built no startup cache, 3 when it built the
+one every app uses but not the one of the app it trained on (`APKSIM_APK_AOT=0` leaves that one out).
 
 A status over 128 is also what a shell reports for a process a signal killed (`kill -9`: 137, SIGTERM: 143); apksim
 does not rewrite those.

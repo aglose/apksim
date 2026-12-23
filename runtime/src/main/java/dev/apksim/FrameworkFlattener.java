@@ -79,6 +79,8 @@ import org.robolectric.internal.ShadowProvider;
  * libcore added to public ones ({@link #JDK_MEMBERS}) to the stand-ins in {@link JdkInternals}, and fails the build at
  * one that is neither redirected nor accounted for in {@link #JDK_LEFT}: on the JVM such a call throws
  * IllegalAccessError, NoClassDefFoundError or NoSuchMethodError (issue 1078).
+ * It also has ExpatParser's static initializer load the library with its native methods ({@link NativeExpat}), and the
+ * framework's own calls of javax.xml's parser factories get Android's, as an app's do ({@link AndroidXml}).
  */
 public final class FrameworkFlattener {
   private static final int ASM = Opcodes.ASM9;
@@ -89,10 +91,15 @@ public final class FrameworkFlattener {
   private static final String FOR_TYPE_DESC = "Lorg/robolectric/util/reflector/ForType;";
   private static final String DIRECT_DESC = "Lorg/robolectric/util/reflector/Direct;";
   private static final String WITH_NAME_DESC = "Lorg/robolectric/util/reflector/WithType;";
-  private static final String VERSION = "b2-v19";
+  private static final String VERSION = "b2-v21";
   /** Classes whose static fields live in {@code X$ApksimStatics} (see the class comment). */
   private static final Set<String> STATICS_APART = Set.of("org/ccil/cowan/tagsoup/HTMLScanner");
   private static final String STATICS_SUFFIX = "$ApksimStatics";
+  /** Its static initializer calls its first native method, after {@link NativeExpat#load}, which this adds. */
+  private static final String EXPAT_PARSER = "org/apache/harmony/xml/ExpatParser";
+  /** Android's parser factories, whose base classes are the JDK's here (see {@link #addXIncludeRefusal}). */
+  private static final Set<String> XML_FACTORIES = Set.of("org/apache/harmony/xml/parsers/SAXParserFactoryImpl",
+      "org/apache/harmony/xml/parsers/DocumentBuilderFactoryImpl");
   /** JDK-internal classes the framework calls, and what stands in for each. */
   private static final Map<String, String> JDK_INTERNALS = Map.of(
       "sun/security/jca/Providers", "dev/apksim/JdkInternals$Providers",
@@ -611,6 +618,9 @@ public final class FrameworkFlattener {
     final AtomicInteger reflectorsPregen = new AtomicInteger();
   }
 
+  /** Classes a thread rewrites at a time in pass 2. */
+  private static final int SLICE = 256;
+
   private static boolean skipEntry(String name) {
     // Unpacked into work/runtime/ (prepare-runtime.sh) or read from work/lib/android-all-instrumented-*.jar.
     return name.startsWith("native/")
@@ -643,6 +653,7 @@ public final class FrameworkFlattener {
 
     int threads = Math.max(2, Math.min(12, Runtime.getRuntime().availableProcessors()));
     ExecutorService pool = Executors.newFixedThreadPool(threads);
+    Path tmp = outJar.resolveSibling(outJar.getFileName() + ".new");
     try {
       // Pass 1: read superclass links, __staticInitializer__ presence, and __robo_data__/$$robo$init/getData in parallel.
       ConcurrentHashMap<String, String> superOf = new ConcurrentHashMap<>(classEntries.size() * 2);
@@ -719,13 +730,14 @@ public final class FrameworkFlattener {
       // Build lazy SystemServiceRegistry table before Pass 2.
       LazyRegistryPlan lazyRegistry = buildLazySystemServices(frameworkJar);
 
-      // Pass 2: rewrite classes in parallel into per-slice buffers, then stream sequentially to outJar.
+      // Pass 2: rewrite classes in parallel into per-slice buffers, and meanwhile stream them, in order, to outJar.
+      // Compressing takes one thread about as long as the rewriting takes all of them: small slices let it start at once.
       Stats stats = new Stats();
       JdkInternalRefs internals = new JdkInternalRefs();
       record RewrittenEntry(String name, byte[] bytes) {}
       List<Future<List<RewrittenEntry>>> pass2 = new ArrayList<>();
-      for (int i = 0; i < classEntries.size(); i += chunk) {
-        List<String> slice = classEntries.subList(i, Math.min(classEntries.size(), i + chunk));
+      for (int i = 0; i < classEntries.size(); i += SLICE) {
+        List<String> slice = classEntries.subList(i, Math.min(classEntries.size(), i + SLICE));
         pass2.add(pool.submit(() -> {
           List<RewrittenEntry> out = new ArrayList<>(slice.size());
           try (ZipFile zf = new ZipFile(frameworkJar.toFile())) {
@@ -754,21 +766,18 @@ public final class FrameworkFlattener {
         }));
       }
 
-      for (Future<?> f : pass2) f.get();
-      internals.check();
-
       Files.createDirectories(outJar.getParent());
-      Path tmp = outJar.resolveSibling(outJar.getFileName() + ".new");
       try (ZipOutputStream zos = new ZipOutputStream(new BufferedOutputStream(Files.newOutputStream(tmp), 1 << 20))) {
         zos.setLevel(Deflater.DEFAULT_COMPRESSION);
-        for (Future<List<RewrittenEntry>> f : pass2) {
-          for (RewrittenEntry re : f.get()) {
+        for (int i = 0; i < pass2.size(); i++) {
+          for (RewrittenEntry re : pass2.set(i, null).get()) {  // (written once, then garbage)
             ZipEntry ze = new ZipEntry(re.name());
             zos.putNextEntry(ze);
             zos.write(re.bytes());
             zos.closeEntry();
           }
         }
+        internals.check();
         if (lazyRegistry != null) {
           zos.putNextEntry(new ZipEntry("META-INF/apksim-system-services.tsv"));
           zos.write(lazyRegistry.tsvBytes);
@@ -796,6 +805,7 @@ public final class FrameworkFlattener {
       return stats;
     } finally {
       pool.shutdownNow();
+      Files.deleteIfExists(tmp);  // still there only if a class could not be rewritten
     }
   }
 
@@ -1095,6 +1105,21 @@ public final class FrameworkFlattener {
           }
 
           @Override
+          public void visitMethodInsn(int opcode, String owner, String name, String descriptor, boolean isInterface) {
+            if (EXPAT_PARSER.equals(owner) && "staticInitialize".equals(name)) {
+              super.visitMethodInsn(Opcodes.INVOKESTATIC, "dev/apksim/NativeExpat", "load", "()V", false);
+              modified[0] = true;
+            }
+            if (opcode == Opcodes.INVOKESTATIC && "newInstance".equals(name) && descriptor.startsWith("()")
+                && ("javax/xml/parsers/SAXParserFactory".equals(owner) || "javax/xml/parsers/DocumentBuilderFactory".equals(owner))) {
+              name = owner.endsWith("/SAXParserFactory") ? "saxFactory" : "domFactory";
+              owner = "dev/apksim/AndroidXml";
+              modified[0] = true;
+            }
+            super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
+          }
+
+          @Override
           public void visitInvokeDynamicInsn(String name, String descriptor, Handle bsm, Object... bsmArgs) {
             if (IDS.equals(bsm.getOwner())) {
               String bsmName = bsm.getName();
@@ -1134,10 +1159,29 @@ public final class FrameworkFlattener {
     if ("android/app/Activity".equals(cls) && addActivityUiContextOverrides(cn)) {
       modified[0] = true;
     }
+    if (XML_FACTORIES.contains(cls)) {
+      addXIncludeRefusal(cn);
+      modified[0] = true;
+    }
     if (!modified[0]) return bytes;
     ClassWriter cw = new ClassWriter(0);
     cn.accept(cw);
     return cw.toByteArray();
+  }
+
+  /**
+   * Android's {@code SAXParserFactory} and {@code DocumentBuilderFactory} refuse {@code setXIncludeAware} whatever the
+   * argument, the JDK's, which are the base classes here, only true: this override always passes that.
+   */
+  private static void addXIncludeRefusal(org.objectweb.asm.tree.ClassNode cn) {
+    MethodVisitor mv = cn.visitMethod(Opcodes.ACC_PUBLIC, "setXIncludeAware", "(Z)V", null, null);
+    mv.visitCode();
+    mv.visitVarInsn(Opcodes.ALOAD, 0);
+    mv.visitInsn(Opcodes.ICONST_1);
+    mv.visitMethodInsn(Opcodes.INVOKESPECIAL, cn.superName, "setXIncludeAware", "(Z)V", false);
+    mv.visitInsn(Opcodes.RETURN);
+    mv.visitMaxs(2, 2);
+    mv.visitEnd();
   }
 
   /**

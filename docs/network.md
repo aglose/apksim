@@ -73,7 +73,8 @@ a patch of a gRPC message. Clients that offer HTTP/1.1 too are still read as HTT
                              compiled into the app (repeatable, comma-separated; IPv6 as [::1] or [::1]:8443)
 --network-trust FILE         also trust this PEM/DER certificate on the way out (recording against a local HTTPS
                              server with a self-signed certificate): a server the app's own TLS refuses is let
-                             through only if its chain holds, or was issued by, one of these, and that is logged
+                             through only if its chain holds, or was issued by, one of these, and that is logged;
+                             the app's native TLS code (Dart's, curl's) finds it among the system's roots
                              On `apksim serve` and `apksim beam` both are per-app launch options (issue 429): `--network-host`
                              only to an address the operator listed (`serve --network-host-allow ADDR[:PORT]`) or the
                              Mac's owner did (`apksim beam config allow-host ADDR[:PORT]`), and `--network-trust

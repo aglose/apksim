@@ -346,6 +346,7 @@ public class SimRunner extends RobolectricTestRunner {
       ShadowSimProcess.starting(manifest);
       Device.configured = false;
       DeviceSettings.seed();
+      AdbServer.loaded();  // `adb install` of this build over another one: its answer, before the app's own code
       try {
         super.setUpApplicationState(testName, withRunnerApplication(config), manifest);
       } catch (Throwable crash) {
@@ -483,7 +484,7 @@ public class SimRunner extends RobolectricTestRunner {
       if (isLoaded(loader, "dev.apksim.SimServices")) SimServices.reset();
       if (isLoaded(loader, "dev.apksim.ShadowSimJobScheduler")) ShadowSimJobScheduler.reset();
       if (isLoaded(loader, "dev.apksim.ShadowSimCookieManager")) ShadowSimCookieManager.reset();
-      if (isLoaded(loader, "dev.apksim.ShadowSimSharedMemory")) ShadowSimSharedMemory.resetAllowed();
+      if (isLoaded(loader, "dev.apksim.ShadowSimParcel")) ShadowSimParcel.resetSim();
       if (isLoaded(loader, "dev.apksim.Sensors")) Sensors.reset();
       if (isLoaded(loader, "dev.apksim.Fold")) Fold.set(null);
       if (isLoaded(loader, "dev.apksim.FoldExtensions")) FoldExtensions.reset();
@@ -492,7 +493,9 @@ public class SimRunner extends RobolectricTestRunner {
       if (isLoaded(loader, "dev.apksim.net.NetFailures")) dev.apksim.net.NetFailures.reset();
       if (isLoaded(loader, "dev.apksim.net.TrafficCounters")) dev.apksim.net.TrafficCounters.reset();
       if (isLoaded(loader, "dev.apksim.camera.FakeCamera")) dev.apksim.camera.FakeCamera.reset();
+      if (isLoaded(loader, "dev.apksim.camera.ShadowSimCameraManager")) dev.apksim.camera.ShadowSimCameraManager.reset();
       if (isLoaded(loader, "dev.apksim.ExternalBinders")) ExternalBinders.clear();
+      if (isLoaded(loader, "dev.apksim.wear.HealthServices")) dev.apksim.wear.HealthServices.reset();
       if (isLoaded(loader, "com.google.android.wearable.compat.WearableActivityController")) {
         com.google.android.wearable.compat.WearableActivityController.reset();
       }
@@ -621,6 +624,7 @@ public class SimRunner extends RobolectricTestRunner {
       {"libcore.icu.TimeZoneNames$ZoneStringsCache", "dev.apksim.ShadowSimZoneStrings", "0"},
       {"libcore.net.InetAddressUtils", "dev.apksim.ShadowSimInetAddressUtils", "0"},
       {"android.view.KeyCharacterMap", "dev.apksim.ShadowDeviceKeyCharacterMap", "0"},
+      {"android.view.KeyEvent", "dev.apksim.ShadowSimKeyEvent", "0"},
       {"android.hardware.biometrics.BiometricManager", "dev.apksim.ShadowNoBiometrics", "0"},
       {"android.security.advancedprotection.AdvancedProtectionManager", "dev.apksim.ShadowSimAdvancedProtection", "0"},
       {"android.hardware.biometrics.BiometricPrompt", "dev.apksim.ShadowSimBiometricPrompt", "0"},
@@ -636,6 +640,7 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.opengl.GLES20", "dev.apksim.gl.ShadowSimGLES20", "0"},
       {"android.opengl.GLES30", "dev.apksim.gl.ShadowSimGLES30", "0"},
       {"android.opengl.EGL14", "dev.apksim.gl.ShadowSimEGL14", "0"},
+      {"android.opengl.EGLExt", "dev.apksim.gl.ShadowSimEGL14$Extensions", "0"},
       {"com.android.internal.policy.DecorView", "dev.apksim.TestActivities$ShadowSimDecorView", "0"},
       {"android.app.Instrumentation", "dev.apksim.TestActivities$ShadowSimInstrumentation", "0"},
       {"android.app.Application", "dev.apksim.AppCallbacks$ShadowSimApplication", "0"},
@@ -663,9 +668,12 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.net.LocalServerSocket", "dev.apksim.LocalSockets$ShadowSimLocalServerSocket", "0"},
       {"android.net.LocalSocket", "dev.apksim.LocalSockets$ShadowSimLocalSocket", "0"},
       {"libcore.io.IoUtils", "dev.apksim.Descriptors$ShadowSimIoUtils", "0"},
+      {"libcore.io.IoBridge", "dev.apksim.Descriptors$ShadowSimIoBridge", "0"},
+      {"libcore.io.BlockGuardOs", "dev.apksim.Descriptors$ShadowSimBlockGuardOs", "0"},
       {"libcore.io.Linux", "dev.apksim.LocalSockets$ShadowSimLinux", "0"},
       {"android.system.Os", "dev.apksim.LocalSockets$ShadowSimOs", "0"},
       {"android.os.SharedMemory", "dev.apksim.ShadowSimSharedMemory", "0"},
+      {"android.os.Parcel", "dev.apksim.ShadowSimParcel", "0"},
       {"android.os.ParcelFileDescriptor", "dev.apksim.LocalSockets$ShadowSimParcelFileDescriptor", "0"},
       {"android.net.ssl.SSLSockets", "dev.apksim.ShadowSimSSLSockets", "0"},
       {"android.net.http.X509TrustManagerExtensions", "dev.apksim.ShadowSimX509TrustManagerExtensions", "0"},

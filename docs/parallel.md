@@ -369,7 +369,7 @@ Measured (2026-12-20, M4 Pro, 12 cores, load average 6-16): the test app's suite
 
 Here the gain is the shared budget's: side by side, each run sized itself for the whole machine (11 workers each); in one
 run the two shared 12 processes. With suites of very different lengths the order matters more; that was not measured.
-`scripts/suites-check.py` (CI's tests leg, beside `instrument-check.py`) checks the file, the summary, the merged XML,
+`scripts/suites-check.py` (CI's quick checks) checks the file, the summary, the merged XML,
 `--only` and the usage errors against the stand-in apksim.
 
 ## Measured

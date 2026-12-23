@@ -7,8 +7,8 @@ Usage:
   visual-diff.py guard --changed FILE --goldens PREFIX [--label NAME] [--labels a,b]
 
 `report`: RUN_DIR is a `snapshot.py` run's output folder (results.json, actual/, golden/, diff/) made by the candidate
-build against goldens recorded from the default branch's build with the same spec (ci.yml's sibling workflow,
-.github/workflows/visual-diff.yml, does both in the Linux image). Writes DIR/report.md (the compact summary: counts,
+build against goldens recorded from the default branch's build with the same spec (scripts/ci-visual-diff.sh, for
+ci.yml's `visual-diff` job, does both in the Linux image). Writes DIR/report.md (the compact summary: counts,
 then one line per changed capture) and DIR/summary.json, and copies, for each capture that differs, the baseline, the
 candidate and the difference map into DIR/changes/SCREEN/COMBINATION-{baseline,candidate,diff}.png, so DIR is all a
 reviewer downloads. Captures are told apart:

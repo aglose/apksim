@@ -417,15 +417,20 @@ final class DeviceControls {
     clipboard.setPrimaryClip(ClipData.newPlainText("Mac", text));
   }
 
-  /** The bars the device has (24 dp each), less those the app hid; dark icons and handle for light bars. */
+  /** The bars the device has, less those the app hid; dark icons and handle for light bars. */
   private void updateSystemBars() {
     int[] bars = SystemBars.drawn(hiddenBy != null);
     boolean none = bars[0] == 0 && bars[1] == 0;
     boolean[] dark = none ? new boolean[2] : darkBars();
     boolean buttons = !none && SystemBars.navButtons(Device.current());
-    SimWindow.setSystemBars(bars[0], bars[1], dark[0], dark[1], buttons);
+    Skinning.Layout layout = bars[0] > 0 ? SkinShape.layout() : null;
+    int[] bounds = layout == null ? null : layout.cutout();
+    boolean inBar = bounds != null && bounds[1] < bars[0];
+    int left = inBar ? bounds[0] : 0;
+    int right = inBar ? bounds[2] : 0;
+    SimWindow.setSystemBars(bars[0], bars[1], dark[0], dark[1], buttons, left, right);
     if (FrameStream.drawsBars()) {
-      StreamBars.update(bars[0], bars[1], dark[0], dark[1], buttons, w, h, Device.current().density());
+      StreamBars.update(bars[0], bars[1], dark[0], dark[1], buttons, w, h, Device.current().density(), left, right);
     }
   }
 
@@ -1037,8 +1042,7 @@ final class DeviceControls {
   }
 
   /**
-   * The app's own launcher icon, from its resources: Robolectric's PackageManager answers getApplicationIcon with the
-   * framework's default icon for every app, so the shell's home screen showed the same robot for all of them.
+   * The app's own launcher icon, from its resources, in its theme (which PackageManager.getApplicationIcon does not use).
    */
   private Drawable launcherIcon() {
     android.content.pm.ApplicationInfo info = app.getApplicationInfo();
@@ -1434,18 +1438,21 @@ final class DeviceControls {
     if (top != null && hiddenBy == null) top.pause().stop();
     for (ActivityController<? extends Activity> c : old) Host.destroyActivity(c);
     stack.clear();
-    for (int i = 0; i < old.size(); i++) {
-      Activity was = old.get(i).get();
-      android.os.Bundle b = states.get(i);
-      ActivityController<? extends Activity> c = org.robolectric.Robolectric.buildActivity(was.getClass(), was.getIntent());
-      c.create(b).start().restoreInstanceState(b).postCreate(b);
-      if (i == old.size() - 1 && hiddenBy == null) {
-        c.resume().visible();
-      } else {
-        c.stop();
+    // The system keeps the task through its process's death: the new activities are in it, with its id (AppTasks).
+    AppTasks.rebuild(() -> {
+      for (int i = 0; i < old.size(); i++) {
+        Activity was = old.get(i).get();
+        android.os.Bundle b = states.get(i);
+        ActivityController<? extends Activity> c = org.robolectric.Robolectric.buildActivity(was.getClass(), was.getIntent());
+        c.create(b).start().restoreInstanceState(b).postCreate(b);
+        if (i == old.size() - 1 && hiddenBy == null) {
+          c.resume().visible();
+        } else {
+          c.stop();
+        }
+        stack.push(c);
       }
-      stack.push(c);
-    }
+    });
     Host.arrange(new java.util.ArrayList<>(stack), hiddenBy != null);  // those a see-through top shows, too
     return "ok, " + old.size() + " activit" + (old.size() == 1 ? "y" : "ies") + " rebuilt from saved state";
   }

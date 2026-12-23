@@ -108,6 +108,18 @@ public final class Net {
     return trustInline != null ? new java.io.ByteArrayInputStream(trustInline) : java.nio.file.Files.newInputStream(trust);
   }
 
+  /** `--network-trust`'s certificates, none without it; for native code's TLS, which reads files (DevicePaths.cacerts). */
+  public static List<java.security.cert.X509Certificate> trustedCertificates() throws IOException, java.security.cert.CertificateException {
+    List<java.security.cert.X509Certificate> all = new ArrayList<>();
+    if (!hasTrust()) return all;
+    try (java.io.InputStream in = trustStream()) {
+      for (java.security.cert.Certificate c : java.security.cert.CertificateFactory.getInstance("X.509").generateCertificates(in)) {
+        all.add((java.security.cert.X509Certificate) c);
+      }
+    }
+    return all;
+  }
+
   /** The option's value as the log names it. */
   static String trustName() {
     return trustInline != null ? "(inline certificate)" : String.valueOf(trust);

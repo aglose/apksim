@@ -1,7 +1,7 @@
 # apksim for Linux, headless, for CI: linux/amd64 (APKs' x86_64 native libraries) or linux/arm64 (their arm64-v8a
 # ones), each built natively for its CPU. amd64 also runs on Apple Silicon under Rosetta, but arm64 runs there natively
 # and is much faster. Build with scripts/docker-build.sh [TAG] [--platform linux/arm64], which stages the context.
-FROM eclipse-temurin:24-jdk AS build
+FROM eclipse-temurin:24-jdk AS native
 # Opt-in libx264 High Profile H.264 encoder (`--build-arg ENABLE_X264=1`, GPL; off in the public Apache-2.0 image).
 ARG ENABLE_X264=0
 # Retry apt-get across transient Ubuntu mirror syncs (404 / Packages.gz size mismatch).
@@ -10,7 +10,7 @@ RUN for i in 1 2 3 4 5 6; do \
       rm -rf /var/lib/apt/lists/* && \
       apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true update && \
       apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true install -y --no-install-recommends \
-        gcc libc6-dev unzip zip libopenh264-dev libvpx-dev libopus-dev \
+        gcc libc6-dev unzip zip libopenh264-dev libvpx-dev libopus-dev libexpat1-dev \
         curl ca-certificates xz-utils make $([ "$(uname -m)" = x86_64 ] && echo nasm) \
         $([ "$ENABLE_X264" = 1 ] && echo libx264-dev) && break; \
       [ "$i" -lt 6 ] || exit 1; \
@@ -49,7 +49,7 @@ COPY native native
 # Natives: the ELF loader and bionic shim (the window, Metal and VideoToolbox parts are macOS-only).
 RUN mkdir -p /opt/apksim/work/runtime/icu && \
     gcc -O2 -shared -fPIC -D_GNU_SOURCE -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
-      -o /opt/apksim/work/runtime/libelfloader.so native/elfloader.c native/linux/bionic_linux.c native/bionic_common.c native/bionic_libc.c native/bionic_wchar.c native/linux/jnibridge_linux.c native/jnigraphics.c native/assets.c native/alooper.c native/atrace.c native/crashnotes.c native/rawsyscalls.c -ldl -lm -lpthread && \
+      -o /opt/apksim/work/runtime/libelfloader.so native/elfloader.c native/linux/bionic_linux.c native/bionic_common.c native/bionic_signals.c native/bionic_libc.c native/bionic_wchar.c native/linux/jnibridge_linux.c native/jnigraphics.c native/assets.c native/alooper.c native/atrace.c native/sharedmem.c native/crashnotes.c native/rawsyscalls.c -ldl -lm -lpthread && \
     # A thread's slot for libraries that use the thread pointer themselves (Go's), opened by libelfloader.so on arm64.
     gcc -O2 -Wall -shared -fPIC -o /opt/apksim/work/runtime/librawslot.so native/linux/rawslot.c && \
     # Unused heap pages given back while idle (HeapTrim.java).
@@ -57,6 +57,9 @@ RUN mkdir -p /opt/apksim/work/runtime/icu && \
       -o /opt/apksim/work/runtime/libheaptrim.so native/heaptrim.c -ldl && \
     gcc -O2 -Wall -shared -fPIC -D_GNU_SOURCE -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -fno-delete-null-pointer-checks -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
       -o /opt/apksim/work/runtime/libdevicepaths.so native/devicepaths.c -ldl && \
+    # android.util.Xml.parse with a SAX handler (NativeExpat.java): Android's ExpatParser over the distribution's Expat (libexpat1 below).
+    gcc -O2 -Wall -shared -fPIC -Wl,-z,defs -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
+      -o /opt/apksim/work/runtime/libexpatparser.so native/expatparser.c -lexpat && \
     # apksim serve's H.264 stream: OpenH264 (and opt-in libx264 when ENABLE_X264=1), opened at run time.
     # -O3: its BGRA->I420 loops are written for the vectorizer (checked below).
     if [ "$ENABLE_X264" = 1 ]; then \
@@ -178,6 +181,9 @@ RUN cd /opt/apksim/work && ALL="$(ls runtime/lib/android-all-instrumented-*.jar 
     # Now unpacked, they need not ship twice: the compat jar is not on the classpath, and android-all keeps its classes
     # and framework resources but drops natives for other platforms, fonts and ICU data.
     rm "$DIST" && zip -q -d "$ALL" 'native/*' 'fonts/*' 'icu/*' 'hyphen-data/*'
+
+# What changes with every commit starts here (docker-build.sh --prefetch pulls what is above it ahead).
+FROM native AS build
 COPY apksim.jar /opt/apksim/work/apksim.jar
 # Flatten framework jar trampolines (B2) and strip duplicate .class entries from android-all-instrumented-*.jar
 # (keeping resources.arsc, res/, AndroidManifest.xml there for Robolectric's dependency.dir) so the image stays compact.
@@ -189,7 +195,7 @@ RUN cd /opt/apksim/work && ALL="$(ls runtime/lib/android-all-instrumented-*.jar 
 # Both Robolectric libraries (android-all's libandroid_runtime and nativeruntime-dist-compat) must be unpacked for this CPU.
 RUN cd /opt/apksim/work/runtime && test -e libandroid_runtime.so && test -e librobolectric-nativeruntime.so
 
-FROM eclipse-temurin:24-jre
+FROM eclipse-temurin:24-jre AS packages
 ARG ENABLE_X264=0
 LABEL org.opencontainers.image.source=https://github.com/aglose/apksim \
       org.opencontainers.image.url=https://apksim.dev/ \
@@ -199,7 +205,9 @@ LABEL org.opencontainers.image.source=https://github.com/aglose/apksim \
 # GLES for test runs that render offscreen (dev.apksim.gl): Mesa's software EGL and GLES, on EGL's surfaceless platform
 # (no display server), where pbuffers work. Python for scripts/instrument.py (a whole suite in one container),
 # snapshot.py (screenshot tests, docs/snapshots.md), drive.py and journey.py (docs/replay.md). OpenH264 for `apksim serve`'s H.264 stream,
-# libvpx for its VP9 stream, libopus for its sound as Opus.
+# libvpx for its VP9 stream, libopus for its sound as Opus. Expat for Android's SAX parser (libexpatparser.so). What
+# `apksim maestro` needs (grpcio, adb, the Maestro CLI) is left to an image built on this one (docs/linux-docker.md
+# "Maestro in Docker").
 # tini: `apksim serve` as PID 1 runs under it, which reaps the instances its warm standby becomes (issue 561).
 # Retry apt-get across transient Ubuntu mirror syncs (404 / Packages.gz size mismatch).
 # APT_CACHE_WEEK (ISO week, passed by docker-build.sh) busts this layer weekly so cached builds do not ship stale packages.
@@ -209,26 +217,51 @@ RUN : "apt-cache-week=$APT_CACHE_WEEK" && \
       rm -rf /var/lib/apt/lists/* && \
       apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true update && \
       apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true install -y --no-install-recommends \
-        libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri python3 python3-grpcio libopenh264-7 libvpx9 libopus0 tini $([ "$ENABLE_X264" = 1 ] && echo libx264-164) && break; \
+        libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri python3 libopenh264-7 libvpx9 libopus0 libexpat1 tini $([ "$ENABLE_X264" = 1 ] && echo libx264-164) && break; \
       [ "$i" -lt 6 ] || exit 1; \
       sleep 5; \
     done && \
     rm -rf /var/lib/apt/lists/*
+
+# For CI only: a build of this stage has the two stages above unpacked, by a step that is never cached.
+FROM packages AS ci-prefetch
+ARG CI_PREFETCH=
+RUN --mount=type=bind,from=native,source=/opt/apksim,target=/mnt : "$CI_PREFETCH"
+
+FROM packages AS runtime
 ENV EGL_PLATFORM=surfaceless
 # State (startup cache, class cache, app data) stays in the image's own work/, also when work/release marks a version.
 ENV APKSIM_HOME=/opt/apksim/work
 COPY --from=build /opt/apksim /opt/apksim
 COPY apksim /opt/apksim/apksim
 COPY LICENSE NOTICE THIRD-PARTY-NOTICES.md /opt/apksim/
-COPY compat.py compat-stubs.tsv compat-loader.json so-imports.py /opt/apksim/scripts/
-COPY train.sh instrument.py throughput.py affected.py accounting.py suitetimes.py suites.py launch-options.tsv capacity.py workers.py coverage.py baseline-profile.py snapshot.py crawl.py crawl-select.py pr-evidence.py subsystem-audit.py drive.py journey.py flake-hunt.py device-profile-args.py droidsim-engine.py maestro.py /opt/apksim/scripts/
+# docker/scripts.list lists them.
+COPY scripts/ /opt/apksim/scripts/
 COPY apksim.jar /opt/apksim/work/apksim.jar
+
+# For CI only (docker-build.sh --classes; no other target builds it): the translated classes of the APKs in the build
+# context `ci-apks`, NAME.apk with its NAME-androidTest.apk where there is one, for scripts/ci-load-image.sh to put in
+# the image its checks run in. A stage of its own beside the last one, so it is filled while that one trains.
+FROM runtime AS ci-classes-fill
+RUN --mount=type=bind,from=ci-apks,target=/apks \
+    for APK in /apks/*.apk; do \
+      case "$APK" in *-androidTest.apk) continue ;; esac; \
+      TEST="${APK%.apk}-androidTest.apk"; [ -e "$TEST" ] || TEST=; \
+      APKSIM_STANDBY=0 /opt/apksim/apksim --prepare "$APK" $TEST || exit 1; \
+    done && \
+    test -n "$(find /opt/apksim/work/cache/classes -name '*.pack')"
+FROM scratch AS ci-classes
+COPY --from=ci-classes-fill /opt/apksim/work/cache/classes /classes
+
+# The image.
+FROM runtime
 # The JVM's ahead-of-time cache holds the framework for any APK; it must be built by this JVM, in this folder.
 # Of the cache training leaves, only the framework's inflated resource table stays (cache/framework, 17 MB, named by
 # its content: MappedResources maps it), so a container without a cache volume does not inflate and write it each run.
+# APKSIM_APK_AOT=0: no cache of the test app's own classes, which would go with the rest.
 ARG TRAIN=1
 RUN --mount=type=bind,source=train.apk,target=/tmp/train.apk \
-    if [ "$TRAIN" = 1 ]; then /opt/apksim/scripts/train.sh /tmp/train.apk; fi && \
+    if [ "$TRAIN" = 1 ]; then APKSIM_APK_AOT=0 /opt/apksim/scripts/train.sh /tmp/train.apk; fi && \
     if [ -d /opt/apksim/work/cache ]; then find /opt/apksim/work/cache -mindepth 1 -maxdepth 1 ! -name framework -exec rm -rf {} +; fi && \
     rm -rf /opt/apksim/work/tmp/* /opt/apksim/work/train-*.log /opt/apksim/work/app.aotconf
 # A release build names its version (`apksim --version` and the label); set after training, which it does not change.

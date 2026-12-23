@@ -39,8 +39,8 @@ import org.robolectric.shadows.ShadowParcelFileDescriptor;
  * read the others' files (the launcher's sandbox limits writes to the state folder, which holds every app's data), and
  * because Robolectric's pipes are files too. What differs from a device: the two apps' offsets move apart after the
  * hand-over, and a file deleted while open (a temporary file unlinked at once) cannot be reopened, so it is refused.
- * A ParcelFileDescriptor made from a bare FileDescriptor (fromFd, adoptFd, dup(FileDescriptor)) has no file Robolectric can read in the
- * other app either, and crosses as its number, as before. A bare Parcel.writeFileDescriptor is not carried.
+ * A ParcelFileDescriptor made from a bare FileDescriptor (fromFd, adoptFd, dup(FileDescriptor)) is not carried either: the
+ * other app gets one that cannot be read. A bare Parcel.writeFileDescriptor is not carried.
  */
 final class RemoteFds {
   /** Where a marked item's file is, and whether the writer closed its own descriptor (PARCELABLE_WRITE_RETURN_VALUE). */
@@ -48,6 +48,12 @@ final class RemoteFds {
 
   /** A file that cannot cross (deleted while open, closed): refused when it would go to another app, not before. */
   private static final Ref UNREADABLE = new Ref(null, null, 0, false);
+
+  /**
+   * One made from a bare descriptor: the other app is given no file, and the duplicate put in transit for a reader here
+   * ({@link #send}) is closed once the item was sent.
+   */
+  static final Ref NONE = new Ref(null, null, 0, true);
 
   /** Marked Parcel items (ShadowParcel's FakeEncodedItem, which compares by identity) and their files. */
   private static final Map<Object, Ref> marked = Collections.synchronizedMap(new WeakHashMap<>());
@@ -129,7 +135,7 @@ final class RemoteFds {
       int lazy = lazyFileId.getInt(s);
       if (lazy != 0) f = transit().get(lazy);  // read from a Parcel and not opened yet: its file waits in transit
     }
-    if (f == null) return null;  // made from a bare FileDescriptor (fromFd, adoptFd): stays a plain number, as before
+    if (f == null) return fromDescriptor(s) ? NONE : null;
     File orig = (File) origFile.get(s);
     Ref from = opened.get(f);
     if (orig == null && from != null) return new Ref(from.path(), from.mode(), f.getFilePointer(), returned);
@@ -161,6 +167,28 @@ final class RemoteFds {
     try {
       reflect();
       return file.get(s) != null;
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** Whether it was made from a descriptor or its number, and so has no file for Robolectric's Parcels. */
+  static boolean fromDescriptor(ShadowParcelFileDescriptor s) {
+    try {
+      return !hasFile(s) && !closed(s) && lazyFileId.getInt(s) == 0;
+    } catch (IllegalAccessException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** Puts a duplicate of [fd] in transit for the reader of the number answered: [last], if it was not read yet. */
+  static int send(FileDescriptor fd, int last) throws IOException {
+    try {
+      if (last != 0 && transit().containsKey(last)) return last;
+      RandomAccessFile copy = Descriptors.dupAsFile(fd);
+      int id = ((AtomicInteger) nextFileId.get(null)).incrementAndGet();
+      transit().put(id, copy);
+      return id;
     } catch (ReflectiveOperationException e) {
       throw new IllegalStateException(e);
     }

@@ -28,23 +28,33 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# The text of the first node whose text starts with $1 (from `nodes`).
+# The text of the first node whose text starts with $1 (from `nodes`), once there is one (10 s at most): a screen just
+# opened or recreated is drawn frames later, and how long that takes depends on the runner.
 text() {
+  local got="" until=$((SECONDS + 10))
+  while got="$(text_now "$1")"; [[ -z "$got" ]] && (( SECONDS < until )); do sleep 0.2; done
+  echo "$got"
+}
+text_now() {
   drive nodes | python3 -c '
 import re, sys
 for m in re.finditer(r"\[(\d+),(\d+),(\d+),(\d+)\] text=\"((?:[^\"\\]|\\.)*)\"", sys.stdin.read()):
     if m.group(5).startswith(sys.argv[1]):
         print(m.group(5)); break' "$1"
 }
+# Taps the node whose text is $1, once there is one (10 s at most, as above).
 tap_text() {
-  local xy
-  xy="$(drive nodes | python3 -c '
+  local xy="" until=$((SECONDS + 10))
+  while xy="$(centre "$1")"; [[ -z "$xy" ]] && (( SECONDS < until )); do sleep 0.2; done
+  [[ -n "$xy" ]] || { echo "no \"$1\" on screen" >&2; exit 1; }
+  drive "tap $xy" >/dev/null
+}
+centre() {
+  drive nodes | python3 -c '
 import re, sys
 for m in re.finditer(r"\[(\d+),(\d+),(\d+),(\d+)\] text=\"((?:[^\"\\]|\\.)*)\"", sys.stdin.read()):
     if m.group(5) == sys.argv[1]:
-        x1, y1, x2, y2 = map(int, m.groups()[:4]); print((x1 + x2) // 2, (y1 + y2) // 2); break' "$1")"
-  [[ -n "$xy" ]] || { echo "no \"$1\" on screen" >&2; exit 1; }
-  drive "tap $xy" >/dev/null
+        x1, y1, x2, y2 = map(int, m.groups()[:4]); print((x1 + x2) // 2, (y1 + y2) // 2); break' "$1"
 }
 expect() {  # expect WHAT ACTUAL PATTERN
   if [[ "$2" =~ $3 ]]; then echo "ok: $1: $2"; else echo "FAILED: $1: got \"$2\", wanted /$3/" >&2; exit 1; fi
@@ -104,9 +114,8 @@ expect "MediaStore before" "$(text 'media:')" '^media: none$'
 # A seed of a key a device control owns does what the control does (fontscale; the last one given wins, also after
 # Host.run's setQualifiers), and is not kept for the next launch.
 expect "seeded font scale" "$(text 'font scale:')" '^font scale: 1.3$'
-tap_text Write
-sleep 1
-expect "written" "$(text 'now:')" '^now: setting=written seed=seeded sdcard=written$'
+# "Write" sets the three texts at once, so once the first shows it the others do.
+expect_after Write "written" 'now:' '^now: setting=written seed=seeded sdcard=written$'
 expect "typed values" "$(text 'typed:')" '^typed: int=42 long=1234567890123 float=1.25 text=1.25$'
 expect "saved through MediaStore" "$(text 'media:')" '^media: apksim-slot-saved.txt=saved$'
 stop fresh
@@ -167,9 +176,7 @@ live_settings() {
   expect "$1" "$got" '^1 1 $'
 }
 live_settings "--setting of live values"
-tap_text "Change own data"
-sleep 1
-expect "changed by the app" "$(text 'own data now:')" '^own data now: pref=by-app file=by-app$'
+expect_after "Change own data" "changed by the app" 'own data now:' '^own data now: pref=by-app file=by-app$'
 drive 'open apksim://exit?kind=restart' >/dev/null
 sleep 3
 for _ in $(seq 1 240); do APKSIM_DRIVE_TRIES=1 drive ping 2>/dev/null | grep -q pong && break; sleep 0.25; done
