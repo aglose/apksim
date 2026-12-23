@@ -534,7 +534,8 @@ def text_recorded():
 @case
 def text_replayed():
     """`apksim replay` of a `type` with letters no key types: in their order, as when it was recorded."""
-    app.start("--rec", "all", "--rec-checkpoint", "0")
+    # (--fresh: a recording holds the app's data, and a debug build run here before leaves 100 MB of it.)
+    app.start("--rec", "all", "--rec-checkpoint", "0", "--fresh")
     end = time.time() + 20
     while not (said := app.cmd("rec checkpoint now", ok=False)).startswith("checkpoint #"):
         if time.time() > end:

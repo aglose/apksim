@@ -313,7 +313,7 @@ static const char *moves(int fd, const char *dir) {
   return NULL;
 }
 
-// More than the queue holds (on Linux 16,384 unless it is set otherwise) while nobody reads: the last event says some are lost, and later ones come again.
+// More than the queue holds (on Linux 16,384 unless it is set otherwise) while nobody reads: an event says some are lost, and later ones come again.
 static const char *overflow(int fd, const char *dir) {
   if (inotify_add_watch(fd, dir, IN_CREATE) != 1) FAIL("add_watch: errno %d", errno);
   int limit = 16384;
@@ -329,21 +329,24 @@ static const char *overflow(int fd, const char *dir) {
     DO(symlink("x", A(name)));
   }
   int quiet = 0, before = -1, bytes = 0;
-  while (quiet < 5) {  // until all that comes is in the queue
+  while (quiet < 5) {  // until the queue is full
     usleep(100000);
     DO(ioctl(fd, FIONREAD, &bytes));
     quiet = bytes == before ? quiet + 1 : 0;
     before = bytes;
   }
-  int events = 0;
-  uint32_t last = 0;
+  // A Mac may still be looking at the folder (a busy one takes seconds), and what it finds has room again once this reads:
+  // events may follow the one that says some are lost, until the last of the links was seen.
+  int events = 0, lost = 0;
   _Alignas(struct inotify_event) char buf[4096];
-  for (ssize_t n; (n = read(fd, buf, sizeof buf)) > 0;)
-    for (char *at = buf; at < buf + n; at += sizeof(struct inotify_event) + ((struct inotify_event *)at)->len, events++) {
-      if (last & IN_Q_OVERFLOW) FAIL("an event after the one that says some are lost");
-      last = ((struct inotify_event *)at)->mask;
-    }
-  if (!(last & IN_Q_OVERFLOW)) FAIL("the last of %d events is 0x%x, not IN_Q_OVERFLOW", events, last);
+  for (struct pollfd p = {fd, POLLIN, 0}; poll(&p, 1, 1000) > 0;) {
+    ssize_t n = read(fd, buf, sizeof buf);
+    if (n <= 0) FAIL("read answered %zd, errno %d", n, errno);
+    for (char *at = buf; at < buf + n; at += sizeof(struct inotify_event) + ((struct inotify_event *)at)->len, events++)
+      if (((struct inotify_event *)at)->mask & IN_Q_OVERFLOW) lost++;
+  }
+  if (!lost) FAIL("none of %d events is IN_Q_OVERFLOW", events);
+  if (events - lost >= limit + 600) FAIL("%d events, though some are lost", events);
   DO(symlink("x", A("later")));
   return expect(fd, "1:CREATE later", 0);
 }
