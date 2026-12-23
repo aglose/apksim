@@ -24,6 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/uio.h>
 #include <unistd.h>
 #include <wchar.h>
 
@@ -591,6 +592,7 @@ void *libc_lookup(const char *name) {
       E("sched_getscheduler", l_sched_getscheduler), E("memalign", l_memalign), E("memrchr", l_memrchr), E("reallocarray", l_reallocarray),
       E("posix_fadvise", l_posix_fadvise), E("posix_fadvise64", l_posix_fadvise), E("getrandom", l_getrandom),
       E("ftruncate64", ftruncate), E("truncate64", truncate), E("pread64", pread), E("pwrite64", pwrite),
+      E("preadv64", preadv), E("pwritev64", pwritev),
 #else
       E("strerror_l", l_strerror_l), E("dirname", l_dirname), E("basename", l_basename), E("fnmatch", l_fnmatch),
       E("globfree", l_globfree), E("regcomp", l_regcomp), E("regexec", l_regexec), E("regfree", l_regfree), E("regerror", l_regerror),
