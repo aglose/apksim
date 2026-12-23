@@ -131,12 +131,15 @@ static const char *check_kinds(void) {
   if (!e || e->fts_info != FTS_NS || e->fts_errno != ENAMETOOLONG) FAIL("a name too long: %s, errno %d", e ? info(e) : "nothing", e ? e->fts_errno : 0);
   if (fts_read(f) || errno) FAIL("after two missing roots: errno %d", errno);
   fts_close(f);
-  // Two roots as they are given, and a slash at the end, which is not doubled.
+  // Two roots, sorted when there is a comparator and else as they are given, and a slash at the end, which is not doubled.
   static char slash[500];
   snprintf(slash, sizeof slash, "%s/", in("sub"));
   char *two[] = {in("a"), slash, NULL};
   f = fts_open(two, FTS_PHYSICAL | FTS_NOCHDIR, by_name_down);
-  if (f) fts_close(f);
+  if (!f || !(e = fts_read(f)) || e->fts_info != FTS_D || strcmp(e->fts_path, slash)) FAIL("the first of two sorted roots: %s", f && e ? e->fts_path : "nothing");
+  fts_set(f, e, FTS_SKIP);
+  if (!(e = fts_read(f)) || e->fts_info != FTS_DP || !(e = fts_read(f)) || strcmp(e->fts_name, "a") || fts_read(f)) FAIL("the second of two sorted roots: %s", e ? e->fts_path : "nothing");
+  fts_close(f);
   if (!(f = fts_open(two, FTS_PHYSICAL | FTS_NOCHDIR, NULL))) FAIL("fts_open of two: errno %d", errno);
   if (!(e = fts_read(f)) || strcmp(e->fts_name, "a") || !(e = fts_read(f)) || e->fts_info != FTS_D || strcmp(e->fts_path, slash)) FAIL("two roots: %s", e ? e->fts_path : "nothing");
   if (!(e = fts_read(f)) || strcmp(e->fts_path, in(strcmp(e->fts_name, "b") ? "sub/deep" : "sub/b"))) FAIL("in a root with a slash: %s", e ? e->fts_path : "nothing");

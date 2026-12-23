@@ -14,8 +14,8 @@
 // every path outside /storage, /sdcard and /mnt/sdcard, each call is passed on unchanged. Not mapped: a relative path
 // that climbs out of external storage after a chdir into it (".." from its top reaches the slot's host folder), symlink targets (readlink of a link made with a device
 // target answers the host path it was written as), a descriptor's path (fcntl F_GETPATH; /proc/self/fd on Linux), the entries
-// fts_read walks (its root is mapped, its entries keep host paths), and child processes (exec'd programs start without
-// the mapping).
+// the host's fts_read walks (its root is mapped, its entries keep host paths; the app's own fts is bionic_fts.c, whose
+// entries keep device paths), and child processes (exec'd programs start without the mapping).
 //
 // The same calls serve the files of /proc an app reads about itself ("/proc" below): a Mac has none, and Linux's
 // describe the JVM. And, on a Mac, those under /sys/devices/system/cpu ("The processors" below), the program every app
@@ -279,7 +279,7 @@ static int ftw_tramp(const char *p, const struct stat *s, int flag) {
   return ftw_fn(t, s, flag);
 }
 
-/** fts_open's paths mapped into [store] (the caller's array when nothing changes). Its entries' paths stay host ones. */
+/** The host's fts_open: its paths mapped into [store] (the caller's array when nothing changes); its entries' stay host ones. */
 static char *const *fts_paths(char *const *argv, char **store, char (*bufs)[PATH_MAX], size_t max) {
   size_t i = 0;
   int changed = 0;
