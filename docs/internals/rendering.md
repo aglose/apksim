@@ -285,8 +285,9 @@ Apple Silicon Macs for native code, with a readback of its own (native.md "Nativ
    p95 frame intervals, missed presentations and idle and peak memory. Retain a headless Mesa
    path. Check unrelated launches and UI suites against the same build without the change.
 5. **Validate Flutter release APKs.** LocalSend, Trudido, Sossoldi and TU Expense reach their first screen on a Mac and
-   take a tap (native.md "Flutter", which lists what is missing). Next: exercise text, scrolling at 120 Hz and
-   accessibility in a small fixture, then run all four pinned journeys.
+   take a tap (native.md "Flutter", which lists what is missing). `flutter-check.py` exercises text, scrolling and
+   accessibility on `testapks/flutter-fixture`, and LocalSend's journey passes. Next: animations and scrolling at 120 Hz,
+   then the other three pinned journeys.
 
 ## Rules
 - **Native memory counts towards collection** (`NativeMemory`, running instances on macOS via `phys_footprint` and on

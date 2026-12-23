@@ -114,8 +114,8 @@ or usage exits 2. The separate `compat` control command reports compatibility ga
 APKMirror `.apkm` (not an encrypted one) or a folder of APKs (a base and its splits). The base and its language,
 density, ABI and feature splits run as one app: each split's resources, the ABI split's native libraries and the
 feature splits' code. Splits for another ABI are left out, and every language and density split is kept, so changing
-the locale or the device finds their resources. `adb install-multiple` of the same set is accepted ([adb
-device](adb-device.md)).
+the locale or the device finds their resources. `adb install-multiple` of the same set succeeds without restarting the
+app, and another build of the app or another set of its splits restarts it with those ([adb device](adb-device.md)).
 
 ```bash
 apksim app.apks                # bundletool build-apks --bundle=app.aab --output=app.apks
