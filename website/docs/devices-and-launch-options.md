@@ -59,14 +59,15 @@ same names, with each phone's punch-hole camera reported to the app as its displ
 - **Input:** the wheel is the crown (rotary input; `rotary N`), and `key STEM_1`, `STEM_2` and `STEM_PRIMARY` are
     the buttons. Positive `rotary N` scrolls down, negative scrolls up. Apps can query the crown through
     `InputDevice` and read its `AXIS_SCROLL` range. Use `rotary 1 4 30` for four turns at least 30 ms apart
-    (default interval 20 ms).
+    (default interval 20 ms; two minutes at most in all).
 - **Ambient mode:** `ambient on|off` (`ambient on burnin lowbit` for a display that asks for burn-in protection or low-bit drawing) enters it through a stand-in `com.google.android.wearable` library and Wear Compose's `rememberAmbientModeManager()`.
 - **Health Services:** `MeasureClient` works, and measures the heart rate that `sensor heart-rate 72` sets
     (`off`: no reading). `ExerciseClient` and `PassiveMonitoringClient` are not there yet.
 - **Tiles** (from a source checkout, after `scripts/build-tile-host.sh`): `tile list` names the app's tiles and `tile show COMPONENT` draws one as a watch does. Taps, screenshots and `nodes` work on it, and an activity it opens goes above it. `tile` says whether it is shown or why not, `tile refresh` asks for it again, `tile remove` takes it away as the user can. Start with `--no-activity` to run the tile alone.
 - **Shape:** On round watches, `shot watch.png` and first-frame `--shot watch.png` save a PNG with transparent
     corners, using the same circle as `serve`. Use `shot --raw watch.png` to keep the full rectangular frame
-    for existing screenshot baselines. The Mac window stays square.
+    for existing screenshot baselines (`snapshot.py --raw`, or `"raw": true` in its spec, does so for
+    [screenshot tests](screenshot-tests.md)). The Mac window stays square.
 
 Density is 2 (xhdpi) unless given (the named phones and folds have their own). You can also switch devices while the app runs, from the Device menu or with the
 `device` command.

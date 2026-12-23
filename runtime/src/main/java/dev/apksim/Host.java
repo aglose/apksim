@@ -1411,6 +1411,8 @@ public class Host {
   private static final int DRAG = 100;
   // Queue marker only. x counts turns remaining, y is the minimum interval in ms.
   private static final int REPEAT_ROTARY = 101;
+  /** The longest one `rotary` may take, from its first turn to its last. */
+  private static final long MAX_ROTARY_MS = 120_000;
   /** In pendingScript: the next of {@link #afterInput} runs here. */
   private static final int AFTER_INPUT = 102;
   /** The longest a command waits for the input before it (minutes of `rotary`, a page of text): less than the 30 s drive.py waits for an answer. */
@@ -3675,6 +3677,10 @@ public class Host {
         int interval = a.length > 3 ? Integer.parseInt(a[3]) : 20;
         if (a.length < 2 || a.length > 4 || count < 1 || count > 1000 || interval < 1 || interval > 60000) {
           return "usage: rotary N [COUNT (1-1000) [INTERVAL_MS (1-60000)]]";
+        }
+        // The window's own input waits behind the turns.
+        if ((count - 1L) * interval > MAX_ROTARY_MS) {
+          return "error: rotary: " + count + " turns " + interval + " ms apart take over " + MAX_ROTARY_MS / 1000 + " s";
         }
         float delta = -Float.parseFloat(a[1]);
         if (!Float.isFinite(delta)) return "error: rotary delta must be finite";

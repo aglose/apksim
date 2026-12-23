@@ -326,7 +326,8 @@ keys, skipping `FLAG_ALT_FOCUSABLE_IM` too. A plain confirmation alert takes key
 with the editor below it. A resize updates both the IME frame and the keyboard drawn by the Mac window. On `apksim://dialogs?ime=1`, open the editor and check its visible frame, then press Back
 to hide the keyboard and again to close the editor. The visible frame underneath should return to its previous height.
 `rotary N [COUNT [INTERVAL_MS]]` (the crown, `SOURCE_ROTARY_ENCODER`/`AXIS_SCROLL`; the wheel sends it on a watch device).
-Each repeat is a separate event at display centre, at least 20 ms apart by default.
+Each repeat is a separate event at display centre, at least 20 ms apart by default. The window's own input waits behind the
+turns, so a command whose turns take over two minutes is refused.
 On a watch, `ShadowSimInputManagerGlobal` lists the encoder with an `AXIS_SCROLL` range. `Host.dispatchWheel`
 sets both the event ID and Robolectric's separate device reference. `apksim://rotary` checks both directions
 and the framework scroll factors across device switches in `ci-smoke.sh`.
@@ -335,7 +336,8 @@ ambient mode through `com.google.android.wearable.compat.WearableActivityControl
 library, which androidx.wear.ambient finds; never entered unless asked). `burnin` and `lowbit` are what the display asks of an
 ambient screen (`EXTRA_BURN_IN_PROTECTION`, `EXTRA_LOWBIT_AMBIENT`, `ConfigurationDetails`; Wear Compose's
 `isBurnInProtectionRequired` and `isLowBitAmbientSupported`): told once, as a screen enters, so changing them needs `ambient
-off` first. apksim itself neither shifts the pixels nor drops colours. On watches, Wear Compose's
+off` first (an activity paused through that leaves ambient and enters again as it resumes). `wear-check.sh` drives both
+ways of asking on `testapks/wearapp`. apksim itself neither shifts the pixels nor drops colours. On watches, Wear Compose's
 `rememberAmbientModeManager()` obtains `AmbientManager` through `com.google.wear.Sdk` (`getWearManager`, `hasApiFeature`
 and `isApiVersionAtLeast` returning false, `VERSION_CODES.lookup` returning null, `VERSION.WEAR_SDK_INT`/`RELEASE` 0,
 `VERSION.isIncrementalRelease()` false). Its activity controller delegates to the shared library, including resume,

@@ -29,6 +29,8 @@ public class WearableActivityController {
   private final AmbientCallback callback;
   private boolean enabled;
   private boolean ambient;
+  /** The display's flags as this activity was told them when it entered ambient. */
+  private boolean toldBurnIn, toldLowBit;
   private boolean resumed;
 
   public WearableActivityController(String tag, Activity activity, AmbientCallback callback) {
@@ -68,6 +70,9 @@ public class WearableActivityController {
     // A recreated activity's new controller joins the ambient state the device is in.
     resumed = true;
     boolean now = ambient();
+    // Ambient ended and began again while it was paused, on a display that asks for something else: flags come only with
+    // onEnterAmbient, so it leaves the old one first.
+    if (now && ambient && !toldCurrentFlags()) change(false);
     if (enabled && ambient != now) {
       synchronized (LIVE) {
         if (!LIVE.contains(this)) LIVE.add(this);
@@ -159,6 +164,12 @@ public class WearableActivityController {
     }
   }
 
+  private boolean toldCurrentFlags() {
+    synchronized (LIVE) {
+      return toldBurnIn == burnInProtection && toldLowBit == lowBit;
+    }
+  }
+
   /** Wear OS updates an ambient screen about once a minute (onUpdateAmbient), while the activity is resumed. */
   private static final long UPDATE_MS = 60_000;
   private final Handler handler = new Handler(Looper.getMainLooper());
@@ -178,17 +189,18 @@ public class WearableActivityController {
   private void change(boolean on) {
     if (!enabled || !resumed) return;
     ambient = on;
+    if (on) {
+      synchronized (LIVE) {
+        toldBurnIn = burnInProtection;
+        toldLowBit = lowBit;
+      }
+    }
     handler.removeCallbacks(update);
     if (callback != null) {
       if (on) {
-        boolean burnIn, low;
-        synchronized (LIVE) {
-          burnIn = burnInProtection;
-          low = lowBit;
-        }
         Bundle b = new Bundle();
-        b.putBoolean(EXTRA_BURN_IN_PROTECTION, burnIn);
-        b.putBoolean(EXTRA_LOWBIT_AMBIENT, low);
+        b.putBoolean(EXTRA_BURN_IN_PROTECTION, toldBurnIn);
+        b.putBoolean(EXTRA_LOWBIT_AMBIENT, toldLowBit);
         callback.onEnterAmbient(b);
       } else {
         callback.onExitAmbient();

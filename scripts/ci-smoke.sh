@@ -275,8 +275,13 @@ rotary=$(drive 'open apksim://rotary' 'wait until text=No encoder present 5000' 
   'device watch' 'wait until text=Encoder ready present 5000' \
   'rotary 1 2 30' 'wait until text=Offset 256 factors 128.0/128.0 present 5000' \
   'rotary -1 2' 'wait until text=Offset 0 factors 128.0/128.0 present 5000' \
+  'rotary 1 2 700' 'wait until text=Offset 256 factors 128.0/128.0 present 5000' \
   'device phone' 'wait until text=No encoder present 5000')
-[[ $(grep -c '^wait until .* -> ok ' <<<"$rotary") == 5 ]] || { echo "Rotary input failed: $rotary" >&2; exit 1; }
+[[ $(grep -c '^wait until .* -> ok ' <<<"$rotary") == 6 ]] || { echo "Rotary input failed: $rotary" >&2; exit 1; }
+# The second of two turns 700 ms apart came that much later, less what sending the wait took.
+gap="$(sed -n 's/^wait until text=Offset 256 .* -> ok \([0-9]*\).*/\1/p' <<<"$rotary" | tail -1)"
+[[ "$(drive 'rotary 1 1000 60000')" == *'-> error: rotary: '* ]] || { echo "a rotary that takes hours was not refused" >&2; exit 1; }
+(( gap >= 400 )) || { echo "two crown turns 700 ms apart came within $gap ms: $rotary" >&2; exit 1; }
 drive 'back' 'wait 800' >/dev/null
 session_gaps
 }
@@ -1243,7 +1248,7 @@ EOF
   snapshot() {
     local result=0 log pass="$1"
     shift
-    docker run --rm --platform "$PLATFORM" -v "$SNAP:/work" --entrypoint snapshot.py "$IMAGE" "$@" --out "$pass" --apk app.apk --goldens goldens || result=$?
+    docker run --rm --platform "$PLATFORM" -v "$SNAP:/work" --entrypoint snapshot.py "$IMAGE" "$@" --out "$pass" --apk app.apk --goldens "${GOLDENS:-goldens}" || result=$?
     # Both workflows collect OUT/*.log. Keep the instance logs even when snapshot.py failed (#952).
     for log in "$SNAP/$pass/logs/"*.log; do
       [[ -f "$log" ]] && cp "$log" "$OUT/snapshot-$pass-${log##*/}"
@@ -1268,6 +1273,18 @@ assert rest and all(r["status"] == "match" for r in rest), \
     f"every other capture should match: {[(r['screen'], r['combo'], r['status']) for r in rest if r['status'] != 'match']}"
 print(f"changed screen caught: all {len(home)} home captures differ, all {len(rest)} others match")
 EOF
+  # A round watch's captures: clipped to the circle, or the whole frame for a screen with "raw": true.
+  python3 - "$SNAP/ci.json" "$SNAP/watch.json" <<'EOF'
+import json, sys
+spec = json.load(open(sys.argv[1]))
+home = next(s for s in spec["screens"] if s["name"] == "home")
+spec.update(matrix={"device": ["watch"]}, exclude=[], goldens="watch-goldens",
+            screens=[{**home, "name": "round"}, {**home, "name": "raw", "raw": True}])
+json.dump(spec, open(sys.argv[2], "w"), indent=1)
+EOF
+  GOLDENS=watch-goldens snapshot watch watch.json --update \
+    > "$SNAP/watch.log" 2>&1 || { cat "$SNAP/watch.log"; exit 1; }
+  python3 "$ROOT/scripts/watch-round-check.py" "$SNAP"/watch-goldens/round/*.png "$SNAP"/watch-goldens/raw/*.png
   # The pull request report (scripts/visual-diff.py, docs/visual-diff.md) on both runs: the unchanged rerun reports nothing
   # and passes a threshold of 0; the deliberate change reports exactly the home captures and fails it.
   python3 "$ROOT/scripts/visual-diff.py" report "$SNAP/rerun" --out "$SNAP/vd-same" --fail-threshold 0 > "$SNAP/vd-same.log" \

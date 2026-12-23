@@ -14,13 +14,15 @@ The default activity uses the wearable shared library. The second run needs a ru
 with the wear-sdk activity ambient API. Both activities use Wear Compose's own
 `TransformingLazyColumn` focus and rotary handling. Neither needs a companion or GMS.
 
+These two launch a fresh watch, scroll away from the first row, enter ambient,
+wake to the same frame and scroll back.
+
 The third run shows what `androidx.wear.input.WearableButtons` says of the watch's
 hardware buttons, presses each, and reads the crown through the older
 `com.google.android.support:wearable` library.
 
-The check launches a fresh watch, scrolls away from the first row, enters ambient,
-wakes to the same frame and scrolls back. It saves PNGs and control replies at each
-step. Pass a Linux image as the third argument to test it instead of the local runtime.
+Each run saves PNGs and control replies at each step. Pass a Linux image as the third
+argument to test it instead of the local runtime.
 
 `MeasureActivity` uses Health Services' client; `scripts/health-services-check.sh "$apk" work/health` drives it.
 

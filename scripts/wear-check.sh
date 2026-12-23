@@ -71,9 +71,10 @@ if [[ "${WEAR_BUTTONS:-0}" == 1 ]]; then
   drive 'size 240x240'
   capture resized 'rotation 0'
   says resized "${upright[@]}"
-  drive 'rotate right' 'size 227x227'
-  capture rotated 'rotation 90'
-  says rotated 'STEM_PRIMARY zone 4, Top'
+  # Left, as 90 is also what Robolectric calls a square display by default.
+  drive 'rotate left' 'size 227x227'
+  capture rotated 'rotation 270'
+  says rotated 'STEM_PRIMARY zone 12, Bottom'
   # A phone has none, and the older library, which takes no null for them, does not crash.
   drive 'device phone'
   capture phone 'STEM_PRIMARY absent'
@@ -111,6 +112,16 @@ flagged 'on burnin' burnin ' burn-in'
 flagged 'on lowbit' lowbit ' low-bit'
 flagged 'on burnin lowbit' both ' burn-in low-bit'
 flagged on plain ''
+# Ambient that ended and began again, with other flags, behind the home screen: the activity is told as it comes back.
+drive 'ambient on burnin' >/dev/null
+capture before-home burn-in
+drive home 'wait 500' 'ambient off' 'ambient on lowbit' resume | tee "$out/behind-home.log"
+capture after-home low-bit
+if grep '^nodes ' "$out/after-home.log" | grep -Fq 'burn-in'; then
+  echo "The activity kept the flags of the ambient it had left" >&2
+  exit 1
+fi
+drive 'ambient off'
 capture awake 'Round row 4'
 drive 'rotary -3'
 capture reversed 'Round row 0'

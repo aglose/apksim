@@ -392,7 +392,8 @@ jobs:
           path: |
             smoke/*.log
             smoke/*/*.log
-            smoke/wear/wear*/**
+            smoke/wear/wear*/*.png
+            smoke/wear/wear*/*.log
             smoke/wear/health-services/*.log
             smoke/share/serve*-sessions/**
             smoke/share/serve*-hs_err/**
@@ -697,7 +698,8 @@ jobs:
             smoke/network/*.log
             smoke/snapshots/*/report.html
             smoke/snapshots/*/results.json
-            smoke/wear*/**
+            smoke/wear*/*.png
+            smoke/wear*/*.log
             smoke/health-services/*.log
             tests/junit.xml
 
