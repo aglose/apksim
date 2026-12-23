@@ -298,7 +298,9 @@ reads the buffers decides:
   `Decoder.draw` when a view shows the Surface: the picture is converted at the view's size, with the sides swapped for 90 and 270, into
   one kept Bitmap (`unturned`), and that is drawn turned into the pooled one, which the view still blits 1:1. Turning as the
   view draws would need no copy, but the raster thread then samples every pixel. Media3 leaves the turn to the decoder (it only swaps the
-  size it reports), so its views, a `TextureView` or `SurfaceView` of the app's own and Flutter's platform views need nothing else.
+  size it reports), so its views and a `TextureView` or `SurfaceView` of the app's own need nothing else. Flutter's video_player in a
+  platform view gives ExoPlayer a SurfaceView's Surface, the same way, but was not run: it reads `SurfaceHolder.getSurface()` while the
+  view is being attached, and ends the app where that is still null (`ShadowSimSurfaceView`).
 - *MediaSync* hands each buffer on with its transform (MediaSync.cpp's `renderOneBufferItem_l`): turned when its output is a view's.
 - *An encoder's input Surface* takes the buffers as decoded: GraphicBufferSource.cpp never reads the transform. Here too, and the app
   says how to turn the new movie (`setOrientationHint`).
@@ -309,7 +311,8 @@ reads the buffers decides:
 A value that is no multiple of 90 is no turn, and -90 is 270, as there. Cost, a 1080x1920 clip at 60 a second through ExoPlayer in an 822x1461 view on a
 busy M-series Mac: 5.2 ms a picture on the player's thread with a rotation of 90 against 1.6 ms for the same clip coded upright, none dropped; no difference on the raster thread.
 `MediaCodecsTest` checks all of it by pixels (a TextureView for each angle, MediaSync, an encoder's Surface), and `TurnedVideoActivity` of
-`replaced-class-fixture` a SurfaceView, which has a surface only in a running instance. `VideoView` still has no picture (MediaPlayer).
+`replaced-class-fixture` a SurfaceView, which has a surface only in a running instance. `VideoView`
+has no picture to turn (MediaPlayer draws none).
 Control commands: `video` (decoded/drawn counts, surfaces, `codecsConfigured` (all video codecs so far), each view's own `pictures=N` and `no codec attached` until a codec (configured with it or moved to it) or a publisher reaches it; MediaCodec counters with decode/draw ms, the video decoders
 MediaCodecList lists (`listed`), and each live
 codec's output: a view size, or `untracked` when the player moved it to its own placeholder surface, i.e. it has no
