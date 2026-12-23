@@ -2323,10 +2323,7 @@ public class Host {
         dispatchTouch(e, now, missed);
         if (e.type() == SimWindow.UP) {
           View focused = focusOf(keyTarget(rootViews()));
-          if (noTextEditor(focused) && LateTrees.drawsItsOwn(focused)) {
-            keyUnanswered = focusUnsettled = true;
-            textUnanswered = false;
-          }
+          if (noTextEditor(focused) && LateTrees.drawsItsOwn(focused)) keyUnanswered = focusUnsettled = true;
           if (gridHz() < 120) postInputFrames = 4;
           if (Boolean.getBoolean("apksim.fastTransitions")) fastTransitionMs = 220;
         }

@@ -470,6 +470,7 @@ A replay types each character at its recorded time, and commits a run whole as i
 The other way round, a key that types nothing (an arrow, Home, a shortcut) waits those 100 ms after a character or Enter in a view that answers late (`textUnanswered`):
 Dart moved the caret in the text it had, without the letter the engine was still asking about, and that text replaced the engine's. `type ab`, `key ENTER`, `key DPAD_UP` lost the
 line break in 12 of 21 runs in a container with 0.7 to 1.5 CPUs, and CI once lost an "é". Keys that type do not wait for each other, and a tap right after letters lost none in 21 runs.
+A key pressed in the Mac window does not wait (nobody types that fast, and a game's arrows after its letters may not).
 *Not covered*: an app that takes longer than 100 ms to answer a key or to move the focus.
 Who the control channel lets in (`Control.admit`, 2026-11-19): a connection whose first line is an HTTP request
 line is closed unanswered, always: a page in the user's browser can POST to a loopback port, and the lines of its body
