@@ -116,7 +116,40 @@ print(f"{len(cases)} tests, the hang killed and reported: {failed}")
 EOF
 }
 
+# A name of -e class that matches no test is one failed test beside the known ones, in one process (Instrument.run) and in
+# test workers (TestWorker).
+unmatched_names() {
+  local workers status report
+  for workers in "" "--workers 1"; do
+    status=0
+    report=tests/junit-unmatched.xml
+    if [[ -n "$workers" ]]; then report=tests/junit-unmatched-worker.xml; fi
+    rm -f "$report"
+    # shellcheck disable=SC2086  # (no option, or two words)
+    python3 scripts/instrument.py --apksim "$INST" app.apk test.apk $workers \
+      --xml "$report" -e class dev.apksim.composeapp.JavaxXmlTest,no.such.Test || status=$?
+    test "$status" = 1
+  done
+  python3 - tests/junit-unmatched.xml tests/junit-unmatched-worker.xml <<'EOF'
+import sys, xml.etree.ElementTree as ET
+
+def known(path):
+    cases = list(ET.parse(path).iter("testcase"))
+    failed = [c.get("classname") for c in cases if c.find("failure") is not None]
+    assert failed == ["no.such.Test"] and len(cases) > 1, f"{path}: {len(cases)} tests, failed: {failed}"
+    passed = [c for c in cases if c.find("failure") is None]
+    assert all(c.get("classname") == "dev.apksim.composeapp.JavaxXmlTest" and
+               c.find("error") is None and c.find("skipped") is None for c in passed), path
+    return sorted(c.get("name") for c in passed)
+
+direct, worker = map(known, sys.argv[1:])
+assert direct == worker, (direct, worker)
+print(f"{len(direct)} known tests and one unknown name in both runs")
+EOF
+}
+
 modes_runner() {
+  unmatched_names
   # -e annotation and notAnnotation, in the one process and in test workers (which filter for themselves): of
   # IgnoredTest's three tests, the @Ignore'd one is left out.
   local mode

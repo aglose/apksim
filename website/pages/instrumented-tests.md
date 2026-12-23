@@ -108,7 +108,7 @@ An Espresso test in `src/androidTest` runs here from the APKs Gradle already bui
       app/build/outputs/apk/debug/app-debug.apk
     ```
 
-    `-e class` also takes `Class#method` for one test and a comma-separated list. The [quick start](#quick-start) has the whole-APK run and the CI runner.
+    `-e class` also takes `Class#method` for one test and a comma-separated list. A name that matches no test fails the run and is listed as a failure, so a typo does not pass unnoticed. The [quick start](#quick-start) has the whole-APK run and the CI runner.
 
 3. Read the result. Like `am instrument -w -r`, the run prints `INSTRUMENTATION_STATUS` blocks for each test's start and end, and exits 1 on any failure. A call to `Instrumentation.sendStatus` prints its own block with the bundle's keys and values and an `INSTRUMENTATION_STATUS_CODE` line. Use `--instrument` directly to collect these measurements. For JUnit XML, `scripts/instrument.py` with `--xml` requests just the runner's results (app APK first there). To watch the test, add [`--window`](#watching-a-run).
 

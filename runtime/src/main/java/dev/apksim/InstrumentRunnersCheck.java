@@ -32,7 +32,8 @@ import org.junit.runners.Parameterized;
  * without {@code @RunWith} still select {@link SimRunner}. And that no runner is left outside a test environment
  * (issue 1206): JUnit's plain ones become a SimRunner, also in a suite, any other gets a {@link SimForeignRunner}, which
  * filters as its own runner does. And that {@code -e annotation} and {@code notAnnotation} keep the tests
- * AndroidJUnitRunner would (issue 1308). Exits 1 on any failure.
+ * AndroidJUnitRunner would (issue 1308), and which names of -e class are reported for matching no test (issue 1309), in
+ * a run and in a listing. Exits 1 on any failure.
  */
 public final class InstrumentRunnersCheck {
   private InstrumentRunnersCheck() {}
@@ -69,7 +70,7 @@ public final class InstrumentRunnersCheck {
     ByteArrayOutputStream bytes = new ByteArrayOutputStream();
     PrintStream ps = new PrintStream(bytes, true, StandardCharsets.UTF_8);
     Instrument.RawListener raw = new Instrument.RawListener(ps, "androidx.test.runner.AndroidJUnitRunner");
-    Instrument.list(description, raw, includeIgnored);
+    Instrument.list(description, List.of(), raw, includeIgnored);
     raw.finish(new Result(), 0);
     return bytes.toString(StandardCharsets.UTF_8);
   }
@@ -329,11 +330,17 @@ public final class InstrumentRunnersCheck {
     public void wouldPass() {}
   }
 
-  /** The tests {@link Instrument#select} leaves of [classes] for these arguments (listed: a SimRunner needs Android). */
+  /** What a run of [classes] with these arguments reports: the names that match nothing, and the tests that
+   *  {@link Instrument#select} leaves (listed: a SimRunner needs Android). */
   private static void checkSelected(List<Class<?>> classes, Map<String, String> args, String want) throws Exception {
-    Request request = Instrument.select(Instrument.runners(classes), args);
-    String got = request == null ? "" : leafNames(request.getRunner().getDescription(), new ArrayList<>()).stream()
-        .sorted().collect(Collectors.joining(" "));
+    List<Runner> runners = Instrument.runners(classes);
+    List<Instrument.Unmatched> unmatched = args.get("class") == null ? List.of()
+        : Instrument.unmatched(args, Instrument.found(runners, new ArrayList<>()), c -> false);
+    Request request = Instrument.select(runners, args, !unmatched.isEmpty());
+    List<String> names = new ArrayList<>();
+    for (Instrument.Unmatched u : unmatched) names.add("missing:" + leafNames(u.description, new ArrayList<>()).get(0));
+    if (request != null) leafNames(request.getRunner().getDescription(), names);
+    String got = names.stream().sorted().collect(Collectors.joining(" "));
     check(got.equals(want), "-e " + args + " on " + classes.stream().map(Class::getSimpleName).toList() + ": " + got);
   }
 
@@ -374,15 +381,25 @@ public final class InstrumentRunnersCheck {
     checkSelected(List.of(), Map.of("notAnnotation", slow), "");
   }
 
-  /** An -e class that matches nothing still fails beside -e annotation; one that matches leaves no test, and no error. */
+  /** A -e class name that matches nothing fails beside any filter, by itself; JUnit's error is for what notClass empties. */
   private static void checkUnmatchedSelection() throws Exception {
     String slow = Slow.class.getName();
     String plain = PlainNonIgnoredClassTest.class.getName();
-    String none = "Filter#initializationError";  // (JUnit's "No tests found matching ...")
+    List<Class<?>> one = List.of(PlainNonIgnoredClassTest.class);
+    String typo = "missing:Typo#initializationError";
     // (no class of that name is found, so there is no runner for it)
-    checkSelected(List.of(), Map.of("class", "no.such.Typo", "annotation", slow), none);
-    checkSelected(List.of(PlainNonIgnoredClassTest.class), Map.of("class", plain + "#typo", "annotation", slow), none);
-    checkSelected(List.of(PlainNonIgnoredClassTest.class), Map.of("class", plain, "annotation", slow), "");
+    checkSelected(List.of(), Map.of("class", "no.such.Typo"), typo);
+    checkSelected(List.of(), Map.of("class", "no.such.Typo", "annotation", slow), typo);
+    checkSelected(one, Map.of("class", plain + "#typo", "annotation", slow), "missing:PlainNonIgnoredClassTest#typo");
+    checkSelected(one, Map.of("class", plain + ",no.such.Typo"), "PlainNonIgnoredClassTest#passes " + typo);
+    // A test that an annotation, notClass or an empty shard leaves out is not missing.
+    checkSelected(one, Map.of("class", plain, "annotation", slow), "");
+    checkSelected(one, Map.of("class", plain + ",no.such.Typo", "annotation", slow), typo);
+    checkSelected(one, Map.of("class", plain, "notClass", plain), "Filter#initializationError");  // (JUnit's "No tests found matching ...")
+    checkSelected(one, Map.of("class", plain + ",no.such.Typo", "notClass", plain), typo);
+    checkSelected(List.of(SlowBrokenTest.class), Map.of("class", SlowBrokenTest.class.getName() + "#wouldPass,no.such.Typo"),
+        "SlowBrokenTest#initializationError " + typo);
+    checkSelected(List.of(DelegatingTest.class), Map.of("class", DelegatingTest.class.getName() + "#canFail"), "missing:DelegatingTest#canFail");
   }
 
   private static void checkUnsupportedSelectors() {
@@ -403,6 +420,72 @@ public final class InstrumentRunnersCheck {
     }
     long lines = said.lines().count();
     check(filter == null && lines == 6, "no filter, and no line for another argument (got " + lines + ")");
+  }
+
+  private static void checkUnmatched() throws Exception {
+    List<Description> tests = List.of(Description.createTestDescription("p.A", "one"),
+        Description.createTestDescription("p.A", "bar[A]"),
+        Description.createTestDescription("p.A", "test[0: x, y]"));
+    for (String known : new String[] {null, "p.A", "p.A#one", "p.A#bar", "p.A#bar[A]", "p.A#test[0: x\\, y]", " p.A , ,p.A#one,"}) {
+      List<String> got = Instrument.unmatched(known, tests);
+      check(got.isEmpty(), "-e class " + known + ": nothing unmatched (got " + got + ")");
+    }
+    List<String> got = Instrument.unmatched("p.B,p.A,p.A#two,p.A#bar[B],p.B", tests);
+    check(got.equals(List.of("p.B", "p.A#two", "p.A#bar[B]")), "unmatched names, in order and once each (got " + got + ")");
+
+    Instrument.Unmatched missing = new Instrument.Unmatched("p.A#two");
+    Result[] holder = new Result[1];
+    String out = runWithRaw(missing, holder);
+    check(holder[0].getFailureCount() == 1 && statusCount(out, -2) == 1 && out.contains("class=p.A\n")
+        && out.contains("test=two\n") && out.contains("No test matches -e class p.A#two"), "a run of it: one failed test");
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    Instrument.RawListener raw = new Instrument.RawListener(new PrintStream(bytes, true, StandardCharsets.UTF_8), "a.Runner");
+    Instrument.list(Description.createSuiteDescription("listing"), List.of(new Instrument.Unmatched("p.B")), raw, false);
+    out = bytes.toString(StandardCharsets.UTF_8);
+    check(statusCount(out, -2) == 1 && statusCount(out, 0) == 0 && out.contains("numtests=1\n") && out.contains("class=p.B\n"),
+        "a listing of it alone: one failed test and no other");
+
+    // What Instrument.run makes of them: a class of a package left out is not missing, and only unmatched names remain
+    // when the filter keeps nothing.
+    Map<String, String> args = Map.of("class", "p.A,q.Out,q.None", "notPackage", "q");
+    List<String> names = Instrument.unmatched(args, tests, "q.Out"::equals).stream()
+        .map(u -> u.description.getClassName()).collect(Collectors.toList());
+    check(names.equals(List.of("q.None")), "a test class outside notPackage is not missing (got " + names + ")");
+    List<Class<?>> own = List.of(OwnRunnerClassTest.class);
+    String passes = OwnRunnerClassTest.class.getName() + "#passes";
+    check(Instrument.select(Instrument.runners(own), Map.of("class", "p.Nope"), true) == null,
+        "nothing kept beside unmatched names: they are the run");
+    check(Instrument.select(Instrument.runners(own), Map.of("class", passes + ",p.Nope"), true) != null,
+        "a test kept: it runs beside them");
+
+    // A class with an error of its own lists no methods: naming one of them keeps that error.
+    String broken = TwoConstructorsTest.class.getName();
+    List<Runner> error = Instrument.runners(List.of(TwoConstructorsTest.class));
+    List<String> gone = Instrument.unmatched(broken + "#method", Instrument.found(error, new ArrayList<>()));
+    check(gone.isEmpty(), "a method of a class with an initializationError: not unmatched (got " + gone + ")");
+    Request kept = Instrument.select(error, Map.of("class", broken + "#method,p.Nope"), true);
+    Result[] failedRun = new Result[1];
+    String said = kept == null ? "" : runWithRaw(kept.getRunner(), failedRun);
+    check(said.contains("test=initializationError\n"), "and its own error still runs beside unmatched names");
+
+    // An @Ignore'd class is one test without a method: naming one of its methods is that class's skip, not a miss.
+    String skipped = IgnoredPlainClassTest.class.getName() + "#wouldFail";
+    Runner ignored = Instrument.runners(List.of(IgnoredPlainClassTest.class)).get(0);
+    gone = Instrument.unmatched(skipped, Instrument.leaves(ignored.getDescription(), new ArrayList<>()));
+    check(gone.isEmpty(), "a method of an @Ignore'd class: not unmatched (got " + gone + ")");
+    List<Runner> pair = Instrument.runners(List.of(PlainNonIgnoredClassTest.class, IgnoredPlainClassTest.class));
+    Request selected = Instrument.select(pair, Map.of("class", PlainNonIgnoredClassTest.class.getName() + "," + skipped), false);
+    List<Description> left = Instrument.leaves(selected.getRunner().getDescription(), new ArrayList<>());
+    check(left.size() == 2 && left.stream().anyMatch(d -> d.getClassName().equals(IgnoredPlainClassTest.class.getName())),
+        "and the filter keeps the class's skip (got " + left + ")");
+    Filter dropped = Instrument.methodFilter(skipped, IgnoredPlainClassTest.class.getName());
+    check(!dropped.shouldRun(ignored.getDescription()), "which notClass still drops");
+
+    // Any other test without a method (a suite of no classes) has no skip to report.
+    Description empty = Description.createSuiteDescription(PlainNonIgnoredClassTest.class);
+    String typo = PlainNonIgnoredClassTest.class.getName() + "#typo";
+    check(Instrument.unmatched(typo, List.of(empty)).equals(List.of(typo)), "a method of an empty suite is unmatched");
+    check(!Instrument.methodFilter(typo, null).shouldRun(empty), "and does not select it");
   }
 
   private static void checkIgnoredRunner(Class<?> cls, String label) throws Exception {
@@ -442,7 +525,7 @@ public final class InstrumentRunnersCheck {
     ps.print("partial-line");
     raw.ahead("");
     ps.print("partial-line");
-    Instrument.list(Description.createTestDescription("p.C", "m"), raw, false);
+    Instrument.list(Description.createTestDescription("p.C", "m"), List.of(), raw, false);
     String lines = bytes.toString(StandardCharsets.UTF_8);
     check(lines.contains("partial-line\nINSTRUMENTATION_APKSIM_AHEAD: p.C\tm\n")
         && lines.contains("partial-line\nINSTRUMENTATION_APKSIM_AHEAD:\n")
@@ -474,6 +557,9 @@ public final class InstrumentRunnersCheck {
 
     System.out.println("== selection arguments that are not supported");
     checkUnsupportedSelectors();
+
+    System.out.println("== -e class names that match no test");
+    checkUnmatched();
 
     if (failed != 0) {
       System.err.println("InstrumentRunnersCheck: " + failed + " check(s) failed");

@@ -40,6 +40,7 @@ import org.w3c.dom.NodeList;
  * annotation, notAnnotation and log (list the tests without running them), and numShards/shardIndex
  * (AndroidJUnitRunner's sharding: a test runs in shard {@code abs(description.hashCode() % numShards)}, so N processes
  * given 0..N-1 run every test exactly once).
+ * A name of {@code -e class} that matches no test is one failed test of its own ({@link Unmatched}).
  */
 final class Instrument {
   /** Library code a test APK carries, never searched for tests (AndroidJUnitRunner skips most of these too). */
@@ -97,16 +98,20 @@ final class Instrument {
     // The Application the instrumentation's newApplication asks for, which every test then gets. Not when only listing
     // the tests (-e log true, as instrument.py --isolate does to find them): nothing runs, so it would be wasted.
     if (!Boolean.parseBoolean(args.get("log"))) RunnerApplication.probe(instr[0]);
-    Request request = select(runners(classes), args);
-    boolean none = request == null;
+    List<Runner> runners = runners(classes);
+    // Looked up before anything is filtered: a test that notClass, an annotation or the shard drops is still a test.
+    List<Unmatched> unmatched = args.get("class") == null ? List.of()
+        : unmatched(args, found(runners, new ArrayList<>()), c -> isTestClass(tests, c.replace('.', '/'), true));
+    Request request = select(runners, args, !unmatched.isEmpty());
+    boolean empty = request == null;
     // -e apksimOrder A#m,B#n,... (scripts/flake-hunt.py): the tests in that order, as far as JUnit runs them (a class's
     // tests together, classes in the order of their first listed test). Tests it does not name go last, as before.
     java.util.Comparator<Description> order = orderComparator(args.get("apksimOrder"));
-    if (order != null && !none) request = request.sortWith(order);
+    if (order != null && !empty) request = request.sortWith(order);
 
     PrintStream out = new PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), true, StandardCharsets.UTF_8);
     RawListener raw = new RawListener(out, instr[0]);
-    if (none) {
+    if (empty && unmatched.isEmpty()) {
       // A run, or a listing, of no tests (a shard can be empty: more shards than tests), not JUnit's "No tests found"
       // (and not an empty suite either, whose childless description JUnit counts as one test).
       Prepare.await();
@@ -118,33 +123,40 @@ final class Instrument {
       // apksimListIgnored true" (instrument.py --isolate), a test @Ignore'd on its method or class is reported ignored
       // instead, as running it would: such a test needs no process of its own (issue 205). One that skips only at run
       // time (an assumption) is still listed as passed. Off by default, as a device's runner lists none as ignored.
-      list(request.getRunner().getDescription(), raw, Boolean.parseBoolean(args.get("apksimListIgnored")));
+      Description all = empty ? Description.createSuiteDescription("listing") : request.getRunner().getDescription();
+      list(all, unmatched, raw, Boolean.parseBoolean(args.get("apksimListIgnored")));
       Prepare.await();  // (a caller that takes the listing's end for the process's would start tests on half-filled caches)
       raw.finish(new Result(), 0);
-      return 0;
+      return unmatched.isEmpty() ? 0 : 1;
     }
-    return run(request.getRunner(), raw, out, instr[0], app, tests);
+    if (unmatched.isEmpty()) return run(request.getRunner(), raw, out, instr[0], app, tests);
+    // First, so that a crash in a later test does not lose them.
+    List<Runner> all = new ArrayList<>(unmatched);
+    if (!empty) all.add(request.getRunner());
+    return run(suite(all), raw, out, instr[0], app, tests);
   }
 
   /**
    * The run of [runners] narrowed by the {@code -e} arguments, or null where annotation, notAnnotation or the shard leave
-   * no test (a device reports "OK (0 tests)" for both). A class or notClass that leaves none fails, as JUnit does.
+   * no test (a device reports "OK (0 tests)" for both). A class or notClass that leaves none fails, as JUnit does; with
+   * [unmatched] names of -e class it is null too: their failures are then the run, without JUnit's on top.
    */
-  static Request select(List<Runner> runners, Map<String, String> args) throws Exception {
+  static Request select(List<Runner> runners, Map<String, String> args, boolean unmatched) throws Exception {
     Filter filter = methodFilter(args.get("class"), args.get("notClass"));
     // No class at all (-e package no.such) is no test, whatever else is asked: an empty Suite counts as one.
     if (runners.isEmpty() && filter == null) return null;
-    Request request = Request.runner(new org.junit.runners.Suite((Class<?>) null, runners) {});
+    Request request = Request.runner(suite(runners));
     // Nothing matched: what is left is JUnit's "No tests found" error, which no annotation filter may take out.
-    boolean unmatched = false;
+    boolean nothing = false;
     if (filter != null) {
       // Ask JUnit for the result once. A runner selected as a whole can name its leaves after another class.
       Runner selected = request.filterWith(filter).getRunner();
-      unmatched = selected instanceof org.junit.internal.runners.ErrorReportingRunner;
+      nothing = selected instanceof org.junit.internal.runners.ErrorReportingRunner;
+      if (nothing && unmatched) return null;
       request = Request.runner(selected);
     }
     Filter annotations = selectionFilter(args);
-    for (Filter f : new Filter[] {unmatched ? null : annotations,
+    for (Filter f : new Filter[] {nothing ? null : annotations,
         shardFilter(args.get("numShards"), args.get("shardIndex"))}) {
       if (f == null) continue;
       if (leaves(request.getRunner().getDescription(), new ArrayList<>()).stream().noneMatch(f::shouldRun)) return null;
@@ -153,11 +165,102 @@ final class Instrument {
     return request;
   }
 
-  /** Reports every test of [all] as passed, or [ignored] as asked and @Ignore'd, without running it. */
-  static void list(Description all, RawListener raw, boolean ignored) {
-    List<Description> tests = leaves(all, new ArrayList<>());
-    raw.expect(tests.size());
+  /**
+   * Reports every test of [all] as passed, or [ignored] as asked and @Ignore'd, without running it; the [unmatched]
+   * names of -e class first, as failed.
+   */
+  static void list(Description all, List<Unmatched> unmatched, RawListener raw, boolean ignored) {
+    // A suite without children is itself a leaf; beside unmatched names that means nothing else was selected.
+    List<Description> tests = all.getChildren().isEmpty() && !unmatched.isEmpty() ? List.of() : leaves(all, new ArrayList<>());
+    raw.expect(tests.size() + unmatched.size());
+    for (Unmatched u : unmatched) raw.unmatched(u.description, u.failure());
     for (Description d : tests) raw.listed(d, ignored && isIgnored(d));
+  }
+
+  private static Runner suite(List<Runner> runners) throws org.junit.runners.model.InitializationError {
+    return new org.junit.runners.Suite((Class<?>) null, runners) {};
+  }
+
+  /** A name of {@code -e class} that matches no test: one failed test which says so. */
+  static final class Unmatched extends Runner {
+    final Description description;
+    private final String name;
+
+    Unmatched(String name) {
+      this.name = name;
+      int hash = name.indexOf('#');
+      description = hash < 0 ? Description.createTestDescription(name, "initializationError")
+          : Description.createTestDescription(name.substring(0, hash), name.substring(hash + 1));
+    }
+
+    /** The message is what instrument.py knows these by (UNMATCHED there). No stack: nothing of the test's ran. */
+    Exception failure() {
+      Exception e = new Exception("No test matches -e class " + name);
+      e.setStackTrace(new StackTraceElement[0]);
+      return e;
+    }
+
+    @Override
+    public Description getDescription() {
+      return description;
+    }
+
+    @Override
+    public void run(org.junit.runner.notification.RunNotifier notifier) {
+      notifier.fireTestStarted(description);
+      notifier.fireTestFailure(new Failure(description, failure()));
+      notifier.fireTestFinished(description);
+    }
+  }
+
+  /**
+   * Adds to [out] what {@code -e class} can name in [runners]: their tests, and the class of a runner that filters nothing
+   * itself, which runs as a whole and may name its tests after another class.
+   */
+  static List<Description> found(List<Runner> runners, List<Description> out) {
+    for (Runner r : runners) {
+      leaves(r.getDescription(), out);
+      if (r instanceof SimForeignRunner f ? !f.filters() : !(r instanceof org.junit.runner.manipulation.Filterable)) out.add(r.getDescription());
+    }
+    return out;
+  }
+
+  /**
+   * The names of {@code -e class} that select none of [all], each said on stderr too. A test that package or notPackage
+   * leaves out is not missing: a name whose class is a test class ([isTest]) outside them is not reported.
+   */
+  static List<Unmatched> unmatched(Map<String, String> args, List<Description> all, java.util.function.Predicate<String> isTest) {
+    List<String> packages = split(args.get("package"));
+    List<String> notPackages = split(args.get("notPackage"));
+    List<Unmatched> out = new ArrayList<>();
+    for (String name : unmatched(args.get("class"), all)) {
+      String cls = name.split("#")[0];
+      if (!inPackages(cls, packages, notPackages) && isTest.test(cls)) continue;
+      System.err.println("[apksim] -e class " + name + " matches no test");
+      out.add(new Unmatched(name));
+    }
+    return out;
+  }
+
+  /** The names of -e class [only] that select none of the tests [all], in the order given, each once. */
+  static List<String> unmatched(String only, List<Description> all) {
+    List<String> out = new ArrayList<>(new java.util.LinkedHashSet<>(selectors(only)));
+    if (out.isEmpty()) return out;
+    java.util.Set<String> selecting = new java.util.HashSet<>();  // every name that would select one of them
+    // Classes that list no methods: an error of their own, or (a test without a method) @Ignore'd as a whole.
+    java.util.Set<String> unlisted = new java.util.HashSet<>();
+    for (Description d : all) {
+      selecting.addAll(namesOf(d));
+      if (isIgnored(d) && d.getMethodName() == null || "initializationError".equals(d.getMethodName())) unlisted.add(d.getClassName());
+    }
+    out.removeIf(name -> selecting.contains(name) || unlisted.contains(name.split("#")[0]));
+    return out;
+  }
+
+  /** The names of -e class and notClass that select the test [d]: its class, its method, and that without a parameter. */
+  private static List<String> namesOf(Description d) {
+    String c = d.getClassName();
+    return List.of(c, c + "#" + d.getMethodName(), c + "#" + stripParameter(d.getMethodName()));
   }
 
   /** The run under way: its raw output. */
@@ -268,8 +371,7 @@ final class Instrument {
     ClassLoader loader = ClassLoader.getSystemClassLoader();
     for (String name : names) {
       if (!onlyClasses.isEmpty() ? !onlyClasses.contains(name) : (isLibrary(name) || name.contains("$"))) continue;
-      if (!packages.isEmpty() && packages.stream().noneMatch(p -> name.startsWith(p + "."))) continue;
-      if (notPackages.stream().anyMatch(p -> name.startsWith(p + "."))) continue;
+      if (!inPackages(name, packages, notPackages)) continue;
       if (!isTestClass(tests, name.replace('.', '/'), true)) continue;
       try {
         out.add(Class.forName(name, false, loader));
@@ -302,6 +404,12 @@ final class Instrument {
     return out;
   }
 
+  /** Whether -e package and notPackage leave the class [name] in. */
+  private static boolean inPackages(String name, List<String> packages, List<String> notPackages) {
+    return (packages.isEmpty() || packages.stream().anyMatch(p -> name.startsWith(p + ".")))
+        && notPackages.stream().noneMatch(p -> name.startsWith(p + "."));
+  }
+
   private static boolean isLibrary(String name) {
     for (String p : LIBRARIES) {
       if (name.startsWith(p)) return true;
@@ -316,7 +424,7 @@ final class Instrument {
    * Client, in a KMP app's shared-module suite) initialized that framework class without the sandbox, which broke it for the
    * whole run (every test then failed with NoClassDefFoundError).
    */
-  private static boolean isTestClass(AppClasses tests, String internalName, boolean top) {
+  static boolean isTestClass(AppClasses tests, String internalName, boolean top) {
     byte[] bytes = tests.translate(internalName);
     if (bytes == null) return false;  // a library or framework superclass: no tests of the suite's own there
     org.objectweb.asm.ClassReader r = new org.objectweb.asm.ClassReader(bytes);
@@ -441,12 +549,13 @@ final class Instrument {
           if (drop.contains(c)) return false;
           return keep.contains(c) || d.getChildren().stream().anyMatch(this::shouldRun);
         }
-        String full = c + "#" + d.getMethodName();
-        String bare = c + "#" + stripParameter(d.getMethodName());
-        if (drop.contains(c) || drop.contains(full) || drop.contains(bare)) return false;
-        return keep.isEmpty() || keep.contains(c) || keep.contains(full) || keep.contains(bare)
-            // As AndroidX's method filter: a class that cannot be built still fails when one of its methods is asked for.
-            || "initializationError".equals(d.getMethodName()) && keep.stream().anyMatch(k -> k.startsWith(c + "#"));
+        List<String> names = namesOf(d);
+        if (names.stream().anyMatch(drop::contains)) return false;
+        if (keep.isEmpty() || names.stream().anyMatch(keep::contains)) return true;
+        // Naming a method of a class that lists none gives what the class has instead: the error of one that cannot be
+        // built (as AndroidX's method filter), or the skip of an @Ignore'd one, which is one test without a method.
+        return ("initializationError".equals(d.getMethodName()) || d.getMethodName() == null && isIgnored(d))
+            && keep.stream().anyMatch(k -> k.startsWith(c + "#"));
       }
 
       @Override
@@ -549,7 +658,7 @@ final class Instrument {
     return c != null && c.isAnnotationPresent(org.junit.Ignore.class);
   }
 
-  private static List<Description> leaves(Description d, List<Description> out) {
+  static List<Description> leaves(Description d, List<Description> out) {
     if (d.isTest()) {
       out.add(d);
     } else {
@@ -639,6 +748,7 @@ final class Instrument {
     private int code;
     private Failure failure;
     private String lastClass;
+    private final List<Failure> listedFailures = new ArrayList<>();  // (a listing has no Result that knows them)
     /** Tests that passed but made replay requests the recording had no answer for (docs/network.md). */
     final List<Failure> networkFailures = new ArrayList<>();
 
@@ -656,6 +766,16 @@ final class Instrument {
     void expect(int tests) {
       total = tests;
       current = 0;
+    }
+
+    /** A name of -e class that matches no test, in a listing: failed, as its run would report it. */
+    void unmatched(Description d, Exception why) {
+      current++;
+      status(d, START, classHeading(d), null);
+      Failure f = new Failure(d, why);
+      listedFailures.add(f);
+      String trace = trace(f);
+      status(d, FAILURE, "\nError in " + d.getMethodName() + "(" + d.getClassName() + "):\n" + trace, trace);
     }
 
     /** A test that is listed and not run: passed, or ignored. No bundle, movie or network bookkeeping hears of it. */
@@ -777,6 +897,7 @@ final class Instrument {
       StringBuilder s = new StringBuilder("\n\nTime: ").append(ms / 1000.0).append("\n");
       List<Failure> failures = new ArrayList<>(r.getFailures());
       failures.addAll(networkFailures);
+      failures.addAll(listedFailures);
       if (failures.isEmpty()) {
         s.append("\nOK (").append(r.getRunCount()).append(" test").append(r.getRunCount() == 1 ? "" : "s").append(")\n");
       } else {

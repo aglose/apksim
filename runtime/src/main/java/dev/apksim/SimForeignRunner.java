@@ -58,6 +58,11 @@ final class SimForeignRunner extends Runner implements Filterable, Sortable {
     return own.testCount();
   }
 
+  /** Whether the runner drops tests when asked; one that does not runs as a whole. */
+  boolean filters() {
+    return own instanceof org.junit.runner.manipulation.Filterable;
+  }
+
   @Override
   public void filter(Filter filter) throws NoTestsRemainException {
     filter.apply(own);

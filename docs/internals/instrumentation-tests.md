@@ -74,12 +74,20 @@ class no runner can be made for, by its tests, as androidx's `AbstractFilter` do
 `notAnnotation` or a shard that exclude it take its `initializationError` with it. A `class` that names one of
 its methods (`Class#method`) keeps that error, as androidx's method filter does, so the class still
 fails (`--isolate` and balanced shards leave it out of their listing, as for `-e class` of the whole class). A
-`class`/`notClass` that itself leaves nothing fails with JUnit's "No tests found", with or without an annotation filter.
+`notClass` that leaves nothing of what `class` names fails with JUnit's "No tests found", with or without an annotation filter.
 `instrument.py` then exits 1 and says `no test matches` with the arguments: under `--isolate` its listing drops that
 entry and does not take it for a left-out class error, and under `--workers` the listing is empty (with `--shards` as
 well, an empty listing passes, as an empty shard does). `size`, `filter`, `tests_regex`, `testFile`, `notTestFile` and `runnerBuilder`
 are not supported and are named on stderr as filtering nothing; the built-in `@Suppress`, `@SdkSuppress` and
 `@RequiresDevice` filters are not done; `--device tablet` is 2560x1600 at density 2, the emulator's Nexus 10.
+A name of `-e class` that matches no test is
+one failed test saying so, first in the run or the listing (`Instrument.Unmatched`), and `instrument.py` fails it once in
+every mode (`listed_tests`, `unmatched_once`); a test that `notClass`, a shard, `package` or `notPackage` leaves out is
+not missing, nor is one that `annotation` or `notAnnotation` drops, the class of a runner that cannot filter (its tests
+may be named after another class), or a method of a class that has only its `initializationError`. Under `--suites` each suite leaves the
+names it did not match to the run of them all (`left_to_suites`, `suites.nowhere`), which fails those no suite matched and counts each
+once in the merged XML; a suite that matched none of its names fails too. A name `instrument.py` made for a unit or a rerun is never left to them. An `@Ignore`d class is one
+test without a method, so `Class#method` of it, whatever the method, reports that skip.
 Each test gets a fresh Application and data folder (the app's persistent data is not used; the classes of a
 `SimForeignRunner`, below, get one per class), but app statics carry over within a process. `scripts/instrument.py APP TEST [--isolate] [-j N|auto] [--shards N|auto [--timings XML] [--shard I]]
 [--xml FILE] [--record-deps FILE | --affected-by FILE --changed PATH...|--diff REV] [--test-timeout SEC]
@@ -723,7 +731,7 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   over. They do get the run's arguments (`getArguments()`, issue 1311), except a `@RunWith(Suite.class)`'s own and
   `@BeforeParam` before the first test's environment. `getInstrumentation()` still throws there before the first
   environment. The first class of a process whose runner has an onCreate of its own is the exception: its fixtures run in the
-  first test's environment ("Instrumentation tests" above), so that test, and only that one, finds what they stored. `-e class` with a suite's name selects none of its classes' tests, and JUnit 3 classes are found only
+  first test's environment ("Instrumentation tests" above), so that test, and only that one, finds what they stored. `-e class` with a suite's name selects none of its classes' tests (the name matches no test), and JUnit 3 classes are found only
   through a suite.
 - JUnit's `@RunWith(Parameterized)` runs inside the test environment, each parameter set as a SimRunner child
   (`SimParameterized`), so a constructor can read the instrumentation's arguments. `@Parameters` is called once;
