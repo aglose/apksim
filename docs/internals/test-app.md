@@ -65,7 +65,8 @@ frame callback that posts itself again for as long as it lives, as performance S
   `scripts/webrtc-check.py`, whose `--url` wants the same pattern from the server).
   `webrtc://loopback?rotation=90&mirror=true` sends the frames with a rotation and shows them in libwebrtc's `SurfaceViewRenderer`;
   `webrtc://views?rotation=90&mirror=true&flip=true` (`ViewsActivity`) shows one still picture through every way to a renderer: a
-  SurfaceTexture, a Surface, a SurfaceViewRenderer, a FrameListener, an encoder's Surface (with `--gles on`), and a view the app turns itself.
+  SurfaceTexture, a Surface, a SurfaceViewRenderer, a FrameListener, an encoder's Surface (with `--gles on`), an ImageReader, a view the app
+  turns itself, and, counted and not shown, a SurfaceTexture the app reads itself.
 
 The `minified` build type (`:app:assembleMinified`, `app/minified-rules.pro`) is the release build through R8 with the
 debug signing key: the only build here whose Compose classes are renamed (`scripts/ui-inspect-check.py --minified`).

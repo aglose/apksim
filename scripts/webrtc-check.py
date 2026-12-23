@@ -130,9 +130,13 @@ def views(rotation, mirror, flip):
     query = f"rotation={rotation}&mirror={str(mirror).lower()}&flip={str(flip).lower()}"
     cmd("open webrtc://views?" + query)
     deadline = time.time() + 20
+    first = None
     while True:
         time.sleep(0.5)
-        encoder = "no encoder Surface" not in cmd("nodes")
+        nodes = cmd("nodes")
+        encoder = "no encoder Surface" not in nodes
+        frames = int((re.findall(r"texture frames=(\d+)", nodes) or [0])[-1])
+        first = frames if first is None else first
         cmd(f"shot {args.shots[0]}/webrtc-views.png")
         w, h, px = png(os.path.join(args.shots[1], "webrtc-views.png"))
         half, side = w // 2, min(w // 4, h // 5)
@@ -149,6 +153,7 @@ def views(rotation, mirror, flip):
             if "encoder" in name and not encoder: continue
             found = wrong(px, box, rotation, *how)
             if found: bad[name] = found
+        if frames <= first: bad["a SurfaceTexture the app reads"] = f"no new frame with its time after {frames}"
         if not bad: break
         if time.time() > deadline:
             fail(f"webrtc://views?{query}: " + "; ".join(f"{k}: {v}" for k, v in bad.items()) + f"; {cmd('video')}")

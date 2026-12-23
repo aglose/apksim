@@ -15,6 +15,7 @@ import android.media.MediaFormat;
 import android.media.MediaMetadataRetriever;
 import android.media.MediaMuxer;
 import android.net.Uri;
+import android.opengl.GLES20;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -29,6 +30,8 @@ import android.widget.TextView;
 import java.io.File;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -61,8 +64,13 @@ public final class ViewsActivity extends Activity {
   private final ScheduledExecutorService camera = Executors.newSingleThreadScheduledExecutor();
   private final JavaI420Buffer picture = picture();
   private EglBase egl;
-  private EglRenderer stretched, cut, plain, forReader;
+  private EglRenderer stretched, cut, plain, forReader, forTexture;
   private ImageReader reader;
+  private SurfaceTexture texture;
+  private EglBase reading;
+  private final Set<Long> sent = ConcurrentHashMap.newKeySet();
+  private int textureFrames;
+  private String asked = "";
   private SurfaceViewRenderer stock;
   private TextureView turnedByApp;
   private ImageView heard, encoded, read;
@@ -83,6 +91,22 @@ public final class ViewsActivity extends Activity {
     reader = ImageReader.newInstance(400, 480, PixelFormat.RGBA_8888, 3);
     reader.setOnImageAvailableListener(this::show, new Handler(Looper.getMainLooper()));
     forReader.createEglSurface(reader.getSurface());
+    // One no view shows, which the app reads on this thread, in a context of its own. Told is how many frames came with their time.
+    reading = EglBase.create();
+    reading.createDummyPbufferSurface();
+    reading.makeCurrent();
+    int[] name = new int[1];
+    GLES20.glGenTextures(1, name, 0);
+    texture = new SurfaceTexture(name[0]);
+    texture.setDefaultBufferSize(320, 240);
+    texture.setOnFrameAvailableListener(t -> {
+      t.updateTexImage();
+      if (sent.remove(t.getTimestamp())) textureFrames++;
+      tell();
+    }, new Handler(Looper.getMainLooper()));
+    forTexture = new EglRenderer("texture");
+    forTexture.init(egl.getEglBaseContext(), EglBase.CONFIG_PLAIN, new GlRectDrawer(), true);
+    forTexture.createEglSurface(texture);
     stock = new SurfaceViewRenderer(this);
     stock.init(egl.getEglBaseContext(), null);
     TextureView shaped = view(cut, false);
@@ -146,8 +170,10 @@ public final class ViewsActivity extends Activity {
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
     }
-    for (EglRenderer r : new EglRenderer[] {stretched, cut, plain, forReader}) r.release();
+    for (EglRenderer r : new EglRenderer[] {stretched, cut, plain, forReader, forTexture}) r.release();
     reader.close();
+    texture.release();
+    reading.release();
     stock.release();
     egl.release();
     picture.release();
@@ -168,7 +194,8 @@ public final class ViewsActivity extends Activity {
     rotation = degrees;
     encoded.setImageBitmap(null);
     boolean surfaces = encodesSurfaces();  // not on apksim without --gles on
-    status.setText("views rotation=" + degrees + " mirror=" + mirror + " flip=" + flip + (surfaces ? "" : " no encoder Surface"));
+    asked = "views rotation=" + degrees + " mirror=" + mirror + " flip=" + flip + (surfaces ? "" : " no encoder Surface");
+    tell();
     if (!surfaces) return;
     camera.execute(() -> {
       Bitmap b;
@@ -180,6 +207,10 @@ public final class ViewsActivity extends Activity {
       }
       runOnUiThread(() -> encoded.setImageBitmap(b));
     });
+  }
+
+  private void tell() {
+    status.setText(asked + " texture frames=" + textureFrames);
   }
 
   private void show(ImageReader from) {
@@ -259,6 +290,9 @@ public final class ViewsActivity extends Activity {
     stretched.addFrameListener((Bitmap b) -> runOnUiThread(() -> heard.setImageBitmap(b)), 0.5f);
     draw(rotation, System.nanoTime(), stretched, stock, cut, forReader);
     draw(0, System.nanoTime(), plain);
+    long time = System.nanoTime();
+    sent.add(time);
+    draw(rotation, time, forTexture);
   }
 
   private static boolean encodesSurfaces() {

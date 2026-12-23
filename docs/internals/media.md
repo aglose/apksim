@@ -299,8 +299,7 @@ reads the buffers decides:
   one kept Bitmap (`unturned`), and that is drawn turned into the pooled one, which the view still blits 1:1. Turning as the
   view draws would need no copy, but the raster thread then samples every pixel. Media3 leaves the turn to the decoder (it only swaps the
   size it reports), so its views and a `TextureView` or `SurfaceView` of the app's own need nothing else. Flutter's video_player in a
-  platform view gives ExoPlayer a SurfaceView's Surface, the same way, but was not run: it reads `SurfaceHolder.getSurface()` while the
-  view is being attached, and ends the app where that is still null (`ShadowSimSurfaceView`).
+  platform view gives ExoPlayer a SurfaceView's Surface, the same way, but was not run.
 - *MediaSync* hands each buffer on with its transform (MediaSync.cpp's `renderOneBufferItem_l`): turned when its output is a view's.
 - *An encoder's input Surface* takes the buffers as decoded: GraphicBufferSource.cpp never reads the transform. Here too, and the app
   says how to turn the new movie (`setOrientationHint`).
@@ -327,11 +326,11 @@ the sides swapped for 90 and 270; a turn or a mirroring is one more draw through
 that needs neither costs what it did.
 An app that turns or mirrors its view itself has frames without the rotation, or would be turned twice on a device too; a stream
 without a rotation in a view with no layout ratio is drawn as before. `scripts/webrtc-check.py` checks all of it by pixels on the
-`webrtc` module's `webrtc://views`, that case and an ImageReader's image too, and a stream sent with a rotation in a `SurfaceViewRenderer`.
+`webrtc` module's `webrtc://views`, that case and an ImageReader's image too, and that a SurfaceTexture the app reads itself gets each frame with its time, and a stream sent with a rotation in a `SurfaceViewRenderer`.
 Not done: flutter_webrtc itself was not run on this (its app needs a second peer); the local camera's frames, held in a GL texture (`TextureBuffer`): with
 `--camera fake` a `Camera2Capturer` starts, but its `SurfaceTextureHelper` hears of no frame, and with `--gles on` `SurfaceTextureHelper.create`
 gives null (`generateTexture: GLES20 error: 1280`, an invalid enum: probably the external texture; both tried once, by hand). Once such frames do arrive, their `toI420` needs a real EGL
-(flutter_webrtc's camera was flat green without one, on another branch); an app's own `GlDrawer`; `setFpsReduction` and `pauseVideo`; `clearImage`'s colour on a view. In a test
+(flutter_webrtc's camera was flat green without one, on another branch); an app's own `GlDrawer`; `setFpsReduction` and `pauseVideo`; `clearImage`'s colour on a view, and `clearImage` on an encoder's Surface (no picture, where a device's gets one). In a test
 run (`--instrument`) a SurfaceView has no surface, so a `SurfaceViewRenderer` shows nothing there.
 Control commands: `video` (decoded/drawn counts, surfaces, `codecsConfigured` (all video codecs so far), each view's own `pictures=N` and `no codec attached` until a codec (configured with it or moved to it) or a publisher reaches it; MediaCodec counters with decode/draw ms, the video decoders
 MediaCodecList lists (`listed`), and each live
