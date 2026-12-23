@@ -387,6 +387,30 @@ public final class WearableInstrumentTest {
         assertEquals(42, received[0]);
         assertArrayEquals(Arrays.copyOfRange(content, 1000, 151_000), Arrays.copyOfRange(received, 1, received.length));
 
+        // The end of the input waits for an app that takes it late.
+        ChannelClient.Channel late = await(channels.openChannel("local-1", "/file"));
+        ChannelEvents lates = new ChannelEvents();
+        await(channels.registerChannelCallback(late, lates));
+        await(channels.sendFile(late, from));
+        lates.await("output 0 0");
+        for (long end = System.nanoTime() + 1_500_000_000L; System.nanoTime() < end; ) Waits.pause();
+        lates.await();
+        await(channels.receiveFile(late, Uri.fromFile(to), false));
+        lates.await("input 0 0");
+        assertArrayEquals(content, Files.readAllBytes(to.toPath()));
+
+        // A file that cannot be written is not a normal end, though all of it came.
+        File noRoom = new File("/dev/full");
+        if (noRoom.exists()) {  // a Mac has none
+            ChannelClient.Channel full = await(channels.openChannel("local-1", "/file"));
+            ChannelEvents fulls = new ChannelEvents();
+            await(channels.registerChannelCallback(full, fulls));
+            await(channels.sendFile(full, from));
+            fulls.await("output 0 0");
+            await(channels.receiveFile(full, Uri.fromFile(noRoom), false));
+            fulls.await("input 3 8", "closed 3 8");
+        }
+
         // Closed as soon as it is sent: the file is there when the input is said to have ended normally.
         ChannelClient.Channel whole = await(channels.openChannel("local-1", "/file"));
         ChannelEvents wholes = new ChannelEvents();

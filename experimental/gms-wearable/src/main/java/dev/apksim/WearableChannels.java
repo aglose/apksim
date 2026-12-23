@@ -59,7 +59,7 @@ final class WearableChannels {
   private static final int STATUS_ERROR = 13;
 
   private static final int CHUNK_BYTES = 64 * 1024;
-  /** How long an app that has not taken a finished input is given before it is told of the end (a guess). */
+  /** How long an app that has not read a finished input is given before it is told that the channel closed (a guess). */
   private static final long UNREAD_MS = 1000;
 
   /** Why a stream or a channel ended. */
@@ -78,6 +78,8 @@ final class WearableChannels {
     /** Set before {@link #LAST} is queued. */
     volatile End inputEnd;
     boolean inputTaken;
+    /** The app has all of it, or has failed to write it. */
+    boolean inputHad;
     boolean outputTaken;
     boolean inputEndTold;
     boolean outputEndTold;
@@ -85,8 +87,8 @@ final class WearableChannels {
     /** Tells the app's output stream why it ends, and closes the pipe it writes to. */
     Consumer<End> stopOutput = end -> {};
     boolean receivingFile;
-    /** What is left to tell once the file is written. */
-    Runnable afterFile = () -> {};
+    /** What is left to tell of the close. */
+    Runnable afterInput = () -> {};
 
     Channel(String token, String peer, String path) {
       this.token = token;
@@ -133,8 +135,9 @@ final class WearableChannels {
       received.add(LAST);
     }
 
-    synchronized boolean takeInput() {
+    synchronized boolean takeInput(boolean forFile) {
       if (inputTaken) return false;
+      receivingFile = forFile;
       return inputTaken = true;
     }
 
@@ -156,26 +159,38 @@ final class WearableChannels {
 
     /** The app's input has all it will get. An app takes the normal end of a file's to mean that the file is there. */
     synchronized void inputDone() {
-      tellInputEnd(inputEnd);
+      endedWith(inputEnd);
+      tellRest();
+    }
+
+    /** The app's file could not be written, whatever the other node has sent. */
+    synchronized void inputFailed() {
+      endedWith(new End(CLOSE_LOCAL, STATUS_INTERNAL_ERROR));
+      closeHere(this, STATUS_INTERNAL_ERROR);
+      tellRest();
+    }
+
+    private void endedWith(End end) {
+      inputHad = true;
       receivingFile = false;
-      afterFile.run();
+      if (closed != null) channels.remove(token, this);  // was kept until now
+      tellInputEnd(end);
+    }
+
+    /** What the close left to tell, once. */
+    synchronized void tellRest() {
+      Runnable rest = afterInput;
+      afterInput = () -> {};
+      rest.run();
     }
 
     boolean toItself() {
       return peer.equals(pilot.nodeId());
     }
 
-    /** The other node has sent all it will. */
+    /** The other node has sent all it will. The app is told once it has taken it all, however late. */
     void receivedAll() {
       endInput(End.NORMAL);
-      synchronized (this) {
-        if (inputTaken) return;  // told once the app has it all
-      }
-      pilot.later(UNREAD_MS, () -> {
-        synchronized (this) {
-          if (!inputTaken) tellInputEnd(End.NORMAL);
-        }
-      });
     }
 
     void send(byte[] bytes) throws IOException {
@@ -198,33 +213,55 @@ final class WearableChannels {
       pilot.sendToNode(peer, "CHAN " + peer + " " + pilot.nodeId() + " " + kind + " " + token + " " + argument);
     }
 
-    /** Ends both streams. What was received stays there to read. */
-    void close(End end) {
+    /**
+     * Ends both streams, once: false if the channel was closed already. What was received stays there to read. A sender
+     * may close as soon as it has sent a file: a channel the other node ended with its input complete can still give it,
+     * and the app is told of the input's normal end only when it has it all.
+     */
+    boolean close(End end) {
       Consumer<End> stop;
+      boolean waits;
       synchronized (this) {
-        if (closed != null) return;
+        if (closed != null) return false;
         closed = end;
         stop = stopOutput;
-      }
-      channels.remove(token, this);
-      endInput(end);
-      stop.accept(end);
-      synchronized (this) {
-        Runnable tell = () -> {
-          tellInputEnd(inputEnd);  // the normal end, if the other node had sent all it would
+        waits = inputEnd == End.NORMAL && !inputHad && (receivingFile || end.reason != CLOSE_LOCAL);
+        if (!waits) channels.remove(token, this);
+        endInput(end);
+        afterInput = () -> {
           tellOutputEnd(end);
           event(EVENT_CHANNEL_CLOSED, end);
         };
-        // A sender may close as soon as it has sent the file.
-        if (receivingFile && inputEnd == End.NORMAL) afterFile = tell;
-        else tell.run();
       }
+      stop.accept(end);
+      if (waits) {
+        pilot.later(UNREAD_MS, () -> {
+          synchronized (this) {
+            if (!receivingFile) tellRest();
+          }
+        });
+      } else {
+        synchronized (this) {
+          tellInputEnd(end);
+          tellRest();
+        }
+      }
+      return true;
+    }
+
+    /** The app closes a channel the other node has closed, and so does not want the rest of its input. */
+    synchronized void discard(End end) {
+      if (inputHad || receivingFile) return;
+      inputTaken = true;
+      channels.remove(token, this);
+      tellInputEnd(end);
+      tellRest();
     }
   }
 
   private final WearablePilot pilot;
   private final AtomicInteger opened = new AtomicInteger();
-  /** The open channels by token, which is the same on both nodes. */
+  /** The open channels, and those kept for their input, by token, which is the same on both nodes. */
   private final Map<String, Channel> channels = new ConcurrentHashMap<>();
 
   WearableChannels(WearablePilot pilot) {
@@ -252,7 +289,7 @@ final class WearableChannels {
 
   void inputStream(IBinder cb, IBinder callbacks, String token) throws IOException {
     Channel channel = channels.get(token);
-    if (channel == null || !channel.takeInput()) {
+    if (channel == null || !channel.takeInput(false)) {
       pilot.callback(cb, CB_ON_GET_INPUT_STREAM, p -> writeIntField(p, 2, refusal(channel)));
       return;
     }
@@ -273,7 +310,7 @@ final class WearableChannels {
   }
 
   void outputStream(IBinder cb, IBinder callbacks, String token) throws IOException {
-    Channel channel = channels.get(token);
+    Channel channel = open(token);
     if (channel == null || !channel.takeOutput()) {
       pilot.callback(cb, CB_ON_GET_OUTPUT_STREAM, p -> writeIntField(p, 2, refusal(channel)));
       return;
@@ -297,7 +334,7 @@ final class WearableChannels {
 
   /** The task ends when the last byte is sent, as android-simulator's does. */
   void sendFile(IBinder cb, String token, ParcelFileDescriptor file, long offset, long length) {
-    Channel channel = channels.get(token);
+    Channel channel = open(token);
     if (file == null || channel == null || !channel.takeOutput()) {
       closeQuietly(file);
       pilot.callback(cb, CB_ON_SEND_FILE, p -> writeIntField(p, 2, refusal(channel)));
@@ -322,13 +359,10 @@ final class WearableChannels {
   /** The task ends at once; onInputClosed says when the file is written. */
   void receiveFile(IBinder cb, String token, ParcelFileDescriptor file) {
     Channel channel = channels.get(token);
-    if (file == null || channel == null || !channel.takeInput()) {
+    if (file == null || channel == null || !channel.takeInput(true)) {
       closeQuietly(file);
       pilot.callback(cb, CB_ON_RECEIVE_FILE, p -> writeIntField(p, 2, refusal(channel)));
       return;
-    }
-    synchronized (channel) {
-      channel.receivingFile = true;
     }
     pilot.callback(cb, CB_ON_RECEIVE_FILE, p -> writeIntField(p, 2, 0));
     start("receive-file", () -> {
@@ -336,11 +370,7 @@ final class WearableChannels {
         copyReceived(channel, out);
       } catch (IOException e) {
         System.err.println("[wearable-pilot] receiveFile on " + channel.path + " failed: " + e);
-        synchronized (channel) {
-          channel.receivingFile = false;
-        }
-        closeHere(channel, STATUS_INTERNAL_ERROR);  // not the end that would mean the file is there
-        channel.afterFile.run();
+        channel.inputFailed();
         return;
       }
       channel.inputDone();
@@ -357,7 +387,14 @@ final class WearableChannels {
 
   private void closeHere(Channel channel, int errorCode) {
     if (channel.closed == null && !channel.toItself()) channel.line("CLOSE", String.valueOf(errorCode));
-    channel.close(new End(CLOSE_LOCAL, errorCode));
+    End end = new End(CLOSE_LOCAL, errorCode);
+    if (!channel.close(end)) channel.discard(end);
+  }
+
+  /** Null for one kept only for its input. */
+  private Channel open(String token) {
+    Channel channel = channels.get(token);
+    return channel == null || channel.closed != null ? null : channel;
   }
 
   private static int refusal(Channel channel) {
@@ -437,7 +474,10 @@ final class WearableChannels {
     String token = words[4];
     if (words[3].equals("OPEN")) {
       Channel channel = new Channel(token, source, WearablePilot.untext(words[5]));
-      if (channels.putIfAbsent(token, channel) == null) channel.event(EVENT_CHANNEL_OPENED, End.NORMAL);
+      Channel before = channels.get(token);
+      if (before != null && before.closed == null) return;
+      channels.put(token, channel);  // perhaps for one kept for its input, of a run of that node's app before this one
+      channel.event(EVENT_CHANNEL_OPENED, End.NORMAL);
       return;
     }
     Channel channel = channels.get(token);

@@ -107,6 +107,19 @@ final class Commands {
         });
     }
 
+    /** Takes the stream at once and reads it later. */
+    static void readLater(ChannelClient channels, ChannelClient.Channel channel) {
+        worker.execute(() -> {
+            try {
+                InputStream in = Tasks.await(channels.getInputStream(channel));
+                Thread.sleep(2500);
+                SyncService.events.add("read " + read(in).length);
+            } catch (Exception e) {
+                SyncService.events.add("read failed " + e);
+            }
+        });
+    }
+
     static byte[] read(InputStream stream) throws Exception {
         try (InputStream in = stream) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();

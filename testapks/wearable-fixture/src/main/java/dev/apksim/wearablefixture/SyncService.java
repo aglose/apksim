@@ -1,6 +1,8 @@
 package dev.apksim.wearablefixture;
 
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
 import com.google.android.gms.wearable.CapabilityInfo;
@@ -61,13 +63,24 @@ public class SyncService extends WearableListenerService {
         return null;
     }
 
-    /** The path says what to do with a peer's channel: /echo sends back what comes, /file keeps it in a file. */
+    /** The path says what to do with a peer's channel: /echo sends back what comes, /file keeps it in a file, /late-file later
+     * on, /slow reads it late, and /drop closes it. */
     @Override
     public void onChannelOpened(ChannelClient.Channel channel) {
         note("opened " + channel.getPath() + " from " + channel.getNodeId());
         ChannelClient client = Wearable.getChannelClient(this);
         if (channel.getPath().endsWith("/echo")) Commands.echo(client, channel);
+        if (channel.getPath().endsWith("file")) file().delete();  // the client writes over what is there and keeps the rest
         if (channel.getPath().endsWith("/file")) client.receiveFile(channel, Uri.fromFile(file()), false);
+        if (channel.getPath().endsWith("/slow")) Commands.readLater(client, channel);
+        if (channel.getPath().endsWith("/drop")) {
+            new Handler(Looper.getMainLooper()).postDelayed(() -> client.close(channel, 4), 500);
+        }
+        // After the sender has closed the channel, and longer after it than apksim waits for a taker.
+        if (channel.getPath().endsWith("/late-file")) {
+            new Handler(Looper.getMainLooper())
+                    .postDelayed(() -> client.receiveFile(channel, Uri.fromFile(file()), false), 2500);
+        }
     }
 
     private File file() {
@@ -76,7 +89,7 @@ public class SyncService extends WearableListenerService {
 
     @Override
     public void onInputClosed(ChannelClient.Channel channel, int reason, int code) {
-        note("input " + reason + " " + code + (channel.getPath().endsWith("/file") ? " file " + file().length() : ""));
+        note("input " + reason + " " + code + (channel.getPath().endsWith("file") ? " file " + file().length() : ""));
     }
 
     @Override

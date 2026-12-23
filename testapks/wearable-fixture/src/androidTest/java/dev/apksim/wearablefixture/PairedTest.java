@@ -151,6 +151,29 @@ public final class PairedTest {
         assertEquals("SyncService opened /service/file from watch-1|SyncService input 0 0 file 250000|SyncService output 2 0"
                 + "|SyncService closed /service/file 2 0", withoutLifecycle(onPeer("events", "4")));
 
+        ChannelClient.Channel late = await(channels.openChannel(peer, "/service/late-file"));
+        await(channels.sendFile(late, Uri.fromFile(file)));
+        await(channels.close(late));
+        assertEquals("SyncService opened /service/late-file from watch-1|SyncService output 2 0"
+                + "|SyncService closed /service/late-file 2 0|SyncService input 0 0 file 300000",
+                withoutLifecycle(onPeer("events", "4")));
+
+        // The peer reads a stream slowly: it has not read it when it is told that the channel closed.
+        ChannelClient.Channel slow = await(channels.openChannel(peer, "/service/slow"));
+        await(channels.sendFile(slow, Uri.fromFile(file)));
+        await(channels.close(slow));
+        String events = withoutLifecycle(onPeer("events", "5"));
+        assertTrue(events, events.startsWith("SyncService opened /service/slow from watch-1|SyncService output 2 0"
+                + "|SyncService closed /service/slow 2 0|"));
+        assertTrue(events, events.contains("SyncService input 0 0") && events.contains("read 300000"));
+
+        // The peer closes a channel that this node has closed, without the input.
+        ChannelClient.Channel dropped = await(channels.openChannel(peer, "/service/drop"));
+        await(channels.sendFile(dropped, Uri.fromFile(file)));
+        await(channels.close(dropped));
+        assertEquals("SyncService opened /service/drop from watch-1|SyncService input 3 4|SyncService output 2 0"
+                + "|SyncService closed /service/drop 2 0", withoutLifecycle(onPeer("events", "4")));
+
         SyncService.events.clear();
         assertEquals("hello", onPeer("ask-echo", "/service/echo", "hello"));  // the peer opens one to this app's service
         Events.await(SyncService.events, "SyncService opened /service/echo from phone-1",

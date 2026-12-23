@@ -58,7 +58,8 @@ A message's `MessageOptions` (its priority, 18.x only) change nothing: everythin
 ## Channels
 `WearableChannels` is `ChannelClient`, with `CHAN` lines (open, data, end of data, close). The app's end of a stream is a real pipe's
 (`RemoteFds.pipe`), and a thread each way carries the bytes. A channel has one token on both nodes. The behaviour follows
-android-simulator's `ChannelPipes`; what has not been compared with a device is marked.
+android-simulator's `ChannelPipes`. None of it, neither codes nor the order of events, has been compared with a device; the points marked
+as guesses are those android-simulator does not settle either.
 - **Opening:** the peer's callbacks and `CHANNEL_EVENT` services are told, the opener is not. A channel to an unknown node is 13. One to
   this node opens, and its output is its own input.
 - **Ending:** closing the output ends the peer's input, with `onOutputClosed` here and `onInputClosed` there. Closing the channel tells of
@@ -66,11 +67,15 @@ android-simulator's `ChannelPipes`; what has not been compared with a device is 
   `ChannelIOException` with the reason: the reader's once it has read what had arrived, the writer's at its next write.
 - **Files:** `sendFile` ends when the last byte is written to the socket, `receiveFile` at once, and `onInputClosed` comes when the file is
   written. That holds when the sender closes the channel right after, so the channel's own end is then told last. A file that
-  cannot be written closes the channel with 8.
+  cannot be written ends the input with 3 and 8, also when the sender had sent it all, and so the channel if it is still open.
+- **An input taken late:** the normal end of an input is told only once the app has it all, so an app that never takes it is not told.
+  When the peer closes a channel whose input came whole, `getInputStream` or `receiveFile` still works. An app that has not taken it,
+  or not read a stream to its end, a second after the close is told of the output's and the channel's end then, and of the
+  input's when it has it (a guess).
 - A call for a channel that is not open is 8, and closing one succeeds. A second `getInputStream` or `getOutputStream` is 13 (a guess).
-- As on a device, an app that closes the channel without waiting for `onOutputClosed` can lose what it wrote last.
+- An app that closes the channel without waiting for `onOutputClosed` can lose what it wrote last.
 - **Not done:** there is no flow control: what a peer sends waits in memory until the app reads it, so a slow reader does
-  not slow the writer. The end of an input nobody has taken is told after a second (a guess).
+  not slow the writer. An input kept for an app that never takes it stays in memory until the process ends.
 
 ## Listener services
 `WearableServices` finds the app's `WearableListenerService`s for an event through its manifest's filters, binds them (the runtime's
