@@ -19,6 +19,7 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ScrollView
+import android.widget.Toast
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -132,6 +133,12 @@ class WebViewPageTest {
     }
   }
 
+  /** What the control command `settle`, which a test run has not, waits for in a page: apksim's own, so read from there. */
+  private fun settled(after: String) {
+    val waitsFor = runCatching { Class.forName("dev.apksim.Host", false, WebView::class.java.classLoader).getField("drawingElsewhere") }.getOrNull() ?: return
+    waitFor("nothing to be drawn after $after") { waitsFor.get(null) == null }
+  }
+
   // ---------------------------------------------------------------- loads
 
   @Test fun callbacksComeInOrder() {
@@ -214,6 +221,54 @@ class WebViewPageTest {
     }
   }
 
+  /** However a load ends, `settle` must not wait for it for good, and the next one must come. */
+  @Test fun aLoadThatIsStoppedOrReplacedSettles() = launch { activity ->
+    val web = web(activity.web)
+    val placeholder = { web.loadDataWithBaseURL("https://placeholder.invalid/", "<p>Loading</p>", "text/html", "utf-8", null) }
+    val endings = listOf<Pair<String, () -> Unit>>(
+      "an address without a network" to { placeholder(); web.loadUrl("https://other.invalid/") },
+      "a post" to { placeholder(); web.postUrl("https://other.invalid/", ByteArray(1)) },
+      "stopLoading()" to { placeholder(); web.stopLoading() },
+      "window.stop()" to { web.loadDataWithBaseURL("https://placeholder.invalid/", "<script>window.stop()</script><p>x</p>", "text/html", "utf-8", null) })
+    for ((what, ending) in endings) for (first in listOf(true, false)) {
+      if (!first) load(web, "<p>there</p>")
+      heard.clear()
+      onMain(ending)
+      waitFor("the end by $what") { heard.any { it.startsWith("finished") } }
+      settled("the end by $what")
+      Thread.sleep(300)
+      assertEquals("$what: $heard", 1, heard.count { it.startsWith("finished") })
+      load(web, "<p>next</p>")
+      assertEquals("\"next\"", evaluate(web, "document.body.textContent"))
+      settled("the page after $what")
+    }
+  }
+
+  @Test fun theAddressAndTitleAreTheLastPages() {
+    val web = web()
+    onMain { web.loadDataWithBaseURL(BASE, "<title>First</title>", "text/html", "utf-8", "https://example.invalid/history") }
+    waitFor("onPageFinished") { heard.contains("finished $BASE") }
+    assertEquals("https://example.invalid/history First", onMain { "${web.url} ${web.title}" })
+    evaluate(web, "location.href = 'about:blank'; 0")
+    waitFor("the page's own move") { heard.contains("finished about:blank") }
+    assertEquals("about:blank", onMain { web.url })
+    load(web, "<title>Second</title>")
+    onMain { web.loadUrl("https://other.invalid/") }
+    waitFor("the error") { heard.contains("finished https://other.invalid/") }
+    assertEquals("not the title of the page before", "https://other.invalid/ other.invalid/", onMain { "${web.url} ${web.title}" })
+  }
+
+  /** A file a page makes is for the app's DownloadListener, which hears nothing yet: the page did not fail. */
+  @Test fun aDownloadIsNoFailedPage() {
+    val web = web()
+    load(web, "<p>stays</p>")
+    heard.clear()
+    evaluate(web, "var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['1,2'])); a.download = 'x.csv'; document.body.append(a); a.click(); 0")
+    Thread.sleep(700)
+    onMain {}
+    assertEquals(emptyList<String>(), heard)
+  }
+
   @Test fun aboutBlankIsAPage() {
     val web = web()
     onMain { web.loadUrl("about:blank") }
@@ -269,6 +324,21 @@ class WebViewPageTest {
     assertEquals("on the main thread", emptyList<String>(), offMain)
   }
 
+  /** With a touch's rights a page could write the Mac's clipboard and open menus on its screen. */
+  @Test fun aScriptIsNotATouch() {
+    val web = web()
+    load(web, "<textarea id=t>from a page</textarea><script>var said = 'nothing'</script>")
+    val touched = "[navigator.userActivation.hasBeenActive, navigator.userActivation.isActive]"
+    assertEquals("[false,false]", evaluate(web, touched))
+    onMain { web.loadUrl("javascript:said = JSON.stringify($touched)") }
+    waitFor("the javascript: address") { evaluate(web, "said") == "\"[false,false]\"" }
+    // Only now: a page that could do these would do them to whoever runs this test.
+    evaluate(web, "navigator.clipboard.writeText('from a page').then(() => said = 'written', e => said = e.name); 0")
+    waitFor("the clipboard's answer") { evaluate(web, "said") == "\"NotAllowedError\"" }
+    assertEquals("false", evaluate(web, "document.getElementById('t').select(); document.execCommand('copy')"))
+    assertEquals("\"undefined\"", evaluate(web, "typeof navigator.share"))
+  }
+
   private inner class Calculator {
     val onMainThread = CopyOnWriteArrayList<Boolean>()
 
@@ -284,6 +354,12 @@ class WebViewPageTest {
       val ran = CountDownLatch(1)
       Handler(Looper.getMainLooper()).post { ran.countDown() }
       return if (ran.await(10, TimeUnit.SECONDS)) "waited" else "timed out"
+    }
+    @JavascriptInterface fun toast(text: String): Boolean {
+      Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+      val ran = CountDownLatch(1)
+      Handler(Looper.myLooper()!!).post { ran.countDown() }
+      return ran.count == 1L  // its own turn comes after this one
     }
     fun hidden() = "not annotated"
   }
@@ -301,9 +377,11 @@ class WebViewPageTest {
     assertEquals("\"undefined\"", evaluate(web, "typeof calc.hidden"))
     assertEquals("\"caught\"", evaluate(web, "(function() { try { calc.fails(); return 'returned' } catch (e) { return 'caught' } })()"))
     assertEquals("\"waited\"", evaluate(web, "calc.waitsForTheMainThread()"))
+    assertEquals("a thread with a Looper", "true", evaluate(web, "calc.toast('hi')"))
     assertEquals("21", evaluate(web, "inFrame"))
     assertFalse("never on the main thread", calculator.onMainThread.contains(true))
     onMain { web.removeJavascriptInterface("calc") }
+    assertEquals("still in this page", "7", evaluate(web, "calc.add(3, 4)"))
     load(web, "<p>next</p>")
     assertEquals("gone from the next page", "\"undefined\"", evaluate(web, "typeof calc"))
   }
@@ -352,6 +430,17 @@ class WebViewPageTest {
     waitFor("the height a script gave it") { onMain { web.height } == (260 * density).toInt() }
     assertEquals(260, onMain { web.contentHeight })
     waitFor("red to its last line") { near(pixel(web, { it - 9 }, { it - 9 }), Color.RED) && near(pixel(web, { 9 }, { 9 }), Color.RED) }
+  }
+
+  /** A page an app draws by itself: a receipt, an image to share. */
+  @Test fun aViewInNoWindowIsDrawn() {
+    val web = web()
+    load(web, "<!doctype html><body style='background:#00f'></body>")
+    onMain {
+      web.measure(View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY))
+      web.layout(0, 0, 300, 200)
+    }
+    waitFor("its picture") { near(pixel(web, { it / 2 }, { it / 2 }), Color.BLUE) }
   }
 
   /** The view asks the page for its height, and the page asks the view: neither may grow with the other. */
@@ -504,6 +593,11 @@ class WebViewPageTest {
             said.rtc = 'there';
           } catch (e) { said.rtc = 'none' }
         </script></body>""")
+      // A playlist, from memory: the media system would ask for its parts, not the page.
+      evaluate(web, "var v = document.createElement('video'); v.muted = v.autoplay = true; v.src = 'data:application/vnd.apple.mpegurl,' + " +
+        "encodeURIComponent('#EXTM3U\\n#EXT-X-TARGETDURATION:1\\n#EXTINF:1,\\n$to/segment.ts\\n#EXT-X-ENDLIST\\n'); document.body.append(v); v.load(); 0")
+      waitFor("the playlist's part") { heard.any { it.startsWith("error $to/segment.ts") } }
+      assertEquals("\"undefined\"", evaluate(web, "typeof SharedWorker"))
       waitFor("the page's own requests") { evaluate(web, "Object.keys(said).length") == "5" }
       for (what in listOf("fetch", "file", "socket", "worker")) assertEquals(what, "\"failed\"", evaluate(web, "said.$what"))
       assertEquals("\"none\"", evaluate(web, "said.rtc"))

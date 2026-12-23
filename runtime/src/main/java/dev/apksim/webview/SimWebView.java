@@ -75,7 +75,8 @@ final class SimWebView {
   private int contentWidth;  // CSS pixels
   private int contentHeight;
   private boolean loading;
-  private boolean stopping;
+  private boolean started;   // WebKit has begun with it: what it said before that was of the page there was
+  private boolean stopping;  // by stopLoading()
   private boolean titleSent;
   private boolean undrawn;   // no picture of the finished page yet
   /** loadDataWithBaseURL: what getUrl() says for the page (its history address), where the page itself has the base. */
@@ -88,6 +89,7 @@ final class SimWebView {
   private int pictures;      // copied: the last may not be on screen yet
   private int background = Color.WHITE;
   private boolean attached;
+  private boolean wasAttached;
   private boolean paused;
   private boolean shown;
 
@@ -212,7 +214,10 @@ final class SimWebView {
   }
 
   private void updateShown() {
-    boolean now = attached && !paused && webView.getWindowVisibility() == View.VISIBLE && webView.isShown();
+    // A view that was never in a window but was given a size is one an app draws by itself (a receipt, a share image).
+    boolean seen = attached ? webView.getWindowVisibility() == View.VISIBLE && webView.isShown()
+        : !wasAttached && webView.getWidth() > 0 && webView.getHeight() > 0;
+    boolean now = seen && !paused;
     if (page == null || now == shown) return;
     shown = now;
     Mac.nativeShown(page.id(), now);
@@ -235,20 +240,25 @@ final class SimWebView {
     String scheme = scheme(to);
     if (scheme.equals("javascript")) {
       evaluateJavaScript(Uri.decode(to.substring("javascript:".length())), null);
-    } else if (page == null && to.trim().equalsIgnoreCase("about:blank") && bridge.script() == null) {
+    } else if (page == null && to.trim().equalsIgnoreCase("about:blank") && bridge.isEmpty()) {
       blank(to);
     } else if (scheme.equals("data") || scheme.equals("about")) {
       load("loadUrl", asciiUrl(to), null, null, to, null);
     } else {
       again = () -> loadUrl(to, headers);
-      if (page != null) Mac.nativeStop(page.id());
-      loading = false;
-      busy();
-      loads++;
-      url = to;
-      dataUrl = null;
-      refuse(to, "WebView.loadUrl", true, "GET", false, false);
+      refuse(to, "WebView.loadUrl", "GET");
     }
+  }
+
+  /** A load of the app's that cannot be: it ends the one before all the same (EV_STOPPED), whose page stays. */
+  private void refuse(String to, String who, String method) {
+    loads++;
+    url = to;
+    dataUrl = null;
+    title = "";
+    started = stopping = false;
+    if (page != null) Mac.nativeStop(page.id(), loads);
+    refuse(to, who, true, method, false, false);
   }
 
   /**
@@ -273,10 +283,7 @@ final class SimWebView {
 
   public void postUrl(String to, byte[] body) {
     if (to == null || destroyed) return;
-    loads++;
-    url = to;
-    dataUrl = null;
-    refuse(to, "WebView.postUrl", true, "POST", false, false);
+    refuse(to, "WebView.postUrl", "POST");
   }
 
   public void loadData(String data, String mimeType, String encoding) {
@@ -319,7 +326,7 @@ final class SimWebView {
       return;
     }
     loading = undrawn = true;
-    stopping = false;
+    started = stopping = false;
     busy();
     Mac.nativeLoad(page.id(), data, mime, base, settings.getUserAgentString(), bridge.script(), settings.getJavaScriptEnabled(), dark());
   }
@@ -331,7 +338,7 @@ final class SimWebView {
   public void stopLoading() {
     if (page == null || !loading) return;
     stopping = true;
-    Mac.nativeStop(page.id());
+    Mac.nativeStop(page.id(), loads);
   }
 
   public void evaluateJavaScript(String script, ValueCallback<String> callback) {
@@ -447,14 +454,18 @@ final class SimWebView {
         if (!s[0].isEmpty()) title(s[0]);
       }
       case Mac.EV_STARTED -> {
-        loading = undrawn = true;
+        loading = undrawn = started = true;
         titleSent = false;
         title = "";
         busy();
         if (client != null) client.onPageStarted(webView, s[0], null);
       }
       case Mac.EV_COMMITTED -> {
-        if (dataUrl == null) url = s[0];
+        if (started) {
+          bridge.committed();
+          if (n[2] == 0) dataUrl = null;  // the page went there itself
+          if (dataUrl == null) url = s[0];
+        }
         if (client != null) client.doUpdateVisitedHistory(webView, url, false);
         if (client != null) client.onPageCommitVisible(webView, s[0]);
       }
@@ -462,15 +473,22 @@ final class SimWebView {
         size((int) n[2], (int) n[3]);
         progress(100);
         if (!s[1].isEmpty()) title(s[1]);
-        loading = false;
+        if (started) loading = stopping = false;
         if (client != null) client.onPageFinished(webView, s[0]);
+        busy();
+      }
+      case Mac.EV_STOPPED -> {
+        if (n[2] != loads) return;  // another load since
+        loading = false;
+        if (stopping && client != null) client.onPageFinished(webView, s[0]);
+        stopping = false;
         busy();
       }
       case Mac.EV_SIZE -> size((int) n[2], (int) n[3]);
       case Mac.EV_ERROR -> {
-        if (s[1].equals("NSURLErrorDomain") && n[2] == -999) {  // cancelled: by stopLoading(), or by the load after it
-          if (!stopping) return;
-          stopping = loading = undrawn = false;
+        if (s[1].equals("NSURLErrorDomain") && n[2] == -999) {  // cancelled, by the page: window.stop(), or gone elsewhere
+          if (!loading || !started) return;
+          loading = undrawn = false;
           if (client != null) client.onPageFinished(webView, s[0]);
         } else {
           loading = undrawn = false;
@@ -527,15 +545,15 @@ final class SimWebView {
 
   // ---------------------------------------------------------------- the picture
 
-  /** A new picture's pixels, on the event thread: into the bitmap that is not on screen, shown from the main thread. */
+  /**
+   * A new picture's pixels, on the event thread: into the bitmap that is not on screen, shown from the main thread. The
+   * next one may come after `done`: once this one is on screen, or it would be copied over it.
+   */
   void picture(long id, int w, int h, ByteBuffer pixels, Runnable done) {
     Bitmap target;
     int now;
     synchronized (this) {
-      if (destroyed) {
-        done.run();
-        return;
-      }
+      if (destroyed) return;
       if (back == null || back.getWidth() != w || back.getHeight() != h) {
         if (back != null) back.recycle();
         back = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
@@ -545,12 +563,12 @@ final class SimWebView {
       now = ++pictures;
     }
     Mac.onMain(() -> {
-      done.run();  // the next picture may come
       if (page == null || page.id() != id) return;
       synchronized (this) {
         back = front;
         front = target;
       }
+      done.run();
       if (!loading) undrawn = false;
       webView.invalidate();
       busy();
@@ -630,7 +648,7 @@ final class SimWebView {
   }
 
   public void onAttachedToWindow() {
-    attached = true;
+    attached = wasAttached = true;
     unboundedWidth = unboundedHeight = false;  // another parent, perhaps
     updateShown();
   }

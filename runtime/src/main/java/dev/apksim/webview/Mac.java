@@ -1,6 +1,7 @@
 package dev.apksim.webview;
 
 import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.Looper;
 import android.webkit.ValueCallback;
 import dev.apksim.Host;
@@ -13,8 +14,6 @@ import java.nio.file.Path;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -27,14 +26,14 @@ public final class Mac {
   private Mac() {}
 
   static final int EV_STATE = 1, EV_STARTED = 2, EV_COMMITTED = 3, EV_FINISHED = 4, EV_ERROR = 5, EV_REFUSED = 6, EV_BRIDGE = 7, EV_EVAL = 8,
-      EV_FRAME = 9, EV_SIZE = 10, EV_DIALOG = 11, EV_CRASHED = 12, EV_BLOCKED = 13;
+      EV_FRAME = 9, EV_SIZE = 10, EV_DIALOG = 11, EV_CRASHED = 12, EV_BLOCKED = 13, EV_STOPPED = 14;
 
   /** What a @JavascriptInterface call's prompt() begins with: not something a page says by accident. */
   static final String BRIDGE = "apksim-bridge-" + Long.toHexString(new java.security.SecureRandom().nextLong()) + ":";
 
   private static Boolean available;
   private static Cleaner cleaner;
-  private static ExecutorService bridge;
+  private static HandlerThread bridge;
   /** Weak: an app that drops a WebView without destroy() must not keep its page (the Cleaner ends that). */
   private static final Map<Long, WeakReference<SimWebView>> views = new ConcurrentHashMap<>();
   private static final Map<Long, Evaluation> evaluations = new ConcurrentHashMap<>();
@@ -60,7 +59,6 @@ public final class Mac {
       return false;
     }
     cleaner = Cleaner.create(r -> daemon(r, "apksim-webview-cleaner"));
-    bridge = Executors.newSingleThreadExecutor(r -> daemon(r, "apksim-webview-bridge"));
     daemon(Mac::events, "apksim-webview").start();
     return available = true;
   }
@@ -124,6 +122,20 @@ public final class Mac {
     evaluations.clear();
   }
 
+  /** On the bridge thread: with a Looper, as Chromium's has, or a @JavascriptInterface method could show no Toast. */
+  private static void onBridge(Runnable r) {
+    for (int i = 0; i < 2; i++) {  // a test run's reset may have ended the thread
+      if (bridge == null || !bridge.isAlive()) {
+        bridge = new HandlerThread("apksim-webview-bridge");
+        bridge.setDaemon(true);
+        bridge.start();
+      }
+      if (new Handler(bridge.getLooper()).post(r)) return;
+      bridge = null;
+    }
+    throw new IllegalStateException("the bridge thread has ended");
+  }
+
   private static void events() {
     for (;;) {
       Object[] e = nativeNextEvent();
@@ -136,14 +148,17 @@ public final class Mac {
       try {
         switch (type) {
           case EV_FRAME -> {
-            if (v == null) nativeFrameDone(id, n[5], n[6]);
-            else v.picture(id, (int) n[2], (int) n[3], (ByteBuffer) e[2], () -> nativeFrameDone(id, n[5], n[6]));
+            try {
+              if (v != null) v.picture(id, (int) n[2], (int) n[3], (ByteBuffer) e[2], () -> nativeFrameDone(id));
+            } finally {
+              nativeFree(n[5], n[6]);
+            }
           }
           case EV_EVAL -> {
             Evaluation ev = evaluations.remove(key);
             if (ev != null && views.containsKey(id)) onMain(() -> ev.callback().onReceiveValue(s[0]));
           }
-          case EV_BRIDGE -> bridge.execute(() -> {
+          case EV_BRIDGE -> onBridge(() -> {
             String result = null;
             try {
               if (v != null) result = v.bridge.call(s[0]);
@@ -165,7 +180,9 @@ public final class Mac {
 
   private static native Object[] nativeNextEvent();
 
-  private static native void nativeFrameDone(long id, long address, long length);
+  private static native void nativeFree(long address, long length);
+
+  private static native void nativeFrameDone(long id);
 
   /** openWidth: pixels to lay the page out for where its view is as wide as the page, else 0. openHeight: as high as it. */
   private static native void nativeCreate(long id, int width, int height, int openWidth, boolean openHeight, float density, String userAgent, boolean dark);
@@ -181,7 +198,8 @@ public final class Mac {
   /** base null: `data` is a data: URL, in ASCII. */
   static native void nativeLoad(long id, byte[] data, String mime, String base, String userAgent, String script, boolean javaScript, boolean dark);
 
-  static native void nativeStop(long id);
+  /** EV_STOPPED with `token` follows. */
+  static native void nativeStop(long id, long token);
 
   private static native void nativeEvaluate(long id, String script, long callback);
 

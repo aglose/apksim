@@ -7,7 +7,8 @@ static   libwebview.dylib is built and imports nothing that changes the process'
 cost     a launch of the test app's home screen loads no class of dev.apksim.webview, so no library and no WebKit;
          a WebView with about:blank alone (gaps-fixture) does not load the library either
 tests    WebViewPageTest: a page from memory with its callbacks in order, its script, evaluateJavascript, a
-         @JavascriptInterface that answers, bounds, pixels, and loads that fail; nothing a page tries reaches a TCP and
+         @JavascriptInterface that answers, bounds, pixels, loads that fail, are stopped or replaced; a script has no
+         touch's rights (the Mac's clipboard); nothing a page tries reaches a TCP and
          a UDP listener on this machine. WebViewProviderTest too: the WebView's package, which apps ask for
 offline  the same under --no-network
 clock    under --realtime-clock, a page that changes as its last picture but one is let go
@@ -66,7 +67,7 @@ def cost(out, port):
               and "Loaded library" in text and ("libwebview.dylib" in text) == want, f"exit {r.returncode}\n{r.stdout[-600:]}")
 
 
-def suite(out, name, *options, tests=f"{PAGE_TEST},dev.apksim.composeapp.WebViewProviderTest", least=19, extras=()):
+def suite(out, name, *options, tests=f"{PAGE_TEST},dev.apksim.composeapp.WebViewProviderTest", least=24, extras=()):
     r = subprocess.run([str(ROOT / "apksim"), "--headless", *options, "--instrument", str(TEST), "-e", "class",
                         tests, "-e", "webview", "true", *extras, str(APP)],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=900)

@@ -24,6 +24,11 @@ import org.json.JSONObject;
  */
 final class JsBridge {
   private final Map<String, Object> objects = new LinkedHashMap<>();
+  /** What the page last asked for has: adding and removing is for the next one, as on a device. */
+  private Map<String, Object> loaded = Map.of();
+  /** What the page before has, whose scripts run until the next one is there. */
+  private Map<String, Object> before = Map.of();
+  private int load;
 
   synchronized void add(String name, Object object) {
     if (object == null) objects.remove(name);
@@ -36,6 +41,16 @@ final class JsBridge {
 
   synchronized void clear() {
     objects.clear();
+    loaded = before = Map.of();
+  }
+
+  synchronized boolean isEmpty() {
+    return objects.isEmpty();
+  }
+
+  /** The page last asked for is there: nothing of the one before is kept. */
+  synchronized void committed() {
+    before = Map.of();
   }
 
   private static List<Method> methods(Object o) {
@@ -46,11 +61,14 @@ final class JsBridge {
     return out;
   }
 
-  /** The script that defines the objects, or null when there are none. */
+  /** For a load: the script that defines the objects in its page, or null when there are none. */
   synchronized String script() {
+    before = loaded;
+    loaded = new LinkedHashMap<>(objects);
+    load++;
     if (objects.isEmpty()) return null;
     StringBuilder b = new StringBuilder("(function(){var p=window.prompt,S=JSON.stringify,P=JSON.parse;function call(o,m,a){var r=p.call(window,")
-        .append(JSONObject.quote(Mac.BRIDGE)).append("+S({o:o,m:m,a:Array.prototype.slice.call(a)}));if(!r)return undefined;r=P(r);")
+        .append(JSONObject.quote(Mac.BRIDGE)).append("+S({l:").append(load).append(",o:o,m:m,a:Array.prototype.slice.call(a)}));if(!r)return undefined;r=P(r);")
         .append("if(r.e)throw new Error(r.e);return r.v;}");
     for (Map.Entry<String, Object> e : objects.entrySet()) {
       Set<String> names = new LinkedHashSet<>();
@@ -66,13 +84,13 @@ final class JsBridge {
     return b.append("})();").toString();
   }
 
-  /** A call from a page ({o, m, a}), on the bridge thread: the answer for the script, {v: value}, {} or {e: message}. */
+  /** A call from a page ({l, o, m, a}), on the bridge thread: the answer for the script, {v: value}, {} or {e: message}. */
   String call(String json) {
     try {
       JSONObject c = new JSONObject(json);
       Object target;
       synchronized (this) {
-        target = objects.get(c.optString("o"));
+        target = (c.optInt("l") == load ? loaded : before).get(c.optString("o"));
       }
       if (target == null) return error("Java bridge object is gone");
       JSONArray args = c.optJSONArray("a");

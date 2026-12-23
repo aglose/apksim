@@ -27,17 +27,18 @@
 enum {                 // the same numbers in Mac.java
   EV_STATE = 1,        // progress | title
   EV_STARTED = 2,      // | url
-  EV_COMMITTED = 3,    // | url
+  EV_COMMITTED = 3,    // 1: a load of the app's | url
   EV_FINISHED = 4,     // content width, height (CSS px) | url, title
   EV_ERROR = 5,        // code | url, domain, description
   EV_REFUSED = 6,      // main frame, redirect, user gesture | url, method
   EV_BRIDGE = 7,       // call | json
   EV_EVAL = 8,         // callback | json
-  EV_FRAME = 9,        // width, height (pixels: BGRA premultiplied, freed by nativeFrameDone)
+  EV_FRAME = 9,        // width, height (pixels: BGRA premultiplied, freed by nativeFree)
   EV_SIZE = 10,        // content width, height (CSS px)
   EV_DIALOG = 11,      // | alert, confirm or prompt
   EV_CRASHED = 12,      // 1: no page could be made | why
   EV_BLOCKED = 13,      // | url
+  EV_STOPPED = 14,      // nativeStop's token | url
 };
 
 @interface Ev : NSObject {
@@ -101,10 +102,12 @@ static NSString *urlString(NSURL *u) { return u.absoluteString ?: @""; }
 
 // What WebKit can reach something with that a content rule list does not cover, or uses a service of the Mac's: turned
 // off by name. A page then finds no RTCPeerConnection (which sends UDP whatever the rules say), no speech recognition
-// (a server of Apple's, and the microphone), no speech, no notifications.
+// (a server of Apple's, and the microphone), no speech, no notifications. The rules do hold for a SharedWorker (seen on
+// macOS 26), but it does not run in the page they were given to; Android's WebView has neither it nor navigator.share.
 static NSArray<NSString *> *offFeatures(void) {
   return @[@"PeerConnectionEnabled", @"WebTransportEnabled", @"MediaDevicesEnabled", @"LinkDNSPrefetchEnabled", @"LinkPreconnect",
-           @"LinkPreconnectEarlyHintsEnabled", @"SpeechRecognitionEnabled", @"SpeechSynthesisAPIEnabled", @"NotificationsEnabled"];
+           @"LinkPreconnectEarlyHintsEnabled", @"SpeechRecognitionEnabled", @"SpeechSynthesisAPIEnabled", @"NotificationsEnabled",
+           @"SharedWorkerEnabled", @"WebShareEnabled"];
 }
 
 // True when the features are off: each one this WebKit has must read back as off, and it must have those that reach the
@@ -254,6 +257,17 @@ static NSString *const PAGE_FACTS = @"(function(){var d=document.documentElement
     "var y=window.scrollY,h=d.scrollHeight;if(h<=%@)h=Math.max(d.getBoundingClientRect().bottom,b?b.getBoundingClientRect().bottom:0)+y;"
     "return[document.title,d.scrollWidth,Math.ceil(h)]})()";
 
+// A script in the page as Android evaluates one: not as if the user had touched the page. WKWebView's public
+// evaluateJavaScript: counts as a touch, and with one a page may write the Mac's clipboard and open menus on its screen.
+static SEL evaluateSelector(void) {
+  return NSSelectorFromString(@"_evaluateJavaScript:asAsyncFunction:withSourceURL:withArguments:forceUserGesture:inFrame:inWorld:completionHandler:");
+}
+
+static void evaluate(WKWebView *web, NSString *script, WKContentWorld *world, void (^then)(id result, NSError *error)) {
+  ((void (*)(id, SEL, NSString *, BOOL, NSURL *, NSDictionary *, BOOL, WKFrameInfo *, WKContentWorld *, void (^)(id, NSError *)))objc_msgSend)(
+      web, evaluateSelector(), script, NO, nil, nil, NO, nil, world, then);
+}
+
 @implementation SimWebView {
  @public
   long long ident;
@@ -314,6 +328,7 @@ static NSString *const PAGE_FACTS = @"(function(){var d=document.documentElement
   cfg.websiteDataStore = dataStore;
   cfg.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeAll;
   if (!featuresOff(cfg.preferences)) return @"this macOS's WebKit cannot be told to keep WebRTC off";
+  if (![WKWebView instancesRespondToSelector:evaluateSelector()]) return @"this macOS's WebKit runs an app's scripts only as if the user had touched the page";
   [cfg.userContentController addContentRuleList:ruleList];
   web = [[WKWebView alloc] initWithFrame:self.pageFrame configuration:cfg];
   web.navigationDelegate = self;
@@ -391,11 +406,11 @@ static NSString *const PAGE_FACTS = @"(function(){var d=document.documentElement
 - (void)facts:(void (^)(NSString *title, long long w, long long h))then {
   long long view = ident;
   NSString *script = [NSString stringWithFormat:PAGE_FACTS, openHeight ? @"0" : @"window.innerHeight"];
-  [web evaluateJavaScript:script inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld completionHandler:^(id r, NSError *error) {
+  evaluate(web, script, WKContentWorld.defaultClientWorld, ^(id r, NSError *error) {
     if (!views[@(view)]) return;
     BOOL ok = [r isKindOfClass:[NSArray class]] && [r count] == 3;
     then(ok ? [r[0] description] : @"", ok ? [r[1] longLongValue] : 0, ok ? [r[2] longLongValue] : 0);
-  }];
+  });
 }
 
 // The page's size again, for Java when it is another.
@@ -438,6 +453,8 @@ static NSString *const PAGE_FACTS = @"(function(){var d=document.documentElement
     return;
   }
   refusing(^{ decisionHandler(WKNavigationActionPolicyCancel, preferences); });
+  // A download is no navigation to an app: it would hear of it in its DownloadListener.
+  if (action.shouldPerformDownload) return;
   BOOL redirect = NO;
   @try {
     redirect = [[action valueForKey:@"_isRedirect"] boolValue];
@@ -464,6 +481,21 @@ static NSString *const PAGE_FACTS = @"(function(){var d=document.documentElement
   BOOL first = !held;
   held = go;
   if (first) [self release:20];
+}
+
+// stopLoading(), or a load Java refused. Asked in the same turn as the load, WebKit stops and never says so, or does not
+// stop: so it takes its turn as a load does, and says itself that it was done. `token` is Java's, to know which it was.
+- (void)stop:(long long)token {
+  __weak SimWebView *me = self;  // which keeps the block
+  [self load:^{
+    SimWebView *v = me;
+    if (!v) return;
+    v->newest = nil;  // what WebKit still says of the load is of no load the app waits for
+    emit(EV_STOPPED, v->ident, token, 0, 0, @[urlString(v->web.URL)]);
+    [v->web stopLoading];
+    v->forceFrame = YES;
+    [v changed];
+  }];
 }
 
 // Should WebKit never say so: once it has no load any more, or after `seconds` at most. Sooner would lose the load on a
@@ -507,7 +539,7 @@ static NSString *const PAGE_FACTS = @"(function(){var d=document.documentElement
   if (openWidth > 0 || openHeight) [self applyLayout];
   BOOL old = [self superseded:navigation];
   if (navigation && navigation == newest) [self settled];
-  if (!old) emit(EV_COMMITTED, ident, 0, 0, 0, @[urlString(w.URL)]);
+  if (!old) emit(EV_COMMITTED, ident, navigation && [appLoads objectForKey:navigation], 0, 0, @[urlString(w.URL)]);
 }
 
 - (void)webView:(WKWebView *)w didFinishNavigation:(WKNavigation *)navigation {
@@ -710,9 +742,13 @@ JNIEXPORT jobjectArray JNICALL Java_dev_apksim_webview_Mac_nativeNextEvent(JNIEn
   }
 }
 
-// A picture's pixels, once Java has copied them; the view may then send its next.
-JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeFrameDone(JNIEnv *env, jclass c, jlong ident, jlong address, jlong length) {
+// A picture's pixels, once Java has copied them.
+JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeFree(JNIEnv *env, jclass c, jlong address, jlong length) {
   munmap((void *)(intptr_t)address, (size_t)length);
+}
+
+// The view may send its next picture.
+JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeFrameDone(JNIEnv *env, jclass c, jlong ident) {
   onMain(^{
     SimWebView *v = views[@(ident)];
     if (v) v->frameOut = NO;
@@ -814,11 +850,8 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeLoad(JNIEnv *env, jclas
   });
 }
 
-JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeStop(JNIEnv *env, jclass c, jlong ident) {
-  with(ident, ^(SimWebView *v) {
-    v->held = nil;
-    [v->web stopLoading];
-  });
+JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeStop(JNIEnv *env, jclass c, jlong ident, jlong token) {
+  with(ident, ^(SimWebView *v) { [v stop:token]; });
 }
 
 // A script's result as JSON.stringify writes it. NSJSONSerialization makes 0.10000000000000001 of 0.1, and raises for NaN.
@@ -872,13 +905,13 @@ static void appendJson(NSMutableString *out, id v) {
 JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeEvaluate(JNIEnv *env, jclass c, jlong ident, jstring jscript, jlong callback) {
   NSString *script = str(env, jscript);
   with(ident, ^(SimWebView *v) {
-    [v->web evaluateJavaScript:script completionHandler:^(id result, NSError *error) {
+    evaluate(v->web, script, WKContentWorld.pageWorld, ^(id result, NSError *error) {
       [views[@(ident)] changed];
       if (!callback) return;
       NSMutableString *json = [NSMutableString string];
       appendJson(json, error ? nil : result);
       emit(EV_EVAL, ident, callback, 0, 0, @[json]);
-    }];
+    });
   });
 }
 

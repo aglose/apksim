@@ -19,8 +19,9 @@ Back, downloads, cookies and message ports are missing without a word ("Not done
   looks for a method of its own by name, then for the framework's `PrivateAccess.super_NAME`, and else answers a default. A
   call in `NOT_YET` is said once on stderr (`[apksim] webview: WebView.X does nothing yet`).
 - `Mac`: loads `libwebview.dylib`, starts two threads: `apksim-webview` (takes what WebKit reported and posts it to the
-  app's main thread) and `apksim-webview-bridge` (calls the app's `@JavascriptInterface` methods, on a thread that is not
-  the main one, as on a device).
+  app's main thread) and `apksim-webview-bridge` (calls the app's `@JavascriptInterface` methods, on a HandlerThread
+  of its own, as on a device: without a Looper a method that shows a Toast threw). What `addJavascriptInterface` and
+  `removeJavascriptInterface` do is for the next page loaded (`JsBridge.loaded`).
 - `native/webview.m`: the WKWebViews, on the AppKit main thread. Java queues blocks there and never waits for one; WebKit's
   reports go into a queue. Neither main thread waits for the other.
 - `JsBridge`: the script a page is given for each `addJavascriptInterface` object. A call is a `prompt()` whose text starts
@@ -68,9 +69,9 @@ kept off the network by WebKit itself, always, and if a part of that cannot be p
 - A content rule list blocks every address but `data:`, `blob:` and `about:`, for documents, images, styles, `fetch`, workers
   and WebSockets.
 - WebRTC, which sends UDP whatever the rules say, link and DNS prefetching, preconnects, WebTransport, media devices,
-  speech and notifications are switched off by name (`_features`), and each this WebKit has is read back. It must have
-  those for WebRTC, DNS prefetching and preconnects, and on macOS 26 WebTransport; one of the others that is missing is
-  taken for not being there.
+  speech, notifications, shared workers and `navigator.share` are switched off by name (`_features`), and each this WebKit
+  has is read back. It must have those for WebRTC, DNS prefetching and preconnects, and on macOS 26 WebTransport; one of the
+  others that is missing is taken for not being there.
 - Every navigation of the page's own is refused in `decidePolicyForNavigationAction`: once allowed, WebKit opened a TCP
   connection before the rules stopped the load. The app's own loads are told from them by the `WKNavigation` each was given
   (`isAppLoad`), as an app may load twice in a row or while the page is leaving. One flag for "the next is the app's"
@@ -80,14 +81,28 @@ kept off the network by WebKit itself, always, and if a part of that cannot be p
   and waits for a process of its own (another origin than the page before), the second without a word. Held only until
   the first had started, a page never came in about one run of three of `aLoadRightAfterAnotherTakesItsPlace`. The app
   hears of the last one only (`superseded:`).
+- `stopLoading()`, and a `loadUrl` or `postUrl` that is refused, wait their turn as a load does (`stop:`), and `EV_STOPPED`
+  says when it was done. Asked in the same turn as a load, WebKit said nothing of it, or loaded the page all the same:
+  `settle` then waited for good, and the next load up to 20 s. So the page of a load that is stopped at once can still
+  appear, without its `onPageStarted`.
 - The data store has a proxy nothing listens on (macOS 14 on; earlier there are no pages). It is a second line only: WebKit
   does not use a proxy for this machine's own addresses.
 
 A page that tries every way out we knew reached a TCP and a UDP listener on this Mac 25 times with none of this, and never
-with it (`WebViewPageTest` has the same kind of page). Whether WebKit still asks for a DNS name could not be observed: only that the
-setting is off. Files: a page with a `file:` base could read none, in a folder the profile refuses or any other. **The
+with it (`WebViewPageTest` has the same kind of page). The rules also held for what is not loaded by the page itself: a
+SharedWorker's `fetch` and WebSocket (they are off all the same), and the parts of an HLS playlist given as a `data:`
+address (a `blob:` one does not play). Without the rules each of these reached the listener. Whether WebKit still asks for
+a DNS name could not be observed: only that the setting is off. Files: a page with a `file:` base could read none, in a folder the profile refuses or any other. **The
 sandbox profile was not changed.** The data store is a non-persistent one and the rule list is compiled into the run's
 scratch folder, so nothing is left in `~/Library`.
+
+## An app's script is not a touch
+WKWebView's public `evaluateJavaScript:` runs a script as if the user had touched the page. With a touch a page may write
+the Mac's clipboard, headless too (`navigator.clipboard.writeText` and `execCommand('copy')` both did, in a probe with a
+pasteboard of its own), and `execCommand('paste')` did not return. Android's `evaluateJavascript` gives no such right. So
+every script goes through the private form with `forceUserGesture: NO` (`evaluate` in webview.m), and without that method
+there is no page. Nothing else gives a page a touch yet: when touches come (issue 916), the clipboard must be the simulated
+device's.
 
 ## What the app hears
 - `onPageStarted`, `onProgressChanged`, `onReceivedTitle`, `onPageFinished`, in WebKit's order, on the app's main thread. The
@@ -107,6 +122,12 @@ scratch folder, so nothing is left in `~/Library`.
 - Network addresses, `file:`, `content:`, `file:///android_asset/`, `shouldInterceptRequest`, custom headers: known gap
   `webview-network`. The next step needs them to go through apksim's own network layer, for the tap and `--no-network`.
 - Touches, scrolling, typing: `webview-input`. `alert`, `confirm`, `prompt`: `webview-dialogs`, each answered as dismissed.
+- Arguments of a `@JavascriptInterface` method are converted more kindly than Chromium is known to (`JsBridge.toJava`): `'2'`
+  for an `int` is 2, where Chromium gives 0, and `undefined` for a `String` is null, where it gives `"undefined"`. That is
+  from what is known of Chromium's code: compare with a device before changing it.
+- `getUrl` does not follow `history.pushState` or a move to a `#place`, and `doUpdateVisitedHistory` is not called for them.
+- A view that was never in a window but was measured and laid out has a picture too (an app that draws a receipt by
+  itself), but a moment after `onPageFinished`: drawn within that call it is still empty.
 - `CookieManager` and the page do not share cookies. No back list (`goBack` does nothing), no console messages, downloads,
   find, zoom, `WebMessagePort`. `androidx.webkit`'s feature queries answer as before.
 - The `android.software.webview` feature is still absent and the default user agent still Robolectric's.
@@ -117,7 +138,7 @@ scratch folder, so nothing is left in `~/Library`.
 
 ## Checks and costs
 `scripts/webview-check.py` (a Mac with somebody logged in; `skipped` elsewhere, so CI does not run it), over
-`WebViewPageTest` (17 tests, only with `-e webview true`) and the test app's screen `apksim://webview`. The lines the
+`WebViewPageTest` (22 tests, only with `-e webview true`) and the test app's screen `apksim://webview`. The lines the
 stand-in and the pages say: `known-gaps-check.py`.
 
 Measured on one Mac (macOS 26.1, 2026-12-22), 822x1782:
