@@ -2336,7 +2336,7 @@ public class Host {
     settledTreeRev = -1;
     for (Due m : missed) FlightRecorder.input(m.event(), m.at());  // a replay plays each at its time
     FlightRecorder.input(e, now);
-    if (Updates.stopAsked && e.type() != SimWindow.MOVE && e.type() != SimWindow.UP) Updates.stopAsked = false;  // the app is in use again
+    if (Updates.stopAsked && !stack.isEmpty() && e.type() != SimWindow.MOVE && e.type() != SimWindow.UP) Updates.stopAsked = false;  // the app is in use again
     switch (e.type()) {
       case SimWindow.DOWN, SimWindow.MOVE, SimWindow.UP, SimWindow.CANCEL -> {
         dispatchTouch(e, now, missed);

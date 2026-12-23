@@ -86,8 +86,8 @@ final class SlotDevice {
     boolean restarted = Restarts.restarted();
     if (!restarted) seedFiles(sd);
     // --data-file is written at every launch, a restarted app's too (issue 752): it says how this app starts.
-    // (a task restore, and an update adb installed, keep the app’s latest writes)
-    if (Restarts.restoreId() == null && !Updates.justInstalled()) seedDataFiles(slot);
+    // (a task restore, an update adb installed and `am force-stop` keep the app’s latest writes)
+    if (Restarts.restoreId() == null && !Updates.justInstalled() && !Restarts.stopped()) seedDataFiles(slot);
     defaults = snapshot();
     Map<String, String> stored = read(d.resolve(SETTINGS));
     stored.forEach((k, v) -> {

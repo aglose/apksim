@@ -90,6 +90,9 @@ public final class ApkCache {
   /** The whole process's hold on its entry: never closed, the OS releases it at exit. */
   private static FileChannel held;
   private static FileLock heldLock;
+  /** What this process was launched from, and its entry. */
+  private static Path launched;
+  private static Path launchedEntry;
 
   private ApkCache() {}
 
@@ -141,6 +144,8 @@ public final class ApkCache {
   static synchronized Path take(Path root, Path apk) throws IOException {
     if (BeamSandbox.ON) BeamSandbox.seedApkCache(root);
     Path entry = root.resolve(apk.getFileName() + "-" + key(apk));
+    launched = apk;
+    launchedEntry = entry;
     try {
       Files.createDirectories(root);
       try (FileChannel global = FileChannel.open(root.resolve(LOCK), StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE);
@@ -235,6 +240,11 @@ public final class ApkCache {
     }
     evict(root, current);
     Updates.sweep();
+  }
+
+  /** Whether the APK, archive or folder of splits this process was launched from is there still, with the content its entry is for. */
+  static synchronized boolean launchedIsThere() throws IOException {
+    return Files.exists(launched) && launchedEntry.getFileName().toString().endsWith("-" + key(launched));
   }
 
   /** CRCs of the central directory and the file's length; for a file it cannot read as a ZIP, of its length and mtime. */

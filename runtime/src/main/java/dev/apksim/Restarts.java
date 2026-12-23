@@ -32,6 +32,7 @@ import android.content.Intent;
  *
  * <p>{@code adb install} of another build of the app restarts the instance the same way (Updates): {@code update=ID} names
  * the build the next instance runs, and {@code fds=N:N} the adb connections it is handed. A later restart keeps the build.
+ * {@code am force-stop} of the app does too, with the build it runs: {@code stop=ID} names what is handed over.
  */
 final class Restarts {
   private Restarts() {}
@@ -164,7 +165,12 @@ final class Restarts {
     return relaunch(recent(), "update=" + id + ";" + (stopped ? "stopped=1;" : ""), sockets);
   }
 
-  /** Whether this launch is of a build installed after {@code am force-stop}: no activity until something starts one. */
+  /** Restarts without an activity, for {@code am force-stop} (Updates.stop). */
+  static String stop(String id, int[] sockets) {
+    return relaunch(recent(), "stop=" + id + ";stopped=1;", sockets);
+  }
+
+  /** Whether {@code am force-stop} came before this launch: no activity until something starts one. */
   static boolean stopped() {
     return handed("stopped") != null;
   }
@@ -227,7 +233,16 @@ final class Restarts {
 
   /** The build this launch is to run in place of its command line's ({@link Updates#take}), or null. */
   static String updateId() {
-    String id = handed("update");
+    return id("update");
+  }
+
+  /** What the instance {@code am force-stop} ended left for this one ({@link Updates#take}), or null. */
+  static String stopId() {
+    return id("stop");
+  }
+
+  private static String id(String key) {
+    String id = handed(key);
     return id != null && id.matches("[a-f0-9]{32}") ? id : null;
   }
 

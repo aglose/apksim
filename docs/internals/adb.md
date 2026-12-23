@@ -127,8 +127,8 @@ with several APKs, or `pm install-multiple` of device paths) of the running app 
 one it runs (a split for another ABI, which the launch left out, included), restarts with another build or another set of
 its splits (below; with `-p PKG` the given splits replace or join the installed ones), and refuses another app's splits
 with the reason (`Packages.install`; `split-fixture-check.sh`).
-Not supported: other apps beside the running one, an instrumentation with splits, `am force-stop` of the app itself
-(it is this process; `adb shell apksim quit`; the next install acts on it, below), `jdwp`, interactive shell_v2 and separate stderr and
+Not supported: other apps beside the running one, an instrumentation with splits, `am kill` and `am stop-app` of the app
+(it is this process; `adb shell apksim quit`), `jdwp`, interactive shell_v2 and separate stderr and
 logcat's `--proto`. Bound to loopback, or to the `--control-bind` address (containers). The adb server only discovers emulator ports at its own start, so use `adb connect`, not port 5555, or `--adb emulator`, which tells the server (below).
 
 **Installing another build of the running app** (`adb install -r`, its streamed form, `install-multiple`, `pm install`,
@@ -147,13 +147,12 @@ another build too, though its key can be the same.
   An unsigned build updates an unsigned one, since apksim runs those. Refused for apksim's own reasons, with the reason: a test run, a serve
   or beam session, `--no-relaunch-on-exit`, a replay, a network or profile recording, a `--screenshot` launch, a shell that is not adb's,
   and a build with no launcher activity.
-- After `am force-stop PKG` (`Updates.stopAsked`) the next install restarts the instance for the build it runs too, and without an activity (`stopped=1` in the state, `Restarts.stopped`): Application.onCreate and
+- After `am force-stop PKG` (below; `Updates.stopAsked`) the next install restarts the instance for the build it runs too, and without an activity (`stopped=1` in the state, `Restarts.stopped`): Application.onCreate and
   `MY_PACKAGE_REPLACED` only, a build with no launcher activity too, then nothing until something starts one. From its
   first activity on it ends as any launch does. `flutter run` needs both: it stops, installs, then starts with extras of
-  its own (`route`, `enable-dart-profiling`), which a second start of a running engine ignores. It also stops the app as
-  it quits (`q`), and here the app stays on screen: any start (`am start`, `monkey`, `open`, `restart`, a service, an
-  instrumentation) and any input end the request, so a later install of the same build is the no-op it was. A launch
-  that cannot restart (the list above) never takes it (`Updates.startsOver`). A build with no launcher activity comes
+  its own (`route`, `enable-dart-profiling`), which a second start of a running engine ignores. Any start (`am start`,
+  `monkey`, `open`, `restart`, a service, an instrumentation) and, while the app has an activity, any input end the request, so a later install of the
+  same build is the no-op it was. A launch that cannot restart (the list above) never takes it (`Updates.startsOver`). A build with no launcher activity comes
   back with none after a restart of its own, too.
   A plain install starts the launcher activity, which a device does not do, so that the window shows the new build.
 - Kept: the data slot, runtime permissions (`-g` grants all), `firstInstallTime`, the instrumentations installed beside
@@ -176,6 +175,27 @@ another build too, though its key can be the same.
 - Checked: `scripts/adb-check.py --update APK UISERVER_APK [SERIAL]` (a running instance, in CI's image too; without SERIAL cold, warm and
   `--adb emulator` launches of its own, the refusals, a build that crashes as it starts, a restart that fails), `split-fixture-check.sh`. Not done: `testOnly`, `minSdkVersion` and missing-ABI checks, key rotation,
   apps other than the running one, `adb install` in serve and beam sessions.
+
+**`am force-stop` of the app** (`Updates.stop`; agent-device's `open --relaunch` is this, then `am start`). A device ends
+the process and adb goes on; here a new process takes the old one's place, as for an install, with the build that runs
+(`stop=ID;stopped=1` in the state; `ID/` holds only the handover and is deleted once read) and no activity until something
+starts one. The command returns once that process has loaded the app, and the rest of its command line runs there.
+- Kept: what an install keeps (above). Nothing is installed: no `MY_PACKAGE_REPLACED`, and `--data-file` is not written again.
+  Gone, as for an app's own restart (docs/restart.md) and an install: what the control channel set, and so the settings that go through it: night mode, font scale,
+  animator scale, `wm size`, Wi-Fi, mobile data, airplane mode and Bluetooth are the launch options' again. A device keeps them. Other
+  `settings put` values are the slot's and stay.
+- Until something starts the app, `dumpsys activity` and `window` name nothing of it, `pidof` and `ps` find nothing, and input and a second
+  `am force-stop` do nothing. A build with no launcher activity (launched with `--activity`) stops too. Its process is there all the same, and Application.onCreate has run.
+- An instrumentation that runs beside the app ends too (a device has it in a process of its own): its `am instrument`
+  hears so first, it stays installed, and the tool starts it again.
+- Where it cannot be done it says why, with status 1 (which `adb shell` does not show, for want of shell_v2), and leaves the app as it is: serve and beam sessions and the other
+  launches that refuse an install (above), a shell that is not adb's, and a launched APK, archive or folder of splits that has changed or gone since,
+  as the new process would run that (an install that follows still starts over). The key its cache entry was made for says so
+  (`ApkCache.launchedIsThere`): an archive's covers every APK in it, a folder's every APK there. A URL's is the downloaded file's. While Maestro's driver runs it says so
+  with status 0, as before: the driver would end with the app, and Maestro's `stopApp` fails on any other status.
+- `--headless` and `--window` do the same; a window comes back where it was, empty until the start.
+- Checked: `scripts/adb-check.py --update`, on a build that was launched and on one adb installed; without SERIAL (so not in CI)
+  also an archive and a folder of splits, a build with no launcher activity, and where it is refused.
 
 ## Code notes
 - `AdbServer`, `AdbShell`, `AdbLog`, `UiDump`: the adb device (`--adb PORT`, see "adb device").

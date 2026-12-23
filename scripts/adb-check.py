@@ -20,9 +20,9 @@ first failure. adb comes from PATH, or $ADB.
 --update: `adb install -r` of another build of the running app (the same content and key, another file) puts that build in
 place (issue 1143): Success once it is loaded, on the same connection, with the app's data and permissions, the
 instrumentation installed beside it, MY_PACKAGE_REPLACED, a following logcat and an open shell that go on, and `am start` as
-Expo and Android Studio send it. Without SERIAL: that on a cold launch, one from a standby (on a Mac) and one with `--adb
+Expo and Android Studio send it. Also `am force-stop` of the app and a start after it, before and after an update. Without SERIAL: that on a cold launch, one from a standby (on a Mac) and one with `--adb
 emulator`, then on an unsigned build what a device refuses (a downgrade without -d, another signature, -R), the app's own
-restart after an update, the launched file left as it was, `--no-relaunch-on-exit`, a build that crashes as it starts
+restart after an update, the launched file left as it was, `--no-relaunch-on-exit`, where `am force-stop` cannot stop the app, a build that crashes as it starts
 (installed, and the instance ends) and, on a Mac, a restart that fails (the client hears why, and all goes on).
 """
 import atexit
@@ -1122,6 +1122,52 @@ def update(serial, apk, uiserver):
             fail(f"{how} lost the instrumentation installed beside the app")
         heard("logcat", lines, "got android.intent.action.MY_PACKAGE_REPLACED", len(seen) - 1)
 
+    def force_stopped(build):
+        """`am force-stop` of the app, then a start (agent-device's `open --relaunch`): the build, its data and what adb had
+        there stay, and between the two a device shows no process and no activity of the app."""
+        def silent(how, *args):
+            if out := adb(serial, "shell", *args):
+                fail(f"{how} said {out.strip()!r}, on {build}")
+
+        def gone(how):
+            for dump in (("activity", "activities"), ("activity", "top"), ("window", "windows")):
+                if APP in (out := adb(serial, "shell", "dumpsys", *dump)):
+                    fail(f"after {how} dumpsys {' '.join(dump)} still names the app, on {build}: {out.strip()}")
+            if pid := adb(serial, "shell", "pidof", APP, check=False).strip():
+                fail(f"after {how} the app has the pid {pid}, on {build}")
+            if APP in (out := adb(serial, "shell", "ps", "-A")):
+                fail(f"after {how} ps still lists the app, on {build}: {out.strip()}")
+
+        now, replaced = path(), sum("MY_PACKAGE_REPLACED" in l for l in lines)
+        adb(serial, "shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", "apksim://trips")
+        server, said = follow("shell", "am", "instrument", "-w", "-r", f"{PKG}/{PKG}.UiServer")
+        heard("the server", said, "INSTRUMENTATION_STATUS_CODE: 200")
+        silent("am force-stop of the app", "am", "force-stop", APP)
+        gone("am force-stop")
+        try:
+            server.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            fail("am instrument did not hear that the server ended with the app's process")
+        heard("what am instrument says of a server that ended,", said, "INSTRUMENTATION_RESULT: shortMsg=Process crashed")
+        silent("a second am force-stop", "am", "force-stop", APP)
+        gone("a second am force-stop")
+        silent("a tap where no app is", "input", "tap", "300", "300")
+        gone("am force-stop and a tap")
+        out = adb(serial, "shell", "am", "start", "-W", "-n", f"{APP}/.MainActivity")
+        stack = adb(serial, "shell", "apksim", "stack").strip()
+        if "Status: ok" not in out or stack != f"{APP}.MainActivity=resumed":
+            fail(f"am start after am force-stop, on {build}: {out.strip()}; the stack is {stack}")
+        if adb(serial, "shell", "cat", kept).strip() != "kept" or not camera():
+            fail(f"am force-stop lost the app's data or its camera permission, on {build}")
+        if path() != now or first_installed() != since or sum("MY_PACKAGE_REPLACED" in l for l in lines) != replaced:
+            fail(f"am force-stop installed the app again, on {build}: {path()}, was {now}")
+        if PKG not in adb(serial, "shell", "pm", "list", "instrumentation"):
+            fail(f"am force-stop lost the instrumentation installed beside the app, on {build}")
+        out = adb(serial, "shell", f"am force-stop {APP} && am start -W -n {APP}/.MainActivity && echo went on")
+        if "went on" not in out or "MainActivity" not in adb(serial, "shell", "apksim", "activity"):
+            fail(f"the command line did not go on after am force-stop, on {build}: {out.strip()}")
+
+    force_stopped("the build it was launched from")
     with tempfile.TemporaryDirectory() as d:
         new = rebuilt(apk, os.path.join(d, "new.apk"), b"1")
         installed("adb install -r", adb(serial, "install", "-r", new))
@@ -1131,6 +1177,7 @@ def update(serial, apk, uiserver):
         now = path()
         if "Success" not in adb(serial, "install", "-r", new) or path() != now:
             fail("the build that runs, installed again, did not stay")
+        force_stopped("a build adb installed")
         # flutter run: stop, install (the build that runs, too), then a start with extras of its own.
         for args in (("am", "start", "-n", f"{APP}/.MainActivity"), ("monkey", "-p", APP, "-c", "android.intent.category.LAUNCHER", "1")):
             adb(serial, "shell", "am", "force-stop", APP)
@@ -1144,10 +1191,9 @@ def update(serial, apk, uiserver):
             now = path()
             if "Success" not in adb(serial, "install", "-r", new) or path() != now:
                 fail(f"the build that runs, installed again after {args[0]} started it, did not stay")
-        # `flutter run` stops the app as it quits, too, and it stays on screen here: in use again, it is not started over.
-        for args in (("input", "tap", "400", "300"), ("apksim", "restart"), ("am", "start", "-a", "android.intent.action.VIEW", "-d", "apksim://trips")):
-            if "starts it over" not in (out := adb(serial, "shell", "am", "force-stop", APP)):
-                fail(f"am force-stop: {out.strip()}")
+        # `flutter run` stops the app as it quits, too: started again, it is not started over.
+        for args in (("apksim", "restart"), ("am", "start", "-a", "android.intent.action.VIEW", "-d", "apksim://trips")):
+            adb(serial, "shell", "am", "force-stop", APP)
             adb(serial, "shell", *args)
             time.sleep(0.5)
             if "Success" not in adb(serial, "install", "-r", new) or path() != now:
@@ -1265,6 +1311,22 @@ def own_instances(apk, uiserver):
             if "Success" not in out or got != want:
                 fail(f"{how}: {out.strip()}, version {got}")
 
+        def not_stopped(why, how, over, app=APP):
+            out = adb(serial, "shell", f"am force-stop {app} || echo status 1")  # adb itself is not told a status here
+            top = adb(serial, "shell", "dumpsys", "activity", "activities")
+            if "status 1" not in out or why not in out or ("starts it over" in out) != over or "topResumedActivity=ActivityRecord" not in top:
+                fail(f"{how}: {out.strip()}; {top.strip()}")
+            if not adb(serial, "shell", "pidof", app, check=False).strip():
+                fail(f"{how}: the app that runs on has no pid")
+
+        def stops_and_starts(how, app, activity):
+            out = adb(serial, "shell", "am", "force-stop", app)
+            if out or (stack := adb(serial, "shell", "apksim", "stack", check=False).strip()) != "none":
+                fail(f"am force-stop of {how}: {out.strip() or 'the stack is ' + stack}; {open(os.path.join(d, 'log')).read()[-600:]}")
+            out = adb(serial, "shell", "am", "start", "-W", "-n", f"{app}/{activity}")
+            if "Status: ok" not in out or "=resumed" not in adb(serial, "shell", "apksim", "stack"):
+                fail(f"am start after am force-stop of {how}: {out.strip()}")
+
         six = unsigned(apk, os.path.join(d, "six.apk"), 6)
         four = unsigned(apk, os.path.join(d, "four.apk"), 4)
         refused("INSTALL_FAILED_UPDATE_INCOMPATIBLE", "a build signed with another key", "-r", apk)
@@ -1291,11 +1353,42 @@ def own_instances(apk, uiserver):
         version("5", "the launched file, launched again and installed over itself", "-r", five)
         refused("--no-relaunch-on-exit", "an update with --no-relaunch-on-exit", "-r", six)
         # A launch that cannot restart does not promise to, and the build it runs still installs.
-        if "starts it over" in (out := adb(serial, "shell", "am", "force-stop", APP)):
-            fail(f"am force-stop with --no-relaunch-on-exit: {out.strip()}")
+        not_stopped("--no-relaunch-on-exit", "am force-stop with --no-relaunch-on-exit", over=False)
         version("5", "the build that runs, after am force-stop with --no-relaunch-on-exit", "-r", five)
         quit(p, control, serial)
         print("ok   an unsigned build: a newer one, a downgrade with -d, and what a device refuses")
+        # Gradle writes its next build over the file the instance was launched from: a stop would run that one.
+        launched = shutil.copy(five, os.path.join(d, "launched.apk"))
+        p, control, serial = launch(d, launched, "--adb", "auto")
+        shutil.copy(six, launched)
+        not_stopped("has changed since", "am force-stop once the launched file is another build", over=True)
+        os.remove(launched)
+        not_stopped("has changed since", "am force-stop once the launched file is gone", over=True)
+        version("6", "an install after them", "-r", six)
+        if adb(serial, "shell", "apksim", "stack").strip() != "none":
+            fail("an install after am force-stop could not stop the app started it")
+        quit(p, control, serial)
+        # A set of splits: the archive, or any APK of the folder, decides what the new process would run.
+        split_app, fixture = "dev.apksim.splitfixture", os.path.join(root, "testapks", "split-fixture", "split-fixture.apks")
+        archive, folder = shutil.copy(fixture, os.path.join(d, "set.apks")), os.path.join(d, "set")
+        os.mkdir(folder)
+        with zipfile.ZipFile(fixture) as z:
+            for name in z.namelist():
+                if name.endswith(".apk"):
+                    with open(os.path.join(folder, os.path.basename(name)), "wb") as f:
+                        f.write(z.read(name))
+        for how, target, part in (("an archive of splits", archive, archive),
+                                  ("a folder of splits", folder, os.path.join(folder, "base-de.apk"))):
+            p, control, serial = launch(d, target, "--adb", "auto", "--locale", "de-DE")
+            stops_and_starts(how, split_app, ".Main")
+            os.rename(part, part + ".gone")  # first: within 2 s of a start nothing has read the running set yet
+            not_stopped("has changed since", f"am force-stop once {how} is gone or lacks one", over=True, app=split_app)
+            os.rename(part + ".gone", part)
+            with zipfile.ZipFile(part, "a") as z:
+                z.writestr("next", "1")
+            not_stopped("has changed since", f"am force-stop once {how} is another build", over=True, app=split_app)
+            quit(p, control, serial)
+        print("ok   am force-stop where the app cannot be stopped says so, and its status is 1")
         # A build with no launcher activity, which a plain install refuses, and what is left once it restarts its own process.
         none = unsigned(apk, os.path.join(d, "none.apk"), 8, renamed="android.intent.category.LAUNCHER")
         p, control, serial = launch(d, five, "--adb", "auto")
@@ -1315,6 +1408,9 @@ def own_instances(apk, uiserver):
             fail(f"a start after that restart: {top.strip()}")
         quit(p, control, serial)
         print("ok   a build with no launcher activity: after am force-stop only, and it comes back from its own restart")
+        p, control, serial = launch(d, none, "--adb", "auto", "--activity", ".MainActivity")
+        stops_and_starts("a build with no launcher activity, launched with --activity", APP, ".MainActivity")
+        quit(p, control, serial)
         # As on a device: installed, then its process dies as it starts. Here that is the device's end, as for any crash.
         p, control, serial = launch(d, five, "--adb", "auto")
         out = adb(serial, "install", "-r", unsigned(apk, os.path.join(d, "crashes.apk"), 7, renamed=f"{APP}.ComposeApp"), check=False)

@@ -96,8 +96,8 @@ final class Dumpsys {
     }
     boolean visible = !st.isEmpty() && !st.get(0)[1].equals("stopped");  // Home and lock stop every activity
     if (top) {
-      b.append("TASK ").append(pkg).append(" id=").append(AppTasks.id()).append(" userId=0\n");
       if (!st.isEmpty()) {
+        b.append("TASK ").append(pkg).append(" id=").append(AppTasks.id()).append(" userId=0\n");
         b.append("  ACTIVITY ").append(component(pkg, st.get(0)[0])).append(' ').append(Integer.toHexString(st.get(0)[0].hashCode()))
             .append(" pid=").append(pid).append('\n');
       }

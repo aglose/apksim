@@ -43,10 +43,10 @@ final class Updates {
   private static Set<String> runningCerts;
 
   /**
-   * Whether {@code am force-stop} came for the app and nothing has started it since. It cannot stop the app, which is this
-   * process, but the next install then restarts it whatever build it brings, and starts no activity: `flutter run` stops
-   * the app, installs it and starts it with extras of its own, in a process it expects to be new. The app stays on
-   * screen meanwhile, so input ends it too (Host.dispatch): someone goes on using the app `flutter run` left with `q`.
+   * Whether {@code am force-stop} came for the app and nothing has started it since: this process took the place of the
+   * stopped one ({@link #stop}), or could not and the app is still there. The next install then restarts it whatever
+   * build it brings, and starts no activity: `flutter run` stops the app, installs it and starts it with extras of its
+   * own, in a process it expects to be new. Input ends it too (Host.dispatch): someone uses the app that is still there.
    */
   static volatile boolean stopAsked;
 
@@ -223,27 +223,13 @@ final class Updates {
     String next = UUID.randomUUID().toString().replace("-", "");
     Path dir = root().resolve(next);
     String r;
-    AdbServer.Handed handed = null;
     try {
       r = stage(pkg, dir, apks, options);
       if (r == null) {
-        try (DataOutputStream to = new DataOutputStream(Files.newOutputStream(dir.resolve("handover")))) {
-          text(to, id == null ? "" : id);
-          text(to, permissions(options));
-          to.writeLong(firstInstalled());
-          List<Packages.Installed> beside = Packages.all();
-          to.writeInt(beside.size());
-          for (int i = 0; i < beside.size(); i++) Files.copy(beside.get(i).apk(), dir.resolve("beside-" + i + ".apk"));
-          leaving.call();
-          ByteArrayOutputStream streams = new ByteArrayOutputStream();
-          handed = AdbServer.handOver(new DataOutputStream(streams));
-          to.write(streams.toByteArray());
-        }
-        // Not left in this process's scratch folder: another launch, or a standby booting, sweeps that once it has ended.
-        move(pushed(), dir.resolve("tmp"));
-        System.err.println("[apksim] restart: adb installed another build of " + pkg + " (version " + manifest(base(dir)).version
-            + "); " + (stopAsked ? "launching its process: am force-stop came before, so its activity waits for a start" : "launching it"));
-        r = "Failure [INSTALL_FAILED_INTERNAL_ERROR: could not restart: " + Restarts.update(next, stopAsked, handed.sockets) + "]";
+        String line = "adb installed another build of " + pkg + " (version " + manifest(base(dir)).version
+            + "); " + (stopAsked ? "launching its process: am force-stop came before, so its activity waits for a start" : "launching it");
+        r = "Failure [INSTALL_FAILED_INTERNAL_ERROR: could not restart: "
+            + restart(dir, options, leaving, line, sockets -> Restarts.update(next, stopAsked, sockets)) + "]";
         System.err.println("[apksim] adb: " + r);
       }
     } catch (java.util.zip.ZipException e) {
@@ -252,6 +238,61 @@ final class Updates {
       r = "Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE: " + e + "]";
     } catch (IOException e) {
       r = "Failure [INSTALL_FAILED_INVALID_APK: " + e.getMessage() + "]";
+    } finally {
+      Storage.deleteTree(dir);
+    }
+    return r;
+  }
+
+  /**
+   * {@code am force-stop} of the app: a new process of the build that runs, with no activity until something starts one,
+   * in place of the none a device leaves. Returns only why that failed; [leaving] is as for {@link #install}.
+   */
+  static synchronized String stop(java.util.concurrent.Callable<?> leaving) throws Exception {
+    sweep();
+    String next = UUID.randomUUID().toString().replace("-", "");
+    Path dir = Files.createDirectories(root().resolve(next));
+    String line = "am force-stop of " + System.getProperty("apksim.package") + "; launching its process, whose activity waits for a start";
+    return restart(dir, List.of(), leaving, line, sockets -> Restarts.stop(next, sockets));
+  }
+
+  /**
+   * Why {@code am force-stop} cannot restart this launch, or null. That would run its command line's APK, archive or folder
+   * again, which Gradle may have replaced: also by the same content signed with another key ({@link #same}).
+   */
+  static synchronized String cannotStop() {
+    String why = refusal();
+    if (why != null || id != null) return why;
+    try {
+      running();
+      if (ApkCache.launchedIsThere() && readableCerts(Path.of(System.getProperty("apksim.apk"))).equals(runningCerts)) return null;
+    } catch (IOException e) {
+      // A split is gone, or being written. Not thrown on: AdbServer reads an IOException as the client gone.
+    }
+    return "what it was launched from has changed since";
+  }
+
+  /** Leaves what the next instance goes on with in [dir], then restarts by [how]. Returns only why that failed: this one runs on. */
+  private static String restart(Path dir, List<String> options, java.util.concurrent.Callable<?> leaving, String line,
+      java.util.function.Function<int[], String> how) throws Exception {
+    AdbServer.Handed handed = null;
+    try {
+      try (DataOutputStream to = new DataOutputStream(Files.newOutputStream(dir.resolve("handover")))) {
+        text(to, id == null ? "" : id);
+        text(to, permissions(options));
+        to.writeLong(firstInstalled());
+        List<Packages.Installed> beside = Packages.all();
+        to.writeInt(beside.size());
+        for (int i = 0; i < beside.size(); i++) Files.copy(beside.get(i).apk(), dir.resolve("beside-" + i + ".apk"));
+        leaving.call();
+        ByteArrayOutputStream streams = new ByteArrayOutputStream();
+        handed = AdbServer.handOver(new DataOutputStream(streams));
+        to.write(streams.toByteArray());
+      }
+      // Not left in this process's scratch folder: another launch, or a standby booting, sweeps that once it has ended.
+      move(pushed(), dir.resolve("tmp"));
+      System.err.println("[apksim] restart: " + line);
+      return how.apply(handed.sockets);
     } finally {
       // Not reached when the restart worked: this build runs on.
       if (handed != null) kept = false;
@@ -263,7 +304,6 @@ final class Updates {
       Storage.deleteTree(dir);
       if (handed != null) AdbServer.resume(handed);
     }
-    return r;
   }
 
   /** /data/local/tmp (AdbShell.Paths). */
@@ -395,7 +435,13 @@ final class Updates {
 
   /** The build this launch runs in place of its command line's: an APK, or a folder of a set of splits. Null when none. */
   static Path take() {
-    String update = Restarts.updateId();
+    String update = Restarts.updateId(), stop = Restarts.stopId();
+    if (stop != null) {
+      stopAsked = true;
+      Path left = root().resolve(stop);
+      takeOver(left);
+      Storage.deleteTree(left);
+    }
     if (update == null) return null;
     Path dir = root().resolve(update);
     Path app = Files.isDirectory(dir.resolve("app")) ? dir.resolve("app") : dir.resolve("base.apk");
@@ -409,26 +455,36 @@ final class Updates {
     });
     try {
       lock = FileChannel.open(dir.resolve("lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE).tryLock();
-      Path file = dir.resolve("handover");
-      if (!Files.exists(file)) return app;  // the app restarted itself since
+    } catch (IOException e) {
+      System.err.println("[apksim] update: " + e);
+    }
+    // Not there when the app restarted itself, or was stopped, since.
+    if (takeOver(dir)) System.setProperty("apksim.updated", "true");  // read inside the sandbox: InstallState, LaunchBroadcasts, SlotDevice
+    return app;
+  }
+
+  /** Reads what the last instance left in [dir] ({@link #restart}), once. Returns whether there was anything. */
+  private static boolean takeOver(Path dir) {
+    Path file = dir.resolve("handover");
+    if (!Files.exists(file)) return false;
+    try {
       DataInputStream from = new DataInputStream(new java.io.ByteArrayInputStream(Files.readAllBytes(file)));
       Files.delete(file);
       String previous = text(from), permissions = text(from);
       long firstInstall = from.readLong();
       int beside = from.readInt();
       handover = from;  // read up to the adb connections, whatever fails below
-      if (previous.matches("[a-f0-9]{32}")) Storage.deleteTree(root().resolve(previous));
+      if (previous.matches("[a-f0-9]{32}") && !previous.equals(Restarts.updateId())) Storage.deleteTree(root().resolve(previous));
       String set = System.getProperty("apksim.maestroPermissions", "");
       System.setProperty("apksim.maestroPermissions", set + (set.isEmpty() ? "" : ",") + permissions);
       System.setProperty("apksim.firstInstallTime", String.valueOf(firstInstall));
-      System.setProperty("apksim.updated", "true");  // read inside the sandbox: InstallState, LaunchBroadcasts, SlotDevice
       Files.createDirectories(pushed().getParent());
       move(dir.resolve("tmp"), pushed());
       for (int i = 0; i < beside; i++) Packages.keep(dir.resolve("beside-" + i + ".apk"));
     } catch (Exception e) {
       System.err.println("[apksim] update: " + e);
     }
-    return app;
+    return true;
   }
 
   /** Whether this launch is the first of a build adb just installed over another. */
@@ -438,7 +494,7 @@ final class Updates {
 
   /** Goes on with the last instance's adb connections. Returns whether there are any. */
   static boolean adopt() {
-    int[] sockets = Restarts.updateId() == null ? new int[0] : Standby.handedSockets();
+    int[] sockets = Restarts.updateId() == null && Restarts.stopId() == null ? new int[0] : Standby.handedSockets();
     if (sockets.length == 0) return false;
     try {
       if (handover != null) return AdbServer.adopt(handover, sockets);

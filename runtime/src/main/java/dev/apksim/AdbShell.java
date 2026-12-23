@@ -530,7 +530,7 @@ final class AdbShell {
         }
       }
       case "pidof" -> {
-        if (args.contains(pkg())) {
+        if (args.contains(pkg()) && !stopped()) {
           print(ProcessHandle.current().pid() + "\n");
           return 0;
         }
@@ -538,6 +538,7 @@ final class AdbShell {
       }
       case "ps" -> {
         print("USER            PID   PPID     VSZ    RSS WCHAN            ADDR S NAME\n");
+        if (stopped()) return 0;
         long rss = Runtime.getRuntime().totalMemory() >> 10;
         print(String.format("u0_a100      %6d      1       0 %6d 0                   0 S %s%n", ProcessHandle.current().pid(), rss, pkg()));
         return 0;
@@ -820,19 +821,28 @@ final class AdbShell {
     String r = Packages.install(apks, a.contains("-p"), stream != null && Updates.startsOver());
     if (r != null) return r;
     if (stream == null) return Updates.failure("only adb puts another build in place, not a shell in the app or a page");
+    return restart("Success\n", leaving -> Updates.install(apks, a, leaving));
+  }
+
+  private interface Restart {
+    String by(java.util.concurrent.Callable<?> leaving) throws Exception;
+  }
+
+  /** Restarts the instance by [how], whose next one prints [answer] and goes on with the command line. Returns why it failed. */
+  private String restart(String answer, Restart how) throws Exception {
     boolean told = redirected;
     long before = file == null ? 0 : file.size();
-    String failure = Updates.install(apks, a, () -> {
-      if (told) print("Success\n");  // into its file, which this process has open
+    String failure = how.by(() -> {
+      if (told) print(answer);  // into its file, which this process has open
       out.flush();
       if (received != null) Storage.deleteTree(received);
       boolean last = index + 1 >= parse(line).size();
-      stream.at = new AdbServer.At(last ? "" : line, index + 1, cwd, told ? "" : "Success\n");
+      stream.at = new AdbServer.At(last ? "" : line, index + 1, cwd, told ? "" : answer);
       return null;
     });
     stream.at = null;
     if (file != null) {
-      // No restart: the Success is not true. Opened again, as /data/local/tmp may have been copied away and back (Updates.move).
+      // No restart: the answer is not true. Opened again, as /data/local/tmp may have been copied away and back (Updates.move).
       out.close();
       file = java.nio.channels.FileChannel.open(filePath, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
       file.truncate(before).position(file.size());
@@ -1001,17 +1011,27 @@ final class AdbShell {
       }
       case "force-stop", "kill", "kill-all", "stop-app" -> {
         // Another package is stopped, without a word, as on a device, where `kill` ends only what is in the background and
-        // an instrumentation is not. The app is this process, so stopping it would end the device too. The next install
-        // acts on it, though.
+        // an instrumentation is not. The app is this process and the device too: a new one without an activity takes over.
         boolean app = a.contains(pkg());
         if (!op.equals("kill-all") && a.size() > 1 && !app) {
           if (!op.equals("kill")) LiveInstrumentation.kill(a.get(a.size() - 1));
           return 0;
         }
-        if (op.equals("force-stop") && app) Updates.stopAsked = true;
-        print("apksim: " + op + " is not supported: the app is this process (quit it with `adb shell apksim quit`"
+        boolean stop = op.equals("force-stop") && app;
+        if (stop && stopped()) return 0;
+        // Maestro's driver runs in this process and would end with it, and a status fails its stopApp: told, and left alone.
+        boolean maestro = LiveInstrumentation.running(Packages.MAESTRO_TEST) != null;
+        String why = !stop ? null : maestro ? "Maestro's driver runs in it" : stream == null ? "only adb restarts it" : Updates.cannotStop();
+        if (stop && why == null) {
+          // On a device these run on, in processes of their own. Ended here, their clients hear of it at once.
+          for (Packages.Installed p : Packages.all()) LiveInstrumentation.kill(p.pkg());
+          why = "could not restart: " + restart("", Updates::stop);
+        }
+        if (stop) Updates.stopAsked = true;
+        print("apksim: " + op + " is not supported" + (why == null ? "" : " here (" + why + ")")
+            + ": the app is this process (quit it with `adb shell apksim quit`"
             + (stream != null && Updates.startsOver() ? "; installing it now starts it over" : "") + ")\n");
-        return 0;
+        return stop && !maestro ? 1 : 0;
       }
       case "get-current-user" -> {
         print("0\n");
@@ -1022,6 +1042,11 @@ final class AdbShell {
         return 1;
       }
     }
+  }
+
+  /** Whether the app was force-stopped and nothing has started it since: a device has no process of it. */
+  private static boolean stopped() throws InterruptedException {
+    return Updates.stopAsked && control("stack").equals("none");
   }
 
   /**

@@ -21,7 +21,7 @@ tools work against it.
 
 - **Input and screen:** `input tap|swipe|text|keyevent`, `screencap`, `screenrecord --time-limit N FILE` (to `/sdcard`), `perfetto [-t DURATION] [-c CONFIG [--txt]] [-o FILE|-] [--samples [MS]]` (writes `.perfetto-trace` to `/data/misc/perfetto-traces/`, `/data/local/tmp/`, or stdout `-`), `atrace` (`--async_start`, `--async_stop`, `-t`, `-o`), `uiautomator dump` (the stock XML, Compose
     nodes and test tags included; behind the home or lock screen, a window that says the app is in the background).
-- **App control:** `am start` (including deep links), `am broadcast` (with its result), `am instrument` of an instrumentation that targets its own package and `am force-stop` of it, `monkey`.
+- **App control:** `am start` (including deep links), `am broadcast` (with its result), `am force-stop` of the app (below), `am instrument` of an instrumentation that targets its own package and `am force-stop` of it, `monkey`.
 - **Packages and settings:** `pm list packages|features|instrumentation`, `pm path|grant|revoke`, `pm install` and `adb install` of another build of the running app (below) or of an instrumentation-only APK (with `-g` the app's runtime permissions are granted), `wm size|density`, `settings get|put`, `cmd uimode night`, `getprop`.
 - **Bluetooth:** `svc bluetooth enable|disable`, `cmd bluetooth_manager enable|disable|wait-for-state:STATE_ON`, `settings put global bluetooth_on 0|1`, `dumpsys bluetooth_manager`; the app gets `ACTION_STATE_CHANGED` as on a device.
 - **`dumpsys`:** `activity activities|top` (the stack's `ActivityRecord`s and their states, `mResumedActivity`), `window windows` (`Window #N` with `mFrame`, `mCurrentFocus`), `package PKG` (version, SDK levels, permissions and whether they are granted), `alarm`, `jobscheduler` (what the app scheduled) and `notification` (`NotificationRecord`s with their titles and texts), in the layout a device prints, so scripts that grep a device's dump work here. Only what the simulator holds is in them; `dumpsys -l` lists the services.
@@ -61,7 +61,14 @@ refused. The file you launched is not changed: apksim runs a copy of the new bui
 launching the old file again runs the old build. `--no-relaunch-on-exit`, test runs, and `apksim serve` and `beam` sessions keep the build
 they started with.
 
-**Not supported:** other apps alongside the running one, `am force-stop` of the app itself (it only makes the next install start the app over), `jdwp` (use `--debug`), and
+**Stopping the app:** `adb shell am force-stop PKG` ends the app's process. A new one without an activity takes its place, so
+the device stays connected, and `am start` opens the app with its data and permissions, as `agent-device open --relaunch`
+does. A tool's on-device server ends with the app and has to be started again. Unlike on a device, night mode, the font and
+animation scale, `wm size`, Wi-Fi, mobile data, airplane mode and Bluetooth go back to the launch options, here and when a new
+build is installed: set them again after it. Stopping is not possible where a new build cannot be installed either (the end of the last paragraph), or
+once the APK, archive or folder of splits you launched has changed on disk: then the command says why and leaves the app open.
+
+**Not supported:** other apps alongside the running one, `jdwp` (use `--debug`), and
 interactive shell v2 or separate stderr.
 
 ## In Android Studio's Device Manager
