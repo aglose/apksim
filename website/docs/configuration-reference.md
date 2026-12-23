@@ -64,7 +64,7 @@ because the standby read them when it booted. Of the switches above, only `timin
 | `cache/cds/` | Per-APK startup caches for cold launches, the 5 built last (and the 8 last of an app and its test APK): built in the background after an APK's first cold launch, or with `apksim --build-apk-aot APK`, and for an app and its test APK together with `APKSIM_TEST_AOT`; read-only to the app on the Mac |
 | `cache/classes/` | Translated app classes, per DEX file |
 | `cache/downloads/` | APKs downloaded from `http(s)://` CLI URLs (LRU-capped at 512 MB) |
-| `cache/shaders/` | On a Mac, the shaders ANGLE compiled for apps with native OpenGL ES (Flutter's among them), a file per app of 16 MB at most |
+| `cache/shaders/` | The shaders compiled for apps with native OpenGL ES (Flutter's among them): on a Mac ANGLE's, a file per app of 16 MB at most, on Linux Mesa's own cache |
 | `cache/framework/` | Inflated framework `resources.arsc` and serialized system font map |
 | `cache/NAME.apk-KEY/` | Each APK's manifest, native libraries and inflated DEX files, keyed by the APK's contents (below) |
 | `cache/data/PKG/` | Each app's persistent data (`default`, or `instance-N` for extra instances) |

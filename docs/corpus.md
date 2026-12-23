@@ -242,7 +242,8 @@ for: [armeabi-v7a], but only found: [arm64-v8a]`), another failure than the Mac'
 | luanti | native C++ on GLES | fail | killed by SIGABRT (`native abort`); one run drew a first frame at 1.9 s before the abort, so it is not stable |
 
 Ten of sixteen reach a first frame (times are one run each, with the machine not idle), no Flutter app yet. Since 2026-12-21 the four Flutter apps reach
-their first screen on a Mac with ANGLE, and a tap changes it (looked at by hand, not a `corpus-run.py` result; native.md "Flutter"). On Linux they still fail.
+their first screen on a Mac with ANGLE, and a tap changes it (looked at by hand, not a `corpus-run.py` result; native.md "Flutter"). In the Linux image
+too since 2026-12-22 (`corpus-run.py`: four `ok`, first frames 1.5-2.5 s), where Luanti's menu now draws as well.
 
 The React Native rows (2026-12-13, after the fixes below; each found by launching the app, then traced): all three
 stopped in `Application.onCreate`, two in `SoLoader.init` on a null `ApplicationInfo.nativeLibraryDir`. Then, in

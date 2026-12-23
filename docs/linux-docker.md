@@ -131,6 +131,7 @@ itself needs nothing for it: the APK and the data go from the server to the visi
 | MediaCodec video | VideoToolbox: H.264, HEVC | libavcodec, software, one thread per codec: H.264; HEVC only in an image built with it (see "Video" below) |
 | MediaCodec audio (AAC, MP3, Opus), AudioTrack | AudioToolbox, CoreAudio | Decoders: libavcodec's AAC (LC; HE-AAC untested) and MP3, and libopus, software; libavcodec's AAC encoder (`libsimaudio.so`, see "Audio" below). AudioTrack: a virtual clock (`VirtualOut`) that times writes and feeds serve's sound tap, nothing played |
 | GLES (test runs, offscreen) | ANGLE on Metal | Mesa llvmpipe (software), EGL's surfaceless platform (`EGL_PLATFORM=surfaceless`): pbuffers; a window surface is a pbuffer of its size, read back for its view, as on the Mac |
+| Native code's own GLES (Flutter apps, games) | ANGLE on Metal, 4 samples where asked for | The same Mesa, on the CPU, one sample: curves have jagged edges. On by default, `--gles off` turns it off. Its compiled shaders are kept in `cache/shaders` of apksim's folder |
 | App native code | `lib/arm64-v8a` | `lib/x86_64` on amd64, `lib/arm64-v8a` on arm64 (most APKs ship both); 4 KB-aligned libraries load too |
 | Sandbox | `sandbox-exec` | The container |
 | Warm launches (standby) | On by default | `apksim serve`: on by default (`--warm-standby 0` off). Other launches: opt-in, `APKSIM_STANDBY=1` (see "Warm launches" below) |
