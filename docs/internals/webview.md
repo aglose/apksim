@@ -138,7 +138,7 @@ device's.
 
 ## Checks and costs
 `scripts/webview-check.py` (a Mac with somebody logged in; `skipped` elsewhere, so CI does not run it), over
-`WebViewPageTest` (23 tests, only with `-e webview true`) and the test app's screen `apksim://webview`. The lines the
+`WebViewPageTest` (24 tests, only with `-e webview true`) and the test app's screen `apksim://webview`. The lines the
 stand-in and the pages say: `known-gaps-check.py`.
 
 Measured on one Mac (macOS 26.1, 2026-12-22), 822x1782:

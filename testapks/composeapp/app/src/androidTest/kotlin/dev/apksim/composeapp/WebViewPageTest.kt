@@ -278,6 +278,14 @@ class WebViewPageTest {
     assertEquals("not the title of the page before", "https://other.invalid/ other.invalid/", onMain { "${web.url} ${web.title}" })
   }
 
+  /** A script is enough for a page to be there, with no load of the app's before it. */
+  @Test fun aScriptNamesAPageNothingWasLoadedInto() {
+    val web = web()
+    evaluate(web, "document.title = 'by a script'")
+    waitFor("the title") { heard.contains("title by a script") }
+    assertEquals("by a script", onMain { web.title })
+  }
+
   /** A file a page makes is for the app's DownloadListener, which hears nothing yet: the page did not fail. */
   @Test fun aDownloadIsNoFailedPage() {
     val web = web()

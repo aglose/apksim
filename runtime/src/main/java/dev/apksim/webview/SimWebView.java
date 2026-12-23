@@ -23,6 +23,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.webkit.WebViewProvider;
 import dev.apksim.KnownGaps;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -453,7 +454,8 @@ final class SimWebView {
     switch (type) {
       case Mac.EV_STATE -> {
         progress((int) n[2]);
-        if (started && !s[0].isEmpty()) title(s[0]);  // before that it is the page's that was there
+        // Between a load and its start it is the title of the page that was there.
+        if ((started || loads == 0) && !s[0].isEmpty()) title(s[0]);
       }
       case Mac.EV_STARTED -> {
         loading = undrawn = started = true;
@@ -574,16 +576,25 @@ final class SimWebView {
       if (!loading) undrawn = false;
       webView.invalidate();
       busy();
-      // A page that has been still for a second needs one: 6 MB for a phone's screen. Not View.postDelayed, which keeps
-      // what a view in no window is given until it is in one.
-      new Handler(Looper.getMainLooper()).postDelayed(() -> {
-        synchronized (this) {
-          if (pictures != now || back == null) return;
-          back.recycle();
-          back = null;
-        }
-      }, 1000);
+      // Not View.postDelayed, which keeps what a view in no window is given until it is in one.
+      new Handler(Looper.getMainLooper()).postDelayed(new Still(new WeakReference<>(this), now), 1000);
     });
+  }
+
+  /**
+   * A page that has been still for a second needs one picture, not two: 6 MB for a phone's screen. It changes nothing on
+   * screen, so `settle` does not wait for it (Host.dueMessage, by this name), and it keeps no view the app let go of.
+   */
+  private record Still(WeakReference<SimWebView> of, int picture) implements Runnable {
+    @Override public void run() {
+      SimWebView v = of.get();
+      if (v == null) return;
+      synchronized (v) {
+        if (v.pictures != picture || v.back == null) return;
+        v.back.recycle();
+        v.back = null;
+      }
+    }
   }
 
   public void onDraw(Canvas canvas) {

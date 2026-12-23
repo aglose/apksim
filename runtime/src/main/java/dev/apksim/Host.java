@@ -921,7 +921,8 @@ public class Host {
    * null. Some that never draw are skipped: ViewRootImpl's MSG_TOUCH_BOOST_TIMEOUT (39) and
    * MSG_CHECK_INVALIDATION_IDLE (40), frame-rate bookkeeping that reposts itself for a few seconds after touches and
    * drawing, and AnimationHandler's pauser, which pauses the animators of windows no longer visible a second after one
-   * goes (every `restart`), and a focused EditText's caret blink (Editor$Blink, every 500 ms).
+   * goes (every `restart`), a focused EditText's caret blink (Editor$Blink, every 500 ms), and the freeing of a WebView's
+   * second picture.
    */
   private static String dueMessage(long until) {
     try {
@@ -936,6 +937,8 @@ public class Host {
         if (m.getCallback() != null && m.getCallback().getClass().getName().equals("android.widget.Editor$Blink")) continue;
         // AndroidX ProfileInstaller posts a delayed (~5 s) background write at startup; it never draws anything.
         if (m.getCallback() != null && m.getCallback().getClass().getName().startsWith("androidx.profileinstaller.ProfileInstallerInitializer")) continue;
+        // A WebView's second picture goes a second after the page's last change: nothing on screen changes with it.
+        if (m.getCallback() != null && m.getCallback().getClass().getName().equals("dev.apksim.webview.SimWebView$Still")) continue;
         if ((m.what == 39 || m.what == 40) && handler.equals("android.view.ViewRootImpl$ViewRootHandler")) continue;
         if (m.what == 2 && handler.equals("android.view.Choreographer$FrameHandler") && m.obj != null
             && m.obj.getClass().getName().startsWith("android.animation.AnimationHandler$$Lambda")) continue;
