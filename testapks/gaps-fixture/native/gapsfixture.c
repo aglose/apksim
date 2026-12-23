@@ -1,6 +1,7 @@
 // The known-gaps fixture's native library (scripts/known-gaps-check.py): imports nobody implements, a crash after calling
 // one, and a Linux system call made with the library's own svc instruction (issue 914). Not `svc #0`, which the loader
 // rewrites (native/rawsyscalls.c): Linux ignores the number in the instruction, so `svc #1` is the same call there.
+#include <dlfcn.h>
 #include <jni.h>
 #include <stdlib.h>
 
@@ -27,6 +28,15 @@ JNIEXPORT void JNICALL Java_dev_apksim_gapsfixture_Main_00024Native_abort(JNIEnv
   (void) env;
   (void) cls;
   if (apksim_fixture_missing_one()) abort();
+}
+
+// As a library ends that looks EGL up when it runs, as SDL does, and has no import of it.
+JNIEXPORT void JNICALL Java_dev_apksim_gapsfixture_Main_00024Native_lookup(JNIEnv *env, jclass cls) {
+  (void) env;
+  (void) cls;
+  void *egl = dlopen("libEGL.so", RTLD_NOW);
+  void *(*display)(void *) = egl ? (void *(*)(void *)) dlsym(egl, "eglGetDisplay") : NULL;
+  if (!display || !display(NULL)) abort();
 }
 
 JNIEXPORT jint JNICALL Java_dev_apksim_gapsfixture_Main_00024Native_syscall(JNIEnv *env, jclass cls) {

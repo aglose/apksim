@@ -132,8 +132,20 @@ def installer(tmp):
     Server.mode = ""
     code, out = run("install", "--accept-licence", path=script("nobody.sh", pins, "http://127.0.0.1:9"))
     check("no server: nothing is left", code == 4 and not here.exists() and not leftovers(), (code, out))
+    older = versions / "0.103.0"
+    older.mkdir(parents=True)
+    (older / "apksim").write_text("#!/bin/sh\n")
+    (older / "apksim").chmod(0o755)
+    (versions / "use").write_text("0.103.0\n")
     code, out = typed("yes\n")
     check("yes installs both files", code == 0 and bytes_there() == files and "Installed" in out, (code, out))
+    warns = "this Mac runs apksim 0.103.0 (apksim use), which does not look there"
+    check("a pinned release that does not look there is named, by status too", warns in out and warns in run("status")[1], out)
+    (older / "scripts").mkdir()
+    (older / "scripts/gles.sh").write_text("")
+    check("and not one that does", "apksim use" not in run("status")[1], run("status"))
+    shutil.rmtree(older)
+    (versions / "use").unlink()
     check("with ANGLE's licence and where they are from, and no download left", "THIS SOFTWARE IS PROVIDED BY" in (here / "LICENSE.txt").read_text()
           and base in (here / "LICENSE.txt").read_text() and not leftovers(), leftovers())
     code, out = run("status")
@@ -222,7 +234,7 @@ def launches(tmp, apk, angle):
     code, out, last = launch("its native EGL", "--activity", ".NativeSurfaceActivity", app=TESTAPP)
     lines = [l for l in out.splitlines() if "libeglfixture.so draws with OpenGL ES" in l]
     check("a library of any app that lacks it has a line of its own", len(lines) == 1 and lines[0].endswith("run: apksim gles install"), out)
-    for how, end in (("crash", "native crash: SIGSEGV in lib/arm64-v8a/libgapsgles.so+0x"), ("abort", "native abort")):
+    for how, end in (("crash", "native crash: SIGSEGV in lib/arm64-v8a/libgapsgles.so+0x"), ("abort", "native abort"), ("lookup", "native abort")):
         for why, says, more in (("no library", "and this Mac has no library for it (ANGLE). To get it, run: apksim gles install", {}),
                                 ("one that does not load", f"and the library for it in {broken} cannot be used: ", {"APKSIM_GLES_DIR": str(broken)})):
             code, out, last = launch(how, "--feature", f"gapsfixture.gles-{how}", app=GAPS, **more)

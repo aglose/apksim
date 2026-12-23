@@ -113,6 +113,10 @@ public final class Main extends Activity {
       case "gles-abort":
         Gles.abort();
         break;
+      case "gles-lookup":
+        Native.lookup();
+        say("found EGL");
+        break;
       case "abort":
         Native.abort();
         break;
@@ -169,6 +173,8 @@ public final class Main extends Activity {
     static native void crash();
 
     static native void abort();
+
+    static native void lookup();
 
     static native int syscall();
   }

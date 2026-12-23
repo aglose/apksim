@@ -21,7 +21,7 @@ for pair in arm64-v8a:aarch64 x86_64:x86_64; do
   mkdir -p "$OUT/dex/lib/$abi"
   # Undefined symbols are the point (no -Wl,-z,defs). 16 KB pages, and no build paths inside.
   "$CLANG/clang" --target="$arch-linux-android29" -O2 -fPIC -shared -Wall -Werror -Wl,-z,max-page-size=16384 \
-    -Wl,--build-id=none -o "$OUT/dex/lib/$abi/libgapsfixture.so" "$HERE/native/gapsfixture.c"
+    -Wl,--build-id=none -o "$OUT/dex/lib/$abi/libgapsfixture.so" "$HERE/native/gapsfixture.c" -ldl
   "$CLANG/clang" --target="$arch-linux-android29" -O2 -fPIC -shared -Wall -Werror -Wl,-z,max-page-size=16384 \
     -Wl,--build-id=none -o "$OUT/dex/lib/$abi/libgapsgles.so" "$HERE/native/gapsgles.c" -lEGL -lGLESv3
   "$CLANG/llvm-strip" --strip-unneeded "$OUT/dex/lib/$abi"/*.so

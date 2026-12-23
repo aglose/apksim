@@ -3,7 +3,8 @@
 # `--gles on` draw with on a Mac. It is ANGLE, which no apksim release carries: `install` fetches Google's build, two files
 # out of the Android emulator's package (4 of its 420 MB, by range), after its user has accepted the licences.
 # It goes to ~/.apksim-versions/gles. Not under apksim's state folder: apps' sandboxes may write that, and code is loaded
-# from here. Handled ahead of a pinned release (`apksim use`), as every version finds the same copy.
+# from here. Handled ahead of a pinned release (`apksim use`): one that has this command finds the same copy, an older one
+# does not look here, which `install` and `status` then say.
 # Usage (from the launcher): gles.sh APKSIM_FOLDER [status|install|remove|dir]
 # `dir` (scripts/compat.py) prints only the folder a launch would use. Exit codes: 1 no library, or the licences were not
 # accepted, 2 usage, 4 the download failed, 5 what was downloaded is not what was tested.
@@ -58,6 +59,7 @@ status() {
     *) echo "ANGLE from the Android SDK's emulator: $dir" ;;
   esac
   if [[ "$dir" != "$HERE" ]] && both "$HERE"; then echo "(not used: the one from apksim gles install, $HERE)"; fi
+  if [[ "$dir" == "$HERE" ]]; then older_release; fi
 }
 
 angle_licence() { cat <<'TEXT'
@@ -189,6 +191,15 @@ TEXT
   [[ ! -e "$HERE" ]] || mv "$HERE" "$TMP/old"
   mv "$TMP/new" "$HERE"
   echo "Installed. Launch your app again. (apksim gles remove takes it away.)"
+  older_release
+}
+
+# A release from before this command, pinned with `apksim use`, runs instead of this one and does not look in $HERE.
+older_release() {
+  local pin=""
+  [[ -f "$HOME/.apksim-versions/use" ]] && { read -r pin < "$HOME/.apksim-versions/use" || true; }
+  [[ -n "$pin" && -x "$HOME/.apksim-versions/$pin/apksim" && ! -e "$HOME/.apksim-versions/$pin/scripts/gles.sh" ]] || return 0
+  echo "But this Mac runs apksim $pin (apksim use), which does not look there: run apksim use default, or set APKSIM_GLES_DIR=$HERE"
 }
 
 remove() {

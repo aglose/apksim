@@ -217,7 +217,17 @@ void *gles_symbol(const char *name) {
   if (!name) return NULL;
   int there = is_gl(name) || (is_egl(name) && nativegl_available()) ? gles_has(name)
                                                                     : !strcmp(name, "eglGetProcAddress") && gles_has(NULL);
-  if (!there) return NULL;
+  if (!there) {
+    // On a Mac without the library. The names were not imported, so nothing was said as the app's library loaded.
+    if ((is_gl(name) || is_egl(name)) && !nativegl_available() && nativegl_problem()[0]) {
+      static _Atomic int said;
+      if (!atomic_exchange(&said, 1)) {
+        fprintf(stderr, "[apksim] dlsym(\"%s\") fails: it is a function of OpenGL ES%s\n", name, nativegl_problem());
+      }
+      crash_note_gles(nativegl_problem());
+    }
+    return NULL;
+  }
   char *stub = missing_stub(name);
   return stub < stub_table + STUB_SIZE * STUBS ? stub : NULL;
 }
