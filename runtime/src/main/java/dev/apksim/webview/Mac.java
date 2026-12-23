@@ -7,12 +7,17 @@ import android.view.View;
 import android.webkit.ValueCallback;
 import dev.apksim.Host;
 import dev.apksim.HostOs;
+import dev.apksim.ShadowSimCookieManager;
+import dev.apksim.ShadowSimCookieManager.Cookie;
 import dev.apksim.net.PageProxy;
 import java.lang.ref.Cleaner;
 import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
@@ -86,9 +91,11 @@ public final class Mac {
    * gets here has neither the proxy's threads nor its keys. What is asked of pages after this waits until they have it.
    */
   static synchronized void open() {
-    if (opening) return;
+    boolean first = !opening;
     opening = true;
-    nativeOpening();
+    if (first) nativeOpening();
+    ShadowSimCookieManager.share(COOKIES);  // after nativeOpening, before what is loaded next
+    if (!first) return;
     daemon(() -> {
       try {
         PageProxy p = PageProxy.start(NO_NETWORK, Mac::nativeOnlyItsOwn);
@@ -100,6 +107,53 @@ public final class Mac {
         nativeOpen(String.valueOf(e), 0, "", "", new byte[0], true, null);
       }
     }, "apksim-webview-open").start();
+  }
+
+  /** WebKit's cookies, for CookieManager, which has the same. */
+  private static final ShadowSimCookieManager.Pages COOKIES = new ShadowSimCookieManager.Pages() {
+    @Override public boolean set(Cookie c) {
+      return send(false, c);
+    }
+
+    @Override public void delete(Cookie c) {
+      send(true, c);
+    }
+
+    @Override public void accept(boolean accept) {
+      nativeAcceptCookies(accept);
+    }
+
+    @Override public void filled() {
+      nativeCookiesFilled();
+    }
+
+    @Override public List<Cookie> all() {
+      String[] f = nativeCookies(COOKIES_MS);
+      if (f == null) return null;
+      List<Cookie> all = new ArrayList<>();
+      for (int i = 0; i + 8 <= f.length; i += 8) {
+        String domain = f[i + 2];
+        boolean host = !domain.startsWith(".");
+        all.add(new Cookie(f[i], f[i + 1], (host ? domain : domain.substring(1)).toLowerCase(Locale.ROOT), host, f[i + 3], !f[i + 4].isEmpty(), !f[i + 5].isEmpty(),
+            f[i + 6], f[i + 7].isEmpty() ? Cookie.SESSION : Long.parseLong(f[i + 7])));
+      }
+      return all;
+    }
+
+    private boolean send(boolean gone, Cookie c) {
+      return nativeCookie(gone, c.name(), c.value(), c.hostOnly() ? c.domain() : "." + c.domain(), c.path(), c.secure(), c.httpOnly(), c.sameSite(),
+          c.expiresAt() == Cookie.SESSION ? 0 : c.expiresAt() / 1000.0);
+    }
+  };
+
+  /** How long CookieManager waits for WebKit's cookies, which take under 1 ms, before it answers with those it saw last. */
+  private static final int COOKIES_MS = 250;
+  private static java.util.concurrent.ExecutorService saver;
+
+  /** A web page has loaded: what it set is written down, by a thread that may wait for WebKit. */
+  static synchronized void saveCookies() {
+    if (saver == null) saver = java.util.concurrent.Executors.newSingleThreadExecutor(r -> daemon(r, "apksim-webview-cookies"));
+    saver.execute(ShadowSimCookieManager::pageLoaded);
   }
 
   /** Whether pages have the web by now, or will before what is asked of them next. */
@@ -265,6 +319,16 @@ public final class Mac {
   private static native void nativeReset();
 
   private static native boolean nativeOnlyItsOwn(String host);
+
+  /** `domain` begins with a dot unless it is that host alone; `expires`: seconds since 1970, 0 for none. False: WebKit has no such cookie. */
+  private static native boolean nativeCookie(boolean gone, String name, String value, String domain, String path, boolean secure, boolean httpOnly, String sameSite, double expires);
+
+  private static native void nativeAcceptCookies(boolean accept);
+
+  private static native void nativeCookiesFilled();
+
+  /** name, value, domain, path, "1" if secure, "1" if HttpOnly, SameSite, milliseconds since 1970 or "", of each; null before nativeCookiesFilled is through, or after `ms`. */
+  private static native String[] nativeCookies(int ms);
 
   private static native Object[] nativeNextEvent();
 

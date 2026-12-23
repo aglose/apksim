@@ -17,7 +17,7 @@ closed   in an app without the INTERNET permission (the test app with another na
 clock    under --realtime-clock, a page that changes as its last picture but one is let go
 web      WebViewNetworkTest: pages of the servers in scripts/webview-fixture.py, which stand for *.apksim.test
          (--network-host, --network-trust): the callbacks of each way a load can end, the redirects, what is in a page, reload, the
-         user agent. What an app misses is said once; `settle` waits for a page that is seen, not for a server that never answers a
+         user agent, cookies shared with CookieManager, which last for the app's next launch. What an app misses is said once; `settle` waits for a page that is seen, not for a server that never answers a
          hidden view; `network offline`; a page recorded and played back without its servers. With --no-network, of a page that
          tries what it can only the proxy hears (lsof of WebKit's network process), a server at this Mac's own address does not, however
          that is spelled, nor https at ::1 and localhost, nor the address its certificate names; without the option all do. A mapped or
@@ -268,8 +268,8 @@ def web(out, port):
         return settled, " ".join(lines[:2])
 
     with servers(out) as (ports, options, asked):
-        log = suite(out, "web", *options, tests=NETWORK_TEST, least=28, skips=0, extras=("-e", "webviewWeb", str(ports["http"])))
-        for what in ("CookieManager.getCookie. WebView's web pages and CookieManager", "WebView.canGoBack. WebView has no going back"):
+        log = suite(out, "web", *options, tests=NETWORK_TEST, least=35, skips=0, extras=("-e", "webviewWeb", str(ports["http"])))
+        for what in ("WebView.canGoBack. WebView has no going back",):
             check(f"the log says once: {what}", log.count(f"known gaps: the app called {what}") == 1)
         said = log.count(". WebView has no files, postUrl, headers")  # of the first test that meets one of these
         check(f"and that a header given to loadUrl, or shouldInterceptRequest, does nothing ({said})", said == 1)
@@ -277,6 +277,13 @@ def web(out, port):
             log = suite(out, f"web-{case}", *options, tests=f"{NETWORK_TEST}#{case}", least=1, skips=0, extras=("-e", "webviewWeb", str(ports["http"])))
             said = log.count("known gaps: the app called WebViewClient.shouldInterceptRequest. WebView has no files")
             check(f"and the log says of a client with shouldInterceptRequest that it is not called ({said})", said == (case == "aTextMayNameWhatIsBesideIt"))
+        for launch in ("first", "second"):  # of one app with its data: a sign-in on a page lasts, with a date or without
+            with app(out / f"kept-{launch}.log", port, *options, *(["--fresh"] if launch == "first" else [])) as (say, proc):
+                if launch == "first":
+                    for cookie in ("session=1; Path=/; HttpOnly", "dated=2; Path=/; Max-Age=1000"):
+                        shows(say, f"https://web.apksim.test/set?cookie={quote(cookie)}")
+                settled, page = shows(say, "https://web.apksim.test/sent")
+                check(f"the {launch} launch's page has the cookies", "session=1" in page and "dated=2" in page, (settled, page))
         recording = out / "page.har"
         recording.unlink(missing_ok=True)
         with app(out / "app.log", port, *options, "--network", "record", str(recording)) as (say, proc):

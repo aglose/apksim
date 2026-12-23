@@ -8,13 +8,13 @@ WebView work; issue 916 has the wider design). Before, `android.webkit.WebView` 
 what it was given and loaded nothing. Linux, `apksim beam` and `--jvm -Dapksim.webview=false` still have that stand-in
 (`ShadowKnownGaps$ShadowAnnouncedWebView`), which says so once.
 
-**Pages have no files, dialogs, back or cookies shared with `CookieManager` yet,** and each of these says so when an app meets it.
+**Pages have no files, dialogs or back yet,** and each of these says so when an app meets it.
 Message ports are missing without a word ("Not done" below).
 
 ## The parts
 - `SimRunner.addLazyShadows` replaces three shadows, named as strings: `WebViewShadows$ShadowSimWebSettings` (the user agent), `$ShadowSimWebView` (no methods of its
   own but the package query, so the framework's own `WebView` class runs) and `$ShadowSimWebViewFactory`, whose
-  `getProvider` makes the providers. The rest of the factory (cookies, storage, statics) answers as before.
+  `getProvider` makes the providers. The rest of the factory (storage, statics) answers as before; `CookieManager` is `ShadowSimCookieManager` (Cookies, below).
 - `SimWebView`: the `WebViewProvider`, `ViewDelegate` and `ScrollDelegate` of one WebView, a `java.lang.reflect.Proxy` that
   looks for a method of its own by name, then for the framework's `PrivateAccess.super_NAME`, and else answers a default. A
   call in `NOT_YET` is said once on stderr (`[apksim] webview: WebView.X does nothing yet`).
@@ -205,7 +205,7 @@ only then lets them take the place of the closed ones in every page.
 - **App Transport Security** would refuse http and our certificates, as `java` has no word against it in its Info.plist. `nativeInit` puts one in
   before anything else, as CFNetwork reads it once. Should something in the process have used CFNetwork first, pages fail with -1022, and stderr says that "the
   switch for it did not hold".
-- Cookies, cache and storage are the run's. A test's reset closes the proxy's connections and gives the next pages a new store.
+- Cache and storage are the run's; cookies are the app's (below). A test's reset closes the proxy's connections and gives the next pages a new store.
 
 A page that tries every way out we knew reached a TCP and a UDP listener on this Mac 25 times with none of this, and never
 while closed (`WebViewPageTest#noNetworkForAnyAddress`, run in the test app without its permission). With the web open and `--no-network`, `webview-check.py` part
@@ -311,6 +311,24 @@ there is no page. A tap and a key do give a page that right, and the clipboard i
 - `evaluateJavascript` gives JSON as Chromium does (`undefined` is `null`; numbers in their shortest form). `loadData` decodes
   percent escapes and base64, and takes a charset in the MIME type.
 
+## Cookies
+An app has one set of cookies: what it gives `CookieManager` is in its pages' requests, and a sign-in on a page is there for `getCookie`.
+- **Before the first web page** they are `ShadowSimCookieManager`'s list, so an app that only sets cookies starts no WebKit. `Mac.open` gives that list to
+  WebKit (`share`), ahead of what is loaded next. From then on a change goes to both, and what is read is read from WebKit first (`look`).
+- **They are read each time**, as nothing in WebKit says that a page has changed them: an observer of its store hears of one change and never again. A read takes under
+  1 ms and waits for 250 ms at most (`COOKIES_MS`), then the list as last seen answers and stderr says so. WebKit answers in the order it was asked, loads
+  included, and its thread never calls into Java, so the app's main thread can wait for it.
+- A cookie WebKit does not take, one without a name, stays the app's alone (`notInPages`).
+- To remove a cookie WebKit wants all of it: without `HttpOnly` it leaves such a one in place.
+- **`setAcceptCookie(false)`** is about pages, as in Chromium: they send none and set none, while `setCookie` and `getCookie` go on. With WebKit's policy "disallow" those
+  there are would still be sent, so they are taken out, and given back with `true`.
+- **They last:** `flush()`, a page that has loaded and the app's end write them to `apksim-cookies.tsv` in its data folder, those without a date too, as Android's
+  WebView does.
+- Callbacks come later, on the Looper of the thread that asked; without one it is an `IllegalStateException`.
+
+`WebViewNetworkTest` has a script set a cookie and call the app at once, 2,000 times: `getCookie` had it each time. In a trial outside apksim 1 in 200 came too late
+(WebKit's page process hands it on by itself), so that may happen.
+
 ## Not done
 - A page cannot go to a `data:` address in its main frame: WebKit itself refuses it after the decision. The app hears
   `shouldOverrideUrlLoading` and `onPageFinished`, no error; what a device does was not compared.
@@ -318,9 +336,9 @@ there is no page. A tap and a key do give a page that right, and the clipboard i
 - `isReload` is false for a page that reloads itself (`location.reload()`).
 - `file:`, `content:`, `file:///android_asset/`, `postUrl`, headers given to `loadUrl`, `shouldInterceptRequest`: known gap
   `webview-network`, for the last at the first page that opens the web in a client that has such a method. `X-Requested-With` is not sent.
-- `CookieManager` and web pages have cookies of their own (`webview-cookies`, said once an app has used both), and those of pages are gone with the run: a sign-in in
-  a page does not last, `removeAllCookies` does not sign out. No back list (`canGoBack` is false, `goBack` does nothing): `webview-history`, once there is a page
-  to go back to.
+- No back list (`canGoBack` is false, `goBack` does nothing): `webview-history`, once there is a page to go back to.
+- `setAcceptThirdPartyCookies` does nothing: WebKit keeps cookies of others from a page, as Android does by default, and can be told otherwise only for all
+  pages at once. A cookie that does not say `SameSite` goes along from other sites; Chromium takes it for `Lax` in an app that targets Android 12.
 - `onReceivedSslError`, `onReceivedHttpAuthRequest`, `DownloadListener`, `onCreateWindow` are never called. The app's `network_security_config` does not hold for pages, nor for its
   own sockets.
 - A server that leaves out an intermediate certificate fails, as the JDK fetches none; Chromium does.

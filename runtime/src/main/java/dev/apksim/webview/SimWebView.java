@@ -28,7 +28,6 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.webkit.WebViewProvider;
 import dev.apksim.KnownGaps;
-import dev.apksim.ShadowSimCookieManager;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -331,9 +330,9 @@ final class SimWebView {
   }
 
   private static final Pattern ADDRESS = Pattern.compile("(?i)\\b(?:https?|wss?):(?!//www\\.w3\\.org/)");
-  private static final Pattern RELATIVE = Pattern.compile("(?i)\\b(?:src|srcset|poster)\\s*=|<link\\b|url\\(|@import|\\bfetch\\(|XMLHttpRequest|\\bimport\\(");
+  private static final Pattern RELATIVE = Pattern.compile("(?i)\\b(?:src|srcset|poster)\\s*=|<link\\b|url\\(|@import|\\bfetch\\(|XMLHttpRequest|\\bimport\\(|\\bcookie\\b");
 
-  /** A text or script that names something on the web. One that puts an address together finds its page without a network, once. */
+  /** A text or script that names something on the web, or the cookies of its address there. One that puts an address together finds its page without a network, once. */
   private static boolean needsWeb(String text, String base) {
     return ADDRESS.matcher(text).find() || web(scheme(base)) && RELATIVE.matcher(text).find();
   }
@@ -694,7 +693,6 @@ final class SimWebView {
         pageForm = form;
         pageAt = s[0];
         gone = null;
-        if (server) ShadowSimCookieManager.webPage();
         titleSent = false;
         title = "";
         committed = unfinished = true;
@@ -704,6 +702,7 @@ final class SimWebView {
         if (client != null) client.onPageCommitVisible(webView, s[0]);
       }
       case Mac.EV_FINISHED -> {
+        if (web(scheme(s[0]))) Mac.saveCookies();
         if (started && coming == null) loading = stopping = false;  // else the page is on its way elsewhere by now
         size((int) n[2], (int) n[3]);
         if (unfinished) {  // or the app has heard an error in its place (`refuse`)

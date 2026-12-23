@@ -174,6 +174,8 @@ static NSArray<NSString *> *testSchemes;  // TestPages', or nil
 static NSString *whyNot;  // no page can be made: the reason, said once by Java
 static BOOL ready;
 static NSMutableArray<dispatch_block_t> *waiting;
+static _Atomic int fills;
+static _Atomic BOOL filled;  // pages have the cookies nativeCookiesFilled came after
 
 // Runs `block`, after those that came before it, once pages have the network they are to have: none (closeNetwork), or
 // the web's (nativeOpen).
@@ -1656,6 +1658,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeOpen(JNIEnv *env, jclas
 
 // Between two tests: nothing a page has left (cookies, cache, storage) is there for the next.
 JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeReset(JNIEnv *env, jclass c) {
+  filled = NO;
   onMain(^{
     whenReady(^{
       if (!webOpen || whyNot) return;
@@ -1665,6 +1668,86 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeReset(JNIEnv *env, jcla
       namesAreKept(^{ pagesAreReady(); });
     });
   });
+}
+
+// CookieManager's cookies, which pages have too (ShadowSimCookieManager.Pages). Nothing of WebKit's says when a page has changed them
+// (an observer of the store hears of one change and never again), so they are read when asked for: WebKit answers in the order it
+// was asked, for loads too.
+static void withCookies(void (^block)(WKHTTPCookieStore *cookies)) {
+  onMain(^{ whenReady(^{ block(dataStore.httpCookieStore); }); });
+}
+
+static NSHTTPCookie *cookie(NSString *name, NSString *value, NSString *domain, NSString *path, BOOL secure, BOOL httpOnly, NSString *sameSite, double expires) {
+  NSMutableDictionary *p = [@{NSHTTPCookieName: name, NSHTTPCookieValue: value, NSHTTPCookieDomain: domain, NSHTTPCookiePath: path} mutableCopy];
+  if (secure) p[NSHTTPCookieSecure] = @"TRUE";
+  if (httpOnly) p[@"HttpOnly"] = @"TRUE";
+  if (sameSite.length) p[NSHTTPCookieSameSitePolicy] = sameSite;  // "lax" and "strict" are Foundation's own words
+  if (expires) p[NSHTTPCookieExpires] = [NSDate dateWithTimeIntervalSince1970:expires];
+  return name.length ? [NSHTTPCookie cookieWithProperties:p] : nil;
+}
+
+// `gone`: it goes instead, for which WebKit wants all of it, HttpOnly too.
+JNIEXPORT jboolean JNICALL Java_dev_apksim_webview_Mac_nativeCookie(JNIEnv *env, jclass c, jboolean gone, jstring jname, jstring jvalue, jstring jdomain, jstring jpath,
+                                                                     jboolean secure, jboolean httpOnly, jstring jsameSite, jdouble expires) {
+  @autoreleasepool {
+    NSHTTPCookie *made = cookie(str(env, jname), str(env, jvalue), str(env, jdomain), str(env, jpath), secure, httpOnly, str(env, jsameSite), expires);
+    if (!made) return JNI_FALSE;
+    withCookies(^(WKHTTPCookieStore *cookies) {
+      if (gone) [cookies deleteCookie:made completionHandler:nil];
+      else [cookies setCookie:made completionHandler:nil];
+    });
+    return JNI_TRUE;
+  }
+}
+
+JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeAcceptCookies(JNIEnv *env, jclass c, jboolean accept) {
+  if (!accept) filled = NO;
+  withCookies(^(WKHTTPCookieStore *cookies) {
+    if (@available(macOS 14.0, *)) [cookies setCookiePolicy:accept ? WKCookiePolicyAllow : WKCookiePolicyDisallow completionHandler:^{}];
+  });
+}
+
+JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeCookiesFilled(JNIEnv *env, jclass c) {
+  filled = NO;
+  int fill = ++fills;
+  withCookies(^(WKHTTPCookieStore *cookies) {
+    [cookies getAllCookies:^(NSArray<NSHTTPCookie *> *all) { if (fill == fills) filled = YES; }];
+  });
+}
+
+JNIEXPORT jobjectArray JNICALL Java_dev_apksim_webview_Mac_nativeCookies(JNIEnv *env, jclass c, jint ms) {
+  if (!filled) return NULL;
+  @autoreleasepool {
+    dispatch_semaphore_t answered = dispatch_semaphore_create(0);
+    NSMutableArray<NSString *> *fields = [NSMutableArray array];
+    withCookies(^(WKHTTPCookieStore *cookies) {
+      [cookies getAllCookies:^(NSArray<NSHTTPCookie *> *all) {
+        for (NSHTTPCookie *k in all) {
+          NSString *site = [k.sameSitePolicy isEqual:NSHTTPCookieSameSiteLax] ? @"lax" : [k.sameSitePolicy isEqual:NSHTTPCookieSameSiteStrict] ? @"strict" : @"";
+          [fields addObjectsFromArray:@[k.name, k.value, k.domain, k.path, k.secure ? @"1" : @"", k.HTTPOnly ? @"1" : @"", site,
+                                        k.expiresDate ? [NSString stringWithFormat:@"%lld", (long long)floor(k.expiresDate.timeIntervalSince1970 * 1000)] : @""]];
+        }
+        dispatch_semaphore_signal(answered);
+      }];
+    });
+    if (dispatch_semaphore_wait(answered, dispatch_time(DISPATCH_TIME_NOW, (int64_t)ms * NSEC_PER_MSEC))) {
+      static dispatch_once_t once;
+      dispatch_once(&once, ^{ fprintf(stderr, "[apksim] webview: WebKit did not say within %d ms which cookies there are: CookieManager answers with those it saw last\n", ms); });
+      return NULL;
+    }
+    jobjectArray out = (*env)->NewObjectArray(env, (jsize)fields.count, (*env)->FindClass(env, "java/lang/String"), NULL);
+    for (jsize i = 0; out && i < (jsize)fields.count; i++) {
+      NSString *f = fields[i];
+      jsize n = (jsize)f.length;
+      jchar *chars = malloc((n + 1) * sizeof(jchar));
+      [f getCharacters:chars range:NSMakeRange(0, n)];
+      jstring s = (*env)->NewString(env, chars, n);
+      free(chars);
+      (*env)->SetObjectArrayElement(env, out, i, s);
+      (*env)->DeleteLocalRef(env, s);
+    }
+    return out;
+  }
 }
 
 // Whether a page takes no certificate for this host but its own: WebKit knows it for one of https only.

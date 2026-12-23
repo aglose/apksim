@@ -344,12 +344,17 @@ final class SlotDevice {
     flush();
   }
 
+  /** Writes CookieManager's cookies, once the app has any use for them (ShadowSimCookieManager). */
+  static volatile Runnable cookies;
+
   /**
    * Writes the settings if they changed. On the way out too (Host.exit, the launch's client hanging up); nothing once
    * close() has run (before Robolectric's reset after Host.run, which puts the defaults back).
    */
   static synchronized void flush() {
     if (LazyBinderServices.healthInitialized()) dev.apksim.health.Health.flush();  // Health Connect's records, kept beside these (health.store)
+    Runnable write = cookies;
+    if (write != null) write.run();
     if (dir == null) return;
     Map<String, String> now;
     try {

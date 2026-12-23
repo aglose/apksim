@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.Looper
 import android.os.Message
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -14,8 +15,10 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -123,6 +126,8 @@ class WebViewNetworkTest {
     waitFor("the result of $script") { value.get() != null }
     return value.get().trim('"')
   }
+
+  private fun enc(text: String) = URLEncoder.encode(text, "utf-8")
 
   private fun text(web: WebView) = evaluate(web, "document.body.textContent")
 
@@ -580,9 +585,133 @@ class WebViewNetworkTest {
     assertEquals("mine/1", evaluate(web, "JSON.parse(document.body.textContent)['user-agent']"))
   }
 
-  /** What is not there yet is said in the log (webview-check.py reads it): cookies of one's own, going back, headers. */
+  private val cookies get() = CookieManager.getInstance()
+
+  /** The cookies a server gets with the next page, in any order. */
+  private fun sent(web: WebView, at: String): Set<String> {
+    load(web, at)
+    return split(web, "JSON.parse(document.body.textContent).cookie || ''")
+  }
+
+  private fun split(web: WebView, script: String) =
+    URLDecoder.decode(evaluate(web, "encodeURIComponent($script)"), "utf-8").split("; ").filter { it.isNotEmpty() }.toSet()
+
+  /** An app that signed in by itself opens its site: the first page has the cookies, whatever is in them. */
+  @Test fun theAppsCookiesAreThePages() {
+    val odd = listOf("a=1", "json={\"a\":1,\"b\":[2,3]}", "base64=ab+/c==", "quoted=\"x y\"", "empty=", "percent=%7B%20%7D", "long=${"x".repeat(3500)}")
+    for (c in odd) cookies.setCookie(WEB, "$c; Path=/")
+    cookies.setCookie(WEB, "secret=2; HttpOnly; Secure; SameSite=Strict")
+    cookies.setCookie(WEB, "wide=3; Domain=apksim.test; Max-Age=1000")
+    cookies.setCookie(WEB, "elsewhere=4; Path=/elsewhere")
+    cookies.setCookie(WEB, "lost=5; Max-Age=0")
+    cookies.setCookie(OTHER, "others=6; SameSite=None; Secure")
+    val web = web()
+    assertEquals(odd.toSet() + setOf("secret=2", "wide=3"), sent(web, "$WEB/headers"))
+    assertEquals(odd.toSet() + "wide=3", split(web, "document.cookie"))
+    assertEquals(setOf("others=6", "wide=3"), sent(web, "$OTHER/headers"))
+    assertEquals(setOf("wide=3"), sent(web, "$PLAIN/headers"))
+    // And as they were for the app.
+    assertEquals((odd + "secret=2" + "wide=3").joinToString("; "), cookies.getCookie("$WEB/"))
+    assertEquals("elsewhere=4", cookies.getCookie("$WEB/elsewhere/in")!!.substringBefore(";"))
+    cookies.setCookie(WEB, "a=changed; Path=/")
+    assertTrue(sent(web, "$WEB/headers").containsAll(listOf("a=changed", "secret=2")))
+  }
+
+  /** A page given as text has those of the address it is said to be from. */
+  @Test fun aTextHasTheCookiesOfItsAddress() {
+    cookies.setCookie(WEB, "a=1; Path=/")
+    val web = web()
+    onMain { web.loadDataWithBaseURL("$WEB/", "<title>text</title><script>document.cookie='b=2; path=/';document.title=document.cookie</script>", "text/html", "utf-8", null) }
+    waitFor("the text") { heard.contains("finished $WEB/") }
+    assertEquals(setOf("a=1", "b=2"), split(web, "document.cookie"))
+    waitFor("the text's cookie") { cookies.getCookie("$WEB/") == "a=1; b=2" }
+  }
+
+  /** A user signs in on a page: the app has the session at each point where apps look for it. */
+  @Test fun aPagesCookiesAreTheApps() {
+    val seen = CopyOnWriteArrayList<String>()
+    fun note(at: String) { seen += "$at ${cookies.getCookie("$WEB/")}" }
+    val web = web(object : Client() {
+      override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean { note("asked"); return false }
+      override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) { super.onPageStarted(view, url, favicon); note("started") }
+      override fun onPageFinished(view: WebView, url: String) { super.onPageFinished(view, url); note("finished") }
+    })
+    val hop = "$WEB/set?cookie=${enc("hop=1; HttpOnly; Path=/")}&to=${enc("$WEB/set?cookie=${enc("in=2; Path=/; Max-Age=1000")}")}"
+    onMain { web.loadUrl(hop) }
+    waitFor("the page") { seen.any { it.startsWith("finished") } }
+    assertEquals(listOf("asked hop=1", "started hop=1; in=2", "finished hop=1; in=2"), seen)
+    assertEquals("in=2", evaluate(web, "document.cookie = 'mine=3; path=/', 'in=2'"))
+    waitFor("the page's cookie") { cookies.getCookie("$WEB/") == "hop=1; in=2; mine=3" }
+    assertTrue(cookies.hasCookies())
+    evaluate(web, "document.cookie = 'in=; path=/; max-age=0', 1")
+    waitFor("it to go") { cookies.getCookie("$WEB/") == "hop=1; mine=3" }
+  }
+
+  /** The app signs the user out. */
+  @Test fun removedCookiesAreGoneFromPages() {
+    val web = web()
+    load(web, "$WEB/set?cookie=${enc("session=1; Path=/; HttpOnly")}")
+    load(web, "$WEB/set?cookie=${enc("kept=2; Path=/; Max-Age=1000; Domain=apksim.test")}")
+    val heard = CopyOnWriteArrayList<Boolean>()
+    onMain { cookies.removeSessionCookies { heard += it } }
+    assertEquals(setOf("kept=2"), sent(web, "$WEB/headers"))
+    waitFor("the answer") { heard == listOf(true) }
+    cookies.setCookie(WEB, "kept=; Domain=apksim.test; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT")
+    assertEquals(emptySet<String>(), sent(web, "$WEB/headers"))
+    load(web, "$WEB/set?cookie=${enc("again=3; Path=/")}")
+    onMain {
+      cookies.removeAllCookies { heard += it }
+      cookies.setCookie(WEB, "after=4; Path=/")
+    }
+    assertEquals(setOf("after=4"), sent(web, "$WEB/headers"))
+    waitFor("the answer") { heard == listOf(true, true) }
+  }
+
+  @Test fun pagesHaveNoCookiesInAnAppThatAcceptsNone() {
+    val web = web()
+    load(web, "$WEB/set?cookie=${enc("before=1; Path=/")}")
+    cookies.setAcceptCookie(false)
+    cookies.setCookie(WEB, "mine=2; Path=/")
+    assertEquals("before=1; mine=2", cookies.getCookie("$WEB/"))
+    assertEquals(emptySet<String>(), sent(web, "$WEB/headers"))
+    load(web, "$WEB/set?cookie=${enc("refused=3; Path=/")}")
+    evaluate(web, "document.cookie = 'refused=4; path=/', 1")
+    assertEquals(emptySet<String>(), sent(web, "$WEB/headers"))
+    assertEquals("before=1; mine=2", cookies.getCookie("$WEB/"))
+    cookies.setAcceptCookie(true)
+    assertEquals(setOf("before=1", "mine=2"), sent(web, "$WEB/headers"))
+  }
+
+  /** Before the first page too. */
+  @Test fun noneIsSentFromTheStartToo() {
+    cookies.setAcceptCookie(false)
+    cookies.setCookie(WEB, "mine=2; Path=/")
+    val web = web()
+    load(web, "$WEB/set?cookie=${enc("refused=3; Path=/")}")
+    assertEquals(emptySet<String>(), sent(web, "$WEB/headers"))
+    assertEquals("mine=2", cookies.getCookie("$WEB/"))
+  }
+
+  /** A script sets a cookie and at once calls the app, which reads it. */
+  @Test fun aScriptsCookieIsThereForTheCallAfterIt() {
+    val wrong = AtomicInteger()
+    val web = web()
+    onMain {
+      web.addJavascriptInterface(object {
+        @JavascriptInterface fun look(n: Int): String {
+          val got = cookies.getCookie("$WEB/")
+          if (got != "n=$n") wrong.incrementAndGet()
+          return got ?: "none"
+        }
+      }, "app")
+    }
+    load(web, "$WEB/ok")
+    evaluate(web, "for (let n = 0; n < 2000; n++) { document.cookie = 'n=' + n + '; path=/'; app.look(n) } 1")
+    assertEquals(0, wrong.get())
+  }
+
+  /** What is not there yet is said in the log (webview-check.py reads it): going back, headers. */
   @Test fun whatIsMissingIsSaid() {
-    CookieManager.getInstance().getCookie(WEB)
     val web = web()
     load(web, "$WEB/ok")
     assertEquals(false, onMain { web.canGoBack() })

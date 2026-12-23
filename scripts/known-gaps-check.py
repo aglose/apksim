@@ -30,7 +30,7 @@ DECLARED = ("2 components with android:process (:remote) run in the app's one pr
             "isolated, sharedUserId is ignored")
 USES = {"webview": "WebView pages do not load", "telephony-sms": "SMS are not sent",
         "microphone": "MediaRecorder records silence"}
-PAGES = {"webview-network": "WebView has no files, postUrl, headers", "webview-cookies": "WebView's web pages and CookieManager",
+PAGES = {"webview-network": "WebView has no files, postUrl, headers",
          "webview-history": "WebView has no going back", "webview-input": "WebView pages have no date, time, colour or file picker",
          "webview-dialogs": "WebView pages have no alert"}  # where pages load (dev.apksim.webview)
 failures = 0

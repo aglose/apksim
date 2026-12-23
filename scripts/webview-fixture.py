@@ -133,6 +133,13 @@ class Page(http.server.BaseHTTPRequestHandler):
             self.answer("<title>login</title>who are you", 401, WWW_Authenticate='Basic realm="fixture"')
         elif path == "/cookie":
             self.answer(f"<title>cookie</title>{self.headers.get('Cookie', 'none')}", Set_Cookie="visit=1; Max-Age=1000")
+        elif path == "/set":  # a cookie of the test's choice, and where to go next
+            if "to" in q:
+                self.answer("", 302, Location=q["to"], Set_Cookie=q["cookie"])
+            else:
+                self.answer("<title>set</title>", Set_Cookie=q["cookie"])
+        elif path == "/sent":
+            page("", "sent " + (self.headers.get("Cookie") or "none"))
         elif path == "/cached":
             self.answer(f"<title>cached</title>{n}", Cache_Control="max-age=1000")
         elif path == "/data":
