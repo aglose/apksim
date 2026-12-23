@@ -1442,6 +1442,7 @@ final class AdbShell {
           return 1;
         }
         boolean removed = Packages.uninstall(which);
+        if (removed) AppLinks.forget(which);
         print(removed ? "Success\n" : "Failure [DELETE_FAILED_INTERNAL_ERROR]\n");
         return removed ? 0 : 1;
       }
@@ -1520,6 +1521,11 @@ final class AdbShell {
         if (grantsAll(a) && r.equals("Success")) grantRuntime(apks.get(0));
         print(r + "\n");
         return r.equals("Success") ? 0 : 1;
+      }
+      case "get-app-links", "set-app-links", "set-app-links-user-selection", "set-app-links-allowed", "reset-app-links" -> {
+        AppLinks.Result r = onMain(() -> AppLinks.command(a));
+        print(r.output());
+        return r.status();
       }
       default -> {
         print("Unknown command: " + a.get(0) + "\n");
