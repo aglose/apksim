@@ -248,9 +248,9 @@ way to swap (a library's own `eglSwapBuffers`) can end there too. Windows native
 - *The main thread* is told once of the frames that came since it last heard (`VideoSurfaces.publish`, for video and the camera
   too): the view shows the latest. The post goes through a Handler of apksim's own. An app can clear its view's
   (`View.getHandler`), and with a post lost there the view heard of no later frame.
-- *Test runs*: a TextureView shows its frames. A SurfaceView or GLSurfaceView does not: Robolectric's SurfaceHolder has no surface
-  and tells its callbacks nothing. Swaps are paced there too, because an idle wait (`waitForIdleSync`) ends only when the main
-  thread has nothing due. With an unpaced thread drawing into a 200 by 200 view and 4 ms of the app's own work for each frame it
+- *Test runs*: a TextureView shows its frames. A SurfaceView or GLSurfaceView does not: no surface comes up there, so
+  Robolectric's SurfaceHolder tells its callbacks nothing and its `getSurface()` is never valid (nor null, media.md).
+  Swaps are paced there too, because an idle wait (`waitForIdleSync`) ends only when the main thread has nothing due. With an unpaced thread drawing into a 200 by 200 view and 4 ms of the app's own work for each frame it
   went on for thousands of frames. A screen whose frame takes longer than the display's (8 ms) can still hold it up:
   `--max-fps 30` leaves more room.
 - A surface whose view is gone is not read. After `eglDestroySurface` the view keeps its last picture.
