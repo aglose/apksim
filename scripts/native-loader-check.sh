@@ -1,7 +1,7 @@
 #!/bin/bash
 # The Mac's ELF loader and bionic shim (native/, ElfLoader) on the test app's fixture libraries: NativeLoaderTest and
 # NativeBitmapTest as they are, with DexLoadingTest (libraries of a class loader the app made), ProcFilesTest (/proc,
-# which on a Mac is all native/devicepaths.c's), CaFolderTest (the system's certificates as files), InotifyTest and
+# which on a Mac is all native/devicepaths.c's), CaFolderTest (the system's certificates as files), TimeZoneFileTest (its time zones), InotifyTest and
 # NativeLogTest (liblog's lines in logcat), the loader tests again with --move-shared-data, --skip-library and
 # -Dapksim.nativeFallthrough=true, which they need for the rest, two of them in French, three in beam's sandbox, NativeEglTest and one of GlesTest (which
 # need a GLES library on this Mac), the cache of ANGLE's shaders (gl-cache-check.sh), and native code that overflows its stack
@@ -29,7 +29,7 @@ clang -O2 "$ROOT/scripts/native-tmpfile-check.c" -o "$OUT/tmpfile-check"
 APKSIM_TMPFILE_DIR="$OUT" DYLD_INSERT_LIBRARIES="$ROOT/work/runtime/libdevicepaths.dylib" "$OUT/tmpfile-check" || fail=1
 echo "== stubs and the census"
 python3 "$ROOT/scripts/native-stubs-check.py" > "$OUT/stubs.txt" || { grep -v '^ok: ' "$OUT/stubs.txt" || true; fail=1; }
-run default "$LOADER,dev.apksim.composeapp.NativeBitmapTest,dev.apksim.composeapp.DexLoadingTest,dev.apksim.composeapp.ProcFilesTest,dev.apksim.composeapp.CaFolderTest,dev.apksim.composeapp.InotifyTest,dev.apksim.composeapp.NativeLogTest"
+run default "$LOADER,dev.apksim.composeapp.NativeBitmapTest,dev.apksim.composeapp.DexLoadingTest,dev.apksim.composeapp.ProcFilesTest,dev.apksim.composeapp.CaFolderTest,dev.apksim.composeapp.TimeZoneFileTest,dev.apksim.composeapp.InotifyTest,dev.apksim.composeapp.NativeLogTest"
 run moved "$LOADER" -- --move-shared-data
 # In the sandbox of `apksim beam`, where a region's file can be made in the scratch folder alone. What the test app's
 # listener writes goes to a folder named as a beamed app's data slot, which may be written too.
@@ -77,6 +77,6 @@ never = {name(c) for c in cases} - ran - {
 if not sys.argv[2]:
     never = {n for n in never if not n.startswith("NativeEglTest.")}
 assert len(ran) >= 40 and not never, f"{len(ran)} tests ran; skipped in every run: {sorted(never)}"
-print(f"{len(ran)} loader, bitmap, run-time code, /proc, certificate, inotify, Os and log tests ran on the Mac")
+print(f"{len(ran)} loader, bitmap, run-time code, /proc, certificate, time zone, inotify, Os and log tests ran on the Mac")
 EOF
 exit $fail

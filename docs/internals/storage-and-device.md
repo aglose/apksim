@@ -91,6 +91,16 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   in the APK's cache folder (`cacerts-1-SIZE-TIME` of the JVM's list), or in the scratch folder with `--network-trust` or where the cache cannot be written.
   On a Mac they are for reading, as a device's (EROFS to a change), so that what an app tries there does not stay for later launches.
   `CaFolderTest`; `flutter-check.py` `https_untrusted` and `https`, against a local server with a throwaway CA. Not done: the KeyStore type `AndroidCAStore`; in the Linux image, where CI runs the two ("Flutter in CI" in scripts-docs-ci.md), an app can change the folder.
+- The time zones, the same library (`DevicePaths.tzdata`, `tz_path`): `/apex/com.android.tzdata/etc/tz/tzdata` and `/system/usr/share/zoneinfo/tzdata` are
+  the host's `/usr/share/zoneinfo` in Android's one file (the format is in bionic's `libc/tzcode/bionic.cpp`; Swift's Foundation reads the second path, Go's
+  `time` and Rust's `chrono` have it too), where native code with time zone code of its own finds a zone by its name. Without it Swift's Foundation has no
+  zone at all: `NSTimeZone._cfObject` force-unwraps what `CFTimeZoneCreateWithName` answers, so a `DateFormatter` that was given a time zone ended the app
+  with SIGILL. Made at the first call on either path and kept in the APK's cache folder (`tzdata-1-VERSION-TIME`), as the certificate authorities are, and
+  for reading only on a Mac. The zones are as the host has them: Swift's Foundation reads the 32-bit half of each, which `zic -b slim` leaves empty (macOS 27.3's are not slim).
+  The Linux image has `tzdata-legacy` for the older names (`US/Pacific`, `Asia/Calcutta`), which Ubuntu keeps apart from its other zones. Go makes its system calls itself:
+  on Linux the kernel answers them, so its `time` does not find the file there. On a Mac they come through the shim (`rawsyscalls.c`), where the first on either path
+  calls into Java from a stack of 128 KB; no Go library was tried.
+  `TimeZoneFileTest`. Not done: the folders the files are in, `tzlookup.xml`, `/data/misc/zoneinfo` (updates, which newer devices do not have).
 - `/proc`, the same library (`DevicePaths.processStarts`, "/proc" in `native/devicepaths.c`; issue 1057): the files an app reads about its own process, at
   `/proc/self/...` and `/proc/PID/...`, for the JDK's file calls (RandomAccessFile, FileReader, `File.exists`, `Files`) and native code's.
   A Mac has no /proc, so a startup-metrics library that reads its start from `/proc/self/stat` in Application.onCreate got
