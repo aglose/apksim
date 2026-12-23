@@ -916,6 +916,7 @@ final class AdbShell {
         Parsed p = intent(a.subList(1, a.size()));
         if (p == null) return 1;
         Intent in = p.intent;
+        Updates.stopAsked = false;
         print("Starting: " + describe(in) + "\n");
         long t0 = System.nanoTime();
         String r;
@@ -996,8 +997,10 @@ final class AdbShell {
         return instrument(a.subList(1, a.size()));
       }
       case "force-stop", "kill", "kill-all", "stop-app" -> {
-        // The app is this process, so stopping it would end the device too.
-        print("apksim: " + op + " is not supported: the app is this process (quit it with `adb shell apksim quit`)\n");
+        // The app is this process, so stopping it would end the device too. The next install acts on it, though.
+        if (op.equals("force-stop") && a.contains(pkg())) Updates.stopAsked = true;
+        print("apksim: " + op + " is not supported: the app is this process (quit it with `adb shell apksim quit`"
+            + (Updates.stopAsked ? "; installing it now starts it over" : "") + ")\n");
         return 0;
       }
       case "get-current-user" -> {
@@ -1663,6 +1666,7 @@ final class AdbShell {
       print("** No activities found to run, monkey aborted.\n");
       return 1;
     }
+    Updates.stopAsked = false;
     String r = start(in);
     if (r.startsWith("Error")) {
       print(r + "\n");

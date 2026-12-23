@@ -56,12 +56,12 @@ Tools that run an on-device server, such as the Android CLI's `android layout`, 
 **Installing a new build:** `adb install -r app.apk` (or `install-multiple` for splits, `pm install`, Gradle's
 `installDebug`, an Expo or Android Studio run) of another build of the app the instance runs restarts it with that build, as an update on a
 device does: the same launch options, the app's data and granted permissions kept, the same adb serial. `Success` means the
-new build is in place and starting. If it crashes as it starts, the instance ends as after any crash: launch it again. The same build again is a no-op. As on a device, a build signed with another key and a downgrade (without `-d`) are
+new build is in place and starting. If it crashes as it starts, the instance ends as after any crash: launch it again. The same build again is a no-op, except after `am force-stop`: then any install restarts the app and leaves its activity for `am start`, which is how `flutter run` starts it. As on a device, a build signed with another key and a downgrade (without `-d`) are
 refused. The file you launched is not changed: apksim runs a copy of the new build for as long as the instance lives, so
 launching the old file again runs the old build. `--no-relaunch-on-exit`, test runs, and `apksim serve` and `beam` sessions keep the build
 they started with.
 
-**Not supported:** other apps alongside the running one, `am force-stop`, `jdwp` (use `--debug`), and
+**Not supported:** other apps alongside the running one, `am force-stop` by itself (it only makes the next install start the app over), `jdwp` (use `--debug`), and
 interactive shell v2 or separate stderr.
 
 ## In Android Studio's Device Manager

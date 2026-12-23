@@ -42,6 +42,13 @@ final class Updates {
   private static Map<String, String> runningKeys;
   private static Set<String> runningCerts;
 
+  /**
+   * Whether {@code am force-stop} came for the app and nothing has started it since. It cannot stop the app, which is this
+   * process, but the next install then restarts it whatever build it brings, and starts no activity: `flutter run` stops
+   * the app, installs it and starts it with extras of its own, in a process it expects to be new.
+   */
+  static volatile boolean stopAsked;
+
   private static final long RECENT_MS = 10 * 60_000L;
 
   private Updates() {}
@@ -224,8 +231,8 @@ final class Updates {
         // Not left in this process's scratch folder: another launch, or a standby booting, sweeps that once it has ended.
         move(pushed(), dir.resolve("tmp"));
         System.err.println("[apksim] restart: adb installed another build of " + pkg + " (version " + manifest(base(dir)).version
-            + "); launching it");
-        r = "Failure [INSTALL_FAILED_INTERNAL_ERROR: could not restart: " + Restarts.update(next, handed.sockets) + "]";
+            + "); " + (stopAsked ? "launching its process: am force-stop came before, so its activity waits for a start" : "launching it"));
+        r = "Failure [INSTALL_FAILED_INTERNAL_ERROR: could not restart: " + Restarts.update(next, stopAsked, handed.sockets) + "]";
         System.err.println("[apksim] adb: " + r);
       }
     } catch (java.util.zip.ZipException e) {
@@ -314,7 +321,7 @@ final class Updates {
       if (certs == null) {
         certs = own;
         version = m.version;
-        if (!m.launcher && !AppInfo.noActivity()) {
+        if (!m.launcher && !stopAsked && !AppInfo.noActivity()) {
           return "Failure [INSTALL_FAILED_INTERNAL_ERROR: this build has no launcher activity for apksim to start]";
         }
       } else if (!own.equals(certs)) {

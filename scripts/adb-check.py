@@ -896,6 +896,19 @@ def update(serial, apk, uiserver):
         now = path()
         if "Success" not in adb(serial, "install", "-r", new) or path() != now:
             fail("the build that runs, installed again, did not stay")
+        # flutter run: stop, install (the build that runs, too), then a start with extras of its own.
+        for args in (("am", "start", "-n", f"{APP}/.MainActivity"), ("monkey", "-p", APP, "-c", "android.intent.category.LAUNCHER", "1")):
+            adb(serial, "shell", "am", "force-stop", APP)
+            installed("adb install -r after am force-stop", adb(serial, "install", "-r", new))
+            time.sleep(1)
+            if (top := adb(serial, "shell", "apksim", "activity").strip()) not in ("", "none"):
+                fail(f"an install after am force-stop started {top}")
+            adb(serial, "shell", *args)
+            if "MainActivity" not in (top := adb(serial, "shell", "apksim", "activity")):
+                fail(f"{args[0]} after am force-stop and an install: {top.strip()}")
+            now = path()
+            if "Success" not in adb(serial, "install", "-r", new) or path() != now:
+                fail(f"the build that runs, installed again after {args[0]} started it, did not stay")
         # As adb streams it (`cmd package install -S`), and a command line that goes on after it.
         new = rebuilt(apk, os.path.join(d, "new2.apk"), b"22")
         installed("a streamed install", streamed(serial, new))

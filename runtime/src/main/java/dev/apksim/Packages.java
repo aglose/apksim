@@ -96,7 +96,7 @@ public final class Packages {
     String running = System.getProperty("apksim.package");
     if (pkg.equals(running)) {
       try {
-        return Updates.same(apks, names, partial) ? "Success" : null;
+        return !Updates.stopAsked && Updates.same(apks, names, partial) ? "Success" : null;
       } catch (IOException e) {
         return "Failure [INSTALL_FAILED_INVALID_APK: " + e.getMessage() + "]";
       }

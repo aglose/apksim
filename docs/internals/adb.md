@@ -118,7 +118,7 @@ one it runs (a split for another ABI, which the launch left out, included), rest
 its splits (below; with `-p PKG` the given splits replace or join the installed ones), and refuses another app's splits
 with the reason (`Packages.install`; `split-fixture-check.sh`).
 Not supported: other apps beside the running one, an instrumentation with splits, `am force-stop`
-(it is this process; `adb shell apksim quit`), `jdwp`, interactive shell_v2 and separate stderr and
+(it is this process; `adb shell apksim quit`; the next install acts on it, below), `jdwp`, interactive shell_v2 and separate stderr and
 logcat's `--proto`. Bound to loopback, or to the `--control-bind` address (containers). The adb server only discovers emulator ports at its own start, so use `adb connect`, not port 5555, or `--adb emulator`, which tells the server (below).
 
 **Installing another build of the running app** (`adb install -r`, its streamed form, `install-multiple`, `pm install`,
@@ -137,6 +137,12 @@ another build too, though its key can be the same.
   An unsigned build updates an unsigned one, since apksim runs those. Refused for apksim's own reasons, with the reason: a test run, a serve
   or beam session, `--no-relaunch-on-exit`, a replay, a network or profile recording, a `--screenshot` launch, a shell that is not adb's,
   and a build with no launcher activity.
+- After `am force-stop PKG` (`Updates.stopAsked`, until `am start` or `monkey` starts the app) the next install restarts the instance for the build it
+  runs too, and without an activity (`stopped=1` in the state, `Restarts.stopped`): Application.onCreate and
+  `MY_PACKAGE_REPLACED` only, a build with no launcher activity too, then nothing until something starts one. From its
+  first activity on it ends as any launch does. `flutter run` needs both: it stops, installs, then starts with extras of
+  its own (`route`, `enable-dart-profiling`), which a second start of a running engine ignores.
+  A plain install starts the launcher activity, which a device does not do, so that the window shows the new build.
 - Kept: the data slot, runtime permissions (`-g` grants all), `firstInstallTime`, the instrumentations installed beside
   the app, `/data/local/tmp` (moved to `ID/tmp` before the old process ends: a booting standby sweeps a dead one's scratch folder), the ports. The app gets `MY_PACKAGE_REPLACED` before its first activity. `--data-file` is not written again.
 - The adb connections go on in the new process (`AdbServer.handOver`, `adopt`), so the serial never goes offline and

@@ -236,7 +236,8 @@ public class Host {
       }
     }
 
-    boolean background = AppInfo.noActivity();
+    // Installed after `am force-stop` (Updates.stopAsked): the app is there and not running, until something starts it.
+    boolean background = AppInfo.noActivity() || Restarts.stopped();
     // apksim replay BUNDLE (docs/replay.md): the checkpoint's stack instead of the start activity.
     Replay replay = Replay.load();
     if (replay != null) cursor = true;
@@ -484,6 +485,11 @@ public class Host {
         }
         looperNanos += System.nanoTime() - looperStart - (hw.recordNanos - recordedBefore);  // recordIfRunning's part
         updateActivityStack();
+        // Something started the app (perhaps an activity that is gone already): from here on it is as any launch.
+        if (background && !AppInfo.noActivity() && (!stack.isEmpty() || lastFinished != null)) {
+          background = false;
+          emptySince = 0;
+        }
         if (stack.isEmpty()) {
           if (events != null) events.sample(null, List.of());
           if (Inspect.wanted()) Inspect.serve(rootViews(), false, false, 0, w, h, null);  // answered, with no windows
@@ -953,7 +959,8 @@ public class Host {
     String pkg = System.getProperty("apksim.package");
     // Started with no activity (--no-activity), it has none to start again: only a URL names one.
     if (url == null && System.getProperty("apksim.startActivity") == null) {
-      return "error: the app was started with no activity (--no-activity): restart URL starts the one that handles URL";
+      return "error: " + (AppInfo.noActivity() ? "the app was started with no activity (--no-activity)" : "the installed build has no launcher activity")
+          + ": restart URL starts the one that handles URL";
     }
     Intent intent = url == null ? startIntent() : null;
     if (url != null) {

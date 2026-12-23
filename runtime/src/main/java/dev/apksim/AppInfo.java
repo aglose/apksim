@@ -300,7 +300,7 @@ final class AppInfo {
       start = home;  // a home app with no launcher entry
     }
     if (none) start = null;
-    if (start == null && !testRun && !none) {
+    if (start == null && !testRun && !none && !Restarts.stopped()) {
       throw new LaunchError("no launcher activity in " + apk + " (choose one with --activity, or start it with none: --no-activity)");
     }
     System.setProperty("apksim.cache", cache.toString());
