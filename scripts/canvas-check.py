@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Mac: independent APK launches share one menu and stay out of focus. Run with no other canvas open."""
+import json
 import os
 from pathlib import Path
 import re
@@ -72,6 +73,22 @@ with tempfile.TemporaryDirectory(dir=ROOT / "work") as tmp:
                     "-framework", "IOSurface", ROOT / "scripts/canvas-preview-check.m", "-o", helper], check=True)
     subprocess.run([helper], check=True, timeout=30)
     try:
+        # A launch from an agent: the row names its harness, agent, session and model, and closes it.
+        project = out / "agent/projects/-src-shop"
+        project.mkdir(parents=True)
+        (project / "session-01234567.jsonl").write_text(
+            '{"type":"custom-title","customTitle":"Fix the cart"}\n{"type":"assistant","message":{"model":"model-a"}}\n')
+        host = subprocess.Popen([helper, "--menu"], stdout=subprocess.PIPE, text=True)
+        children.append(host)
+        assert host.stdout.readline() == "ready\n", "another canvas is open"
+        closed, log = launch("closed", T3CODE_THREAD_ID="thread-87654321", CLAUDECODE="1", CODEX_THREAD_ID="",
+                             CODEX_SESSION_ID="", CLAUDE_CODE_SESSION_ID="session-01234567", CLAUDE_CONFIG_DIR=str(out / "agent"))
+        row = json.loads(host.stdout.readline())
+        assert row["owner"] == "T3 Code / Claude Code #87654321", row
+        assert [row[k] for k in ("harness", "agent", "session", "model")] == [
+            "T3 Code", "Claude Code", "Fix the cart", "model-a"], row
+        assert host.wait(timeout=60) == 0
+        assert closed.wait(timeout=30) == 0 and "[apksim] exit 0: the window was closed" in log.read_text(), log.read_text()
         # Start all three before waiting for any of them. Either survivor can win the second election.
         args = ["--camera", "fake", "--permissions", "ask"]
         runs = [launch("first", *args, CODEX_THREAD_ID="sample-12345678", T3CODE_THREAD_ID="thread-87654321"),

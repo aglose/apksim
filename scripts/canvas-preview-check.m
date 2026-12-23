@@ -1,5 +1,7 @@
 // Exercise the real canvas rows and port messages without ordering a window in, even for Show.
+// `--menu`: host the real menu for one launch, print its row once it names the session, and close it from there.
 #import "../native/canvas.m"
+#import "../native/agentsession.m"
 #import <assert.h>
 
 @interface TestWindow : NSWindow
@@ -17,10 +19,115 @@ static void until(BOOL (^done)(void)) {
   }
 }
 
+static NSString *folder(void) {
+  NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+  assert([NSFileManager.defaultManager createDirectoryAtPath:path withIntermediateDirectories:NO attributes:nil error:nil]);
+  return path;
+}
+
+static void put(NSString *home, NSString *name, NSString *text) {
+  NSString *path = [home stringByAppendingPathComponent:name];
+  assert([NSFileManager.defaultManager createDirectoryAtPath:path.stringByDeletingLastPathComponent
+                                 withIntermediateDirectories:YES attributes:nil error:nil]);
+  assert([text writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+}
+
+static NSString *filler(NSUInteger bytes) {
+  NSString *line = [NSString stringWithFormat:@"{\"type\":\"user\",\"text\":\"%@\"}\n",
+                    [@"" stringByPaddingToLength:1000 withString:@"x" startingAtIndex:0]];
+  return [@"" stringByPaddingToLength:bytes / line.length * line.length withString:line startingAtIndex:0];
+}
+
+// Sessions as Claude Code and Codex write them, with made-up names.
+static void sessions(void) {
+  NSString *home = folder(), *id = @"0a1b2c3d-session", *file = @"projects/-src-shop/0a1b2c3d-session.jsonl";
+  NSString *reply = @"{\"type\":\"assistant\",\"isSidechain\":%@,\"message\":{\"model\":\"%@\"}}\n";
+  NSString *title = @"{\"type\":\"custom-title\",\"customTitle\":\"%@\"}\n";
+  NSString *automatic = @"{\"type\":\"ai-title\",\"aiTitle\":\"Automatic\"}\n";
+  NSString *model = [NSString stringWithFormat:reply, @"false", @"model-b"];
+  NSDictionary *(^claude)(void) = ^{ return agentSession(@"Claude Code", id, home); };
+  assert(!claude().count);
+  // The newest values win. A subagent's model and a message Claude Code wrote itself don't count, nor a half-written line.
+  put(home, file, [@[[NSString stringWithFormat:title, @"Old"], [NSString stringWithFormat:reply, @"false", @"model-a"],
+                     [NSString stringWithFormat:title, @"Fix\\u0007 the\\ncart"], automatic, model,
+                     [NSString stringWithFormat:reply, @"true", @"model-c"],
+                     [NSString stringWithFormat:reply, @"false", @"<synthetic>"], @"{\"type\":\"assistant\",\"mess"]
+                   componentsJoinedByString:@""]);
+  assert(([claude() isEqual:@{@"session":@"Fix  the cart", @"model":@"model-b"}]));
+  put(home, file, [automatic stringByAppendingString:model]);
+  assert([claude()[@"session"] isEqual:@"Automatic"]);
+  // Across blocks, and one line longer than a block. Then too far back to look.
+  NSString *wide = [NSString stringWithFormat:@"{\"type\":\"user\",\"text\":\"%@\"}\n",
+                    [@"" stringByPaddingToLength:3 * Block withString:@"y" startingAtIndex:0]];
+  put(home, file, [@[automatic, wide, model, filler(2 * Block)] componentsJoinedByString:@""]);
+  assert(([claude() isEqual:@{@"session":@"Automatic", @"model":@"model-b"}]));
+  put(home, file, [@[automatic, filler(Limit + Block), model] componentsJoinedByString:@""]);
+  assert([claude() isEqual:@{@"model":@"model-b"}]);
+  // Not what these files hold today.
+  put(home, file, @"[1]\nnull\n{\"type\":\"assistant\",\"message\":3}\n{\"type\":\"custom-title\",\"customTitle\":[]}\n");
+  assert(!claude().count);
+  assert(!agentSession(@"Claude Code", @"../-src-shop/0a1b2c3d-session", home).count);
+  assert(!agentSession(@"Claude Code", @"0a1b2c3d-session\n", home).count);
+  assert(!agentSession(@"Claude Code", id, @"relative").count && !agentSession(@"Cursor", id, home).count);
+  assert(!agentSession(@"Claude Code", nil, nil).count);
+
+  put(home, @"session_index.jsonl", @"{\"id\":\"0a1b2c3d-session\",\"thread_name\":\"Old\"}\n"
+      "{\"id\":\"0a1b2c3d-session\",\"thread_name\":\"Coupons\"}\n{\"id\":\"other-session\",\"thread_name\":\"Other\"}\n");
+  assert([agentSession(@"Codex", id, home) isEqual:@{@"session":@"Coupons"}]);
+  put(home, @"sessions/2026/01/31/rollout-2026-01-31T10-00-00-0a1b2c3d-session.jsonl",
+      @"{\"type\":\"turn_context\",\"payload\":{\"model\":\"model-d\"}}\n"
+      "{\"type\":\"token_usage_record\",\"payload\":{\"model\":\"model-e\"}}\n{\"type\":\"compacted\",\"payload\":{}}\n");
+  assert(([agentSession(@"Codex", id, home) isEqual:@{@"session":@"Coupons", @"model":@"model-e"}]));
+  [NSFileManager.defaultManager removeItemAtPath:home error:nil];
+}
+
+static CanvasLaunch *launchedBy(NSString *owner, NSString *home) {
+  CanvasLaunch *by = [CanvasLaunch new];
+  by.owner = owner;
+  by.harness = home ? @"T3 Code" : @"";
+  by.agent = home ? @"Claude Code" : @"";
+  by.session = home ? @"0a1b2c3d-session" : @"";
+  by.home = home ?: @"";
+  return by;
+}
+
+static NSString *text(NSDictionary *info) {
+  NSMutableArray *lines = [NSMutableArray new];
+  for (NSArray *line in origin(info)) [lines addObject:line[1]];
+  return [lines componentsJoinedByString:@"|"];
+}
+
+static int hostMenu(void) {
+  TestWindow *window = [[TestWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 400)
+                            styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+  canvasJoin(launchedBy(@"Check", nil), window, NO, ^(BOOL show) {}, NULL, NULL);
+  assert(server);  // Another canvas is open.
+  puts("ready");
+  fflush(stdout);
+  NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:120];
+  while (instances.count < 2 && deadline.timeIntervalSinceNow > 0)
+    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.05]];
+  assert(instances.count == 2);
+  NSString *peer = peers.allKeys.firstObject;
+  assert(!instances[peer][@"session"]);  // Nothing is read before a menu opens.
+  [menu prepareRows];
+  [menu ask];
+  until(^BOOL{ return instances[peer][@"session"] && instances[peer][@"model"]; });
+  puts([[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:instances[peer] options:0 error:nil]
+                             encoding:NSUTF8StringEncoding].UTF8String);
+  fflush(stdout);
+  CanvasRow *row = [menu valueForKey:@"rows"][peer];
+  [row.closeButton performClick:nil];
+  until(^BOOL{ return instances.count == 1; });
+  assert(!row.superview && !row.closeButton.superview);
+  return 0;
+}
+
 int main(int argc, char **argv) {
   @autoreleasepool {
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+    if (argc > 1 && !strcmp(argv[1], "--menu")) return hostMenu();
     TestWindow *window = [[TestWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 400)
                               styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
     BOOL child = argc > 1;
@@ -31,10 +138,14 @@ int main(int argc, char **argv) {
     assert(surface);
     __block long serial = 1;
     BOOL share = argc > 2;
-    canvasJoin(child ? @"Peer" : @"Host", window, share, ^(BOOL show) {
+    __block int quits = 0;
+    canvasJoin(launchedBy(child ? @"T3 Code / Claude Code #2c3d" : @"Host", share ? @(argv[2]) : nil), window, share, ^(BOOL show) {
       window.shown = show;
       serial++;
       canvasChanged();
+    }, child && !share ? NULL : ^{
+      quits++;
+      if (child) exit(0);
     }, ^IOSurfaceRef(long *value) {
       assert(!child || share);  // A local-only peer must never read the surface for the host.
       *value = serial;
@@ -45,6 +156,7 @@ int main(int argc, char **argv) {
       until(^BOOL{ return getppid() == 1; });
       return 0;
     }
+    sessions();
     // Interrupted creation leaves a short file. Only its owner, holding the lock, can repair it.
     NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
     int fd = open(path.fileSystemRepresentation, O_CREAT | O_EXCL | O_RDWR | O_EXLOCK, 0600);
@@ -63,6 +175,7 @@ int main(int argc, char **argv) {
     [menu prepareRows];
     CanvasRow *privateRow = [menu valueForKey:@"rows"][peers.allKeys.firstObject];
     assert(privateRow && ![privateRow.info[@"preview"] boolValue]);
+    assert(!privateRow.closeButton);  // It said it would not answer, like a test run's viewer or an older build.
     // Bypass the menu's own check. Show travels on the same port and confirms the request was processed.
     long previous = -1;
     assert(sendMessage((__bridge CFMessagePortRef)peers.allValues.firstObject, Sample,
@@ -75,7 +188,9 @@ int main(int argc, char **argv) {
     [privatePeer waitUntilExit];
     until(^BOOL{ return instances.count == 1; });
 
-    NSTask *peer = [NSTask launchedTaskWithExecutableURL:executable arguments:@[service, @"share"]
+    NSString *home = folder();
+    put(home, @"projects/-src/0a1b2c3d-session.jsonl", @"{\"type\":\"custom-title\",\"customTitle\":\"Fix the cart\"}\n");
+    NSTask *peer = [NSTask launchedTaskWithExecutableURL:executable arguments:@[service, home]
                              error:nil terminationHandler:nil];
     assert(peer);
     until(^BOOL{ return instances.count == 2; });
@@ -87,10 +202,26 @@ int main(int argc, char **argv) {
     until(^BOOL{ return local.picture && remoteRow.picture; });
     assert(local.picture.size.height == PreviewHeight / 2 && remoteRow.picture.size.width == PreviewWidth / 2);
     assert(!thumbnail(local.serial));
+    // Until the menu asks, a row only has the launch's label. A model that shows up later joins the name found before.
+    assert([text(remoteRow.info) isEqual:@"T3 Code / Claude Code #2c3d"] && [text(local.info) isEqual:@"Host"]);
+    [menu ask];
+    until(^BOOL{ return [text(remoteRow.info) isEqual:@"Fix the cart|T3 Code · Claude Code"]; });
+    put(home, @"projects/-src/0a1b2c3d-session.jsonl", @"{\"type\":\"assistant\",\"message\":{\"model\":\"model-a\"}}\n");
+    [menu ask];
+    until(^BOOL{ return [text(remoteRow.info) isEqual:@"Fix the cart|T3 Code · Claude Code|model-a"]; });
+    assert([remoteRow.toolTip containsString:@"Fix the cart, T3 Code · Claude Code, model-a"]);
+    NSMutableDictionary *named = [remoteRow.info mutableCopy];
+    named[@"owner"] = @"Nightly";
+    assert([text(named) isEqual:@"Fix the cart|Nightly|T3 Code · Claude Code|model-a"]);
     // Invalid metadata and incomplete frames must leave the last good row and picture intact.
     NSMutableDictionary *bad = [remoteRow.info mutableCopy];
     bad[@"title"] = @42;
     NSData *body = [NSJSONSerialization dataWithJSONObject:bad options:0 error:nil];
+    receive(server, Join, (__bridge CFDataRef)body, NULL);
+    assert(![remoteRow.info isEqual:bad]);
+    bad = [remoteRow.info mutableCopy];
+    bad[@"model"] = @[@"model-a"];
+    body = [NSJSONSerialization dataWithJSONObject:bad options:0 error:nil];
     receive(server, Join, (__bridge CFDataRef)body, NULL);
     assert(![remoteRow.info isEqual:bad]);
     PictureHeader header = { .serial = 100, .width = PreviewWidth + 1, .height = 1 };
@@ -114,16 +245,25 @@ int main(int argc, char **argv) {
     assert(!window.shown);
     choose(nil);
     until(^BOOL{ return ![remoteRow.info[@"shown"] boolValue]; });
-    [peer terminate];
-    [peer waitUntilExit];
+    // Close ends that one and leaves the menu open.
+    assert(remoteRow.closeButton.enabled && local.closeButton.enabled);
+    [remoteRow.closeButton performClick:nil];
     until(^BOOL{ return instances.count == 1; });
-    assert(!remoteRow.superview);
+    [peer waitUntilExit];
+    assert(peer.terminationStatus == 0 && !remoteRow.superview && !remoteRow.closeButton.superview && !quits);
+    assert(menu.open && local.superview);
+    // The menu's own instance: once, however often it's pressed.
+    [local.closeButton performClick:nil];
+    assert(quits == 1 && [local.info[@"closing"] boolValue] && !local.closeButton.enabled);
+    closeSelf();
+    assert(quits == 1);
+    [NSFileManager.defaultManager removeItemAtPath:home error:nil];
     screen = nil;
     canvasChanged();
     assert(!thumbnail(-1) && ![local.info[@"preview"] boolValue]);
     [menu clearPreviews];
     assert(!local.superview);
     CFRelease(surface);
-    puts("Canvas previews, show, hide, switch and hide all passed");
+    puts("Canvas previews, show, hide, switch, hide all, sessions and close passed");
   }
 }

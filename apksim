@@ -1121,22 +1121,30 @@ fi
 # Always passed: a standby keeps the properties it booted with, and this launch's must replace them.
 EXTRA+=("-Dapksim.window=${WINDOW_MODE:-${APKSIM_WINDOW:-canvas}}")
 # Label the caller here, before a warm launch changes processes. Pass only a short hint from an agent's ID.
-OWNER="${APKSIM_OWNER:-}"
+OWNER="${APKSIM_OWNER:-}" HARNESS="" AGENT="" AGENT_SESSION="" AGENT_HOME=""
 if [[ -n "${APKSIM_BEAM_SANDBOX:-}" ]]; then OWNER=""
-elif [[ -z "$OWNER" ]]; then
-  THREAD="${T3CODE_THREAD_ID:-}"
+else
   if [[ -n "${CODEX_THREAD_ID:-${CODEX_SESSION_ID:-}}" ]]; then
-    OWNER=Codex; THREAD="${THREAD:-${CODEX_THREAD_ID:-${CODEX_SESSION_ID:-}}}"
+    AGENT=Codex; AGENT_SESSION="${CODEX_THREAD_ID:-${CODEX_SESSION_ID:-}}"; AGENT_HOME="${CODEX_HOME:-${HOME:-}/.codex}"
   elif [[ -n "${CLAUDECODE:-${CLAUDE_CODE_SESSION_ID:-}}" ]]; then
-    OWNER="Claude Code"; THREAD="${THREAD:-${CLAUDE_CODE_SESSION_ID:-}}"
-  elif [[ -n "${CURSOR_AGENT:-}" ]]; then OWNER=Cursor
+    AGENT="Claude Code"; AGENT_SESSION="${CLAUDE_CODE_SESSION_ID:-}"; AGENT_HOME="${CLAUDE_CONFIG_DIR:-${HOME:-}/.claude}"
+  elif [[ -n "${CURSOR_AGENT:-}" ]]; then AGENT=Cursor
   fi
-  if [[ -n "${T3CODE_THREAD_ID:-}" ]]; then OWNER="T3 Code${OWNER:+ / $OWNER}"; fi
-  if [[ "$THREAD" =~ ^[a-zA-Z0-9_-]{8,}$ ]]; then OWNER="$OWNER #${THREAD: -8}"; fi
-  OWNER="${OWNER:-Local}"
+  [[ -n "${T3CODE_THREAD_ID:-}" ]] && HARNESS="T3 Code"
+  if [[ -z "$OWNER" ]]; then
+    OWNER="$HARNESS${HARNESS:+${AGENT:+ / }}$AGENT"; THREAD="${T3CODE_THREAD_ID:-$AGENT_SESSION}"
+    if [[ "$THREAD" =~ ^[a-zA-Z0-9_-]{8,}$ ]]; then OWNER="$OWNER #${THREAD: -8}"; fi
+    OWNER="${OWNER:-Local}"
+  fi
 fi
 OWNER=${OWNER//[[:cntrl:]]/ }
-EXTRA+=("-Dapksim.owner=${OWNER:0:64}")
+EXTRA+=("-Dapksim.owner=${OWNER:0:64}" "-Dapksim.harness=$HARNESS" "-Dapksim.agent=$AGENT")
+# The whole session ID, with where the agent keeps its sessions, goes only to an instance with a row in the menu: it
+# looks up the session's name and model there (native/agentsession.m).
+if [[ "${WINDOW_MODE:-${APKSIM_WINDOW:-canvas}}" != canvas || " ${EXTRA[*]} " == *" -Dapksim.headless=true "* ]]; then
+  AGENT_SESSION="" AGENT_HOME=""
+fi
+EXTRA+=("-Dapksim.agentSession=$AGENT_SESSION" "-Dapksim.agentHome=$AGENT_HOME")
 # The launch chooses the audio shim, even when a standby inherited a different environment.
 if [[ "$OS" == Darwin ]]; then
   [[ "${APKSIM_AAUDIO:-0}" == 1 ]] && EXTRA+=("-Dapksim.aaudio=true") || EXTRA+=("-Dapksim.aaudio=false")
@@ -1224,7 +1232,7 @@ if [[ -n "$STANDBY_ON" && -x "$CLIENT" && -z "${APKSIM_NOCACHE:-}" && -z "${APKS
       -Dapksim.trace=*) [[ "${e#*=}" == "$STATE"/* ]] || { WARM_OK=""; COLD_OPT="$e (outside the state folder)"; } ;;
       -Dapksim.trace.*) ;;
       -Dapksim.replay.out=*) [[ "${e#*=}" == "$STATE"/* ]] || { WARM_OK=""; COLD_OPT="$e (outside the state folder)"; } ;;  # a standby's sandbox writes only under STATE
-      -Dapksim.biometricsEnrolled=*|-Dapksim.biometricsAutoMatch=*|-Dapksim.softKeyboard=*|-Dapksim.statusBar=*|-Dapksim.navBar=*|-Dapksim.windowX=*|-Dapksim.window=*|-Dapksim.owner=*|-Dapksim.canvasPreview=*|-Dapksim.floatOnTop=*|-Dapksim.headless=*|-Dapksim.fresh=*|-Dapksim.relaunch=*|-Dapksim.restart=*|-Dapksim.logcat=*|-Dapksim.noAutofill=*|-Dapksim.dataSlots=*) ;;
+      -Dapksim.biometricsEnrolled=*|-Dapksim.biometricsAutoMatch=*|-Dapksim.softKeyboard=*|-Dapksim.statusBar=*|-Dapksim.navBar=*|-Dapksim.windowX=*|-Dapksim.window=*|-Dapksim.owner=*|-Dapksim.harness=*|-Dapksim.agent=*|-Dapksim.agentSession=*|-Dapksim.agentHome=*|-Dapksim.canvasPreview=*|-Dapksim.floatOnTop=*|-Dapksim.headless=*|-Dapksim.fresh=*|-Dapksim.relaunch=*|-Dapksim.restart=*|-Dapksim.logcat=*|-Dapksim.noAutofill=*|-Dapksim.dataSlots=*) ;;
       -Dapksim.timing=*|-Dapksim.noBoost=*|-Dapksim.profile=*|-Dapksim.profile.*|-Dapksim.jfr=*|-Dapksim.quiet=*|-Dapksim.traceExit=*|-Dapksim.crashes=*|-Dapksim.crashTest.*|-Dapksim.providerFailures=*) ;;
       # Not java.net.preferIPv4Stack: the JDK reads it once at JVM start, so a standby would ignore it (a beamed
       # instance's own `=true` is its standby's, from the beam profile below, when that JVM starts).

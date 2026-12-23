@@ -38,21 +38,28 @@ Mac launches start in the **apksim canvas** by default. Click the stack icon in 
 
 - **Show** brings a simulator forward and tucks the others away. Click anywhere in its row, including the preview.
 - **Hide** returns that window to the canvas. You can also use the red close button or **Window → Return to Canvas** (⌘W).
-- **Hide All** puts all the windows away. Apps keep running while hidden. To quit a simulator, show it and press ⌘Q.
+- **Hide All** puts all the windows away. Apps keep running while hidden.
+- **Close** quits a simulator without showing it, as ⌘Q does in its window. The menu stays open so you can close several. It doesn't ask first.
 
 Previews update up to five times a second while the canvas is open. They show the app display without the Mac window, device skin or permission sheets. Open the window to interact with the app.
 
 An exclamation mark in the menu bar and a “Waiting for input” label on the row mean a prompt is waiting. Choose that instance to answer it or use the control channel. Permission, biometric and file picker sheets wait for you to show the window.
 
-Each row shows who launched the instance, the APK and the process ID. Find control ports separately with `scripts/ctl.py list` in a checkout.
+Each row shows the APK, the device, the process ID and where the launch came from:
 
-apksim recognizes T3 Code, Codex, Claude Code and Cursor from their environment variables when available. A short thread or session suffix distinguishes simultaneous runs. Unrecognized launches say **Local**. You can give any run a more useful name.
+- the **session's name**, as in the coding agent that launched it
+- the **harness and agent**, such as T3 Code · Claude Code
+- the **model** the session last used
+
+apksim recognizes T3 Code, Codex, Claude Code and Cursor from their environment variables when available. For Claude Code and Codex, also inside T3 Code, it looks up the session's name and model each time you open the menu, in the files the agent keeps on your Mac. A row leaves out what it can't find. A launch by a subagent shows the main session's model. Without a session name, a short thread or session suffix distinguishes simultaneous runs. Unrecognized launches say **Local**.
+
+Find control ports separately with `scripts/ctl.py list` in a checkout. You can give any run a label of your own, which the row shows as well.
 
 ```bash
 APKSIM_OWNER="Checkout flow" apksim app-debug.apk
 ```
 
-The menu runs in one of the instances and uses local messaging within your Mac login session. Keep sensitive details out of the labels. Labels describe the launch. They grant no control rights and don't change when another tool connects. Older builds use a separate menu.
+The menu runs in one of the instances and uses local messaging within your Mac login session. Session names and models go over it too, once you have opened the menu. Keep sensitive details out of the labels. Labels describe the launch. They grant no control rights and don't change when another tool connects. A simulator from an older build shows only its label and has no Close button. Much older builds use a separate menu.
 
 **Preview privacy.** The first simulator usually hosts the menu. If it quits, another running simulator takes over. With the default `local` setting, each simulator can display its own frames while hosting and never sends them to another process.
 

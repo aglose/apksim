@@ -1,18 +1,21 @@
 #import "canvas.h"
+#import "agentsession.h"
 #import <Accelerate/Accelerate.h>
 #import <fcntl.h>
 #import <sys/stat.h>
 
 // The first window owns the popover. Mach port death removes a row, or elects another owner.
 // All state lives on the main run loop. No control socket or background preview producer.
-static NSString *service, *identity, *launcher;
-enum { Join = 1, Show, Hide, Sample, PreviewFrame };
+static NSString *service, *identity;
+static CanvasLaunch *launch;
+static NSDictionary *session;  // Its name and model, once a menu has asked.
+enum { Join = 1, Show, Hide, Sample, PreviewFrame, Close, Describe };
 static CFMessagePortRef server, inbox, host;
 static NSWindow *simulator;
-static void (^present)(BOOL);
+static void (^present)(BOOL), (^quit)(void);
 static IOSurfaceRef (^screen)(long *);
 static NSStatusItem *status;
-static BOOL waiting, pending, sharePreview;
+static BOOL waiting, pending, sharePreview, closing;
 static NSDictionary *lastAnnouncement;
 static NSMutableDictionary<NSString *, NSDictionary *> *instances;
 static NSMutableDictionary<NSString *, id> *peers;  // retained CFMessagePortRefs
@@ -82,9 +85,53 @@ static BOOL sendMessage(CFMessagePortRef port, SInt32 op, NSData *data) {
 }
 
 static NSDictionary *details(void) {
-  return @{@"id":identity, @"owner":launcher, @"title":simulator.title, @"pid":@(getpid()),
+  NSMutableDictionary *d = [@{@"id":identity, @"owner":launch.owner, @"title":simulator.title, @"pid":@(getpid()),
            @"preview":@(screen && (status || sharePreview)),
-           @"waiting":@(waiting), @"shown":@(simulator.visible && !simulator.miniaturized && !NSApp.hidden)};
+           @"waiting":@(waiting), @"shown":@(simulator.visible && !simulator.miniaturized && !NSApp.hidden)} mutableCopy];
+  if (quit) d[@"closing"] = @(closing);  // Its presence is what gives the row a Close button.
+  d[@"harness"] = agentText(launch.harness);
+  d[@"agent"] = agentText(launch.agent);
+  [d addEntriesFromDictionary:session ?: @{}];
+  return d;
+}
+
+// Each instance looks up only its own session, when a menu opens: a launch reads nothing, and a rename or another model
+// shows the next time. A name found once stays when a later look finds none (it can be too far back in a long session).
+static void describe(void) {
+  static BOOL reading;
+  if (reading || !launch.session.length) return;
+  reading = YES;
+  NSString *agent = launch.agent, *key = launch.session, *home = launch.home;
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    NSDictionary *found = agentSession(agent, key, home);
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
+      reading = NO;
+      NSMutableDictionary *merged = [NSMutableDictionary dictionaryWithDictionary:session ?: @{}];
+      [merged addEntriesFromDictionary:found];
+      if ([merged isEqual:session ?: @{}]) return;
+      session = merged;
+      canvasChanged();
+    });
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+  });
+}
+
+// As Quit in the instance's own menu: its main thread ends the app and saves what it has to first.
+static void closeSelf(void) {
+  if (closing || !quit) return;
+  closing = YES;
+  canvasChanged();
+  quit();
+  // An app stuck on its main thread is the ANR watchdog's to end. Where that is off, Close can be tried again.
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    closing = NO;
+    canvasChanged();
+  });
+}
+
+static void closeInstance(NSString *key) {
+  if ([key isEqual:identity]) closeSelf();
+  else if (peers[key]) sendMessage((__bridge CFMessagePortRef)peers[key], Close, nil);
 }
 
 static void choose(NSString *chosen) {
@@ -106,11 +153,15 @@ static void rounded(NSRect r, CGFloat radius, NSColor *color) {
   [[NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius] fill];
 }
 
-static void label(NSString *text, NSRect rect, NSFont *font, NSColor *color) {
+static void cut(NSString *text, NSLineBreakMode mode, NSRect rect, NSFont *font, NSColor *color) {
   NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
-  style.lineBreakMode = NSLineBreakByTruncatingMiddle;
+  style.lineBreakMode = mode;
   [text drawInRect:rect withAttributes:@{NSFontAttributeName:font, NSForegroundColorAttributeName:color,
                                         NSParagraphStyleAttributeName:style}];
+}
+
+static void label(NSString *text, NSRect rect, NSFont *font, NSColor *color) {
+  cut(text, NSLineBreakByTruncatingMiddle, rect, font, color);
 }
 
 static void symbol(NSString *name, NSRect box, NSColor *color) {
@@ -128,7 +179,60 @@ static void symbol(NSString *name, NSRect box, NSColor *color) {
 @property NSDictionary *info;
 @property NSImage *picture;
 @property long serial;
+@property NSButton *closeButton;
 @end
+
+// Beside the row, not inside it: the whole row is one button, which would hide this one from VoiceOver.
+@interface CanvasClose : NSButton
+@property NSString *key;
+@end
+@implementation CanvasClose {
+  NSTrackingArea *_tracking;
+  BOOL _over;
+}
+- (BOOL)isFlipped { return YES; }
+- (BOOL)acceptsFirstResponder { return self.enabled; }
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (void)keyDown:(NSEvent *)event {
+  if (event.keyCode == 36 || event.keyCode == 76) [self performClick:nil];
+  else [super keyDown:event];
+}
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  if (_tracking) [self removeTrackingArea:_tracking];
+  _tracking = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseEnteredAndExited |
+                  NSTrackingActiveAlways | NSTrackingInVisibleRect owner:self userInfo:nil];
+  [self addTrackingArea:_tracking];
+}
+- (void)mouseEntered:(NSEvent *)event { _over = YES; self.needsDisplay = YES; }
+- (void)mouseExited:(NSEvent *)event { _over = NO; self.needsDisplay = YES; }
+- (void)drawRect:(NSRect)dirty {
+  NSColor *red = NSColor.systemRedColor, *ink = NSColor.labelColor;
+  BOOL hot = self.enabled && (_over || self.highlighted);
+  CGFloat radius = self.bounds.size.height / 2;
+  rounded(self.bounds, radius, hot ? [red colorWithAlphaComponent:self.highlighted ? .34 : .22]
+                                   : [ink colorWithAlphaComponent:.10]);
+  NSColor *text = self.enabled ? hot ? red : ink : NSColor.tertiaryLabelColor;
+  symbol(@"xmark", NSMakeRect(15, 9, 11, 11), text);
+  label(@"Close", NSMakeRect(33, 6, 44, 19), [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold], text);
+}
+@end
+
+// What the row says about the launch, as symbol and text: the agent's session, a label of the user's own (APKSIM_OWNER),
+// the harness with the agent it runs, and the model. The default label only repeats these, so it's there to tell runs
+// apart by the end of their ID until the session's name is known.
+static NSArray<NSArray<NSString *> *> *origin(NSDictionary *info) {
+  NSString *owner = info[@"owner"], *name = info[@"session"], *model = info[@"model"];
+  NSArray *parts = info[@"harness"] ? info[@"agent"] ? @[info[@"harness"], info[@"agent"]] : @[info[@"harness"]]
+                                    : info[@"agent"] ? @[info[@"agent"]] : @[];
+  BOOL own = !parts.count || ![owner hasPrefix:[parts componentsJoinedByString:@" / "]];
+  NSMutableArray *lines = [NSMutableArray new];
+  if (name) [lines addObject:@[@"text.bubble", name]];
+  if (owner.length && (own || !name)) [lines addObject:@[own ? @"tag" : @"terminal", owner]];
+  if (parts.count && (own || name)) [lines addObject:@[@"terminal", [parts componentsJoinedByString:@" · "]]];
+  if (model) [lines addObject:@[@"cpu", model]];
+  return lines;
+}
 
 @implementation CanvasRow {
   NSTrackingArea *_tracking;
@@ -201,21 +305,29 @@ static void symbol(NSString *name, NSRect box, NSColor *color) {
   NSRange split = [title rangeOfString:@" - " options:NSBackwardsSearch];
   NSString *app = split.length ? [title substringToIndex:split.location] : title;
   NSString *device = split.length ? [title substringFromIndex:NSMaxRange(split)] : @"";
-  label(app, NSMakeRect(161, 19, 212, 21), [NSFont systemFontOfSize:16 weight:NSFontWeightSemibold], ink);
-  label(_info[@"owner"], NSMakeRect(161, 44, 212, 18), [NSFont systemFontOfSize:13], ink);
-  label(device, NSMakeRect(161, 65, 212, 17), [NSFont systemFontOfSize:12], muted);
+  BOOL leaving = [_info[@"closing"] boolValue];
+  NSFont *small = [NSFont systemFontOfSize:12];
+  label(app, NSMakeRect(161, 8, 212, 21), [NSFont systemFontOfSize:16 weight:NSFontWeightSemibold], ink);
+  label(device, NSMakeRect(161, 30, 212, 17), small, muted);
   NSColor *dot = pending ? NSColor.systemOrangeColor : shown ? NSColor.systemGreenColor : muted;
-  rounded(NSMakeRect(162, 97, 7, 7), 3.5, dot);
-  label(pending ? @"Waiting for input" : shown ? @"Window open" : @"In canvas", NSMakeRect(175, 92, 198, 18),
-        [NSFont systemFontOfSize:12 weight:NSFontWeightMedium], pending ? ink : muted);
+  rounded(NSMakeRect(162, 53, 7, 7), 3.5, dot);
+  NSString *state = leaving ? @"Closing…" : pending ? @"Waiting for input" : shown ? @"Window open" : @"In canvas";
+  label([NSString stringWithFormat:@"%@ · PID %@", state, _info[@"pid"]], NSMakeRect(175, 48, 198, 18),
+        [NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightMedium], pending ? ink : muted);
+  CGFloat y = 72;
+  for (NSArray<NSString *> *line in origin(_info)) {
+    BOOL first = y == 72;
+    symbol(line[0], NSMakeRect(160, y + 2, 12, 12), muted);
+    cut(line[1], NSLineBreakByTruncatingTail, NSMakeRect(178, y, 195, 17),
+        first ? [NSFont systemFontOfSize:12 weight:NSFontWeightMedium] : small, first ? ink : muted);
+    y += 17;
+  }
 
-  rounded(NSMakeRect(161, 125, 90, 31), 15.5, shown ? [ink colorWithAlphaComponent:.10] : accent);
+  rounded(NSMakeRect(161, 143, 84, 29), 14.5, shown ? [ink colorWithAlphaComponent:.10] : accent);
   NSColor *action = shown ? ink : NSColor.alternateSelectedControlTextColor;
-  symbol(shown ? @"arrow.down.left.square" : @"arrow.up.right.square", NSMakeRect(176, 133, 15, 15), action);
-  label(shown ? @"Hide" : @"Show", NSMakeRect(198, 132, 48, 19),
+  symbol(shown ? @"arrow.down.left.square" : @"arrow.up.right.square", NSMakeRect(173, 150, 15, 15), action);
+  label(shown ? @"Hide" : @"Show", NSMakeRect(194, 149, 46, 19),
         [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold], action);
-  label([NSString stringWithFormat:@"PID %@", _info[@"pid"]], NSMakeRect(267, 134, 109, 16),
-        [NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightRegular], muted);
 }
 @end
 
@@ -227,6 +339,8 @@ static void symbol(NSString *name, NSRect box, NSColor *color) {
 
 @interface CanvasMenu : NSViewController <NSPopoverDelegate>
 - (void)reload;
+- (BOOL)open;
+- (void)ask;
 - (void)displayPicture:(NSData *)data;
 @end
 static CanvasMenu *menu;
@@ -265,9 +379,15 @@ static CanvasMenu *menu;
   [_popover showRelativeToRect:status.button.bounds ofView:status.button preferredEdge:NSRectEdgeMinY];
   if (!_popover.shown) { [self clearPreviews]; return; }
   [self.view.window makeFirstResponder:_scroll.documentView.subviews.firstObject];
+  [self ask];
   [self sample];
   _timer = [NSTimer timerWithTimeInterval:.2 repeats:YES block:^(NSTimer *timer) { [menu sample]; }];
   [NSRunLoop.mainRunLoop addTimer:_timer forMode:NSRunLoopCommonModes];
+}
+
+- (void)ask {
+  describe();
+  for (NSString *key in peers) sendMessage((__bridge CFMessagePortRef)peers[key], Describe, nil);
 }
 
 - (void)prepareRows {
@@ -294,6 +414,8 @@ static CanvasMenu *menu;
   _popover = nil;
 }
 
+- (BOOL)open { return _rows != nil; }
+
 - (void)reload {
   if (!_rows) return;
   NSArray *keys = [instances.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
@@ -304,9 +426,13 @@ static CanvasMenu *menu;
   _hideAll.hidden = keys.count == 1;
   for (NSString *key in _rows.allKeys) {
     if (instances[key]) continue;
+    [_rows[key].closeButton removeFromSuperview];
     [_rows[key] removeFromSuperview];
     [_rows removeObjectForKey:key];
   }
+  // Taking a focused button away leaves the keyboard with the window itself.
+  NSWindow *window = self.view.window;
+  BOOL unfocused = _popover.shown && window.firstResponder == window;
   CGFloat y = 0;
   for (NSString *key in keys) {
     NSDictionary *info = instances[key];
@@ -318,12 +444,29 @@ static CanvasMenu *menu;
       row.action = @selector(selectInstance:);
       row.serial = -1;
       [_scroll.documentView addSubview:row];
+      if (info[@"closing"]) {  // Not an older build or a test run's viewer, which would not answer.
+        CanvasClose *button = [CanvasClose new];
+        button.bordered = NO;
+        button.key = key;
+        button.target = self;
+        button.action = @selector(closeInstance:);
+        [_scroll.documentView addSubview:button];
+        row.closeButton = button;
+      }
     }
     row.frame = NSMakeRect(0, y, Width-16, RowHeight);
+    row.closeButton.frame = NSMakeRect(253, y + 143, 84, 29);
+    row.closeButton.enabled = ![info[@"closing"] boolValue];
+    row.closeButton.toolTip = [NSString stringWithFormat:@"Close %@ (PID %@)", info[@"title"], info[@"pid"]];
+    [row.closeButton setAccessibilityLabel:row.closeButton.toolTip];
+    row.closeButton.needsDisplay = YES;
     row.info = info;
     BOOL shown = [info[@"shown"] boolValue];
-    row.toolTip = [NSString stringWithFormat:@"%@ %@ — %@ (PID %@)%@", shown ? @"Hide" : @"Show",
-                   info[@"title"], info[@"owner"], info[@"pid"], [info[@"waiting"] boolValue] ? @", waiting for input" : @""];
+    NSMutableArray *from = [NSMutableArray new];
+    for (NSArray *line in origin(info)) [from addObject:line[1]];
+    row.toolTip = [NSString stringWithFormat:@"%@ %@ — %@ (PID %@)%@", shown ? @"Hide" : @"Show", info[@"title"],
+                   [from componentsJoinedByString:@", "], info[@"pid"], [info[@"closing"] boolValue] ? @", closing" :
+                   [info[@"waiting"] boolValue] ? @", waiting for input" : @""];
     [row setAccessibilityLabel:row.toolTip];
     row.needsDisplay = YES;
     y += RowHeight;
@@ -334,6 +477,7 @@ static CanvasMenu *menu;
   _scroll.documentView.frame = NSMakeRect(0, 0, Width-16, y);
   self.view.frame = NSMakeRect(0, 0, Width, Header + height + 8);
   _popover.contentSize = NSMakeSize(Width, Header + height + 8);
+  if (unfocused) [window makeFirstResponder:_rows[keys.firstObject]];
 }
 
 - (void)selectInstance:(NSButton *)sender {
@@ -341,6 +485,9 @@ static CanvasMenu *menu;
   [_popover close];
   choose(key);
 }
+
+// The menu stays open, to close several. The row goes when its process has.
+- (void)closeInstance:(CanvasClose *)sender { closeInstance(sender.key); }
 
 - (void)sample {
   for (NSString *key in _rows) {
@@ -388,8 +535,11 @@ static void refresh(void) {
 }
 
 static void updateRow(NSDictionary *info) {
-  if ([instances[info[@"id"]] isEqual:info]) return;
-  instances[info[@"id"]] = info;
+  NSString *key = info[@"id"];
+  if ([instances[key] isEqual:info]) return;
+  // One that joins while the menu is open missed the request.
+  if (!instances[key] && peers[key] && menu.open) sendMessage((__bridge CFMessagePortRef)peers[key], Describe, nil);
+  instances[key] = info;
   refresh();
 }
 
@@ -423,6 +573,8 @@ static CFDataRef receive(CFMessagePortRef port, SInt32 op, CFDataRef data, void 
   NSData *body = (__bridge NSData *)data;
   if (port == inbox) {
     if (op == Show || op == Hide) present(op == Show);
+    if (op == Close) closeSelf();
+    if (op == Describe) describe();
     // Only this launch can authorize sending pixels. A host's request cannot enable sharing.
     if (op == Sample && sharePreview && host && body.length == sizeof(long)) {
       long previous;
@@ -439,6 +591,10 @@ static CFDataRef receive(CFMessagePortRef port, SInt32 op, CFDataRef data, void 
       if (![info[field] isKindOfClass:NSString.class]) return NULL;
     for (NSString *field in @[@"shown", @"waiting", @"pid", @"preview"])
       if (![info[field] isKindOfClass:NSNumber.class]) return NULL;
+    // Builds before them send none of these.
+    if (info[@"closing"] && ![info[@"closing"] isKindOfClass:NSNumber.class]) return NULL;
+    for (NSString *field in @[@"harness", @"agent", @"session", @"model"])
+      if (info[field] && ![info[field] isKindOfClass:NSString.class]) return NULL;
     NSString *key = info[@"id"];
     if (![[[NSUUID alloc] initWithUUIDString:key].UUIDString isEqual:key] || [key isEqual:identity]) return NULL;
     id peer = peers[key] ?: CFBridgingRelease(remote([service stringByAppendingPathExtension:key]));
@@ -514,9 +670,14 @@ static void connectMenu(void) {
   }];
 }
 
-void canvasJoin(NSString *owner, NSWindow *window, BOOL share, void (^show)(BOOL), IOSurfaceRef (^frame)(long *)) {
+@implementation CanvasLaunch
+@end
+
+void canvasJoin(CanvasLaunch *from, NSWindow *window, BOOL share, void (^show)(BOOL), void (^end)(void),
+                IOSurfaceRef (^frame)(long *)) {
   identity = NSUUID.UUID.UUIDString;
-  launcher = owner;
+  launch = from;
+  quit = [end copy];
   simulator = window;
   present = [show copy];
   screen = [frame copy];

@@ -143,7 +143,7 @@ static NSRunningApplication *launchedOver;  // the app that was frontmost when t
 // MINIMIZED in the Dock, HIDDEN not at all. The app runs the same in all of them (frames go to the window's layer;
 // with no vsync from a hidden window Host paces on its 120 Hz grid). A click on the Dock icon shows it, focused.
 enum { WIN_FRONT = 0, WIN_NOFOCUS, WIN_BACKGROUND, WIN_MINIMIZED, WIN_HIDDEN, WIN_CANVAS };
-static NSString *canvasOwner;
+static CanvasLaunch *canvasLaunch;
 static BOOL restoreCanvasWindow, canvasPreview, shareCanvasPreview;
 static void presentCanvasSheets(void);
 static BOOL hideWhenDeminiaturized, minimizeWhenUnhidden;
@@ -236,9 +236,9 @@ static void setZoom(int how);
 // activated, and becomes a regular one here; should it be active anyway, it hands activation back.
 - (void)applicationDidFinishLaunching:(NSNotification *)n {
   if (launchMode == WIN_CANVAS) {
-    canvasJoin(canvasOwner, simWindow, shareCanvasPreview, ^(BOOL show) {
+    canvasJoin(canvasLaunch, simWindow, shareCanvasPreview, ^(BOOL show) {
       if (show || simWindow.visible || simWindow.miniaturized || NSApp.hidden) applyWindowMode(show ? WIN_FRONT : WIN_HIDDEN);
-    }, canvasPreview ? ^IOSurfaceRef(long *serial) {
+    }, openFixed ? NULL : ^{ [self quit:nil]; }, canvasPreview ? ^IOSurfaceRef(long *serial) {
       *serial = commits;
       return (__bridge IOSurfaceRef)frameLayer.contents;
     } : NULL);
@@ -759,7 +759,7 @@ static void openWindow(int w, int h, float scale, NSString *title, int xOffset, 
                                                    backing:NSBackingStoreBuffered
                                                      defer:NO];
   window.title = title;
-  if (canvasOwner) window.subtitle = canvasOwner;
+  if (canvasLaunch) window.subtitle = canvasLaunch.owner;
   window.releasedWhenClosed = NO;
   window.contentMinSize = NSMakeSize(160, 160);
   // A display bigger than the Mac's screen (desktop, TV) opens zoomed out to fit, as Fit Screen would.
@@ -794,11 +794,24 @@ static void openWindow(int w, int h, float scale, NSString *title, int xOffset, 
   if (mode == WIN_FRONT) applyWindowMode(mode);
 }
 
-JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeCanvas(JNIEnv *env, jclass c, jstring owner, jboolean shown,
+static NSString *stringAt(JNIEnv *env, jobjectArray from, jsize i) {
+  jstring s = (*env)->GetObjectArrayElement(env, from, i);
+  const jchar *u = (*env)->GetStringChars(env, s, NULL);
+  NSString *copy = [NSString stringWithCharacters:u length:(NSUInteger)(*env)->GetStringLength(env, s)];
+  (*env)->ReleaseStringChars(env, s, u);
+  (*env)->DeleteLocalRef(env, s);
+  return copy;
+}
+
+// launch: the owner label, harness, agent, session ID and session folder (SimWindow.openWindow).
+JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeCanvas(JNIEnv *env, jclass c, jobjectArray launch, jboolean shown,
                                                                      jboolean preview, jboolean share) {
-  const jchar *u = (*env)->GetStringChars(env, owner, NULL);
-  canvasOwner = [NSString stringWithCharacters:u length:(NSUInteger)(*env)->GetStringLength(env, owner)];
-  (*env)->ReleaseStringChars(env, owner, u);
+  canvasLaunch = [CanvasLaunch new];
+  canvasLaunch.owner = stringAt(env, launch, 0);
+  canvasLaunch.harness = stringAt(env, launch, 1);
+  canvasLaunch.agent = stringAt(env, launch, 2);
+  canvasLaunch.session = stringAt(env, launch, 3);
+  canvasLaunch.home = stringAt(env, launch, 4);
   restoreCanvasWindow = shown;
   canvasPreview = preview;
   shareCanvasPreview = share;

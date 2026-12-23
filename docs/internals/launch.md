@@ -9,6 +9,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   The same applies to `APKSIM_CANVAS_PREVIEW` (`apksim.canvasPreview`, default local, 1 permits sending previews to the host, 0 disables all previews for this run).
   `APKSIM_OWNER` takes precedence, then T3 Code with the agent when known, Codex, Claude Code or Cursor,
   else Local. At most the last eight characters of a thread or session ID go in the label. Beam passes an empty owner.
+  `apksim.harness` and `apksim.agent` name the two apart for the canvas row, also beside an `APKSIM_OWNER`. The whole
+  session ID and the agent's folder (`apksim.agentSession`, `apksim.agentHome`) go only to a canvas instance
+  (mac-window.md), never to a headless, served or beamed one. All four are passed on every launch, as the owner is.
 - `apksim compat [--json] APP.apk` runs scripts/compat.py under isolated Python 3 after handing off to a
   pinned release and before standby or AOT work. It reads a local APK only. The running instance's `compat`
   command is unrelated (control-commands.md).
