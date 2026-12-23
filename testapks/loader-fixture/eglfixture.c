@@ -35,7 +35,8 @@ typedef struct {
   int initialized;
 } Egl;
 
-static const char *egl_open(Egl *e) {
+// With [samples] over 1, a config of that many if there is one, and else one of a single sample, as an engine asks.
+static const char *egl_open_samples(Egl *e, int samples) {
   e->display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
   if (e->display == EGL_NO_DISPLAY) FAIL("eglGetDisplay: no display (error 0x%x)", eglGetError());
   EGLint major = 0, minor = 0;
@@ -48,8 +49,15 @@ static const char *egl_open(Egl *e) {
                          EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
                          EGL_DEPTH_SIZE, 0, EGL_STENCIL_SIZE, 8, EGL_NONE};
   EGLint count = 0;
-  if (!eglChooseConfig(e->display, want, &e->config, 1, &count) || count < 1) FAIL("eglChooseConfig: %d configs, error 0x%x", count, eglGetError());
-  EGLint stencil = 0, visual = -1;
+  // For a window, which is what a config is for when nothing is said.
+  EGLint many[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8,
+                   EGL_ALPHA_SIZE, 8, EGL_STENCIL_SIZE, 8, EGL_SAMPLES, samples, EGL_NONE};
+  if (samples > 1 && !eglChooseConfig(e->display, many, &e->config, 1, &count)) FAIL("eglChooseConfig for %d samples: error 0x%x", samples, eglGetError());
+  many[sizeof many / sizeof many[0] - 2] = 0;
+  const EGLint *one = samples > 1 ? many : want;
+  if (!count && (!eglChooseConfig(e->display, one, &e->config, 1, &count) || count < 1)) FAIL("eglChooseConfig: %d configs, error 0x%x", count, eglGetError());
+  EGLint stencil = 0, visual = -1, surfaces = 0;
+  if (!eglGetConfigAttrib(e->display, e->config, EGL_SURFACE_TYPE, &surfaces) || !(surfaces & EGL_WINDOW_BIT)) FAIL("a window's config has surface types 0x%x", surfaces);
   if (!eglGetConfigAttrib(e->display, e->config, EGL_STENCIL_SIZE, &stencil) || stencil < 8) FAIL("stencil size %d", stencil);
   if (!eglGetConfigAttrib(e->display, e->config, EGL_NATIVE_VISUAL_ID, &visual)) FAIL("no EGL_NATIVE_VISUAL_ID: 0x%x", eglGetError());
   const EGLint version[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
@@ -57,6 +65,8 @@ static const char *egl_open(Egl *e) {
   if (e->context == EGL_NO_CONTEXT) FAIL("eglCreateContext failed: 0x%x", eglGetError());
   return NULL;
 }
+
+static const char *egl_open(Egl *e) { return egl_open_samples(e, 1); }
 
 static void egl_close(Egl *e, EGLSurface surface) {
   eglMakeCurrent(e->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
@@ -544,7 +554,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_composeapp_EglFixture_throwAndRelease(JNI
 // A window surface on [surface], with buffers of [fixed_w] x [fixed_h] (0: the window's own size): two frames of
 // draw_quarters, shown by the view once eglSwapBuffers returns, which leaves the context's state as it was. They have
 // the times 1 s and 1.1 s, which only an encoder's surface makes anything of (both are long past for a view's).
-static const char *window(JNIEnv *env, jobject surface, int fixed_w, int fixed_h, float alpha) {
+static const char *window(JNIEnv *env, jobject surface, int fixed_w, int fixed_h, float alpha, int samples) {
   ANativeWindow *native = ANativeWindow_fromSurface(env, surface);
   if (!native) FAIL("ANativeWindow_fromSurface returned NULL");
   ANativeWindow_acquire(native);
@@ -561,7 +571,7 @@ static const char *window(JNIEnv *env, jobject surface, int fixed_w, int fixed_h
   } else if (format != WINDOW_FORMAT_RGBA_8888 && format != WINDOW_FORMAT_RGBX_8888 && format != WINDOW_FORMAT_RGB_565) {
     snprintf(err, sizeof err, "the window's format is %d", format);
     r = err;
-  } else if ((r = egl_open(&e)) == NULL) {
+  } else if ((r = egl_open_samples(&e, samples)) == NULL) {
     EGLint visual = 0, w = 0, h = 0;
     eglGetConfigAttrib(e.display, e.config, EGL_NATIVE_VISUAL_ID, &visual);
     if (ANativeWindow_setBuffersGeometry(native, fixed_w, fixed_h, visual)) {
@@ -584,6 +594,8 @@ static const char *window(JNIEnv *env, jobject surface, int fixed_w, int fixed_h
       glPixelStorei(GL_PACK_ALIGNMENT, 8);  // pads the rows of an odd width, for whoever reads them
       for (int frame = 0; frame < 2 && !r; frame++) {
         draw_quarters(width, height, alpha);
+        const GLenum unused[] = {GL_DEPTH, GL_STENCIL};  // as engines do before a swap: a crash with Mesa's multisampled pbuffers
+        glInvalidateFramebuffer(GL_FRAMEBUFFER, 2, unused);
         if (!time(e.display, egl, 1000000000LL + frame * 100000000LL)) {
           snprintf(err, sizeof err, "eglPresentationTimeANDROID failed: 0x%x", eglGetError());
           r = err;
@@ -608,9 +620,9 @@ static const char *window(JNIEnv *env, jobject surface, int fixed_w, int fixed_h
   return result;
 }
 
-JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_window(JNIEnv *env, jobject self, jobject surface, jint width, jint height, jfloat alpha) {
+JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_window(JNIEnv *env, jobject self, jobject surface, jint width, jint height, jfloat alpha, jint samples) {
   (void)self;
-  return (*env)->NewStringUTF(env, window(env, surface, width, height, alpha));
+  return (*env)->NewStringUTF(env, window(env, surface, width, height, alpha, samples));
 }
 
 // The same picture drawn in software into 32x24 buffers the view scales: green, with the top left quarter red. With [rgbx]
@@ -859,6 +871,69 @@ static const char *destroyed_while_swapping(JNIEnv *env, jobject surface, int fr
 JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_destroyedWhileSwapping(JNIEnv *env, jobject self, jobject surface, jint frames) {
   (void)self;
   return (*env)->NewStringUTF(env, destroyed_while_swapping(env, surface, frames));
+}
+
+// The display ended by another thread during an eglSwapBuffers, with the window's size changed: the surface goes then, and
+// the swap may fail or not. The next round opens the display again. Where nobody else has it (apksim).
+typedef struct {
+  ANativeWindow *native;
+  _Atomic(void *) display;
+  atomic_int swapping, swapped;
+  int rounds;
+  char error[256];
+} Ended;
+
+static void *swap_ended(void *arg) {
+  Ended *d = arg;
+  for (int i = 1; i <= d->rounds && !d->error[0]; i++) {
+    Egl e = {EGL_NO_DISPLAY, NULL, EGL_NO_CONTEXT, 0};
+    ANativeWindow_setBuffersGeometry(d->native, 512, 512, 0);
+    const char *bad = egl_open(&e);
+    EGLSurface egl = bad ? EGL_NO_SURFACE : eglCreateWindowSurface(e.display, e.config, d->native, NULL);
+    if (egl == EGL_NO_SURFACE || !eglMakeCurrent(e.display, egl, egl, e.context)) {
+      snprintf(d->error, sizeof d->error, "round %d: %s (error 0x%x)", i, bad ? bad : "no window surface", eglGetError());
+      break;
+    }
+    draw_quarters(512, 512, 1);
+    ANativeWindow_setBuffersGeometry(d->native, 600, 600, 0);
+    atomic_store(&d->display, e.display);
+    atomic_store(&d->swapping, i);
+    eglSwapBuffers(e.display, egl);
+    atomic_store(&d->swapped, i);
+    while (atomic_load(&d->display)) sched_yield();
+    eglReleaseThread();  // and the context with it
+  }
+  atomic_store(&d->swapping, -1);
+  return NULL;
+}
+
+static const char *ended_while_swapping(JNIEnv *env, jobject surface, int rounds) {
+  static char result[64];
+  int met = 0;
+  Ended d = {.rounds = rounds};
+  d.native = ANativeWindow_fromSurface(env, surface);
+  if (!d.native) FAIL("ANativeWindow_fromSurface returned NULL");
+  pthread_t thread;
+  if (pthread_create(&thread, NULL, swap_ended, &d)) FAIL("no thread");
+  for (int i = 1; i <= rounds; i++) {
+    int at;
+    while ((at = atomic_load(&d.swapping)) >= 0 && at < i) sched_yield();
+    if (at < 0) break;
+    nanosleep(&(struct timespec){0, (i % 16) * 50000}, NULL);  // somewhere in the swap
+    eglTerminate(atomic_load(&d.display));
+    if (atomic_load(&d.swapped) < i) met++;
+    atomic_store(&d.display, NULL);
+  }
+  pthread_join(thread, NULL);
+  ANativeWindow_release(d.native);
+  if (d.error[0]) FAIL("%s", d.error);
+  snprintf(result, sizeof result, "ok %d", met);
+  return result;
+}
+
+JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_endedWhileSwapping(JNIEnv *env, jobject self, jobject surface, jint rounds) {
+  (void)self;
+  return (*env)->NewStringUTF(env, ended_while_swapping(env, surface, rounds));
 }
 
 // A render thread, as an engine's: frames of draw_quarters with a white bar that moves a pixel a frame, one

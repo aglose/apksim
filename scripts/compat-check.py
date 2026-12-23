@@ -304,8 +304,9 @@ def check_imports():
     mac, linux = compat["so"].answered(True), compat["so"].answered(False)
     assert {"malloc", "strtold", "sqrt"} <= mac & linux and "sqrtl" in linux - mac, (len(mac), len(linux))
     assert not {"setitimer", "JVM_Halt"} & (mac | linux)
-    # The Mac's native EGL and windows (native/nativegl.c); Linux has neither.
-    assert {"ANativeWindow_fromSurface", "eglInitialize", "glBindBuffer"} <= mac - linux
+    # Native EGL and windows (native/nativegl.c). OpenGL ES 1 is ANGLE's: Mesa's libGLESv2 has none of it.
+    assert {"ANativeWindow_fromSurface", "eglInitialize", "glBindBuffer"} <= mac & linux
+    assert "glMatrixMode" in mac - linux
 
 
 def check_inputs(apk, tmp, launcher):
@@ -389,14 +390,14 @@ def check_inputs(apk, tmp, launcher):
     assert report["libraries"][0]["missingImports"] == [vulkan.decode()], report
     assert [f["message"].split(",")[0] for f in report["findings"] if f["check"] in ("vulkan", "imports")] \
         == ["libfixture.so uses Vulkan"], report
-    # Native code that draws, under Flutter's engine's name and its own: whether this Mac has the library for it.
+    # Native code that draws, under Flutter's engine's name and its own: whether this Mac has the library for it (the Linux image does).
     for name, missing in (("libflutter.so", "likely blocker"), ("libother.so", "partial")):
         with zipfile.ZipFile(path, "w") as z:
             z.writestr("AndroidManifest.xml", manifest)
             z.writestr(f"lib/{abi}/{name}", egl)
         if sys.platform != "darwin":
             found = [f for f in json.loads(run("--json", path).stdout)["findings"] if f["check"] in ("gles", "flutter")]
-            assert [f["status"] for f in found] == (["likely blocker"] if name == "libflutter.so" else []), found
+            assert [f["status"] for f in found] == ["partial"] and "Mesa" in found[0]["message"], found
             continue
         nowhere, folder = dict(HOME=str(tmp), ANDROID_HOME="", ANDROID_SDK_ROOT="", APKSIM_GLES_DIR=""), tmp / "angle"
         folder.mkdir(exist_ok=True)

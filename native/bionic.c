@@ -1980,10 +1980,8 @@ void *bionic_lookup(const char *name) {
   if (looper) return looper;
   void *atrace = atrace_lookup(name);
   if (atrace) return atrace;
-#ifdef __aarch64__
   void *gl = nativegl_lookup(name);
   if (gl) return gl;
-#endif
   void *shared = sharedmem_lookup(name);
   if (shared) return shared;
   for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {

@@ -226,12 +226,11 @@ def native(z, entries, abi, add, gles=None):
             add(2, "elf", f"{name}: unreadable ELF ({exc})")
             continue
         flutter = name == "libflutter.so" and "libEGL.so" in libs[name][0]
-        if "eglInitialize" not in tables["symbols"][abi]:
-            if flutter:
-                add(2, "flutter", "The loader refuses Flutter's native EGL renderer here.")
-        elif flutter or any(re.match("egl[A-Z]", s) for s in libs[name][1]):
+        if flutter or any(re.match("egl[A-Z]", s) for s in libs[name][1]):
             who = "Flutter's engine" if flutter else name
-            if gles:
+            if sys.platform != "darwin":
+                add(1, "gles", f"{who} draws with OpenGL ES. The image has a library for it, Mesa's, which draws on the CPU.")
+            elif gles:
                 add(0, "gles", f"{who} draws with OpenGL ES. This Mac has the library for it (ANGLE), in {gles}.")
             else:
                 add(2 if flutter else 1, "gles", f"{who} draws with OpenGL ES, and this Mac has no library for it (ANGLE)"

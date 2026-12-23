@@ -300,10 +300,20 @@ static __thread GlesString get_string;  // set: a real context is current on thi
 static __thread int stub_version;
 static _Atomic(GlesProc) get_proc;  // the real eglGetProcAddress, once either side has loaded the library
 #ifndef __APPLE__
-static _Atomic(void *) gles_exports;  // the libGLESv2 that Java's glGetString is in
+static _Atomic(void *) egl_exports, gles_exports;  // the libEGL and libGLESv2 those functions are in
+static void *library_of(void *fn) {
+  Dl_info in;
+  return fn && dladdr(fn, &in) && in.dli_fname ? dlopen(in.dli_fname, RTLD_LAZY | RTLD_NOLOAD) : NULL;
+}
 #endif
 
-void gles_library(GlesProc proc) { get_proc = proc; }
+void gles_library(GlesProc proc, GlesString string) {
+#ifndef __APPLE__
+  if (!egl_exports) egl_exports = library_of((void *)proc);
+  if (!gles_exports) gles_exports = library_of((void *)string);
+#endif
+  get_proc = proc;
+}
 #ifdef __APPLE__
 // ANGLE on a Mac hears nothing of a thread that ends. A context left current there stayed so for good, and a display with
 // one never ends: after the last eglTerminate its other contexts were still there. ANGLE knows a thread's context by a
@@ -332,11 +342,7 @@ int gles_current(void) { return get_string != NULL; }
 int gles_stand_in(void) { return !get_string && stub_version; }
 
 JNIEXPORT void JNICALL Java_dev_apksim_gl_Gl_00024Native_bind(JNIEnv *env, jclass c, jlong fn, jlong proc, jint version) {
-#ifndef __APPLE__
-  Dl_info in;
-  if (fn && !gles_exports && dladdr((void *)(uintptr_t)fn, &in) && in.dli_fname) gles_exports = dlopen(in.dli_fname, RTLD_LAZY | RTLD_NOLOAD);
-#endif
-  if (proc) gles_library((GlesProc)(uintptr_t)proc);
+  if (proc) gles_library((GlesProc)(uintptr_t)proc, (GlesString)(uintptr_t)fn);
   stub_version = version;
   // The stand-in's contexts, and its none, leave one that native code has current on this thread alone.
   if (fn || !nativegl_current()) gles_set_current((GlesString)(uintptr_t)fn);
@@ -361,22 +367,25 @@ void gles_unlock(void) {
   if (!--gl_depth && gl_locked) dispatch_semaphore_signal(gl_free);
 }
 #else
-static void gl_lock(int64_t wait) {}
-void gles_lock(void) {}
-void gles_unlock(void) {}
+// Mesa takes calls from any thread, and an app's go straight to it (gles_enter, Gl.call). The lock is for what is kept
+// here about its display: a swap on one thread and the end of the display on another (nativegl.c, externaltex.c).
+static pthread_mutex_t gl_mutex = PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP;
+static void gl_lock(int64_t wait) {
+  (void)wait;
+  pthread_mutex_lock(&gl_mutex);
+}
+void gles_lock(void) { pthread_mutex_lock(&gl_mutex); }
+void gles_unlock(void) { pthread_mutex_unlock(&gl_mutex); }
 #endif
 // The function of this name that takes the place of the library's in Java's calls too, or 0.
-JNIEXPORT jlong JNICALL Java_dev_apksim_gl_Gl_00024Native_replacement(JNIEnv *env, jclass c, jstring name, jlong proc) {
-  jlong fn = 0;
-#if defined(__APPLE__) && defined(__aarch64__)
+JNIEXPORT jlong JNICALL Java_dev_apksim_gl_Gl_00024Native_replacement(JNIEnv *env, jclass c, jstring name, jlong string, jlong proc) {
   const char *chars = (*env)->GetStringUTFChars(env, name, NULL);
   if (!chars) return 0;
-  gles_library((GlesProc)(uintptr_t)proc);
+  gles_library((GlesProc)(uintptr_t)proc, (GlesString)(uintptr_t)string);
   void *ours = externaltex_function(chars);
   if (!ours) ours = msaaresolve_function(chars);
-  fn = (jlong)(uintptr_t)ours;
+  jlong fn = (jlong)(uintptr_t)ours;
   (*env)->ReleaseStringUTFChars(env, name, chars);
-#endif
   return fn;
 }
 JNIEXPORT void JNICALL Java_dev_apksim_gl_Gl_00024Native_lock(JNIEnv *env, jclass c) { gl_lock(0); }
@@ -384,7 +393,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_gl_Gl_00024Native_unlock(JNIEnv *env, jcl
 
 // The process has one display, Java's and every library's. As Android's libEGL does, this counts who initialized it: an
 // eglTerminate before the last one's changes nothing, and the last frees the contexts and surfaces that are left.
-static pthread_mutex_t users_lock = PTHREAD_MUTEX_INITIALIZER;  // inside gles_lock, which Linux has none of
+static pthread_mutex_t users_lock = PTHREAD_MUTEX_INITIALIZER;  // inside gles_lock
 static void *users_display;
 static int users;
 
@@ -442,29 +451,29 @@ JNIEXPORT jint JNICALL Java_dev_apksim_gl_Gl_00024Native_terminate(JNIEnv *env, 
 // Linux's libEGL is libglvnd's, whose eglGetProcAddress makes a function that does nothing for any gl* name it does not
 // know. Its libGLESv2 exports OpenGL ES 3.2, so another name is asked for only if it ends as an extension's does (OES,
 // NV). Of those it may still say yes to one the driver lacks: as in EGL's specification, the extension list decides.
+// EGL's own names are libEGL's exports, and an extension's come from eglGetProcAddress, which knows them.
 void *gles_library_function(const char *name) {
   GlesProc proc = get_proc;
   if (!proc && nativegl_load()) proc = get_proc;
   if (!proc) return NULL;
 #ifndef __APPLE__
-  if (gles_exports) {
+  if (is_egl(name)) {
+    void *fn = egl_exports ? dlsym(egl_exports, name) : NULL;
+    if (fn) return fn;
+  } else if (gles_exports) {
     void *fn = dlsym(gles_exports, name);
-    size_t n = strlen(name);
-    if (fn || n < 2 || name[n - 1] < 'A' || name[n - 1] > 'Z' || name[n - 2] < 'A' || name[n - 2] > 'Z') return fn;
+    if (fn || !is_extension(name)) return fn;
   }
 #endif
   return proc(name);
 }
 
-// What a call by that name goes to: on the Mac an external texture's calls are ours (externaltex.c), and a few framebuffer
+// What a call by that name goes to: an external texture's calls are ours (externaltex.c), and on the Mac a few framebuffer
 // functions (msaaresolve.c). No name is in both.
 static void *gles_function(const char *name) {
-#if defined(__APPLE__) && defined(__aarch64__)
   void *ours = externaltex_function(name);
   if (!ours) ours = msaaresolve_function(name);
-  if (ours) return ours;
-#endif
-  return gles_library_function(name);
+  return ours ? ours : gles_library_function(name);
 }
 
 int gles_has(const char *name) {
@@ -533,11 +542,7 @@ int gles_enter(const GlesCall *call, uint64_t *x, const uint64_t *stack, uint64_
 
 // Its strings are the real library's. With the EGL stand-in only GL_VERSION is known.
 static const unsigned char *gl_get_string(unsigned name) {
-#if defined(__APPLE__) && defined(__aarch64__)
   if (get_string) return externaltex_string(name, get_string(name));
-#else
-  if (get_string) return get_string(name);
-#endif
   if (name != 0x1f02 /* GL_VERSION */) return NULL;
   if (stub_version == 2) return (const unsigned char *)"OpenGL ES 2.0 (apksim stub)";
   if (stub_version == 3) return (const unsigned char *)"OpenGL ES 3.0 (apksim stub)";

@@ -1680,6 +1680,9 @@ if [[ "$OS" == Darwin ]]; then export MallocSpaceEfficient="${MallocSpaceEfficie
 # `--jvm -XX:TrimNativeHeapInterval=0` turns it off.
 MALLOC_TRIM=()
 if [[ "$OS" == Linux ]]; then MALLOC_TRIM=(-XX:TrimNativeHeapInterval=5000); fi
+# The shaders Mesa compiles for GLES (the image's software renderer), kept with apksim's other caches, so that a volume on
+# the cache folder keeps them: at home, its default, a container loses them. Its own size limit and locks hold.
+if [[ "$OS" == Linux ]]; then export MESA_SHADER_CACHE_DIR="${MESA_SHADER_CACHE_DIR:-$STATE/cache/shaders}"; fi
 # UseCompressedOops, said explicitly: the JVM's default maximum heap is a quarter of the machine's memory, and past
 # ~30 GB of it (a Mac or a host with 128 GB or more) the JVM turns compressed pointers off, which the startup cache
 # was built with, and then refuses the cache ("CDS will be disabled"): a cold first frame of 3.6 s without this

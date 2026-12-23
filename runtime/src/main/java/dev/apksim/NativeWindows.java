@@ -26,8 +26,8 @@ final class NativeWindows {
   private NativeWindows() {}
 
   /**
-   * The folder of the GLES library native EGL binds to, or null when there is none (its names are then missing imports);
-   * "" with {@code --gles off}.
+   * The folder of the GLES library native EGL binds to, or null when there is none: nativegl.c then takes the system's on
+   * Linux, and on a Mac the names are missing imports. "" with {@code --gles off}.
    */
   static String glesDir() {
     if ("false".equals(System.getProperty("apksim.gles"))) return "";

@@ -38,8 +38,8 @@ import org.junit.runner.RunWith
 /**
  * Native EGL, GLES and ANativeWindow (testapks/loader-fixture/eglfixture.c), as a Flutter engine, a game or a video
  * player's native code uses them: libEGL.so, libGLESv2.so/libGLESv3.so and libandroid.so's ANativeWindow_*. Each passes
- * on a device. On the Mac they run on ANGLE (native/nativegl.c), and a window surface's frames reach the view that
- * shows the Surface.
+ * on a device. On the Mac they run on ANGLE and in the Linux image on Mesa (native/nativegl.c), and a window surface's
+ * frames reach the view that shows the Surface.
  */
 @RunWith(AndroidJUnit4::class)
 class NativeEglTest {
@@ -47,10 +47,11 @@ class NativeEglTest {
 
   @get:Rule val timeout: Timeout = Timeout.seconds(60)
 
-  // apksim has EGL for native code on an Apple Silicon Mac with a GLES library (ANGLE) only: the Linux image and a Mac
-  // without one skip these (scripts/native-loader-check.sh says so, and fails where one was found and they did not run).
+  // A Mac has EGL for native code with a GLES library (ANGLE) only, and one without skips these (scripts/native-loader-check.sh
+  // says so, and fails where one was found and they did not run). The Linux image has Mesa, always.
   @Before fun nativeEglIsHere() {
-    assumeTrue("no EGL for native code on this machine", !apksim || EglFixture.available())
+    val mac = System.getProperty("os.name").orEmpty().startsWith("Mac")
+    assumeTrue("no EGL for native code on this machine", !(apksim && mac) || EglFixture.available())
   }
 
   // A context on a pbuffer, drawn into and read back; functions with arguments on the stack; eglGetProcAddress.
@@ -70,6 +71,13 @@ class NativeEglTest {
     val drawn = EglFixture.window(surface)
     assertTrue(drawn, drawn.startsWith("ok "))
     assertEquals("the window's size", "ok ${view.width}x${view.height}", drawn)
+    awaitQuarters(view, Color.BLUE)
+  }
+
+  // An engine asks for four samples first (Flutter's Impeller), and takes one where no config has them. Mesa has such
+  // configs for pbuffers, into which nothing can be drawn: a black view.
+  @Test fun aWindowAskedForFourSamplesIsDrawn() = onTexture { view, surface ->
+    assertEquals("ok ${view.width}x${view.height}", EglFixture.window(surface, samples = 4))
     awaitQuarters(view, Color.BLUE)
   }
 
@@ -222,6 +230,19 @@ class NativeEglTest {
     val result = EglFixture.destroyedWhileSwapping(surface, 200)
     assertTrue(result, result.startsWith("ok "))
     assertTrue("$result of 200 met a swap", result.removePrefix("ok ").toInt() > 20)
+  }
+
+  // The same with the end of the display, which takes the surface with it. No round may crash or keep the next one from drawing.
+  @Test fun aDisplayEndedDuringASwapIsMadeAgain() {
+    assumeTrue("the process may have other users of the display", apksim)
+    val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+    repeat(1000) { EGL14.eglTerminate(display) }  // the users other tests left
+    onTexture { view, surface ->
+      val result = EglFixture.endedWhileSwapping(surface, 100)
+      assertTrue(result, result.startsWith("ok "))
+      assertTrue("$result of 100 met a swap", result.removePrefix("ok ").toInt() > 10)
+      awaitQuarters(view, Color.BLUE)
+    }
   }
 
   // A render thread, as an engine's: frames until it is stopped, and the surface freed for the next producer.

@@ -4,10 +4,10 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 #ifndef __APPLE__
 // glibc before 2.38 has no strlcpy/strlcat.
-#include <string.h>
 static inline size_t apksim_strlcpy(char *d, const char *s, size_t n) {
   size_t l = strlen(s);
   if (n) {
@@ -181,7 +181,7 @@ void *gles_library_function(const char *name);  // the library's own function; w
 int gles_has(const char *name);  // whether the real GLES has this function: the one Java loaded, or the one nativegl.c would (NULL: whether there is one)
 typedef const unsigned char *(*GlesString)(unsigned);
 typedef void *(*GlesProc)(const char *);
-void gles_library(GlesProc get_proc);     // the real library's eglGetProcAddress, once it is loaded
+void gles_library(GlesProc get_proc, GlesString get_string);  // the real library's eglGetProcAddress and glGetString, once it is loaded
 void gles_set_current(GlesString get_string);  // this thread now has a context of it current (its glGetString), or none (NULL)
 int gles_current(void);                   // whether it has
 // eglInitialize and eglTerminate for Java and native code, by the library's own [fn]: the display is one, and goes with its last user.
@@ -198,36 +198,33 @@ void hwbuffer_acquire(HwBuffer *b);
 void hwbuffer_release(HwBuffer *b);
 int hwbuffer_pixels(HwBuffer *b, HwPixels *out);
 void hwbuffer_pixels_done(HwBuffer *b);
-// externaltex.c (macOS on arm64): GL_TEXTURE_EXTERNAL_OES and EGLImages of AHardwareBuffers, on ANGLE. function: what
-// takes the place of the library's of that name, called with gles_lock held, or NULL. egl: the same of EGL, called
-// without it. string: a glGetString answer with what this adds. context: a new context, given back, and the one it
+// externaltex.c: GL_TEXTURE_EXTERNAL_OES and EGLImages of AHardwareBuffers. function: what takes the place of the
+// library's of that name, called as the library's is (on a Mac with gles_lock held), or NULL. egl: the same of EGL, called
+// without the lock. string: a glGetString answer with what this adds. context: a new context, given back, and the one it
 // shares with; with gles_lock held.
 void *externaltex_function(const char *name);
 void *externaltex_egl(const char *name);
 const unsigned char *externaltex_string(unsigned name, const unsigned char *s);
-#if defined(__APPLE__) && defined(__aarch64__)
 void *externaltex_context(void *egl, void *share);
 void *externaltex_display_end(void);     // the display ends, and its contexts with it: under gles_lock. What it returns is for
 void externaltex_images_free(void *all);  // this, which calls Java: not under it
-#else
-static inline void *externaltex_context(void *egl, void *share) { (void)share; return egl; }
-static inline void *externaltex_display_end(void) { return NULL; }
-static inline void externaltex_images_free(void *all) { (void)all; }
-#endif
 // msaaresolve.c (macOS on arm64): what takes the place of the library's function of that name, or NULL. It works around what
 // the emulator's ANGLE does to multisampled and invalidated framebuffers. Any thread may ask, without gles_lock: it only
 // writes the same pointers each time. The function it gives is called with the lock held, as the library's is.
+#if defined(__APPLE__) && defined(__aarch64__)
 void *msaaresolve_function(const char *name);
+#else
+static inline void *msaaresolve_function(const char *name) { (void)name; return NULL; }
+#endif
 // assets.c: libandroid's AAssetManager_*, AAsset_*, AAssetDir_*, through dev.apksim.NativeAssets. Init takes a JNIEnv *.
 void assets_init(void *env);
 void *assets_lookup(const char *name);
-// nativegl.c (macOS on arm64): native code's own EGL on a GLES library (ANGLE), and libandroid's ANativeWindow_*, through
-// dev.apksim.NativeWindows. Init takes a JNIEnv *. lookup has the functions that are apksim's; every other gl* and egl*
+// nativegl.c: native code's own EGL on a GLES library (ANGLE on a Mac, Mesa on Linux), and libandroid's ANativeWindow_*,
+// through dev.apksim.NativeWindows. Init takes a JNIEnv *. lookup has the functions that are apksim's; every other gl* and egl*
 // name is the library's, through missing_stub.
-#if defined(__APPLE__) && defined(__aarch64__)
 void nativegl_init(void *env);
 void *nativegl_lookup(const char *name);
-int nativegl_available(void);              // whether there is such a library on this machine; loads nothing
+int nativegl_available(void);              // whether there is such a library on this machine; loads no driver
 int nativegl_binds(const char *name);      // whether an import of this gl* or egl* name is that library's
 int nativegl_load(void);                   // loads it, once; 0 if there is none or it cannot be
 const char *nativegl_problem(void);        // why not, for the end of "NAME draws with OpenGL ES"
@@ -235,17 +232,12 @@ int nativegl_current(void);                // whether native code has a context 
 void nativegl_error(int error);            // what the next eglGetError on this thread says; 0: what the library does
 void *nativegl_surfaces_end(void);         // the display ends: takes every window surface off the list, for
 void nativegl_surfaces_free(void *all);    // this, which calls Java: not under gles_lock
-#else
-static inline void nativegl_init(void *env) { (void)env; }
-static inline int nativegl_available(void) { return 0; }
-static inline int nativegl_binds(const char *name) { (void)name; return 0; }
-static inline int nativegl_load(void) { return 0; }
-static inline const char *nativegl_problem(void) { return ""; }  // no `apksim gles` there
-static inline int nativegl_current(void) { return 0; }
-static inline void *nativegl_surfaces_end(void) { return NULL; }
-static inline void nativegl_surfaces_free(void *all) { (void)all; }
-#endif
 static inline int is_gl(const char *n) { return n[0] == 'g' && n[1] == 'l' && n[2] >= 'A' && n[2] <= 'Z'; }
+// A function of an extension: its name ends as glDrawArraysEXT's does.
+static inline int is_extension(const char *n) {
+  size_t l = strlen(n);
+  return l > 1 && n[l - 1] >= 'A' && n[l - 1] <= 'Z' && n[l - 2] >= 'A' && n[l - 2] <= 'Z';
+}
 static inline int is_egl(const char *n) { return n[0] == 'e' && n[1] == 'g' && n[2] == 'l' && n[3] >= 'A' && n[3] <= 'Z'; }
 // alooper.c: the NDK's ALooper_*, backed by a thread's Java Looper when it has one (dev.apksim.NativeLoopers).
 void alooper_init(void *env);

@@ -1,10 +1,11 @@
-// GL_TEXTURE_EXTERNAL_OES on ANGLE's Metal back end, which has no GL_OES_EGL_image_external, and EGLImages of
-// AHardwareBuffers. It is how a device's engine shows a camera, a video or an Android view: the producer's buffer is a
-// texture of that target, sampled with a samplerExternalOES. Here an external texture is a GL_TEXTURE_2D whose contents
-// are copied from the buffer (native/hwbuffer.c) when a device would bind the buffer to it.
+// GL_TEXTURE_EXTERNAL_OES and EGLImages of AHardwareBuffers. ANGLE's Metal back end has no GL_OES_EGL_image_external;
+// Mesa (Linux) has it, but no Android buffers to go with it, so both hosts have the same here. It is how a device's
+// engine shows a camera, a video or an Android view: the producer's buffer is a texture of that target, sampled with a
+// samplerExternalOES. Here an external texture is a GL_TEXTURE_2D whose contents are copied from the buffer
+// (native/hwbuffer.c) when a device would bind the buffer to it.
 //
 // The functions below take the place of the library's of the same name (gles_target, dev.apksim.gl.Gl), called with
-// its lock held and nothing of JNI. Until a context uses the target they only pass the call on.
+// nothing of JNI, and on a Mac with the library's lock held. Until a context uses the target they only pass the call on.
 // - A shader's samplerExternalOES becomes sampler2D, and the extension's directives go: its source is as a device's
 //   compiler would take it.
 // - The target is GL_TEXTURE_2D in every call that takes one. A texture unit of a device has a binding for each target,
@@ -16,7 +17,6 @@
 // YUV buffers. These sample the unit's 2D texture, for want of a note that they are external: a program from
 // glProgramBinary, a sampler whose type comes from a macro other than `#define NAME samplerExternalOES`.
 #include "elfloader.h"
-#if defined(__APPLE__) && defined(__aarch64__)
 #include <jni.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -78,7 +78,9 @@ static int load(void) {
 }
 
 // ---------------------------------------------------------------- what is known of contexts, shaders and programs
-// Entries are only added (and used again), so a call that went ahead without the lock (gles_lock) finds whole lists.
+// Entries are only added (and used again), so a call finds whole lists without a lock; `listing` is for the changes, as on
+// Linux several threads are in here at once.
+static pthread_mutex_t listing = PTHREAD_MUTEX_INITIALIZER;
 static atomic_int used;  // something here has had to do with an external texture
 
 enum { UNITS = 32, SAMPLERS = 16 };
@@ -108,19 +110,24 @@ static _Atomic(Samplers *) shaders, programs;
 
 // The entry of context [egl]; a new one shares with [share], or with none.
 static Context *known(void *egl, const Context *share) {
-  static atomic_int groups;
+  static int groups;
   for (Context *c = atomic_load(&contexts); c; c = c->next) {
     if (c->egl == egl) return c;
   }
+  pthread_mutex_lock(&listing);
   Context *c = atomic_load(&contexts);
-  for (void *none = NULL; c && !atomic_compare_exchange_strong(&c->egl, &none, egl); none = NULL) c = c->next;
-  if (!c) {
-    if (!(c = calloc(1, sizeof *c))) return NULL;
+  while (c && c->egl) c = c->next;
+  int fresh = !c;
+  if (fresh) c = calloc(1, sizeof *c);
+  if (c) {
+    c->group = share ? share->group : ++groups;
     c->egl = egl;
-    c->next = atomic_load(&contexts);
-    while (!atomic_compare_exchange_weak(&contexts, &c->next, c)) {}
   }
-  c->group = share ? share->group : ++groups;
+  if (c && fresh) {
+    c->next = atomic_load(&contexts);
+    atomic_store(&contexts, c);
+  }
+  pthread_mutex_unlock(&listing);
   return c;
 }
 
@@ -144,6 +151,7 @@ static void forget(Context *c) {
 
 // The context [egl] is gone, NULL: all are. The library may give its address to the next one.
 static void forget_context(void *egl) {
+  pthread_mutex_lock(&listing);
   for (Context *c = atomic_load(&contexts); c; c = c->next) {
     if (c->egl && (!egl || c->egl == egl)) forget(c);
   }
@@ -154,6 +162,7 @@ static void forget_context(void *egl) {
       if (!c) s->count = 0, s->group = 0;  // else still the other contexts' that share it
     }
   }
+  pthread_mutex_unlock(&listing);
 }
 
 // A context was made, NULL when it was not.
@@ -179,15 +188,20 @@ static Samplers *samplers(_Atomic(Samplers *) *list, const Context *c, GLuint id
     if (s->id == id && s->group == c->group) return s;
   }
   if (!add) return NULL;
+  pthread_mutex_lock(&listing);
   Samplers *s = atomic_load(list);
-  for (int none = 0; s && !atomic_compare_exchange_strong(&s->group, &none, -1); none = 0) s = s->next;
-  if (!s) {
-    if (!(s = calloc(1, sizeof *s))) return NULL;
-    s->next = atomic_load(list);
-    while (!atomic_compare_exchange_weak(list, &s->next, s)) {}
+  while (s && s->group) s = s->next;
+  int fresh = !s;
+  if (fresh) s = calloc(1, sizeof *s);
+  if (s) {
+    s->id = id;
+    s->group = c->group;
   }
-  s->id = id;
-  s->group = c->group;
+  if (s && fresh) {
+    s->next = atomic_load(list);
+    atomic_store(list, s);
+  }
+  pthread_mutex_unlock(&listing);
   return s;
 }
 
@@ -578,6 +592,16 @@ static int in_list(const char *list, const char *name) {
   return 0;
 }
 
+// The names of ours that the library's own list lacks, in [out]; how many. Mesa has them all, ANGLE on Metal none.
+static int lacks(const char *out[ADDED]) {
+  const char *list = (const char *)gl.glGetString(EXTENSIONS);
+  int n = 0;
+  for (int i = 0; list && i < ADDED; i++) {
+    if (!in_list(list, added[i])) out[n++] = added[i];
+  }
+  return n;
+}
+
 // The list with what is ours. A list lives as long as the context's own; there are as many as kinds of context.
 static const char *longer(const char *list, const char *const *names, int count) {
   static struct { const char *from, *to; } known[16];
@@ -617,9 +641,10 @@ static const unsigned char *x_glGetString(GLenum name) { return externaltex_stri
 static const unsigned char *x_glGetStringi(GLenum name, GLuint i) {
   static const unsigned char *(*real)(GLenum, GLuint);
   if (!real && !(real = (const unsigned char *(*)(GLenum, GLuint))gles_library_function("glGetStringi"))) return NULL;
+  const char *more[ADDED];
   GLint n = 0;
   if (name == EXTENSIONS) gl.glGetIntegerv(NUM_EXTENSIONS, &n);
-  return name == EXTENSIONS && n > 0 && i >= (GLuint)n && i < (GLuint)n + ADDED ? (const unsigned char *)added[i - (GLuint)n] : real(name, i);
+  return n > 0 && i >= (GLuint)n && i - (GLuint)n < (GLuint)lacks(more) ? (const unsigned char *)more[i - (GLuint)n] : real(name, i);
 }
 
 static void x_glGetIntegerv(GLenum name, GLint *v) {
@@ -631,7 +656,8 @@ static void x_glGetIntegerv(GLenum name, GLint *v) {
     return;
   }
   gl.glGetIntegerv(name, v);
-  if (name == NUM_EXTENSIONS && v && *v > 0) *v += ADDED;
+  const char *more[ADDED];
+  if (name == NUM_EXTENSIONS && v && *v > 0) *v += lacks(more);
 }
 
 // ---------------------------------------------------------------- contents
@@ -887,4 +913,3 @@ void *externaltex_egl(const char *name) {
   }
   return NULL;
 }
-#endif

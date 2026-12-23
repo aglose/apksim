@@ -313,11 +313,11 @@ def selftest_baseline(stale_ok=False):
     for mac in (True, False):
         # One name of each lookup bionic_lookup asks, one the census takes from the host, and GL: only what a table serves.
         got = so.answered(mac)
-        want = {"__errno", "glGetString", "AndroidBitmap_lockPixels", "AAssetManager_open", "ALooper_pollOnce"}
+        want = {"__errno", "glGetString", "AndroidBitmap_lockPixels", "AAssetManager_open", "ALooper_pollOnce", "ANativeWindow_fromSurface"}
         want |= {"epoll_wait", "__system_property_get", "getaddrinfo"} if mac else set()
-        # The Mac's native EGL has the GL names ANGLE has (native/nativegl.c).
-        miss = so.missing({"x.so": ([], ["glGetString", "glDrawArrays", "glStartTilingQCOM", "malloc"], [], set())}, got)
-        good = want <= got and miss == {"x.so": ["glStartTilingQCOM"] if mac else ["glDrawArrays", "glStartTilingQCOM"]}
+        # Native EGL has the GL names its library has (native/nativegl.c): ANGLE knows OpenGL ES 1, Mesa's libGLESv2 does not.
+        miss = so.missing({"x.so": ([], ["glGetString", "glDrawArrays", "glMatrixMode", "glStartTilingQCOM", "malloc"], [], set())}, got)
+        good = want <= got and miss == {"x.so": ["glStartTilingQCOM"] if mac else ["glMatrixMode", "glStartTilingQCOM"]}
         print("selftest loader names %-5s %d names: %s" % ("mac" if mac else "linux", len(got), "ok" if good else "WRONG %s %s" % (want - got, miss)))
         ok &= good
     return not ok

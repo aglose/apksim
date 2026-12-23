@@ -485,6 +485,9 @@ class NativeLoaderTest {
   // setpriority on a thread of the process succeeds, as on a device (Flutter's engine logs a failure otherwise).
   @Test fun setpriorityOnOwnThreadsSucceeds() = assertEquals("ok", LoaderFixture.check("priority"))
 
+  // Flutter's debug engine: Dart lets go of the pages of a snapshot it reads again later.
+  @Test fun aLibrarysConstantsOutlastMadvise() = assertEquals("ok", LoaderFixture.check("dontNeed"))
+
   // What Dart's event handler and Rust's mio need first (every Flutter app aborted at pipe2): pipe2's flags, eventfd's
   // counter, epoll level-triggered, edge-triggered and one-shot, and the API-26 system property calls.
   @Test fun pipe2TakesLinuxFlags() = assertEquals("ok", LoaderFixture.check("pipe2"))

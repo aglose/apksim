@@ -29,6 +29,7 @@
 #include <string.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
+#include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/system_properties.h>
@@ -1273,9 +1274,10 @@ static const char *check_timerfd(void) {
 static const char *check_priority(void) {
   pid_t tid = gettid();
   if (setpriority(PRIO_PROCESS, tid, 0)) FAIL("setpriority(tid, 0): errno %d", errno);
-  // Lowering only: raising needs a privilege a Linux image's process lacks, and the shim is not the thing under test there.
   if (setpriority(PRIO_PROCESS, tid, 5)) FAIL("setpriority(tid, 5): errno %d", errno);
-  if (setpriority(PRIO_PROCESS, tid, 0) && errno != EACCES) FAIL("setpriority(tid, back to 0): errno %d", errno);
+  if (setpriority(PRIO_PROCESS, tid, 0)) FAIL("setpriority(tid, back to 0): errno %d", errno);
+  if (setpriority(PRIO_PROCESS, tid, -5)) FAIL("setpriority(tid, -5): errno %d", errno);  // Flutter's raster thread
+  setpriority(PRIO_PROCESS, tid, 0);
   // The engine pins its raster and UI threads to the faster cores, and reads its own scheduling first.
   cpu_set_t set;
   CPU_ZERO(&set);
@@ -1287,6 +1289,19 @@ static const char *check_priority(void) {
   int r = pthread_getschedparam(pthread_self(), &policy, &sp);
   if (r) FAIL("pthread_getschedparam: %d", r);
   if (policy != SCHED_OTHER) FAIL("pthread_getschedparam gave policy %d, not SCHED_OTHER", policy);
+  return "ok";
+}
+
+// A library's constants after madvise(MADV_DONTNEED), as Dart's debug VM does to the snapshot it has read: the pages come
+// from the file again.
+static const char *check_dont_need(void) {
+  static const volatile char data[3 * 16384] = {[0] = 1, [16384] = 2, [2 * 16384] = 3, [3 * 16384 - 1] = 4};
+  uintptr_t from = ((uintptr_t)data + 16383) & ~(uintptr_t)16383;  // whole pages, of up to 16 KB
+  size_t at = from - (uintptr_t)data, second = at ? 16384 : 0;
+  if (data[second] != (second ? 2 : 1)) FAIL("the constants are not there to begin with");
+  if (madvise((void *)from, 2 * 16384, MADV_DONTNEED)) FAIL("madvise(MADV_DONTNEED): errno %d", errno);
+  if (data[0] != 1 || data[16384] != 2 || data[2 * 16384] != 3 || data[3 * 16384 - 1] != 4)
+    FAIL("after madvise(MADV_DONTNEED): %d %d %d %d, not 1 2 3 4", data[0], data[16384], data[2 * 16384], data[3 * 16384 - 1]);
   return "ok";
 }
 
@@ -1934,6 +1949,7 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_check(JNIEnv 
                   : !strcmp(name, "zlib")     ? check_zlib()
                   : !strcmp(name, "timerfd")  ? check_timerfd()
                   : !strcmp(name, "priority") ? check_priority()
+                  : !strcmp(name, "dontNeed") ? check_dont_need()
                   : !strcmp(name, "pipe2")    ? check_pipe2()
                   : !strcmp(name, "eventfd")  ? check_eventfd()
                   : !strcmp(name, "epoll")    ? check_epoll()

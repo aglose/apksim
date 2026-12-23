@@ -1372,12 +1372,7 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
     // then crashes in libflutter (#845). Refuse only the engine that needs native EGL: merely packaging Flutter or
     // using Java's EGL is harmless. It always draws with GL, so the library is loaded here to know that it can be.
     if (!strcmp(base_name, "libflutter.so") && !strcmp(dep, "libEGL.so") && !nativegl_load()) {
-      snprintf(err, errlen, APK_ENTRY
-#if defined(__APPLE__) && defined(__aarch64__)
-               " draws with OpenGL ES%s", base_name, nativegl_problem());
-#else
-               " needs native EGL (eglGetDisplay, eglInitialize) for Flutter rendering, which apksim does not support here. --gles on provides Java offscreen rendering only", base_name);
-#endif
+      snprintf(err, errlen, APK_ENTRY " draws with OpenGL ES%s", base_name, nativegl_problem());
       // ReLinker catches UnsatisfiedLinkError and can replace it with a misleading missing-library message.
       fprintf(stderr, "[apksim] %s\n", err);
     } else {

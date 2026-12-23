@@ -57,7 +57,8 @@ public final class Gl {
    * The folder with a GLES library's two files (ANGLE's libEGL and libGLESv2 on a Mac), or null: {@code
    * -Dapksim.gles.dir} or APKSIM_GLES_DIR, the runtime's own {@code gles} folder, what {@code apksim gles install}
    * fetched, then the Android SDK emulator's: scripts/gles.sh has the same list for its status and `apksim compat`. Also
-   * what native code's EGL binds to (dev.apksim.NativeWindows); {@code --gles off} leaves both without one.
+   * what native code's EGL binds to (dev.apksim.NativeWindows); {@code --gles off} leaves both without one. On Linux both
+   * take the system's libraries when there is none.
    */
   public static Path libraryDir() {
     if ("false".equals(System.getProperty("apksim.gles"))) return null;
@@ -127,7 +128,7 @@ public final class Gl {
     static void beforeAngle() {}
     static native void bind(long getString, long getProcAddress, int stubVersion);
     /** The function native/externaltex.c or native/msaaresolve.c has in the place of the library's [name], or 0. */
-    static native long replacement(String name, long getProcAddress);
+    static native long replacement(String name, long getString, long getProcAddress);
     static native void lock();
     static native void unlock();
     static native boolean initialize(long eglInitialize, long display, int[] version);
@@ -195,10 +196,8 @@ public final class Gl {
   private static MethodHandle handle(String name, String sig) {
     SymbolLookup lib = name.startsWith("egl") ? egl : gles;
     MemorySegment fn = lib.find(name).orElseThrow(() -> new UnsupportedOperationException("GLES has no " + name));
-    if (dev.apksim.HostOs.MAC) {
-      long ours = Native.replacement(name, egl.find("eglGetProcAddress").orElseThrow().address());
-      if (ours != 0) fn = MemorySegment.ofAddress(ours);
-    }
+    long ours = Native.replacement(name, gles.find("glGetString").orElseThrow().address(), egl.find("eglGetProcAddress").orElseThrow().address());
+    if (ours != 0) fn = MemorySegment.ofAddress(ours);
     MemoryLayout[] params = new MemoryLayout[sig.length() - 1];
     for (int i = 1; i < sig.length(); i++) params[i - 1] = layout(sig.charAt(i));
     FunctionDescriptor d = sig.charAt(0) == 'V' ? FunctionDescriptor.ofVoid(params) : FunctionDescriptor.of(layout(sig.charAt(0)), params);

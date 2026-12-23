@@ -1,7 +1,8 @@
-// Native code's own EGL and windows on macOS: what a Flutter engine, a game or a video player's native code draws with.
-// libEGL.so, and libGLESv2.so and libGLESv3.so in the contexts it makes, are ANGLE's (GLES on Metal), the library
-// dev.apksim.gl already uses for Java's android.opengl, from `apksim gles install` or the Android SDK's emulator
-// (dev.apksim.gl.Gl.libraryDir). libandroid's ANativeWindow_* needs no such library.
+// Native code's own EGL and windows: what a Flutter engine, a game or a video player's native code draws with.
+// libEGL.so, and libGLESv2.so and libGLESv3.so in the contexts it makes, are the library dev.apksim.gl already uses for
+// Java's android.opengl. On a Mac that is ANGLE (GLES on Metal), from `apksim gles install` or the Android SDK's emulator
+// (dev.apksim.gl.Gl.libraryDir). On Linux it is the system's, which in the image is Mesa drawing on the CPU (llvmpipe),
+// unless there is such a folder. libandroid's ANativeWindow_* needs no such library.
 //
 // - The GL functions, and the EGL ones that need nothing of apksim, are not here: an import of one is a missing_stub that
 //   calls the library's function (gles_target in jnigraphics.c, with the ABI's differences and the lock, the same path
@@ -16,7 +17,6 @@
 // - Calls into the library hold gles_lock (but those that only read the thread's own state), calls into Java never do: a
 //   Java thread may hold it for a collection to wait for. `lock` guards the two lists here, over neither.
 // What is not done is listed in docs/internals/native.md "Native EGL".
-#if defined(__APPLE__) && defined(__aarch64__)
 #include <dlfcn.h>
 #include <errno.h>
 #include <jni.h>
@@ -33,12 +33,12 @@ typedef void *EGLDisplay, *EGLConfig, *EGLSurface, *EGLContext;
 typedef unsigned EGLBoolean;
 typedef int EGLint;
 enum {
-  EGL_FALSE = 0, EGL_TRUE = 1, EGL_SUCCESS = 0x3000, EGL_NOT_INITIALIZED = 0x3001, EGL_BAD_ALLOC = 0x3003,
+  EGL_FALSE = 0, EGL_TRUE = 1, EGL_PBUFFER_BIT = 1, EGL_WINDOW_BIT = 4, EGL_DONT_CARE = -1, EGL_SUCCESS = 0x3000, EGL_NOT_INITIALIZED = 0x3001, EGL_BAD_ALLOC = 0x3003,
   EGL_BAD_NATIVE_WINDOW = 0x300B, EGL_BAD_SURFACE = 0x300D, EGL_ALPHA_SIZE = 0x3021, EGL_RED_SIZE = 0x3024,
-  EGL_NATIVE_VISUAL_ID = 0x302E, EGL_NONE = 0x3038, EGL_HEIGHT = 0x3056, EGL_WIDTH = 0x3057, EGL_DRAW = 0x3059,
+  EGL_NATIVE_VISUAL_ID = 0x302E, EGL_SAMPLES = 0x3031, EGL_SURFACE_TYPE = 0x3033, EGL_NONE = 0x3038, EGL_HEIGHT = 0x3056, EGL_WIDTH = 0x3057, EGL_DRAW = 0x3059,
   EGL_READ = 0x305A, EGL_CONTEXT_PRIORITY_LEVEL_IMG = 0x3100, EGL_RECORDABLE_ANDROID = 0x3142,
   EGL_FRAMEBUFFER_TARGET_ANDROID = 0x3147, EGL_PLATFORM_ANGLE_ANGLE = 0x3202, EGL_PLATFORM_ANGLE_TYPE_ANGLE = 0x3203,
-  EGL_PLATFORM_ANGLE_TYPE_METAL_ANGLE = 0x3489,
+  EGL_PLATFORM_ANGLE_TYPE_METAL_ANGLE = 0x3489, EGL_PLATFORM_SURFACELESS_MESA = 0x31DD,
 };
 enum {
   GL_PACK_ROW_LENGTH = 0x0D02, GL_PACK_SKIP_ROWS = 0x0D03, GL_PACK_SKIP_PIXELS = 0x0D04, GL_PACK_ALIGNMENT = 0x0D05,
@@ -130,9 +130,29 @@ static JNIEnv *env_for_call(void) {
 }
 
 // ---------------------------------------------------------------- the library
-static char angle_dir[1024];
+static char library_dir[1024];  // the folder; "" for the system's (Linux) or none
 static char problem[1500];  // follows "NAME draws with OpenGL ES": the exit line of an app that needs it (ElfLoader.refusal) too
+static int found;
 static pthread_once_t dir_once = PTHREAD_ONCE_INIT;
+#ifdef __APPLE__
+#define NONE ", and this Mac has no library for it (ANGLE). To get it, run: apksim gles install"
+#define HOW "To see which one apksim takes: apksim gles"
+static void *open_library(const char *name) {
+  char path[1100];
+  snprintf(path, sizeof path, "%s/%s.dylib", library_dir, name);
+  return library_dir[0] ? dlopen(path, RTLD_NOW | RTLD_LOCAL) : NULL;
+}
+#else
+#define HOW "Install Mesa's (Ubuntu's libegl1, libgles2, libegl-mesa0 and libgl1-mesa-dri), or set APKSIM_GLES_DIR to a folder with a libEGL.so and a libGLESv2.so"
+#define NONE ", and this machine has no library for it. " HOW
+static void *gles_names;  // its libGLESv2, open to say what it exports
+static void *open_library(const char *name) {
+  char path[1100];
+  if (library_dir[0]) snprintf(path, sizeof path, "%s/%s.so", library_dir, name);
+  else snprintf(path, sizeof path, "%s.so.%s", name, strcmp(name, "libEGL") ? "2" : "1");
+  return dlopen(path, RTLD_NOW | RTLD_LOCAL);
+}
+#endif
 // What a method of NativeWindows without arguments answers, in [out]; 0 for null.
 static int java_string(jmethodID method, char *out, size_t size) {
   JNIEnv *env = env_for_call();
@@ -149,21 +169,33 @@ static int java_string(jmethodID method, char *out, size_t size) {
   return chars != NULL;
 }
 static void find_dir(void) {
-  strlcpy(problem, ", and this Mac has no library for it (ANGLE). To get it, run: apksim gles install", sizeof problem);
-  if (java_string(m_dir, angle_dir, sizeof angle_dir) && !angle_dir[0]) strlcpy(problem, ", which --gles off turns off", sizeof problem);
+  strlcpy(problem, NONE, sizeof problem);
+  int said = java_string(m_dir, library_dir, sizeof library_dir);
+  found = library_dir[0] != 0;
+  if (said && !found) strlcpy(problem, ", which --gles off turns off", sizeof problem);
+#ifndef __APPLE__
+  // The system's are libglvnd's, 0.5 MB: Mesa's driver comes with a display.
+  if (found || !said) gles_names = open_library("libGLESv2");
+  if (!said) found = gles_names && open_library("libEGL");
+#endif
 }
 
-// Asked at the load of a library that imports GL or EGL, before anything is loaded.
+// Asked at the load of a library that imports GL or EGL, before a driver is loaded.
 int nativegl_available(void) {
   if (!helper) return 0;
   pthread_once(&dir_once, find_dir);
-  return angle_dir[0] != 0;
+  return found;
 }
 const char *nativegl_problem(void) { return problem; }
 
 static _Atomic int loaded;  // 1 once `real` is filled
 static struct {
+#ifdef __APPLE__
   EGLDisplay (*GetPlatformDisplayEXT)(int, void *, const EGLint *);
+#else
+  EGLDisplay (*GetPlatformDisplay)(unsigned, void *, const intptr_t *);
+  EGLBoolean (*GetConfigs)(EGLDisplay, EGLConfig *, EGLint, EGLint *);
+#endif
   EGLDisplay (*GetDisplay)(void *);
   EGLBoolean (*Initialize)(EGLDisplay, EGLint *, EGLint *);
   EGLBoolean (*Terminate)(EGLDisplay);
@@ -208,7 +240,9 @@ static void first_reason(const char *why, char *out, size_t len) {
   snprintf(out, len, "%.*s", to ? (int)(to - from) : (int)strlen(from), from);
 }
 
+#ifdef __APPLE__
 // ANGLE's compiled shaders, kept between launches (glcache.m), set up on a thread of its own: Metal's device takes 50 ms.
+// (Mesa keeps its own: MESA_SHADER_CACHE_DIR in the launcher.)
 static char shader_cache[1024];  // the folder / the app's name, "" for none
 static pthread_t shader_thread;
 static void *start_shader_cache(void *unused) {
@@ -229,15 +263,12 @@ static pthread_once_t shader_once = PTHREAD_ONCE_INIT;
 static void await_shader_cache(void) {
   if (shader_cache[0]) pthread_join(shader_thread, NULL);
 }
+#endif
 
 static pthread_once_t load_once = PTHREAD_ONCE_INIT;
 static void load_library(void) {
   if (!nativegl_available()) return;
-  char path[1100];
-  snprintf(path, sizeof path, "%s/libEGL.dylib", angle_dir);
-  void *egl = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-  snprintf(path, sizeof path, "%s/libGLESv2.dylib", angle_dir);
-  void *gles = egl ? dlopen(path, RTLD_NOW | RTLD_LOCAL) : NULL;
+  void *egl = open_library("libEGL"), *gles = egl ? open_library("libGLESv2") : NULL;
   char why[400] = "";
   if (!gles) {
     const char *said = dlerror();
@@ -246,28 +277,37 @@ static void load_library(void) {
 #define EGL(name) real.name = dlsym(egl, "egl" #name)
 #define GL(name) real.name = dlsym(gles, #name)
   if (gles) {
-    EGL(GetPlatformDisplayEXT); EGL(GetDisplay); EGL(Initialize); EGL(Terminate); EGL(ChooseConfig); EGL(GetConfigAttrib); EGL(CreatePbufferSurface);
+#ifdef __APPLE__
+    EGL(GetPlatformDisplayEXT);
+#else
+    EGL(GetPlatformDisplay); EGL(GetConfigs);
+#endif
+    EGL(GetDisplay); EGL(Initialize); EGL(Terminate); EGL(ChooseConfig); EGL(GetConfigAttrib); EGL(CreatePbufferSurface);
     EGL(DestroySurface); EGL(QuerySurface); EGL(SurfaceAttrib); EGL(MakeCurrent); EGL(ReleaseThread);
     EGL(GetCurrentSurface); EGL(GetCurrentContext); EGL(SwapBuffers); EGL(GetError); EGL(GetProcAddress);
     EGL(CreateContext); EGL(CopyBuffers); EGL(BindTexImage); EGL(ReleaseTexImage);
     GL(glGetString); GL(glGetIntegerv); GL(glBindFramebuffer); GL(glBindBuffer); GL(glPixelStorei); GL(glReadPixels);
     void **all = (void **)&real;
-    for (size_t i = 1; i < sizeof real / sizeof(void *); i++) {  // all but eglGetPlatformDisplayEXT, an extension
+    for (size_t i = 1; i < sizeof real / sizeof(void *); i++) {  // all but the first, which is an extension or EGL 1.5's
       if (!all[i]) strlcpy(why, "it lacks functions this needs", sizeof why);
     }
   }
 #undef EGL
 #undef GL
+  char where[1100] = "of the system (libEGL, libGLESv2)";
+  if (library_dir[0]) snprintf(where, sizeof where, "in %s", library_dir);
   if (why[0]) {
-    snprintf(problem, sizeof problem, ", and the library for it in %s cannot be used: %s. To see which one apksim takes: apksim gles", angle_dir, why);
-    fprintf(stderr, "[apksim] native EGL: the library in %s cannot be used: %s\n", angle_dir, why);
+    snprintf(problem, sizeof problem, ", and the library for it %s cannot be used: %s. " HOW, where, why);
+    fprintf(stderr, "[apksim] native EGL: the library %s cannot be used: %s\n", where, why);
     crash_note_gles(problem);
     return;
   }
-  fprintf(stderr, "[apksim] native EGL: %s\n", angle_dir);
-  gles_library(real.GetProcAddress);
+  fprintf(stderr, "[apksim] native EGL: %s\n", library_dir[0] ? library_dir : "the system's libEGL and libGLESv2");
+  gles_library(real.GetProcAddress, real.glGetString);
+#ifdef __APPLE__
   java_string(m_shaders, shader_cache, sizeof shader_cache);
   if (shader_cache[0] && pthread_create(&shader_thread, NULL, start_shader_cache, NULL)) shader_cache[0] = 0;
+#endif
   atomic_store(&loaded, 1);
 }
 
@@ -279,7 +319,7 @@ int nativegl_load(void) {
 
 int nativegl_current(void) { return atomic_load(&loaded) && real.GetCurrentContext(); }
 
-// The names the NDK has that ANGLE does not (its eglGetProcAddress gives NULL for them; the emulator 37.1.11's): an import
+// The names the NDK has that ANGLE does not (its eglGetProcAddress gives NULL for them; the emulator 37.1.11's), nor Mesa: an import
 // of one is a missing one. scripts/so-imports.py reads this list: native code gets every other GL and EGL name.
 static const char *const lacking[] = {
     "eglCreateStreamFromFileDescriptorKHR", "eglCreateStreamProducerSurfaceKHR", "eglGetStreamFileDescriptorKHR",
@@ -313,7 +353,12 @@ int nativegl_binds(const char *name) {
   for (size_t i = 0; i < sizeof lacking / sizeof lacking[0]; i++) {
     if (!strcmp(name, lacking[i])) return 0;
   }
-  return nativegl_available();
+  if (!nativegl_available()) return 0;
+#ifndef __APPLE__
+  // The system's libGLESv2 has nothing of OpenGL ES 1. Whether the driver has an extension is not known yet.
+  if (is_gl(name) && !is_extension(name)) return gles_names && dlsym(gles_names, name);
+#endif
+  return 1;
 }
 
 // [call] with the library's lock.
@@ -694,15 +739,22 @@ static EGLint e_get_error(void) {
   return nativegl_load() ? real.GetError() : EGL_NOT_INITIALIZED;
 }
 
-// Android has one display. The library's default one on a Mac is desktop OpenGL (rendering.md "GLES"): its Metal one.
+// Android has one display. The library's default one on a Mac is desktop OpenGL (rendering.md "GLES"): its Metal one. On
+// Linux it is one without a display server, where a pbuffer is all there is; Java's has it by the image's EGL_PLATFORM.
 static EGLDisplay e_get_display(void *native) {
   if (native || !nativegl_load()) return NULL;
+#ifdef __APPLE__
   pthread_once(&shader_once, await_shader_cache);  // before ANGLE's display, which compiles shaders of its own
   if (real.GetPlatformDisplayEXT) {
     static const EGLint metal[] = {EGL_PLATFORM_ANGLE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_TYPE_METAL_ANGLE, EGL_NONE};
     EGLDisplay d = LOCKED(real.GetPlatformDisplayEXT(EGL_PLATFORM_ANGLE_ANGLE, NULL, metal));
     if (d) return d;
   }
+#else
+  EGLDisplay d = real.GetPlatformDisplay ? LOCKED(real.GetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, NULL, NULL)) : NULL;
+  if (d) return d;
+  real.GetError();  // another EGL's, without that platform
+#endif
   return LOCKED(real.GetDisplay(NULL));
 }
 
@@ -752,13 +804,62 @@ static const EGLint *without(const EGLint *in, const EGLint *drop, EGLint *out, 
   return out;
 }
 
-// A window surface is a pbuffer, and the library's configs draw into both. Android's own attributes are not the
-// library's to match: every config here can be recorded and is a framebuffer target.
+#ifndef __APPLE__
+// Mesa has multisampled configs for a pbuffer, and nothing can be drawn into one: a black picture, GL_INVALID_OPERATION
+// from glReadPixels, a crash in glInvalidateFramebuffer (25.2.8, the image's). They are not handed out. An engine that
+// asks for four samples hears that there is no such config, as on a device without them, and takes one sample.
+// [all], [n] of them: the others go to [configs], which has room for [size], or are counted where it is NULL.
+enum { CONFIGS = 512 };
+static EGLint single_sample(EGLDisplay display, EGLConfig *all, EGLint n, EGLConfig *configs, EGLint size) {
+  EGLint kept = 0;
+  for (EGLint i = 0; i < n && (!configs || kept < size); i++) {
+    EGLint samples = 0;
+    if (!real.GetConfigAttrib(display, all[i], EGL_SAMPLES, &samples) || samples > 1) continue;
+    if (configs) configs[kept] = all[i];
+    kept++;
+  }
+  return kept;
+}
+
+static EGLBoolean e_get_configs(EGLDisplay display, EGLConfig *configs, EGLint size, EGLint *count) {
+  if (!ready()) return EGL_FALSE;
+  EGLConfig all[CONFIGS];
+  EGLint n = 0;
+  gles_lock();
+  EGLBoolean r = real.GetConfigs(display, count ? all : NULL, CONFIGS, count ? &n : NULL);
+  if (r && count) *count = single_sample(display, all, n, configs, size);
+  gles_unlock();
+  return r;
+}
+#endif
+
+// A window surface is a pbuffer. ANGLE's configs draw into both, Mesa's without a display server into pbuffers alone.
+// Android's own attributes are not the library's to match: every config here can be recorded and is a framebuffer target.
 static EGLBoolean e_choose_config(EGLDisplay display, const EGLint *attributes, EGLConfig *configs, EGLint size, EGLint *count) {
   if (!ready()) return EGL_FALSE;
   static const EGLint android[] = {EGL_RECORDABLE_ANDROID, EGL_FRAMEBUFFER_TARGET_ANDROID, EGL_NONE};
-  EGLint copy[129];
-  return LOCKED(real.ChooseConfig(display, without(attributes, android, copy, 129), configs, size, count));
+  EGLint copy[131];
+  const EGLint *asked = without(attributes, android, copy, 129);
+#ifdef __APPLE__
+  return LOCKED(real.ChooseConfig(display, asked, configs, size, count));
+#else
+  size_t i = 0;
+  if (!asked) copy[0] = EGL_NONE;
+  while (copy[i] != EGL_NONE && copy[i] != EGL_SURFACE_TYPE) i += 2;
+  if (copy[i] == EGL_NONE) {  // EGL_WINDOW_BIT, when nothing is said
+    copy[i] = EGL_SURFACE_TYPE;
+    copy[i + 1] = EGL_WINDOW_BIT;
+    copy[i + 2] = EGL_NONE;
+  }
+  if (copy[i + 1] != EGL_DONT_CARE && copy[i + 1] & EGL_WINDOW_BIT) copy[i + 1] = (copy[i + 1] & ~EGL_WINDOW_BIT) | EGL_PBUFFER_BIT;
+  EGLConfig all[CONFIGS];
+  EGLint n = 0;
+  gles_lock();
+  EGLBoolean r = real.ChooseConfig(display, copy, all, CONFIGS, count ? &n : NULL);
+  if (r && count) *count = single_sample(display, all, n, configs, size);
+  gles_unlock();
+  return r;
+#endif
 }
 
 // The window format of the config's buffers.
@@ -784,7 +885,11 @@ static EGLBoolean e_get_config_attrib(EGLDisplay display, EGLConfig config, EGLi
     if (value) *value = format;
     return EGL_TRUE;
   }
-  return LOCKED(real.GetConfigAttrib(display, config, attribute, value));
+  EGLBoolean r = LOCKED(real.GetConfigAttrib(display, config, attribute, value));
+#ifndef __APPLE__
+  if (r && value && attribute == EGL_SURFACE_TYPE && *value & EGL_PBUFFER_BIT) *value |= EGL_WINDOW_BIT;
+#endif
+  return r;
 }
 
 static EGLContext e_create_context(EGLDisplay display, EGLConfig config, EGLContext share, const EGLint *attributes) {
@@ -1100,6 +1205,9 @@ static void *e_get_proc_address(const char *name) {
 static const struct { const char *name; void *fn; } overrides[] = {
     {"eglGetDisplay", (void *)e_get_display}, {"eglGetPlatformDisplay", (void *)e_get_platform_display},
     {"eglGetPlatformDisplayEXT", (void *)e_get_platform_display}, {"eglInitialize", (void *)e_initialize}, {"eglTerminate", (void *)e_terminate},
+#ifndef __APPLE__
+    {"eglGetConfigs", (void *)e_get_configs},
+#endif
     {"eglChooseConfig", (void *)e_choose_config}, {"eglGetConfigAttrib", (void *)e_get_config_attrib},
     {"eglCreateContext", (void *)e_create_context}, {"eglCreateWindowSurface", (void *)e_create_window_surface},
     {"eglCreatePlatformWindowSurface", (void *)e_create_platform_window_surface},
@@ -1135,4 +1243,3 @@ void *nativegl_lookup(const char *name) {
   if (is_egl(name) ? !nativegl_available() : strncmp(name, "ANativeWindow_", 14) || !helper) return NULL;
   return override_lookup(name);
 }
-#endif

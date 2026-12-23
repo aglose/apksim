@@ -24,6 +24,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/ptrace.h>
+#include <sys/resource.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -51,6 +52,15 @@ static char *s_gnu_strerror_r(int errnum, char *buf, size_t len) {
 // Not over 1 and 2 (bionic_common.c). A library's own dup3: rawsyscalls.c.
 static int s_dup2(int from, int to) { return bionic_keeps_output(from, to) ? to : dup2(from, to); }
 static int s_dup3(int from, int to, int flags) { return bionic_keeps_output(from, to) ? to : dup3(from, to, flags); }
+// A container's process may not raise a thread's priority, as Android lets an app: that is accepted and changes nothing,
+// as on a Mac. Flutter's engine logs an error for each thread otherwise. Lowering one works.
+static int s_setpriority(int which, id_t who, int priority) {
+  int before = errno;
+  if (!setpriority(which, who, priority)) return 0;
+  if (errno != EACCES && errno != EPERM) return -1;
+  errno = before;
+  return 0;
+}
 static int s_system_property_get(const char *n, char *v) {
   if (v) v[0] = 0;
   return 0;
@@ -370,6 +380,12 @@ static int s_no_terminal(int fd) {
   return -1;
 }
 
+// A library's data is a copy here, not its file's pages (load_segment). MADV_DONTNEED, which on a device has them read from
+// the file again when they are next used, would leave zeros: Dart's debug VM does it to the snapshot in libflutter.so.
+static int s_madvise(void *addr, size_t len, int advice) {
+  return advice == MADV_DONTNEED && elf_module_for(addr) ? 0 : madvise(addr, len, advice);
+}
+
 // The kernel's, but for what a region of shared memory still allows (../sharedmem.c). A map to read of one that may no
 // longer be written is made from a descriptor open for reading only, so that mprotect cannot give it back: EACCES. The
 // kernel does not refuse it for a private map, nor PROT_EXEC for any.
@@ -679,7 +695,7 @@ static const Entry table[] = {
     E("pthread_mutex_lock", s_mutex_lock), E("pthread_mutex_trylock", s_mutex_trylock),
     E("pthread_mutex_timedlock", s_mutex_timedlock), E("pthread_mutex_clocklock", s_mutex_clocklock),
 #endif
-    E("__errno", s_errno), E("mmap", s_mmap), E("mmap64", s_mmap), E("dup2", s_dup2), E("dup3", s_dup3),
+    E("__errno", s_errno), E("mmap", s_mmap), E("mmap64", s_mmap), E("madvise", s_madvise), E("dup2", s_dup2), E("dup3", s_dup3),
     E("pthread_cond_init", s_cond_init), E("pthread_cond_destroy", s_cond_destroy), E("pthread_cond_signal", s_cond_signal),
     E("pthread_cond_broadcast", s_cond_broadcast), E("pthread_cond_wait", s_cond_wait), E("pthread_cond_timedwait", s_cond_timedwait), E("pthread_cond_clockwait", s_cond_clockwait),
     E("pthread_cond_timedwait_monotonic_np", s_cond_timedwait_monotonic),
@@ -732,7 +748,7 @@ static const Entry table[] = {
     E("ppoll64", ppoll), E("__ppoll64_chk", s_ppoll64_chk),
     E("__pwrite_chk", s_pwrite_chk), E("__write_chk", s_write_chk), E("__readlink_chk", s_readlink_chk), E("__assert2", s_assert2), E("__get_h_errno", s_get_h_errno),
     E("__cxa_atexit", s_cxa_atexit), E("__cxa_finalize", s_cxa_finalize), E("__cxa_thread_atexit_impl", s_cxa_atexit),
-    E("dladdr", s_dladdr),
+    E("dladdr", s_dladdr), E("setpriority", s_setpriority),
     E("dl_iterate_phdr", s_dl_iterate_phdr),
 };
 
@@ -753,6 +769,8 @@ void *bionic_lookup(const char *name) {
   if (looper) return looper;
   void *atrace = atrace_lookup(name);
   if (atrace) return atrace;
+  void *gl = nativegl_lookup(name);
+  if (gl) return gl;
   void *shared = sharedmem_lookup(name);
   if (shared) return shared;
   for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
