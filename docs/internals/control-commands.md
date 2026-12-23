@@ -119,7 +119,8 @@ leaving the app answers RESULT_CANCELED. They resolve to a stand-in for the syst
 libraries ask before they open one (Flutter's file_picker: "Can't find a valid activity to handle the request"; `PickerDiscoveryTest`). A pick from the images or videos resolves with a type or by MediaStore's collection alone (Robolectric's PackageManager does not ask the provider for its type). The stand-in is a system package named Files and comes last (priority -1; a
 device's has 100, and offers the others' pickers inside it): the app's own picker for the type opens before it, then another app's under `apksim os`, also
 one its PackageManager does not show (`Host.updateActivityStack`; `crossapp-check.py`), and only then the file panel. The launcher sandbox blocks ~/Documents and ~/Desktop, so pick from
-Downloads. ACTION_SEND (and choosers) go to the Mac share menu and the log.
+Downloads. ACTION_SEND (and choosers) go to the Mac share menu and the log, also when started for a result, which is then RESULT_CANCELED as a
+device's chooser answers.
 A folder or a place to save (`DocumentChooser`, `DeviceDocuments` in storage-and-device.md): a dialog over the activity that asked, with the
 folders of /sdcard (it opens where EXTRA_INITIAL_URI says, else in Download for a file and at the top for a folder), "New folder", a name field for a file, and "Use this folder" or "Save". The app's own framework draws it, so every kind of run
 has a way to answer (a window, headless with `tap-text`, serve and beam, whose tabs may not send `pick`), and no Mac panel, native code or sandbox

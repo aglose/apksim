@@ -20,7 +20,8 @@ import org.robolectric.shadows.ShadowActivity;
  * delivering them to the system, so without this a requester waits forever. In the app: the started activity's
  * setResult goes back when it finishes. Leaving the app: document and photo pickers open a Mac file panel and return
  * the file as a content:// URI (PickedFiles); a folder and a new file are chosen on the device's own storage
- * (DocumentChooser, DeviceDocuments); anything else is cancelled, as if the user pressed Back.
+ * (DocumentChooser, DeviceDocuments); sharing and links go to the Mac, and anything else nowhere: both are cancelled,
+ * as if the user pressed Back.
  */
 final class ActivityResults {
   /** {@code record}: the activity that asks, which may be recreated before the answer: then the new instance gets it. */
@@ -61,15 +62,6 @@ final class ActivityResults {
   private int pickTicket = -1;
   private boolean pickingMultiple;
   private DocumentChooser chooser;
-
-  /** Whether this just-started intent was started for a result; if so it is taken off Robolectric's queue. */
-  boolean claim(Activity requester, Intent next) {
-    if (requester == null) return false;
-    ShadowActivity.IntentForResult r = shadowOf(requester).peekNextStartedActivityForResult();
-    if (r == null || !r.intent.filterEquals(next)) return false;
-    shadowOf(requester).getNextStartedActivityForResult();
-    return r.requestCode >= 0;  // plain startActivity is recorded too, with -1
-  }
 
   /** An in-app activity started for a result: its result goes to the requester when it finishes. */
   void started(ActivityController<? extends Activity> c, ActivityController<? extends Activity> requester, Intent intent) {
@@ -129,7 +121,7 @@ final class ActivityResults {
     };
   }
 
-  /** A for-result intent no activity here handles: a picker, or cancelled. */
+  /** A for-result intent no activity here handles: a picker, something the Mac opens, or cancelled. */
   void outside(ActivityController<? extends Activity> requester, Intent intent) {
     Request r = new Request(requester, intent);
     String action = String.valueOf(intent.getAction());
@@ -169,7 +161,9 @@ final class ActivityResults {
       System.err.println("[apksim] file picker waiting (" + mime + "): answer with `pick FILE...` or `pick cancel`");
       return;
     }
-    System.err.println("[apksim] no activity for " + intent + ": answered RESULT_CANCELED");
+    // Sharing and links go to the Mac here too: libraries start a chooser for its result (expo-sharing). The answer is
+    // the one a device's chooser gives, which does not tell what was done with it.
+    if (!DeviceControls.openOnHost(intent)) System.err.println("[apksim] no activity for " + intent + ": answered RESULT_CANCELED");
     deliver(r, Activity.RESULT_CANCELED, null);
   }
 

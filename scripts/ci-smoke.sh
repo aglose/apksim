@@ -779,6 +779,16 @@ documents 'text="saved: #4 cancelled"' "Back in the chooser" 'tap-text Export re
 documents 'text="/sdcard/My Trips/Made here"' "a folder made in the chooser" \
   'tap-text Pick a folder' 'wait 500' 'tap-text New folder' 'wait 500' 'type Made here' 'wait 300' 'tap-text CREATE'
 documents 'text="folder: #5 primary:My Trips/Made here has [], note hi"' "the folder made there" 'tap-text Use this folder'
+# Sharing started for a result (a library's way) goes where plain sharing goes, and is answered as a chooser answers: twice
+# in a row, with nothing to share, and off the main thread while others share without a result (Host.nextStart), each once.
+documents 'text="shared: #1 result 0"' "a report shared for a result" 'tap-text Share report'
+documents 'text="shared: #2 result 0"' "the report shared again" 'tap-text Share report'
+documents 'text="shared: #3 result 0"' "a chooser with nothing to share" 'tap-text Share nothing'
+documents 'text="shared: #4 result 0"' "the report shared after it" 'tap-text Share report'
+documents 'text="from a thread: 50 of 50"' "shares for a result off the main thread" 'tap-text Share from a thread'
+shares() { docker logs "$NAME" 2>&1 | grep -cF "[apksim] shared: $1" || true; }
+shared="$(shares 'trip report words') $(shares 'from a thread') $(shares plain)"
+[[ "$shared" == "3 50 150" ]] || { echo "documents: 3, 50 and 150 shares, of which $shared reached the share menu" >&2; exit 1; }
 documents 'text="folder: none"' "the screen restarted with a chooser open" \
   'tap-text Pick a folder' 'wait 500' 'restart apksim://documents' 'wait until textContains=saved: none present 10000'
 documents 'text="folder: #1 primary:My Trips has [Made here/, new/, note (1).txt 2, note (2).txt 2, note.txt 2], note hi"' "the next request" \

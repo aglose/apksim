@@ -87,6 +87,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   launcher activity. Another intent for the same activity still makes a new one (`adb-check.py`, `activity_flags`). It also comes back from `home`, where a device refuses
   an app's own start from the background. Not done: in a test run (`--instrument --start-activities`) such a start still makes an activity; `FLAG_ACTIVITY_RESET_TASK_IF_NEEDED`
   (a launcher's icon, a device's `monkey`), with which a device only brings the task to the front also when another activity started it.
+  A start is read from Robolectric's list with the request codes (`Host.nextStart`), which it writes after the plain list of
+  intents. An app may start from any thread (a share library does): one read from the plain list in between was taken for a
+  start without a result, and the app waited for good. A thread that shared 50 times
+  while three others shared without a result got 12 to 20 answers, now 50 (`apksim://documents`, `ci-smoke.sh`). Equal intents hide it, as
+  the entry of one counts for another.
   A start that a running activity takes itself is delivered to its onNewIntent, not stacked (`Host.deliverToRunning`,
   issue 336: singleTask/singleInstance, singleTop on top, CLEAR_TOP with SINGLE_TOP or a non-standard mode; those
   above it finish; not a start for a result, which stacks as before. Starts that finish activities, which stayed

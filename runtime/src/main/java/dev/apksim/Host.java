@@ -44,6 +44,7 @@ import org.robolectric.annotation.ConscryptMode;
 import org.robolectric.annotation.GraphicsMode;
 import org.robolectric.annotation.LooperMode;
 import org.robolectric.annotation.SQLiteMode;
+import org.robolectric.shadows.ShadowActivity;
 import org.robolectric.shadows.ShadowChoreographer;
 import org.robolectric.shadows.ShadowLooper;
 import org.robolectric.util.ReflectionHelpers;
@@ -989,7 +990,7 @@ public class Host {
     }
     String name = intent.getComponent().getClassName();
     if (controls.hidden()) controls.show();
-    while (shadowOf(app).getNextStartedActivity() != null) {
+    while (nextStart() != null) {
       // Starts not yet acted on belong to the activities being dropped.
     }
     ActivityController<? extends Activity> top = stack.peek();
@@ -2087,13 +2088,25 @@ public class Host {
     }
   }
 
+  /**
+   * The next start the app asked for, or null. Robolectric keeps each in two lists, one after the other: the intents, then
+   * the same with the request code (-1 for a plain start). An app may start from any thread, so this reads the list written
+   * last: a start found in the first one alone was taken for a plain one, and the app never heard of its result.
+   */
+  private ShadowActivity.IntentForResult nextStart() {
+    ShadowActivity.IntentForResult start = shadowOf(app).getNextStartedActivityForResult();
+    if (start != null) shadowOf(app).getNextStartedActivity();  // one from the other list too, which nothing reads
+    return start;
+  }
+
   private void updateActivityStack() throws Exception {
-    Intent next;
+    ShadowActivity.IntentForResult start;
     ActivityResults results = controls.results();
-    while ((next = shadowOf(app).getNextStartedActivity()) != null) {
+    while ((start = nextStart()) != null) {
+      Intent next = start.intent;
       ActivityController<? extends Activity> asking = stack.isEmpty() ? null : stack.peek();
       Activity requester = asking == null ? null : asking.get();
-      boolean forResult = results.claim(requester, next);
+      boolean forResult = requester != null && start.requestCode >= 0;
       ComponentName c = next.getComponent();
       // Delivered by the system for another app (SystemLink): the token its result goes back under.
       int token = next.getIntExtra(SystemLink.TOKEN_EXTRA, 0);
