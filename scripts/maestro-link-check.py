@@ -7,6 +7,7 @@ crash or an exit of the app's own. `python3 scripts/maestro-link-check.py [OTHER
 real thing, by hand: scripts/maestro-link.yaml."""
 import asyncio
 import importlib.util
+import io
 import os
 from pathlib import Path
 import signal
@@ -44,11 +45,26 @@ class Context:
         return 5
 
 
+class RpcError(Exception):
+    def code(self):
+        return 14
+
+    def details(self):
+        return "Socket closed"
+
+
 class Channel:
-    """The driver's channel: every call answers its own name."""
+    """The driver's channel: every call answers its own name, or finds the process on its way out by the signal `dies`."""
+    dies = None
+
+    def __init__(self, device):
+        self.device = device
 
     def unary_unary(self, method):
         async def call(request, timeout):
+            if self.dies:
+                self.device.proc.send_signal(self.dies)
+                raise RpcError
             return method.rpartition("/")[2].encode()
         return call
 
@@ -60,7 +76,7 @@ class Device(maestro.Device):
     ran = ()
 
     async def instrument(self):
-        self.channel = Channel()
+        self.channel = Channel(self)
 
     async def stream(self, service):
         self.ran += (service,)
@@ -116,8 +132,10 @@ async def run(tmp):
         return PKG if "getprop" in args else "Success"
     maestro.ROOT, maestro.adb = tmp, adb
     maestro.grpc = types.SimpleNamespace(
-        StatusCode=types.SimpleNamespace(FAILED_PRECONDITION=9), unary_unary_rpc_method_handler=lambda call: call,
-        aio=types.SimpleNamespace(AioRpcError=type("AioRpcError", (Exception,), {})))
+        StatusCode=types.SimpleNamespace(FAILED_PRECONDITION=9, UNAVAILABLE=14), unary_unary_rpc_method_handler=lambda call: call,
+        aio=types.SimpleNamespace(AioRpcError=RpcError))
+    log = io.BytesIO()  # what maestro.py passes on, which must not bury a FAIL above it
+    maestro.sys = types.SimpleNamespace(stderr=types.SimpleNamespace(buffer=log))
     device = Device(tmp / "app.apk", tmp)
     device.driver = 7001
 
@@ -190,6 +208,16 @@ async def run(tmp):
             else:
                 check(isinstance(said, bytes) and b"<hierarchy" in said and (home, status) == ("", 0),
                       f"after the app {how} it is: {said!r} {status} {home!r}")
+        for sig, how, left in ((signal.SIGUSR1, "leaves", True), (signal.SIGUSR2, "exits by itself", False)):
+            await call("launchApp")
+            await call("deviceInfo")
+            device.channel.dies = sig
+            said = await call("viewHierarchy")
+            check(isinstance(said, bytes) and b"<hierarchy" in said if left else "Socket closed" in str(said),
+                  f"a call that finds the process ending as the app {how}: {said!r}")
+        passed = log.getvalue()
+        check(passed.count(b"a line of the app's log\n") == 20000 and b"\n[apksim] exit 0: the last activity, a.Main, finished\n" in passed,
+              f"the app's own log is passed on, whole ({len(passed)} bytes)")
         check(getattr(device, "log", None) is None and len(os.listdir("/dev/fd")) <= fds, "no pipe of an ended process is left open")
     finally:
         await device.stop()

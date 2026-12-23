@@ -226,8 +226,8 @@ class Device(grpc.GenericRpcHandler if grpc else object):
             async with self.lock:
                 await self.reap()
                 method = details.method.rpartition("/")[2]
+                home = {"viewHierarchy": EMPTY, "deviceInfo": self.size, "isWindowUpdating": b""}
                 if not self.proc:
-                    home = {"viewHierarchy": EMPTY, "deviceInfo": self.size, "isWindowUpdating": b""}
                     if self.stopped is None and method in home:
                         return home[method]
                     if method != "launchApp":
@@ -239,6 +239,15 @@ class Device(grpc.GenericRpcHandler if grpc else object):
                         self.size = answer
                     return answer
                 except grpc.aio.AioRpcError as e:
+                    if method in home and e.code() == grpc.StatusCode.UNAVAILABLE:
+                        # The process may be on its way out, a second or so after its last activity finished.
+                        try:
+                            await asyncio.wait_for(self.proc.wait(), 3)
+                        except asyncio.TimeoutError:
+                            pass
+                        await self.reap()
+                        if not self.proc and self.stopped is None:
+                            return home[method]
                     await context.abort(e.code(), e.details())
         return grpc.unary_unary_rpc_method_handler(call)
 
