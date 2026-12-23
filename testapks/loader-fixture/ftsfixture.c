@@ -1,6 +1,7 @@
 // Part of libloaderfixture.so: <fts.h>, which Swift's Foundation lists folders with (issue 1135). FTS, FTSENT and the
-// struct stat it points to are bionic's own; macOS and glibc have others under the same names. A device passes all of
-// it. NativeLoaderTest runs it (checkLibc). As a program, to hold it against another C library or a Linux kernel:
+// struct stat it points to are bionic's own; macOS and glibc have others under the same names. A device should pass
+// all of it, but it has not been run on one. NativeLoaderTest runs it (checkLibc). As a program, to hold it against
+// another C library or a Linux kernel:
 //   clang -DMAIN ftsfixture.c && ./a.out FOLDER
 #define _GNU_SOURCE
 #include <sys/types.h>

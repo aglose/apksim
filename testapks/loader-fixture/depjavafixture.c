@@ -69,6 +69,10 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
 #elif defined(REGUSER)
 int depjava_reg_helper(void);
 
+// Its own, so that loading this library does not run libdepjavareg.so's again (onloaddepsfixture.c), which would put
+// back a binding the load had overwritten.
+JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) { return JNI_VERSION_1_6; }
+
 JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_DepJavaFixture_regUserValue(JNIEnv *env, jclass c) {
   return depjava_reg_helper() + 1;
 }

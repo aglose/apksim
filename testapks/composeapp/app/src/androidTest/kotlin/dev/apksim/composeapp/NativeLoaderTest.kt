@@ -37,7 +37,8 @@ class NativeLoaderTest {
   @get:Rule val timeout: Timeout = Timeout.seconds(60)
 
   // A library loaded first as another's dependency, then by the app: ART runs its JNI_OnLoad then (fbjni under React
-  // Native's SoLoader registers its natives there). apksim ran it only for a library not loaded before.
+  // Native's SoLoader registers its natives there). apksim ran it only for a library not loaded before. The parent has its
+  // own JNI_OnLoad, so nothing but the child's load can register childValue.
   @Test fun jniOnLoadRunsForALibraryFirstLoadedAsADependency() {
     OnLoadFixture.loadParentThenChild()
     assertEquals(false, OnLoadFixture.probeInitialized)
@@ -75,7 +76,8 @@ class NativeLoaderTest {
   }
 
   // Loading a dependent library afterwards must not re-bind an already-loaded dependency's Java_* export over a
-  // function registered via RegisterNatives in that dependency's JNI_OnLoad.
+  // function registered via RegisterNatives in that dependency's JNI_OnLoad. The dependent library has its own JNI_OnLoad:
+  // else the dependency's would run again and register the function anew.
   @Test fun rebindingDependencyDoesNotOverwriteRegisterNatives() {
     DepJavaFixture.loadReg()
     assertEquals(200, DepJavaFixture.registeredOverride())

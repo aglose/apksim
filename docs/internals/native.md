@@ -51,7 +51,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   library's DT_NEEDED (`Module.jni_onload_done`), as ART keeps its own list of libraries loaded from Java. Before it
   ran only for a library not loaded yet: libfbjni, which React Native's libreactnative needs and `HybridData` then loads,
   never registered its natives (`UnsatisfiedLinkError: NativeRunnable.run()` on the JS thread). `onloadfixture.c` /
-  `NativeLoaderTest.jniOnLoadRunsForALibraryFirstLoadedAsADependency`.
+  `NativeLoaderTest.jniOnLoadRunsForALibraryFirstLoadedAsADependency`; the parent library there has a `JNI_OnLoad` of its
+  own, or its load would run the child's (next item) and the test would prove nothing.
 - **Whose `JNI_OnLoad`** (issue 1135): the library's own, else the first one among its DT_NEEDED libraries, breadth first
   (`elf_find_in_group`). ART's `JavaVMExt::LoadNativeLibrary` calls `dlsym(handle, "JNI_OnLoad")` once for each library
   on that list, and bionic's `dlsym` with a handle walks the library and then its dependencies (`dlsym_handle_lookup_impl`,

@@ -2,8 +2,8 @@ package dev.apksim.composeapp
 
 /**
  * testapks/loader-fixture/onloadfixture.c: libonloadparent.so needs libonloadchild.so, whose JNI_OnLoad registers
- * [childValue]. Loading the parent, which has no JNI_OnLoad, runs the child's; loading the child afterwards runs it
- * again, as ART does ([OnLoadDepsFixture] counts). NativeLoaderTest loads them in that order.
+ * [childValue]. Loading the parent, which has a JNI_OnLoad of its own, runs only that; loading the child afterwards
+ * must run the child's, as ART does. NativeLoaderTest loads them in that order.
  */
 object OnLoadFixture {
   @JvmField var probeInitialized = false
