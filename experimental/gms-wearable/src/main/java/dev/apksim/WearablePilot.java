@@ -745,6 +745,9 @@ public final class WearablePilot {
           return true;
         }
         default -> {
+          if (code >= FIRST_CALL_TRANSACTION && code <= LAST_CALL_TRANSACTION) {
+            System.err.println("[wearable-pilot] no answer to call " + code + " of the client: its task never ends");
+          }
           return super.onTransact(code, data, reply, flags);
         }
       }

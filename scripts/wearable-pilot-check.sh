@@ -1,6 +1,7 @@
 #!/bin/bash
 # End-to-end verification of the #1026 / #1054 opt-in GMS Wearable pilot against
-# an unmodified play-services-wearable:18.2.0 client APK (testapks/wearable-fixture):
+# an unmodified play-services-wearable:18.2.0 client APK (testapks/wearable-fixture), and 2 and 7 with 20.0.1's too.
+# Arguments, all optional: APK TEST_APK, and the same two of the newer client.
 #   0. Pilot code is outside work/apksim.jar (lives in work/experimental/gms-wearable.jar).
 #   1. Adapter disabled (default): ApiException(17) / SERVICE_INVALID (avail=9),
 #      and zero WearablePilot classes loaded (-Xlog:class+load).
@@ -23,12 +24,29 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "$ROOT/scripts/jdk.sh"
 export JAVA_HOME="$JDK"
 
-APK="${1:-$ROOT/testapks/wearable-fixture/build/outputs/apk/debug/wearable-fixture-debug.apk}"
-TEST_APK="${2:-$ROOT/testapks/wearable-fixture/build/outputs/apk/androidTest/debug/wearable-fixture-debug-androidTest.apk}"
-if [[ ! -f "$APK" || ! -f "$TEST_APK" ]]; then
-  echo "Building wearable-fixture APKs..."
-  (cd "$ROOT" && testapks/composeapp/gradlew -p testapks/wearable-fixture assembleDebug assembleDebugAndroidTest --no-daemon --console=plain)
+FIXTURE="$ROOT/testapks/wearable-fixture"
+APK="${1:-$FIXTURE/build/outputs/apk/debug/wearable-fixture-debug.apk}"
+TEST_APK="${2:-$FIXTURE/build/outputs/apk/androidTest/debug/wearable-fixture-debug-androidTest.apk}"
+# The same fixture with a newer client, which makes no call whose feature the pilot does not list.
+NEWER=20.0.1
+NEWER_APK="${3:-$FIXTURE/build/client-$NEWER/wearable-fixture-debug.apk}"
+NEWER_TEST_APK="${4:-$FIXTURE/build/client-$NEWER/wearable-fixture-debug-androidTest.apk}"
+build() {
+  echo "Building wearable-fixture APKs $*..."
+  (cd "$ROOT" && testapks/composeapp/gradlew -p "$FIXTURE" "$@" assembleDebug assembleDebugAndroidTest --no-daemon --console=plain)
+}
+# Missing, or built here before a change of the fixture.
+stale() {
+  [[ -f "$1" && -f "$2" ]] || return 0
+  [[ "$1" == "$FIXTURE/build/"* && -n "$(find "$FIXTURE/src" "$FIXTURE/build.gradle.kts" -newer "$1" | head -1)" ]]
+}
+if stale "$NEWER_APK" "$NEWER_TEST_APK"; then
+  build "-PwearableClient=$NEWER"
+  mkdir -p "$FIXTURE/build/client-$NEWER"
+  mv "$FIXTURE"/build/outputs/apk/debug/*.apk "$FIXTURE"/build/outputs/apk/androidTest/debug/*.apk "$FIXTURE/build/client-$NEWER/"
+  touch "$FIXTURE/build/client-$NEWER"/*.apk
 fi
+if stale "$APK" "$TEST_APK"; then build; fi
 
 echo "=== 0. Verify pilot is outside default runtime JAR ==="
 if unzip -Z1 "$ROOT/work/apksim.jar" | grep -q 'WearablePilot'; then
@@ -89,18 +107,20 @@ if grep -q 'dev\.apksim\.WearablePilot' "$TMP/disabled.log"; then
 fi
 echo "OK: disabled fails as expected and loads 0 WearablePilot classes"
 
-echo "=== 2. Enabled, unpaired: empty nodes + TARGET_NODE_NOT_CONNECTED ==="
-"$ROOT/apksim" --headless --control 17691 --experimental-gms-wearable "$APK" >"$TMP/unpaired.log" 2>&1 &
-PORTS=(17691); PIDS=($!)
-wait_port 17691
-OUT="$(python3 "$ROOT/scripts/drive.py" 17691 'wait 800' 'nodes')"
-echo "$OUT"
-grep -q 'NODES#1 OK count=0 \[\] avail=0' <<<"$OUT"
-grep -q 'START OK local=local-1' <<<"$OUT"
-OUT="$(python3 "$ROOT/scripts/drive.py" 17691 'tap-text SEND' 'wait 500' 'nodes')"
-echo "$OUT"
-grep -q 'SEND#1 ERR ApiException(4000)' <<<"$OUT"
-stop_all
+echo "=== 2. Enabled, unpaired: empty nodes + TARGET_NODE_NOT_CONNECTED, with both clients ==="
+for apk in "$APK" "$NEWER_APK"; do
+  "$ROOT/apksim" --headless --control 17691 --experimental-gms-wearable "$apk" >"$TMP/unpaired.log" 2>&1 &
+  PORTS=(17691); PIDS=($!)
+  wait_port 17691
+  OUT="$(python3 "$ROOT/scripts/drive.py" 17691 'wait 800' 'nodes')"
+  echo "$OUT"
+  grep -q 'NODES#1 OK count=0 \[\] avail=0' <<<"$OUT"
+  grep -q 'START OK local=local-1' <<<"$OUT"
+  OUT="$(python3 "$ROOT/scripts/drive.py" 17691 'tap-text SEND' 'wait 500' 'nodes')"
+  echo "$OUT"
+  grep -q 'SEND#1 ERR ApiException(4000)' <<<"$OUT"
+  stop_all
+done
 
 echo "=== 3. Targeted routing: phone-1 -> watch-1 must NOT reach watch-2 ==="
 SOCK="$TMP/wear-routing.sock"
@@ -281,18 +301,27 @@ COUNT="$(cat "$TESTS/EndsAtOnceTest.java" "$TESTS/WearableInstrumentTest.java" |
   --experimental-gms-wearable "$APK" >"$TMP/instrument.log" 2>&1 || true
 grep -E "^OK \($COUNT tests\)" "$TMP/instrument.log" || { cat "$TMP/instrument.log"; exit 1; }
 
-echo "=== 7. A phone and a watch exchange data ==="
-SOCK_P="$TMP/paired.sock"
-"$ROOT/apksim" --headless --control 17692 --experimental-gms-wearable \
-  --jvm "-Dapksim.experimental.wearablePeer=listen:$SOCK_P" "$APK" >"$TMP/paired-phone.log" 2>&1 &
-PORTS=(17692); PIDS=($!)
-wait_port 17692
-for t in dataItemsGoBothWays capabilitiesOfThePeer again; do
-  "$ROOT/apksim" --instrument "$TEST_APK" -e class "dev.apksim.wearablefixture.PairedTest#$t" -e peer phone-1 \
-    --experimental-gms-wearable --jvm "-Dapksim.experimental.wearablePeer=connect:$SOCK_P" "$APK" >"$TMP/paired-$t.log" 2>&1 || true
-  grep -qE '^OK \(1 test\)' "$TMP/paired-$t.log" || { cat "$TMP/paired-$t.log" "$TMP/paired-phone.log"; exit 1; }
-  echo "OK: $t"
-done
+echo "=== 7. A phone and a watch exchange data, with both clients ==="
+# paired CLIENT APK TEST_APK: starts the phone, and leaves it running.
+paired() {
+  SOCK_P="$TMP/paired-$1.sock"
+  "$ROOT/apksim" --headless --control 17692 --experimental-gms-wearable \
+    --jvm "-Dapksim.experimental.wearablePeer=listen:$SOCK_P" "$2" >"$TMP/paired-phone.log" 2>&1 &
+  PORTS=(17692); PIDS=($!)
+  wait_port 17692
+  local run tests
+  # Tests of one run share the service and its connection to the phone.
+  for run in "dataItemsGoBothWays capabilitiesOfThePeer" again; do
+    tests="$(printf ',dev.apksim.wearablefixture.PairedTest#%s' $run)"
+    "$ROOT/apksim" --instrument "$3" -e class "${tests#,}" -e peer phone-1 \
+      --experimental-gms-wearable --jvm "-Dapksim.experimental.wearablePeer=connect:$SOCK_P" "$2" >"$TMP/paired.log" 2>&1 || true
+    grep -qE "^OK \($(wc -w <<<"$run" | tr -d ' ') tests?\)" "$TMP/paired.log" || { cat "$TMP/paired.log" "$TMP/paired-phone.log"; exit 1; }
+    echo "OK: $1: $run"
+  done
+}
+paired "$NEWER" "$NEWER_APK" "$NEWER_TEST_APK"
+stop_all
+paired 18.2.0 "$APK" "$TEST_APK"
 
 echo "=== 8. A second node with an id that is taken changes nothing of the first's ==="
 python3 "$ROOT/scripts/wearable-duplicate-node.py" "$SOCK_P"
