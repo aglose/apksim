@@ -60,7 +60,7 @@ class DialogsActivity : Activity() {
     if (intent.data?.getQueryParameter("ime") == "1") {
       setContentView(editor("Activity") {
         val dialog = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
-        dialog.setContentView(editor("Dialog"))
+        dialog.setContentView(editor("Dialog", close = { dialog.dismiss() }))
         dialog.window!!.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         dialog.show()
       })
@@ -96,7 +96,7 @@ class DialogsActivity : Activity() {
   }
 
   // ?ime=1 reports what a global layout listener sees as the keyboard moves between windows.
-  private fun editor(label: String, open: (() -> Unit)? = null) = LinearLayout(this).apply {
+  private fun editor(label: String, close: (() -> Unit)? = null, open: (() -> Unit)? = null) = LinearLayout(this).apply {
     orientation = LinearLayout.VERTICAL
     setPadding(48, 160, 48, 48)
     val bounds = android.graphics.Rect()
@@ -112,6 +112,11 @@ class DialogsActivity : Activity() {
         override fun onViewAttachedToWindow(v: android.view.View) {}
         override fun onViewDetachedFromWindow(v: android.view.View) { popup.dismiss() }
       })
+    })
+    if (close != null) addView(button("Close editor", close))
+    if (open != null) addView(button("Open alert") {
+      android.app.AlertDialog.Builder(context).setMessage("Confirm action")
+        .setPositiveButton("Confirm", null).show()
     })
     viewTreeObserver.addOnGlobalLayoutListener {
       getWindowVisibleDisplayFrame(bounds)

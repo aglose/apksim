@@ -9,6 +9,7 @@ import android.view.InsetsState;
 import android.view.View;
 import android.view.ViewRootImpl;
 import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import java.util.List;
 
@@ -23,7 +24,7 @@ final class SoftKeyboard {
   private final Application app;
   private boolean shown;
   private InsetsController imeWindow;
-  private int height;
+  private int screenWidth, screenHeight, height;
 
   SoftKeyboard(Application app) {
     this.app = app;
@@ -33,9 +34,14 @@ final class SoftKeyboard {
     return shown;
   }
 
+  // A confirmation dialog can take keys while the editor underneath still owns the IME.
+  private static View imeTarget(List<View> roots) {
+    return Host.focusableWindow(roots, WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+  }
+
   /** Follows what the app asked for: InputMethodManager.showSoftInput, or WindowInsetsController.show(ime()). */
   void tick(List<View> roots, int w, int h) {
-    InsetsController c = controller(Host.keyTarget(roots));
+    InsetsController c = controller(imeTarget(roots));
     boolean requested = shadowOf(app.getSystemService(InputMethodManager.class)).isSoftInputVisible()
         || (c != null && (c.getRequestedVisibleTypes() & WindowInsets.Type.ime()) != 0);
     boolean wanted = enabled && c != null && requested;
@@ -45,13 +51,15 @@ final class SoftKeyboard {
       apply(imeWindow, false, w, h);
       imeWindow = null;
     }
-    if (wanted && imeWindow != c) {
+    if (wanted && (imeWindow != c || screenWidth != w || screenHeight != h)) {
+      screenWidth = w;
+      screenHeight = h;
       height = Math.round(h * (w > h ? 0.5f : 0.36f));
       apply(c, true, w, h);
       imeWindow = c;
+      SimWindow.showKeyboard(height);
     }
     if (wanted && !shown) {
-      SimWindow.showKeyboard(height);
       shown = true;
       AgentEvents.note("ime", "shown");
     } else if (!wanted && shown) {
@@ -63,7 +71,7 @@ final class SoftKeyboard {
 
   /** Back, or `keyboard hide`: what tapping away the keyboard does. */
   void dismiss(List<View> roots) {
-    View top = Host.keyTarget(roots);
+    View top = imeTarget(roots);
     if (top == null) return;
     InsetsController c = controller(top);
     if (c != null) c.hide(WindowInsets.Type.ime());
@@ -72,7 +80,7 @@ final class SoftKeyboard {
 
   /** Forces the keyboard up for the focused view (`keyboard show`). */
   void request(List<View> roots) {
-    View top = Host.keyTarget(roots);
+    View top = imeTarget(roots);
     if (top == null) return;
     View focus = top.findFocus();
     InsetsController c = controller(top);
