@@ -17,6 +17,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.Assert;
 import org.junit.FixMethodOrder;
@@ -51,6 +53,29 @@ public final class ExternalBindersIsolationTest {
 
   private static final List<Runnable> LEAKED_QUEUE = new ArrayList<>();
   private static final AtomicInteger LEAKED_CALLBACKS = new AtomicInteger();
+
+  private static final String ACT_LASTING = PKG + ".ACTION_LASTING";
+  private static final ComponentName SVC_LASTING = new ComponentName(PKG, PKG + ".LastingService");
+  private static final List<Runnable> LASTING_QUEUE = new ArrayList<>();
+  private static final AtomicInteger DELIVERED = new AtomicInteger();
+  private static final AtomicBoolean REFUSE = new AtomicBoolean();
+  private static final List<IBinder> LASTING_BINDERS = new ArrayList<>();
+  /** A connection that must never be told. */
+  private static ServiceConnection neverTold() {
+    return new ServiceConnection() {
+      @Override public void onServiceConnected(ComponentName name, IBinder service) {
+        LEAKED_CALLBACKS.incrementAndGet();
+      }
+      @Override public void onServiceDisconnected(ComponentName name) {}
+    };
+  }
+
+  private static final ServiceConnection LASTING = new ServiceConnection() {
+    @Override public void onServiceConnected(ComponentName name, IBinder service) {
+      LASTING_BINDERS.add(service);
+    }
+    @Override public void onServiceDisconnected(ComponentName name) {}
+  };
 
   public static void main(String[] args) throws Exception {
     if (args.length < 1) {
@@ -167,6 +192,26 @@ public final class ExternalBindersIsolationTest {
           app.bindService(new Intent(ACT_LEAK), Context.BIND_AUTO_CREATE, LEAKED_QUEUE::add, leakedConn));
       Assert.assertEquals(1, LEAKED_QUEUE.size());
       Assert.assertNotNull(app.getPackageManager().resolveService(new Intent(ACT_LEAK), 0));
+
+      // Lasting: two binds not delivered at teardown, one of them unbound before it.
+      ExternalBinders.registerLasting(SVC_LASTING, i -> ACT_LASTING.equals(i.getAction()), i -> new Binder());
+      Assert.assertTrue(app.bindService(new Intent(ACT_LASTING), Context.BIND_AUTO_CREATE, LASTING_QUEUE::add, LASTING));
+      Assert.assertTrue(app.bindService(new Intent(ACT_LASTING), Context.BIND_AUTO_CREATE, LASTING_QUEUE::add, leakedConn));
+      app.unbindService(leakedConn);
+      Assert.assertEquals(2, LASTING_QUEUE.size());
+      // One that is delivered, which must not be told again in test2.
+      Assert.assertTrue(app.bindService(new Intent(ACT_LASTING), Context.BIND_AUTO_CREATE, Runnable::run, new ServiceConnection() {
+        @Override public void onServiceConnected(ComponentName name, IBinder service) {
+          DELIVERED.incrementAndGet();
+        }
+        @Override public void onServiceDisconnected(ComponentName name) {}
+      }));
+      Assert.assertEquals(1, DELIVERED.get());
+      // One whose executor refuses it in test2, as one shut down with test1 would.
+      Assert.assertTrue(app.bindService(new Intent(ACT_LASTING), Context.BIND_AUTO_CREATE, r -> {
+        if (REFUSE.get()) throw new RejectedExecutionException("shut down");
+      }, neverTold()));
+      REFUSE.set(true);
     }
 
     @Test
@@ -201,6 +246,24 @@ public final class ExternalBindersIsolationTest {
       } catch (PackageManager.NameNotFoundException expected) {
         // expected
       }
+
+      // Registered again, a lasting service answers the bind that teardown cut off, with this test's binder.
+      for (Runnable r : LASTING_QUEUE) r.run();
+      Assert.assertTrue("the callback queued in test1 must not fire", LASTING_BINDERS.isEmpty());
+      LASTING_QUEUE.clear();
+      Assert.assertTrue("made before the service is back: kept for it",
+          app.bindService(new Intent(ACT_LASTING), Context.BIND_AUTO_CREATE, LASTING_QUEUE::add, LASTING));
+      ServiceConnection gone = neverTold();
+      Assert.assertTrue(app.bindService(new Intent(ACT_LASTING), Context.BIND_AUTO_CREATE, LASTING_QUEUE::add, gone));
+      app.unbindService(gone);
+      Assert.assertTrue(LASTING_QUEUE.isEmpty());
+      Binder now = new Binder();
+      ExternalBinders.registerLasting(SVC_LASTING, i -> ACT_LASTING.equals(i.getAction()), i -> now);
+      Assert.assertEquals("test1's bind and this test's", 2, LASTING_QUEUE.size());
+      for (Runnable r : LASTING_QUEUE) r.run();
+      Assert.assertEquals(List.of(now, now), LASTING_BINDERS);
+      Assert.assertEquals("delivered in test1, so not again", 1, DELIVERED.get());
+      Assert.assertEquals("the connection unbound in test1 must not be told", 0, LEAKED_CALLBACKS.get());
     }
   }
 }

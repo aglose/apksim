@@ -157,7 +157,7 @@ public final class WearablePilot {
 
     ExternalBinders.registerPackage(app, gmsPkg, List.of(), List.of(ri));
     ExternalBinders.registerPackage(app, vendingPkg, List.of(), List.of());
-    ExternalBinders.register(
+    ExternalBinders.registerLasting(
         COMPONENT,
         intent -> ACTION_BIND.equals(intent.getAction()) || COMPONENT.equals(intent.getComponent()),
         intent -> installed.getOrCreateBinder());

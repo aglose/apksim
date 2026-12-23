@@ -24,6 +24,11 @@ synthetic package/service visibility on `PackageManager`:
 - **Reset & instrumentation teardown:** `SimRunner.SimTestEnvironment.resetState()` calls
   `ExternalBinders.clear()` (only if `ExternalBinders` was loaded), clearing registrations,
   synthetic package tracking, and active bindings between tests in the same JVM.
+- **Services that outlast a test (`ExternalBinders.registerLasting`):** the reset also discards an `onServiceConnected` still
+  queued on the main looper. A client the app keeps in a static (Play services' library does) then waited for it in every later
+  test of the run, when the first one ended while it connected. Such a bind is made again when the service is registered for the next
+  test, and so is one made between the two. Both Play services pilots and Health Services use it (`EndsAtOnceTest`,
+  `ExternalBindersIsolationTest`).
 
 ## Opt-in Fused Location pilot (`--experimental-gms-location`, #1011)
 

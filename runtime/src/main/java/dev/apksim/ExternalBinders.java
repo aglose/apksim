@@ -39,13 +39,25 @@ public final class ExternalBinders {
   private record Entry(
       ComponentName component,
       Predicate<Intent> matcher,
-      Function<Intent, IBinder> factory) {}
+      Function<Intent, IBinder> factory,
+      boolean lasting) {}
+
+  /** A bind of a lasting service whose onServiceConnected has not been called yet. */
+  private record Undelivered(ComponentName component, Intent intent, Executor executor, ServiceConnection connection) {}
 
   private static final Object LOCK = new Object();
   private static volatile CopyOnWriteArrayList<Entry> entries;
   private static volatile ConcurrentHashMap<String, PackageInfo> syntheticPackages;
   private static volatile ConcurrentHashMap<ServiceConnection, Object> activeBindings;
   private static volatile boolean hasEntries;
+  /** Set for good by the first lasting service: until then binding and unbinding take no lock. */
+  private static volatile boolean lastingUsed;
+  /** Null until a lasting service is bound. */
+  private static volatile CopyOnWriteArrayList<Undelivered> undelivered;
+  /** The lasting services {@link #clear} removed, until each is registered again; null when there are none. */
+  private static volatile CopyOnWriteArrayList<Entry> away;
+  /** Binds for those: the ones {@link #clear} cut off, and any made since. */
+  private static volatile CopyOnWriteArrayList<Undelivered> cutOff;
 
   private ExternalBinders() {}
 
@@ -105,10 +117,66 @@ public final class ExternalBinders {
    */
   public static void register(
       ComponentName component, Predicate<Intent> matcher, Function<Intent, IBinder> factory) {
+    register(component, matcher, factory, false);
+  }
+
+  /**
+   * As {@link #register}, for a service whose client the app keeps in a static, as Play services' library does, and so
+   * from one test of a run to the next. The reset between tests discards an {@code onServiceConnected} still queued on
+   * the main looper, and that client would wait for it in every later test. Here the bind is made again when the service
+   * is registered for the next test, and so is one the client makes in between. Needs a {@code component}, by which the
+   * service is known again.
+   */
+  public static void registerLasting(
+      ComponentName component, Predicate<Intent> matcher, Function<Intent, IBinder> factory) {
+    if (component == null) throw new IllegalArgumentException("a lasting service needs a component");
+    lastingUsed = true;
+    List<Undelivered> again = new ArrayList<>();
+    synchronized (LOCK) {
+      register(component, matcher, factory, true);
+      if (away == null) return;
+      away.removeIf(e -> e.component.equals(component));
+      if (away.isEmpty()) away = null;
+      for (Undelivered u : cutOff) if (u.component.equals(component)) again.add(u);
+    }
+    for (Undelivered u : again) {
+      try {
+        bind(u.intent, u.executor, u.connection);
+      } catch (RuntimeException e) {
+        // Its executor may have been shut down with the test that made it.
+        System.err.println("[apksim] " + component.flattenToShortString() + " could not be bound again: " + e);
+        unbind(u.connection);
+      }
+      // Still kept meanwhile, so that an unbind on another thread is not missed.
+      if (!forget(cutOff, u)) unbind(u.connection);
+    }
+  }
+
+  /** When no entry matched: keeps a bind of a lasting service that is not registered again yet. */
+  private static int bindLater(Intent intent, Executor executor, ServiceConnection connection) {
+    if (!lastingUsed) return NOT_HANDLED;
+    synchronized (LOCK) {
+      Entry e = lastingFor(intent, away);
+      if (e != null) {
+        cutOff.add(new Undelivered(e.component, intent, executor, connection));
+        return BOUND;
+      }
+      if (lastingFor(intent, entries) == null) return NOT_HANDLED;
+    }
+    return bind(intent, executor, connection);  // registered just now, on another thread
+  }
+
+  private static Entry lastingFor(Intent intent, List<Entry> list) {
+    if (list != null) for (Entry e : list) if (e.lasting && e.matcher.test(intent)) return e;
+    return null;
+  }
+
+  private static void register(
+      ComponentName component, Predicate<Intent> matcher, Function<Intent, IBinder> factory, boolean lasting) {
     if (matcher == null || factory == null) {
       throw new IllegalArgumentException("matcher and factory are required");
     }
-    entriesForWrite().add(new Entry(component, matcher, factory));
+    entriesForWrite().add(new Entry(component, matcher, factory, lasting));
     hasEntries = true;
   }
 
@@ -177,9 +245,9 @@ public final class ExternalBinders {
    * matched.
    */
   static int bind(Intent intent, Executor executor, ServiceConnection connection) {
-    if (!hasEntries || intent == null || connection == null) return NOT_HANDLED;
-    CopyOnWriteArrayList<Entry> list = entries;
-    if (list == null) return NOT_HANDLED;
+    if (intent == null || connection == null) return NOT_HANDLED;
+    CopyOnWriteArrayList<Entry> list = hasEntries ? entries : null;
+    if (list == null) return bindLater(intent, executor, connection);
     for (Entry e : list) {
       if (!e.matcher.test(intent)) continue;
       IBinder binder = e.factory.apply(intent);
@@ -193,9 +261,28 @@ public final class ExternalBinders {
       // Reuse the token while connection remains bound so binding A then B on one ServiceConnection
       // delivers both callbacks; unbindService removes the token so a later rebind gets a fresh one.
       final Object bindingToken = activeBindingsForWrite().computeIfAbsent(connection, k -> new Object());
+      final Undelivered waiting = e.lasting ? new Undelivered(cn, intent, executor, connection) : null;
+      if (waiting != null) {
+        boolean cleared;
+        synchronized (LOCK) {
+          cleared = entries != list;
+          if (!cleared) {
+            if (undelivered == null) undelivered = new CopyOnWriteArrayList<>();
+            undelivered.add(waiting);
+          }
+        }
+        if (cleared) return bindLater(intent, executor, connection);
+      }
       Runnable deliver = () -> {
-        ConcurrentHashMap<ServiceConnection, Object> active = activeBindings;
-        if (active != null && active.get(connection) == bindingToken) {
+        boolean bound;
+        if (waiting == null) {
+          bound = isBound(connection, bindingToken);
+        } else {
+          synchronized (LOCK) {  // either clear() finds it undelivered and keeps it, or it is delivered here
+            bound = forget(undelivered, waiting) && isBound(connection, bindingToken);
+          }
+        }
+        if (bound) {
           connection.onServiceConnected(boundComponent, binder);
         }
       };
@@ -206,14 +293,36 @@ public final class ExternalBinders {
       }
       return BOUND;
     }
-    return NOT_HANDLED;
+    return bindLater(intent, executor, connection);
   }
 
   /** Unbinds {@code connection} if it was bound via {@link #bind}; returns {@code true} if owned here. */
   static boolean unbind(ServiceConnection connection) {
-    if (!hasEntries || connection == null) return false;
+    if (connection == null) return false;
+    boolean waited = false;
+    if (lastingUsed) {
+      synchronized (LOCK) {
+        waited = forget(cutOff, connection);
+        forget(undelivered, connection);
+      }
+    }
+    if (!hasEntries) return waited;
     ConcurrentHashMap<ServiceConnection, Object> active = activeBindings;
-    return active != null && active.remove(connection) != null;
+    return waited | (active != null && active.remove(connection) != null);
+  }
+
+  private static boolean isBound(ServiceConnection connection, Object bindingToken) {
+    ConcurrentHashMap<ServiceConnection, Object> active = activeBindings;
+    return active != null && active.get(connection) == bindingToken;
+  }
+
+  private static boolean forget(List<Undelivered> list, Undelivered waiting) {
+    // By identity: one connection may be bound twice with equal arguments.
+    return list != null && list.removeIf(u -> u == waiting);
+  }
+
+  private static boolean forget(List<Undelivered> list, ServiceConnection connection) {
+    return list != null && list.removeIf(u -> u.connection == connection);
   }
 
   /** Returns the first matching {@link ResolveInfo} for {@code PackageManager.resolveService}, or {@code null}. */
@@ -250,9 +359,23 @@ public final class ExternalBinders {
     return out != null ? out : List.of();
   }
 
-  /** Clears all registrations, synthetic package tracking, and active connections (for tests). */
+  /**
+   * Clears all registrations, synthetic package tracking, and active connections (for tests). Binds of lasting services
+   * not delivered yet are kept for {@link #registerLasting}, for the next test only.
+   */
   public static void clear() {
     synchronized (LOCK) {
+      CopyOnWriteArrayList<Entry> lasting = null;
+      if (entries != null) {
+        for (Entry e : entries) {
+          if (!e.lasting) continue;
+          if (lasting == null) lasting = new CopyOnWriteArrayList<>();
+          lasting.add(e);
+        }
+      }
+      away = lasting;
+      cutOff = lasting == null ? null : undelivered != null ? undelivered : new CopyOnWriteArrayList<>();
+      undelivered = null;
       if (entries != null) {
         entries.clear();
         entries = null;

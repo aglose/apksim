@@ -124,7 +124,7 @@ public final class FusedLocationPilot {
     vending.applicationInfo = vai;
     ExternalBinders.registerPackage(app, vending, List.of(), List.of());
 
-    ExternalBinders.register(
+    ExternalBinders.registerLasting(
         COMPONENT,
         i -> i != null && (ACTION_START.equals(i.getAction()) || COMPONENT.equals(i.getComponent())),
         i -> new LocationServiceBinder(app));

@@ -43,7 +43,7 @@ public final class HealthServices {
   }
 
   private static void register(String action, String service, Supplier<IBinder> binder) {
-    ExternalBinders.register(new ComponentName(PACKAGE, PACKAGE + "." + service),
+    ExternalBinders.registerLasting(new ComponentName(PACKAGE, PACKAGE + "." + service),
         i -> present && action.equals(i.getAction()) && forPackage(i), i -> binder.get());
   }
 
@@ -69,8 +69,7 @@ public final class HealthServices {
    * client is a static of the app's, which the next test shares, and goes on with the Binder it has.
    */
   public static synchronized void reset() {
-    registered = false;
-    present = false;
+    registered = false;  // `present` stays, for a bind made before the next setup: ExternalBinders keeps it until then
     if (measure != null) measure.close();
     Sensors.onHeartRate(null);
   }
