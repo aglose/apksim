@@ -53,6 +53,29 @@ wait_job() {
   done
 }
 
+# Says on GitHub how signing went, in the environment that release.yml's `notarize` job uses. Without it the environment
+# kept showing the last thing GitHub did there: 0.103.0 was signed here, and its page stayed red over jobs that GitHub had
+# dropped. Only a record: a release does not fail for it.
+deployment=
+record() {
+  local state=$1 text=$2
+  if [[ -z "$deployment" ]]; then
+    deployment=$(printf '{"ref":"%s","environment":"mac-signing","description":"release-local.sh","auto_merge":false,"required_contexts":[]}' "$tag" |
+      gh api "repos/$repo/deployments" --input - --jq .id) || deployment=
+  fi
+  if [[ ! "$deployment" =~ ^[0-9]+$ ]] ||
+     ! gh api "repos/$repo/deployments/$deployment/statuses" -f "state=$state" -f "description=$text" >/dev/null; then
+    say "could not record on GitHub that signing is at \"$state\""
+  fi
+}
+
+# From here until `trap - EXIT`, any way out is a failure of signing. Not before the package is there: one that was built from
+# the tag is signed on GitHub, whose own record it would hide.
+record_signing() {
+  trap 'record failure "Signing on the owner'"'"'s Mac failed"' EXIT
+  record in_progress "Signing on the owner's Mac"
+}
+
 commit=
 tag_commit() {
   # The tag as GitHub has it, and this checkout on it: the scripts and the cask that are used are the tag's.
@@ -92,15 +115,19 @@ draft() {
       rm -rf "$work/dist" "$signed"
       gh run download "$run" -R "$repo" -n promoted-dist -D "$work/dist" ||
         die "run $run has no promoted-dist: a package built from the tag is signed on GitHub (release.yml notarize)"
+      record_signing
       say "signing and notarizing"
       scripts/notarize-release.sh "$version" "$work/dist" --local
       say "checking the signed package"
       scripts/notarize-release.sh "$version" "$work/dist" --verify
       mv "$work/dist" "$signed"
     else
+      record_signing
       say "using the package signed before"
       scripts/notarize-release.sh "$version" "$signed" --verify
     fi
+    trap - EXIT
+    record success "Signed, notarized and checked on the owner's Mac"
     say "making the draft"
     local args=(--generate-notes)
     [[ -z "$notes" ]] || args=(--notes-file "$notes")
