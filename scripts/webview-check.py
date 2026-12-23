@@ -268,10 +268,10 @@ def web(out, port):
         return settled, " ".join(lines[:2])
 
     with servers(out) as (ports, options, asked):
-        log = suite(out, "web", *options, tests=NETWORK_TEST, least=49, skips=0, extras=("-e", "webviewWeb", str(ports["http"])))
+        log = suite(out, "web", *options, tests=NETWORK_TEST, least=50, skips=0, extras=("-e", "webviewWeb", str(ports["http"])))
         said = log.count(". WebView has no files or shouldInterceptRequest")  # of the first test that meets it
         check(f"and that shouldInterceptRequest is not called ({said})", said == 1)
-        for case in ("aTextMayNameTheWeb", "aTextMayNameWhatIsBesideIt", "aScriptMayNameWhatIsBesideIt"):  # each the first to need the web
+        for case in ("aTextMayNameTheWeb", "aTextMayNameWhatIsBesideIt", "aScriptMayNameWhatIsBesideIt", "aTextMayHaveAFileToFetch"):  # each the first to need the web
             log = suite(out, f"web-{case}", *options, tests=f"{NETWORK_TEST}#{case}", least=1, skips=0, extras=("-e", "webviewWeb", str(ports["http"])))
             said = log.count("known gaps: the app called WebViewClient.shouldInterceptRequest. WebView has no files or")
             check(f"and the log says of a client with shouldInterceptRequest that it is not called ({said})", said == (case == "aTextMayNameWhatIsBesideIt"))

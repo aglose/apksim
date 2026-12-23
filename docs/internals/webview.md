@@ -355,15 +355,16 @@ An app has one set of cookies: what it gives `CookieManager` is in its pages' re
 - `postUrl` is a page's form that the app fills in: `nativePost` puts the request among `forms`, by a number no decision has, and the load is the
   one that sends a form again. So a reload asks `onFormResubmission`, going back is `ERR_CACHE_MISS`, and an error is a `POST`'s. One to the
   address of the page there is no reload. An address that is none of the web goes to `loadUrl`, which the framework sees to itself.
-- `loadUrl`'s headers go on the request. As in Chromium they are kept by address (`SimWebView.headers`, the last 100 of the view), so `goBack()` sends them again, and
-  `loadUrl` of the address without any forgets them. WebKit's own `reload` sends them by itself, but its list does not: an entry with headers is loaded, not gone to,
+- `loadUrl`'s headers go on the request. As in Chromium they are kept by address (`SimWebView.headers`, the last 100 of the view), so `goBack()` and a load that is tried again send them, and
+  `loadUrl` of the address without any forgets them, however the app writes it (`written`). By the address asked for: not where a redirect led, nor after `restoreState`. A new window the page opens has none. WebKit's own `reload` sends them by itself, but its list does not: an entry with headers is loaded, not gone to,
   so what was typed there is lost, and the page's own `history.forward()` has nothing. `User-Agent` stays the settings', and NUL, CR or LF is an `IllegalArgumentException`.
 - **They stay on their site.** WebKit sends them along wherever a redirect leads, a sign-in's token too; Chromium drops them on another site. So
   that redirect, once the app has let it go, is refused and its address loaded without them (`leaves:`). It takes the place of the load as any
-  second one does ("One load at a time"), and Java hears of one load. A site is what `_CFHostIsDomainTopLevel` (private, Apple's list of public
+  second one does ("One load at a time"), and Java hears of one load. `thereWith` has the same for the app's `reload()`: a session may have ended since, whose
+  server then redirects to a sign-in elsewhere. For a page's own `location.reload()` WebKit sends none. https and http are one site, as in Chromium. A site is what `_CFHostIsDomainTopLevel` (private, Apple's list of public
   suffixes) leaves of a host's name; without it, the host.
 - A file is known by its response, which is refused. A page's own link to one is asked about first, as any. `<a download>` is no navigation: WebKit
-  makes a `WKDownload` of it, for `blob:` and `data:` too, which is ended as soon as its response says what it is. Nothing is saved: a device leaves that to the app too. The
+  makes a `WKDownload` of it, for `blob:` and `data:` too (`GOES_FILE`: Java opens the web for it first, but does not ask the app), which is ended as soon as its response says what it is. Nothing is saved: a device leaves that to the app too. The
   listener is called once the page is back in its place, so `getUrl` is the page's. The size is the server's `Content-Length`, -1 without. A server's error to `<a download>` is not heard.
   With no listener a line on stderr says so, once for each address.
 
@@ -408,7 +409,7 @@ An app has one set of cookies: what it gives `CookieManager` is in its pages' re
 ## Checks and costs
 `scripts/webview-check.py` (a Mac with somebody logged in; `skipped` elsewhere, so CI does not run it), over
 `WebViewPageTest` (27 tests, only with `-e webview true`), `WebViewInputTest` (44, the same), `WebViewNavigationTest` (25, the same),
-`WebViewNetworkTest` (49, with `-e webviewWeb PORT` and the servers of `scripts/webview-fixture.py`, on this machine) and the
+`WebViewNetworkTest` (50, with `-e webviewWeb PORT` and the servers of `scripts/webview-fixture.py`, on this machine) and the
 test app's screen `apksim://webview`. The lines the stand-in and the pages say: `known-gaps-check.py`.
 
 A page from memory is there at once, so 8 of `WebViewNavigationTest`'s cases need pages that take their time: with

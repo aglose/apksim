@@ -59,7 +59,7 @@ enum {                 // the same numbers in Mac.java
   EV_DOWNLOAD = 25,     // bytes or -1 | url, Content-Disposition, MIME type: a file, which is not loaded
 };
 
-enum { GOES_MAIN = 1, GOES_REDIRECT = 2, GOES_GESTURE = 4, GOES_HISTORY = 8, GOES_NEW_WINDOW = 16 };  // EV_POLICY's, as in Mac.java
+enum { GOES_MAIN = 1, GOES_REDIRECT = 2, GOES_GESTURE = 4, GOES_HISTORY = 8, GOES_NEW_WINDOW = 16, GOES_FILE = 32 };  // EV_POLICY's, as in Mac.java
 
 @interface Ev : NSObject {
  @public
@@ -730,6 +730,7 @@ typedef void (^Answer)(NSString *answer);
   BOOL toItem;                     // it goes to an item of WebKit's list
   NSString *itemPlace;             // which was a move to here in the page: the #place WebKit may name after it is the same one
   long long toldItem;              // the last `item` Java has
+  NSMutableArray<NSNumber *> *formOrder;  // the oldest of `forms` first
   NSMutableDictionary<NSNumber *, NSURLRequest *> *forms;  // what the page last posted, by Java's decision on it, and what the app did (nativePost)
   WKUserScript *place;             // adds its #place, which it was asked for without (nativeLoad)
   NSArray *unsaid;                 // a page that came although the load had been given up: address, `of:`, whether of the app's
@@ -744,6 +745,7 @@ typedef void (^Answer)(NSString *answer);
   BOOL shown, snapshotting, frameOut, timerArmed, forceFrame;
   NSURLResponse *download;     // what the page's next document turned out to be: it is not one
   NSURL *withHeaders;          // the app's load asks for this with headers of its own, which go to no other site
+  NSURL *thereWith;            // the same of the page there: WebKit's reload sends them again, a page's own does not
   NSURL *again;                // where that was led elsewhere without them (`leaves:`): the app has heard of the request
   WKContentRuleList *rules;
   CFAbsoluteTime changedAt;
@@ -819,6 +821,7 @@ typedef void (^Answer)(NSString *answer);
   pageLoads = [NSMapTable weakToStrongObjectsMapTable];
   decisions = [NSMutableDictionary dictionary];
   forms = [NSMutableDictionary dictionary];
+  formOrder = [NSMutableArray array];
   [self applyDensity];
   [self applyLayout];
   if (webOpen) [self openWeb];
@@ -996,7 +999,7 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
   if (main && !mine) drops = 0;
   BOOL again = action.navigationType == WKNavigationTypeReload || action.navigationType == WKNavigationTypeFormSubmitted
       || action.navigationType == WKNavigationTypeFormResubmitted;
-  BOOL inPage = !again && [urlString(url) containsString:@"#"] && [withoutFragment(url) isEqualToString:withoutFragment(main ? self.there : action.targetFrame.request.URL)];
+  BOOL inPage = !again && !redirect && [urlString(url) containsString:@"#"] && [withoutFragment(url) isEqualToString:withoutFragment(main ? self.there : action.targetFrame.request.URL)];
   BOOL script = [scheme isEqualToString:@"javascript"], empty = !main && [scheme isEqualToString:@"about"];
   if (mine && action.navigationType == WKNavigationTypeBackForward && ![action.request.HTTPMethod ?: @"GET" isEqualToString:@"GET"]) {
     refusing(^{ decisionHandler(WKNavigationActionPolicyCancel, preferences); });  // nothing is posted again by going back
@@ -1012,13 +1015,20 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
   BOOL late = main && !redirect && !gesture && starting && coming && coming == newest;
   // <a download> is no navigation to an app: it hears of it in its DownloadListener.
   BOOL file = !late && action.shouldPerformDownload && (ofTheWeb(url) || [scheme isEqualToString:@"blob"] || [scheme isEqualToString:@"data"]);
-  if (file && !barred(url)) {
-    decisionHandler(WKNavigationActionPolicyDownload, preferences);
+  if (late || (action.shouldPerformDownload && !file)) {
+    refusing(^{ decisionHandler(WKNavigationActionPolicyCancel, preferences); });
     return;
   }
-  if (late || action.shouldPerformDownload) {
-    refusing(^{ decisionHandler(WKNavigationActionPolicyCancel, preferences); });
-    if (file) [self blocked:url];
+  if (file) {
+    long long decision = nextCall++;
+    __weak SimWebView *me = self;  // which keeps the block
+    decisions[@(decision)] = ^(BOOL allow) {
+      BOOL bar = allow && barred(url);
+      if (allow && !bar) decisionHandler(WKNavigationActionPolicyDownload, preferences);
+      else refusing(^{ decisionHandler(WKNavigationActionPolicyCancel, preferences); });
+      if (bar) [me blocked:url];
+    };
+    emit(EV_POLICY, ident, decision, GOES_FILE, 0, @[urlString(url), @"GET"]);  // Java opens the web first, where it is closed yet
     return;
   }
   SEL s = NSSelectorFromString(@"_mainFrameNavigation");
@@ -1041,6 +1051,7 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
     if (v) {
       [v over];
       if (navigation) [v->pageLoads setObject:@(decision) forKey:navigation];
+      v->withHeaders = nil;
       [v comes:navigation];
     }
     decisionHandler(WKNavigationActionPolicyAllow, preferences);
@@ -1057,7 +1068,10 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
 
 - (void)posts:(NSURLRequest *)request by:(long long)form {
   forms[@(form)] = request;
-  if (forms.count > 50) [forms removeObjectForKey:[forms.allKeys valueForKeyPath:@"@min.self"]];
+  [formOrder addObject:@(form)];
+  if (formOrder.count <= 50) return;
+  [forms removeObjectForKey:formOrder[0]];
+  [formOrder removeObjectAtIndex:0];
 }
 
 // window.open(), which WebKit asks about here alone. The page gets null for its window.
@@ -1105,10 +1119,10 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
   [self comes:navigation];
 }
 
-// Whether a redirect of the app's load, which Java has allowed, leaves the site that the app gave headers for. WebKit would send them
-// along, a sign-in's token too, and Chromium does not: so the load is given up, and the new address loaded without. To Java it is one load.
+// Whether a redirect of the app's load, which Java has allowed, leaves the site that the app gave headers for. WebKit would send them along, a sign-in's
+// token too, and Chromium does not: so the load is given up, and the new address loaded without. To Java it is one load.
 - (BOOL)leaves:(NSURL *)url {
-  if (!withHeaders || !coming || coming != newest || sameSite(withHeaders, url)) return NO;
+  if (!withHeaders || sameSite(withHeaders, url)) return NO;
   if (held) return YES;  // the app wants another by now
   withHeaders = nil;
   __weak SimWebView *me = self;  // which keeps the blocks
@@ -1402,6 +1416,8 @@ static NSString *methodOf(id load) {
   long long which = [self of:navigation];
   if (navigation == coming || !coming) [self settled];
   thereFromText = ofApp && fromText;
+  thereWith = withHeaders;
+  withHeaders = nil;
   itemPlace = nil;
   if (!old) emit(EV_COMMITTED, ident, ofApp, 0, self.item, @[at]);
   unsaid = old ? @[at, @(which), @(ofApp)] : nil;
@@ -2050,7 +2066,8 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeLoad(JNIEnv *env, jclas
   void (^load)(SimWebView *) = ^(SimWebView *v) {
     v->javaScript = javaScript;
     [v applyAgent:userAgent dark:dark];
-    v->withHeaders = v->again = nil;
+    v->withHeaders = data ? nil : v->thereWith;
+    v->again = nil;
     NSURLRequest *posted = data && form ? v->forms[@(form)] : nil;
     BOOL web = data.length > 4 && !base && strncasecmp(data.bytes, "http", 4) == 0;
     WKBackForwardListItem *to = [v itemOf:item];

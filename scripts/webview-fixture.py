@@ -14,7 +14,7 @@ import base64, hashlib, http.server, json, secrets, socket, ssl, struct, subproc
 from pathlib import Path
 
 DIR = Path(sys.argv[1])
-hits, lock = {}, threading.Lock()
+hits, carried, lock = {}, [], threading.Lock()
 
 
 def certificate(name):
@@ -81,6 +81,8 @@ class Page(http.server.BaseHTTPRequestHandler):
         host = self.headers.get("Host", "").split(":")[0]
         with lock:
             n = hits[host + url.path] = hits.get(host + url.path, 0) + 1
+            if "X-Mine" in self.headers:
+                carried.append(host + url.path)
         log(f"{self.server.name} {host} {self.command} {self.path}")
         try:
             self.get(url.path, dict(urllib.parse.parse_qsl(url.query)), n, body)
@@ -123,6 +125,15 @@ class Page(http.server.BaseHTTPRequestHandler):
             self.close_connection = True
         elif path == "/headers":
             page(json.dumps({k.lower(): v for k, v in self.headers.items()}).replace("<", "&lt;"))
+        elif path == "/carried":  # who has been sent X-Mine since this was last asked
+            with lock:
+                was = " ".join(sorted(set(carried)))
+                carried.clear()
+            page(was or "nobody")
+        elif path == "/session" and "over=1" in self.headers.get("Cookie", ""):
+            self.answer("", 302, Location=q["to"])
+        elif path == "/session":
+            page("in")
         elif path == "/count":
             page(str(n))
         elif path == "/posted-gone":

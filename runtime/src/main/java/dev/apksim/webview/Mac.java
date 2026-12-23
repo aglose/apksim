@@ -39,7 +39,7 @@ public final class Mac {
       EV_PAGE = 16, EV_COPIED = 17, EV_SAME = 18, EV_TAKE_FOCUS = 19, EV_STILL = 20, EV_PLACE = 21, EV_RESOURCE = 22,
       EV_HTTP_ERROR = 23, EV_FAILED_PART = 24, EV_DOWNLOAD = 25;
 
-  static final int GOES_MAIN = 1, GOES_REDIRECT = 2, GOES_GESTURE = 4, GOES_HISTORY = 8, GOES_NEW_WINDOW = 16;
+  static final int GOES_MAIN = 1, GOES_REDIRECT = 2, GOES_GESTURE = 4, GOES_HISTORY = 8, GOES_NEW_WINDOW = 16, GOES_FILE = 32;
 
   /** apksim-test: and apksim-test-hang: load, pages that take their time (webview.m, TestPages). For webview-check.py. */
   static final boolean TEST_PAGES = Boolean.getBoolean("apksim.webview.testPages");

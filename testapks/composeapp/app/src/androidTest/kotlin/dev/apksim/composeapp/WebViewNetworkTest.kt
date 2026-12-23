@@ -1111,7 +1111,19 @@ class WebViewNetworkTest {
     assertEquals("[headers] headers", list(web))
     shows("without", "none") { web.loadUrl(at) }
     shows("reload() after that", "none") { web.reload() }
+    // However the app writes the address.
+    goes("$WEB/") { web.loadUrl(WEB, mapOf("X-Mine" to "1")) }
+    goes("$WEB/") { web.loadUrl(" HTTPS://WEB.apksim.test:443") }
+    load(web, "$WEB/ok")
+    load(web(), "$WEB/carried")
+    goes("$WEB/") { web.goBack() }
+    val asks = web()
+    load(asks, "$WEB/carried")
+    assertEquals("nobody", text(asks))
     shows("other ones", "2") { web.loadUrl(at, mapOf("X-Mine" to "2")) }
+    onMain { web.settings.javaScriptCanOpenWindowsAutomatically = true }
+    load(web, "$WEB/ok")
+    shows("the page's window.open()", "none") { web.evaluateJavascript("window.open('/headers')", null) }
     for (bad in listOf(mapOf("X-Mine" to "1\r\nX-More: 2"), mapOf("X\nMine" to "1"), mapOf("X-Mine" to "\u0000")))
       assertTrue("$bad", runCatching { onMain { web.loadUrl(at, bad) } }.exceptionOrNull() is IllegalArgumentException)
     quiet(100)
@@ -1143,6 +1155,42 @@ class WebViewNetworkTest {
       assertEquals(on, "none", header(web, "x-mine"))
       assertEquals("$heard", emptyList<String>(), heard.filter { it.startsWith("error") })
     }
+    // Every way to a page asks its server again, which by now may send it on to a sign-in elsewhere.
+    val session = "$WEB/session?to=${enc(away)}"
+    val again = listOf<Pair<String, (WebView) -> Unit>>(
+      "reload()" to { it.reload() },
+      "location.reload()" to { it.evaluateJavascript("location.reload()", null) },
+      "both" to { it.reload() },
+      "loadUrl()" to { it.loadUrl(session, mine) },
+      "goBack()" to { it.goBack() })
+    for ((what, act) in again) {
+      load(web, "$WEB/set?cookie=${enc("over=1; Path=/session; Max-Age=0")}")
+      goes(session) { web.loadUrl(session, mine) }
+      assertEquals("in", text(web))
+      if (what == "goBack()") load(web, "$WEB/ok")
+      if (what == "both") goes(session) { web.evaluateJavascript("location.reload()", null) }
+      evaluate(web, "fetch('/set?cookie=' + encodeURIComponent('over=1; Path=/session')).then(() => window.over = 1); 0")
+      waitFor("the cookie") { evaluate(web, "window.over") == "1" }
+      load(web(), "$WEB/carried")
+      goes(away) { act(web) }
+      assertEquals(what, "none", header(web, "x-mine"))
+      assertEquals(away, onMain { web.url })
+      assertEquals("$what: $heard", 1, heard.count { it.startsWith("started") })
+      assertEquals("$what: $heard", emptyList<String>(), heard.filter { it.startsWith("error") })
+      val asks = web()
+      load(asks, "$WEB/carried")
+      // WebKit does not send them for the page's own reload, nor the app's after it.
+      assertEquals(what, if (what == "location.reload()" || what == "both") "nobody" else "web.apksim.test/session", text(asks))
+    }
+    load(web, "$WEB/set?cookie=${enc("over=1; Path=/session; Max-Age=0")}")
+    // To a place in the page there is.
+    load(web, away)
+    onMain { web.loadUrl("$WEB/redirect?to=${enc("$away#place")}", mine) }
+    waitFor("the place") { heard.contains("finished $away#place") }
+    quiet(200)
+    val asks = web()
+    load(asks, "$WEB/carried")
+    assertEquals("web.apksim.test/redirect", text(asks))
     // Given up on the way there, or left for another.
     val slow = "$WEB/redirect?to=${enc("http://127.0.0.1:$port/slow?ms=2000")}"
     heard.clear()
@@ -1180,6 +1228,16 @@ class WebViewNetworkTest {
     assertEquals(there, onMain { web.url })
     assertEquals("here", evaluate(web, "document.querySelector('p').textContent"))
     return heard.filter { !it.startsWith("resource") }.map { it.replace(url, "URL") }
+  }
+
+  /** A text whose link is all it has of the web: webview-check.py also runs it as the first of a launch. */
+  @Test fun aTextMayHaveAFileToFetch() {
+    val web = web()
+    files(web)
+    onMain { web.loadDataWithBaseURL("$WEB/page", "<p>here</p><a id=link href=/file download>a</a>", "text/html", "utf-8", "$WEB/page") }
+    waitFor("the page") { heard.contains("finished $WEB/page") }
+    assertEquals(listOf("file URL attachment; filename=a.csv text/csv 4"), file(web, "$WEB/file") { web.evaluateJavascript("document.getElementById('link').click()", null) })
+    assertEquals(emptyList<String>(), wrong)
   }
 
   @Test fun aFileIsTheAppsToFetch() {

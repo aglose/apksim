@@ -112,6 +112,7 @@ final class SimWebView {
     }
   };
   private String[] sent;     // those of the load on its way, or null
+  private boolean asks;      // it is a load of the app's by address, which has those or none
   private String asked;      // what the app's load asked for, before any redirect, as WebKit writes it
   private long form;         // it is what a server answered to a form: the decision that let the form go; 0: it is not
   private long pageForm;     // the same of the page there
@@ -321,12 +322,24 @@ final class SimWebView {
         if (name != null && !name.isEmpty() && value != null && !name.equalsIgnoreCase("User-Agent")) all.addAll(List.of(name, value));
       });
     }
-    if (all.isEmpty()) headers.remove(to.trim());
-    else headers.put(to.trim(), all.toArray(new String[0]));
+    if (all.isEmpty()) headers.remove(written(to));
+    else headers.put(written(to), all.toArray(new String[0]));
     open(to);
   }
 
   private static final Pattern BAD_HEADER = Pattern.compile("[\\x00\r\n]");
+
+  /** An address about as WebKit writes it (EV_STARTED has its own word), so that one the app writes in two ways is one of `headers`. */
+  private static String written(String url) {
+    java.util.regex.Matcher m = WRITTEN.matcher(url.trim());
+    if (!m.matches()) return url.trim();
+    String scheme = m.group(1).toLowerCase(java.util.Locale.ROOT), host = m.group(2).toLowerCase(java.util.Locale.ROOT);
+    String port = scheme.equals("https") ? ":443" : ":80";
+    if (host.endsWith(port)) host = host.substring(0, host.length() - port.length());
+    return scheme + "://" + host + (m.group(3).startsWith("/") ? "" : "/") + m.group(3);
+  }
+
+  private static final Pattern WRITTEN = Pattern.compile("(?is)(https?)://([^/?#]*)(.*)");
 
   /** With the headers the app last gave for that address. */
   private void open(String to) {
@@ -508,7 +521,8 @@ final class SimWebView {
     this.form = form;
     coming = base == null ? shownUrl : base;
     asked = coming;
-    sent = data != null && base == null && form == 0 ? headers.get(shownUrl) : null;
+    asks = data != null && base == null && form == 0 && !call.equals("window.open");  // that one is the page's doing
+    sent = asks ? headers.get(written(shownUrl)) : null;
     comingAs = 0;
     served = base == null && (web(scheme(shownUrl)) || testPage(scheme(shownUrl)));
     busy();
@@ -581,6 +595,11 @@ final class SimWebView {
   private void policy(long decision, int goes, String to, String method) {
     boolean main = (goes & Mac.GOES_MAIN) != 0, redirect = (goes & Mac.GOES_REDIRECT) != 0, gesture = (goes & Mac.GOES_GESTURE) != 0;
     String scheme = scheme(to);
+    if ((goes & Mac.GOES_FILE) != 0) {  // <a download>, which the app is not asked about
+      if (web(scheme)) openWeb();
+      Mac.nativeDecide(page.id(), decision, !web(scheme) || internet());
+      return;
+    }
     deciding = decision;
     if (loading && !started) {  // the page the app's load is about to replace
       decide(false);
@@ -772,7 +791,8 @@ final class SimWebView {
         comingAs = n[2];
         if (n[2] == 0 && first) {  // not where a redirect led it (webview.m, `leaves:`)
           asked = s[0];
-          if (sent != null) headers.put(asked, sent);  // as WebKit writes it
+          if (sent != null) headers.put(asked, sent);
+          else if (asks) headers.remove(asked);
         }
         busy();
       }
@@ -1527,7 +1547,7 @@ final class SimWebView {
     } else if (to.text != null) {
       PageHistory.Text t = to.text;
       load("loadDataWithBaseURL", t.data(), t.mime(), t.base(), t.history(), t.history(), t.needsWeb(), 0);
-    } else if (to.item != 0 && (here || !headers.containsKey(to.url))) {  // WebKit would go to its item without them
+    } else if (to.item != 0 && (here || !headers.containsKey(written(to.url)))) {  // WebKit would go to its item without them
       load("goBackOrForward", asciiUrl(to.url), null, null, to.url, null, web(scheme(to.url)), 0, to.item);
     } else {
       open(to.url);
