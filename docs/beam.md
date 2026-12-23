@@ -1632,8 +1632,8 @@ the screen size), `wheel X Y AMOUNT` (inject-scroll: apksim's notches over scrcp
 `rotate portrait|landscape|left|right` (auto-rotate off and `user_rotation` set; an app that fixes its orientation, the
 lock screen included, stays as it is, as in a hand), `logcat on|off` (`adb logcat --pid` of the app into the session's
 log). The tab's `device`, `viewport`, `window`, `camera`, `sensor`, `sysfs`, `fold`, `inspect` (in a session without the inspector), `rec`, `keep`,
-`appearance`, `locale`, `fontscale`, `animscale`, `permission`, `audio`, `video`, `rotary`, `ambient`, `detach`, `attach` and
-`handoff` answer `r refused: not on a device session` (`Session.SIMULATOR_ONLY`), and the bridge answers any other
+`appearance`, `locale`, `fontscale`, `animscale`, `permission`, `audio`, `video`, `rotary`, `ambient`, `tile`, `detach`, `attach`
+and `handoff` answer `r refused: not on a device session` (`Session.SIMULATOR_ONLY`), and the bridge answers any other
 command it lacks (`network failures` too) `error: X: not on a device session`. A shell line (`shell ID LINE`) runs as `adb shell` on the device:
 full (as typed) only for a start with `"adb": true` while `allow-adb` is on (the agent starts the bridge with
 `--full-shell`); else limited: the simulated session's rules (`TabShell.refusal`), nothing the device's shell would read

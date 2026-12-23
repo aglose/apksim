@@ -30,6 +30,7 @@ for m in instrument subsystem-audit $(sed -n 's/^import \([a-z]*\)$/\1/p' script
   [[ "$got" == *affected=true* ]] || { echo "FAIL scripts/$m.py, which instrument.py or suitetimes.py loads, does not run affected" >&2; failed=1; }
 done
 want "scripts/share-check.py" "code"
+want "wear-tile-host/build.gradle.kts scripts/build-tile-host.sh" "code"
 want "build.gradle.kts" "code startup arm64 cpu"
 # The release images: how they are made, not a script more in them (docker/scripts.list), which is no document either.
 want "docker/Dockerfile" "code arm64 cpu image"

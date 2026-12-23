@@ -1,0 +1,118 @@
+#!/bin/bash
+# The Wear fixture's tiles, drawn by the tile host (docs/internals/wear-tiles.md), against the local runtime or a Linux image.
+# wear-tile-check.sh APK OUTPUT [IMAGE]   Needs scripts/build-tile-host.sh first, or WEAR_TILE_HOST=FILE.
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+out="$(mkdir -p "$2" && cd "$2" && pwd)"
+port="${WEAR_PORT:-7549}"
+cp "$1" "$out/wear.apk"
+echo "not an APK" >"$out/tile-host.apk"  # the good one comes later
+good="${WEAR_TILE_HOST:-$root/work/runtime/wear-tile-host.apk}"
+[[ -f "$good" ]] || { echo "wear-tile-check: no tile host at $good" >&2; exit 1; }
+args=(--headless --device watch --no-activity --control "$port")
+drive() { APKSIM_DRIVE_TRIES=900 python3 "$root/scripts/drive.py" "$port" "$@"; }
+if [[ -n "${3:-}" ]]; then
+  name=apksim-wear-tile-$$
+  platform="linux/$(docker image inspect -f '{{.Architecture}}' "$3")"
+  docker run -d --name "$name" --platform "$platform" -p "127.0.0.1:$port:$port" -v "$out:/work" "$3" \
+    "${args[@]}" --control-bind 0.0.0.0 --jvm -Dapksim.tileHost=/work/tile-host.apk wear.apk >/dev/null
+  trap 'docker logs "$name" >"$out/runtime.log" 2>&1 || true; docker rm -f "$name" >/dev/null || true' EXIT
+  shots=/work
+else
+  "${APKSIM:-$root/apksim}" "${args[@]}" --jvm "-Dapksim.tileHost=$out/tile-host.apk" "$out/wear.apk" >"$out/runtime.log" 2>&1 &
+  pid=$!
+  trap 'if kill -0 "$pid" 2>/dev/null; then kill "$pid" || true; fi' EXIT
+  shots=$out
+fi
+# Docker's port proxy accepts before the app listens, so wait for an answer rather than a connection.
+answered=
+for _ in $(seq 1 480); do
+  if APKSIM_DRIVE_TRIES=1 python3 "$root/scripts/drive.py" "$port" ping 2>/dev/null | grep -q pong; then answered=1; break; fi
+  sleep 0.25
+done
+[[ -n "$answered" ]] || { echo "Wear app never answered on the control channel" >&2; exit 1; }
+
+# expect WHAT TEXT CMD...: the commands' answers, which must hold TEXT.
+expect() {
+  local what=$1 text=$2 got
+  shift 2
+  got="$(drive "$@" | tee -a "$out/control.log")"
+  grep -Fq -- "$text" <<<"$got" || { printf 'wear-tile-check: %s: no "%s" in\n%s\n' "$what" "$text" "$got" >&2; exit 1; }
+}
+# shown TEXT: waits for it on the screen, and for the screen to be still.
+shown() {
+  local got
+  got="$(drive "wait until textContains=$1 present 15000" 'settle 10000 300' | tee -a "$out/control.log")"
+  grep -q '^wait until .* -> ok ' <<<"$got" || { printf 'wear-tile-check: no "%s" on the screen\n%s\n' "$1" "$got" >&2; drive tile nodes >&2; exit 1; }
+}
+
+rm -f "$out/control.log"
+expect 'the tiles in the manifest' 'dev.apksim.wearapp/.CounterTile "Counter"' 'tile list'
+expect 'before any tile' 'no tile' tile
+expect 'a tile the app lacks' 'error: no tile NoSuchTile' 'tile show NoSuchTile'
+# A tile host that does not work: the app's run goes on, and says why.
+expect 'a broken tile host' '-> ok' 'tile show CounterTile'
+shown 'Tile error: the tile host does not work'
+expect 'its status' '.CounterTile error: the tile host does not work' tile
+cp "$good" "$out/tile-host.new" && mv -f "$out/tile-host.new" "$out/tile-host.apk"
+expect 'a tile by its simple name' 'ok dev.apksim.wearapp/.CounterTile' 'tile show CounterTile'
+shown 'Count 0 on round'
+# Drawn once, with the add and enter events before the first request.
+expect 'the tile' 'shown requests=1 renders=1' tile
+expect 'the events' 'Events ae' nodes
+expect 'a text bound to the state' 'Live 0' nodes
+expect 'a screenshot' '-> ok' "shot $shots/tile.png"
+# A LoadAction: a new request that carries the state the button was given.
+expect 'Add' '-> tapped' 'tap-text Add'
+shown 'Count 1 on round'
+expect 'a text bound to the state' 'Live 1' nodes
+expect 'Add again' '-> tapped' 'tap-text Add'
+shown 'Count 2 on round'
+expect 'the click' 'Click Add' nodes
+expect 'two more requests' 'shown requests=3 renders=3' tile
+expect 'a refresh' '-> ok' 'tile refresh' 'settle 10000 300'
+expect 'a refresh keeps the state' 'Count 2 on round' nodes
+# The click belongs to the request it made: an app that acts on it would do so again on every refresh.
+shown 'Click none'
+# A LaunchAction: the app's activity above the tile, which is left and entered again on Back.
+expect 'Open' '-> tapped' 'tap-text Open'
+shown 'Round row 0'
+expect 'the activity it opened' 'dev.apksim.wearapp.ModernActivity' activity
+drive back >/dev/null
+shown 'Count 2 on round'
+expect 'after Back' '-> ok' 'tile refresh' 'settle 10000 300'
+expect 'left and entered' 'Events aele' nodes
+# Back, answered once queued, is for the activity that is on top: the tile shown after it stays.
+expect 'Open again' '-> tapped' 'tap-text Open'
+shown 'Round row 0'
+expect 'Back, then the tile' 'CounterTile shown' back 'tile show CounterTile' 'wait 500' 'settle 10000 300' tile
+# A timeline's second entry is drawn when the first one ends, while a request is out that the service never answers: the
+# wait for that one still ends, and says so on the screen and to the caller.
+expect 'a failing tile' '-> ok' 'tile show BrokenTile'
+shown Sooner
+expect 'a request that fails' 'BrokenTile loading' 'tile refresh' tile
+shown Later
+expect 'still waiting' 'BrokenTile loading' tile
+shown 'Tile error: no answer to the tile request'
+expect 'its status' '.BrokenTile error: no answer to the tile request' tile
+# A text the watch counts by itself, from one answer. No settle: it never is still.
+expect 'a clock' '-> ok' 'tile show .ClockTile'
+expect 'its third second' '-> ok ' 'wait until textContains=Seconds 3 present 15000'
+expect 'one request' 'shown requests=1 renders=1' tile
+# A layout that cannot be drawn is a failure, not a blank tile.
+expect 'a tile too deep' '-> ok' 'tile show .DeepTile'
+shown 'Tile error: '
+expect 'its status' '.DeepTile error: ' tile
+# The first tile was left, not removed: the user still has it.
+expect 'back to the first' '-> ok' 'tile show .CounterTile'
+shown 'Events aelelelele'
+expect 'closing the tile' 'tile -> no tile' back 'wait 500' tile
+expect 'and again' '-> ok' 'tile show .CounterTile'
+shown 'Events aelelelelele'
+expect 'taking it away' 'tile -> no tile' 'tile remove' 'wait 500' tile
+expect 'a new one' '-> ok' 'tile show .CounterTile'
+shown 'Events aelelelelelelrae'
+drive quit >/dev/null
+# The green bar is a drawable of the app's, named by the tile and drawn by the host; the buttons are round.
+python3 "$root/scripts/wear-tile-pixels.py" "$out/tile.png"
+echo "The fixture's tiles drew, counted, opened an activity and came back; a failing one said so"

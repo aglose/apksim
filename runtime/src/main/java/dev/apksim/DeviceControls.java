@@ -719,6 +719,15 @@ final class DeviceControls {
         });
         return told[0] ? "ok" : "ok (no activity has ambient mode enabled)";
       }
+      case "tile" -> {
+        // tile [status | list | show COMPONENT | refresh | remove]: a Wear OS tile of the app's, drawn as a watch draws it (WearTiles).
+        return WearTiles.command(app, intent -> {
+          if (hiddenBy != null) show();
+          ActivityController<? extends Activity> top = stack.peek();
+          if (top != null) top.get().startActivity(intent);
+          else app.startActivity(intent);
+        }, a);
+      }
       case "sensor" -> {
         // sensor [list|accel X Y Z|gyro X Y Z|tilt P R|shake|light LUX|proximity near|far|steps N|heart-rate BPM|NAME off|on]: Sensors.
         // Events are posted to each listener's own looper, so a listener's exception is that looper's, not this command's.

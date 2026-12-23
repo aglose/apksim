@@ -1353,6 +1353,7 @@ public class Host {
 
   private static boolean startsActivity(String[] a) {
     return a[0].equals("open") || a.length > 1 && (a[0].equals("system") && a[1].equals("deliver")
+        || a[0].equals("tile") && a[1].equals("show")
         || a[0].equals("notifications") && (a[1].equals("open") || a[1].equals("action")));
   }
 

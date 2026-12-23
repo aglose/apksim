@@ -1,0 +1,326 @@
+package dev.apksim;
+
+import android.app.Activity;
+import android.app.Application;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.ContextWrapper;
+import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.content.pm.ServiceInfo;
+import android.content.res.ApkAssets;
+import android.content.res.AssetManager;
+import android.content.res.Configuration;
+import android.content.res.Resources;
+import android.graphics.Color;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.TextView;
+import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+import org.robolectric.Shadows;
+
+/**
+ * Wear OS tiles: the `tile` control command. On a watch the system UI, another app, binds an app's {@code TileService},
+ * asks it for a layout and draws that; the app has no renderer. Here that part is the tile host (wear-tile-host/), an APK
+ * of ours in a class loader that sees nothing of the app, so the two exchange parcels as two processes do and an app
+ * shrunk by R8, or built with another version of the tiles library, works like any other.
+ *
+ * <p>The tile is shown in an activity of this class, on the app's stack: input, screenshots, `nodes` and `settle` treat it
+ * as they do any screen, an activity the tile opens goes above it, and Back returns. Nothing here is loaded before the
+ * command is used. docs/internals/wear-tiles.md.
+ */
+final class WearTiles {
+  private static final String ACTION = "androidx.wear.tiles.action.BIND_TILE_PROVIDER";
+  private static final String TILE = "dev.apksim.tile";
+  /** The tile host's APK: read by DexLoading too, as one of the system's files. */
+  private static final String HOST_APK = "apksim.tileHost";
+
+  private static ClassLoader hostLoader;
+  private static AssetManager hostAssets;
+  /** The ids of the tiles the user "has": the first `tile show` of one adds it, `tile remove` takes it away. */
+  private static final Map<ComponentName, Integer> ADDED = new HashMap<>();
+  private static int nextId = 1;
+  /** The tile shown, or null. */
+  private static TileActivity current;
+
+  private WearTiles() {}
+
+  static String command(Application app, Consumer<Intent> start, String[] a) {
+    String sub = a.length > 1 ? a[1] : "status";
+    switch (sub) {
+      case "list" -> {
+        List<ServiceInfo> tiles = tiles(app);
+        if (tiles.isEmpty()) return "tiles: none (no service with an intent filter for " + ACTION + ")";
+        StringBuilder b = new StringBuilder("tiles:");
+        for (ServiceInfo s : tiles) {
+          b.append(b.length() == 6 ? " " : "; ").append(name(s).flattenToShortString())
+              .append(" \"").append(s.loadLabel(app.getPackageManager())).append('"');
+        }
+        return b.toString();
+      }
+      case "show" -> {
+        if (a.length != 3) return "usage: tile show COMPONENT";
+        ComponentName tile;
+        try {
+          tile = find(app, a[2]);
+        } catch (IllegalArgumentException e) {
+          return "error: " + e.getMessage();
+        }
+        Path host = hostApk();
+        if (!Files.isRegularFile(host)) {
+          return "error: no tile host at " + host + ": tiles need a source checkout of apksim, where scripts/build-tile-host.sh builds it";
+        }
+        start.accept(intent(app, tile));
+        return "ok " + tile.flattenToShortString();
+      }
+      case "refresh" -> {
+        if (current == null) return "error: no tile is shown (tile show COMPONENT)";
+        if (current.error != null) return "error: " + current.error;
+        current.host("refresh");
+        return "ok";
+      }
+      case "remove" -> {
+        if (current == null) return "error: no tile is shown (tile show COMPONENT)";
+        current.takeAway();
+        return "ok";
+      }
+      case "status" -> {
+        return current == null ? "no tile" : current.tile.flattenToShortString() + " " + current.status();
+      }
+      default -> {
+        return "usage: tile [status | list | show COMPONENT | refresh | remove]";
+      }
+    }
+  }
+
+  private static List<ServiceInfo> tiles(Application app) {
+    List<ServiceInfo> out = new ArrayList<>();
+    for (ResolveInfo r : app.getPackageManager().queryIntentServices(
+        new Intent(ACTION).setPackage(app.getPackageName()), PackageManager.GET_META_DATA)) {
+      out.add(r.serviceInfo);
+    }
+    return out;
+  }
+
+  private static ComponentName name(ServiceInfo s) {
+    return new ComponentName(s.packageName, s.name);
+  }
+
+  /** COMPONENT as --activity takes one: PKG/.Tile, .Tile, a full class name, or a simple name only one tile has. */
+  private static ComponentName find(Application app, String asked) {
+    String pkg = app.getPackageName();
+    String wanted = asked.startsWith(pkg + "/") ? asked.substring(pkg.length() + 1) : asked;
+    if (wanted.startsWith(".")) wanted = pkg + wanted;
+    List<ComponentName> simple = new ArrayList<>();
+    StringBuilder all = new StringBuilder();
+    for (ServiceInfo s : tiles(app)) {
+      if (s.name.equals(wanted)) return name(s);
+      if (s.name.endsWith("." + wanted)) simple.add(name(s));
+      all.append(all.length() == 0 ? "" : ", ").append(name(s).flattenToShortString());
+    }
+    if (simple.size() == 1) return simple.get(0);
+    throw new IllegalArgumentException(simple.size() > 1 ? asked + " could be any of " + simple
+        : "no tile " + asked + (all.length() == 0 ? " (the app has none)" : "; the app has " + all));
+  }
+
+  private static Intent intent(Application app, ComponentName tile) {
+    ActivityInfo info = new ActivityInfo();
+    info.applicationInfo = app.getApplicationInfo();
+    info.packageName = app.getPackageName();
+    info.name = TileActivity.class.getName();
+    info.theme = android.R.style.Theme_Black_NoTitleBar;
+    info.launchMode = ActivityInfo.LAUNCH_SINGLE_TASK;
+    // Without it the window is a software one, which does not clip to outlines: every rounded button came out square.
+    info.flags = ActivityInfo.FLAG_HARDWARE_ACCELERATED;
+    Shadows.shadowOf(app.getPackageManager()).addOrUpdateActivity(info);
+    return new Intent().setClassName(info.packageName, info.name).putExtra(TILE, tile).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+  }
+
+  private static Path hostApk() {
+    String set = System.getProperty(HOST_APK);
+    Path apk = set != null ? Storage.absolute(set)
+        : Path.of(System.getProperty("apksim.runtime"), "wear-tile-host.apk");
+    System.setProperty(HOST_APK, apk.toString());
+    return apk;
+  }
+
+  private static View makeTile(Activity activity, ComponentName tile, int id) throws ReflectiveOperationException, IOException {
+    String apk = hostApk().toString();
+    if (hostLoader == null) {
+      hostAssets = new AssetManager.Builder().addApkAssets(ApkAssets.loadFromPath(apk)).build();
+      hostLoader = new dalvik.system.PathClassLoader(apk, SystemLoader.get());
+    }
+    Resources app = activity.getResources();
+    Context renderer = new HostContext(activity, new Resources(hostAssets, app.getDisplayMetrics(), app.getConfiguration()));
+    Consumer<String> failed = why -> System.err.println("[apksim] tile " + tile.flattenToShortString() + ": " + why);
+    return (View) hostLoader.loadClass("dev.apksim.tilehost.TileView")
+        .getConstructor(Context.class, Context.class, ComponentName.class, int.class, Consumer.class)
+        .newInstance(activity, renderer, tile, id, failed);
+  }
+
+  /** The activity's context with the tile host's resources and classes, which protolayout's renderer looks up by id. */
+  private static final class HostContext extends ContextWrapper {
+    private final Resources resources;
+    private final Resources.Theme theme;
+
+    HostContext(Context base, Resources resources) {
+      super(base);
+      this.resources = resources;
+      theme = resources.newTheme();
+      theme.applyStyle(android.R.style.Theme_DeviceDefault, true);
+    }
+
+    @Override
+    public Resources getResources() {
+      return resources;
+    }
+
+    @Override
+    public AssetManager getAssets() {
+      return resources.getAssets();
+    }
+
+    @Override
+    public Resources.Theme getTheme() {
+      return theme;
+    }
+
+    @Override
+    public ClassLoader getClassLoader() {
+      return hostLoader;
+    }
+  }
+
+  /** The screen a tile is on. Made by Host's stack from {@link #intent}. */
+  public static final class TileActivity extends Activity {
+    private ComponentName tile;
+    private View view;
+    private boolean resumed;
+    /** Why the tile host could not be used, or null. What goes wrong with a tile is the tile host's own to say. */
+    private String error;
+
+    @Override
+    protected void onCreate(Bundle state) {
+      super.onCreate(state);
+      show();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+      super.onNewIntent(intent);
+      setIntent(intent);
+      close();
+      show();
+    }
+
+    @Override
+    protected void onResume() {
+      super.onResume();
+      resumed = true;
+      host("enter");
+    }
+
+    @Override
+    protected void onPause() {
+      resumed = false;
+      host("leave");
+      super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+      close();
+      if (current == this) current = null;
+      super.onDestroy();
+    }
+
+    private void show() {
+      current = this;
+      error = null;
+      tile = getIntent().getParcelableExtra(TILE, ComponentName.class);
+      boolean first = !ADDED.containsKey(tile);
+      try {
+        view = makeTile(this, tile, first ? nextId : ADDED.get(tile));
+      } catch (ReflectiveOperationException | IOException | RuntimeException | LinkageError e) {
+        broken(e instanceof InvocationTargetException && e.getCause() != null ? e.getCause() : e);
+        return;
+      }
+      setContentView(view);
+      host(first ? "add" : "bind");
+      if (view == null) return;
+      if (first) ADDED.put(tile, nextId++);
+      if (resumed) host("enter");
+    }
+
+    /**
+     * The tile host does not work: a file cut short, or one built for another version of apksim. The app has no part in it,
+     * so its run goes on and the reason is on the screen. The next `tile show` loads the file again.
+     */
+    private void broken(Throwable why) {
+      error = ("the tile host does not work, build it again with scripts/build-tile-host.sh: " + why).replaceAll("\\R", " ");
+      System.err.println("[apksim] tile " + tile.flattenToShortString() + ": " + error);
+      why.printStackTrace();
+      View old = view;
+      view = null;
+      hostLoader = null;
+      hostAssets = null;
+      TextView message = new TextView(this);
+      message.setText("Tile error: " + error);
+      message.setTextColor(Color.WHITE);
+      message.setTextSize(10);
+      message.setGravity(Gravity.CENTER);
+      int inset = getResources().getDisplayMetrics().widthPixels / 7;
+      message.setPadding(inset, inset, inset, inset);
+      setContentView(message);
+      if (old == null) return;
+      try {
+        old.getClass().getMethod("close").invoke(old);  // unbinds the service, if it can
+      } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+        // It is the one that does not work.
+      }
+    }
+
+    private String status() {
+      Object status = error == null ? host("status") : null;
+      return error != null ? "error: " + error : String.valueOf(status);
+    }
+
+    private void close() {
+      host("close");
+      view = null;
+    }
+
+    /** What the user does to a tile they no longer want: the app hears of it, and a later `tile show` adds a new one. */
+    private void takeAway() {
+      host("remove");
+      view = null;
+      ADDED.remove(tile);
+      current = null;
+      finish();
+    }
+
+    /** Calls a method of the tile host's TileView, if there is one: null after it failed. */
+    private Object host(String method) {
+      if (view == null) return null;
+      try {
+        return view.getClass().getMethod(method).invoke(view);
+      } catch (InvocationTargetException e) {
+        broken(e.getCause());
+      } catch (ReflectiveOperationException | LinkageError e) {
+        broken(e);
+      }
+      return null;
+    }
+  }
+}
