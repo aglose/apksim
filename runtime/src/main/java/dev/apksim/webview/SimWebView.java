@@ -4,6 +4,8 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.TypedValue;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -451,7 +453,7 @@ final class SimWebView {
     switch (type) {
       case Mac.EV_STATE -> {
         progress((int) n[2]);
-        if (!s[0].isEmpty()) title(s[0]);
+        if (started && !s[0].isEmpty()) title(s[0]);  // before that it is the page's that was there
       }
       case Mac.EV_STARTED -> {
         loading = undrawn = started = true;
@@ -488,7 +490,7 @@ final class SimWebView {
       case Mac.EV_ERROR -> {
         if (s[1].equals("NSURLErrorDomain") && n[2] == -999) {  // cancelled, by the page: window.stop(), or gone elsewhere
           if (!loading || !started) return;
-          loading = undrawn = false;
+          loading = false;  // the picture of what it has comes next (webview.m)
           if (client != null) client.onPageFinished(webView, s[0]);
         } else {
           loading = undrawn = false;
@@ -572,7 +574,9 @@ final class SimWebView {
       if (!loading) undrawn = false;
       webView.invalidate();
       busy();
-      webView.postDelayed(() -> {  // a page that has been still for a second needs one: 6 MB for a phone's screen
+      // A page that has been still for a second needs one: 6 MB for a phone's screen. Not View.postDelayed, which keeps
+      // what a view in no window is given until it is in one.
+      new Handler(Looper.getMainLooper()).postDelayed(() -> {
         synchronized (this) {
           if (pictures != now || back == null) return;
           back.recycle();

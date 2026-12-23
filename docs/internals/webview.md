@@ -18,9 +18,9 @@ Back, downloads, cookies and message ports are missing without a word ("Not done
 - `SimWebView`: the `WebViewProvider`, `ViewDelegate` and `ScrollDelegate` of one WebView, a `java.lang.reflect.Proxy` that
   looks for a method of its own by name, then for the framework's `PrivateAccess.super_NAME`, and else answers a default. A
   call in `NOT_YET` is said once on stderr (`[apksim] webview: WebView.X does nothing yet`).
-- `Mac`: loads `libwebview.dylib`, starts two threads: `apksim-webview` (takes what WebKit reported and posts it to the
-  app's main thread) and `apksim-webview-bridge` (calls the app's `@JavascriptInterface` methods, on a HandlerThread
-  of its own, as on a device: without a Looper a method that shows a Toast threw). What `addJavascriptInterface` and
+- `Mac`: loads `libwebview.dylib` and starts `apksim-webview`, the thread that takes what WebKit reported and posts it to
+  the app's main thread. The first call of an app's `@JavascriptInterface` method starts `apksim-webview-bridge`, a
+  HandlerThread these methods run on, as on a device: without a Looper a method that shows a Toast threw. What `addJavascriptInterface` and
   `removeJavascriptInterface` do is for the next page loaded (`JsBridge.loaded`).
 - `native/webview.m`: the WKWebViews, on the AppKit main thread. Java queues blocks there and never waits for one; WebKit's
   reports go into a queue. Neither main thread waits for the other.
@@ -138,11 +138,11 @@ device's.
 
 ## Checks and costs
 `scripts/webview-check.py` (a Mac with somebody logged in; `skipped` elsewhere, so CI does not run it), over
-`WebViewPageTest` (22 tests, only with `-e webview true`) and the test app's screen `apksim://webview`. The lines the
+`WebViewPageTest` (23 tests, only with `-e webview true`) and the test app's screen `apksim://webview`. The lines the
 stand-in and the pages say: `known-gaps-check.py`.
 
 Measured on one Mac (macOS 26.1, 2026-12-22), 822x1782:
-- A page adds 17 to 19 MB to the app's process at rest, beside another screen of the test app (91 to 95 MB; six launches,
+- A page adds 17 to 21 MB to the app's process at rest, beside another screen of the test app (91 to 95 MB; six launches,
   three of them warm; the roadmap's budget is 40). 5 MB of that is the picture; a second one, for a page that changes, goes after a second. WebKit's own processes
   hold about 32 MB more (page 16, GPU 11, network 5) and end with the app.
 - `noSharingServices`: WebKit's first page asks AppKit for the Mac's sharing services, and AppKit draws their icons. In about

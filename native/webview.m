@@ -493,6 +493,7 @@ static void evaluate(WKWebView *web, NSString *script, WKContentWorld *world, vo
     v->newest = nil;  // what WebKit still says of the load is of no load the app waits for
     emit(EV_STOPPED, v->ident, token, 0, 0, @[urlString(v->web.URL)]);
     [v->web stopLoading];
+    [v measure];
     v->forceFrame = YES;
     [v changed];
   }];
@@ -547,6 +548,7 @@ static void evaluate(WKWebView *web, NSString *script, WKContentWorld *world, vo
   NSString *url = urlString(w.URL);
   // WebKit's title property follows the document's a moment later: asked for, so that the app hears the title first.
   [self facts:^(NSString *title, long long cw, long long ch) {
+    if ([self superseded:navigation]) return;  // stopped or replaced while the page answered: `stop` has told the app
     self->contentWidth = cw;
     self->contentHeight = ch;
     emit(EV_FINISHED, self->ident, cw, ch, 0, @[url, title]);
@@ -559,6 +561,9 @@ static void evaluate(WKWebView *web, NSString *script, WKContentWorld *world, vo
   NSURL *failing = error.userInfo[NSURLErrorFailingURLErrorKey];
   NSString *url = [failing isKindOfClass:[NSURL class]] ? urlString(failing) : urlString(web.URL);
   emit(EV_ERROR, ident, error.code, 0, 0, @[url, error.domain ?: @"", error.localizedDescription ?: @""]);
+  if (error.code != NSURLErrorCancelled) return;
+  forceFrame = YES;  // the page stays, as far as it came: Java waits for its picture
+  [self changed];
 }
 
 - (void)webView:(WKWebView *)w didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {

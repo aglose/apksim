@@ -61,6 +61,7 @@ class WebViewPageTest {
   private val heard = CopyOnWriteArrayList<String>()
   private val offMain = CopyOnWriteArrayList<String>()
   @Volatile private var override: (String) -> Boolean = { false }
+  @Volatile private var progressed: (WebView, Int) -> Unit = { _, _ -> }
 
   @get:Rule val timeout: Timeout = Timeout.seconds(120)
 
@@ -102,7 +103,10 @@ class WebViewPageTest {
     }
     web.webChromeClient = object : WebChromeClient() {
       override fun onReceivedTitle(view: WebView, title: String?) = hear("title $title")
-      override fun onProgressChanged(view: WebView, progress: Int) = hear("progress $progress")
+      override fun onProgressChanged(view: WebView, progress: Int) {
+        hear("progress $progress")
+        progressed(view, progress)
+      }
     }
     web
   }
@@ -135,7 +139,8 @@ class WebViewPageTest {
 
   /** What the control command `settle`, which a test run has not, waits for in a page: apksim's own, so read from there. */
   private fun settled(after: String) {
-    val waitsFor = runCatching { Class.forName("dev.apksim.Host", false, WebView::class.java.classLoader).getField("drawingElsewhere") }.getOrNull() ?: return
+    val host = runCatching { Class.forName("dev.apksim.Host", false, WebView::class.java.classLoader) }.getOrNull() ?: return
+    val waitsFor = host.getField("drawingElsewhere")
     waitFor("nothing to be drawn after $after") { waitsFor.get(null) == null }
   }
 
@@ -244,6 +249,19 @@ class WebViewPageTest {
     }
   }
 
+  /** As an app does that takes a full progress bar for the end: the page is just telling of its own. */
+  @Test fun aPageStoppedAsItEndsFinishesOnce() {
+    val web = web()
+    for (at in listOf(10, 50, 100)) repeat(5) { i ->
+      progressed = { view, progress -> if (progress >= at) view.stopLoading() }
+      heard.clear()
+      onMain { web.loadDataWithBaseURL(BASE, "<title>$i</title><p>x</p>", "text/html", "utf-8", null) }
+      waitFor("the end at $at %") { heard.any { it.startsWith("finished") } }
+      Thread.sleep(100)
+      assertEquals("stopped at $at %: $heard", 1, heard.count { it.startsWith("finished") })
+    }
+  }
+
   @Test fun theAddressAndTitleAreTheLastPages() {
     val web = web()
     onMain { web.loadDataWithBaseURL(BASE, "<title>First</title>", "text/html", "utf-8", "https://example.invalid/history") }
@@ -255,6 +273,8 @@ class WebViewPageTest {
     load(web, "<title>Second</title>")
     onMain { web.loadUrl("https://other.invalid/") }
     waitFor("the error") { heard.contains("finished https://other.invalid/") }
+    evaluate(web, "document.title = 'Third'")  // the page is still there, where a device shows its own error page
+    Thread.sleep(300)
     assertEquals("not the title of the page before", "https://other.invalid/ other.invalid/", onMain { "${web.url} ${web.title}" })
   }
 
@@ -441,6 +461,10 @@ class WebViewPageTest {
       web.layout(0, 0, 300, 200)
     }
     waitFor("its picture") { near(pixel(web, { it / 2 }, { it / 2 }), Color.BLUE) }
+    // What such a view is given to run later it keeps for the window it may never come to: nothing may pile up there.
+    val waiting = runCatching { View::class.java.getDeclaredField("mRunQueue").apply { isAccessible = true } }.getOrNull() ?: return
+    val queue = onMain { waiting.get(web) } ?: return
+    assertEquals("left for a window", 0, queue.javaClass.getDeclaredField("mCount").apply { isAccessible = true }.getInt(queue))
   }
 
   /** The view asks the page for its height, and the page asks the view: neither may grow with the other. */
