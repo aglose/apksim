@@ -10,6 +10,7 @@ import android.util.Log
 import android.view.Choreographer
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -74,6 +75,63 @@ class FrameOrderActivity : ComponentActivity() {
       addView(Button(context).apply { text = "Draw"; setOnClickListener { draw(probe) } })
       addView(Button(context).apply { text = "Animate"; setOnClickListener { animate(probe, byMessage = false) } })
       addView(Button(context).apply { text = "Step"; setOnClickListener { animate(probe, byMessage = true) } })
+      if (move == null && android.os.Build.VERSION.SDK_INT >= 29) {
+        addView(Button(context).apply {
+          text = "Commit"
+          setOnClickListener {
+            start()
+            probe.viewTreeObserver.registerFrameCommitCallback {
+              check(Looper.myLooper() == Looper.getMainLooper())
+              event("commit")
+              probe.viewTreeObserver.registerFrameCommitCallback { event("next") }
+              probe.invalidate()
+            }
+            probe.invalidate()
+          }
+        })
+        addView(Button(context).apply {
+          text = "Late"
+          setOnClickListener {
+            start()
+            Choreographer.getInstance().postFrameCallback {
+              probe.invalidate()
+              // The traversal has already recorded the first draw when this message runs.
+              probe.post {
+                event("message")
+                probe.viewTreeObserver.registerFrameCommitCallback { event("commit") }
+                probe.invalidate()
+              }
+            }
+          }
+        })
+        addView(Button(context).apply {
+          text = "OnDraw"
+          setOnClickListener {
+            start(showAfter = 1000)
+            // Wait past the tap ripple so only the two explicit draws run before `order` is read.
+            probe.postDelayed({
+              var registered = false
+              val listener = object : ViewTreeObserver.OnDrawListener {
+                override fun onDraw() {
+                  if (registered) return
+                  registered = true
+                  event("ondraw")
+                  probe.viewTreeObserver.registerFrameCommitCallback {
+                    check(Looper.myLooper() == Looper.getMainLooper())
+                    event("commit")
+                  }
+                  probe.postDelayed({ probe.invalidate() }, 100)
+                }
+              }
+              probe.viewTreeObserver.addOnDrawListener(listener)
+              probe.postDelayed({
+                if (probe.viewTreeObserver.isAlive) probe.viewTreeObserver.removeOnDrawListener(listener)
+              }, 450)
+              probe.invalidate()
+            }, 500)
+          }
+        })
+      }
       addView(field, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 200))
       addView(probe, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 100))
       if (layer != null) addView(layer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 100))
