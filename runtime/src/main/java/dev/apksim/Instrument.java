@@ -436,7 +436,7 @@ final class Instrument {
   }
 
   /** Whether JUnit would report this test ignored without running anything: @Ignore on its method or its class. */
-  private static boolean isIgnored(Description d) {
+  static boolean isIgnored(Description d) {
     if (d.getAnnotation(org.junit.Ignore.class) != null) return true;
     Class<?> c = d.getTestClass();
     return c != null && c.isAnnotationPresent(org.junit.Ignore.class);

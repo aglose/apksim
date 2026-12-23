@@ -1,10 +1,15 @@
 package dev.apksim.composeapp
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.services.storage.TestStorage
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.BeforeClass
+import org.junit.ClassRule
 import org.junit.Test
+import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 
 /**
@@ -65,5 +70,47 @@ class RunnerListenersTest {
     val run = androidx.test.platform.app.InstrumentationRegistry.getArguments()
     val expected = run.keySet().associateWith { run.get(it).toString() }
     assertEquals(expected, TestStorage().inputArgs)
+  }
+}
+
+/**
+ * A class's own fixtures get the arguments its tests do, the ones HarnessRunner.onCreate passed on, in the first class
+ * of a run too (issue 1311). CI runs it by itself, as in a whole suite an earlier class has set them up.
+ */
+@RunWith(AndroidJUnit4::class)
+class ClassFixtureArgumentsTest {
+  @Test
+  fun theClassesFixturesHadTheTestsArguments() {
+    val listeners = listener()
+    assertTrue("listener argument: $listeners", listeners?.contains(RecordingListener::class.java.name) == true)
+    assertEquals("the @ClassRule's", listeners, ruled)
+    assertEquals("@BeforeClass's", listeners, before)
+  }
+
+  companion object {
+    private var ruled: String? = null
+    private var before: String? = null
+
+    private fun listener() = InstrumentationRegistry.getArguments().getString("listener")
+
+    @JvmField
+    @ClassRule
+    val rule = object : ExternalResource() {
+      override fun before() {
+        ruled = listener()
+      }
+
+      override fun after() = assertEquals("at the @ClassRule's end", ruled, listener())
+    }
+
+    @JvmStatic
+    @BeforeClass
+    fun beforeClass() {
+      before = listener()
+    }
+
+    @JvmStatic
+    @AfterClass
+    fun afterClass() = assertEquals("in @AfterClass", before, listener())
   }
 }

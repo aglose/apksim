@@ -126,6 +126,9 @@ modes_runner() {
     --xml tests/junit-badlistener.xml -e class dev.apksim.composeapp.RunnerListenersTest \
     -e listener does.not.Exist || status=$?
   test "$status" = 1
+  # The arguments that runner passes on, in the @ClassRule and @BeforeClass of a run's first class: a run of its own.
+  python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
+    --xml tests/junit-class-fixtures.xml -e class dev.apksim.composeapp.ClassFixtureArgumentsTest
   # What a plain run skips: runtime permissions granted at install (--grant-permissions), and leaks of the
   # app's own code counted across tests (systemLimits=strict), which must still refuse nothing the Application
   # registered.

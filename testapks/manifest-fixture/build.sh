@@ -25,7 +25,7 @@ package "$HERE/AndroidManifest.xml" manifest-fixture.apk
 sed 's/<application /<application android:process=":app" /' "$HERE/AndroidManifest.xml" > "$OUT/AndroidManifest.xml"
 grep -q 'android:process=":app"' "$OUT/AndroidManifest.xml"
 package "$OUT/AndroidManifest.xml" manifest-fixture-process.apk
-# The test APK: its own class only.
+# The test APK: its own classes only.
 javac --release 11 -nowarn -cp "$ANDROID_JAR:$OUT/classes:$ROOT/work/lib/junit-4.13.2.jar:$ROOT/work/lib/monitor-1.8.0.jar" \
   -d "$OUT/testclasses" $(find "$HERE/test/src" -name "*.java")
 (cd "$OUT/testclasses" && jar cf "$OUT/test.jar" .)

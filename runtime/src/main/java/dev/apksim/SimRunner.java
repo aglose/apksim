@@ -1,7 +1,5 @@
 package dev.apksim;
 
-import android.os.Bundle;
-import androidx.test.platform.app.InstrumentationRegistry;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
@@ -132,8 +130,15 @@ public class SimRunner extends RobolectricTestRunner {
 
   @Override
   public void run(org.junit.runner.notification.RunNotifier notifier) {
-    if (SimForeignRunner.inside()) SimForeignRunner.runHere(this, notifier);
-    else super.run(notifier);
+    if (SimForeignRunner.inside()) {
+      SimForeignRunner.runHere(this, notifier);
+      return;
+    }
+    // (Its fixtures do not run either when every test is ignored.)
+    if (!getDescription().getChildren().stream().allMatch(Instrument::isIgnored)) {
+      TestRunnerSetup.beforeClass(getTestClass().getJavaClass());
+    }
+    super.run(notifier);
   }
 
   /** The class whose tests this runs. */
@@ -410,13 +415,7 @@ public class SimRunner extends RobolectricTestRunner {
       // That replaced the log tee failure bundles read (AdbLog): put it back now, not at its watcher's next turn
       // (250 ms), which a short test can outrun.
       if (Bundles.ON) AdbLog.install();
-      Bundle args = new Bundle();
-      String prefix = "apksim.instrument.";
-      for (String k : System.getProperties().stringPropertyNames()) {
-        if (k.startsWith(prefix)) args.putString(k.substring(prefix.length()), System.getProperty(k));
-      }
-      // The arguments the suite's runner passed on, once its onCreate has run (TestRunnerSetup), as on a device.
-      InstrumentationRegistry.registerInstance(InstrumentationRegistry.getInstrumentation(), TestRunnerSetup.arguments(args));
+      TestRunnerSetup.registerArguments();  // (Robolectric registers its instrumentation with none)
       useTestApkContext();
       SimTestStorage.install();
       TestRunnerSetup.beforeFirstTest();
@@ -591,6 +590,9 @@ public class SimRunner extends RobolectricTestRunner {
     org.robolectric.internal.bytecode.ShadowMap shadowMap = builder.build();
     sandbox.replaceShadowMap(shadowMap);
     sandbox.configure(createClassHandler(shadowMap, sandbox, decorators), getInterceptors());
+    // Before a class's @ClassRule and @BeforeClass, which run ahead of its first test's environment (issue 1311). Not
+    // sooner: Bundle is a framework class, which must initialize inside the configured sandbox.
+    if (TestActivities.testRun()) TestRunnerSetup.registerArguments();
   }
 
   /**

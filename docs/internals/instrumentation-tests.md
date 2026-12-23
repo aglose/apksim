@@ -28,7 +28,16 @@ they hear started (tests ignored before it are replayed to them), and the argume
 from then on. Only a runner's own onCreate runs (AndroidJUnitRunner's would start a run), after `Instrumentation.init`
 with the test APK's and the target's contexts. A listener that throws stops hearing the run and the run fails (exit
 status), as JUnit drops a failing listener. A suite whose every test is ignored reaches no test setup, so its runner
-and listeners are not set up. Robolectric resets its providers before JUnit reports a test's end, so the Test Storage provider
+and listeners are not set up. A class's `@ClassRule` and `@BeforeClass` run before its first test's setup, so
+`SimRunner.configureSandbox` registers the run's arguments ahead of them (`TestRunnerSetup.registerArguments`): in the
+first class of a process `InstrumentationRegistry.getArguments()` threw there (issue 1311). When that class has such
+fixtures and the runner an onCreate of its own, the onCreate runs before them in an environment made for it
+(`TestRunnerSetup.beforeClass`: one more Application.onCreate in that process), so they get the arguments it passed on;
+other runs set up nothing more. With `--isolate` or a small `--group-size` every process whose first class has such
+fixtures pays for that environment. What such an onCreate sets through the target context and does not keep in a static
+(preferences, callbacks) belongs to that environment and does not reach the first test.
+`ClassFixtureArgumentsTest`, `scripts/manifest-fixture-check.sh`.
+Robolectric resets its providers before JUnit reports a test's end, so the Test Storage provider
 (`SimTestStorage`: test_outputfiles, test_runfiles, internal_use and testargs, files under `--test-outputs DIR`,
 default `cache/test-outputs` in the state folder) is registered again before each listener call. The test app's
 `HarnessRunner` adds `RecordingListener` (`RunnerListenersTest`).
@@ -659,8 +668,10 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   `@RunWith` (SimRunners, as ever: each test has an environment of its own) and of a `@RunWith(Suite.class)` itself run outside
   the tests' environments, so preferences, files or permissions they set up are gone when the tests run, and
   `ApplicationProvider` may answer an earlier test's Application or, before the first, the plain one; statics carry
-  over. `-e class` with a suite's name selects none of its classes' tests, and JUnit 3 classes are found only through
-  a suite.
+  over. They do get the run's arguments (`getArguments()`, issue 1311), except a `@RunWith(Suite.class)`'s own and
+  `@BeforeParam` before the first test's environment. `getInstrumentation()` still throws there before the first
+  environment. `-e class` with a suite's name selects none of its classes' tests, and JUnit 3 classes are found only
+  through a suite.
 - JUnit's `@RunWith(Parameterized)` runs inside the test environment, each parameter set as a SimRunner child
   (`SimParameterized`), so a constructor can read the instrumentation's arguments. `@Parameters` is called once;
   `@BeforeParam`/`@AfterParam` run around each set. Not yet: `@Parameters` itself runs before the test environment

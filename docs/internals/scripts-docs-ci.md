@@ -406,8 +406,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   PATH `adb install-multiple` of the running set and of another build; a launch that fails prints the fixture's lines
   and the crash with its first stack lines; translator-and-caches.md "Split APKs"),
   `manifest-fixture-check.sh` (ci-smoke's app leg, and the Mac: 52 install, process, component and `<property>` facts of
-  `testapks/manifest-fixture` against its `expected.txt`, for two processes' names, four in a test run, and a
-  provider's constructor that fails the second time failing the run),
+  `testapks/manifest-fixture` against its `expected.txt`, for two processes' names, five tests in a test
+  run (four of facts, one that a `@ClassRule` and `@BeforeClass` get the run's arguments), and a provider's constructor
+  that fails the second time failing the run),
   `check-launch-locale.sh` (the Mac and the image: `testapks/locale-fixture`, which logs its locale and a string in its
   Application's onCreate, launched with `--locale pt-BR`, `--locale pt` and `-Dapksim.locale`; the locale is in effect there),
   `replaced-class-check.sh` (the same places: `testapks/replaced-class-fixture`, the framework's subclasses of classes whose
