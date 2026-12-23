@@ -93,7 +93,7 @@ The image is about 565 MB and holds:
 - Mesa, for offscreen GLES;
 - `instrument.py`, `coverage.py`, `flake-hunt.py`, `snapshot.py`, `crawl.py`, `journey.py` and `drive.py` on the `PATH`.
 
-Another repository's CI needs nothing of apksim but the image. `apksim use`, `finder`, `avd`, `emulator`, `os`,
+Another repository's CI needs nothing of apksim but the image. `apksim use`, `gles`, `finder`, `avd`, `emulator`, `os`,
 `beam install` and `beam uninstall` are Mac only and refuse in it.
 
 ## Cache, network and warm launches

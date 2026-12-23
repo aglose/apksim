@@ -18,6 +18,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   "Android Studio's Device Manager") are handled there too: an AVD's shim names the launcher, and `emulator` ends by
   running the launcher again with `--avd`, which the pin then applies to. The pin and its releases are in `~/.apksim-versions`, never under the state folder: apps
   may write that, and the launcher runs the pin unsandboxed. `scripts/check-use.sh` (CI) checks both.
+  `apksim gles [status|install|remove]` (`scripts/gles.sh`, native.md "Native EGL") is there as well: one copy for every version.
   The beam agent changes the pin too, for a page (`VersionSwitch`, docs/beam.md "Versions", issue 768): the launcher
   gives `apksim beam` the install's folder in `APKSIM_INSTALL`, kept across the hand-off, since a pinned release
   cannot find the install that pinned it, and the agent runs that install's `use.sh --check|--fetch|--pin X.Y.Z`, whose

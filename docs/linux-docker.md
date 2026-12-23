@@ -355,5 +355,5 @@ The rest of the command is on [the adb device page](https://apksim.dev/latest/ad
 
 ## Commands that are Mac only
 
-`apksim use`, `finder`, `avd`, `emulator`, `os`, `beam install` and `beam uninstall` refuse in the image, with exit code 2.
+`apksim use`, `gles`, `finder`, `avd`, `emulator`, `os`, `beam install` and `beam uninstall` refuse in the image, with exit code 2.
 A beamed instance does not start there either, because its sandbox is macOS's.

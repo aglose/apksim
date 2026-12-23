@@ -271,7 +271,7 @@ static void *s_dlopen(const char *name, int flags) {
   // asks for libvulkan.so or libaaudio.so this way takes another path when it gets NULL (Oboe: OpenSL ES), where a
   // handle without one working function left it calling NULL.
   int system = elf_system_lib(base);
-  char path[1200], err[400] = "";
+  char path[1200], err[2000] = "";
   snprintf(path, sizeof path, "%s/%s", elf_search_dir(), base);
   int packaged = !access(path, F_OK);  // in the APK, whose own copy goes ahead of a system library, as on a device
   if (base != name && packaged && (m = elf_loaded_file(0, path))) return m;

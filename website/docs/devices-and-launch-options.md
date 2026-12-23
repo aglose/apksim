@@ -81,14 +81,16 @@ apksim compat --json app.apk
 The report lists the package, SDK levels, available native ABIs and the host ABI inferred from Python.
 Read each finding as a prediction for the path that uses that feature.
 
-- **Supported** means that particular check passed. For example, the APK has libraries for this CPU.
+- **Supported** means that particular check passed. For example, the APK has libraries for this CPU. For Flutter and
+  other native code that draws with OpenGL ES, the report on a Mac says which library this Mac has for it (`glesLibrary` in the JSON).
 - **Partial** covers simulated hardware and limits such as network traffic the recorder cannot see. Camera,
   BLE and biometrics findings include the relevant controls. Cronet and Ktor CIO bypass the network tap.
   Bundled SQLite bypasses framework SQL recording. A Play Services or WebView reference may come from
   unused library code. An unresolved function import can let the library load but fail when called. An
   enabled activity that is, or extends, `android.app.NativeActivity` that is not the launcher (nor the
   target of an enabled alias) cannot start.
-- **Likely blocker** covers a missing ABI, a required native library absent for this ABI, an incomplete split
+- **Likely blocker** covers a Flutter app on a Mac without that library ([`apksim gles install`](installation.md#flutter-apps-on-a-mac)
+  gets it), a missing ABI, a required native library absent for this ABI, an incomplete split
   set, or an enabled launcher activity (or enabled alias targeting one) that is, or extends,
   `android.app.NativeActivity` (apksim does not implement its native loader). Components explicitly
   disabled with `android:enabled="false"` (or under a disabled application) are ignored. On Mac, if

@@ -19,7 +19,7 @@ good-faith summary, not legal advice.
 | [AndroidX Test](https://developer.android.com/jetpack/androidx/releases/test) (`monitor`, `espresso-idling-resource`) | Instrumentation tests | Apache 2.0 |
 | [SnakeYAML](https://bitbucket.org/snakeyaml/snakeyaml), `sqlite4java`, `javax.inject`, `javax.annotation-api`, `jspecify`, `auto-value-annotations`, `test-parameter-injector` | Robolectric dependencies | Apache 2.0 (`javax.annotation-api`: CDDL 1.1 + GPLv2 with Classpath Exception) |
 | [Eclipse Temurin](https://adoptium.net/) JDK 24 (jlinked into release tarballs as `work/jre`) | Java runtime | GPLv2 with Classpath Exception |
-| [ANGLE](https://chromium.googlesource.com/angle/angle) (from `work/runtime/gles` or the Android SDK emulator) | Offscreen GLES in test runs | BSD 3-Clause |
+| [ANGLE](https://chromium.googlesource.com/angle/angle) (not shipped: fetched from Google by `apksim gles install`, once its user has accepted the licences, or taken from the Android SDK's emulator) | OpenGL ES on a Mac: Flutter apps, native code, test runs | BSD 3-Clause |
 | [OpenH264](https://github.com/cisco/openh264) (Linux image, loaded at run time from the distribution's package) | H.264 encoding for `apksim serve` and MediaCodec's encoder | BSD 2-Clause (Cisco's binary distribution has its own terms) |
 | [libvpx](https://chromium.googlesource.com/webm/libvpx/) (Linux image, loaded at run time from the distribution's package) | VP9 encoding for `apksim serve` | BSD 3-Clause |
 | [Opus](https://opus-codec.org/) `libopus` (Linux image, loaded at run time from the distribution's package; macOS uses AudioToolbox's own) | Opus encoding of the app's sound for `apksim serve` tabs that ask for it, and MediaCodec's Opus decoder | BSD 3-Clause |

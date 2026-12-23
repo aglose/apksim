@@ -51,10 +51,7 @@ APKSIM_DEVICE_PATHS=0 run fstat "$OS.OsFilesTest#fstatTellsOfTheOpenFile"  # wit
 run statvfs "$OS.OsFilesTest#statvfsTellsOfTheFileSystem" -- --jvm -Dapksim.beamSandbox=true  # as StatFs hides the disk
 # Native EGL and windows, on ANGLE (dev.apksim.gl.Gl.libraryDir's folders).
 run egl "dev.apksim.composeapp.NativeEglTest"
-GLES=""
-for D in "${APKSIM_GLES_DIR:-}" "$ROOT/work/runtime/gles" "${ANDROID_HOME:-$HOME/Library/Android/sdk}/emulator/lib64/gles_angle"; do
-  [[ -z "$GLES" && -n "$D" && -f "$D/libEGL.dylib" ]] && GLES="$D"
-done
+GLES="$("$ROOT/scripts/gles.sh" "$ROOT" dir || true)"
 echo "native EGL: ${GLES:-no GLES library on this Mac, so NativeEglTest was skipped}"
 echo "== stack overflow"
 "$ROOT/scripts/native-overflow-check.sh" "$APP" "$TEST" || fail=1

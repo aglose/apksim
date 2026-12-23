@@ -329,9 +329,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   EGL" below). The corpus's four (LocalSend, Trudido, TU Expense, Sossoldi) reach their first screen, and a tap changes it
   (screenshots looked at, 2026-12-21).
   - *Without a GLES library* `elf_load` refuses `libflutter.so`, if it has a DT_NEEDED on `libEGL.so`, before its constructors run (issue
-    845), as Impeller goes on with a NULL config after EGL failed (SIGSEGV). One line says what is missing (`nativegl_problem`: no library found and how to get one, `--gles off`, or why
-    dyld would not load it) and is the UnsatisfiedLinkError's text too: Flutter's ReLinker catches that and blames the ABI ("Could not find
-    'libflutter.so'. Looked for: [armeabi-v7a]"), an uncaught exception, exit 10. The exit line, the log's last, says the real reason again (`ElfLoader.refusal`, for any library an uncaught exception names that did not load earlier). Checked with LocalSend for the three. On Linux it is always refused.
+    845), as Impeller goes on with a NULL config after EGL failed (SIGSEGV). One line says what is missing (`nativegl_problem`: none on this Mac and `apksim gles install`, `--gles off`, or the folder and dyld's
+    reason, without its list of paths) and is the UnsatisfiedLinkError's text too: Flutter's ReLinker catches that and blames the ABI ("Could not find
+    'libflutter.so'. Looked for: [armeabi-v7a]"), an uncaught exception, exit 10. The exit line, the log's last, says the real reason again (`ElfLoader.refusal`, for any library an uncaught exception names that did not load earlier), and the other engine is not suggested then (`ElfLoader.lacksGles`). Any other library that lacks it gets the same
+    line as it loads, before its missing imports. `scripts/gles-check.py --launch` has the cases. On Linux it is always refused.
   - *Text*: letters come as keys, which `TextInputPlugin` gives its text field while `InputMethodManager.isAcceptingText()` is true and the
     view was asked for a connection (robolectric-overrides.md "The served view"), and what no key types is committed, in order (control-commands.md, `Host.sendChar`). `flutter-check.py`
     `text`, `text_editing`, `text_pasted`, `text_replayed`: plain, password, multi-line and digits-only fields, caret, selection, Backspace and Delete, Enter, accents, CJK, an
@@ -631,8 +632,17 @@ realm-java 10.19.0 (issue 1179) opens a database, writes, reads, watches for cha
 native code (issues 899 and 1010), which makes its context and draws into a view with no Java GL: a Flutter engine, a game, a video player.
 
 - *The library* is ANGLE (GLES on Metal), the one Java's GLES has (`Gl.libraryDir`): `-Dapksim.gles.dir` or `APKSIM_GLES_DIR`, `work/runtime/gles`,
-  the Android SDK emulator's (`ANDROID_HOME`, `ANDROID_SDK_ROOT`, else the usual folder). The launcher passes these as `apksim.gles.dir` and
-  `apksim.gles.sdk` on every launch, as a standby has the environment of an earlier one. A release has none, so a Mac without that emulator has no native EGL. `--gles on` is not needed, `--gles off` turns it off.
+  `~/.apksim-versions/gles` (`apksim gles install`), the Android SDK emulator's (`ANDROID_HOME`, `ANDROID_SDK_ROOT`, else the usual folder). The launcher passes these as `apksim.gles.dir`,
+  `apksim.gles.installed` and `apksim.gles.sdk` on every launch, as a standby has the environment of an earlier one. The installed one goes ahead of the SDK's: it is the build apksim was tested with. `--gles on` is not needed, `--gles off` turns it off.
+- *A release carries none* (the owner's decision). `apksim gles install` (`scripts/gles.sh`) fetches Google's build: two files of the Android emulator's package, by range (4.2 of 420 MB, about a second), from offsets pinned in the script
+  with each file's SHA-256, so it needs only curl and gzip: a new Mac has no Python or unzip it can count on. It shows source, size and both licences (ANGLE's BSD, and the SDK's, as the package is Google's SDK) and
+  goes on only when somebody types `yes` in a terminal, or with `--accept-licence`, for the user's own CI. Nothing accepts for the user: without a terminal it stops. It goes beside `apksim use`'s releases, which no app's sandbox may write; `apksim beam`'s sandbox, which may not
+  read the home folder, reads those two files (and the SDK's or `APKSIM_GLES_DIR`'s two) and nothing beside them. Before, a beamed Flutter app was refused its library (`file system sandbox blocked open()`).
+  A new pin: `scripts/gles-pin.py URL` prints the lines, once it has checked Google's signature on both files, which their hashes then stand for. Run `flutter-check.py`'s images and fonts cases at least five times with that build first: with Electron 43's newer ANGLE 5 of 5 runs failed there, with the
+  pinned one none, while `NativeEglTest` passed with both: one thread waits for the GPU with our GL lock held (`glTexSubImage2D`, `glReadPixels`) while the other, which has work it has not flushed, waits for the lock, for 4 to 8 s. So apksim does not look for ANGLE in other apps' folders; `APKSIM_GLES_DIR` is there for who wants to try one.
+  macOS has an ANGLE too, WebKit's private `libANGLE-shared.dylib` (in the dyld cache only, so `dlopen` finds it and a file test does not), whose names are `EGL_*` and `GL_*`. Through a renaming shim on macOS 26.1 it drew the Flutter fixture, with the same stall in 2 of 5 runs. Once that is fixed it could be the last fallback, with nothing to
+  download; Apple may rename it with any update. Not done: that; a server or proxy that sends no ranges is refused, not given the whole package.
+  `scripts/gles-check.py` (quick checks) has the installer against its own server, and compares the script's search with `Gl.libraryDir`.
 - *One path for every call*. An import of a GL or EGL name is bound to its `missing_stub` (`nativegl_binds`, in `resolve`), and `dlsym` and
   `eglGetProcAddress` give the same stub (`gles_symbol`). At a call the stub asks `gles_target` (jnigraphics.c), the one place that says what answers: for `gl*` the
   library, if a real context is current on the thread, whoever made it (ANGLE crashes on a thread that never used EGL); for `egl*` the library, loaded now
@@ -668,7 +678,8 @@ native code (issues 899 and 1010), which makes its context and draws into a view
 
 ## Checking an APK before launch
 
-`scripts/compat.py` estimates HostOs.apkAbi from Python's machine architecture (a translated Python may
+On a Mac `scripts/compat.py` asks `gles.sh` for the OpenGL ES library a launch would use and says so for Flutter and any library that imports `egl*` (`glesLibrary` in `--json`).
+It estimates HostOs.apkAbi from Python's machine architecture (a translated Python may
 differ from the JVM). `so-imports.py` reads the loader's `is_system_lib` list from elfloader.c. Every other
 DT_NEEDED name must appear in this ABI's directory or the referring library cannot load. The scanner
 also shares the import check with `corpus.py`, and reads the shim's names by following `bionic_lookup` to the

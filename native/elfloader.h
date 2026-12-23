@@ -194,7 +194,7 @@ void *nativegl_lookup(const char *name);
 int nativegl_available(void);              // whether there is such a library on this machine; loads nothing
 int nativegl_binds(const char *name);      // whether an import of this gl* or egl* name is that library's
 int nativegl_load(void);                   // loads it, once; 0 if there is none or it cannot be
-const char *nativegl_problem(void);        // why it could not
+const char *nativegl_problem(void);        // why not, for the end of "NAME draws with OpenGL ES"
 int nativegl_current(void);                // whether native code has a context of it current on this thread
 void *nativegl_surfaces_end(void);         // the display ends: takes every window surface off the list, for
 void nativegl_surfaces_free(void *all);    // this, which calls Java: not under gles_lock

@@ -2,6 +2,7 @@
 """Check the packaged scan of the test app plus small inputs for individual findings. No runtime needed."""
 import io
 import json
+import os
 from pathlib import Path
 import runpy
 import struct
@@ -308,8 +309,8 @@ def check_imports():
 
 
 def check_inputs(apk, tmp, launcher):
-    def run(*args):
-        return subprocess.run([launcher, "compat", *args], capture_output=True, text=True, cwd=tmp)
+    def run(*args, **env):
+        return subprocess.run([launcher, "compat", *args], capture_output=True, text=True, cwd=tmp, env={**os.environ, **env})
 
     bundle = ROOT / "testapks/split-fixture/split-fixture.apks"
     for multiple in (bundle, tmp):
@@ -330,6 +331,7 @@ def check_inputs(apk, tmp, launcher):
         child = z.read(f"lib/{abi}/libonloadchild.so")
         soname_user = z.read(f"lib/{abi}/libsonameuser.so")
         soname_dep = z.read(f"lib/{abi}/libsonamedep.so")
+        egl = z.read(f"lib/{abi}/libeglfixture.so")
     # The dependency is packaged, but only for a different ABI.
     with zipfile.ZipFile(path, "w") as z:
         z.writestr("AndroidManifest.xml", manifest)
@@ -377,6 +379,25 @@ def check_inputs(apk, tmp, launcher):
         else:
             assert not report["libraries"] and any(f["check"] == "abi" and f["status"] == "likely blocker"
                                                    for f in report["findings"]), report
+    # Native code that draws, under Flutter's engine's name and its own: whether this Mac has the library for it.
+    for name, missing in (("libflutter.so", "likely blocker"), ("libother.so", "partial")):
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("AndroidManifest.xml", manifest)
+            z.writestr(f"lib/{abi}/{name}", egl)
+        if sys.platform != "darwin":
+            found = [f for f in json.loads(run("--json", path).stdout)["findings"] if f["check"] in ("gles", "flutter")]
+            assert [f["status"] for f in found] == (["likely blocker"] if name == "libflutter.so" else []), found
+            continue
+        nowhere, folder = dict(HOME=str(tmp), ANDROID_HOME="", ANDROID_SDK_ROOT="", APKSIM_GLES_DIR=""), tmp / "angle"
+        folder.mkdir(exist_ok=True)
+        for lib in ("libEGL.dylib", "libGLESv2.dylib"):
+            (folder / lib).write_bytes(b"")
+        for env, status, said in ((nowhere, missing, "run: apksim gles install"),
+                                  (dict(nowhere, APKSIM_GLES_DIR=str(folder)), "supported", str(folder))):
+            report = json.loads(run("--json", path, **env).stdout)
+            found = [f for f in report["findings"] if f["check"] in ("gles", "flutter")]
+            assert [f["status"] for f in found] == [status] and said in found[0]["message"], (name, env, found)
+            assert report["glesLibrary"] == (env["APKSIM_GLES_DIR"] or None), report
     # minSdk 37 is supported on Android 17 (API 37); minSdk 38 is a likely blocker.
     with zipfile.ZipFile(apk) as z:
         app_manifest = z.read("AndroidManifest.xml")
