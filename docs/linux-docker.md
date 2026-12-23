@@ -22,10 +22,10 @@ apksim but the image. Pin a version: a new release can change how apps translate
 
 ```bash
 # A whole androidTest suite in one container, JUnit XML beside the APKs (one process per test, 4 at a time)
-docker run --rm -v "$PWD/out:/work" --entrypoint instrument.py ghcr.io/aglose/apksim:0.102.0 \
+docker run --rm -v "$PWD/out:/work" --entrypoint instrument.py ghcr.io/aglose/apksim:0.103.0 \
   app-debug.apk app-debug-androidTest.apk --isolate -j 4 --xml junit.xml
 # A library's device-test APK (KMP androidDeviceTest) instruments itself: pass it as both
-docker run --rm -v "$PWD/out:/work" ghcr.io/aglose/apksim:0.102.0 --instrument lib-androidTest.apk lib-androidTest.apk
+docker run --rm -v "$PWD/out:/work" ghcr.io/aglose/apksim:0.103.0 --instrument lib-androidTest.apk lib-androidTest.apk
 ```
 
 A GitHub Actions job (on `ubuntu-24.04`, after the Gradle build of the APKs):
@@ -34,7 +34,7 @@ A GitHub Actions job (on `ubuntu-24.04`, after the Gradle build of the APKs):
       - name: Device tests on apksim
         run: |
           mkdir -p out && cp app/build/outputs/apk/debug/*.apk app/build/outputs/apk/androidTest/debug/*.apk out/
-          docker run --rm -v "$PWD/out:/work" --entrypoint instrument.py ghcr.io/aglose/apksim:0.102.0 \
+          docker run --rm -v "$PWD/out:/work" --entrypoint instrument.py ghcr.io/aglose/apksim:0.103.0 \
             app-debug.apk app-debug-androidTest.apk --xml junit.xml
       - uses: actions/upload-artifact@v4
         if: always()
@@ -325,7 +325,7 @@ window, Metal and VideoToolbox are not checked in CI.
 
 ## Maestro in Docker
 
-`apksim maestro APP.apk FLOW.yaml` works in the image from the first release after 0.102.0; 0.102.0 and older images
+`apksim maestro APP.apk FLOW.yaml` works in the image from 0.103.0 on; 0.102.0 and older images
 do not have its script. The image leaves out what only this command needs, to stay small: grpcio, `adb` and the Maestro
 CLI, about 270 MB unpacked. The command names whatever is missing. Build an image of your own that adds them, with the
 version of apksim you pin for `VERSION`. The image already has the Java that Maestro runs on.
