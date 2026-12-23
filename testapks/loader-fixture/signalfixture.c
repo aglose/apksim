@@ -280,6 +280,8 @@ static const char *process(void) {
   sigset64_t mine = set_of(SIGUSR1, first), alarm = set_of(SIGALRM, 0), urgent = set_of(SIGHUP, 0);
   sigaddset64(&mine, SIGALRM);
   pthread_sigmask64(SIG_BLOCK, &mine, NULL);
+  // What another check sent the process and nobody took (check_signals' SIGUSR1): the next of its number would count as that one.
+  while (sigtimedwait64(&mine, NULL, &at_once) > 0) {}
   if (sigqueue(getpid(), SIGUSR1, (union sigval){.sival_int = 5}) || waiting(SIGUSR1) != 1) FAIL("sigqueue: errno %d", errno);
   if (sigtimedwait64(&mine, &i, &at_once) != SIGUSR1 || i.si_code != SI_QUEUE || i.si_value.sival_int != 5 || i.si_pid != getpid()) FAIL("sigqueue's siginfo: %d, code %d", i.si_signo, i.si_code);
   if (kill(getpid(), SIGALRM) || sigtimedwait64(&mine, &i, &at_once) != SIGALRM || i.si_code != SI_USER) FAIL("kill's siginfo: %d, code %d", i.si_signo, i.si_code);
