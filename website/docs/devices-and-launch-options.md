@@ -88,7 +88,8 @@ Read each finding as a prediction for the path that uses that feature.
   Bundled SQLite bypasses framework SQL recording. A Play Services or WebView reference may come from
   unused library code. An unresolved function import can let the library load but fail when called. An
   enabled activity that is, or extends, `android.app.NativeActivity` that is not the launcher (nor the
-  target of an enabled alias) cannot start.
+  target of an enabled alias) cannot start. A library that uses Vulkan, which apksim does not have, is named:
+  apps that fall back to OpenGL ES or the CPU run.
 - **Likely blocker** covers a Flutter app on a Mac without that library ([`apksim gles install`](installation.md#flutter-apps-on-a-mac)
   gets it), a missing ABI, a required native library absent for this ABI, an incomplete split
   set, or an enabled launcher activity (or enabled alias targeting one) that is, or extends,

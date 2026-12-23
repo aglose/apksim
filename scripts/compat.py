@@ -245,6 +245,10 @@ def native(z, entries, abi, add, gles=None):
         if deps:
             add(2, "dependencies", f"{name} cannot load without {', '.join(deps)} for {abi}. Check the ABI split.")
         row["missingImports"] = symbols = missing.get(name, [])
+        vulkan = [s for s in symbols if re.match("vk[A-Z]", s)]
+        if vulkan:
+            add(1, "vulkan", f"{name} uses Vulkan, which apksim does not have: apps that fall back to OpenGL ES or the CPU run, Vulkan-only ones do not.")
+            symbols = [s for s in symbols if s not in vulkan]
         if symbols:
             add(1, "imports", f"{name}: calls to {len(symbols)} unresolved imports may fail, including {', '.join(symbols[:4])}.")
     conflicts = [row["name"] for row in rows if row.get("sharedCodeData16k")]

@@ -379,6 +379,16 @@ def check_inputs(apk, tmp, launcher):
         else:
             assert not report["libraries"] and any(f["check"] == "abi" and f["status"] == "likely blocker"
                                                    for f in report["findings"]), report
+    # Vulkan is said in words, not counted as unresolved imports.
+    vulkan = b"vkDestroyShaderModule"
+    assert len(old) == len(vulkan)
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("AndroidManifest.xml", manifest)
+        z.writestr(f"lib/{abi}/libfixture.so", data.replace(old, vulkan))
+    report = json.loads(run("--json", path).stdout)
+    assert report["libraries"][0]["missingImports"] == [vulkan.decode()], report
+    assert [f["message"].split(",")[0] for f in report["findings"] if f["check"] in ("vulkan", "imports")] \
+        == ["libfixture.so uses Vulkan"], report
     # Native code that draws, under Flutter's engine's name and its own: whether this Mac has the library for it.
     for name, missing in (("libflutter.so", "likely blocker"), ("libother.so", "partial")):
         with zipfile.ZipFile(path, "w") as z:

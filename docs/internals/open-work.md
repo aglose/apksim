@@ -102,5 +102,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (native.md). `libflutter.so` needing `libEGL.so` is refused where there is no native EGL; what is left for Flutter is in native.md "Flutter". `dlopen` of EGL and GLES still gives a handle, whose functions `dlsym` finds as
   native.md says. See the [visible GLES and native EGL plan](rendering.md#visible-gles-and-native-egl-plan).
   Java AudioTrack plays (see "Video").
+- Vulkan: there is none (`dlopen` of `libvulkan.so` answers NULL, a linked `vk*` call fails), and no app is known that needs it: of 35 APKs looked
+  at, Flutter's engine takes GLES instead and TU Expense's llama.cpp plugin never calls its `vk*` imports. What would start the work is a named app that cannot run
+  without it, say one that computes with ggml-vulkan: MoltenVK could answer that, loaded from where its user has it. Not Flutter's Impeller, which on Android asks for
+  `VK_ANDROID_external_memory_android_hardware_buffer` and `VK_EXT_queue_family_foreign`, which Homebrew's MoltenVK does not have.
 - Real mouse and keyboard in the window were first used by the owner on 2026-11-02. Scripted input goes through
   `--control` instead.
