@@ -1,6 +1,6 @@
 #!/bin/bash
 # End-to-end verification of the #1026 / #1054 opt-in GMS Wearable pilot against
-# an unmodified play-services-wearable:18.2.0 client APK (testapks/wearable-fixture), and 2 and 7 with 20.0.1's too.
+# an unmodified play-services-wearable:18.2.0 client APK (testapks/wearable-fixture), and 2, 6 and 7 with 20.0.1's too.
 # Arguments, all optional: APK TEST_APK, and the same two of the newer client.
 #   0. Pilot code is outside work/apksim.jar (lives in work/experimental/gms-wearable.jar).
 #   1. Adapter disabled (default): ApiException(17) / SERVICE_INVALID (avail=9),
@@ -292,14 +292,24 @@ grep -q 'NODES#1 OK count=0 \[\] avail=0' <<<"$OUT"
 grep -q 'INBOX empty' <<<"$OUT"
 stop_all
 
-echo "=== 6. Instrumentation (--instrument --experimental-gms-wearable) ==="
-# EndsAtOnceTest first: it leaves the client in the middle of connecting. Every test is to have run.
+echo "=== 6. Instrumentation (--instrument --experimental-gms-wearable), with both clients ==="
+# EndsAtOnceTest first: it leaves the client in the middle of connecting. Every test is to have run, but for the one
+# that needs a class the newer client no longer has.
 TESTS="$ROOT/testapks/wearable-fixture/src/androidTest/java/dev/apksim/wearablefixture"
 COUNT="$(cat "$TESTS/EndsAtOnceTest.java" "$TESTS/WearableInstrumentTest.java" | grep -c '^ *@Test')"
-"$ROOT/apksim" --instrument "$TEST_APK" \
-  -e class dev.apksim.wearablefixture.EndsAtOnceTest,dev.apksim.wearablefixture.WearableInstrumentTest \
-  --experimental-gms-wearable "$APK" >"$TMP/instrument.log" 2>&1 || true
-grep -E "^OK \($COUNT tests\)" "$TMP/instrument.log" || { cat "$TMP/instrument.log"; exit 1; }
+# instrumented CLIENT APK TEST_APK SKIPPED
+instrumented() {
+  "$ROOT/apksim" --instrument "$3" \
+    -e class dev.apksim.wearablefixture.EndsAtOnceTest,dev.apksim.wearablefixture.WearableInstrumentTest \
+    --experimental-gms-wearable "$2" >"$TMP/instrument.log" 2>&1 || true
+  local skipped
+  skipped="$(grep -cE '^INSTRUMENTATION_STATUS_CODE: -[34]' "$TMP/instrument.log" || true)"
+  grep -qE "^OK \($COUNT tests\)" "$TMP/instrument.log" && [[ "$skipped" == "$4" ]] \
+    || { cat "$TMP/instrument.log"; echo "FAIL: $1: expected $COUNT tests, $4 skipped; $skipped were" >&2; exit 1; }
+  echo "OK: $1: $COUNT tests, $skipped skipped"
+}
+instrumented "$NEWER" "$NEWER_APK" "$NEWER_TEST_APK" 1
+instrumented 18.2.0 "$APK" "$TEST_APK" 0
 
 echo "=== 7. A phone and a watch exchange data, with both clients ==="
 # paired CLIENT APK TEST_APK: starts the phone, and leaves it running.

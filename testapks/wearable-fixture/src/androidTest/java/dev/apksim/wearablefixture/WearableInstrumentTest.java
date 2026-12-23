@@ -34,6 +34,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Random;
 import java.util.concurrent.CopyOnWriteArrayList;
+import org.junit.AssumptionViolatedException;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -247,10 +248,15 @@ public final class WearableInstrumentTest {
         await(messages.removeListener(listener));
     }
 
-    /** By reflection: 20.x has no MessageOptions, and the fixture is built with it too. */
+    /** By reflection: 20.x has no MessageOptions, and the fixture is built with it too. Skipped there. */
     @Test
     public void messageWithPriority() throws Exception {
-        Class<?> options = Class.forName("com.google.android.gms.wearable.MessageOptions");
+        Class<?> options;
+        try {
+            options = Class.forName("com.google.android.gms.wearable.MessageOptions");
+        } catch (ClassNotFoundException e) {
+            throw new AssumptionViolatedException("this client has no MessageOptions");
+        }
         Object high = options.getConstructor(int.class).newInstance(options.getField("MESSAGE_PRIORITY_HIGH").getInt(null));
         MessageClient messages = Wearable.getMessageClient(context);
         List<Integer> ids = new CopyOnWriteArrayList<>();
