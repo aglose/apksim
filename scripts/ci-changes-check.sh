@@ -25,6 +25,10 @@ want "testapks/composeapp/app/src/main/kotlin/dev/apksim/composeapp/Settings.kt"
 # `affected` runs every device test, and instrument.py with all it imports.
 want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/CameraLeftOpenTest.kt" "code affected"
 want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/GlesTest.kt" "code loader affected"  # native-loader-check.sh runs one of it
+# The test app's fixtures that load a library of their own: native-loader-check.sh runs their tests.
+for f in $(grep -lE 'System\.load(Library)?\(' testapks/composeapp/app/src/main/kotlin/dev/apksim/composeapp/*Fixture*.kt); do
+  want "$f" "code loader app"
+done
 for m in instrument subsystem-audit $(sed -n 's/^import \([a-z]*\)$/\1/p' scripts/instrument.py); do
   [[ -e "scripts/$m.py" ]] || continue  # Python's own
   got="$(GITHUB_OUTPUT=/dev/null scripts/ci-changes.sh --files <<<"scripts/$m.py")"

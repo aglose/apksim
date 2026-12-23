@@ -32,7 +32,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   libraries take it), the system's libraries come after the whole group and not at their place in it, libraries of the group that load later than this one are
   not seen (loading is one by one; bionic maps them all first), nor are those that only such a one needs, even when the app has loaded them before (R needs A and B, B needs P,
   P is loaded: while A is relocated B is not there to lead to P, so A's weak import of P's is NULL), a plugin's library also finds
-  the app's `-z global` libraries that were loaded after its loader's first (bionic copies the group when it makes the namespace), and `dlsym(RTLD_DEFAULT)` still searches every
+  the app's `-z global` libraries that were loaded after its loader's first (bionic copies the group when it makes the namespace) but not those the app opened with `dlopen(RTLD_GLOBAL)` (`get_shared_group` gives a
+  loader's namespace these too, so a plugin's weak import of a symbol of one is NULL here and found on a device), and `dlsym(RTLD_DEFAULT)` still searches every
   library. `scopefixture.c` / `NativeLoaderTest.importsAreLookedUpInWhatTheLibraryNeeds`, `aLoadsLibrariesFindEachOther`,
   `aStrongImportFallsBackToTheAppsOtherLibraries`, `aCallIsNeverBoundToAVariable`, `anAddressAloneMayBeAVariables`,
   `DexLoadingTest.anAppsLibraryAPluginNeedsIsNotGivenThePlugins`, `aPluginsLibraryFindsTheAppsGlobalGroup`.
