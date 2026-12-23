@@ -46,7 +46,7 @@ docker run --rm -v "$PWD/out:/work" --entrypoint instrument.py ghcr.io/aglose/ap
 - The command has no `--privileged`, `--device` or `--cap-add`. apksim's own CI runs its test suites in the image
   with the same plain `docker run --rm -v`, on `ubuntu-latest` and `ubuntu-24.04-arm`.
 
-`instrument.py` exits 1 when a test fails. `-e class|notClass|package|notPackage` filter the suite, and apksim's own
+`instrument.py` exits 1 when a test fails. `-e class|notClass|package|notPackage|annotation|notAnnotation` filter the suite, and apksim's own
 options go after `--` (for example `-- --device tablet`), as on the Mac:
 [Instrumented tests](instrumented-tests.md) covers the runner, isolation and timeouts.
 

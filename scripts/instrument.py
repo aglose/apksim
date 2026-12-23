@@ -102,7 +102,8 @@ last container to end is written there.
 At its end every run prints what bounded it on stderr, with the same figures on the XML's testsuite as `apksim.run.*`
 properties: slots busy and idle, cores busy, memory, the time before the first test and after the slots ran out of work, the
 longest test, and, when the figures are clear, the limit in one line (accounting.py; docs/parallel.md "What bounded a run").
--e passes am instrument arguments (class, notClass, package, notPackage, and any others the tests read).
+-e passes am instrument arguments (class, notClass, package, notPackage, annotation, notAnnotation, and any others the
+tests read).
 Options after -- go to apksim, e.g. `-- --device tablet`. Exits 1 if any test failed, or if a process did not account
 for its tests (no INSTRUMENTATION_CODE, fewer results than numtests, or a failing exit with no failed test) and no
 test was running to put that on (it died between tests, at startup or at exit): the report then lists a failed

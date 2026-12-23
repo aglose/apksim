@@ -40,10 +40,17 @@ each test. `RawListener` keeps a report from another thread out of the middle of
 has a reporter. `instrument.py` asks for just the runner's blocks (`-Dapksim.runnerStatusOnly=true`), since a measurement
 can use the very same keys and status code as a result. `exit-check.py` checks a multiline report from `RunnerListenersTest`.
 
-`-e class a.B#m,a.C`, `notClass`, `package`, `notPackage`, `log true` (list only) work (`Class#method` also selects every parameter of a Parameterized `method[...]`, as androidx's MethodFilter strips the suffix; `Class#method[A]` stays exact; in `class`/`notClass`, `\,` is
+`-e class a.B#m,a.C`, `notClass`, `package`, `notPackage`, `annotation`, `notAnnotation`, `log true` (list only) work (`Class#method` also selects every parameter of a Parameterized `method[...]`, as androidx's MethodFilter strips the suffix; `Class#method[A]` stays exact; in `class`/`notClass`, `\,` is
 a comma inside a name and `\\` a backslash, for Parameterized's `test[0: x, y]`: an apksim extension, which
 `instrument.py` writes when it names tests; any other backslash is literal), and every `-e` reaches
-`InstrumentationRegistry.getArguments()`; `--device tablet` is 2560x1600 at density 2, the emulator's Nexus 10.
+`InstrumentationRegistry.getArguments()`. `annotation` and `notAnnotation` are comma lists of annotation class names,
+read as androidx's `TestRequestBuilder` reads them (issue 1308): a test must carry every `annotation` and no
+`notAnnotation`, on its method or its class (an `@Inherited` one on a superclass counts); a name that is no loadable
+class is logged on stderr and ignored (so such an `annotation` alone runs everything, as on a device; `instrument.py`
+does not show that line for a passing process); and a run they leave empty is `OK (0 tests)` (`instrument.py` exits 1
+for it, as for any run of no tests outside a shard). `size`, `filter`, `tests_regex`, `testFile`, `notTestFile` and `runnerBuilder`
+are not supported and are named on stderr as filtering nothing; the built-in `@Suppress`, `@SdkSuppress` and
+`@RequiresDevice` filters are not done; `--device tablet` is 2560x1600 at density 2, the emulator's Nexus 10.
 Each test gets a fresh Application and data folder (the app's persistent data is not used; the classes of a
 `SimForeignRunner`, below, get one per class), but app statics carry over within a process. `scripts/instrument.py APP TEST [--isolate] [-j N|auto] [--shards N|auto [--timings XML] [--shard I]]
 [--xml FILE] [--record-deps FILE | --affected-by FILE --changed PATH...|--diff REV] [--test-timeout SEC]

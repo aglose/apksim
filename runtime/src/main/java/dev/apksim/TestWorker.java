@@ -134,11 +134,16 @@ final class TestWorker {
     }
   }
 
-  /** The runners of what [args] select, narrowed to it as a Suite of them is ({@code -e class}, notClass, a shard). */
+  /**
+   * The runners of what [args] select, narrowed to it as a Suite of them is ({@code -e class}, notClass, annotation,
+   * notAnnotation, a shard).
+   */
   private static List<Runner> runners(AppClasses tests, Map<String, String> args) {
     List<Filter> filters = new ArrayList<>();
     Filter methods = Instrument.methodFilter(args.get("class"), args.get("notClass"));
     if (methods != null) filters.add(methods);
+    Filter annotations = Instrument.selectionFilter(args);
+    if (annotations != null) filters.add(annotations);
     Filter shard = Instrument.shardFilter(args.get("numShards"), args.get("shardIndex"));
     if (shard != null) filters.add(shard);
     List<Runner> out = new ArrayList<>();
