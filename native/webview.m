@@ -56,6 +56,7 @@ enum {                 // the same numbers in Mac.java
   EV_RESOURCE = 22,     // | url: a request is sent for it
   EV_HTTP_ERROR = 23,   // status, 1: the page itself | url, method, MIME type, encoding, then each header's name and value
   EV_FAILED_PART = 24,  // code | url, method, domain: something in the page did not load
+  EV_DOWNLOAD = 25,     // bytes or -1 | url, Content-Disposition, MIME type: a file, which is not loaded
 };
 
 enum { GOES_MAIN = 1, GOES_REDIRECT = 2, GOES_GESTURE = 4, GOES_HISTORY = 8, GOES_NEW_WINDOW = 16 };  // EV_POLICY's, as in Mac.java
@@ -113,6 +114,16 @@ static NSString *str(JNIEnv *env, jstring s) {
   NSString *r = [NSString stringWithCharacters:c length:n];
   (*env)->ReleaseStringChars(env, s, c);
   return r;
+}
+
+static NSArray<NSString *> *strings(JNIEnv *env, jobjectArray from) {
+  NSMutableArray *all = [NSMutableArray array];
+  for (jsize i = 0, n = from ? (*env)->GetArrayLength(env, from) : 0; i < n; i++) {
+    jstring s = (*env)->GetObjectArrayElement(env, from, i);
+    [all addObject:str(env, s)];
+    (*env)->DeleteLocalRef(env, s);
+  }
+  return all;
 }
 
 // Not absoluteString first: that has "%23" for the '#' of a data: or about: address, and `fragment` is nil there.
@@ -358,6 +369,26 @@ static BOOL barred(NSURL *url) {
   return literal || [host isEqualToString:@"localhost"] || [host isEqualToString:@"localhost."];
 }
 
+// The part of a host's name that one owner has: "example.co.uk" of "www.example.co.uk", or all of an IP address.
+static NSString *site(NSString *host) {
+  static Boolean (*everybodys)(CFStringRef);
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{ everybodys = dlsym(RTLD_DEFAULT, "_CFHostIsDomainTopLevel"); });  // private: Apple's list of public suffixes
+  struct in_addr v4;
+  if (!everybodys || [host containsString:@":"] || inet_pton(AF_INET, host.UTF8String, &v4) == 1) return host;
+  NSArray<NSString *> *names = [host componentsSeparatedByString:@"."];
+  for (NSInteger from = (NSInteger)names.count - 2; from >= 0; from--) {
+    NSString *some = [[names subarrayWithRange:NSMakeRange(from, names.count - from)] componentsJoinedByString:@"."];
+    if (!everybodys((__bridge CFStringRef)some)) return some;
+  }
+  return host;
+}
+
+static BOOL sameSite(NSURL *a, NSURL *b) {
+  NSString *one = a.host.lowercaseString, *other = b.host.lowercaseString;
+  return one.length && other.length && ([one isEqualToString:other] || [site(one) isEqualToString:site(other)]);
+}
+
 static NSError *barredError(NSURL *url) {
   return [NSError errorWithDomain:@"WebKitErrorDomain" code:104 userInfo:@{NSURLErrorFailingURLErrorKey: url}];  // as a rule's
 }
@@ -540,7 +571,7 @@ static void keepInputIn(void) {
   [NSUserDefaults.standardUserDefaults setVolatileDomain:own forName:NSArgumentDomain];
 }
 
-@interface SimWebView : NSObject <WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler>
+@interface SimWebView : NSObject <WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate>
 - (void)dropped;
 @end
 
@@ -699,7 +730,7 @@ typedef void (^Answer)(NSString *answer);
   BOOL toItem;                     // it goes to an item of WebKit's list
   NSString *itemPlace;             // which was a move to here in the page: the #place WebKit may name after it is the same one
   long long toldItem;              // the last `item` Java has
-  NSMutableDictionary<NSNumber *, NSURLRequest *> *forms;  // what the page last posted, by Java's decision on it
+  NSMutableDictionary<NSNumber *, NSURLRequest *> *forms;  // what the page last posted, by Java's decision on it, and what the app did (nativePost)
   WKUserScript *place;             // adds its #place, which it was asked for without (nativeLoad)
   NSArray *unsaid;                 // a page that came although the load had been given up: address, `of:`, whether of the app's
   __weak WKNavigation *coming;  // the page's next document: `newest`, or where the page itself was let go
@@ -711,7 +742,9 @@ typedef void (^Answer)(NSString *answer);
   int openWidth;    // pixels to lay the page out for where the view's width is the page's own; 0: the view's
   BOOL openHeight;  // the view's height is the page's own
   BOOL shown, snapshotting, frameOut, timerArmed, forceFrame;
-  BOOL download;               // what the page's next document turned out to be: it is not one
+  NSURLResponse *download;     // what the page's next document turned out to be: it is not one
+  NSURL *withHeaders;          // the app's load asks for this with headers of its own, which go to no other site
+  NSURL *again;                // where that was led elsewhere without them (`leaves:`): the app has heard of the request
   WKContentRuleList *rules;
   CFAbsoluteTime changedAt;
   uint64_t lastHash, lookTurn, frames;
@@ -975,10 +1008,17 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
     decisionHandler(WKNavigationActionPolicyAllow, preferences);
     return;
   }
-  // A download is no navigation to an app: it would hear of it in its DownloadListener. And with a load of the app's on
-  // its way the page there was goes nowhere by itself, only by a touch.
-  if (action.shouldPerformDownload || (main && !redirect && !gesture && starting && coming && coming == newest)) {
+  // With a load of the app's on its way the page there was goes nowhere by itself, only by a touch.
+  BOOL late = main && !redirect && !gesture && starting && coming && coming == newest;
+  // <a download> is no navigation to an app: it hears of it in its DownloadListener.
+  BOOL file = !late && action.shouldPerformDownload && (ofTheWeb(url) || [scheme isEqualToString:@"blob"] || [scheme isEqualToString:@"data"]);
+  if (file && !barred(url)) {
+    decisionHandler(WKNavigationActionPolicyDownload, preferences);
+    return;
+  }
+  if (late || action.shouldPerformDownload) {
     refusing(^{ decisionHandler(WKNavigationActionPolicyCancel, preferences); });
+    if (file) [self blocked:url];
     return;
   }
   SEL s = NSSelectorFromString(@"_mainFrameNavigation");
@@ -993,6 +1033,10 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
       else if (bar) [me blocked:url];
       return;
     }
+    if (main && redirect && [me leaves:url]) {
+      refusing(^{ decisionHandler(WKNavigationActionPolicyCancel, preferences); });
+      return;
+    }
     SimWebView *v = main && !redirect ? me : nil;
     if (v) {
       [v over];
@@ -1004,12 +1048,16 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
   };
   NSString *method = action.request.HTTPMethod ?: @"GET";
   if (main && ![method isEqualToString:@"GET"]) {  // Java may want it sent again, or from the view for a new window
-    forms[@(decision)] = action.request;
-    if (forms.count > 50) [forms removeObjectForKey:[forms.allKeys valueForKeyPath:@"@min.self"]];
+    [self posts:action.request by:decision];
   }
   int flags = (main ? GOES_MAIN : 0) | (redirect ? GOES_REDIRECT : 0) | (gesture ? GOES_GESTURE : 0)
       | (action.navigationType == WKNavigationTypeBackForward ? GOES_HISTORY : 0) | (action.targetFrame ? 0 : GOES_NEW_WINDOW);
   emit(EV_POLICY, ident, decision, flags, 0, @[urlString(url), method]);
+}
+
+- (void)posts:(NSURLRequest *)request by:(long long)form {
+  forms[@(form)] = request;
+  if (forms.count > 50) [forms removeObjectForKey:[forms.allKeys valueForKeyPath:@"@min.self"]];
 }
 
 // window.open(), which WebKit asks about here alone. The page gets null for its window.
@@ -1043,6 +1091,40 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
   if (!navigation) return -1;
   NSNumber *decision = [pageLoads objectForKey:navigation];
   return [appLoads objectForKey:navigation] ? 0 : decision ? decision.longLongValue : -1;
+}
+
+// A load of the app's, for `dropped` and `superseded:` to know.
+- (void)begins:(WKNavigation *)navigation at:(NSURL *)url {
+  newest = navigation;
+  if (!navigation) return;
+  [appLoads setObject:urlString(url) forKey:navigation];
+  Dropped *watch = [Dropped new];
+  watch->view = ident;
+  static char key;
+  objc_setAssociatedObject(navigation, &key, watch, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  [self comes:navigation];
+}
+
+// Whether a redirect of the app's load, which Java has allowed, leaves the site that the app gave headers for. WebKit would send them
+// along, a sign-in's token too, and Chromium does not: so the load is given up, and the new address loaded without. To Java it is one load.
+- (BOOL)leaves:(NSURL *)url {
+  if (!withHeaders || !coming || coming != newest || sameSite(withHeaders, url)) return NO;
+  if (held) return YES;  // the app wants another by now
+  withHeaders = nil;
+  __weak SimWebView *me = self;  // which keeps the blocks
+  held = ^{
+    SimWebView *v = me;
+    if (!v) return;
+    v->address = urlString(url);
+    v->again = url;
+    v->drops = 0;
+    v->appLoad = ^(SimWebView *v) {
+      [v begins:[v->web loadRequest:[NSURLRequest requestWithURL:url]] at:url];
+    };
+    v->appLoad(v);
+  };
+  [self release:20 of:++waits];
+  return YES;
 }
 
 // WebKit has let go of a load of the app's. Before it started that is all WebKit says when the page before goes elsewhere in
@@ -1205,8 +1287,36 @@ static BOOL onlyWebKitShows(NSString *type) {
     decisionHandler(WKNavigationResponsePolicyAllow);
     return;
   }
-  download = file && r.forMainFrame;
+  if (file && r.forMainFrame) download = r.response;  // said once the page is back in its place
+  else if (file) [self downloads:r.response];
   refusing(^{ decisionHandler(WKNavigationResponsePolicyCancel); });
+}
+
+// ---- downloads: the app fetches the file itself, if it wants it
+
+- (void)downloads:(NSURLResponse *)r {
+  NSHTTPURLResponse *http = [r isKindOfClass:NSHTTPURLResponse.class] ? (NSHTTPURLResponse *)r : nil;
+  NSString *length = [http valueForHTTPHeaderField:@"Content-Length"];  // the server's: WebKit does not know it of what comes compressed
+  emit(EV_DOWNLOAD, ident, length ? length.longLongValue : r.expectedContentLength, 0, 0,
+       @[urlString(r.URL), [http valueForHTTPHeaderField:@"Content-Disposition"] ?: @"", r.MIMEType ?: @""]);
+}
+
+- (void)webView:(WKWebView *)w navigationAction:(WKNavigationAction *)action didBecomeDownload:(WKDownload *)file { file.delegate = self; }
+
+- (void)download:(WKDownload *)file decideDestinationUsingResponse:(NSURLResponse *)response suggestedFilename:(NSString *)name
+    completionHandler:(void (^)(NSURL *))done {
+  if (!destroyed && !([response isKindOfClass:NSHTTPURLResponse.class] && ((NSHTTPURLResponse *)response).statusCode >= 400)) [self downloads:response];
+  done(nil);  // which ends it
+}
+
+- (void)download:(WKDownload *)file willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request
+    decisionHandler:(void (^)(WKDownloadRedirectPolicy))answer {
+  answer(barred(request.URL) ? WKDownloadRedirectPolicyCancel : WKDownloadRedirectPolicyAllow);
+}
+
+- (void)download:(WKDownload *)file didReceiveAuthenticationChallenge:(NSURLAuthenticationChallenge *)challenge
+    completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential *))answer {
+  [self webView:web didReceiveAuthenticationChallenge:challenge completionHandler:answer];
 }
 
 // Whose certificate a page takes: PageProxy's, by the key no other server has. The proxy has verified the real server's before it
@@ -1253,7 +1363,11 @@ static NSString *methodOf(id load) {
   emit(EV_HTTP_ERROR, ident, http.statusCode, !load, 0, what);
 }
 
-- (void)webView:(WKWebView *)w resourceLoad:(id)load didSendRequest:(NSURLRequest *)request { emit(EV_RESOURCE, ident, 0, 0, 0, @[urlString(request.URL)]); }
+- (void)webView:(WKWebView *)w resourceLoad:(id)load didSendRequest:(NSURLRequest *)request {
+  BOOL known = again && thePage(load) && [urlString(again) isEqualToString:urlString(request.URL)];
+  if (known) again = nil;
+  else emit(EV_RESOURCE, ident, 0, 0, 0, @[urlString(request.URL)]);
+}
 
 - (void)webView:(WKWebView *)w resourceLoad:(id)load didReceiveResponse:(NSURLResponse *)response {
   if (!thePage(load)) [self heard:response of:load];
@@ -1343,9 +1457,12 @@ static NSString *methodOf(id load) {
 - (void)webView:(WKWebView *)w didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
   BOOL old = [self superseded:navigation];
   if (navigation == coming || !coming) [self settled];
-  if (download && error.code == 102) error = [NSError errorWithDomain:@"apksim.download" code:102 userInfo:error.userInfo];
-  download = NO;
-  if (!old) [self failed:error of:[self of:navigation] at:nil before:YES];
+  NSURLResponse *file = error.code == 102 ? download : nil;
+  download = nil;
+  if (file) error = [NSError errorWithDomain:@"apksim.download" code:102 userInfo:error.userInfo];
+  if (old) return;
+  [self failed:error of:[self of:navigation] at:nil before:YES];
+  if (file) [self downloads:file];
 }
 - (void)webView:(WKWebView *)w didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
   if (![self superseded:navigation]) [self failed:error of:[self of:navigation] at:nil before:NO];
@@ -1655,12 +1772,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeOpening(JNIEnv *env, jc
 JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeOpen(JNIEnv *env, jclass c, jstring jwhy, jint port, jstring juser, jstring jpassword, jbyteArray jkey,
                                                                jboolean onlyMapped, jobjectArray janswered) {
   NSString *why = str(env, jwhy), *user = str(env, juser), *password = str(env, jpassword);
-  NSMutableArray *addresses = [NSMutableArray array];
-  for (jsize i = 0, n = janswered ? (*env)->GetArrayLength(env, janswered) : 0; i < n; i++) {
-    jstring a = (*env)->GetObjectArrayElement(env, janswered, i);
-    [addresses addObject:str(env, a)];
-    (*env)->DeleteLocalRef(env, a);
-  }
+  NSArray *addresses = strings(env, janswered);
   NSMutableData *key = nil;
   if (jkey) {
     key = [NSMutableData dataWithLength:(*env)->GetArrayLength(env, jkey)];
@@ -1930,13 +2042,15 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeTransparent(JNIEnv *env
 // scripts. Without a base the data is an address, else a document at that one; no data: the page there again. `token`: for EV_PLACE.
 // `item`: goes to that one of WebKit's list, if it is there still. `form`: what the page posted there is sent (Java's decision on it). `anew`: to the app the page there has gone, so nothing is a move in it.
 JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeLoad(JNIEnv *env, jclass c, jlong ident, jlong token, jbyteArray jdata, jstring jmime, jstring jbase,
-                                                               jstring juserAgent, jstring jscript, jboolean javaScript, jboolean dark, jlong form, jlong item, jboolean anew) {
+                                                               jstring juserAgent, jstring jscript, jboolean javaScript, jboolean dark, jlong form, jlong item, jboolean anew, jobjectArray jheaders) {
   NSMutableData *data = jdata ? [NSMutableData dataWithLength:(*env)->GetArrayLength(env, jdata)] : nil;
   if (data) (*env)->GetByteArrayRegion(env, jdata, 0, (jsize)data.length, data.mutableBytes);
   NSString *mime = str(env, jmime), *base = str(env, jbase), *userAgent = str(env, juserAgent), *script = str(env, jscript);
+  NSArray<NSString *> *headers = strings(env, jheaders);
   void (^load)(SimWebView *) = ^(SimWebView *v) {
     v->javaScript = javaScript;
     [v applyAgent:userAgent dark:dark];
+    v->withHeaders = v->again = nil;
     NSURLRequest *posted = data && form ? v->forms[@(form)] : nil;
     BOOL web = data.length > 4 && !base && strncasecmp(data.bytes, "http", 4) == 0;
     WKBackForwardListItem *to = [v itemOf:item];
@@ -1974,18 +2088,15 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeLoad(JNIEnv *env, jclas
     else if (to) navigation = [v->web goToBackForwardListItem:to];
     else if (!data) navigation = [v->web reload];
     else if (base) navigation = [v->web loadData:data MIMEType:mime characterEncodingName:@"utf-8" baseURL:url];
-    else if (url && (posted || !form)) navigation = [v->web loadRequest:posted ?: [NSURLRequest requestWithURL:url]];
+    else if (url && (posted || !form)) {
+      NSMutableURLRequest *request = [posted ?: [NSURLRequest requestWithURL:url] mutableCopy];
+      for (NSUInteger i = 0; web && i + 1 < headers.count; i += 2) [request setValue:headers[i + 1] forHTTPHeaderField:headers[i]];
+      if (web && headers.count) v->withHeaders = url;
+      navigation = [v->web loadRequest:request];
+    }
     else [v failed:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorBadURL userInfo:nil] of:0
                                at:data.length ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil before:YES];
-    if (navigation) [v->appLoads setObject:urlString(url) forKey:navigation];
-    v->newest = navigation;
-    if (navigation) {
-      Dropped *watch = [Dropped new];
-      watch->view = v->ident;
-      static char key;
-      objc_setAssociatedObject(navigation, &key, watch, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-      [v comes:navigation];
-    }
+    [v begins:navigation at:url];
     [v changed];
   };
   with(ident, ^(SimWebView *v) {
@@ -1997,6 +2108,21 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeLoad(JNIEnv *env, jclas
       v->drops = 0;
       load(v);
     }];
+  });
+}
+
+JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativePost(JNIEnv *env, jclass c, jlong ident, jlong form, jbyteArray jurl, jbyteArray jbody) {
+  NSMutableData *url = [NSMutableData dataWithLength:(*env)->GetArrayLength(env, jurl)], *body = [NSMutableData dataWithLength:(*env)->GetArrayLength(env, jbody)];
+  (*env)->GetByteArrayRegion(env, jurl, 0, (jsize)url.length, url.mutableBytes);
+  (*env)->GetByteArrayRegion(env, jbody, 0, (jsize)body.length, body.mutableBytes);
+  with(ident, ^(SimWebView *v) {
+    NSURL *to = webAddress([[NSString alloc] initWithData:url encoding:NSUTF8StringEncoding], NULL);
+    if (!to) return;  // nativeLoad finds nothing by the number: an error
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:to];
+    request.HTTPMethod = @"POST";
+    request.HTTPBody = body;
+    [request setValue:@"application/x-www-form-urlencoded" forHTTPHeaderField:@"Content-Type"];
+    [v posts:request by:form];
   });
 }
 

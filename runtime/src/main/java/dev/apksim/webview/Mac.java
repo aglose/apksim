@@ -37,7 +37,7 @@ public final class Mac {
   static final int EV_STATE = 1, EV_STARTED = 2, EV_COMMITTED = 3, EV_FINISHED = 4, EV_ERROR = 5, EV_POLICY = 6, EV_BRIDGE = 7, EV_EVAL = 8,
       EV_FRAME = 9, EV_SIZE = 10, EV_DIALOG = 11, EV_CRASHED = 12, EV_BLOCKED = 13, EV_STOPPED = 14, EV_INPUT = 15,
       EV_PAGE = 16, EV_COPIED = 17, EV_SAME = 18, EV_TAKE_FOCUS = 19, EV_STILL = 20, EV_PLACE = 21, EV_RESOURCE = 22,
-      EV_HTTP_ERROR = 23, EV_FAILED_PART = 24;
+      EV_HTTP_ERROR = 23, EV_FAILED_PART = 24, EV_DOWNLOAD = 25;
 
   static final int GOES_MAIN = 1, GOES_REDIRECT = 2, GOES_GESTURE = 4, GOES_HISTORY = 8, GOES_NEW_WINDOW = 16;
 
@@ -366,10 +366,13 @@ public final class Mac {
    * base null: `data` is the address. data null: the page there is, from its server again. EV_PLACE with `token` follows if it was a
    * move in the page there. `form`: what is sent to the address is what the page posted, by the decision on that; 0: nothing.
    * `item`: one of WebKit's list to go to, by the number EV_COMMITTED and EV_PLACE gave it; `data` is loaded where it is there no more.
-   * `anew`: the app takes the page there for gone, so this is no move in it.
+   * `anew`: the app takes the page there for gone, so this is no move in it. `headers`: names and values to ask for the address with, or null.
    */
   static native void nativeLoad(long id, long token, byte[] data, String mime, String base, String userAgent, String script, boolean javaScript, boolean dark,
-      long form, long item, boolean anew);
+      long form, long item, boolean anew, String[] headers);
+
+  /** What the app posts to `url` (UTF-8), kept as a page's form is, by a number of Java's: nativeLoad's `form`. */
+  static native void nativePost(long id, long form, byte[] url, byte[] body);
 
   /** WebKit's list is the page there is alone. */
   static native void nativeClearHistory(long id);

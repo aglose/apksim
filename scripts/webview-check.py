@@ -268,12 +268,12 @@ def web(out, port):
         return settled, " ".join(lines[:2])
 
     with servers(out) as (ports, options, asked):
-        log = suite(out, "web", *options, tests=NETWORK_TEST, least=46, skips=0, extras=("-e", "webviewWeb", str(ports["http"])))
-        said = log.count(". WebView has no files, postUrl, headers")  # of the first test that meets one of these
-        check(f"and that a header given to loadUrl, or shouldInterceptRequest, does nothing ({said})", said == 1)
+        log = suite(out, "web", *options, tests=NETWORK_TEST, least=49, skips=0, extras=("-e", "webviewWeb", str(ports["http"])))
+        said = log.count(". WebView has no files or shouldInterceptRequest")  # of the first test that meets it
+        check(f"and that shouldInterceptRequest is not called ({said})", said == 1)
         for case in ("aTextMayNameTheWeb", "aTextMayNameWhatIsBesideIt", "aScriptMayNameWhatIsBesideIt"):  # each the first to need the web
             log = suite(out, f"web-{case}", *options, tests=f"{NETWORK_TEST}#{case}", least=1, skips=0, extras=("-e", "webviewWeb", str(ports["http"])))
-            said = log.count("known gaps: the app called WebViewClient.shouldInterceptRequest. WebView has no files")
+            said = log.count("known gaps: the app called WebViewClient.shouldInterceptRequest. WebView has no files or")
             check(f"and the log says of a client with shouldInterceptRequest that it is not called ({said})", said == (case == "aTextMayNameWhatIsBesideIt"))
         for launch in ("first", "second"):  # of one app with its data: a sign-in on a page lasts, with a date or without
             with app(out / f"kept-{launch}.log", port, *options, *(["--fresh"] if launch == "first" else [])) as (say, proc):

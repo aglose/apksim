@@ -83,6 +83,9 @@ public final class Main extends Activity {
       case "web-url":
         web().loadUrl("https://example.com/");
         break;
+      case "web-file":
+        web().loadUrl("file:///android_asset/page.html");
+        break;
       case "web-headers":
         web().loadUrl("https://example.com/", Collections.singletonMap("X-A", "b"));
         break;

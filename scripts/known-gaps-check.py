@@ -30,7 +30,7 @@ DECLARED = ("2 components with android:process (:remote) run in the app's one pr
             "isolated, sharedUserId is ignored")
 USES = {"webview": "WebView pages do not load", "telephony-sms": "SMS are not sent",
         "microphone": "MediaRecorder records silence"}
-PAGES = {"webview-network": "WebView has no files, postUrl, headers",
+PAGES = {"webview-network": "WebView has no files or shouldInterceptRequest",
          "webview-input": "WebView pages have no date, time, colour or file picker",
          "webview-dialogs": "WebView pages have no alert"}  # where pages load (dev.apksim.webview)
 failures = 0
@@ -109,7 +109,7 @@ def launches():
               f"exit {code}\n" + "\n".join(mine or lines[-15:]))
 
     if mac:
-        for what, call in (("web-url", None), ("web-headers", "loadUrl with headers"), ("web-post", "postUrl"), ("web-data", None), ("web-base", None)):
+        for what, call in (("web-url", None), ("web-headers", None), ("web-post", None), ("web-file", "loadUrl"), ("web-data", None), ("web-base", None)):
             code, lines = launch("pages-" + what, what, apk="gaps-fixture-quiet.apk", pages=True)
             mine = said(lines)
             check(f"{what} where pages load: " + (f"one line names WebView.{call} and what is missing" if call else "nothing is said"),

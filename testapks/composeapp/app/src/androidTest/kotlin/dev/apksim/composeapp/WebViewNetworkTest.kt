@@ -1043,11 +1043,175 @@ class WebViewNetworkTest {
     assertEquals(emptyList<String>(), wrong)
   }
 
-  /** What is not there yet is said in the log (webview-check.py reads it): headers. */
-  @Test fun whatIsMissingIsSaid() {
+  // ---------------------------------------------------------------- what the app sends itself, and files
+
+  private fun header(web: WebView, name: String) = evaluate(web, "JSON.parse(document.body.textContent)['$name'] || 'none'")
+
+  /** A payment page's first step. */
+  @Test fun theAppPosts() {
     val web = web()
-    onMain { web.loadUrl("$WEB/headers", mapOf("X-Mine" to "1")) }
-    waitFor("the page") { heard.contains("finished $WEB/headers") }
+    val posted = "$WEB/posted"
+    load(web, "$WEB/ok")
+    heard.clear()
+    onMain { web.postUrl(posted, "a=1&b=\u00e9".toByteArray()) }
+    waitFor("the answer") { heard.contains("finished $posted") }
+    quiet(100)
+    assertEquals(listOf("resource $posted") + arrives(posted, "posted"), heard.toList())
+    val first = text(web)
+    assertTrue(first, first.startsWith("POST a=1&b=\u00e9 "))
+    assertEquals("ok [posted]", list(web))
+    // Another one there is no reload, and a reload sends it again only if the app says so.
+    goes(posted) { web.postUrl(posted, "c=2".toByteArray()) }
+    assertEquals("$heard", listOf("visited $posted"), heard.filter { it.startsWith("visited") })
+    assertTrue(text(web), text(web).startsWith("POST c=2 "))
+    heard.clear()
+    onMain { web.reload() }
+    quiet()
+    assertEquals(listOf("resubmission"), heard.toList())
+    resends = true
+    goes(posted) { web.reload() }
+    assertTrue(text(web), text(web).startsWith("POST c=2 "))
+    assertTrue("$heard", heard.contains("visited $posted again"))
+    // Nothing is posted by going back.
+    load(web, "$WEB/ok")
+    goes(posted) { web.goBack() }
+    assertTrue("$heard", heard.contains("error $posted -1 net::ERR_CACHE_MISS POST"))
+    goes("$WEB/headers") { web.postUrl("$WEB/headers", ByteArray(0)) }
+    assertEquals("application/x-www-form-urlencoded 0", header(web, "content-type") + " " + header(web, "content-length"))
+    // An app without a page yet, a server that is not there, and what is no address of the web.
+    val refused = "https://refused.apksim.test/post"
+    val other = web()
+    goes(refused) { other.postUrl(refused, ByteArray(3)) }
+    assertEquals("$heard", 1, heard.count { it.startsWith("error $refused ") && it.endsWith(" POST") })
+    goes("data:text/html,x") { other.postUrl("data:text/html,x", ByteArray(3)) }
+    assertEquals("x", text(other))
+    assertEquals(emptyList<String>(), wrong)
+  }
+
+  /** A token of the app's goes with the page it was given for, however that is loaded, and nowhere else. */
+  @Test fun theAppsHeadersGoWithItsPage() {
+    val web = web()
+    val agent = onMain { web.settings.userAgentString }
+    val at = "$WEB/headers"
+    fun shows(what: String, value: String, act: () -> Unit) {
+      goes(at, act)
+      assertEquals(what, value, header(web, "x-mine"))
+    }
+    shows("loadUrl", "1") { web.loadUrl(at, mapOf("X-Mine" to "1", "User-Agent" to "mine", "Referer" to "$OTHER/from")) }
+    assertEquals(agent, header(web, "user-agent"))
+    assertEquals("$OTHER/from", header(web, "referer"))
+    shows("reload()", "1") { web.reload() }
+    assertTrue("$heard", heard.contains("visited $at again"))
+    evaluate(web, "fetch('/headers').then(r => r.text()).then(t => window.part = t.includes('x-mine') ? 'sent' : 'not sent'); 0")
+    waitFor("the page's own request") { evaluate(web, "window.part") != "null" }
+    assertEquals("not sent", evaluate(web, "part"))
+    goes("$at?link") { web.evaluateJavascript("location.href = '/headers?link'", null) }
+    assertEquals("a link", "none", header(web, "x-mine"))
+    shows("goBack()", "1") { web.goBack() }
+    assertEquals("[headers] headers", list(web))
+    shows("without", "none") { web.loadUrl(at) }
+    shows("reload() after that", "none") { web.reload() }
+    shows("other ones", "2") { web.loadUrl(at, mapOf("X-Mine" to "2")) }
+    for (bad in listOf(mapOf("X-Mine" to "1\r\nX-More: 2"), mapOf("X\nMine" to "1"), mapOf("X-Mine" to "\u0000")))
+      assertTrue("$bad", runCatching { onMain { web.loadUrl(at, bad) } }.exceptionOrNull() is IllegalArgumentException)
+    quiet(100)
+    assertEquals(at, onMain { web.url })
+    assertEquals(emptyList<String>(), wrong)
+  }
+
+  /** As Chromium: not to another site's server, wherever the first one sends the page. */
+  @Test fun theAppsHeadersStayOnItsSite() {
+    val web = web()
+    val mine = mapOf("X-Mine" to "1")
+    val away = "http://127.0.0.1:$port/headers"
+    for ((last, value) in listOf("$OTHER/headers" to "1", away to "none")) {
+      val first = "$WEB/redirect?to=${enc(last)}"
+      heard.clear()
+      onMain { web.loadUrl(first, mine) }
+      waitFor("the last one") { heard.contains("finished $last") }
+      quiet(200)
+      assertEquals(last, value, header(web, "x-mine"))
+      assertEquals(listOf("resource $first", "asked $last redirect") + arrives(last, "headers"), heard.toList())
+      assertEquals("$last $first", onMain { "${web.url} ${web.originalUrl}" })
+    }
+    // On from there, and there and back: gone for good.
+    for (on in listOf("$WEB/headers?on", "http://127.0.0.1:$port/headers?on")) {
+      val first = "$WEB/redirect?to=${enc("http://127.0.0.1:$port/redirect?to=${enc(on)}")}"
+      heard.clear()
+      onMain { web.loadUrl(first, mine) }
+      waitFor("the last one") { heard.contains("finished $on") }
+      assertEquals(on, "none", header(web, "x-mine"))
+      assertEquals("$heard", emptyList<String>(), heard.filter { it.startsWith("error") })
+    }
+    // Given up on the way there, or left for another.
+    val slow = "$WEB/redirect?to=${enc("http://127.0.0.1:$port/slow?ms=2000")}"
+    heard.clear()
+    onMain { web.loadUrl(slow, mine) }
+    waitFor("the redirect") { heard.any { it.startsWith("asked") } }
+    onMain { web.stopLoading() }
+    waitFor("the end") { heard.any { it.startsWith("finished") } }
+    quiet(300)
+    assertEquals("$heard", 1, heard.count { it.startsWith("finished") || it.startsWith("started") })
+    heard.clear()
+    onMain { web.loadUrl(slow, mine) }
+    waitFor("the redirect") { heard.any { it.startsWith("asked") } }
+    onMain { web.loadUrl("$WEB/ok") }
+    waitFor("the other") { heard.contains("finished $WEB/ok") }
+    quiet(300)
+    assertEquals("$heard", listOf("finished $WEB/ok"), heard.filter { it.startsWith("finished") || it.startsWith("error") })
+    assertEquals(emptyList<String>(), wrong)
+  }
+
+  private fun files(web: WebView) = onMain {
+    web.setDownloadListener { url, agent, disposition, type, length ->
+      heard += "file $url $disposition $type $length"
+      if (agent != web.settings.userAgentString || Looper.myLooper() != Looper.getMainLooper() || web.url?.startsWith("$WEB/page") != true) wrong += "$agent ${web.url}"
+    }
+  }
+
+  /** What the app hears of a file, and that the page stays as it is. */
+  private fun file(web: WebView, url: String, act: () -> Unit): List<String> {
+    val there = onMain { web.url }
+    heard.clear()
+    onMain(act)
+    waitFor("the file") { heard.any { it.startsWith("file ") } }
+    quiet(300)
+    assertEquals("$heard", 1, heard.count { it.startsWith("file $url") })
+    assertEquals(there, onMain { web.url })
+    assertEquals("here", evaluate(web, "document.querySelector('p').textContent"))
+    return heard.filter { !it.startsWith("resource") }.map { it.replace(url, "URL") }
+  }
+
+  @Test fun aFileIsTheAppsToFetch() {
+    val web = web()
+    files(web)
+    val csv = "file URL attachment; filename=a.csv text/csv 4"
+    val html = "<p>here</p><a id=link href=/file>a</a><a id=saves href=/ok download=x.html>b</a><a id=blob download>c</a><a id=data download href='data:text/plain,abc'>d</a>" +
+      "<a id=late download href='/redirect?to=/file'>e</a><a id=none download href=/gone>f</a><iframe id=frame></iframe>" +
+      "<script>blob.href = URL.createObjectURL(new Blob(['12345'], {type: 'text/csv'}))</script>"
+    load(web, page(html))
+    val click = { id: String -> { web.evaluateJavascript("document.getElementById('$id').click()", null) } }
+    assertEquals(listOf(csv), file(web, "$WEB/file") { web.loadUrl("$WEB/file") })
+    assertEquals(listOf("asked URL", csv), file(web, "$WEB/file", click("link")))
+    assertEquals("a type no page has", "file URL  application/pdf", file(web, "$WEB/pdf") { web.loadUrl("$WEB/pdf") }.single().substringBeforeLast(' '))
+    assertEquals(listOf(csv), file(web, "$WEB/file") { web.postUrl("$WEB/file", ByteArray(1)) })
+    // <a download>, which is no navigation: for anything, one a page can show too.
+    assertTrue("$heard", file(web, "$WEB/ok", click("saves")).single().startsWith("file URL  text/html "))
+    val blob = evaluate(web, "blob.href")
+    assertTrue(blob, blob.startsWith("blob:$WEB/"))
+    assertEquals(listOf("file URL  text/csv 5"), file(web, blob, click("blob")))
+    assertEquals(listOf("file URL  text/plain 3"), file(web, "data:text/plain,abc", click("data")))
+    assertEquals(listOf(csv), file(web, "$WEB/file", click("late")))
+    assertEquals(listOf(csv), file(web, "$WEB/file") { web.evaluateJavascript("frame.src = '/file'", null) })
+    heard.clear()
+    onMain(click("none"))
+    quiet(700)
+    assertEquals("there is no such file", emptyList<String>(), heard.filter { !it.startsWith("resource") })
+    // The app shows it with another page, from within.
+    onMain { web.setDownloadListener { url, _, _, _, _ -> web.loadUrl("$WEB/asked?$url") } }
+    load(web, "$WEB/file", "$WEB/asked?$WEB/file")
+    assertEquals("$heard", emptyList<String>(), heard.filter { it.startsWith("error") })
+    assertEquals(emptyList<String>(), wrong)
   }
 
   /** Twice, as a test's pages leave nothing for the next: whichever runs second would find it. */

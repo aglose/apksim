@@ -106,15 +106,17 @@ On an Apple Silicon Mac with macOS 14 or later, a `WebView` shows web addresses 
 - Cookies are the app's: pages have those set with `CookieManager`, and `getCookie` has those of pages, `HttpOnly` ones too. They last for the next launch.
 - Taps, long presses, drags, flings and the mouse wheel reach the page, from the window, control commands and tests alike. The page and the lists inside it scroll, and `getScrollY` and `scrollTo` agree with `window.scrollY`.
 - Keys and text go to the page's focused field. The on-screen keyboard (`keyboard soft on`) comes and goes with it, and suits the field's type. A `<select>` opens a dialog.
+- `postUrl` works, and headers passed to `loadUrl` are sent, to that address and its site only.
+- A file, a PDF too, or an `<a download>` link calls the app's `DownloadListener`, also for `blob:` and `data:` addresses. The page stays.
 - Copy and paste in a page use the simulated device's clipboard.
 
 What does not work yet:
 
-- **Files and posts.** `loadUrl` with `file://` (assets too) and `postUrl` give `onReceivedError`. `shouldInterceptRequest` is not called, and headers passed to `loadUrl` are not sent.
+- **Files.** `loadUrl` with `file://` (assets too) gives `onReceivedError`, and `shouldInterceptRequest` is not called.
 - **A page's first request, sometimes.** A page given as text gets its network when it, or a script the app runs in it, is seen to need one. A script that puts an address together out of parts is not: its first request fails, stderr says so, and the next ones work.
 - **Cookies of other sites.** Pages do not get them, whatever `setAcceptThirdPartyCookies` says.
 - **Going back to a form's answer.** It is `net::ERR_CACHE_MISS`; a device shows the answer if it may keep it. `reload()` asks `onFormResubmission` and sends the form again, but not after `restoreState`.
-- **Downloads.** `DownloadListener` is not called, and a PDF is a download, as on a device. `onReceivedSslError` and `onReceivedHttpAuthRequest` are not either: a bad certificate is an `onReceivedError`.
+- **Certificates and passwords.** `onReceivedSslError` and `onReceivedHttpAuthRequest` are not called: a bad certificate is an `onReceivedError`.
 - **Pickers.** Date, time and colour fields take typed text instead of opening a picker, and a file field opens nothing.
 - **Pinch to zoom, and selecting text** with a long press. A double tap is two clicks.
 - **The page in `nodes`.** Text in a page cannot be found with `tap-text` or by UiAutomator: tap by coordinates.
