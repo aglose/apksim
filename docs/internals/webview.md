@@ -8,7 +8,7 @@ WebView work; issue 916 has the wider design). Before, `android.webkit.WebView` 
 what it was given and loaded nothing. Linux, `apksim beam` and `--jvm -Dapksim.webview=false` still have that stand-in
 (`ShadowKnownGaps$ShadowAnnouncedWebView`), which says so once.
 
-**Pages have no files, dialogs or back yet,** and each of these says so when an app meets it.
+**Pages have no files or dialogs yet,** and each of these says so when an app meets it.
 Message ports are missing without a word ("Not done" below).
 
 ## The parts
@@ -317,14 +317,17 @@ there is no page. A tap and a key do give a page that right, and the clipboard i
 - **An entry knows WebKit's item** by a number webview.m gives each (`numberOf`). `EV_COMMITTED` and `EV_PLACE` say which one WebKit is at, and whether the
   one said before has gone (`item`). `PageHistory.arrived` places the page by that: a known item is the page's own `history.back()` or something put in
   its own place (`location.replace`, `replaceState` keep the item); a new one comes after the current entry and ends what was ahead of it.
-- **Going there** (`SimWebView.go`): to the item, while WebKit has it; else the text or the address is loaded again. It is a load of the app's like any
+- **Going there** (`SimWebView.go`): to the item, while WebKit has it; else the text or the address is loaded again, and also from a text to any but the item WebKit is at
+  (it took a `#place` of the page before for a move in that page, and the text stayed). It is a load of the app's like any
   other, so it is queued, stopped and replaced like one, and `target` is the entry it will take. Until it is there `goBack` counts from the target,
   as in Chromium: two at once go back two.
 - **The app hears** of a load without `shouldOverrideUrlLoading`, but for a redirect. Over a `pushState` it is only `doUpdateVisitedHistory`, over a `#place`
   `onPageFinished` too (WebKit's type 3, and for the latter a type 0 after it, which `itemPlace` drops).
 - **An answer to a form** is `net::ERR_CACHE_MISS`, a POST, as on a device for one that may not be cached; `reload()` then asks `onFormResubmission`. WebKit would post
-  it again by itself, for the page's own `history.back()` as well: `policy` refuses that.
-- WebKit's page cache is off (`_setUsesPageCache:`): a page gone back to starts anew, at the place it was scrolled to, as in a device's WebView.
+  it again by itself, for the page's own `history.back()` as well: `policy` refuses that. What had been sent is not known after `restoreState` or a crash: then
+  it stays that error. A `pushState` or `#place` within such a page is reached without a load (`Entry.document`).
+- WebKit's page cache is off (`_setUsesPageCache:`): a page gone back to starts anew, as in a device's WebView, and WebKit scrolls it to where it was. A text, or an entry
+  restored or failed, has no item and starts at the top.
 - `saveState` writes addresses, titles and texts, not what forms had sent. `restoreState` loads the current entry. 50 entries at most, Chromium's number.
 
 ## Cookies
@@ -344,7 +347,7 @@ An app has one set of cookies: what it gives `CookieManager` is in its pages' re
   WebView does.
 - Callbacks come later, on the Looper of the thread that asked; without one it is an `IllegalStateException`.
 
-`WebViewNetworkTest` has a script set a cookie and call the app at once, 2,000 times: `getCookie` had it each time. In a trial outside apksim 1 in 200 came too late
+`WebViewNetworkTest` has a script set a cookie and call the app at once, 2,000 times: `getCookie` had it each time, or on a busy Mac all but one or two. In a trial outside apksim 1 in 200 came too late
 (WebKit's page process hands it on by itself), so that may happen.
 
 ## Not done
@@ -356,7 +359,8 @@ An app has one set of cookies: what it gives `CookieManager` is in its pages' re
   `webview-network`, for the last at the first page that opens the web in a client that has such a method. `X-Requested-With` is not sent.
 - Back and forward: an answer to a form is never shown from a cache, and a page's own `history.back()` to one does nothing. A page's `history.back()` goes by
   WebKit's list, so it passes over texts and failed pages; `history.length` counts none of them either. Entries a page made without a touch are not
-  skipped, as Chromium may do. Moves within a text are not entries. None of it was compared with a device.
+  skipped, as Chromium may do. Moves within a text, and of a frame, are not entries. WebKit's list is in the order pages came: after a restored entry was gone back to,
+  the page's own `history.back()` may lead to one ahead of it. None of it was compared with a device.
 - A `Secure` cookie of `http://localhost` is there for `getCookie`, as in Chromium, but WebKit sends it to `https:` only.
 - `setAcceptThirdPartyCookies` does nothing: WebKit keeps cookies of others from a page, as Android does by default, and can be told otherwise only for all
   pages at once. A cookie that does not say `SameSite` goes along from other sites; Chromium takes it for `Lax` in an app that targets Android 12.
@@ -386,8 +390,8 @@ An app has one set of cookies: what it gives `CookieManager` is in its pages' re
 
 ## Checks and costs
 `scripts/webview-check.py` (a Mac with somebody logged in; `skipped` elsewhere, so CI does not run it), over
-`WebViewPageTest` (24 tests, only with `-e webview true`), `WebViewInputTest` (44, the same), `WebViewNavigationTest` (24, the same),
-`WebViewNetworkTest` (28, with `-e webviewWeb PORT` and the servers of `scripts/webview-fixture.py`, on this machine) and the
+`WebViewPageTest` (27 tests, only with `-e webview true`), `WebViewInputTest` (44, the same), `WebViewNavigationTest` (25, the same),
+`WebViewNetworkTest` (45, with `-e webviewWeb PORT` and the servers of `scripts/webview-fixture.py`, on this machine) and the
 test app's screen `apksim://webview`. The lines the stand-in and the pages say: `known-gaps-check.py`.
 
 A page from memory is there at once, so 8 of `WebViewNavigationTest`'s cases need pages that take their time: with

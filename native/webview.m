@@ -965,6 +965,10 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
       || action.navigationType == WKNavigationTypeFormResubmitted;
   BOOL inPage = !again && [urlString(url) containsString:@"#"] && [withoutFragment(url) isEqualToString:withoutFragment(main ? self.there : action.targetFrame.request.URL)];
   BOOL script = [scheme isEqualToString:@"javascript"], empty = !main && [scheme isEqualToString:@"about"];
+  if (mine && action.navigationType == WKNavigationTypeBackForward && ![action.request.HTTPMethod ?: @"GET" isEqualToString:@"GET"]) {
+    refusing(^{ decisionHandler(WKNavigationActionPolicyCancel, preferences); });  // nothing is posted again by going back
+    return;
+  }
   if (action.targetFrame && !action.shouldPerformDownload && (mine || inPage || script || empty)) {
     decisionHandler(WKNavigationActionPolicyAllow, preferences);
     return;
@@ -999,7 +1003,7 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
   NSString *method = action.request.HTTPMethod ?: @"GET";
   if (main && ![method isEqualToString:@"GET"]) {  // Java may want it sent again, or from the view for a new window
     forms[@(decision)] = action.request;
-    if (forms.count > 8) [forms removeObjectForKey:[forms.allKeys valueForKeyPath:@"@min.self"]];
+    if (forms.count > 50) [forms removeObjectForKey:[forms.allKeys valueForKeyPath:@"@min.self"]];
   }
   int flags = (main ? GOES_MAIN : 0) | (redirect ? GOES_REDIRECT : 0) | (gesture ? GOES_GESTURE : 0)
       | (action.navigationType == WKNavigationTypeBackForward ? GOES_HISTORY : 0) | (action.targetFrame ? 0 : GOES_NEW_WINDOW);
@@ -1300,7 +1304,10 @@ static NSString *methodOf(id load) {
   }
   BOOL last = !held;
   [self settled];
-  if (!last) return;
+  if (!last) {  // stopped or replaced too late: the page has moved all the same
+    if (!thereFromText && ofTheWeb(self.there)) emit(EV_PLACE, ident, -1, type, self.item, @[at]);
+    return;
+  }
   if (toItem) itemPlace = address;
   emit(EV_PLACE, ident, loadToken, type, self.item, @[address]);
   forceFrame = YES;
@@ -1931,6 +1938,8 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeLoad(JNIEnv *env, jclas
     NSURLRequest *posted = data && form ? v->forms[@(form)] : nil;
     BOOL web = data.length > 4 && !base && strncasecmp(data.bytes, "http", 4) == 0;
     WKBackForwardListItem *to = [v itemOf:item];
+    // From a text WebKit would take a place in the page before it for a move in that, and leave the text there.
+    if (v->thereFromText && to != v->web.backForwardList.currentItem) to = nil;
     v->toItem = to != nil;
     NSURL *url = to ? to.URL : !data ? v.there : posted ? posted.URL : base ? [NSURL URLWithString:base]
         : web ? webAddress([[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding], NULL)

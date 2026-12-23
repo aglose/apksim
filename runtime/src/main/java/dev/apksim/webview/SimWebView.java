@@ -84,6 +84,7 @@ final class SimWebView {
   private int loads;
   private String url;
   private String title = "";
+  private String documentTitle = "";  // as WebKit last said it
   private int progress = 100;
   private int contentWidth;  // CSS pixels
   private int contentHeight;
@@ -112,6 +113,8 @@ final class SimWebView {
   private PageHistory.Entry target;  // where in it the app's load on its way goes, or the page's own entry (reload()); null: to a new one
   private PageHistory.Entry next;    // that of the load about to be asked for
   private PageHistory.Text text;     // it is one of these
+  private long documents;    // how many pages have come: the number of the last
+  private Runnable pageAgain;  // `again` of the page there
   private Runnable gone;     // a load that failed has the place of the page WebKit still has, as its error page has on a device: loads that again
 
   // The picture: replaced whenever a look at the page differs from the last. Two bitmaps while the page changes, as HWUI
@@ -235,7 +238,7 @@ final class SimWebView {
   void end() {
     if (page != null) page.end().clean();
     page = null;
-    again = gone = null;
+    again = pageAgain = gone = null;
     form = pageForm = 0;
     pageAt = null;
     loading = undrawn = shown = started = committed = unfinished = false;
@@ -370,13 +373,16 @@ final class SimWebView {
   private void blank(String to) {
     again = () -> loadUrl(to);
     dataUrl = null;
-    url = coming = asked = to;
+    coming = asked = to;
     target = next;
     next = null;
+    if (target == null) url = to;
     int load = ++loads;
     Mac.onMain(() -> {
       if (destroyed || load != loads) return;
       coming = null;
+      url = to;
+      pageAgain = again;
       arrived(true, 0, to, null, 0);
       progress(10);
       if (client != null) client.onPageStarted(webView, to, null);
@@ -448,7 +454,7 @@ final class SimWebView {
     loads++;
     this.dataUrl = dataUrl;
     text = base == null ? null : new PageHistory.Text(data, mime, base, dataUrl, needsWeb);
-    url = shownUrl;
+    if (target == null) url = shownUrl;  // back and forward: that of the page there, until the other one is
     if (page(call) == null) {
       fail(base == null ? shownUrl : base, WebViewClient.ERROR_UNKNOWN, "net::ERR_FAILED", true, "GET", false, false);
       return;
@@ -734,13 +740,14 @@ final class SimWebView {
         if (n[2] == 0) dataUrl = null;  // the page went there itself
         boolean server = web(scheme(s[0])) && dataUrl == null;
         boolean reloaded = n[2] != 0 && server && asked.equals(pageUrl) && (target == null || target == history.current());
-        url = pageUrl = dataUrl == null ? s[0] : url;
+        url = pageUrl = dataUrl == null ? s[0] : dataUrl;
         pageDataUrl = dataUrl;
         pageForm = form;
         pageAt = s[0];
         gone = null;
         titleSent = false;
         title = "";
+        pageAgain = again;
         arrived(n[2] != 0, n[4], url, dataUrl == null ? null : text, form);
         committed = unfinished = true;
         String of = url;  // the app may load another from within these
@@ -771,7 +778,7 @@ final class SimWebView {
           if (pageUrl == null || gone != null) return;
           boolean moved = moved(false, n[4], s[0]) || !s[0].equals(pageUrl);  // WebKit tells of a #place twice
           pageUrl = pageAt = s[0];
-          if (committed) url = s[0];  // else getUrl() is the address of the app's load, on its way
+          if (committed || target != null) url = s[0];  // else getUrl() is the address of the app's load, on its way
           if (moved && client != null) client.doUpdateVisitedHistory(webView, s[0], false);
           if (n[3] == 0 && client != null) client.onPageFinished(webView, s[0]);  // a link to a #place, not pushState
           return;
@@ -782,9 +789,9 @@ final class SimWebView {
         started = committed = true;
         // Back over a pushState() ends without onPageFinished, over a #place with it. An error page had this one's place: it comes again.
         boolean anew = gone != null, ends = anew || n[3] == 0 || !s[0].equals(pageUrl) && withoutPlace(s[0]).equals(withoutPlace(pageUrl));
-        gone = null;
         moved(true, n[4], s[0]);
-        if (anew) title = history.current().title;
+        gone = null;
+        pageAgain = again;
         url = pageUrl = pageAt = s[0];
         dataUrl = pageDataUrl = null;
         if (anew && client != null) client.onPageStarted(webView, s[0], null);
@@ -911,6 +918,7 @@ final class SimWebView {
     dataUrl = pageDataUrl;
     committed = pageUrl != null && gone == null;
     if (gone != null) again = gone;
+    else if (pageAgain != null) again = pageAgain;  // else no page has come: that load again
     return of;
   }
 
@@ -945,8 +953,8 @@ final class SimWebView {
   }
 
   private void title(String t) {
-    if (titleSent && t.equals(title)) return;
-    title = t;
+    if (titleSent && t.equals(documentTitle)) return;
+    title = documentTitle = t;
     titleSent = true;
     if (coming == null && history.current() != null) history.current().title = t;
     if (chrome != null) chrome.onReceivedTitle(webView, t);
@@ -1357,7 +1365,7 @@ final class SimWebView {
   }
 
   public String getOriginalUrl() {
-    return coming != null || history.current() == null ? url : history.current().original;
+    return coming != null && target == null || history.current() == null ? url : history.current().original;
   }
 
   public String getTitle() {
@@ -1398,6 +1406,7 @@ final class SimWebView {
     else if (e.original == null || !asked.equals(e.url)) e.original = asked;  // else it came to this address from there once
     e.url = url;
     e.title = "";
+    e.document = ++documents;
     e.text = text;
     e.form = form;
     return e;
@@ -1407,9 +1416,11 @@ final class SimWebView {
   private boolean moved(boolean app, long place, String to) {
     PageHistory.Entry was = history.current(), e = history.arrived(app, app ? target : null, to, place >> 1, (place & 1) != 0);
     if (app) target = null;
-    if (e != was) e.title = title;
+    if (e.url == null) e.title = title;
+    else if (e != was || gone != null) title = e.title;  // an entry keeps its own, whatever the document's is by now
     if (!to.equals(e.url)) e.original = to;
     e.url = to;
+    e.document = documents;
     e.text = null;
     e.form = pageForm;
     return e != was;
@@ -1422,7 +1433,7 @@ final class SimWebView {
 
   /** From where the app is going already, as on a device: two goBack() go back two. */
   private PageHistory.Entry entry(int steps) {
-    return destroyed ? null : history.from(target, steps);
+    return destroyed ? null : history.from(stopping ? null : target, steps);
   }
 
   public boolean canGoBack() {
@@ -1452,9 +1463,9 @@ final class SimWebView {
 
   private void go(PageHistory.Entry to) {
     next = to;
-    if (to.form != 0) {
+    if (to.form != 0 && (to.item == 0 || gone != null || to.document != documents)) {  // else a place in the page there
       // Sent again only by a reload() the app allows. A device shows the answer it has kept, and this where it may not keep it.
-      ends(to.url, sendsAgain(to.url, to.form), to.form);
+      ends(to.url, to.form < 0 ? () -> go(to) : sendsAgain(to.url, to.form), to.form);
       fail(to.url, WebViewClient.ERROR_UNKNOWN, "net::ERR_CACHE_MISS", true, "POST", false, false);
     } else if (to.text != null) {
       PageHistory.Text t = to.text;
@@ -1469,7 +1480,7 @@ final class SimWebView {
 
   /** The current page alone stays, but while the app is on its way to another of the list. */
   public void clearHistory() {
-    if (destroyed || target != null && target != history.current()) return;
+    if (destroyed || !stopping && target != null && target != history.current()) return;
     history.clear();
     if (page != null) Mac.nativeClearHistory(page.id());
   }
@@ -1482,7 +1493,7 @@ final class SimWebView {
 
   /** null: there is no page. */
   public WebBackForwardList saveState(android.os.Bundle out) {
-    byte[] state = destroyed ? null : history.save();
+    byte[] state = out == null || destroyed ? null : history.save();
     if (state == null) return null;
     out.putByteArray(STATE, state);
     return history.copy();
@@ -1493,6 +1504,8 @@ final class SimWebView {
     byte[] state = in == null || destroyed ? null : in.getByteArray(STATE);
     if (state == null || !history.restore(state)) return null;
     WebBackForwardList list = history.copy();
+    url = history.current().url;
+    title = history.current().title;
     go(history.current());
     return list;
   }

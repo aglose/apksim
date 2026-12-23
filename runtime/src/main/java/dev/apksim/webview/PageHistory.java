@@ -30,7 +30,8 @@ final class PageHistory {
     String title = "";
     long item;   // WebKit's, by webview.m's number for it; 0: none, or not any more
     Text text;   // it is one
-    long form;   // it is what a server answered to a form: the decision that let it go (SimWebView.pageForm); -1: one of an earlier process
+    long document;  // the page it is a place in: others with its number are reached without a load
+    long form;   // it is what a server answered to a form: the decision that let it go (SimWebView.pageForm); -1: what was sent is not there any more
   }
 
   private final List<Entry> entries = new ArrayList<>();
@@ -113,7 +114,10 @@ final class PageHistory {
 
   /** WebKit's list has gone with its page. */
   void forgetItems() {
-    for (Entry e : entries) e.item = 0;
+    for (Entry e : entries) {
+      e.item = 0;
+      if (e.form != 0) e.form = -1;  // webview.m's `forms` went too
+    }
     last = 0;
   }
 

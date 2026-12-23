@@ -113,7 +113,7 @@ What does not work yet:
 - **Files and posts.** `loadUrl` with `file://` (assets too) and `postUrl` give `onReceivedError`. `shouldInterceptRequest` is not called, and headers passed to `loadUrl` are not sent.
 - **A page's first request, sometimes.** A page given as text gets its network when it, or a script the app runs in it, is seen to need one. A script that puts an address together out of parts is not: its first request fails, stderr says so, and the next ones work.
 - **Cookies of other sites.** Pages do not get them, whatever `setAcceptThirdPartyCookies` says.
-- **Going back to a form's answer.** It is `net::ERR_CACHE_MISS`; a device shows the answer if it may keep it. `reload()` asks `onFormResubmission` and sends the form again.
+- **Going back to a form's answer.** It is `net::ERR_CACHE_MISS`; a device shows the answer if it may keep it. `reload()` asks `onFormResubmission` and sends the form again, but not after `restoreState`.
 - **Downloads.** `DownloadListener` is not called, and a PDF is a download, as on a device. `onReceivedSslError` and `onReceivedHttpAuthRequest` are not either: a bad certificate is an `onReceivedError`.
 - **Pickers.** Date, time and colour fields take typed text instead of opening a picker, and a file field opens nothing.
 - **Pinch to zoom, and selecting text** with a long press. A double tap is two clicks.
