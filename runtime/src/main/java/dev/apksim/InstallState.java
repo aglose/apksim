@@ -261,7 +261,7 @@ final class InstallState {
    * Chrome, so the provider is Google's. Apps read its version at startup for diagnostics and crash reports, from
    * WebView.getCurrentWebViewPackage() (Robolectric's ShadowWebView answers null until told) and then from
    * getPackageInfo; both had nothing, and an app whose startup did not catch the NameNotFoundException stopped there
-   * (issue 874). The update service advertises this package. Page loads still use Robolectric's WebView.
+   * (issue 874). The update service advertises this package. None of its code runs: pages are dev.apksim.webview's.
    */
   private static void standInWebView(Application app) {
     try {

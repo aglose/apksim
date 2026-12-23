@@ -830,8 +830,12 @@ public class Host {
 
   private static final String FRAME_WANTED = "a frame is wanted";
 
+  /** Something no message or vsync shows yet but whose picture is coming (a WebView's page, webview/Mac), or null. */
+  public static volatile String drawingElsewhere;
+
   /** What keeps the UI from being quiet for a screenshot, or null. */
   private String busy(ShadowLooper looper, List<View> roots) {
+    if (drawingElsewhere != null) return drawingElsewhere;
     if (!pendingScript.isEmpty() || drag != null) return "input queued";
     if (ShadowChoreographer.getNextVsyncTimeNanos() != 0) {
       // A vsync pending is a frame wanted, unless vsyncs have kept coming for HORIZON_MS without drawing anything: a

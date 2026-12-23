@@ -34,7 +34,7 @@ This page is about apksim, the open-source project at [github.com/aglose/apksim]
 | **App bundles & splits** | A bundletool `.apks`, `.xapk`, `.apkm` or a folder of APKs runs as one app (every feature split installed). Isolated splits, components declared only in a feature split's own manifest, and on-demand delivery (Play Core's `SplitInstallManager`) are not simulated. |
 | **Code loaded at run time** | `DexClassLoader`, `PathClassLoader`, `DelegateLastClassLoader` and `InMemoryDexClassLoader` load APKs, jars, `.dex` files and buffers. Their classes are kept translated between launches, their native libraries are loaded (for the device's 64-bit ABI), and files a library adds to the app's class path by reflection on `Context.getClassLoader()` (Play Core's SplitCompat, hot-fix frameworks) are found. A hot fix cannot replace a class the app has already used, and a library that looks for `pathList` in `SomeClass.class.getClassLoader()` instead does not find it. Native libraries are never unloaded. |
 | **Flutter, React Native and other toolkits** | Flutter release builds run on an Apple Silicon Mac as an early version: they draw with the engine in the APK (plugins' textures and embedded Android views too) and take touches and typed text, but they miss frames in animations. `nodes`, `tap-text` and `ui` see their screens, at a price: the first of them turns accessibility on in the app, which then builds its semantics tree with every frame, until it ends. They need an OpenGL ES library, ANGLE, which apksim does not include: [`apksim gles install`](installation.md#flutter-apps-on-a-mac) gets it, or apksim uses the Android SDK emulator's. Without one the app stops with a line that says so. They do not run in the Linux image. Debug builds run too, with `flutter run`, `flutter attach`, hot reload and hot restart ([The adb device](adb-device.md)); checked with Flutter 3.50.4, and the engines of 13 versions from 3.13 on have what apksim changes for them. All three React Native apps in the test corpus reach a first frame. For apps that wait on `setTimeout` or `requestAnimationFrame`, apksim aligns timer deadlines with Android frame time when it can identify `JavaTimerManager.createTimer`, including copies relocated under a different package prefix. Renaming or inlining that method can prevent the fix from applying. Worker timer starts include elapsed time within a frame and during an idle sleep, up to the time the main loop can replay. A Swift app made with Skip (HowdySkip 1.8.13) runs on an Apple Silicon Mac: its screens draw, and what it saves is there after a restart. Go libraries (WireGuard, gomobile) run on arm64: their own Linux system calls are answered on a Mac, though they cannot start child processes there. |
-| **WebView** | Pages do not load: `loadUrl`, `loadData` and `postUrl` return, the view stays blank, and `WebViewClient` is never called. See [WebView pages](#webview-pages). |
+| **WebView** | On an Apple Silicon Mac, a page the app passes as text (`loadData`, `loadDataWithBaseURL`) is shown and its JavaScript runs. Web addresses, touches and typing do not work yet. On Linux, pages stay blank. See [WebView pages](#webview-pages). |
 | **SMS, microphone** | `SmsManager` sends nothing and calls no sent or delivered intent back; `MediaRecorder` writes silent AAC audio. It never opens the host microphone. |
 | **Processes (`android:process`)** | One process per app: activities, services and receivers declared in another process run in the app's one process; a content provider declared in another process is not created. See [One process per app](#one-process-per-app). |
 | **Drawing into a Surface yourself** | `lockCanvas`, `lockHardwareCanvas` and `HardwareRenderer` work on the Surface of a SurfaceView, a TextureView, an `ImageReader` and a `SurfaceTexture`. On a Mac, the bytes of an `ImageReader` image that `lockHardwareCanvas`, `HardwareRenderer`, native code's OpenGL or a video decoder drew have blue first: `Bitmap.copyPixelsFromBuffer` reads them correctly, code that reads the bytes itself sees red and blue swapped. Frames that Java or Kotlin code draws with `EGL14` into an `ImageReader`'s or a `SurfaceTexture`'s Surface do not arrive. A producer does not wait for a free buffer, a frame is dropped instead; only one that draws into a video encoder's Surface waits. |
@@ -79,14 +79,25 @@ drawing frames. `MediaSync` supports normal speed and pause with an AudioTrack a
 
 ## WebView pages
 
-A `WebView` in apksim has no browser engine behind it. The view is created, takes its place in the layout and keeps its settings, but no page loads: it stays blank, whether the content comes from a URL or from a string of HTML. `WebViewClient` and `WebChromeClient` callbacks (`onPageFinished`, `onReceivedError`) are never called, JavaScript does not run, and nothing is requested from the network. Test a screen built on one on an emulator or a device ([#903](https://github.com/aglose/apksim/issues/903)).
+On an Apple Silicon Mac with macOS 14 or later, a `WebView` shows pages that the app gives it as text, with `loadData` or `loadDataWithBaseURL`. This works with `--headless` and in screenshots too:
+
+- The page's JavaScript runs, `evaluateJavascript` answers, and methods added with `addJavascriptInterface` return their values.
+- `WebViewClient` and `WebChromeClient` hear the page start, finish, its title and its progress.
+
+What does not work yet:
+
+- **Web addresses and files.** `loadUrl` with `https://` or `file://` gives `onReceivedError`, and so does an image or script a page asks for. Pages never reach the network, with or without `--no-network`.
+- **Touches, scrolling and typing** in a page.
+- **`alert`, `confirm` and `prompt`** are dismissed at once. Going back, downloads and cookies shared with `CookieManager` are missing too.
+
+Pages are drawn by the Mac's WebKit, not by Chromium, so they can look slightly different from a device. On Linux and in `apksim beam` no page loads: the view stays blank and `WebViewClient` is never called. Test those cases on an emulator or a device ([#916](https://github.com/aglose/apksim/issues/916)).
 
 ## What apksim says about it
 
 When an app meets one of these limits, apksim says so on stderr instead of leaving a blank screen to explain:
 
 - At launch, one line when the manifest declares something apksim ignores (`android:process`, `isolatedProcess`, `sharedUserId`).
-- One line the first time in a run that the app loads a WebView page, sends an SMS or starts a `MediaRecorder` with audio. An app that only contains such code gets no line.
+- One line the first time in a run that the app meets a missing part of WebView, sends an SMS or starts a `MediaRecorder` with audio. An app that only contains such code gets no line.
 - The `gaps` command lists both, and they follow the `[apksim] exit N: ...` line. A native crash also names the functions the library called that apksim does not implement, and a library that makes Linux system calls itself is named as the cause when macOS ends the process for it.
 
 ## Key technical constraints

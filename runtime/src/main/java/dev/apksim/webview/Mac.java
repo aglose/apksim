@@ -1,0 +1,178 @@
+package dev.apksim.webview;
+
+import android.os.Handler;
+import android.os.Looper;
+import android.webkit.ValueCallback;
+import dev.apksim.Host;
+import dev.apksim.HostOs;
+import java.lang.ref.Cleaner;
+import java.lang.ref.WeakReference;
+import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * libwebview (native/webview.m): the WKWebViews, on the AppKit main thread. Calls here only queue work for that thread
+ * and return; what WebKit reports comes back through {@link #nativeNextEvent}, read by one thread (apksim-webview) that
+ * hands each event to where Android runs it: the app's main thread for the clients and evaluateJavascript's answers, a
+ * bridge thread for @JavascriptInterface methods. Loaded with an app's first page.
+ */
+public final class Mac {
+  private Mac() {}
+
+  static final int EV_STATE = 1, EV_STARTED = 2, EV_COMMITTED = 3, EV_FINISHED = 4, EV_ERROR = 5, EV_REFUSED = 6, EV_BRIDGE = 7, EV_EVAL = 8,
+      EV_FRAME = 9, EV_SIZE = 10, EV_DIALOG = 11, EV_CRASHED = 12, EV_BLOCKED = 13;
+
+  /** What a @JavascriptInterface call's prompt() begins with: not something a page says by accident. */
+  static final String BRIDGE = "apksim-bridge-" + Long.toHexString(new java.security.SecureRandom().nextLong()) + ":";
+
+  private static Boolean available;
+  private static Cleaner cleaner;
+  private static ExecutorService bridge;
+  /** Weak: an app that drops a WebView without destroy() must not keep its page (the Cleaner ends that). */
+  private static final Map<Long, WeakReference<SimWebView>> views = new ConcurrentHashMap<>();
+  private static final Map<Long, Object[]> evaluations = new ConcurrentHashMap<>();
+  private static final AtomicLong ids = new AtomicLong(1);
+  /** Pages on their way to the screen, for `settle` ({@link Host#drawingElsewhere}). */
+  private static final Set<Long> busy = ConcurrentHashMap.newKeySet();
+
+  /** Loads the library and starts its threads, once. False where no page can be shown. */
+  static synchronized boolean start() {
+    if (available != null) return available;
+    available = false;
+    try {
+      System.load(HostOs.runtimeLib("libwebview").toString());
+      String scratch = System.getenv("APKSIM_SCRATCH");
+      if (scratch == null || scratch.isEmpty()) scratch = System.getProperty("java.io.tmpdir");
+      Path rules = Files.createDirectories(Path.of(scratch, "webview-rules"));
+      if (!nativeInit(BRIDGE, rules.toString())) {
+        System.err.println("[apksim] webview: no page can be shown without a login session on this Mac");
+        return false;
+      }
+    } catch (Exception | LinkageError e) {
+      System.err.println("[apksim] webview: no page can be shown: " + e);
+      return false;
+    }
+    cleaner = Cleaner.create(r -> daemon(r, "apksim-webview-cleaner"));
+    bridge = Executors.newSingleThreadExecutor(r -> daemon(r, "apksim-webview-bridge"));
+    daemon(Mac::events, "apksim-webview").start();
+    return available = true;
+  }
+
+  private static Thread daemon(Runnable r, String name) {
+    Thread t = new Thread(r, name);
+    t.setDaemon(true);
+    return t;
+  }
+
+  /** A page for `v`: its id, and what ends it (once: from destroy(), or after the WebView was collected). */
+  record Page(long id, Cleaner.Cleanable end) {}
+
+  static Page create(SimWebView v, Object webView, int width, int height, float density) {
+    long id = ids.getAndIncrement();
+    views.put(id, new WeakReference<>(v));
+    nativeCreate(id, width, height, density);
+    return new Page(id, cleaner.register(webView, () -> end(id)));
+  }
+
+  private static void end(long id) {
+    views.remove(id);
+    busy(id, false);
+    nativeDestroy(id);
+  }
+
+  static void busy(long id, boolean on) {
+    if (on ? busy.add(id) : busy.remove(id)) Host.drawingElsewhere = busy.isEmpty() ? null : "a WebView page is loading";
+  }
+
+  static void evaluate(long id, String script, ValueCallback<String> callback) {
+    long key = 0;
+    if (callback != null) evaluations.put(key = ids.getAndIncrement(), new Object[] {id, callback});
+    nativeEvaluate(id, script, key);
+  }
+
+  static void onMain(Runnable r) {
+    new Handler(Looper.getMainLooper()).post(r);
+  }
+
+  /** A test run's reset between tests (SimTestEnvironment.resetState, when this class is loaded): every page ends. */
+  public static void reset() {
+    synchronized (Mac.class) {
+      if (!Boolean.TRUE.equals(available)) return;
+    }
+    for (WeakReference<SimWebView> r : views.values()) {
+      SimWebView v = r.get();
+      if (v != null) v.end();
+    }
+    evaluations.clear();
+  }
+
+  @SuppressWarnings("unchecked")
+  private static void events() {
+    for (;;) {
+      Object[] e = nativeNextEvent();
+      long[] n = (long[]) e[0];
+      String[] s = (String[]) e[1];
+      int type = (int) n[0];
+      long id = n[1], key = n[2];
+      WeakReference<SimWebView> r = views.get(id);
+      SimWebView v = r == null ? null : r.get();
+      try {
+        switch (type) {
+          case EV_FRAME -> {
+            if (v == null) nativeFrameDone(id, n[5], n[6]);
+            else v.picture(id, (int) n[2], (int) n[3], (ByteBuffer) e[2], () -> nativeFrameDone(id, n[5], n[6]));
+          }
+          case EV_EVAL -> {
+            Object[] ev = evaluations.remove(key);
+            if (ev != null && views.containsKey(id)) onMain(() -> ((ValueCallback<String>) ev[1]).onReceiveValue(s[0]));
+          }
+          case EV_BRIDGE -> bridge.execute(() -> {
+            String result = null;
+            try {
+              if (v != null) result = v.bridge.call(s[0]);
+            } finally {
+              nativeAnswer(key, result);
+            }
+          });
+          default -> {
+            if (v != null) onMain(() -> v.event(type, n, s));
+          }
+        }
+      } catch (Throwable t) {
+        System.err.println("[apksim] webview: event " + type + ": " + t);
+      }
+    }
+  }
+
+  private static native boolean nativeInit(String bridgePrefix, String ruleDir);
+
+  private static native Object[] nativeNextEvent();
+
+  private static native void nativeFrameDone(long id, long address, long length);
+
+  private static native void nativeCreate(long id, int width, int height, float density);
+
+  private static native void nativeDestroy(long id);
+
+  static native void nativeResize(long id, int width, int height, float density);
+
+  static native void nativeShown(long id, boolean shown);
+
+  static native void nativeTransparent(long id, boolean transparent);
+
+  /** base null: `data` is a data: URL, in ASCII. */
+  static native void nativeLoad(long id, byte[] data, String mime, String base, String userAgent, String script, boolean javaScript, boolean dark);
+
+  static native void nativeStop(long id);
+
+  private static native void nativeEvaluate(long id, String script, long callback);
+
+  private static native void nativeAnswer(long call, String result);
+}

@@ -609,12 +609,12 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
 - Before Application.onCreate, too: `--network-profile offline` still holds through `InstallState` (`NetConnectivity.networksReplaced`). The host's network is connected and VALIDATED (`HostNetworks`), as an app checks. A WebView provider is installed, as on a
   Google APIs emulator image (`InstallState.standInWebView`, issue 874): `com.google.android.webview` (130.0.6723.102,
   a system app) in the package manager and as `WebView.getCurrentWebViewPackage()` (Robolectric's `ShadowWebView`
-  answers null until told), since apps read its version at startup for diagnostics and one that did not catch the
+  answers null until told; `WebViewShadows` asks the update service), since apps read its version at startup for diagnostics and one that did not catch the
   NameNotFoundException stopped there. Google's provider rather than the AOSP images' `com.android.webview`: the
   comparison AVDs are Google APIs images and the stand-in browser is Chrome; `com.android.webview` is not there, as on
   those images. `WebViewUpdateService` registers the same package with `webviewupdate` for preloaders calling
   `WebViewFactory.getWebViewContextAndSetProvider`. The library name is metadata for the framework package check.
-  The provider is fixed and no Chromium library is loaded. `WebViewProviderTest` checks the public package queries
+  The provider is fixed and no Chromium library is loaded; pages are webview.md's. `WebViewProviderTest` checks the public package queries
   on both runtimes and exercises the hidden preload method only on apksim.
 - Room's "Cannot access database on the main thread" check counts the test body as the instrumentation thread it is
   on a device: the translator sends `RoomDatabase`'s `Looper.getThread()` (Room 2.6+) or `ArchTaskExecutor.isMainThread()`

@@ -1,0 +1,742 @@
+package dev.apksim.webview;
+
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.net.Uri;
+import android.util.TypedValue;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.ValueCallback;
+import android.webkit.WebBackForwardList;
+import android.webkit.WebChromeClient;
+import android.webkit.WebHistoryItem;
+import android.webkit.WebMessagePort;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.webkit.WebViewProvider;
+import dev.apksim.KnownGaps;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import org.robolectric.fakes.RoboWebMessagePort;
+import org.robolectric.fakes.RoboWebSettings;
+import org.robolectric.util.ReflectionHelpers;
+
+/**
+ * One android.webkit.WebView's pages: the provider the framework's own WebView class hands every call to, as a device's
+ * Chromium provider is, over a WKWebView (native/webview.m; docs/internals/webview.md).
+ *
+ * <p>Nothing of WebKit exists until a page is loaded or a script evaluated ({@link #page}). From then on calls are
+ * queued for the AppKit main thread and return; what the app reads back (address, title, progress, size) is the last
+ * state WebKit reported, and the clients are called on the app's main thread in WebKit's order.
+ *
+ * <p>Pages come from memory only (loadData, loadDataWithBaseURL, data:, about:). Every other address is refused here,
+ * and for what a page asks for itself in webview.m: the app hears the error a device without a network gives, and
+ * {@link KnownGaps} says why in the log.
+ *
+ * <p>The public methods are those of WebViewProvider, its ViewDelegate and its ScrollDelegate that do something;
+ * {@link #call} answers the others.
+ */
+final class SimWebView {
+  private static final WebViewClient NO_CLIENT = new WebViewClient();
+
+  private final WebView webView;
+  private final WebView.PrivateAccess view;
+  private final float density;
+  private final WebSettings settings = new RoboWebSettings();
+  final JsBridge bridge = new JsBridge();
+
+  private WebViewClient client;
+  private WebChromeClient chrome;
+
+  private Mac.Page page;     // null: no WKWebView yet
+  private boolean destroyed;
+  private Runnable again;    // reload()
+  private String url;
+  private String title = "";
+  private int progress = 100;
+  private int contentWidth;  // CSS pixels
+  private int contentHeight;
+  private boolean loading;
+  private boolean stopping;
+  private boolean titleSent;
+  private boolean undrawn;   // no picture of the finished page yet
+  /** loadDataWithBaseURL: what getUrl() says for the page (its history address), where the page itself has the base. */
+  private String dataUrl;
+
+  // The picture: replaced whenever a look at the page differs from the last. Two bitmaps while the page changes, as HWUI
+  // may still be drawing the one before.
+  private Bitmap front;
+  private Bitmap back;
+  private int pictures;
+  private int background = Color.WHITE;
+  private boolean attached;
+  private boolean paused;
+  private boolean shown;
+
+  private SimWebView(WebView webView, WebView.PrivateAccess view) {
+    this.webView = webView;
+    this.view = view;
+    this.density = webView.getResources().getDisplayMetrics().density;
+  }
+
+  // ---------------------------------------------------------------- the provider
+
+  private static final Map<Method, Method> MINE = new ConcurrentHashMap<>();
+  private static final Method NONE = Object.class.getMethods()[0];
+  private static final WebViewProvider EMPTY = ReflectionHelpers.createDeepProxy(WebViewProvider.class);
+  /** Calls an app would expect something of, which do nothing here: said once each. */
+  private static final Set<String> NOT_YET = Set.of("postMessageToMainFrame", "findAllAsync", "saveWebArchive",
+      "createPrintDocumentAdapter", "capturePicture", "documentHasImages", "flingScroll", "pageUp", "pageDown", "zoomIn", "zoomOut", "zoomBy");
+  private static final Set<String> SAID = ConcurrentHashMap.newKeySet();
+
+  static WebViewProvider provider(WebView webView, WebView.PrivateAccess view) {
+    SimWebView v = new SimWebView(webView, view);
+    return (WebViewProvider) Proxy.newProxyInstance(SimWebView.class.getClassLoader(),
+        new Class<?>[] {WebViewProvider.class, WebViewProvider.ViewDelegate.class, WebViewProvider.ScrollDelegate.class},
+        (self, method, args) -> v.call(self, method, args == null ? new Object[0] : args));
+  }
+
+  /** This class's method of that name, else the View's own behaviour (PrivateAccess.super_NAME), else an empty answer. */
+  private Object call(Object self, Method m, Object[] args) throws Throwable {
+    String name = m.getName();
+    if (name.equals("getViewDelegate") || name.equals("getScrollDelegate")) return self;
+    Method mine = MINE.computeIfAbsent(m, k -> {
+      Method found = find(SimWebView.class, name, k);
+      return found != null ? found : Objects.requireNonNullElse(find(WebView.PrivateAccess.class, "super_" + name, k), NONE);
+    });
+    try {
+      if (mine != NONE) return mine.invoke(mine.getDeclaringClass() == SimWebView.class ? this : view, args);
+      if (NOT_YET.contains(name) && SAID.add(name)) System.err.println("[apksim] webview: WebView." + name + " does nothing yet");
+      if (m.getDeclaringClass() == WebViewProvider.class && !m.isDefault()) return m.invoke(EMPTY, args);
+    } catch (InvocationTargetException e) {
+      throw e.getCause();
+    }
+    return ReflectionHelpers.defaultValueForType(m.getReturnType().getName());
+  }
+
+  private static Method find(Class<?> in, String name, Method like) {
+    for (Method m : in.getDeclaredMethods()) {
+      if (!m.getName().equals(name) || !Arrays.equals(m.getParameterTypes(), like.getParameterTypes())) continue;
+      if (in == SimWebView.class && !java.lang.reflect.Modifier.isPublic(m.getModifiers())) continue;
+      m.setAccessible(true);
+      return m;
+    }
+    return null;
+  }
+
+  public void init(Map<String, Object> javaScriptInterfaces, boolean privateBrowsing) {
+    if (javaScriptInterfaces != null) javaScriptInterfaces.forEach(this::addNamed);
+    webView.setWillNotDraw(false);  // a ViewGroup that draws: the page is this view's own picture
+  }
+
+  public android.os.Handler getHandler(android.os.Handler own) {
+    return own;
+  }
+
+  public View findFocus(View own) {
+    return own;
+  }
+
+  public boolean shouldDelayChildPressedState() {
+    return true;
+  }
+
+  // ---------------------------------------------------------------- the page
+
+  /** The WKWebView, made when first needed; null, with the reason said, where there can be none. */
+  private Mac.Page page(String call) {
+    if (destroyed) return null;
+    if (page != null) return page;
+    if (!Mac.start()) {
+      KnownGaps.used("webview", "WebView." + call);
+      return null;
+    }
+    // Before its first layout a page is laid out for the display, not for a view of no size; but a view as high as its
+    // content asks the page for that height, which a page never gives as less than the view's.
+    android.util.DisplayMetrics dm = webView.getResources().getDisplayMetrics();
+    ViewGroup.LayoutParams lp = webView.getLayoutParams();
+    int w = webView.getWidth(), h = webView.getHeight();
+    if (w <= 0) w = dm.widthPixels;
+    if (h <= 0) h = lp != null && lp.height == ViewGroup.LayoutParams.WRAP_CONTENT ? 1 : dm.heightPixels;
+    page = Mac.create(this, webView, w, h, density);
+    if (Color.alpha(background) < 255) Mac.nativeTransparent(page.id(), true);
+    shown = false;
+    updateShown();
+    return page;
+  }
+
+  /** The WKWebView goes, the WebView stays (destroy(), or a test run's reset). */
+  void end() {
+    if (page != null) page.end().clean();
+    page = null;
+    again = null;
+    loading = undrawn = shown = false;
+  }
+
+  public void destroy() {
+    end();
+    destroyed = true;
+    // Pixels are native memory, which the collector does not count.
+    synchronized (this) {
+      if (front != null) front.recycle();
+      if (back != null) back.recycle();
+      front = back = null;
+    }
+    bridge.clear();
+    client = null;
+    chrome = null;
+  }
+
+  private void updateShown() {
+    boolean now = attached && !paused && webView.getWindowVisibility() == View.VISIBLE && webView.isShown();
+    if (page == null || now == shown) return;
+    shown = now;
+    Mac.nativeShown(page.id(), now);
+    busy();
+  }
+
+  /** `settle` waits for a page that loads, and for the finished page's picture when it will have one. */
+  private void busy() {
+    if (page != null) Mac.busy(page.id(), loading || undrawn && shown && webView.getWidth() > 0 && webView.getHeight() > 0);
+  }
+
+  // ---------------------------------------------------------------- loading
+
+  public void loadUrl(String to) {
+    loadUrl(to, null);
+  }
+
+  public void loadUrl(String to, Map<String, String> headers) {
+    if (to == null || destroyed) return;
+    String scheme = scheme(to);
+    if (scheme.equals("javascript")) {
+      evaluateJavaScript(Uri.decode(to.substring("javascript:".length())), null);
+    } else if (scheme.equals("data") || scheme.equals("about")) {
+      load("loadUrl", asciiUrl(to), null, null, to, null);
+    } else {
+      again = () -> loadUrl(to, headers);
+      if (page != null) Mac.nativeStop(page.id());
+      loading = false;
+      busy();
+      url = to;
+      dataUrl = null;
+      refuse(to, "WebView.loadUrl", true, "GET", false, false);
+    }
+  }
+
+  public void postUrl(String to, byte[] body) {
+    if (to == null || destroyed) return;
+    url = to;
+    dataUrl = null;
+    refuse(to, "WebView.postUrl", true, "POST", false, false);
+  }
+
+  public void loadData(String data, String mimeType, String encoding) {
+    if (destroyed) return;
+    String mime = mimeType == null || mimeType.isEmpty() ? "text/html" : mimeType.replaceAll("\\s", "");  // "text/html; charset=utf-8"
+    String text = data == null ? "" : data;
+    // A '#' ends the document for an app that targets Android 10 or later, as in any data: URL.
+    if (webView.getContext().getApplicationInfo().targetSdkVersion < 29) text = text.replace("#", "%23");
+    String to = "data:" + mime + ("base64".equalsIgnoreCase(encoding) ? ";base64" : "") + "," + text;
+    load("loadData", asciiUrl(to), null, null, to, null);
+  }
+
+  public void loadDataWithBaseURL(String baseUrl, String data, String mimeType, String encoding, String historyUrl) {
+    if (destroyed) return;
+    String base = baseUrl == null || baseUrl.isEmpty() ? "about:blank" : baseUrl;
+    if (scheme(base).equals("data")) {
+      loadData(data, mimeType, encoding);
+      return;
+    }
+    byte[] bytes = (data == null ? "" : data).getBytes(StandardCharsets.UTF_8);
+    if ("base64".equalsIgnoreCase(encoding)) {
+      try {
+        bytes = Base64.getMimeDecoder().decode(bytes);
+      } catch (IllegalArgumentException e) {
+        bytes = new byte[0];
+      }
+    }
+    String mime = mimeType == null || mimeType.isEmpty() ? "text/html" : mimeType.split(";", 2)[0].trim();
+    String history = historyUrl == null || historyUrl.isEmpty() ? "about:blank" : historyUrl;
+    load("loadDataWithBaseURL", bytes, mime, base, history, history);
+  }
+
+  private void load(String call, byte[] data, String mime, String base, String shownUrl, String dataUrl) {
+    again = () -> load(call, data, mime, base, shownUrl, dataUrl);
+    this.dataUrl = dataUrl;
+    url = shownUrl;
+    if (page(call) == null) {
+      fail(base == null ? shownUrl : base, WebViewClient.ERROR_UNKNOWN, "net::ERR_FAILED", true, "GET", false, false);
+      return;
+    }
+    loading = undrawn = true;
+    stopping = false;
+    busy();
+    Mac.nativeLoad(page.id(), data, mime, base, settings.getUserAgentString(), bridge.script(), settings.getJavaScriptEnabled(), dark());
+  }
+
+  public void reload() {
+    if (again != null) again.run();
+  }
+
+  public void stopLoading() {
+    if (page == null || !loading) return;
+    stopping = true;
+    Mac.nativeStop(page.id());
+  }
+
+  public void evaluateJavaScript(String script, ValueCallback<String> callback) {
+    if (script == null || destroyed) return;
+    if (!settings.getJavaScriptEnabled() || page("evaluateJavascript") == null) {
+      if (callback != null) Mac.onMain(() -> callback.onReceiveValue("null"));
+      return;
+    }
+    Mac.evaluate(page.id(), script, callback);
+  }
+
+  public void insertVisualStateCallback(long requestId, WebView.VisualStateCallback callback) {
+    if (page == null) Mac.onMain(() -> callback.onComplete(requestId));
+    else Mac.evaluate(page.id(), "0", r -> callback.onComplete(requestId));
+  }
+
+  private static String scheme(String url) {
+    int colon = url.indexOf(':');
+    return colon < 0 ? "" : url.substring(0, colon).trim().toLowerCase(java.util.Locale.ROOT);
+  }
+
+  /** The address with everything a URL may not hold escaped, and a '%' that escapes nothing taken for itself. */
+  private static byte[] asciiUrl(String url) {
+    byte[] in = url.getBytes(StandardCharsets.UTF_8);
+    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(in.length + in.length / 4);
+    boolean fragment = false;
+    for (int i = 0; i < in.length; i++) {
+      int c = in[i] & 0xff;
+      boolean escape = c == '%' && !(i + 2 < in.length && Character.digit(in[i + 1], 16) >= 0 && Character.digit(in[i + 2], 16) >= 0);
+      if (escape || c <= ' ' || c >= 0x7f || "\"<>\\^`{|}[]".indexOf(c) >= 0 || c == '#' && fragment) {
+        out.write('%');
+        out.write("0123456789ABCDEF".charAt(c >> 4));
+        out.write("0123456789ABCDEF".charAt(c & 15));
+      } else {
+        out.write(c);
+        fragment |= c == '#';
+      }
+    }
+    return out.toByteArray();
+  }
+
+  /** prefers-color-scheme: dark for an app that targets Android 13 or later and shows this view in a dark theme. */
+  private boolean dark() {
+    TypedValue light = new TypedValue();
+    return webView.getContext().getApplicationInfo().targetSdkVersion >= 33
+        && webView.getContext().getTheme().resolveAttribute(android.R.attr.isLightTheme, light, true) && light.data == 0;
+  }
+
+  // ---------------------------------------------------------------- what fails
+
+  private record Request(Uri url, boolean main, String method, boolean redirect, boolean gesture) implements WebResourceRequest {
+    @Override public Uri getUrl() { return url; }
+    @Override public boolean isForMainFrame() { return main; }
+    @Override public boolean isRedirect() { return redirect; }
+    @Override public boolean hasGesture() { return gesture; }
+    @Override public String getMethod() { return method; }
+    @Override public Map<String, String> getRequestHeaders() { return new HashMap<>(); }
+  }
+
+  private static final class Failure extends WebResourceError {
+    private final int code;
+    private final String description;
+
+    Failure(int code, String description) {
+      this.code = code;
+      this.description = description;
+    }
+
+    // Robolectric's instrumented class has this, which javac does not see.
+    public Object $$robo$getData() {
+      return RoboData.of(this);
+    }
+
+    @Override public int getErrorCode() { return code; }
+    @Override public CharSequence getDescription() { return description; }
+  }
+
+  /** An address pages do not have yet: the error a device gives offline, or for a scheme it does not know. */
+  private void refuse(String to, String who, boolean main, String method, boolean redirect, boolean gesture) {
+    int code = WebViewClient.ERROR_HOST_LOOKUP;
+    String text = "net::ERR_INTERNET_DISCONNECTED";
+    switch (scheme(to)) {
+      case "http", "https", "ws", "wss", "ftp" -> KnownGaps.used("webview-network", who);
+      case "file", "content" -> {
+        KnownGaps.used("webview-network", who);
+        code = WebViewClient.ERROR_UNKNOWN;
+        text = "net::ERR_ACCESS_DENIED";
+      }
+      default -> {
+        code = WebViewClient.ERROR_UNSUPPORTED_SCHEME;
+        text = "net::ERR_UNKNOWN_URL_SCHEME";
+      }
+    }
+    fail(to, code, text, main, method, redirect, gesture);
+  }
+
+  private void fail(String to, int code, String text, boolean main, String method, boolean redirect, boolean gesture) {
+    Request r = new Request(Uri.parse(to), main, method, redirect, gesture);
+    Mac.onMain(() -> {
+      if (client != null && main) client.onPageStarted(webView, to, null);
+      if (client != null) client.onReceivedError(webView, r, new Failure(code, text));
+      if (client != null && main) client.onPageFinished(webView, to);
+    });
+  }
+
+  // ---------------------------------------------------------------- what WebKit reported, on the app's main thread
+
+  void event(int type, long[] n, String[] s) {
+    if (page == null || page.id() != n[1]) return;
+    switch (type) {
+      case Mac.EV_STATE -> {
+        progress((int) n[2]);
+        if (!s[0].isEmpty()) title(s[0]);
+      }
+      case Mac.EV_STARTED -> {
+        loading = undrawn = true;
+        titleSent = false;
+        title = "";
+        busy();
+        if (client != null) client.onPageStarted(webView, s[0], null);
+      }
+      case Mac.EV_COMMITTED -> {
+        if (dataUrl == null) url = s[0];
+        if (client != null) client.doUpdateVisitedHistory(webView, url, false);
+        if (client != null) client.onPageCommitVisible(webView, s[0]);
+      }
+      case Mac.EV_FINISHED -> {
+        size((int) n[2], (int) n[3]);
+        progress(100);
+        if (!s[1].isEmpty()) title(s[1]);
+        loading = false;
+        if (client != null) client.onPageFinished(webView, s[0]);
+        busy();
+      }
+      case Mac.EV_SIZE -> size((int) n[2], (int) n[3]);
+      case Mac.EV_ERROR -> {
+        if (s[1].equals("NSURLErrorDomain") && n[2] == -999) {  // cancelled: by stopLoading(), or by the load after it
+          if (!stopping) return;
+          stopping = loading = undrawn = false;
+          if (client != null) client.onPageFinished(webView, s[0]);
+        } else {
+          loading = undrawn = false;
+          boolean address = s[1].equals("NSURLErrorDomain") && (n[2] == -1000 || n[2] == -1002);
+          fail(s[0], address ? WebViewClient.ERROR_BAD_URL : WebViewClient.ERROR_UNKNOWN, address ? "net::ERR_INVALID_URL" : "net::ERR_FAILED",
+              true, "GET", false, false);
+        }
+        busy();
+      }
+      case Mac.EV_REFUSED -> {
+        boolean main = n[2] != 0, get = s[1].equalsIgnoreCase("GET");
+        boolean web = scheme(s[0]).equals("http") || scheme(s[0]).equals("https");
+        Request r = new Request(Uri.parse(s[0]), main, s[1], n[3] != 0, n[4] != 0);
+        // As Android asks: for what the page navigates to, not for posts; in a frame only for what is no web address.
+        if (client != null && get && (main || !web) && client.shouldOverrideUrlLoading(webView, r)) return;
+        refuse(s[0], "a page's own navigation", main, s[1], r.redirect(), r.gesture());
+      }
+      case Mac.EV_BLOCKED -> {
+        // A socket's failure is the page's alone to hear, as on a device.
+        if (scheme(s[0]).startsWith("ws")) KnownGaps.used("webview-network", "WebSocket in a page");
+        else refuse(s[0], "a page's own request", false, "GET", false, false);
+      }
+      case Mac.EV_DIALOG -> KnownGaps.used("webview-dialogs", s[0] + "() in a page");
+      case Mac.EV_CRASHED -> {
+        System.err.println("[apksim] webview: " + (n[2] != 0 ? "no page can be shown: " + s[0] : "the page's process ended"));
+        String was = url;
+        end();
+        fail(was == null ? "about:blank" : was, WebViewClient.ERROR_UNKNOWN, "net::ERR_FAILED", true, "GET", false, false);
+      }
+      default -> {}
+    }
+  }
+
+  private void progress(int p) {
+    if (p == progress || p <= 0) return;
+    progress = p;
+    if (chrome != null) chrome.onProgressChanged(webView, p);
+  }
+
+  private void title(String t) {
+    if (titleSent && t.equals(title)) return;
+    title = t;
+    titleSent = true;
+    if (chrome != null) chrome.onReceivedTitle(webView, t);
+  }
+
+  private void size(int w, int h) {
+    if (w == contentWidth && h == contentHeight) return;
+    contentWidth = w;
+    contentHeight = h;
+    webView.requestLayout();  // a view as high as its content
+  }
+
+  // ---------------------------------------------------------------- the picture
+
+  /** A new picture's pixels, on the event thread: into the bitmap that is not on screen, shown from the main thread. */
+  void picture(long id, int w, int h, ByteBuffer pixels, Runnable done) {
+    Bitmap target;
+    synchronized (this) {
+      if (back == null || back.getWidth() != w || back.getHeight() != h) {
+        if (back != null) back.recycle();
+        back = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+      }
+      target = back;
+      target.copyPixelsFromBuffer(pixels);
+    }
+    Mac.onMain(() -> {
+      done.run();  // the next picture may come
+      if (page == null || page.id() != id) return;
+      int now = ++pictures;
+      synchronized (this) {
+        back = front;
+        front = target;
+      }
+      if (!loading) undrawn = false;
+      webView.invalidate();
+      busy();
+      webView.postDelayed(() -> {  // a page that has been still for a second needs one: 6 MB for a phone's screen
+        synchronized (this) {
+          if (pictures != now || back == null) return;
+          back.recycle();
+          back = null;
+        }
+      }, 1000);
+    });
+  }
+
+  public void onDraw(Canvas canvas) {
+    int x = webView.getScrollX(), y = webView.getScrollY();
+    canvas.save();
+    canvas.clipRect(x, y, x + webView.getWidth(), y + webView.getHeight());
+    canvas.drawColor(background);
+    Bitmap b;
+    synchronized (this) {
+      b = front;
+    }
+    if (b != null) canvas.drawBitmap(b, x, y, null);
+    canvas.restore();
+  }
+
+  public void setBackgroundColor(int color) {
+    background = color;
+    if (page != null) Mac.nativeTransparent(page.id(), Color.alpha(color) < 255);
+    webView.invalidate();
+  }
+
+  public void onSizeChanged(int w, int h, int oldWidth, int oldHeight) {
+    if (page == null) return;
+    undrawn = true;
+    Mac.nativeResize(page.id(), w, h, density);
+    updateShown();
+    busy();
+  }
+
+  public void onAttachedToWindow() {
+    attached = true;
+    updateShown();
+  }
+
+  public void onDetachedFromWindow() {
+    attached = false;
+    updateShown();
+  }
+
+  public void onWindowVisibilityChanged(int visibility) {
+    updateShown();
+  }
+
+  public void onVisibilityChanged(View changed, int visibility) {
+    updateShown();
+  }
+
+  public void onPause() {
+    paused = true;
+    updateShown();
+  }
+
+  public void onResume() {
+    paused = false;
+    updateShown();
+  }
+
+  public boolean isPaused() {
+    return paused;
+  }
+
+  /** As Chromium's layout sizer: the given size, but the page's own where the parent leaves it open. */
+  public void onMeasure(int widthSpec, int heightSpec) {
+    int widthMode = View.MeasureSpec.getMode(widthSpec), heightMode = View.MeasureSpec.getMode(heightSpec);
+    int width = View.MeasureSpec.getSize(widthSpec), height = View.MeasureSpec.getSize(heightSpec);
+    int pageWidth = (int) Math.ceil(contentWidth * density), pageHeight = (int) Math.ceil(contentHeight * density);
+    if (heightMode == View.MeasureSpec.UNSPECIFIED || heightMode == View.MeasureSpec.AT_MOST && pageHeight < height) height = pageHeight;
+    if (widthMode == View.MeasureSpec.UNSPECIFIED) width = pageWidth;
+    if (height < pageHeight) height |= View.MEASURED_STATE_TOO_SMALL;
+    if (width < pageWidth) width |= View.MEASURED_STATE_TOO_SMALL;
+    view.setMeasuredDimension(width, height);
+  }
+
+  // ---------------------------------------------------------------- input: not yet
+
+  public boolean onTouchEvent(MotionEvent e) {
+    if (page != null) KnownGaps.used("webview-input", "a touch on a WebView");
+    return true;  // a WebView takes its touches: what is under it does not get them on a device either
+  }
+
+  public boolean onKeyDown(int code, KeyEvent e) {
+    if (page != null && !e.isSystem()) KnownGaps.used("webview-input", "a key in a WebView");
+    return false;
+  }
+
+  // ---------------------------------------------------------------- what the app reads and sets
+
+  public WebSettings getSettings() {
+    return settings;
+  }
+
+  public void setWebViewClient(WebViewClient client) {
+    this.client = client;
+  }
+
+  public WebViewClient getWebViewClient() {
+    return client == null ? NO_CLIENT : client;
+  }
+
+  public void setWebChromeClient(WebChromeClient client) {
+    chrome = client;
+  }
+
+  public WebChromeClient getWebChromeClient() {
+    return chrome;
+  }
+
+  /** For the next page loaded, as on a device. */
+  public void addJavascriptInterface(Object object, String name) {
+    addNamed(name, object);
+  }
+
+  private void addNamed(String name, Object object) {
+    if (name != null && object != null) bridge.add(name, object);
+  }
+
+  public void removeJavascriptInterface(String name) {
+    bridge.remove(name);
+  }
+
+  public WebMessagePort[] createWebMessageChannel() {
+    return RoboWebMessagePort.createPair();  // as before: ports that reach each other, and no page
+  }
+
+  public String getUrl() {
+    return url;
+  }
+
+  public String getOriginalUrl() {
+    return url;
+  }
+
+  /** A page without a title has its address for one, as on a device. */
+  public String getTitle() {
+    if (!title.isEmpty() || url == null) return title.isEmpty() ? null : title;
+    return url.replaceFirst("^https?://", "");
+  }
+
+  public Bitmap getFavicon() {
+    return null;
+  }
+
+  public int getProgress() {
+    return progress;
+  }
+
+  public int getContentHeight() {
+    return contentHeight;
+  }
+
+  public int getContentWidth() {
+    return contentWidth;
+  }
+
+  public float getScale() {
+    return density;
+  }
+
+  public WebView.HitTestResult getHitTestResult() {
+    return new WebView.HitTestResult();
+  }
+
+  /** No state is kept, which null says. */
+  public WebBackForwardList saveState(android.os.Bundle out) {
+    return null;
+  }
+
+  public WebBackForwardList restoreState(android.os.Bundle in) {
+    return null;
+  }
+
+  /** The page there is: there is no going back yet. */
+  public WebBackForwardList copyBackForwardList() {
+    return new History(url, getTitle());
+  }
+
+  private static final class History extends WebBackForwardList {
+    private final String url;
+    private final String title;
+
+    History(String url, String title) {
+      this.url = url;
+      this.title = title;
+    }
+
+    public Object $$robo$getData() {
+      return RoboData.of(this);
+    }
+
+    @Override public WebHistoryItem getCurrentItem() { return getItemAtIndex(0); }
+    @Override public int getCurrentIndex() { return getSize() - 1; }
+    @Override public int getSize() { return url == null ? 0 : 1; }
+    @Override public WebHistoryItem getItemAtIndex(int i) { return i == 0 && url != null ? new Item(url, title) : null; }
+    @Override protected WebBackForwardList clone() { return new History(url, title); }
+  }
+
+  private static final class Item extends WebHistoryItem {
+    private final String url;
+    private final String title;
+
+    Item(String url, String title) {
+      this.url = url;
+      this.title = title;
+    }
+
+    public Object $$robo$getData() {
+      return RoboData.of(this);
+    }
+
+    @Override public int getId() { return 0; }
+    @Override public String getUrl() { return url; }
+    @Override public String getOriginalUrl() { return url; }
+    @Override public String getTitle() { return title; }
+    @Override public Bitmap getFavicon() { return null; }
+    @Override protected WebHistoryItem clone() { return new Item(url, title); }
+  }
+}

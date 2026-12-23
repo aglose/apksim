@@ -169,6 +169,8 @@ broadcast granting the test app's `SharedProvider` URI, answered by the peer's b
 the test app's own `SamplePickerActivity` has (ACTION_PICK), as a button on the peer's main screen does.
 `apksim://labels` opens `LabelsActivity`: elements described by lines, named by a hint only, or by the same word in different ways, for `tap-text`
 (`ui-inspect-check.py`).
+`apksim://webview` opens `WebViewActivity`: a page from memory, green with a colour in each corner, and lines for what its clients
+heard, a `@JavascriptInterface` call's answer and `evaluateJavascript`'s; `?url=URL` loads that address instead (`webview-check.py`).
 `apksim://timer` opens `TimerActivity`: a 60 s CountDownTimer, SystemClock's drift from the wall clock, counts of
 onUserInteraction, touches and keys, a "Sleep worker" (SystemClock.sleep on a thread) and "Sleep on main" (an uptime
 deadline waited for with SystemClock.sleep); `scripts/timer-check.py

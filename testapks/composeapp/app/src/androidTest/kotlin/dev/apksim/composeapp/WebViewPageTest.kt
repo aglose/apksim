@@ -1,0 +1,397 @@
+package dev.apksim.composeapp
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
+import kotlin.math.abs
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.Timeout
+import org.junit.runner.RunWith
+
+/**
+ * Pages from memory in a WebView (issue 903): loads and their callbacks, the page's script, evaluateJavascript, a
+ * @JavascriptInterface, the view's bounds and pixels, and loads that fail. Only with `-e webview true`
+ * (scripts/webview-check.py): the Linux image has no WebView provider. The cases named noNetwork hold for apksim as it
+ * is now, not for a device, which has a network.
+ */
+@RunWith(AndroidJUnit4::class)
+class WebViewPageTest {
+  private val instrumentation = InstrumentationRegistry.getInstrumentation()
+  private val context = instrumentation.targetContext
+  private val views = ArrayList<WebView>()
+
+  /** What the clients heard, in order. */
+  private val heard = CopyOnWriteArrayList<String>()
+  private val offMain = CopyOnWriteArrayList<String>()
+  @Volatile private var override: (String) -> Boolean = { false }
+
+  @get:Rule val timeout: Timeout = Timeout.seconds(120)
+
+  @Before fun needsAWebView() = assumeTrue("no -e webview true", InstrumentationRegistry.getArguments().getString("webview") == "true")
+
+  @After fun destroy() = onMain { for (v in views) v.destroy() }
+
+  private fun <T> onMain(block: () -> T): T {
+    val result = AtomicReference<Result<T>>()
+    instrumentation.runOnMainSync { result.set(runCatching(block)) }
+    return result.get().getOrThrow()
+  }
+
+  private fun waitFor(what: String, condition: () -> Boolean) {
+    val deadline = System.nanoTime() + 15_000_000_000
+    while (!condition()) {
+      if (System.nanoTime() >= deadline) throw AssertionError("timed out waiting for $what; heard $heard")
+      Thread.sleep(20)
+    }
+  }
+
+  private fun hear(event: String) {
+    heard += event
+    if (Looper.myLooper() != Looper.getMainLooper()) offMain += event
+  }
+
+  private fun web(into: WebView? = null): WebView = onMain {
+    val web = into ?: WebView(context).also { views += it }
+    web.settings.javaScriptEnabled = true
+    web.webViewClient = object : WebViewClient() {
+      override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) = hear("started $url")
+      override fun onPageFinished(view: WebView, url: String) = hear("finished $url")
+      override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) =
+        hear("error ${request.url} ${error.errorCode} ${error.description} ${if (request.isForMainFrame) "main" else "part"}")
+      override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+        hear("override ${request.url}")
+        return override(request.url.toString())
+      }
+    }
+    web.webChromeClient = object : WebChromeClient() {
+      override fun onReceivedTitle(view: WebView, title: String?) = hear("title $title")
+      override fun onProgressChanged(view: WebView, progress: Int) = hear("progress $progress")
+    }
+    web
+  }
+
+  private fun load(web: WebView, html: String, base: String = BASE) {
+    val before = heard.count { it == "finished $base" }
+    onMain { web.loadDataWithBaseURL(base, html, "text/html", "utf-8", null) }
+    waitFor("onPageFinished") { heard.count { it == "finished $base" } > before }
+  }
+
+  private fun evaluate(web: WebView, script: String): String {
+    val value = AtomicReference<String>()
+    onMain {
+      web.evaluateJavascript(script) {
+        if (Looper.myLooper() != Looper.getMainLooper()) offMain += script
+        value.set(it ?: "null")
+      }
+    }
+    waitFor("the result of $script") { value.get() != null }
+    return value.get()
+  }
+
+  private fun launch(block: (WebViewActivity) -> Unit) {
+    ActivityScenario.launch<WebViewActivity>(Intent(context, WebViewActivity::class.java).putExtra("blank", true)).use { scenario ->
+      val activity = AtomicReference<WebViewActivity>()
+      scenario.onActivity { activity.set(it) }
+      block(activity.get())
+    }
+  }
+
+  // ---------------------------------------------------------------- loads
+
+  @Test fun callbacksComeInOrder() {
+    val web = web()
+    assertEquals("before any load", 100, onMain { web.progress })
+    val fromPage = CopyOnWriteArrayList<String>()
+    onMain {
+      web.addJavascriptInterface(object {
+        @JavascriptInterface fun fromPage(message: String) { fromPage += message }
+      }, "Repro")
+    }
+    load(web, "<html><head><title>Repro page</title></head><body><script>document.body.setAttribute('data-ran', 'yes');" +
+      "Repro.fromPage('the script ran');</script></body></html>")
+    assertEquals(listOf("the script ran"), fromPage)
+    val order = heard.filter { !it.startsWith("progress") }
+    assertEquals(listOf("started $BASE", "title Repro page", "finished $BASE"), order)
+    assertTrue("progress ends at 100: $heard", heard.last { it.startsWith("progress") } == "progress 100")
+    assertEquals(100, onMain { web.progress })
+    assertEquals("Repro page", onMain { web.title })
+    assertEquals("the history address", "about:blank", onMain { web.url })
+    assertEquals("\"yes\"", evaluate(web, "document.body.getAttribute('data-ran')"))
+    assertEquals("\"$BASE\"", evaluate(web, "location.href"))
+    assertEquals("on the main thread", emptyList<String>(), offMain)
+  }
+
+  @Test fun loadDataTakesTextAsItIs() {
+    val web = web()
+    onMain { web.loadData("<title>Data</title><p id=p style='width:50%'>100% \u00e9%20x</p>", "text/html; charset=utf-8", null) }
+    waitFor("onPageFinished") { heard.any { it.startsWith("finished data:text/html") } }
+    assertTrue(heard.contains("title Data"))
+    assertEquals("\"100% \u00e9 x\"", evaluate(web, "document.getElementById('p').textContent"))
+    assertEquals("\"50%\"", evaluate(web, "document.getElementById('p').style.width"))
+    onMain { web.loadData("PHA+YmFzZTY0PC9wPg==", "text/html", "base64") }
+    waitFor("the second page") { heard.count { it.startsWith("finished data:") } == 2 }
+    assertEquals("\"base64\"", evaluate(web, "document.body.textContent"))
+  }
+
+  @Test fun aPageMovesInItself() {
+    val web = web()
+    load(web, "<body><p id=x>x</p></body>")
+    heard.clear()
+    evaluate(web, "location.hash = '#x'; 0")
+    waitFor("the place in the page") { evaluate(web, "location.hash") == "\"#x\"" }
+    assertEquals("true", evaluate(web, "history.pushState(1, '', '/other'); location.pathname === '/other'"))
+    evaluate(web, "var f = document.createElement('iframe'); f.srcdoc = '<p>in</p>'; document.body.appendChild(f); 0")
+    waitFor("the frame") { evaluate(web, "document.querySelector('iframe').contentDocument.body.textContent") == "\"in\"" }
+    assertEquals("nothing failed", emptyList<String>(), heard.filter { it.startsWith("error") || it.startsWith("override") })
+  }
+
+  @Test fun reloadAndStop() {
+    val web = web()
+    load(web, "<title>Again</title>")
+    evaluate(web, "document.title = 'changed'")
+    waitFor("the title a script set") { heard.contains("title changed") }
+    onMain { web.reload() }
+    waitFor("the page again") { heard.count { it == "finished $BASE" } == 2 }
+    assertEquals("\"Again\"", evaluate(web, "document.title"))
+    onMain { web.stopLoading() }
+    assertEquals("a stop with nothing loading is silent", 2, heard.count { it.startsWith("finished") })
+  }
+
+  @Test fun withoutJavaScriptNoneRuns() {
+    val web = web()
+    onMain { web.settings.javaScriptEnabled = false }
+    load(web, "<title>Still</title><script>document.title = 'ran'</script><noscript>none</noscript>")
+    assertEquals("Still", onMain { web.title })
+    assertEquals("null", evaluate(web, "1 + 1"))
+  }
+
+  // ---------------------------------------------------------------- scripts
+
+  @Test fun evaluateJavascriptAnswersJson() {
+    val web = web()
+    assertEquals("before any load", "3", evaluate(web, "1 + 2"))
+    load(web, "<p id='p'>text</p>")
+    assertEquals("42", evaluate(web, "6 * 7"))
+    assertEquals("0.1", evaluate(web, "0.1"))
+    assertEquals("\"text and \\\"quotes\\\"/\"", evaluate(web, "document.getElementById('p').textContent + ' and \"quotes\"/'"))
+    assertEquals("{\"a\":[true,null,\"x\"]}", evaluate(web, "({a: [true, null, 'x']})"))
+    assertEquals("true", evaluate(web, "document.body !== null"))
+    for (none in listOf("undefined", "null", "throw new Error('no')", "not a script")) assertEquals(none, "null", evaluate(web, none))
+    onMain { web.loadUrl("javascript:document.title = 'by%20address'") }
+    waitFor("the title set by a javascript: address") { onMain { web.title } == "by address" }
+    // A dialog nobody answers must not stop the page's script.
+    assertEquals("[null,false,null]", evaluate(web, "[alert('a') || null, confirm('b'), prompt('c')]"))
+    assertEquals("on the main thread", emptyList<String>(), offMain)
+  }
+
+  private inner class Calculator {
+    val onMainThread = CopyOnWriteArrayList<Boolean>()
+
+    @JavascriptInterface fun add(a: Int, b: Int): Int {
+      onMainThread += Looper.myLooper() == Looper.getMainLooper()
+      return a + b
+    }
+    @JavascriptInterface fun echo(text: String?): String? = text
+    @JavascriptInterface fun half(value: Double): Double = value / 2
+    @JavascriptInterface fun nothing() {}
+    @JavascriptInterface fun fails(): Unit = throw IllegalStateException("on purpose")
+    @JavascriptInterface fun waitsForTheMainThread(): String {
+      val ran = CountDownLatch(1)
+      Handler(Looper.getMainLooper()).post { ran.countDown() }
+      return if (ran.await(10, TimeUnit.SECONDS)) "waited" else "timed out"
+    }
+    fun hidden() = "not annotated"
+  }
+
+  @Test fun aJavascriptInterfaceAnswersTheScriptThatWaits() {
+    val web = web()
+    val calculator = Calculator()
+    onMain { web.addJavascriptInterface(calculator, "calc") }
+    load(web, "<body><iframe srcdoc=\"<script>parent.inFrame = calc.add(20, 1)</script>\"></iframe></body>")
+    assertEquals("5", evaluate(web, "calc.add(2, 3)"))
+    assertEquals("\"a \\\"b\\\" \u00e9\"", evaluate(web, "calc.echo('a \"b\" \u00e9')"))
+    assertEquals("true", evaluate(web, "calc.echo(null) === null"))
+    assertEquals("1.25", evaluate(web, "calc.half(2.5)"))
+    assertEquals("\"undefined\"", evaluate(web, "typeof calc.nothing()"))
+    assertEquals("\"undefined\"", evaluate(web, "typeof calc.hidden"))
+    assertEquals("\"caught\"", evaluate(web, "(function() { try { calc.fails(); return 'returned' } catch (e) { return 'caught' } })()"))
+    assertEquals("\"waited\"", evaluate(web, "calc.waitsForTheMainThread()"))
+    assertEquals("21", evaluate(web, "inFrame"))
+    assertFalse("never on the main thread", calculator.onMainThread.contains(true))
+    onMain { web.removeJavascriptInterface("calc") }
+    load(web, "<p>next</p>")
+    assertEquals("gone from the next page", "\"undefined\"", evaluate(web, "typeof calc"))
+  }
+
+  // ---------------------------------------------------------------- the view
+
+  private fun near(colour: Int, want: Int) = listOf<(Int) -> Int>(Color::red, Color::green, Color::blue).all { abs(it(colour) - it(want)) <= 24 }
+
+  private fun pixel(web: WebView, x: (Int) -> Int, y: (Int) -> Int): Int = onMain {
+    val bitmap = Bitmap.createBitmap(web.width, web.height, Bitmap.Config.ARGB_8888)
+    web.draw(Canvas(bitmap))
+    bitmap.getPixel(x(web.width), y(web.height)).also { bitmap.recycle() }
+  }
+
+  @Test fun thePageFillsTheViewAndIsDrawn() = launch { activity ->
+    val web = web(activity.web)
+    onMain { web.addJavascriptInterface(object { @JavascriptInterface fun ask(n: Int, s: String) = s + n }, "app") }
+    load(web, WebViewActivity.PAGE, WebViewActivity.BASE)
+    val parent = onMain { web.parent as View }
+    assertTrue("bounds", onMain { web.width == parent.width && web.height > parent.height / 2 && web.bottom <= parent.height })
+    val density = context.resources.displayMetrics.density
+    waitFor("the page's green") { near(pixel(web, { it / 2 }, { it * 3 / 4 }), Color.rgb(0, 204, 0)) }
+    val in20 = (20 * density).toInt()
+    assertTrue("top left", near(pixel(web, { in20 }, { in20 }), Color.RED))
+    assertTrue("top right", near(pixel(web, { it - in20 }, { in20 }), Color.BLUE))
+    assertTrue("bottom left", near(pixel(web, { in20 }, { it - in20 }), Color.YELLOW))
+    assertTrue("bottom right", near(pixel(web, { it - in20 }, { it - in20 }), Color.MAGENTA))
+    assertEquals("$density", evaluate(web, "devicePixelRatio").toFloat().toString())
+    assertEquals(onMain { web.width / density }, evaluate(web, "innerWidth").toFloat(), 1f)
+    // What a script changes is drawn too.
+    evaluate(web, "document.body.style.background = '#102030'; 0")
+    waitFor("the new background") { near(pixel(web, { it / 2 }, { it * 3 / 4 }), Color.rgb(16, 32, 48)) }
+    // A smaller view is a smaller page.
+    onMain { web.layoutParams = web.layoutParams.apply { width = 400 } }
+    waitFor("the new width") { evaluate(web, "innerWidth").toFloat() == 400 / density }
+    waitFor("its corner") { near(pixel(web, { it - in20 }, { in20 }), Color.BLUE) }
+  }
+
+  @Test fun aViewAsHighAsItsPage() = launch { activity ->
+    val web = web()
+    onMain { activity.setContentView(FrameLayout(activity).apply { addView(web, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)) }) }
+    load(web, "<!doctype html><body style='margin:0'><div id=d style='height:150px'></div></body>")
+    val density = context.resources.displayMetrics.density
+    waitFor("the page's height") { onMain { web.height } == (150 * density).toInt() }
+    evaluate(web, "document.getElementById('d').style.height = '260px'; document.getElementById('d').style.background = '#f00'; 0")
+    waitFor("the height a script gave it") { onMain { web.height } == (260 * density).toInt() }
+    assertEquals(260, onMain { web.contentHeight })
+  }
+
+  // ---------------------------------------------------------------- what fails
+
+  @Test fun anUnknownSchemeIsAnErrorUnlessTheAppTakesIt() {
+    val web = web()
+    load(web, "<p>stays</p>")
+    heard.clear()
+    evaluate(web, "location.href = 'myapp://callback?code=1'; 0")
+    waitFor("the error") { heard.any { it.startsWith("error") } }
+    assertEquals("override myapp://callback?code=1", heard.first())
+    assertTrue("$heard", heard.any { it.startsWith("error myapp://callback?code=1 -10 net::ERR_UNKNOWN_URL_SCHEME main") })
+    heard.clear()
+    override = { true }
+    evaluate(web, "location.href = 'myapp://callback?code=2'; 0")
+    waitFor("the app's turn") { heard.contains("override myapp://callback?code=2") }
+    Thread.sleep(300)
+    assertEquals(listOf("override myapp://callback?code=2"), heard)
+    assertEquals("\"stays\"", evaluate(web, "document.body.textContent"))
+  }
+
+  /** This machine, by TCP and UDP: hears whatever gets out of a page. */
+  private class Listener {
+    val tcp = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+    val udp = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
+    val connections = CopyOnWriteArrayList<String>()
+
+    init {
+      thread(isDaemon = true) { runCatching { while (true) tcp.accept().use { connections += "tcp" } } }
+      thread(isDaemon = true) { runCatching { while (true) { udp.receive(DatagramPacket(ByteArray(2000), 2000)); connections += "udp" } } }
+    }
+
+    fun close() {
+      tcp.close()
+      udp.close()
+    }
+  }
+
+  @Test fun noNetworkForAnyAddress() {
+    val listener = Listener()
+    try {
+      val to = "http://127.0.0.1:${listener.tcp.localPort}"
+      val web = web()
+      onMain { web.loadUrl("$to/page") }
+      waitFor("onPageFinished") { heard.contains("finished $to/page") }
+      assertEquals(listOf("started $to/page", "error $to/page -2 net::ERR_INTERNET_DISCONNECTED main", "finished $to/page"), heard)
+      heard.clear()
+      onMain { web.postUrl("$to/post", ByteArray(1)); web.loadUrl("file:///android_asset/none.html") }
+      waitFor("both errors") { heard.count { it.startsWith("error") } == 2 }
+      // An http page: one of https may not ask for these at all (mixed content), whatever is allowed.
+      load(web, base = "http://example.invalid/", html = """
+        <link rel=stylesheet href="$to/css"><link rel=preconnect href="$to"><link rel=preload as=image href="$to/preload">
+        <style>@font-face { font-family: f; src: url($to/font) } body { font-family: f; background: url($to/bg) }</style>
+        <body>text<img src="$to/img"><video src="$to/video" preload=auto autoplay muted></video><iframe src="$to/frame"></iframe>
+        <iframe src="file:///etc/hosts"></iframe><img src="file:///etc/hosts"><script src="$to/script"></script>
+        <script>
+          var said = {};
+          fetch('$to/fetch').then(() => said.fetch = 'loaded', () => said.fetch = 'failed');
+          fetch('file:///etc/hosts').then(() => said.file = 'loaded', () => said.file = 'failed');
+          new WebSocket('ws://127.0.0.1:${listener.tcp.localPort}/ws').onerror = () => said.socket = 'failed';
+          try { navigator.sendBeacon('$to/beacon', 'x') } catch (e) {}
+          new Worker(URL.createObjectURL(new Blob(["fetch('$to/worker').then(() => postMessage('loaded'), () => postMessage('failed'))"])))
+            .onmessage = e => said.worker = e.data;
+          try {
+            var p = new RTCPeerConnection({iceServers: [{urls: 'stun:127.0.0.1:${listener.udp.localPort}'}]});
+            p.createDataChannel('x');
+            p.createOffer().then(o => p.setLocalDescription(o));
+            said.rtc = 'there';
+          } catch (e) { said.rtc = 'none' }
+        </script></body>""")
+      waitFor("the page's own requests") { evaluate(web, "Object.keys(said).length") == "5" }
+      for (what in listOf("fetch", "file", "socket", "worker")) assertEquals(what, "\"failed\"", evaluate(web, "said.$what"))
+      assertEquals("\"none\"", evaluate(web, "said.rtc"))
+      for (part in listOf("css", "img", "frame", "script", "fetch", "worker", "font", "bg")) {
+        assertTrue("$part in $heard", heard.any { it == "error $to/$part -2 net::ERR_INTERNET_DISCONNECTED part" })
+      }
+      heard.clear()
+      // A link's download, a new window, a form and the page's own move elsewhere: each asks to go, none does.
+      evaluate(web, "var a = document.createElement('a'); a.href = '$to/download'; a.download = 'x'; document.body.appendChild(a); a.click(); 0")
+      evaluate(web, "window.open('$to/window'); 0")
+      evaluate(web, "location.href = '$to/moved'; 0")
+      waitFor("the page's move") { heard.contains("finished $to/moved") }
+      assertTrue("$heard", heard.contains("override $to/moved") && heard.contains("error $to/moved -2 net::ERR_INTERNET_DISCONNECTED main"))
+      evaluate(web, "var f = document.createElement('form'); f.action = '$to/form'; f.method = 'post'; document.body.appendChild(f); f.submit(); 0")
+      waitFor("the form") { heard.contains("finished $to/form") }
+      Thread.sleep(1500)
+      assertEquals("what reached this machine", emptyList<String>(), listener.connections)
+      assertTrue("the page is still there", evaluate(web, "document.body.textContent").startsWith("\"text"))
+    } finally {
+      listener.close()
+    }
+  }
+
+  private companion object {
+    const val BASE = "https://example.invalid/page.html"
+  }
+}

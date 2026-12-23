@@ -5,7 +5,7 @@ import android.webkit.IWebViewUpdateService;
 import android.webkit.WebViewProviderInfo;
 import android.webkit.WebViewProviderResponse;
 
-/** One fixed provider for framework queries during WebView preloading. Page loads still use ShadowWebView. */
+/** One fixed provider for framework queries during WebView preloading. Pages load without it (dev.apksim.webview). */
 final class WebViewUpdateService implements IWebViewUpdateService {
   private final PackageInfo provider;
   private final android.os.Binder binder = new android.os.Binder();

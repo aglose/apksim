@@ -506,6 +506,7 @@ public class SimRunner extends RobolectricTestRunner {
       if (isLoaded(loader, "dev.apksim.SimServices")) SimServices.reset();
       if (isLoaded(loader, "dev.apksim.ShadowSimJobScheduler")) ShadowSimJobScheduler.reset();
       if (isLoaded(loader, "dev.apksim.ShadowSimCookieManager")) ShadowSimCookieManager.reset();
+      if (isLoaded(loader, "dev.apksim.webview.Mac")) dev.apksim.webview.Mac.reset();
       if (isLoaded(loader, "dev.apksim.ShadowSimParcel")) ShadowSimParcel.resetSim();
       if (isLoaded(loader, "dev.apksim.Sensors")) Sensors.reset();
       if (isLoaded(loader, "dev.apksim.Fold")) Fold.set(null);
@@ -587,6 +588,18 @@ public class SimRunner extends RobolectricTestRunner {
   private static void addLazyShadows(org.robolectric.internal.bytecode.ShadowMap.Builder builder) {
     for (String[] s : BASE_SHADOWS) {
       org.robolectric.internal.bytecode.LazyShadows.add(builder, s[0], s[1], "1".equals(s[2]));
+    }
+    // A Mac's WebView shows pages with the system's WebKit (dev.apksim.webview; docs/internals/webview.md). The Linux image
+    // has no provider, and a beamed app must not have this one, whose processes run outside its sandbox: there it is
+    // Robolectric's stand-in, which says so at the first page (as with --jvm -Dapksim.webview=false).
+    if (HostOs.MAC && !Boolean.getBoolean("apksim.beamSandbox") && !"false".equals(System.getProperty("apksim.webview"))) {
+      org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.webkit.WebView",
+          "dev.apksim.webview.WebViewShadows$ShadowSimWebView", false);
+      org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.webkit.WebViewFactory",
+          "dev.apksim.webview.WebViewShadows$ShadowSimWebViewFactory", false);
+    } else {
+      org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.webkit.WebView",
+          "dev.apksim.ShadowKnownGaps$ShadowAnnouncedWebView", false);
     }
     boolean testRun = System.getProperty("apksim.instrument") != null;
     boolean realTimeClock = Boolean.getBoolean("apksim.realtimeClock");
@@ -754,7 +767,6 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.window.WindowMetricsController", "dev.apksim.ShadowSimWindowMetricsController", "0"},
       {"android.view.InsetsController", "dev.apksim.SkinShape$ShadowSimInsetsController", "0"},
       {"android.app.ApplicationPackageManager", "dev.apksim.health.ShadowSimPackageManager", "0"},
-      {"android.webkit.WebView", "dev.apksim.ShadowKnownGaps$ShadowAnnouncedWebView", "0"},
       {"android.webkit.CookieManager", "dev.apksim.ShadowSimCookieManager", "0"},
       {"android.hardware.input.InputManagerGlobal", "dev.apksim.ShadowSimInputManagerGlobal", "0"},
       {"android.view.inputmethod.InputMethodManager", "dev.apksim.ShadowSimInputMethodManager", "0"},

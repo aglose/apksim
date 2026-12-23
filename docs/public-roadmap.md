@@ -32,7 +32,7 @@ project forward. The linked issues track current work and discussion.
 
 | Area | Milestone | A first test |
 |---|---|---|
-| WebView | An embedded page renders, accepts input, runs JavaScript and shares cookies with the app. | Start with the [offline page](https://github.com/aglose/apksim/issues/903). Check visible text, the load callback and the result of evaluating JavaScript. Then test the [app bridge](https://github.com/aglose/apksim/issues/916). |
+| WebView | An embedded page renders, accepts input, runs JavaScript and shares cookies with the app. | The [offline page](https://github.com/aglose/apksim/issues/903) works on a Mac. Next are web addresses, touches, typing and cookies ([#916](https://github.com/aglose/apksim/issues/916)). |
 | Flutter | A [LocalSend](https://apksim.dev/compatibility/#localsend) user can open Send and see its offline choices. | Release builds start on a Mac with ANGLE and take typed text, and the [Send tab](../scripts/journeys/localsend/send.json) can be read and tapped by its labels ([what is missing](internals/native.md)). Next, scroll and compare its frames with a device. |
 | Native graphics | Show [Java and native GLES frames](#visible-gles-and-native-egl) in the app and in headless captures. | [Post a known pattern to a SurfaceView](https://github.com/aglose/apksim/issues/899) and check the pixels. |
 | Android framework | Apps can trust file operations, permissions and text entry. | [Compare notification permissions on API 32 and 33 (#1016)](https://github.com/aglose/apksim/issues/1016) on Android and apksim. |
@@ -71,7 +71,8 @@ See the [graphics implementation plan](internals/rendering.md#visible-gles-and-n
 - **Flutter regression test.** [flutter-check.py](../scripts/flutter-check.py) runs a small app with a
   scrolling list, text fields and an animation, by hand on a Mac. Run it in CI, and set
   a memory budget for the fixture. Measure scrolling at 120 Hz.
-- **WebView pages.** Prototype a Mac provider using WKWebView. Test URL and inline loads,
+- **WebView pages.** On a Mac, pages given as text load, run JavaScript and appear in headless
+  screenshots ([what works](https://apksim.dev/latest/limitations/#webview-pages)). Next: web addresses,
   navigation callbacks, synchronous JavaScript bridge results, user agent, cookie sharing,
   touch, scrolling and typing. Check that screenshots include the page in headless runs,
   that the network tap sees requests and that `--no-network` blocks them. Target under

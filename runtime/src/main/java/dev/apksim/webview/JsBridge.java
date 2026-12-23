@@ -1,0 +1,172 @@
+package dev.apksim.webview;
+
+import android.webkit.JavascriptInterface;
+import java.lang.reflect.Array;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/**
+ * addJavascriptInterface: the app's objects as the page's scripts see them. Each is a JavaScript object, defined
+ * before the page's own scripts run in every frame, with a function per public @JavascriptInterface method. A call
+ * must return the Java method's value to the script that made it, and WebKit's message handlers only post: so the
+ * function calls {@code prompt()} with a prefix no page uses (Mac.BRIDGE) and the call as JSON, which stops the
+ * script until WebKit's UI delegate is answered. The delegate hands the call to the bridge thread (as Android runs
+ * interface methods on a thread of their own, never the main one) and is answered with the result; nothing waits
+ * for it but the script.
+ */
+final class JsBridge {
+  private final Map<String, Object> objects = new LinkedHashMap<>();
+
+  synchronized void add(String name, Object object) {
+    if (object == null) objects.remove(name);
+    else objects.put(name, object);
+  }
+
+  synchronized void remove(String name) {
+    objects.remove(name);
+  }
+
+  synchronized void clear() {
+    objects.clear();
+  }
+
+  private static List<Method> methods(Object o) {
+    List<Method> out = new ArrayList<>();
+    for (Method m : o.getClass().getMethods()) {
+      if (Modifier.isPublic(m.getModifiers()) && m.isAnnotationPresent(JavascriptInterface.class)) out.add(m);
+    }
+    return out;
+  }
+
+  /** The script that defines the objects, or null when there are none. */
+  synchronized String script() {
+    if (objects.isEmpty()) return null;
+    StringBuilder b = new StringBuilder("(function(){var p=window.prompt,S=JSON.stringify,P=JSON.parse;function call(o,m,a){var r=p.call(window,")
+        .append(JSONObject.quote(Mac.BRIDGE)).append("+S({o:o,m:m,a:Array.prototype.slice.call(a)}));if(!r)return undefined;r=P(r);")
+        .append("if(r.e)throw new Error(r.e);return r.v;}");
+    for (Map.Entry<String, Object> e : objects.entrySet()) {
+      Set<String> names = new LinkedHashSet<>();
+      for (Method m : methods(e.getValue())) names.add(m.getName());
+      String object = JSONObject.quote(e.getKey());
+      b.append("var o={};");
+      for (String n : names) {
+        String method = JSONObject.quote(n);
+        b.append("o[").append(method).append("]=function(){return call(").append(object).append(',').append(method).append(",arguments);};");
+      }
+      b.append("window[").append(object).append("]=o;");
+    }
+    return b.append("})();").toString();
+  }
+
+  /** A call from a page ({o, m, a}), on the bridge thread: the answer for the script, {v: value}, {} or {e: message}. */
+  String call(String json) {
+    try {
+      JSONObject c = new JSONObject(json);
+      Object target;
+      synchronized (this) {
+        target = objects.get(c.optString("o"));
+      }
+      if (target == null) return error("Java bridge object is gone");
+      JSONArray args = c.optJSONArray("a");
+      int n = args == null ? 0 : args.length();
+      Method method = null;
+      for (Method m : methods(target)) {
+        if (m.getName().equals(c.optString("m")) && m.getParameterCount() == n) {
+          method = m;
+          break;
+        }
+      }
+      if (method == null) return error("Method not found");
+      Class<?>[] types = method.getParameterTypes();
+      Object[] values = new Object[n];
+      for (int i = 0; i < n; i++) values[i] = toJava(args.opt(i), types[i]);
+      method.setAccessible(true);
+      Object result = method.invoke(target, values);
+      if (method.getReturnType() == void.class) return "{}";
+      JSONObject out = new JSONObject();
+      out.put("v", toJson(result));
+      return out.toString();
+    } catch (java.lang.reflect.InvocationTargetException e) {
+      // As a device logs it; the script gets an exception.
+      System.err.println("[apksim] webview: exception in a @JavascriptInterface method: " + e.getCause());
+      return error("Java exception was raised during method invocation");
+    } catch (Throwable e) {
+      return error("Java bridge method can't be invoked: " + e);
+    }
+  }
+
+  private static String error(String message) {
+    try {
+      return new JSONObject().put("e", message).toString();
+    } catch (org.json.JSONException e) {
+      return "{\"e\":\"error\"}";
+    }
+  }
+
+  private static Object toJava(Object v, Class<?> type) {
+    if (v == JSONObject.NULL) v = null;
+    if (type == String.class || type == CharSequence.class) {
+      if (v == null) return null;
+      if (v instanceof Number num) return number(num);
+      return v.toString();
+    }
+    if (type == boolean.class || type == Boolean.class) return v instanceof Boolean b ? b : type == boolean.class ? Boolean.FALSE : null;
+    if (type.isPrimitive() || Number.class.isAssignableFrom(type) || type == Character.class) {
+      double d = v instanceof Number num ? num.doubleValue() : v instanceof Boolean b ? (b ? 1 : 0) : 0;
+      if (v instanceof String s) {
+        try {
+          d = Double.parseDouble(s.trim());
+        } catch (NumberFormatException e) {
+          d = 0;
+        }
+      }
+      if (v == null && !type.isPrimitive()) return null;
+      if (type == int.class || type == Integer.class) return (int) d;
+      if (type == long.class || type == Long.class) return (long) d;
+      if (type == double.class || type == Double.class) return d;
+      if (type == float.class || type == Float.class) return (float) d;
+      if (type == short.class || type == Short.class) return (short) d;
+      if (type == byte.class || type == Byte.class) return (byte) d;
+      if (type == char.class || type == Character.class) return v instanceof String s && !s.isEmpty() ? s.charAt(0) : (char) d;
+      return d;
+    }
+    if (type.isArray()) {
+      if (!(v instanceof JSONArray a)) return null;
+      Object out = Array.newInstance(type.getComponentType(), a.length());
+      for (int i = 0; i < a.length(); i++) Array.set(out, i, toJava(a.opt(i), type.getComponentType()));
+      return out;
+    }
+    if (type == Object.class) return v instanceof JSONArray || v instanceof JSONObject ? null : v;
+    return null;  // a JavaScript value is never an arbitrary Java object
+  }
+
+  /** A whole number as JavaScript prints it: 42, not 42.0. */
+  private static String number(Number n) {
+    double d = n.doubleValue();
+    return d == Math.rint(d) && Math.abs(d) < 1e15 ? Long.toString((long) d) : n.toString();
+  }
+
+  private static Object toJson(Object v) throws org.json.JSONException {
+    if (v == null) return JSONObject.NULL;
+    if (v instanceof String || v instanceof Boolean) return v;
+    if (v instanceof Character c) return c.toString();
+    if (v instanceof Number n) {
+      double d = n.doubleValue();
+      return Double.isNaN(d) || Double.isInfinite(d) ? JSONObject.NULL : n;
+    }
+    if (v.getClass().isArray()) {
+      JSONArray a = new JSONArray();
+      for (int i = 0, n = Array.getLength(v); i < n; i++) a.put(toJson(Array.get(v, i)));
+      return a;
+    }
+    return JSONObject.NULL;  // other objects do not cross
+  }
+}

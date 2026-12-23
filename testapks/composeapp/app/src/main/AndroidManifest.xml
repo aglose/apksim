@@ -113,6 +113,15 @@
                 <data android:scheme="apksim" android:host="media" />
             </intent-filter>
         </activity>
+        <!-- apksim://webview[?url=URL]: a WebView with a page from memory (scripts/webview-check.py). -->
+        <activity android:name=".WebViewActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="apksim" android:host="webview" />
+            </intent-filter>
+        </activity>
         <!-- apksim://bitmaps: framework View drawing of scaled bitmaps (GpuBitmaps). -->
         <activity android:name=".ViewBitmapsActivity" android:exported="true">
             <intent-filter>
