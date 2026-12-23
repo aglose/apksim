@@ -833,8 +833,8 @@ class Instance(snapshot.Worker):
                     except OSError:
                         continue
                     out[rel] = (st.st_size, st.st_mtime_ns)
-        # Kept by the instance, not the slot, and outliving `restart` too: a permission request no one answered (the
-        # walk never answers one) and runtime grants made since the launch.
+        # Kept by the instance, not the slot: runtime grants made since the launch, which outlive `restart`, and a
+        # permission request no one answered (the walk never answers one), which `restart` drops.
         if not data_ignored(ignore, "<permission>"):
             out["<permission>"] = self.say("permission")
         self._cached_data_state = out

@@ -89,8 +89,8 @@ scripts/snapshot.py SPEC.json [--apk APK] [--update] [--raw] [-j N] [--out DIR] 
    `appearance`, `locale`, `fontscale` (configuration changes; cheaper than a relaunch, and `restart` follows anyway).
 3. **The clock** is set to `clock` (`clock ISO`) before each screen's restart, so a screen that shows the time or
    date shows the same one in every run.
-4. **Steps**, each followed by **`settle`**, then `shot`. `restart` also drops pending activity results and closes a
-   file picker a previous screen left open.
+4. **Steps**, each followed by **`settle`**, then `shot`. `restart` also drops pending activity results and a
+   permission request nobody answered, and closes a file picker a previous screen left open.
 
 ## Determinism
 
