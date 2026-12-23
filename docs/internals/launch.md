@@ -144,6 +144,12 @@ A4, 2026-12-13, ~147 MB on `v0.88.0`, ~350 MB before 2026-11-14).
   `CppAssetManager2`'s caches (nothing). Services the warm-up looked up are forgotten at its end
   (`LazySystemServices.forgetLoaded`): a loaded one would skip what its first lookup sets up, the networks among it
   (`standby-pool-check.sh` compares a warm app's network with a cold one's; without the step it saw `cellular`).
+- **Class bytes without copies** (`MappedClass`, 2026-12-23): a class the class cache's pack has reaches the JDK as a
+  stream that is `sun.nio.ByteBuffered`, so it is defined from the mapped pack. Copied (out of the pack, then by the
+  JDK) the classes loaded ahead filled the 24 MB young generation: 99 MB allocated and 5 collections a warm launch,
+  58 MB and 3 without. Needs the launcher's `--add-exports=java.base/sun.nio`; a JVM without it copies as before, as
+  does `-Dapksim.mappedClasses=false` (A/B, read as the JVM starts: `_JAVA_OPTIONS` for a standby). A larger young
+  generation on top (40 MB) made one collection and ~15 ms less, but 14 ms pauses while scrolling: not kept.
 - `-Dapksim.prewarmShaders=record|true` passes through the launcher to a standby. Host reads it after
   hand-off, with the APK known, before starting the first activity (rendering.md). A waiting standby
   never reads another APK's shader profile.

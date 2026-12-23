@@ -38,6 +38,7 @@ TRANSLATOR = "dev/apksim/dex/"
 # translation or whether a kept one is used.
 ALLOWED = {
     "dev/apksim/AppClasses": {
+        "dev/apksim/MappedClass": "hands a kept translation's bytes to the JDK as they are; what is translated stays the same",
         "dev/apksim/AppLoader": "files the app put on its own path: whose classes answer, each file translated under its"
                                 " own key with what it asked about the others recorded (AppClasses.answer)",
         "dev/apksim/AppLoader$Added": "the same",
