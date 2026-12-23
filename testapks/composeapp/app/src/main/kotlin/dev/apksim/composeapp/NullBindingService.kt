@@ -40,9 +40,13 @@ class NullBindingService : Service() {
   }
 }
 
-/** A service with a binder, the same one for every intent. */
+/** A service with a binder, the same one for every intent, that gives the service itself. */
 class BinderService : Service() {
-  private val binder = Binder()
+  inner class Local : Binder() {
+    val service get() = this@BinderService
+  }
+
+  private val binder = Local()
 
   override fun onBind(intent: Intent?): IBinder = binder
 }

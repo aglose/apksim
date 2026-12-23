@@ -1,8 +1,9 @@
 #!/bin/bash
-# Checks Instrument.runners class-level @Ignore handling on a plain JVM (dev.apksim.InstrumentRunnersCheck):
+# Checks which runner Instrument.runners gives a test class, on a plain JVM (dev.apksim.InstrumentRunnersCheck):
 # @Ignore'd classes with and without @RunWith (including Parameterized) stay on JUnit's IgnoredClassRunner path,
-# while non-ignored classes without @RunWith still use SimRunner. Exits 1 if any check fails. Needs work/apksim.jar
-# (scripts/build.sh).
+# non-ignored classes without @RunWith and those naming JUnit's plain runners use SimRunner, and any other runner
+# (a suite's own, JUnit 3 in a Suite) gets a test environment around it. Exits 1 if any check fails. Needs
+# work/apksim.jar (scripts/build.sh).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "$ROOT/scripts/jdk.sh"

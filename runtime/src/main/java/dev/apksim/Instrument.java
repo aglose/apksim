@@ -155,28 +155,10 @@ final class Instrument {
     return r.wasSuccessful() && raw.networkFailures.isEmpty() && TestRunnerSetup.LISTENERS.failures.isEmpty() ? 0 : 1;
   }
 
-  /** Each test class's JUnit runner, in order. */
-  static List<Runner> runners(List<Class<?>> classes) throws Exception {
+  /** Each test class's JUnit runner, in order; a class none can be made for fails by itself, as on a device. */
+  static List<Runner> runners(List<Class<?>> classes) {
     List<Runner> runners = new ArrayList<>();
-    for (Class<?> c : classes) {
-      // A class without @RunWith gets what AndroidJUnitRunner would give it, an Android runner: here, Robolectric's.
-      // JUnit's Parameterized would run outside the test environment: each parameter set runs as a SimRunner child.
-      RunWith with = c.getAnnotation(RunWith.class);
-      // (An @Ignore'd class stays on JUnit's path, which reports it ignored without building it or its parameters.)
-      boolean ignored = c.isAnnotationPresent(org.junit.Ignore.class);
-      if (with != null && with.value() == org.junit.runners.Parameterized.class && !ignored) {
-        try {
-          runners.add(new SimParameterized(c));
-        } catch (org.junit.internal.AssumptionViolatedException a) {
-          // An assumption in @Parameters skips the class, as JUnit's Parameterized reports it, rather than failing it.
-          runners.add(SimParameterized.assumptionFailed(c, a));
-        } catch (Throwable t) {
-          runners.add(new org.junit.internal.runners.ErrorReportingRunner(c, t));
-        }
-        continue;
-      }
-      runners.add(with != null || ignored ? Request.aClass(c).getRunner() : new SimRunner(c));
-    }
+    for (Class<?> c : classes) runners.add(new SimRunnerBuilder().safeRunnerForClass(c));
     return runners;
   }
 

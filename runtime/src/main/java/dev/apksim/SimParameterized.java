@@ -84,7 +84,7 @@ public final class SimParameterized extends Suite {
    * the result and a finish, so the run accounts for all of them (instrument.py would otherwise see fewer results
    * than numtests and run them again).
    */
-  private static void eachTest(Runner child, org.junit.runner.notification.RunNotifier notifier, Throwable why, boolean assumption) {
+  static void eachTest(Runner child, org.junit.runner.notification.RunNotifier notifier, Throwable why, boolean assumption) {
     java.util.List<org.junit.runner.Description> leaves = new ArrayList<>();
     collectTests(child.getDescription(), leaves);
     for (org.junit.runner.Description d : leaves) {

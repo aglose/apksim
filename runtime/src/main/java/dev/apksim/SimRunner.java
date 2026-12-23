@@ -116,8 +116,29 @@ public class SimRunner extends RobolectricTestRunner {
     }
   }
 
+  private static int made;
+
+  /** How many were made so far: whether a runner built on others brings test environments of its own (SimRunnerBuilder). */
+  static synchronized int made() {
+    return made;
+  }
+
   public SimRunner(Class<?> c) throws InitializationError {
     super(c, INJECTOR);
+    synchronized (SimRunner.class) {
+      made++;
+    }
+  }
+
+  @Override
+  public void run(org.junit.runner.notification.RunNotifier notifier) {
+    if (SimForeignRunner.inside()) SimForeignRunner.runHere(this, notifier);
+    else super.run(notifier);
+  }
+
+  /** The class whose tests this runs. */
+  Class<?> testedClass() {
+    return getTestClass().getJavaClass();
   }
 
   /**
@@ -537,7 +558,7 @@ public class SimRunner extends RobolectricTestRunner {
   protected void afterTest(FrameworkMethod method, java.lang.reflect.Method bootstrappedMethod) {
     try {
       if (TestActivities.testRun()) {
-        SystemLimits.testClass(getTestClass().getJavaClass());
+        SystemLimits.testClass(testedClass());
         TestActivities.finishLeftOpen();
       }
     } finally {

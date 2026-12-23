@@ -22,7 +22,9 @@ import org.junit.runners.Parameterized;
  * Checks {@link Instrument#runners(List)} for class-level {@link Ignore} handling on a plain JVM: an ignored class
  * without {@code @RunWith} must stay on JUnit's {@link IgnoredClassRunner} path instead of entering {@link SimRunner},
  * alongside ignored {@code @RunWith} and {@code @RunWith(Parameterized.class)} classes, while non-ignored classes
- * without {@code @RunWith} still select {@link SimRunner}. Exits 1 on any failure.
+ * without {@code @RunWith} still select {@link SimRunner}. And that no runner is left outside a test environment
+ * (issue 1206): JUnit's plain ones become a SimRunner, also in a suite, any other gets a {@link SimForeignRunner}, which
+ * filters as its own runner does. Exits 1 on any failure.
  */
 public final class InstrumentRunnersCheck {
   private InstrumentRunnersCheck() {}
@@ -110,6 +112,87 @@ public final class InstrumentRunnersCheck {
     public void passes() {}
   }
 
+  @RunWith(org.junit.runners.JUnit4.class)
+  public static class JUnit4ClassTest {
+    @Test
+    public void passes() {}
+  }
+
+  /** @RunWith is inherited. */
+  public static class InheritedJUnit4ClassTest extends JUnit4ClassTest {}
+
+  public static class OwnRunner extends BlockJUnit4ClassRunner {
+    public OwnRunner(Class<?> c) throws org.junit.runners.model.InitializationError {
+      super(c);
+    }
+  }
+
+  @RunWith(OwnRunner.class)
+  public static class OwnRunnerClassTest {
+    @Test
+    public void passes() {}
+
+    @Test
+    public void passesToo() {}
+  }
+
+  public static class JUnit3ClassTest extends junit.framework.TestCase {
+    public void testPasses() {}
+  }
+
+  @RunWith(org.junit.runners.Suite.class)
+  @org.junit.runners.Suite.SuiteClasses({
+    PlainNonIgnoredClassTest.class, JUnit4ClassTest.class, OwnRunnerClassTest.class, JUnit3ClassTest.class, IgnoredPlainClassTest.class
+  })
+  public static class SuiteClassTest {}
+
+  /** A class no runner can be made for. */
+  public static class TwoConstructorsTest {
+    public TwoConstructorsTest() {}
+
+    public TwoConstructorsTest(int unused) {}
+
+    @Test
+    public void wouldPass() {}
+  }
+
+  private static void checkRunner(Runner r, Class<? extends Runner> want, String label) {
+    check(r.getClass() == want, label + ": " + want.getSimpleName() + " (got " + r.getClass().getName() + ")");
+  }
+
+  /** A suite's runners, which it keeps to itself. */
+  private static final class Children extends org.junit.runners.Suite {
+    Children() throws org.junit.runners.model.InitializationError {
+      super(SuiteClassTest.class, new SimRunnerBuilder());
+    }
+
+    List<Runner> all() {
+      return getChildren();
+    }
+  }
+
+  private static void checkOtherRunners() throws Exception {
+    List<Runner> r = Instrument.runners(List.of(JUnit4ClassTest.class, InheritedJUnit4ClassTest.class,
+        OwnRunnerClassTest.class, SuiteClassTest.class, TwoConstructorsTest.class));
+    checkRunner(r.get(0), SimRunner.class, "@RunWith(JUnit4.class)");
+    checkRunner(r.get(1), SimRunner.class, "an inherited @RunWith(JUnit4.class)");
+    checkRunner(r.get(2), SimForeignRunner.class, "a runner of the suite's own");
+    checkRunner(r.get(3), org.junit.runners.Suite.class, "@RunWith(Suite.class)");
+    checkRunner(r.get(4), org.junit.internal.runners.ErrorReportingRunner.class, "a class without a runner fails by itself");
+    List<Runner> children = new Children().all();
+    checkRunner(children.get(0), SimRunner.class, "in a suite, a class without @RunWith");
+    checkRunner(children.get(1), SimRunner.class, "in a suite, @RunWith(JUnit4.class)");
+    checkRunner(children.get(2), SimForeignRunner.class, "in a suite, a runner of the suite's own");
+    checkRunner(children.get(3), SimForeignRunner.class, "in a suite, a JUnit 3 class");
+    checkRunner(children.get(4), IgnoredClassRunner.class, "in a suite, an ignored class");
+
+    Runner own = r.get(2);
+    check(own.testCount() == 2, "a runner of the suite's own: 2 tests (got " + own.testCount() + ")");
+    Instrument.methodFilter(OwnRunnerClassTest.class.getName() + "#passes", null).apply(own);
+    check(own.testCount() == 1 && own.getDescription().getChildren().get(0).getMethodName().equals("passes"),
+        "a runner of the suite's own: -e class A#m leaves that one (got " + own.getDescription().getChildren() + ")");
+  }
+
   private static void checkIgnoredRunner(Class<?> cls, String label) throws Exception {
     Runner runner = Instrument.runners(List.of(cls)).get(0);
     check(runner instanceof IgnoredClassRunner, label + ": uses IgnoredClassRunner (got " + runner.getClass().getName() + ")");
@@ -151,6 +234,9 @@ public final class InstrumentRunnersCheck {
     System.out.println("== non-ignored class without @RunWith");
     Runner plain = Instrument.runners(List.of(PlainNonIgnoredClassTest.class)).get(0);
     check(plain instanceof SimRunner, "PlainNonIgnoredClassTest: uses SimRunner (got " + plain.getClass().getName() + ")");
+
+    System.out.println("== other runners");
+    checkOtherRunners();
 
     if (failed != 0) {
       System.err.println("InstrumentRunnersCheck: " + failed + " check(s) failed");

@@ -155,7 +155,7 @@ Runs up to `N` tests of one class per process, then exits. Combine with `--isola
 
 ### What the tests of one process share
 
-A run without `--isolate` is one process, as `am instrument` is on a device: test classes run in name order and a class's tests in JUnit's order, app statics carry over, and so do the system's limits on an app. Each test gets a fresh `Application`.
+A run without `--isolate` is one process, as `am instrument` is on a device: test classes run in name order and a class's tests in JUnit's order, app statics carry over, and so do the system's limits on an app. Each test gets a fresh `Application`; the tests of a class with a third-party runner (TestParameterInjector, `MockitoJUnitRunner`) share one.
 
 - **Leaked registrations add up:** Android refuses an app its 100th outstanding network callback (`TooManyRequestsException`) and its 1001st broadcast receiver, whichever test asks for it. What a test class's own code leaves registered counts in the next tests here too. What the app's code leaves is not counted, because a leak cannot be told from a singleton that each test's fresh `Application` registers again. Within a test, all of it counts, and the 501st alarm and the 152nd job are refused as well.
 - **Finding the app's leaks:** a run whose tests left half a limit or more ends with a line on stderr that says where they were registered. `--jvm -Dapksim.systemLimits=report` prints it for any number. `=strict` counts them across tests as a device would, but may also refuse a singleton that the `Application` does not hold.
@@ -175,7 +175,7 @@ A run without `--isolate` is one process, as `am instrument` is on a device: tes
 <div class="beam-sec-col" markdown>
 <div class="sim-card-label">Supported out of the box</div>
 
-- **Frameworks:** Compose UI (`createComposeRule`, `createAndroidComposeRule`), Espresso, `ActivityScenario`, UiAutomator, AndroidX Test rules, `Parameterized`, and custom `AndroidJUnitRunner.newApplication`.
+- **Frameworks:** Compose UI (`createComposeRule`, `createAndroidComposeRule`), Espresso, `ActivityScenario`, UiAutomator, AndroidX Test rules, Hilt, custom `AndroidJUnitRunner.newApplication`, and any JUnit runner in `@RunWith` (`JUnit4`, `Parameterized`, `Suite`, TestParameterInjector, a suite's own).
 - **Rendering:** Offscreen GLES 2.0/3.0, EGL14, and legacy EGL10 via ANGLE/Metal (macOS, with [`apksim gles install`](installation.md#flutter-apps-on-a-mac) or the Android SDK's emulator) or Mesa (Linux).
 - **Device environment:** `ANDROID_ID`, granted normal permissions, AndroidX Startup providers, validated network, test APK assets, `--start-activities`, and `UiAutomation` shell commands (`settings`, `getprop`, `logcat`, `am broadcast`).
 - **Clock modes:** Robolectric-style simulated clock by default (skips idle time); pass `--realtime-clock` for UI with real-time delays or timeouts.
