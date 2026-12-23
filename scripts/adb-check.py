@@ -767,9 +767,9 @@ def other_certificate(apk, out):
     return out
 
 
-def unsigned(apk, out, version, crashes=False):
-    """APK without its signature, with VERSION as its versionCode: a new manifest after the last entry. One that CRASHES
-    names an Application class it does not have."""
+def unsigned(apk, out, version, renamed=None):
+    """APK without its signature, with VERSION as its versionCode: a new manifest after the last entry. RENAMED, a string of
+    the manifest's, has another last letter in it."""
     data = open(apk, "rb").read()
     end, cd = end_record(data)
     entries = bytearray(data[cd:end])
@@ -793,11 +793,11 @@ def unsigned(apk, out, version, crashes=False):
                 fail(f"{apk}'s manifest has no versionCode")
         at += size
     before = bytes(xml)
-    if crashes:
+    if renamed:
         for coding in ("utf-8", "utf-16-le"):
-            xml = xml.replace(f"{APP}.ComposeApp".encode(coding), f"{APP}.ComposeApq".encode(coding))
+            xml = xml.replace(renamed.encode(coding), (renamed[:-1] + "q").encode(coding))
         if xml == before:
-            fail(f"{apk}'s manifest names no {APP}.ComposeApp")
+            fail(f"{apk}'s manifest names no {renamed}")
     name = b"AndroidManifest.xml"
     p = 0
     while entries[p + 46:p + 46 + struct.unpack_from("<H", entries, p + 28)[0]] != name:
@@ -909,6 +909,14 @@ def update(serial, apk, uiserver):
             now = path()
             if "Success" not in adb(serial, "install", "-r", new) or path() != now:
                 fail(f"the build that runs, installed again after {args[0]} started it, did not stay")
+        # `flutter run` stops the app as it quits, too, and it stays on screen here: in use again, it is not started over.
+        for args in (("input", "tap", "400", "300"), ("apksim", "restart"), ("am", "start", "-a", "android.intent.action.VIEW", "-d", "apksim://trips")):
+            if "starts it over" not in (out := adb(serial, "shell", "am", "force-stop", APP)):
+                fail(f"am force-stop: {out.strip()}")
+            adb(serial, "shell", *args)
+            time.sleep(0.5)
+            if "Success" not in adb(serial, "install", "-r", new) or path() != now:
+                fail(f"the build that runs, installed again after {' '.join(args)}, did not stay")
         # As adb streams it (`cmd package install -S`), and a command line that goes on after it.
         new = rebuilt(apk, os.path.join(d, "new2.apk"), b"22")
         installed("a streamed install", streamed(serial, new))
@@ -1047,11 +1055,34 @@ def own_instances(apk, uiserver):
         p, control, serial = launch(d, five, "--adb", "auto", "--no-relaunch-on-exit")
         version("5", "the launched file, launched again and installed over itself", "-r", five)
         refused("--no-relaunch-on-exit", "an update with --no-relaunch-on-exit", "-r", six)
+        # A launch that cannot restart does not promise to, and the build it runs still installs.
+        if "starts it over" in (out := adb(serial, "shell", "am", "force-stop", APP)):
+            fail(f"am force-stop with --no-relaunch-on-exit: {out.strip()}")
+        version("5", "the build that runs, after am force-stop with --no-relaunch-on-exit", "-r", five)
         quit(p, control, serial)
         print("ok   an unsigned build: a newer one, a downgrade with -d, and what a device refuses")
+        # A build with no launcher activity, which a plain install refuses, and what is left once it restarts its own process.
+        none = unsigned(apk, os.path.join(d, "none.apk"), 8, renamed="android.intent.category.LAUNCHER")
+        p, control, serial = launch(d, five, "--adb", "auto")
+        refused("no launcher activity", "a build with no launcher activity", "-r", none)
+        adb(serial, "shell", "am", "force-stop", APP)
+        version("8", "the same after am force-stop", "-r", none)
+        up = "launching it again"
+        adb(serial, "shell", "am", "start", "-n", f"{APP}/.ExitActivity", "-a", "android.intent.action.VIEW", "-d", "'apksim://exit?kind=restart'", check=False)
+        deadline = time.time() + 30
+        while up not in (text := open(os.path.join(d, "log")).read()) or "versionCode=8" not in adb(serial, "shell", "dumpsys", "package", APP, check=False):
+            if time.time() > deadline or p.poll() is not None:
+                fail(f"a build with no launcher activity that restarted itself: exit {p.poll()}, {text[-1500:]}")
+            time.sleep(0.2)
+        time.sleep(1)
+        adb(serial, "shell", "am", "start", "-n", f"{APP}/.MainActivity")
+        if "MainActivity" not in (top := adb(serial, "shell", "apksim", "activity")):
+            fail(f"a start after that restart: {top.strip()}")
+        quit(p, control, serial)
+        print("ok   a build with no launcher activity: after am force-stop only, and it comes back from its own restart")
         # As on a device: installed, then its process dies as it starts. Here that is the device's end, as for any crash.
         p, control, serial = launch(d, five, "--adb", "auto")
-        out = adb(serial, "install", "-r", unsigned(apk, os.path.join(d, "crashes.apk"), 7, crashes=True), check=False)
+        out = adb(serial, "install", "-r", unsigned(apk, os.path.join(d, "crashes.apk"), 7, renamed=f"{APP}.ComposeApp"), check=False)
         if "Success" not in out or p.wait(timeout=30) != 10:
             fail(f"a build that crashes as it starts: {out.strip()}, exit {p.poll()}")
         print("ok   a build that crashes as it starts is installed, and the instance ends with 10")

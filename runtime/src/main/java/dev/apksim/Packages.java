@@ -68,9 +68,10 @@ public final class Packages {
   /**
    * Installs one package's APKs, as `pm install` and a session's commit do: one APK, or a base and its splits (or splits
    * alone with [partial], added to the installed package). Returns pm's answer, "Success" or "Failure [REASON: why]", or
-   * null when they are another build of the running app, which takes a restart (Updates).
+   * null when they are another build of the running app, which takes a restart (Updates), or the same one that is to
+   * [startOver].
    */
-  static String install(List<Path> apks, boolean partial) {
+  static String install(List<Path> apks, boolean partial, boolean startOver) {
     if (apks.isEmpty()) return "Failure [INSTALL_FAILED_INVALID_APK: no APKs in the session]";
     String pkg = null;
     Path base = null;
@@ -96,7 +97,7 @@ public final class Packages {
     String running = System.getProperty("apksim.package");
     if (pkg.equals(running)) {
       try {
-        return !Updates.stopAsked && Updates.same(apks, names, partial) ? "Success" : null;
+        return !startOver && Updates.same(apks, names, partial) ? "Success" : null;
       } catch (IOException e) {
         return "Failure [INSTALL_FAILED_INVALID_APK: " + e.getMessage() + "]";
       }

@@ -45,9 +45,15 @@ final class Updates {
   /**
    * Whether {@code am force-stop} came for the app and nothing has started it since. It cannot stop the app, which is this
    * process, but the next install then restarts it whatever build it brings, and starts no activity: `flutter run` stops
-   * the app, installs it and starts it with extras of its own, in a process it expects to be new.
+   * the app, installs it and starts it with extras of its own, in a process it expects to be new. The app stays on
+   * screen meanwhile, so input ends it too (Host.dispatch): someone goes on using the app `flutter run` left with `q`.
    */
   static volatile boolean stopAsked;
+
+  /** Whether the next install starts the app over, the build it runs too: asked for, and this launch can restart. */
+  static boolean startsOver() {
+    return stopAsked && refusal() == null;
+  }
 
   private static final long RECENT_MS = 10 * 60_000L;
 
@@ -193,6 +199,14 @@ final class Updates {
     return version(code, major);
   }
 
+  /** Why this launch keeps its build, or null when an install may restart it. */
+  private static String refusal() {
+    return TestActivities.testRun() ? "a test run keeps its build"
+        : BeamSandbox.ON || Restarts.mode() == Restarts.SESSION ? "a browser session keeps the build it was started with"
+        : System.getProperty("apksim.recordProfile") != null || System.getProperty("apksim.recordStartupProfile") != null ? "--record-profile records one build"
+        : Restarts.launchedOnce();
+  }
+
   /**
    * Installs these APKs, another build of the running app, with pm's [options]: checks them as a device does, then
    * restarts the instance with them. Returns only pm's "Failure [...]"; [leaving] is called once nothing but the
@@ -200,10 +214,7 @@ final class Updates {
    */
   static synchronized String install(List<Path> apks, List<String> options, java.util.concurrent.Callable<?> leaving) throws Exception {
     String pkg = System.getProperty("apksim.package");
-    String why = TestActivities.testRun() ? "a test run keeps its build"
-        : BeamSandbox.ON || Restarts.mode() == Restarts.SESSION ? "a browser session keeps the build it was started with"
-        : System.getProperty("apksim.recordProfile") != null || System.getProperty("apksim.recordStartupProfile") != null ? "--record-profile records one build"
-        : Restarts.launchedOnce();
+    String why = refusal();
     if (why != null) return failure(why);
     if (options.contains("-R")) {
       return "Failure [INSTALL_FAILED_ALREADY_EXISTS: Attempt to re-install " + pkg + " without first uninstalling.]";

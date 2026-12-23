@@ -237,7 +237,9 @@ public class Host {
     }
 
     // Installed after `am force-stop` (Updates.stopAsked): the app is there and not running, until something starts it.
-    boolean background = AppInfo.noActivity() || Restarts.stopped();
+    // An app restarting itself later in such a build, one without a launcher activity, comes back the same way.
+    boolean background = AppInfo.noActivity() || Restarts.stopped()
+        || Restarts.updateId() != null && System.getProperty("apksim.startActivity") == null;
     // apksim replay BUNDLE (docs/replay.md): the checkpoint's stack instead of the start activity.
     Replay replay = Replay.load();
     if (replay != null) cursor = true;
@@ -606,6 +608,7 @@ public class Host {
     String reply;
     boolean hostOwned = Watchdog.hostOwned(cmd.args[0]);
     if (hostOwned) Watchdog.hold();
+    if (startsActivity(cmd.args) || cmd.args[0].equals("restart")) Updates.stopAsked = false;
     try {
       reply = runCommand(cmd.args);
     } catch (Crashes.AppCrash crash) {
@@ -2236,6 +2239,7 @@ public class Host {
     settledTreeRev = -1;
     for (Due m : missed) FlightRecorder.input(m.event(), m.at());  // a replay plays each at its time
     FlightRecorder.input(e, now);
+    if (Updates.stopAsked && e.type() != SimWindow.MOVE && e.type() != SimWindow.UP) Updates.stopAsked = false;  // the app is in use again
     switch (e.type()) {
       case SimWindow.DOWN, SimWindow.MOVE, SimWindow.UP, SimWindow.CANCEL -> {
         dispatchTouch(e, now, missed);

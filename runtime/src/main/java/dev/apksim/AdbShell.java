@@ -816,7 +816,7 @@ final class AdbShell {
    * the instance (Updates), which answers for this one and goes on with the command line after it.
    */
   private String install(List<Path> apks, List<String> a) throws Exception {
-    String r = Packages.install(apks, a.contains("-p"));
+    String r = Packages.install(apks, a.contains("-p"), stream != null && Updates.startsOver());
     if (r != null) return r;
     if (stream == null) return Updates.failure("only adb puts another build in place, not a shell in the app or a page");
     boolean told = redirected;
@@ -943,6 +943,7 @@ final class AdbShell {
         Parsed p = intent(a.subList(1, a.size()));
         if (p == null) return 1;
         Intent in = p.intent;
+        Updates.stopAsked = false;
         print("Starting service: " + describe(in) + "\n");
         ComponentName c = onMain(() -> app().startService(in));
         if (c == null) {
@@ -994,13 +995,14 @@ final class AdbShell {
         return 0;
       }
       case "instrument" -> {
+        Updates.stopAsked = false;
         return instrument(a.subList(1, a.size()));
       }
       case "force-stop", "kill", "kill-all", "stop-app" -> {
         // The app is this process, so stopping it would end the device too. The next install acts on it, though.
         if (op.equals("force-stop") && a.contains(pkg())) Updates.stopAsked = true;
         print("apksim: " + op + " is not supported: the app is this process (quit it with `adb shell apksim quit`"
-            + (Updates.stopAsked ? "; installing it now starts it over" : "") + ")\n");
+            + (stream != null && Updates.startsOver() ? "; installing it now starts it over" : "") + ")\n");
         return 0;
       }
       case "get-current-user" -> {

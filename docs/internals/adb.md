@@ -137,11 +137,14 @@ another build too, though its key can be the same.
   An unsigned build updates an unsigned one, since apksim runs those. Refused for apksim's own reasons, with the reason: a test run, a serve
   or beam session, `--no-relaunch-on-exit`, a replay, a network or profile recording, a `--screenshot` launch, a shell that is not adb's,
   and a build with no launcher activity.
-- After `am force-stop PKG` (`Updates.stopAsked`, until `am start` or `monkey` starts the app) the next install restarts the instance for the build it
-  runs too, and without an activity (`stopped=1` in the state, `Restarts.stopped`): Application.onCreate and
+- After `am force-stop PKG` (`Updates.stopAsked`) the next install restarts the instance for the build it runs too, and without an activity (`stopped=1` in the state, `Restarts.stopped`): Application.onCreate and
   `MY_PACKAGE_REPLACED` only, a build with no launcher activity too, then nothing until something starts one. From its
   first activity on it ends as any launch does. `flutter run` needs both: it stops, installs, then starts with extras of
-  its own (`route`, `enable-dart-profiling`), which a second start of a running engine ignores.
+  its own (`route`, `enable-dart-profiling`), which a second start of a running engine ignores. It also stops the app as
+  it quits (`q`), and here the app stays on screen: any start (`am start`, `monkey`, `open`, `restart`, a service, an
+  instrumentation) and any input end the request, so a later install of the same build is the no-op it was. A launch
+  that cannot restart (the list above) never takes it (`Updates.startsOver`). A build with no launcher activity comes
+  back with none after a restart of its own, too.
   A plain install starts the launcher activity, which a device does not do, so that the window shows the new build.
 - Kept: the data slot, runtime permissions (`-g` grants all), `firstInstallTime`, the instrumentations installed beside
   the app, `/data/local/tmp` (moved to `ID/tmp` before the old process ends: a booting standby sweeps a dead one's scratch folder), the ports. The app gets `MY_PACKAGE_REPLACED` before its first activity. `--data-file` is not written again.
