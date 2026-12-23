@@ -212,7 +212,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   session's network inspector without a device, CI quick checks: the proxy driven by the JDK's HTTP client, the device's
   proxy setting put back on every end against `standin-adb.sh`, a stand-in `adb` with one device kept in a folder, and
   whether each APK trusts user CAs; docs/beam.md "The inspector on a device"; runs may overlap: none ends
-  another's watchdog, which `check-proxy-watchdogs.sh`, a quick check too, looks at with two runs and a stand-in for a third's, issue 1177), `tabfiles-check.py` (a tab's file pushes and their
+  another's watchdog, which `check-proxy-watchdogs.sh`, a quick check too, looks at with two runs and a stand-in for a third's, issue 1177), `check-page-proxy.sh` (CI quick check, about 15 s, any
+  host: `PageProxyCheck` drives `net/PageProxy`, the proxy WebView pages will use, with the JDK's HTTP client and plain
+  sockets against servers on this machine, in four processes: nothing on, recording and rules, replaying that recording
+  with the servers gone, `--no-network`; network.md "The page proxy"), `tabfiles-check.py` (a tab's file pushes and their
   refusals, and a recording saved and downloaded, against a running `apksim serve --allow-rec`), `kept-check.py` (kept
   sessions on a running `apksim serve --keep-max N`),
   `crawl.py` (explores an APK's screens breadth-first over the control channel: graph, replayable paths, a capture per

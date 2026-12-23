@@ -14,9 +14,6 @@ import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
-import java.security.Principal;
-import java.security.PrivateKey;
-import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -24,10 +21,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
-import javax.net.ssl.KeyManager;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocket;
-import javax.net.ssl.X509ExtendedKeyManager;
 
 /**
  * The network inspector's proxy for a session on a real device (issue 707, docs/beam.md "The inspector on a device").
@@ -94,9 +89,7 @@ public final class DeviceProxy implements java.io.Closeable {
     byte[] nonce = new byte[16];
     new java.security.SecureRandom().nextBytes(nonce);
     this.alive = "/apksim-alive-" + java.util.HexFormat.of().formatHex(nonce);
-    SSLContext ctx = SSLContext.getInstance("TLS");
-    ctx.init(new KeyManager[] {new Keys()}, null, null);
-    this.tls = ctx;
+    this.tls = ca.serving(names);
     this.server = new ServerSocket(0, 256, InetAddress.getLoopbackAddress());
   }
 
@@ -261,7 +254,7 @@ public final class DeviceProxy implements java.io.Closeable {
   }
 
   /** One line without its end, null at the stream's end; longer than `max` is an error. */
-  private static String line(InputStream in, int max) throws IOException {
+  static String line(InputStream in, int max) throws IOException {
     ByteArrayOutputStream b = new ByteArrayOutputStream(128);
     int c;
     while ((c = in.read()) != -1) {
@@ -275,7 +268,7 @@ public final class DeviceProxy implements java.io.Closeable {
   }
 
   /** The header lines after a request line, up to the empty one (64 KB at most). */
-  private static List<String> headers(InputStream in) throws IOException {
+  static List<String> headers(InputStream in) throws IOException {
     List<String> h = new ArrayList<>();
     int total = 0;
     while (true) {
@@ -287,7 +280,7 @@ public final class DeviceProxy implements java.io.Closeable {
     }
   }
 
-  private static final String HOST = "[A-Za-z0-9._-]{1,253}|[0-9A-Fa-f:.]{2,45}";
+  static final String HOST = "[A-Za-z0-9._-]{1,253}|[0-9A-Fa-f:.]{2,45}";
 
   /** The device's own loopback, by name or by literal: never this machine's. */
   private static boolean loopbackName(String host) {
@@ -730,43 +723,6 @@ public final class DeviceProxy implements java.io.Closeable {
         // a hello cut short or split over records: what was read so far
       }
       return new Hello(sni, alpn);
-    }
-  }
-
-  /** The server side's key: one EC key, and a certificate for whatever name the connection asked for. */
-  private final class Keys extends X509ExtendedKeyManager {
-    @Override
-    public String chooseServerAlias(String keyType, Principal[] issuers, Socket socket) {
-      return "EC".equals(keyType) ? names.get(socket) : null;
-    }
-
-    @Override
-    public X509Certificate[] getCertificateChain(String alias) {
-      try {
-        return new X509Certificate[] {ca.leaf(alias), ca.certificate()};
-      } catch (GeneralSecurityException e) {
-        return null;
-      }
-    }
-
-    @Override
-    public PrivateKey getPrivateKey(String alias) {
-      return ca.leafKey();
-    }
-
-    @Override
-    public String[] getServerAliases(String keyType, Principal[] issuers) {
-      return null;
-    }
-
-    @Override
-    public String[] getClientAliases(String keyType, Principal[] issuers) {
-      return null;
-    }
-
-    @Override
-    public String chooseClientAlias(String[] keyType, Principal[] issuers, Socket socket) {
-      return null;
     }
   }
 }

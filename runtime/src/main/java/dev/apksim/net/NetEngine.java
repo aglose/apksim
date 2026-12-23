@@ -97,7 +97,7 @@ final class NetEngine {
     }
     return null;
   }
-  private SSLSocketFactory upstreamTls;
+  private static SSLSocketFactory upstreamTls;
 
   void start() throws IOException {
     server = new ServerSocket(0, 128, InetAddress.getLoopbackAddress());
@@ -196,7 +196,8 @@ final class NetEngine {
 
   // ------------------------------------------------------------------ upstream
 
-  private synchronized SSLSocketFactory upstreamTls() throws Exception {
+  /** TLS to a real server, verified with the JDK's roots and --network-trust's certificates. */
+  static synchronized SSLSocketFactory upstreamTls() throws Exception {
     if (upstreamTls != null) return upstreamTls;
     SSLContext ctx;
     try {

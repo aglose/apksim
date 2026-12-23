@@ -29,6 +29,7 @@ CHECKS = [
     ("Known gaps", [sys.executable, "scripts/known-gaps-check.py", "--static"]),
     ("journey.py check", [sys.executable, "scripts/journey-start-check.py"]),
     ("Corpus selftest", ["bash", "-c", f"{sys.executable} scripts/corpus.py --selftest && {sys.executable} scripts/corpus-run.py --selftest"]),
+    ("page proxy check", ["scripts/check-page-proxy.sh"]),
     ("tab relay check", ["scripts/check-tab-relay.sh"]),
     ("network fetch check", ["scripts/check-net-fetch.sh"]),
     ("Translator check", ["scripts/check-translator.sh"]),
