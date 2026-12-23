@@ -90,7 +90,7 @@ natively on its own CPU.
 The image is about 565 MB and holds:
 
 - the launcher and a trained startup cache;
-- Mesa, for offscreen GLES;
+- Mesa, for GLES: offscreen in test runs, and for apps that draw with it themselves, such as Flutter's;
 - `instrument.py`, `coverage.py`, `flake-hunt.py`, `snapshot.py`, `crawl.py`, `journey.py` and `drive.py` on the `PATH`.
 
 Another repository's CI needs nothing of apksim but the image. `apksim use`, `gles`, `finder`, `avd`, `emulator`, `os`,
@@ -115,6 +115,7 @@ On Linux there is no window, Metal or VideoToolbox: rendering and shaders run on
 | Window | Cocoa window | Headless only |
 | AGSL shaders | Metal | CPU (correct, slower) |
 | Offscreen GLES in test runs | ANGLE on Metal | Mesa, in software |
+| Native code's own GLES (Flutter apps, games) | ANGLE on Metal, which `apksim gles install` fetches | Mesa, in software, in the image already. Curves have jagged edges |
 | MediaCodec video | VideoToolbox: H.264, HEVC | libavcodec: H.264. The published image has no HEVC or VP9 decoder; an image you build can add them |
 | WebRTC's H.264 (`org.webrtc`) | VideoToolbox | libavcodec |
 | MediaCodec audio | AudioToolbox: AAC, MP3, Opus | libavcodec: AAC and MP3; libopus: Opus |

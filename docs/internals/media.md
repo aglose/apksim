@@ -56,7 +56,7 @@ fake camera): an app's ImageReader, or a SurfaceTexture, shown by a view (`Video
 
 A software producer can lock the Surface of a registered texture. `ShadowSimSurface` uses the buffer
 size or the view size, widens the dirty region to the full frame and publishes on unlock through `VideoSurfaces`.
-This lets Rive Android 11.10.0 draw through its Canvas fallback after its native EGL probe fails.
+This lets Rive Android 11.10.0 draw through its Canvas fallback after its native EGL probe fails (looked at before native code had EGL: `nativegl.c`; not again since).
 View draws and bitmap copies pin the selected picture for the duration of the call. Hardware display lists and
 `Picture` recordings can still read the bitmap after draw returns. Keep the two latest distinct recorded frames
 pinned across producer updates, since HWUI can rasterize the preceding frame while the next is being recorded.

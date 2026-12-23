@@ -719,7 +719,7 @@ native code (issues 899 and 1010), which makes its context and draws into a view
 
 - *The library* is ANGLE (GLES on Metal), the one Java's GLES has (`Gl.libraryDir`): `-Dapksim.gles.dir` or `APKSIM_GLES_DIR`, `work/runtime/gles`,
   `~/.apksim-versions/gles` (`apksim gles install`), the Android SDK emulator's (`ANDROID_HOME`, `ANDROID_SDK_ROOT`, else the usual folder). On Linux it is the system's `libEGL.so.1` and `libGLESv2.so.2` unless `apksim.gles.dir` names
-  a folder: in the image libglvnd's, with Mesa (llvmpipe: the CPU draws) behind them ("On Linux" below). The launcher passes these as `apksim.gles.dir`,
+  a folder or an Android SDK with its emulator is there, whose ANGLE nobody has tried with native code on Linux (the image has no SDK): in the image libglvnd's, with Mesa (llvmpipe: the CPU draws) behind them ("On Linux" below). The launcher passes these as `apksim.gles.dir`,
   `apksim.gles.installed` and `apksim.gles.sdk` on every launch, as a standby has the environment of an earlier one. The installed one goes ahead of the SDK's: it is the build apksim was tested with. `--gles on` is not needed, `--gles off` turns it off.
 - *A release carries none* (the owner's decision). `apksim gles install` (`scripts/gles.sh`) fetches Google's build: two files of the Android emulator's package, by range (4.2 of 420 MB, about a second), from offsets pinned in the script
   with each file's SHA-256, so it needs only curl and gzip: a new Mac has no Python or unzip it can count on. It shows source, size and both licences (ANGLE's BSD, and the SDK's, as the package is Google's SDK) and
