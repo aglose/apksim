@@ -280,27 +280,46 @@ public final class ApksimInstance implements AutoCloseable {
    * @throws IOException if the instance has ended or did not answer in time
    */
   public ApksimFrames frames(int quality, boolean bars) throws IOException {
+    return new ApksimFrames(feed("stream " + quality + (bars ? " bars" : "")), this::ending);
+  }
+
+  /**
+   * The screen as it changes, as raw pixels in memory shared with the app: for a window on this computer. To send the
+   * screen anywhere else, {@link #frames()} are JPEGs. Without the system bars or a round display's mask.
+   *
+   * @throws IOException if the instance has ended or did not answer in time
+   */
+  public ApksimRawFrames rawFrames() throws IOException {
+    Path file = folder.resolve("frames-" + shots.incrementAndGet());
+    return new ApksimRawFrames(feed("framewatch " + file), file, this::ending);
+  }
+
+  /** A connection of its own that {@code line} has made a feed: commands go on beside it. */
+  private Channel feed(String line) throws IOException {
     int timeoutMs = (int) Math.min(Integer.MAX_VALUE, commandTimeout.toMillis());
     if (!process.isAlive()) throw ended(new IOException("the app has ended"));
     Channel stream = null;
     try {
-      stream = connect(timeoutMs); // its own: commands go on beside it
-      String answer = stream.exchange("stream " + quality + (bars ? " bars" : ""), timeoutMs);
-      if (!answer.equals("ok stream")) throw new IOException("stream: " + answer);
+      stream = connect(timeoutMs);
+      String name = line.substring(0, line.indexOf(' '));
+      String answer = stream.exchange(line, timeoutMs);
+      if (!answer.equals("ok " + name)) throw new IOException(name + ": " + answer);
+      return stream;
     } catch (IOException e) {
       if (stream != null) stream.close();
       if (e instanceof SocketTimeoutException && !exit.isDone()) throw e;
       // Nobody listens: more likely an app that restarts its own process, which the caller tries again for, than an end.
       throw ended(e, stream == null ? 500 : 5000);
     }
-    return new ApksimFrames(stream, () -> {
-      try {
-        // The connection closes a moment before the process is gone.
-        return "the app has ended (" + exit.get(5, TimeUnit.SECONDS) + ")";
-      } catch (InterruptedException | java.util.concurrent.ExecutionException | TimeoutException e) {
-        return "the frame stream ended";
-      }
-    });
+  }
+
+  /** Why a feed's connection closed. It does so a moment before the process is gone. */
+  private String ending() {
+    try {
+      return "the app has ended (" + exit.get(5, TimeUnit.SECONDS) + ")";
+    } catch (InterruptedException | java.util.concurrent.ExecutionException | TimeoutException e) {
+      return "the frame stream ended";
+    }
   }
 
   /** Completes when the app ends, by itself or not. Cancelling or completing the returned future changes nothing. */

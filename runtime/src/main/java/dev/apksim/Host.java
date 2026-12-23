@@ -4376,7 +4376,7 @@ public class Host {
   private boolean deferRaster() {
     return !firstFrame && Boolean.getBoolean("apksim.lazyRaster") && !MjpegRecorder.recording()
         && !SimWindow.displayAvailable() && !FrameStream.active() && !FlightRecorder.screen
-        && !SharedSurface.active();
+        && !SharedSurface.active() && !SharedFrames.active();
   }
 
   /** The same for a producer of pictures on its own thread (EglWindow), which then need not read each one. False without a Host (a test run). */

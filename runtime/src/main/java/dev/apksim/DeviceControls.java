@@ -1256,9 +1256,14 @@ final class DeviceControls {
     return true;
   }
 
-  /** Gives a frame stream what the window shows while the app is hidden. */
+  /** Gives whoever watches the frames what the window shows while the app is hidden. */
   void streamHidden() {
-    if (hidden() && FrameStream.active()) FrameStream.placeholder(placeholder(hiddenBy), w, h);
+    if (hidden() && (FrameStream.active() || SharedFrames.active())) streamHidden(placeholder(hiddenBy));
+  }
+
+  private void streamHidden(ByteBuffer screen) {
+    if (FrameStream.active()) FrameStream.placeholder(screen, w, h);
+    if (SharedFrames.active()) SharedFrames.placeholder(screen, w, h);
   }
 
   String hiddenBy() {
@@ -1297,12 +1302,13 @@ final class DeviceControls {
       return "ok";
     }
     FrameStream.hidden(true);
+    SharedFrames.hidden(true);
     // The Mac shell draws its own Home. Its headless instances have no use for a second screen
-    // (a bitmap and a direct buffer per switch). A stream joining later asks streamHidden() for it.
-    if (SimWindow.isHeadless() && !MjpegRecorder.recording() && !FrameStream.active()) return "ok";
+    // (a bitmap and a direct buffer per switch). A stream or raw-frame watcher joining later asks streamHidden() for it.
+    if (SimWindow.isHeadless() && !MjpegRecorder.recording() && !FrameStream.active() && !SharedFrames.active()) return "ok";
     ByteBuffer screen = placeholder(why);
     // A stream shows where the app went (a touch there brings it back, as in the window).
-    if (FrameStream.active()) FrameStream.placeholder(screen, w, h);
+    streamHidden(screen);
     SimWindow.present(screen);
     return "ok";
   }
@@ -1332,6 +1338,7 @@ final class DeviceControls {
       if (wearHome != null) return Answers.failed("no activity");
       hiddenBy = null;
       FrameStream.hidden(false);
+      SharedFrames.hidden(false);
       showWearHome();
       return "ok";
     }
@@ -1340,6 +1347,7 @@ final class DeviceControls {
     hiddenBy = null;
     keyboard.covered(false);
     FrameStream.hidden(false);
+    SharedFrames.hidden(false);
     AgentEvents.note("screen", "resume");
     ActivityController<? extends Activity> top = focusedStack().peek();
     if (top != null) {

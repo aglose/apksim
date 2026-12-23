@@ -165,6 +165,7 @@ nav:
   - 'Reference':
       - 'Configuration': configuration-reference.md
       - 'Performance': performance.md
+      - 'Shared Frames': shared-frames.md
       - 'Shared Surfaces': shared-surfaces.md
       - 'UI Inspection': ui-inspection.md
   - 'Changelog': changelog.md
