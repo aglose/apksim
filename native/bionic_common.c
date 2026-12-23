@@ -110,7 +110,7 @@ Hit stub_hit(int i, Frame *f) {
   // A GL call that only lacks its context: a device logs it too.
   int no_context = s->gl && is_gl(s->name) && !gles_current() && nativegl_available();
   if (calls < 20) {
-    fprintf(stderr, no_context && gles_stand_in() ? "[apksim] native code called %s in a context of Java's EGL, which is a stand-in without --gles on%s\n"
+    dprintf(bionic_log_fd(), no_context && gles_stand_in() ? "[apksim] native code called %s in a context of Java's EGL, which is a stand-in without --gles on%s\n"
                     : no_context ? "[apksim] native code called %s with no GLES context current on its thread%s\n"
                                : "[apksim] native code called unsupported function: %s%s\n",
             s->name ? s->name : "one of those past the first 1024 with no implementation (named as their library loaded)",
@@ -227,7 +227,7 @@ void *gles_symbol(const char *name) {
     if ((is_gl(name) || is_egl(name)) && !nativegl_available() && nativegl_problem()[0]) {
       static _Atomic int said;
       if (!atomic_exchange(&said, 1)) {
-        fprintf(stderr, "[apksim] dlsym(\"%s\") fails: it is a function of OpenGL ES%s\n", name, nativegl_problem());
+        dprintf(bionic_log_fd(), "[apksim] dlsym(\"%s\") fails: it is a function of OpenGL ES%s\n", name, nativegl_problem());
       }
       crash_note_gles(nativegl_problem());
     }
@@ -294,7 +294,7 @@ static void *s_dlopen(const char *name, int flags) {
   if (system && !packaged && (base == name || !strncmp(name, "/system/", 8) || !strncmp(name, "/apex/", 6))) {
     if (system == ELF_SYSTEM) return &system_library;
     static _Atomic int said;
-    if (atomic_fetch_add(&said, 1) < 20) fprintf(stderr, "[apksim] dlopen(\"%s\") fails: apksim has no implementation of it\n", name);
+    if (atomic_fetch_add(&said, 1) < 20) dprintf(bionic_log_fd(), "[apksim] dlopen(\"%s\") fails: apksim has no implementation of it\n", name);
     return DL_FAIL("dlopen failed: library \"%s\" not found", name);
   }
   if (flags & A_RTLD_NOLOAD) return DL_FAIL("dlopen failed: library \"%s\" wasn't loaded and RTLD_NOLOAD prevented it", name);

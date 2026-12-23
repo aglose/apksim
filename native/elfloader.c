@@ -443,10 +443,10 @@ static void apply_rela(Module *m, const Rela *r) {
       *where = ((uint64_t (*)(void))(m->base + r->addend))();
       break;
     case R_TLS_TPREL:
-      fprintf(stderr, "[apksim] %s: static TLS relocation not supported\n", m->name);
+      dprintf(bionic_log_fd(), "[apksim] %s: static TLS relocation not supported\n", m->name);
       break;
     default:
-      fprintf(stderr, "[apksim] %s: unsupported relocation %u\n", m->name, type);
+      dprintf(bionic_log_fd(), "[apksim] %s: unsupported relocation %u\n", m->name, type);
       break;
   }
 }
@@ -454,7 +454,7 @@ static void apply_rela(Module *m, const Rela *r) {
 // Android's compact "APS2" relocation encoding.
 static void apply_android_rela(Module *m, const uint8_t *p, size_t size) {
   if (size < 4 || memcmp(p, "APS2", 4)) {
-    fprintf(stderr, "[apksim] %s: bad packed relocations\n", m->name);
+    dprintf(bionic_log_fd(), "[apksim] %s: bad packed relocations\n", m->name);
     return;
   }
   p += 4;
@@ -1443,7 +1443,7 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
     if (!strcmp(base_name, "libflutter.so") && !strcmp(dep, "libEGL.so") && !nativegl_load()) {
       snprintf(err, errlen, APK_ENTRY " draws with OpenGL ES%s", base_name, nativegl_problem());
       // ReLinker catches UnsatisfiedLinkError and can replace it with a misleading missing-library message.
-      fprintf(stderr, "[apksim] %s\n", err);
+      dprintf(bionic_log_fd(), "[apksim] %s\n", err);
     } else {
       char dep_path[1200];
       int system = elf_system_lib(dep);
@@ -1515,8 +1515,8 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
       egl |= is_egl(m->missing_seen[i]) && !nativegl_available();
     }
     // (Java's EGL would have the same library.)
-    if (gl || egl) fprintf(stderr, "[apksim] " APK_ENTRY " draws with OpenGL ES%s\n", base_name, nativegl_problem());
-    fprintf(stderr, "[apksim] " APK_ENTRY ": %d import%s no implementation: %s%s%s\n", base_name, m->missing_count,
+    if (gl || egl) dprintf(bionic_log_fd(), "[apksim] " APK_ENTRY " draws with OpenGL ES%s\n", base_name, nativegl_problem());
+    dprintf(bionic_log_fd(), "[apksim] " APK_ENTRY ": %d import%s no implementation: %s%s%s\n", base_name, m->missing_count,
             m->missing_count == 1 ? " has" : "s have", m->missing_names, m->missing_cut ? " (list cut)" : "",
             refused);
     crash_note_missing(m, base_name);

@@ -66,7 +66,7 @@ static const char *output(void) {
   return "ok";
 }
 
-// What the C library says as it ends the process must not go into that pipe either: nobody may read it in time.
+// What apksim says itself must not go into that pipe either, above all as the process ends: nobody may read it in time.
 extern void *__memchr_chk(const void *, int, size_t, size_t);
 extern void android_set_abort_message(const char *);
 static void die(int how) {
@@ -83,6 +83,7 @@ static const char *last_words(void) {
   int fds[2], saved = dup(2), ended = 0;
   CHECK(saved >= 0 && !pipe(fds) && !fcntl(fds[0], F_SETFL, O_NONBLOCK));
   CHECK(raw_dup3(fds[1], 2) == 2);
+  CHECK(!dlopen("libvulkan.so", RTLD_NOW));  // which apksim has not, and says so
   for (int how = 0; how < 4; how++) {
     int status = 0;
     pid_t child = fork();
@@ -98,7 +99,7 @@ static const char *last_words(void) {
   said[n > 0 ? n : 0] = 0;
   close(saved), close(fds[0]), close(fds[1]);
   if (ended != 4) FAIL("%d of 4 ended by abort", ended);
-  if (strstr(said, "last words") || strstr(said, "FORTIFY")) FAIL("in the pipe: %.200s", said);
+  if (strstr(said, "last words") || strstr(said, "FORTIFY") || strstr(said, "libvulkan.so")) FAIL("in the pipe: %.200s", said);
   return "ok";
 }
 #else
