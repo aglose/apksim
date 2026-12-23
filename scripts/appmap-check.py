@@ -717,9 +717,9 @@ def browser_checks(tmp, crawl, doc):
         check(b.settle() and b.ev("!appmap.state.far && appmap.state.open < 0 && errs.length === 0"), "a tap zooms into a cluster on a phone")
         b.size(1280, 800)
         b.key("f")
-        # The middle one, not the mean: about one call in twenty waits for the browser to draw what the others asked for.
-        overview = b.ev("(() => { const t = []; for (let i = 0; i < 20; i++) { const s = performance.now(); appmap.draw(); t.push(performance.now() - s); } return t.sort((x, y) => x - y)[10]; })()")
-        check(overview < 12 and b.ev("appmap.state.far"), f"600 screens as clusters take {overview:.1f} ms of script per frame")
+        # The middle one, not the mean: a call now and then takes far longer, probably waiting for the browser to draw.
+        overview, longest = b.ev("(() => { const t = []; for (let i = 0; i < 20; i++) { const s = performance.now(); appmap.draw(); t.push(performance.now() - s); } t.sort((x, y) => x - y); return [t[10], t[19]]; })()")
+        check(overview < 12 and b.ev("appmap.state.far"), f"600 screens as clusters take {overview:.1f} ms of script per frame, the longest {longest:.1f}")
         cost = b.ev("(() => { const t = []; for (let i = 0; i < 40; i++) { appmap.camera({z: .1 + i * .02}); const s = performance.now(); appmap.draw(); t.push(performance.now() - s); } return t.sort((x, y) => x - y)[20]; })()")
         check(cost < 12, f"a frame of 600 screens takes {cost:.1f} ms of script (at most 12)")
 
