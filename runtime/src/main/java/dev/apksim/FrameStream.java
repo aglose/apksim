@@ -116,11 +116,34 @@ final class FrameStream {
     return "jpeg";
   }
 
-  /** From the raster thread: the frame just presented. */
+  /** Whether the home or lock screen stands for the app. Guarded by LOCK. */
+  private static boolean hidden;
+
+  /** The app went to the background, or came back: hidden, none of its own frames is sent. */
+  static void hidden(boolean now) {
+    synchronized (LOCK) {
+      hidden = now;
+    }
+  }
+
+  /**
+   * From the raster thread: the frame of the app just presented. One drawn while it is hidden is not for a stream: a
+   * screenshot's, or one that was under way as it went.
+   */
   static void frame(ByteBuffer pixels, int w, int h) {
+    publish(pixels, w, h, false);
+  }
+
+  /** What is shown for a hidden app: the home or lock screen. */
+  static void placeholder(ByteBuffer pixels, int w, int h) {
+    publish(pixels, w, h, true);
+  }
+
+  private static void publish(ByteBuffer pixels, int w, int h, boolean placeholder) {
     if (SUBSCRIBERS.isEmpty() || pixels.remaining() != w * h * 4) return;
     long micros = epochMicros();
     synchronized (LOCK) {
+      if (hidden != placeholder) return;
       if (SUBSCRIBERS.isEmpty()) return;  // the last one went meanwhile: nothing is kept for the next
       if (latest == null || latest.length != pixels.remaining()) latest = new byte[pixels.remaining()];
       pixels.duplicate().get(latest);

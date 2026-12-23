@@ -279,6 +279,16 @@ public class ClientCheck {
       ApksimFrame behind = last.next(Duration.ofSeconds(10));
       check("and with the home screen while the app is in the background", behind != null && behind.deviceWidth() == w
           && !Arrays.equals(behind.jpeg(), reopened.jpeg()) && !black(behind), behind);
+      while (last.next(Duration.ofSeconds(1)) != null) { } // the redraw that a new stream asks for
+      app.screenshot(); // a black picture by now, as the app draws nothing in the background
+      ApksimFrame stray = last.next(Duration.ofSeconds(1));
+      check("a screenshot in the background sends the stream nothing", stray == null, stray);
+      app.command("tap " + w / 2 + " " + h / 2);
+      app.command("settle");
+      ApksimFrame back = null;
+      for (ApksimFrame f; (f = last.next(Duration.ofSeconds(1))) != null; ) back = f;
+      check("a tap brings the app's picture back", back != null && back.deviceWidth() == w
+          && !Arrays.equals(back.jpeg(), behind.jpeg()) && !black(back), back);
     }
     ApksimFrames open = last;
     String ended = failure(() -> { while (true) open.next(Duration.ofSeconds(10)); });

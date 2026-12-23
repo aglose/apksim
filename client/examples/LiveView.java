@@ -82,6 +82,7 @@ public class LiveView extends JPanel {
       @Override
       public void mousePressed(MouseEvent e) {
         requestFocusInWindow();
+        if (e.getButton() != MouseEvent.BUTTON1) return; // one finger, whatever another button does meanwhile
         touching = onDisplay(e); // not on the margin beside the picture: the app would see a touch outside its windows
         if (touching) touch("down", e);
       }
@@ -93,7 +94,9 @@ public class LiveView extends JPanel {
 
       @Override
       public void mouseReleased(MouseEvent e) {
+        if (e.getButton() != MouseEvent.BUTTON1) return;
         if (touching) touch("up", e);
+        touching = false;
       }
 
       @Override
@@ -213,7 +216,7 @@ public class LiveView extends JPanel {
   }
 
   private void touch(String action, MouseEvent e) {
-    if (SwingUtilities.isLeftMouseButton(e)) input.add("touch " + action + " " + point(e));
+    input.add("touch " + action + " " + point(e));
   }
 
   private boolean onDisplay(MouseEvent e) {

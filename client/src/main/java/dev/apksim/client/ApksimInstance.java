@@ -158,8 +158,12 @@ public final class ApksimInstance implements AutoCloseable {
    * its connection closes (a crash is still being printed then), or {@code e} if it has not ended.
    */
   private IOException ended(IOException e) {
+    return ended(e, 5000);
+  }
+
+  private IOException ended(IOException e, int waitMs) {
     try {
-      return new IOException("the app has ended (" + exit.get(5, TimeUnit.SECONDS) + ")", e);
+      return new IOException("the app has ended (" + exit.get(waitMs, TimeUnit.MILLISECONDS) + ")", e);
     } catch (InterruptedException interrupted) {
       Thread.currentThread().interrupt();
       return e;
@@ -209,7 +213,9 @@ public final class ApksimInstance implements AutoCloseable {
       if (!answer.equals("ok stream")) throw new IOException("stream: " + answer);
     } catch (IOException e) {
       if (stream != null) stream.close();
-      throw e instanceof SocketTimeoutException && !exit.isDone() ? e : ended(e);
+      if (e instanceof SocketTimeoutException && !exit.isDone()) throw e;
+      // Nobody listens: more likely an app that restarts its own process, which the caller tries again for, than an end.
+      throw ended(e, stream == null ? 500 : 5000);
     }
     return new ApksimFrames(stream, () -> {
       try {
