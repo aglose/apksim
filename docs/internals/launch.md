@@ -127,15 +127,23 @@ its own stdin/stdout/stderr (SCM_RIGHTS); the standby (`Standby.java`, `native/s
 moves to that directory, and becomes the instance, so its output reaches the terminal and its exit code becomes the
 client's. If the client is killed (Ctrl-C, closed terminal, `kill`), the instance quits. Before waiting, a standby runs
 `StandbyWarmup` as a Robolectric test with no APK: the sandbox `Host` reuses, the native runtime, an application,
-then three rounds of a framework-only activity (views, text, a RenderNode drawn through `GpuCanvas`, HWUI frames
-through `HwRenderer` on a 128×160 surface so Robolectric's native `HostBufferQueue` stays ~80 KB and 1:1 bitmaps avoid
-initializing Metal/`GpuBitmaps` in every standby, touches), so call sites Robolectric links through invokedynamic and
-framework classes are done, plus the codec list, networks, XML parser, runtime hash and the natives' class cache
+then one round of a bare framework activity (no views and no HWUI frame since PR 830, which cut a waiting standby to
+~44 MB), so call sites Robolectric links through invokedynamic and framework classes are done, plus the host's networks,
+Conscrypt, the runtime hash and the natives' class cache
 (`TestActivities.ShadowSimInstrumentation.initJniConstants before providers and Application.onCreate`, issue 945); Robolectric then resets as
 between tests. No app code runs before the launch. It then waits for the JIT queue to drain, replaces class-path
 `JarLoader`s with `MappedClassPath` (below), drains finalizers, collects, and gives the heap's unused pages back
 (`HeapTrim`): ~1.5 s from start to ready, ~44 MB while it waits on macOS (PR 830, 0.92.0; ~100 MB in 0.91.0 after Track
 A4, 2026-12-13, ~147 MB on `v0.88.0`, ~350 MB before 2026-11-14).
+- **What the warm-up must do, and what it may leave** (2026-12-23, the test app, main-thread CPU of a warm launch's steps,
+  which holds to ~1 ms on a busy Mac where wall time does not): PR 830 left the host's networks to the first lookup,
+  but AndroidX WorkManager looks as the app starts, so every such launch paid for ~200 android.net classes. Installing
+  them in the warm-up took `install-state` from 33 to 19 ms for ~0.5 MB a standby. The ZIP tables (~128 KB) are kept
+  while a standby waits: rebuilding the framework's was 4-6 ms of `activity-resumed`. Measured and not kept: looking up
+  jobs, alarms and notifications (2 ms for ~2 MB), text layout, opening SQLite, keeping `ShadowWrangler`'s and
+  `CppAssetManager2`'s caches (nothing). Services the warm-up looked up are forgotten at its end
+  (`LazySystemServices.forgetLoaded`): a loaded one would skip what its first lookup sets up, the networks among it
+  (`standby-pool-check.sh` compares a warm app's network with a cold one's; without the step it saw `cellular`).
 - `-Dapksim.prewarmShaders=record|true` passes through the launcher to a standby. Host reads it after
   hand-off, with the APK known, before starting the first activity (rendering.md). A waiting standby
   never reads another APK's shader profile.

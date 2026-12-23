@@ -97,6 +97,21 @@ final class InstallState {
         .grantPermissions("android.permission.INTERNET");
     MediaStoreProvider.install(app);  // attaching a provider starts AppOpsManager (~9 ms); reset before the launch
     standInWebView(app);  // loads ShadowWebView and the addPackage path before the hand-off; reset before the launch
+    networks(app);
+  }
+
+  /**
+   * The host's networks, once: AndroidX WorkManager asks for the ConnectivityManager as it starts, in the app's own
+   * startup, and installing them for the first time loads ~200 android.net and android.net.wifi classes (~14 ms of a
+   * launch's main thread). A waiting standby grows by ~0.5 MB. The launch installs its own at the first lookup
+   * (LazySystemServices.forgetLoaded, at the end of the warm-up).
+   */
+  private static void networks(Application app) {
+    try {
+      HostNetworks.install(app);
+    } catch (Exception | LinkageError e) {
+      System.err.println("[apksim] standby: host networks: " + e);
+    }
   }
 
   /** The stand-in browser's package: what resolves a web link, as a device with Chrome does. */

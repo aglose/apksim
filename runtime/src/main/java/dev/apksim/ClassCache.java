@@ -553,9 +553,17 @@ final class ClassCache {
 
   /** The cached translation of a class in DEX file {@code dex}, if its recorded answers still hold. */
   byte[] get(int dex, String name, ToIntFunction<String> answer, Supplier<byte[]> hash) {
+    return (byte[]) get(dex, name, answer, hash, false);
+  }
+
+  /**
+   * The same, and with {@code mapped} the pack's own bytes where a pack has the class (a read-only ByteBuffer, for
+   * {@link MappedClass}), not a copy of them. A pack is only ever replaced by a rename, so a mapped one never changes.
+   */
+  Object get(int dex, String name, ToIntFunction<String> answer, Supplier<byte[]> hash, boolean mapped) {
     synchronized (this) {
       Entry e = valid(dex, name, answer);
-      if (e != null) return copy(e);
+      if (e != null) return hit(e, mapped);
       Fresh f = fresh[dex].get(name);
       if (f != null) {
         // Translated or taken from another build's pack since the last save, and not yet in this one's pack.
@@ -570,7 +578,7 @@ final class ClassCache {
     byte[] h = hash.get(); // outside the lock: the walk is the slow part
     synchronized (this) {
       Entry e = byContent(dex, name, answer, h);
-      if (e != null) return copy(e);
+      if (e != null) return hit(e, mapped);
       Fresh f = fresh[dex].get(name);  // put or found by another thread while this one hashed
       if (f == null) return null;
       for (int i = 0; i < f.owners.length; i++) {
@@ -581,10 +589,11 @@ final class ClassCache {
     }
   }
 
-  private byte[] copy(Entry e) {
+  private Object hit(Entry e, boolean mapped) {
+    hits++;
+    if (mapped) return e.pack.slice(e.offset, e.length);
     byte[] out = new byte[e.length];
     e.pack.get(e.offset, out);
-    hits++;
     return out;
   }
 

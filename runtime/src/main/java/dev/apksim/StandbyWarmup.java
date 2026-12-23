@@ -31,7 +31,15 @@ public class StandbyWarmup {
   private static final int ROUNDS = Integer.getInteger("apksim.standbyWarmRounds", 1);
 
   @Test
-  public void warm() {
+  public void warm() throws ReflectiveOperationException {
+    try {
+      warmUp();
+    } finally {
+      LazySystemServices.forgetLoaded();
+    }
+  }
+
+  private static void warmUp() {
     android.app.Application app = RuntimeEnvironment.getApplication();
     Timing.detail("warm-app");
     try {

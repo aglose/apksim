@@ -97,7 +97,8 @@ final class Standby {
     // Replace class-path JarLoaders with zero-heap mapped ZIP readers (android-all-flat.jar alone is ~7.4 MB of
     // ZipFile$Source CEN/entries), closing the already-opened JarFiles while single-threaded before listening.
     MappedClassPath.install(true);
-    org.robolectric.res.android.ZipArchiveHandle.trimIdle();
+    // Not ZipArchiveHandle.trimIdle(): its tables are ~128 KB, and the launch rebuilt the framework's (4-6 ms) as its
+    // first activity started. A running instance still drops them when idle.
     org.robolectric.internal.bytecode.ShadowWrangler.trimIdle();
     org.robolectric.res.android.CppAssetManager2.trimIdle();
     // First GC queues Cleaners (HardwareRenderer's native proxy) and Finalizers (ResStringPool) and advances the

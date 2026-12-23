@@ -3,7 +3,7 @@
 # warm, in a JVM of its own. A first launch (cold here) starts the pool's first standby after its first frame; each
 # standby that is ready starts the next, until N wait. Then N launches started together must all be handed to a
 # standby (each log has the `handoff` mark), although they race for slot 0 first: the ones that lose it must take
-# another slot, not launch cold. All N run at once, then quit; the pool refills behind them.
+# another slot, not launch cold, and see the network a cold launch sees. All N run at once, then quit; the pool refills behind them.
 #   scripts/standby-pool-check.sh STATE APK [APKSIM] [N]
 # STATE: the state folder the launches use (APKSIM_HOME: its standbys are its own, so this never touches another
 # folder's). On the Mac a new folder (launches there have no startup cache, so they are slower, not wrong); in CI the
@@ -89,6 +89,19 @@ for p in "${PORTS[@]}"; do
   # (drive.py prints each command with its answer: "ping -> pong".)
   [[ "$(python3 "$ROOT/scripts/drive.py" "$p" ping)" == *"-> pong" ]] || fail "the instance on port $p does not answer"
 done
+# The warm-up installs the host's networks once for its own application: a launch must install its own at the app's first
+# lookup (LazySystemServices.forgetLoaded), so a warm app sees the network the cold one does, from Application.onCreate on.
+networks() {
+  python3 "$ROOT/scripts/drive.py" "$1" 'open apksim://network' settle nodes 2>/dev/null \
+    | grep -oE 'text="(connectivity|at app start): [^"]*"' | sort -u | tr '\n' ' ' || true
+}
+cold="$(networks "${PORTS[0]}")"
+[[ "$cold" == *connectivity:*internet* ]] || fail "the cold instance's network screen shows no network: '$cold'"
+for i in $(seq 1 "$N"); do
+  warm="$(networks "${PORTS[$i]}")"
+  [[ "$warm" == "$cold" ]] || fail "app$i, warm, sees '$warm', the cold instance '$cold'"
+done
+echo "networks, warm as cold: $cold"
 for i in $(seq 1 "$N"); do
   echo "app$i: $(grep -E '\] (handoff|first-frame) ' "$LOGS/app$i.log" | tr -s ' ' | tr '\n' ' ')"
 done

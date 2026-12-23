@@ -38,6 +38,9 @@ public final class LazySystemServices {
   private static final Set<String> ranInitializers = new HashSet<>();
   private static final Set<String> loadedServices = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
+  /** Fetchers a standby's warm-up made ({@link #forgetLoaded}), registered again at the launch's first lookup. */
+  private static final Map<String, Object> warmed = new HashMap<>();
+
   private static Method registerLazy;
   private static Method setInitializing;
   private static Method getFetcher;
@@ -129,7 +132,11 @@ public final class LazySystemServices {
         Entry e = active(rows);
         if (e == null) return null;
         ClassLoader cl = ClassLoader.getSystemClassLoader();
-        if (e.kind == 'F') {
+        Object kept = warmed.remove(serviceName);
+        if (kept != null) {
+          fetchers().put(serviceName, kept);
+          result = kept;
+        } else if (e.kind == 'F') {
           Class<?> mgr = Class.forName(e.className, false, cl);
           Class<?> fCls = Class.forName(e.spec, true, cl);
           Constructor<?> ctor = fCls.getDeclaredConstructor();
@@ -177,6 +184,30 @@ public final class LazySystemServices {
       }
     }
     return result;
+  }
+
+  /**
+   * After a standby's warm-up looked services up: they are not loaded again, so the launch's first lookup runs what
+   * follows a load (the host's networks, alarms) and {@link #isLoaded} tells of the app's own lookups. The classes stay.
+   */
+  static void forgetLoaded() throws ReflectiveOperationException {
+    synchronized (LazySystemServices.class) {
+      if (!LAZY) return;
+      Map<String, Object> fetchers = fetchers();
+      for (String s : loadedServices) {
+        Object f = fetchers.remove(s);
+        if (f != null) warmed.put(s, f);
+      }
+      loadedServices.clear();
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<String, Object> fetchers() throws ReflectiveOperationException {
+    var f = Class.forName("android.app.SystemServiceRegistry", false, ClassLoader.getSystemClassLoader())
+        .getDeclaredField("SYSTEM_SERVICE_FETCHERS");
+    f.setAccessible(true);
+    return (Map<String, Object>) f.get(null);
   }
 
   /** Whether {@code serviceName} has been resolved by the app (always true when lazy mode is off). */

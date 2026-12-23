@@ -609,7 +609,9 @@ not keep. B2 would remove most of the call sites they serve.
   initializers), and libandroid_runtime's JNI_OnLoad looks up static fields and methods, which initializes framework
   classes: off the main thread before the sandbox is set up, that is the trap the Conscrypt attempt fell into. Not done.
 - **D3 (class bytes without a copy):** the copy is ~8 MB for the test app's ~2,800 classes, a millisecond or two of
-  memcpy. Not worth a custom class source.
+  memcpy. Not worth a custom class source. Done after all on 2026-12-23
+  (`MappedClass`): with the 24 MB young generation the copies cost collections, 5 a warm launch before and 3 after
+  (99 MB allocated before, 58 MB after).
 - **C5 (the framework jar's index):** ~2 MB, and moving resources off the class path touches Robolectric's resource
   loading. Not done.
 - **C6 (a smaller young generation for fleets):** stays an option (`--jvm -Xmn32m`, cold launches), as measured above.
