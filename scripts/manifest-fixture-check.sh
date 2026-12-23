@@ -5,7 +5,9 @@
 # <activity-alias>, launchers of different priority. The app logs each fact, recreates itself and finishes; the facts are
 # compared with testapks/manifest-fixture/expected.txt, what a device gives. Three times: as it is, with the process the
 # application itself names, and without its back flag (targetSdk 36's default). Then the same facts in a test run
-# (--instrument manifest-fixture-test.apk), and once more with a provider that cannot be made twice. Needs scripts/build.sh (no Android SDK: the APKs are committed).
+# (--instrument manifest-fixture-test.apk), whose first class
+# reads the run's arguments in its @ClassRule and @BeforeClass, under plain AndroidJUnitRunner (issue 1311), and once
+# more with a provider that cannot be made twice. Needs scripts/build.sh (no Android SDK: the APKs are committed).
 #   scripts/manifest-fixture-check.sh                                                      the Mac (a built checkout)
 #   APKSIM="docker run ... -v DIR:/work IMAGE" OUTDIR=DIR scripts/manifest-fixture-check.sh  the Linux image
 set -euo pipefail
@@ -41,9 +43,9 @@ check manifest-fixture-default-back dev.apksim.manifestfixture \
   '/^backInvoked\.(LowLauncher|OtherActivity)=/d'
 code=0 log="$OUT/manifest-fixture-test.log"
 cp "$SRC/manifest-fixture-test.apk" "$OUT/"
-if [[ -n "${APKSIM:-}" ]]; then $APKSIM --instrument manifest-fixture-test.apk manifest-fixture.apk > "$log" 2>&1 || code=$?
-else "$ROOT/apksim" --headless --instrument "$OUT/manifest-fixture-test.apk" "$OUT/manifest-fixture.apk" > "$log" 2>&1 || code=$?; fi
-if [[ "$code" == 0 ]] && grep -q "^OK (4 tests)" "$log"; then echo "ok   manifest-fixture-test: the same facts in a test run"
+if [[ -n "${APKSIM:-}" ]]; then $APKSIM --instrument manifest-fixture-test.apk -e fixture given manifest-fixture.apk > "$log" 2>&1 || code=$?
+else "$ROOT/apksim" --headless --instrument "$OUT/manifest-fixture-test.apk" -e fixture given "$OUT/manifest-fixture.apk" > "$log" 2>&1 || code=$?; fi
+if [[ "$code" == 0 ]] && grep -q "^OK (5 tests)" "$log"; then echo "ok   manifest-fixture-test: the same facts in a test run, and the run's arguments in a class's fixtures"
 else echo "FAIL manifest-fixture-test (exit $code):"; grep -E "AssertionError|ComparisonFailure|Exception|^Tests run" "$log" | head -8 || tail -5 "$log"; fail=1; fi
 # A provider whose constructor fails when a test process makes it again fails the run: only an onCreate that refuses a second
 # install is let go (InstallState.installProviders).

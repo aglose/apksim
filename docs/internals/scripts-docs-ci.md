@@ -673,9 +673,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `.apkm` and a folder, each launched `--locale de-DE` to its first frame, the base alone refused, and with adb on the
   PATH `adb install-multiple` of the running set and of another build; a launch that fails prints the fixture's lines
   and the crash with its first stack lines; translator-and-caches.md "Split APKs"),
-  `manifest-fixture-check.sh` (ci-smoke's app leg, and the Mac: 57 install, process, component, `<property>` and back-callback facts of
-  `testapks/manifest-fixture` against its `expected.txt`, for two processes' names, four in a test run, and a
-  provider's constructor that fails the second time failing the run),
+  `manifest-fixture-check.sh` (ci-smoke's app leg, and the Mac: 60 install, process, component, `<property>` and back-callback facts of
+  `testapks/manifest-fixture` against its `expected.txt`, for two processes' names, five tests in a test
+  run (four of facts, one that a `@ClassRule` and `@BeforeClass` get the run's arguments), and a provider's constructor
+  that fails the second time failing the run),
   `check-launch-locale.sh` (the Mac and the image: `testapks/locale-fixture`, which logs its locale and a string in its
   Application's onCreate, launched with `--locale pt-BR`, `--locale pt` and `-Dapksim.locale`; the locale is in effect there; then the app's own
   locale, set by a launch (`-Dlocalefixture.setLocale`) and kept by the slot for the next, which wins over `--locale`),

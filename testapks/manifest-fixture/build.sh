@@ -31,7 +31,7 @@ package "$OUT/AndroidManifest.xml" manifest-fixture-process.apk
 sed '/<application /,/enableOnBackInvokedCallback="false">/ s/ *android:enableOnBackInvokedCallback="false"//' "$HERE/AndroidManifest.xml" > "$OUT/AndroidManifest.xml"
 [[ "$(grep -c 'enableOnBackInvokedCallback="false"' "$OUT/AndroidManifest.xml")" == 1 ]]  # the activity-alias keeps its own
 package "$OUT/AndroidManifest.xml" manifest-fixture-default-back.apk
-# The test APK: its own class only.
+# The test APK: its own classes only.
 javac --release 11 -nowarn -cp "$ANDROID_JAR:$OUT/classes:$ROOT/work/lib/junit-4.13.2.jar:$ROOT/work/lib/monitor-1.8.0.jar" \
   -d "$OUT/testclasses" $(find "$HERE/test/src" -name "*.java")
 (cd "$OUT/testclasses" && jar cf "$OUT/test.jar" .)
