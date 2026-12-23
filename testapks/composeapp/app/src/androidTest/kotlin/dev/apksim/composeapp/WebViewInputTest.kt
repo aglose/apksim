@@ -59,6 +59,7 @@ class WebViewInputTest {
   private lateinit var web: WebView
   private val finished = CopyOnWriteArrayList<String>()
   private val asked = CopyOnWriteArrayList<String>()
+  private val gestures = CopyOnWriteArrayList<Boolean>()
   private val unhandled = CopyOnWriteArrayList<Int>()
 
   @get:Rule val timeout: Timeout = Timeout.seconds(120)
@@ -89,7 +90,10 @@ class WebViewInputTest {
         web.webViewClient = object : WebViewClient() {
           override fun onPageFinished(view: WebView, url: String) { finished += url }
           override fun onUnhandledKeyEvent(view: WebView, event: KeyEvent) { if (event.action == KeyEvent.ACTION_DOWN) unhandled += event.keyCode }
-          override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = asked.add(request.url.toString())
+          override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            gestures += request.hasGesture()
+            return asked.add(request.url.toString())
+          }
         }
       }
       load(body, events)
@@ -283,6 +287,9 @@ class WebViewInputTest {
     assertEquals(listOf("https://webview.apksim.test/next"), asked)
     assertEquals(WebView.HitTestResult.SRC_ANCHOR_TYPE, onMain { web.hitTestResult.type })
     assertEquals("https://webview.apksim.test/next", onMain { web.hitTestResult.extra })
+    js("document.querySelector('a').click(); 0")
+    waitFor("the same by a script") { asked.size == 2 }
+    assertEquals("hasGesture()", listOf(true, false), gestures)
   }
 
   @Test fun aTapInAFrame() = page("<iframe class=box style='top:40px;border:0' srcdoc=\"<body style='margin:0'><button style='position:absolute;left:0;top:0;width:200px;height:60px' " +

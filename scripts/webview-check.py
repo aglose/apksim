@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A WebView's pages on a Mac (dev.apksim.webview, native/webview.m; docs/internals/webview.md), headless:
 
-    scripts/webview-check.py [--only static,cost,tests,offline,clock,broken,screen,input] [--out DIR] [--port N]
+    scripts/webview-check.py [--only static,cost,tests,offline,clock,broken,slow,screen,input] [--out DIR] [--port N]
 
 static   libwebview.dylib is built and imports nothing that changes the process's locale (native.md's rule)
 cost     a launch of the test app's home screen loads no class of dev.apksim.webview, so no library and no WebKit;
@@ -10,9 +10,14 @@ tests    WebViewPageTest: a page from memory with its callbacks in order, its sc
          @JavascriptInterface that answers, bounds, pixels, loads that fail, are stopped or replaced; a script has no
          touch's rights (the Mac's clipboard); nothing a page tries reaches a TCP and
          a UDP listener on this machine. WebViewInputTest: touches, scrolling, the wheel, keys, an input method, the
-         clipboard. WebViewProviderTest too: the WebView's package, which apps ask for
+         clipboard. WebViewNavigationTest: where a page goes and what the app is asked and hears of it, many loads in a row.
+         WebViewProviderTest too: the WebView's package, which apps ask for
 offline  the same under --no-network
 clock    under --realtime-clock, a page that changes as its last picture but one is let go
+slow     WebViewNavigationTest's cases with pages that take their time or never answer (-Dapksim.webview.testPages=true): each is
+         stopped or replaced at once. `settle` waits for the page behind a tapped link, or behind one that goes on by itself, and not for one that hangs in a hidden
+         view; no address is given to the Mac's Safe Browsing service; an app that throws from shouldOverrideUrlLoading crashes
+         as such
 broken   a page that cannot be made (WebKit's rules have no folder to go to): an error, and every script gets an answer
 screen   apksim://webview in a cold launch and in a warm one (with --no-network): the callbacks on screen, the page's colours in `shot`
          right after `settle`, the memory it adds to the process (budget 40 MB, against another screen of the app), that
@@ -24,7 +29,7 @@ input    apksim://webview?input by control commands: tap, type, key, swipe and w
 Apple Silicon Macs only: elsewhere WebView is a stand-in (known-gaps-check.py), and this prints "skipped" and exits 0.
 Needs the test app and its test APK (testapks/composeapp: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest).
 Exits 1 if a check fails. Standard library only."""
-import argparse, json, os, platform, re, socket, subprocess, sys, time, zipfile
+import argparse, json, os, platform, re, socket, subprocess, sys, time, urllib.parse, zipfile
 from pathlib import Path
 
 from png_pixels import read_png
@@ -35,7 +40,9 @@ APP, TEST = OUTPUTS / "debug/app-debug.apk", OUTPUTS / "androidTest/debug/app-de
 BLANK = ROOT / "testapks/gaps-fixture/gaps-fixture-quiet.apk"
 PAGE_TEST = "dev.apksim.composeapp.WebViewPageTest"
 INPUT_TEST = "dev.apksim.composeapp.WebViewInputTest"
-PARTS = ["static", "cost", "tests", "offline", "clock", "broken", "screen", "input"]
+NAVIGATION_TEST = "dev.apksim.composeapp.WebViewNavigationTest"
+TEST_PAGES = ("--jvm", "-Dapksim.webview.testPages=true")
+PARTS = ["static", "cost", "tests", "offline", "clock", "broken", "slow", "screen", "input"]
 failures = 0
 
 
@@ -72,18 +79,20 @@ def cost(out, port):
               and "Loaded library" in text and ("libwebview.dylib" in text) == want, f"exit {r.returncode}\n{r.stdout[-600:]}")
 
 
-def suite(out, name, *options, tests=f"{PAGE_TEST},{INPUT_TEST},dev.apksim.composeapp.WebViewProviderTest", least=64, extras=()):
+def suite(out, name, *options, tests=f"{PAGE_TEST},{INPUT_TEST},{NAVIGATION_TEST},dev.apksim.composeapp.WebViewProviderTest", least=86, skips=9, extras=()):
     r = subprocess.run([str(ROOT / "apksim"), "--headless", *options, "--instrument", str(TEST), "-e", "class",
                         tests, "-e", "webview", "true", *extras, str(APP)],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=900)
     (out / f"{name}.log").write_text(r.stdout)
     ran = re.search(r"^OK \((\d+) tests?\)$", r.stdout, re.M)
     codes = re.findall(r"^INSTRUMENTATION_STATUS_CODE: (-?\d+)$", r.stdout, re.M)
-    skipped = codes.count("-4")  # aPageThatCannotBeMadeAnswersAll, but in `broken`
-    check(f"{' '.join([name, *options])}: {codes.count('0')} passed", r.returncode == 0 and ran and skipped == (least > 1)
+    skipped = codes.count("-4")  # aPageThatCannotBeMadeAnswersAll, but in `broken`, and the slow ones
+    check(f"{' '.join([name, *options])}: {codes.count('0')} passed", r.returncode == 0 and ran and skipped == skips
           and int(ran[1]) - skipped == codes.count("0") >= least,
           f"exit {r.returncode}\n" + ("\n".join(re.findall(r"^Error in .*\n.*", r.stdout, re.M)) or r.stdout[-800:]))
-    check("no backtrace of WebKit's in the output (a refused navigation prints one)", not re.search(r"^\d+\s+0x[0-9a-f]+ ", r.stdout, re.M))
+    # Not counted: WebKit's own answer to a navigation it holds, when the page's next one overtakes it or the page's process ends.
+    traces = [t for t in re.findall(r"(?:^\d+\s+0x[0-9a-f]+ .*\n)+", r.stdout, re.M) if not re.search(r"WebFrameProxy::(setUpPolicyListenerProxy|webProcessWillShutDown)", t)]
+    check("no backtrace of WebKit's in the output (a refused navigation prints one)", not traces, "".join(traces)[:800])
 
 
 def tests(out, port):
@@ -95,11 +104,81 @@ def offline(out, port):
 
 
 def clock(out, port):
-    suite(out, "clock", "--realtime-clock", tests=PAGE_TEST + "#aPageThatChangesEverySecondIsDrawn", least=1)
+    suite(out, "clock", "--realtime-clock", tests=PAGE_TEST + "#aPageThatChangesEverySecondIsDrawn", least=1, skips=0)
 
 
 def broken(out, port):
-    suite(out, "broken", tests=PAGE_TEST + "#aPageThatCannotBeMadeAnswersAll", least=1, extras=("-e", "webviewBroken", "true"))
+    suite(out, "broken", tests=PAGE_TEST + "#aPageThatCannotBeMadeAnswersAll", least=1, skips=0, extras=("-e", "webviewBroken", "true"))
+
+
+def slow(out, port):
+    suite(out, "slow", *TEST_PAGES, tests=NAVIGATION_TEST, least=24, skips=0, extras=("-e", "webviewSlow", "true"))
+    log = out / "slow-app.log"
+    with open(log, "w") as f:
+        proc = subprocess.Popen([str(ROOT / "apksim"), "--headless", *TEST_PAGES, "--control", str(port), str(APP)], stdout=f, stderr=subprocess.STDOUT)
+
+    def say(line):
+        with socket.create_connection(("127.0.0.1", port), timeout=60) as c:
+            c.sendall((line + "\n").encode())
+            return c.makefile().readline().strip()
+
+    def middle():
+        say(f"shot {out}/slow.png")
+        w, h, pixel = read_png(out / "slow.png")
+        return pixel(w // 2, h // 2)[:3]
+
+    try:
+        end = time.monotonic() + 90
+        while time.monotonic() < end:
+            try:
+                if say("ping"):
+                    break
+            except OSError:
+                time.sleep(0.1)
+        say("settle 10000")
+        link = urllib.parse.quote("apksim-test://page/next?ms=700", safe="")
+        for i in range(3):
+            say(f"open apksim://webview?link={link}")
+            say("settle 10000")
+            before = middle()
+            say("tap 400 900")
+            settled = say("settle 10000")
+            after = middle()
+            check(f"settle waits for the page behind a link ({before} to {after})", settled.startswith("settled") and max(abs(a - b) for a, b in zip(before, (0, 204, 0))) <= 16
+                  and min(after) > 240, settled)
+            say("back")
+        # A page that goes on from its onload, with an end of its own 400 ms later; one that is refused an address while it still loads.
+        page = urllib.parse.quote("data:text/html,<body onload=\"location.href='apksim-test://page/slow?ms=2500';setTimeout(()=>{for(const t=Date.now();Date.now()<t+400;);},0)\">", safe="")
+        at = time.monotonic()
+        say(f"open apksim://webview?url={page}")
+        settled, took = say("settle 10000"), time.monotonic() - at
+        check(f"settle waits for the page behind one that ends meanwhile ({took:.1f} s)", settled.startswith("settled") and took > 2.4, settled)
+        say("back")
+        page = urllib.parse.quote("data:text/html,<body><img src='apksim-test://page/i?ms=1000'><script>setTimeout(()=>{location.href='https://bank.invalid/'},100)</script>", safe="")
+        say(f"open apksim://webview?url={page}")
+        settled = say("settle 6000")
+        check("and answers after a page that was refused an address while it loaded", settled.startswith("settled") and "error -2" in say("nodes"), settled)
+        say("back")
+        say("open apksim://webview?url=apksim-test-hang://x")
+        seen = say("settle 1500")
+        check("settle waits for a page that hangs where it is seen", not seen.startswith("settled") and "WebView page is loading" in seen, seen)
+        say("back")
+        say("settle 5000")
+        say("open apksim://webview?hidden&url=apksim-test-hang://x")
+        settled = say("settle 5000")
+        check("and not for one in a hidden view", settled.startswith("settled"), settled)
+        say(f"open apksim://webview?throws&link={link}")
+        say("settle 5000")
+        say("tap 400 900")
+        code = proc.wait(timeout=30)
+        text = log.read_text(errors="replace")
+        check("an app that throws from shouldOverrideUrlLoading crashes as such", code == 10 and "FATAL EXCEPTION" in text
+              and "IllegalStateException: thrown by shouldOverrideUrlLoading" in text and "NSInternalInconsistencyException" not in text, f"exit {code}\n{text[-1500:]}")
+        check("the Mac's Safe Browsing service was given no address", "Safe Browsing is watched" in text and "Safe Browsing was asked" not in text,
+              [line for line in text.splitlines() if "Safe Browsing" in line])
+    finally:
+        if proc.poll() is None:
+            proc.terminate()  # this script's own instance
 
 
 def webkit():

@@ -25,9 +25,14 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class Mac {
   private Mac() {}
 
-  static final int EV_STATE = 1, EV_STARTED = 2, EV_COMMITTED = 3, EV_FINISHED = 4, EV_ERROR = 5, EV_REFUSED = 6, EV_BRIDGE = 7, EV_EVAL = 8,
+  static final int EV_STATE = 1, EV_STARTED = 2, EV_COMMITTED = 3, EV_FINISHED = 4, EV_ERROR = 5, EV_POLICY = 6, EV_BRIDGE = 7, EV_EVAL = 8,
       EV_FRAME = 9, EV_SIZE = 10, EV_DIALOG = 11, EV_CRASHED = 12, EV_BLOCKED = 13, EV_STOPPED = 14, EV_INPUT = 15,
-      EV_PAGE = 16, EV_COPIED = 17, EV_SAME = 18, EV_TAKE_FOCUS = 19, EV_STILL = 20;
+      EV_PAGE = 16, EV_COPIED = 17, EV_SAME = 18, EV_TAKE_FOCUS = 19, EV_STILL = 20, EV_PLACE = 21;
+
+  static final int GOES_MAIN = 1, GOES_REDIRECT = 2, GOES_GESTURE = 4, GOES_HISTORY = 8, GOES_NEW_WINDOW = 16;
+
+  /** apksim-test: and apksim-test-hang: load, pages that take their time (webview.m, TestPages). For webview-check.py. */
+  static final boolean TEST_PAGES = Boolean.getBoolean("apksim.webview.testPages");
 
   /** What a @JavascriptInterface call's prompt() begins with: not something a page says by accident. */
   static final String BRIDGE = "apksim-bridge-" + Long.toHexString(new java.security.SecureRandom().nextLong()) + ":";
@@ -51,7 +56,7 @@ public final class Mac {
       String scratch = System.getenv("APKSIM_SCRATCH");
       if (scratch == null || scratch.isEmpty()) scratch = System.getProperty("java.io.tmpdir");
       Path rules = Files.createDirectories(Path.of(scratch, "webview-rules"));
-      if (!nativeInit(BRIDGE, rules.toString(), PageScripts.KEY, PageScripts.PAGE, PageScripts.WATCH)) {
+      if (!nativeInit(BRIDGE, rules.toString(), PageScripts.KEY, PageScripts.PAGE, PageScripts.WATCH, TEST_PAGES)) {
         System.err.println("[apksim] webview: no page can be shown without a login session on this Mac");
         return false;
       }
@@ -210,7 +215,7 @@ public final class Mac {
     }
   }
 
-  private static native boolean nativeInit(String bridgePrefix, String ruleDir, String pageKey, String pageScript, String watchScript);
+  private static native boolean nativeInit(String bridgePrefix, String ruleDir, String pageKey, String pageScript, String watchScript, boolean testPages);
 
   private static native Object[] nativeNextEvent();
 
@@ -229,11 +234,14 @@ public final class Mac {
 
   static native void nativeTransparent(long id, boolean transparent);
 
-  /** base null: `data` is a data: URL, in ASCII. */
-  static native void nativeLoad(long id, byte[] data, String mime, String base, String userAgent, String script, boolean javaScript, boolean dark);
+  /** base null: `data` is a data: URL, in ASCII. EV_PLACE with `token` follows if it was a move in the page there. */
+  static native void nativeLoad(long id, long token, byte[] data, String mime, String base, String userAgent, String script, boolean javaScript, boolean dark);
 
   /** EV_STOPPED with `token` follows. */
-  static native void nativeStop(long id, long token);
+  static native void nativeStop(long id, long token, boolean say);
+
+  /** WebKit holds a navigation of the page's until this answers its EV_POLICY. Once is enough: a second answer, or one for a page that is gone, does nothing. */
+  static native void nativeDecide(long id, long decision, boolean allow);
 
   private static native void nativeEvaluate(long id, String script, long callback);
 

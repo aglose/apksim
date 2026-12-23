@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.graphics.Bitmap
 import android.os.Bundle
+import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -20,7 +21,9 @@ import android.widget.TextView
  * apksim://webview: a page from memory (loadDataWithBaseURL) in a WebView, under four lines that say what the app heard
  * of it: the clients' calls, the title and progress, what the page's script got from a @JavascriptInterface while it
  * waited, and evaluateJavascript's answer. The page is green with a colour in each corner. ?url=URL loads that instead,
- * ?input a long page with a button, four fields and a list that scrolls, which says in the "bridge" line what it was given.
+ * ?input a long page with a button, four fields and a list that scrolls, which says in the "bridge" line what it was given,
+ * ?link=URL a green page that is a link there. With &hidden the view is not shown, with &throws the app throws when asked
+ * about the link.
  * Drives scripts/webview-check.py; WebViewPageTest gives [WebViewActivity] pages of its own (the extra "blank").
  */
 class WebViewActivity : Activity() {
@@ -49,6 +52,11 @@ class WebViewActivity : Activity() {
     web.settings.javaScriptEnabled = true
     web.addJavascriptInterface(Bridge(), "app")
     web.webViewClient = object : WebViewClient() {
+      override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+        if (intent.data?.getQueryParameter("throws") != null) throw IllegalStateException("thrown by shouldOverrideUrlLoading")
+        return false
+      }
+
       override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
         page.append(" started")
       }
@@ -80,7 +88,9 @@ class WebViewActivity : Activity() {
     })
     if (intent.getBooleanExtra("blank", false)) return
     val url = intent.data?.getQueryParameter("url")
-    val html = if (intent.data?.getQueryParameter("input") != null) INPUT else PAGE
+    if (intent.data?.getQueryParameter("hidden") != null) web.visibility = View.INVISIBLE
+    val link = intent.data?.getQueryParameter("link")
+    val html = if (intent.data?.getQueryParameter("input") != null) INPUT else if (link != null) LINK.format(link) else PAGE
     if (url != null) web.loadUrl(url) else web.loadDataWithBaseURL(BASE, html, "text/html", "utf-8", null)
   }
 
@@ -108,6 +118,8 @@ class WebViewActivity : Activity() {
         <script>document.body.setAttribute('data-app', app.ask(3, 'answered'));</script>
       </body></html>
     """.trimIndent()
+
+    const val LINK = "<!doctype html><body style='background:#00cc00'><a href='%s' style='position:fixed;inset:0'></a>"
 
     /** Places in CSS pixels: the button at y 20 to 60, the field to 120, the password to 180, the list 200 to 300, a code of
      * four letters that goes on to a PIN by itself to 360, the PIN to 420; 2000 high. */

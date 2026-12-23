@@ -171,7 +171,8 @@ the test app's own `SamplePickerActivity` has (ACTION_PICK), as a button on the 
 (`ui-inspect-check.py`).
 `apksim://webview` opens `WebViewActivity`: a page from memory, green with a colour in each corner, and lines for what its clients
 heard, a `@JavascriptInterface` call's answer and `evaluateJavascript`'s; `?url=URL` loads that address instead, `?input` a long page
-with a button, four fields and a list that scrolls, which says what it was given (`webview-check.py`).
+with a button, four fields and a list that scrolls, which says what it was given, and `?link=URL` a green page that
+is a link there (`&hidden`: the view is not shown; `&throws`: the app throws when asked about it; `webview-check.py`).
 `apksim://timer` opens `TimerActivity`: a 60 s CountDownTimer, SystemClock's drift from the wall clock, counts of
 onUserInteraction, touches and keys, a "Sleep worker" (SystemClock.sleep on a thread) and "Sleep on main" (an uptime
 deadline waited for with SystemClock.sleep); `scripts/timer-check.py

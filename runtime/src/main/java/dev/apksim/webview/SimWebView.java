@@ -87,11 +87,19 @@ final class SimWebView {
   private int contentHeight;
   private boolean loading;
   private boolean started;   // WebKit has begun with it: what it said before that was of the page there was
+  private boolean committed; // its page is the one there
   private boolean stopping;  // by stopLoading()
+  private boolean unfinished;  // the app has heard onPageStarted, and no onPageFinished yet
+  private long deciding;     // the navigation the app is being asked about just now (EV_POLICY), which WebKit holds; 0: none
   private boolean titleSent;
   private boolean undrawn;   // no picture of the finished page yet
   /** loadDataWithBaseURL: what getUrl() says for the page (its history address), where the page itself has the base. */
   private String dataUrl;
+  private String coming;     // the address of the load that has not committed yet
+  private long comingAs;     // the decision that let the page go there; 0: a load of the app's
+  private boolean served;    // it is of a server, not from memory
+  private String pageUrl;    // `url` and `dataUrl` of the page there, for when that load is stopped
+  private String pageDataUrl;
 
   // The picture: replaced whenever a look at the page differs from the last. Two bitmaps while the page changes, as HWUI
   // may still be drawing the one before.
@@ -210,7 +218,9 @@ final class SimWebView {
     if (page != null) page.end().clean();
     page = null;
     again = null;
-    loading = undrawn = shown = false;
+    loading = undrawn = shown = started = committed = unfinished = false;
+    deciding = 0;  // webview.m answers what is open
+    coming = null;
     answers.clear();
     inputDone = inputDrawn = 0;  // the next page counts from there
     handler.removeCallbacks(lost);
@@ -243,14 +253,17 @@ final class SimWebView {
     busy();
   }
 
-  /** `settle` waits for a page that loads or has input on its way, and for the picture of what came of it when it will have one. */
+  /**
+   * `settle` waits for a page that loads or has input on its way, and for the picture of what came of it, when it will have
+   * one. A load in a view nobody sees counts only from memory: a server may never answer.
+   */
   private void busy() {
     if (page == null) return;
     boolean drawn = shown && webView.getWidth() > 0 && webView.getHeight() > 0;
     long left = !answers.isEmpty() || inputDrawn < inputDone && drawn ? sentAt + LOST_NANOS - System.nanoTime() : 0;
     handler.removeCallbacks(lost);
     if (left > 0) handler.postDelayed(lost, left / 1_000_000 + 1);
-    Mac.busy(page.id(), loading || undrawn && drawn ? "a WebView page is loading" : left > 0 ? "a WebView page has input" : null);
+    Mac.busy(page.id(), loading && (shown || !served) || undrawn && drawn ? "a WebView page is loading" : left > 0 ? "a WebView page has input" : null);
   }
 
   // ---------------------------------------------------------------- loading
@@ -266,7 +279,7 @@ final class SimWebView {
       evaluateJavaScript(Uri.decode(to.substring("javascript:".length())), null);
     } else if (page == null && to.trim().equalsIgnoreCase("about:blank") && bridge.isEmpty()) {
       blank(to);
-    } else if (scheme.equals("data") || scheme.equals("about")) {
+    } else if (scheme.equals("data") || scheme.equals("about") || testPage(scheme)) {
       load("loadUrl", asciiUrl(to), null, null, to, null);
     } else {
       again = () -> loadUrl(to, headers);
@@ -276,12 +289,14 @@ final class SimWebView {
 
   /** A load of the app's that cannot be: it ends the one before all the same (EV_STOPPED), whose page stays. */
   private void refuse(String to, String who, String method) {
+    overtake();
     loads++;
-    url = to;
-    dataUrl = null;
+    url = pageUrl = to;
+    dataUrl = pageDataUrl = null;
     title = "";
-    started = stopping = false;
-    if (page != null) Mac.nativeStop(page.id(), loads);
+    started = committed = stopping = false;
+    coming = null;
+    if (page != null) Mac.nativeStop(page.id(), loads, false);
     refuse(to, who, true, method, false, false);
   }
 
@@ -341,6 +356,7 @@ final class SimWebView {
   }
 
   private void load(String call, byte[] data, String mime, String base, String shownUrl, String dataUrl) {
+    overtake();
     again = () -> load(call, data, mime, base, shownUrl, dataUrl);
     loads++;
     this.dataUrl = dataUrl;
@@ -350,9 +366,12 @@ final class SimWebView {
       return;
     }
     loading = undrawn = true;
-    started = stopping = false;
+    started = committed = stopping = false;
+    coming = base == null ? shownUrl : base;
+    comingAs = 0;
+    served = base == null && testPage(scheme(shownUrl));
     busy();
-    Mac.nativeLoad(page.id(), data, mime, base, settings.getUserAgentString(), bridge.script(), settings.getJavaScriptEnabled(), dark());
+    Mac.nativeLoad(page.id(), loads, data, mime, base, settings.getUserAgentString(), bridge.script(), settings.getJavaScriptEnabled(), dark());
   }
 
   public void reload() {
@@ -360,9 +379,68 @@ final class SimWebView {
   }
 
   public void stopLoading() {
+    overtake();
     if (page == null || !loading) return;
     stopping = true;
-    Mac.nativeStop(page.id(), loads);
+    Mac.nativeStop(page.id(), loads, coming != null);
+  }
+
+  /** The app loads or stops from within shouldOverrideUrlLoading: the navigation it is being asked about ends first. */
+  private void overtake() {
+    if (deciding != 0) decide(false);
+  }
+
+  private void decide(boolean allow) {
+    long decision = deciding;
+    deciding = 0;
+    Mac.nativeDecide(page.id(), decision, allow);
+  }
+
+  /** What a page goes to loads, or is refused. */
+  private static boolean loads(String scheme) {
+    return scheme.equals("data") || scheme.equals("about") || scheme.equals("blob") || testPage(scheme);
+  }
+
+  private static boolean testPage(String scheme) {
+    return Mac.TEST_PAGES && scheme.startsWith("apksim-test");
+  }
+
+  /**
+   * Where the page goes by itself (EV_POLICY). As Chromium's ShouldOverrideUrlLoading asks: for what is got, in the page
+   * or, where it is neither a web address nor about:blank, in a frame of it; not for back and forward, but for a redirect.
+   */
+  private void policy(long decision, int goes, String to, String method) {
+    boolean main = (goes & Mac.GOES_MAIN) != 0, redirect = (goes & Mac.GOES_REDIRECT) != 0, gesture = (goes & Mac.GOES_GESTURE) != 0;
+    String scheme = scheme(to);
+    deciding = decision;
+    if (loading && !started) {  // the page the app's load is about to replace
+      decide(false);
+      return;
+    }
+    if (main && redirect) coming = to;
+    boolean asks = method.equalsIgnoreCase("GET") && (redirect || (goes & Mac.GOES_HISTORY) == 0)
+        && (main || !(scheme.equals("http") || scheme.equals("https") || scheme.equals("about")));
+    boolean taken = true;
+    try {
+      taken = asks && client != null && client.shouldOverrideUrlLoading(webView, new Request(Uri.parse(to), main, method, redirect, gesture));
+    } finally {
+      if (taken) overtake();  // an app that throws has not answered either
+    }
+    if (deciding == 0) return;  // taken, or the app loads something else, or has destroyed the view
+    boolean goesOn = loads(scheme) && (goes & Mac.GOES_NEW_WINDOW) == 0;
+    if (goesOn && main) {
+      loading = undrawn = started = true;  // `settle` waits from here on
+      coming = to;
+      served = testPage(scheme);
+      if (!redirect) comingAs = decision;
+      busy();
+    } else if (main && redirect) {  // the load ends with it, and not once more when WebKit says so
+      loading = false;
+      failed(to);
+      busy();
+    }
+    decide(goesOn);
+    if (!goesOn) refuse(to, "a page's own navigation", main, method, redirect, gesture);
   }
 
   public void evaluateJavaScript(String script, ValueCallback<String> callback) {
@@ -464,8 +542,19 @@ final class SimWebView {
     Mac.onMain(() -> {
       if (client != null && main) client.onPageStarted(webView, to, null);
       if (client != null) client.onReceivedError(webView, r, new Failure(code, text));
-      if (client != null && main) client.onPageFinished(webView, to);
+      if (main) finished(to);
     });
+  }
+
+  /** An app may take onPageFinished for the end only with the progress at 100. */
+  private void finished(String of) {
+    unfinished = false;
+    ended(of);
+  }
+
+  private void ended(String of) {
+    progress(100);
+    if (client != null) client.onPageFinished(webView, of);
   }
 
   // ---------------------------------------------------------------- what WebKit reported, on the app's main thread
@@ -475,65 +564,85 @@ final class SimWebView {
     switch (type) {
       case Mac.EV_STATE -> {
         progress((int) n[2]);
-        // Between a load and its start it is the title of the page that was there.
-        if ((started || loads == 0) && !s[0].isEmpty()) title(s[0]);
+        // Until a load commits it is the title of the page that was there.
+        if ((committed || loads == 0) && !s[0].isEmpty()) title(s[0]);
       }
-      case Mac.EV_STARTED -> {
+      case Mac.EV_STARTED -> {  // the app hears of it once the page is there, or has failed
+        if (n[2] == 0 && n[3] != loads) return;  // another load since
         loading = undrawn = started = true;
-        titleSent = false;
-        title = "";
+        coming = s[0];
+        comingAs = n[2];
         busy();
-        if (client != null) client.onPageStarted(webView, s[0], null);
       }
       case Mac.EV_COMMITTED -> {
-        if (started) {
-          bridge.committed();
-          if (n[2] == 0) dataUrl = null;  // the page went there itself
-          if (dataUrl == null) url = s[0];
-        }
         input.reset();
         field.reset();
         view.super_scrollTo(0, 0);
-        if (client != null) client.doUpdateVisitedHistory(webView, url, false);
+        if (!started) return;  // the app has asked for another since, and hears of that one
+        coming = null;
+        bridge.committed();
+        if (n[2] == 0) dataUrl = null;  // the page went there itself
+        url = pageUrl = dataUrl == null ? s[0] : url;
+        pageDataUrl = dataUrl;
+        titleSent = false;
+        title = "";
+        committed = unfinished = true;
+        String of = url;  // the app may load another from within these
+        if (client != null) client.onPageStarted(webView, s[0], null);
+        if (client != null) client.doUpdateVisitedHistory(webView, of, false);
         if (client != null) client.onPageCommitVisible(webView, s[0]);
       }
       case Mac.EV_FINISHED -> {
+        if (started && coming == null) loading = stopping = false;  // else the page is on its way elsewhere by now
         size((int) n[2], (int) n[3]);
-        progress(100);
-        if (!s[1].isEmpty()) title(s[1]);
-        if (started) loading = stopping = false;
-        if (client != null) client.onPageFinished(webView, s[0]);
+        if (unfinished) {  // or the app has heard an error in its place (`refuse`)
+          progress(100);
+          if (committed && !s[1].isEmpty()) title(s[1]);
+          finished(s[0]);
+        }
         busy();
       }
       case Mac.EV_STOPPED -> {
         if (n[2] != loads) return;  // another load since
         loading = false;
-        if (stopping && client != null) client.onPageFinished(webView, s[0]);
+        if (stopping && (coming != null || unfinished)) finished(stopped(s[0]));
         stopping = false;
+        busy();
+      }
+      case Mac.EV_PLACE -> {
+        if (n[2] != loads) return;  // another load since
+        coming = null;
+        loading = stopping = false;
+        started = committed = true;
+        url = pageUrl = s[0];
+        dataUrl = pageDataUrl = null;
+        if (client != null) client.doUpdateVisitedHistory(webView, s[0], false);
+        finished(s[0]);
         busy();
       }
       case Mac.EV_SIZE -> size((int) n[2], (int) n[3]);
       case Mac.EV_ERROR -> {
-        if (s[1].equals("NSURLErrorDomain") && n[2] == -999) {  // cancelled, by the page: window.stop(), or gone elsewhere
+        boolean before = n[4] != 0;  // the page was there
+        if (before ? left(n[3]) : coming != null) {  // it gave way to where the page went next: what Java waits for is that
+          if (started && before) ended(s[0]);
+          else if (started && unfinished) finished(s[0]);
+          return;
+        }
+        // Cancelled by the page: window.stop(), or gone elsewhere. Or a redirect the app has taken (WebKit's 102).
+        if (s[1].equals("NSURLErrorDomain") && n[2] == -999 || s[1].equals("WebKitErrorDomain") && n[2] == 102) {
           if (!loading || !started) return;
           loading = false;  // the picture of what it has comes next (webview.m)
-          if (client != null) client.onPageFinished(webView, s[0]);
+          finished(stopped(s[0]));
         } else {
           loading = undrawn = false;
+          if (coming != null) failed(s[0]);
           boolean address = s[1].equals("NSURLErrorDomain") && (n[2] == -1000 || n[2] == -1002);
           fail(s[0], address ? WebViewClient.ERROR_BAD_URL : WebViewClient.ERROR_UNKNOWN, address ? "net::ERR_INVALID_URL" : "net::ERR_FAILED",
               true, "GET", false, false);
         }
         busy();
       }
-      case Mac.EV_REFUSED -> {
-        boolean main = n[2] != 0, get = s[1].equalsIgnoreCase("GET");
-        boolean web = scheme(s[0]).equals("http") || scheme(s[0]).equals("https");
-        Request r = new Request(Uri.parse(s[0]), main, s[1], n[3] != 0, n[4] != 0);
-        // As Android asks: for what the page navigates to, not for posts; in a frame only for what is no web address.
-        if (client != null && get && (main || !web) && client.shouldOverrideUrlLoading(webView, r)) return;
-        refuse(s[0], "a page's own navigation", main, s[1], r.redirect(), r.gesture());
-      }
+      case Mac.EV_POLICY -> policy(n[2], (int) n[3], s[0], s[1]);
       case Mac.EV_BLOCKED -> {
         // A socket's failure is the page's alone to hear, as on a device.
         if (scheme(s[0]).startsWith("ws")) KnownGaps.used("webview-network", "WebSocket in a page");
@@ -572,6 +681,31 @@ final class SimWebView {
       }
       default -> {}
     }
+  }
+
+  /** Whether a load WebKit speaks of is one the page has since left for another. */
+  private boolean left(long as) {
+    return as >= 0 && comingAs >= 0 && as != comingAs;
+  }
+
+  /** A load has ended before its page: the one before is still there. Which address ended; `there` is the page's. */
+  private String stopped(String there) {
+    if (coming == null) return there;
+    String of = coming;
+    coming = null;
+    url = pageUrl;
+    dataUrl = pageDataUrl;
+    committed = true;
+    return of;
+  }
+
+  /** A load that has failed has the page's place, its error page's on a device. */
+  private void failed(String of) {
+    coming = null;
+    committed = false;
+    url = pageUrl = of;
+    dataUrl = pageDataUrl = null;
+    title = "";
   }
 
   private void progress(int p) {

@@ -48,7 +48,11 @@ WebKit takes the page for hidden: `requestAnimationFrame` stopped after one fram
 `takeSnapshotWithConfiguration` gives the pixels, which `SimWebView.onDraw` draws as a Bitmap: `shot`, `record` and HWUI see
 a page as any other view. WebKit has no callback for "painted", so the page is looked at 60 times a second for 0.6 s after
 a change, 4 times a second for 5 s, then once a second; a picture equal to the last is dropped. While a page loads or its
-picture is not drawn yet `Host.busy()` says so (`Host.drawingElsewhere`), so `settle` and `--snapshot` wait for it.
+picture is not drawn yet `Host.busy()` says so (`Host.drawingElsewhere`), so `settle` and `--snapshot` wait for it: from the app's
+load on, or from the moment a page is let go where a link leads. The end of the page before, which may come after that, does not end the
+wait (`coming`), nor does an address that page was refused while it still loaded. In a view nobody sees only a load from memory
+counts, which always ends (an app may show the view in `onPageFinished`): one of a server may never do so (`served`). Shown while its
+page is on its way, it is waited for from then on.
 
 There are two bitmaps while a page changes, and the one not on screen goes after a second without a new picture (`EV_STILL`; a
 delayed message of the app's kept `settle` waiting a second longer after each touch).
@@ -161,19 +165,13 @@ kept off the network by WebKit itself, always, and if a part of that cannot be p
   `_canPrefetchDNSForTesting:` says no. No answer within 20 s refuses pages too, with a message of its own. WebKit's network
   process gives the answer, and if it ends first WebKit answers NO by itself (seen on 27.2, also for a store without a
   proxy). So a store without a proxy is asked right after, and only its YES makes the NO before it count.
-- Every navigation of the page's own is refused in `decidePolicyForNavigationAction`: once allowed, WebKit opened a TCP
-  connection before the rules stopped the load. The app's own loads are told from them by the `WKNavigation` each was given
+- Of a page's own navigations only those to `data:`, `blob:` and `about:` are ever allowed; one to a web address is cancelled
+  in `decidePolicyForNavigationAction`: once allowed, WebKit opened a TCP connection before the rules stopped the load. The app's own loads are told from them by the `WKNavigation` each was given
   (`isAppLoad`), as an app may load twice in a row or while the page is leaving. One flag for "the next is the app's"
   refused the second load and let the page's own through.
-  A load right after another is held until the first has committed or failed (`load:`; the last one held counts). Sooner,
-  WebKit drops one of them: a load it is still deciding on, with a backtrace in the log, or, once the first has started
-  and waits for a process of its own (another origin than the page before), the second without a word. Held only until
-  the first had started, a page never came in about one run of three of `aLoadRightAfterAnotherTakesItsPlace`. The app
-  hears of the last one only (`superseded:`).
-- `stopLoading()`, and a `loadUrl` or `postUrl` that is refused, wait their turn as a load does (`stop:`), and `EV_STOPPED`
-  says when it was done. Asked in the same turn as a load, WebKit said nothing of it, or loaded the page all the same:
-  `settle` then waited for good, and the next load up to 20 s. So the page of a load that is stopped at once can still
-  appear, without its `onPageStarted`.
+- WebKit asks a service of the Mac's (Safe Browsing) about the address of every page while `fraudulentWebsiteWarningEnabled` is
+  on, as it is by default: also about the base URL of a page from memory. It is off. The message WebKit sends for a click on an
+  advert (`PrivateClickMeasurementEnabled`) is off with the features above.
 - The data store has a proxy nothing listens on (macOS 14 on; earlier there are no pages). It is a second line only: WebKit
   does not use a proxy for this machine's own addresses.
 
@@ -187,6 +185,55 @@ profile refuses or any other. **The
 sandbox profile was not changed.** The data store is a non-persistent one and the rule list is compiled into the run's
 scratch folder, so nothing is left in `~/Library`.
 
+## Where a page goes
+**A decision waits for Java.** `decidePolicyForNavigationAction` puts WebKit's answer block away under a number and reports `EV_POLICY`
+(main frame, redirect, gesture, history, new window; address, method). WebKit holds the navigation, no thread waits.
+`SimWebView.policy` asks the app where Android does and answers with `nativeDecide`. Not asked in Java at all: the app's own loads,
+a place in the document, `javascript:`, and a frame's about:blank or `srcdoc`.
+- `shouldOverrideUrlLoading` is asked for a GET; in a frame only for what is neither http(s) nor about:; not for back and
+  forward; for a redirect always, the app's own load's too. That is `ShouldOverrideUrlLoading` in Chromium's source.
+- True: cancelled, and nothing else is heard. False: `data:`, `blob:` and `about:` load, everything else is the error it was.
+- The app may load, stop or destroy the view from within it: the navigation is cancelled first, whatever the app answers
+  (`overtake`). An app that throws crashes as in any callback, with the decision cancelled before.
+- WebKit raises for a decision that is answered twice or never. `SimWebView.policy` always answers, also after the page's process
+  has ended; for a view that goes first `decideAll` does (`destroy()`, a view that was collected, the ones a test leaves), and for
+  a page the app replaces.
+- Refusing a navigation makes WebKit print a backtrace to stderr (macOS 26), which reads like a crash; `refusing` drops its lines. **Not
+  caught:** the one WebKit prints when it gives up a held navigation itself, as the page asks for another before Java has answered, or
+  its process ends.
+
+**One load at a time** (`load:`). Two at once, and WebKit drops one: the first while it is still deciding on it, with a
+backtrace, or, once the first has started and waits for a process of its own (another origin than the page before), the
+second without a word. So a load that comes while another has not committed is held and the other is stopped as soon as it
+has started (`begun`; sooner, WebKit says nothing of the stop). It then fails, and the held one runs in the next turn of the
+main thread, not within WebKit's call. The last one held counts, and the app hears of that one only (`superseded:`).
+`stopLoading()` and a `loadUrl` or `postUrl` that is refused take their turn the same way (`stop:`, `EV_STOPPED`). A page that has come by the
+time `stopLoading()` has its turn is there, so the app hears of it as if it had stopped too late (`unsaid`). Should
+WebKit never say that the first has ended, the held one runs once WebKit has no load any more, after 20 s at most
+(`release:of:`); no run of the tests came to that.
+
+**A load WebKit drops without a word.** Two cases, both of a load that never starts:
+- The app's, when a script of the page before goes elsewhere in the milliseconds between WebKit's decision and the start,
+  even if that is refused. A page that does so every few milliseconds lost the app's load in most runs. WebKit lets go of the
+  `WKNavigation` then, which `Dropped` tells of, and it is loaded again. After 100 times in a row in which
+  the page asked for nothing it is an error (`net::ERR_FAILED`): the base URL `javascript:` is dropped each time, which kept a core busy
+  for good. A page that never rests can cost a load as many tries on a busy Mac, and then more: that is no error. Once the app's load is on its way the old page's
+  own moves are refused without asking the app, unless the user touched it or it is a redirect.
+- The page's own, let go and then stopped by `window.stop()`, or followed by a move the app takes. WebKit keeps the
+  `WKNavigation` of that one. So `expect:to:` looks after 0.25 s, asks the page's process for an answer, and after another
+  0.25 s without a start takes it for ended: `onPageFinished`, and `settle` goes on.
+
+**A load of the app's whose address differs from the page's only behind the '#'.** To WebKit that is a move in the page, also for a
+base URL: the second of two `loadDataWithBaseURL("https://a/#x", ...)` was not loaded, nothing was heard of it and `settle` waited for good. A
+text is a new page, as in Chromium: it is loaded without the '#x', which a script puts back before the page's first one runs
+(`history.replaceState`, taken away at the commit). So is any address loaded over a text. Else it is a move for Chromium too, and
+WebKit's private `didSameDocumentNavigation` tells of it (`EV_PLACE`): `doUpdateVisitedHistory` and `onPageFinished`, no `onPageStarted`. If the page
+was still loading then, its own end is not heard any more. `NSURL` has no `fragment` for `data:` and `about:` and writes their '#' as
+"%23", so `urlString` reads the URL's bytes.
+
+**Which load an error is of.** WebKit says that a link's load has failed after the app was asked about the next link. `EV_STARTED` and
+`EV_ERROR` name the decision that let it go (`of:`, 0 for the app's own), so Java can tell it from the one it waits for (`left`).
+
 ## An app's script is not a touch
 WKWebView's public `evaluateJavaScript:` runs a script as if the user had touched the page. With a touch a page may write
 the Mac's clipboard, headless too (`navigator.clipboard.writeText` and `execCommand('copy')` both did, in a probe with a
@@ -195,20 +242,30 @@ every script goes through the private form with `forceUserGesture: NO` (`evaluat
 there is no page. A tap and a key do give a page that right, and the clipboard it then writes is the simulated device's ("Input").
 
 ## What the app hears
-- `onPageStarted`, `onProgressChanged`, `onReceivedTitle`, `onPageFinished`, in WebKit's order, on the app's main thread. The
-  title comes before `onPageFinished`: WebKit's own property is late, so the document is asked.
-- A page's own navigation asks `shouldOverrideUrlLoading` first. If the app leaves it, and for `loadUrl` or `postUrl` with
+- `shouldOverrideUrlLoading` (a page's own navigation), then, once the page is there: `onPageStarted`, `doUpdateVisitedHistory`,
+  `onPageCommitVisible`, `onReceivedTitle`, `onPageFinished`, on the app's main thread, with `onProgressChanged` between. This is
+  Chromium's order from its source: `onPageStarted` comes at the commit, not when the load starts (`EV_STARTED`, which only `settle` needs).
+  The title comes before `onPageFinished`: WebKit's own property is late, so the document is asked. The progress is 100 by then.
+- A load that ends before its page is there (`stopLoading()`, a redirect the app takes): only `onPageFinished` with its address.
+  `getUrl` is the load's until then and the page's again afterwards. So does a link that is left for another before its page is there: its
+  `onPageFinished` comes before the other's `onPageStarted`.
+- A page's own navigation that the app leaves, and `loadUrl` or `postUrl` with
   any address that is not `data:`, `about:` or `javascript:`: started, `onReceivedError`, finished, and the known gap
   `webview-network` once. The errors are `ERROR_HOST_LOOKUP` with `net::ERR_INTERNET_DISCONNECTED` for http(s), `ERROR_UNKNOWN`
   with `net::ERR_ACCESS_DENIED` for `file:` and `content:`, `ERROR_UNSUPPORTED_SCHEME` for the rest. The choice of
-  codes was not compared with a device.
+  codes was not compared with a device. The page stays; if it was still loading its own `onPageFinished` is not heard after that, as
+  a device has its error page in that place.
 - A blocked image, script or `fetch` is an `onReceivedError` that is not for the main frame.
 - `evaluateJavascript` gives JSON as Chromium does (`undefined` is `null`; numbers in their shortest form). `loadData` decodes
   percent escapes and base64, and takes a charset in the MIME type.
-- WebKit prints a backtrace to stderr when a navigation is refused (macOS 26); `refusing` drops its lines, which read like a
-  crash.
 
 ## Not done
+- A page cannot go to a `data:` address in its main frame: WebKit itself refuses it after the decision. The app hears
+  `shouldOverrideUrlLoading` and `onPageFinished`, no error; what a device does was not compared.
+- A link to a new window (`target=_blank`) is asked about and then refused as an address that cannot load. Without a
+  `WebViewClient` a page's own navigation starts no other app, as it would on a device.
+- `doUpdateVisitedHistory`'s `isReload` is always false. No page can go wrong after its commit yet; with web addresses the
+  error would bring a second `onPageStarted`.
 - Network addresses, `file:`, `content:`, `file:///android_asset/`, `shouldInterceptRequest`, custom headers: known gap
   `webview-network`. The next step needs them to go through apksim's own network layer, for the tap and `--no-network`.
 - Known gap `webview-input`: pickers for date, time, colour and files, pinch zoom, and selecting text with a long press (no handles,
@@ -216,7 +273,7 @@ there is no page. A tap and a key do give a page that right, and the clipboard i
 - Arguments of a `@JavascriptInterface` method are converted more kindly than Chromium is known to (`JsBridge.toJava`): `'2'`
   for an `int` is 2, where Chromium gives 0, and `undefined` for a `String` is null, where it gives `"undefined"`. That is
   from what is known of Chromium's code: compare with a device before changing it.
-- `getUrl` does not follow `history.pushState` or a move to a `#place`, and `doUpdateVisitedHistory` is not called for them.
+- `getUrl` does not follow `history.pushState` or a move to a `#place` that the page makes itself, and `doUpdateVisitedHistory` is not called for them.
 - A view that was never in a window but was measured and laid out has a picture too (an app that draws a receipt by
   itself), but a moment after `onPageFinished`: drawn within that call it is still empty.
 - Touch and pointer events of a finger are not trusted ones; a page that asks `isTrusted` of them sees it. A second tap is a click of
@@ -234,8 +291,13 @@ there is no page. A tap and a key do give a page that right, and the clipboard i
 
 ## Checks and costs
 `scripts/webview-check.py` (a Mac with somebody logged in; `skipped` elsewhere, so CI does not run it), over
-`WebViewPageTest` (24 tests, only with `-e webview true`), `WebViewInputTest` (39, the same) and the test app's screen `apksim://webview`. The lines the
-stand-in and the pages say: `known-gaps-check.py`.
+`WebViewPageTest` (24 tests, only with `-e webview true`), `WebViewInputTest` (44, the same), `WebViewNavigationTest` (24, the same) and the
+test app's screen `apksim://webview`. The lines the stand-in and the pages say: `known-gaps-check.py`.
+
+A page from memory is there at once, so 8 of `WebViewNavigationTest`'s cases need pages that take their time: with
+`--jvm -Dapksim.webview.testPages=true` (and `-e webviewSlow true`) webview.m answers `apksim-test:` addresses itself (`TestPages`: a page
+after N ms, a redirect, one that never answers, one that ends the page's process), and says on stderr each address that the Mac's Safe
+Browsing is asked about. No network is used. Part `slow` runs them, and `settle` behind a tapped link.
 
 Measured on one Mac (macOS 26.1, 2026-12-22), 822x1782:
 - A page adds 17 to 21 MB to the app's process at rest, beside another screen of the test app (91 to 95 MB; six launches,
