@@ -256,13 +256,13 @@ def read_suites(core, path, common, common_options, bundles):
     return found
 
 
-def write_report(path, results, seconds, account, units):
+def write_report(path, results, seconds, account, units, unmatched):
     """What a suite's instrument.py tells the run of them all (--suite-report)."""
     counts = {}
     for _, _, status, *_ in results:
         counts[status] = counts.get(status, 0) + 1
     doc = {"counts": counts, "failed": [[c, m] for c, m, status, *_ in results if status == "failed"], "seconds": seconds,
-           "units": units, "account": account.figures()}
+           "unmatched": unmatched, "units": units, "account": account.figures()}
     with open(path + ".part", "w") as f:
         json.dump(doc, f)
     os.replace(path + ".part", path)
@@ -276,7 +276,16 @@ def tests_text(n):
     return f"{n} test{'' if n == 1 else 's'}"
 
 
-def merge_xml(path, done, seconds):
+def nowhere(core, suites, done):
+    """The names of -e class that every one of [suites] that was given them matched no test of. One that --only left out
+    has not said, so a name it was given is not judged."""
+    reported = {s.name: report["unmatched"] for s, _, report in done if report}
+    given = {s.name: core.class_names(s.a.e) for s in suites}
+    return [n for n in dict.fromkeys(n for names in given.values() for n in names)
+            if all(n in reported.get(name, ()) for name, names in given.items() if n in names)]
+
+
+def merge_xml(path, done, seconds, missing):
     """The suites' XML files as one: <testsuites> with each one's <testsuite>, named after the suite, as it wrote it but for
     the paths of bundles and movies, which are relative to the file they are in. Put together as text: a failure's message
     may hold what an XML parser refuses."""
@@ -308,6 +317,13 @@ def merge_xml(path, done, seconds):
             body = re.sub(r"<system-out>.*?</system-out>",
                           lambda m: m[0].replace("[[ATTACHMENT|", f"[[ATTACHMENT|{html.escape(to, quote=False)}/"), body, flags=re.S)
         bodies.append(body)
+    if missing:
+        totals["tests"] += len(missing)
+        totals["failures"] += len(missing)
+        cases = "".join(f'  <testcase classname="(run)" name={quoteattr(n)}><failure message='
+                        f'{quoteattr(f"-e class {n} matches no test in any suite")}/></testcase>\n' for n in missing)
+        bodies.append(f'<testsuite name="(-e class)" tests="{len(missing)}" failures="{len(missing)}" skipped="0">\n'
+                      f'{cases}</testsuite>\n')
     with open(path, "w") as f:
         f.write('<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="apksim" '
                 + " ".join(f'{k}="{n}"' for k, n in totals.items()) + f' time="{seconds:.3f}">\n')
@@ -481,7 +497,7 @@ def main(core, argv, options):
         missing = [n for n in only if n not in {s.name for s in suites}]
         if missing:
             raise Wrong(f"--only {' '.join(missing)}: {given['--suites']} has {', '.join(s.name for s in suites)}")
-        suites = [s for s in suites if not only or s.name in only]
+        everyone, suites = suites, [s for s in suites if not only or s.name in only]
         jobs, why, gate = plan(core, suites, given.get("-j"))
     except OSError as e:
         return usage(f"--suites: {e}")
@@ -519,12 +535,12 @@ def main(core, argv, options):
                 report = None
             done.append((s, runner.statuses[s.name] or (0 if report else 1), report))
         seconds = time.time() - start
-        return finish(given, done, seconds, account, units, jobs)
+        return finish(given, done, seconds, account, units, jobs, nowhere(core, everyone, done))
     finally:
         shutil.rmtree(here, ignore_errors=True)
 
 
-def finish(given, done, seconds, account, units, jobs):
+def finish(given, done, seconds, account, units, jobs, missing):
     """The summary, what bounded the run, and the merged files: the exit status."""
     wide, counts = max(len(s.name) for s, _, _ in done), {}
     print()
@@ -542,6 +558,8 @@ def finish(given, done, seconds, account, units, jobs):
         if report and len(report["failed"]) > 20:
             print(f"         and {len(report['failed']) - 20} more")
     bad = [s.name for s, status, _ in done if status]
+    for n in missing:
+        print(f"FAILED -e class {n} matches no test in any suite")
     print(f"{len(done)} suite{'' if len(done) == 1 else 's'}, {tests_text(sum(counts.values()))} in {seconds:.1f} s: {said(counts)}"
           + (f"; {len(bad)} suite{'' if len(bad) == 1 else 's'} failed" if bad else ""), flush=True)
     shared = bool(os.environ.get("APKSIM_JOBS"))
@@ -555,7 +573,7 @@ def finish(given, done, seconds, account, units, jobs):
     except Exception as e:  # (it only observes: the run's result stands)
         print(f"instrument.py: could not say what bounded the run ({type(e).__name__}: {e})", file=sys.stderr)
     if given.get("--xml"):
-        merge_xml(given["--xml"], done, seconds)
+        merge_xml(given["--xml"], done, seconds, missing)
     folder = given.get("--bundles-local") or given.get("--bundles")
     if folder:
         os.makedirs(folder, exist_ok=True)
@@ -563,4 +581,4 @@ def finish(given, done, seconds, account, units, jobs):
         print(f"failure bundles by suite: {os.path.join(folder, 'index.html')}", file=sys.stderr)
     if bad:
         print(f"to run the failed suites again: add --only {' '.join(bad)}", file=sys.stderr)
-    return 1 if bad else 0
+    return 1 if bad or missing else 0

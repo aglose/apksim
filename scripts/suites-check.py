@@ -95,6 +95,18 @@ def main():
         for what, (lines, said) in wrong.items():
             status, out, err, calls = run(d, lines)
             check(f"{what}: a usage error that says where", (status, bool(re.search(said, err)), calls), (2, True, []))
+        # A name of -e class beside --suites goes to every suite: it fails the run only if none of them matches it.
+        other = os.path.join(d, "other-test.apk")
+        open(other, "w").close()
+        two = [f"p: {app} {test}", f"q: {app} {other}"]
+        status, out, err, _ = run(d, two, "-e", "class", "p.C000,q.C000", "--xml", f"{d}/names.xml")
+        check("-e class: each name in one suite passes", (status, "FAILED" in out, ET.parse(f"{d}/names.xml").getroot().get("failures")),
+              (0, False, "0"))
+        status, out, err, _ = run(d, two, "-e", "class", "p.C000,q.C000,p.Nope", "--xml", f"{d}/names.xml")
+        root = ET.parse(f"{d}/names.xml").getroot()
+        check("-e class: a name in no suite fails the run and is named",
+              (status, re.findall(r"^FAILED .*", out, re.M), root.get("failures"), [c.get("name") for c in root.iter("testcase") if list(c.findall("failure"))]),
+              (1, ["FAILED -e class p.Nope matches no test in any suite"], "1", ["p.Nope"]))
         status, out, err, calls = run(d, good, "--only", "other")
         check("--only a suite that is not there", (status, "--only other" in err, calls), (2, True, []))
         import instrument, suites

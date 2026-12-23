@@ -640,6 +640,7 @@ class Run:
             sys.stderr.write(r.stderr[-4000:])
             self.extra.append(("(listing)", "incomplete", "failed", why + ":\n" + r.stderr[-4000:], None))
             return None
+        listed = core.listed_tests(listed)
         core.IGNORED.update((c, m) for c, m, s, _ in listed if s == "ignored")
         return list(dict.fromkeys((c, m) for c, m, _, _ in listed))  # (a class with two errors lists two of one name)
 

@@ -340,6 +340,9 @@ to run the failed suites again: add --only e2e
   and nothing runs (exit 2). The same name twice, two suites writing one `--xml`, `--bundles` or `--record-dir`
   (`{suite}` in a path stands for the suite's name), an unknown option after `--` (when the run uses this apksim,
   not `--apksim`), an APK that is not there.
+- A name of `-e class` beside `--suites` goes to every suite, so it fails the run, named in the summary and the merged
+  XML, only when none of them matches it (with `--only`, a name a suite left out was given is not judged). A suite that
+  matches none of the names still fails.
 - One budget: at most `-j N` processes at once over all suites (`-j auto` by default, what `APKSIM_JOBS=auto` would
   give), or the shared `APKSIM_JOBS` folder when that is set, so other runs on the machine count too. `auto` inside a
   suite is sized once for all of them, as the others hold part of the memory a suite starting later would count.

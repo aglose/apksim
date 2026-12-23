@@ -4,13 +4,14 @@
 Usage: instrument-check.py. No apksim, APK or JVM needed: instrument.py runs with `--apksim "instrument-check.py
 --fake"`, and this script then plays apksim --instrument, writing `am instrument -r` output for a made-up suite
 (classes p.C000.., methods m0..) and dying where the scenario (CHECK_SCENARIO) says. It honours -e class, notClass,
-log true and numShards/shardIndex as apksim does, and counts its calls in CHECK_DIR. Each scenario checks the exit status, the processes
+log true and numShards/shardIndex as apksim does (a name of -e class that matches no test is a failed test), and counts its calls in CHECK_DIR. Each scenario checks the exit status, the processes
 started, and the JUnit XML (one entry per test, the failures expected). The real thing is ProcessDeathTest, run with
 `-e crashOnPurpose true` (CI's linux-smoke job). The hang-* scenarios check --test-timeout: the stand-in stops writing
 and stays alive (with a child, and a JVM-style thread dump on SIGQUIT), and every process it started must be gone at
 the end; *-docker ones run it through a stand-in `docker run` whose "container" is outside instrument.py's process
 group, as a real one is, and so ends only by `docker rm -f`; interrupt-* send instrument.py a SIGINT (Ctrl-C) instead;
 init-error-* list a class's initializationError, which --isolate and list-based shards leave out (--keep-class-errors).
+unknown-* name such a class and method beside a real class, or alone (issue 1309), in each mode.
 workers-* are --workers (docs/workers.md), auto-* the numbers instrument.py chooses, jobs-* APKSIM_JOBS (docs/parallel.md); "shares" plans its --shards split in this process.
 The real thing is ProcessDeathTest with `-e hangOnPurpose true` and a --test-timeout (CI's linux-smoke job).
 Every scenario also checks what the run says bounded it (accounting.py): each process counted once, and no CPU or memory
@@ -201,6 +202,8 @@ def fake_run(args, e, sc, state, worker=False):
         universe = [("p.C000", m) for m in ("m0", "test[0: a, b]", "test[1: c\\d, e]", "m3")] + universe[3:]
     if sc in ("descriptors", "workers-descriptors"):
         universe = [(f"p.C{c:03d}", f"m{m}") for c in range(10) for m in range(10)]
+    if any(os.path.basename(x) == "other-test.apk" for x in args):  # (suites-check.py: a suite of other classes)
+        universe = [("q.C000", m) for _, m in universe[:3]]
     if sc.startswith(("init-error-only", "init-error-incomplete")):  # nothing but p.Empty's initializationError
         universe = []
     keep, drop = selectors(e.get("class", "")), selectors(e.get("notClass", ""))
@@ -212,13 +215,21 @@ def fake_run(args, e, sc, state, worker=False):
     if "numShards" in e:  # Instrument's shard: abs(description.hashCode() % numShards), Java's sign-of-dividend remainder
         n, i = int(e["numShards"]), int(e["shardIndex"])
         tests = [(c, m) for c, m in tests if abs(int(math.fmod(java_hash(f"{m}({c})"), n))) == i]
+    # As Instrument's: a name of -e class that no test of the suite matches, one failed test each, shard or no shard.
+    known = {x for c, m in universe + [empty] for x in (c, f"{c}#{m}")}
+    unmatched = [tuple(x.split("#")) if "#" in x else (x, "initializationError") for x in keep if x and x not in known]
 
     def block(c, m, n, code, stack=None):
         print(f"INSTRUMENTATION_STATUS: class={c}\nINSTRUMENTATION_STATUS: current={n}\n"
-              f"INSTRUMENTATION_STATUS: numtests={len(tests)}")
+              f"INSTRUMENTATION_STATUS: numtests={len(unmatched) + len(tests)}")
         if stack:
             print(f"INSTRUMENTATION_STATUS: stack={stack}")
         print(f"INSTRUMENTATION_STATUS: test={m}\nINSTRUMENTATION_STATUS_CODE: {code}")
+
+    def report_unmatched():  # (first, in a run and in a listing)
+        for n, (c, m) in enumerate(unmatched):
+            block(c, m, n + 1, 1)
+            block(c, m, n + 1, -2, "java.lang.Exception: No test matches -e class " + (c if m == "initializationError" else f"{c}#{m}"))
 
     if sc == "interrupt-spawn":  # slow to start: instrument.py is interrupted while it starts this process
         hang(state, "p.Startup", "boot")
@@ -227,7 +238,8 @@ def fake_run(args, e, sc, state, worker=False):
             hang(state, "p.Listing", "list")
         if sc == "listing-fails":
             sys.exit(3)
-        for n, (c, m) in enumerate(tests + ([empty] if lists_empty else [])):
+        report_unmatched()
+        for n, (c, m) in enumerate(tests + ([empty] if lists_empty else []), len(unmatched)):
             if (c, m) in IGNORED_TESTS.get(sc, ()) and e.get("apksimListIgnored") == "true":
                 block(c, m, n + 1, 1)
                 block(c, m, n + 1, -3)  # as Instrument's listing reports an @Ignore'd test when asked
@@ -238,6 +250,7 @@ def fake_run(args, e, sc, state, worker=False):
             sys.exit(3)
         if not worker:
             print("INSTRUMENTATION_CODE: -1")
+            sys.exit(1 if unmatched else 0)
         return
     if sc.startswith("init-error") and keep == ["#".join(empty)]:  # no method matches: no result at all
         print("No tests found matching class [p.Empty]", file=sys.stderr)
@@ -257,6 +270,7 @@ def fake_run(args, e, sc, state, worker=False):
         late = time.monotonic() + 30  # (and a limit that lets one in where two may come still fails the scenario)
         while most_busy(os.environ["CHECK_BUSY"]) < JOBS[sc] and time.monotonic() < late:
             time.sleep(0.01)
+    report_unmatched()
     for n, (c, m) in enumerate(tests):
         if sc == "workers-bad-class" and c == "p.C001":
             print("exits in @BeforeClass", file=sys.stderr)
@@ -521,6 +535,13 @@ SCENARIOS = {
     "non-ascii": (1, 4, 3000, ["p." + "測試" * 100 + "C000#m1"]),
     # --shards 3 (SHARDS): shard 0 is C001#m1, C001#m2, C002#m0; 1 is C000#m2, C001#m0, C002#m1; 2 the rest.
     "sharded": (0, 3, 9, []),
+    # -e class p.C000,p.Nope,p.C001#no (issue 1309): C000's tests run, and the two other names each fail once.
+    "unknown-class": (1, 1, 5, ["p.C001#no", "p.Nope#initializationError"]),
+    "unknown-class-sharded": (1, 3, 5, ["p.C001#no", "p.Nope#initializationError"]),  # (every shard reports them)
+    "unknown-class-timings": (1, 4, 5, ["p.C001#no", "p.Nope#initializationError"]),
+    "unknown-class-isolate": (1, 4, 5, ["p.C001#no", "p.Nope#initializationError"]),
+    "unknown-class-isolate-only": (1, 1, 1, ["p.Nope#initializationError"]),
+    "unknown-class-affected": (1, 1, 2, ["p.C001#no", "p.Nope#initializationError"]),
     "sharded-crash": (1, 5, 9, ["p.C001#m1"]),  # shard 0 dies in its first test: it lists, and reruns the other two
     # --timings: a listing, then 3 shards of 7 s each (C000's three 5 s tests apart, the 1 s ones two to a shard).
     "balanced": (0, 4, 9, []),
@@ -677,6 +698,8 @@ FILL_COSTS = ("prepare-shards", "prepare-workers", "prepare-isolate")  # the fil
 # --workers 2 (docs/workers.md), each class cut at 2 tests unless said: scenario: (exit status, processes, units run,
 # entries, failed entries). One process lists the suite and goes on to run it.
 WORKERS = {
+    "workers-unknown": (1, 2, 2, 5, ["p.C001#no", "p.Nope#initializationError"]),
+    "workers-unknown-only": (1, (1, 2), 0, 1, ["p.Nope#initializationError"]),
     "workers": (0, 2, 6, 9, []),
     # The app prints lines like a unit's end, and half a line before the real one: no unit ends early or late.
     "workers-noise": (0, 2, 6, 9, []),
@@ -771,7 +794,7 @@ WAITS = dict.fromkeys(("jobs-shards", "jobs-isolate", "jobs-workers", "jobs-work
 PARKED = ("workers-parked", "jobs-workers-parked", "jobs-workers-no-place")
 IGNORED_TESTS = {sc: {("p.C001", "m1"), ("p.C002", "m0"), ("p.C002", "m1"), ("p.C002", "m2")}
                  for sc in ("isolate-ignored", "isolate-ignored-run", "isolate-ignored-sharded-group", "workers-ignored")}
-SHARDS = {"prepare-shards": 3, "prepare-shards-off": 3, "prepare-old-shards": 3, "sharded": 3, "sharded-crash": 3, "balanced": 3, "balanced-big": 2, "hang-sharded": 3, "interrupt-parallel": 3,
+SHARDS = {"unknown-class-sharded": 3, "unknown-class-timings": 3, "prepare-shards": 3, "prepare-shards-off": 3, "prepare-old-shards": 3, "sharded": 3, "sharded-crash": 3, "balanced": 3, "balanced-big": 2, "hang-sharded": 3, "interrupt-parallel": 3,
           "cidfile-sharded": 2, "init-error-balanced": 3, "init-error-balanced-keep": 3, "init-error-only-balanced": 3,
           "init-error-incomplete-balanced": 3, "auto-shards": "auto", "jobs-shards": 3, "jobs-two-runs": 3}
 # When an interrupt-* scenario sends its SIGINT: once a process hangs, or, for these, once the process being started
@@ -798,6 +821,25 @@ LONG_MESSAGE = ("java.lang.VerifyError: Bad type on operand stack\nException Det
 
 def extra_args(sc, d):
     """Scenario arguments that need files: timings XML, a deps file."""
+    if "unknown" in sc:  # a real class, one that is not there, and a method a real one does not have
+        out = ["-e", "class", "p.Nope" if sc.endswith("-only") else "p.C000,p.Nope,p.C001#no"]
+        if "-isolate" in sc:
+            out += ["--isolate", "-j", "3"]
+        if sc.startswith("workers"):
+            out += ["--workers", "2", "--group-size", "2"]
+        if "-timings" in sc:
+            xml = os.path.join(d, "timings.xml")
+            with open(xml, "w") as f:
+                f.write('<testsuite><testcase classname="p.C000" name="m0" time="1.0"/></testsuite>')
+            out += ["--timings", xml]
+        if "-affected" in sc:  # (a change that reaches none of the named class's tests)
+            deps = os.path.join(d, "deps.json.gz")
+            doc = {"version": 1, "apks": [], "packages": ["p/"], "named": 1.0, "classes": ["p/C000", "p/C001"],
+                   "sources": {"p/C000.kt": [0], "p/C001.kt": [1]}, "tests": {f"p.C000#m{m}": [0] for m in range(3)}}
+            with gzip.open(deps, "wt") as f:
+                json.dump(doc, f)
+            out += ["--affected-by", deps, "--changed", "app/src/main/kotlin/p/C001.kt"]
+        return out
     if sc in WORKERS:
         return worker_args(sc, d)
     if sc in ("pool-dies-waiting", "pool-hangs-waiting"):
@@ -965,7 +1007,7 @@ def check_workers(sc, d, texts, values, stderr):
     if [u for _, u in ran].count("list") != (0 if sc == "workers-replay" or sc.endswith("workers-affected") else 1):
         out.append(f"listed {ran}")
     places = {t: tuple(v.get("apksim." + k) for k in ("worker", "worker_process", "worker_position")) for t, v in values.items()
-              if not t.startswith("(") and not t.endswith("#null")}
+              if not t.startswith("(") and not t.endswith("#null") and t not in ("p.C001#no", "p.Nope#initializationError")}
     if sc not in ("workers-startup", "workers-before-class", "workers-bad-class", "workers-start-fails") and any(None in p for p in places.values()):
         out.append(f"a test with no worker in its entry: {places}")
     if sc != "workers-startup" and len(set(places.values()) - {(None,) * 3}) != len([p for p in places.values() if None not in p]):
