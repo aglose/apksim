@@ -127,13 +127,13 @@ public final class SysFiles {
         return sb.substring(0, sb.length() - 2);
       }
       if (a[1].equals("clear")) {
-        if (a.length != 3) return "error: usage: sysfs clear PATH|all";
+        if (a.length != 3) return Answers.failed("error: usage: sysfs clear PATH|all");
         if (a[2].equals("all")) {
           for (Path f : FILES.values()) Files.deleteIfExists(f);  // a File the app built earlier then finds nothing too
           FILES.clear();
         } else {
           Path f = FILES.remove(Path.of(a[2]).normalize().toString());
-          if (f == null) return "error: sysfs: " + a[2] + " is not set";
+          if (f == null) return Answers.failed("error: sysfs: " + a[2] + " is not set");
           Files.deleteIfExists(f);
         }
         any = !FILES.isEmpty();
@@ -141,12 +141,12 @@ public final class SysFiles {
       }
       if (a.length == 2) {
         Path p = FILES.get(Path.of(a[1]).normalize().toString());
-        return p == null ? "error: sysfs: " + a[1] + " is not set" : read(a[1]);
+        return p == null ? Answers.failed("error: sysfs: " + a[1] + " is not set") : read(a[1]);
       }
       set(a[1], String.join(" ", java.util.Arrays.copyOfRange(a, 2, a.length)));
       return "ok";
     } catch (IllegalArgumentException | IOException e) {
-      return "error: sysfs: " + e.getMessage();
+      return Answers.failed("error: sysfs: " + e.getMessage());
     }
   }
 

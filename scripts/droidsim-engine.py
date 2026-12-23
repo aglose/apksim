@@ -314,11 +314,22 @@ class Engine:
             raise Refused("error: the app has drawn nothing yet")
 
     def run(self, line):
-        """The answer to one control command."""
+        """The answer to one control command; to `checked COMMAND`, after `ok` or `failed`, as apksim answers it."""
         a = line.split()
+        checked = a[:1] == ["checked"]
+        try:
+            if a == ["checked"]:
+                raise Refused("usage: checked COMMAND")
+            answer = self.command(a[1:] if checked else a)
+        except Refused as e:
+            return "failed " * checked + str(e)
+        return "ok " * checked + answer
+
+    def command(self, a):
+        """What the command answers. Refused when it fails."""
         command = getattr(self, "do_" + a[0], None) if a and re.match(r"^[a-z]+$", a[0]) else None
         if not command:
-            return UNSUPPORTED
+            raise Refused(UNSUPPORTED)
         try:
             if a[0] == "quit":  # not behind a first frame or a command that may never come to an end
                 command(a[1:])
@@ -327,10 +338,8 @@ class Engine:
             with self.lock:
                 answer = command(a[1:])
             return "ok" if answer is None else one_line(answer)
-        except Refused as e:
-            return str(e)
         except (KeyError, TypeError, ValueError) as e:  # an answer of another shape than the help of this version describes
-            return "error: %s: %s" % (a[0], one_line(repr(e)))
+            raise Refused("error: %s: %s" % (a[0], one_line(repr(e))))
 
     def do_ping(self, a):
         return self.ctl("ping")
@@ -371,12 +380,12 @@ class Engine:
         if not a:
             raise Refused("usage: shot FILE.png")
         if a[0].startswith("--"):
-            return UNSUPPORTED
+            raise Refused(UNSUPPORTED)
         self.cli("screenshot", "--instance", self.instance, os.path.abspath(a[0]))
 
     def do_nodes(self, a):
         if a and a != ["all"]:
-            return UNSUPPORTED
+            raise Refused(UNSUPPORTED)
         return nodes(self.json("dump-views"), bool(a))
 
     def do_rotate(self, a):
@@ -419,7 +428,7 @@ class Engine:
             self.location_off = True
             return "ok"
         if a[0] in ("run", "bike", "drive", "gpx"):
-            return UNSUPPORTED
+            raise Refused(UNSUPPORTED)
         at = [v for v in re.split(r"[,\s]+", " ".join(a)) if v]
         try:
             at = [repr(float(v)) for v in at]
@@ -436,7 +445,7 @@ class Engine:
         if not a or a == ["list"]:
             return self.ctl("sensor", "list")
         if a[0] not in SENSORS or (len(a) > 1 and a[1] in ("on", "off")):
-            return UNSUPPORTED
+            raise Refused(UNSUPPORTED)
         name, count = SENSORS[a[0]]
         try:
             values = [repr(float(v)) for v in a[1:]]

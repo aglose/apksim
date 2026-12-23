@@ -109,11 +109,14 @@ final class SoftKeyboard {
     return vri == null ? null : vri.getInsetsController();
   }
 
+  private static final String USAGE = "usage: keyboard [status | soft [on|off] | show | hide]";
+
   /** keyboard soft on|off | show | hide */
   String run(String[] a, List<View> roots) {
     String op = a.length > 1 ? a[1] : "";
     switch (op) {
       case "soft" -> {
+        if (a.length > 2 && !a[2].matches("on|off")) return Answers.failed(USAGE);
         enabled = a.length > 2 ? a[2].equals("on") : !enabled;
         return "software keyboard " + (enabled ? "on" : "off (hardware keyboard connected)");
       }
@@ -125,8 +128,11 @@ final class SoftKeyboard {
         dismiss(roots);
         return "ok";
       }
-      default -> {
+      case "", "status" -> {
         return "software keyboard " + (enabled ? "on" : "off") + ", " + (shown ? "showing (" + height + " px)" : "hidden");
+      }
+      default -> {
+        return Answers.failed(USAGE);
       }
     }
   }

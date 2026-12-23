@@ -375,7 +375,7 @@ final class RemoteProviders {
       }
     }
     SystemLink.send("unbound " + token);
-    return "error: " + refused;
+    return Answers.failed("error: " + refused);
   }
 
   /** A provider of this app, as other apps call it (ContentProvider.Transport). */

@@ -1,5 +1,6 @@
 package dev.apksim.dex;
 
+import dev.apksim.Answers;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -104,7 +105,7 @@ public final class Probes {
    * Answers `deps N: a.B,a.C` (one line, as every control answer).
    */
   public static String command(String[] a) {
-    if (!ON) return "error: deps: off (launch with --jvm -Dapksim.deps=true)";
+    if (!ON) return Answers.failed("error: deps: off (launch with --jvm -Dapksim.deps=true)");
     String sub = a.length > 1 ? a[1] : "";
     return switch (sub) {
       case "" -> "deps on, packages " + packages() + ", epoch " + epoch;
@@ -122,14 +123,16 @@ public final class Probes {
       }
       case "start" -> {
         // deps start [resources]: the app-start span (launch to the first activity), kept once per process.
-        if (startClasses == null) yield "error: deps: no start span (a replay, or the first activity not started yet)";
+        if (startClasses == null) {
+          yield Answers.failed("error: deps: no start span (a replay, or the first activity not started yet)");
+        }
         if (a.length > 2 && a[2].equals("resources")) {
           List<String> n = dev.apksim.ResourceHits.names(startResources, false);
           yield "deps start resources " + n.size() + ": " + String.join(",", n);
         }
         yield "deps start " + startClasses.size() + ": " + String.join(",", startClasses);
       }
-      default -> "usage: deps [reset|read|mark|resources [all]|start [resources]]";
+      default -> Answers.failed("usage: deps [reset|read|mark|resources [all]|start [resources]]");
     };
   }
 

@@ -1,5 +1,6 @@
 package dev.apksim.trace;
 
+import dev.apksim.Answers;
 import dev.apksim.NativeTrace;
 import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
@@ -204,8 +205,8 @@ public final class PerfettoTracer {
     LOCK.lock();
     try {
       if (active != null) {
-        return "error: already tracing to " + (active.outFile != null ? active.outFile : "(memory)")
-            + " (stop it first)";
+        return Answers.failed("error: already tracing to " + (active.outFile != null ? active.outFile : "(memory)")
+            + " (stop it first)");
       }
       if (outFile != null) {
         Path parent = outFile.toAbsolutePath().getParent();
@@ -213,7 +214,7 @@ public final class PerfettoTracer {
           try {
             Files.createDirectories(parent);
           } catch (IOException e) {
-            return "error: cannot create directory for " + outFile + ": " + e.getMessage();
+            return Answers.failed("error: cannot create directory for " + outFile + ": " + e.getMessage());
           }
         }
       }
@@ -285,9 +286,9 @@ public final class PerfettoTracer {
     LOCK.lock();
     try {
       s = active;
-      if (s == null) return "error: not tracing";
+      if (s == null) return Answers.failed("error: not tracing");
       dest = overrideOut != null ? overrideOut : s.outFile;
-      if (dest == null) return "error: no output file (pass a path to trace stop FILE)";
+      if (dest == null) return Answers.failed("error: no output file (pass a path to trace stop FILE)");
       stopSampler(s);
       s.stopped = true;
       active = null;
@@ -362,10 +363,10 @@ public final class PerfettoTracer {
           "apksim-trace-fallback-" + ProcessHandle.current().pid() + ".perfetto-trace");
       try {
         long bytes = writeToFile(s, fallback);
-        return "error: cannot write trace " + dest + " (" + e.getMessage() + "); "
-            + formatSaved(fallback, evCount, samp, dropEv, dropSamp, bytes, durMs);
+        return Answers.failed("error: cannot write trace " + dest + " (" + e.getMessage() + "); "
+            + formatSaved(fallback, evCount, samp, dropEv, dropSamp, bytes, durMs));
       } catch (IOException e2) {
-        return "error: cannot write trace " + dest + ": " + e.getMessage();
+        return Answers.failed("error: cannot write trace " + dest + ": " + e.getMessage());
       }
     }
   }
@@ -412,7 +413,7 @@ public final class PerfettoTracer {
           } else if (file == null) {
             file = arg;
           } else {
-            return "error: usage: trace [status | start [FILE] [--samples [MS]] | stop [FILE]]";
+            return Answers.failed("error: usage: trace [status | start [FILE] [--samples [MS]] | stop [FILE]]");
           }
         }
         Path p = file != null
@@ -425,7 +426,7 @@ public final class PerfettoTracer {
         return stop(p);
       }
       default -> {
-        return "error: usage: trace [status | start [FILE] [--samples [MS]] | stop [FILE]]";
+        return Answers.failed("error: usage: trace [status | start [FILE] [--samples [MS]] | stop [FILE]]");
       }
     }
   }

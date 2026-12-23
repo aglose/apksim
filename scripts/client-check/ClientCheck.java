@@ -1,3 +1,4 @@
+import dev.apksim.client.ApksimCommandException;
 import dev.apksim.client.ApksimExit;
 import dev.apksim.client.ApksimFrame;
 import dev.apksim.client.ApksimFrames;
@@ -45,6 +46,16 @@ public class ClientCheck {
       action.run();
       return "no failure";
     } catch (IOException e) {
+      return e.getMessage();
+    }
+  }
+
+  /** The message {@code action}'s command was refused with. */
+  private static String refused(Action action) throws Exception {
+    try {
+      action.run();
+      return "no refusal";
+    } catch (ApksimCommandException e) {
       return e.getMessage();
     }
   }
@@ -132,6 +143,8 @@ public class ClientCheck {
           check("refuses a feed: " + feed.trim(), true, e);
         }
       }
+      String old = failure(() -> app.run("ping"));
+      check("an apksim that cannot tell a failure is an error, not a success", old.contains("use a newer one"), old);
       String crashed = failure(() -> app.command("crash"));
       check("a crash during a command says how it ended", crashed.contains("exit 10: it crashed"), crashed);
       String later = failure(app::screenshot);
@@ -315,6 +328,25 @@ public class ClientCheck {
       check("takes a screenshot of the device it asked for", image.getWidth() > 1000, image.getWidth() + "x" + image.getHeight());
       String unknown = app.command("no-such-command");
       check("hands back an error as the answer", !unknown.isEmpty() && app.command("ping").equals("pong"), unknown);
+      check("a checked command returns its answer", app.run("ping").equals("pong"), app.run("ping"));
+      for (String wrong : List.of("no-such-command", "tap-text nothing shows this", "tap", "key NO_SUCH_KEY", "open nobody://takes.this",
+          "wait until nonsense", "swipe 1", "ui node v999999", "permission nope X", "location 999 5", "sensor heart-rate 72", "zoom in", "record stop",
+          "window front", "record start /no/such/folder/a.avi", "pick a.png", "biometrics match", "permission allow", "notifications open 3", "jobs run 3", "push a=b",
+          "location gpx /no/such/file", "system unbind 9", "keyboard nonsense", "bars nonsense", "rec on nonsense", "ui find nonsense=1", "ui at 1", "claim use nobody",
+          "tabshell nonsense", "settle nonsense", "wait until text=nothing-shows-this timeout=1")) {
+        String said = refused(() -> app.run(wrong));
+        check("a failed command throws: " + wrong, said.startsWith(wrong.split(" ")[0] + ": "), said);
+      }
+      check("a failure names no argument", !refused(() -> app.run("tap s3cret 1")).startsWith("tap s3cret"), "it does");
+      for (String fine : List.of("tap 5 5", "activity", "settle", "permission", "permission status", "notifications", "gaps", "location 51.5 -0.12", "resume", "nodes",
+          "home", "home", "resume", "claim status", "biometrics", "tile", "ui rev", "wait until text=nothing-shows-this absent")) {
+        String said = refused(() -> app.run(fine));
+        check("a command that worked does not: " + fine, said.equals("no refusal"), said);
+      }
+      app.run("clipboard set error: this is the app's text");
+      check("the app's own text is no failure", app.run("clipboard").equals("error: this is the app's text"), app.command("clipboard"));
+      app.run("sysfs /sys/apksim-check usage: a file's text");
+      check("a file's text is no failure", app.run("sysfs /sys/apksim-check").equals("usage: a file's text"), app.command("sysfs /sys/apksim-check"));
       token = Files.readString(commands.get(0).folder().resolve("token"));
       check("keeps the token out of the arguments and the output",
           !commands.get(0).arguments().toString().contains(token) && !output.toString().contains(token), commands);
@@ -389,6 +421,7 @@ class FakeApp {
           System.out.println("[apksim] exit 0: quit command");
           Runtime.getRuntime().halt(0);
         }
+        case "checked ping" -> out.println("unknown command: checked"); // as an older apksim
         default -> out.println("ok"); // auth
       }
     }

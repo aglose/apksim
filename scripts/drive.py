@@ -39,6 +39,8 @@ def shown_command(cmd):
     if not parts:
         return cmd
     verb = parts[0]
+    if verb == "checked" and len(parts) > 1:
+        return "checked " + shown_command(stripped[len(verb) + 1:])
     if verb == "type":
         text = stripped[5:] if stripped.startswith("type ") else ""
         return f"type ({len(text)} characters)"
@@ -61,9 +63,10 @@ def shown_command(cmd):
 
 
 for cmd in sys.argv[2:]:
-    if cmd.startswith("wait ") and cmd.split()[1].isdigit():  # not `wait until`, an instance command
-        time.sleep(int(cmd.split()[1]) / 1000); continue
+    words = cmd.removeprefix("checked ").split()
+    if words[:1] == ["wait"] and words[1:] and words[1].isdigit():  # not `wait until`, an instance command
+        time.sleep(int(words[1]) / 1000); continue
     # Allow the full 60 s condition wait plus time for the reply.
-    s.settimeout(65 if cmd.split()[:2] == ["wait", "until"] else 30)
+    s.settimeout(65 if words[:2] == ["wait", "until"] else 30)
     f.write(cmd + "\n"); f.flush()
     print(shown_command(cmd), "->", f.readline().strip())

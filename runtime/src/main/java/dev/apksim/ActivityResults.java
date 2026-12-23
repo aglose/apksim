@@ -78,7 +78,7 @@ final class ActivityResults {
   /** `system result ID CODE DATA`: another app's answer to request ID. */
   String fromElsewhere(int id, int code, Intent data) {
     Request r = elsewhere.remove(id);
-    if (r == null) return "no request " + id;
+    if (r == null) return Answers.failed("no request " + id);
     deliver(r, code, data);
     return "ok";
   }
@@ -241,11 +241,13 @@ final class ActivityResults {
    * path under /sdcard, with its spaces (two in a row come as one: Control splits the line).
    */
   String pick(String[] a) {
-    if (picking == null) return "no picker is waiting";
+    if (picking == null) return Answers.failed("no picker is waiting");
     if (picking.wantsPlace()) return pickPlace(String.join(" ", java.util.Arrays.copyOfRange(a, 1, a.length)));
     List<String> files = new ArrayList<>();
     for (int i = 1; i < a.length; i++) if (!a[i].equals("cancel")) files.add(Storage.absolute(a[i]).toString());
-    return answerPick(files);
+    // No file is a request cancelled: what `pick cancel` asks for, and a `pick` with nothing after it does not.
+    boolean asked = !files.isEmpty() || a.length > 1 && a[1].equals("cancel");
+    return asked ? answerPick(files) : Answers.failed(answerPick(files));
   }
 
   /**
@@ -257,9 +259,9 @@ final class ActivityResults {
     if (path.equals("cancel")) return answerPick(List.of());
     boolean folder = picking.wantsFolder();
     String waits = " (still waiting, `pick cancel` cancels)";
-    if (path.isEmpty() && folder) return "error: pick /sdcard/FOLDER, the app asks for a folder" + waits;
+    if (path.isEmpty() && folder) return Answers.failed("error: pick /sdcard/FOLDER, the app asks for a folder" + waits);
     String at = path.isEmpty() ? android.os.Environment.DIRECTORY_DOWNLOADS : DeviceDocuments.relative(path);
-    if (at == null) return "error: " + path + " is not on the device's storage: name a path under /sdcard" + waits;
+    if (at == null) return Answers.failed("error: " + path + " is not on the device's storage: name a path under /sdcard" + waits);
     String name = null;
     if (!folder && !path.isEmpty() && !path.endsWith("/") && !DeviceDocuments.at(at).isDirectory()) {
       name = at.substring(at.lastIndexOf('/') + 1);
@@ -267,7 +269,7 @@ final class ActivityResults {
     }
     Uri[] made = new Uri[1];
     String no = place(at, name, made);
-    return no != null ? "error: " + no + waits : "picked " + List.of(made[0]);
+    return no != null ? Answers.failed("error: " + no + waits) : "picked " + List.of(made[0]);
   }
 
   private String place(String folder, String name) {
@@ -332,7 +334,7 @@ final class ActivityResults {
     }
     if (uris.isEmpty()) {
       deliver(r, Activity.RESULT_CANCELED, null);
-      return "nothing readable picked: cancelled";
+      return Answers.failed("nothing readable picked: cancelled");
     }
     Intent data = new Intent().setData(uris.get(0)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
     if (uris.size() > 1 || pickingMultiple) {

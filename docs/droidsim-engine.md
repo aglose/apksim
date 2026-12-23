@@ -74,7 +74,7 @@ Each takes the Android CLI about 0.4 s, where apksim answers in milliseconds.
 | `logcat on\|off` | droidsim's log and the app's on stderr; off at the start, except for a crash |
 
 Any other command is answered `not supported by the droidsim engine`. An error of droidsim's comes back as `error: ` and
-what it said.
+what it said. `checked COMMAND` puts `ok` or `failed` in front of the answer, as in apksim.
 
 ## Exit statuses
 

@@ -82,7 +82,7 @@ final class Notifications {
     switch (op) {
       case "open" -> {
         StatusBarNotification n = a.length > 2 && !a[2].equals("last") ? at(all, a[2]) : lastShown;
-        if (n == null) return "no such notification";
+        if (n == null) return Answers.failed("no such notification");
         return open(n);
       }
       case "watch" -> {
@@ -96,23 +96,23 @@ final class Notifications {
       case "action" -> {
         // action KEY N: the notification's Nth action button (from 1), as tapping it in the shade.
         StatusBarNotification n = a.length > 3 ? at(all, a[2]) : null;
-        if (n == null) return "no such notification";
+        if (n == null) return Answers.failed("no such notification");
         Notification.Action[] actions = n.getNotification().actions;
         int i = Integer.parseInt(a[3]) - 1;
-        if (actions == null || i < 0 || i >= actions.length || actions[i].actionIntent == null) return "no such action";
+        if (actions == null || i < 0 || i >= actions.length || actions[i].actionIntent == null) return Answers.failed("no such action");
         try {
           actions[i].actionIntent.send();
         } catch (PendingIntent.CanceledException e) {
-          return "its intent was cancelled";
+          return Answers.failed("its intent was cancelled");
         }
         return "ok";
       }
       case "dismiss" -> {
         // dismiss KEY: swiped away in the shade (or "Clear all"): gone unless ongoing, and its deleteIntent sent.
         StatusBarNotification n = a.length > 2 ? at(all, a[2]) : null;
-        if (n == null) return "no such notification";
+        if (n == null) return Answers.failed("no such notification");
         Notification no = n.getNotification();
-        if ((no.flags & (Notification.FLAG_ONGOING_EVENT | Notification.FLAG_NO_CLEAR)) != 0) return "ongoing";
+        if ((no.flags & (Notification.FLAG_ONGOING_EVENT | Notification.FLAG_NO_CLEAR)) != 0) return Answers.failed("ongoing");
         manager.cancel(n.getTag(), n.getId());
         if (no.deleteIntent != null) {
           try {
@@ -127,7 +127,7 @@ final class Notifications {
         manager.cancelAll();
         return "ok";
       }
-      default -> {
+      case "list", "status" -> {
         if (all.isEmpty()) return "none";
         StringBuilder out = new StringBuilder();
         for (int i = 0; i < all.size(); i++) {
@@ -136,6 +136,9 @@ final class Notifications {
           out.append(i + 1).append(": ").append(title(n)).append(" — ").append(text(n));
         }
         return out.toString();
+      }
+      default -> {
+        return Answers.failed("usage: notifications [list | open N|KEY|last | clear | watch | shell | action KEY N | dismiss KEY]");
       }
     }
   }
@@ -150,11 +153,11 @@ final class Notifications {
     Notification n = sbn.getNotification();
     if ((n.flags & Notification.FLAG_AUTO_CANCEL) != 0) manager.cancel(sbn.getTag(), sbn.getId());
     PendingIntent intent = n.contentIntent;
-    if (intent == null) return "the notification has no action: " + title(n);
+    if (intent == null) return Answers.failed("the notification has no action: " + title(n));
     try {
       intent.send();
     } catch (PendingIntent.CanceledException e) {
-      return "its intent was cancelled";
+      return Answers.failed("its intent was cancelled");
     }
     return "opened: " + title(n);
   }

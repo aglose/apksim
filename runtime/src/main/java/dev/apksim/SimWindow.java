@@ -541,10 +541,10 @@ final class SimWindow {
    * or with ms over that much real time as a live drag (120 steps a second, then its end). Answers "ok", or why not.
    */
   static String dragResize(int wPts, int hPts, int ms) {
-    if (headless) return "no window";
+    if (headless) return Answers.failed("no window");
     return switch (nativeDragResize(wPts, hPts, ms)) {
-      case 1 -> "error: a drag of the window is under way";
-      case 2 -> "error: a skinned window is its frame's size (skin off first)";
+      case 1 -> Answers.failed("error: a drag of the window is under way");
+      case 2 -> Answers.failed("error: a skinned window is its frame's size (skin off first)");
       default -> "ok";
     };
   }

@@ -70,28 +70,28 @@ final class WearTiles {
         return b.toString();
       }
       case "show" -> {
-        if (a.length != 3) return "usage: tile show COMPONENT";
+        if (a.length != 3) return Answers.failed("usage: tile show COMPONENT");
         ComponentName tile;
         try {
           tile = find(app, a[2]);
         } catch (IllegalArgumentException e) {
-          return "error: " + e.getMessage();
+          return Answers.failed("error: " + e.getMessage());
         }
         Path host = hostApk();
         if (!Files.isRegularFile(host)) {
-          return "error: no tile host at " + host + ": tiles need a source checkout of apksim, where scripts/build-tile-host.sh builds it";
+          return Answers.failed("error: no tile host at " + host + ": tiles need a source checkout of apksim, where scripts/build-tile-host.sh builds it");
         }
         start.accept(intent(app, tile));
         return "ok " + tile.flattenToShortString();
       }
       case "refresh" -> {
-        if (current == null) return "error: no tile is shown (tile show COMPONENT)";
-        if (current.error != null) return "error: " + current.error;
+        if (current == null) return Answers.failed("error: no tile is shown (tile show COMPONENT)");
+        if (current.error != null) return Answers.failed("error: " + current.error);
         current.host("refresh");
         return "ok";
       }
       case "remove" -> {
-        if (current == null) return "error: no tile is shown (tile show COMPONENT)";
+        if (current == null) return Answers.failed("error: no tile is shown (tile show COMPONENT)");
         current.takeAway();
         return "ok";
       }
@@ -99,7 +99,7 @@ final class WearTiles {
         return current == null ? "no tile" : current.tile.flattenToShortString() + " " + current.status();
       }
       default -> {
-        return "usage: tile [status | list | show COMPONENT | refresh | remove]";
+        return Answers.failed("usage: tile [status | list | show COMPONENT | refresh | remove]");
       }
     }
   }

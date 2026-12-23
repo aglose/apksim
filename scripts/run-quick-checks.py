@@ -62,6 +62,7 @@ CHECKS = [
     ("Browser frame playout under simulated jitter", ["node", "scripts/playout-check.cjs"]),
     ("serve adaptive bitrate check", ["scripts/check-bitrate.sh"]),
     ("control channel gate check", ["scripts/check-control-auth.sh"]),
+    ("control failures are marked", [sys.executable, "scripts/check-control-failures.py"]),
     ("control clients do not echo typed text", [sys.executable, "scripts/control-echo-check.py"]),
     ("AndroidKeyStore entry API check", ["scripts/check-simkeystore.sh"]),
     ("virtual audio output check", ["scripts/check-virtual-out.sh"]),

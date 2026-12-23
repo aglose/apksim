@@ -144,7 +144,7 @@ public final class Thermal {
     for (int i = 0; i < NAMES.length; i++) {
       if (NAMES[i].equals(v) || Integer.toString(i).equals(v)) s = i;
     }
-    if (s < 0) return "error: usage: thermal [none|light|moderate|severe|critical|emergency|shutdown]";
+    if (s < 0) return Answers.failed("error: usage: thermal [none|light|moderate|severe|critical|emergency|shutdown]");
     synchronized (LOCK) {
       if (status == s) return "thermal: " + NAMES[s];  // no change, no callbacks, as the thermal service reports changes only
       status = s;

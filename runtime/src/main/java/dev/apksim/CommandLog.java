@@ -15,6 +15,10 @@ final class CommandLog {
   static String shown(String[] a) {
     String all = String.join(" ", a);
     switch (a[0]) {
+      case "checked" -> {
+        // Control takes the word off; one that came another way (adb shell apksim) is refused, but logged first.
+        return a.length > 1 ? "checked " + shown(Arrays.copyOfRange(a, 1, a.length)) : all;
+      }
       case "type" -> {
         return "type (" + Math.max(0, all.length() - 5) + " characters)";
       }
@@ -54,7 +58,7 @@ final class CommandLog {
 
   /** The reply to a `key` whose NAME no key has. The clients print it, so it does not repeat a character the line above hides. */
   static String unknownKey(String name) {
-    return "unknown key: " + (character(name) ? "a character no key is named by (type TEXT types it)" : name);
+    return Answers.failed("unknown key: " + (character(name) ? "a character no key is named by (type TEXT types it)" : name));
   }
 
   /**

@@ -9,6 +9,7 @@ import android.graphics.Rect;
 import android.graphics.RenderEffect;
 import android.graphics.Shader;
 import android.view.View;
+import dev.apksim.Answers;
 import dev.apksim.gpu.GpuFallbacks.Reason;
 
 /** selftest gpu: exercise the real decisions, including the CPU-only path in the Linux image. */
@@ -27,7 +28,7 @@ public final class GpuFallbackCheck {
     view.setRenderEffect(effect);
     view.setRenderEffect(null);
     if (Reason.layerBlur.count() != blur + 1 || Reason.layerChain.count() != chain + 1
-        || Reason.layerPlainNode.count() != plain + 1) return "error: effect fallback counts";
+        || Reason.layerPlainNode.count() != plain + 1) return Answers.failed("error: effect fallback counts");
 
     boolean metal = dev.apksim.HostOs.MAC && !Boolean.getBoolean("apksim.noGpu") && !dev.apksim.Snapshot.ON;
     Reason input = metal ? Reason.shaderInput : Reason.shaderDisabled;
@@ -50,8 +51,8 @@ public final class GpuFallbackCheck {
       node.discardDisplayList();
       target.recycle();
     }
-    if (input.count() != before + 1 || paint.getShader() != shader) return "error: shader fallback";
-    if (GpuBitmaps.ENABLED && Reason.bitmapSmall.count() != small + 1) return "error: bitmap fallback";
+    if (input.count() != before + 1 || paint.getShader() != shader) return Answers.failed("error: shader fallback");
+    if (GpuBitmaps.ENABLED && Reason.bitmapSmall.count() != small + 1) return Answers.failed("error: bitmap fallback");
     return "ok gpu " + input;
   }
 }

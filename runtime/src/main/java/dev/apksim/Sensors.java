@@ -826,6 +826,10 @@ public final class Sensors {
     if (a.length < 2 || a[1].equals("list")) return describe();
     String cmd = a[1].toLowerCase(Locale.ROOT);
     String key = ALIASES.get(cmd);
+    // A value for a sensor this kind of device never has reaches no app: say so. One taken away with `off` keeps the
+    // value set meanwhile, for when it is back.
+    String wanted = cmd.equals("tilt") || cmd.equals("shake") ? "accelerometer" : key;
+    if ((a.length > 2 || cmd.equals("shake")) && wanted != null && !kindHas(wanted)) return Answers.failed("error: this device has no " + wanted + " sensor");
     if (key != null && a.length == 3 && (a[2].equals("on") || a[2].equals("off")) && !key.equals("heart-rate") || key != null && a.length == 3 && key.equals("heart-rate") && a[2].equals("on")) {
       synchronized (LOCK) {
         if (a[2].equals("off")) REMOVED.add(key); else REMOVED.remove(key);
@@ -924,13 +928,23 @@ public final class Sensors {
         }
       }
     } catch (NumberFormatException e) {
-      return USAGE;
+      return Answers.failed(USAGE);
     }
-    return USAGE;
+    return Answers.failed(USAGE);
   }
 
   private interface FloatSetter {
     void set(float v);
+  }
+
+  private static boolean kindHas(String key) {
+    Device d;
+    synchronized (LOCK) {
+      if (device == null) device = Device.peek();
+      d = device;
+    }
+    for (Spec s : kindSpecs(d)) if (s.key().equals(key)) return true;
+    return false;
   }
 
   private static String set(Spec spec, FloatSetter setter, float v) {
@@ -939,7 +953,7 @@ public final class Sensors {
     float[] before = present == null ? null : read(present, 0);
     setter.set(v);
     if (present != null && (before == null || before[0] != v)) changed(present);
-    return spec.key() + " " + fmt(new float[] {v}) + (present == null ? " (this device has no such sensor)" : "");
+    return spec.key() + " " + fmt(new float[] {v}) + (present == null ? " (the sensor is off)" : "");
   }
 
   /** The step detector fires once per step: n events to its listeners. */

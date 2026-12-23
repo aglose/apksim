@@ -24,26 +24,26 @@ final class WriteLease {
     if (a[0].equals("claim")) {
       if (a.length == 2 && a[1].equals("status")) return owner == null ? "free" : mine ? "owned" : "busy";
       if (a.length == 2 && a[1].equals("release")) {
-        if (!mine) return "error: no write lease on this connection";
+        if (!mine) return Answers.failed("error: no write lease on this connection");
         owner = null;
         return "ok";
       }
       if (a.length == 3 && a[1].equals("use")) {
-        if (!a[2].equals(owner)) return "error: invalid or expired write lease";
+        if (!a[2].equals(owner)) return Answers.failed("error: invalid or expired write lease");
         client.id = owner;
         last = now;
         return "ok";
       }
       boolean force = a.length == 2 && a[1].equals("--force");
-      if (a.length != 1 && !force) return "error: usage: claim [--force | status | release | use ID]";
-      if (owner != null && !mine && !force) return BUSY;
+      if (a.length != 1 && !force) return Answers.failed("error: usage: claim [--force | status | release | use ID]");
+      if (owner != null && !mine && !force) return Answers.failed(BUSY);
       if (!mine || force) owner = UUID.randomUUID().toString();
       client.id = owner;
       last = now;
       return "ok " + owner;
     }
     if (mine) last = now;
-    return owner == null || mine || readOnly(a) ? null : BUSY;
+    return owner == null || mine || readOnly(a) ? null : Answers.failed(BUSY);
   }
 
   private static final String BUSY = "error: write lease held by another client (claim --force to take over)";

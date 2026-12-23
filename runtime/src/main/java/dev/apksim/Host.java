@@ -381,10 +381,10 @@ public class Host {
             try {
               next = new Settle(cmd);
             } catch (NumberFormatException ex) {
-              cmd.finish("error: usage: settle [MAX_MS] [QUIET_MS] [HORIZON_MS]: " + ex.getMessage());
+              cmd.fail("error: usage: settle [MAX_MS] [QUIET_MS] [HORIZON_MS]: " + ex.getMessage());
               continue;
             }
-            if (settle != null) settle.pending.finish("error: replaced by another settle");
+            if (settle != null) settle.pending.fail("error: replaced by another settle");
             settle = next;
             continue;
           }
@@ -395,10 +395,10 @@ public class Host {
             try {
               if (cmd.args.length > 1) maxMs = Long.parseLong(cmd.args[1]);
             } catch (NumberFormatException ex) {
-              cmd.finish("error: usage: wait-tree [MAX_MS]: " + ex.getMessage());
+              cmd.fail("error: usage: wait-tree [MAX_MS]: " + ex.getMessage());
               continue;
             }
-            if (waitTree != null) waitTree.pending.finish("error: replaced by another wait-tree");
+            if (waitTree != null) waitTree.pending.fail("error: replaced by another wait-tree");
             waitTree = new WaitTree(cmd, maxMs, stack.isEmpty() ? "" : Nodes.tree(AccessibleWindows.reported(rootViews()), false));
             continue;
           }
@@ -408,10 +408,10 @@ public class Host {
             try {
               next = new WaitUntil(cmd);
             } catch (IllegalArgumentException ex) {
-              cmd.finish(ex.getMessage());
+              cmd.fail(ex.getMessage());
               continue;
             }
-            if (waitUntil != null) waitUntil.pending.finish("error: replaced by another wait until");
+            if (waitUntil != null) waitUntil.pending.fail("error: replaced by another wait until");
             waitUntil = next;
             continue;
           }
@@ -630,16 +630,18 @@ public class Host {
     } catch (Crashes.AppCrash crash) {
       // App code threw in a transition the command ran: a crash, as on a device (below). Answered first, so the
       // client sees why (and, with -Dapksim.crashes=log, is not left waiting).
-      cmd.finish("error: app crashed: " + crash.getCause());
+      cmd.fail("error: app crashed: " + crash.getCause());
       throw crash;
     } catch (Exception ex) {
       // A bad command (or one the framework rejects) is an answer, not a crash of the app.
       ex.printStackTrace();
-      reply = "error: " + ex;
+      cmd.fail("error: " + ex);
+      return;
     } finally {
       if (hostOwned) Watchdog.release();
     }
-    cmd.finish(reply);
+    if (Answers.isFailed(reply)) cmd.fail(reply);
+    else cmd.finish(reply);
   }
 
   // ---------------------------------------------------------------- settle: the idle signal for screenshots
@@ -813,7 +815,7 @@ public class Host {
               if (!rasterDirty) hw.withLatestFrame(b -> {});
               keepSettledTree(Inspect.rev() - frames == lastTreeSampleChanges ? Inspect.rev() : -1, lastTreeAct, lastTreeBody);
               settledTreeNanos = lastTreeSampleNanos;
-              pending.finish("error: not settled after " + (now - start) / 1_000_000 + " ms (tree stable): " + busy);
+              pending.fail("error: not settled after " + (now - start) / 1_000_000 + " ms (tree stable): " + busy);
               return true;
             }
           }
@@ -831,7 +833,7 @@ public class Host {
         // Nothing was busy, but the quiet window did not fit before MAX_MS: say so rather than an empty reason.
         String why = FRAME_WANTED.equals(reason) ? reason + frameWantedBy(roots) : !reason.isEmpty() ? reason : "quiet for " + (quietSince == 0 ? 0 : (now - quietSince) / 1_000_000)
             + " of " + quietNanos / 1_000_000 + " ms";
-        pending.finish("error: not settled after " + (now - start) / 1_000_000 + " ms: " + why
+        pending.fail("error: not settled after " + (now - start) / 1_000_000 + " ms: " + why
             + (controls.hidden() ? " (app in background: `resume` brings it back)" : ""));
         return true;
       }
@@ -979,14 +981,14 @@ public class Host {
     String pkg = System.getProperty("apksim.package");
     // Started with no activity (--no-activity), it has none to start again: only a URL names one.
     if (url == null && System.getProperty("apksim.startActivity") == null) {
-      return "error: " + (AppInfo.noActivity() ? "the app was started with no activity (--no-activity)" : "the installed build has no launcher activity")
-          + ": restart URL starts the one that handles URL";
+      return Answers.failed("error: " + (AppInfo.noActivity() ? "the app was started with no activity (--no-activity)" : "the installed build has no launcher activity")
+          + ": restart URL starts the one that handles URL");
     }
     Intent intent = url == null ? startIntent() : null;
     if (url != null) {
       // Resolved first: with no activity left the process would end.
       intent = DeviceControls.link(app, url);
-      if (intent == null) return "error: no activity in " + pkg + " handles " + url;
+      if (intent == null) return Answers.failed("error: no activity in " + pkg + " handles " + url);
     }
     String name = intent.getComponent().getClassName();
     if (controls.hidden()) controls.show();
@@ -1001,7 +1003,7 @@ public class Host {
     controls.results().clear();
     controls.permissions().clear();
     pendingScript.clear();
-    for (AfterInput a; (a = afterInput.poll()) != null; ) a.cmd.finish("error: dropped by a restart");
+    for (AfterInput a; (a = afterInput.poll()) != null; ) a.cmd.fail("error: dropped by a restart");
     drags.clear();
     drag = null;
     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -2412,7 +2414,7 @@ public class Host {
     String op = a.length > 1 ? a[1] : "";
     switch (op) {
       case "start" -> {
-        if (a.length < 5) return "error: backgesture start X Y left|right";
+        if (a.length < 5) return Answers.failed("error: backgesture start X Y left|right");
         // A gesture still in progress (its end never came: the shell went) is cancelled first, as the system does.
         if (backGestureCallback != null || backGestureDispatcher != null) backGesture(new String[] {"backgesture", "cancel"});
         OnBackInvokedCallback top = topBackCallback();
@@ -2443,7 +2445,7 @@ public class Host {
         return "target=" + target + " animated=" + (backGestureCallback != null || backGestureDispatcher != null ? 1 : 0);
       }
       case "progress" -> {
-        if (a.length < 5) return "error: backgesture progress X Y P";
+        if (a.length < 5) return Answers.failed("error: backgesture progress X Y P");
         float p = Math.max(0, Math.min(1, Float.parseFloat(a[4])));
         if (backGestureCallback instanceof android.window.OnBackAnimationCallback c) {
           android.window.BackEvent e = backEvent(a[2], a[3], p, backEdge);
@@ -2484,7 +2486,7 @@ public class Host {
         return "ok";
       }
       default -> {
-        return "error: backgesture start X Y left|right | progress X Y P | cancel | commit";
+        return Answers.failed("error: backgesture start X Y left|right | progress X Y P | cancel | commit");
       }
     }
   }
@@ -3610,9 +3612,9 @@ public class Host {
 
   private String killRestore(String[] a) throws Exception {
     if (a.length == 2 && a[1].equals("status")) return restoredTask == null ? "none" : restoredTask;
-    if (a.length != 2 || !a[1].matches("[a-f0-9]{32}")) return "error: expected a task id";
+    if (a.length != 2 || !a[1].matches("[a-f0-9]{32}")) return Answers.failed("error: expected a task id");
     if (stack.isEmpty() || dataDir == null || Control.port() == 0 || Restarts.mode() == Restarts.SESSION
-        || System.getProperty("apksim.replay") != null) return "error: need a standalone app with a task";
+        || System.getProperty("apksim.replay") != null) return Answers.failed("error: need a standalone app with a task");
     boolean foreground = !controls.hidden();
     Path task = Files.createFile(taskFile(a[1]), java.nio.file.attribute.PosixFilePermissions.asFileAttribute(
         java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")));
@@ -3620,7 +3622,7 @@ public class Host {
       if (foreground) controls.run(new String[] {"home"});
       recorder.saveTask(task);
       // Success replaces this JVM and closes the requesting socket. No onDestroy or app shutdown hooks.
-      return "error: could not restart: " + Restarts.restoreTask(a[1]);
+      return Answers.failed("error: could not restart: " + Restarts.restoreTask(a[1]));
     } finally {
       try {
         Files.deleteIfExists(task);
@@ -3642,7 +3644,7 @@ public class Host {
       }
       case "mode" -> {
         if (a.length < 2 || !a[1].equals("cursor") || a.length > 3
-            || a.length == 3 && !a[2].equals("on") && !a[2].equals("off")) return "error: usage: mode cursor [on|off]";
+            || a.length == 3 && !a[2].equals("on") && !a[2].equals("off")) return Answers.failed("error: usage: mode cursor [on|off]");
         if (a.length == 3) {
           cursor = a[2].equals("on");
           if (!cursor) SimWindow.cursor(null);
@@ -3734,14 +3736,14 @@ public class Host {
         int count = a.length > 2 ? Integer.parseInt(a[2]) : 1;
         int interval = a.length > 3 ? Integer.parseInt(a[3]) : 20;
         if (a.length < 2 || a.length > 4 || count < 1 || count > 1000 || interval < 1 || interval > 60000) {
-          return "usage: rotary N [COUNT (1-1000) [INTERVAL_MS (1-60000)]]";
+          return Answers.failed("usage: rotary N [COUNT (1-1000) [INTERVAL_MS (1-60000)]]");
         }
         // The window's own input waits behind the turns.
         if ((count - 1L) * interval > MAX_ROTARY_MS) {
-          return "error: rotary: " + count + " turns " + interval + " ms apart take over " + MAX_ROTARY_MS / 1000 + " s";
+          return Answers.failed("error: rotary: " + count + " turns " + interval + " ms apart take over " + MAX_ROTARY_MS / 1000 + " s");
         }
         float delta = -Float.parseFloat(a[1]);
-        if (!Float.isFinite(delta)) return "error: rotary delta must be finite";
+        if (!Float.isFinite(delta)) return Answers.failed("error: rotary delta must be finite");
         pendingScript.add(new SimWindow.Event(SimWindow.ROTARY, w / 2f, h / 2f, delta));
         if (count > 1) pendingScript.add(new SimWindow.Event(REPEAT_ROTARY, count - 1, interval, delta));
       }
@@ -3782,10 +3784,10 @@ public class Host {
         boolean display = a.length > 1 && a[1].equals("--display");
         boolean skinned = a.length > 1 && a[1].equals("--skin");
         boolean option = raw || display || skinned;
-        if (a.length != (option ? 3 : 2)) return "usage: shot [--raw|--display|--skin] FILE";
+        if (a.length != (option ? 3 : 2)) return Answers.failed("usage: shot [--raw|--display|--skin] FILE");
         if (skinned) {
           Skinning.Layout l = Skinning.layout(w, h, SkinShape.rotation);
-          if (l == null) return "error: no skin (skin NAME, or --skin at launch)";
+          if (l == null) return Answers.failed("error: no skin (skin NAME, or --skin at launch)");
           saveSkinned(a[2], l);
         } else {
           saveFrame(option ? a[2] : a[1], display, raw);
@@ -3802,12 +3804,12 @@ public class Host {
         String op = a.length > 1 ? a[1] : "";
         if (op.equals("fill")) {
           Autofill given = a.length == 3 ? Autofill.given(a[2]) : null;
-          if (given == null) return "error: autofill fill FIELDS (URL-encoded: Label=value&...&submit=Button)";
+          if (given == null) return Answers.failed("error: autofill fill FIELDS (URL-encoded: Label=value&...&submit=Button)");
           autofill = given;
           System.err.println("[apksim] autofill given: " + given.names());
           return given.state();
         }
-        if (!op.isEmpty() && !op.equals("on") && !op.equals("off")) return "error: autofill [on|off|fill FIELDS]";
+        if (!op.isEmpty() && !op.equals("on") && !op.equals("off")) return Answers.failed("error: autofill [on|off|fill FIELDS]");
         if (autofill != null) {
           if (op.equals("off")) return autofill.disarm();
           if (op.equals("on")) autofill.rearm();
@@ -3894,7 +3896,7 @@ public class Host {
         // tap-text TEXT: a tap at the centre of the first element showing TEXT (or described by it).
         String text = String.join(" ", java.util.Arrays.copyOfRange(a, 1, a.length));
         int[] at = Nodes.centreOf(AccessibleWindows.reported(rootViews()), text);
-        if (at == null) return "not found: " + text;
+        if (at == null) return Answers.failed("not found: " + text);
         pendingScript.add(new SimWindow.Event(SimWindow.DOWN, at[0], at[1], 0));
         pendingScript.add(new SimWindow.Event(SimWindow.UP, at[0], at[1], 0));
         return "tapped " + at[0] + "," + at[1];
@@ -3914,6 +3916,7 @@ public class Host {
       }
       case "logcat" -> {
         // logcat on|off: the app's android.util.Log output to this process's stderr (Robolectric drops it otherwise).
+        if (a.length > 1 && !a[1].matches("on|off")) return Answers.failed("usage: logcat on|off");
         org.robolectric.shadows.ShadowLog.stream = a.length > 1 && a[1].equals("off") ? null : System.err;
         return "ok";
       }
@@ -4017,7 +4020,7 @@ public class Host {
       }
       default -> {
         String r = controls.run(a);
-        return r != null ? r : "unknown command: " + a[0];
+        return r != null ? r : Answers.failed("unknown command: " + a[0]);
       }
     }
     return "ok";

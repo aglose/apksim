@@ -104,7 +104,7 @@ public final class Features {
     ensureLoaded();
     Video v = parse(Video.class, mode);
     if (v == Video.OFF || video == Video.OFF) {
-      return "error: video off is a launch option (--video off): players keep the codec list they read";
+      return Answers.failed("error: video off is a launch option (--video off): players keep the codec list they read");
     }
     video = v;
     return "video " + v.name().toLowerCase(java.util.Locale.ROOT);
@@ -116,7 +116,7 @@ public final class Features {
     if (a.length > 1) {
       Audio m = parse(Audio.class, a[1]);
       if (m == Audio.OFF || audio == Audio.OFF) {
-        return "error: audio off is a launch option (--audio off): players keep the codec list they read";
+        return Answers.failed("error: audio off is a launch option (--audio off): players keep the codec list they read");
       }
       audio = m;
       dev.apksim.video.SimAudio.remuteAll();

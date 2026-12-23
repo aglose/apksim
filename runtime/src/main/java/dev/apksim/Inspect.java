@@ -220,16 +220,16 @@ final class Inspect {
         }
         case "tree" -> {
           Tree t = Tree.parse(a);
-          if (t.error != null) return t.error;
+          if (t.error != null) return Answers.failed(t.error);
           if (t.since == rev()) return "{\"rev\":" + t.since + ",\"unchanged\":true}";
-          if (TestActivities.testRun()) return NOT_IN_TEST_RUNS;
+          if (TestActivities.testRun()) return Answers.failed(NOT_IN_TEST_RUNS);
           InspectTree.Snapshot s = current(t.all);
           return t.reply(s, json(s, t.since));
         }
         case "at" -> {
-          if (a.length < 4) return "error: usage: ui at X Y";
+          if (a.length < 4) return Answers.failed("error: usage: ui at X Y");
           int x = Math.round(Float.parseFloat(a[2])), y = Math.round(Float.parseFloat(a[3]));
-          if (TestActivities.testRun()) return NOT_IN_TEST_RUNS;
+          if (TestActivities.testRun()) return Answers.failed(NOT_IN_TEST_RUNS);
           return InspectTree.hit(current(false), x, y, 16);
         }
         default -> {
@@ -238,9 +238,9 @@ final class Inspect {
       }
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
-      return "error: interrupted";
+      return Answers.failed("error: interrupted");
     } catch (RuntimeException | java.io.IOException e) {
-      return "error: " + (e instanceof IllegalStateException && e.getMessage() != null ? e.getMessage().replaceFirst("^error: ", "") : e.toString());
+      return Answers.failed("error: " + (e instanceof IllegalStateException && e.getMessage() != null ? e.getMessage().replaceFirst("^error: ", "") : e.toString()));
     }
   }
 
@@ -308,13 +308,13 @@ final class Inspect {
       }
       case "tree" -> {
         Tree t = Tree.parse(a);
-        if (t.error != null) return t.error;
+        if (t.error != null) return Answers.failed(t.error);
         if (t.since == rev()) return "{\"rev\":" + t.since + ",\"unchanged\":true}";
         InspectTree.Snapshot s = fresh(roots, width, height, activity, t.all);
         return t.reply(s, json(s, t.since));
       }
       case "at" -> {
-        if (a.length < 4) return "error: usage: ui at X Y";
+        if (a.length < 4) return Answers.failed("error: usage: ui at X Y");
         return InspectTree.hit(fresh(roots, width, height, activity, false), Math.round(Float.parseFloat(a[2])), Math.round(Float.parseFloat(a[3])), 16);
       }
       case "find" -> {
@@ -322,15 +322,15 @@ final class Inspect {
           Selector s = Selector.parse(a, 2);
           return s.json(s.find(AccessibleWindows.reported(roots)));
         } catch (IllegalArgumentException e) {
-          return e.getMessage();
+          return Answers.failed(e.getMessage());
         }
       }
       case "node" -> {
-        if (a.length < 3) return "error: usage: ui node ID (an id from ui tree: v12, c345)";
+        if (a.length < 3) return Answers.failed("error: usage: ui node ID (an id from ui tree: v12, c345)");
         return node(a[2], roots, width, height, activity);
       }
       case "names" -> {
-        if (a.length < 3 || !(a[2].equals("on") || a[2].equals("off"))) return "error: usage: ui names on|off";
+        if (a.length < 3 || !(a[2].equals("on") || a[2].equals("off"))) return Answers.failed("error: usage: ui names on|off");
         return names(a[2].equals("on"), app, false);
       }
       case "recompositions" -> {
@@ -354,18 +354,18 @@ final class Inspect {
             return "{\"recompositions\":\"" + InspectCounts.state() + "\",\"reset\":true}";
           }
           default -> {
-            return "error: usage: ui recompositions on|off|reset";
+            return Answers.failed("error: usage: ui recompositions on|off|reset");
           }
         }
       }
       case "attributes" -> {
-        if (a.length < 3 || !(a[2].equals("on") || a[2].equals("off"))) return "error: usage: ui attributes on|off";
+        if (a.length < 3 || !(a[2].equals("on") || a[2].equals("off"))) return Answers.failed("error: usage: ui attributes on|off");
         View.sDebugViewAttributes = a[2].equals("on");
         bump();
         return "{\"attributes\":\"" + a[2] + "\",\"note\":\"views inflated from now on record their XML attributes: `recreate` for the current screen\"}";
       }
       default -> {
-        return "error: usage: ui [rev | tree [all] [since=REV] [FILE] | find SELECTOR [limit=N] | node ID | at X Y | names on|off | recompositions on|off|reset | attributes on|off | stats [reset]]";
+        return Answers.failed("error: usage: ui [rev | tree [all] [since=REV] [FILE] | find SELECTOR [limit=N] | node ID | at X Y | names on|off | recompositions on|off|reset | attributes on|off | stats [reset]]");
       }
     }
   }
@@ -403,21 +403,21 @@ final class Inspect {
     if (id.matches("v\\d+:-?\\d+")) {
       InspectTree.Snapshot s = fresh(roots, width, height, activity, last != null && last.all);
       InspectTree.N n = InspectTree.find(s, id);
-      if (n == null) return "error: no node " + id + " now (it is gone: ask ui tree again)";
+      if (n == null) return Answers.failed("error: no node " + id + " now (it is gone: ask ui tree again)");
       return lastRead(s, n, "this node is one its view publishes to accessibility: the tree has all that is known of it");
     }
     int number;
     try {
       number = Integer.parseInt(id.substring(1));
     } catch (RuntimeException e) {
-      return "error: no such id: " + id + " (ids come from ui tree: v12 a view, c345 a Compose layout node)";
+      return Answers.failed("error: no such id: " + id + " (ids come from ui tree: v12 a view, c345 a Compose layout node)");
     }
     JsonOut j = new JsonOut(2048);
     j.obj().kv("rev", rev());
     try {
       if (id.charAt(0) == 'v' || id.charAt(0) == 'w') {
         View v = InspectTree.findView(roots, number);
-        if (v == null) return "error: no view " + id + " now (it is gone: ask ui tree again)";
+        if (v == null) return Answers.failed("error: no view " + id + " now (it is gone: ask ui tree again)");
         InspectTree.viewDetails(j, v);
       } else if (id.charAt(0) == 'c') {
         Object[] hit = InspectCompose.find(roots, number);
@@ -425,15 +425,15 @@ final class Inspect {
           // A node read from accessibility (a minified app's): what the tree has is all there is.
           InspectTree.Snapshot s = last;
           InspectTree.N n = s == null ? null : InspectTree.find(s, id);
-          if (n == null || n.type != InspectTree.COMPOSE) return "error: no Compose layout node " + id + " now (it is gone: ask ui tree again)";
+          if (n == null || n.type != InspectTree.COMPOSE) return Answers.failed("error: no Compose layout node " + id + " now (it is gone: ask ui tree again)");
           return lastRead(s, n, "this node was read from accessibility (this app's Compose cannot be read): the tree has all that is known of it");
         }
         InspectCompose.details(j, (View) hit[0], hit[1], new InspectTree.Ctx(new InspectTree.Snapshot(), false));
       } else {
-        return "error: no such id: " + id + " (ids come from ui tree: v12 a view, c345 a Compose layout node)";
+        return Answers.failed("error: no such id: " + id + " (ids come from ui tree: v12 a view, c345 a Compose layout node)");
       }
     } catch (Throwable e) {
-      return "error: reading " + id + " failed: " + e;
+      return Answers.failed("error: reading " + id + " failed: " + e);
     }
     return j.endObj().toString();
   }

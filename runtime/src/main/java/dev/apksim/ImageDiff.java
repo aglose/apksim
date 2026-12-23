@@ -50,8 +50,8 @@ final class ImageDiff {
     try {
       g = BitmapFactory.decodeFile(Storage.absolute(golden).toString(), o);
       c = BitmapFactory.decodeFile(Storage.absolute(actual).toString(), o);
-      if (g == null) return "error: cannot read " + golden + unreadableReason(golden);
-      if (c == null) return "error: cannot read " + actual + unreadableReason(actual);
+      if (g == null) return Answers.failed("error: cannot read " + golden + unreadableReason(golden));
+      if (c == null) return Answers.failed("error: cannot read " + actual + unreadableReason(actual));
       int w = g.getWidth();
       int h = g.getHeight();
       if (w != c.getWidth() || h != c.getHeight()) {

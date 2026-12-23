@@ -95,12 +95,12 @@ final class RemoteBroadcasts {
       in.removeExtra(SENDER_UID);
       in.removeExtra(PERMISSION);
     } catch (RuntimeException e) {
-      return "error: " + e;  // extras of a class this app lacks: a device's receiver would fail to unparcel them too
+      return Answers.failed("error: " + e);  // extras of a class this app lacks: a device's receiver would fail to unparcel them too
     }
-    if (sender == null || sender.equals(app.getPackageName())) return "error: no sender";
+    if (sender == null || sender.equals(app.getPackageName())) return Answers.failed("error: no sender");
     ComponentName c = in.getComponent();
     String to = c != null ? c.getPackageName() : in.getPackage();
-    if (to != null && !to.equals(app.getPackageName())) return "error: not a broadcast for " + app.getPackageName();
+    if (to != null && !to.equals(app.getPackageName())) return Answers.failed("error: not a broadcast for " + app.getPackageName());
     RemoteProviders.received(in);
     PackageManager pm = app.getPackageManager();
     if (permission != null && pm.checkPermission(permission, app.getPackageName()) != PackageManager.PERMISSION_GRANTED) {

@@ -111,20 +111,20 @@ final class Radios {
         try {
           dbm = parseSignal(String.join(" ", java.util.Arrays.copyOfRange(a, 3, a.length)));
         } catch (IllegalArgumentException e) {
-          return "error: " + e.getMessage();
+          return Answers.failed("error: " + e.getMessage());
         }
         setSignal(dbm);
         return "ok: " + describe();
       }
       default -> {
-        return "usage: network wifi [on|off|toggle|signal DBM|signal level 0-4]";
+        return Answers.failed("usage: network wifi [on|off|toggle|signal DBM|signal level 0-4]");
       }
     }
   }
 
   private static String cellularCommand(String[] a) {
     if (a.length == 2) return describe();
-    if (!a[2].matches("on|off|toggle")) return "usage: network cellular [on|off|toggle]";
+    if (!a[2].matches("on|off|toggle")) return Answers.failed("usage: network cellular [on|off|toggle]");
     setCellular(a[2].equals("toggle") ? !cellular : a[2].equals("on"));
     return "ok: " + describe();
   }

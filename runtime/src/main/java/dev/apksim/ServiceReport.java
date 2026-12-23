@@ -172,7 +172,7 @@ public final class ServiceReport {
         return report(arg.equals("all"));
       }
       default -> {
-        return "usage: gaps services [on|off|all|reset]";
+        return Answers.failed("usage: gaps services [on|off|all|reset]");
       }
     }
   }

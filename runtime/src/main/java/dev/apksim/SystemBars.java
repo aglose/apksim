@@ -157,7 +157,7 @@ final class SystemBars {
   static String command(String[] a) {
     Device d = Device.current();
     String usage = "usage: bars [status on|off|toggle] [nav gesture|buttons|off|toggle]";
-    if (a.length % 2 == 0) return usage;
+    if (a.length % 2 == 0) return Answers.failed(usage);
     // Every argument is checked before either bar changes, so a rejected command leaves bars and insets as they were.
     Boolean newStatus = status;
     String newNav = nav;
@@ -168,13 +168,13 @@ final class SystemBars {
           case "status" -> newStatus = v.equals("toggle") ? !statusBar(d) : parse(v, "on");
           case "nav" -> newNav = v.equals("toggle") ? (navBar(d) ? "off" : "gesture") : parseNav(v);
           default -> {
-            return usage;
+            return Answers.failed(usage);
           }
         }
       } catch (IllegalArgumentException e) {
-        return usage;
+        return Answers.failed(usage);
       }
-      if ((a[i].equals("status") ? newStatus : newNav) == null) return usage;
+      if ((a[i].equals("status") ? newStatus : newNav) == null) return Answers.failed(usage);
     }
     status = newStatus;
     nav = newNav;

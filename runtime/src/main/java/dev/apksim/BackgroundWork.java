@@ -166,7 +166,7 @@ final class BackgroundWork {
   private String runJobs(int force) {
     JobScheduler js = app.getSystemService(JobScheduler.class);
     long now = SystemClock.uptimeMillis();
-    String result = force >= 0 ? "no pending job " + force : null;
+    String result = force >= 0 ? Answers.failed("no pending job " + force) : null;
     runningJobs.entrySet().removeIf(e -> {
       if (!shadowOf((JobService) e.getValue().get()).getIsJobFinished()) return false;
       finished(js, e.getKey(), e.getValue());
@@ -178,7 +178,9 @@ final class BackgroundWork {
       Long last = lastRun.get(j.getId());
       boolean due = j.isPeriodic() ? last == null || now - last >= j.getIntervalMillis() : last == null && now - seen >= j.getMinLatencyMillis();
       boolean waits = j.isRequireCharging() || j.isRequireDeviceIdle();
-      if (j.getId() == force || (due && !waits)) result = run(js, j);
+      if (j.getId() != force && (!due || waits)) continue;
+      String ran = run(js, j);
+      if (force < 0 || j.getId() == force) result = ran;  // not another job's that was due as well
     }
     return result;
   }
@@ -200,7 +202,7 @@ final class BackgroundWork {
       return "ran job " + j.getId();
     } catch (ReflectiveOperationException | RuntimeException e) {
       System.err.println("[apksim] job " + j.getId() + " failed: " + e);
-      return "job " + j.getId() + " failed: " + e;
+      return Answers.failed("job " + j.getId() + " failed: " + e);
     }
   }
 
@@ -221,6 +223,7 @@ final class BackgroundWork {
     switch (a[0]) {
       case "jobs" -> {
         if (a.length > 2 && a[1].equals("run")) return runJobs(Integer.parseInt(a[2]));
+        if (a.length > 1) return Answers.failed("usage: jobs [run ID]");
         List<String> out = new ArrayList<>();
         for (JobInfo j : app.getSystemService(JobScheduler.class).getAllPendingJobs()) {
           out.add(j.getId() + ": " + j.getService().getShortClassName() + (j.isPeriodic() ? " every " + j.getIntervalMillis() / 1000 + " s" : "")

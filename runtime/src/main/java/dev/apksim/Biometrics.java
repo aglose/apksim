@@ -69,14 +69,17 @@ final class Biometrics {
         return "ok";
       }
       case "match", "nomatch", "cancel" -> {
-        if (pending == null) return "no biometric prompt is showing";
+        if (pending == null) return Answers.failed("no biometric prompt is showing");
         if (ticket >= 0) SimWindow.dismissAsk();
         ticket = -1;
         finish(pending, op);
         return "ok";
       }
-      default -> {
+      case "", "status" -> {
         return (enrolled ? "enrolled" : "not enrolled") + (pending == null ? "" : "; prompt showing: " + pending.title());
+      }
+      default -> {
+        return Answers.failed("usage: biometrics [status|enroll|unenroll|toggle|auto|match|nomatch|cancel]");
       }
     }
   }

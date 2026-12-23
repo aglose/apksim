@@ -151,7 +151,7 @@ final class RemoteServices {
     synchronized (bindings) {
       b = bindings.get(id);
     }
-    if (b == null || b.ended) return "no binding " + id;  // unbound meanwhile: the system unbinds it there
+    if (b == null || b.ended) return Answers.failed("no binding " + id);  // unbound meanwhile: the system unbinds it there
     if (b.waiter != null) {
       if (endpoint.equals("0")) {
         b.waiter.complete(null);
@@ -185,7 +185,7 @@ final class RemoteServices {
     Binding b;
     synchronized (bindings) {
       b = bindings.get(id);
-      if (b == null || b.ended) return "no binding " + id;
+      if (b == null || b.ended) return Answers.failed("no binding " + id);
       b.ended = true;
       if (b.waiter != null) bindings.remove(id);
     }
@@ -234,7 +234,7 @@ final class RemoteServices {
     }
     if (refused != null) {
       SystemLink.send("unbound " + token);
-      return "error: " + refused;
+      return Answers.failed("error: " + refused);
     }
     ServiceConnection conn = new ServiceConnection() {
       @Override
@@ -266,7 +266,7 @@ final class RemoteServices {
         served.remove(token);
       }
       SystemLink.send("unbound " + token);
-      return "error: the bind was refused";
+      return Answers.failed("error: the bind was refused");
     }
     return "ok";
   }
@@ -277,7 +277,7 @@ final class RemoteServices {
     synchronized (served) {
       conn = served.remove(token);
     }
-    if (conn == null) return "no binding " + token;
+    if (conn == null) return Answers.failed("no binding " + token);
     RuntimeEnvironment.getApplication().unbindService(conn);
     return "ok";
   }

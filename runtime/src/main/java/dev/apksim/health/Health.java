@@ -5,6 +5,7 @@ import android.health.connect.aidl.IHealthConnectService;
 import android.health.connect.datatypes.Record;
 import android.health.connect.internal.datatypes.RecordInternal;
 import android.health.connect.internal.datatypes.utils.HealthConnectMappings;
+import dev.apksim.Answers;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -340,7 +341,7 @@ public final class Health {
           return h.status();
         }
         case "add" -> {
-          if (a.length < 3) return "usage: health add FILE|PRESET|JSON (presets: " + Seeds.PRESETS + ")";
+          if (a.length < 3) return Answers.failed("usage: health add FILE|PRESET|JSON (presets: " + Seeds.PRESETS + ")");
           String spec = String.join(" ", Arrays.copyOfRange(a, 2, a.length));
           synchronized (h.lock) {
             long now = h.now();
@@ -353,7 +354,7 @@ public final class Health {
         case "clear" -> {
           synchronized (h.lock) {
             Integer type = a.length > 2 ? Seeds.typeId(a[2]) : null;
-            if (a.length > 2 && type == null) return "error: unknown record type " + a[2] + " (health types lists them)";
+            if (a.length > 2 && type == null) return Answers.failed("error: unknown record type " + a[2] + " (health types lists them)");
             long now = h.now();
             List<String> ids = new ArrayList<>();
             for (Store.Entry e : h.store().records.values()) {
@@ -367,9 +368,9 @@ public final class Health {
         case "list" -> {
           // health list TYPE: each record's start (an instant record's time) and id, by start. Seeds' ids come from
           // their content, so two lists agree exactly where the records are the same.
-          if (a.length < 3) return "usage: health list TYPE";
+          if (a.length < 3) return Answers.failed("usage: health list TYPE");
           Integer type = Seeds.typeId(a[2]);
-          if (type == null) return "error: unknown record type " + a[2] + " (health types lists them)";
+          if (type == null) return Answers.failed("error: unknown record type " + a[2] + " (health types lists them)");
           synchronized (h.lock) {
             List<String> out = new ArrayList<>();
             for (Store.Entry e : h.store().records.values()) {
@@ -390,11 +391,11 @@ public final class Health {
           return String.join(" ", names);
         }
         default -> {
-          return "usage: health [add FILE|PRESET|JSON | clear [TYPE] | list TYPE | types]";
+          return Answers.failed("usage: health [add FILE|PRESET|JSON | clear [TYPE] | list TYPE | types]");
         }
       }
     } catch (Exception e) {
-      return "error: " + e.getMessage();
+      return Answers.failed("error: " + e.getMessage());
     }
   }
 

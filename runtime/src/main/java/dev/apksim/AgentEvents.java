@@ -85,13 +85,13 @@ final class AgentEvents {
       try {
         long since = arg.isEmpty() ? 0 : Long.parseLong(arg);
         if (since >= 0) {
-          if (active == null) return "error: event feed off (events on to start)";
+          if (active == null) return Answers.failed("error: event feed off (events on to start)");
           dev.apksim.net.NetFailures.settleElapsed();
           return active.read(since);
         }
       } catch (NumberFormatException ignored) {}
     }
-    return "error: usage: events [on | off | SEQUENCE]";
+    return Answers.failed("error: usage: events [on | off | SEQUENCE]");
   }
 
   private synchronized String read(long since) {

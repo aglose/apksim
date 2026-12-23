@@ -299,6 +299,7 @@ def check_run(home):
             ("logcat on", "ok", []), ("logcat off", "ok", []),
             ("nodes", '[1,2,3,4] text="say \\"hi\\"\\nthere" id="p:id/title" role="TextView" ; [5,6,7,8] field clickable '
              'role="EditText" ; [0,300,10,310] offscreen desc="Below" id="tag" role="View" ;', [["ctl", "dump-views"]]),
+            ("checked ping", "ok pong", [["ctl", "ping"]]), ("checked tap 1", "failed usage: tap x y", []), ("checked nodez", "failed " + NOT, []),
             ("tap 1", "usage: tap x y", []), ("tap a b", "error: tap x y: not a number", []), ("swipe 1 2", "usage: swipe x1 y1 x2 y2 [ms]", []),
             ("key", "usage: key NAME [COUNT] [ctrl|shift|alt|meta]", []), ("shot", "usage: shot FILE.png", []),
             ("sensor accel 1", "usage: sensor accel X Y Z|gyro X Y Z|light LUX", []), ("location x", "usage: location LAT LNG|none", [])):

@@ -63,6 +63,7 @@ ALLOWED = {
         "dev/apksim/CompatTable": "the CI harness sets the target its fixture runs as",
     },
     "dev/apksim/dex/Probes": {
+        "dev/apksim/Answers": "run time only: marks what the `deps` control command answers when it fails (Probes.command)",
         "dev/apksim/ResourceHits": "run time only: probed classes report the resources an app read (Probes.cacheKey"
                                    " keys the probed classes)",
     },

@@ -422,9 +422,9 @@ public final class ExternalBinders {
    */
   static String selftest(Application app) {
     try {
-      if (hasEntries()) return "fail: expected hasEntries=false on ordinary launch";
+      if (hasEntries()) return Answers.failed("fail: expected hasEntries=false on ordinary launch");
       if (entries != null || syntheticPackages != null || activeBindings != null) {
-        return "fail: collections allocated before first registration";
+        return Answers.failed("fail: collections allocated before first registration");
       }
 
       String pkg = "com.example.extbinders";
@@ -463,8 +463,8 @@ public final class ExternalBinders {
       registerPackage(app, p2, List.of(), List.of(riB));
 
       PackageInfo merged = app.getPackageManager().getPackageInfo(pkg, android.content.pm.PackageManager.GET_SIGNATURES);
-      if (merged.getLongVersionCode() != 200L) return "fail: merged versionCode=" + merged.getLongVersionCode();
-      if (merged.signatures == null || merged.signatures.length == 0) return "fail: merged signatures lost";
+      if (merged.getLongVersionCode() != 200L) return Answers.failed("fail: merged versionCode=" + merged.getLongVersionCode());
+      if (merged.signatures == null || merged.signatures.length == 0) return Answers.failed("fail: merged signatures lost");
 
       java.util.concurrent.atomic.AtomicInteger factoryCalls = new java.util.concurrent.atomic.AtomicInteger();
       android.os.Binder expectedBinderA = new android.os.Binder();
@@ -481,14 +481,14 @@ public final class ExternalBinders {
       Intent intentA = new Intent(actA);
       Intent intentB = new Intent(actB);
       Intent intentC = new Intent(actC);
-      if (app.getPackageManager().resolveService(intentA, 0) == null) return "fail: resolveService(A) null";
-      if (app.getPackageManager().queryIntentServices(intentA, 0).size() != 1) return "fail: queryIntentServices(A) != 1";
-      if (app.getPackageManager().resolveService(intentB, 0) == null) return "fail: resolveService(B) null";
+      if (app.getPackageManager().resolveService(intentA, 0) == null) return Answers.failed("fail: resolveService(A) null");
+      if (app.getPackageManager().queryIntentServices(intentA, 0).size() != 1) return Answers.failed("fail: queryIntentServices(A) != 1");
+      if (app.getPackageManager().resolveService(intentB, 0) == null) return Answers.failed("fail: resolveService(B) null");
       ResolveInfo resolvedC = app.getPackageManager().resolveService(intentC, 0);
       if (resolvedC == null || resolvedC.serviceInfo == null || resolvedC.serviceInfo.applicationInfo == null) {
-        return "fail: resolveService(C) missing applicationInfo";
+        return Answers.failed("fail: resolveService(C) missing applicationInfo");
       }
-      if (factoryCalls.get() != 0) return "fail: factory called eagerly during discovery";
+      if (factoryCalls.get() != 0) return Answers.failed("fail: factory called eagerly during discovery");
 
       // bindService(A) invokes lazy factory once and delivers binder via Executor
       java.util.concurrent.atomic.AtomicReference<IBinder> boundBinder = new java.util.concurrent.atomic.AtomicReference<>();
@@ -501,9 +501,9 @@ public final class ExternalBinders {
         @Override public void onServiceDisconnected(ComponentName name) {}
       };
       boolean okA = app.bindService(intentA, android.content.Context.BIND_AUTO_CREATE, Runnable::run, connA);
-      if (!okA) return "fail: bindService(A) returned false";
-      if (factoryCalls.get() != 1) return "fail: factoryCalls=" + factoryCalls.get();
-      if (boundBinder.get() != expectedBinderA || !svcA.equals(boundComp.get())) return "fail: wrong binder/component";
+      if (!okA) return Answers.failed("fail: bindService(A) returned false");
+      if (factoryCalls.get() != 1) return Answers.failed("fail: factoryCalls=" + factoryCalls.get());
+      if (boundBinder.get() != expectedBinderA || !svcA.equals(boundComp.get())) return Answers.failed("fail: wrong binder/component");
       app.unbindService(connA);
 
       // bindService(B) where factory returns null must fail cleanly with false and no callback
@@ -513,7 +513,7 @@ public final class ExternalBinders {
         @Override public void onServiceDisconnected(ComponentName name) {}
       };
       boolean okB = app.bindService(intentB, android.content.Context.BIND_AUTO_CREATE, Runnable::run, connB);
-      if (okB || calledB.get()) return "fail: null-binder bindService should return false without callback";
+      if (okB || calledB.get()) return Answers.failed("fail: null-binder bindService should return false without callback");
 
       // Multi-service bind: bind A then bind C with the same ServiceConnection WITHOUT unbinding; both must deliver.
       List<Runnable> multiQueued = new ArrayList<>();
@@ -524,10 +524,10 @@ public final class ExternalBinders {
       };
       if (!app.bindService(intentA, android.content.Context.BIND_AUTO_CREATE, multiQueued::add, multiConn)
           || !app.bindService(intentC, android.content.Context.BIND_AUTO_CREATE, multiQueued::add, multiConn)) {
-        return "fail: multi-service bind returned false";
+        return Answers.failed("fail: multi-service bind returned false");
       }
       for (Runnable r : multiQueued) r.run();
-      if (!List.of(svcA, svcC).equals(multiComps)) return "fail: multi-service delivered " + multiComps;
+      if (!List.of(svcA, svcC).equals(multiComps)) return Answers.failed("fail: multi-service delivered " + multiComps);
       app.unbindService(multiConn);
 
       // Rebind race: bind A -> unbind -> bind C with the same ServiceConnection before draining executor.
@@ -543,27 +543,27 @@ public final class ExternalBinders {
         @Override public void onServiceDisconnected(ComponentName name) {}
       };
       if (!app.bindService(intentA, android.content.Context.BIND_AUTO_CREATE, queued::add, reused)) {
-        return "fail: rebind bindService(A) returned false";
+        return Answers.failed("fail: rebind bindService(A) returned false");
       }
       app.unbindService(reused);
       if (!app.bindService(intentC, android.content.Context.BIND_AUTO_CREATE, queued::add, reused)) {
-        return "fail: rebind bindService(C) returned false";
+        return Answers.failed("fail: rebind bindService(C) returned false");
       }
-      if (queued.size() != 2) return "fail: expected 2 queued callbacks, got " + queued.size();
+      if (queued.size() != 2) return Answers.failed("fail: expected 2 queued callbacks, got " + queued.size());
       for (Runnable r : queued) r.run();
       if (deliveredComps.size() != 1 || !svcC.equals(deliveredComps.get(0)) || deliveredBinders.get(0) != expectedBinderC) {
-        return "fail: rebind delivered " + deliveredComps;
+        return Answers.failed("fail: rebind delivered " + deliveredComps);
       }
       app.unbindService(reused);
 
       clear();
       if (hasEntries() || entries != null || syntheticPackages != null || activeBindings != null) {
-        return "fail: state not cleared after clear()";
+        return Answers.failed("fail: state not cleared after clear()");
       }
       return "ok external-binders merged=200 lazy=1 bind=ok nullFail=ok multi=ok rebind=ok";
     } catch (Throwable t) {
       clear();
-      return "fail: " + t;
+      return Answers.failed("fail: " + t);
     }
   }
 }

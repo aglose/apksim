@@ -105,11 +105,11 @@ final class LocationSim {
         return start(points);
       }
       case "gpx" -> {
-        if (a.length < 3) return "usage: location gpx FILE";
+        if (a.length < 3) return Answers.failed("usage: location gpx FILE");
         try {
           return start(readGpx(Path.of(a[2])));
         } catch (java.io.IOException | RuntimeException e) {
-          return "cannot read " + a[2] + ": " + e.getMessage();
+          return Answers.failed("cannot read " + a[2] + ": " + e.getMessage());
         }
       }
       default -> {
@@ -117,20 +117,21 @@ final class LocationSim {
         String[] parts = String.join(" ", java.util.Arrays.copyOfRange(a, 1, a.length)).split("[,\\s]+");
         try {
           double[] point = {Double.parseDouble(parts[0]), Double.parseDouble(parts[1])};
+          if (!(Math.abs(point[0]) <= 90 && Math.abs(point[1]) <= 180)) return Answers.failed("error: location: a latitude is -90 to 90, a longitude -180 to 180");
           route = null;
           fixed = point;
           lastFix = SystemClock.uptimeMillis() - 1000;
           tick();
           return "ok";
         } catch (RuntimeException e) {
-          return "usage: location LAT LNG | run | bike | drive | gpx FILE | none";
+          return Answers.failed("usage: location LAT LNG | run | bike | drive | gpx FILE | none");
         }
       }
     }
   }
 
   private String start(List<double[]> points) {
-    if (points.size() < 2) return "a route needs at least two points";
+    if (points.size() < 2) return Answers.failed("a route needs at least two points");
     route = points;
     fixed = null;
     routeSeconds = Math.max(1, points.get(points.size() - 1)[2]);

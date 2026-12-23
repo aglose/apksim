@@ -16,6 +16,7 @@ import android.media.ImageReader;
 import android.os.SystemClock;
 import android.view.Surface;
 import android.view.WindowManager;
+import dev.apksim.Answers;
 import dev.apksim.video.ShadowSimSurfaceTexture;
 import dev.apksim.video.SurfaceTarget;
 import dev.apksim.video.VideoSurfaces;
@@ -152,7 +153,7 @@ public final class FakeCamera {
   /** A still image the camera points at; null if it cannot be decoded. */
   public static String image(String path) {
     Bitmap b = BitmapFactory.decodeFile(path);
-    if (b == null) return "error: cannot read an image from " + path;
+    if (b == null) return Answers.failed("error: cannot read an image from " + path);
     source = new Source("image", b, path);
     return null;
   }

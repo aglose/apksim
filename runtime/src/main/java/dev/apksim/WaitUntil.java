@@ -67,7 +67,7 @@ final class WaitUntil {
       return true;
     }
     if (!timedOut) return false;
-    pending.finish("error: timed out after " + ms + " ms: " + (waking && found.isEmpty() ? "a view's first tree is still to come" : absent ? "still there: " + selector.json(found) : closest(shown)));
+    pending.fail("error: timed out after " + ms + " ms: " + (waking && found.isEmpty() ? "a view's first tree is still to come" : absent ? "still there: " + selector.json(found) : closest(shown)));
     return true;
   }
 

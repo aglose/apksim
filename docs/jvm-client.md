@@ -14,16 +14,18 @@ try (ApksimInstance app = ApksimLaunch.of(Path.of("/opt/apksim/apksim"), Path.of
     .options("--headless", "--device", "tablet")
     .output(System.err::println)
     .start()) {                              // returns once the app answers
-  app.command("tap-text Continue");
-  app.command("settle");
+  app.run("tap-text Continue");            // throws if nothing shows it
+  app.run("settle");
   Files.write(Path.of("home.png"), app.screenshot());
 }                                            // quit, or killed after 10 s
 ```
 
 - **Options** are the launcher's own (`apksim --help`), passed as they are. The client adds `--control auto` and
   `--control-token-file`: each instance takes a free port, so any number run at once, and only the client can drive it.
-- **Commands** are the control channel's ([Automation](https://apksim.dev/latest/automation/)). `command` takes one line and returns the one-line answer
-  as it is, `error: ...` included. Commands from several threads take turns. The ones that turn the connection into a feed
+- **Commands** are the control channel's ([Automation](https://apksim.dev/latest/automation/)). `run` takes one line and returns the one-line answer,
+  or throws `ApksimCommandException` with that answer when the command failed: nothing shows the text, no activity takes the link, a wrong argument.
+  Its message has the command's name and that answer, which may repeat a wrong argument, but adds no arguments itself. A tap or a key has succeeded once it is queued. `command` returns
+  any answer as it is, `error: ...` included. Commands from several threads take turns. The ones that turn the connection into a feed
   (`stream`, which is `frames()`, `netwatch`, `hostwatch` and the like) are refused.
 - **The end.** `onExit()` completes with the launcher's status and its reason, such as `exit 10` for a crash or
   `exit 124` for `--timeout` ([exit statuses](exit-statuses.md)). A command in flight at that moment, or sent later, fails and says the same. A launch

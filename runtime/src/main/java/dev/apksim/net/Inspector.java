@@ -1,5 +1,6 @@
 package dev.apksim.net;
 
+import dev.apksim.Answers;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -492,7 +493,7 @@ public final class Inspector {
    * (issue 373) makes a patch rule: BODY64 is the JSON merge patch, TYPE and HEADERS64 `-`.
    */
   static String rule(String[] a) {
-    if (!on) return "error: the network inspector is off";
+    if (!on) return Answers.failed("error: the network inspector is off");
     String sub = a.length > 2 ? a[2] : "list";
     switch (sub) {
       case "list" -> {
@@ -509,26 +510,26 @@ public final class Inspector {
         return "ok";
       }
       case "remove" -> {
-        if (a.length != 4 || !a[3].matches("[0-9]{1,9}")) return "error: network rule remove ID";
+        if (a.length != 4 || !a[3].matches("[0-9]{1,9}")) return Answers.failed("error: network rule remove ID");
         int id = Integer.parseInt(a[3]);
         synchronized (rulesLock) {
           List<Rule> next = new java.util.ArrayList<>(rules);
-          if (!next.removeIf(r -> r.id == id)) return "error: no rule " + id;
+          if (!next.removeIf(r -> r.id == id)) return Answers.failed("error: no rule " + id);
           rules = List.copyOf(next);
         }
         Net.rulesChanged();
         return "ok";
       }
       case "add" -> {
-        if (a.length != 9 && a.length != 10) return "error: network rule add METHOD PATTERN STATUS|forward|patch LATENCY_MS TYPE BODY64|URL64 [HEADERS64]";
+        if (a.length != 9 && a.length != 10) return Answers.failed("error: network rule add METHOD PATTERN STATUS|forward|patch LATENCY_MS TYPE BODY64|URL64 [HEADERS64]");
         try {
           Rule r;
           synchronized (rulesLock) {
-            if (rules.size() >= maxRules) return "error: at most " + maxRules + " rules";
+            if (rules.size() >= maxRules) return Answers.failed("error: at most " + maxRules + " rules");
             r = parseRule(a, 3, a.length == 10);
             List<Rule> next = new java.util.ArrayList<>(rules);
             next.add(r);
-            if (bodies(next) > RULE_BODIES_MAX) return "error: the rules' bodies are at most " + RULE_BODIES_MAX + " bytes together";
+            if (bodies(next) > RULE_BODIES_MAX) return Answers.failed("error: the rules' bodies are at most " + RULE_BODIES_MAX + " bytes together");
             rules = List.copyOf(next);
           }
           // A lookup that failed a moment ago is remembered by the JDK (10 s): forgotten, so the rule is met at the next try.
@@ -536,23 +537,23 @@ public final class Inspector {
           Net.rulesChanged();
           return r.json();
         } catch (IllegalArgumentException e) {
-          return "error: " + e.getMessage();
+          return Answers.failed("error: " + e.getMessage());
         }
       }
       case "set" -> {
-        if (a.length < 4 || !a[3].matches("[0-9]{1,4}")) return "error: network rule set COUNT (METHOD PATTERN STATUS LATENCY_MS TYPE BODY64 HEADERS64)...";
+        if (a.length < 4 || !a[3].matches("[0-9]{1,4}")) return Answers.failed("error: network rule set COUNT (METHOD PATTERN STATUS LATENCY_MS TYPE BODY64 HEADERS64)...");
         int n = Integer.parseInt(a[3]);
-        if (a.length != 4 + 7 * n) return "error: network rule set: " + n + " rules are " + 7 * n + " words, got " + (a.length - 4);
-        if (n > maxRules) return "error: at most " + maxRules + " rules";
+        if (a.length != 4 + 7 * n) return Answers.failed("error: network rule set: " + n + " rules are " + 7 * n + " words, got " + (a.length - 4));
+        if (n > maxRules) return Answers.failed("error: at most " + maxRules + " rules");
         List<Rule> next = new java.util.ArrayList<>(n);
         for (int i = 0; i < n; i++) {
           try {
             next.add(parseRule(a, 4 + 7 * i, true));
           } catch (IllegalArgumentException e) {
-            return "error: rule " + (i + 1) + ": " + e.getMessage();
+            return Answers.failed("error: rule " + (i + 1) + ": " + e.getMessage());
           }
         }
-        if (bodies(next) > RULE_BODIES_MAX) return "error: the rules' bodies are at most " + RULE_BODIES_MAX + " bytes together";
+        if (bodies(next) > RULE_BODIES_MAX) return Answers.failed("error: the rules' bodies are at most " + RULE_BODIES_MAX + " bytes together");
         List<Rule> now = List.copyOf(next);
         synchronized (rulesLock) {
           rules = now;
@@ -567,7 +568,7 @@ public final class Inspector {
         return list(now);
       }
       default -> {
-        return "error: network rule add|set|remove|clear|list|max";
+        return Answers.failed("error: network rule add|set|remove|clear|list|max");
       }
     }
   }
@@ -668,13 +669,13 @@ public final class Inspector {
 
   /** `network detail ID`: the exchange's headers (redacted as recordings are) and bodies (at most {@link #BODY_MAX}), one JSON line. */
   static String detail(String[] a) {
-    if (!on) return "error: the network inspector is off";
-    if (a.length != 3 || !a[2].matches("[0-9]{1,18}")) return "error: network detail ID";
+    if (!on) return Answers.failed("error: the network inspector is off");
+    if (a.length != 3 || !a[2].matches("[0-9]{1,18}")) return Answers.failed("error: network detail ID");
     Detail e;
     synchronized (details) {
       e = details.get(Long.parseLong(a[2]));
     }
-    if (e == null) return "error: no exchange " + a[2] + " (only recent exchanges are kept: at most " + KEEP + ", fewer when their bodies are large)";
+    if (e == null) return Answers.failed("error: no exchange " + a[2] + " (only recent exchanges are kept: at most " + KEEP + ", fewer when their bodies are large)");
     StringBuilder b = new StringBuilder("{\"id\":").append(a[2]).append(",\"method\":").append(q(e.method)).append(",\"url\":").append(q(e.url))
         .append(",\"status\":").append(e.status).append(",\"reqHeaders\":").append(headers(e.reqHeaders))
         .append(",\"respHeaders\":").append(headers(e.respHeaders));

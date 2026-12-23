@@ -74,7 +74,7 @@ final class Cameras {
 
   /** `camera [pattern|image PATH|off]`: what the camera sees, or (alone) its state. */
   static String command(String[] a) {
-    if (!fake()) return "error: no camera (launch with --camera fake)";
+    if (!fake()) return Answers.failed("error: no camera (launch with --camera fake)");
     String sub = a.length > 1 ? a[1] : "";
     String r;
     switch (sub) {
@@ -90,14 +90,14 @@ final class Cameras {
         r = "camera: off (black frames)";
       }
       case "image" -> {
-        if (a.length < 3) return "usage: camera image PATH";
+        if (a.length < 3) return Answers.failed("usage: camera image PATH");
         String path = Storage.absolute(String.join(" ", java.util.Arrays.copyOfRange(a, 2, a.length))).toString();
         String error = dev.apksim.camera.FakeCamera.image(path);
         if (error != null) return error;
         r = "camera: image " + path;
       }
       default -> {
-        return "usage: camera [pattern|image PATH|off]";
+        return Answers.failed("usage: camera [pattern|image PATH|off]");
       }
     }
     menuState();

@@ -130,8 +130,8 @@ public final class Bluetooth {
     Application app = RuntimeEnvironment.getApplication();
     String op = a.length > 1 ? a[1] : "";
     if (op.isEmpty()) return status(app);
-    if (!op.matches("on|enable|1|off|disable|0|toggle")) return "usage: bluetooth [on|off|toggle]";
-    if (!supported(app)) return "error: the device has no Bluetooth (android.hardware.bluetooth is off)";
+    if (!op.matches("on|enable|1|off|disable|0|toggle")) return Answers.failed("usage: bluetooth [on|off|toggle]");
+    if (!supported(app)) return Answers.failed("error: the device has no Bluetooth (android.hardware.bluetooth is off)");
     boolean want;
     synchronized (LOCK) {
       // The adapter's own state, which the app may have changed (enable()/disable()), read and switched in one go.

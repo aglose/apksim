@@ -210,14 +210,14 @@ public final class Fold {
    */
   static String testRunCommand(String[] a) {
     Device d = Device.current();
-    if (spec(d) == null) return "error: " + d.name() + " does not fold (--device " + names() + ")";
+    if (spec(d) == null) return Answers.failed("error: " + d.name() + " does not fold (--device " + names() + ")");
     State was = state();
     if (a.length < 2) return was.name().toLowerCase(java.util.Locale.ROOT);
     Object[] target = target(a, was);
-    if (target == null) return "usage: fold [open|half|angle DEGREES]";
+    if (target == null) return Answers.failed("usage: fold [open|half|angle DEGREES]");
     State to = (State) target[0];
     if ((to == State.CLOSED) != (was == State.CLOSED)) {
-      return "error: a test run keeps its display: launch with --fold " + (to == State.CLOSED ? "closed" : "open");
+      return Answers.failed("error: a test run keeps its display: launch with --fold " + (to == State.CLOSED ? "closed" : "open"));
     }
     set(to, (Float) target[1]);
     changed();

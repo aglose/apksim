@@ -836,7 +836,7 @@ final class Replay {
 
   static String commandNow() {
     Replay r = current;
-    return r == null ? "error: not a replay (apksim replay BUNDLE)" : r.command();
+    return r == null ? Answers.failed("error: not a replay (apksim replay BUNDLE)") : r.command();
   }
 
   private void writeReport(String state) {

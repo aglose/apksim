@@ -71,7 +71,7 @@ final class ScreenReader {
         return status();
       }
       case "outline" -> {
-        if (a.length < 3 || !a[2].matches("on|off")) return "usage: screenreader outline on|off";
+        if (a.length < 3 || !a[2].matches("on|off")) return Answers.failed("usage: screenreader outline on|off");
         outline = a[2].equals("on");
         Nodes.Node refreshed = outline && focus != null ? focus.refresh() : null;
         if (refreshed != null) focus = refreshed;
@@ -95,11 +95,11 @@ final class ScreenReader {
         // fall through: the commands below need the reader on
       }
     }
-    if (!on) return "error: the screen reader is off (screenreader on)";
+    if (!on) return Answers.failed("error: the screen reader is off (screenreader on)");
     switch (sub) {
       case "next", "previous", "prev", "first", "last" -> {
         List<Stop> stops = stops();
-        if (stops.isEmpty()) return "error: nothing to focus";
+        if (stops.isEmpty()) return Answers.failed("error: nothing to focus");
         int at = indexOf(stops, focus);
         int to = switch (sub) {
           case "first" -> 0;
@@ -107,24 +107,24 @@ final class ScreenReader {
           case "next" -> at + 1;
           default -> at < 0 ? stops.size() - 1 : at - 1;
         };
-        if (to < 0 || to >= stops.size()) return "error: " + (to < 0 ? "no previous element" : "no next element");
+        if (to < 0 || to >= stops.size()) return Answers.failed("error: " + (to < 0 ? "no previous element" : "no next element"));
         return land(stops.get(to));
       }
       case "focus" -> {
         if (focus == null) return "no focus";
         List<Stop> stops = stops();
         int at = indexOf(stops, focus);
-        return at < 0 ? "error: the focused element is gone" : describe(at, stops.get(at));
+        return at < 0 ? Answers.failed("error: the focused element is gone") : describe(at, stops.get(at));
       }
       case "activate" -> {
-        if (focus == null) return "error: nothing focused (screenreader next)";
+        if (focus == null) return Answers.failed("error: nothing focused (screenreader next)");
         List<Stop> stops = stops();
         int at = indexOf(stops, focus);
-        if (at < 0) return "error: the focused element is gone";
+        if (at < 0) return Answers.failed("error: the focused element is gone");
         Stop s = stops.get(at);
         boolean done = s.node().perform(AccessibilityNodeInfo.ACTION_CLICK, null);
         record("activate", s.says() + (done ? "" : " (not actionable)"));
-        return done ? "ok: " + s.says() : "error: " + s.says() + " does not handle a click";
+        return done ? "ok: " + s.says() : Answers.failed("error: " + s.says() + " does not handle a click");
       }
       case "traversal" -> {
         // Every stop in order, with its bounds and what is said: a missing label or a wrong order shows here.
@@ -134,7 +134,7 @@ final class ScreenReader {
         return stops.isEmpty() ? "empty" : b.toString();
       }
       default -> {
-        return "usage: screenreader [on|off|status|next|previous|first|last|focus|activate|traversal|log [N|clear]|outline on|off]";
+        return Answers.failed("usage: screenreader [on|off|status|next|previous|first|last|focus|activate|traversal|log [N|clear]|outline on|off]");
       }
     }
   }

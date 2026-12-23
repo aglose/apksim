@@ -167,15 +167,15 @@ final class DeviceControls {
         }
       }
     } catch (org.json.JSONException e) {
-      return "bad JSON: " + e.getMessage();
+      return Answers.failed("bad JSON: " + e.getMessage());
     }
-    if (data.isEmpty() && !intent.hasExtra("gcm.n.e")) return "usage: push key=value... | push {json}";
+    if (data.isEmpty() && !intent.hasExtra("gcm.n.e")) return Answers.failed("usage: push key=value... | push {json}");
     data.forEach(intent::putExtra);
     intent.putExtra("google.message_id", "apksim-" + System.nanoTime());
     intent.putExtra("google.sent_time", System.currentTimeMillis());
     intent.putExtra("from", "apksim");
     List<android.content.pm.ResolveInfo> handlers = app.getPackageManager().queryBroadcastReceivers(intent, 0);
-    if (handlers.isEmpty()) return "the app has no FCM receiver (com.google.android.c2dm.intent.RECEIVE)";
+    if (handlers.isEmpty()) return Answers.failed("the app has no FCM receiver (com.google.android.c2dm.intent.RECEIVE)");
     intent.setClassName(app.getPackageName(), handlers.get(0).activityInfo.name);
     // FCM passes the message on by binding to the app's messaging service with this intent.
     Intent bind = new Intent("com.google.firebase.MESSAGING_EVENT").setPackage(app.getPackageName());
@@ -546,6 +546,7 @@ final class DeviceControls {
       case "memory" -> {
         // memory [moderate|low|critical]: what the system sends when the device runs short.
         String level = a.length > 1 ? a[1] : "critical";
+        if (!level.matches("moderate|low|critical")) return Answers.failed("usage: memory [moderate|low|critical]");
         int trim = switch (level) {
           case "moderate" -> ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE;
           case "low" -> ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW;
@@ -579,7 +580,7 @@ final class DeviceControls {
       case "appicon" -> {
         // appicon FILE.png [SIZE]: the app's launcher icon, SIZE px square (default 192), and its label in the answer
         // ("ok LABEL"). The system shell (`apksim os`, native/shell.m) caches it for its home screen.
-        if (a.length < 2) return "error: appicon FILE.png [SIZE]";
+        if (a.length < 2) return Answers.failed("error: appicon FILE.png [SIZE]");
         return appIcon(Storage.absolute(a[1]).toString(), a.length > 2 ? Integer.parseInt(a[2]) : 192);
       }
       case "record" -> {
@@ -591,7 +592,7 @@ final class DeviceControls {
             // On a Mac window: H.264 QuickTime through AVFoundation. Headless or on Linux: Motion-JPEG AVI.
             boolean avi = SimWindow.isHeadless() || (a.length > 2 && a[2].endsWith(".avi"));
             String path = a.length > 2 ? Storage.absolute(a[2]).toString() : newMediaFile(avi ? "avi" : "mov").toString();
-            if (recording != null) return "already recording";
+            if (recording != null) return Answers.failed("already recording");
             // The sandbox may deny the folder (AVFoundation then fails silently): open the file here, where it says so.
             boolean made = false;
             if (!avi) {
@@ -600,14 +601,14 @@ final class DeviceControls {
                 made = !java.nio.file.Files.exists(pp);
                 java.nio.file.Files.newOutputStream(pp, java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE).close();
               } catch (java.io.IOException e) {
-                return "error: cannot write the recording: " + e + " (the sandbox denies writes under your home folder except its state folder)";
+                return Answers.failed("error: cannot write the recording: " + e + " (the sandbox denies writes under your home folder except its state folder)");
               }
             }
             String err = avi ? MjpegRecorder.start(path, w, h) : SimWindow.recordStart(path);
             if (err != null && made) java.nio.file.Files.deleteIfExists(java.nio.file.Path.of(path));
             // Frames reach the AVI only as they are drawn: draw one now, so a still screen is recorded too.
             if (avi && err == null) for (android.view.View root : rootViews()) root.invalidate();
-            if (err != null) return err;
+            if (err != null) return Answers.failed(err);
             recording = path;
             SimWindow.setMenuState(TAG_RECORD, true);
             return "recording to " + path;
@@ -616,14 +617,14 @@ final class DeviceControls {
           String path = recording;
           recording = null;
           SimWindow.setMenuState(TAG_RECORD, false);
-          if (ms < 0) return "not recording";
+          if (ms < 0) return Answers.failed("not recording");
           java.nio.file.Path pp = path == null ? null : java.nio.file.Path.of(path);
           if (pp != null && (!java.nio.file.Files.isRegularFile(pp) || java.nio.file.Files.size(pp) == 0)) {
-            return "error: the recording was not written to " + path;
+            return Answers.failed("error: the recording was not written to " + path);
           }
           return "saved " + path + " (" + ms / 1000.0 + " s)";
         } catch (java.io.IOException e) {
-          return e.toString();
+          return Answers.failed(e.toString());
         }
       }
       case "clipboard" -> {
@@ -661,7 +662,7 @@ final class DeviceControls {
       }
       case "devpush" -> {
         // devpush DEVICE_PATH BASE64: sent by serve/beam for a tab's upload (TabFiles); never a tab's own command.
-        return a.length == 3 || a.length == 2 ? TabFiles.push(a[1], a.length == 3 ? a[2] : "") : "error: usage: devpush DEVICE_PATH BASE64";
+        return a.length == 3 || a.length == 2 ? TabFiles.push(a[1], a.length == 3 ? a[2] : "") : Answers.failed("error: usage: devpush DEVICE_PATH BASE64");
       }
       case "system" -> {
         // system peer APK | deliver TOKEN INTENT | result ID CODE DATA: the system process running several apps
@@ -708,12 +709,12 @@ final class DeviceControls {
         boolean on = a[1].equals("on");
         List<String> flags = List.of(a).subList(2, a.length);
         if (!on && (!a[1].equals("off") || !flags.isEmpty()) || !List.of("burnin", "lowbit").containsAll(flags)) {
-          return "usage: ambient [on [burnin] [lowbit]|off]";
+          return Answers.failed("usage: ambient [on [burnin] [lowbit]|off]");
         }
         if (on && com.google.android.wearable.compat.WearableActivityController.ambient()
             && !com.google.android.wearable.compat.WearableActivityController.displayFlags()
                 .equals((flags.contains("burnin") ? " burnin" : "") + (flags.contains("lowbit") ? " lowbit" : ""))) {
-          return "error: already ambient: ambient off first, a screen is told its display's flags as it enters";
+          return Answers.failed("error: already ambient: ambient off first, a screen is told its display's flags as it enters");
         }
         boolean[] told = new boolean[1];
         Crashes.app(() -> {
@@ -784,7 +785,7 @@ final class DeviceControls {
           new ProcessBuilder("/usr/bin/open", mediaDir().toString()).start();
           return "ok";
         } catch (java.io.IOException e) {
-          return e.toString();
+          return Answers.failed(e.toString());
         }
       }
       case "recreate" -> {
@@ -799,7 +800,7 @@ final class DeviceControls {
       }
       case "debug" -> {
         // debug layout on|off: Developer options' "Show layout bounds" (views and Compose).
-        if (a.length < 3 || !a[1].equals("layout")) return "usage: debug layout on|off|toggle";
+        if (a.length < 3 || !a[1].equals("layout") || !a[2].matches("on|off|toggle")) return Answers.failed("usage: debug layout on|off|toggle");
         boolean on = a[2].equals("toggle") ? !layoutBounds : a[2].equals("on");
         layoutBounds = on;
         SimWindow.setMenuState(TAG_LAYOUT_BOUNDS, on);
@@ -836,8 +837,8 @@ final class DeviceControls {
       case "zoom" -> {
         // zoom actual|fit|in|out: the window's size (Window menu, Cmd+1/3/=/-); the app sees no change.
         int how = java.util.List.of("actual", "fit", "in", "out").indexOf(a.length > 1 ? a[1] : "");
-        if (how < 0) return "usage: zoom actual|fit|in|out";
-        if (SimWindow.isHeadless()) return "no window";
+        if (how < 0) return Answers.failed("usage: zoom actual|fit|in|out");
+        if (SimWindow.isHeadless()) return Answers.failed("no window");
         SimWindow.zoom(how);
         return "ok";
       }
@@ -865,17 +866,17 @@ final class DeviceControls {
         if (recorded != null && !Skinning.sameShape(recorded, Skinning.shapeOf(a[1]))) {
           Skinning.restoreShape(recorded);
           s = Skinning.current();
-          if (s == null) return "error: the recorded shape of " + a[1] + " is not usable";
+          if (s == null) return Answers.failed("error: the recorded shape of " + a[1] + " is not usable");
         } else try {
           s = Skinning.use(a[1]);
         } catch (java.io.IOException e) {
           // A replayed `skin NAME --shape TOKEN` (FlightRecorder journals the shape with it): the recorded shape when
           // this machine does not have the skin, so the app gets the same device, cutout and corners.
           java.util.Map<String, Object> shape = a.length > 3 && a[2].equals("--shape") ? Skinning.decodeShape(a[3]) : null;
-          if (shape == null) return "error: " + e.getMessage();
+          if (shape == null) return Answers.failed("error: " + e.getMessage());
           Skinning.restoreShape(shape);
           s = Skinning.current();
-          if (s == null) return "error: " + e.getMessage();
+          if (s == null) return Answers.failed("error: " + e.getMessage());
         }
         Device to = Skinning.deviceOf(s);
         // A folding device's skin: the display of the posture it is in, as `device` switches to it.
@@ -894,10 +895,10 @@ final class DeviceControls {
         // Closed, the app has the cover display; open or half, the inner one: the switch is a display size change.
         if (a.length < 2) return Fold.describe(w, h, rotation);
         Fold.Spec spec = Fold.spec(Device.current());
-        if (spec == null) return "error: " + Fold.describe(w, h, rotation);
+        if (spec == null) return Answers.failed("error: " + Fold.describe(w, h, rotation));
         Fold.State was = Fold.state();
         Object[] target = Fold.target(a, was);
-        if (target == null) return "usage: fold [open|half|closed|toggle|angle 0-180]";
+        if (target == null) return Answers.failed("usage: fold [open|half|closed|toggle|angle 0-180]");
         Fold.State to = (Fold.State) target[0];
         Float degrees = (Float) target[1];
         if (to == was && (degrees == null ? Fold.angle() == (to == Fold.State.OPEN ? 180f : to == Fold.State.HALF ? 90f : 0f)
@@ -931,7 +932,7 @@ final class DeviceControls {
         // size WxH: the display's size in dp, keeping the device's kind (as dragging the window's edge does).
         if (a.length < 2) return Device.current().describe() + " (" + w + "x" + h + " px)";
         String[] wh = a[1].split("x");
-        if (wh.length != 2) return "usage: size WxH (dp)";
+        if (wh.length != 2) return Answers.failed("usage: size WxH (dp)");
         float d = Device.current().density();
         return reshape(Device.current(), Math.round(Integer.parseInt(wh[0]) * d), Math.round(Integer.parseInt(wh[1]) * d), false, before);
       }
@@ -942,10 +943,10 @@ final class DeviceControls {
         // window float on|off|toggle: Window > Float on Top (--float-on-top).
         // window close: as its close button (while a stream viewer is attached it only hides: apksim beam).
         if (a.length == 1) return SimWindow.windowState();
-        if (a[1].equals("close")) return SimWindow.close() ? "ok" : "no window";
+        if (a[1].equals("close")) return SimWindow.close() ? "ok" : Answers.failed("no window");
         if (a[1].equals("click") && a.length == 4) {
           // window click X Y: a click at a point of the window's content (points, top left), through the window.
-          return SimWindow.click(Float.parseFloat(a[2]), Float.parseFloat(a[3])) ? "ok" : "no window";
+          return SimWindow.click(Float.parseFloat(a[2]), Float.parseFloat(a[3])) ? "ok" : Answers.failed("no window");
         }
         if (a[1].equals("float")) {
           int on = a.length != 3 ? -2 : switch (a[2]) {
@@ -954,13 +955,13 @@ final class DeviceControls {
             case "toggle" -> -1;
             default -> -2;
           };
-          if (on == -2) return "usage: window float on|off|toggle";
-          return SimWindow.setFloat(on) ? "ok" : "no window";
+          if (on == -2) return Answers.failed("usage: window float on|off|toggle");
+          return SimWindow.setFloat(on) ? "ok" : Answers.failed("no window");
         }
         int mode = SimWindow.mode(a[1]);
-        if (mode >= 0) return SimWindow.setMode(mode) ? "ok" : "no window";
+        if (mode >= 0) return SimWindow.setMode(mode) ? "ok" : Answers.failed("no window");
         String[] wh = a[1].split("x");
-        if (wh.length != 2) return "usage: window [WxH (points) [MS]|front|show|background|minimize|hide|float on|off|toggle]";
+        if (wh.length != 2) return Answers.failed("usage: window [WxH (points) [MS]|front|show|background|minimize|hide|float on|off|toggle]");
         int ms = a.length > 2 ? Integer.parseInt(a[2]) : 0;
         return SimWindow.dragResize(Integer.parseInt(wh[0]), Integer.parseInt(wh[1]), ms);
       }
@@ -975,13 +976,13 @@ final class DeviceControls {
           case "landscape" -> landscapeNow ? 0 : 1;
           default -> -1;
         };
-        if (turn < 0) return "usage: rotate left|right|portrait|landscape";
+        if (turn < 0) return Answers.failed("usage: rotate left|right|portrait|landscape");
         if (turn == 0) return "unchanged";
         return rotate(turn, before);
       }
       case "open" -> {
         // open URL: a deep link into the app, as a link tapped elsewhere or `am start -a VIEW -d URL` would deliver it.
-        if (a.length < 2) return "usage: open URL";
+        if (a.length < 2) return Answers.failed("usage: open URL");
         return open(a[1], link(app, a[1]));
       }
       default -> {
@@ -1024,7 +1025,7 @@ final class DeviceControls {
   private String hide(String why, boolean leaving) {
     if (hiddenBy != null) return "already " + hiddenBy;
     ActivityController<? extends Activity> top = stack.peek();
-    if (top == null) return "no activity";
+    if (top == null) return Answers.failed("no activity");
     Crashes.app(() -> {
       if (why.equals("home") && leaving) top.userLeaving();
       Host.arrange(new java.util.ArrayList<>(stack), true);  // every visible one stopped and hidden
@@ -1081,7 +1082,7 @@ final class DeviceControls {
   }
 
   private String appIcon(String path, int size) {
-    if (size < 16 || size > 1024) return "error: SIZE is 16 to 1024";
+    if (size < 16 || size > 1024) return Answers.failed("error: SIZE is 16 to 1024");
     Bitmap b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
     try {
       try {
@@ -1094,7 +1095,7 @@ final class DeviceControls {
       try (java.io.FileOutputStream out = new java.io.FileOutputStream(path)) {
         b.compress(Bitmap.CompressFormat.PNG, 100, out);
       } catch (java.io.IOException e) {
-        return "error: " + e.getMessage();
+        return Answers.failed("error: " + e.getMessage());
       }
     } finally {
       b.recycle();
@@ -1144,7 +1145,7 @@ final class DeviceControls {
     try {
       return systemCommand(a);
     } catch (Exception e) {
-      return "error: " + e;
+      return Answers.failed("error: " + e);
     }
   }
 
@@ -1152,13 +1153,13 @@ final class DeviceControls {
     String sub = a.length > 1 ? a[1] : "";
     switch (sub) {
       case "peer" -> {
-        if (a.length < 3) return "usage: system peer APK";
+        if (a.length < 3) return Answers.failed("usage: system peer APK");
         return SystemLink.addPeer(app, String.join(" ", java.util.Arrays.copyOfRange(a, 2, a.length)));
       }
       case "deliver" -> {
         // An intent another app started for one of this app's activities: it starts here as a new task would,
         // bringing the app forward, and a token marks it for the result.
-        if (a.length != 4) return "usage: system deliver TOKEN INTENT";
+        if (a.length != 4) return Answers.failed("usage: system deliver TOKEN INTENT");
         int token = Integer.parseInt(a[2]);
         Intent intent;
         String refused = null;
@@ -1177,7 +1178,7 @@ final class DeviceControls {
         }
         if (refused != null) {
           if (token != 0) SystemLink.result(token, Activity.RESULT_CANCELED, null);
-          return "error: " + refused;
+          return Answers.failed("error: " + refused);
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         RemoteProviders.received(intent);  // the URIs it grants this app (an app it cannot see otherwise)
@@ -1189,29 +1190,29 @@ final class DeviceControls {
       }
       case "bind" -> {
         // Another app binds one of this app's exported services (RemoteServices).
-        if (a.length != 4) return "usage: system bind TOKEN INTENT";
+        if (a.length != 4) return Answers.failed("usage: system bind TOKEN INTENT");
         return RemoteServices.serve(app, Integer.parseInt(a[2]), SystemLink.decode(a[3]));
       }
       case "broadcast" -> {
         // Another app's broadcast, for this app's receivers it may reach (RemoteBroadcasts).
-        if (a.length != 3) return "usage: system broadcast INTENT";
+        if (a.length != 3) return Answers.failed("usage: system broadcast INTENT");
         return RemoteBroadcasts.receive(app, a[2]);
       }
       case "unbind" -> {
-        if (a.length != 3) return "usage: system unbind TOKEN";
+        if (a.length != 3) return Answers.failed("usage: system unbind TOKEN");
         return RemoteServices.unserve(Integer.parseInt(a[2]));
       }
       case "bound" -> {
         // This app's bind to another app's service: its binder, at that app's binder endpoint (port:key).
-        if (a.length != 5) return "usage: system bound ID ENDPOINT HANDLE";
+        if (a.length != 5) return Answers.failed("usage: system bound ID ENDPOINT HANDLE");
         return RemoteServices.bound(Integer.parseInt(a[2]), a[3], Integer.parseInt(a[4]));
       }
       case "unbound" -> {
-        if (a.length != 3) return "usage: system unbound ID";
+        if (a.length != 3) return Answers.failed("usage: system unbound ID");
         return RemoteServices.ended(Integer.parseInt(a[2]));
       }
       case "result" -> {
-        if (a.length != 5) return "usage: system result ID CODE DATA";
+        if (a.length != 5) return Answers.failed("usage: system result ID CODE DATA");
         Intent data;
         int code = Integer.parseInt(a[3]);
         try {
@@ -1223,7 +1224,7 @@ final class DeviceControls {
         return results.fromElsewhere(Integer.parseInt(a[2]), code, data);
       }
       default -> {
-        return "usage: system peer APK | deliver TOKEN INTENT | result ID CODE DATA | bind TOKEN INTENT | unbind TOKEN | bound ID ENDPOINT HANDLE | unbound ID | broadcast INTENT";
+        return Answers.failed("usage: system peer APK | deliver TOKEN INTENT | result ID CODE DATA | bind TOKEN INTENT | unbind TOKEN | bound ID ENDPOINT HANDLE | unbound ID | broadcast INTENT");
       }
     }
   }
@@ -1258,7 +1259,7 @@ final class DeviceControls {
   }
 
   private String open(String url, Intent intent) {
-    if (intent == null) return "no activity in " + app.getPackageName() + " handles " + url;
+    if (intent == null) return Answers.failed("no activity in " + app.getPackageName() + " handles " + url);
     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
     ActivityController<? extends Activity> top = stack.peek();
     if (hiddenBy != null) show();

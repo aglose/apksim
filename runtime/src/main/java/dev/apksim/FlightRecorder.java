@@ -148,7 +148,7 @@ final class FlightRecorder {
           checkpointEveryMs = Math.max(5, Long.parseLong(rest.get(1))) * 1000;
           return "checkpoints: every " + checkpointEveryMs / 1000 + " s";
         }
-        return "error: usage: rec checkpoint [now|every SECONDS|off]";
+        return Answers.failed("error: usage: rec checkpoint [now|every SECONDS|off]");
       }
       case "save" -> {
         long seconds = windowMs / 1000;
@@ -186,24 +186,31 @@ final class FlightRecorder {
         return "cleared";
       }
       default -> {
-        return "error: usage: rec [status] | on|off [input|logcat|net|db|db+values|screen|all]... | window SECONDS"
-            + " | checkpoint [now|every SECONDS|off] | save [SECONDS] [FILE] | clear";
+        return Answers.failed("error: usage: rec [status] | on|off [input|logcat|net|db|db+values|screen|all]... | window SECONDS"
+            + " | checkpoint [now|every SECONDS|off] | save [SECONDS] [FILE] | clear");
       }
     }
   }
 
   private static synchronized String set(boolean on, List<String> names) {
     List<String> done = new ArrayList<>();
+    boolean unknown = false;
     for (String n : names) {
       switch (n) {
         case "all" -> {
           for (String c : List.of("input", "logcat", "net", "db", "screen")) done.add(one(on, c));
         }
         case "input", "logcat", "net", "db", "db+values", "screen" -> done.add(one(on, n));
-        default -> done.add("error: no channel " + n + " (input, logcat, net, db, db+values, screen, all)");
+        default -> {
+          unknown = true;
+          done.add("error: no channel " + n + " (input, logcat, net, db, db+values, screen, all)");
+        }
       }
     }
-    return String.join("; ", done);
+    String answer = String.join("; ", done);
+    // The network is the one channel that can refuse to start (Net.capture, in a replay).
+    boolean refused = on && !net && (names.contains("net") || names.contains("all"));
+    return unknown || refused ? Answers.failed(answer) : answer;
   }
 
   private static String one(boolean on, String c) {
@@ -865,8 +872,8 @@ final class FlightRecorder {
    * The visible activities go to stopped and back, as when the user leaves the app for a moment.
    */
   String checkpoint(String why) {
-    if (stack.isEmpty()) return "error: no activity to checkpoint";
-    if (pointersDown > 0) return "error: a touch is down; try again after it";
+    if (stack.isEmpty()) return Answers.failed("error: no activity to checkpoint");
+    if (pointersDown > 0) return Answers.failed("error: a touch is down; try again after it");
     long t0 = System.nanoTime();
     long wall = System.currentTimeMillis();
     long uptime = SystemClock.uptimeMillis();
@@ -941,7 +948,7 @@ final class FlightRecorder {
     } catch (IOException | RuntimeException e) {
       if (e instanceof Crashes.AppCrash crash) throw crash;
       Storage.deleteTree(dir);
-      return "error: checkpoint failed: " + e;
+      return Answers.failed("error: checkpoint failed: " + e);
     }
   }
 
@@ -955,7 +962,7 @@ final class FlightRecorder {
     synchronized (checkpoints) {
       for (Checkpoint k : checkpoints) if (id < 0 || k.id == id) c = k;
     }
-    if (c == null) return "error: no checkpoint " + (id < 0 ? "yet" : "#" + id);
+    if (c == null) return Answers.failed("error: no checkpoint " + (id < 0 ? "yet" : "#" + id));
     ClassLoader loader = app.getClassLoader();
     List<String> out = new ArrayList<>();
     try (java.io.DataInputStream in = new java.io.DataInputStream(Files.newInputStream(c.dir.resolve("state.bin")))) {
@@ -1411,7 +1418,7 @@ final class FlightRecorder {
   /** `crash`: the stack trace of a crash being saved (synchronously, in this thread), else null (a worker writes). */
   private String save(long seconds, String file, String crash) throws Exception {
     if (!anyOn() && !anyKept()) {
-      return "error: the flight recorder is off: rec on [CHANNEL...], or launch with --rec all";
+      return Answers.failed("error: the flight recorder is off: rec on [CHANNEL...], or launch with --rec all");
     }
     long to = System.currentTimeMillis();
     long from = to - Math.max(1, seconds) * 1000;
@@ -1419,7 +1426,7 @@ final class FlightRecorder {
     if (file != null) {
       out = Storage.absolute(file);
       synchronized (SAVES) {
-        if (writing.contains(out)) return "error: " + out + " is being saved already";
+        if (writing.contains(out)) return Answers.failed("error: " + out + " is being saved already");
         writing.add(out);
       }
     } else {

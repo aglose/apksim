@@ -128,11 +128,11 @@ final class ProfileRecorder {
    * soon. {@code profile counts FILE}: every method that ran, with its runs in the start and in all.
    */
   static String command(String[] a) {
-    if (!MethodCounts.ON) return "error: profile: off (launch with --record-profile FILE)";
+    if (!MethodCounts.ON) return Answers.failed("error: profile: off (launch with --record-profile FILE)");
     try {
       return run(a);
     } catch (IOException e) {
-      return "error: profile: " + e;
+      return Answers.failed("error: profile: " + e);
     }
   }
 
@@ -151,7 +151,7 @@ final class ProfileRecorder {
         return "ok";
       }
       case "counts" -> {
-        if (a.length < 3) return "usage: profile counts FILE";
+        if (a.length < 3) return Answers.failed("usage: profile counts FILE");
         Path out = Storage.absolute(a[2]);
         StringBuilder b = new StringBuilder("# runs in the start\truns in all\tmethod\n");
         Rules r = new Rules();
@@ -162,7 +162,7 @@ final class ProfileRecorder {
         return "ok " + r.methods.size() + " methods in " + out;
       }
       default -> {
-        return "usage: profile [save|startup|counts FILE]";
+        return Answers.failed("usage: profile [save|startup|counts FILE]");
       }
     }
   }

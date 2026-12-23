@@ -92,7 +92,7 @@ final class TouchMode {
    */
   static String command(String[] a) {
     if (a.length > 1) {
-      if (!a[1].equals("on") && !a[1].equals("off")) return "error: usage: touchmode [on|off]";
+      if (!a[1].equals("on") && !a[1].equals("off")) return Answers.failed("error: usage: touchmode [on|off]");
       force(a[1].equals("on"));
     }
     StringBuilder b = new StringBuilder("touch mode " + (get() ? "on" : "off"));

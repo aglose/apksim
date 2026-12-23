@@ -54,12 +54,28 @@ final class ControlCheck {
     expect("log: the reply to an unknown key repeats a name, not a character", CommandLog.unknownKey("NO_SUCH_KEY").equals("unknown key: NO_SUCH_KEY")
         && CommandLog.unknownKey("!").startsWith("unknown key: ") && !CommandLog.unknownKey("!").contains("!")
         && !CommandLog.unknownKey("\u00df").contains("\u00df"));
+    expect("log: what a checked command types is hidden too", logged("checked type hunter2").equals("checked type (7 characters)"));
     expect("log: other commands are as sent", logged("tap 1 2").equals("tap 1 2") && logged("autofill off").equals("autofill off")
         && logged("system peers").equals("system peers") && logged("key").equals("key"));
   }
 
+  private static void answers() {
+    String no = Answers.failed("no window");
+    expect("answers: a marked answer failed, with its text as it was", Answers.isFailed(no) && no.equals("no window"));
+    expect("answers: the same text from an app has not failed", !Answers.isFailed("no window") && !Answers.isFailed(null));
+    String inner = Answers.failed("not recording");
+    expect("answers: a command that answers something else than one it ran has not failed", !Answers.isFailed("rotated: " + inner));
+    expect("answers: a later failure takes the mark", Answers.isFailed(Answers.failed("no activity")) && !Answers.isFailed(inner));
+    WriteLease lease = new WriteLease();
+    WriteLease.Client reader = new WriteLease.Client();
+    lease.admit(new WriteLease.Client(), new String[] {"claim"}, 0);
+    expect("answers: a write lease's refusal has failed", Answers.isFailed(lease.admit(reader, new String[] {"tap"}, 1)));
+    expect("answers: its state has not", !Answers.isFailed(lease.admit(reader, new String[] {"claim", "status"}, 1)));
+  }
+
   public static void main(String[] args) throws Exception {
     log();
+    answers();
     expect("an HTTP request line is recognised", Control.looksLikeHttp("POST / HTTP/1.1") && Control.looksLikeHttp("GET /x?y HTTP/1.0"));
     expect("any method, any case, leading space", Control.looksLikeHttp("PROPFIND / HTTP/1.1") && Control.looksLikeHttp(" post /x HTTP/1.1")
         && Control.looksLikeHttp("PRI * HTTP/2.0"));
