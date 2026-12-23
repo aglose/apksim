@@ -126,18 +126,17 @@ void crash_note_engine_install(void) {
   if (!scratch(drawn_path, sizeof drawn_path, "first-frame")) drawn_path[0] = 0;
 }
 
-// Only async-signal-safe calls. Not to stderr once a Go library has its pipe there: nobody may read that in time.
-// The text is EngineHint.java's; droidsim runs on macOS arm64 and Linux x86_64.
+// Only async-signal-safe calls. The text is EngineHint.java's; droidsim runs on macOS arm64 and Linux x86_64.
 void crash_note_engine(void) {
   int n = atomic_load(&gles_length);
   if (n) {
-    (void)!write(bionic_log_fd(), gles_line, (size_t)n);
+    (void)!write(2, gles_line, (size_t)n);
     return;
   }
 #if defined(__APPLE__) || defined(__x86_64__)
   static const char hint[] = "[apksim] another engine may run this app: apksim --engine droidsim APP.apk (Google's Android "
       "CLI, which you install; docs/droidsim-engine.md)\n";
-  if (called[0] && drawn_path[0] && access(drawn_path, F_OK)) (void)!write(bionic_log_fd(), hint, sizeof hint - 1);
+  if (called[0] && drawn_path[0] && access(drawn_path, F_OK)) (void)!write(2, hint, sizeof hint - 1);
 #endif
 }
 

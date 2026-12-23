@@ -144,7 +144,7 @@ static Thread *new_thread(uint64_t mask) {
   static unsigned made;
   Thread *t = calloc(1, sizeof *t);
   if (!t) {
-    fprintf(stderr, "[apksim] no memory for a thread's signal mask\n");
+    dprintf(bionic_log_fd(), "[apksim] no memory for a thread's signal mask\n");
     abort();
   }
   t->mask = mask, t->serial = ++made;

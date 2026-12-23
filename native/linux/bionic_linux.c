@@ -70,7 +70,7 @@ static void *s_system_property_find(const char *n) { return NULL; }
 // No property is found, so a caller has no prop_info to read: the readers take the NULL it should not pass them.
 static void s_system_property_read_callback(const void *pi, void (*cb)(void *, const char *, const char *, unsigned), void *cookie) {}
 static int s_api_level(void) { return 37; }
-static void s_set_abort_message(const char *m) { fprintf(stderr, "F/libc: %s\n", m); }
+static void s_set_abort_message(const char *m) { dprintf(bionic_log_fd(), "F/libc: %s\n", m); }
 static void s_noop(void) {}
 static int s_zero(void) { return 0; }
 
@@ -99,14 +99,14 @@ static int s_log_buf_print(int buf, int prio, const char *tag, const char *f, ..
   return r;
 }
 static void s_log_assert(const char *cond, const char *tag, const char *f, ...) {
-  fprintf(stderr, "F/%s: assertion failed: %s ", tag ? tag : "", cond ? cond : "");
+  dprintf(bionic_log_fd(), "F/%s: assertion failed: %s ", tag ? tag : "", cond ? cond : "");
   if (f) {
     va_list v;
     va_start(v, f);
-    vfprintf(stderr, f, v);
+    vdprintf(bionic_log_fd(), f, v);
     va_end(v);
   }
-  fputc('\n', stderr);
+  dprintf(bionic_log_fd(), "\n");
   abort();
 }
 
@@ -263,7 +263,7 @@ static size_t s_fwrite(const void *p, size_t a, size_t b, FILE *f) { return fwri
 // FORTIFY's fwrite (React Native's glog writes through it): bionic aborts when the write would read past the buffer.
 static size_t s_fwrite_chk(const void *p, size_t a, size_t b, FILE *f, size_t buf_size) {
   if (b && a > buf_size / b) {
-    fprintf(stderr, "[apksim] __fwrite_chk: %zu * %zu bytes read past a %zu-byte buffer\n", a, b, buf_size);
+    dprintf(bionic_log_fd(), "[apksim] __fwrite_chk: %zu * %zu bytes read past a %zu-byte buffer\n", a, b, buf_size);
     abort();
   }
   return s_fwrite(p, a, b, f);
@@ -272,7 +272,7 @@ static size_t s_fwrite_chk(const void *p, size_t a, size_t b, FILE *f, size_t bu
 // arguments in another order, so finding them by name would be wrong), assert, h_errno and libandroid's ATrace
 // (issue 829). Like bionic, a call that would go past the compiler's buffer size aborts.
 static void fortify_fatal(const char *fn, size_t n, size_t c) {
-  fprintf(stderr, "F/libc: FORTIFY: %s: prevented %zu-byte access past a %zu-byte buffer\n", fn, n, c);
+  dprintf(bionic_log_fd(), "F/libc: FORTIFY: %s: prevented %zu-byte access past a %zu-byte buffer\n", fn, n, c);
   abort();
 }
 static void *s_memchr_chk(const void *s, int ch, size_t n, size_t c) {
@@ -327,7 +327,7 @@ static int s_ppoll64_chk(struct pollfd *fds, nfds_t n, const struct timespec *t,
   return ppoll(fds, n, t, mask);
 }
 static void s_assert2(const char *file, int line, const char *fn, const char *msg) {
-  fprintf(stderr, "F/libc: %s:%d: %s: assertion \"%s\" failed\n", file, line, fn, msg);
+  dprintf(bionic_log_fd(), "F/libc: %s:%d: %s: assertion \"%s\" failed\n", file, line, fn, msg);
   abort();
 }
 static int *s_get_h_errno(void) { return __h_errno_location(); }

@@ -1106,6 +1106,9 @@ class NativeLoaderTest {
 
   @Test fun loggingGoesOnWithGosPipeOverStderrOnX86() = assertEquals("ok", GoFixture.check("output"))
 
+  // Before, an assertion or a FORTIFY check that ended the process said why into Go's pipe.
+  @Test fun lastWordsAreNotLeftInGosPipeOnX86() = assertEquals("ok", GoFixture.check("lastWords"))
+
   // Reanimated imports Android's _Unwind_Resume. Before, it was a stub that returned, into code that is not there. Not
   // on arm64 yet. The last exception is let go by the next on its thread.
   @Test fun exceptionsPassThroughALibraryWithoutAnUnwinder() {

@@ -1652,7 +1652,7 @@ typedef struct { Module *module; uint64_t offset; } TlsIndex;
 void *elf_tls_get_addr(TlsIndex *i) { return tls_block(i->module) + i->offset; }
 // TLSDESC (-mtls-dialect=gnu2) is not used by the NDK on x86_64; fail loudly if it ever is.
 void tlsdesc_resolver(void) {
-  fprintf(stderr, "[apksim] TLSDESC relocations are not supported on x86_64\n");
+  dprintf(bionic_log_fd(), "[apksim] TLSDESC relocations are not supported on x86_64\n");
   abort();
 }
 #else
