@@ -12,8 +12,8 @@ instance quits with no crash.
 
     native-gl-check.py [APP.apk] [--port N] [--require]
 
-An Apple Silicon Mac with a GLES library (ANGLE: the Android SDK's emulator, work/runtime/gles or APKSIM_GLES_DIR) only:
-anywhere else native code has no EGL, the screen says so, and this prints "skipped" and exits 0 (1 with --require).
+An Apple Silicon Mac with a GLES library (ANGLE: the Android SDK's emulator, work/runtime/gles or APKSIM_GLES_DIR) or the
+Linux image (Mesa): anywhere else native code has no EGL, the screen says so, and this prints "skipped" and exits 0 (1 with --require).
 NativeEglTest checks the same functions in a test run. Standard library only."""
 import argparse, os, re, socket, struct, subprocess, sys, tempfile, time, zlib
 from pathlib import Path
@@ -178,7 +178,7 @@ def main():
         command("open apksim://nativegl")
         label = wait_for(lambda: command("nodes"), lambda s: "native: frames" in s or "native: failed" in s)
         if "native: frames" not in label and "[apksim] native EGL: " not in log.read_text():
-            print(f"skipped: native code has no EGL on this machine (no GLES library found, or not an Apple Silicon Mac): {label}")
+            print(f"skipped: native code has no EGL on this machine (no GLES library found): {label}")
             return 1 if a.require or fails else 0
         check("native: frames" in label, f"the render thread started ({label})")
         wait_for(frames, lambda n: n >= 30)

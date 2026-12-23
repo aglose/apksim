@@ -12,7 +12,8 @@ together what three witnesses say: the app's own "fixture ROUTE KEY=VALUE" lines
 (the semantics tree Flutter's AccessibilityBridge publishes). Every route's first check is its band, a strip in the
 route's own colour across the top, so "ran" and "drew" fail apart. Taps go where the app says a widget is ("fixture
 spot NAME=X,Y"), so a missing accessibility tree fails only the cases about it. An app that dies fails the case it
-died in and is launched again for the next. Exit 0 when every case passes, 1 otherwise."""
+died in and is launched again for the next. In the Linux image Mesa draws on the CPU: there the two cases that judge
+frame times say what they measured as "skip", as does the one that needs a JDK. Exit 0 when no case fails, 1 otherwise."""
 import argparse, json, os, re, shutil, signal, socket, ssl, struct, subprocess, sys, tempfile, threading, time, zipfile, zlib
 from array import array
 from collections import Counter
@@ -42,6 +43,13 @@ BANDS["home"] = int(re.search(r"homeBand = Color\(0xFF([0-9A-F]{6})\)", SOURCE).
 
 class Failed(Exception):
     pass
+
+
+class Skipped(Exception):
+    """What this machine cannot say anything about."""
+
+
+MAC = sys.platform == "darwin"  # else the Linux image: no GPU, no JDK
 
 
 class Picture:
@@ -357,7 +365,7 @@ def pace():
     best = [min(range(i, i + 3), key=p90.__getitem__) for i in (0, 3)]
     line = f"animation: {said[best[0]]}; scrolling: {said[best[1]]}"
     if max(p90[i] for i in best) > 9000:
-        raise Failed(line)
+        raise Failed(line) if MAC else Skipped(line)
     if not all(s.endswith("display 120Hz") for s in said):
         raise Failed("the display's rate is not the one frames come at: " + line)
     return line
@@ -371,7 +379,8 @@ def smooth_start():
     took = app.transitions or [0]
     line = f"{len(slow)} frames over 100 ms since the launch; page transitions took {min(took)} to {max(took)} ms (450 by their clock)"
     if slow:
-        raise Failed(line + "; the worst: " + ", ".join(f"frame {n} build {b} raster {r}" for n, b, r in sorted(slow, key=lambda s: -max(s[1:]))[:4]))
+        line += "; the worst: " + ", ".join(f"frame {n} build {b} raster {r}" for n, b, r in sorted(slow, key=lambda s: -max(s[1:]))[:4])
+        raise Failed(line) if MAC else Skipped(line)
     return line
 
 
@@ -566,6 +575,8 @@ def text_replayed():
 @case
 def text_pasted():
     """Cmd+V in the window: text with letters no key types, and Tabs in it, arrives in order (scripts/jdi/Paste.java stands in for the window)."""
+    if not shutil.which("javac"):
+        raise Skipped("Paste.java needs a JDK")
     debug = args.port + 1
     app.start("--debug", str(debug))
     app.open("text", "text_pasted")
@@ -1019,7 +1030,16 @@ def texture_mode():
 
 @case
 def shader_cache():
-    """ANGLE's shaders are compiled once (native/glcache.m): a launch after one that drew the same finds them all."""
+    """Shaders are compiled once: a launch after one that drew the same finds them all (ANGLE's: native/glcache.m), and on
+    Linux Mesa's own cache is with apksim's (the launcher's MESA_SHADER_CACHE_DIR), where an image's volume keeps it."""
+    if not MAC:
+        kept = Path(os.environ.get("APKSIM_HOME") or Path(args.launcher).resolve().parent / "work") / "cache/shaders"
+        files = lambda: {f for f in kept.rglob("*") if f.is_file()}  # noqa: E731
+        app.start(); time.sleep(3); first = files()
+        app.start(); time.sleep(3); again = files() - first
+        if len(first) < 10 or again:
+            raise Failed(f"{len(first)} files in {kept}, and a second launch added {len(again)}")
+        return f"{len(first)} files in {kept}, none added by a second launch"
     line = r"\[apksim\] GL shaders: (\d+) from the cache.*"
     app.start(); app.wait(line, 20, "the count of a launch's shaders")
     time.sleep(1.5)  # what it compiled is written within a second
@@ -1056,7 +1076,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     for old in (*out.glob("launch-*.log"), *out.glob("picture-*.png")):
         old.unlink()
-    failed, never = [], 0
+    failed, skipped, never = [], [], 0
     names = [n for n in CASES if (not only or n in only) and n not in skip]
     for name in names:
         try:
@@ -1065,6 +1085,9 @@ def main():
                 time.sleep(1)
             print(f"ok    {name}: {CASES[name]()}", flush=True)
             never = 0
+        except Skipped as e:
+            skipped.append(name)
+            print(f"skip  {name}: {e}", flush=True)
         except Exception as e:  # noqa: BLE001 (one case's surprise is that case's failure)
             failed.append(name)
             print(f"FAIL  {name}: {e if isinstance(e, Failed) else repr(e)}", flush=True)
@@ -1082,7 +1105,7 @@ def main():
                 except Failed as gone:
                     print(f"      then: {gone}", flush=True)
     app.quit()
-    print(f"{len(names) - len(failed)} of {len(names)} cases passed" + (f"; failed: {', '.join(failed)}" if failed else "") + f" (logs and pictures in {out})")
+    print(f"{len(names) - len(failed) - len(skipped)} of {len(names)} cases passed" + "".join(f"; {what}: {', '.join(l)}" for what, l in (("skipped", skipped), ("failed", failed)) if l) + f" (logs and pictures in {out})")
     return 1 if failed else 0
 
 

@@ -114,9 +114,7 @@
    "sha256": "1e740b6a964032f67bd8235f98a3f12d229f3427d23e2486d6a0ede6dd3dba7c"
   },
   "localsend": {
-   "detail": "java.lang.RuntimeException: java.util.concurrent.ExecutionException: C2.a: Could not find 'libflutter.so'. Looked for: [armeabi-v7a], but only found: [arm64-v8a]. at A3.f.a(r8-map-id-3f2adc2b04caa742f",
-   "kind": "native",
-   "result": "fail",
+   "result": "ok",
    "sha256": "82ec3568fba2aa5295b9aae8b76f701d7a4703d86b9f8bad749472038fbaeab3"
   },
   "loop": {
@@ -180,9 +178,7 @@
    "sha256": "aea035d36c59cb7c88ad88a42f507054125cd18b97b06e5ce0b4b82ecf771824"
   },
   "sossoldi": {
-   "detail": "java.lang.RuntimeException: java.util.concurrent.ExecutionException: C0.b: Could not find 'libflutter.so'. Looked for: [armeabi-v7a], but only found: [arm64-v8a]. at a1.d.f(SourceFile)",
-   "kind": "native",
-   "result": "fail",
+   "result": "ok",
    "sha256": "0f840076fbfc0054c1878629e328348470d3d3cf68a6b4e3ca884097ea29d37f"
   },
   "sudoku": {
@@ -198,15 +194,11 @@
    "sha256": "b1fdd750713b4efc4a37c903518f3c88389b8ab5a64065a213e67b2a726fc2b2"
   },
   "trudido": {
-   "detail": "java.lang.RuntimeException: java.util.concurrent.ExecutionException: c7.o0: Could not find 'libflutter.so'. Looked for: [armeabi-v7a], but only found: [arm64-v8a]. at p8.e.a(r8-map-id-1a4f04bbc1d72850",
-   "kind": "native",
-   "result": "fail",
+   "result": "ok",
    "sha256": "80a173a967653849ed4679d61fdabb7af067d8ecc02c8050160323a06c2286a6"
   },
   "tu-expense": {
-   "detail": "java.lang.RuntimeException: java.util.concurrent.ExecutionException: lg: Could not find 'libflutter.so'. Looked for: [armeabi-v7a], but only found: [arm64-v8a]. at mp0.c(r8-map-id-e310d9e5facc103f2ef0",
-   "kind": "native",
-   "result": "fail",
+   "result": "ok",
    "sha256": "6de353e16783f405c77741f7665f3f0376e01dba4d7180c7cc9efc7e1bc7e70b"
   },
   "tuner": {
