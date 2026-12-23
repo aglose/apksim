@@ -6,7 +6,7 @@ the system without Activity.requestPermissions, where apksim looked for requests
 the app waited for ever. On a running test app (scripts/ci-smoke.sh starts one) this opens apksim://permissions
 (PermissionsActivity) and checks what `permission` says is waiting and what each asker hears: a denied and an allowed
 request, two at once (one after the other, in order), and requests a `recreate`, a `process-death` and a `restart`
-interrupt: the first two reach the new instance, the last are gone. It ends on the app's start screen, permissions reset.
+interrupt: the first two reach the new instance, the last are gone; and one a `permission reset` meets is asked again. It ends on the app's start screen, permissions reset.
 
 Usage: permission-request-check.py PORT
 """
@@ -80,6 +80,16 @@ for command, instance in ("recreate", 2), ("process-death", 3):
     waiting("then the activity's", "RECORD_AUDIO")
     say("permission allow")
     heard(f"the new activity hears after {command}", "activity", f"RECORD_AUDIO granted (request 8, instance {instance})")
+
+say("permission reset")
+ask("Ask from both")
+waiting("asked before a reset", "CAMERA")
+say("permission reset")
+waiting("a reset asks the one waiting again", "CAMERA")
+say("permission allow")
+waiting("then the one behind it", "RECORD_AUDIO")
+say("permission allow")
+waiting("and no more", "none")
 
 say("permission reset")
 ask("Ask from both")
