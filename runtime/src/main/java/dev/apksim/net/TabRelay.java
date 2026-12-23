@@ -99,13 +99,15 @@ public final class TabRelay {
       out.println("error: the tab relay is off (--tab-relay)");
       return;
     }
-    out.println("ok relaywatch");
     PrintWriter old;
-    synchronized (TabRelay.class) {
-      old = sender;
-      sender = out;
-      linked = true;
-      TabRelay.class.notifyAll();
+    synchronized (out) {  // fetch sends under it: the answer goes first, and whoever has read it finds the link there
+      synchronized (TabRelay.class) {
+        old = sender;
+        sender = out;
+        linked = true;
+        TabRelay.class.notifyAll();
+      }
+      out.println("ok relaywatch");
     }
     if (old != null) failAll(old, 502, "the tab was replaced by another");
     try {
@@ -175,7 +177,7 @@ public final class TabRelay {
     if (!METHODS.contains(method)) return text(405, "the tab relay carries " + String.join(", ", new java.util.TreeSet<>(METHODS)));
     if (body.length > MAX_BODY) return text(413, "the tab relay carries bodies up to " + MAX_BODY / 1024 + " KB");
     PrintWriter out = sender;
-    if (out == null && !linked) {  // a request from Application.onCreate can come before the agent has attached
+    if (out == null) {  // a request from Application.onCreate can come before the agent has attached
       synchronized (TabRelay.class) {
         try {
           while (sender == null && !linked && System.currentTimeMillis() < linkDeadline) TabRelay.class.wait(100);
