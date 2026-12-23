@@ -16,6 +16,7 @@
 #   5. Fresh unpaired launch: count=0 and INBOX empty (no leaked peers or messages).
 #   6. The same clients under --instrument.
 #   7. Data between a phone instance and a watch under --instrument, in two watch runs (PairedTest).
+#   8. Two connections with one node id: the second is turned away and its lines are dropped.
 # Sections 1, 2 and 6 also cover a client called from Application.onCreate.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -292,6 +293,10 @@ for t in dataItemsGoBothWays again; do
   grep -qE '^OK \(1 test\)' "$TMP/paired-$t.log" || { cat "$TMP/paired-$t.log" "$TMP/paired-phone.log"; exit 1; }
   echo "OK: $t"
 done
+
+echo "=== 8. A second node with an id that is taken changes nothing of the first's ==="
+python3 "$ROOT/scripts/wearable-duplicate-node.py" "$SOCK_P"
+grep -q 'ignoring duplicate node id: watch-1' "$TMP/paired-phone.log"
 stop_all
 
 echo "wearable-pilot-check: ALL PASSED"

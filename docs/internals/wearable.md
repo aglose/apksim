@@ -8,7 +8,10 @@ Agent reference notes, moved out of AGENTS.md so they are read only when needed.
 services' parcels without its classes. Transaction codes and field numbers are the client library's, the same in 18.2.0 and 20.0.1.
 
 Two instances are paired with `-Dapksim.experimental.wearablePeer=listen:PATH` and `connect:PATH`, a Unix socket with one
-line per change. A line names its target node, and the listening instance passes on those for others.
+line per change. A line names its target node, and the listening instance passes on those for others. The nodes' ids are
+`phone-1` (listening), `watch-1` (connecting) and `local-1` (alone); a second watch needs its own, with
+`-Dapksim.experimental.wearableNodeId=watch-2`. The listening instance turns away an id that is taken (its log says "ignoring
+duplicate node id") and drops that connection's lines, so it cannot change the first one's items.
 
 Limits and status codes are Play services' own, measured on Wear OS 5.1 and 6.0 emulators with the released client, unless
 marked as a guess here.
@@ -27,7 +30,8 @@ marked as a guess here.
 - **Reconnecting:** a node that connects sends its items and the list of them (`OWN`), so a peer drops those deleted meanwhile.
 - **Not done:** items live in memory, so a restarted app starts without them (a device keeps them); under `--instrument` a run's
   tests share them. An asset's bytes are kept until the process ends. A peer's item deleted here while that peer was away comes
-  back when it returns. `setUrgent` changes nothing: everything is sent at once.
+  back when it returns. `setUrgent` changes nothing: everything is sent at once. A device connects only apps of the same package
+  name and signing certificate; here the paired instances share data and messages whatever apps they run.
 
 ## Checks
 `scripts/wearable-pilot-check.sh` (by hand, about a minute). `WearableInstrumentTest` is the client in one app with no peer.

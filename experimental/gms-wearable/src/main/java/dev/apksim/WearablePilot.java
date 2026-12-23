@@ -464,6 +464,7 @@ public final class WearablePilot {
         return true;
       }
       case "BYE" -> {
+        if (relay) return false;  // the listening instance's to say
         String id = parts[1];
         connectedPeers.remove(id);
         nodeWriters.remove(id);
@@ -472,6 +473,8 @@ public final class WearablePilot {
       case "MSG", "PUT", "DEL", "OWN" -> {
         // KIND <targetNode> <sourceNode> <fields>...
         if (parts.length < 4) return false;
+        // A connection speaks for its own node only: one turned away for its id would else change that node's items.
+        if (relay && !parts[2].equals(clientNodeIds.get(sender))) return false;
         String targetNode = parts[1];
         if (targetNode.equals(nodeId)) {
           try {
