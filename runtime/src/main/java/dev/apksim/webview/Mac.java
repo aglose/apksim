@@ -365,10 +365,14 @@ public final class Mac {
   /**
    * base null: `data` is the address. data null: the page there is, from its server again. EV_PLACE with `token` follows if it was a
    * move in the page there. `form`: what is sent to the address is what the page posted, by the decision on that; 0: nothing.
+   * `item`: one of WebKit's list to go to, by the number EV_COMMITTED and EV_PLACE gave it; `data` is loaded where it is there no more.
    * `anew`: the app takes the page there for gone, so this is no move in it.
    */
   static native void nativeLoad(long id, long token, byte[] data, String mime, String base, String userAgent, String script, boolean javaScript, boolean dark,
-      long form, boolean anew);
+      long form, long item, boolean anew);
+
+  /** WebKit's list is the page there is alone. */
+  static native void nativeClearHistory(long id);
 
   /** EV_STOPPED with `token` follows. */
   static native void nativeStop(long id, long token, boolean say);

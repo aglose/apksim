@@ -311,6 +311,22 @@ there is no page. A tap and a key do give a page that right, and the clipboard i
 - `evaluateJavascript` gives JSON as Chromium does (`undefined` is `null`; numbers in their shortest form). `loadData` decodes
   percent escapes and base64, and takes a charset in the MIME type.
 
+## Back and forward
+`PageHistory` is the list (`canGoBack`, `goBack`, `copyBackForwardList`, `clearHistory`, `saveState`...). WebKit's own is not enough: it has no item for
+`loadDataWithBaseURL`'s texts, which leaves it at the page before, nor for a load that failed, whose error page has an entry on a device.
+- **An entry knows WebKit's item** by a number webview.m gives each (`numberOf`). `EV_COMMITTED` and `EV_PLACE` say which one WebKit is at, and whether the
+  one said before has gone (`item`). `PageHistory.arrived` places the page by that: a known item is the page's own `history.back()` or something put in
+  its own place (`location.replace`, `replaceState` keep the item); a new one comes after the current entry and ends what was ahead of it.
+- **Going there** (`SimWebView.go`): to the item, while WebKit has it; else the text or the address is loaded again. It is a load of the app's like any
+  other, so it is queued, stopped and replaced like one, and `target` is the entry it will take. Until it is there `goBack` counts from the target,
+  as in Chromium: two at once go back two.
+- **The app hears** of a load without `shouldOverrideUrlLoading`, but for a redirect. Over a `pushState` it is only `doUpdateVisitedHistory`, over a `#place`
+  `onPageFinished` too (WebKit's type 3, and for the latter a type 0 after it, which `itemPlace` drops).
+- **An answer to a form** is `net::ERR_CACHE_MISS`, a POST, as on a device for one that may not be cached; `reload()` then asks `onFormResubmission`. WebKit would post
+  it again by itself, for the page's own `history.back()` as well: `policy` refuses that.
+- WebKit's page cache is off (`_setUsesPageCache:`): a page gone back to starts anew, at the place it was scrolled to, as in a device's WebView.
+- `saveState` writes addresses, titles and texts, not what forms had sent. `restoreState` loads the current entry. 50 entries at most, Chromium's number.
+
 ## Cookies
 An app has one set of cookies: what it gives `CookieManager` is in its pages' requests, and a sign-in on a page is there for `getCookie`.
 - **Before the first web page** they are `ShadowSimCookieManager`'s list, so an app that only sets cookies starts no WebKit. `Mac.open` gives that list to
@@ -338,7 +354,9 @@ An app has one set of cookies: what it gives `CookieManager` is in its pages' re
 - `isReload` is false for a page that reloads itself (`location.reload()`).
 - `file:`, `content:`, `file:///android_asset/`, `postUrl`, headers given to `loadUrl`, `shouldInterceptRequest`: known gap
   `webview-network`, for the last at the first page that opens the web in a client that has such a method. `X-Requested-With` is not sent.
-- No back list (`canGoBack` is false, `goBack` does nothing): `webview-history`, once there is a page to go back to.
+- Back and forward: an answer to a form is never shown from a cache, and a page's own `history.back()` to one does nothing. A page's `history.back()` goes by
+  WebKit's list, so it passes over texts and failed pages; `history.length` counts none of them either. Entries a page made without a touch are not
+  skipped, as Chromium may do. Moves within a text are not entries. None of it was compared with a device.
 - A `Secure` cookie of `http://localhost` is there for `getCookie`, as in Chromium, but WebKit sends it to `https:` only.
 - `setAcceptThirdPartyCookies` does nothing: WebKit keeps cookies of others from a page, as Android does by default, and can be told otherwise only for all
   pages at once. A cookie that does not say `SameSite` goes along from other sites; Chromium takes it for `Lax` in an app that targets Android 12.

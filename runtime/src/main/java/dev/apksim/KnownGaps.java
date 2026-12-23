@@ -34,7 +34,6 @@ public final class KnownGaps {
   private static final Map<String, String> USES = Map.of(
       "webview", "WebView pages do not load: the view stays blank and WebViewClient hears nothing",
       "webview-network", "WebView has no files, postUrl, headers of loadUrl or shouldInterceptRequest yet: a file or a post is an onReceivedError, the others are not sent and not called",
-      "webview-history", "WebView has no going back yet: canGoBack is false",
       "webview-input", "WebView pages have no date, time, colour or file picker, no pinch zoom and no text selection by touch yet",
       "webview-dialogs", "WebView pages have no alert, confirm or prompt yet: each is answered as dismissed",
       "telephony-sms", "SMS are not sent: there is no radio, and no sent or delivered intent follows",

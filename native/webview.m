@@ -33,7 +33,7 @@
 enum {                 // the same numbers in Mac.java
   EV_STATE = 1,        // progress | title
   EV_STARTED = 2,      // of: | url
-  EV_COMMITTED = 3,    // 1: a load of the app's | url
+  EV_COMMITTED = 3,    // 1: a load of the app's, 0, `item` | url
   EV_FINISHED = 4,     // content width, height (CSS px) | url, title
   EV_ERROR = 5,        // code, of:, 1: before its page was there | url, domain, description
   EV_POLICY = 6,       // decision, GOES_ flags | url, method: answered by nativeDecide
@@ -51,8 +51,8 @@ enum {                 // the same numbers in Mac.java
   EV_SAME = 18,         // the count EV_INPUT gave, when the picture taken since is the one there was
   EV_TAKE_FOCUS = 19,   // 1: backwards
   EV_STILL = 20,        // no new picture for a second
-  EV_PLACE = 21,        // nativeLoad's token, whose load was a move to a #place in the page | url. Token -1: the page went itself;
-                        // 0: to a #place, else its history says so
+  EV_PLACE = 21,        // nativeLoad's token, whose load was a move in the page, 0: to a #place, `item` | url. Token -1: the page went itself;
+                        // 0: to a #place, else its history says so (3: also what goes back or forward in the page)
   EV_RESOURCE = 22,     // | url: a request is sent for it
   EV_HTTP_ERROR = 23,   // status, 1: the page itself | url, method, MIME type, encoding, then each header's name and value
   EV_FAILED_PART = 24,  // code | url, method, domain: something in the page did not load
@@ -696,6 +696,9 @@ typedef void (^Answer)(NSString *answer);
   long long loadToken;             // Java's, to know which it was
   NSString *address;
   BOOL fromText, thereFromText;    // it is loadDataWithBaseURL's; and so is the page there
+  BOOL toItem;                     // it goes to an item of WebKit's list
+  NSString *itemPlace;             // which was a move to here in the page: the #place WebKit may name after it is the same one
+  long long toldItem;              // the last `item` Java has
   NSMutableDictionary<NSNumber *, NSURLRequest *> *forms;  // what the page last posted, by Java's decision on it
   WKUserScript *place;             // adds its #place, which it was asked for without (nativeLoad)
   NSArray *unsaid;                 // a page that came although the load had been given up: address, `of:`, whether of the app's
@@ -762,6 +765,9 @@ typedef void (^Answer)(NSString *answer);
   [cfg.userContentController addContentRuleList:ruleList];
   rules = ruleList;
   cfg.preferences.javaScriptCanOpenWindowsAutomatically = YES;  // SimWebView.policy says whether they do
+  // A page left is gone, as on a device: not kept to go on where it was.
+  SEL keeps = NSSelectorFromString(@"_setUsesPageCache:");
+  if ([cfg.preferences respondsToSelector:keeps]) ((void (*)(id, SEL, BOOL))objc_msgSend)(cfg.preferences, keeps, NO);
   cfg.preferences.tabFocusesLinks = YES;  // Tab stops at links and buttons, as Chromium's does
   [cfg.userContentController addScriptMessageHandler:self contentWorld:WKContentWorld.defaultClientWorld name:@"apksim"];
   // Only an author's own ::-webkit-scrollbar is drawn: the Mac's scroll bars take room when a mouse is plugged in, Android's none.
@@ -905,6 +911,34 @@ typedef void (^Answer)(NSString *answer);
 - (NSURL *)there {
   SEL s = NSSelectorFromString(@"_committedURL");
   return [web respondsToSelector:s] ? ((NSURL * (*)(id, SEL))objc_msgSend)(web, s) : web.backForwardList.currentItem.URL;
+}
+
+// The number Java has for an item of WebKit's list. location.replace() and replaceState() keep the item, with another address.
+static long long numberOf(WKBackForwardListItem *item) {
+  static char key;
+  static long long numbers;
+  if (!item) return 0;
+  NSNumber *n = objc_getAssociatedObject(item, &key);
+  if (!n) objc_setAssociatedObject(item, &key, n = @(++numbers), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  return n.longLongValue;
+}
+
+- (WKBackForwardListItem *)itemOf:(long long)number {
+  WKBackForwardList *list = web.backForwardList;
+  if (!number) return nil;
+  if (numberOf(list.currentItem) == number) return list.currentItem;
+  for (NSArray<WKBackForwardListItem *> *side in @[list.backList, list.forwardList])
+    for (WKBackForwardListItem *i in side) if (numberOf(i) == number) return i;
+  return nil;
+}
+
+// Where in WebKit's list the page there is, for Java's (PageHistory): twice the item's number, and one more if the item Java
+// was last told of has gone from it. 0 for a text, which WebKit gives none.
+- (long long)item {
+  if (thereFromText) return 0;
+  BOOL gone = toldItem && ![self itemOf:toldItem];
+  toldItem = numberOf(web.backForwardList.currentItem);
+  return toldItem << 1 | gone;
 }
 
 static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
@@ -1091,7 +1125,7 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
     v->newest = nil;  // what WebKit still says of the load is of no load the app waits for
     if (say && v->unsaid) {
       emit(EV_STARTED, v->ident, [v->unsaid[1] longLongValue], token, 0, @[v->unsaid[0]]);
-      emit(EV_COMMITTED, v->ident, [v->unsaid[2] boolValue], 0, 0, @[v->unsaid[0]]);
+      emit(EV_COMMITTED, v->ident, [v->unsaid[2] boolValue], 0, v.item, @[v->unsaid[0]]);
     }
     v->unsaid = nil;
     emit(EV_STOPPED, v->ident, token, 0, 0, @[urlString(v.there)]);
@@ -1247,23 +1281,28 @@ static NSString *methodOf(id load) {
   NSString *at = ofApp && place ? address : urlString(w.URL);
   long long which = [self of:navigation];
   if (navigation == coming || !coming) [self settled];
-  if (!old) emit(EV_COMMITTED, ident, ofApp, 0, 0, @[at]);
-  unsaid = old ? @[at, @(which), @(ofApp)] : nil;
   thereFromText = ofApp && fromText;
+  itemPlace = nil;
+  if (!old) emit(EV_COMMITTED, ident, ofApp, 0, self.item, @[at]);
+  unsaid = old ? @[at, @(which), @(ofApp)] : nil;
 }
 
 // WebKit says nothing else of a load of the app's that was a move to a #place in the page. Type 0: that, and not the page's history.
 // The page may move by itself while a load is on its way, the app's too.
 - (void)_webView:(WKWebView *)w navigation:(WKNavigation *)navigation didSameDocumentNavigation:(NSInteger)type {
   NSString *at = urlString(self.there);
-  if (type != 0 || !appLoad || !starting || begun || !coming || coming != newest || ![at isEqualToString:address]) {
-    if (!thereFromText && !unsaid && ofTheWeb(self.there)) emit(EV_PLACE, ident, -1, type, 0, @[at]);
+  BOOL named = type == 0 && [at isEqualToString:itemPlace];
+  itemPlace = nil;
+  if (named) return;
+  if (type != (toItem ? 3 : 0) || !appLoad || !starting || begun || !coming || coming != newest || ![at isEqualToString:address]) {
+    if (!thereFromText && !unsaid && ofTheWeb(self.there)) emit(EV_PLACE, ident, -1, type, self.item, @[at]);
     return;
   }
   BOOL last = !held;
   [self settled];
   if (!last) return;
-  emit(EV_PLACE, ident, loadToken, 0, 0, @[address]);
+  if (toItem) itemPlace = address;
+  emit(EV_PLACE, ident, loadToken, type, self.item, @[address]);
   forceFrame = YES;
   [self changed];
 }
@@ -1880,9 +1919,9 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeTransparent(JNIEnv *env
 
 // A document from memory. `script`: the @JavascriptInterface objects, defined in every frame before the page's own
 // scripts. Without a base the data is an address, else a document at that one; no data: the page there again. `token`: for EV_PLACE.
-// `form`: what the page posted there is sent (Java's decision on it). `anew`: to the app the page there has gone, so nothing is a move in it.
+// `item`: goes to that one of WebKit's list, if it is there still. `form`: what the page posted there is sent (Java's decision on it). `anew`: to the app the page there has gone, so nothing is a move in it.
 JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeLoad(JNIEnv *env, jclass c, jlong ident, jlong token, jbyteArray jdata, jstring jmime, jstring jbase,
-                                                               jstring juserAgent, jstring jscript, jboolean javaScript, jboolean dark, jlong form, jboolean anew) {
+                                                               jstring juserAgent, jstring jscript, jboolean javaScript, jboolean dark, jlong form, jlong item, jboolean anew) {
   NSMutableData *data = jdata ? [NSMutableData dataWithLength:(*env)->GetArrayLength(env, jdata)] : nil;
   if (data) (*env)->GetByteArrayRegion(env, jdata, 0, (jsize)data.length, data.mutableBytes);
   NSString *mime = str(env, jmime), *base = str(env, jbase), *userAgent = str(env, juserAgent), *script = str(env, jscript);
@@ -1891,7 +1930,9 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeLoad(JNIEnv *env, jclas
     [v applyAgent:userAgent dark:dark];
     NSURLRequest *posted = data && form ? v->forms[@(form)] : nil;
     BOOL web = data.length > 4 && !base && strncasecmp(data.bytes, "http", 4) == 0;
-    NSURL *url = !data ? v.there : posted ? posted.URL : base ? [NSURL URLWithString:base]
+    WKBackForwardListItem *to = [v itemOf:item];
+    v->toItem = to != nil;
+    NSURL *url = to ? to.URL : !data ? v.there : posted ? posted.URL : base ? [NSURL URLWithString:base]
         : web ? webAddress([[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding], NULL)
         : CFBridgingRelease(CFURLCreateAbsoluteURLWithBytes(NULL, data.bytes, (CFIndex)data.length, kCFStringEncodingUTF8, NULL, true));
     if (base && !url) url = [NSURL URLWithString:@"about:blank"];
@@ -1902,7 +1943,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeLoad(JNIEnv *env, jclas
     // which was then not loaded. Where either is a text it is a new page: loaded without its #place, which a script adds.
     v->place = nil;
     v->unsaid = nil;
-    if ([v->address containsString:@"#"] && (base || v->thereFromText || anew) && [withoutFragment(url) isEqualToString:withoutFragment(v.there)]) {
+    if (!to && [v->address containsString:@"#"] && (base || v->thereFromText || anew) && [withoutFragment(url) isEqualToString:withoutFragment(v.there)]) {
       NSMutableString *add = [NSMutableString stringWithString:@"try{history.replaceState(null,'',"];
       appendJson(add, [v->address substringFromIndex:[v->address rangeOfString:@"#"].location]);
       [add appendString:@")}catch(e){}"];
@@ -1919,6 +1960,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeLoad(JNIEnv *env, jclas
     if (script) [ucc addUserScript:[[WKUserScript alloc] initWithSource:script injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:NO]];
     WKNavigation *navigation = nil;
     if (data && !base && barred(url)) [v failed:barredError(url) of:0 at:nil before:YES];  // told to load it, WebKit connects before it asks
+    else if (to) navigation = [v->web goToBackForwardListItem:to];
     else if (!data) navigation = [v->web reload];
     else if (base) navigation = [v->web loadData:data MIMEType:mime characterEncodingName:@"utf-8" baseURL:url];
     else if (url && (posted || !form)) navigation = [v->web loadRequest:posted ?: [NSURLRequest requestWithURL:url]];
@@ -1944,6 +1986,13 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeLoad(JNIEnv *env, jclas
       v->drops = 0;
       load(v);
     }];
+  });
+}
+
+JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeClearHistory(JNIEnv *env, jclass c, jlong ident) {
+  with(ident, ^(SimWebView *v) {
+    SEL clear = NSSelectorFromString(@"_clear");  // private; without it the page's own history.back() finds what was there
+    if ([v->web.backForwardList respondsToSelector:clear]) ((void (*)(id, SEL))objc_msgSend)(v->web.backForwardList, clear);
   });
 }
 

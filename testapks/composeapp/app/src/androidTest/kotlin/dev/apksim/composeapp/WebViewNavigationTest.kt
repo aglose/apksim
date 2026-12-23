@@ -248,6 +248,42 @@ class WebViewNavigationTest {
     waitFor("the next") { heard.contains("finished $TWO") }
   }
 
+  // ---------------------------------------------------------------- back and forward (more in WebViewNetworkTest)
+
+  @Test fun backWithoutANetwork() {
+    val web = web()
+    fun titles() = onMain { web.copyBackForwardList().let { l -> (0 until l.size).joinToString { l.getItemAtIndex(it).title } + " ${l.currentIndex}" } }
+    fun end(of: String, move: () -> Unit) {
+      heard.clear()
+      onMain(move)
+      waitFor("the end of $of") { heard.contains("finished $of") }
+      quiet(100)
+    }
+    end("about:blank") { web.loadUrl("about:blank") }  // before there is a page
+    load(web, "<title>a</title>1")
+    load(web, "<title>b</title>2")
+    val data = "data:text/html,<title>c</title>3".let { it to it.replace("<", "%3C").replace(">", "%3E") }
+    end(data.second) { web.loadUrl(data.first) }
+    end("myapp://no") { web.loadUrl("myapp://no") }
+    assertEquals("about:blank, a, b, c, myapp://no 4", titles())
+    end(data.second) { web.goBack() }
+    assertEquals("3", text(web))
+    end(BASE) { web.goBack(); web.goBack() }
+    assertEquals("1", text(web))
+    assertEquals("about:blank, a, b, c, myapp://no 1", titles())
+    end("about:blank") { web.goBack() }
+    assertEquals(false, onMain { web.canGoBack() })
+    end(data.second) { web.goBackOrForward(3) }
+    end("myapp://no") { web.goForward() }
+    assertTrue("$heard", heard.contains("error myapp://no net::ERR_UNKNOWN_URL_SCHEME main"))
+    assertEquals("about:blank, a, b, c, myapp://no 4", titles())
+    for (i in 1..60) load(web, "<title>$i</title>")
+    assertEquals("as many as a device keeps", 50, onMain { web.copyBackForwardList().size })
+    onMain { web.clearHistory() }
+    assertEquals("60 0", titles())
+    assertEquals(emptyList<String>(), wrong)
+  }
+
   // ---------------------------------------------------------------- from within the question
 
   /** Whatever the app answers after it: the navigation ends, and what the app loads comes. */
@@ -262,8 +298,9 @@ class WebViewNavigationTest {
       Triple("an address that cannot be", { it.loadUrl("myapp://no") }, listOf("started myapp://no", "error myapp://no net::ERR_UNKNOWN_URL_SCHEME main", "finished myapp://no")),
       Triple("stopLoading", { it.stopLoading() }, emptyList()),
       Triple("stopLoading and a script", { it.stopLoading(); it.loadUrl("javascript:kept = 6") }, emptyList()),
-      Triple("goBack", { it.goBack(); it.stopLoading() }, emptyList()))
+      Triple("goBack", { it.goBack() }, listOf("started $BASE", "visited about:blank", "visible $BASE", "title Before", "finished $BASE")))
     for (to in listOf(TWO, "myapp://callback")) for (answer in listOf(true, false)) for ((what, load, hears) in loads) {
+      load(web, "<title>Before</title>")
       load(web, start)
       heard.clear()
       override = { view, _ -> load(view); answer }
