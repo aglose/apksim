@@ -482,6 +482,11 @@ def deep_links(serial):
             alone()
             out = adb(serial, "shell", command(f"apksim-qa://{link}"), check=False)
             stack = adb(serial, "shell", "apksim", "stack").strip()
+            # `open` answers "opening in ...": the start is posted, and a busy machine may run it after the next command.
+            deadline = time.monotonic() + 5
+            while way == "open" and way in reached and not stack.startswith(f"{second}=resumed") and time.monotonic() < deadline:
+                time.sleep(0.05)
+                stack = adb(serial, "shell", "apksim", "stack").strip()
             if way in reached:
                 if opened not in out or not stack.startswith(f"{second}=resumed"):
                     fail(f"{way} of apksim-qa://{link} did not open it: {out[:300]!r}, stack {stack[:200]!r}")
