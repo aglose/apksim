@@ -23,6 +23,9 @@ run() {  # NAME CLASSES [instrument.py options] -- [apksim options]
   echo "== $name"
   python3 "$ROOT/scripts/instrument.py" "$APP" "$TEST" --xml "$OUT/$name.xml" -e class "$classes" "$@" || fail=1
 }
+echo "== tmpfile and thread signal masks"
+clang -O2 "$ROOT/scripts/native-tmpfile-check.c" -o "$OUT/tmpfile-check"
+APKSIM_TMPFILE_DIR="$OUT" DYLD_INSERT_LIBRARIES="$ROOT/work/runtime/libdevicepaths.dylib" "$OUT/tmpfile-check" || fail=1
 echo "== stubs and the census"
 python3 "$ROOT/scripts/native-stubs-check.py" > "$OUT/stubs.txt" || { grep -v '^ok: ' "$OUT/stubs.txt" || true; fail=1; }
 run default "$LOADER,dev.apksim.composeapp.NativeBitmapTest,dev.apksim.composeapp.DexLoadingTest,dev.apksim.composeapp.ProcFilesTest,dev.apksim.composeapp.CaFolderTest,dev.apksim.composeapp.InotifyTest"

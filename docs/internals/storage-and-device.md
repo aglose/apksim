@@ -75,6 +75,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `/files`), before and after. `apksim://slot`'s "paths:" and "fileops:" lines (mkdir, write, rename, list, copy,
   canonical and real paths, the parent and `..`, a SQLite database, delete in external storage), `scripts/slot-check.sh`
   (also with `APKSIM_DEVICE_PATHS=0`).
+- On a Mac the same library makes `tmpfile()` streams in the instance's scratch folder (the launcher passes
+  `java.io.tmpdir` as `APKSIM_TMPFILE_DIR`). Darwin's `tmpfile` blocks signals and restores the calling thread's mask
+  across all threads. Overlapping calls, as when two database queries allocate `CursorWindow`s, can leave the JVM
+  unable to handle a safepoint fault. `dp_tmpfile` unlinks a private file before returning the stream and leaves
+  signals alone. `APKSIM_DEVICE_PATHS=0` skips this too. `scripts/native-tmpfile-check.c` gives two threads different
+  masks so one call suffices to catch a process-wide restore.
 - The system's fonts, the same library (`DevicePaths.fonts`): `/system/fonts` and `/system/etc/fonts.xml` are the runtime's `fonts` folder, for reading (EROFS to a change), from the
   first native library an app loads (`ElfLoader`), so an app without one is as before. Skia's font manager in a Flutter engine reads the list and
   each file by path, and drew no text without them. Not done: other names under `/system`, but for `/system/bin/app_process64` ("/proc" below). `libcfixture.c` `deviceFiles`.

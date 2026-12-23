@@ -1434,6 +1434,30 @@ static int dp_copyfile(const char *p, const char *q, copyfile_state_t st, copyfi
   return copyfile(map(p, b1), map(q, b2), st, f);
 }
 INTERPOSE(dp_copyfile, copyfile)
+// Darwin's tmpfile blocks signals around file creation with sigprocmask, which on macOS changes every thread's
+// mask. Two overlapping calls (e.g. CursorWindow allocations) can leave even SIGBUS blocked on JVM threads and
+// hang the VM at a safepoint. Make the same anonymous stream without touching signal masks.
+static FILE *dp_tmpfile(void) {
+  const char *dir = getenv("APKSIM_TMPFILE_DIR");
+  if (!dir || !*dir) dir = getenv("TMPDIR");
+  if (!dir || !*dir) dir = "/tmp";
+  char path[PATH_MAX];
+  if (!join(path, dir, strlen(dir), "/apksim-tmp.XXXXXX")) {
+    errno = ENAMETOOLONG;
+    return NULL;
+  }
+  int fd = mkostemp(path, O_CLOEXEC);
+  if (fd < 0) return NULL;
+  if (unlink(path) == 0) {
+    FILE *file = fdopen(fd, "w+");
+    if (file) return file;
+  }
+  int saved = errno;
+  close(fd);
+  errno = saved;
+  return NULL;
+}
+INTERPOSE(dp_tmpfile, tmpfile)
 static int dp_mkstemp(char *t) {
   char b[PATH_MAX];
   if (proc_refuses(t)) return -1;
