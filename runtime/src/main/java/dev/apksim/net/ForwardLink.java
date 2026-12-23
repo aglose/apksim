@@ -50,13 +50,15 @@ public final class ForwardLink {
       out.println("error: forward link is off (--forward-link)");
       return;
     }
-    out.println("ok fwdwatch");
     PrintWriter old;
-    synchronized (ForwardLink.class) {
-      old = sender;
-      sender = out;
-      linked = true;
-      ForwardLink.class.notifyAll();
+    synchronized (out) {  // fetch sends under it: the answer goes first, and whoever has read it finds the link there
+      synchronized (ForwardLink.class) {
+        old = sender;
+        sender = out;
+        linked = true;
+        ForwardLink.class.notifyAll();
+      }
+      out.println("ok fwdwatch");
     }
     if (old != null) failAll(old, "the agent's link was replaced by another");
     try {
