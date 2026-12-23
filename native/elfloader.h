@@ -117,6 +117,11 @@ void *common_lookup(const char *name);
 void bionic_set_errno(int host);       // errno, and the copy Android code reads (macOS)
 int bionic_keeps_output(int oldfd, int newfd);  // dup2 over 1 or 2, which are apksim's here
 void *wchar_lookup(const char *name);  // bionic_wchar.c
+void *signals_lookup(const char *name);  // bionic_signals.c, as are these: for pthread_create, whose thread has its maker's mask
+void *signals_new_thread(void);          // its state; holds a lock until
+void signals_made(void *state, pthread_t id, int failed);
+void signals_begin(void *state);         // on the thread
+int signal_syscall(long n, long a, long b, long c, long d, long *answer);  // 1: one of its system calls; minus the host's errno
 locale_t bionic_locale(void);          // Android's: Unicode characters, all else as in "C"
 void *libc_lookup(const char *name);   // bionic_libc.c
 extern char bionic_sF[];               // bionic's __sF, and the host's FILE for a place in it
@@ -206,3 +211,7 @@ void *alooper_lookup(const char *name);
 // atrace.c: libandroid's ATrace_*, through dev.apksim.NativeTrace -> PerfettoTracer.
 void atrace_init(void *env);
 void *atrace_lookup(const char *name);
+// sharedmem.c: libandroid's ASharedMemory_*, and what mmap asks of a descriptor: minus the errno (the host's) it fails
+// with, else what the map may ever do (PROT_*).
+void *sharedmem_lookup(const char *name);
+int sharedmem_limit(int fd, size_t length, int prot);

@@ -10,7 +10,7 @@ RUN for i in 1 2 3 4 5 6; do \
       rm -rf /var/lib/apt/lists/* && \
       apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true update && \
       apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true install -y --no-install-recommends \
-        gcc libc6-dev unzip zip libopenh264-dev libvpx-dev libopus-dev \
+        gcc libc6-dev unzip zip libopenh264-dev libvpx-dev libopus-dev libexpat1-dev \
         curl ca-certificates xz-utils make $([ "$(uname -m)" = x86_64 ] && echo nasm) \
         $([ "$ENABLE_X264" = 1 ] && echo libx264-dev) && break; \
       [ "$i" -lt 6 ] || exit 1; \
@@ -49,7 +49,7 @@ COPY native native
 # Natives: the ELF loader and bionic shim (the window, Metal and VideoToolbox parts are macOS-only).
 RUN mkdir -p /opt/apksim/work/runtime/icu && \
     gcc -O2 -shared -fPIC -D_GNU_SOURCE -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
-      -o /opt/apksim/work/runtime/libelfloader.so native/elfloader.c native/linux/bionic_linux.c native/bionic_common.c native/bionic_libc.c native/bionic_wchar.c native/linux/jnibridge_linux.c native/jnigraphics.c native/assets.c native/alooper.c native/atrace.c native/crashnotes.c native/rawsyscalls.c -ldl -lm -lpthread && \
+      -o /opt/apksim/work/runtime/libelfloader.so native/elfloader.c native/linux/bionic_linux.c native/bionic_common.c native/bionic_signals.c native/bionic_libc.c native/bionic_wchar.c native/linux/jnibridge_linux.c native/jnigraphics.c native/assets.c native/alooper.c native/atrace.c native/sharedmem.c native/crashnotes.c native/rawsyscalls.c -ldl -lm -lpthread && \
     # A thread's slot for libraries that use the thread pointer themselves (Go's), opened by libelfloader.so on arm64.
     gcc -O2 -Wall -shared -fPIC -o /opt/apksim/work/runtime/librawslot.so native/linux/rawslot.c && \
     # Unused heap pages given back while idle (HeapTrim.java).
@@ -57,6 +57,9 @@ RUN mkdir -p /opt/apksim/work/runtime/icu && \
       -o /opt/apksim/work/runtime/libheaptrim.so native/heaptrim.c -ldl && \
     gcc -O2 -Wall -shared -fPIC -D_GNU_SOURCE -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -fno-delete-null-pointer-checks -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
       -o /opt/apksim/work/runtime/libdevicepaths.so native/devicepaths.c -ldl && \
+    # android.util.Xml.parse with a SAX handler (NativeExpat.java): Android's ExpatParser over the distribution's Expat (libexpat1 below).
+    gcc -O2 -Wall -shared -fPIC -Wl,-z,defs -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
+      -o /opt/apksim/work/runtime/libexpatparser.so native/expatparser.c -lexpat && \
     # apksim serve's H.264 stream: OpenH264 (and opt-in libx264 when ENABLE_X264=1), opened at run time.
     # -O3: its BGRA->I420 loops are written for the vectorizer (checked below).
     if [ "$ENABLE_X264" = 1 ]; then \
@@ -202,8 +205,9 @@ LABEL org.opencontainers.image.source=https://github.com/aglose/apksim \
 # GLES for test runs that render offscreen (dev.apksim.gl): Mesa's software EGL and GLES, on EGL's surfaceless platform
 # (no display server), where pbuffers work. Python for scripts/instrument.py (a whole suite in one container),
 # snapshot.py (screenshot tests, docs/snapshots.md), drive.py and journey.py (docs/replay.md). OpenH264 for `apksim serve`'s H.264 stream,
-# libvpx for its VP9 stream, libopus for its sound as Opus. What `apksim maestro` needs (grpcio, adb, the
-# Maestro CLI) is left to an image built on this one (docs/linux-docker.md "Maestro in Docker").
+# libvpx for its VP9 stream, libopus for its sound as Opus. Expat for Android's SAX parser (libexpatparser.so). What
+# `apksim maestro` needs (grpcio, adb, the Maestro CLI) is left to an image built on this one (docs/linux-docker.md
+# "Maestro in Docker").
 # tini: `apksim serve` as PID 1 runs under it, which reaps the instances its warm standby becomes (issue 561).
 # Retry apt-get across transient Ubuntu mirror syncs (404 / Packages.gz size mismatch).
 # APT_CACHE_WEEK (ISO week, passed by docker-build.sh) busts this layer weekly so cached builds do not ship stale packages.
@@ -213,7 +217,7 @@ RUN : "apt-cache-week=$APT_CACHE_WEEK" && \
       rm -rf /var/lib/apt/lists/* && \
       apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true update && \
       apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true install -y --no-install-recommends \
-        libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri python3 libopenh264-7 libvpx9 libopus0 tini $([ "$ENABLE_X264" = 1 ] && echo libx264-164) && break; \
+        libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri python3 libopenh264-7 libvpx9 libopus0 libexpat1 tini $([ "$ENABLE_X264" = 1 ] && echo libx264-164) && break; \
       [ "$i" -lt 6 ] || exit 1; \
       sleep 5; \
     done && \

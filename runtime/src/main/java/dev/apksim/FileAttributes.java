@@ -4,16 +4,12 @@ import android.os.Process;
 import android.os.UserHandle;
 import android.system.ErrnoException;
 import android.system.OsConstants;
-import android.system.StructStat;
 import java.io.FileDescriptor;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
-import java.nio.file.NoSuchFileException;
-import java.nio.file.NotDirectoryException;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.UserDefinedFileAttributeView;
@@ -54,21 +50,18 @@ final class FileAttributes {
   private static final Set<String> SYSTEM =
       Set.of("system", "system_ext", "vendor", "product", "odm", "apex", "proc", "sys", "dev", "etc", "bin");
 
-  /** Robolectric's answer for a file, whose owner is always 0, with the app's ids where {@link #requireOwnIds} takes them. */
-  static StructStat owned(StructStat s, String path) {
-    if (path == null) return s;
-    Path p = Path.of(path).normalize();
-    return !systems(p) && Files.exists(p, LinkOption.NOFOLLOW_LINKS) ? owned(s) : s;
+  /** The owner stat tells of, uid and gid: the app, whose ids {@link #requireOwnIds} takes, or root for the system's files. */
+  static int owner(Path path) {
+    return systems(path.normalize()) ? 0 : Process.myUid();
   }
 
   /** The same for an open descriptor: what has no path (a pipe, a socket, a deleted file) is the app's, which made it. */
-  static StructStat owned(StructStat s, FileDescriptor fd) {
+  static int owner(FileDescriptor fd) {
     try {
-      if (systems(Path.of(RemoteFds.pathOf(fd)))) return s;
+      return owner(Path.of(RemoteFds.pathOf(fd)));
     } catch (IOException | ReflectiveOperationException e) {
-      // no path
+      return Process.myUid();  // no path
     }
-    return owned(s);
   }
 
   private static boolean systems(Path p) {
@@ -76,12 +69,6 @@ final class FileAttributes {
     if (p.startsWith("/private/etc")) return true;  // a Mac's /etc, as a descriptor names it
     if (p.startsWith("/proc") && p.getNameCount() > 1 && p.getName(1).toString().matches("self|\\d+")) return false;  // the process's own
     return p.getNameCount() == 0 || SYSTEM.contains(p.getName(0).toString());
-  }
-
-  private static StructStat owned(StructStat s) {
-    int uid = Process.myUid();
-    return new StructStat(s.st_dev, s.st_ino, s.st_mode, s.st_nlink, uid, uid, s.st_rdev, s.st_size, s.st_atim, s.st_mtim,
-        s.st_ctim, s.st_blksize, s.st_blocks);
   }
 
   /** What the names of apksim's own attributes begin with, after "user.". */
@@ -200,11 +187,8 @@ final class FileAttributes {
     return OsConstants.ENOENT;
   }
 
-  /** The JDK tells these apart by class and the rest by a message. */
   private static ErrnoException failed(String call, IOException e, int otherwise) {
-    int errno = e instanceof NoSuchFileException ? OsConstants.ENOENT
-        : e instanceof AccessDeniedException ? OsConstants.EACCES
-        : e instanceof NotDirectoryException ? OsConstants.ENOTDIR : otherwise;
-    return new ErrnoException(call, errno, e);
+    ErrnoException x = Errnos.of(call, e);
+    return x.errno == OsConstants.EIO ? new ErrnoException(call, otherwise, e) : x;
   }
 }

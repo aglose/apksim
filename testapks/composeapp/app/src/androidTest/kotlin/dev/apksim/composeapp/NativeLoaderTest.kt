@@ -1,6 +1,10 @@
 package dev.apksim.composeapp
 
 import android.graphics.SurfaceTexture
+import android.os.ParcelFileDescriptor
+import android.os.SharedMemory
+import android.system.ErrnoException
+import android.system.OsConstants
 import android.view.Surface
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -632,6 +636,101 @@ class NativeLoaderTest {
 
   // nftw's struct stat (macOS) and FTW_ numbers (glibc).
   @Test fun nftwAndFtwWalkAsAndroids() = assertEquals("ok", libc("walk"))
+
+  // android/sharedmem.h (issue 1173): made, mapped twice, protected and closed in native code.
+  @Test fun sharedMemoryIsAndroids() = assertEquals("ok", libc("sharedMemory"))
+
+  // The same region in Java and in native code, whichever takes its protection away.
+  @Test fun sharedMemoryGoesBetweenJavaAndNativeCode() {
+    val (read, write) = OsConstants.PROT_READ to OsConstants.PROT_WRITE
+    SharedMemory.create("java", 5000).use { memory ->
+      val before = memory.mapReadWrite()
+      before.put(0, 7)
+      val fd = LoaderFixture.sharedFromJava(memory)
+      assertTrue("dupFromJava is $fd", fd >= 0 && fd != LoaderFixture.sharedFromJava(memory).also { FdFixture.close(it) })
+      assertEquals(5000, LoaderFixture.sharedSize(fd))
+      assertEquals("the byte Java wrote", 7, LoaderFixture.sharedByte(fd, 8))
+      assertEquals("the byte native code wrote", 8.toByte(), before[0])
+      assertTrue(memory.setProtect(read))
+      assertEquals("a native map to write", -OsConstants.EPERM, LoaderFixture.sharedByte(fd, 9))
+      before.put(0, 10)
+      assertEquals(10, LoaderFixture.sharedByte(fd, 0))
+      assertEquals(OsConstants.EINVAL, LoaderFixture.sharedProtect(fd, read or write))
+      FdFixture.close(fd)
+      SharedMemory.unmap(before)
+    }
+    val memory = SharedMemory.create("native", 1)
+    val fd = LoaderFixture.sharedFromJava(memory)
+    assertEquals(0, LoaderFixture.sharedProtect(fd, read))
+    val refused = assertThrows(ErrnoException::class.java) { memory.mapReadWrite() }
+    assertEquals(OsConstants.EPERM, refused.errno)
+    assertFalse("protection given back", memory.setProtect(read or write))
+    assertEquals(0.toByte(), memory.mapReadOnly()[0])
+    memory.close()
+    assertEquals("a duplicate outlives the memory", 1, LoaderFixture.sharedSize(fd))
+    FdFixture.close(fd)
+    assertEquals("a closed SharedMemory", -1, LoaderFixture.sharedFromJava(memory))
+    assertEquals("null", -1, LoaderFixture.sharedFromJava(null))
+    ParcelFileDescriptor.createPipe().forEach {
+      assertEquals("another class with a getFd", -1, LoaderFixture.sharedFromJava(it))
+      it.close()
+    }
+  }
+
+  // A region native code made has no name on the disk, only descriptors (issues 1171 and 1173).
+  @Test fun aNativeRegionIsASharedMemory() {
+    val fd = LoaderFixture.sharedCreate(5000)
+    assertEquals(0, LoaderFixture.sharedByte(fd, 7))
+    SharedMemory.fromFileDescriptor(ParcelFileDescriptor.adoptFd(fd)).use { memory ->
+      assertEquals(5000, memory.size)
+      val map = memory.mapReadWrite()
+      assertEquals(7.toByte(), map[0])
+      SharedMemory.unmap(map)
+      assertTrue(memory.setProtect(OsConstants.PROT_READ))
+      assertEquals(OsConstants.EPERM, assertThrows(ErrnoException::class.java) { memory.mapReadWrite() }.errno)
+      val copy = LoaderFixture.sharedFromJava(memory)
+      assertEquals("a native map to write", -OsConstants.EPERM, LoaderFixture.sharedByte(copy, 9))
+      FdFixture.close(copy)
+    }
+  }
+
+  // Signal masks, and signals a thread blocks, sends to itself and takes (issue 1174): the shim's own, not the host's.
+  // Before, a blocked signal ended the process.
+  @Test fun signalMasksAreKeptByThread() = assertEquals("ok", libc("signalMasks"))
+
+  @Test fun aBlockedSignalWaitsUntilItIsTaken() = assertEquals("ok", libc("signalQueue"))
+
+  @Test fun signalfdReadsBlockedSignals() = assertEquals("ok", libc("signalfd"))
+
+  // On a device the process's other threads block none of these, and one of them would take the signal.
+  @Test fun aSignalToTheProcessWaitsForItsSender() {
+    assumeTrue(System.getProperties().stringPropertyNames().any { it.startsWith("apksim.") })
+    assertEquals("ok", libc("processSignals"))
+  }
+
+  // A thread whose library has blocked everything still runs Java: the JVM's own signals (a null pointer is a SIGSEGV
+  // it catches, a thread is asked for its stack) are not what the library blocked.
+  @Test fun javaRunsOnAThreadThatBlocksEverySignal() {
+    assertEquals("ok", libc("blockAll"))
+    try {
+      val nothing: java.util.concurrent.atomic.AtomicReference<Collection<String>?> = java.util.concurrent.atomic.AtomicReference(null)
+      repeat(20_000) {
+        try {
+          java.util.ArrayList(nothing.get())
+          throw AssertionError("a list of null")
+        } catch (e: NullPointerException) {
+          // expected
+        }
+      }
+      Runtime.getRuntime().gc()
+      val me = Thread.currentThread()
+      var stack: Array<StackTraceElement>? = null
+      Thread { stack = me.stackTrace }.apply { start(); join() }
+      assertTrue("no stack of this thread", stack!!.any { it.methodName == "javaRunsOnAThreadThatBlocksEverySignal" })
+    } finally {
+      assertEquals("ok", libc("unblockAll"))
+    }
+  }
 
   // Overloaded natives bound by their long JNI names, one naming a nested class (LoaderFixture$Callback, spelled
   // _00024 in the symbol): the binder compared against an unescaped '$' and left it unbound (issue 813).

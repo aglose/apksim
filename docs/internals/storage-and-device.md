@@ -115,8 +115,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     0.4 ms for the first listing of 5 files, then 0.1; 0.8 ms for the first of 24 threads, then 0.1. A path relative to the folder's descriptor (`readlinkat(dirfd, "7")`) sees them as they were at the last listing.
   - The library knows the app's folders from just before its first code (`DevicePaths.foldersAreMade`): Robolectric's temp folder, which holds the data folder, and `java.io.tmpdir`. Its APKs
     are named only once the Application is attached; until then reading the link of one by its number is EACCES.
-  - `Os.readlink` answered null for any path (no shadow): it reads links now (`LocalSockets.ShadowSimLinux`). `Os.stat` and `Os.lstat` in `/proc` say what native code's do; elsewhere they are
-    Robolectric's, from `java.io.File`, but for the owner (robolectric-overrides.md): a link looks like what it leads to, and a missing file throws nothing. `Os.fstat` of a descriptor has no real mode or size. That is not `/proc`'s fault but the same calls' for any file, and native code's `stat` and `fstat` are right there; not changed with issue 1095.
+  - `Os.readlink` answered null for any path (no shadow): it reads links now (`LocalSockets.ShadowSimLinux`). `Os.stat`, `Os.lstat` and `Os.fstat` say what
+    native code's do, there and elsewhere (`OsFiles`, robolectric-overrides.md; until issue 1170 only in `/proc`).
   - On Linux the kernel's `stat`, `status` and `comm`, with the app's name, uid and start put in, and only for the JDK's opens: native code and the
     JVM (`ProcessHandle` uses `fopen`) go on reading the kernel's.
   - Field 22 of `stat`, the start, is in ticks of 1/100 s (`Os.sysconf(_SC_CLK_TCK)`, which answered -1, as the page size and the processor
@@ -215,7 +215,7 @@ it; both also pass on an API 37 emulator (but for the shadow-only tests, skipped
 - `ShadowSimStatFs`: the host's disk, with the JDK's own calls, so a full Mac is a full device. A path of a device that the host lacks (`/data`,
   `/system`...) has the figures of the app's data folder; another that does not exist throws IllegalArgumentException, as `statvfs` failing does on a
   device (Robolectric: zeros). `getBlockCount()` and the other int getters stop at `Integer.MAX_VALUE` (8 TB). A beamed app sees a 128 GB device, half of
-  it free, always: a web site's APK must not learn the size of the visitor's disk nor follow its free space (only in part: `java.io.File`'s getTotalSpace and getFreeSpace, and native `statvfs`, still show the host's).
+  it free, always: a web site's APK must not learn the size of the visitor's disk nor follow its free space (`Os.statvfs` and `Os.fstatvfs` say the same; only in part: `java.io.File`'s getTotalSpace and getFreeSpace, and native `statvfs`, still show the host's).
   Not done: `StorageStatsManager`.
 - `ShadowSimActivityManager`: `getMemoryInfo` is a phone sold with 8 GB (7,600 MB in total, about 4,600 less this process' Java heap available, threshold
   216 MB, never `lowMemory`), on every `--device`, not the host's memory: an app on a 64 GB Mac would size its caches for it. The

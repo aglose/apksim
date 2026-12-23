@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/ptrace.h>
 #include <sys/select.h>
 #include <sys/socket.h>
@@ -248,6 +249,12 @@ static void s_fd_clr_chk(int fd, fd_set *s, size_t c) { FD_CLR(fd, s); }
 static int s_fd_isset_chk(int fd, const fd_set *s, size_t c) { return FD_ISSET(fd, s); }
 static void *s_memcpy_chk(void *d, const void *s, size_t n, size_t c) { return memcpy(d, s, n); }
 static long s_gettid(void) { return syscall(SYS_gettid); }
+// The kernel's, but for signals and masks (../bionic_signals.c). A library's own system calls do not come here.
+static long s_syscall(long n, long a, long b, long c, long d, long e, long f) {
+  long r;
+  if (signal_syscall(n, a, b, c, d, &r)) return r < 0 ? -1 : r;
+  return syscall(n, a, b, c, d, e, f);
+}
 
 static size_t s_fwrite(const void *p, size_t a, size_t b, FILE *f) { return fwrite(p, a, b, bionic_file(f)); }
 // FORTIFY's fwrite (React Native's glog writes through it): bionic aborts when the write would read past the buffer.
@@ -371,10 +378,32 @@ static int s_no_terminal(int fd) {
   return -1;
 }
 
+// The kernel's, but for what a region of shared memory still allows (../sharedmem.c). A map to read of one that may no
+// longer be written is made from a descriptor open for reading only, so that mprotect cannot give it back: EACCES. The
+// kernel does not refuse it for a private map, nor PROT_EXEC for any.
+static void *s_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off) {
+  int may = flags & MAP_ANONYMOUS || fd < 0 ? PROT_WRITE : sharedmem_limit(fd, len, prot);
+  if (may < 0) {
+    errno = -may;
+    return MAP_FAILED;
+  }
+  int reader = -1;
+  if (!(may & PROT_WRITE)) {
+    char path[32];
+    snprintf(path, sizeof path, "/proc/self/fd/%d", fd);
+    reader = open(path, O_RDONLY | O_CLOEXEC);
+  }
+  void *p = mmap(addr, len, prot, flags, reader < 0 ? fd : reader, off);
+  int e = errno;
+  if (reader >= 0) close(reader);
+  errno = e;
+  return p;
+}
+
 // setjmp: bionic's jmp_buf is 88 bytes on x86_64 and 256 on arm64, while glibc's setjmp and sigsetjmp also save the
 // signal mask after the registers, 200 and 312 bytes in all: past the end of Android's buffer (libpng keeps one in its
 // png_struct). glibc's _setjmp saves the registers only (68 and 180 bytes), and the mask is the JVM's anyway: the
-// sigprocmask above never changes it. glibc has no `sigsetjmp` symbol (a macro there), so that one was missing too.
+// sigprocmask (../bionic_signals.c) never changes it. glibc has no `sigsetjmp` symbol (a macro there), so that one was missing too.
 // These must be glibc's own entry points, not wrappers: setjmp returns twice into its caller's frame.
 
 // ---------------------------------------------------------------- pthread
@@ -459,7 +488,6 @@ static int s_getattr_np(pthread_t t, void *a) {
   atomic_store(&shell_of(a)->host, h);
   return 0;
 }
-static int s_pthread_create(pthread_t *t, void *a, void *(*fn)(void *), void *arg) { return pthread_create(t, host_attr(a), fn, arg); }
 #define ATTR1(name, T) static int s_attr_##name(void *a, T v) { return pthread_attr_##name(host_attr(a), v); }
 #define ATTR2(name, T, U) static int s_attr_##name(void *a, T v, U w) { return pthread_attr_##name(host_attr(a), v, w); }
 ATTR1(setdetachstate, int) ATTR1(getdetachstate, int *) ATTR1(setstacksize, size_t) ATTR1(getstacksize, size_t *)
@@ -486,6 +514,30 @@ static int s_mutex_trylock(void *m) { return pthread_mutex_trylock(host_mutex(m)
 static int s_mutex_timedlock(void *m, const struct timespec *t) { return pthread_mutex_timedlock(host_mutex(m), t); }
 static int s_mutex_clocklock(void *m, clockid_t c, const struct timespec *t) { return pthread_mutex_clocklock(host_mutex(m), c, t); }
 #endif
+
+// A thread has its maker's signal mask (../bionic_signals.c).
+typedef struct { void *(*fn)(void *); void *arg, *signals; } ThreadStart;
+static void *thread_start(void *p) {
+  ThreadStart s = *(ThreadStart *)p;
+  free(p);
+  signals_begin(s.signals);
+  return s.fn(s.arg);
+}
+static int s_pthread_create(pthread_t *t, void *a, void *(*fn)(void *), void *arg) {
+#ifdef __aarch64__
+  const pthread_attr_t *h = host_attr(a);
+#else
+  const pthread_attr_t *h = a;
+#endif
+  ThreadStart *s = malloc(sizeof *s);
+  if (!s) return EAGAIN;
+  void *signals = signals_new_thread();
+  *s = (ThreadStart){fn, arg, signals};
+  int r = pthread_create(t, h, thread_start, s);
+  signals_made(signals, r ? 0 : *t, r);
+  if (r) free(s);
+  return r;
+}
 
 // pthread_cond_t is 48 bytes on both, but bionic's is only int-aligned while glibc uses 64-bit atomics on its
 // sequence counters: one at an address that is 4 mod 8 (after an int in a struct) faults with SIGBUS on arm64, and on
@@ -635,7 +687,7 @@ static const Entry table[] = {
     E("pthread_mutex_lock", s_mutex_lock), E("pthread_mutex_trylock", s_mutex_trylock),
     E("pthread_mutex_timedlock", s_mutex_timedlock), E("pthread_mutex_clocklock", s_mutex_clocklock),
 #endif
-    E("__errno", s_errno), E("dup2", s_dup2), E("dup3", s_dup3),
+    E("__errno", s_errno), E("mmap", s_mmap), E("mmap64", s_mmap), E("dup2", s_dup2), E("dup3", s_dup3),
     E("pthread_cond_init", s_cond_init), E("pthread_cond_destroy", s_cond_destroy), E("pthread_cond_signal", s_cond_signal),
     E("pthread_cond_broadcast", s_cond_broadcast), E("pthread_cond_wait", s_cond_wait), E("pthread_cond_timedwait", s_cond_timedwait), E("pthread_cond_clockwait", s_cond_clockwait),
     E("pthread_cond_timedwait_monotonic_np", s_cond_timedwait_monotonic),
@@ -650,7 +702,6 @@ static const Entry table[] = {
     E("pthread_mutex_trylock", s_mutex_trylock), E("pthread_mutex_unlock", s_mutex_unlock),
     E("pthread_mutex_timedlock", s_mutex_timedlock), E("pthread_mutex_clocklock", s_mutex_clocklock),
     E("pthread_attr_init", s_attr_init), E("pthread_attr_destroy", s_attr_destroy), E("pthread_getattr_np", s_getattr_np),
-    E("pthread_create", s_pthread_create),
     E("pthread_attr_setdetachstate", s_attr_setdetachstate), E("pthread_attr_getdetachstate", s_attr_getdetachstate),
     E("pthread_attr_setstacksize", s_attr_setstacksize), E("pthread_attr_getstacksize", s_attr_getstacksize),
     E("pthread_attr_setstack", s_attr_setstack), E("pthread_attr_getstack", s_attr_getstack),
@@ -677,7 +728,7 @@ static const Entry table[] = {
     E("tcgetattr", s_no_terminal), E("tcsetattr", s_no_terminal),
     E("sysconf", s_sysconf), E("getaddrinfo", s_getaddrinfo), E("freeaddrinfo", s_freeaddrinfo), E("gai_strerror", s_gai_strerror),
     E("getnameinfo", s_getnameinfo),
-    E("newlocale", s_newlocale), E("setlocale", s_setlocale), E("gettid", s_gettid), E("ptrace", s_ptrace),
+    E("newlocale", s_newlocale), E("setlocale", s_setlocale), E("gettid", s_gettid), E("syscall", s_syscall), E("pthread_create", s_pthread_create), E("ptrace", s_ptrace),
     E("__gnu_strerror_r", s_gnu_strerror_r),
     E("__strlen_chk", s_strlen_chk), E("__strchr_chk", s_strchr_chk), E("__strrchr_chk", s_strrchr_chk),
     E("__strlcpy_chk", s_strlcpy_chk), E("__strlcat_chk", s_strlcat_chk), E("strlcpy", s_strlcpy), E("strlcat", s_strlcat),
@@ -708,6 +759,8 @@ void *bionic_lookup(const char *name) {
   if (looper) return looper;
   void *atrace = atrace_lookup(name);
   if (atrace) return atrace;
+  void *shared = sharedmem_lookup(name);
+  if (shared) return shared;
   for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
     if (!strcmp(table[i].name, name)) return table[i].fn;
   }
