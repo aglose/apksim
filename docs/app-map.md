@@ -77,6 +77,7 @@ In a comparison, each kind of difference has a mark of its own shape as well as 
 | Wave | **Unstable**: its content changes by itself, so a difference says nothing ([crawl.md](crawl.md) "Unstable screens") |
 | Hollow diamond | **Repeats a change**: a dialog or menu that differs only where the changed screen behind it shows. Review the one behind it |
 | Arrow | **Route**: a control of the screen leads elsewhere, or is new, gone or renamed |
+| Question mark | **Unknown**: the two walks do not say whether it differs |
 
 The line above the map says how many screens differ and which part of the app has most of them; click that part to go
 there. Click a mark's name to fade or show that kind. **Review** (or `J`) opens the first one; `J` and `K`, the arrow keys

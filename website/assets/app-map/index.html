@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-P2EdxV2WX1UjqKuHflwZxWaAPDfrz4eoE94l5iZcv5M='; style-src 'sha256-8PyfAXaONpIksV4v/eEPHIeZ7CPH1SgoniJMlp3x7y4='; font-src data:; img-src 'self' data: blob: file:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-MlUDjl6SjIdD7r6ga+emSiAPOuTbGcibT8Um95iQlKg='; style-src 'sha256-8PyfAXaONpIksV4v/eEPHIeZ7CPH1SgoniJMlp3x7y4='; font-src data:; img-src 'self' data: blob: file:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <title>Sample travel app: app map</title>
@@ -471,9 +471,17 @@ const mark = (k, label) => {
 const simple = a => (a || '').split('.').pop();
 const isRaw = s => !s || /^(tap|drag|fast-drag|swipe|type|key|wait|back|wheel) ?[-\d]*/.test(s) && /^\S+ ?[-\d ]*$/.test(s) || /^</.test(s);
 const cap = s => s ? s[0].toUpperCase() + s.slice(1) : s;
+// Feed rows often start with the age of the item. Keep that text for search,
+// but use the destination for a caption when the control only says when.
+const relativeTime = s => /^(?:in \d+ (?:second|minute|hour|day|week|month|year)s?|\d+ (?:second|minute|hour|day|week|month|year)s? ago)$/i.test(s);
+const genericLabel = s => s === 'Image' || relativeTime(s);
+function destination(n) {
+  if (n.t && !genericLabel(n.t)) return n.t;
+  return cap(simple(n.a).replace(/Activity$/, '').replace(/([a-z])([A-Z])/g, '$1 $2')) || n.t || n.id;
+}
 N.forEach((n, i) => {
   n.i = i; n.kids = [];
-  n.name = n.p === -1 ? cap(n.via) || 'Start' : isRaw(n.via) ? n.t || cap(simple(n.a)) || n.id : n.via;
+  n.name = n.p === -1 ? cap(n.via) || 'Start' : isRaw(n.via) || genericLabel(n.via) ? destination(n) : n.via;
   n.isEcho = n.echo !== undefined;
   n.show = n.isEcho ? 'echo' : n.st;               // what its mark says
   n.lost = n.st === 'gone' || n.was === 'gone';
@@ -499,13 +507,15 @@ function arrival(n) {
   const texts = [...p.x, ...n.x];
   const prefix = l => texts.filter(x => x.length > 2 && l.startsWith(x + ' ')).sort((a,b)=>b.length-a.length)[0];
   const head = prefix(label);
-  const title = isRaw(label) ? n.name : head && (head.length > 5 || label.length > 50) ? head : label;
+  const caption = head && (head.length > 5 || label.length > 50) ? head : label;
+  const title = isRaw(label) ? n.name : genericLabel(caption) ? destination(n) : caption;
   const [x,y,r,b] = a?.b || [];
   const row = a && p.acts.find(t => t !== a && t.s === a.s && t.b && !isRaw(t.l) &&
     t.b[0] <= x && t.b[1] <= y && t.b[2] >= r && t.b[3] >= b && t.l.includes(a.l));
   const context = row && (prefix(row.l) || row.l.split(a.l)[0].trim());
-  const extra = label.slice(title.length).trim();
-  const detail = context || extra || (n.t && n.t !== title ? n.t : n.x.find(x => x !== title && !p.x.includes(x) && x.length > 3));
+  const extra = isRaw(label) ? '' : label.slice(caption.length).trim();
+  const detail = context || extra || (n.t && n.t !== title && !genericLabel(n.t) ? n.t :
+    n.x.find(x => x !== title && !p.x.includes(x) && x.length > 3 && !genericLabel(x)));
   return {title, detail, row: context, tap: tap && [+tap[1], +tap[2]], box: a?.b, scrolled: a?.s || /^(?:fast-drag|swipe|drag|wheel) /.test(n.path?.steps?.at(-2))};
 }
 N.forEach(n => n.entry = arrival(n));

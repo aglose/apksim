@@ -559,8 +559,9 @@ def overlay_ui(dest):
     """Apply this checkout's site UI (assets, theme/chrome config, hidden-page filter, and website/pages/*.md)
     onto an exported release tag so readability and nav cleanup reach every published version while each tag
     keeps its own version-specific docs (README.md, docs/, and remaining nav)."""
+    # Not the sample app map (6 MB): a tag that has the page about it (docs/app-map.md) has its own.
     shutil.copytree(os.path.join(ROOT, "website", "assets"),
-                    os.path.join(dest, "website", "assets"), dirs_exist_ok=True)
+                    os.path.join(dest, "website", "assets"), dirs_exist_ok=True, ignore=shutil.ignore_patterns("app-map"))
     # The shared home and System design pages reference the same SVG as the README.
     shutil.copyfile(os.path.join(ROOT, "docs", "architecture.svg"),
                     os.path.join(dest, "docs", "architecture.svg"))
@@ -589,6 +590,9 @@ def overlay_ui(dest):
     overlaid = set()
     for name in sorted(os.listdir(pages_src)):
         if name.endswith(".md") and name in listed:
+            with open(os.path.join(pages_src, name), encoding="utf-8") as f:
+                if "](app-map.md" in f.read() and "app-map.md" not in listed:
+                    continue  # about the app map, which that release does not have: its own page stays
             shutil.copy(os.path.join(pages_src, name), os.path.join(pages_dst, name))
             overlaid.add(name)
     # Patch the tag's docs-site.py so:

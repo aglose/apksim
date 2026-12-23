@@ -3217,6 +3217,7 @@ class Explorer:
                     try_restart = False
                     continue
                 except Gone as e:
+                    steps = prep + a["prefix"] + [a["cmd"]]  # by its coordinates, when its label was not there
                     f = self.crash_finding(e.crash, self.full_path(screen, steps + [a["cmd"]] * (a.get("sent", 1) - 1)))
                     with cond:
                         entry["findings"].append(f)
@@ -4720,6 +4721,14 @@ STOPPING = threading.Event()  # set by on_stop: Instance.launch refuses from the
 SPAWN = threading.RLock()      # held around an instance's Popen (snapshot.Worker.start) and on_stop's kills
 
 
+def clean_up(walks):
+    """Removes the walks' copies of a prepared data slot and their stage folders; again is harmless."""
+    for w in walks:
+        if w.kept:
+            w.kept.remove()
+        shutil.rmtree(w.stage, ignore_errors=True)
+
+
 def kill_instances(walks):
     with SPAWN:
         for w in walks:
@@ -4812,16 +4821,15 @@ def end_walk(why, code):
             with open(os.path.join(STOP["out"], "crawl.json.part"), "w") as f:
                 json.dump(doc, f, indent=1)
             os.replace(os.path.join(STOP["out"], "crawl.json.part"), os.path.join(STOP["out"], "crawl.json"))
+            # Before the page, whose small pictures take a while: a caller may kill what is left a few seconds after a stop.
+            clean_up(walks)
             write_report(STOP["out"], doc)
             log(f"stopped: {len(doc['screens'])} screens, {len(doc['unexplored'])} not explored, written to "
                 f"{os.path.join(STOP['out'], 'crawl.json')}")
     finally:
         try:
             kill_instances(walks)
-            for w in walks:
-                if w.kept:
-                    w.kept.remove()
-                shutil.rmtree(w.stage, ignore_errors=True)
+            clean_up(walks)
         finally:
             try:
                 sys.stdout.flush()

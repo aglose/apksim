@@ -99,16 +99,16 @@ def lies_over(n, under):
     return bool(n.get("over") or a and b and (a[0] < b[0] and a[1] <= b[1] or a[1] < b[1] and a[0] <= b[0]))
 
 
-def own_area(r, n, up):
-    """Whether the differing area [r] of the window [n] is its own, and not one of the screen [up] behind it. A crawl lists the
-    eight largest areas of a comparison: one missing from a full list of [up]'s may be a smaller one it left out."""
-    diffs = [d for d in (up.get("diff") or {}).values() if d.get("regions")]
-    if covered(r, [x for d in diffs for x in d["regions"]]) >= ECHO_EACH * area(r):
+def own_area(r, n, d):
+    """Whether the differing area [r] of the window [n] is its own, and not one of the screen behind it, whose
+    comparison in the same combination is [d]. A crawl lists its eight largest areas: one missing from a full list may be a
+    smaller one it left out."""
+    if covered(r, d["regions"]) >= ECHO_EACH * area(r):
         return False
     size = n.get("size")
     if size and not n.get("over") and (r[0] >= size[0] or r[1] >= size[1]):
         return False                    # past the window's edge
-    return not any(d.get("regions_more") and area(r) <= min(area(x) for x in d["regions"]) for d in diffs)
+    return not (d.get("regions_more") and area(r) <= min(area(x) for x in d["regions"]))
 
 
 def echoes(nodes):
@@ -129,10 +129,10 @@ def echoes(nodes):
             seen.add(p)
             up = nodes[p]
             if up["st"] == "changed" and lies_over(n, up):
-                # The regions of any combination: a crawl compares each on its own and lists the eight largest areas.
-                theirs = [r for d in (up.get("diff") or {}).values() for r in d.get("regions") or []]
-                if theirs and all(sum(covered(r, theirs) for r in d["regions"]) >= ECHO_SHARE * sum(area(r) for r in d["regions"])
-                                  and not any(own_area(r, n, up) for r in d["regions"]) for d in mine.values()):
+                # Each combination against its own: another display's areas are in other pixels.
+                theirs = {c: d for c, d in (up.get("diff") or {}).items() if d.get("regions")}
+                if all(c in theirs and sum(covered(r, theirs[c]["regions"]) for r in d["regions"]) >= ECHO_SHARE * sum(area(r) for r in d["regions"])
+                       and not any(own_area(r, n, theirs[c]) for r in d["regions"]) for c, d in mine.items()):
                     n["echo"] = up.get("echo", p)
                     break
             if lies_over(n, up):
@@ -332,7 +332,7 @@ def map_data(doc, combos=None):
     if pairs:
         paired = set()
         order = {s["id"]: i for i, s in enumerate(doc.get("screens", []))}
-        # A lost screen comes where the base had it: after the pair of the base screen before it.
+        # In the order the walk found them, the gone ones after all others.
         for p in sorted(pairs, key=lambda p: order.get(p["id"], len(order))):
             gone = p["id"] is None
             s, bs = new.get(p["id"]), base.get(p["base"])
@@ -452,7 +452,7 @@ def map_data(doc, combos=None):
         out["limits"] = limits
     if note:
         out["movesNote"] = note
-    for k in ("clock", "timezone", "sweep", "stopped"):
+    for k in ("clock", "timezone", "stopped"):
         if doc.get(k):
             out[k] = doc[k]
     return out
@@ -494,8 +494,8 @@ def is_picture(root, rel):
 
 
 def without_queries(data):
-    """Cuts the query and fragment off every link in the page's data that is no text of the app: a link a walk starts on
-    can hold a token, and a page made to be hosted is read by others (pr-evidence.py's strip_queries does the same)."""
+    """Cuts the query and fragment off every link in the page's data that is no text of the app, and the account's name off
+    the paths of this computer in its findings: a link a walk starts on can hold a token, and a page made to be hosted is read by others (pr-evidence.py's strip_queries does the same)."""
     before = json.dumps(data)
     # A link the walk began on is known in full, in whatever form (myapp:login?token=...); others are told by their scheme.
     starts = {(x.get("path") or {}).get("start") for x in [*data["nodes"], *data["findings"]] if isinstance(x.get("path"), dict)}
@@ -507,6 +507,7 @@ def without_queries(data):
             return s
         for x in known:
             s = s.replace(x, re.split("[?#]", x)[0])
+        s = re.sub(r"(?<![\w/])/(?:Users|home)/[^/\s'\"]+", "~", s)
         return re.sub(r"([A-Za-z][A-Za-z0-9+.-]*:" + ("" if loose else "//") + r"[^\s?#]+)[?#][^\s`'\")]*", r"\1", s)
 
     def path(p):
@@ -522,10 +523,11 @@ def without_queries(data):
         for c in n["acts"]:
             if "n" in c:
                 c["n"] = link(c["n"])
+    pictures = {rel for rel in picture_paths(data) if not re.search(r"[?#\s]", rel)}
     for f in data["findings"]:
         f["path"], f["detail"] = path(f["path"]), link(f["detail"])
-        for k in ("repro", "repro_cmds"):
-            if k in f:
+        for k in ("repro", "repro_cmds", "after"):  # after: a crash's last command, or a picture
+            if k in f and (k != "after" or f[k] not in pictures):
                 f[k] = [link(x, False) for x in f[k]] if isinstance(f[k], list) else link(f[k], False)
     data["incomplete"] = [link(x) for x in data["incomplete"]]
     if json.dumps(data) != before:

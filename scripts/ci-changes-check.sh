@@ -54,6 +54,7 @@ want "scripts/ci-load-image.sh" "code arm64 flutter image"
 want ".github/actions/linux-build/action.yml" "code arm64 flutter image"
 want ".github/workflows/release.yml" "code image package"
 want "scripts/crawl.py" "code package"
+want "scripts/appmap.py scripts/appmap.html" "code package"
 want "packaging/homebrew/apksim.rb" "code package"
 want "scripts/shipped-scripts-check.sh" "code package"
 # `apksim compat` reads the libraries of the machine's own architecture, and is all an arm64 image is needed for.

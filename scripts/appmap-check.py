@@ -123,6 +123,18 @@ def data_checks():
     check(any("echo" in x for x in appmap.map_data(own)["nodes"]), "but not one the screen behind may have had no room to list")
     own["diffs"]["home"][C1]["regions"].append([70, 80, 75, 85])
     check(not any("echo" in x for x in appmap.map_data(own)["nodes"]), "nor is one larger than the smallest it lists")
+    two = review()
+    big = "tablet"
+    two["combos"].append(big)
+    two["diffs"]["home"] = {big: dict(two["diffs"]["home"][C1], regions=[[0, 0, 800, 400]])}
+    check(not any("echo" in x for x in appmap.map_data(two)["nodes"]), "a change on a phone is no repeat of one on a tablet")
+    told = appmap.map_data(review())
+    told["findings"] = [{"kind": "crash", "detail": "cannot open /Users/someone/app/x.json", "at": 0, "path": {"start": "app://login?token=s3cret", "steps": []},
+                         "after": "restart app://login?token=s3cret"},
+                        {"kind": "crash", "detail": "", "at": 0, "path": None, "after": "open other://x?token=s3cret"}, {"kind": "sweep", "detail": "", "at": 0, "path": None, "after": "sweep/a.png"}]
+    appmap.without_queries(told)
+    check("s3cret" not in json.dumps(told) and "someone" not in json.dumps(told) and told["findings"][2]["after"] == "sweep/a.png",
+          "a shared page has no link's query, a crash's last command included, and no account name")
     # What a walk did not try is no difference: past --max-actions, past --max-screens, a replay that failed.
     many = review()
     many["screens"][2]["actions"] += screen("x", acts=["Trip"])["actions"]
