@@ -20,6 +20,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("port", type=int)
 ap.add_argument("--file", nargs=2, metavar=("REMOTE", "LOCAL"))
 ap.add_argument("--minified", action="store_true")
+ap.add_argument("--late", action="store_true", help="also what turns accessibility on for the rest of the process (--minified always does it: ci-smoke ends that instance)")
 args = ap.parse_args()
 
 sock = socket.create_connection(("127.0.0.1", args.port), timeout=120)
@@ -194,6 +195,56 @@ def charts_without_bars():
     settle()
 
 
+def empty_beside():
+    """An empty chart that is made again before it could be waited for, or has one of its class with bars beside it: 3 s all the same."""
+    for bars, what in (("churn", "made again every 200 ms"), ("mixed", "beside a full one of its class")):
+        say("open apksim://own-nodes?bars=" + bars)
+        time.sleep(1)  # on the screen; `settle` would wait for the charts being made
+        other = socket.create_connection(("127.0.0.1", args.port), timeout=12)
+        g = other.makefile("rw", encoding="utf-8", newline="\n")
+        start = time.monotonic()
+        g.write("nodes\n")
+        g.flush()
+        try:
+            g.readline()
+            took = f"{time.monotonic() - start:.1f} s"
+        except OSError:
+            took = None
+        check(took is not None, f"an empty chart {what} does not hold a query for good ({took})")
+        if took is None:
+            sys.exit(1)  # nothing after it is answered either
+        other.close()
+        say("back")
+        settle()
+
+
+def renamed_bar():
+    """A node renamed with an event and no frame, while `screenreader on` keeps accessibility on: neither tree is an old one."""
+    say("screenreader on")
+    say("open apksim://own-nodes?bars=renamed")
+    settle()
+    say("tap 400 900")
+    time.sleep(0.2)  # the bar is renamed 2 s after the click
+    before, fast = say("ui tree"), say("ui-tree fast")
+    check("bar 1" in before and "bar 1" in fast, "a bar has its first name")
+    time.sleep(2.5)
+    after = say(f"ui tree since={json.loads(before)['rev']}")
+    check("bar one" in after, f"`ui tree since` has the new one ({after[:80]})")
+    check("bar one" in say("ui-tree fast"), "`ui-tree fast` too")
+    say("back")
+    say("screenreader off")
+    settle()
+
+
+def late_chart():
+    """`wait until` for a node of a view that comes only after it is asked, and keeps its nodes to itself until accessibility is on."""
+    say("open apksim://own-nodes?bars=late")
+    answer = say("wait until text=bar 1 timeout=4000")
+    check(answer.startswith("ok"), f"wait until sees a screen that builds its tree only once asked, shown after the wait began ({answer[:160]})")
+    say("back")
+    settle()
+
+
 def taps_by_name():
     """tap-text: the whole text or description first, wherever it is, then a line of one, then a hint (apksim://labels)."""
     say("open apksim://labels")
@@ -215,6 +266,7 @@ def main():
     check("rev" in status and "captures" in status, f"`ui` answers its state ({str(status)[:120]})")
     if args.minified:
         minified()
+        late_chart()
         return
     check(status["names"] == "off" and status["recompositions"] == "off", "names and recomposition counts are off until asked for")
 
@@ -358,7 +410,11 @@ def main():
     own_nodes()
     charts_without_bars()
     taps_by_name()
+    renamed_bar()
+    empty_beside()
     check("accessibility=on" not in say("screenreader status"), "an app of views and Compose is not told that its tree is read")
+    if args.late:
+        late_chart()
 
 
 try:

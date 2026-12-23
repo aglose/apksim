@@ -334,7 +334,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     'libflutter.so'. Looked for: [armeabi-v7a]"), an uncaught exception, exit 10. The exit line, the log's last, says the real reason again (`ElfLoader.refusal`, for any library an uncaught exception names that did not load earlier). Checked with LocalSend for the three. On Linux it is always refused.
   - *Text*: letters come as keys, which `TextInputPlugin` gives its text field while `InputMethodManager.isAcceptingText()` is true and the
     view was asked for a connection (robolectric-overrides.md "The served view"), and what no key types is committed, in order (control-commands.md, `Host.sendChar`). `flutter-check.py`
-    `text`, `text_editing`, `text_pasted`: plain, password, multi-line and digits-only fields, caret, selection, Backspace and Delete, Enter, accents, CJK, an
+    `text`, `text_editing`, `text_pasted`, `text_replayed`: plain, password, multi-line and digits-only fields, caret, selection, Backspace and Delete, Enter, accents, CJK, an
     emoji. Typed into TU Expense's search field and LocalSend's Send > Text dialog too (screenshots looked at, 2026-12-21).
   - *Semantics*: the first `nodes`, `tap-text`, `ui` or `wait until` turns accessibility on in the app and waits for the tree (control-commands.md, `LateTrees`).
     LocalSend's journey (`scripts/journeys/localsend/send.json`) passes by its labels.

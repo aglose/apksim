@@ -180,8 +180,9 @@ A bundle is meant to be sent to someone else, so by default it leaves out:
 
 Still in a bundle: response bodies, the app's data folder (`checkpoint/data.zip`), the screen, anything the app
 logs, and typed text a request carries in another form (hashed, encrypted, a token made from it), or sent by a request
-that began before the save's window or was typed with keys whose characters the key map does not give. The first letters
-typed right after a Tab in a Flutter app that needs more than 100 ms to move the focus are taken for the field before. A password
+that began before the save's window or was typed with keys whose characters the key map does not give. In a Flutter app, the first letters
+typed right after a Tab or a tap, when it needs more than 100 ms to move the focus, are taken for the field before; and a field with a number or
+phone keyboard that hides what is typed (`obscureText`: a PIN, a CVV) is recorded unless accessibility is on, as Flutter tells the input method nothing of it. A password
 that did not come through input dispatch is left out of requests when apksim's autofill put it in its field, when it is
 in a View's password field as a touch or a key begins, or when Ctrl+V pasted it into a password field; one that the
 Paste menu or an accessibility `setText` put in a Compose field is not. And a checkpoint is the app's own state, taken as it is:

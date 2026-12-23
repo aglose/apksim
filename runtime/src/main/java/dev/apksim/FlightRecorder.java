@@ -562,7 +562,7 @@ final class FlightRecorder {
         // Flutter publishes no tree unless accessibility is on: what the view told the input method of its text field.
         if (!pw && !(f instanceof TextView)) {
           android.view.inputmethod.EditorInfo info = ShadowSimInputMethodManager.editorInfo(f);
-          pw = info != null && password(info.inputType);
+          pw = info != null && (password(info.inputType) || LateTrees.drawsItsOwn(f) && passwordBit(info.inputType));
         }
       }
     } catch (RuntimeException e) {
@@ -573,6 +573,14 @@ final class FlightRecorder {
 
   private static boolean password(TextView tv) {
     return tv.getTransformationMethod() instanceof PasswordTransformationMethod || password(tv.getInputType());
+  }
+
+  /**
+   * Flutter adds the password variation to the keyboard's own: an e-mail address typed unseen has 0xa0, which is a web
+   * page's plain field to the framework. (A number typed unseen has no sign of it: docs/flight-recorder.md.)
+   */
+  private static boolean passwordBit(int type) {
+    return (type & InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT && (type & InputType.TYPE_TEXT_VARIATION_PASSWORD) != 0;
   }
 
   private static boolean password(int type) {

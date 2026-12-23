@@ -5,8 +5,10 @@ import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityNodeProvider;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
 import org.robolectric.RuntimeEnvironment;
@@ -17,7 +19,7 @@ import org.robolectric.shadows.ShadowAccessibilityManager;
  * Views that say what they show only while accessibility is on. A Flutter app is one such view: its engine has Dart
  * build the semantics tree, which costs it work on every frame, only from the moment AccessibilityManager is enabled, so
  * `nodes` saw one empty view. The first command that reads the screen while such a view is on it ({@link #reads}: `nodes`,
- * `tap-text`, `ui`, `wait until`...) turns accessibility on, as `uiautomator` does on a device by connecting, waits for the
+ * `tap-text`, `ui`..., and `wait until` as it waits) turns accessibility on, as `uiautomator` does on a device by connecting, waits for the
  * view's first tree and then answers. On without a service or touch exploration, so the app does not take it for a screen
  * reader's user. It stays on until the process ends.
  *
@@ -30,13 +32,18 @@ final class LateTrees {
 
   /** How long a query waits for a view's first tree. One that has none by then (a game's canvas) is not waited for again, nor is another of its class. */
   private static final long FIRST_TREE_NANOS = 3_000_000_000L;
-  private static final WeakHashMap<View, Long> ASKED = new WeakHashMap<>();
+  /** Classes with a view whose first tree is waited for: since when, and when that was last seen so. By class, as a view may be made again meanwhile. */
+  private static final Map<Class<?>, Wait> ASKED = new HashMap<>();
+  /** A wait not looked at for this long was given up (its screen is gone): the next one starts anew. */
+  private static final long GIVEN_UP_NANOS = 1_000_000_000L;
   /** Classes of which a view had no tree by then, and none has had one since. */
   private static final Set<Class<?>> TREELESS = new HashSet<>();
-  /** Views that have had a tree: one of these without one says nothing of its class. */
+  /** Views that have had a tree: an empty one is what such a view shows now. */
   private static final Set<View> SEEN = java.util.Collections.newSetFromMap(new WeakHashMap<>());
   private static final Set<Class<?>> THREW = new HashSet<>();
   private static boolean on;
+
+  private record Wait(long since, long seen) {}
 
   /** Whether a query turned accessibility on: `screenreader off` leaves it so. */
   static boolean on() {
@@ -46,7 +53,7 @@ final class LateTrees {
   /** Whether a control command answers from the accessibility tree. */
   static boolean reads(String[] a) {
     return switch (a[0]) {
-      case "nodes", "tap-text", "ui-tree", "wait-tree", "wait", "a11y" -> true;
+      case "nodes", "tap-text", "ui-tree", "wait-tree", "a11y" -> true;  // `wait until` asks as it waits: its screen may be still to come
       case "ui" -> a.length > 1 && a[1].matches("tree|at|find|node");
       case "autofill" -> a.length > 1 && a[1].equals("fill");
       default -> false;
@@ -55,7 +62,8 @@ final class LateTrees {
 
   /**
    * Whether a query has to wait: a shown view's first tree is on its way. Turns accessibility on when a view withholds its
-   * tree for want of it. Main thread; asked again every loop turn until false.
+   * tree for want of it. Main thread; asked again every loop turn until false. A caller that can wait while the app is behind the home screen does not
+   * ask then: nothing is drawn, and the view would be taken for one without a tree.
    */
   static boolean waking(List<View> roots) {
     if (TestActivities.testRun()) return false;  // a test has UiAutomation
@@ -99,14 +107,20 @@ final class LateTrees {
     }
     AccessibilityNodeInfo host = p.createAccessibilityNodeInfo(AccessibilityNodeProvider.HOST_VIEW_ID);
     if (host != null && host.getChildCount() > 0) {
-      SEEN.add(v);
-      TREELESS.remove(v.getClass());
+      // The first time only, and the class's wait goes on: another view of the class, with nothing to say, may be beside this one.
+      if (SEEN.add(v)) TREELESS.remove(v.getClass());
       return false;
     }
-    if (TREELESS.contains(v.getClass())) return false;
+    if (SEEN.contains(v) || TREELESS.contains(v.getClass())) return false;
     long now = System.nanoTime();
-    if (now - ASKED.computeIfAbsent(v, k -> now) < FIRST_TREE_NANOS) return true;
-    if (!SEEN.contains(v)) TREELESS.add(v.getClass());
+    Wait w = ASKED.get(v.getClass());
+    if (w == null || now - w.seen > GIVEN_UP_NANOS) w = new Wait(now, now);
+    if (now - w.since < FIRST_TREE_NANOS) {
+      ASKED.put(v.getClass(), new Wait(w.since, now));
+      return true;
+    }
+    ASKED.remove(v.getClass());
+    TREELESS.add(v.getClass());
     return false;
   }
 

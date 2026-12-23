@@ -246,7 +246,8 @@ true, with no service and no touch exploration, as with `uiautomator` on a devic
 each frame, so measure its frames in a run that asked for none. Nothing else turns it on: not a launch, `shot`, `settle`, `viewtree` or a recording.
 The framework's views and Compose publish their nodes at all times, and an app of only those is never told. A view of the app's own (or a
 library's) that overrides `getAccessibilityNodeProvider`, such as a chart, counts as Flutter's does: accessibility is turned on if it answers
-null, and if it has no nodes the first query waits those 3 s, once for each such class. A view that throws as it is asked is not waited for.
+null, and if it has no nodes the first query waits those 3 s, once for each such class. `wait until` waits within its own timeout instead, also for such a
+view that is shown only later. A view that throws as it is asked is not waited for.
 
 ### The `compose` object of a host view
 

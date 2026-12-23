@@ -354,10 +354,12 @@ until `screenreader on`. A command that reads the tree (`LateTrees.reads`) first
 `getAccessibilityNodeProvider` (R8 renames FlutterView, not that) and answers null: accessibility is then enabled, without a service or touch
 exploration, and the command is held at the head of the queue (`Host.heldQuery`), the loop turning, until the view's
 provider has a first child, or 3 s, once for each class until one of its views has a tree (`apksim://own-nodes?bars=none`: an empty chart was waited for again after each
-`recreate`). A view that throws as it is asked is not waited for: the query meets the exception itself and answers `error:` (`bars=broken`; thrown from the wait, it ended the app). `ui tree` and `at`, answered on the control thread, wait in `Inspect.serve`, and `uiautomator dump` in
+`recreate`). The 3 s are the class's, not the view's: an empty chart made and laid out again every 200 ms held the query, and all commands behind it, for good (`bars=churn`), as would one beside a full chart of its class if that ended the wait (`bars=mixed`).
+`wait until` is not held: it asks at each check, as the screen it waits for may come after it (`bars=late`), its timeout runs meanwhile, and nothing counts as absent before the first tree. `wait-tree` does both. A view that throws as it is asked is not waited for: the query meets the exception itself and answers `error:` (`bars=broken`; thrown from the wait, it ended the app). `ui tree` and `at`, answered on the control thread, wait in `Inspect.serve`, and `uiautomator dump` in
 `AdbShell`. *The side effect*: accessibility stays on to the end of the process, the app builds its tree with every frame and may behave as with a
 service connected; stderr and `screenreader status` say so. Observers (recorder, bundles, `settle`) never enable it, nor a test run,
-whose UiAutomation does. An accessibility event then moves `ui rev`, as such a tree changes without a frame. `flutter-check.py` `semantics`; `ui-inspect-check.py`
+whose UiAutomation does. An accessibility event moves `ui rev`, whoever enabled accessibility, as such a tree changes without a frame, and with it ends what `ui-tree fast` kept (`bars=renamed`). Robolectric's
+list of every event sent, which nothing empties, is kept in test runs only. `flutter-check.py` `semantics`; `ui-inspect-check.py`
 holds that an app without a view that answers null is not told. *Not done*: `apksim replay --journey` finds no labels in a Flutter app's recording made before a query.
 `nodes` gives each node `role="..."` (`Nodes.Node.role`: the role description Compose sets for a Tab or Switch, else the
 class's simple name, so a Compose node without a role is `View`) and, when it has any, `actions="click,long-click,set-text,scroll"`
@@ -413,9 +415,10 @@ no key types goes through the connection whole, and a commit waits 100 ms after 
 Pasted text always goes through the connection there, `paste`'s and Cmd+V's: the window posts a paste character by character, so its first letters may be out before one no
 key types is in. The window's characters pass through the script queue one at a time (`Host.nextInput`), to wait as a script's do. `flutter-check.py` `text_pasted`, headless: `scripts/jdi/Paste.java`
 answers `SimWindow.poll` as the window would; Cmd+V in a real window was not tried.
-After Tab or Enter (an arrow too, in a view with its own `getAccessibilityNodeProvider`) every character waits those 100 ms while the focused view does not call itself a text editor (`focusUnsettled`): the key may
+After Tab or Enter (an arrow or a tap too, in a view with its own `getAccessibilityNodeProvider`) every character waits those 100 ms while the focused view does not call itself a text editor (`focusUnsettled`): the key may
 move the focus, the recorder asks the view what its field is, and on a busy Mac Flutter took 70 ms to say, so the first letter of a password was recorded (`text_recorded`).
-*Not covered*: a replayed recording, which types each character at its recorded time, and an app that takes longer than 100 ms to move the focus.
+A replay types each character at its recorded time, and commits a run whole as it was (`Replay.runHas`: characters less than 100 ms apart; `text_replayed`: "aébécé..." came out of order in 1 of 2 runs).
+*Not covered*: an app that takes longer than 100 ms to move the focus.
 Who the control channel lets in (`Control.admit`, 2026-11-19): a connection whose first line is an HTTP request
 line is closed unanswered, always: a page in the user's browser can POST to a loopback port, and the lines of its body
 ran as commands (checked: `clipboard set` from a `curl` POST with an Origin header). `--control-token-file FILE`

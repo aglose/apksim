@@ -422,9 +422,9 @@ class Typist:
     def focus(self, field):
         app.tap(field)
         app.wait(rf"fixture text focus={field}", 3, f"focus of {field}")
-        accepting = app.value("text", "accepting", 3)
-        if accepting != f"{field} true":
-            self.bad.append(f"isAcceptingText in {accepting}")
+        # Said 300 ms after a focus: the field before may still be about to.
+        if app.wait(rf"fixture text accepting={field} (true|false)", 3, f"isAcceptingText in {field}").group(1) != "true":
+            self.bad.append(f"isAcceptingText is false in {field}")
 
     def typed(self, field, command, expected):
         app.here()
@@ -473,6 +473,9 @@ def text_editing():
     t.focus("plain")
     t.typed("plain", "type héllo wörld 😀 漢!", '"héllo wörld 😀 漢!"')
     t.typed("plain", "key DEL 3; type ß", '"héllo wörld 😀ß"')
+    # Only the first waits for the key before it: with 200 ms for each this took 4 s.
+    t.typed("plain", "key DEL; type " + "😀" * 20, '"héllo wörld 😀' + "😀" * 20 + '"')
+    t.typed("plain", "key DEL 20; type ß", '"héllo wörld 😀ß"')
     t.typed("plain", "key DEL 3", '"héllo wörld"')
     t.typed("plain", "key DPAD_LEFT 5 shift; type W", '"héllo W"')
     t.typed("plain", "key DPAD_LEFT 2; type _", '"héllo_ W"')
@@ -498,6 +501,9 @@ def text_recorded():
     t.focus("password"); t.typed("password", "type jvké", '"jvké"')
     # Sent at once, as a script does: the focus moves only when Dart has answered the Tab (two: the fixture's Focus around a field takes one).
     t.focus("plain"); t.typed("password", "key TAB 2; type jvkxyj", '"jvkéjvkxyj"')
+    # A tap moves it as late.
+    x, y = app.spot("password")
+    t.focus("plain"); t.typed("password", f"tap {x} {y}; type mnbk", '"jvkéjvkxyjmnbk"')
     app.cmd("rec save 60 " + str(shots / "typed.apkrec"))
     end = time.time() + 10
     while not zipfile.is_zipfile(shots / "typed.apkrec"):  # a worker writes it
@@ -509,13 +515,46 @@ def text_recorded():
         events = [json.loads(line) for line in z.read("input.jsonl").decode().splitlines()]
     chars = "".join(chr(int(e["v"])) for e in events if e.get("ev") == "char" and not e.get("redacted"))
     left_out = sum(1 for e in events if e.get("ev") == "char" and e.get("redacted"))
-    if not chars.endswith("qwz") or left_out < 10:
-        t.bad.append(f"the recording ends with the characters {chars[-8:]!r} and left out {left_out}, not 'qwz' and 10")
-    tab = max(i for i, e in enumerate(events) if e.get("ev") == "key")
-    waited = events[tab + 1]["w"] - events[tab]["w"]
-    if waited < 90:  # on a busy Mac Dart took 70 ms to move the focus, and the first letter was in the recording
-        t.bad.append(f"the first letter went out {waited} ms after the Tab, not 100")
-    return t.done("3 characters recorded, 10 of a password left out, 6 of them right after the Tab to its field")
+    if not chars.endswith("qwz") or left_out < 14:
+        t.bad.append(f"the recording ends with the characters {chars[-8:]!r} and left out {left_out}, not 'qwz' and 14")
+    # On a busy Mac Dart took 70 ms to move the focus, and the first letter was in the recording.
+    for what, ev in (("Tab", "key"), ("tap", "up")):
+        last = max(i for i, e in enumerate(events) if e.get("ev") == ev)
+        waited = events[last + 1]["w"] - events[last]["w"]
+        if waited < 90:
+            t.bad.append(f"the first letter went out {waited} ms after the {what}, not 100")
+    return t.done("3 characters recorded, 14 of a password left out, 6 of them right after the Tab to its field, 4 after a tap")
+
+
+@case
+def text_replayed():
+    """`apksim replay` of a `type` with letters no key types: in their order, as when it was recorded."""
+    app.start("--rec", "all", "--rec-checkpoint", "0")
+    end = time.time() + 20
+    while not (said := app.cmd("rec checkpoint now", ok=False)).startswith("checkpoint #"):
+        if time.time() > end:
+            raise Failed(f"no checkpoint: {said}")
+        time.sleep(0.3)
+    app.open("text", "text_replayed")
+    t = Typist()
+    # Dart often answers a key before the next event: enough of them that some would be late.
+    text = "aébécédéféhéjékélémé" * 6
+    t.focus("plain"); t.typed("plain", "type " + text, f'"{text}"')
+    bundle = out / "typed-all.apkrec"
+    bundle.unlink(missing_ok=True)
+    app.cmd("rec save 60 " + str(bundle))
+    end = time.time() + 15
+    while not zipfile.is_zipfile(bundle):  # a worker writes it
+        if time.time() > end:
+            raise Failed(f"no recording in 15 s: {app.cmd('rec status')}")
+        time.sleep(0.1)
+    app.quit()
+    done = subprocess.run([args.launcher, "replay", "--headless", "--out", str(out / "replayed"), "--compare", "none", str(bundle)],
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90, env=os.environ | {"APKSIM_STANDBY": "0", "APKSIM_LOGCAT": "1", "APKSIM_NO_DEFAULTS": "1", "APKSIM_DEVICE_PROFILE": ""})
+    (out / "replayed.log").write_text(done.stdout + done.stderr)
+    held = re.findall(r"fixture text plain=(.*)", done.stdout + done.stderr)
+    want(held[-1].strip() if held else None, f'"{text}"', f"the field after the replay (exit {done.returncode}, {out}/replayed.log)")
+    return "letters and accents in order"
 
 
 @case
