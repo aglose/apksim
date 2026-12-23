@@ -538,7 +538,8 @@ sandbox of their own (`APKSIM_BEAM_SANDBOX`, set by the agent; standbys named wi
   is a link or resolves elsewhere), its standby's socket, Metal's shader cache and `/dev/null`: not apksim's own files wherever it is installed
   (a Homebrew install is outside the home folder), the temp folder (the launcher's link to its libraries is there),
   `/tmp`, or anything another process runs or loads.
-- **Reads**: nothing in the home folder but apksim, its libraries and the JDK (metadata only for the rest: resolving a
+- **Reads**: nothing in the home folder but apksim, its libraries, the JDK and the two files of the OpenGL ES library that
+  Flutter apps draw with (`APKSIM_GLES_DIR`'s and the Android SDK emulator's: refused until then, so every beamed Flutter app stopped; metadata only for the rest: resolving a
   path stats the folders above it; listing is refused); in the state folder not the agent's folder (but the uploaded
   builds and its build caches), serve's files, autofill, screenshots, `cache/` (other apps' data, the shared class
   and APK caches) or `tmp/` (another instance's scratch, where files it shares are copied), except `beam-N` slots,

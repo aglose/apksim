@@ -1432,6 +1432,7 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
     # process's scratch (a path's metadata only: resolving the APK's path stats the folders above it). Of the caches
     # only the framework's inflated resource table (cache/framework, MappedResources), to map it: public data that
     # other launches wrote and this one cannot.
+    # And the two files of the OpenGL ES library, wherever Gl.libraryDir may find it: a Flutter app draws with nothing else.
     # Network: what the Mac reaches over IPv4, but not loopback (other instances' control ports, the agent) and no
     # IPv6, through which ::ffff:127.0.0.1 reaches loopback past the rule (the JVM is told to use IPv4 sockets); no
     # local socket but the resolver's and syslog's (not ssh-agent's, a container engine's or a standby's).
@@ -1455,6 +1456,12 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
     BEAM_LB_RULES=""
     for P in ${APKSIM_BEAM_LOOPBACK//,/ }; do BEAM_LB_RULES="$BEAM_LB_RULES(allow network-outbound (remote tcp4 \"localhost:$P\"))
 "; done
+    GLES_FILES=""
+    for P in "${APKSIM_GLES_DIR:-}" "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/nonexistent}}/emulator/lib64/gles_angle" "$HOME/Library/Android/sdk/emulator/lib64/gles_angle"; do
+      [[ -n "$P" && -d "$P" && "$P" != *[\"\\]* ]] || continue
+      P="$(cd "$P" 2>/dev/null && pwd -P)" || continue
+      GLES_FILES="$GLES_FILES (literal \"$P/libEGL.dylib\") (literal \"$P/libGLESv2.dylib\")"
+    done
     mkdir -p "$STATE/beam/out" "$STATE/cache/data"  # made here: the instance may make only what is inside them
     PROFILE="$PROFILE
 (deny file-write*)
@@ -1464,7 +1471,7 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
 (deny file-read* (subpath \"$RH\"))
 (allow file-read-metadata (subpath \"$RH\"))
 (deny file-read* file-write* (literal \"/dev/tty\") (regex #\"^/dev/ttys[0-9]+\$\"))
-(allow file-read* (subpath \"$RR\") (subpath \"$RL\") (subpath \"$RJ\") (subpath \"$RS\"))
+(allow file-read* (subpath \"$RR\") (subpath \"$RL\") (subpath \"$RJ\") (subpath \"$RS\")${GLES_FILES})
 (deny file-read* (subpath \"$RS/autofill\") (subpath \"$RS/beam\") (subpath \"$RS/serve\") (subpath \"$RS/screenshots\") (subpath \"$RS/cache\") (subpath \"$RS/tmp\")
   (subpath \"$RW/autofill\") (subpath \"$RW/beam\") (subpath \"$RW/serve\") (subpath \"$RW/screenshots\") (subpath \"$RW/cache\") (subpath \"$RW/tmp\"))
 (allow file-read* (subpath \"$RS/beam/uploads\") (subpath \"$RS/beam/cache\") (subpath \"$RS/beam/out/$$\") (subpath \"$RS/tmp/$$\") (regex #\"$SLOTS\")

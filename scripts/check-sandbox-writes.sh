@@ -68,6 +68,15 @@ check "an install: nor one by the links' older name (apksim-HASH)" "$out" "oldli
 check "an install: training's log is not linked elsewhere" "$out" "trainlog: refused"
 check "an install: training's pid file is not" "$out" "trainpid: refused"
 check "an install: the home folder is not" "$out" "home: refused"
+# A beamed app may read no more of the home folder than the two files it draws with, and write neither.
+mkdir "$HOME/angle"; echo x > "$HOME/angle/libEGL.dylib"; echo x > "$HOME/angle/other"
+out="$(APKSIM_BEAM_SANDBOX=1 APKSIM_GLES_DIR="$HOME/angle" inside "$INST" \
+  angle "cat \"$HOME/angle/libEGL.dylib\"" \
+  beside "cat \"$HOME/angle/other\"" \
+  planted ": > \"$HOME/angle/libEGL.dylib\"")"
+check "a beamed app reads the library in APKSIM_GLES_DIR" "$out" "angle: wrote"
+check "a beamed app reads nothing beside that" "$out" "beside: refused"
+check "a beamed app does not write that" "$out" "planted: refused"
 
 # The real places other programs run from: only refusals are tried, and anything that got through is removed.
 for P in /opt/homebrew /usr/local /Applications; do
