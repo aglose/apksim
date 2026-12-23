@@ -27,7 +27,8 @@ try (ApksimInstance app = ApksimLaunch.of(Path.of("/opt/apksim/apksim"), Path.of
   (`stream`, which is `frames()`, `netwatch`, `hostwatch` and the like) are refused.
 - **The end.** `onExit()` completes with the launcher's status and its reason, such as `exit 10` for a crash or
   `exit 124` for `--timeout` ([exit statuses](exit-statuses.md)). A command in flight at that moment, or sent later, fails and says the same. A launch
-  that ends before it is ready fails with the reason and the last lines it printed.
+  that ends before it is ready fails with the reason and the last lines it printed. End the app with
+  `close()`, not `command("quit")`: the app is gone before it can answer that, so the call fails with `exit 0: quit command`.
 - **A hung app.** `close()` from another thread ends the app within a few seconds while a command is waiting: a watchdog can
   use it. A program that ends without `close()` takes its app with it, unless the program itself is killed.
 - **Live frames.** `frames()` is the screen as it changes; see below.

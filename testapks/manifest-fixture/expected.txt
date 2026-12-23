@@ -52,6 +52,7 @@ factory=application 1, provider 1, activity 1
 receiver=injected
 service=injected
 property=.where application of dev.apksim.manifestfixture null
+property before attachBaseContext=application and 1 of a service, of dev.apksim.manifestfixture, signed by another: false
 property boolean=true true
 property integer=true 42
 property float=true 1.5

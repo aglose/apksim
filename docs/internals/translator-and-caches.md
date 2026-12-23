@@ -306,7 +306,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   questions in the test app against 1,143 before, its class cache 1% larger, cold launches the same within noise. Bytecode
   (`translate-all.java`): the test app (debug and minified) and the Wear test app identical; of
   play-services-wearable 18.2.0 and its dependencies (1,353 classes) that one class. Fixture: `ProtectedSibling`; only
-  the D8 build fails without this, as R8 makes the method public. `link-check.java` applies HotSpot's rule. Not done:
+  the D8 build fails without this, as R8 makes the method public. `link-check.java` applies HotSpot's rule. A
+  method declared in the caller's own package is treated alike: with one class loader HotSpot takes either call, verified or not,
+  and with two (a DexClassLoader's class) it is another package. HotSpot's verifier refuses the call as rewritten too (`VerifyError: Bad access to
+  protected data`: the receiver is not the caller's class). apksim loads translated classes unverified, but recording an APK's
+  own AOT cache verifies them, so a class with such a call should be left out of that cache (tried on hand-made classes, not with `ApkAot`). Not done:
   protected fields and constructors, a method declared by a framework class, a shared superclass that is itself
   package-private in another package.
 - **Reflective access** (`dev.apksim.dex.ArtAccess`): ART's `Method.invoke`, `Constructor.newInstance` and `Field`

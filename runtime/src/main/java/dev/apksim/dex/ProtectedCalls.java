@@ -70,6 +70,8 @@ final class ProtectedCalls {
     }
     for (int i = supers.indexOf(to); i < supers.size(); i++) {
       int access = hierarchy.of(supers.get(i), m.name(), m.descriptor()).access();
+      // In this class's own package too, where HotSpot takes the call either way: only if one class loader defined both
+      // is that one package to HotSpot, and code the app loads itself (DexClassLoader) has another.
       if (access >= 0) return (access & Opcodes.ACC_PROTECTED) != 0 ? to : owner;
     }
     return owner;

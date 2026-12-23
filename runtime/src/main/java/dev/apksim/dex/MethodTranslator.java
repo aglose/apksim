@@ -58,8 +58,9 @@ final class MethodTranslator implements Opcodes {
   private final Hierarchy hierarchy;
   private final boolean directPeephole;
   private final java.util.function.Consumer<String> refSink;
-  /** Hears an interface the class must declare as a direct superinterface for a super call of it (see emitInvoke). */
+  /** Names another class in a call of a protected method on a sibling class's instance, which HotSpot refuses as written. */
   private ProtectedCalls protectedCalls;
+  /** Hears an interface the class must declare as a direct superinterface for a super call of it (see emitInvoke). */
   private java.util.function.Consumer<String> superInterfaceSink;
   private int[] paramAlias;
   private StoreElideVisitor storeElide;
