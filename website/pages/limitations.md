@@ -45,7 +45,7 @@ This page is about apksim, the open-source project at [github.com/aglose/apksim]
 
 **Can I use Google Pay?** No. apksim has neither the Google Play services needed for in-app Google Pay checkout nor an NFC adapter for contactless payments. You can mock the payment result to test how your app responds.
 
-**Can I activate an eSIM?** No. Apps see a phone with no SIM. apksim cannot download, activate or switch carrier profiles. Use an eSIM-capable phone to test activation.
+**Can I activate an eSIM?** No. Apps see a phone with no SIM. apksim cannot download, activate or switch carrier profiles. Use an eSIM-capable phone to test activation. We’re exploring [simulated eSIM profiles](https://apksim.dev/roadmap/#esim) for app testing.
 
 To test how your app responds to [mobile data](network.md), run `apksim --wifi off --cellular on app.apk`. The app sees a metered LTE connection. Traffic still uses the host’s network.
 

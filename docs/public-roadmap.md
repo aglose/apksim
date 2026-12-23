@@ -113,9 +113,20 @@ current assignee and how to verify the result. There are no promised release dat
 | Developer experience — faster edit and debug cycles in Android Studio and Gradle | [Rebuild a sample app with one text change (#1019)](https://github.com/aglose/apksim/issues/1019). Document the shortest [redeploy and debug](https://apksim.dev/latest/debugging/) loop and where state or breakpoints are lost. |
 | Testing and CI — repeatable parallel tests and instant state restoration | Use the [CI guide](ci-quickstart.md) to [compare worker counts (#1020)](https://github.com/aglose/apksim/issues/1020) on a public suite. |
 | Device and OS simulation — reproducible device conditions | [Check for duplicate results (#1023)](https://github.com/aglose/apksim/issues/1023) after switching apps in [apksim os](multi-app.md). |
+| [Simulated eSIM](#simulated-esim) | Switch between two test profiles and check how the app handles a failed activation. |
 | AI and automation — agents that can explore several paths from one saved state | Drive a sample flow through [MCP](mcp.md), using [UI details](ui-inspection.md) after the screen changes. |
 | Distribution and collaboration — instant previews and shared debugging sessions | Try the [same recorded task on two builds](bug-to-pr.md). [Show the first visible difference (#1025)](https://github.com/aglose/apksim/issues/1025) a reviewer can use to verify a fix. |
 | Platform and ecosystem — a stable API for reusable integrations | [Trace two independent clients (#1026)](https://github.com/aglose/apksim/issues/1026) that need the same missing capability. Use both traces to [scope an integration](../CONTRIBUTING.md#where-should-an-integration-live) before proposing a plugin API. |
+
+### Simulated eSIM
+
+Explore an opt-in simulation for apps that display carrier information or let users switch mobile plans.
+Use fictional profiles only. Real carrier provisioning and cellular service are outside the scope of this experiment.
+
+Start with one active profile. Switch to a second profile and check that the app shows the new carrier
+and active subscription without restarting. Repeat with a simulated activation failure and verify that
+the app receives an error and the original profile stays active. With the simulation off, apps should
+still see a phone with no SIM.
 
 ### More experiments
 
