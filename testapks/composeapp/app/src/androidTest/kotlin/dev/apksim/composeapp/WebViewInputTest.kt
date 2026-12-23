@@ -887,8 +887,7 @@ class WebViewInputTest {
     assertTrue(onMain { web.hasFocus() })
     type("in")
     onMain { activity.findViewById<View>(android.R.id.edit).requestFocus() }
-    settled()
-    assertEquals(false, js("document.hasFocus()"))
+    waitFor("the page to lose it") { js("document.hasFocus()") == false }  // WebKit tells the page a moment later
     type("out")
     assertEquals("in", js("a.value"))
     assertEquals("out", onMain { activity.findViewById<EditText>(android.R.id.edit).text.toString() })
