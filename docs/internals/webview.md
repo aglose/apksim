@@ -65,13 +65,20 @@ its full height in the layout and is drawn from the top as far as that, which st
 WebKit loads in helper processes that launchd starts, **outside the launcher's sandbox**: in the profile of `--no-network` a
 plain WKWebView loaded https://example.com/, where `curl` was refused. The network tap does not see them either. So a page is
 kept off the network by WebKit itself, always, and if a part of that cannot be put in place there is no page but an
-`onReceivedError` (`closeNetwork`, `featuresOff`):
+`onReceivedError` (`closeNetwork`, `featureLeftOn`, `namesAreKept`):
 - A content rule list blocks every address but `data:`, `blob:` and `about:`, for documents, images, styles, `fetch`, workers
   and WebSockets.
 - WebRTC, which sends UDP whatever the rules say, link and DNS prefetching, preconnects, WebTransport, media devices,
   speech, notifications, shared workers and `navigator.share` are switched off by name (`_features`), and each this WebKit
-  has is read back. It must have those for WebRTC, DNS prefetching and preconnects, and on macOS 26 WebTransport; one of the
-  others that is missing is taken for not being there.
+  has is read back. It must have those for WebRTC and preconnects, and from macOS 26 WebTransport; one of the others that is
+  missing is taken for not being there.
+- DNS prefetching has no such switch on macOS 27.2: `LinkDNSPrefetchEnabled` is gone, and `_setDNSPrefetchingEnabled:` does
+  nothing. By WebKit's own count (`_prefetchedDNSHostnameCountForTesting:`) a page with two `<link rel=dns-prefetch>` had 2
+  names looked up in a plain WKWebView, also with a content security policy and with preconnects off, but 0 with the rules
+  alone and 0 with the proxy below alone. In place of the switch WebKit is asked about the proxy: no page is made unless
+  `_canPrefetchDNSForTesting:` says no. No answer within 20 s refuses pages too, with a message of its own. WebKit's network
+  process gives the answer, and if it ends first WebKit answers NO by itself (seen on 27.2, also for a store without a
+  proxy). So a store without a proxy is asked right after, and only its YES makes the NO before it count.
 - Every navigation of the page's own is refused in `decidePolicyForNavigationAction`: once allowed, WebKit opened a TCP
   connection before the rules stopped the load. The app's own loads are told from them by the `WKNavigation` each was given
   (`isAppLoad`), as an app may load twice in a row or while the page is leaving. One flag for "the next is the app's"
@@ -92,7 +99,9 @@ A page that tries every way out we knew reached a TCP and a UDP listener on this
 with it (`WebViewPageTest` has the same kind of page). The rules also held for what is not loaded by the page itself: a
 SharedWorker's `fetch` and WebSocket (they are off all the same), and the parts of an HLS playlist given as a `data:`
 address (a `blob:` one does not play). Without the rules each of these reached the listener. Whether WebKit still asks for
-a DNS name could not be observed: only that the setting is off. Files: a page with a `file:` base could read none, in a folder the profile refuses or any other. **The
+a DNS name could not be observed on macOS 26: only that the setting is off. On 27.2 WebKit counted none in a plain
+WKWebView (above); apksim's own pages were not counted. Files: a page with a `file:` base could read none, in a folder the
+profile refuses or any other. **The
 sandbox profile was not changed.** The data store is a non-persistent one and the rule list is compiled into the run's
 scratch folder, so nothing is left in `~/Library`.
 

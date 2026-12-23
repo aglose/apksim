@@ -110,22 +110,28 @@ static NSArray<NSString *> *offFeatures(void) {
            @"SharedWorkerEnabled", @"WebShareEnabled"];
 }
 
-// True when the features are off: each one this WebKit has must read back as off, and it must have those that reach the
-// network past the rule list, so a WebKit that renames them stops pages rather than open them. WebTransport is asked for
-// where it was seen (macOS 26): an older WebKit may not have it at all.
-static BOOL featuresOff(WKPreferences *p) {
-  SEL list = NSSelectorFromString(@"_features"), set = NSSelectorFromString(@"_setEnabled:forFeature:"), get = NSSelectorFromString(@"_isEnabledForFeature:");
-  if (![WKPreferences respondsToSelector:list] || ![p respondsToSelector:set] || ![p respondsToSelector:get]) return NO;
-  NSMutableSet *left = [NSMutableSet setWithArray:@[@"PeerConnectionEnabled", @"LinkDNSPrefetchEnabled", @"LinkPreconnect"]];
+static NSArray *webkitFeatures(void) {
+  SEL list = NSSelectorFromString(@"_features");
+  return [WKPreferences respondsToSelector:list] ? ((NSArray * (*)(id, SEL))objc_msgSend)([WKPreferences class], list) : @[];
+}
+
+// Nil when the features are off, or the name of one that is not: each one this WebKit has must read back as off, and it
+// must have those that reach the network past the rule list, so a WebKit that renames them stops pages rather than open
+// them. WebTransport is asked for where it was seen (macOS 26): an older WebKit may not have it at all. DNS prefetching
+// has no such switch on macOS 27.2: namesAreKept() asks about it there.
+static NSString *featureLeftOn(WKPreferences *p) {
+  SEL set = NSSelectorFromString(@"_setEnabled:forFeature:"), get = NSSelectorFromString(@"_isEnabledForFeature:");
+  if (![p respondsToSelector:set] || ![p respondsToSelector:get]) return @"any feature";
+  NSMutableSet *left = [NSMutableSet setWithArray:@[@"PeerConnectionEnabled", @"LinkPreconnect"]];
   if (@available(macOS 26.0, *)) [left addObject:@"WebTransportEnabled"];
-  for (id f in ((NSArray * (*)(id, SEL))objc_msgSend)([WKPreferences class], list)) {
+  for (id f in webkitFeatures()) {
     NSString *key = [f valueForKey:@"key"];
     if (![offFeatures() containsObject:key]) continue;
     ((void (*)(id, SEL, BOOL, id))objc_msgSend)(p, set, NO, f);
-    if (((BOOL (*)(id, SEL, id))objc_msgSend)(p, get, f)) return NO;
+    if (((BOOL (*)(id, SEL, id))objc_msgSend)(p, get, f)) return key;
     [left removeObject:key];
   }
-  return left.count == 0;
+  return left.anyObject;
 }
 
 static WKWebsiteDataStore *dataStore;
@@ -138,12 +144,55 @@ static NSMutableArray<dispatch_block_t> *waiting;
 // they matter: a content rule list that blocks every address but data:, blob: and about: (WebKit applies it to
 // documents, subresources, fetch, workers, WebSockets and media); the features above; and a proxy nothing listens on,
 // for what WebKit's network process would do by itself (it exempts this machine's own addresses, so it is not enough).
+// Where WebKit has no feature for DNS prefetching (macOS 27.2), the proxy stands in for it: namesAreKept().
 static void whenReady(dispatch_block_t block) {
   if (ready) {
     block();
     return;
   }
   [waiting addObject:[block copy]];
+}
+
+static void pagesAreReady(void) {
+  if (ready) return;
+  ready = YES;
+  NSArray<dispatch_block_t> *run = [waiting copy];
+  [waiting removeAllObjects];
+  for (dispatch_block_t b in run) b();
+}
+
+// <link rel=dns-prefetch> sends a name the page chose to the Mac's DNS server, and WebKit on macOS 27.2 has no
+// LinkDNSPrefetchEnabled to turn off (-[WKPreferences _setDNSPrefetchingEnabled:] is there and does nothing). The rule
+// list stops it, and so does a data store with a proxy, which this one has. WebKit can be asked about the second, so it
+// is, in place of the switch: no page is made unless it says that names cannot be looked up. WebKit's network process
+// answers, and when that ends first every question still open is answered NO. So a store without a proxy is asked right
+// after, of the same process: its YES says that the NO before it was an answer.
+static void namesAreKept(void) {
+  for (id f in webkitFeatures()) {
+    if ([[f valueForKey:@"key"] isEqual:@"LinkDNSPrefetchEnabled"]) {
+      pagesAreReady();
+      return;
+    }
+  }
+  NSString *no = @"this macOS's WebKit cannot be told to keep a page from looking up names";
+  SEL ask = NSSelectorFromString(@"_canPrefetchDNSForTesting:");
+  if (![dataStore respondsToSelector:ask]) {
+    whyNot = no;
+    pagesAreReady();
+    return;
+  }
+  void (*canPrefetch)(id, SEL, void (^)(BOOL)) = (void (*)(id, SEL, void (^)(BOOL)))objc_msgSend;
+  __block BOOL can = YES;
+  canPrefetch(dataStore, ask, ^(BOOL answer) { can = answer; });
+  canPrefetch([WKWebsiteDataStore nonPersistentDataStore], ask, ^(BOOL answered) {
+    if (!answered) whyNot = @"WebKit's network process ended before it said whether it looks up names";
+    else if (can) whyNot = no;
+    pagesAreReady();
+  });
+  onMainAfter(20, ^{  // no answer is not a no
+    if (!ready) whyNot = @"WebKit did not say within 20 s whether it looks up names";
+    pagesAreReady();
+  });
 }
 
 static void closeNetwork(NSString *ruleDir) {
@@ -165,10 +214,8 @@ static void closeNetwork(NSString *ruleDir) {
                            completionHandler:^(WKContentRuleList *list, NSError *error) {
     ruleList = list;
     if (!list) whyNot = [NSString stringWithFormat:@"the rules that keep a page off the network did not compile: %@", error.localizedDescription];
-    ready = YES;
-    NSArray<dispatch_block_t> *run = [waiting copy];
-    [waiting removeAllObjects];
-    for (dispatch_block_t b in run) b();
+    if (whyNot) pagesAreReady();
+    else namesAreKept();
   }];
 }
 
@@ -327,7 +374,8 @@ static void evaluate(WKWebView *web, NSString *script, WKContentWorld *world, vo
   WKWebViewConfiguration *cfg = [[WKWebViewConfiguration alloc] init];
   cfg.websiteDataStore = dataStore;
   cfg.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeAll;
-  if (!featuresOff(cfg.preferences)) return @"this macOS's WebKit cannot be told to keep WebRTC off";
+  NSString *on = featureLeftOn(cfg.preferences);
+  if (on) return [NSString stringWithFormat:@"this macOS's WebKit cannot be told to turn %@ off", on];
   if (![WKWebView instancesRespondToSelector:evaluateSelector()]) return @"this macOS's WebKit runs an app's scripts only as if the user had touched the page";
   [cfg.userContentController addContentRuleList:ruleList];
   web = [[WKWebView alloc] initWithFrame:self.pageFrame configuration:cfg];
