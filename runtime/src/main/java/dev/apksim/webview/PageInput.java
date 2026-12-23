@@ -38,8 +38,9 @@ final class PageInput {
   private OverScroller scroller;
   private boolean elementFling, flingSent;
   private int flungX, flungY;
-  private Finger finger;
-  private MotionEvent latest;  // of the moves that came while one was with the page
+  private Finger finger;     // on the view
+  private Finger last;       // it, or the one before: the page may still have moves of it
+  private float pageX = Float.NaN, pageY;  // where the page last said it is, in CSS pixels
   private WebView.HitTestResult hit = new WebView.HitTestResult();
 
   PageInput(SimWebView page, WebView view, WebView.PrivateAccess access, float density) {
@@ -61,9 +62,11 @@ final class PageInput {
     boolean tap = true;    // it may still be one
     boolean moved, several, taken, up;
     boolean asking;        // a move is with the page
-    boolean flung;
+    boolean flung;         // or nothing of it may fling any more
+    boolean cancelled;     // it ended without a lift: what the page answers from now on scrolls nothing
     int scrolls, axis;
     float vx, vy;          // of its UP, when the page had not answered yet
+    MotionEvent latest;    // of the moves that came while one was with the page
     Runnable longPress;
 
     Finger(MotionEvent e) {
@@ -89,15 +92,15 @@ final class PageInput {
       send(2, e, e.getActionIndex(), false);
     } else if (action == MotionEvent.ACTION_UP) up(e);
     else if (action == MotionEvent.ACTION_CANCEL) {
-      Finger f = finger;
-      end(f);
+      cancel(finger);
       for (int i = 0; i < e.getPointerCount(); i++) send(3, e, i, false);
     }
   }
 
   private void down(MotionEvent e) {
-    if (finger != null) end(finger);
-    Finger f = finger = new Finger(e);
+    if (finger != null) cancel(finger);
+    if (last != null) last.flung = true;
+    Finger f = finger = last = new Finger(e);
     f.velocity.addMovement(e);
     if (stopFling()) f.tap = false;  // the touch that stops a fling is no tap
     if (!view.hasFocus()) view.requestFocus();
@@ -136,8 +139,8 @@ final class PageInput {
       ask(f, e);
       return;
     }
-    if (latest != null) latest.recycle();
-    latest = MotionEvent.obtain(e);
+    if (f.latest != null) f.latest.recycle();
+    f.latest = MotionEvent.obtain(e);
   }
 
   private void ask(Finger f, MotionEvent e) {
@@ -145,6 +148,7 @@ final class PageInput {
     float atX = f.x, atY = f.y;
     page.call(touchScript(1, e, 0, f.moved ? f.x - f.fromX : 0, f.moved ? f.y - f.fromY : 0, false), false, r -> {
       f.asking = false;
+      if (f.cancelled) return;
       if (f.scrolls == 0) {
         f.scrolls = r.optInt("s");
         f.axis = r.optInt("a");
@@ -154,8 +158,8 @@ final class PageInput {
         }
         if (f.scrolls == PAGE) scrollPage(f);
       }
-      MotionEvent next = latest;
-      latest = null;
+      MotionEvent next = f.latest;
+      f.latest = null;
       if (next != null) {
         if (!f.up) ask(f, next);
         next.recycle();
@@ -174,6 +178,7 @@ final class PageInput {
     if (f.moved) {
       if (f.scrolls == PAGE) scrollPage(f);
       page.call(touchScript(1, e, 0, f.x - f.fromX, f.y - f.fromY, false), false, r -> {
+        if (f.cancelled) return;
         if (f.scrolls == 0) {
           f.scrolls = r.optInt("s");
           f.axis = r.optInt("a");
@@ -186,7 +191,7 @@ final class PageInput {
     if (tap) page.tap(script, f.x / density, f.y / density, r -> {
       if (r.has("g")) KnownGaps.used("webview-input", "<input type=" + r.optString("g") + "> in a page");
     });
-    else page.call(script, f.scrolls == 0, r -> {});  // a page that took the touch may act on its end
+    else page.call(script, true, r -> rest());  // a page that took the touch may act on its end
   }
 
   private void notATap(Finger f) {
@@ -198,6 +203,12 @@ final class PageInput {
     page.handler.removeCallbacks(f.longPress);
   }
 
+  /** A parent took the gesture, or its document went: no more of it is a scroll or a fling. */
+  private void cancel(Finger f) {
+    if (f == finger) end(f);
+    f.cancelled = true;
+  }
+
   /** The finger has left the view. */
   private void end(Finger f) {
     cancelLongPress(f);
@@ -206,8 +217,8 @@ final class PageInput {
     f.vx = f.velocity.getXVelocity(f.id);
     f.vy = f.velocity.getYVelocity(f.id);
     f.velocity.recycle();
-    if (latest != null) latest.recycle();
-    latest = null;
+    if (f.latest != null) f.latest.recycle();
+    f.latest = null;
     finger = null;
   }
 
@@ -222,7 +233,7 @@ final class PageInput {
   }
 
   private void send(int kind, MotionEvent e, int index, boolean tap) {
-    page.call(touchScript(kind, e, index, 0, 0, tap), false, r -> {});
+    page.call(touchScript(kind, e, index, 0, 0, tap), false, r -> rest());
   }
 
   private String touchScript(int kind, MotionEvent e, int index, float dx, float dy, boolean tap) {
@@ -249,9 +260,11 @@ final class PageInput {
 
   /** Another document, which begins at its top; or none. */
   void reset() {
-    if (finger != null) end(finger);
+    if (last != null) cancel(last);
+    last = null;
     stopFling();
     maxX = maxY = toldX = toldY = orders = 0;
+    pageX = Float.NaN;
     telling = false;
     hit = new WebView.HitTestResult();
   }
@@ -259,7 +272,7 @@ final class PageInput {
   // ---------------------------------------------------------------- scrolling
 
   private void scrollPage(Finger f) {
-    float wantX = f.axis == 2 ? 0 : f.fromX - f.x, wantY = f.axis == 1 ? 0 : f.fromY - f.y;
+    float wantX = f.axis >= 2 ? 0 : f.fromX - f.x, wantY = f.axis % 2 == 1 ? 0 : f.fromY - f.y;
     int dx = Math.round(wantX - f.doneX), dy = Math.round(wantY - f.doneY);
     f.doneX += dx;
     f.doneY += dy;
@@ -290,7 +303,32 @@ final class PageInput {
     page.watch("window.apksimScrollTo?apksimScrollTo(" + css(x) + "," + css(y) + "," + ++orders + "):''", r -> {
       telling = false;
       follow();
+      int gap = r.indexOf(' ');
+      if (telling || gap < 0) return;
+      pageX = Float.parseFloat(r.substring(0, gap));
+      pageY = Float.parseFloat(r.substring(gap + 1));
+      rest();
     });
+  }
+
+  /**
+   * A page may go elsewhere than it was told (scroll-snap). The View follows it once nothing scrolls it any more: before, a
+   * drag in short steps would be put back to its start by each of them.
+   */
+  private void rest() {
+    if (Float.isNaN(pageX) || telling || finger != null || scroller != null && !scroller.isFinished()) return;
+    if (view.getScrollX() == toldX && view.getScrollY() == toldY) at(pageX, pageY);
+  }
+
+  /** The page is there, in CSS pixels. */
+  private void at(double cssX, double cssY) {
+    int x = Math.clamp(Math.round(cssX * density), 0, maxX), y = Math.clamp(Math.round(cssY * density), 0, maxY);
+    // The page's place is a whole CSS pixel, the View's any of its own: the same one.
+    if (Math.abs(x - view.getScrollX()) < density && Math.abs(y - view.getScrollY()) < density) return;
+    toldX = x;
+    toldY = y;
+    if (scroller != null && !elementFling) scroller.forceFinished(true);
+    access.super_scrollTo(x, y);
   }
 
   /** The page's own report ({@link PageScripts#WATCH}), in CSS pixels. */
@@ -298,21 +336,16 @@ final class PageInput {
     maxX = (int) Math.floor(m.optDouble("mx") * density);
     maxY = (int) Math.floor(m.optDouble("my") * density);
     if (telling || m.optInt("n") < orders) return;  // from before it was told where to be
-    int x = Math.clamp(Math.round(m.optDouble("x") * density), 0, maxX), y = Math.clamp(Math.round(m.optDouble("y") * density), 0, maxY);
-    // The page's place is a whole CSS pixel, the View's any of its own: the same one.
-    boolean same = Math.abs(x - view.getScrollX()) < density && Math.abs(y - view.getScrollY()) < density;
-    if (same) return;
-    toldX = x;
-    toldY = y;
-    if (scroller != null && !elementFling) scroller.forceFinished(true);
-    access.super_scrollTo(x, y);
+    pageX = (float) m.optDouble("x");
+    pageY = (float) m.optDouble("y");
+    at(pageX, pageY);
   }
 
   private void fling(Finger f) {
     if (f.flung) return;
     f.flung = true;
     int least = config.getScaledMinimumFlingVelocity();
-    int vx = f.axis == 2 || Math.abs(f.vx) < least ? 0 : Math.round(-f.vx), vy = f.axis == 1 || Math.abs(f.vy) < least ? 0 : Math.round(-f.vy);
+    int vx = f.axis >= 2 || Math.abs(f.vx) < least ? 0 : Math.round(-f.vx), vy = f.axis % 2 == 1 || Math.abs(f.vy) < least ? 0 : Math.round(-f.vy);
     if (vx != 0 || vy != 0) fling(vx, vy, f.scrolls == ELEMENT);
   }
 
@@ -338,7 +371,11 @@ final class PageInput {
 
   /** One frame of a fling, by the app's clock. */
   void computeScroll() {
-    if (scroller == null || scroller.isFinished() || !scroller.computeScrollOffset()) return;
+    if (scroller == null || scroller.isFinished()) return;
+    if (!scroller.computeScrollOffset()) {
+      rest();
+      return;
+    }
     if (elementFling) {
       flungX = scroller.getCurrX();
       flungY = scroller.getCurrY();
@@ -393,7 +430,7 @@ final class PageInput {
     float dy = -e.getAxisValue(MotionEvent.AXIS_VSCROLL) * access.getVerticalScrollFactor();
     stopFling();
     page.callText(script("wheel(" + css(e.getX()) + "," + css(e.getY()) + "," + css(dx) + "," + css(dy) + ")"), r -> {
-      if (r.equals("2")) scrollBy(Math.round(dx), Math.round(dy), false);
+      scrollBy(r.contains("x") ? Math.round(dx) : 0, r.contains("y") ? Math.round(dy) : 0, false);
     });
     return true;
   }

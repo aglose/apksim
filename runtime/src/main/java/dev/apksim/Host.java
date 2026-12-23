@@ -2320,7 +2320,7 @@ public class Host {
         dispatchTouch(e, now, missed);
         if (e.type() == SimWindow.UP) {
           View focused = focusOf(keyTarget(rootViews()));
-          if (noTextEditor(focused) && LateTrees.drawsItsOwn(focused) || pageUnanswered(focused)) keyUnanswered = focusUnsettled = true;
+          if (noTextEditor(focused) && LateTrees.drawsItsOwn(focused)) keyUnanswered = focusUnsettled = true;
           if (gridHz() < 120) postInputFrames = 4;
           if (Boolean.getBoolean("apksim.fastTransitions")) fastTransitionMs = 220;
         }
@@ -2891,15 +2891,16 @@ public class Host {
   /** Whether the script queue's next character waits for the answer to the key before it. */
   private boolean waitsForKey(char ch, boolean pasted) {
     if (pendingHighSurrogate != 0) return false;  // its first half has waited
-    if (!keyUnanswered) return false;
-    if (!focusUnsettled) return commitsForLateKeys(ch, pasted);
-    View focused = focusOf(keyTarget(rootViews()));
-    return noTextEditor(focused) || pageUnanswered(focused);
+    if (pageUnanswered(focusOf(keyTarget(rootViews())))) return true;
+    return keyUnanswered && (focusUnsettled ? noTextEditor(focusOf(keyTarget(rootViews()))) : commitsForLateKeys(ch, pasted));
   }
 
-  /** A WebView whose page has not answered its last key or touch: it still tells of the field before (dev.apksim.webview). */
+  /**
+   * A WebView whose page has not answered its last key or touch (dev.apksim.webview): any of them may move the focus, a full
+   * field to the next one too, and until then it tells of the field before.
+   */
   private static boolean pageUnanswered(View focused) {
-    return drawingElsewhere != null && focused instanceof android.webkit.WebView;
+    return drawingElsewhere != null && focused instanceof android.webkit.WebView && dev.apksim.webview.Mac.unanswered(focused, KEY_ANSWER_NANOS);
   }
 
   /**

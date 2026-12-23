@@ -91,6 +91,17 @@ innermost element that can go that way scrolls in the page, else the page, and t
 page's own scroll is the View's: `overScrollBy`, `onOverScrolled`, `getScrollY`, `onScrollChanged`, `canScrollVertically`, flings by
 an OverScroller on the app's clock. Java leads and numbers its orders (`apksimScrollTo`); a report of an older order is
 dropped, or a drag would jump back. `window.scrollY` is a whole number of CSS pixels, so the two can differ by less than one.
+- How far the page goes is its size less the visual viewport (`scrolled`). `clientHeight` is the layout's, 1 for a view with
+  `wrap_content`: `getScrollY` then ran a whole view past the end.
+- `overflow: hidden` or `clip` on the root, or on the body where the root has none, keeps a finger and the wheel from the page, not
+  `scrollTo` (`ways`). The body's own overflow is the document's then: with `overflow: auto` on it a drag scrolled nothing.
+- A page with `scroll-snap` stops elsewhere than it was told. The View takes that place once no finger or fling moves it
+  (`rest`); taken after every step, a slow drag would never leave the first place.
+- A finger a parent took, or whose document went, scrolls and flings nothing with the answers that still come
+  (`Finger.cancelled`); nor does the one before a finger that is down.
+- The end of a swipe is no user activation: webview.m asks the page first whether it has begun to scroll (`own`), as
+  Java may not have heard.
+
 `requestDisallowInterceptTouchEvent` is not called: Chromium calls it for selection handles and a stylus only. A parent that
 intercepts gives the page `touchcancel`, also when the page had prevented the touch.
 
@@ -103,8 +114,15 @@ commands after the page has left the key alone.
 **An input method** gets an InputConnection for the focused field, with Chromium's `inputType` and action for it. Its text is
 a copy, changed at once by its own edits and by the page's when no input is on its way. A commit has `keydown` and `keyup` 229 around
 it, and "\n" is Enter. The keyboard is asked for when a field gets the focus and the page has had a touch or key, and again
-by a tap on it; it is hidden when no field has the focus. After a tap, Tab or Enter the next typed character waits for the page's
-answer (`Host.pageUnanswered`): the flight recorder else took a password's first letters for the field's before.
+by a tap on it; it is hidden when no field has the focus, unless another view has it by then. An edit is always followed by the
+page's own text (`apksimReport`'s `edited`), as `maxlength` or a script may have left it out. `deleteSurroundingText` selects and deletes
+each side in the page (`apksimDelete`): the selection stays, and a count of any size costs no more than the text there is.
+
+**The flight recorder** leaves out what is typed in a password field, which `inputType` alone does not say: `inputmode` takes its place
+there, as in Chromium. So `FlightRecorder.passwordFocused` asks the page's field (`Mac.passwordFocused`). While the page has not
+answered an input its focus may be moving (a code whose last digit goes on to the next field), and what is typed counts as
+a password. For that not to happen to plain text, each typed character waits for the answer to the one before, at most 100 ms
+(`Host.pageUnanswered`). A page answered in less than the 8 ms there are between two characters anyway.
 
 **Nothing reaches the Mac.** Each of these was seen to happen in a probe (macOS 26.1), and is kept back for pages only:
 - The clipboard: WebKit asks for the general pasteboard by name and gets one of apksim's own, empty but during a copy or paste. A
@@ -198,7 +216,7 @@ there is no page. A tap and a key do give a page that right, and the clipboard i
 
 ## Checks and costs
 `scripts/webview-check.py` (a Mac with somebody logged in; `skipped` elsewhere, so CI does not run it), over
-`WebViewPageTest` (24 tests, only with `-e webview true`), `WebViewInputTest` (29, the same) and the test app's screen `apksim://webview`. The lines the
+`WebViewPageTest` (24 tests, only with `-e webview true`), `WebViewInputTest` (39, the same) and the test app's screen `apksim://webview`. The lines the
 stand-in and the pages say: `known-gaps-check.py`.
 
 Measured on one Mac (macOS 26.1, 2026-12-22), 822x1782:

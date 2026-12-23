@@ -832,10 +832,10 @@ typedef void (^Answer)(NSString *answer);
   go();
 }
 
-// Once the page has had all that was sent to it before, and Java has heard which field has the focus since. `tapped`: Java may
-// show the keyboard for one that had it already.
-- (void)afterPage:(BOOL)tapped then:(dispatch_block_t)then {
-  evaluate(web, [NSString stringWithFormat:@"window.apksimReport&&apksimReport(%@);0", tapped ? @"true" : @"false"], WKContentWorld.defaultClientWorld,
+// Once the page has had all that was sent to it before, and Java has heard which field has the focus since. `how`: the
+// arguments of apksimReport (PageScripts.WATCH), tapped and edited.
+- (void)afterPage:(NSString *)how then:(dispatch_block_t)then {
+  evaluate(web, [NSString stringWithFormat:@"window.apksimReport&&apksimReport(%@);0", how], WKContentWorld.defaultClientWorld,
            ^(id r, NSError *error) { then(); });
 }
 
@@ -856,7 +856,7 @@ typedef void (^Answer)(NSString *answer);
   [self mouse:NSEventTypeLeftMouseDown x:x y:y];
   [self mouse:NSEventTypeLeftMouseUp x:x y:y];
   long long view = ident;
-  dispatch_block_t after = ^{ [views[@(view)] afterPage:YES then:then]; };
+  dispatch_block_t after = ^{ [views[@(view)] afterPage:@"true" then:then]; };
   SEL all = NSSelectorFromString(@"_doAfterProcessingAllPendingMouseEvents:");
   if ([web respondsToSelector:all]) ((void (*)(id, SEL, dispatch_block_t))objc_msgSend)(web, all, after);
   else after();
@@ -877,10 +877,9 @@ typedef void (^Answer)(NSString *answer);
   else [web keyUp:e];
 }
 
-- (void)editCommand:(NSString *)name times:(int)times {
+- (void)editCommand:(NSString *)name {
   SEL run = NSSelectorFromString(@"_executeEditCommand:argument:completion:");
-  if (![web respondsToSelector:run]) return;
-  for (int i = 0; i < times; i++) ((void (*)(id, SEL, NSString *, NSString *, void (^)(BOOL)))objc_msgSend)(web, run, name, nil, ^(BOOL ok) {});
+  if ([web respondsToSelector:run]) ((void (*)(id, SEL, NSString *, NSString *, void (^)(BOOL)))objc_msgSend)(web, run, name, nil, ^(BOOL ok) {});
 }
 
 - (void)focus:(BOOL)on {
@@ -895,8 +894,8 @@ typedef void (^Answer)(NSString *answer);
 - (void)command:(NSString *)name clip:(NSString *)clip asOf:(uint64_t)asOf then:(dispatch_block_t)then {
   if (clip) setPageClipboard(asOf == copies ? clip : copied);
   clipboardView = ident;
-  [self editCommand:name times:1];
-  [self afterPage:NO then:^{
+  [self editCommand:name];
+  [self afterPage:@"" then:^{
     collectCopied();
     if (clip) setPageClipboard(nil);
     then();
@@ -1264,8 +1263,19 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeCall(JNIEnv *env, jclas
   NSString *script = str(env, jscript);
   with(ident, ^(SimWebView *v) {
     [v input:token do:^(SimWebView *v, Answer done) {
-      if (touch) clipboardView = ident;
-      evaluateAs(touch, v->web, script, watch ? WKContentWorld.defaultClientWorld : WKContentWorld.pageWorld, ^(id result, NSError *error) { done(answerOf(result)); });
+      WKContentWorld *world = watch ? WKContentWorld.defaultClientWorld : WKContentWorld.pageWorld;
+      if (!touch) {
+        evaluateAs(NO, v->web, script, world, ^(id result, NSError *error) { done(answerOf(result)); });
+        return;
+      }
+      // A swipe's end is no touch to the page once the page scrolls by it, which Java may not have heard yet.
+      evaluate(v->web, [NSString stringWithFormat:@"window.%@?%@.own():''", pageKey, pageKey], world, ^(id own, NSError *error) {
+        SimWebView *v = views[@(ident)];
+        if (!v) return;
+        BOOL touched = [answerOf(own) isEqualToString:@"true"];
+        if (touched) clipboardView = ident;
+        evaluateAs(touched, v->web, script, world, ^(id result, NSError *error) { done(answerOf(result)); });
+      });
     }];
   });
 }
@@ -1299,23 +1309,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeText(JNIEnv *env, jclas
       else if (what == 1) [client setMarkedText:text selectedRange:NSMakeRange(text.length, 0) replacementRange:at];
       else [client unmarkText];
       if (what != 2) evaluate(v->web, [NSString stringWithFormat:around, @"keyup"], WKContentWorld.pageWorld, ^(id r, NSError *error) {});
-      [v afterPage:NO then:^{ done(nil); }];
-    }];
-  });
-}
-
-JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeDelete(JNIEnv *env, jclass c, jlong ident, jlong token, jint before, jint after) {
-  with(ident, ^(SimWebView *v) {
-    [v input:token do:^(SimWebView *v, Answer done) {
-      NSString *count = [NSString stringWithFormat:@"window.apksimCount?apksimCount(%d,%d):''", before, after];
-      evaluate(v->web, count, WKContentWorld.defaultClientWorld, ^(id result, NSError *error) {
-        SimWebView *v = views[@(ident)];
-        if (!v) return;
-        NSArray<NSString *> *n = [answerOf(result) componentsSeparatedByString:@" "];
-        [v editCommand:@"DeleteBackward" times:n.firstObject.intValue];
-        [v editCommand:@"DeleteForward" times:n.lastObject.intValue];
-        [v afterPage:NO then:^{ done(nil); }];
-      });
+      [v afterPage:@"false,true" then:^{ done(nil); }];
     }];
   });
 }
@@ -1335,7 +1329,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeKey(JNIEnv *env, jclass
     uint64_t asOf = copies;
     [v input:token do:^(SimWebView *v, Answer done) {
       [v key:down code:code types:types modifiers:modifiers repeat:repeat command:command];
-      [v afterPage:NO then:^{
+      [v afterPage:@"" then:^{
         SimWebView *v = views[@(ident)];
         BOOL left = v && v->keyUnhandled;
         if (left && down && command.length > 1 && [command hasPrefix:@"!"]) {

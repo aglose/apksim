@@ -39,8 +39,13 @@ final class PageField {
     return field != null;
   }
 
+  /** Whether what is typed goes to a password field of the page's, whatever the input method is told of it (inputmode). */
+  boolean password() {
+    return field != null && field.optString("t").equals("password");
+  }
+
   void reset() {
-    if (field != null) hide();
+    if (field != null && view.hasFocus()) hide();  // else it is another view's keyboard by now
     field = reported = null;
     connection = null;
   }
@@ -209,8 +214,8 @@ final class PageField {
     }
 
     @Override public boolean deleteSurroundingText(int before, int after) {
-      page.delete(Math.max(0, before), Math.max(0, after));
-      return super.deleteSurroundingText(before, after);
+      page.watch("window.apksimDelete?apksimDelete(" + Math.max(0, before) + "," + Math.max(0, after) + "):''", r -> {});
+      return super.deleteSurroundingText(Math.min(before, text.length()), Math.min(after, text.length()));  // it adds them to places in the text
     }
 
     @Override public boolean deleteSurroundingTextInCodePoints(int before, int after) {

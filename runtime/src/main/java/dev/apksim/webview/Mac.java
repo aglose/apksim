@@ -3,6 +3,7 @@ package dev.apksim.webview;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
+import android.view.View;
 import android.webkit.ValueCallback;
 import dev.apksim.Host;
 import dev.apksim.HostOs;
@@ -97,6 +98,30 @@ public final class Mac {
   static void busy(long id, String why) {
     if (java.util.Objects.equals(why == null ? busy.remove(id) : busy.put(id, why), why)) return;
     Host.drawingElsewhere = busy.values().stream().findAny().orElse(null);
+  }
+
+  private static SimWebView of(View webView) {
+    for (WeakReference<SimWebView> r : views.values()) {
+      SimWebView v = r.get();
+      if (v != null && v.of(webView)) return v;
+    }
+    return null;
+  }
+
+  /**
+   * Whether a WebView's page still has to answer an input sent less than `nanos` ago, and the ones before it: until then
+   * its focus may be about to move (Host waits with the next character).
+   */
+  public static boolean unanswered(View webView, long nanos) {
+    SimWebView v = of(webView);
+    long owes = v == null ? 0 : v.owes();
+    return owes > 0 && owes < nanos;
+  }
+
+  /** Whether what is typed into a WebView goes to a password field; `unknown` when its page has not answered all input yet. */
+  public static boolean passwordFocused(View webView, boolean unknown) {
+    SimWebView v = of(webView);
+    return v != null && (v.passwordFocused() || v.owes() > 0 && unknown);
   }
 
   static long next() {
@@ -214,7 +239,7 @@ public final class Mac {
 
   // Input. Each of these is done once the one before it has been, and answered with EV_INPUT and its token.
 
-  /** `watch`: in PageScripts.WATCH's world, not the page's. `touch`: as if the user had touched the page. */
+  /** `watch`: in PageScripts.WATCH's world, not the page's. `touch`: as if the user had touched the page, unless it has begun to scroll. */
   static native void nativeCall(long id, long token, String script, boolean watch, boolean touch);
 
   /** Runs the script; a click at x, y (CSS pixels) if its answer has "click":true. */
@@ -222,8 +247,6 @@ public final class Mac {
 
   /** what: 0 the text goes in, in place of a composed one; 1 it is the composed one, from `start` for `length`, or where that was (-1); 2 the composed one stays. */
   static native void nativeText(long id, long token, int what, String text, int start, int length);
-
-  static native void nativeDelete(long id, long token, int before, int after);
 
   static native void nativeCommand(long id, long token, String name, String clip);
 

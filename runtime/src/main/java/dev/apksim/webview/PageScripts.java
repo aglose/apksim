@@ -17,7 +17,7 @@ final class PageScripts {
    * One call per MotionEvent, {@code touch(kind, id, points, dx, dy, tap)}: points are [id, x, y] in CSS pixels of the view, and
    * dx, dy how far the finger has come since it left the slop. The answer has p (the page took it: no scroll, no click),
    * s (what scrolls: 1 an element of the page, which is scrolled here, 2 the page itself, which is Java's to scroll) with
-   * a (0 both ways, 1 across only, 2 up and down only), for the first finger h (WebView.getHitTestResult), and for a
+   * a (0 both ways, 1 across only, 2 up and down only, 3 neither), for the first finger h (WebView.getHitTestResult), and for a
    * tap click and g (a field whose picker there is none of here).
    *
    * <p>Events a script makes are not trusted ones (isTrusted is false). What needs the browser's own, a click with its focus,
@@ -70,7 +70,7 @@ final class PageScripts {
           define(P, name, {configurable: true, writable: true, enumerable: true, value: function(id) { return id >= 1000 ? own(this, id) : real.call(this, id); }});
         }
         const points = new Map();
-        let next = 1000, taken = false, lastNo = false, noMouse = false, cancelled = false, box = null, from = null, clicking = false;
+        let next = 1000, taken = false, lastNo = false, noMouse = false, cancelled = false, box = null, from = null, way = null, clicking = false;
 
         // The innermost element at a place, through shadow roots and the frames a script may enter, and that frame's corner.
         function at(x, y) {
@@ -146,6 +146,15 @@ final class PageScripts {
           }
           return [x, y];
         }
+        // Where a finger or a wheel may scroll n, null: the page: [across, up and down]. What is overflow: hidden scrolls by script
+        // only, and the body's overflow is its document's where the root has none (a page behind its own dialog).
+        const bare = s => s.overflowX === 'visible' && s.overflowY === 'visible';
+        const given = d => !!d.body && bare(view(d).getComputedStyle(d.documentElement));
+        function ways(n) {
+          const d = n ? n.ownerDocument : D, root = !n || n === d.scrollingElement;
+          const s = view(d).getComputedStyle(!root ? n : given(d) ? d.body : d.documentElement);
+          return [s.overflowX, s.overflowY].map(o => root ? o !== 'hidden' && o !== 'clip' : o === 'auto' || o === 'scroll');
+        }
         const room = (n, dx, dy) => (dx > 0 ? n.scrollLeft + n.clientWidth < n.scrollWidth - 0.5 : dx < 0 && n.scrollLeft > 0)
           || (dy > 0 ? n.scrollTop + n.clientHeight < n.scrollHeight - 0.5 : dy < 0 && n.scrollTop > 0);
         // The innermost element under the finger that can go that way at all; null: the page.
@@ -153,15 +162,16 @@ final class PageScripts {
           for (let n = t; n; n = out(n)) {
             const d = n.ownerDocument, root = n === d.scrollingElement;
             if (root && d === D) return null;
-            const s = view(n).getComputedStyle(n), yes = o => root ? o !== 'hidden' : o === 'auto' || o === 'scroll';
-            if ((yes(s.overflowX) && room(n, dx, 0)) || (yes(s.overflowY) && room(n, 0, dy))) return n;
+            if (!root && n === d.body && given(d)) continue;
+            const [x, y] = ways(n);
+            if ((x && room(n, dx, 0)) || (y && room(n, 0, dy))) return n;
           }
           return null;
         }
         // From where it was, not by so much: a scroll position is a whole number of CSS pixels.
         function scroll(to) {
           const n = box, x = n.scrollLeft, y = n.scrollTop;
-          n.scrollTo({left: from[0] + to[0], top: from[1] + to[1], behavior: 'instant'});
+          n.scrollTo({left: from[0] + (way[0] ? to[0] : 0), top: from[1] + (way[1] ? to[1] : 0), behavior: 'instant'});
           return n.scrollLeft !== x || n.scrollTop !== y;
         }
 
@@ -215,7 +225,9 @@ final class PageScripts {
           cancelled = true;
           box = n;
           from = n ? [n.scrollLeft, n.scrollTop] : null;
-          return {p: false, s: n ? 1 : 2, a: x && y ? 0 : x ? 1 : 2};
+          way = ways(n);
+          way = [x && way[0], y && way[1]];
+          return {p: false, s: n ? 1 : 2, a: way[0] ? way[1] ? 0 : 1 : way[1] ? 2 : 3};
         }
         function end(id, x, y, tap, type) {
           const p = points.get(id);
@@ -269,6 +281,7 @@ final class PageScripts {
         define(W, KEY, {value: Object.freeze({
           Touch, TouchEvent,
           quiet: () => noMouse,  // the page prevented the finger's pointerdown: a click, but no mouse events before it
+          own: () => String(!cancelled),  // the touch is the page's still: its end is the user's doing, a scroll's is not
           touch(kind, id, list, dx, dy, tap) {
             const [, x, y] = list.find(p => p[0] === id) || [0, 0, 0];
             return JSON.stringify(kind === 0 ? start(id, x, y) : kind === 1 ? move(list, dx, dy) : end(id, x, y, tap, kind === 2 ? 'touchend' : 'touchcancel'));
@@ -280,10 +293,10 @@ final class PageScripts {
             const {t, ox, oy} = at(x, y), w = view(t);
             const e = new w.WheelEvent('wheel', {deltaX: dx, deltaY: dy, clientX: x - ox, clientY: y - oy, screenX: x, screenY: y, view: w, bubbles: true, cancelable: true, composed: true});
             fire.call(t, e);
-            if (e.defaultPrevented) return '0';
-            const n = scroller(t, dx, dy);
-            if (n) n.scrollBy({left: dx, top: dy, behavior: 'instant'});
-            return n ? '1' : '2';
+            if (e.defaultPrevented) return '';
+            const n = scroller(t, dx, dy), [across, down] = ways(n);
+            if (n) n.scrollBy({left: across ? dx : 0, top: down ? dy : 0, behavior: 'instant'});
+            return n ? '' : (across ? 'x' : '') + (down ? 'y' : '');  // the ways the page itself is to go
           },
           longPress() {
             const p = [...points.values()][0];
@@ -367,14 +380,15 @@ final class PageScripts {
             off: (e.getAttribute('autocomplete') || (e.form && e.form.getAttribute('autocomplete')) || '').toLowerCase() === 'off', raw: e.getAttribute('autocorrect') === 'off',
             was: passwords.has(e), next: !!beside(e, 1), text: text.slice(0, LIMIT), s: Math.min(start, LIMIT), e: Math.min(end, LIMIT)};
         }
-        // `tapped`: the page has just had a tap, which shows the keyboard for the field again.
-        function report(tapped) {
+        // `tapped`: the page has just had a tap, which shows the keyboard for the field again. `edited`: an input method changed the
+        // field, and its copy with it: what the page made of that counts, also when it is what there was before (maxlength).
+        function report(tapped, edited) {
           const a = active();
           if (a && (a.localName === 'iframe' || a.localName === 'frame')) {
-            try { if (a.contentWindow.apksimReport) return a.contentWindow.apksimReport(tapped); } catch (e) {}
+            try { if (a.contentWindow.apksimReport) return a.contentWindow.apksimReport(tapped, edited); } catch (e) {}
           }
           const f = field(), now = JSON.stringify(f);
-          if (now === last && !(tapped && f.t)) return;
+          if (now === last && !((tapped || edited) && f.t)) return;
           last = now;
           post({...f, tap: !!tapped, user: navigator.userActivation.hasBeenActive});
         }
@@ -397,16 +411,52 @@ final class PageScripts {
           if (op === 'select') e.setSelectionRange(a, b);
           return '';
         };
-        // How many whole characters `n` UTF-16 units before or after the cursor are: what one Backspace takes.
-        window.apksimCount = (before, after) => {
-          const e = active(), t = kind(e);
-          if (e && e.localName === 'iframe') { try { return e.contentWindow.apksimCount(before, after); } catch (x) { return '0 0'; } }
-          if (!t || t === 'editable') return before + ' ' + after;
-          let s = null;
-          try { s = e.selectionStart; } catch (x) {}
-          if (s == null) return before + ' ' + after;
-          const many = x => [...new Intl.Segmenter(undefined, {granularity: 'grapheme'}).segment(x)].length;
-          return many(e.value.slice(Math.max(0, s - before), s)) + ' ' + many(e.value.slice(e.selectionEnd, e.selectionEnd + after));
+        // `before` and `after` UTF-16 units around the selection, which stays (InputMethodController::DeleteSurroundingText): each side
+        // is selected and deleted, so the page has its input events. Half an emoji is not left.
+        window.apksimDelete = (before, after) => {
+          const e = active(), t = kind(e), all = getSelection();
+          if (e && e.localName === 'iframe') { try { return e.contentWindow.apksimDelete(before, after); } catch (x) { return ''; } }
+          if (!t) return '';
+          const gone = () => document.execCommand('delete');
+          let s = null, end = null;
+          try { s = e.selectionStart; end = e.selectionEnd; } catch (x) {}
+          if (t !== 'editable' && s != null) {
+            const size = () => e.value.length, pair = i => /^[\\ud800-\\udbff][\\udc00-\\udfff]$/.test(e.value.slice(i - 1, i + 1));
+            let from = Math.max(0, s - before), to = Math.min(size(), end + after);
+            if (before && pair(from)) from--;
+            if (after && pair(to)) to++;
+            const was = size();
+            if (to > end) { e.setSelectionRange(end, to); gone(); }
+            const middle = size();
+            if (from < s) { e.setSelectionRange(from, s); gone(); }
+            const less = middle - size();
+            if (size() !== was || from < s || to > end) e.setSelectionRange(s - less, end - less);
+          } else {
+            // Text with elements in it, and a number or an e-mail address, whose field does not say where the cursor is: a character
+            // at a time from there, or from the end of what is selected; or all there is, which that would take long for.
+            const keep = t === 'editable' && !all.isCollapsed ? all.getRangeAt(0).cloneRange() : null;
+            const long = (t === 'editable' ? e.innerText : e.value).length, side = (n, forward) => {
+              if (keep) { const r = keep.cloneRange(); r.collapse(!forward); all.removeAllRanges(); all.addRange(r); }
+              else if (!all.isCollapsed) all.collapseToEnd();
+              let had = 0;
+              if (n >= long) {
+                all.modify('extend', forward ? 'forward' : 'backward', 'documentboundary');
+                had = all.isCollapsed ? 0 : n;
+              }
+              while (had < n) {
+                all.modify('extend', forward ? 'forward' : 'backward', 'character');
+                const now = all.toString().length;
+                if (now <= had) break;
+                had = now;
+              }
+              if (had) gone();
+            };
+            side(after, true);
+            side(before, false);
+            if (keep) { all.removeAllRanges(); all.addRange(keep); }
+          }
+          report(false, true);
+          return '';
         };
 
         document.addEventListener(KEY + '-select', e => {
@@ -424,17 +474,18 @@ final class PageScripts {
         };
 
         if (window !== window.top) return;
-        // Where the page is and how far it can go, in CSS pixels, with the number of the last scroll of Java's it has done.
+        // Where the page is and how far it can go, in CSS pixels, with the number of the last scroll of Java's it has done. What
+        // is seen of it is the visual viewport: clientHeight is that of the layout, 1 where the view asks the page for its height.
         function scrolled() {
           const d = document.scrollingElement || document.documentElement;
           if (!d) return;
-          const now = JSON.stringify({k: 'scroll', x: scrollX, y: scrollY, mx: Math.max(0, d.scrollWidth - d.clientWidth), my: Math.max(0, d.scrollHeight - d.clientHeight), n: sent});
+          const now = JSON.stringify({k: 'scroll', x: scrollX, y: scrollY, mx: Math.max(0, d.scrollWidth - visualViewport.width), my: Math.max(0, d.scrollHeight - visualViewport.height), n: sent});
           if (now === said) return;
           said = now;
           webkit.messageHandlers.apksim.postMessage(now);
         }
         window.apksimScrolled = scrolled;
-        window.apksimScrollTo = (x, y, n) => { sent = n; scrollTo({left: x, top: y, behavior: 'instant'}); scrolled(); return ''; };
+        window.apksimScrollTo = (x, y, n) => { sent = n; scrollTo({left: x, top: y, behavior: 'instant'}); scrolled(); return scrollX + ' ' + scrollY; };
         addEventListener('scroll', scrolled);
         addEventListener('resize', scrolled);
         addEventListener('load', scrolled);

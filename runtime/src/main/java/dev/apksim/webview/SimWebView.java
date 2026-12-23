@@ -212,7 +212,7 @@ final class SimWebView {
     again = null;
     loading = undrawn = shown = false;
     answers.clear();
-    inputDrawn = inputDone;
+    inputDone = inputDrawn = 0;  // the next page counts from there
     handler.removeCallbacks(lost);
     input.reset();
     field.reset();
@@ -541,8 +541,8 @@ final class SimWebView {
       }
       case Mac.EV_INPUT -> {
         if (n[3] > 0) inputDone = n[3];  // the last there was: a picture taken since shows what came of it
-        java.util.function.Consumer<String> then = answers.remove(n[2]);
-        if (then != null) then.accept(s[0]);
+        Sent sent = answers.remove(n[2]);
+        if (sent != null) sent.then().accept(s[0]);
         if (answers.isEmpty()) field.settled();
         busy();
       }
@@ -765,7 +765,10 @@ final class SimWebView {
   static final int INSERT = 0, COMPOSE = 1, KEEP = 2;  // webview.m, nativeText
 
   /** What was sent and has not been answered, in order: webview.m does one after the other. */
-  private final Map<Long, java.util.function.Consumer<String>> answers = new java.util.LinkedHashMap<>();
+  private final Map<Long, Sent> answers = new java.util.LinkedHashMap<>();
+
+  private record Sent(long at, java.util.function.Consumer<String> then) {}
+
   private long inputDone;    // webview.m's count of the times all input had arrived, and the one the last picture shows
   private long inputDrawn;
   private long sentAt;
@@ -777,10 +780,23 @@ final class SimWebView {
     return page != null;
   }
 
+  boolean of(View v) {
+    return webView == v;
+  }
+
+  /** For how long the page has owed an answer to something sent to it, in nanoseconds; 0: it owes none. */
+  long owes() {
+    return answers.isEmpty() ? 0 : System.nanoTime() - answers.values().iterator().next().at();
+  }
+
+  boolean passwordFocused() {
+    return field.password();
+  }
+
   private long sent(java.util.function.Consumer<String> then) {
     long token = Mac.next();
-    answers.put(token, then);
     sentAt = System.nanoTime();
+    answers.put(token, new Sent(sentAt, then));
     busy();
     return token;
   }
@@ -814,10 +830,6 @@ final class SimWebView {
 
   void text(int what, String text, int start, int length) {
     if (page != null) Mac.nativeText(page.id(), sent(r -> {}), what, text, start, length);
-  }
-
-  void delete(int before, int after) {
-    if (page != null) Mac.nativeDelete(page.id(), sent(r -> {}), before, after);
   }
 
   /** One of WebKit's editing commands. `clip`: what a paste finds. */

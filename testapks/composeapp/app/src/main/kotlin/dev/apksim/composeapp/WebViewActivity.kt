@@ -20,7 +20,7 @@ import android.widget.TextView
  * apksim://webview: a page from memory (loadDataWithBaseURL) in a WebView, under four lines that say what the app heard
  * of it: the clients' calls, the title and progress, what the page's script got from a @JavascriptInterface while it
  * waited, and evaluateJavascript's answer. The page is green with a colour in each corner. ?url=URL loads that instead,
- * ?input a long page with a button, two fields and a list that scrolls, which says in the "bridge" line what it was given.
+ * ?input a long page with a button, four fields and a list that scrolls, which says in the "bridge" line what it was given.
  * Drives scripts/webview-check.py; WebViewPageTest gives [WebViewActivity] pages of its own (the extra "blank").
  */
 class WebViewActivity : Activity() {
@@ -109,7 +109,8 @@ class WebViewActivity : Activity() {
       </body></html>
     """.trimIndent()
 
-    /** Places in CSS pixels: the button at y 20 to 60, the field to 120, the password to 180, the list 200 to 300; 2000 high. */
+    /** Places in CSS pixels: the button at y 20 to 60, the field to 120, the password to 180, the list 200 to 300, a code of
+     * four letters that goes on to a PIN by itself to 360, the PIN to 420; 2000 high. */
     val INPUT = """
       <!doctype html>
       <html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>apksim WebView input</title>
@@ -120,14 +121,16 @@ class WebViewActivity : Activity() {
       <body>
         <button style="top:20px" onclick="taps++; say()">tap</button><input id="text" style="top:80px"><input id="secret" type="password" style="top:140px">
         <div id="list" style="top:200px;height:100px;overflow:auto;background:#ffcc00"><div style="height:600px">list</div></div>
+        <input id="code" maxlength="4" style="top:320px" oninput="if (value.length === 4) { wait(300); of('pin').focus() }"><input id="pin" type="password" inputmode="text" style="top:380px">
         <script>
           let taps = 0;
+          const of = id => document.getElementById(id);
           function say() {
-            const of = id => document.getElementById(id);
-            app.say(`taps ${'$'}{taps}, text ${'$'}{of('text').value}, secret ${'$'}{of('secret').value.length}, at ${'$'}{Math.round(scrollY)}, list ${'$'}{Math.round(of('list').scrollTop)}`);
+            app.say(`taps ${'$'}{taps}, text ${'$'}{of('text').value}, secret ${'$'}{of('secret').value.length}, at ${'$'}{Math.round(scrollY)}, list ${'$'}{Math.round(of('list').scrollTop)}, code ${'$'}{of('code').value}, pin ${'$'}{of('pin').value.length}`);
           }
+          function wait(ms) { for (const t = Date.now(); Date.now() < t + ms;); }  // a page that takes its time
           for (const type of ['input', 'scroll']) addEventListener(type, say, true);
-          addEventListener('keydown', e => { if (e.key === 'Tab') for (const t = Date.now(); Date.now() < t + 60;); });  // a page that takes its time
+          addEventListener('keydown', e => { if (e.key === 'Tab') wait(60) });
           say();
         </script>
       </body></html>

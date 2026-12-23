@@ -72,7 +72,7 @@ def cost(out, port):
               and "Loaded library" in text and ("libwebview.dylib" in text) == want, f"exit {r.returncode}\n{r.stdout[-600:]}")
 
 
-def suite(out, name, *options, tests=f"{PAGE_TEST},{INPUT_TEST},dev.apksim.composeapp.WebViewProviderTest", least=54, extras=()):
+def suite(out, name, *options, tests=f"{PAGE_TEST},{INPUT_TEST},dev.apksim.composeapp.WebViewProviderTest", least=64, extras=()):
     r = subprocess.run([str(ROOT / "apksim"), "--headless", *options, "--instrument", str(TEST), "-e", "class",
                         tests, "-e", "webview", "true", *extras, str(APP)],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=900)
@@ -158,8 +158,8 @@ def input(out, port):
         slow.append((round(time.monotonic() - at, 1), lines))
         if not settled.startswith("settled"):
             check(f"{lines} settles", False, settled)
-        m = re.search(r"bridge: taps (\d+), text (.*?), secret (\d+), at (\d+), list (\d+)", say("nodes"))
-        return (int(m[1]), m[2], int(m[3]), int(m[4]), int(m[5])) if m else (0, "", 0, -1, -1)
+        m = re.search(r"bridge: taps (\d+), text (.*?), secret (\d+), at (\d+), list (\d+), code (.*?), pin (\d+)", say("nodes"))
+        return (int(m[1]), m[2], int(m[3]), int(m[4]), int(m[5]), m[6], int(m[7])) if m else (0, "", 0, -1, -1, "", 0)
 
     def shot(name):
         say(f"shot {out}/{name}.png")
@@ -198,6 +198,15 @@ def input(out, port):
         got = do("key TAB", "type et7")
         chars = recorded(say, out / "input.apkrec")
         check("the flight recorder has what was typed in the field and nothing of the password", chars == ("qwz", 7), chars)
+        # The page itself goes on to the PIN, 300 ms after the code's fourth letter; that it is a password only its type says.
+        say("rec clear")
+        say("rec on input")
+        do(f"tap {x} {field + 240 * d}")
+        do("type wxyzSECRET")
+        do(f"tap {x} {field + 300 * d}")
+        auto = do("type et")
+        chars = recorded(say, out / "input-pin.apkrec")
+        check("nor of one the page goes on to by itself, whatever its inputmode", chars == ("wxyz", 8) and auto[5:] == ("wxyz", 8), (chars, auto))
         clip, front, secure = mac()
         check("a password is typed over the one Tab selected, and turns on no secure keyboard entry for the Mac"
               + (" (not checked: another app has it on)" if secure_before else ""), got[2] == 3 and (secure_before or not secure), (got, secure))

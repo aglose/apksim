@@ -564,6 +564,8 @@ final class FlightRecorder {
         if (!pw && !(f instanceof TextView)) {
           android.view.inputmethod.EditorInfo info = ShadowSimInputMethodManager.editorInfo(f);
           pw = info != null && (password(info.inputType) || LateTrees.drawsItsOwn(f) && passwordBit(info.inputType));
+          // A page's inputmode is what an input method hears of, not that it is a password.
+          if (!pw && f instanceof android.webkit.WebView) pw = dev.apksim.webview.Mac.passwordFocused(f, unknown);
         }
       }
     } catch (RuntimeException e) {

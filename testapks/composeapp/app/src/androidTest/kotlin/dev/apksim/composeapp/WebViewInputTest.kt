@@ -16,6 +16,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -435,22 +436,153 @@ class WebViewInputTest {
     assertFalse(onMain { web.canScrollVertically(1) })
   }
 
+  private fun wheel(y: Float) {
+    val place = onMain { IntArray(2).also { web.getLocationOnScreen(it) } }
+    val now = SystemClock.uptimeMillis()
+    val at = MotionEvent.PointerCoords().apply { x = place[0] + 100 * density; this.y = place[1] + y * density; setAxisValue(MotionEvent.AXIS_VSCROLL, -2f) }
+    inject(MotionEvent.obtain(now, now, MotionEvent.ACTION_SCROLL, 1, arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_MOUSE }),
+      arrayOf(at), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0))
+    settled()
+  }
+
   @Test fun theWheel() = page("<div id=no class=box style='top:300px'></div>$tall") {
     js("addEventListener('wheel', e => say([e.deltaY > 0, e.clientX, e.clientY].join('/'))); document.getElementById('no').addEventListener('wheel', e => e.preventDefault())")
-    fun wheel(y: Float) {
-      val place = onMain { IntArray(2).also { web.getLocationOnScreen(it) } }
-      val now = SystemClock.uptimeMillis()
-      val at = MotionEvent.PointerCoords().apply { x = place[0] + 100 * density; this.y = place[1] + y * density; setAxisValue(MotionEvent.AXIS_VSCROLL, -2f) }
-      inject(MotionEvent.obtain(now, now, MotionEvent.ACTION_SCROLL, 1, arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_MOUSE }),
-        arrayOf(at), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0))
-      settled()
-    }
     wheel(320f)
     assertEquals("the page prevented it", 0, scrollY())
     wheel(100f)
     assertTrue(scrollY() > 0)
     agree("the wheel")
     assertEquals("true/100/320 true/100/100", log())
+  }
+
+  /** A view that asks the page for its height is laid out for next to none: the scroll range is what the view does not show. */
+  @Test fun aViewWithThePagesHeightStopsAtTheEnd() = page(tall, setUp = {
+    (it.web.parent as ViewGroup).removeView(it.web)
+    it.setContentView(FrameLayout(it).apply { addView(it.web, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)) })
+  }) {
+    val end = (3000 * density).toInt() - onMain { web.height }
+    assertTrue("bounded by the screen", onMain { web.height } < 3000 * density)
+    waitFor("the end") { drag(100f, 500f, 100f, 50f, hold = 0); !onMain { web.canScrollVertically(1) } }
+    assertEquals(end, scrollY())
+    agree("the end")
+    drag(100f, 100f, 100f, 200f)
+    assertTrue("back at once: ${scrollY()} of $end", scrollY() < end - 50 * density)
+    agree("back")
+    load("<p>short</p>")
+    drag(100f, 300f, 100f, 50f)
+    assertEquals("nothing to scroll", 0, scrollY())
+    assertFalse(onMain { web.canScrollVertically(1) })
+  }
+
+  /** A page that shows a dialog of its own keeps what is behind it still; an app may move it all the same. */
+  @Test fun aPageThatLocksItsScrolling() = page("<div style='width:2000px;height:3000px'></div>") {
+    for (lock in listOf("body.style.overflow = 'hidden'", "document.documentElement.style.overflow = 'hidden'", "body.style.overflow = 'clip'")) {
+      js("document.body.style.overflow = document.documentElement.style.overflow = ''; document.$lock".replace("document.document.", "document."))
+      drag(200f, 400f, 200f, 200f)
+      drag(300f, 400f, 100f, 400f, hold = 0)
+      wheel(200f)
+      settled()
+      assertEquals("$lock: down", 0, scrollY())
+      assertEquals("$lock: across", 0, onMain { web.scrollX })
+    }
+    onMain { web.scrollTo(0, 300) }
+    agree("the app")
+    assertEquals(300, scrollY())
+    onMain { web.scrollTo(0, 0) }
+    settled()
+    js("document.body.style.overflow = ''; document.body.style.overflowX = 'hidden'")
+    drag(300f, 400f, 100f, 400f)
+    drag(300f, 400f, 180f, 280f)  // slanted: neither way is the finger's only one
+    assertEquals("one way only: across", 0, onMain { web.scrollX })
+    assertTrue("down", scrollY() > 50 * density)
+    onMain { web.scrollTo(0, 0) }
+    // The usual style sheet of an app's page: this body has no scroll position of its own.
+    js("document.body.style.cssText = 'overflow:auto;height:100%'; document.documentElement.style.height = '100%'")
+    settled()
+    drag(200f, 400f, 200f, 200f)
+    assertTrue("the body's overflow is the page's", scrollY() > 100 * density)
+    agree("the body's overflow")
+  }
+
+  /** The page goes to the nearest of its places, not where the finger left it: the View says where that is. */
+  @Test fun aPageWithPlacesOfItsOwnToStop() = page("<style>html { scroll-snap-type: y mandatory } .stop { height: 400px; scroll-snap-align: start }</style>" +
+    "<div class=stop></div>".repeat(8)) {
+    onMain { web.scrollTo(0, (500 * density).toInt()) }
+    agree("scrollTo")
+    assertEquals(400.0, number("scrollY"), 1.01)
+    drag(100f, 500f, 100f, 160f)
+    agree("a drag")
+    assertEquals("a stop", 0.0, number("scrollY % 400"), 1.01)
+    assertTrue("another one", scrollY() > 500 * density)
+  }
+
+  /** What a page answers after its parent took the finger, or after the finger is up, comes too late to be a scroll. */
+  @Test fun aFingerTakenAwayScrollsNoMore() {
+    var takes = false
+    page("$tall<script>addEventListener('touchmove', () => { for (const t = Date.now(); Date.now() < t + 100;); }); addEventListener('touchcancel', () => say('cancel'))</script>", setUp = {
+      val parent = object : FrameLayout(it) {
+        override fun onInterceptTouchEvent(e: MotionEvent): Boolean = takes
+        override fun onTouchEvent(e: MotionEvent) = true
+      }
+      (it.web.parent as ViewGroup).removeView(it.web)
+      parent.addView(it.web, MATCH_PARENT, MATCH_PARENT)
+      it.setContentView(parent)
+    }) {
+      var y = 500f
+      swiftly { finger ->
+        finger(MotionEvent.ACTION_DOWN, y)
+        repeat(4) { y -= 40; finger(MotionEvent.ACTION_MOVE, y) }
+        takes = true
+        repeat(4) { y -= 40; finger(MotionEvent.ACTION_MOVE, y) }
+        finger(MotionEvent.ACTION_UP, y)
+      }
+      settled()
+      pace(500)
+      assertEquals("cancel", log())
+      assertEquals("the page stays", 0, scrollY())
+      agree("after it")
+    }
+  }
+
+  /** The next finger is down before a slow page has answered the last one, which may no longer fling. */
+  @Test fun aFingerHoldsWhatTheOneBeforeWouldFling() = page("$tall<script>addEventListener('touchmove', () => { for (const t = Date.now(); Date.now() < t + 100;); })</script>") {
+    swiftly { finger ->
+      finger(MotionEvent.ACTION_DOWN, 500f)
+      for (y in 460 downTo 300 step 40) finger(MotionEvent.ACTION_MOVE, y.toFloat())
+      finger(MotionEvent.ACTION_UP, 300f)
+      finger(MotionEvent.ACTION_DOWN, 300f)
+    }
+    settled()
+    pace(500)
+    assertTrue("as far as the finger went: ${scrollY()}", scrollY() in 1..(200 * density).toInt())
+    agree("held")
+    swiftly { finger -> finger(MotionEvent.ACTION_CANCEL, 300f) }
+  }
+
+  /** A whole gesture in one turn of the app's main thread, 16 ms by its events: nothing the page answers comes between. */
+  private fun swiftly(gesture: (finger: (Int, Float) -> Unit) -> Unit) = onMain {
+    val at = SystemClock.uptimeMillis()
+    var time = at
+    gesture { action, y ->
+      val e = MotionEvent.obtain(at, time, action, 100 * density, y * density, 0)
+      (web.parent as View).dispatchTouchEvent(e)
+      e.recycle()
+      time += 16
+    }
+  }
+
+  @Test fun aSwipeIsNoUserActivation() = page("$tall<script>addEventListener('touchend', () => say('end ' + navigator.userActivation.hasBeenActive))</script>") {
+    swiftly { finger ->
+      finger(MotionEvent.ACTION_DOWN, 400f)
+      for (y in 380 downTo 200 step 20) finger(MotionEvent.ACTION_MOVE, y.toFloat())
+      finger(MotionEvent.ACTION_UP, 200f)
+    }
+    settled()
+    assertTrue("it scrolled", scrollY() > 0)
+    assertEquals("end false", log())
+    js("lines = []; addEventListener('touchmove', e => e.preventDefault(), {passive: false})")
+    drag(100f, 400f, 100f, 300f)
+    assertEquals("a finger that is the page's own", "end true", log())
   }
 
   /** As in Chromium, a page's own use of a finger does not keep a parent from it: that is the app's to ask for. */
@@ -592,7 +724,6 @@ class WebViewInputTest {
       "numeric" to InputType.TYPE_CLASS_NUMBER, "area" to (web or correct or InputType.TYPE_TEXT_FLAG_MULTI_LINE),
       "edit" to (web or correct or InputType.TYPE_TEXT_FLAG_MULTI_LINE), "check" to null, "ro" to null)
     assertEquals(expected, expected.keys.associateWith { of(it)?.inputType })
-    assertTrue(onMain { of("text"); true })
     assertEquals(EditorInfo.IME_ACTION_SEARCH, of("search")!!.imeOptions and EditorInfo.IME_MASK_ACTION)
     assertEquals(EditorInfo.IME_ACTION_SEND, of("send")!!.imeOptions and EditorInfo.IME_MASK_ACTION)
     assertEquals(EditorInfo.IME_ACTION_GO, of("text")!!.imeOptions and EditorInfo.IME_MASK_ACTION)
@@ -636,6 +767,85 @@ class WebViewInputTest {
     assertTrue("Go: ${log()}", log().contains("submit"))
   }
 
+  /** What an input method deletes around the selection, which stays: as much as there is, in every kind of field. */
+  @Test fun anInputMethodDeletesAroundTheCursor() = page("<input id=a class=box style='top:40px'><input id=m type=email class=box style='top:110px'>" +
+    "<input id=n type=number class=box style='top:180px'><div id=d contenteditable class=box style='top:250px'></div>", "input") {
+    fun into(id: String, y: Float, text: String): InputConnection {
+      tap(60f, y)
+      js("lines = []")
+      return connection()!!.also { c -> onMain { c.commitText(text, 1) }; settled() }
+    }
+    var c = into("a", 70f, "hello world")
+    onMain { c.setSelection(6, 11); c.deleteSurroundingText(1, 0) }
+    settled()
+    assertEquals("not what is selected", "helloworld 5 10", js("[a.value, a.selectionStart, a.selectionEnd].join(' ')"))
+    assertEquals("and in the copy", "hello/world", onMain { "${c.getTextBeforeCursor(99, 0)}/${c.getSelectedText(0)}" })
+    onMain { c.setSelection(5, 5); c.deleteSurroundingText(2, 3) }
+    settled()
+    assertEquals("helld 3 3", js("[a.value, a.selectionStart, a.selectionEnd].join(' ')"))
+    assertEquals("the page hears of each", "input input input input", log())
+    onMain { c.commitText("\uD83D\uDE00", 1); c.deleteSurroundingText(2, 0) }
+    settled()
+    assertEquals("an emoji is two", "helld", js("a.value"))
+    val at = System.nanoTime()
+    onMain { c.deleteSurroundingText(Int.MAX_VALUE, Int.MAX_VALUE) }
+    settled()
+    assertEquals("all", "", js("a.value"))
+    c = into("m", 140f, "somebody@apksim.test")
+    onMain { c.deleteSurroundingText(5, 0) }
+    settled()
+    assertEquals("somebody@apksim", js("m.value"))
+    onMain { c.deleteSurroundingText(Int.MAX_VALUE, Int.MAX_VALUE) }
+    settled()
+    assertEquals("all of an address", "", js("m.value"))
+    c = into("n", 210f, "12345")
+    onMain { c.deleteSurroundingText(100_000, 100_000) }
+    settled()
+    assertEquals("all of a number", "", js("n.value"))
+    c = into("d", 280f, "ab\uD83D\uDE00")
+    onMain { c.deleteSurroundingText(2, 0) }
+    settled()
+    assertEquals("an emoji in text with elements", "ab", js("d.textContent"))
+    js("d.innerHTML = 'one <b>two</b> three'; getSelection().setBaseAndExtent(d.querySelector('b').firstChild, 0, d.querySelector('b').firstChild, 3)")
+    waitFor("the page's own change") { onMain { c.getSelectedText(0)?.toString() == "two" } }
+    onMain { c.deleteSurroundingText(2, 3) }
+    settled()
+    assertEquals("ontworee two", js("d.textContent + ' ' + getSelection()"))
+    onMain { c.deleteSurroundingText(Int.MAX_VALUE, Int.MAX_VALUE) }
+    settled()
+    assertEquals("two", js("d.textContent"))
+    js("d.textContent = 'x'.repeat(20000)")
+    onMain { c.deleteSurroundingText(Int.MAX_VALUE, Int.MAX_VALUE) }
+    settled()
+    assertEquals("all of a long text", "", js("d.textContent"))
+    assertTrue("soon: ${(System.nanoTime() - at) / 1_000_000} ms", System.nanoTime() - at < 5_000_000_000)
+  }
+
+  /** The page may leave an input method's edit out, wholly or in part: what it asks back is the page's text. */
+  @Test fun thePageHasTheLastWord() = page("<input id=a class=box style='top:40px' maxlength=5><input id=b class=box style='top:110px' oninput='value = value.replace(/[^0-9]/g, ``)'>" +
+    "<input id=c class=box style='top:180px'><script>c.addEventListener('beforeinput', e => e.preventDefault())</script>") {
+    fun text(c: InputConnection) = onMain { c.getTextBeforeCursor(99, 0).toString() }
+    tap(60f, 70f)
+    var c = connection()!!
+    onMain { c.commitText("hello", 1) }
+    settled()
+    onMain { c.commitText("x", 1) }
+    settled()
+    assertEquals("maxlength", "hello hello", "${js("a.value")} ${text(c)}")
+    tap(60f, 140f)
+    c = connection()!!
+    onMain { c.commitText("12", 1) }
+    settled()
+    onMain { c.commitText("a", 1) }
+    settled()
+    assertEquals("digits only", "12 12", "${js("b.value")} ${text(c)}")
+    tap(60f, 210f)
+    c = connection()!!
+    onMain { c.commitText("no", 1) }
+    settled()
+    assertEquals("none", " ", "${js("c.value")} ${text(c)}")
+  }
+
   @Test fun theKeyboardComesAndGoesWithTheField() = page(form) {
     js("a.focus()")
     settled()
@@ -647,6 +857,25 @@ class WebViewInputTest {
     waitFor("no keyboard") { !keyboard() }
     js("p.focus()")
     waitFor("the keyboard, for a script after a touch") { keyboard() }
+  }
+
+  /** A page that goes while a view beside it is typed into leaves that one its keyboard. */
+  @Test fun theKeyboardOfAnotherViewStays() = page(form, setUp = {
+    (it.web.parent as LinearLayout).addView(EditText(it).apply { id = android.R.id.edit }, 0)
+  }) {
+    tap(60f, 70f)
+    waitFor("the page's keyboard") { keyboard() }
+    onMain {
+      val edit = activity.findViewById<View>(android.R.id.edit)
+      edit.requestFocus()
+      context.getSystemService(InputMethodManager::class.java).showSoftInput(edit, 0)
+    }
+    settled()
+    waitFor("the other view's") { keyboard() }
+    load("<p>another page</p>")
+    assertTrue("another page", keyboard())
+    onMain { web.destroy() }
+    assertTrue("no page", keyboard())
   }
 
   @Test fun theViewsFocusIsThePages() = page("<input id=a class=box style='top:40px'>", "focus blur", setUp = {
@@ -709,12 +938,27 @@ class WebViewInputTest {
   /** `settle` ends with the picture that has what the touch did in it. */
   @Test fun aTapIsDrawnOnceItIsSettled() = page("<div style='height:100vh' onclick='this.style.background = `#00f`'></div>") {
     tap(100f, 100f)
-    val pixel = onMain {
-      val b = Bitmap.createBitmap(web.width, web.height, Bitmap.Config.ARGB_8888)
-      web.draw(Canvas(b))
-      b.getPixel(web.width / 2, web.height / 2)
+    assertEquals(Integer.toHexString(0xff0000ff.toInt()), Integer.toHexString(middle()))
+  }
+
+  /** A page that takes the place of one that ended counts its input from the start again (`settle` waits by that count). */
+  @Test fun aTapIsDrawnInThePageAfterOneThatEnded() = page("<p>first</p>") {
+    if (!onApksim) return@page
+    repeat(8) { tap(100f, 100f + it) }
+    onMain {
+      // As when WebKit's process for the page ends (EV_CRASHED).
+      val views = Class.forName("dev.apksim.webview.Mac", false, WebView::class.java.classLoader).getDeclaredField("views").apply { isAccessible = true }.get(null) as Map<*, *>
+      for (v in views.values.toList()) (v as java.lang.ref.WeakReference<*>).get()?.let { it.javaClass.getDeclaredMethod("end").apply { isAccessible = true }.invoke(it) }
     }
-    assertEquals(Integer.toHexString(0xff0000ff.toInt()), Integer.toHexString(pixel))
+    load("<div style='height:100vh' onclick='this.style.background = `#00f`'></div>")
+    tap(100f, 100f)
+    assertEquals(Integer.toHexString(0xff0000ff.toInt()), Integer.toHexString(middle()))
+  }
+
+  private fun middle() = onMain {
+    val b = Bitmap.createBitmap(web.width, web.height, Bitmap.Config.ARGB_8888)
+    web.draw(Canvas(b))
+    b.getPixel(web.width / 2, web.height / 2)
   }
 
   /** The app goes on while its page is busy with a touch, and `settle` does not wait for good. */
