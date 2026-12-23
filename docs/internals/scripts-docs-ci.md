@@ -572,8 +572,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   summaries in step with the milestones in `docs/public-roadmap.md` (the detailed plan at
   `/dev/public-roadmap/`). Move a topic's whole `details` element when its priority changes. Keep its
   id so that shared links still open it. Native disclosures work without JavaScript. The script opens
-  the linked topic and adds copy buttons. `check_tree` checks the canonical URL those buttons use and
-  each topic's unique id. `website/roadmap-card.html` is the source of the link preview.
+  the linked topic and adds copy buttons. `check_roadmap` checks the canonical URL those buttons use,
+  each topic's unique id and local links and anchors after the dashboard build. `overlay_ui` adds the
+  overview to release navigation that previously linked only to the detailed plan.
+  `website/roadmap-card.html` is the source of the link preview.
   The all-versions build runs `scripts/compatibility.py` once after the root copy. Its template and
   initial public report live in `website/compatibility/`. The docs job refreshes the generated directory
   before deploy with Actions read access, including on Mondays after the weekly launch job. Only complete

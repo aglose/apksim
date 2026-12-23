@@ -140,5 +140,5 @@ after interruption. Help [compare OpenCalc (#1027)](https://github.com/aglose/ap
 on macOS, Linux and Android.
 
 When a milestone lands, link the regression check or measured journey in the issue and replace
-the completed example here with the next gap. [Current roadmap on GitHub](https://github.com/aglose/apksim/blob/main/docs/public-roadmap.md)
+the completed example here with the next gap. [Detailed plan on GitHub](https://github.com/aglose/apksim/blob/main/docs/public-roadmap.md)
 · [Earlier release plan](roadmap.md)

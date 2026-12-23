@@ -3,7 +3,7 @@
 Help someone finish a task with an unmodified APK. A short, repeatable example of where an app first
 differs from Android is useful even if you never touch the runtime.
 
-[Pick a first contribution](docs/public-roadmap.md#pick-a-first-contribution) or see the [full roadmap](docs/public-roadmap.md) for larger projects.
+[Pick a first contribution](docs/public-roadmap.md#pick-a-first-contribution) or browse the [visual roadmap](https://apksim.dev/roadmap/) for larger projects.
 
 ## Claim an issue
 
