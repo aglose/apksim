@@ -316,7 +316,10 @@ final class SimWebView {
 
   /** The page's way to the web, before what may need it. */
   private void openWeb() {
-    if (!internet()) return;
+    if (!internet()) {
+      Mac.shareCookies();
+      return;
+    }
     Mac.open();
     if (client == null) return;
     for (Class<?> last : new Class<?>[] {WebResourceRequest.class, String.class}) {

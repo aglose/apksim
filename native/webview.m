@@ -176,6 +176,7 @@ static BOOL ready;
 static NSMutableArray<dispatch_block_t> *waiting;
 static _Atomic int fills;
 static _Atomic BOOL filled;  // pages have the cookies nativeCookiesFilled came after
+static pid_t filledIn;       // in this process of WebKit's, which has them in memory alone
 
 // Runs `block`, after those that came before it, once pages have the network they are to have: none (closeNetwork), or
 // the web's (nativeOpen).
@@ -1677,6 +1678,12 @@ static void withCookies(void (^block)(WKHTTPCookieStore *cookies)) {
   onMain(^{ whenReady(^{ block(dataStore.httpCookieStore); }); });
 }
 
+// WebKit's network process, or 0 where it does not say (private).
+static pid_t networkProcess(void) {
+  SEL ask = NSSelectorFromString(@"_networkProcessIdentifier");
+  return [dataStore respondsToSelector:ask] ? ((pid_t (*)(id, SEL))objc_msgSend)(dataStore, ask) : 0;
+}
+
 static NSHTTPCookie *cookie(NSString *name, NSString *value, NSString *domain, NSString *path, BOOL secure, BOOL httpOnly, NSString *sameSite, double expires) {
   NSMutableDictionary *p = [@{NSHTTPCookieName: name, NSHTTPCookieValue: value, NSHTTPCookieDomain: domain, NSHTTPCookiePath: path} mutableCopy];
   if (secure) p[NSHTTPCookieSecure] = @"TRUE";
@@ -1711,7 +1718,11 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeCookiesFilled(JNIEnv *e
   filled = NO;
   int fill = ++fills;
   withCookies(^(WKHTTPCookieStore *cookies) {
-    [cookies getAllCookies:^(NSArray<NSHTTPCookie *> *all) { if (fill == fills) filled = YES; }];
+    [cookies getAllCookies:^(NSArray<NSHTTPCookie *> *all) {
+      if (fill != fills) return;
+      filledIn = networkProcess();
+      filled = YES;
+    }];
   });
 }
 
@@ -1722,6 +1733,10 @@ JNIEXPORT jobjectArray JNICALL Java_dev_apksim_webview_Mac_nativeCookies(JNIEnv 
     NSMutableArray<NSString *> *fields = [NSMutableArray array];
     withCookies(^(WKHTTPCookieStore *cookies) {
       [cookies getAllCookies:^(NSArray<NSHTTPCookie *> *all) {
+        if (networkProcess() != filledIn) {  // another one answers, or none: that there are no cookies is not the pages' doing
+          [fields addObject:@"lost"];
+          all = @[];
+        }
         for (NSHTTPCookie *k in all) {
           NSString *site = [k.sameSitePolicy isEqual:NSHTTPCookieSameSiteLax] ? @"lax" : [k.sameSitePolicy isEqual:NSHTTPCookieSameSiteStrict] ? @"strict" : @"";
           [fields addObjectsFromArray:@[k.name, k.value, k.domain, k.path, k.secure ? @"1" : @"", k.HTTPOnly ? @"1" : @"", site,

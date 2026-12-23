@@ -341,20 +341,25 @@ final class SlotDevice {
     long now = System.nanoTime();
     if (now - nextCheck < 0) return;
     nextCheck = now + CHECK_NANOS;
-    flush();
+    flushSettings();
   }
 
   /** Writes CookieManager's cookies, once the app has any use for them (ShadowSimCookieManager). */
   static volatile Runnable cookies;
 
+  /** Every way a running instance ends, and a checkpoint. Cookies only here, not every 250 ms: they are asked of WebKit. */
+  static synchronized void flush() {
+    Runnable write = cookies;
+    if (write != null) write.run();
+    flushSettings();
+  }
+
   /**
    * Writes the settings if they changed. On the way out too (Host.exit, the launch's client hanging up); nothing once
    * close() has run (before Robolectric's reset after Host.run, which puts the defaults back).
    */
-  static synchronized void flush() {
+  private static synchronized void flushSettings() {
     if (LazyBinderServices.healthInitialized()) dev.apksim.health.Health.flush();  // Health Connect's records, kept beside these (health.store)
-    Runnable write = cookies;
-    if (write != null) write.run();
     if (dir == null) return;
     Map<String, String> now;
     try {

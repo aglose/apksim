@@ -46,10 +46,35 @@ class CookieManagerTest {
     }
 
     @Test
+    fun anAddressIsReadAsABrowserReadsIt() {
+        val cm = CookieManager.getInstance()
+        for (host in listOf("my_app.example.com", "EXAMPLE.org", "user:pass@with.example.net:8443", "dot.example.com.", "b\u00fccher.example", "[2001:db8::1]", "10.0.2.2:80")) {
+            assertEquals(host, true, cm.set("https://$host/in/page?state=a|b#{x}", "at=1"))
+            for (rest in listOf("/in/", "/in/other?f={x}", "/in/a?q=[1]^2 3#/")) assertEquals(host + rest, "at=1", cm.getCookie("https://$host$rest"))
+            assertNull(host, cm.getCookie("https://$host?/in/"))
+        }
+        assertEquals("at=1", cm.getCookie("xn--bcher-kva.example/in/"))
+        for (none in listOf("", "https://", "https:///in/", "https://a b/", "https://a:b/", "://a/")) {
+            assertEquals(none, false, cm.set(none, "a=1"))
+            assertNull(none, cm.getCookie(none))
+        }
+    }
+
+    @Test
+    fun aCookieThatIsTooLongIsRefused() {
+        val cm = CookieManager.getInstance()
+        cm.setCookie("https://example.com/", "a=before")
+        assertEquals(false, cm.set("https://example.com/", "a=" + "x".repeat(4096)))
+        assertEquals("a=before", cm.getCookie("https://example.com/"))
+        assertEquals(true, cm.set("https://example.com/", "a=" + "x".repeat(4095)))
+    }
+
+    @Test
     fun aSecureCookieIsNotForAnAddressWithoutTls() {
         val cm = CookieManager.getInstance()
         assertEquals(false, cm.set("http://example.com/", "a=1; Secure"))
-        assertEquals(true, cm.set("http://localhost/", "a=1; Secure"))
+        assertEquals(true, cm.set("http://localhost:8080/", "a=1; Secure"))
+        assertEquals("a=1", cm.getCookie("http://localhost:8080/"))
         assertEquals(true, cm.set("https://example.com/", "a=1; Secure"))
     }
 

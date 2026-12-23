@@ -37,7 +37,7 @@ input    apksim://webview?input by control commands: tap, type, key, swipe and w
 Apple Silicon Macs only: elsewhere WebView is a stand-in (known-gaps-check.py), and this prints "skipped" and exits 0.
 Needs the test app and its test APK (testapks/composeapp: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest).
 Exits 1 if a check fails. Standard library only."""
-import argparse, base64, contextlib, json, os, platform, re, socket, subprocess, sys, time, urllib.parse, zipfile
+import argparse, base64, contextlib, json, os, platform, re, signal, socket, subprocess, sys, time, urllib.parse, zipfile
 from pathlib import Path
 
 from png_pixels import read_png
@@ -128,7 +128,7 @@ def closed(out, port):
                 data = data.replace((name + "T").encode("utf-16-le"), (name + "X").encode("utf-16-le"))
             new.writestr(item, data)
     log = suite(out, "closed", tests=",".join([PAGE_TEST + "#noNetworkForAnyAddress", NAVIGATION_TEST + "#aFrameIsAskedForOnlyWhereItIsNoWebAddress",
-                NAVIGATION_TEST + "#aPageThatIsRefusedAnAddressWhileItLoadsSettles"]), least=3, skips=0, app=app)
+                NAVIGATION_TEST + "#aPageThatIsRefusedAnAddressWhileItLoadsSettles", PAGE_TEST + "#aTextSharesItsCookiesWithTheApp"]), least=4, skips=0, app=app)
     check("the log says once that it is the permission", log.count("webview: the app has no INTERNET permission") == 1)
 
 
@@ -284,6 +284,15 @@ def web(out, port):
                         shows(say, f"https://web.apksim.test/set?cookie={quote(cookie)}")
                 settled, page = shows(say, "https://web.apksim.test/sent")
                 check(f"the {launch} launch's page has the cookies", "session=1" in page and "dated=2" in page, (settled, page))
+                if launch == "first":  # its network process, by what speaks with this app's proxy
+                    pid = re.search(r"pid=(\d+)", say("stats"))[1]
+                    listens = {local for _, local, to in connections([pid]) if not to}
+                    mine = {p for p, _, to in connections(webkit()) if to in listens}
+                    for p in mine:
+                        os.kill(int(p), signal.SIGKILL)
+                    shows(say, "https://web.apksim.test/ok")
+                    settled, page = shows(say, "https://web.apksim.test/sent?again")
+                    check("they are not lost with WebKit's network process", len(mine) == 1 and "session=1" in page and "dated=2" in page, (mine, settled, page))
         recording = out / "page.har"
         recording.unlink(missing_ok=True)
         with app(out / "app.log", port, *options, "--network", "record", str(recording)) as (say, proc):

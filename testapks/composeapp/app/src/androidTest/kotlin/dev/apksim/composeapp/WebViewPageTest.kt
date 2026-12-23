@@ -11,6 +11,7 @@ import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -207,6 +208,16 @@ class WebViewPageTest {
   }
 
   /** What an AndroidView's update does when it runs twice in a row: the last page is the one there. */
+  /** A page given as text has the cookies of the address it is said to be from, without the permission for the network too. */
+  @Test fun aTextSharesItsCookiesWithTheApp() {
+    val cookies = CookieManager.getInstance()
+    cookies.setCookie("https://local.invalid/", "app=1")
+    val web = web()
+    load(web, "<script>document.cookie = 'page=2; path=/'</script>", "https://local.invalid/")
+    assertEquals("\"app=1; page=2\"", evaluate(web, "document.cookie.split('; ').sort().join('; ')"))
+    waitFor("the page's cookie") { cookies.getCookie("https://local.invalid/") == "app=1; page=2" }
+  }
+
   @Test fun aLoadRightAfterAnotherTakesItsPlace() {
     // On a view's first page too, where both wait for WebKit to start.
     for (web in listOf(web(), web().also { load(it, "<p>there</p>") })) for (base in listOf(BASE, "file:///android_asset/")) {

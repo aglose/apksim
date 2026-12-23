@@ -94,7 +94,7 @@ public final class Mac {
     boolean first = !opening;
     opening = true;
     if (first) nativeOpening();
-    ShadowSimCookieManager.share(COOKIES);  // after nativeOpening, before what is loaded next
+    shareCookies();  // after nativeOpening, before what is loaded next
     if (!first) return;
     daemon(() -> {
       try {
@@ -107,6 +107,11 @@ public final class Mac {
         nativeOpen(String.valueOf(e), 0, "", "", new byte[0], true, null);
       }
     }, "apksim-webview-open").start();
+  }
+
+  /** Before a page that may have cookies, which it can without a network too. */
+  static void shareCookies() {
+    ShadowSimCookieManager.share(COOKIES);
   }
 
   /** WebKit's cookies, for CookieManager, which has the same. */
@@ -130,6 +135,10 @@ public final class Mac {
     @Override public List<Cookie> all() {
       String[] f = nativeCookies(COOKIES_MS);
       if (f == null) return null;
+      if (f.length == 1) {
+        System.err.println("[apksim] webview: WebKit's network process ended, and pages' cookies with it: they have those CookieManager saw last");
+        return LOST;
+      }
       List<Cookie> all = new ArrayList<>();
       for (int i = 0; i + 8 <= f.length; i += 8) {
         String domain = f[i + 2];
@@ -327,7 +336,7 @@ public final class Mac {
 
   private static native void nativeCookiesFilled();
 
-  /** name, value, domain, path, "1" if secure, "1" if HttpOnly, SameSite, milliseconds since 1970 or "", of each; null before nativeCookiesFilled is through, or after `ms`. */
+  /** name, value, domain, path, "1" if secure, "1" if HttpOnly, SameSite, milliseconds since 1970 or "", of each; null before nativeCookiesFilled is through, or after `ms`; a single one: the process that had them has ended. */
   private static native String[] nativeCookies(int ms);
 
   private static native Object[] nativeNextEvent();

@@ -318,11 +318,13 @@ An app has one set of cookies: what it gives `CookieManager` is in its pages' re
 - **They are read each time**, as nothing in WebKit says that a page has changed them: an observer of its store hears of one change and never again. A read takes under
   1 ms and waits for 250 ms at most (`COOKIES_MS`), then the list as last seen answers and stderr says so. WebKit answers in the order it was asked, loads
   included, and its thread never calls into Java, so the app's main thread can wait for it.
+- WebKit's network process has them in memory alone. When it has ended (`_networkProcessIdentifier`, private, is another), an empty answer is not taken for a
+  sign-out: pages get the list as last seen. The first page after that may have gone without.
 - A cookie WebKit does not take, one without a name, stays the app's alone (`notInPages`).
 - To remove a cookie WebKit wants all of it: without `HttpOnly` it leaves such a one in place.
 - **`setAcceptCookie(false)`** is about pages, as in Chromium: they send none and set none, while `setCookie` and `getCookie` go on. With WebKit's policy "disallow" those
   there are would still be sent, so they are taken out, and given back with `true`.
-- **They last:** `flush()`, a page that has loaded and the app's end write them to `apksim-cookies.tsv` in its data folder, those without a date too, as Android's
+- **They last:** `flush()`, a page that has loaded and the app's end (`SlotDevice.flush`, not its check every 250 ms) write them to `apksim-cookies.tsv` in its data folder, those without a date too, as Android's
   WebView does.
 - Callbacks come later, on the Looper of the thread that asked; without one it is an `IllegalStateException`.
 
@@ -337,6 +339,7 @@ An app has one set of cookies: what it gives `CookieManager` is in its pages' re
 - `file:`, `content:`, `file:///android_asset/`, `postUrl`, headers given to `loadUrl`, `shouldInterceptRequest`: known gap
   `webview-network`, for the last at the first page that opens the web in a client that has such a method. `X-Requested-With` is not sent.
 - No back list (`canGoBack` is false, `goBack` does nothing): `webview-history`, once there is a page to go back to.
+- A `Secure` cookie of `http://localhost` is there for `getCookie`, as in Chromium, but WebKit sends it to `https:` only.
 - `setAcceptThirdPartyCookies` does nothing: WebKit keeps cookies of others from a page, as Android does by default, and can be told otherwise only for all
   pages at once. A cookie that does not say `SameSite` goes along from other sites; Chromium takes it for `Lax` in an app that targets Android 12.
 - `onReceivedSslError`, `onReceivedHttpAuthRequest`, `DownloadListener`, `onCreateWindow` are never called. The app's `network_security_config` does not hold for pages, nor for its

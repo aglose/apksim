@@ -5,7 +5,6 @@ import android.webkit.CookieManager;
 import android.webkit.ValueCallback;
 import android.webkit.WebView;
 import java.io.IOException;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -67,8 +66,10 @@ public class ShadowSimCookieManager extends ShadowCookieManager {
     /** What was set before this is there now: {@link #all} answers from here on. */
     void filled();
 
-    /** All there are, or null: not filled yet, or no answer in time. */
+    /** All there are; null: not filled yet, or no answer in time; {@link #LOST}: none of them is there any more. */
     List<Cookie> all();
+
+    List<Cookie> LOST = new ArrayList<>();
   }
 
   private static volatile Pages pages;
@@ -182,6 +183,11 @@ public class ShadowSimCookieManager extends ShadowCookieManager {
       if (!shared) return;
       List<Cookie> theirs = pages.all();
       if (theirs == null) return;
+      if (theirs == Pages.LOST) {
+        told = null;
+        fill();
+        return;
+      }
       List<Cookie> left = new ArrayList<>(theirs);
       List<Cookie> now = new ArrayList<>();
       for (Cookie c : store) {
@@ -258,6 +264,7 @@ public class ShadowSimCookieManager extends ShadowCookieManager {
         value = first.substring(eq + 1).trim();
       }
       if (name.isEmpty() && value.isEmpty()) return false;
+      if ((name + value).getBytes(StandardCharsets.UTF_8).length > 4096) return false;
 
       long now = System.currentTimeMillis();
       String domainAttr = null;
@@ -353,14 +360,14 @@ public class ShadowSimCookieManager extends ShadowCookieManager {
       if (url == null) return null;
       ParsedUrl u = parseUrl(url);
       if (u == null) return null;
-      boolean isHttps = "https".equalsIgnoreCase(u.scheme);
+      boolean safe = u.scheme.equals("https") || isThisMachine(u.host);
       long now = System.currentTimeMillis();
       List<Cookie> matched = new ArrayList<>();
       synchronized (store) {
         look();
         purgeExpiredLocked(now);
         for (Cookie c : store) {
-          if (c.secure() && !isHttps) continue;
+          if (c.secure() && !safe) continue;
           if (c.hostOnly() ? !u.host.equals(c.domain()) : !domainMatches(u.host, c.domain())) continue;
           if (!pathMatches(u.path, c.path())) continue;
           matched.add(c);
@@ -535,29 +542,35 @@ public class ShadowSimCookieManager extends ShadowCookieManager {
       return app.getDataDir().toPath().resolve(STORE_FILE);
     }
 
+    /** By hand, as pages have addresses java.net.URI does not take: {@code a_b.example.com}, {@code ?state=a|b}. */
     private static ParsedUrl parseUrl(String raw) {
       String s = raw.trim();
-      if (s.isEmpty()) return null;
-      if (!s.contains("://")) s = "http://" + s;
-      try {
-        URI uri = URI.create(s);
-        String scheme = uri.getScheme() == null ? "http" : uri.getScheme().toLowerCase(Locale.ROOT);
-        String host = uri.getHost();
-        if (host == null || host.isEmpty()) {
-          if ("file".equals(scheme)) {
-            host = "";
-          } else {
-            return null;
-          }
-        } else {
-          host = host.toLowerCase(Locale.ROOT);
-        }
-        String path = uri.getRawPath();
-        if (path == null || path.isEmpty()) path = "/";
-        return new ParsedUrl(scheme, host, path);
-      } catch (IllegalArgumentException e) {
-        return null;
+      int colon = s.indexOf("://");
+      String scheme = colon < 0 ? "http" : s.substring(0, colon).toLowerCase(Locale.ROOT);
+      if (!scheme.matches("[a-z][a-z0-9+.-]*")) return null;
+      String rest = colon < 0 ? s : s.substring(colon + 3);
+      int end = 0;
+      while (end < rest.length() && "/?#\\".indexOf(rest.charAt(end)) < 0) end++;
+      String host = rest.substring(0, end);
+      host = host.substring(host.lastIndexOf('@') + 1);
+      int port = host.startsWith("[") ? host.indexOf(']') + 1 : host.indexOf(':');
+      if (port > 0 || port == 0 && host.startsWith(":")) {
+        if (!host.substring(port).matches("(:[0-9]*)?")) return null;
+        host = host.substring(0, port);
       }
+      if (host.endsWith(".")) host = host.substring(0, host.length() - 1);  // as WebKit has it
+      if (!host.startsWith("[")) {
+        try {
+          host = java.net.IDN.toASCII(host, java.net.IDN.ALLOW_UNASSIGNED);
+        } catch (IllegalArgumentException e) {
+          return null;
+        }
+      }
+      if (host.isEmpty() ? !scheme.equals("file") : host.matches(".*[\\s<>%^|\"`{}].*")) return null;
+      int to = end;
+      while (to < rest.length() && "?#".indexOf(rest.charAt(to)) < 0) to++;
+      String path = rest.substring(end, to);
+      return new ParsedUrl(scheme, host.toLowerCase(Locale.ROOT), path.isEmpty() ? "/" : path);
     }
 
     private static boolean domainMatches(String requestHost, String cookieDomain) {
