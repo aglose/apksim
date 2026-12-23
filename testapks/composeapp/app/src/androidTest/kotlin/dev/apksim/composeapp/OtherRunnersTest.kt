@@ -191,14 +191,18 @@ class AndroidClassRunnerTest {
   fun theApplicationIsTheRunnersChoice() = assertTrue(HarnessTestApplication.created)
 }
 
-/** A runner of the suite's own, as TestParameterInjector and JUnitParams are: each test runs twice. */
+/**
+ * A runner of the suite's own, as TestParameterInjector and JUnitParams are: each test runs twice. Both names have a
+ * [suffix], as theirs do: `-e class A#m` means m and every m[...], so with a plain m a sharded run would repeat m[...].
+ */
 class TwiceRunner(c: Class<*>) : BlockJUnit4ClassRunner(c) {
-  override fun computeTestMethods() = super.computeTestMethods().flatMap { m ->
-    listOf(m, object : org.junit.runners.model.FrameworkMethod(m.method) {
-      override fun getName() = super.getName() + "[again]"
-      override fun equals(other: Any?) = this === other
-      override fun hashCode() = System.identityHashCode(this)
-    })
+  override fun computeTestMethods() = super.computeTestMethods().flatMap { m -> listOf(Time(m, "first"), Time(m, "second")) }
+
+  protected class Time(m: org.junit.runners.model.FrameworkMethod, private val time: String) :
+    org.junit.runners.model.FrameworkMethod(m.method) {
+    override fun getName() = "${super.getName()}[$time]"
+    override fun equals(other: Any?) = this === other
+    override fun hashCode() = System.identityHashCode(this)
   }
 }
 
