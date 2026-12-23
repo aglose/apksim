@@ -129,6 +129,10 @@ void *gles_symbol(const char *name);   // a GL or EGL function by name (dlsym, e
 void *common_lookup(const char *name);
 void bionic_set_errno(int host);       // errno, and the copy Android code reads (macOS)
 int bionic_log(int priority, const char *tag, const char *message);  // a line of Android's log: stderr and logcat; 1
+#if defined(__linux__) && defined(__x86_64__)
+int bionic_is_go_asking(const char *name, const void *caller);  // linux/bionic_linux.c: dlsym then answers NULL
+extern FILE *_Atomic bionic_log_output;  // where the log goes instead of stderr, once a Go library is loaded; or NULL
+#endif
 int bionic_keeps_output(int oldfd, int newfd);  // dup2 over 1 or 2, which are apksim's here
 void *wchar_lookup(const char *name);  // bionic_wchar.c
 void *signals_lookup(const char *name);  // bionic_signals.c, as are these: for pthread_create, whose thread has its maker's mask

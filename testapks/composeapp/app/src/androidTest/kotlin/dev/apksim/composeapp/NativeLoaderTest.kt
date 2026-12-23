@@ -1099,4 +1099,17 @@ class NativeLoaderTest {
 
   // gomobile points 1 and 2 at a pipe whose reader logs: the app hung once the pipe was full.
   @Test fun loggingGoesOnWithStderrSentToAPipe() = raw("output")
+
+  // libgofixture.so: the same two on x86_64, where Go's code is not rewritten. Before, Status crashed at its Go library's
+  // first call, and then hung once the pipe was full.
+  @Test fun goGetsAThreadSlotOfItsOwnOnX86() = assertEquals("ok", GoFixture.check("slot"))
+
+  @Test fun loggingGoesOnWithGosPipeOverStderrOnX86() = assertEquals("ok", GoFixture.check("output"))
+
+  // Reanimated imports Android's _Unwind_Resume. Before, it was a stub that returned, into code that is not there. Not
+  // on arm64 yet. The last exception is let go by the next on its thread.
+  @Test fun exceptionsPassThroughALibraryWithoutAnUnwinder() {
+    val seen = UnwindFixture.exceptions()
+    assertTrue(seen, seen == "arm64" || seen == "5050 300 0 1" || seen == "5050 300 0 0")
+  }
 }

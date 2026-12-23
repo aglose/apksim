@@ -420,7 +420,7 @@ _Unwind_GetLanguageSpecificData	c	host-differs	missing	mac: declared nowhere	mac
 _Unwind_GetRegionStart	c	host-differs	missing	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
 _Unwind_GetTextRelBase	c	host-differs	missing	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
 _Unwind_RaiseException	c	host-differs	missing	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
-_Unwind_Resume	c	host-differs	missing	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
+_Unwind_Resume	c	host-differs	missing/shim	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
 _Unwind_Resume_or_Rethrow	c	host-differs	missing	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
 _Unwind_SetGR	c	host-differs	missing	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
 _Unwind_SetIP	c	host-differs	missing	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded

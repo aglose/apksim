@@ -706,6 +706,102 @@ static int s_dl_iterate_phdr(int (*cb)(APhdrInfo *, size_t, void *), void *data)
   return 0;
 }
 
+#ifdef __x86_64__
+// ---------------------------------------------------------------- Go's runtime (x86_64; rawsyscalls.c has arm64's)
+// Go keeps each thread's goroutine in a word of the thread's own block, found once per process (runtime/cgo's
+// gcc_android.c, inittls). Where dlsym finds android_get_device_api_level, Android 10's mark, it takes bionic's
+// TLS_SLOT_APP, %fs:0x10. glibc keeps a pointer to the thread there: a Go library's first call from Java took that for its
+// goroutine and crashed. Told that the function is missing, Go does as it did before Android 10: it makes a pthread key and
+// looks for the key's value in the 128 words from %fs:0, where glibc has its first 15 keys.
+enum { GO_KEYS = 4 };
+static pthread_key_t go_keys[GO_KEYS];
+static _Atomic int go_keys_left;
+FILE *_Atomic bionic_log_output;
+
+// Kept until a Go library asks, as other libraries' keys could take all the low ones by then.
+__attribute__((constructor)) static void keep_go_keys(void) {
+  for (int n = 0; n < GO_KEYS && !pthread_key_create(&go_keys[n], NULL); n++) go_keys_left = n + 1;
+}
+
+static void keep_log_output(void) {
+  int fd = fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, 3);
+  FILE *out = fd < 0 ? NULL : fdopen(fd, "w");
+  if (out) setvbuf(out, NULL, _IONBF, 0);
+  atomic_store(&bionic_log_output, out);
+}
+
+int bionic_is_go_asking(const char *name, const void *caller) {
+  if (!name || strcmp(name, "android_get_device_api_level")) return 0;
+  Module *m = elf_module_for(caller);
+  if (!m || !elf_find(m, "x_cgo_inittls")) return 0;
+  // gomobile then puts a pipe over 1 and 2 with a system call of its own, which nothing here sees (bionic_keeps_output),
+  // and logs what it reads from it. So from here on the log goes to a copy of the stderr there is now.
+  static pthread_once_t once = PTHREAD_ONCE_INIT;
+  pthread_once(&once, keep_log_output);
+  // Go makes its key next, and pthread_key_create gives the lowest that is free.
+  int n = atomic_fetch_sub(&go_keys_left, 1);
+  if (n > 0) pthread_key_delete(go_keys[n - 1]);
+  return 1;
+}
+
+// ---------------------------------------------------------------- C++ exceptions (x86_64)
+// Android's libc has the C++ unwinder's _Unwind_Resume, and a library built without its own (React Native's Reanimated)
+// imports it: its functions call it once they have cleaned up after an exception that passes through them. The host's
+// (libgcc) will not do, as it would call the app's libc++_shared with frames of its own kind, and libc++_shared keeps its
+// unwinder to itself. But it has what throws an exception again, from where it is called: the frames above are the same, so
+// the exception goes on to the handler it was on its way to.
+typedef struct { void *thrown; void *rethrow; } Rethrow;  // returned in rax and rdx
+
+// _Unwind_Exception's first field is the exception's class: LLVM's C++, whose last byte tells an exception from a
+// reference to one (std::rethrow_exception's).
+#define CXX_EXCEPTION 0x434C4E47432B2B00ull  // "CLNGC++\0"
+
+__attribute__((visibility("hidden"), used)) Rethrow bionic_rethrow(uint64_t *exception, void *caller) {
+  static __thread void *held;
+  static __thread void (*release)(void *);
+  Module *from = elf_module_for(caller);
+  void *(*begin)(void *) = elf_find_visible(from, "__cxa_begin_catch");
+  void (*end)(void) = elf_find_visible(from, "__cxa_end_catch");
+  void *(*current)(void) = elf_find_visible(from, "__cxa_current_primary_exception");
+  void (*drop)(void *) = elf_find_visible(from, "__cxa_decrement_exception_refcount");
+  void *rethrow = elf_find_visible(from, "__cxa_rethrow_primary_exception");
+  if ((*exception & ~0xffull) != CXX_EXCEPTION || !begin || !end || !current || !drop || !rethrow) {
+    fprintf(stderr, "[apksim] an exception passed through %s, which uses Android's own unwinder (_Unwind_Resume), and no "
+                    "libc++_shared.so is loaded to go on with it\n", from ? from->name : "a library");
+    abort();
+  }
+  // Caught here, which undoes the throw's count of uncaught exceptions, and kept past the catch.
+  begin(exception);
+  void *thrown = current();
+  end();
+  if (!thrown) abort();  // the class above is one libc++ keeps, so this is not reached
+  // The rethrow takes a reference of its own, so this one is over once it has. It does not return, so the next exception
+  // on this thread is what lets it go: once the new one is kept, as the old one's destructor can come through here too.
+  void *old = held;
+  void (*let_go)(void *) = release;
+  held = thrown;
+  release = drop;
+  if (old) let_go(old);
+  return (Rethrow){thrown, rethrow};
+}
+
+// Leaves no frame of its own, as an unwinder that knows only the app's libraries could not pass one.
+void bionic_unwind_resume(void *exception);
+__asm__(
+    ".text\n"
+    ".hidden bionic_unwind_resume\n"
+    ".globl bionic_unwind_resume\n"
+    ".type bionic_unwind_resume, @function\n"
+    "bionic_unwind_resume:\n"
+    "  movq (%rsp), %rsi\n"
+    "  subq $8, %rsp\n"
+    "  call bionic_rethrow\n"
+    "  addq $8, %rsp\n"
+    "  movq %rax, %rdi\n"
+    "  jmp *%rdx\n"
+    ".size bionic_unwind_resume, .-bionic_unwind_resume\n");
+#endif
+
 // ---------------------------------------------------------------- symbol table
 
 typedef struct { const char *name; void *fn; } Entry;
@@ -724,7 +820,7 @@ static const Entry table[] = {
     E("sem_clockwait", s_sem_clockwait), E("sem_getvalue", s_sem_getvalue), E("sem_open", s_sem_open), E("sem_close", s_sem_close),
     E("sem_unlink", s_sem_unlink),
 #ifdef __x86_64__
-    E("__tls_get_addr", elf_tls_get_addr),
+    E("__tls_get_addr", elf_tls_get_addr), E("_Unwind_Resume", bionic_unwind_resume),
 #else
     E("pthread_mutex_init", s_mutex_init), E("pthread_mutex_destroy", s_mutex_destroy), E("pthread_mutex_lock", s_mutex_lock),
     E("pthread_mutex_trylock", s_mutex_trylock), E("pthread_mutex_unlock", s_mutex_unlock),

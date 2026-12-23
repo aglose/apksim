@@ -305,6 +305,9 @@ static void *s_dlopen(const char *name, int flags) {
 
 static void *symbol(void *handle, const char *name, const void *caller) {
   void *p = NULL;
+#if defined(__linux__) && defined(__x86_64__)
+  if (bionic_is_go_asking(name, caller)) return DL_FAIL("undefined symbol: %s", name);
+#endif
   if (handle == A_RTLD_NEXT) {
     // Only what comes after the caller's library (elf_find_next), never its own definition (issue 875).
     p = elf_find_next(caller, name);
@@ -397,7 +400,12 @@ int bionic_log(int priority, const char *tag, const char *message) {
   int saved = errno;
   if (!tag) tag = "";
   if (!message) message = "";
-  fprintf(stderr, "%c/%s: %s\n", priority >= 0 && priority < 8 ? "??VDIWEF"[priority] : '?', tag, message);
+  FILE *out = stderr;
+#if defined(__linux__) && defined(__x86_64__)
+  FILE *kept = atomic_load(&bionic_log_output);
+  if (kept) out = kept;
+#endif
+  fprintf(out, "%c/%s: %s\n", priority >= 0 && priority < 8 ? "??VDIWEF"[priority] : '?', tag, message);
   size_t t = strnlen(tag, LOG_PAYLOAD - 3), n = strnlen(message, LOG_PAYLOAD - 3 - t);
   LogLine *l = malloc(sizeof *l + t + n);
   if (l) {
