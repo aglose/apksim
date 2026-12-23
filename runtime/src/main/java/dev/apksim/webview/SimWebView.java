@@ -41,7 +41,8 @@ import org.robolectric.util.ReflectionHelpers;
  * One android.webkit.WebView's pages: the provider the framework's own WebView class hands every call to, as a device's
  * Chromium provider is, over a WKWebView (native/webview.m; docs/internals/webview.md).
  *
- * <p>Nothing of WebKit exists until a page is loaded or a script evaluated ({@link #page}). From then on calls are
+ * <p>Nothing of WebKit exists until a page is loaded (but for about:blank, {@link #blank}) or a script evaluated
+ * ({@link #page}). From then on calls are
  * queued for the AppKit main thread and return; what the app reads back (address, title, progress, size) is the last
  * state WebKit reported, and the clients are called on the app's main thread in WebKit's order.
  *
@@ -67,6 +68,7 @@ final class SimWebView {
   private Mac.Page page;     // null: no WKWebView yet
   private boolean destroyed;
   private Runnable again;    // reload()
+  private int loads;
   private String url;
   private String title = "";
   private int progress = 100;
@@ -83,11 +85,18 @@ final class SimWebView {
   // may still be drawing the one before.
   private Bitmap front;
   private Bitmap back;
-  private int pictures;
+  private int pictures;      // copied: the last may not be on screen yet
   private int background = Color.WHITE;
   private boolean attached;
   private boolean paused;
   private boolean shown;
+
+  // Where the parent leaves the view's size to the page (webview.m, applyLayout).
+  private boolean unboundedWidth;
+  private boolean unboundedHeight;
+  private boolean openHeight;  // what the page was last told
+  private int openWidth;
+  private static boolean saidTooLong;
 
   private SimWebView(WebView webView, WebView.PrivateAccess view) {
     this.webView = webView;
@@ -167,14 +176,13 @@ final class SimWebView {
       KnownGaps.used("webview", "WebView." + call);
       return null;
     }
-    // Before its first layout a page is laid out for the display, not for a view of no size; but a view as high as its
-    // content asks the page for that height, which a page never gives as less than the view's.
+    // Before its first layout a page is laid out for the display, not for a view of no size.
     android.util.DisplayMetrics dm = webView.getResources().getDisplayMetrics();
-    ViewGroup.LayoutParams lp = webView.getLayoutParams();
     int w = webView.getWidth(), h = webView.getHeight();
     if (w <= 0) w = dm.widthPixels;
-    if (h <= 0) h = lp != null && lp.height == ViewGroup.LayoutParams.WRAP_CONTENT ? 1 : dm.heightPixels;
-    page = Mac.create(this, webView, w, h, density);
+    if (h <= 0) h = dm.heightPixels;
+    readOpen();
+    page = Mac.create(this, webView, Math.min(w, MAX_SIDE), drawnHeight(w, h), openWidth, openHeight, density, settings.getUserAgentString(), dark());
     if (Color.alpha(background) < 255) Mac.nativeTransparent(page.id(), true);
     shown = false;
     updateShown();
@@ -227,6 +235,8 @@ final class SimWebView {
     String scheme = scheme(to);
     if (scheme.equals("javascript")) {
       evaluateJavaScript(Uri.decode(to.substring("javascript:".length())), null);
+    } else if (page == null && to.trim().equalsIgnoreCase("about:blank") && bridge.script() == null) {
+      blank(to);
     } else if (scheme.equals("data") || scheme.equals("about")) {
       load("loadUrl", asciiUrl(to), null, null, to, null);
     } else {
@@ -234,14 +244,36 @@ final class SimWebView {
       if (page != null) Mac.nativeStop(page.id());
       loading = false;
       busy();
+      loads++;
       url = to;
       dataUrl = null;
       refuse(to, "WebView.loadUrl", true, "GET", false, false);
     }
   }
 
+  /**
+   * about:blank in a view that has had no page, as apps warm one up or empty it before destroy(): not worth starting
+   * WebKit for. A script asked for later finds the empty page a WKWebView begins with, which is about:blank too.
+   */
+  private void blank(String to) {
+    again = () -> loadUrl(to);
+    dataUrl = null;
+    url = to;
+    int load = ++loads;
+    Mac.onMain(() -> {
+      if (destroyed || load != loads) return;
+      progress(10);
+      if (client != null) client.onPageStarted(webView, to, null);
+      if (client != null) client.doUpdateVisitedHistory(webView, to, false);
+      if (client != null) client.onPageCommitVisible(webView, to);
+      progress(100);
+      if (client != null) client.onPageFinished(webView, to);
+    });
+  }
+
   public void postUrl(String to, byte[] body) {
     if (to == null || destroyed) return;
+    loads++;
     url = to;
     dataUrl = null;
     refuse(to, "WebView.postUrl", true, "POST", false, false);
@@ -279,6 +311,7 @@ final class SimWebView {
 
   private void load(String call, byte[] data, String mime, String base, String shownUrl, String dataUrl) {
     again = () -> load(call, data, mime, base, shownUrl, dataUrl);
+    loads++;
     this.dataUrl = dataUrl;
     url = shownUrl;
     if (page(call) == null) {
@@ -464,6 +497,7 @@ final class SimWebView {
       case Mac.EV_CRASHED -> {
         System.err.println("[apksim] webview: " + (n[2] != 0 ? "no page can be shown: " + s[0] : "the page's process ended"));
         String was = url;
+        Mac.answerAll(page.id());
         end();
         fail(was == null ? "about:blank" : was, WebViewClient.ERROR_UNKNOWN, "net::ERR_FAILED", true, "GET", false, false);
       }
@@ -496,18 +530,23 @@ final class SimWebView {
   /** A new picture's pixels, on the event thread: into the bitmap that is not on screen, shown from the main thread. */
   void picture(long id, int w, int h, ByteBuffer pixels, Runnable done) {
     Bitmap target;
+    int now;
     synchronized (this) {
+      if (destroyed) {
+        done.run();
+        return;
+      }
       if (back == null || back.getWidth() != w || back.getHeight() != h) {
         if (back != null) back.recycle();
         back = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
       }
       target = back;
       target.copyPixelsFromBuffer(pixels);
+      now = ++pictures;
     }
     Mac.onMain(() -> {
       done.run();  // the next picture may come
       if (page == null || page.id() != id) return;
-      int now = ++pictures;
       synchronized (this) {
         back = front;
         front = target;
@@ -544,16 +583,55 @@ final class SimWebView {
     webView.invalidate();
   }
 
-  public void onSizeChanged(int w, int h, int oldWidth, int oldHeight) {
+  /** A picture's largest side, and its largest size: HWUI draws no bitmap of more than 100 MB, and one side of a texture ends here. */
+  private static final int MAX_SIDE = 16384, MAX_PIXELS = 16 << 20;
+
+  /** How much of a view of that size has a picture, from its top. */
+  private static int drawnHeight(int w, int h) {
+    int most = Math.min(MAX_SIDE, MAX_PIXELS / Math.clamp(w, 1, MAX_SIDE));
+    if (h > most && !saidTooLong) {
+      saidTooLong = true;
+      System.err.println("[apksim] webview: a WebView " + h + " pixels high is drawn down to " + most + " only");
+    }
+    return Math.min(h, most);
+  }
+
+  /** Whether the page decides the view's size: as Chromium asks (wrap_content), or because the parent gave no bound. */
+  private void readOpen() {
+    ViewGroup.LayoutParams lp = webView.getLayoutParams();
+    openHeight = unboundedHeight || lp != null && lp.height == ViewGroup.LayoutParams.WRAP_CONTENT;
+    openWidth = unboundedWidth ? webView.getResources().getDisplayMetrics().widthPixels : 0;
+  }
+
+  private void viewport(int w, int h) {
     if (page == null) return;
+    readOpen();
     undrawn = true;
-    Mac.nativeResize(page.id(), w, h, density);
+    Mac.nativeResize(page.id(), Math.min(w, MAX_SIDE), drawnHeight(w, h), openWidth, openHeight, density);
     updateShown();
     busy();
   }
 
+  public void onSizeChanged(int w, int h, int oldWidth, int oldHeight) {
+    viewport(w, h);
+  }
+
+  /**
+   * Each layout: a view of the same size may now have it from the page, or no longer. Not in onMeasure: a LinearLayout
+   * may have changed the view's layout params for the time of it.
+   */
+  public boolean setFrame(int left, int top, int right, int bottom) {
+    boolean changed = view.super_setFrame(left, top, right, bottom);
+    boolean wasHeight = openHeight;
+    int wasWidth = openWidth;
+    readOpen();
+    if (wasHeight != openHeight || wasWidth != openWidth) viewport(right - left, bottom - top);
+    return changed;
+  }
+
   public void onAttachedToWindow() {
     attached = true;
+    unboundedWidth = unboundedHeight = false;  // another parent, perhaps
     updateShown();
   }
 
@@ -589,6 +667,9 @@ final class SimWebView {
     int widthMode = View.MeasureSpec.getMode(widthSpec), heightMode = View.MeasureSpec.getMode(heightSpec);
     int width = View.MeasureSpec.getSize(widthSpec), height = View.MeasureSpec.getSize(heightSpec);
     int pageWidth = (int) Math.ceil(contentWidth * density), pageHeight = (int) Math.ceil(contentHeight * density);
+    // Kept while attached: a ScrollView with fillViewport measures twice, the second time with a bound.
+    unboundedWidth |= widthMode == View.MeasureSpec.UNSPECIFIED;
+    unboundedHeight |= heightMode == View.MeasureSpec.UNSPECIFIED;
     if (heightMode == View.MeasureSpec.UNSPECIFIED || heightMode == View.MeasureSpec.AT_MOST && pageHeight < height) height = pageHeight;
     if (widthMode == View.MeasureSpec.UNSPECIFIED) width = pageWidth;
     if (height < pageHeight) height |= View.MEASURED_STATE_TOO_SMALL;

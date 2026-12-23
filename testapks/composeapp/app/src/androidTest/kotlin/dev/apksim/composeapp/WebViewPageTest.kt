@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -16,9 +17,12 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ScrollView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -189,6 +193,55 @@ class WebViewPageTest {
     assertEquals("a stop with nothing loading is silent", 2, heard.count { it.startsWith("finished") })
   }
 
+  /** What an AndroidView's update does when it runs twice in a row: the last page is the one there. */
+  @Test fun aLoadRightAfterAnotherTakesItsPlace() {
+    // On a view's first page too, where both wait for WebKit to start.
+    for (web in listOf(web(), web().also { load(it, "<p>there</p>") })) for (base in listOf(BASE, "file:///android_asset/")) {
+      val firsts = listOf<(String) -> Unit>(
+        { web.loadDataWithBaseURL(it, "<p>first</p>", "text/html", "utf-8", null) },
+        { web.loadUrl("about:blank") },
+        { web.loadData("<p>first</p>", "text/html", null) })
+      for ((i, first) in firsts.withIndex()) {
+        heard.clear()
+        onMain {
+          first(base)
+          web.loadDataWithBaseURL(base, "<p id=n>second $i</p>", "text/html", "utf-8", null)
+        }
+        waitFor("page $i at $base") { heard.contains("finished $base") }
+        waitFor("text $i at $base") { evaluate(web, "document.body.textContent") == "\"second $i\"" }
+        assertEquals("nothing refused", emptyList<String>(), heard.filter { it.startsWith("error") || it.startsWith("override") })
+      }
+    }
+  }
+
+  @Test fun aboutBlankIsAPage() {
+    val web = web()
+    onMain { web.loadUrl("about:blank") }
+    waitFor("onPageFinished") { heard.contains("finished about:blank") }
+    assertEquals(listOf("started about:blank", "finished about:blank"), heard.filter { it.startsWith("started") || it.startsWith("finished") })
+    assertEquals("about:blank", onMain { web.url })
+    onMain { web.settings.userAgentString = "an agent" }
+    onMain { web.reload() }
+    waitFor("it again") { heard.count { it == "finished about:blank" } == 2 }
+    assertEquals("[\"about:blank\",\"an agent\"]", evaluate(web, "[location.href, navigator.userAgent]"))
+    val bridged = web()
+    onMain {
+      bridged.addJavascriptInterface(Calculator(), "calc")
+      bridged.loadUrl("about:blank")
+    }
+    waitFor("the third") { heard.count { it == "finished about:blank" } == 3 }
+    assertEquals("5", evaluate(bridged, "calc.add(2, 3)"))
+    // Destroyed at once, as a teardown does: nothing is heard of it.
+    val gone = web()
+    onMain {
+      gone.loadUrl("about:blank")
+      gone.destroy()
+    }
+    Thread.sleep(300)
+    onMain {}
+    assertEquals(3, heard.count { it == "finished about:blank" })
+  }
+
   @Test fun withoutJavaScriptNoneRuns() {
     val web = web()
     onMain { web.settings.javaScriptEnabled = false }
@@ -260,9 +313,9 @@ class WebViewPageTest {
   private fun near(colour: Int, want: Int) = listOf<(Int) -> Int>(Color::red, Color::green, Color::blue).all { abs(it(colour) - it(want)) <= 24 }
 
   private fun pixel(web: WebView, x: (Int) -> Int, y: (Int) -> Int): Int = onMain {
-    val bitmap = Bitmap.createBitmap(web.width, web.height, Bitmap.Config.ARGB_8888)
-    web.draw(Canvas(bitmap))
-    bitmap.getPixel(x(web.width), y(web.height)).also { bitmap.recycle() }
+    val bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+    web.draw(Canvas(bitmap).apply { translate(-x(web.width).toFloat(), -y(web.height).toFloat()) })
+    bitmap.getPixel(0, 0).also { bitmap.recycle() }
   }
 
   @Test fun thePageFillsTheViewAndIsDrawn() = launch { activity ->
@@ -298,6 +351,89 @@ class WebViewPageTest {
     evaluate(web, "document.getElementById('d').style.height = '260px'; document.getElementById('d').style.background = '#f00'; 0")
     waitFor("the height a script gave it") { onMain { web.height } == (260 * density).toInt() }
     assertEquals(260, onMain { web.contentHeight })
+    waitFor("red to its last line") { near(pixel(web, { it - 9 }, { it - 9 }), Color.RED) && near(pixel(web, { 9 }, { 9 }), Color.RED) }
+  }
+
+  /** The view asks the page for its height, and the page asks the view: neither may grow with the other. */
+  @Test fun aViewAsHighAsItsPageStopsGrowing() = launch { activity ->
+    val density = context.resources.displayMetrics.density
+    val pages = listOf("<!doctype html><div style='height:100vh'></div><p style='height:20px'>footer</p>",
+      "<!doctype html><style>html,body{height:100%}</style><p style='height:20px'>text</p>")
+    for (height in listOf(MATCH_PARENT, WRAP_CONTENT)) for (page in pages) {
+      val web = web()
+      onMain { activity.setContentView(ScrollView(activity).apply { addView(web, FrameLayout.LayoutParams(MATCH_PARENT, height)) }) }
+      load(web, "<p>before</p>", "https://other.invalid/")  // a page of another site has another process in WebKit
+      load(web, page)
+      waitFor("a height") { onMain { web.height } > 0 }
+      Thread.sleep(500)
+      val first = onMain { web.height }
+      Thread.sleep(1000)
+      assertEquals("$page keeps its height", first, onMain { web.height })
+      assertTrue("$page: $first is about the text's height", first in (20 * density).toInt()..(120 * density).toInt())
+    }
+    val web = web()
+    onMain { activity.setContentView(HorizontalScrollView(activity).apply { addView(web, FrameLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT)) }) }
+    load(web, "<!doctype html><div style='width:100vw;height:9px'></div>")
+    waitFor("a width") { onMain { web.width } > 0 }
+    Thread.sleep(500)
+    val first = onMain { web.width }
+    Thread.sleep(1000)
+    assertEquals("the width too", first, onMain { web.width })
+  }
+
+  @Test fun aVeryLongPageIsDrawnFromItsTop() = launch { activity ->
+    val web = web()
+    onMain { activity.setContentView(ScrollView(activity).apply { addView(web, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)) }) }
+    load(web, "<!doctype html><body style='margin:0;background:#0c0'><div style='height:30000px'></div></body>")
+    val density = context.resources.displayMetrics.density
+    waitFor("the page's height") { onMain { web.height } == (30000 * density).toInt() }
+    waitFor("the page's green") { near(pixel(web, { it / 2 }, { 50 }), Color.rgb(0, 204, 0)) }
+    assertEquals(30000, onMain { web.contentHeight })
+    waitFor("it on the screen") {
+      val screen = instrumentation.uiAutomation.takeScreenshot()
+      near(screen.getPixel(screen.width / 2, screen.height / 2), Color.rgb(0, 204, 0)).also { screen.recycle() }
+    }
+  }
+
+  /** The picture before is let go after a second; one that came meanwhile, and is not on screen yet, is not that one. */
+  @Test fun aPageThatChangesEverySecondIsDrawn() = launch { activity ->
+    val web = web(activity.web)
+    load(web, "<!doctype html><body style='background:#f00'></body>")
+    waitFor("red") { near(pixel(web, { it / 2 }, { it / 2 }), Color.RED) }
+    for ((name, colour) in listOf("#00f" to Color.BLUE, "#f00" to Color.RED, "#00f" to Color.BLUE)) {
+      Thread.sleep(150)
+      onMain {
+        web.evaluateJavascript("setTimeout(function() { document.body.style.background = '$name' }, 1100); 0", null)
+        // Busy while the second passes and the next picture comes. No sleep: apksim runs what is due in one. The clock
+        // moves as it is read (--realtime-clock, without which this shows nothing).
+        val end = System.nanoTime() + 1_700_000_000
+        while (System.nanoTime() < end) SystemClock.uptimeMillis()
+      }
+      waitFor(name) { near(pixel(web, { it / 2 }, { it / 2 }), colour) }
+    }
+  }
+
+  // ---------------------------------------------------------------- no page at all
+
+  /** Only with `-e webviewBroken true`, in a run of its own: WebKit's rules find no folder to be compiled into. */
+  @Test fun aPageThatCannotBeMadeAnswersAll() {
+    assumeTrue("no -e webviewBroken true", InstrumentationRegistry.getArguments().getString("webviewBroken") == "true")
+    val rules = File(System.getenv("APKSIM_SCRATCH") ?: System.getProperty("java.io.tmpdir")!!, "webview-rules")
+    assertTrue("$rules", rules.mkdirs() && rules.setWritable(false))
+    val web = web()
+    val drawn = CountDownLatch(1)
+    val value = AtomicReference<String>()
+    onMain {
+      web.loadDataWithBaseURL(BASE, "<p>x</p>", "text/html", "utf-8", null)
+      web.evaluateJavascript("1 + 1") { value.set(it ?: "null") }
+      web.postVisualStateCallback(1, object : WebView.VisualStateCallback() {
+        override fun onComplete(requestId: Long) = drawn.countDown()
+      })
+    }
+    waitFor("the error") { heard.any { it.startsWith("error") && it.endsWith("net::ERR_FAILED main") } }
+    waitFor("evaluateJavascript's answer") { value.get() == "null" }
+    waitFor("the visual state callback") { drawn.count == 0L }
+    rules.setWritable(true)
   }
 
   // ---------------------------------------------------------------- what fails
@@ -381,6 +517,17 @@ class WebViewPageTest {
       evaluate(web, "location.href = '$to/moved'; 0")
       waitFor("the page's move") { heard.contains("finished $to/moved") }
       assertTrue("$heard", heard.contains("override $to/moved") && heard.contains("error $to/moved -2 net::ERR_INTERNET_DISCONNECTED main"))
+      heard.clear()
+      // The app loads a page while the old one is on its way elsewhere: only the app's own load may go through.
+      for (i in 1..5) {
+        onMain {
+          web.evaluateJavascript("location.href = '$to/left$i'; 0", null)
+          web.loadDataWithBaseURL(BASE, "<p>after $i</p>", "text/html", "utf-8", null)
+        }
+        waitFor("the app's page $i") { evaluate(web, "document.body.textContent") == "\"after $i\"" }
+      }
+      assertEquals("\"undefined\"", evaluate(web, "typeof WebTransport"))
+      load(web, "text", "http://example.invalid/")
       evaluate(web, "var f = document.createElement('form'); f.action = '$to/form'; f.method = 'post'; document.body.appendChild(f); f.submit(); 0")
       waitFor("the form") { heard.contains("finished $to/form") }
       Thread.sleep(1500)

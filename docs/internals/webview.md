@@ -8,8 +8,8 @@ WebView work; issue 916 has the wider design). Before, `android.webkit.WebView` 
 what it was given and loaded nothing. Linux, `apksim beam` and `--jvm -Dapksim.webview=false` still have that stand-in
 (`ShadowKnownGaps$ShadowAnnouncedWebView`), which says so once.
 
-**Pages have no network, files, touches, scrolling, typing, cookies or history yet.** Each says so when an app meets it
-("Not done" below).
+**Pages have no network, files, touches, scrolling, typing or dialogs yet,** and each of these says so when an app meets it.
+Back, downloads, cookies and message ports are missing without a word ("Not done" below).
 
 ## The parts
 - `SimRunner.addLazyShadows` replaces two shadows, named as strings: `WebViewShadows$ShadowSimWebView` (no methods of its
@@ -28,7 +28,13 @@ what it was given and loaded nothing. Linux, `apksim beam` and `--jvm -Dapksim.w
   directly (0.6 ms a call, measured in the probe). `prompt()` works before and during the page's first script.
 
 **Nothing until it is needed.** No class of `dev.apksim.webview` is loaded by an app that has no WebView, the library and
-WebKit only when a page is first loaded or a script evaluated (`webview-check.py` part `cost`).
+WebKit only when a page is first loaded or a script evaluated (`webview-check.py` part `cost`). `loadUrl("about:blank")` in a
+view that has had no page starts neither (`SimWebView.blank`): apps warm a WebView up with it, or empty one before
+`destroy()`. The app hears of it as of any page, and a script asked for later finds WebKit's own first page, which is
+about:blank. With a `@JavascriptInterface` object it is loaded, as the object must be there.
+
+A page that cannot be made, or whose process ends, answers the scripts asked of it with `null` (`Mac.answerAll`); after
+`destroy()` nothing is answered.
 
 ## The picture
 Each page is in a borderless window of its own at -30000,-30000 with alpha 0, never key and in no menu. Without a window
@@ -40,6 +46,20 @@ a page as any other view. WebKit has no callback for "painted", so the page is l
 a change, 4 times a second for 5 s, then once a second; a picture equal to the last is dropped. While a page loads or its
 picture is not drawn yet `Host.busy()` says so (`Host.drawingElsewhere`), so `settle` and `--snapshot` wait for it.
 
+There are two bitmaps while a page changes, and the one not on screen goes after a second without a new picture.
+`pictures` counts them as they are copied, not as they are shown: counted at the swap, a picture copied just as the second
+passed was recycled and then drawn, which ended the app (`webview-check.py` part `clock`).
+
+**A view as high as its page.** With `wrap_content`, or in a ScrollView, the view asks the page for its height. A page that
+asks back (`100vh` and a line of text, `height: 100%` and a margin) grew by that line with every answer. So such a page is
+laid out for a viewport 1 CSS pixel high, near Chromium's 0 for `wrap_content`, by WebKit's fixed layout size
+(`applyLayout`): `100vh` is next to nothing there, `innerHeight` is still the view's. As in Chromium, the layout params
+decide, not the measured height: a Compose `AndroidView` leaves them at `wrap_content` unless told otherwise. A view of
+open width (HorizontalScrollView) is laid out for the display's width.
+
+A picture has at most 16384 pixels a side and 16 million in all (HWUI throws for a bitmap over 100 MB): a longer page has
+its full height in the layout and is drawn from the top as far as that, which stderr says once.
+
 ## No network
 WebKit loads in helper processes that launchd starts, **outside the launcher's sandbox**: in the profile of `--no-network` a
 plain WKWebView loaded https://example.com/, where `curl` was refused. The network tap does not see them either. So a page is
@@ -48,9 +68,15 @@ kept off the network by WebKit itself, always, and if a part of that cannot be p
 - A content rule list blocks every address but `data:`, `blob:` and `about:`, for documents, images, styles, `fetch`, workers
   and WebSockets.
 - WebRTC, which sends UDP whatever the rules say, link and DNS prefetching, preconnects, WebTransport, media devices,
-  speech and notifications are switched off by name (`_features`), and each is read back.
+  speech and notifications are switched off by name (`_features`), and each this WebKit has is read back. It must have
+  those for WebRTC, DNS prefetching and preconnects, and on macOS 26 WebTransport; one of the others that is missing is
+  taken for not being there.
 - Every navigation of the page's own is refused in `decidePolicyForNavigationAction`: once allowed, WebKit opened a TCP
-  connection before the rules stopped the load.
+  connection before the rules stopped the load. The app's own loads are told from them by the `WKNavigation` each was given
+  (`isAppLoad`), as an app may load twice in a row or while the page is leaving. One flag for "the next is the app's"
+  refused the second load and let the page's own through.
+  A load right after another is held until the first has started (`load:`; the last one held counts), because WebKit drops
+  a load it is still deciding on with a backtrace in the log. The app hears of the last one only (`superseded:`).
 - The data store has a proxy nothing listens on (macOS 14 on; earlier there are no pages). It is a second line only: WebKit
   does not use a proxy for this machine's own addresses.
 
@@ -84,11 +110,11 @@ scratch folder, so nothing is left in `~/Library`.
 - WebKit is not Chromium: what a page can use and how it measures text differ. The viewport `meta` tag is ignored. The page's
   language, time zone and clock are the Mac's, not the simulated device's.
 - Linux and `beam`: the stand-in.
-- Not checked: beside an emulator, in a visible window, in `apksim os`, on an Intel Mac, on macOS 14 or 15, in a signed release.
+- Not checked: beside an emulator (so neither what `wrap_content` does to `100vh`, which is from what is known of Chromium), in a visible window, in `apksim os`, on an Intel Mac, on macOS 14 or 15, in a signed release.
 
 ## Checks and costs
 `scripts/webview-check.py` (a Mac with somebody logged in; `skipped` elsewhere, so CI does not run it), over
-`WebViewPageTest` (11 tests, only with `-e webview true`) and the test app's screen `apksim://webview`. The lines the
+`WebViewPageTest` (17 tests, only with `-e webview true`) and the test app's screen `apksim://webview`. The lines the
 stand-in and the pages say: `known-gaps-check.py`.
 
 Measured on one Mac (macOS 26.1, 2026-12-22), 822x1782:

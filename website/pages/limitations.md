@@ -88,6 +88,7 @@ What does not work yet:
 
 - **Web addresses and files.** `loadUrl` with `https://` or `file://` gives `onReceivedError`, and so does an image or script a page asks for. Pages never reach the network, with or without `--no-network`.
 - **Touches, scrolling and typing** in a page.
+- **Very long pages.** A `WebView` as high as its page, in a `ScrollView` for example, is drawn for its first 16,384 pixels at most.
 - **`alert`, `confirm` and `prompt`** are dismissed at once. Going back, downloads and cookies shared with `CookieManager` are missing too.
 
 Pages are drawn by the Mac's WebKit, not by Chromium, so they can look slightly different from a device. On Linux and in `apksim beam` no page loads: the view stays blank and `WebViewClient` is never called. Test those cases on an emulator or a device ([#916](https://github.com/aglose/apksim/issues/916)).

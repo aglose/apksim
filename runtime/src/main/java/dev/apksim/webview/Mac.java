@@ -37,7 +37,7 @@ public final class Mac {
   private static ExecutorService bridge;
   /** Weak: an app that drops a WebView without destroy() must not keep its page (the Cleaner ends that). */
   private static final Map<Long, WeakReference<SimWebView>> views = new ConcurrentHashMap<>();
-  private static final Map<Long, Object[]> evaluations = new ConcurrentHashMap<>();
+  private static final Map<Long, Evaluation> evaluations = new ConcurrentHashMap<>();
   private static final AtomicLong ids = new AtomicLong(1);
   /** Pages on their way to the screen, for `settle` ({@link Host#drawingElsewhere}). */
   private static final Set<Long> busy = ConcurrentHashMap.newKeySet();
@@ -74,26 +74,37 @@ public final class Mac {
   /** A page for `v`: its id, and what ends it (once: from destroy(), or after the WebView was collected). */
   record Page(long id, Cleaner.Cleanable end) {}
 
-  static Page create(SimWebView v, Object webView, int width, int height, float density) {
+  static Page create(SimWebView v, Object webView, int width, int height, int openWidth, boolean openHeight, float density, String userAgent, boolean dark) {
     long id = ids.getAndIncrement();
     views.put(id, new WeakReference<>(v));
-    nativeCreate(id, width, height, density);
+    nativeCreate(id, width, height, openWidth, openHeight, density, userAgent, dark);
     return new Page(id, cleaner.register(webView, () -> end(id)));
   }
 
   private static void end(long id) {
     views.remove(id);
     busy(id, false);
+    evaluations.values().removeIf(e -> e.id() == id);  // unanswered, as on a device
     nativeDestroy(id);
+  }
+
+  /** The page is gone, not its WebView: nothing will answer what was asked of it, so each gets the answer of a failed script. */
+  static void answerAll(long id) {
+    evaluations.forEach((key, e) -> {
+      if (e.id() == id && evaluations.remove(key, e)) onMain(() -> e.callback().onReceiveValue("null"));
+    });
   }
 
   static void busy(long id, boolean on) {
     if (on ? busy.add(id) : busy.remove(id)) Host.drawingElsewhere = busy.isEmpty() ? null : "a WebView page is loading";
   }
 
+  /** A script page `id` has not answered yet. */
+  private record Evaluation(long id, ValueCallback<String> callback) {}
+
   static void evaluate(long id, String script, ValueCallback<String> callback) {
     long key = 0;
-    if (callback != null) evaluations.put(key = ids.getAndIncrement(), new Object[] {id, callback});
+    if (callback != null) evaluations.put(key = ids.getAndIncrement(), new Evaluation(id, callback));
     nativeEvaluate(id, script, key);
   }
 
@@ -113,7 +124,6 @@ public final class Mac {
     evaluations.clear();
   }
 
-  @SuppressWarnings("unchecked")
   private static void events() {
     for (;;) {
       Object[] e = nativeNextEvent();
@@ -130,8 +140,8 @@ public final class Mac {
             else v.picture(id, (int) n[2], (int) n[3], (ByteBuffer) e[2], () -> nativeFrameDone(id, n[5], n[6]));
           }
           case EV_EVAL -> {
-            Object[] ev = evaluations.remove(key);
-            if (ev != null && views.containsKey(id)) onMain(() -> ((ValueCallback<String>) ev[1]).onReceiveValue(s[0]));
+            Evaluation ev = evaluations.remove(key);
+            if (ev != null && views.containsKey(id)) onMain(() -> ev.callback().onReceiveValue(s[0]));
           }
           case EV_BRIDGE -> bridge.execute(() -> {
             String result = null;
@@ -157,11 +167,12 @@ public final class Mac {
 
   private static native void nativeFrameDone(long id, long address, long length);
 
-  private static native void nativeCreate(long id, int width, int height, float density);
+  /** openWidth: pixels to lay the page out for where its view is as wide as the page, else 0. openHeight: as high as it. */
+  private static native void nativeCreate(long id, int width, int height, int openWidth, boolean openHeight, float density, String userAgent, boolean dark);
 
   private static native void nativeDestroy(long id);
 
-  static native void nativeResize(long id, int width, int height, float density);
+  static native void nativeResize(long id, int width, int height, int openWidth, boolean openHeight, float density);
 
   static native void nativeShown(long id, boolean shown);
 

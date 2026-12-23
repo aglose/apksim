@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """A WebView's pages on a Mac (dev.apksim.webview, native/webview.m; docs/internals/webview.md), headless:
 
-    scripts/webview-check.py [--only static,cost,tests,offline,screen] [--out DIR] [--port N]
+    scripts/webview-check.py [--only static,cost,tests,offline,clock,broken,screen] [--out DIR] [--port N]
 
 static   libwebview.dylib is built and imports nothing that changes the process's locale (native.md's rule)
-cost     a launch of the test app's home screen loads no class of dev.apksim.webview, so no library and no WebKit
+cost     a launch of the test app's home screen loads no class of dev.apksim.webview, so no library and no WebKit;
+         a WebView with about:blank alone (gaps-fixture) does not load the library either
 tests    WebViewPageTest: a page from memory with its callbacks in order, its script, evaluateJavascript, a
          @JavascriptInterface that answers, bounds, pixels, and loads that fail; nothing a page tries reaches a TCP and
          a UDP listener on this machine. WebViewProviderTest too: the WebView's package, which apps ask for
 offline  the same under --no-network
+clock    under --realtime-clock, a page that changes as its last picture but one is let go
+broken   a page that cannot be made (WebKit's rules have no folder to go to): an error, and every script gets an answer
 screen   apksim://webview in a cold launch and in a warm one (with --no-network): the callbacks on screen, the page's colours in `shot`
          right after `settle`, the memory it adds to the process (budget 40 MB, against another screen of the app), that
          WebKit's processes end with the app; and a web address, which is an error and a line in the log
@@ -24,7 +27,9 @@ from png_pixels import read_png
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUTS = ROOT / "testapks/composeapp/app/build/outputs/apk"
 APP, TEST = OUTPUTS / "debug/app-debug.apk", OUTPUTS / "androidTest/debug/app-debug-androidTest.apk"
-PARTS = ["static", "cost", "tests", "offline", "screen"]
+BLANK = ROOT / "testapks/gaps-fixture/gaps-fixture-quiet.apk"
+PAGE_TEST = "dev.apksim.composeapp.WebViewPageTest"
+PARTS = ["static", "cost", "tests", "offline", "clock", "broken", "screen"]
 failures = 0
 
 
@@ -45,24 +50,32 @@ def static(out, port):
 
 
 def cost(out, port):
-    log = out / "classes.log"
-    log.unlink(missing_ok=True)
-    r = subprocess.run([str(ROOT / "apksim"), "--headless", "--exit-after-first-frame", "--jvm", f"-Xlog:class+load:file={log}", str(APP)],
-                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=300)
-    text = log.read_text(errors="replace") if log.is_file() else ""
+    def launch(what, log, *args):
+        log.unlink(missing_ok=True)
+        r = subprocess.run([str(ROOT / "apksim"), "--headless", "--exit-after-first-frame", "--jvm", f"-Xlog:{what}:file={log}", *map(str, args)],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=300)
+        return r, log.read_text(errors="replace") if log.is_file() else ""
+
+    r, text = launch("class+load", out / "classes.log", APP)
     loaded = sorted(set(re.findall(r"\bdev\.apksim\.webview\.[\w$]+", text)))
     check("a launch that makes no WebView loads none of dev.apksim.webview", r.returncode == 0 and "dev.apksim.Host " in text and not loaded,
           f"exit {r.returncode}, loaded {loaded}\n{r.stdout[-600:]}")
+    for case, want in (("web-blank", False), ("web-data", True)):  # the second: that the log would say it
+        r, text = launch("library=info", out / f"{case}.log", "--feature", "gapsfixture." + case, BLANK)
+        check(f"{case}: {'the' if want else 'no'} WebKit library is loaded", r.returncode == 0 and f"did {case}" in r.stdout
+              and "Loaded library" in text and ("libwebview.dylib" in text) == want, f"exit {r.returncode}\n{r.stdout[-600:]}")
 
 
-def suite(out, name, *options):
+def suite(out, name, *options, tests=f"{PAGE_TEST},dev.apksim.composeapp.WebViewProviderTest", least=19, extras=()):
     r = subprocess.run([str(ROOT / "apksim"), "--headless", *options, "--instrument", str(TEST), "-e", "class",
-                        "dev.apksim.composeapp.WebViewPageTest,dev.apksim.composeapp.WebViewProviderTest", "-e", "webview", "true", str(APP)],
+                        tests, "-e", "webview", "true", *extras, str(APP)],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=900)
     (out / f"{name}.log").write_text(r.stdout)
     ran = re.search(r"^OK \((\d+) tests?\)$", r.stdout, re.M)
     codes = re.findall(r"^INSTRUMENTATION_STATUS_CODE: (-?\d+)$", r.stdout, re.M)
-    check(f"{' '.join(['WebViewPageTest and WebViewProviderTest', *options])}: {codes.count('0')} passed", r.returncode == 0 and ran and int(ran[1]) == codes.count("0") >= 14,
+    skipped = codes.count("-4")  # aPageThatCannotBeMadeAnswersAll, but in `broken`
+    check(f"{' '.join([name, *options])}: {codes.count('0')} passed", r.returncode == 0 and ran and skipped == (least > 1)
+          and int(ran[1]) - skipped == codes.count("0") >= least,
           f"exit {r.returncode}\n" + ("\n".join(re.findall(r"^Error in .*\n.*", r.stdout, re.M)) or r.stdout[-800:]))
     check("no backtrace of WebKit's in the output (a refused navigation prints one)", not re.search(r"^\d+\s+0x[0-9a-f]+ ", r.stdout, re.M))
 
@@ -73,6 +86,14 @@ def tests(out, port):
 
 def offline(out, port):
     suite(out, "offline", "--no-network")
+
+
+def clock(out, port):
+    suite(out, "clock", "--realtime-clock", tests=PAGE_TEST + "#aPageThatChangesEverySecondIsDrawn", least=1)
+
+
+def broken(out, port):
+    suite(out, "broken", tests=PAGE_TEST + "#aPageThatCannotBeMadeAnswersAll", least=1, extras=("-e", "webviewBroken", "true"))
 
 
 def webkit():
