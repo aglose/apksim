@@ -32,7 +32,7 @@ for m in instrument subsystem-audit $(sed -n 's/^import \([a-z]*\)$/\1/p' script
 done
 want "scripts/share-check.py" "code"
 want "wear-tile-host/build.gradle.kts scripts/build-tile-host.sh" "code"
-want "build.gradle.kts" "code startup arm64 cpu"
+want "build.gradle.kts" "code startup arm64 cpu flutter"
 # The Flutter fixture, the script that builds its APKs, and what its check reaches: input and frames, surfaces, not a Mac's GPU code.
 want "testapks/flutter-fixture/lib/main.dart" "code flutter"
 want "testapks/flutter-fixture/build.sh" "code flutter"
@@ -42,13 +42,16 @@ want "runtime/src/main/java/dev/apksim/video/ShadowSimSurface.java" "code startu
 # (The commands its cases use: `open`, `rotate`, `fontscale`, `clipboard`, `keyboard`; `ui tree`.)
 want "runtime/src/main/java/dev/apksim/DeviceControls.java" "code startup flutter"
 want "runtime/src/main/java/dev/apksim/Control.java" "code startup flutter"
+# (`ui find`, `viewtree` and the windows beside the app's.)
+want "runtime/src/main/java/dev/apksim/Selector.java" "code startup flutter"
+want "runtime/src/main/java/dev/apksim/ViewTree.java" "code startup flutter"
 want "native/gpushader.m" "code startup arm64 loader"
 # The release images: how they are made, not a script more in them (docker/scripts.list), which is no document either.
 want "docker/Dockerfile" "code arm64 cpu flutter image"
 want "docker/scripts.list" "code"
 want "docker/playground/check.py" "code"
 want "scripts/ci-load-image.sh" "code arm64 flutter image"
-want ".github/actions/linux-build/action.yml" "code arm64 image"
+want ".github/actions/linux-build/action.yml" "code arm64 flutter image"
 want ".github/workflows/release.yml" "code image package"
 want "scripts/crawl.py" "code package"
 want "packaging/homebrew/apksim.rb" "code package"

@@ -1064,31 +1064,6 @@ else
 fi
 fi  # wear
 
-if part flutter; then
-# Flutter apps with the APK's own engine, drawn by Mesa (testapks/flutter-fixture, an app of its own): the cases of
-# flutter-check.py, one after another in each of two containers side by side, as each mostly waits for its app. What
-# FLUTTER_SECOND does not name runs in the first, so a new case runs without a word here.
-FLUTTER_SECOND=text,text_editing,text_recorded,text_replayed,text_pasted,semantics,semantics_screenreader,images,fonts,glyphs,shader,https_untrusted,https,shader_cache
-flutter_cases() {  # flutter_cases LANE CASE_OPTION...
-  local name="$NAME-flutter-$1" out="$OUT/flutter-$1"
-  mkdir -p "$out"
-  trap "docker rm -f $name >/dev/null 2>&1 || true" EXIT  # (the name now: it is gone with the function)
-  docker run --rm --init --name "$name" --platform "$PLATFORM" -v "$ROOT:/repo:ro" -v "$out:/work" --entrypoint python3 "$IMAGE" \
-    /repo/scripts/flutter-check.py "/repo/${FLUTTER_APK#"$ROOT/"}" --launcher /opt/apksim/apksim --out /work "${@:2}"
-}
-flutter_first() { flutter_cases first --skip "$FLUTTER_SECOND"; }
-flutter_second() { flutter_cases second --only "$FLUTTER_SECOND,engine_log"; }  # (engine_log reads its own run's logs)
-case "$PLATFORM" in */arm64) abi=arm64-v8a ;; *) abi=x86_64 ;; esac
-FLUTTER_APK="$ROOT/work/flutter-fixture/flutter-fixture-$abi-release.apk"
-if [[ -f "$FLUTTER_APK" ]]; then
-  run_lanes "flutter-first::flutter_first" "flutter-second::flutter_second"
-elif [[ "${SMOKE_FLUTTER:-}" == required ]]; then  # CI: a lost artifact path must not pass as "skipped"
-  echo "no $FLUTTER_APK: ci.yml's flutter-apk job builds it (scripts/ci-flutter-apk.sh)" >&2; exit 1
-else
-  echo "flutter-check: skipped (no $FLUTTER_APK: testapks/flutter-fixture/build.sh release builds it)"
-fi
-fi  # flutter
-
 if part timing; then
 # Timing-sensitive checks, with nothing beside them, so that VelocityTracker, still-frame timing, drag determinism
 # and the pictures a decoder draws in a second are never perturbed by another container's start.
@@ -1491,4 +1466,30 @@ python3 "$ROOT/scripts/share-check.py" "http://127.0.0.1:$SHARE_PORT" --token "$
   --viewers 40 --seconds 6 --server-max 44 | tee "$OUT/share-check.log"
 )
 fi  # share
+
+if part flutter; then
+# Flutter apps with the APK's own engine, drawn by Mesa (testapks/flutter-fixture, an app of its own): the cases of
+# flutter-check.py, one after another in each of two containers side by side, as each mostly waits for its app. What
+# FLUTTER_SECOND does not name runs in the first, so a new case runs without a word here. Last, as a part that fails ends
+# the script: the arm64 `crawl` leg has others beside it.
+FLUTTER_SECOND=text,text_editing,text_recorded,text_replayed,text_pasted,semantics,semantics_screenreader,images,fonts,glyphs,shader,https_untrusted,https,shader_cache
+flutter_cases() {  # flutter_cases LANE CASE_OPTION...
+  local name="$NAME-flutter-$1" out="$OUT/flutter-$1"
+  mkdir -p "$out"
+  trap "docker rm -f $name >/dev/null 2>&1 || true" EXIT  # (the name now: it is gone with the function)
+  docker run --rm --init --name "$name" --platform "$PLATFORM" -v "$ROOT:/repo:ro" -v "$out:/work" --entrypoint python3 "$IMAGE" \
+    /repo/scripts/flutter-check.py "/repo/${FLUTTER_APK#"$ROOT/"}" --launcher /opt/apksim/apksim --out /work "${@:2}"
+}
+flutter_first() { flutter_cases first --skip "$FLUTTER_SECOND"; }
+flutter_second() { flutter_cases second --only "$FLUTTER_SECOND,engine_log"; }  # (engine_log reads its own run's logs)
+case "$PLATFORM" in */arm64) abi=arm64-v8a ;; *) abi=x86_64 ;; esac
+FLUTTER_APK="$ROOT/work/flutter-fixture/flutter-fixture-$abi-release.apk"
+if [[ -f "$FLUTTER_APK" ]]; then
+  run_lanes "flutter-first::flutter_first" "flutter-second::flutter_second"
+elif [[ "${SMOKE_FLUTTER:-}" == required ]]; then  # CI: a lost artifact path must not pass as "skipped"
+  echo "no $FLUTTER_APK: ci.yml's flutter-apk job builds it (scripts/ci-flutter-apk.sh)" >&2; exit 1
+else
+  echo "flutter-check: skipped (no $FLUTTER_APK: testapks/flutter-fixture/build.sh release builds it)"
+fi
+fi  # flutter
 echo "smoke test passed (parts: ${SMOKE_PARTS:-all})"
