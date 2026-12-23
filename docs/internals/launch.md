@@ -128,7 +128,10 @@ on the APK, as Android's zygote does, and waits on a Unix socket (`$TMPDIR/apksi
 it). The launcher's client (`native/apksim-client.c`) sends the APK, the launch's options and working directory, and
 its own stdin/stdout/stderr (SCM_RIGHTS); the standby (`Standby.java`, `native/standby.c`) puts those on fds 0-2,
 moves to that directory, and becomes the instance, so its output reaches the terminal and its exit code becomes the
-client's. If the client is killed (Ctrl-C, closed terminal, `kill`), the instance quits. Before waiting, a standby runs
+client's. When the sandbox lets nobody read that directory (`~/Documents`, `~/Desktop`), `getcwd` and `stat(".")`
+fail there with EPERM and a Flutter app that asked in `main` drew nothing, so the standby goes on to `/`, an app's
+directory on a device; `user.dir` stays the launch's (`scripts/standby-folder-check.sh`). If the client is killed
+(Ctrl-C, closed terminal, `kill`), the instance quits. Before waiting, a standby runs
 `StandbyWarmup` as a Robolectric test with no APK: the sandbox `Host` reuses, the native runtime, an application,
 then one round of a bare framework activity (no views and no HWUI frame since PR 830, which cut a waiting standby to
 ~44 MB), so call sites Robolectric links through invokedynamic and framework classes are done, plus the host's networks,

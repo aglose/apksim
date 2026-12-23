@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <jni.h>
+#include <limits.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdint.h>
@@ -189,9 +190,14 @@ JNIEXPORT void JNICALL Java_dev_apksim_Standby_nativeAwaitHangup(JNIEnv *env, jc
   }
 }
 
+// Moves to the launch's directory. One the sandbox lets nobody read (~/Documents, say) can be entered all the same, but
+// getcwd and stat(".") then fail with EPERM, which an app never sees on Android, where its directory is /: the instance
+// moves there. (Dart, for one, throws out of the app's main() on it, and nothing is ever drawn.)
 JNIEXPORT jboolean JNICALL Java_dev_apksim_Standby_nativeChdir(JNIEnv *env, jclass c, jstring jdir) {
   const char *dir = (*env)->GetStringUTFChars(env, jdir, NULL);
+  char cwd[PATH_MAX];
   int ok = chdir(dir) == 0;
+  if (ok && !getcwd(cwd, sizeof cwd) && chdir("/") != 0) perror("[apksim] chdir /");
   (*env)->ReleaseStringUTFChars(env, jdir, dir);
   return ok;
 }
