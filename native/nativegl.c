@@ -235,6 +235,7 @@ static void load_library(void) {
   if (why[0]) {
     snprintf(problem, sizeof problem, ", and the library for it in %s cannot be used: %s. To see which one apksim takes: apksim gles", angle_dir, why);
     fprintf(stderr, "[apksim] native EGL: the library in %s cannot be used: %s\n", angle_dir, why);
+    crash_note_gles(problem);
     return;
   }
   fprintf(stderr, "[apksim] native EGL: %s\n", angle_dir);

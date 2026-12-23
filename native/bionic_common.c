@@ -113,6 +113,7 @@ Hit stub_hit(int i, Frame *f) {
   }
   if (s->name) {
     if (!no_context) crash_note_called(s->name);  // for a crash's summary
+    if (s->gl && !nativegl_available()) crash_note_gles(nativegl_problem());
     for (const Out *out = &outs[s->out]; out < &outs[s->out_end]; out++) {
       int n = out->count > 0 ? (int)f->x[out->count - 1] : out->count < 0 ? (int)f->x[-out->count - 1] > 0 : 1;
       uint64_t to = out->arg < STUB_REGISTERS ? f->x[out->arg] : f->stack[out->arg - STUB_REGISTERS];

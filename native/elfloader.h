@@ -152,7 +152,8 @@ static inline int bionic_errno_to_android(int host) { return host; }
 void crash_note_missing(const Module *m, const char *name);  // the library's unimplemented imports, at its load
 void crash_note_called(const char *name);                    // native code called one of them
 void crash_note_engine_install(void);                        // and, for an app that ends before it has drawn,
-void crash_note_engine(void);                                // the line that names the other engine
+void crash_note_engine(void);                                // the line that names the other engine,
+void crash_note_gles(const char *problem);                   // or, once this was called, `apksim gles install`
 void crash_notes_install(void);                              // macOS: say why a library's own system call ended the process
 
 // jnigraphics.c: libjnigraphics (AndroidBitmap_*), through dev.apksim.NativeBitmaps. Init takes a JNIEnv *.
@@ -203,6 +204,7 @@ static inline void nativegl_init(void *env) { (void)env; }
 static inline int nativegl_available(void) { return 0; }
 static inline int nativegl_binds(const char *name) { (void)name; return 0; }
 static inline int nativegl_load(void) { return 0; }
+static inline const char *nativegl_problem(void) { return ""; }  // no `apksim gles` there
 static inline int nativegl_current(void) { return 0; }
 static inline void *nativegl_surfaces_end(void) { return NULL; }
 static inline void nativegl_surfaces_free(void *all) { (void)all; }

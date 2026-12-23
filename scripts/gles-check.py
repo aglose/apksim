@@ -7,10 +7,12 @@ Usage: gles-check.py                            the installer, the licence quest
                                                 is testapks/flutter-fixture's, DIR a folder with ANGLE's two files (copied
                                                 into the temporary home, as if installed)
 Nothing here accepts a licence: the files the check installs are its own."""
-import hashlib, http.server, os, pathlib, pty, re, shutil, struct, subprocess, sys, tempfile, threading, zlib
+import hashlib, http.server, os, pathlib, pty, re, shutil, struct, subprocess, sys, tempfile, threading, time, zlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TESTAPP = ROOT / "testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk"
+GAPS = ROOT / "testapks/gaps-fixture/gaps-fixture.apk"
+COLD = "[apksim] cold launch: "  # said, with APKSIM_COLD_WHY_LOG=1, by every launch that no standby takes
 MAC = sys.platform == "darwin"
 NAMES = ("libEGL.dylib", "libGLESv2.dylib")
 failed = []
@@ -197,6 +199,7 @@ def launches(tmp, apk, angle):
     for n in NAMES:
         (broken / n).write_text("not a library")
     env = {**os.environ, "HOME": str(home), "ANDROID_HOME": "", "ANDROID_SDK_ROOT": "", "APKSIM_GLES_DIR": "", "APKSIM_STANDBY": "0",
+           "APKSIM_COLD_WHY_LOG": "1",
            "JAVA_TOOL_OPTIONS": f"-Duser.home={home}"}  # HOME alone does not move Java's, where the SDK's usual folder is
 
     def launch(what, *options, app=apk, **more):
@@ -219,11 +222,21 @@ def launches(tmp, apk, angle):
     code, out, last = launch("its native EGL", "--activity", ".NativeSurfaceActivity", app=TESTAPP)
     lines = [l for l in out.splitlines() if "libeglfixture.so draws with OpenGL ES" in l]
     check("a library of any app that lacks it has a line of its own", len(lines) == 1 and lines[0].endswith("run: apksim gles install"), out)
+    for how, end in (("crash", "native crash: SIGSEGV in lib/arm64-v8a/libgapsgles.so+0x"), ("abort", "native abort")):
+        for why, says, more in (("no library", "and this Mac has no library for it (ANGLE). To get it, run: apksim gles install", {}),
+                                ("one that does not load", f"and the library for it in {broken} cannot be used: ", {"APKSIM_GLES_DIR": str(broken)})):
+            code, out, last = launch(how, "--feature", f"gapsfixture.gles-{how}", app=GAPS, **more)
+            tail = out[out.find("[apksim] exit 134: " + end):] if "[apksim] exit 134: " + end in out else ""
+            check(f"a native {how} with {why}: its end says so, and suggests no other engine", code in (134, -6)
+                  and tail.count("[apksim] the app's native code draws with OpenGL ES, " + says) == 1 and "--engine droidsim" not in out, (code, out))
     here.mkdir(parents=True)
     for n in NAMES:
         shutil.copy(pathlib.Path(angle, n), here / n)
+    code, out, last = launch("crash", "--feature", "gapsfixture.gles-crash", app=GAPS)
+    check("with a library a native crash says nothing about one", code in (134, -6) and f"[apksim] native EGL: {here}" in out
+          and "draws with OpenGL ES" not in out, (code, out))
     code, out, last = launch("installed")
-    check("the installed one draws, cold", code == 0 and f"[apksim] native EGL: {here}" in out, (code, out))
+    check("the installed one draws, cold", code == 0 and f"[apksim] native EGL: {here}" in out and COLD in out, (code, out))
     code, out, last = launch("beam", "--fresh", "--data-slots", "beam", APKSIM_BEAM_SANDBOX="1")
     check("and in the beam sandbox", code == 0 and f"[apksim] native EGL: {here}" in out, (code, out))
     sdk = home / "Library/Android/sdk/emulator/lib64"
@@ -233,11 +246,14 @@ def launches(tmp, apk, angle):
     check("and there the Android SDK's", code == 0 and f"[apksim] native EGL: {sdk}/gles_angle" in out, (code, out))
     (sdk / "gles_angle").rename(here)
     try:
-        for _ in range(8):  # the first launches start the standby
+        for _ in range(8):  # the first launch starts the standby, which takes a few seconds
             code, out, last = launch("warm", APKSIM_STANDBY="1")
-            if "standby" in out and "cold launch" not in out:
+            if COLD not in out:
                 break
-        check("and warm", code == 0 and f"[apksim] native EGL: {here}" in out and "cold launch" not in out, (code, out))
+            time.sleep(2)
+        pressure = subprocess.run(["sysctl", "-n", "kern.memorystatus_vm_pressure_level"], capture_output=True, text=True).stdout.strip()
+        check("and warm", code == 0 and f"[apksim] native EGL: {here}" in out and COLD not in out,
+              out + f"\nexit {code}; macOS's memory pressure is {pressure} (above 1 a standby quits, and every launch is cold)")
     finally:
         subprocess.run([ROOT / "apksim", "--stop-standbys"], env=env, capture_output=True)
 

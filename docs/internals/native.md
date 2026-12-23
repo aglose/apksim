@@ -332,7 +332,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     845), as Impeller goes on with a NULL config after EGL failed (SIGSEGV). One line says what is missing (`nativegl_problem`: none on this Mac and `apksim gles install`, `--gles off`, or the folder and dyld's
     reason, without its list of paths) and is the UnsatisfiedLinkError's text too: Flutter's ReLinker catches that and blames the ABI ("Could not find
     'libflutter.so'. Looked for: [armeabi-v7a]"), an uncaught exception, exit 10. The exit line, the log's last, says the real reason again (`ElfLoader.refusal`, for any library an uncaught exception names that did not load earlier), and the other engine is not suggested then (`ElfLoader.lacksGles`). Any other library that lacks it gets the same
-    line as it loads, before its missing imports. `scripts/gles-check.py --launch` has the cases. On Linux it is always refused.
+    line as it loads, before its missing imports, and again at its end if it crashes or aborts after a call that failed for it (host.md "Fatal signals"). `scripts/gles-check.py --launch` has the cases. On Linux it is always refused.
   - *Text*: letters come as keys, which `TextInputPlugin` gives its text field while `InputMethodManager.isAcceptingText()` is true and the
     view was asked for a connection (robolectric-overrides.md "The served view"), and what no key types is committed, in order (control-commands.md, `Host.sendChar`). `flutter-check.py`
     `text`, `text_editing`, `text_pasted`, `text_replayed`: plain, password, multi-line and digits-only fields, caret, selection, Backspace and Delete, Enter, accents, CJK, an

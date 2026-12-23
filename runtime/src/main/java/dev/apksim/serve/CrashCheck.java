@@ -141,11 +141,17 @@ public final class CrashCheck {
     check("launcher: the other engine before the first frame", hasOne == lacks.stream().anyMatch(l -> l.contains("--engine droidsim")));
     Files.writeString(dir.resolve("first-frame"), "");
     check("launcher: not after it", run(launcher, dir.resolve("hs_err_pid7.log")).stream().noneMatch(l -> l.contains("--engine droidsim")));
+    // Native code that wanted OpenGL ES on a Mac without a library for it: what to run instead, drawn or not.
+    String gles = "[apksim] the app's native code draws with OpenGL ES, and this Mac has no library for it (ANGLE). To get it, run: apksim gles install";
+    Files.writeString(dir.resolve("elf-gles"), gles + "\n");
+    check("launcher: no OpenGL ES library, after the first frame", has(run(launcher, dir.resolve("hs_err_pid7.log")), gles));
     Files.delete(dir.resolve("first-frame"));
+    List<String> noGles = run(launcher, dir.resolve("hs_err_pid7.log"));
+    check("launcher: and before it, with no other engine", has(noGles, gles) && noGles.stream().noneMatch(l -> l.contains("--engine droidsim")));
     Files.writeString(dir.resolve("hs_err_pid7.log"), vm);
     List<String> jvm = run(launcher, dir.resolve("hs_err_pid7.log"));
     check("launcher: a crash with no APK library in it has the known gaps alone", has(jvm, "[apksim] known gaps in this run: manifest: sharedUserId is ignored")
-        && jvm.stream().noneMatch(l -> l.contains("missing functions") || l.contains("--engine") || l.contains("nothing here implements")));
+        && jvm.stream().noneMatch(l -> l.contains("OpenGL ES") || l.contains("missing functions") || l.contains("--engine") || l.contains("nothing here implements")));
     // A missing report: a line saying so, never a failure.
     List<String> none = run(launcher, dir.resolve("nothing-here.log"));
     check("launcher: a missing report (" + none + ")", none.size() == 1 && none.get(0).startsWith("[apksim] exit 134: native crash (no report"));

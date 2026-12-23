@@ -186,6 +186,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `elf-called` (mapped memory, so a call costs no file write) and `elf-missing` (`native/crashnotes.c`, beside `elf-modules`); and on any crash this run's known gaps
   (`known-gaps`, written by `KnownGaps`). A call before the crash is a lead, not proof: another thread may have made it.
   If the app had not drawn yet (no `first-frame` file), such a crash also suggests `--engine droidsim` (launch.md "Other engines").
+  Where native code had wanted OpenGL ES that this Mac has no library for, or one that does not load, the line names that instead (`apksim gles install`, or the folder and the reason), drawn or not:
+  `elf-gles`, written at the first call that failed for it (`crash_note_gles`). A native abort's line is followed by the same.
   SIGSYS, which HotSpot does not handle, ended the process with no line (issue 914: a library's own Linux system call;
   macOS takes the call's number from x16, where Linux code leaves anything). `crashnotes.c` handles it on
   macOS: `[apksim] exit 134: native crash: SIGSYS in lib/arm64-v8a/NAME.so+0xOFFSET: the library makes Linux system calls

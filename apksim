@@ -309,6 +309,8 @@ EOF
         while ((getline l < (dir "elf-missing")) > 0) { split(l, f, " "); lacks[f[1]] = substr(l, length(f[1]) + 2) }
         ncalled = 0; if ((getline l < (dir "elf-called")) > 0) ncalled = split(l, called, " ")
         if ((getline l < (dir "known-gaps")) > 0) gaps = l
+        # Native code wanted OpenGL ES, which this Mac has no library for: what to run, and not another engine.
+        if ((getline l < (dir "elf-gles")) > 0) gles = l
       }
       # A library'"'"'s unimplemented imports, twelve at most, once.
       function missing(e,   n, f, i, s) {
@@ -372,7 +374,8 @@ EOF
           if (ncalled) for (e in lacks) if (index(" " lacks[e] " ", " " called[1] " ")) missing(e)
         }
         if (gaps != "") print gaps
-        if (applib != "" && ncalled && hint != "") print hint
+        if (applib != "" && gles != "") print gles
+        else if (applib != "" && ncalled && hint != "") print hint
         printf "[apksim] the full report: %s\n", file
       }' "$2" >&2 2>/dev/null
     exit 0 ;;
