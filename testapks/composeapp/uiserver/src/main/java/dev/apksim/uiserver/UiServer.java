@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.graphics.PixelFormat;
 import android.net.LocalServerSocket;
 import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
@@ -20,8 +21,10 @@ import android.view.InputEvent;
 import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.WindowManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
+import android.widget.TextView;
 import androidx.test.runner.MonitoringInstrumentation;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
@@ -47,6 +50,9 @@ import java.util.concurrent.Executors;
  *   <li>{@code texts}: every text and content description in the windows, one per line, then an empty line;</li>
  *   <li>{@code nodes STRATEGY}: how many nodes the windows have, walked with that prefetching strategy (API 33), or
  *       {@code IllegalArgumentException};</li>
+ *   <li>{@code root}: the active window's root node, read again after a refresh ({@link #root}), or the exception that ended it;</li>
+ *   <li>{@code overlay}: an overlay window as a service adds one, small and not focusable, or it goes again; then {@code ok};</li>
+ *   <li>{@code refresh}: whether the node {@code root} read last is still there;</li>
  *   <li>{@code tap X Y}: a tap at screen pixels X,Y through UiAutomation, then {@code ok};</li>
  *   <li>{@code key CODE META [3]}: a key press through UiAutomation, with 3 through its hidden overload of three
  *       arguments (Maestro 2.13), then {@code true} or {@code false}, what the injection answered;</li>
@@ -72,6 +78,8 @@ public class UiServer extends MonitoringInstrumentation {
   /** More bytes than a loopback connection holds unread, on a Mac and on Linux. */
   private static final int MUCH = 16 << 20;
   private volatile boolean finished;
+  private volatile AccessibilityNodeInfo root;
+  private TextView overlay;
   private String how;
 
   @Override
@@ -215,6 +223,12 @@ public class UiServer extends MonitoringInstrumentation {
               out.println("IllegalArgumentException");
             }
           }
+          case "root" -> out.println(root());
+          case "overlay" -> {
+            runOnMainSync(this::overlay);
+            out.println("ok");
+          }
+          case "refresh" -> out.println(root.refresh());
           case "tap" -> {
             tap(Float.parseFloat(a[1]), Float.parseFloat(a[2]));
             out.println("ok");
@@ -467,6 +481,35 @@ public class UiServer extends MonitoringInstrumentation {
     List<String> out = new ArrayList<>();
     for (AccessibilityWindowInfo w : ua.getWindows()) collect(w.getRoot(), out);
     return out;
+  }
+
+  /** What a tool asks a node that UiAutomation gave it, in one line. */
+  private String root() {
+    try {
+      AccessibilityNodeInfo n = root = getUiAutomation().getRootInActiveWindow();
+      if (n == null) return "null";
+      boolean there = n.refresh();
+      List<String> texts = new ArrayList<>();
+      collect(n, texts);
+      return n.getPackageName() + " refresh=" + there + " children=" + n.getChildCount() + " child=" + (n.getChildCount() > 0 && n.getChild(0) != null)
+          + " parent=" + (n.getParent() != null) + " window=" + (n.getWindow() != null) + " windows=" + getUiAutomation().getWindows().size()
+          + " back=" + (n.getChildCount() > 0 && n.equals(n.getChild(0).getParent())) + " texts=" + texts;
+    } catch (RuntimeException e) {
+      return e.toString().replace('\n', ' ');
+    }
+  }
+
+  private void overlay() {
+    WindowManager windows = getTargetContext().getSystemService(WindowManager.class);
+    if (overlay != null) {
+      windows.removeViewImmediate(overlay);
+      overlay = null;
+      return;
+    }
+    overlay = new TextView(getTargetContext());
+    overlay.setText("overlay");
+    windows.addView(overlay, new WindowManager.LayoutParams(200, 100, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT));
   }
 
   private static void collect(AccessibilityNodeInfo n, List<String> out) {

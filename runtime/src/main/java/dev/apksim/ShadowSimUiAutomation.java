@@ -61,6 +61,8 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
   /** Window ids for the roots, stable for as long as the root lives (UiAutomator compares them). */
   private static final java.util.Map<ViewRootImpl, Integer> WINDOW_IDS = new java.util.WeakHashMap<>();
   private static int nextWindowId = 1;
+  /** The connection and window id of {@link #awayWindow}; no real window has it. */
+  private static final int AWAY = Integer.MIN_VALUE;
 
   // --- Windows and nodes -------------------------------------------------------------------------------------------
 
@@ -154,7 +156,71 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
     for (int i = all.size() - 1; i >= 0; i--) {
       if (all.get(i).focusable()) return rootNode(all.get(i));
     }
-    return all.isEmpty() ? null : rootNode(all.get(all.size() - 1));
+    AccessibilityNodeInfo away = away(AccessibilityNodeInfo.ROOT_NODE_ID);
+    return away != null || all.isEmpty() ? away : rootNode(all.get(all.size() - 1));
+  }
+
+  /**
+   * What stands for the home or lock screen while one is in front of the app, whose windows are not reported then: a
+   * window of the launcher's (the system's) with a few lines that say so. A device has its launcher there; without it
+   * a tool only says that it found nothing. An overlay window of a service stays above it. Null when neither is in
+   * front, or a window that takes every touch covers it.
+   */
+  private static AccessibilityWindowInfo awayWindow() {
+    String by = Host.hiddenBy();
+    List<Win> above = windows();
+    if (by == null || above.stream().anyMatch(w -> AccessibleWindows.touchModal(w.params))) return null;
+    // Until a view's node has been linked, Robolectric's shadows answer for windows and nodes from lists of their own.
+    ReflectionHelpers.setStaticField(org.robolectric.shadows.ShadowAccessibilityNodeInfo.class, "queryFromAppProcessWasEnabled", true);
+    AccessibilityWindowInfo info = AccessibilityWindowInfo.obtain();
+    info.setId(AWAY);
+    info.setLayer(0);
+    info.setDisplayId(Display.DEFAULT_DISPLAY);
+    info.setType(by.equals("home") ? AccessibilityWindowInfo.TYPE_APPLICATION : AccessibilityWindowInfo.TYPE_SYSTEM);
+    boolean active = above.stream().noneMatch(Win::focusable);
+    info.setActive(active);
+    info.setFocused(active);
+    info.setTitle(by.equals("home") ? "Home screen" : "Lock screen");
+    android.util.DisplayMetrics size = android.content.res.Resources.getSystem().getDisplayMetrics();
+    info.setRegionInScreen(new android.graphics.Region(0, 0, size.widthPixels, size.heightPixels));
+    info.setConnectionId(AWAY);
+    return info;
+  }
+
+  /**
+   * A node of that window, or null: its root, or the line whose number is the id's virtual part. Sealed, as what a
+   * service receives is, or reading its parent or children throws (a window's root is let off that by its direct
+   * connection). Those, the window and refresh() ask {@link ShadowSimInteractionClient}, so refresh() is false once
+   * the app is back.
+   */
+  private static AccessibilityNodeInfo away(long id) {
+    AccessibilityWindowInfo window = awayWindow();
+    if (window == null) return null;
+    String[] lines = {window.getTitle().toString(), "The app is in the background.", "Start its activity again, or `resume`, to come back."};
+    boolean root = id == AccessibilityNodeInfo.ROOT_NODE_ID;
+    int line = AccessibilityNodeInfo.getVirtualDescendantId(id);
+    if (!root && (line < 0 || line >= lines.length)) return null;
+    AccessibilityNodeInfo n = AccessibilityNodeInfo.obtain();
+    n.setSourceNodeId(id, AWAY);
+    n.setConnectionId(AWAY);
+    n.setPackageName(window.getType() == AccessibilityWindowInfo.TYPE_APPLICATION ? "com.android.launcher3" : "com.android.systemui");
+    n.setClassName(root ? "android.widget.FrameLayout" : "android.widget.TextView");
+    android.graphics.Rect at = new android.graphics.Rect();
+    window.getBoundsInScreen(at);
+    if (root) {
+      android.util.LongArray children = new android.util.LongArray();
+      for (int i = 0; i < lines.length; i++) children.add(AccessibilityNodeInfo.makeNodeId(AccessibilityNodeInfo.ROOT_ITEM_ID, i));
+      ReflectionHelpers.setField(n, "mChildNodeIds", children);
+    } else {
+      ReflectionHelpers.setField(n, "mParentNodeId", AccessibilityNodeInfo.ROOT_NODE_ID);
+      n.setText(lines[line]);
+      at.set(at.left, at.height() * line / lines.length, at.right, at.height() * (line + 1) / lines.length);
+    }
+    n.setBoundsInScreen(at);
+    n.setEnabled(true);
+    n.setVisibleToUser(true);
+    n.setSealed(true);
+    return n;
   }
 
   @Implementation
@@ -172,11 +238,12 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
 
   /**
    * Every window accessibility reports (none a touch-modal or full-screen window covers), topmost first as the system
-   * lists them, each one's root linked to its views; main thread.
+   * lists them, each one's root linked to its views, or the home or lock screen's; main thread.
    */
   static List<AccessibilityWindowInfo> windowInfos() {
     List<Win> all = windows();
     List<AccessibilityWindowInfo> out = new ArrayList<>();
+    AccessibilityWindowInfo away = awayWindow();
     int active = -1;
     for (int i = all.size() - 1; i >= 0 && active < 0; i--) if (all.get(i).focusable()) active = i;
     // Topmost first, as the system lists them.
@@ -186,7 +253,7 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
       // the real object. Its connection is the root's direct one, so getRoot() reads the window's views.
       AccessibilityWindowInfo info = AccessibilityWindowInfo.obtain();
       info.setId(windowId(w.root));
-      info.setLayer(i);
+      info.setLayer(away == null ? i : i + 1);
       info.setDisplayId(Display.DEFAULT_DISPLAY);
       info.setType(w.params.type >= WindowManager.LayoutParams.FIRST_SYSTEM_WINDOW
           ? AccessibilityWindowInfo.TYPE_SYSTEM : AccessibilityWindowInfo.TYPE_APPLICATION);
@@ -199,6 +266,7 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
       info.setConnectionId(w.root.getDirectAccessibilityConnectionId());
       out.add(info);
     }
+    if (away != null) out.add(away);
     return out;
   }
 
@@ -870,11 +938,19 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
     @Implementation(minSdk = 33)
     protected AccessibilityNodeInfo findAccessibilityNodeInfoByAccessibilityId(int connectionId, int windowId, long nodeId,
         boolean bypassCache, int prefetchFlags, android.os.Bundle arguments) {
+      if (connectionId == AWAY) return onMain(() -> away(nodeId));
       if (android.view.accessibility.AccessibilityInteractionClient.getCache(connectionId) == null) {
         prefetchFlags &= ~AccessibilityNodeInfo.FLAG_PREFETCH_UNINTERRUPTIBLE;
       }
       return org.robolectric.util.reflector.Reflector.reflector(ClientReflector.class, real)
           .findAccessibilityNodeInfoByAccessibilityId(connectionId, windowId, nodeId, bypassCache, prefetchFlags, arguments);
+    }
+
+    @Implementation(minSdk = 33)
+    protected AccessibilityWindowInfo getWindow(int connectionId, int windowId, boolean bypassCache) {
+      if (connectionId == AWAY) return onMain(ShadowSimUiAutomation::awayWindow);
+      return org.robolectric.util.reflector.Reflector.reflector(ClientReflector.class, real)
+          .getWindow(connectionId, windowId, bypassCache);
     }
   }
 
@@ -883,6 +959,9 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
     @org.robolectric.util.reflector.Direct
     AccessibilityNodeInfo findAccessibilityNodeInfoByAccessibilityId(int connectionId, int windowId, long nodeId,
         boolean bypassCache, int prefetchFlags, android.os.Bundle arguments);
+
+    @org.robolectric.util.reflector.Direct
+    AccessibilityWindowInfo getWindow(int connectionId, int windowId, boolean bypassCache);
   }
 
   /**

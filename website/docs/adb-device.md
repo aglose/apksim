@@ -20,7 +20,7 @@ tools work against it.
 **Supported:**
 
 - **Input and screen:** `input tap|swipe|text|keyevent`, `screencap`, `screenrecord --time-limit N FILE` (to `/sdcard`), `perfetto [-t DURATION] [-c CONFIG [--txt]] [-o FILE|-] [--samples [MS]]` (writes `.perfetto-trace` to `/data/misc/perfetto-traces/`, `/data/local/tmp/`, or stdout `-`), `atrace` (`--async_start`, `--async_stop`, `-t`, `-o`), `uiautomator dump` (the stock XML, Compose
-    nodes and test tags included).
+    nodes and test tags included; behind the home or lock screen, a window that says the app is in the background).
 - **App control:** `am start` (including deep links), `am broadcast` (with its result), `am instrument` of an instrumentation that targets its own package and `am force-stop` of it, `monkey`.
 - **Packages and settings:** `pm list packages|features|instrumentation`, `pm path|grant|revoke`, `pm install` and `adb install` of another build of the running app (below) or of an instrumentation-only APK (with `-g` the app's runtime permissions are granted), `wm size|density`, `settings get|put`, `cmd uimode night`, `getprop`.
 - **Bluetooth:** `svc bluetooth enable|disable`, `cmd bluetooth_manager enable|disable|wait-for-state:STATE_ON`, `settings put global bluetooth_on 0|1`, `dumpsys bluetooth_manager`; the app gets `ACTION_STATE_CHANGED` as on a device.

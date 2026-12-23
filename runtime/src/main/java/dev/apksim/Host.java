@@ -2182,6 +2182,12 @@ public class Host {
 
   // ---------------------------------------------------------------- input
 
+  /** "home" or "lock" while that screen is in front of the app, else null. */
+  static String hiddenBy() {
+    Host h = current;
+    return h == null || h.controls == null ? null : h.controls.hiddenBy();
+  }
+
   @SuppressWarnings("unchecked")
   static List<View> rootViews() {
     List<View> added;

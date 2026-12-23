@@ -1013,6 +1013,10 @@ final class DeviceControls {
     if (hiddenBy != null && FrameStream.active()) FrameStream.placeholder(placeholder(hiddenBy), w, h);
   }
 
+  String hiddenBy() {
+    return hiddenBy;
+  }
+
   private String hide(String why) {
     return hide(why, true);
   }

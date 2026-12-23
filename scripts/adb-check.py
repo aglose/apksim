@@ -272,6 +272,58 @@ def screenrecord(serial):
         fail("screenrecord without a file did not print its usage")
 
 
+def first_dump(serial):
+    """A dump of every window behind the home screen, the first thing in the process that reads one: with its nodes."""
+    adb(serial, "shell", "apksim", "home")
+    time.sleep(1)
+    dump = adb(serial, "exec-out", "uiautomator", "dump", "--windows", "/dev/tty", check=False)
+    if 'title="Home screen"' not in dump or "in the background" not in dump:
+        fail(f"a first uiautomator dump --windows behind the home screen has no nodes: {dump[:400]!r}")
+    adb(serial, "shell", "am", "start", "-W", "-n", "dev.apksim.composeapp/.MainActivity")
+
+
+def background(serial):
+    """Behind the home or lock screen a dump says so in a node of that screen's, and the app is not the focused one."""
+    pkg = "dev.apksim.composeapp"
+    for screen, front in ("home", "com.android.launcher3"), ("lock", "com.android.systemui"):
+        adb(serial, "shell", "apksim", screen)
+        time.sleep(1)
+        for how in [], ["--compressed"], ["--windows"]:
+            dump = adb(serial, "exec-out", "uiautomator", "dump", *how, "/dev/tty", check=False)
+            if f'package="{front}"' not in dump or "in the background" not in dump or pkg in dump:
+                fail(f"uiautomator dump {how} behind the {screen} screen does not say where the app is: {dump[:400]!r}")
+        focus = re.findall(r"mCurrentFocus=.*|mFocusedApp=.*", adb(serial, "shell", "dumpsys", "window"))
+        if focus != ["mCurrentFocus=null", "mFocusedApp=null"]:
+            fail(f"dumpsys window behind the {screen} screen: {focus}")
+        adb(serial, "shell", "am", "start", "-W", "-n", pkg + "/.MainActivity")
+        if pkg not in adb(serial, "exec-out", "uiautomator", "dump", "/dev/tty"):
+            fail(f"the app did not come back from the {screen} screen")
+
+
+def background_root(serial, port):
+    """There, UiAutomation's root node can be read as any other: its children, their parent, its window, and a refresh."""
+    pkg = "dev.apksim.composeapp"
+    for screen, front in ("home", "com.android.launcher3"), ("lock", "com.android.systemui"):
+        adb(serial, "shell", "apksim", screen)
+        time.sleep(1)
+        root = request(port, "root")
+        if not root.startswith(f"{front} refresh=true children=3 child=true parent=false window=true windows=1 back=true "
+                               f"texts=[{screen.capitalize()} screen, The app is in the background."):
+            fail(f"UiAutomation's root node behind the {screen} screen: {root}")
+        request(port, "overlay")  # a service's stays above that screen
+        root = request(port, "root")
+        dump = adb(serial, "exec-out", "uiautomator", "dump", "--windows", "/dev/tty", check=False)
+        request(port, "overlay")
+        if not root.startswith(front + " ") or " windows=2 " not in root or dump.count("<window ") != 2 or "in the background" not in dump:
+            fail(f"the {screen} screen under an overlay window: {root}; {dump[:400]!r}")
+        adb(serial, "shell", "am", "start", "-W", "-n", pkg + "/.MainActivity")
+        if request(port, "refresh") != "false":
+            fail(f"the {screen} screen's node is still there with the app back in front")
+        root = request(port, "root")
+        if not re.match(pkg + " refresh=true children=[1-9][0-9]* child=true parent=false ", root):
+            fail(f"UiAutomation's root node after the {screen} screen: {root}")
+
+
 def uiautomator_dump(serial):
     """`uiautomator dump` as scripts use it on a device: the stock XML, parsed, against what `apksim nodes` reports."""
     adb(serial, "shell", "input", "tap", "130", "1690")  # the Home tab
@@ -1316,7 +1368,9 @@ def main():
     serial, apk = sys.argv[1], sys.argv[2]
     subprocess.run([ADB, "connect", serial], capture_output=True, timeout=30)
     adb(serial, "wait-for-device")
+    first_dump(serial)  # first: nothing has read a window yet
     uiautomator_dump(serial)
+    background(serial)
     screenrecord(serial)
     logcat_formats(serial)
     activity_flags(serial)
@@ -1390,6 +1444,7 @@ def main():
         bluetooth(serial, port)
         dumpsys(serial)
         covered_windows(serial, port)
+        background_root(serial, port)
         if request(port, "finish") != "ok":
             fail("finish was not answered")
     finally:

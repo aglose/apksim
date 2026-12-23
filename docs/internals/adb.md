@@ -22,7 +22,8 @@ dumped to: FILE" line, AOSP's AccessibilityNodeInfoDumper attribute for attribut
 window's tree as UiAutomation reads it here (`--windows`: every window it reports, so none a dialog covers), so
 Compose nodes and testTagsAsResourceId ids show; default
 /sdcard/window_dump.xml, `/dev/tty` prints it, so `adb exec-out uiautomator dump /dev/tty`; `--compressed` drops views
-not important for accessibility, lifting their children; it waits up to 1 s for the main thread to go idle first),
+not important for accessibility, lifting their children; it waits up to 1 s for the main thread to go idle first; behind
+the home or lock screen it is a window of the launcher's or the system's package that says so, `ShadowSimUiAutomation.awayWindow`),
 `adb shell am start -a android.intent.action.VIEW -d apksim://composeapp/trips` (= `open URL`; with `-p PKG`, `-c` or extras `AdbShell.start` resolves the intent as given, so `-c android.intent.category.BROWSABLE` finds only BROWSABLE filters. `resolveActivity(intent, 0)` there also takes a filter without DEFAULT, which a device refuses. A package or component as the last argument brings MAIN and LAUNCHER only when no `-a` names an action, as on a device: `am start -a VIEW -d URI PKG` is a link), `am start [-W] -n
 PKG/.Act` (the activity on top is brought to the front, not stacked, and so is a task that was started with the same intent, host.md; both print the "brought to the front" warning, where a device whose app is in front already words it "intent has been delivered to currently running top-most instance"; `-W` returns once the launched activity is resumed and has drawn two frames, 3 s at most, as a device's waits
 for its first frame; a redirecting activity makes it wait the full 3 s), `am broadcast|startservice`, `monkey -p
@@ -37,7 +38,7 @@ task, one `Hist #N: ActivityRecord{hash u0 PKG/.Act t1}` per stack entry with it
 (Host's `stack` control command, top first), then `mResumedActivity:`, `ResumedActivity:` and `topResumedActivity=`;
 `activity top` is the `TASK PKG id=1` / `  ACTIVITY PKG/.Act hash pid=N` form. `window windows` lists each window
 `Window #N Window{hash u0 PKG/CLASS}:` top first, with `mFrame=[l,t][r,b]`, `mHasSurface`, then `mCurrentFocus`
-(the resumed window when none has window focus, as headless) and `mFocusedApp`. `package PKG` is `Package [PKG]`
+(the resumed window when none has window focus, as headless) and `mFocusedApp` (both null behind the home or lock screen). `package PKG` is `Package [PKG]`
 with `versionCode=N minSdk=N targetSdk=N`, `versionName=`, flags, install times, requested, install and runtime
 permissions with `granted=`; another name prints `Unable to find package: NAME`. `alarm` has `Pending alarm batches:`
 and a `Batch{}` with `ELAPSED_REALTIME #0: Alarm{hash type 3 origWhen N whenElapsed N package PKG}` per alarm the

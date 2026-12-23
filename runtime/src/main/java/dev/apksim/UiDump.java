@@ -54,7 +54,7 @@ final class UiDump {
       s.startTag("", "displays");
       s.startTag("", "display");
       attr(s, "id", Integer.toString(Display.DEFAULT_DISPLAY));
-      for (int i = 0; i < windows.size(); i++) window(windows.get(i), s, i, size, rotation, compressed);
+      for (int i = 0; i < windows.size(); i++) window(windows.get(i), windows.get(i).getRoot(), s, i, size, rotation, compressed);
       s.endTag("", "display");
       s.endTag("", "displays");
     } else {
@@ -78,8 +78,8 @@ final class UiDump {
     return w.toString();
   }
 
-  private static void window(AccessibilityWindowInfo win, XmlSerializer s, int index, Point size, int rotation,
-      boolean compressed) throws IOException {
+  private static void window(AccessibilityWindowInfo win, AccessibilityNodeInfo root, XmlSerializer s, int index, Point size,
+      int rotation, boolean compressed) throws IOException {
     s.startTag("", "window");
     attr(s, "index", Integer.toString(index));
     CharSequence title = win.getTitle();
@@ -93,7 +93,6 @@ final class UiDump {
     attr(s, "id", Integer.toString(win.getId()));
     attr(s, "layer", Integer.toString(win.getLayer()));
     attr(s, "type", AccessibilityWindowInfo.typeToString(win.getType()));
-    AccessibilityNodeInfo root = win.getRoot();
     if (root != null) {
       s.startTag("", "hierarchy");
       attr(s, "rotation", Integer.toString(rotation));

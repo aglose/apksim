@@ -161,7 +161,9 @@ final class Dumpsys {
     if (focused == null) focused = resumed;
     if (focused != null) b.append("  mCurrentFocus=").append(focused).append('\n');
     else if (act != null) b.append("  mCurrentFocus=null\n");
-    if (act != null) b.append("  mFocusedApp=").append(record(pkg, act, act.hashCode())).append('\n');
+    // Not a stopped one: behind the home or lock screen a device names the launcher, and tools take this for the app in front.
+    boolean front = act != null && !st.get(0)[1].equals("stopped");
+    if (act != null) b.append("  mFocusedApp=").append(front ? record(pkg, act, act.hashCode()) : "null").append('\n');
     return b.toString();
   }
 
