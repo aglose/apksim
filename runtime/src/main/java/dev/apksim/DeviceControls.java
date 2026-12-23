@@ -1235,9 +1235,14 @@ final class DeviceControls {
     return true;
   }
 
-  /** Gives a frame stream what the window shows while the app is hidden. */
+  /** Gives whoever watches the frames what the window shows while the app is hidden. */
   void streamHidden() {
-    if (hidden() && FrameStream.active()) FrameStream.placeholder(placeholder(hiddenBy), w, h);
+    if (hidden() && (FrameStream.active() || SharedFrames.active())) streamHidden(placeholder(hiddenBy));
+  }
+
+  private void streamHidden(ByteBuffer screen) {
+    if (FrameStream.active()) FrameStream.placeholder(screen, w, h);
+    if (SharedFrames.active()) SharedFrames.placeholder(screen, w, h);
   }
 
   String hiddenBy() {
@@ -1275,9 +1280,10 @@ final class DeviceControls {
       return "ok";
     }
     FrameStream.hidden(true);
+    SharedFrames.hidden(true);
     ByteBuffer screen = placeholder(why);
     // A stream shows where the app went (a touch there brings it back, as in the window).
-    if (FrameStream.active()) FrameStream.placeholder(screen, w, h);
+    streamHidden(screen);
     SimWindow.present(screen);
     return "ok";
   }
@@ -1307,6 +1313,7 @@ final class DeviceControls {
       if (wearHome != null) return Answers.failed("no activity");
       hiddenBy = null;
       FrameStream.hidden(false);
+      SharedFrames.hidden(false);
       showWearHome();
       return "ok";
     }
@@ -1315,6 +1322,7 @@ final class DeviceControls {
     hiddenBy = null;
     keyboard.covered(false);
     FrameStream.hidden(false);
+    SharedFrames.hidden(false);
     AgentEvents.note("screen", "resume");
     ActivityController<? extends Activity> top = stack.peek();
     if (top != null) {

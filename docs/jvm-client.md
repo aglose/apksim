@@ -42,7 +42,7 @@ try (ApksimInstance app = ApksimLaunch.of(Path.of("/opt/apksim/apksim"), Path.of
   `close()`, not `command("quit")`: the app is gone before it can answer that, so the call fails with `exit 0: quit command`.
 - **A hung app.** `close()` from another thread ends the app within a few seconds while a command is waiting: a watchdog can
   use it. A program that ends without `close()` takes its app with it, unless the program itself is killed.
-- **Live frames.** `frames()` is the screen as it changes; see below.
+- **Live frames.** `frames()` is the screen as it changes, as JPEGs, and `rawFrames()` as raw pixels in shared memory; see below.
 - **Sandboxes.** `processBuilder` gets the command line and the one folder the client shares with the instance (its token
   and screenshots), and returns the process to start: wrap the command in `bwrap`, or set a working folder or environment.
 - **Warm launches** work as from a shell: on Linux set `APKSIM_STANDBY=1` in that process's environment.
@@ -71,6 +71,8 @@ try (ApksimFrames frames = app.frames()) {
 - Commands go on beside a stream, and any number of streams may be open. The app encodes each frame once for all of them,
   so quality, bars and size are shared: the last quality asked for, bars if any stream wants them, the largest size. Close one that nobody looks at: the app encodes
   frames for as long as one is open. With none open it does no work for them, and keeps no memory or thread.
+- For a window on the same computer, `rawFrames()` shares the pixels themselves: 120 fps where decoding the JPEGs gave 30
+  ([Shared frames](shared-frames.md)).
 - When the app ends, `next` fails and says how it ended. It also fails when the app restarts its own process: open
   another stream then, trying again until the new process listens. `next` may take 5 seconds to say so, and each try
   before the new process listens half a second.

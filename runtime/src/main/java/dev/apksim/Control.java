@@ -110,6 +110,16 @@ final class Control {
           if (!SharedSurface.serve(args, s, in, out)) continue;  // refused: still a control connection
           return;
         }
+        if (args[0].equals("framewatch")) {
+          // framewatch FILE: this connection becomes a feed of the screen as raw pixels in files that the host maps
+          // (SharedFrames, docs/shared-frames.md).
+          if (args.length < 2) {
+            out.println("error: usage: framewatch FILE (each display size's frames go into FILE.1, FILE.2, ...)");
+            continue;
+          }
+          SharedFrames.serve(Storage.absolute(line.trim().substring("framewatch".length()).trim()), s, in, out);
+          return;
+        }
         if (args[0].equals("netwatch")) {
           // netwatch: this connection becomes the network inspector's event stream (dev.apksim.net.Inspector).
           out.println(dev.apksim.net.Net.inspecting() ? "ok netwatch" : "error: the network inspector is off (--network-inspect)");

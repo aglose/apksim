@@ -3587,7 +3587,7 @@ public class Host {
   private boolean deferRaster() {
     return !firstFrame && Boolean.getBoolean("apksim.lazyRaster")
         && !SimWindow.displayAvailable() && !FrameStream.active() && !FlightRecorder.screen
-        && !SharedSurface.active();
+        && !SharedSurface.active() && !SharedFrames.active();
   }
 
   /** The screen as Host shows it (every window, dim and hidden windows as drawn), or null before a frame exists. Main thread. */
