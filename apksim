@@ -1120,7 +1120,7 @@ if [[ -n "${BUNDLES:-}" ]]; then
 fi
 # Always passed: a standby keeps the properties it booted with, and this launch's must replace them.
 EXTRA+=("-Dapksim.window=${WINDOW_MODE:-${APKSIM_WINDOW:-canvas}}")
-# Label the caller here, before a warm launch changes processes. Pass only a short hint from an agent's ID.
+# Name the caller here, before a warm launch changes processes. The label has only the end of an agent's ID.
 OWNER="${APKSIM_OWNER:-}" HARNESS="" AGENT="" AGENT_SESSION="" AGENT_HOME=""
 if [[ -n "${APKSIM_BEAM_SANDBOX:-}" ]]; then OWNER=""
 else
@@ -1507,6 +1507,7 @@ ${BEAM_LB_RULES}(deny network-outbound (remote unix-socket))
 (deny signal)
 (allow signal (target self))
 (deny file-read* (regex #\"/dev[.]apksim[.]canvas[.]2$\"))
+(deny mach-lookup (global-name-regex #\"^dev[.]apksim[.]canvas[.]\"))
 (deny mach-lookup (global-name \"com.apple.pasteboard.1\"))"
     EXTRA+=("-Djava.net.preferIPv4Stack=true")
     # Its crash report where it may write (its scratch), for the agent to summarise (Session.beamHsErr).

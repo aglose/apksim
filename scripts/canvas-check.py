@@ -54,6 +54,10 @@ def ready(p, log, frames=1):
     return int(re.findall(r"\[apksim\] control port (\d+)", text)[-1])
 
 
+def arguments(p):
+    return subprocess.check_output(["ps", "-ww", "-o", "command=", "-p", str(p.pid)], text=True)
+
+
 def menu(ports):
     def settled(states):
         return (sum(f"canvas menu ({len(ports)})" in s for s in states.values()) == 1
@@ -96,6 +100,7 @@ with tempfile.TemporaryDirectory(dir=ROOT / "work") as tmp:
                 launch("third", *args, APKSIM_CANVAS_PREVIEW="1", CLAUDECODE="1", CODEX_THREAD_ID="", CODEX_SESSION_ID="",
                        CLAUDE_CODE_SESSION_ID="session-01234567")]
         a, b, c = [ready(*run) for run in runs]
+        assert "-Dapksim.agentSession=session-01234567 " in arguments(runs[2][0])
         live = dict(zip((a, b, c), runs))
         host = menu(live)
         assert "preview local" in command(a, "window")
@@ -132,10 +137,13 @@ with tempfile.TemporaryDirectory(dir=ROOT / "work") as tmp:
         menu(live)
         for mode, expect in [("--headless", "headless"), ("--window", "hidden, not active,")]:
             args = [mode] if mode == "--headless" else [mode, "hidden"]
-            child, log = launch(mode, *args)
+            child, log = launch(mode, *args, CLAUDECODE="1", CLAUDE_CODE_SESSION_ID="session-01234567",
+                                CODEX_THREAD_ID="", CODEX_SESSION_ID="")
             port = ready(child, log)
             state = command(port, "window")
             assert state.startswith(expect) and "canvas" not in state, state
+            # Without a row, the app doesn't get the agent's session.
+            assert "-Dapksim.agentSession= -Dapksim.agentHome= " in arguments(child)
             menu(live)
             command(port, "quit")
             child.wait(timeout=10)
