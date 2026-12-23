@@ -17,6 +17,14 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   switching, Hide All, Close, session names and models from made-up Claude Code and Codex files, and teardown. With
   `--menu` it hosts the real menu for one APK launch from a made-up agent session, whose row it reads and closes. The APK runs check one menu, launch labels, offscreen `wshot`, a parked camera permission sheet and its indicator through
   host death and re-election, dismissal, a parked process restart and standalone and headless opt-outs.
+- `scripts/window-input-check.py [APK]` (Mac, opens a background window; not in CI) sends the window 500 mouse events a
+  second from an agent in the instance's JVM (`window-input-check.m`), so the pointer and the focus stay where they are.
+  A drag's and a wheel's content must stop with the last event, two-finger moves must merge, and a drag let go at speed
+  must fling on, also when the app stalls as the button goes up. Then what a recording holds: no touch for a click on the
+  software keyboard, the distance between two taps in a stall, the DOWN after a checkpoint, and a flick's time; and a replay
+  of the flick must end where it did.
+- `scripts/check-window-times.sh` (CI, `run-quick-checks.py`) checks the times those touches get (`WindowTimes`) on a
+  simulated clock, with random gestures and stalls.
 - `scripts/`: `setup.sh` (one-time; fetches Temurin 24 with `fetch-jdk.sh` and the released test app with
   `fetch-testapp.sh` when there is no JDK 24 or Android SDK; retries Gradle `deps` on HTTP 429 after
   20 and 60 seconds, as hosted Mac runners can hit Maven Central’s rate limit), `jdk.sh` (sourced: finds the JDK 24 every build script

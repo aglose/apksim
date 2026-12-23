@@ -74,7 +74,8 @@ prints):
 6. Once that stack's first frame is drawn, `input.jsonl` is played at its recorded offsets on the app's clock
    (`t - checkpoint.uptime`): each event goes to the Host loop as live input does (`Host.dispatch`: the same touch,
    key, character, Back, wheel and resize paths as the window, `--control` and adb), each at its own time rather than
-   the loop's 7 ms spacing for queued input, and device commands (`rotate`, `open`, `appearance`, `network`...) run as
+   the loop's 7 ms spacing for queued input (a touch keeps the distance from its gesture's first that it had in the
+   recording, and its `history`, so a flick is as fast), and device commands (`rotate`, `open`, `appearance`, `network`...) run as
    commands, one a loop turn. Back, keys and text wait for a new activity's first layout as live ones do (5 s at most):
    a replay late with an `open` has the text recorded right after it due at the same moment. Characters left out of the recording (password fields, pasted text) are typed as `x`; `clipboard set` gets
    as many `x`; `paste` is not run, its characters being in the journal.

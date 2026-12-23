@@ -89,8 +89,15 @@ final class Replay {
   /** `--journey`: the replay also writes a journey that targets nodes (Journey), or null. */
   private Journey journey;
 
-  /** One line of input.jsonl: an event to dispatch or a command to run, and whether a gesture starts with it. */
-  record Item(long t, long w, SimWindow.Event event, String[] command, boolean point, String what, Secret secret) {}
+  /**
+   * One line of input.jsonl: an event to dispatch or a command to run, and whether a gesture starts with it. A touch has
+   * the time it carried ({@code at}; {@code t} is when it went out) and the moves merged into it.
+   */
+  record Item(long t, long w, SimWindow.Event event, String[] command, boolean point, String what, Secret secret, long at, List<Host.Due> history) {
+    Item(long t, long w, SimWindow.Event event, String[] command, boolean point, String what, Secret secret) {
+      this(t, w, event, command, point, what, secret, t, List.of());
+    }
+  }
 
   /** The character of a kept password an event types, in place of its placeholder (only into a password field). */
   record Secret(String name, int ch) {}
@@ -112,6 +119,11 @@ final class Replay {
   private String result;  // null while running
   private int pointers;
   private SimWindow.Event lastTouch;
+  /** The app time and the history of the event {@link #next} returned last. */
+  private long at;
+  private List<Host.Due> history = List.of();
+  /** From the recording's clock to this one, as the gesture in progress began. */
+  private long shift;
   private boolean cutoffCompared;
   /** Characters the journal left out (password fields, pasted text), typed here as `x`. */
   private int leftOut;
@@ -229,7 +241,10 @@ final class Replay {
           if (type == SimWindow.DOWN || type == SimWindow.TOUCH2_DOWN) down++;
           else if (type == SimWindow.UP || type == SimWindow.CANCEL || type == SimWindow.TOUCH2_UP) down = Math.max(0, down - 1);
           String what = String.valueOf(m.get("ev")) + (type == SimWindow.CHAR || type == SimWindow.KEY ? "" : " " + Math.round(x) + "," + Math.round(y));
-          if (chars.length == 0) items.add(new Item(at, wall, new SimWindow.Event(type, x, y, v), null, point, what, null));
+          if (chars.length == 0) {
+            long carried = m.get("at") instanceof Number n ? n.longValue() : at;
+            items.add(new Item(at, wall, new SimWindow.Event(type, x, y, v), null, point, what, null, carried, history(m.get("history"), type, carried)));
+          }
           for (int i = 0; i < chars.length; i++) {
             items.add(new Item(at, wall, new SimWindow.Event(type, x, y, v), null, point && i == 0, what, new Secret((String) m.get("secret"), chars[i])));
           }
@@ -411,6 +426,37 @@ final class Replay {
 
   // ---------------------------------------------------------------- the journal
 
+  /** A move's `history`, [[at, x, y], ...]: what is not that, or is after the move itself, is left out (a bundle may be anyone's). */
+  private static List<Host.Due> history(Object o, int type, long end) {
+    if (!(o instanceof List<?> l) || type != SimWindow.MOVE && type != SimWindow.TOUCH2_MOVE) return List.of();
+    List<Host.Due> out = new ArrayList<>();
+    long last = Long.MIN_VALUE;
+    for (Object s : l) {
+      if (!(s instanceof List<?> p) || p.size() != 3 || !p.stream().allMatch(Number.class::isInstance)) continue;
+      long t = ((Number) p.get(0)).longValue();
+      if (t < last || t > end) continue;
+      out.add(new Host.Due(new SimWindow.Event(type, (float) num(p.get(1)), (float) num(p.get(2)), 0), last = t));
+    }
+    return out;
+  }
+
+  private static boolean touch(int type) {
+    return switch (type) {
+      case SimWindow.DOWN, SimWindow.MOVE, SimWindow.UP, SimWindow.CANCEL, SimWindow.SECOND_DOWN, SimWindow.SECOND_UP,
+          SimWindow.TOUCH2_DOWN, SimWindow.TOUCH2_MOVE, SimWindow.TOUCH2_UP -> true;
+      default -> false;
+    };
+  }
+
+  /** The app time the event {@link #next} just returned carries, and the moves that go with it as its history. */
+  long at() {
+    return at;
+  }
+
+  List<Host.Due> history() {
+    return history;
+  }
+
   /**
    * Each loop turn (main thread): runs the command due, or returns the input event due now (dispatched by the Host as
    * live input), or null. The journal's clock starts once the rebuilt stack's first frame is drawn.
@@ -418,6 +464,8 @@ final class Replay {
   SimWindow.Event next(boolean firstFrameDrawn, HostSide host) {
     if (result != null || !firstFrameDrawn) return null;
     long now = SystemClock.uptimeMillis();
+    at = now;
+    history = List.of();
     if (base < 0) base = now;
     if (next < items.size()) {
       Item it = items.get(next);
@@ -432,7 +480,17 @@ final class Replay {
         return null;  // what it started or posted runs in this loop turn, before an event due with it (issue 1178)
       }
       SimWindow.Event e = it.event;
-      if (journey != null) journey.event(e, it.t - cpUptime);
+      if (journey != null) {
+        for (Host.Due h : it.history) journey.event(h.event(), h.at() - cpUptime);
+        journey.event(e, it.at - cpUptime);
+      }
+      if (touch(e.type())) {
+        // The times it carried in the recording, so the finger is as fast here, whichever turn each event goes out on.
+        if (pointers == 0) shift = now - it.t;
+        at = it.at + shift;
+        long by = shift;
+        if (!it.history.isEmpty()) history = it.history.stream().map(h -> new Host.Due(h.event(), h.at() + by)).toList();
+      }
       if (e.type() == SimWindow.DOWN || e.type() == SimWindow.TOUCH2_DOWN) pointers++;
       else if (e.type() == SimWindow.UP || e.type() == SimWindow.CANCEL || e.type() == SimWindow.TOUCH2_UP) pointers = Math.max(0, pointers - 1);
       if (e.type() == SimWindow.DOWN || e.type() == SimWindow.MOVE || e.type() == SimWindow.TOUCH2_DOWN

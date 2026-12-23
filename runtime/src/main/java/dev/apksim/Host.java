@@ -335,14 +335,15 @@ public class Host {
             if (e.type() == SimWindow.COMMAND) {
               menuCommand((int) e.x());
             } else if (e.type() == SimWindow.RESIZE) {
-              FlightRecorder.input(e, SystemClock.uptimeMillis());
+              FlightRecorder.input(e);
               controls.windowResized((int) e.x(), (int) e.y(), e.value() != 0);
             } else if (e.type() == SimWindow.BACK && controls.backClosesKeyboard()) {
               // Back put the software keyboard away; the app does not see it, but its IME insets change, so a replay
               // presses it too.
-              FlightRecorder.input(e, SystemClock.uptimeMillis());
+              FlightRecorder.input(e);
             } else if (!controls.hidden()) {
-              closed = swipe == null ? dispatch(e) : dispatch(e, swipe.at, swipe.missed);
+              closed = replayed != null ? dispatch(e, replay.at(), replay.history()) : swipe != null ? dispatch(e, swipe.at, swipe.missed)
+                  : scripted ? dispatch(e) : dispatch(e, windowAt, windowMissed);
               if (swipe != null && swipe.arrived && drag == swipe && !closed) {
                 SimWindow.Event up = nextInput(start, lastInput);
                 if (cursorOn()) SimWindow.cursor(up);
@@ -534,7 +535,7 @@ public class Host {
             waitTree = null;
           }
           if (waitUntil != null && waitUntil.check(List.of(), frames, controls.hidden())) waitUntil = null;
-          boolean nothing = drag == null && pendingScript.isEmpty() && Control.QUEUE.isEmpty() && heldQuery == null && !Inspect.wanted()
+          boolean nothing = drag == null && pendingScript.isEmpty() && !SimWindow.holdsEvent() && Control.QUEUE.isEmpty() && heldQuery == null && !Inspect.wanted()
               && System.nanoTime() - lastInput > IDLE_AFTER_INPUT_NANOS;
           memory.tick(nothing, false, hw);
           pace(last, idleSleep && nothing);
@@ -604,7 +605,7 @@ public class Host {
         if (waitUntil != null && waitUntil.check(roots, frames, controls.hidden())) waitUntil = null;
         // Nothing to do until a message is due or something arrives: sleep (idleWait) rather than poll every 2 ms.
         boolean still = !firstFrame && settle == null && waitTree == null && drag == null && pendingScript.isEmpty()
-            && System.nanoTime() - lastInput > IDLE_AFTER_INPUT_NANOS && Control.QUEUE.isEmpty() && heldQuery == null && !Inspect.wanted()
+            && !SimWindow.holdsEvent() && System.nanoTime() - lastInput > IDLE_AFTER_INPUT_NANOS && Control.QUEUE.isEmpty() && heldQuery == null && !Inspect.wanted()
             && (controls.hidden() || !needsFrame(roots));
         // A replay's journal has its next event due at a time of its own, which idleWait does not know: no idle sleep
         // until it is done (a sleep of up to IDLE_SLEEP_MAX_MS would delay events recorded closer together than that).
@@ -1444,15 +1445,14 @@ public class Host {
   /** How long, on the app's clock, a `drag` stays still at its end before lifting, so it does not fling. */
   private static final long HOLD_MS = 120;
   /**
-   * And at least this many moves at the end point: Robolectric's VelocityTracker (ShadowVelocityTracker) takes its
-   * velocity from its last 20 samples within 200 ms, not a device's 100 ms, so a 120 ms hold of 15-16 moves (one per
-   * loop turn) still had a few moving ones in its window and the list flung by a different amount each time (a crawl's
-   * same path landed up to 54 px apart). Once more than 20 samples at one point are in, its velocity is 0, as a
-   * device's would be after 120 ms still.
+   * And at least this many moves at the end point. Robolectric's VelocityTracker, which apksim had, took its velocity
+   * from its last 20 samples within 200 ms, so a 120 ms hold of 15-16 moves (one per loop turn) still had a few moving
+   * ones in its window and the list flung by a different amount each time (a crawl's same path landed up to 54 px
+   * apart). ShadowSimVelocityTracker looks back 100 ms, as a device's, and no longer needs it.
    */
   private static final int HOLD_MOVES = 24;
   /**
-   * Or this long still, whichever comes first: past the tracker's 200 ms, its window holds no moving sample either. On
+   * Or this long still, whichever comes first: past those 200 ms its window held no moving sample either. On
    * the app's clock, which the samples carry: it drops the rest of a turn over {@link #MAX_CATCH_UP_MS}, so 250 ms of
    * real time could be 50 ms of the tracker's.
    */
@@ -1563,7 +1563,7 @@ public class Host {
   }
 
   /** A touch event and the app time (SystemClock.uptimeMillis) it was due. */
-  private record Due(SimWindow.Event event, long at) {}
+  record Due(SimWindow.Event event, long at) {}
 
   private void fastDrag(float x1, float y1, float x2, float y2, long ms) {
     if (controls.hidden()) return;
@@ -1598,6 +1598,8 @@ public class Host {
 
   /** The next input to dispatch: a timed drag's, else scripted input, else the window's. */
   private SimWindow.Event nextInput(long now, long lastInput) {
+    windowAt = SystemClock.uptimeMillis();
+    windowMissed.clear();
     if (drag != null) {
       SimWindow.Event e = drag.next(now);
       if (e != null && e.type() == SimWindow.UP) drag = null;
@@ -1607,7 +1609,9 @@ public class Host {
       SimWindow.Event e = SimWindow.poll();
       if (e == null || e.type() != SimWindow.CHAR) {
         committingRun = null;
-        return e == null || windowTakes(e, now) ? e : null;
+        if (e == null || !windowTakes(e, now)) return null;
+        windowAt = windowTime(e);
+        return mergeQueued(e, true);
       }
       pendingScript.add(e);  // typed or pasted (Cmd+V) in the window: it waits for the key before it as a script's does, below
     }
@@ -1631,7 +1635,7 @@ public class Host {
       return null;
     }
     if (!windowTakes(e, now)) return null;
-    e = mergeQueued(e);
+    e = mergeQueued(e, false);
     if (e == null || e.type() != DRAG) return e;
     drag = drags.poll();
     return drag.down(now);
@@ -1692,27 +1696,39 @@ public class Host {
   /**
    * `stats` inputMerged: queued moves and wheel events that went out as part of a later one.
    *
-   * As a device's input dispatcher batches touch input: a MOVE followed in the script queue by more MOVEs is
-   * dispatched as the newest of them, and WHEELs at one point as one with their amounts summed. DOWN, UP and
-   * everything else stay in order and are never merged, so a page sending one move per animation frame stays at most
-   * a frame behind its pointer and its UP is not stuck behind a backlog (issue 450).
+   * As a device's input dispatcher batches touch input: a MOVE followed in its queue (the script's or the window's) by
+   * more MOVEs is dispatched as the newest of them, and WHEELs at one point as one with their amounts summed. DOWN, UP
+   * and everything else stay in order and are never merged, so a page sending one move per animation frame, or a mouse
+   * that reports faster than events go out, stays at most a frame behind its pointer and its UP is not stuck behind a
+   * backlog (issue 450). A window's two-finger moves are merged too; the script's are not: `pinch` queues all of its at
+   * once, to go out one by one. The window's merged moves go with the last as its history, each at the time it came
+   * ({@link WindowTimes}).
    */
   private long inputMerged;
 
-  private SimWindow.Event mergeQueued(SimWindow.Event e) {
-    if (e.type() == SimWindow.MOVE || e.type() == SimWindow.SECOND_MOVE) {
+  private SimWindow.Event mergeQueued(SimWindow.Event e, boolean window) {
+    if (!window && (e.type() == SimWindow.MOVE || e.type() == SimWindow.SECOND_MOVE)) {
       for (SimWindow.Event n; (n = pendingScript.peek()) != null && (n.type() == SimWindow.MOVE || n.type() == SimWindow.SECOND_MOVE); ) {
         if (e.type() == SimWindow.SECOND_MOVE) dispatch(e);  // no event of its own: the MOVE after it has every finger
         else inputMerged++;
         e = pendingScript.poll();
       }
+    } else if (window && (e.type() == SimWindow.MOVE || e.type() == SimWindow.TOUCH2_MOVE)) {
+      int type = e.type();
+      for (SimWindow.Event n; (n = SimWindow.peek()) != null && n.type() == type; ) {
+        windowMissed.add(new Due(e, windowAt));
+        e = SimWindow.poll();
+        windowAt = windowTime(e);
+        inputMerged++;
+      }
+      windowTimes.thin(windowMissed, windowAt);
     } else if (e.type() == SimWindow.WHEEL) {
       float sum = e.value();
       boolean merged = false;
-      for (SimWindow.Event n; (n = pendingScript.peek()) != null && n.type() == SimWindow.WHEEL
+      for (SimWindow.Event n; (n = peekInput(window)) != null && n.type() == SimWindow.WHEEL
           && n.x() == e.x() && n.y() == e.y(); ) {
         sum += n.value();
-        pendingScript.poll();
+        pollInput(window);
         merged = true;
         inputMerged++;
       }
@@ -1720,6 +1736,30 @@ public class Host {
       if (merged) e = new SimWindow.Event(SimWindow.WHEEL, e.x(), e.y(), sum);
     }
     return e;
+  }
+
+  /** The app time of the window event about to go out, and the moves merged into it: its history. */
+  private long windowAt;
+  private final List<Due> windowMissed = new ArrayList<>();
+  private final WindowTimes windowTimes = new WindowTimes();
+
+  /** The app time of the event just polled from the window: a touch's by {@link WindowTimes}, anything else's is now. */
+  private long windowTime(SimWindow.Event e) {
+    long now = SystemClock.uptimeMillis();
+    return switch (e.type()) {
+      case SimWindow.DOWN, SimWindow.TOUCH2_DOWN -> windowTimes.down(now, System.nanoTime(), SimWindow.polledNanos());
+      case SimWindow.MOVE, SimWindow.TOUCH2_MOVE -> windowTimes.next(now, SimWindow.polledNanos(), false);
+      case SimWindow.UP, SimWindow.TOUCH2_UP -> windowTimes.next(now, SimWindow.polledNanos(), true);
+      default -> now;
+    };
+  }
+
+  private SimWindow.Event peekInput(boolean window) {
+    return window ? SimWindow.peek() : pendingScript.peek();
+  }
+
+  private SimWindow.Event pollInput(boolean window) {
+    return window ? SimWindow.poll() : pendingScript.poll();
   }
 
   /** Where the simulated clock and real time stood together when the loop started (`stats` reports the drift). */
@@ -2355,11 +2395,10 @@ public class Host {
     return dispatch(e, SystemClock.uptimeMillis(), List.of());
   }
 
-  /** {@code now}: the event's time, earlier than the clock's for a swipe's ({@link Drag#swipe}), whose missed moves go with it. */
+  /** {@code now}: the event's time, which is not the clock's for a swipe's ({@link Drag#swipe}) and the window's ({@link WindowTimes}), whose missed moves go with it. */
   private boolean dispatch(SimWindow.Event e, long now, List<Due> missed) {
     settledTreeRev = -1;
-    for (Due m : missed) FlightRecorder.input(m.event(), m.at());  // a replay plays each at its time
-    FlightRecorder.input(e, now);
+    FlightRecorder.input(e, now, missed);
     if (Updates.stopAsked && !stack.isEmpty() && e.type() != SimWindow.MOVE && e.type() != SimWindow.UP) Updates.stopAsked = false;  // the app is in use again
     switch (e.type()) {
       case SimWindow.DOWN, SimWindow.MOVE, SimWindow.UP, SimWindow.CANCEL -> {
@@ -2381,7 +2420,7 @@ public class Host {
         }
       }
       case SimWindow.SECOND_MOVE -> fingers.computeIfPresent(fingerId(e), (id, was) -> new float[] {e.x(), e.y()});
-      case SimWindow.TOUCH2_CENTRE, SimWindow.TOUCH2_DOWN, SimWindow.TOUCH2_MOVE, SimWindow.TOUCH2_UP -> dispatchTouch2(e, now);
+      case SimWindow.TOUCH2_CENTRE, SimWindow.TOUCH2_DOWN, SimWindow.TOUCH2_MOVE, SimWindow.TOUCH2_UP -> dispatchTouch2(e, now, missed);
       case SimWindow.WHEEL -> dispatchWheel(e, now, Device.current().watch());
       case SimWindow.ROTARY -> dispatchWheel(e, now, true);
       case SimWindow.BACK -> {
@@ -2499,7 +2538,7 @@ public class Host {
         if (c != null || d != null) {
           // Recorded as the Back it is, which a replay sends the same way (dispatchPredictiveBack, or the key to
           // onBackPressed and androidx's dispatcher); the plain Back below is recorded as it is dispatched.
-          FlightRecorder.input(new SimWindow.Event(SimWindow.BACK, 0, 0, 0), android.os.SystemClock.uptimeMillis());
+          FlightRecorder.input(new SimWindow.Event(SimWindow.BACK, 0, 0, 0));
           if (c != null) Crashes.app(c::onBackInvoked);
           else androidxCall(d, "onBackPressed");
         } else {
@@ -2754,7 +2793,7 @@ public class Host {
     return id;
   }
 
-  private void dispatchTouch2(SimWindow.Event e, long now) {
+  private void dispatchTouch2(SimWindow.Event e, long now, List<Due> missed) {
     if (e.type() == SimWindow.TOUCH2_CENTRE) {
       centreX = e.x();
       centreY = e.y();
@@ -2768,17 +2807,35 @@ public class Host {
       offsetX = 2 * (centreX - x1);
       offsetY = 2 * (centreY - y1);
     }
-    float x2 = parallel ? x1 + offsetX : 2 * centreX - x1;
-    float y2 = parallel ? y1 + offsetY : 2 * centreY - y1;
+    float x2 = secondX(x1);
+    float y2 = secondY(y1);
     if (e.type() == SimWindow.TOUCH2_DOWN) {
       dispatchTouch(new SimWindow.Event(SimWindow.DOWN, x1, y1, 0), now, List.of());
       if (touchTarget != null) touchTarget.dispatchTouchEvent(twoFingers(MotionEvent.ACTION_POINTER_DOWN, now, x1, y1, x2, y2));
     } else if (touchTarget != null && e.type() == SimWindow.TOUCH2_MOVE) {
-      touchTarget.dispatchTouchEvent(twoFingers(MotionEvent.ACTION_MOVE, now, x1, y1, x2, y2));
+      // The missed moves first, as its history (dispatchTouch).
+      Due own = new Due(e, now), first = missed.isEmpty() ? own : missed.get(0);
+      MotionEvent m = twoFingers(MotionEvent.ACTION_MOVE, first.at(), first.event().x(), first.event().y(),
+          secondX(first.event().x()), secondY(first.event().y()));
+      for (int i = 1; i <= missed.size(); i++) {
+        Due s = i < missed.size() ? missed.get(i) : own;
+        float x = s.event().x() - touchDx, y = s.event().y() - touchDy;
+        m.addBatch(s.at(), pairCoords(x, y, secondX(s.event().x()) - touchDx, secondY(s.event().y()) - touchDy), 0);
+      }
+      touchTarget.dispatchTouchEvent(m);
     } else if (touchTarget != null) {
       touchTarget.dispatchTouchEvent(twoFingers(MotionEvent.ACTION_POINTER_UP, now, x1, y1, x2, y2));
       dispatchTouch(new SimWindow.Event(SimWindow.UP, x1, y1, 0), now, List.of());
     }
+  }
+
+  /** Where the second finger is with the first at x: as far from it as it went down, or on the other side of the centre. */
+  private float secondX(float x) {
+    return parallel ? x + offsetX : 2 * centreX - x;
+  }
+
+  private float secondY(float y) {
+    return parallel ? y + offsetY : 2 * centreY - y;
   }
 
   /** The pointer id of a SECOND_* event: 1 where none was given. */
@@ -2822,6 +2879,16 @@ public class Host {
         ShadowSimInputManagerGlobal.TOUCHSCREEN_ID, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
     m.offsetLocation(-touchDx, -touchDy);  // raw on the screen, x and y in the window
     return m;
+  }
+
+  private static MotionEvent.PointerCoords[] pairCoords(float x1, float y1, float x2, float y2) {
+    MotionEvent.PointerCoords[] coords = {new MotionEvent.PointerCoords(), new MotionEvent.PointerCoords()};
+    coords[0].x = x1;
+    coords[0].y = y1;
+    coords[1].x = x2;
+    coords[1].y = y2;
+    for (MotionEvent.PointerCoords c : coords) c.pressure = c.size = 1;
+    return coords;
   }
 
   private void dispatchWheel(SimWindow.Event e, long now, boolean rotary) {
@@ -3555,6 +3622,8 @@ public class Host {
     if (cmd == null) return;
     try {
       System.err.println("[apksim] menu: " + cmd + " -> " + runCommand(cmd.split(" ")));
+      // A click on its banner brings the app back from the home or lock screen, as one anywhere else there does.
+      if (cmd.startsWith("notifications open") && controls.hidden()) controls.show();
     } catch (Crashes.AppCrash crash) {
       System.err.println("[apksim] menu: " + cmd + ": the app crashed");
       throw crash;  // to Host's crash path, as a command's

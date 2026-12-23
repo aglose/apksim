@@ -45,7 +45,7 @@ final class SimWindow {
   /** Raw input in device pixels. */
   record Event(int type, float x, float y, float value) {}
 
-  private static final float[] SLOT = new float[4];
+  private static final float[] SLOT = new float[5];
   /** Until {@link #open}, as headless: a standby renders its warm-up with no window (Standby). */
   private static boolean headless = true;
 
@@ -159,9 +159,35 @@ final class SimWindow {
     if (MjpegRecorder.recording()) MjpegRecorder.frame(rgba);
   }
 
+  /** Read from the native queue by {@link #peek}, not yet taken by {@link #poll}. Host's thread only, as both are. */
+  private static Event ahead;
+  private static long aheadNanos;
+  private static long polledNanos;
+
   static Event poll() {
-    if (headless || nativePoll(SLOT) == 0) return null;
-    return new Event((int) SLOT[0], SLOT[1], SLOT[2], SLOT[3]);
+    Event e = peek();
+    ahead = null;
+    polledNanos = aheadNanos;
+    return e;
+  }
+
+  /** When the event {@link #poll} returned last came from the window (System.nanoTime): it may have waited in the queue. */
+  static long polledNanos() {
+    return polledNanos;
+  }
+
+  /** The event {@link #poll} returns next, left in the queue. */
+  static Event peek() {
+    if (ahead == null && !headless && nativePoll(SLOT) != 0) {
+      ahead = new Event((int) SLOT[0], SLOT[1], SLOT[2], SLOT[3]);
+      aheadNanos = System.nanoTime() - (long) (SLOT[4] * 1e6);
+    }
+    return ahead;
+  }
+
+  /** Whether {@link #peek} left an event for {@link #poll}: nothing wakes an idle loop for it, as its post already did. */
+  static boolean holdsEvent() {
+    return ahead != null;
   }
 
   static void windowSnapshot(String path) {

@@ -147,6 +147,7 @@ class Plan:
             elif ev == "down":
                 flush()
                 pts = [(off, e["x"], e["y"])]
+                down_at = e.get("at", e["t"])  # the time a touch carried (`at`), not when it went out after a stall
                 multi = False
                 cancelled = False
                 ended = False
@@ -156,7 +157,8 @@ class Plan:
                     if f.get("ev") in ("second-down", "second-up", "second-move"):
                         multi = True
                         continue
-                    pts.append((f["t"] - t0, f.get("x", pts[-1][1]), f.get("y", pts[-1][2])))
+                    pts += [(off + at - down_at, x, y) for at, x, y in f.get("history", [])]
+                    pts.append((off + f.get("at", f["t"]) - down_at, f.get("x", pts[-1][1]), f.get("y", pts[-1][2])))
                     if f.get("ev") == "cancel":
                         cancelled = True
                     if f.get("ev") in ("up", "cancel"):

@@ -171,6 +171,7 @@ final class DeviceControls {
     wearHome.close();
     wearHome = null;
     hiddenBy = null;
+    keyboard.covered(false);
     AgentEvents.note("screen", "resume");
     return true;
   }
@@ -1165,6 +1166,7 @@ final class DeviceControls {
       if (why.equals("home")) app.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN);
     });
     hiddenBy = why;
+    keyboard.covered(true);
     AgentEvents.note("screen", why);
     if (wear) {
       wearHome = new WearHome(app, this::startFromLauncher);
@@ -1202,6 +1204,7 @@ final class DeviceControls {
     if (wearHome != null) wearHome.close();
     wearHome = null;
     hiddenBy = null;
+    keyboard.covered(false);
     FrameStream.hidden(false);
     AgentEvents.note("screen", "resume");
     ActivityController<? extends Activity> top = stack.peek();

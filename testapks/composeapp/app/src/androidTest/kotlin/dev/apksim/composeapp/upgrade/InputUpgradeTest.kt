@@ -9,6 +9,7 @@ import android.text.InputType
 import android.text.TextWatcher
 import android.view.GestureDetector
 import android.view.HapticFeedbackConstants
+import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -199,8 +200,10 @@ class InputUpgradeTest {
     }
     Touch(screen).run { down(screen.center(view)); repeat(15) { moveBy(10f, -20f) }; up(1) }
     Touch(screen).run { down(screen.center(view)); repeat(15) { moveBy(10f, -20f) }; moveBy(0f, 0f, 200); up(200) }
+    // A finger that is still sends no move, so only the time of its lift tells.
+    Touch(screen).run { down(screen.center(view)); repeat(15) { moveBy(10f, -20f) }; up(150) }
     screen.onMain {
-      assertEquals("flings, the second drag held still before its lift: $flings", 1, flings.size)
+      assertEquals("flings, the other drags held still before their lift: $flings", 1, flings.size)
       assertEquals(1_000f, flings[0].x, 100f)
       assertEquals(-2_000f, flings[0].y, 200f)
     }
@@ -278,6 +281,53 @@ class InputUpgradeTest {
     val across = left.width + 70
     assertEquals(listOf("left DOWN 1 at 50,60", "left POINTER_DOWN 2 at $across,80",
         "left POINTER_UP 2 at 50,60", "left UP 1 at $across,80"), bothFingers())
+  }
+
+  /**
+   * Each of two fingers on two siblings has the event's times, its place in the view and its history, in a parent that is
+   * not at the window's corner too.
+   */
+  @Test
+  fun aFingerOnEachOfTwoViewsKeepsItsTimesPlaceAndHistory() {
+    lateinit var left: View
+    lateinit var right: View
+    lateinit var row: LinearLayout
+    screen.show { c ->
+      fun pad(name: String) = View(c).apply {
+        setOnTouchListener { _, e ->
+          if (e.actionMasked == MotionEvent.ACTION_MOVE) {
+            val before = (0 until e.historySize).map { "${e.getHistoricalEventTime(it) - e.downTime}:${e.getHistoricalY(it).toInt()}" }
+            log += "$name $before ${e.eventTime - e.downTime}:${e.y.toInt()}"
+          }
+          true
+        }
+      }
+      left = pad("left")
+      right = pad("right")
+      row = LinearLayout(c).apply { for (v in listOf(left, right)) addView(v, LinearLayout.LayoutParams(0, ViewScreen.MATCH, 1f)) }
+      FrameLayout(c).apply {
+        addView(row, FrameLayout.LayoutParams(ViewScreen.MATCH, ViewScreen.MATCH).apply { setMargins(30, 40, 0, 0) })
+      }
+    }
+    screen.onMain {
+      val parent = row.parent as View
+      val start = SystemClock.uptimeMillis()
+      fun fingers(y1: Float, y2: Float, count: Int) = Array(count) { i ->
+        MotionEvent.PointerCoords().apply { x = 30f + if (i == 0) 50f else left.width + 70f; y = 40f + if (i == 0) y1 else y2 }
+      }
+      fun event(action: Int, ms: Int, y1: Float, y2: Float, count: Int = 2) = MotionEvent.obtain(start, start + ms, action, count,
+          Array(count) { MotionEvent.PointerProperties().apply { id = it; toolType = MotionEvent.TOOL_TYPE_FINGER } },
+          fingers(y1, y2, count), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+      parent.dispatchTouchEvent(event(MotionEvent.ACTION_DOWN, 0, 60f, 0f, count = 1))
+      parent.dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 10, 60f, 80f))
+      log.clear()  // the first finger's part of the second's down is a move
+      parent.dispatchTouchEvent(event(MotionEvent.ACTION_MOVE, 20, 61f, 82f).apply {
+        addBatch(start + 28, fingers(63f, 86f, 2), 0)
+        addBatch(start + 36, fingers(65f, 90f, 2), 0)
+      })
+      parent.dispatchTouchEvent(event(MotionEvent.ACTION_CANCEL, 40, 65f, 90f))
+    }
+    assertEquals(listOf("left [20:61, 28:63] 36:65", "right [20:82, 28:86] 36:90"), taken().sorted())
   }
 
   /**

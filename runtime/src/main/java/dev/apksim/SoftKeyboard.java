@@ -69,6 +69,13 @@ final class SoftKeyboard {
     }
   }
 
+  /** Not drawn over the home or lock screen, where a click on it could not bring the app back; the app keeps its insets. */
+  void covered(boolean covered) {
+    if (!shown) return;
+    if (covered) SimWindow.hideKeyboard();
+    else SimWindow.showKeyboard(height);
+  }
+
   /** Back, or `keyboard hide`: what tapping away the keyboard does. */
   void dismiss(List<View> roots) {
     View top = imeTarget(roots);

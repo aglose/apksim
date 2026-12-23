@@ -15,7 +15,7 @@
 
 enum { EV_DOWN = 0, EV_UP = 1, EV_MOVE = 2, EV_WHEEL = 3, EV_BACK = 4, EV_CLOSE = 5, EV_CHAR = 6, EV_KEY = 7, EV_COMMAND = 8,
        EV_TOUCH2_CENTRE = 9, EV_TOUCH2_DOWN = 10, EV_TOUCH2_MOVE = 11, EV_TOUCH2_UP = 12, EV_RESIZE = 13 };
-typedef struct { int type; float x, y, v; } Event;
+typedef struct { int type; float x, y, v; uint64_t nanos; } Event;  // nanos: when it came, on CLOCK_UPTIME_RAW
 
 #define QUEUE_SIZE 4096
 static Event queue[QUEUE_SIZE];
@@ -44,7 +44,7 @@ static void post(int type, float x, float y, float v) {
   }
   int next = (qTail + 1) % QUEUE_SIZE;
   if (next != qHead) {
-    queue[qTail] = (Event){type, x, y, v};
+    queue[qTail] = (Event){type, x, y, v, clock_gettime_nsec_np(CLOCK_UPTIME_RAW)};
     qTail = next;
   }
   qSeq++;
@@ -506,14 +506,18 @@ static BOOL fingersParallel;
   fingerLayers[0].hidden = fingerLayers[1].hidden = YES;
   [CATransaction commit];
 }
+// The button went down on something of the window's own (a key, a banner): the app gets none of that click.
+static BOOL pressKept;
 - (void)mouseDown:(NSEvent *)e {
   NSPoint at = [self convertPoint:e.locationInWindow fromView:nil];
+  pressKept = YES;
   if (keyboardHit(at)) return;  // a key on the software keyboard: typed, not touched
   if (bannerLayer && !bannerLayer.hidden && CGRectContainsPoint(bannerLayer.frame, at)) {
     bannerLayer.hidden = YES;
     post(EV_COMMAND, TAG_NOTIFICATION, 0, 0);  // opens it, as tapping a notification does
     return;
   }
+  pressKept = NO;
   twoFingers = (e.modifierFlags & NSEventModifierFlagOption) != 0;
   if (!twoFingers) {
     [self touch:EV_DOWN event:e];
@@ -528,6 +532,7 @@ static BOOL fingersParallel;
   [self showFingers:p];
 }
 - (void)mouseDragged:(NSEvent *)e {
+  if (pressKept) return;
   if (!twoFingers) {
     [self touch:EV_MOVE event:e];
     return;
@@ -537,6 +542,7 @@ static BOOL fingersParallel;
   [self showFingers:p];
 }
 - (void)mouseUp:(NSEvent *)e {
+  if (pressKept) return;
   if (!twoFingers) {
     [self touch:EV_UP event:e];
     return;
@@ -2496,8 +2502,10 @@ JNIEXPORT jint JNICALL Java_dev_apksim_SimWindow_nativePoll(JNIEnv *env, jclass 
   e = queue[qHead];
   qHead = (qHead + 1) % QUEUE_SIZE;
   pthread_mutex_unlock(&qLock);
-  jfloat vals[4] = {(float)e.type, e.x, e.y, e.v};
-  (*env)->SetFloatArrayRegion(env, out, 0, 4, vals);
+  // How long it waited, in ms: the Java side stamps a touch with the time it came, not the time it goes out.
+  float waited = (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - e.nanos) / 1e6f;
+  jfloat vals[5] = {(float)e.type, e.x, e.y, e.v, waited};
+  (*env)->SetFloatArrayRegion(env, out, 0, 5, vals);
   return 1;
 }
 

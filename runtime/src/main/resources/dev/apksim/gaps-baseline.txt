@@ -6,7 +6,7 @@
 # object's native-allocation accounting, where 0 is harmless, so it is a candidate once camera metadata is looked at).
 # OsConstants.initConstants is in: Robolectric's ShadowOsConstants sets the constants itself (ENOENT=2, S_IFMT=61440).
 # The media, sensor and VelocityTracker entries are setup and teardown of a native object nothing here uses: shadows do
-# the work (ShadowSimMediaCodec, ShadowSimMediaPlayer, VideoSurfaces, Sensors, ShadowVelocityTracker). Binder's
+# the work (ShadowSimMediaCodec, ShadowSimMediaPlayer, VideoSurfaces, Sensors, ShadowSimVelocityTracker). Binder's
 # flushPendingCommands and setThreadStrictModePolicy talk to a kernel driver that is not there.
 android.app.Activity.getDlWarning()Ljava/lang/String;
 android.app.PropertyInvalidatedCache.nativeGetByteBlockHash(J)I

@@ -12,7 +12,7 @@ the moves missed meanwhile go out as the event's history, 8 ms apart, as a devic
 no fling, so a scroll by the same distance every time; what screenshot specs, crawl.py and the MCP swipe tool send. Its
 moves are a fixed series of points, one per 8.3 ms of MS, one per loop turn, not read off the clock: a list that takes
 a touch over at the slop starts from the first sample past it, which the clock put anywhere within a step; and
-Robolectric's VelocityTracker reads its last 20 samples in 200 ms, so a 120 ms hold of ~16 moves still flung. The same
+Robolectric's VelocityTracker, replaced since by `ShadowSimVelocityTracker`, read its last 20 samples in 200 ms, so a 120 ms hold of ~16 moves still flung. The same
 drag landed up to ~50 px apart before. On a screen slower than 120 fps the moves take longer than MS (a turn each: a
 300 ms drag at 20 fps ~1.8 s), and a drag under the touch slop stays down ~0.5 s, near a long press; `scripts/drag-check.py`, in ci-smoke.sh),
 `wheel x y amount`, `type text`, `key NAME [count] [ctrl|shift|alt|meta|numlock|capslock]` (e.g. `key A 1 ctrl`, `key DEL 5`; the number pad's digits type only with `numlock`), `back`,

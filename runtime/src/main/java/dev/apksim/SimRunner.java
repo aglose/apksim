@@ -726,6 +726,7 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.bluetooth.BluetoothGatt", "dev.apksim.ble.Devices$ShadowSimBluetoothGatt", "0"},
       {"android.bluetooth.BluetoothDevice", "dev.apksim.ble.Devices$ShadowSimBluetoothDevice", "0"},
       {"android.view.MotionEvent", "dev.apksim.ShadowSimMotionEvent", "0"},
+      {"android.view.VelocityTracker", "dev.apksim.ShadowSimVelocityTracker", "0"},
       {"android.view.ViewRootImpl", "dev.apksim.ShadowSimViewRootImpl", "0"},
       {"com.android.internal.dev.perfetto.sdk.PerfettoNativeMemoryCleaner", "dev.apksim.trace.ShadowSimPerfettoTrace$ShadowNativeMemoryCleaner", "0"},
       {"com.android.internal.dev.perfetto.sdk.PerfettoTrace", "dev.apksim.trace.ShadowSimPerfettoTrace$ShadowPerfettoTrace", "0"},

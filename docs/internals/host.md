@@ -32,9 +32,23 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   the moves missed meanwhile as its history: Compose's velocity tracker takes 40 ms without a sample for a finger that
   stopped, and one slow turn at the end of a swipe left the list where it was let go. With the image held to 0.6 of a
   core, 500 px in 300 ms scrolled 484, 5336 and 8394 px before, and 740 to 804 in 12 swipes since); other input goes
-  out 7 ms apart, and scripted input that queued up meanwhile is batched as a device's input dispatcher does
+  out 7 ms apart, and input that queued up meanwhile is batched as a device's input dispatcher does
   (`mergeQueued`, issue 450): consecutive queued `touch move`s go out as the newest, consecutive `wheel`s at one point
   as their sum, nothing else is merged or reordered (`stats` inputMerged counts them; `scripts/input-merge-check.py`).
+  The window's own events are batched by the same rule, and its two-finger moves (Option-drag, trackpad pinch) as well.
+  Before, each went out alone, at most one every 7 ms, while a mouse can report 125 to 1000 times a second: the rest
+  queued up. Measured by hand in a React Native feed, on a 120 Hz and a 60 Hz display, the content went on for 1.0 s after
+  the mouse had stopped at 125 events a second, 2.3 to 2.7 s at 250 and 3.6 s at 500, and for 7 to 16 ms since.
+  `scripts/window-input-check.py` checks on the test app that it stops with the mouse. `pinch`'s moves are left alone: they
+  are queued together to go out one by one.
+  A merged window move, of one finger or two, brings the ones before it as its history, 8 ms apart (`WindowTimes.thin`: the
+  velocity trackers read 20 samples, which at 1000 a second were the last 20 ms), and a gesture's events keep the time that
+  passed between them as they came (`WindowTimes`): with the time they went out, a flick that ended during a 300 ms stall
+  did not fling. After a stall they run ahead of the app's clock, which drops the rest of a long turn; the next gesture
+  keeps its real distance from the last, up to 400 ms, so two taps stay a double tap and the difference wears off (until then GestureDetector's long press, due at the DOWN's
+  time, comes later by it). A DOWN is
+  set back by 50 ms at most, or a tap that waited for longer than the long press timeout was one. What the window keeps for
+  itself (a key of the software keyboard, a notification's banner) sends no MOVE and UP either (`pressKept`).
   The same queue holds the place of an `open` behind the input sent before it (`AFTER_INPUT`), and Back, keys and text at
   its head wait for a new activity's first layout (`windowTakes`; issue 1178, control-commands.md).
   A burst sent with no time between its moves is therefore a down, a few moves (1-10 of 200 measured, whichever were queued at each dispatch) and an up, and its fling follows from those few, backwards when they bunch at the end: pace moves for a real drag. When nothing is wanted (no frame, no input for 100 ms, no command or `settle`), it sleeps in

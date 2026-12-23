@@ -421,8 +421,16 @@ final class FlightRecorder {
     }
   }
 
-  /** An input event about to be dispatched to the app (main thread). `uptime`: the app's SystemClock.uptimeMillis. */
-  static void input(SimWindow.Event e, long uptime) {
+  static void input(SimWindow.Event e) {
+    input(e, SystemClock.uptimeMillis(), List.of());
+  }
+
+  /**
+   * An input event about to be dispatched to the app (main thread). `at`: the time it carries, which is not the clock's
+   * for one that waited (WindowTimes), and `missed`: the moves merged into it. One entry, as a replay dispatches one
+   * event a turn: with an entry a move, a 120 ms flick from a 500 Hz mouse took 475 ms and did not fling.
+   */
+  static void input(SimWindow.Event e, long at, List<Host.Due> missed) {
     int t = e.type();
     // A gesture or a key about to begin, with a checkpoint due: taken first, while the app is still at rest, and not
     // a moment after, in the middle of what the input starts (issue 320).
@@ -438,6 +446,8 @@ final class FlightRecorder {
     lastInputWall = wall;
     inputSinceCheckpoint++;
     Map<String, Object> m = new LinkedHashMap<>();
+    // The clock's, read after beforeInput: in the order things went out, and never before a checkpoint taken for it.
+    long uptime = SystemClock.uptimeMillis();
     m.put("t", uptime);
     m.put("w", wall);
     m.put("ev", t >= 0 && t < EVENTS.length && EVENTS[t] != null ? EVENTS[t] : "type-" + t);
@@ -480,8 +490,10 @@ final class FlightRecorder {
       m.put("x", e.x());
       m.put("y", e.y());
       m.put("v", e.value());
+      if (at != uptime) m.put("at", at);
+      if (!missed.isEmpty()) m.put("history", missed.stream().map(h -> List.of(h.at(), h.event().x(), h.event().y())).toList());
     }
-    INPUT.add(wall, 96, m);
+    INPUT.add(wall, 96 + 32 * missed.size(), m);
   }
 
   private static boolean printableKey(int code) {

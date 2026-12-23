@@ -62,6 +62,25 @@ p = ra.Plan(zipfile.ZipFile(buf))
 check(not any("no finger-up" in s for s in p.skipped) and sum("two-finger" in s for s in p.skipped) >= 2,
       "a nested contact skips the entire gesture, leaving the following swipe intact")
 kinds = [(s[1], s[2]) for s in p.steps]
+
+
+def planned(events, **options):
+    """The steps for these events alone."""
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        z.writestr("manifest.json", json.dumps(man))
+        z.writestr("input.jsonl", "\n".join(json.dumps(e) for e in events))
+        z.writestr("checkpoint/state.bin", state)
+    return [(s[1], s[2]) for s in ra.Plan(zipfile.ZipFile(b), **options).steps]
+
+
+# A flick of 120 ms and a press of 60 ms that went out late, after a stall: `at` is the time each touch carried.
+late = [{"t": 3000, "ev": "down", "x": 400, "y": 1200, "at": 2950},
+        {"t": 3001, "ev": "move", "x": 400, "y": 600, "at": 3070, "history": [[2990, 400, 1000], [3030, 400, 800]]},
+        {"t": 3008, "ev": "up", "x": 400, "y": 600, "at": 3070}]
+check(planned(late) == [("swipe", (400, 1200, 400, 600, 120))], "a flick merged in a stall is a swipe of the time it took")
+check(planned([{"t": 3000, "ev": "down", "x": 1, "y": 2, "at": 2950}, {"t": 3900, "ev": "up", "x": 1, "y": 2, "at": 3010}])
+      == [("tap", (1, 2))], "a tap that waited in a stall is a tap")
 check(p.stack == [{"class": "dev.example.app.Main", "intent": 5, "state": -1}], "state.bin read")
 check(kinds[0] == ("tap", (100, 200)), "short press is a tap")
 check(kinds[1][0] == "swipe" and kinds[1][1] == (400, 1200, 400, 600, 300), "drag is one swipe with its duration")

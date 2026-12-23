@@ -262,11 +262,17 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   caches with clearable `ConcurrentHashMap`s dropped by `ShadowWrangler.trimIdle()` on standby ready (`Standby`) and
   first idle trim (`HeapTrim`), bringing Android 17 idle and standby footprints back to Android 16 levels. Re-copy and
   re-apply at every Robolectric upgrade.
-- `scripts/relocate-libs.java` `patchVelocityMovement`: `ShadowVelocityTracker.Movement.clear` also forgets its positions.
-  Robolectric resets only the pointer count while `hasPointer` looks at the positions, so a recycled tracker counted an
-  earlier gesture's samples, and a fling soon after another (or after a test whose clock had run further) got a wrong
-  speed or none (`InputUpgradeTest.aFlingHasTheFingersSpeed`, after any test that had flung). The build fails if the
-  class changes shape.
+- `ShadowSimVelocityTracker` replaces Robolectric's `VelocityTracker` with libinput's (`VelocityTracker.cpp`, LSQ2, the
+  default for touches): the slope at the newest sample of the parabola through the last 20 samples of the last 100 ms,
+  and nothing from before a gap of more than 40 ms, between two samples or before the lift. Robolectric's averaged over
+  200 ms, did not look at when the finger lifted, so a list held still and let go went on at the speed it had before
+  (a still finger sends no moves), and read only the newest sample of an event with history. Its speeds are within
+  0.02 px/s of the C++ on 3,000 random tracks. Not done: `getAxisVelocity` (0, as before) and the other strategies
+  (`InputUpgradeTest.aFlingHasTheFingersSpeed`).
+- `ShadowSimMotionEvent.splitWhole`: `MotionEvent.split`, by which ViewGroup gives each of two views the finger on it.
+  Robolectric's (4.18.1, and its main in December 2026) passes nanoseconds as milliseconds, leaves out the event's
+  offset, so x and y were off by where the parent is, and of an event with history keeps the oldest place and drops the
+  rest (`InputUpgradeTest.aFingerOnEachOfTwoViewsKeepsItsTimesPlaceAndHistory`).
 - `patchShadowView` drops Robolectric's full-display answer for `getWindowVisibleDisplayFrame`. Android's
   `ViewRootImpl` already subtracts the window's visible insets. In a transparent editor a global layout listener
   read a bottom of 1782 with a 642 px keyboard up, while the framework returned 1140.

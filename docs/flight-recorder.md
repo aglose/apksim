@@ -131,7 +131,7 @@ into.
 | Entry | What |
 |---|---|
 | `manifest.json` | `format: apksim-flight-recording/1`, package, version, APK name and SHA-256, the window (`from`/`to` epoch ms), the device at save, channels, counts, the checkpoint used (id, wall and uptime, stack, its device), notes (input left out, items dropped, a missing checkpoint), and `crash` (a stack trace) for a crash bundle |
-| `input.jsonl` | From the checkpoint on: `{"t": uptimeMs, "w": wallMs, "ev": "down", "type": 0, "x": 300, "y": 1690, "v": 0}` or `{"t":…, "cmd": ["rotate", "landscape"]}` |
+| `input.jsonl` | From the checkpoint on: `{"t": uptimeMs, "w": wallMs, "ev": "down", "type": 0, "x": 300, "y": 1690, "v": 0}` or `{"t":…, "cmd": ["rotate", "landscape"]}`. `t` is when a touch went out; `"at"` is the time it carried where that differs (one that waited in the window, a `swipe`'s), and `"history": [[at, x, y], …]` the moves merged into it |
 | `logcat.txt` | threadtime lines from the checkpoint on |
 | `network.har` | HAR 1.2, readable by Chrome DevTools, Charles, and `--network replay` |
 | `db.jsonl` | one call per line |
