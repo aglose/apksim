@@ -68,7 +68,7 @@ title: "Run Espresso and Compose UI tests without an emulator"
       --isolate -j 4 --xml junit.xml -- --device tablet
     ```
 
-    Pass `-e` arguments (`class`, `notClass`, `package`, `notPackage`) directly to `instrument.py`, and put extra `apksim` flags after `--`.
+    Pass `-e` arguments (`class`, `notClass`, `package`, `notPackage`, `annotation`, `notAnnotation`) directly to `instrument.py`, and put extra `apksim` flags after `--`.
 
 === "GitHub Actions"
 
