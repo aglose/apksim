@@ -865,7 +865,7 @@ with no limit it would be under 7, which is `changes`, `build` and one leg.
   `linux-arm64`'s `crawl` leg, the shortest (286 s against 307 to 440 on 22 December 2026): the engine's machine code, the loader's thread slots and
   the APK's libraries are other ones there.
 
-*When*: on pull requests for `flutter` in `ci-changes.sh`: native code, the Java beside it, surfaces and GL, `Host`, text input,
+*When*: on pull requests for `flutter` in `ci-changes.sh` (the arm64 part for `arm64`, which has the fixture and its scripts too): native code, the Java beside it, surfaces and GL, `Host`, text input,
 `nodes`, recordings, the control commands the cases use, the fixture and what runs it (49 of `main`'s last 79 code changes on 22 December 2026 would have); on `main` for every code change. Both start after
 `linux-smoke`, since neither is required. `linux-flutter` waits in the queue `advisory-flutter`. `flutter-apk` has none: all four `linux-arm64` legs need it (a matrix cannot need a job for one leg),
 and in that queue they would wait for other pull requests' Flutter legs. A cache miss does hold them for the build.
@@ -873,8 +873,8 @@ and in that queue they would wait for other pull requests' Flutter legs. A cache
 *A download that fails* (Google's storage, pub.dev, a Maven repository, Gradle's own; the host gone, or answering 408, 429 or 5xx) is tried again after 30 and 120 s. Then `ready` is false: a warning, no failure, and
 the checks that need the APKs are left out, on arm64 as well; the next run tries again. A pull request that changes the fixture fails instead,
 as nothing else checks it. A build that fails for any other reason, a wrong checksum or an archive that is not there (404)
-among them, fails at once. `ci-flutter-apk.sh --check` (a quick check) holds these against a stand-in build,
-with the words the pinned SDK's tool, pub and Gradle's wrapper had for a local server that answered 503: look at them again when the SDK's version changes.
+among them, fails at once. `ci-flutter-apk.sh --check` (a quick check) holds these against a stand-in build, and
+the real `build.sh` against a `curl` that fails, with the words the pinned SDK's tool, pub and Gradle's wrapper had for a local server that answered 503: look at them again when the SDK's version changes.
 
 *On failure* the artifact `smoke-flutter` has the launches' logs and the pictures, `smoke-arm64-crawl` on arm64.
 

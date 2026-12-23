@@ -34,9 +34,9 @@ want "scripts/share-check.py" "code"
 want "wear-tile-host/build.gradle.kts scripts/build-tile-host.sh" "code"
 want "build.gradle.kts" "code startup arm64 cpu flutter"
 # The Flutter fixture, the script that builds its APKs, and what its check reaches: input and frames, surfaces, not a Mac's GPU code.
-want "testapks/flutter-fixture/lib/main.dart" "code flutter"
-want "testapks/flutter-fixture/build.sh" "code flutter"
-want "scripts/ci-flutter-apk.sh scripts/flutter-check.py" "code flutter"
+want "testapks/flutter-fixture/lib/main.dart" "code arm64 flutter"
+want "testapks/flutter-fixture/build.sh" "code arm64 flutter"
+want "scripts/ci-flutter-apk.sh scripts/flutter-check.py" "code arm64 flutter"
 want "runtime/src/main/java/dev/apksim/Host.java" "code startup flutter"
 want "runtime/src/main/java/dev/apksim/video/ShadowSimSurface.java" "code startup loader flutter"
 # (The commands its cases use: `open`, `rotate`, `fontscale`, `clipboard`, `keyboard`; `ui tree`.)

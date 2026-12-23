@@ -6,13 +6,14 @@
 # with Flutter gets no failure for it (on `main`, the next run tries again). A pull request that changes the fixture
 # itself fails: no other run checks it before it lands. So does any other failure of the build.
 #   scripts/ci-flutter-apk.sh           (a pull request's checkout needs the merge commit's parents: fetch-depth 2)
-#   scripts/ci-flutter-apk.sh --check   against a stand-in build (a quick check)
+#   scripts/ci-flutter-apk.sh --check   against a stand-in build, and build.sh with a curl that fails (a quick check)
 set -euo pipefail
 FIXTURE=testapks/flutter-fixture
 
 if [[ "${1:-}" == --check ]]; then
   repo="$(mktemp -d)"; trap 'rm -rf "$repo"' EXIT
-  mkdir -p "$repo/scripts" "$repo/$FIXTURE"
+  mkdir -p "$repo/scripts" "$repo/$FIXTURE" "$repo/real/$FIXTURE" "$repo"/{bin,sdk/platforms/android-36,sdk/ndk/1,sdk/build-tools/36.0.0}
+  cp "$(dirname "$0")/../$FIXTURE/build.sh" "$repo/real/$FIXTURE/"
   cp "$0" "$repo/scripts/"
   # Fails with $FAILS's Nth line at the Nth try ("STATUS MESSAGE", where \n ends a line), and builds once there is none.
   cat > "$repo/$FIXTURE/build.sh" <<'BUILD'
@@ -55,6 +56,18 @@ BUILD
   want "no SDK on main, for the commit that changed the fixture" fixture 0 false 3 "$gone"$'\n'"$gone"$'\n'"$gone"
   want "a build that fails" other-pr 1 "" 1 "$broken"
   WITHOUT=x86_64 want "a build without one of the APKs" other-pr 1 "" 1 ""
+  # The real build.sh tells a host that is busy or gone (75) from an archive that is not there, with a curl that fails.
+  touch sdk/ndk/1/source.properties
+  printf '#!/bin/sh\n[ "$1" = -s ] && echo Linux || echo x86_64\n' > bin/uname
+  printf '#!/bin/sh\necho x >> "$CURLS"; printf %%s "$HTTP"; exit "$CURL"\n' > bin/curl
+  chmod +x bin/uname bin/curl
+  for case in "22 503 75" "22 429 75" "6 000 75" "28 200 75" "22 404 1" "23 200 1"; do
+    read -r curl http expected <<<"$case"
+    rc=0; rm -f curls
+    env -u FIXTURE_NDK -u FLUTTER_SDK_ROOT PATH="$PWD/bin:$PATH" ANDROID_HOME="$PWD/sdk" JAVA_HOME=/ CURLS="$PWD/curls" CURL="$curl" HTTP="$http" \
+      "real/$FIXTURE/build.sh" release > log 2>&1 || rc=$?
+    [[ "$rc" == "$expected" && -s curls ]] || { echo "FAIL build.sh when curl ends with $curl, HTTP $http: exit $rc, expected $expected" >&2; cat log >&2; failed=1; }
+  done
   [[ "$failed" == 0 ]] && echo "ci-flutter-apk.sh: ok"
   exit "$failed"
 fi
