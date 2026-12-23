@@ -187,6 +187,13 @@ final class SystemLimits {
     }
   }
 
+  /** The test that runs now in an environment several share ({@link SimForeignRunner}): the one a report is to name. */
+  static void testRunning(String name) {
+    synchronized (ENTRIES) {
+      test = name;
+    }
+  }
+
   /** The test's Application has started (its providers and onCreate ran). */
   static void applicationStarted() {
     synchronized (ENTRIES) {

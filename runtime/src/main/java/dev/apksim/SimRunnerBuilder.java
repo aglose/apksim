@@ -1,6 +1,9 @@
 package dev.apksim;
 
 import java.util.Set;
+import org.junit.AfterClass;
+import org.junit.BeforeClass;
+import org.junit.ClassRule;
 import org.junit.Test;
 import org.junit.internal.builders.AnnotatedBuilder;
 import org.junit.internal.builders.IgnoredClassRunner;
@@ -20,7 +23,8 @@ import org.junit.runners.model.TestClass;
  * up, so a class left to JUnit's own runner saw what the test before it had left: after RunnerApplication's probe, a
  * plain android.app.Application instead of the one the suite's runner asks for (issue 1206: Hilt tests under
  * {@code @RunWith(JUnit4.class)}). So JUnit's plain runners become a SimRunner, and any other runs in an environment
- * made for it ({@link SimForeignRunner}).
+ * made for it ({@link SimForeignRunner}), as does a plain one whose class has a {@code @BeforeClass}, {@code @AfterClass}
+ * or {@code @ClassRule}, which belong in the environment of its tests.
  *
  * <p>A suite's classes ({@code @RunWith(Suite.class)}, Enclosed) are asked for here too, so they get the same.
  */
@@ -38,7 +42,9 @@ final class SimRunnerBuilder extends RunnerBuilder {
     if (c.isAnnotationPresent(org.junit.Ignore.class)) return new IgnoredClassRunner(c);
     RunWith with = c.getAnnotation(RunWith.class);
     if (with == null) return withoutRunWith(c);
-    if (PLAIN.contains(with.value().getName())) return new SimRunner(c);
+    if (PLAIN.contains(with.value().getName())) {
+      return hasClassFixtures(c) ? new SimForeignRunner(c, new BlockJUnit4ClassRunner(c)) : new SimRunner(c);
+    }
     if (with.value() == Parameterized.class) {
       try {
         return new SimParameterized(c);
@@ -51,6 +57,16 @@ final class SimRunnerBuilder extends RunnerBuilder {
     Runner own = new AnnotatedBuilder(this).runnerForClass(c);
     // One that made SimRunners (androidx.test.ext.junit's AndroidJUnit4, a suite of our runners) has its environments.
     return own == null || SimRunner.made() != before ? own : new SimForeignRunner(c, own);
+  }
+
+  /**
+   * Whether the class sets something up once for all its tests. A SimRunner does that before the first test's environment
+   * is made, so the tests would find neither what it stored nor its Application: under JUnit's own runner they always did.
+   */
+  private static boolean hasClassFixtures(Class<?> c) {
+    TestClass t = new TestClass(c);
+    return !t.getAnnotatedMethods(BeforeClass.class).isEmpty() || !t.getAnnotatedMethods(AfterClass.class).isEmpty()
+        || !t.getAnnotatedMethods(ClassRule.class).isEmpty() || !t.getAnnotatedFields(ClassRule.class).isEmpty();
   }
 
   /** An Android runner, as AndroidJUnitRunner gives it; a suite may also name JUnit 3 classes and suite() methods. */

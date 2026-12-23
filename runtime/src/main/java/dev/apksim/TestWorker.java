@@ -143,12 +143,7 @@ final class TestWorker {
     if (shard != null) filters.add(shard);
     List<Runner> out = new ArrayList<>();
     for (Class<?> c : Instrument.testClasses(tests, args)) {
-      Runner r;
-      try {
-        r = Instrument.runners(List.of(c)).get(0);
-      } catch (Throwable t) {  // one class that has no runner must not end the units after it
-        r = new org.junit.internal.runners.ErrorReportingRunner(c, t);
-      }
+      Runner r = Instrument.runners(List.of(c)).get(0);  // (one that fails by itself, for a class that has none)
       boolean keep = true;
       for (Filter f : filters) {
         try {

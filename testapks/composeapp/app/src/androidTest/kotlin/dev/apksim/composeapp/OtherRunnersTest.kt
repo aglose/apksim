@@ -16,8 +16,10 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.BeforeClass
+import org.junit.ClassRule
 import org.junit.FixMethodOrder
 import org.junit.Test
+import org.junit.rules.ExternalResource
 import org.junit.runner.Description
 import org.junit.runner.RunWith
 import org.junit.runner.Runner
@@ -71,6 +73,49 @@ class JUnit4RunnerTest {
     assertTrue(connected.await(10, java.util.concurrent.TimeUnit.SECONDS))
     assertSame(app, service!!.application)
     app.unbindService(connection)
+  }
+}
+
+/** What a class sets up once is there for its tests, and was set up in the Application they get. */
+@RunWith(JUnit4::class)
+class JUnit4FixturesTest {
+  private val app = runnersApplication()
+
+  @Test
+  fun oneTestReadsWhatBeforeClassStored() = readsIt()
+
+  @Test
+  fun theOtherReadsItToo() = readsIt()
+
+  private fun readsIt() {
+    assertEquals("before the class", app.getSharedPreferences("fixtures", Context.MODE_PRIVATE).getString("stored", null))
+    assertSame("the @ClassRule's", app, ruled)
+  }
+
+  companion object {
+    private var ruled: Application? = null
+
+    @JvmField
+    @ClassRule
+    val rule = object : ExternalResource() {
+      override fun before() {
+        ruled = runnersApplication()
+      }
+    }
+
+    @JvmStatic
+    @BeforeClass
+    fun beforeClass() {
+      runnersApplication().getSharedPreferences("fixtures", Context.MODE_PRIVATE).edit()
+        .putString("stored", "before the class").commit()
+    }
+
+    @JvmStatic
+    @AfterClass
+    fun afterClass() {
+      runnersApplication().getSharedPreferences("fixtures", Context.MODE_PRIVATE).edit().clear().commit()
+      ruled = null
+    }
   }
 }
 

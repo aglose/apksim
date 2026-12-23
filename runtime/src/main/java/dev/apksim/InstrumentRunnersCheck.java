@@ -121,6 +121,28 @@ public final class InstrumentRunnersCheck {
   /** @RunWith is inherited. */
   public static class InheritedJUnit4ClassTest extends JUnit4ClassTest {}
 
+  /** One environment for its fixtures and its tests: a SimRunner makes the tests' after @BeforeClass ran. */
+  @RunWith(org.junit.runners.JUnit4.class)
+  public static class JUnit4BeforeClassTest {
+    @BeforeClass
+    public static void beforeClass() {}
+
+    @Test
+    public void passes() {}
+  }
+
+  @RunWith(BlockJUnit4ClassRunner.class)
+  public static class BlockClassRuleTest {
+    @org.junit.ClassRule
+    public static final org.junit.rules.TestRule RULE = (base, d) -> base;
+
+    @Test
+    public void passes() {}
+  }
+
+  /** As above, but its fixture is the base class's. */
+  public static class InheritedBeforeClassTest extends JUnit4BeforeClassTest {}
+
   public static class OwnRunner extends BlockJUnit4ClassRunner {
     public OwnRunner(Class<?> c) throws org.junit.runners.model.InitializationError {
       super(c);
@@ -173,12 +195,16 @@ public final class InstrumentRunnersCheck {
 
   private static void checkOtherRunners() throws Exception {
     List<Runner> r = Instrument.runners(List.of(JUnit4ClassTest.class, InheritedJUnit4ClassTest.class,
-        OwnRunnerClassTest.class, SuiteClassTest.class, TwoConstructorsTest.class));
+        OwnRunnerClassTest.class, SuiteClassTest.class, TwoConstructorsTest.class, JUnit4BeforeClassTest.class,
+        BlockClassRuleTest.class, InheritedBeforeClassTest.class));
     checkRunner(r.get(0), SimRunner.class, "@RunWith(JUnit4.class)");
     checkRunner(r.get(1), SimRunner.class, "an inherited @RunWith(JUnit4.class)");
     checkRunner(r.get(2), SimForeignRunner.class, "a runner of the suite's own");
     checkRunner(r.get(3), org.junit.runners.Suite.class, "@RunWith(Suite.class)");
     checkRunner(r.get(4), org.junit.internal.runners.ErrorReportingRunner.class, "a class without a runner fails by itself");
+    checkRunner(r.get(5), SimForeignRunner.class, "@RunWith(JUnit4.class) with @BeforeClass");
+    checkRunner(r.get(6), SimForeignRunner.class, "@RunWith(BlockJUnit4ClassRunner.class) with @ClassRule");
+    checkRunner(r.get(7), SimForeignRunner.class, "@RunWith(JUnit4.class) with an inherited @BeforeClass");
     List<Runner> children = new Children().all();
     checkRunner(children.get(0), SimRunner.class, "in a suite, a class without @RunWith");
     checkRunner(children.get(1), SimRunner.class, "in a suite, @RunWith(JUnit4.class)");

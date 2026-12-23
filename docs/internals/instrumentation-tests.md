@@ -196,9 +196,8 @@ failure after `@After` and rules have closed the activity, so `SimRunner`'s help
 (the body), the handler Espresso has at the start of each body is wrapped through its holder (`Espresso.BASE
 .failureHolder()`: the wrapper captures, then hands the failure to that handler, so a test's own still decides; a
 scenario closed by `use {}` is gone by the time the exception leaves the body; a test that catches an Espresso failure
-and passes loses its bundle), the listener takes the rest (@Before/@After/rule failures, classes with a runner
-apksim does not know, `SimForeignRunner`; with `--bundles-on all` it rewrites a body's "passed" bundle when teardown
-then fails), and
+and passes loses its bundle), the listener takes the rest (@Before/@After/rule failures, classes that run in
+a `SimForeignRunner`; with `--bundles-on all` it rewrites a body's "passed" bundle when teardown then fails), and
 `FailOnTimeout`'s watchdog writes the failure, threads and log before it ends the process. A capture must not change
 what the test does next, and reading the tree does: Compose's node provider adds a child view (AndroidViewsHandler) to
 the AndroidComposeView and builds its accessibility caches, and a test polling past a handled Espresso failure then
@@ -631,22 +630,28 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
 - `getInstrumentation().getContext()` is the test APK's own context (its package and assets: JSON fixtures), through
   the translator (`TestActivities.instrumentationContext`).
 - Every runner a class names in `@RunWith` runs inside a test environment, as every runner on a device runs inside the
-  instrumentation (`SimRunnerBuilder`, androidx's AndroidRunnerBuilder here; issue 1206). Only a SimRunner sets one up,
-  so a class left to JUnit's own runner saw what was there from before: the plain `android.app.Application` of
+  instrumentation (`SimRunnerBuilder`, androidx's AndroidRunnerBuilder here; issue 1206). Only a SimRunner sets one
+  up, so a class left to JUnit's own runner saw what was there from before: the plain `android.app.Application` of
   RunnerApplication's probe, where Hilt's rule, built with the test, wants the HiltTestApplication the suite's
   `newApplication` asks for, or an earlier test's leftovers. Suites with `@RunWith(AndroidJUnit4::class)` (either
   package's), or no `@RunWith`, never met it. JUnit's plain runners (`JUnit4`, `BlockJUnit4ClassRunner`) and
   androidx.test's `AndroidJUnit4ClassRunner`, named directly, now are SimRunners. A runner apksim does not know
-  (TestParameterInjector, MockitoJUnitRunner, a suite's own) runs the whole class in one environment made for it (`SimForeignRunner`), so the
-  class's tests share an Application and its data, as on a device; the activities each leaves open are finished after
-  it. One that makes SimRunners itself (a runner over androidx.test.ext.junit's `AndroidJUnit4`) is left alone, or
-  gets its tests run in the environment there is when it makes them only as it runs. The classes of a
-  `@RunWith(Suite.class)` or Enclosed get their runners by the same rules, and a class no runner can be made for is one
-  `initializationError`, where a class without `@RunWith` ended the run. `OtherRunnersTest`,
-  `scripts/check-instrument-runners.sh`; checked by hand with Hilt 2.61's own rule under `JUnit4`,
-  `BlockJUnit4ClassRunner`, TestParameterInjector and MockitoJUnitRunner. Not yet: a suite's own `@BeforeClass` and
-  `@ClassRule` run outside; `-e class` with a suite's name selects none of its classes' tests, and JUnit 3
-  classes are found only through a suite.
+  (TestParameterInjector, MockitoJUnitRunner, a suite's own) runs the whole class in one environment made for it
+  (`SimForeignRunner`), so the class's tests share an Application and its data, as on a device; the activities each
+  leaves open are finished after it. So does a class naming one of the plain runners that has a `@BeforeClass`,
+  `@AfterClass` or `@ClassRule`: a SimRunner runs those before it makes the first test's environment, so the tests
+  would not find what they stored, and the Application they saw was the one left from before. One that makes
+  SimRunners itself (a runner over androidx.test.ext.junit's `AndroidJUnit4`) is left alone, or gets its tests run in
+  the environment there is when it makes them only as it runs. The classes of a `@RunWith(Suite.class)` or Enclosed
+  get their runners by the same rules, and a class no runner can be made for is one `initializationError`, where a
+  class without `@RunWith` ended the run. `OtherRunnersTest`, `scripts/check-instrument-runners.sh`; checked by hand
+  with Hilt 2.61's own rule under `JUnit4`, `BlockJUnit4ClassRunner`, TestParameterInjector and MockitoJUnitRunner.
+  Not yet: the `@BeforeClass`, `@AfterClass` and `@ClassRule` of a class with `AndroidJUnit4` or no `@RunWith`
+  (SimRunners, as ever: each test has an environment of its own) and of a `@RunWith(Suite.class)` itself run outside
+  the tests' environments, so preferences, files or permissions they set up are gone when the tests run, and
+  `ApplicationProvider` may answer an earlier test's Application or, before the first, the plain one; statics carry
+  over. `-e class` with a suite's name selects none of its classes' tests, and JUnit 3 classes are found only through
+  a suite.
 - JUnit's `@RunWith(Parameterized)` runs inside the test environment, each parameter set as a SimRunner child
   (`SimParameterized`), so a constructor can read the instrumentation's arguments. `@Parameters` is called once;
   `@BeforeParam`/`@AfterParam` run around each set. Not yet: `@Parameters` itself runs before the test environment

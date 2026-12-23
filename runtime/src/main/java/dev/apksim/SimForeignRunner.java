@@ -22,10 +22,11 @@ import org.robolectric.internal.SandboxTestRunner;
 
 /**
  * A test class whose {@code @RunWith} names a runner apksim does not know (TestParameterInjector, MockitoJUnitRunner,
- * Theories, a suite's own), run whole inside one test environment: the runner's Application, the instrumentation and
- * its arguments, on the main thread, as SimRunner's tests are. Which tests there are and how they run stays the
- * runner's business, so the environment cannot be renewed between them as SimRunner does: the class's tests share one
- * Application and its data, as all tests of a device's run do. The activities a test leaves open are finished after it.
+ * Theories, a suite's own), or a plain one whose class has fixtures of its own (SimRunnerBuilder), run whole inside
+ * one test environment: the runner's Application, the instrumentation and its arguments, on the main thread, as
+ * SimRunner's tests are. Which tests there are and how they run stays the runner's business, so the environment
+ * cannot be renewed between them as SimRunner does: the class's tests share one Application and its data, as all
+ * tests of a device's run do. The activities a test leaves open are finished after it.
  */
 final class SimForeignRunner extends Runner implements Filterable, Sortable {
   /** The runner whose tests are running in the environment made for them, or null. */
@@ -96,6 +97,9 @@ final class SimForeignRunner extends Runner implements Filterable, Sortable {
       @Override
       public void testStarted(Description d) {
         TestRunnerSetup.LISTENERS.environmentReady();  // it is: the run's listeners need not wait for this test's
+        Class<?> c = d.getTestClass() != null ? d.getTestClass() : testClass;  // (a suite of the runner's own has other classes)
+        SystemLimits.testRunning(d.getMethodName() == null ? d.getDisplayName()
+            : c.getSimpleName() + "_" + d.getMethodName());  // as Robolectric names a SimRunner's
       }
     };
     RunListener atEnd = new RunListener() {
@@ -107,6 +111,7 @@ final class SimForeignRunner extends Runner implements Filterable, Sortable {
     notifier.addListener(atStart);
     notifier.addFirstListener(atEnd);
     running = this;
+    SystemLimits.testRunning(testClass.getSimpleName());  // until its first test: @BeforeClass
     try {
       own.run(notifier);
     } finally {
