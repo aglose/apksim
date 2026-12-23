@@ -39,7 +39,7 @@ Mac launches start in the **apksim canvas** by default. Click the stack icon in 
 - **Show** brings a simulator forward and tucks the others away. Click anywhere in its row, including the preview.
 - **Hide** returns that window to the canvas. You can also use the red close button or **Window → Return to Canvas** (⌘W).
 - **Hide All** puts all the windows away. Apps keep running while hidden.
-- **Close** quits a simulator without showing it, as ⌘Q does in its window. The menu stays open so you can close several. It doesn't ask first.
+- **Close** quits a simulator without showing it, as ⌘Q does in its window. It doesn't ask first. The menu stays open so you can close several, unless you close the simulator that hosts it. Then click the icon again, which another simulator takes over.
 
 Previews update up to five times a second while the canvas is open. They show the app display without the Mac window, device skin or permission sheets. Open the window to interact with the app.
 

@@ -28,7 +28,8 @@ Closing the popover invalidates the timer and drops the views and images. Only c
 The close button or Window > Return to Canvas (Cmd+W) puts it back. Cmd+Q quits. Attaching a sheet orders its hidden parent in.
 `presentCanvasSheets` queues questions and file panels until the window is shown. The menu icon and
 the row flag the wait, including across host death, and a control reply clears it without a window. `--headless`, explicit standalone modes and `apksim os` stay separate.
-Close (`closeSelf`) posts `EV_CLOSE`, as Cmd+Q does, and the popover stays open. The row says "Closing…" until the process
+Close (`closeSelf`) posts `EV_CLOSE`, as Cmd+Q does, and the popover stays open, except when
+the instance hosting it is the one closed: the next host starts with its popover closed. The row says "Closing…" until the process
 and its port have gone. A stuck app is the ANR watchdog's to end. After 10 s the button works again, for a run with
 `--anr-timeout 0`. A row has the button only when its instance sends `closing`: older builds ignore the message, and a
 test run's viewer (`openFixed`) ignores the event.
@@ -40,7 +41,8 @@ Claude Code: `projects/*/SESSION.jsonl` under `CLAUDE_CONFIG_DIR` or `~/.claude`
 `~/.codex`, and the last `token_usage_record` or `turn_context` of the session's rollout. T3 Code writes its thread names
 into both, so its own database is not read. The formats are undocumented: at most 4 MB from the end is read, and a field
 that isn't there is left out. In 150 recent Claude Code sessions the title was within 35 KB of the end and the model
-within 100 KB. Not done: Cursor's sessions, and a subagent's own model (its launches carry the main session's ID).
+within 100 KB. A few long ones have the user's title hundreds of KB before a newer automatic one, so an automatic title
+does not end the search, and never replaces a name found earlier. Not done: Cursor's sessions, and a subagent's own model (its launches carry the main session's ID).
 The launch label (`APKSIM_OWNER`, launch.md) is also the window subtitle. This identifies the caller at launch,
 independent of the control channel's write leases. `canvas-check.py` races three cold launches. Checked a warm hand-off separately by starting
 a standby with one label and launching with another. Checked a visible instance's restart with

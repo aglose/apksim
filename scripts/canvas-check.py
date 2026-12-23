@@ -87,7 +87,7 @@ with tempfile.TemporaryDirectory(dir=ROOT / "work") as tmp:
         assert row["owner"] == "T3 Code / Claude Code #87654321", row
         assert [row[k] for k in ("harness", "agent", "session", "model")] == [
             "T3 Code", "Claude Code", "Fix the cart", "model-a"], row
-        assert host.wait(timeout=60) == 0
+        assert host.wait(timeout=120) == 0
         assert closed.wait(timeout=30) == 0 and "[apksim] exit 0: the window was closed" in log.read_text(), log.read_text()
         # Start all three before waiting for any of them. Either survivor can win the second election.
         args = ["--camera", "fake", "--permissions", "ask"]

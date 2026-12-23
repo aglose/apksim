@@ -11,7 +11,10 @@ NSString *agentText(id value) {
   if (![value isKindOfClass:NSString.class]) return nil;
   NSString *s = value;
   if (s.length > TextMax) s = [s substringWithRange:[s rangeOfComposedCharacterSequencesForRange:NSMakeRange(0, TextMax)]];
-  s = [[s componentsSeparatedByCharactersInSet:NSCharacterSet.controlCharacterSet] componentsJoinedByString:@" "];
+  // The set has format characters too, such as the ones that turn text around. Two of them join letters and emoji.
+  NSMutableCharacterSet *control = [NSCharacterSet.controlCharacterSet mutableCopy];
+  [control removeCharactersInRange:NSMakeRange(0x200c, 2)];
+  s = [[s componentsSeparatedByCharactersInSet:control] componentsJoinedByString:@" "];
   s = [[s componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet] componentsJoinedByString:@" "];
   s = [s stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
   return s.length ? s : nil;
@@ -112,7 +115,7 @@ NSDictionary<NSString *, NSString *> *agentSession(NSString *agent, NSString *se
         NSString *m = agentText(message[@"model"]);
         if (![m hasPrefix:@"<"]) model = m;  // "<synthetic>": a message Claude Code wrote itself.
       }
-    }, ^BOOL{ return model && (name || automatic); });
+    }, ^BOOL{ return model && name; });
   } else if ([agent isEqual:@"Codex"]) {
     linesFromEnd([home stringByAppendingPathComponent:@"session_index.jsonl"], ^(NSData *line) {
       if (name || !has(line, session.UTF8String)) return;
@@ -127,7 +130,8 @@ NSDictionary<NSString *, NSString *> *agentSession(NSString *agent, NSString *se
     }, ^BOOL{ return model != nil; });
   }
   NSMutableDictionary *found = [NSMutableDictionary new];
-  found[@"session"] = name ?: automatic;
+  found[@"session"] = name;
+  if (!name) found[@"automatic"] = automatic;
   found[@"model"] = model;
   return found;
 }

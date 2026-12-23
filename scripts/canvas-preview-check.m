@@ -11,13 +11,15 @@
 - (BOOL)isVisible { return self.shown; }
 @end
 
-static void until(BOOL (^done)(void)) {
-  NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:10];
+static void within(NSTimeInterval seconds, BOOL (^done)(void)) {
+  NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:seconds];
   while (!done()) {
     assert(deadline.timeIntervalSinceNow > 0);
     [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.02]];
   }
 }
+
+static void until(BOOL (^done)(void)) { within(10, done); }
 
 static NSString *folder(void) {
   NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
@@ -55,12 +57,15 @@ static void sessions(void) {
                    componentsJoinedByString:@""]);
   assert(([claude() isEqual:@{@"session":@"Fix  the cart", @"model":@"model-b"}]));
   put(home, file, [automatic stringByAppendingString:model]);
-  assert([claude()[@"session"] isEqual:@"Automatic"]);
+  assert([claude()[@"automatic"] isEqual:@"Automatic"] && !claude()[@"session"]);
   // Across blocks, and one line longer than a block. Then too far back to look.
   NSString *wide = [NSString stringWithFormat:@"{\"type\":\"user\",\"text\":\"%@\"}\n",
                     [@"" stringByPaddingToLength:3 * Block withString:@"y" startingAtIndex:0]];
   put(home, file, [@[automatic, wide, model, filler(2 * Block)] componentsJoinedByString:@""]);
-  assert(([claude() isEqual:@{@"session":@"Automatic", @"model":@"model-b"}]));
+  assert(([claude() isEqual:@{@"automatic":@"Automatic", @"model":@"model-b"}]));
+  put(home, file, [@[[NSString stringWithFormat:title, @"Mine"], filler(2 * Block), automatic, model] componentsJoinedByString:@""]);
+  assert(([claude() isEqual:@{@"session":@"Mine", @"model":@"model-b"}]));
+  assert([agentText(@"\U0001F468\u200D\U0001F4BB a\u202Eb") isEqual:@"\U0001F468\u200D\U0001F4BB a b"]);
   put(home, file, [@[automatic, filler(Limit + Block), model] componentsJoinedByString:@""]);
   assert([claude() isEqual:@{@"model":@"model-b"}]);
   // Not what these files hold today.
@@ -118,7 +123,7 @@ static int hostMenu(void) {
   fflush(stdout);
   CanvasRow *row = [menu valueForKey:@"rows"][peer];
   [row.closeButton performClick:nil];
-  until(^BOOL{ return instances.count == 1; });
+  within(90, ^BOOL{ return instances.count == 1; });  // The app may still be starting, for the first time on this Mac.
   assert(!row.superview && !row.closeButton.superview);
   return 0;
 }
@@ -139,7 +144,7 @@ int main(int argc, char **argv) {
     __block long serial = 1;
     BOOL share = argc > 2;
     __block int quits = 0;
-    canvasJoin(launchedBy(child ? @"T3 Code / Claude Code #2c3d" : @"Host", share ? @(argv[2]) : nil), window, share, ^(BOOL show) {
+    canvasJoin(launchedBy(child ? @"T3 Code / Claude Code #0a1b2c3d" : @"Host", share ? @(argv[2]) : nil), window, share, ^(BOOL show) {
       window.shown = show;
       serial++;
       canvasChanged();
@@ -203,16 +208,19 @@ int main(int argc, char **argv) {
     assert(local.picture.size.height == PreviewHeight / 2 && remoteRow.picture.size.width == PreviewWidth / 2);
     assert(!thumbnail(local.serial));
     // Until the menu asks, a row only has the launch's label. A model that shows up later joins the name found before.
-    assert([text(remoteRow.info) isEqual:@"T3 Code / Claude Code #2c3d"] && [text(local.info) isEqual:@"Host"]);
+    assert([text(remoteRow.info) isEqual:@"T3 Code / Claude Code #0a1b2c3d"] && [text(local.info) isEqual:@"Host"]);
     [menu ask];
     until(^BOOL{ return [text(remoteRow.info) isEqual:@"Fix the cart|T3 Code · Claude Code"]; });
-    put(home, @"projects/-src/0a1b2c3d-session.jsonl", @"{\"type\":\"assistant\",\"message\":{\"model\":\"model-a\"}}\n");
+    put(home, @"projects/-src/0a1b2c3d-session.jsonl", @"{\"type\":\"ai-title\",\"aiTitle\":\"Automatic\"}\n"
+        "{\"type\":\"assistant\",\"message\":{\"model\":\"model-a\"}}\n");
     [menu ask];
     until(^BOOL{ return [text(remoteRow.info) isEqual:@"Fix the cart|T3 Code · Claude Code|model-a"]; });
     assert([remoteRow.toolTip containsString:@"Fix the cart, T3 Code · Claude Code, model-a"]);
     NSMutableDictionary *named = [remoteRow.info mutableCopy];
     named[@"owner"] = @"Nightly";
     assert([text(named) isEqual:@"Fix the cart|Nightly|T3 Code · Claude Code|model-a"]);
+    named[@"owner"] = @"T3 Code / Claude Code nightly";
+    assert([text(named) isEqual:@"Fix the cart|T3 Code / Claude Code nightly|T3 Code · Claude Code|model-a"]);
     // Invalid metadata and incomplete frames must leave the last good row and picture intact.
     NSMutableDictionary *bad = [remoteRow.info mutableCopy];
     bad[@"title"] = @42;

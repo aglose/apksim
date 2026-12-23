@@ -91,7 +91,8 @@ static NSDictionary *details(void) {
   if (quit) d[@"closing"] = @(closing);  // Its presence is what gives the row a Close button.
   d[@"harness"] = agentText(launch.harness);
   d[@"agent"] = agentText(launch.agent);
-  [d addEntriesFromDictionary:session ?: @{}];
+  d[@"session"] = session[@"session"] ?: session[@"automatic"];  // A name of the user's stays, however old it gets.
+  d[@"model"] = session[@"model"];
   return d;
 }
 
@@ -225,7 +226,9 @@ static NSArray<NSArray<NSString *> *> *origin(NSDictionary *info) {
   NSString *owner = info[@"owner"], *name = info[@"session"], *model = info[@"model"];
   NSArray *parts = info[@"harness"] ? info[@"agent"] ? @[info[@"harness"], info[@"agent"]] : @[info[@"harness"]]
                                     : info[@"agent"] ? @[info[@"agent"]] : @[];
-  BOOL own = !parts.count || ![owner hasPrefix:[parts componentsJoinedByString:@" / "]];
+  NSString *usual = [parts componentsJoinedByString:@" / "];
+  NSString *rest = parts.count && [owner hasPrefix:usual] ? [owner substringFromIndex:usual.length] : nil;
+  BOOL own = !rest || (rest.length && !([rest hasPrefix:@" #"] && rest.length == 10));  // The launcher's " #12345678".
   NSMutableArray *lines = [NSMutableArray new];
   if (name) [lines addObject:@[@"text.bubble", name]];
   if (owner.length && (own || !name)) [lines addObject:@[own ? @"tag" : @"terminal", owner]];

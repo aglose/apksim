@@ -1140,8 +1140,8 @@ fi
 OWNER=${OWNER//[[:cntrl:]]/ }
 EXTRA+=("-Dapksim.owner=${OWNER:0:64}" "-Dapksim.harness=$HARNESS" "-Dapksim.agent=$AGENT")
 # The whole session ID, with where the agent keeps its sessions, goes only to an instance with a row in the menu: it
-# looks up the session's name and model there (native/agentsession.m).
-if [[ "${WINDOW_MODE:-${APKSIM_WINDOW:-canvas}}" != canvas || " ${EXTRA[*]} " == *" -Dapksim.headless=true "* ]]; then
+# looks up the session's name and model there (native/agentsession.m). A test run has one only with a --window typed.
+if [[ "$OS" != Darwin || -n "${TEST_RUN:-}" && -z "$TYPED_WINDOW" || "${WINDOW_MODE:-${APKSIM_WINDOW:-canvas}}" != canvas || " ${EXTRA[*]} " == *" -Dapksim.headless=true "* ]]; then
   AGENT_SESSION="" AGENT_HOME=""
 fi
 EXTRA+=("-Dapksim.agentSession=$AGENT_SESSION" "-Dapksim.agentHome=$AGENT_HOME")
