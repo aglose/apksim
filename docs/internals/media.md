@@ -319,15 +319,18 @@ target: turned clockwise by `VideoFrame.getRotation()`, cut around its middle to
 (`setMirror`, `setMirrorVertically`) as it is then seen, and stretched to the target. A `FrameListener` gets all of the frame, turned
 and mirrored, not cut. Targets are what `VideoSurfaces.textureOf` knows: a TextureView's SurfaceTexture, or a Surface of one, of a
 SurfaceView (`createEglSurface(Surface)`, which `SurfaceEglRenderer` calls for libwebrtc's own `SurfaceViewRenderer`; that view was
-empty before) or of an encoder, which gets the frame's time when `init` asked for it. Cut and scaled down to the view by libyuv, with
+empty before) or of an encoder, which gets the frame's time when `init` asked for it. Overloads call each other only where the
+original's do, as an app's subclass may override one to call another (`createEglSurface(SurfaceTexture)` with a Surface it makes). Cut and scaled down to the view by libyuv, with
 the sides swapped for 90 and 270; a turn or a mirroring is one more draw through a kept Bitmap (`unturned`, as a decoder's), and a frame
 that needs neither costs what it did.
 An app that turns or mirrors its view itself has frames without the rotation, or would be turned twice on a device too; a stream
 without a rotation in a view with no layout ratio is drawn as before. `scripts/webrtc-check.py` checks all of it by pixels on the
 `webrtc` module's `webrtc://views`, that case too, and a stream sent with a rotation in a `SurfaceViewRenderer`.
 Not done: a Surface of an ImageReader or of a SurfaceTexture no view shows, which stays without frames (Flutter's
-flutter_webrtc draws into such a one); frames held in a GL texture (the local camera's, `TextureBuffer`), whose `toI420` needs a real
-EGL (flutter_webrtc's camera was flat green without one, on another branch); an app's own `GlDrawer`; `setFpsReduction` and `pauseVideo`; `clearImage`'s colour. In a test
+flutter_webrtc draws into such a one); the local camera's frames, held in a GL texture (`TextureBuffer`): with
+`--camera fake` a `Camera2Capturer` starts, but its `SurfaceTextureHelper` hears of no frame, and with `--gles on` `SurfaceTextureHelper.create`
+gives null (`generateTexture: GLES20 error: 1280`, an invalid enum: probably the external texture; both tried once, by hand). Once such frames do arrive, their `toI420` needs a real EGL
+(flutter_webrtc's camera was flat green without one, on another branch); an app's own `GlDrawer`; `setFpsReduction` and `pauseVideo`; `clearImage`'s colour. In a test
 run (`--instrument`) a SurfaceView has no surface, so a `SurfaceViewRenderer` shows nothing there.
 Control commands: `video` (decoded/drawn counts, surfaces, `codecsConfigured` (all video codecs so far), each view's own `pictures=N` and `no codec attached` until a codec (configured with it or moved to it) or a publisher reaches it; MediaCodec counters with decode/draw ms, the video decoders
 MediaCodecList lists (`listed`), and each live

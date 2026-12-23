@@ -141,7 +141,7 @@ def views(rotation, mirror, flip):
         for name, box, how in (
                 ("an EglRenderer without a layout ratio", (0, 0, half, h // 2), (mirror, flip, False)),
                 ("SurfaceViewRenderer", (half, 0, half, h // 2), (mirror, False, True)),
-                ("an EglRenderer on a Surface with a layout ratio", (0, h // 2, half, h * 2 // 5), (mirror, flip, True)),
+                ("an app's EglRenderer on a Surface with a layout ratio", (0, h // 2, half, h * 2 // 5), (mirror, flip, True)),
                 ("a FrameListener's bitmap", (half, h // 2, w // 4, h // 5), (mirror, flip, False)),
                 ("a movie of an encoder's Surface", (half + w // 4, h // 2, w // 4, h // 5), (mirror, flip, False)),
                 ("a TextureView the app turns itself", (half, h * 7 // 10, side, side), (False, False, False))):

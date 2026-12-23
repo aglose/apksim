@@ -83,7 +83,8 @@ by `MediaCodec` and the players built on it, such as ExoPlayer. A decoder's pict
 
 WebRTC video (`org.webrtc`) shows in libwebrtc's `SurfaceViewRenderer` and in an app's own `EglRenderer`, on a `TextureView` or a
 `SurfaceView`, with each frame's rotation, the mirroring and the crop to the view's shape. Frame rate reduction, `pauseVideo` and an
-app's own `GlDrawer` have no effect.
+app's own `GlDrawer` have no effect. Two kinds of WebRTC video do not show: a Flutter app's (`flutter_webrtc`), and the preview of the
+device's own camera (`Camera2Capturer`), whose frames are OpenGL textures; with `--gles on` libwebrtc cannot set that capture up at all.
 
 ## WebView pages
 

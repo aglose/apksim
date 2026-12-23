@@ -69,15 +69,20 @@ public class SimEglRenderer extends EglRenderer {
 
   @Override
   public void createEglSurface(SurfaceTexture surfaceTexture) {
-    synchronized (lock) {
-      surface = surfaceTexture;
-    }
+    drawInto(surfaceTexture);
   }
 
   /** A SurfaceView's (SurfaceViewRenderer), one an app made from a SurfaceTexture, or an encoder's. Another kind shows nothing. */
   @Override
   public void createEglSurface(Surface s) {
-    createEglSurface(VideoSurfaces.textureOf(s));
+    drawInto(VideoSurfaces.textureOf(s));
+  }
+
+  /** Not by way of the other overload, which an app's subclass may have overridden to call this one: the original's do not meet. */
+  private void drawInto(SurfaceTexture target) {
+    synchronized (lock) {
+      surface = target;
+    }
   }
 
   @Override
@@ -300,15 +305,15 @@ public class SimEglRenderer extends EglRenderer {
 
   @Override
   public void clearImage() {
+    clearImage(0, 0, 0, 0);  // this way round, as the original: a subclass may override this one to clear to a colour
+  }
+
+  @Override
+  public void clearImage(float r, float g, float b, float a) {
     SurfaceTexture target;
     synchronized (lock) {
       target = surface;
     }
     if (target != null) VideoSurfaces.publish(target, null);
-  }
-
-  @Override
-  public void clearImage(float r, float g, float b, float a) {
-    clearImage();
   }
 }

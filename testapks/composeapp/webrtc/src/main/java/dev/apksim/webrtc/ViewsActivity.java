@@ -42,7 +42,7 @@ import org.webrtc.VideoSink;
  * says: red, green, blue and yellow quarters with a white square in the middle. The window's quarters are
  * 0: an EglRenderer on a TextureView's SurfaceTexture, with no layout aspect ratio: all of the picture, stretched,
  * 1: a SurfaceViewRenderer, which gives its renderer the view's shape: cut to it (it cannot flip),
- * 2: an EglRenderer on a Surface of a TextureView's, given that view's shape,
+ * 2: an app's EglRenderer that makes a Surface of the SurfaceTexture it is given ({@link Wrapping}), given its view's shape,
  * 3, upper half: what a FrameListener of 0's got and what an EglRenderer drew into an encoder's Surface, in ImageViews that
  * stretch them; lower half: a square TextureView that the app turns itself, its frames without the rotation (which must
  * not be turned twice).
@@ -69,12 +69,12 @@ public final class ViewsActivity extends Activity {
     PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(getApplicationContext())
         .createInitializationOptions());
     egl = EglBase.create();
-    stretched = renderer("stretched");
-    cut = renderer("cut");
-    plain = renderer("plain");
+    stretched = renderer(new EglRenderer("stretched"));
+    cut = renderer(new Wrapping("cut"));
+    plain = renderer(new EglRenderer("plain"));
     stock = new SurfaceViewRenderer(this);
     stock.init(egl.getEglBaseContext(), null);
-    TextureView shaped = view(cut, true);
+    TextureView shaped = view(cut, false);
     shaped.addOnLayoutChangeListener((v, l, t, r, b, a, c, d, e) -> cut.setLayoutAspectRatio((r - l) / (float) (b - t)));
     heard = new ImageView(this);
     encoded = new ImageView(this);
@@ -148,6 +148,7 @@ public final class ViewsActivity extends Activity {
       r.setMirror(mirror);
       r.setMirrorVertically(flip);
     }
+    cut.clearImage();
     stock.setMirror(mirror);
     turnedByApp.setRotation(degrees);
     rotation = degrees;
@@ -167,8 +168,35 @@ public final class ViewsActivity extends Activity {
     });
   }
 
-  private EglRenderer renderer(String name) {
-    EglRenderer r = new EglRenderer(name);
+  /** createEglSurface and clearImage call the other overload, which is no way back to them in libwebrtc's own class. */
+  private static final class Wrapping extends EglRenderer {
+    private Surface made;
+
+    Wrapping(String name) {
+      super(name);
+    }
+
+    @Override
+    public void createEglSurface(SurfaceTexture texture) {
+      made = new Surface(texture);
+      super.createEglSurface(made);
+    }
+
+    @Override
+    public void releaseEglSurface(Runnable done) {
+      super.releaseEglSurface(() -> {
+        made.release();
+        done.run();
+      });
+    }
+
+    @Override
+    public void clearImage() {
+      super.clearImage(0, 0, 0, 1);
+    }
+  }
+
+  private EglRenderer renderer(EglRenderer r) {
     r.init(egl.getEglBaseContext(), EglBase.CONFIG_PLAIN, new GlRectDrawer());
     return r;
   }
