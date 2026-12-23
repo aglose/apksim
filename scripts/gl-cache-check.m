@@ -1,12 +1,14 @@
 // The checks of gl-cache-check.sh: native/glcache.m on sources of ANGLE's shape, each launch a process of its own.
 //   gl-cache-check LIBGLCACHE.dylib FOLDER            runs them all
 //   gl-cache-check LIBGLCACHE.dylib FOLDER APP N...   one launch: compiles shaders N ("N" or "Nr", structs the other way
-//                                                     round and other padding numbers), prints "HITS SHARED COMPILED"
+//                                                     round and other padding numbers), prints "HITS SHARED COMPILED MS FIRST":
+//                                                     the ms until ANGLE had all, and how many were compiled at the first function
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <dlfcn.h>
 #include <objc/runtime.h>
 #include <sys/stat.h>
+#include <zlib.h>
 
 static NSString *source(int n, BOOL other) {
   NSString *a = [NSString stringWithFormat:@"struct ANGLE_A%d\n{\n  float4 a;\n  char ANGLE_%d_pad[12];\n};\n\n", n, other ? 2 : 1];
@@ -59,6 +61,7 @@ static int launch(char **names, int count) {
     [libraries addObject:@[ library, @(n), @(bad) ]];
   }
   double handed = NSProcessInfo.processInfo.systemUptime - from;
+  int c[4], first = -1;
   for (NSArray *a in libraries.reverseObjectEnumerator) {  // the last first: it is compiled before those queued ahead of it
     NSError *error = nil;
     NSString *name = [NSString stringWithFormat:@"main_%@", a[1]];
@@ -69,6 +72,7 @@ static int launch(char **names, int count) {
     if ([a[2] boolValue] ? f || !error : !f || ![f.name isEqual:name] || ![[a[0] functionNames] isEqual:@[ name ]]) {
       return fprintf(stderr, "%s: function %s, error %s\n", name.UTF8String, f.description.UTF8String, error.description.UTF8String), 5;
     }
+    if (first < 0) counts(c), first = c[2];
   }
   // Not ANGLE's: untouched, whatever its names, and an error at once when Metal refuses it (gpushader.m reports that).
   NSError *error = nil;
@@ -77,17 +81,16 @@ static int launch(char **names, int count) {
   if (![plain.functionNames isEqual:@[ @"ANGLE_plain" ]] || ![NSStringFromClass([(id)plain class]) hasPrefix:@"_MTL"]) return fprintf(stderr, "an AGSL source is a %s\n", object_getClassName(plain)), 6;
   error = nil;
   if (ask_from_elsewhere(device, [agsl stringByAppendingString:@"not Metal\n"], &error) || !error) return fprintf(stderr, "a wrong AGSL source is no error\n"), 6;
-  int c[4];
   counts(c);
   // Written within a second on a Mac that is not busy. (Not one Metal refused, nor one in a folder it cannot write to.)
-  for (int i = 0; i < 50 && c[3]; i++) usleep(100000), counts(c);
-  printf("%d %d %d %.0f\n", c[0], c[1], c[2], handed * 1000);
+  for (int i = 0; i < 300 && c[3]; i++) usleep(100000), counts(c);
+  printf("%d %d %d %.0f %d\n", c[0], c[1], c[2], handed * 1000, first);
   return 0;
 }
 
 static int failed;
-// Runs launches side by side, each "APP N N...", and holds what the first says against [want].
-static void check(NSString *what, NSArray<NSString *> *launches, NSString *want) {
+// Runs launches side by side, each "APP N N...", and holds what the first says against [want]. Returns what it said.
+static NSString *check(NSString *what, NSArray<NSString *> *launches, NSString *want) {
   NSMutableArray<NSTask *> *tasks = [NSMutableArray new];
   NSPipe *first = nil;
   for (NSString *l in launches) {
@@ -105,8 +108,9 @@ static void check(NSString *what, NSArray<NSString *> *launches, NSString *want)
   for (NSTask *t in tasks) [t waitUntilExit], status |= t.terminationStatus;
   int ok = !status && [said hasPrefix:[want stringByAppendingString:@" "]];
   printf("%s  %s%s\n", ok ? "ok  " : "FAIL", what.UTF8String,
-      ok ? "" : [NSString stringWithFormat:@": hits, shared, compiled, ms to hand over: %@, not %@; status %d", said, want, status].UTF8String);
+      ok ? "" : [NSString stringWithFormat:@": hits, shared, compiled, ms to hand over, compiled at the first function: %@, not %@; status %d", said, want, status].UTF8String);
   failed |= !ok;
+  return said;
 }
 
 static NSString *pack(NSString *app) {
@@ -123,13 +127,22 @@ int main(int argc, char **argv) {
     if (argc > 3) return launch(argv + 3, argc - 3);
     if (!MTLCreateSystemDefaultDevice()) return puts("skipped: no Metal here"), 0;
     NSFileManager *fm = NSFileManager.defaultManager;
-    check(@"a first launch compiles, the last asked for first", @[ @"app.a 1 2 3 4 5 6" ], @"0 0 6");
+    check(@"a first launch compiles", @[ @"app.a 1 2 3 4 5 6" ], @"0 0 6");
     check(@"the next compiles nothing", @[ @"app.a 1 2 3 4 5 6" ], @"6 0 0");
     check(@"structs in another order and other padding numbers are the same shader", @[ @"app.a 1r 2r 3r" ], @"3 0 0");
     check(@"one library for a shader asked for twice at once", @[ @"app.a 7 7r 7" ], @"0 0 1");
     check(@"another app has the first one's", @[ @"app.b 1 2 8" ], @"2 2 1");
     check(@"and keeps them as its own", @[ @"app.b 1 2 8" ], @"3 0 0");
     check(@"a source Metal refuses is an error at its function, not a crash, and is not kept", @[ @"app.a x9 1" ], @"1 0 0");
+    // Sources this Mac never compiled: macOS keeps the others, and has them all done before the first function is asked for.
+    enum { MANY = 16 };
+    int base = 1000 + (int)arc4random_uniform(1 << 30);
+    NSString *many = @"app.d";
+    for (int i = 0; i < MANY; i++) many = [many stringByAppendingFormat:@" %d", base + i];
+    NSString *said = check(@"a first launch of many", @[ many ], [NSString stringWithFormat:@"0 0 %d", MANY]);
+    int before = [[said componentsSeparatedByString:@" "].lastObject intValue], ok = before <= MANY * 3 / 4;
+    printf("%s  has the library waited for before those asked for ahead of it: %d of %d were compiled\n", ok ? "ok  " : "FAIL", before, MANY);
+    failed |= !ok;
     NSData *whole = [NSData dataWithContentsOfFile:pack(@"app.a")];
     [fm removeItemAtPath:pack(@"app.b") error:nil];
     [[whole subdataWithRange:NSMakeRange(0, whole.length / 2)] writeToFile:pack(@"app.a") atomically:YES];
@@ -143,12 +156,19 @@ int main(int argc, char **argv) {
     check(@"a pack that is none is empty", @[ @"app.a 1" ], @"0 0 1");
     check(@"launches that save together", @[ @"app.c 20 21", @"app.c 22 23", @"app.c 24 25", @"app.c 26 27" ], @"0 0 2");
     check(@"lose nothing of each other's", @[ @"app.c 20 21 22 23 24 25 26 27" ], @"8 0 0");
-    // A pack over its limit (17 MB in all) keeps what the launch used.
-    NSMutableData *big = [NSMutableData dataWithContentsOfFile:pack(@"app.c")];
-    NSMutableData *entry = [NSMutableData dataWithLength:40 + (1 << 20)];
-    ((uint32_t *)entry.mutableBytes)[8] = 1 << 20;
-    ((uint32_t *)entry.mutableBytes)[9] = 0xa738ea1c;  // the CRC32 of a megabyte of zeros
-    for (int i = 0; i < 17; i++) ((uint8_t *)entry.mutableBytes)[0] = (uint8_t)i, [big appendData:entry];
+    // A pack over its limit keeps what the launch used: here at its end, after others that fill it to the last 8 bytes.
+    NSData *real = [NSData dataWithContentsOfFile:pack(@"app.c")];
+    NSMutableData *big = [[real subdataWithRange:NSMakeRange(0, 16)] mutableCopy];
+    for (int i = 0; i < 16; i++) {
+      uint32_t size = i < 15 ? 1 << 20 : (16 << 20) - 8 - 40 - (uint32_t)big.length;
+      NSMutableData *entry = [NSMutableData dataWithLength:40 + size];
+      uint32_t *e = entry.mutableBytes;
+      ((uint8_t *)e)[0] = (uint8_t)i;
+      e[8] = size;
+      e[9] = (uint32_t)crc32(0, (const uint8_t *)(e + 10), size);
+      [big appendData:entry];
+    }
+    [big appendData:[real subdataWithRange:NSMakeRange(16, real.length - 16)]];
     [big writeToFile:pack(@"app.c") atomically:YES];
     check(@"a pack over its limit is cut", @[ @"app.c 20 21 28" ], @"2 0 1");
     NSUInteger size = [NSData dataWithContentsOfFile:pack(@"app.c")].length;

@@ -8,5 +8,5 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 [[ "$(uname -s)" == Darwin ]] || { echo "gl-cache-check.sh: Metal's libraries, on a Mac only" >&2; exit 1; }
 DIR="$(mktemp -d "${TMPDIR:-/tmp}/gl-cache-check.XXXXXX")"
 trap 'rm -rf "$DIR"' EXIT
-clang -O1 -fobjc-arc -framework Metal -framework Foundation -o "$DIR/check" "$ROOT/scripts/gl-cache-check.m"
+clang -O1 -fobjc-arc -framework Metal -framework Foundation -lz -o "$DIR/check" "$ROOT/scripts/gl-cache-check.m"
 "$DIR/check" "$ROOT/work/runtime/libglcache.dylib" "$DIR/shaders"

@@ -53,7 +53,8 @@ Pass these with `--jvm`, for example `--jvm -Dapksim.vsync=grid`.
 
 A launch is warm when it's handed to a pre-booted standby. `--debug`, test runs and most JVM options launch cold,
 because the standby read them when it booted. Of the switches above, only `timing`, `vsync`, `classCache`, `baselineProfile`,
-`agslCpu`, `crashes`, `providerFailures`, `freshDownload`, `prewarmShaders` and `nativeFallthrough` still launch warm.
+`agslCpu`, `crashes`, `providerFailures`, `freshDownload`, `prewarmShaders`, `shaderCache` and
+`nativeFallthrough` still launch warm.
 
 ## Files and folders
 

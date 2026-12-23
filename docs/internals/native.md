@@ -722,7 +722,8 @@ native code (issues 899 and 1010), which makes its context and draws into a view
     `native-loader-check.sh`) and `flutter-check.py`'s `shader_cache` and `smooth_start` check it.
   - It outlasts the display: a recreated activity's engine ends it with the last `eglTerminate` and starts it again, and the fixture's first screen was the same to the byte before and after, in warm launches with
     an empty pack, a full one and no cache (2026-12-22).
-  - *Not done*: Java's GLES (`gl/`, test runs) does not use it; the pipelines Metal builds from the libraries are left to macOS's cache.
+  - Java's GLES (`gl/`, test runs) does not start it: a process with no native EGL keeps nothing. Where native EGL has started it, Java's later compiles go through it too, as both use one ANGLE library.
+  - *Not done*: the pipelines Metal builds from the libraries are left to macOS's cache.
 - *No Java call under the GL lock*, nor under nativegl.c's own (which is taken inside it): a collection may wait for a Java thread that holds or wants it.
 - *Checks*: `NativeEglTest` (`eglfixture.c`; in `native-loader-check.sh`, skipped with a line where there is no library): a pbuffer, a program, ten and eleven arguments,
   window frames in a TextureView, an odd fixed size, alpha 0 in an opaque view, software buffers (RGBA and RGBX), a render thread, two users of the display, Java's window as native code ends it, a picture still being read, a pending exception of the app's, one window for one Surface (its size and format, two EGL surfaces on it, four threads), 200 surfaces destroyed during a swap. `scripts/native-gl-check.py` (by hand): the test app's
