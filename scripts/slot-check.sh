@@ -28,23 +28,33 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# The text of the first node whose text starts with $1 (from `nodes`).
+# The text of the first node whose text starts with $1 (from `nodes`), once there is one (10 s at most): a screen just
+# opened or recreated is drawn frames later, and how long that takes depends on the runner.
 text() {
+  local got="" until=$((SECONDS + 10))
+  while got="$(text_now "$1")"; [[ -z "$got" ]] && (( SECONDS < until )); do sleep 0.2; done
+  echo "$got"
+}
+text_now() {
   drive nodes | python3 -c '
 import re, sys
 for m in re.finditer(r"\[(\d+),(\d+),(\d+),(\d+)\] text=\"((?:[^\"\\]|\\.)*)\"", sys.stdin.read()):
     if m.group(5).startswith(sys.argv[1]):
         print(m.group(5)); break' "$1"
 }
+# Taps the node whose text is $1, once there is one (10 s at most, as above).
 tap_text() {
-  local xy
-  xy="$(drive nodes | python3 -c '
+  local xy="" until=$((SECONDS + 10))
+  while xy="$(centre "$1")"; [[ -z "$xy" ]] && (( SECONDS < until )); do sleep 0.2; done
+  [[ -n "$xy" ]] || { echo "no \"$1\" on screen" >&2; exit 1; }
+  drive "tap $xy" >/dev/null
+}
+centre() {
+  drive nodes | python3 -c '
 import re, sys
 for m in re.finditer(r"\[(\d+),(\d+),(\d+),(\d+)\] text=\"((?:[^\"\\]|\\.)*)\"", sys.stdin.read()):
     if m.group(5) == sys.argv[1]:
-        x1, y1, x2, y2 = map(int, m.groups()[:4]); print((x1 + x2) // 2, (y1 + y2) // 2); break' "$1")"
-  [[ -n "$xy" ]] || { echo "no \"$1\" on screen" >&2; exit 1; }
-  drive "tap $xy" >/dev/null
+        x1, y1, x2, y2 = map(int, m.groups()[:4]); print((x1 + x2) // 2, (y1 + y2) // 2); break' "$1"
 }
 expect() {  # expect WHAT ACTUAL PATTERN
   if [[ "$2" =~ $3 ]]; then echo "ok: $1: $2"; else echo "FAILED: $1: got \"$2\", wanted /$3/" >&2; exit 1; fi
@@ -94,13 +104,18 @@ expect "external storage" "$(text 'storage:')" '^storage: mounted, Download insi
 # The app is told a device's path (DevicePaths, native/devicepaths.c), not the host folder of the slot that backs it.
 expect "external storage path" "$(text 'paths:')" '^paths: /storage/emulated/0 /storage/emulated/0/Android/data/dev\.apksim\.composeapp$'
 expect "file calls in external storage" "$(text 'fileops:')" '^fileops: ok$'
+# /proc/self/stat, which startup metrics open before the first frame (issue 1057): a Mac has none, the image's is the JVM's.
+expect "/proc/self/stat at app start" "$(text 'proc:')" '^proc: own pid, started with the process$'
+# Native libraries give up without these two (issue 1045); restart-check.py reads them again after a restart in place.
+expect "the processors' files" "$(text 'processors:')" '^processors: 0(-[0-9]+)?, [1-9][0-9]* in cpuinfo$'
+# /proc/self/fd (issue 1095): on a Mac the app's files at the paths it knows; in the image the kernel's, whose /sdcard is the slot's folder.
+expect "open files" "$(text 'open files:')" "^open files: own named, sdcard $([[ -z "$IMAGE" ]] && echo named || echo other)\$"
 expect "MediaStore before" "$(text 'media:')" '^media: none$'
 # A seed of a key a device control owns does what the control does (fontscale; the last one given wins, also after
 # Host.run's setQualifiers), and is not kept for the next launch.
 expect "seeded font scale" "$(text 'font scale:')" '^font scale: 1.3$'
-tap_text Write
-sleep 1
-expect "written" "$(text 'now:')" '^now: setting=written seed=seeded sdcard=written$'
+# "Write" sets the three texts at once, so once the first shows it the others do.
+expect_after Write "written" 'now:' '^now: setting=written seed=seeded sdcard=written$'
 expect "typed values" "$(text 'typed:')" '^typed: int=42 long=1234567890123 float=1.25 text=1.25$'
 expect "saved through MediaStore" "$(text 'media:')" '^media: apksim-slot-saved.txt=saved$'
 stop fresh
@@ -130,8 +145,11 @@ stop again
 
 # --sdcard-file (SdcardSeeds): a file in /sdcard before onCreate, over what the slot had.
 echo "== --sdcard-file over the slot's file"
-start seeded.log --sdcard-file apksim-slot-check.txt=text:from-option
+start seeded.log --sdcard-file apksim-slot-check.txt=text:from-option --sdcard-file seeded/a.txt=text:three
 expect "onCreate saw" "$(text 'at app start:')" '^at app start: setting=written seed=seeded sdcard=from-option$'
+# MediaStore keeps a file that came from outside from the app; a folder the user chose does not.
+drive 'open apksim://documents' 'wait 1500' 'tap-text Pick a folder' 'wait 800' 'pick /sdcard/seeded' 'wait 800' >/dev/null
+expect "a chosen folder's files are read" "$(text 'folder:')" '^folder: #1 primary:seeded has \[a.txt 5(, .*)?\], note hi$'
 stop seeded
 
 # --data-file (DataSeeds): preferences and a file in the app's own data before onCreate, written again at every launch
@@ -161,9 +179,7 @@ live_settings() {
   expect "$1" "$got" '^1 1 $'
 }
 live_settings "--setting of live values"
-tap_text "Change own data"
-sleep 1
-expect "changed by the app" "$(text 'own data now:')" '^own data now: pref=by-app file=by-app$'
+expect_after "Change own data" "changed by the app" 'own data now:' '^own data now: pref=by-app file=by-app$'
 drive 'open apksim://exit?kind=restart' >/dev/null
 sleep 3
 for _ in $(seq 1 240); do APKSIM_DRIVE_TRIES=1 drive ping 2>/dev/null | grep -q pong && break; sleep 0.25; done
@@ -197,6 +213,7 @@ stop erased
 echo "== a dark TV from onCreate on"
 start tv.log --fresh --device tv --appearance dark
 drive 'open apksim://uimode' 'wait 1500' >/dev/null
+expect "attach density" "$(text 'density at attach:')" '^density at attach: 320$'
 expect "onCreate saw" "$(text 'ui at app start:')" '^ui at app start: type=4 night=2 touch=1 navigation=2$'
 drive 'appearance light' 'wait 500' >/dev/null
 expect_after 'Read again' "appearance light" 'ui now:' '^ui now: type=4 night=1 .*setting=1$'

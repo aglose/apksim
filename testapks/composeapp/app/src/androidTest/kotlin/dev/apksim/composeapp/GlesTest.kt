@@ -1,8 +1,21 @@
 package dev.apksim.composeapp
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
 import android.opengl.EGL14
 import android.opengl.EGLConfig
+import android.opengl.EGLContext
+import android.opengl.EGLSurface
 import android.opengl.GLES20
+import android.opengl.GLES30
+import android.os.Build
+import android.view.TextureView
+import android.view.ViewGroup
+import androidx.activity.ComponentActivity
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.nio.ByteBuffer
 import javax.microedition.khronos.egl.EGL10
@@ -12,6 +25,7 @@ import java.nio.ByteOrder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -95,6 +109,230 @@ class GlesTest {
     }
     assertEquals(emptyList<String>(), failed.toList())
   }
+
+  /**
+   * The display counts its users, as Android's does: a context works after another user's eglTerminate, and one nobody
+   * destroyed is freed by the last. That is on apksim only: on a device the app's own renderer may be a user too.
+   */
+  @Test
+  fun theDisplayGoesWithItsLastUser() {
+    val dpy = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+    val apksim = System.getProperties().stringPropertyNames().any { it.startsWith("apksim.") }
+    if (apksim) repeat(1000) { EGL14.eglTerminate(dpy) }  // the users other tests left
+    val version = IntArray(2)
+    repeat(2) { assertTrue("eglInitialize: ${EGL14.eglGetError()}", EGL14.eglInitialize(dpy, version, 0, version, 1)) }
+    assertEquals(1, version[0])
+    val configs = arrayOfNulls<EGLConfig>(1)
+    assertTrue(EGL14.eglChooseConfig(dpy, intArrayOf(EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT, EGL14.EGL_SURFACE_TYPE,
+      EGL14.EGL_PBUFFER_BIT, EGL14.EGL_NONE), 0, configs, 0, 1, IntArray(1), 0))
+    val ctx = EGL14.eglCreateContext(dpy, configs[0], EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE), 0)
+    val surface = EGL14.eglCreatePbufferSurface(dpy, configs[0], intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
+    assertTrue(EGL14.eglTerminate(dpy))
+    assertTrue("eglMakeCurrent after another user's eglTerminate: ${EGL14.eglGetError()}", EGL14.eglMakeCurrent(dpy, surface, surface, ctx))
+    GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+    assertEquals(GLES20.GL_NO_ERROR, GLES20.glGetError())
+    EGL14.eglMakeCurrent(dpy, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+    assertTrue(EGL14.eglTerminate(dpy))
+    if (apksim) assertTrue("eglTerminate of a display nobody uses", EGL14.eglTerminate(dpy))
+    assertTrue(EGL14.eglInitialize(dpy, version, 0, version, 1))
+    try {
+      if (apksim) assertTrue("the context outlived the display", !EGL14.eglMakeCurrent(dpy, surface, surface, ctx))
+    } finally {
+      EGL14.eglMakeCurrent(dpy, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+      EGL14.eglTerminate(dpy)
+    }
+  }
+
+  /**
+   * A thread that ends with a context current lets go of it. On a Mac it stayed current for good, and ANGLE's display does not
+   * end while one is: a context made after that was still there after the last eglTerminate.
+   */
+  @Test
+  fun aThreadThatEndsLetsGoOfItsContext() {
+    assumeTrue(Build.FINGERPRINT == "robolectric")
+    val dpy = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+    repeat(1000) { EGL14.eglTerminate(dpy) }  // the users other tests left
+    val version = IntArray(2)
+    val configs = arrayOfNulls<EGLConfig>(1)
+    val none = EGL14.EGL_NO_SURFACE
+    fun context(): Pair<EGLContext, EGLSurface> {
+      assertTrue(EGL14.eglInitialize(dpy, version, 0, version, 1))
+      assertTrue(EGL14.eglChooseConfig(dpy, intArrayOf(EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT, EGL14.EGL_SURFACE_TYPE,
+        EGL14.EGL_PBUFFER_BIT, EGL14.EGL_NONE), 0, configs, 0, 1, IntArray(1), 0))
+      return EGL14.eglCreateContext(dpy, configs[0], EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE), 0) to
+        EGL14.eglCreatePbufferSurface(dpy, configs[0], intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
+    }
+    val (left, itsSurface) = context()
+    onAThread { assertTrue(EGL14.eglMakeCurrent(dpy, itsSurface, itsSurface, left)) }
+    EGL14.eglTerminate(dpy)
+    // The system's thread ends a moment after Java's, so the first look may be too early.
+    val until = System.nanoTime() + 3_000_000_000
+    var there: Boolean
+    do {
+      val (ctx, surface) = context()
+      EGL14.eglTerminate(dpy)
+      assertTrue(EGL14.eglInitialize(dpy, version, 0, version, 1))
+      there = EGL14.eglMakeCurrent(dpy, surface, surface, ctx) || EGL14.eglMakeCurrent(dpy, none, none, ctx)
+      EGL14.eglMakeCurrent(dpy, none, none, EGL14.EGL_NO_CONTEXT)
+      EGL14.eglTerminate(dpy)
+      if (there) Thread.sleep(20)
+    } while (there && System.nanoTime() < until)
+    assertTrue("the display did not end after such a thread", !there)
+  }
+
+  /** Makes an ES 3 context and a pbuffer, or a surface on [window], current on this thread for [body]. */
+  private fun <T> inEs3Context(window: Any? = null, body: () -> T): T {
+    val dpy = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+    val version = IntArray(2)
+    check(EGL14.eglInitialize(dpy, version, 0, version, 1)) { "eglInitialize" }
+    val configs = arrayOfNulls<EGLConfig>(1)
+    val attribs = intArrayOf(EGL14.EGL_RENDERABLE_TYPE, 0x40 /* EGL_OPENGL_ES3_BIT_KHR */, EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT or EGL14.EGL_WINDOW_BIT,
+      EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8, EGL14.EGL_NONE)
+    check(EGL14.eglChooseConfig(dpy, attribs, 0, configs, 0, 1, IntArray(1), 0)) { "eglChooseConfig" }
+    val ctx = EGL14.eglCreateContext(dpy, configs[0], EGL14.EGL_NO_CONTEXT,
+      intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE), 0)
+    val surface = if (window != null) EGL14.eglCreateWindowSurface(dpy, configs[0], window, intArrayOf(EGL14.EGL_NONE), 0)
+      else EGL14.eglCreatePbufferSurface(dpy, configs[0], intArrayOf(EGL14.EGL_WIDTH, SIZE, EGL14.EGL_HEIGHT, SIZE, EGL14.EGL_NONE), 0)
+    check(EGL14.eglMakeCurrent(dpy, surface, surface, ctx)) { "eglMakeCurrent: ${EGL14.eglGetError()}" }
+    try {
+      return body()
+    } finally {
+      EGL14.eglMakeCurrent(dpy, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+      EGL14.eglDestroySurface(dpy, surface)
+      EGL14.eglDestroyContext(dpy, ctx)
+      EGL14.eglTerminate(dpy)
+    }
+  }
+
+  /**
+   * The context is the thread's, whoever asks (issue 897): native code reads the version, the extensions and the errors
+   * Java reads, and nothing on a thread without a context or once it is released.
+   */
+  @Test
+  fun nativeCodeAsksTheContextJavaMadeCurrent() {
+    val none = listOf<String?>("0.0")
+    assertEquals("before", none, MissingFixture.glQueries().toList())
+    inEs3Context {
+      val n = IntArray(3)
+      GLES20.glGetIntegerv(GLES30.GL_MAJOR_VERSION, n, 0)
+      GLES20.glGetIntegerv(GLES30.GL_MINOR_VERSION, n, 1)
+      GLES20.glGetIntegerv(GLES30.GL_NUM_EXTENSIONS, n, 2)
+      val java = listOf<String?>("${n[0]}.${n[1]}") + (0 until n[2]).map { GLES30.glGetStringi(GLES20.GL_EXTENSIONS, it) }
+      assertTrue("version and extensions: $java", n[0] == 3 && n[2] > 0 && java.none { it.isNullOrEmpty() })
+      assertEquals(java, MissingFixture.glQueries().toList())
+      GLES20.glEnable(0x7fff)
+      assertEquals("Java's error, in native code", GLES20.GL_INVALID_ENUM, MissingFixture.glError())
+      assertEquals("and only once", GLES20.GL_NO_ERROR, GLES20.glGetError())
+      var other = emptyList<String?>()
+      Thread { other = MissingFixture.glQueries().toList() }.apply { start() }.join()
+      assertEquals("on a thread without a context", none, other)
+    }
+    assertEquals("released", none, MissingFixture.glQueries().toList())
+    assertEquals("released", GLES20.GL_NO_ERROR, MissingFixture.glError())
+  }
+
+  /** Native code draws in Java's context, on several threads at once with one of their own each. */
+  @Test
+  fun nativeCodeDrawsInTheContextJavaMadeCurrent() {
+    assertEquals("ok", inEs3Context { MissingFixture.glDraw() })
+    val results = java.util.Collections.synchronizedList(mutableListOf<String>())
+    repeat(10) {
+      (0 until 3).map { Thread { results += try { inEs3Context { MissingFixture.glDraw() } } catch (e: IllegalStateException) { "${e.message}" } }.apply { start() } }.forEach { it.join() }
+    }
+    assertEquals(List(30) { "ok" }, results.toList())
+  }
+
+  /** What native code draws into a view's window is what the view shows, once Java swaps it (issues 897 and 900). */
+  @Test
+  fun aViewShowsWhatNativeCodeDraws() = withView { view ->
+    onAThread {
+      inEs3Context(view.surfaceTexture) {
+        assertEquals("ok", MissingFixture.glDraw())  // green, at the end
+        swap()
+        assertEquals("native code's context after a swap", "3.", MissingFixture.glQueries()[0]?.take(2))
+      }
+    }
+    assertEquals(Color.GREEN, checkNotNull(view.getBitmap(SIZE, SIZE)).getPixel(8, 8))
+  }
+
+  /** Another user's eglTerminate leaves a view's window working: the display has a user left (issue 900's windows). */
+  @Test
+  fun aViewsWindowOutlivesAnotherUsersEglTerminate() = withView { view ->
+    onAThread {
+      inEs3Context(view.surfaceTexture) {
+        val dpy = EGL14.eglGetCurrentDisplay()
+        val version = IntArray(2)
+        assertTrue(EGL14.eglInitialize(dpy, version, 0, version, 1))
+        assertTrue(EGL14.eglTerminate(dpy))
+        GLES20.glClearColor(0f, 1f, 0f, 1f)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        swap()
+      }
+    }
+    assertEquals(Color.GREEN, checkNotNull(view.getBitmap(SIZE, SIZE)).getPixel(8, 8))
+  }
+
+  /**
+   * A picture of EGL's that is being read keeps its pixels while more are drawn, resized and the window destroyed, as a
+   * Canvas's does (SurfaceCanvasTest); it goes with its window, and the last one with the view.
+   */
+  @Test
+  fun aPictureBeingReadIsNotDrawnInto() = withView { view ->
+    val texture = checkNotNull(view.surfaceTexture)
+    val output = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
+    val read = mutableListOf<Bitmap>()
+    fun draw(meanwhile: () -> Unit) = view.draw(object : Canvas(output) {
+      override fun drawBitmap(bitmap: Bitmap, src: Rect?, dst: Rect, paint: Paint?) {
+        read += bitmap
+        meanwhile()
+        super.drawBitmap(bitmap, src, dst, paint)
+      }
+    })
+    fun frames(vararg colors: Int) = colors.forEach {
+      GLES20.glClearColor(Color.red(it) / 255f, Color.green(it) / 255f, Color.blue(it) / 255f, 1f)
+      GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+      swap()
+    }
+    onAThread {
+      inEs3Context(texture) {
+        frames(Color.RED)
+        draw {
+          frames(*IntArray(12) { Color.BLUE })
+          texture.setDefaultBufferSize(SIZE / 2, SIZE / 2)
+          frames(*IntArray(6) { Color.GREEN })
+        }
+      }
+    }
+    assertEquals("the picture that was read", Color.RED, output.getPixel(8, 8))
+    assertTrue("it is freed with its window", read[0].isRecycled)
+    draw {}
+    assertEquals("the last one", Color.GREEN, output.getPixel(8, 8))
+    assertTrue("its window is gone, and the view still has it", !read[1].isRecycled)
+    (view.parent as ViewGroup).removeView(view)
+    assertTrue("until the view goes too", read[1].isRecycled)
+  }
+
+  /** A TextureView of [SIZE] pixels. A software draw makes its texture on apksim; a device needs a hardware one. */
+  private fun withView(body: (TextureView) -> Unit) {
+    assumeTrue(Build.FINGERPRINT == "robolectric")
+    ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+      scenario.onActivity { activity ->
+        val view = TextureView(activity)
+        activity.setContentView(view)
+        view.layout(0, 0, SIZE, SIZE)
+        view.draw(Canvas())
+        body(view)
+      }
+    }
+  }
+
+  private fun onAThread(body: () -> Unit) {
+    val task = java.util.concurrent.FutureTask(body, Unit)
+    Thread(task).start()
+    task.get(20, java.util.concurrent.TimeUnit.SECONDS)
+  }
+
+  private fun swap() = assertTrue(EGL14.eglSwapBuffers(EGL14.eglGetCurrentDisplay(), EGL14.eglGetCurrentSurface(EGL14.EGL_DRAW)))
 
   /**
    * WebRTC's EglBase asks for a config without a surface type, which EGL takes to mean window surfaces (on apksim a window

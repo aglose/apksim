@@ -180,7 +180,7 @@ final class DeviceProxyCheck {
     // Plain HTTP.
     String plain = "http://" + ip + ":" + http.getAddress().getPort();
     r = get(client(proxy, null, HttpClient.Version.HTTP_1_1), plain + "/clear");
-    check(r.statusCode() == 200 && r.body().equals("served /clear") && row(plain + "/clear") != null, "plain HTTP through the proxy, listed: " + r.statusCode());
+    check(r.statusCode() == 200 && r.body().equals("served /clear") && row(plain + "/clear") != null, "plain HTTP through the proxy, listed: " + r.statusCode() + " " + r.body() + " " + row(plain + "/clear"));
 
     // The device's own loopback: carried to the device, never this machine's.
     int before = loopbacks.get();
@@ -192,12 +192,12 @@ final class DeviceProxyCheck {
 
     // Another app's connections: carried, never listed, never answered with the CA.
     mine = false;
-    int rows = Inspector.eventsForCheck().size(), others = proxy.others.get();
+    int listed = rows().size(), others = proxy.others.get();
     r = get(client(proxy, withoutCa, HttpClient.Version.HTTP_1_1), base + "/theirs");
     check(r.statusCode() == 200 && r.body().equals("served /theirs"), "another app's HTTPS is carried with the server's own certificate: " + r.statusCode());
     r = get(client(proxy, null, HttpClient.Version.HTTP_1_1), plain + "/theirs");
     check(r.statusCode() == 200 && r.body().equals("served /theirs"), "another app's plain HTTP is carried: " + r.statusCode());
-    check(Inspector.eventsForCheck().size() == rows && proxy.others.get() == others + 2, "neither is a row");
+    check(rows().size() == listed && proxy.others.get() == others + 2, "neither is a row");
     mine = true;
 
     // A server this machine cannot verify: the app's own TLS decides, end to end.
@@ -255,13 +255,24 @@ final class DeviceProxyCheck {
     System.exit(failures == 0 ? 0 : 1);
   }
 
-  private static String row(String url) {
-    for (String e : Inspector.eventsForCheck()) if (e.contains(Inspector.q(url).replace("\"", ""))) return e;
+  /**
+   * The rows of everything a client has its answer to. The engine adds an HTTP/1.1 exchange's row after the answer's last
+   * byte is on its way, so a client can be back here first: what is in flight is waited for. It counts as that from before
+   * the answer's first byte, so an exchange that is not here now was not listed at all.
+   */
+  private static List<String> rows() throws IOException {
+    Net.drain(10_000);
+    if (Net.engine().inFlight.get() > 0) check(false, "the engine lists what it has answered within 10 s");
+    return Inspector.eventsForCheck();
+  }
+
+  private static String row(String url) throws IOException {
+    for (String e : rows()) if (e.contains(Inspector.q(url).replace("\"", ""))) return e;
     return null;
   }
 
-  private static String lastRow() {
-    List<String> e = Inspector.eventsForCheck();
+  private static String lastRow() throws IOException {
+    List<String> e = rows();
     return e.isEmpty() ? "" : e.get(e.size() - 1);
   }
 

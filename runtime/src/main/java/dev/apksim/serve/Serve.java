@@ -2313,7 +2313,7 @@ public final class Serve {
     if (session.viewers != null) session.viewers.info("\"app\":" + Http.q(app.name()) + ",\"device\":" + Http.q(session.device));
     boolean shareSaid = session.viewers != null && allowShare;
     String keySaid = shareSaid ? session.viewers.key() : null;
-    ws.sendText(info(session, keySaid, false));
+    ws.sendText(info(session, keySaid, false, false));
     // Sharing switched while that was put together: what it said of the link may be stale, so say it again.
     if (session.viewers != null && (allowShare != shareSaid || shareSaid && !keySaid.equals(session.viewers.key()))) session.shareChanged();
     session.run();
@@ -2321,9 +2321,10 @@ public final class Serve {
 
   /**
    * The `i` message a session's controlling tab gets first: its id and what the page may offer. `shareKey`: the
-   * view-only link's key to tell it, or null. Again for a tab that rejoins (issue 529), with `"rejoined":true`.
+   * view-only link's key to tell it, or null. Again for a tab that rejoins (issue 529), with `"rejoined":true`, and for
+   * one that takes a detached session back, with `"attached":true` too (what a page does for the one holds for both).
    */
-  private String info(Session x, String shareKey, boolean rejoined) {
+  private String info(Session x, String shareKey, boolean rejoined, boolean attached) {
     return "i {\"id\":" + Http.q(x.id) + ",\"app\":" + Http.q(x.app.name()) + (x.deviceSerial() != null ? deviceSizeField(x.deviceSerial()) : ",\"device\":" + Http.q(x.device))
         + ",\"idleLimitS\":" + idleSeconds + ",\"logcat\":" + (beam || allowLogcat) + (beam && x.deviceSerial() == null ? ",\"keep\":" + x.keep : "")
         // Issue 626: a session on a real device says so, and which.
@@ -2341,7 +2342,7 @@ public final class Serve {
         // Issue 707: a device session's inspector, once its bridge has said (a rejoining page gets it here).
         + (x.deviceInspectJson() != null ? ",\"inspectDevice\":" + x.deviceInspectJson() : "")
         // Issue 529: how long a hold keeps the session for a reloaded page (0: none), and whether this socket rejoined.
-        + ",\"rejoinS\":" + rejoinGraceSeconds + (rejoined ? ",\"rejoined\":true" : "") + "}";
+        + ",\"rejoinS\":" + rejoinGraceSeconds + (rejoined ? ",\"rejoined\":true" : "") + (attached ? ",\"attached\":true" : "") + "}";
   }
 
   /**
@@ -2367,7 +2368,7 @@ public final class Serve {
       out.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "
           + WebSocket.acceptKey(key) + "\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
       out.flush();
-    }, () -> info(x, x.viewers != null && allowShare ? x.viewers.key() : null, true));
+    }, () -> info(x, x.viewers != null && allowShare ? x.viewers.key() : null, true, false));
     if (why != null) {
       Http.text(out, 409, why);
       return;
@@ -2380,6 +2381,46 @@ public final class Serve {
     connections.release();
     permitFreed.set(true);
     x.greetRejoined(nw);
+    x.awaitSocketDone(nw);
+  }
+
+  /**
+   * `/ws?attach=ID&token=TOKEN` on the agent: a tab takes a detached session back (Session#attach), with the stream it
+   * can show (`codec`, `still`, `audio`, `audiocodec`, as at a start). The route has checked the grant, which names the
+   * session. 409 before the upgrade when another tab has it by now, or it has ended.
+   */
+  private void attachSocket(Http.Request r, Socket s, InputStream in, OutputStream out, Session x) throws IOException {
+    String key = r.header("sec-websocket-key");
+    if (key == null || !"websocket".equalsIgnoreCase(r.header("upgrade"))) {
+      Http.text(out, 400, "expected a WebSocket upgrade");
+      return;
+    }
+    if (x == null || x.ending()) {
+      Http.text(out, 409, "the session has ended");
+      return;
+    }
+    Map<String, String> asked = new LinkedHashMap<>();
+    for (String k : List.of("codec", "still")) {
+      String v = r.param(k);
+      if (v != null && !v.isEmpty()) asked.put(k, v);
+    }
+    if ("stream".equals(r.param("audio"))) asked.put("audiostream", "1");
+    WebSocket nw = new WebSocket(s, in, out);
+    String why = x.attach(nw, asked, () -> {
+      out.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "
+          + WebSocket.acceptKey(key) + "\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
+      out.flush();
+    }, () -> info(x, null, true, true));
+    if (why != null) {
+      Http.text(out, 409, why);
+      return;
+    }
+    x.audioCodecTab(r.param("audiocodec"));
+    s.setSoTimeout(0);
+    connections.release();  // the session's first connection still holds its place, as for a rejoin
+    permitFreed.set(true);
+    x.greetRejoined(nw);
+    x.openAttached();
     x.awaitSocketDone(nw);
   }
 
@@ -2814,7 +2855,7 @@ public final class Serve {
       if (o != null && agent.trusted(o)) warmStandbyOnHello();  // only a site the owner trusts may cause a JVM to boot
       int[] pr = Beam.protocols();
       Http.json(out, 200, "{\"apksim\":" + Http.q(Beam.version(root)) + ",\"protocol\":" + pr[1] + ",\"minProtocol\":" + pr[0] + ",\"trusted\":"
-          + (o != null && agent.trusted(o)) + ",\"asking\":" + agent.asking(o) + ",\"switchVersion\":" + versionSwitch.offered() + ",\"switchWhen\":" + Http.q(store.readConfig().switchVersion()) + ",\"relay\":true,\"inspect\":" + Http.q(store.config.inspectNetwork()) + ",\"inspectOptOut\":true,\"max\":" + max + ",\"allowRequest\":[\"forward\",\"loopback\",\"host\"],\"forward\":" + (o != null && agent.trusted(o) ? forwardJson() : "[]") + ",\"adb\":" + store.allowAdbNow() + ",\"devices\":" + Http.q(store.devicesNow() ? "on" : "off") + ",\"devicesInspect\":" + Http.q(store.devicesInspectNow() ? "on" : "off") + ",\"loopback\":" + (o != null && agent.trusted(o) ? store.loopbackNow(port) : List.of()) + ",\"hosts\":" + (o != null && agent.trusted(o) ? hostsJson() : "[]") + ",\"maxBroadcasts\":" + dev.apksim.BroadcastSpec.COUNT_MAX + ",\"rejoinS\":" + rejoinGraceSeconds + ",\"options\":" + Catalog.optionsJson() + "}");
+          + (o != null && agent.trusted(o)) + ",\"asking\":" + agent.asking(o) + ",\"switchVersion\":" + versionSwitch.offered() + ",\"switchWhen\":" + Http.q(store.readConfig().switchVersion()) + ",\"relay\":true,\"inspect\":" + Http.q(store.config.inspectNetwork()) + ",\"inspectOptOut\":true,\"max\":" + max + ",\"allowRequest\":[\"forward\",\"loopback\",\"host\"],\"forward\":" + (o != null && agent.trusted(o) ? forwardJson() : "[]") + ",\"adb\":" + store.allowAdbNow() + ",\"devices\":" + Http.q(store.devicesNow() ? "on" : "off") + ",\"devicesInspect\":" + Http.q(store.devicesInspectNow() ? "on" : "off") + ",\"loopback\":" + (o != null && agent.trusted(o) ? store.loopbackNow(port) : List.of()) + ",\"hosts\":" + (o != null && agent.trusted(o) ? hostsJson() : "[]") + ",\"maxBroadcasts\":" + dev.apksim.BroadcastSpec.COUNT_MAX + ",\"rejoinS\":" + rejoinGraceSeconds + ",\"attach\":true,\"options\":" + Catalog.optionsJson() + "}");
       return;
     }
     // `apksim beam status` (docs/beam.md, phase 6): to a local tool only, never a page (a browser always sends Origin).
@@ -2846,7 +2887,7 @@ public final class Serve {
         if (b.charAt(b.length() - 1) != '[') b.append(',');
         b.append("{\"id\":").append(Http.q(x.id)).append(",\"app\":").append(Http.q(x.app.name())).append(",\"site\":")
             .append(Http.q(String.valueOf(x.site))).append(",\"device\":").append(Http.q(String.valueOf(x.device)))
-            .append(",\"keep\":").append(x.keep).append(",\"detached\":").append(x.detached).append(",\"pid\":").append(x.pid).append(",\"idleS\":")
+            .append(",\"keep\":").append(x.keep).append(",\"detached\":").append(x.detached).append(",\"tab\":").append(!x.attachable()).append(",\"pid\":").append(x.pid).append(",\"idleS\":")
             .append((System.currentTimeMillis() - x.lastInput) / 1000).append('}');
       }
       Http.json(out, 200, b.append("]}").toString());
@@ -2978,6 +3019,18 @@ public final class Serve {
         }
         Http.json(out, 200, b.append(']').toString());
       }
+      case "GET /beam/detached" -> {
+        // This site's sessions that run in apksim's own window with no tab: what `"attach": ID` in a start may name.
+        StringBuilder b = new StringBuilder("[");
+        if (!"never".equals(agent.trust().get(o))) {
+          for (Session x : sessions.values()) {
+            if (!o.equals(x.site) || !x.attachable()) continue;
+            if (b.length() > 1) b.append(',');
+            b.append(x.detachedJson());
+          }
+        }
+        Http.json(out, 200, b.append(']').toString());
+      }
       case "DELETE /beam/saved" -> deleteSaved(o, null, out);
       case "POST /beam/upload" -> {
         Beam.Grant g = agent.take(r.param("upload"), Beam.Kind.UPLOAD, o);
@@ -3087,6 +3140,16 @@ public final class Serve {
         String why = Beam.protocolProblem(r.param("protocol"));
         if (why != null) {
           Http.text(out, 409, why);  // the grant stays for a page that asks again in one this agent speaks
+          return;
+        }
+        String at = r.param("attach");
+        if (at != null) {
+          Beam.Grant g = agent.take(r.param("token"), Beam.Kind.ATTACH, o);
+          if (g == null || !at.equals(g.extra())) {
+            Http.text(out, 403, "this session was not granted to this page (POST /beam/start with \"attach\")");
+            return;
+          }
+          attachSocket(r, s, in, out, sessions.get(at));
           return;
         }
         Beam.Grant g = agent.take(r.param("token"), Beam.Kind.SESSION, o);
@@ -3216,6 +3279,42 @@ public final class Serve {
     return d != null && d.width() > 0 && d.height() > 0 ? ",\"device\":\"" + d.width() + "x" + d.height() + "\"" : "";
   }
 
+  /**
+   * `POST /beam/start {"attach": ID, "protocol": P}`: a page of the site that started a detached session asks for it
+   * back. As for any start: a trusted site gets its grant, another's is for the Mac's owner to say (the app may show by
+   * now what was typed into the window with no page watching).
+   */
+  private void attachStart(Map<?, ?> body, String o, OutputStream out) throws IOException {
+    Object proto = body.get("protocol");
+    String why = Beam.protocolProblem(proto == null ? null : proto instanceof Number n ? Long.toString(n.longValue()) : String.valueOf(proto));
+    if (why != null) {
+      Http.text(out, 409, why);
+      return;
+    }
+    if (!(body.get("attach") instanceof String id) || !id.matches("[0-9a-f]{12}")) {
+      throw new IOException("\"attach\" takes a detached session's id (GET /beam/detached)");
+    }
+    Session x = sessions.get(id);
+    // Only the site it came from: another learns nothing, not even that it runs.
+    if (x == null || x.ending() || !o.equals(x.site)) {
+      Http.text(out, 404, "no detached session " + id + " from " + o + " on this Mac (GET /beam/detached lists them)");
+      return;
+    }
+    String not = x.notAttachable();
+    if (not == null && !agent.allowedAttach(o, x.app.name(), () -> !x.ending() && x.detached)) {
+      Http.text(out, 403, "this Mac's owner did not allow " + o + " to take the app back");
+      return;
+    }
+    // Again after the dialog, which may have waited minutes: the window closed, or another tab of the site took it.
+    if (not == null) not = x.notAttachable();
+    if (not != null) {
+      Http.text(out, 409, not);
+      return;
+    }
+    Http.json(out, 200, "{\"attach\":" + Http.q(id) + ",\"app\":" + Http.q(x.app.id()) + ",\"token\":"
+        + Http.q(agent.grant(Beam.Kind.ATTACH, o, x.app.id(), null, x.app.name(), List.of(), id)) + "}");
+  }
+
   private void beamStart(Http.Request r, String o, OutputStream out) throws IOException {
     long length = r.chunked() ? -1 : r.contentLength();
     byte[] raw = r.content().readNBytes((int) Math.min(BODY_MAX + 1, length < 0 ? Long.MAX_VALUE : length));
@@ -3230,6 +3329,10 @@ public final class Serve {
     boolean namesDevice = false;  // issue 519: a reopened save's start whose options name a --device
     try {
       if (!(Json.parse(new String(raw, StandardCharsets.UTF_8)) instanceof Map<?, ?> body)) throw new IOException("expected a JSON object");
+      if (body.get("attach") != null) {
+        attachStart(body, o, out);
+        return;
+      }
       ticket = body.get("ticket") instanceof String t && t.length() <= 300 ? t : null;
       from = body.get("url") instanceof String u && u.length() <= 2000 ? u : null;
       source = body.get("source") instanceof String u && u.length() <= 4000 ? u : null;

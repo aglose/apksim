@@ -15,12 +15,48 @@ public class ShadowSimProcess extends ShadowProcess {
   /**
    * Before the Application is made, at each launch and each test's setup: after a reset (a standby's, the last test's),
    * which puts them back to 0, and before the first permission is granted, as Robolectric keeps those by pid.
+   * The process has its name (Process.myProcessName, /proc) before any code of the app's runs: its Application's static
+   * initializer and constructor, and its AppComponentFactory. ShadowSimApplication.callAttach puts right a name only the installed package knows.
    */
-  static void starting() {
+  static void starting(org.robolectric.manifest.AndroidManifest manifest) {
     ShadowProcess.setPid((int) ProcessHandle.current().pid());
     long elapsed = SystemClock.elapsedRealtime();
     long uptime = SystemClock.uptimeMillis();
     Process.setStartTimes(elapsed, uptime, elapsed, uptime);
+    String pkg = manifest == null ? null : manifest.getPackageName();
+    if (pkg == null || pkg.isEmpty()) return;
+    String name = manifest.getProcessName();
+    if (name == null || name.isEmpty()) name = pkg;
+    if (name.startsWith(":")) name = pkg + name;
+    ShadowProcess.setProcessName(name);
+    DevicePaths.processStarts(name);
+  }
+
+  /**
+   * The calling thread's id: the kernel's, as Os.gettid and native code's gettid give it and /proc/self/task lists it
+   * ({@link DevicePaths#threadId}). Robolectric's is the number Java gave the thread, which nothing else knows.
+   */
+  @Implementation
+  protected static int myTid() {
+    int tid = DevicePaths.threadId();
+    return tid != 0 ? tid : (int) Thread.currentThread().threadId();
+  }
+
+  /** Robolectric keeps priorities by thread id, and asks its own myTid for the calling thread's. */
+  @Implementation
+  protected static void setThreadPriority(int priority) {
+    setThreadPriority(myTid(), priority);
+  }
+
+  /** One outside -20 to 19 is the nearest there is, as the kernel takes it (THREAD_PRIORITY_LOWEST + LESS_FAVORABLE is 20): Robolectric's throws. */
+  @Implementation
+  protected static void setThreadPriority(int tid, int priority) {
+    ShadowProcess.setThreadPriority(tid == 0 ? myTid() : tid, Math.max(-20, Math.min(19, priority)));
+  }
+
+  @Implementation
+  protected static int getThreadPriority(int tid) {
+    return ShadowProcess.getThreadPriority(tid == 0 ? myTid() : tid);
   }
 
   /**

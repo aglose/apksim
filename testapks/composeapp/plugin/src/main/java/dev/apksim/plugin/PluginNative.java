@@ -20,9 +20,26 @@ public final class PluginNative {
   /** Bound by its exported name; 40 of it comes from the library that library needs. */
   public static native int answer();
 
+  /** Exported by the plugin library's DT_NEEDED dependency, never passed to System.loadLibrary itself. */
+  public static native int depAnswer();
+
   /** How many times JNI_OnLoad ran in this copy of the library. */
   public static native int loads();
 
   /** Registered by JNI_OnLoad, which finds this class by name. */
   public static native int registered(int n);
+
+  /** FindClass of {@link Tone}, a class only this loader has. */
+  public static native Class<?> findTone();
+
+  /** What a test has JNI_OnLoad call. */
+  public static Runnable whileLoading;
+
+  /** Called by JNI_OnLoad between two FindClass. */
+  static void loading() {
+    if (whileLoading != null) whileLoading.run();
+  }
+
+  /** Calls dlopen(path, RTLD_NOW | (noload ? RTLD_NOLOAD : 0)) from the plugin's native code, returning the handle. */
+  public static native long dlopenPath(String path, boolean noload);
 }

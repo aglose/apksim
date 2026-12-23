@@ -2,6 +2,7 @@
   "anchor": "v0.90.0",
   "runs": 8,
   "alpha": 0.05,
+  "accept": [{"from": 3, "p": 0.05}],
   "metrics": {
     "idle footprint": {"mode": "memory", "mark": "idle footprint", "unit": "MB", "max_larger": 0.05, "slack_mb": 2},
     "with standby": {"mode": "memory", "mark": "with standby", "unit": "MB", "max_larger": 0.05, "slack_mb": 2},

@@ -10,7 +10,7 @@ Status: built and checked on the test app (2026-11-05), on the Mac and in the Li
 ## Shape
 
 ```bash
-scripts/snapshot.py SPEC.json [--apk APK] [--update] [-j N] [--out DIR] [--screens a,b] [--goldens DIR] [-- APKSIM_OPTION...]
+scripts/snapshot.py SPEC.json [--apk APK] [--update] [--raw] [-j N] [--out DIR] [--screens a,b] [--goldens DIR] [-- APKSIM_OPTION...]
 ```
 
 - `SPEC.json` names the screens, the matrix and the golden folder (below). `--apk` overrides the spec's `apk`.
@@ -20,6 +20,8 @@ scripts/snapshot.py SPEC.json [--apk APK] [--update] [-j N] [--out DIR] [--scree
 - `--update`: captures are written as the new goldens (the report still shows what changed against the old ones);
   exit 1 only if a capture itself failed (a screen that never settled, a step that errored). A golden is rewritten
   whenever its bytes differ, also when the difference is within the tolerance.
+- `--raw`: capture with `shot --raw` instead of `shot` (keeps the full rectangular frame on round watches instead of
+  clipping corners to transparent). Can also be set per spec or per screen with `"raw": true`.
 - `-j N`: N headless instances at once, 1 or more (default: half the CPU count, at most 4, at most the number of
   combinations). Instances write captures and difference maps to a temporary folder, moved into OUT by the script:
   the control protocol splits on whitespace, and on the Mac the launcher's sandbox lets the app write under the home
@@ -70,7 +72,7 @@ scripts/snapshot.py SPEC.json [--apk APK] [--update] [-j N] [--out DIR] [--scree
 - `clock`, `timezone`: the wall clock and zone the app sees (below).
 - Goldens are `GOLDENS/<screen>/<device>-<appearance>-<locale>-<fontscale>.png`, e.g.
   `home/tablet-dark-de-DE-1.3.png` (`-1.png` for 1.0). PNG of the app's pixels only (`shot`: no status bar or gesture
-  handle), as the app's own encoder writes them, so an unchanged screen gives the same bytes and is compared without
+  handle; clipped to a circle on round watches unless `--raw` or `"raw": true` is set on the spec or screen), as the app's own encoder writes them, so an unchanged screen gives the same bytes and is compared without
   decoding.
 - The image has it on its `PATH`: `docker run --rm -v "$PWD:/work" --entrypoint snapshot.py ghcr.io/aglose/apksim:VERSION
   spec.json` (paths in the spec relative to it, under the mounted folder).

@@ -315,8 +315,9 @@ def selftest_baseline(stale_ok=False):
         got = so.answered(mac)
         want = {"__errno", "glGetString", "AndroidBitmap_lockPixels", "AAssetManager_open", "ALooper_pollOnce"}
         want |= {"epoll_wait", "__system_property_get", "getaddrinfo"} if mac else set()
-        miss = so.missing({"x.so": ([], ["glGetString", "glDrawArrays", "malloc"], [], set())}, got)
-        good = want <= got and miss == {"x.so": ["glDrawArrays"]}
+        # The Mac's native EGL has the GL names ANGLE has (native/nativegl.c).
+        miss = so.missing({"x.so": ([], ["glGetString", "glDrawArrays", "glStartTilingQCOM", "malloc"], [], set())}, got)
+        good = want <= got and miss == {"x.so": ["glStartTilingQCOM"] if mac else ["glDrawArrays", "glStartTilingQCOM"]}
         print("selftest loader names %-5s %d names: %s" % ("mac" if mac else "linux", len(got), "ok" if good else "WRONG %s %s" % (want - got, miss)))
         ok &= good
     return not ok

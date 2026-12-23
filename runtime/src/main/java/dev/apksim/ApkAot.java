@@ -135,7 +135,7 @@ public final class ApkAot {
     boolean ok = false;
     try {
       // Step 1: open APK DEX files & ClassCache hints. If no startup hints exist yet, run one sandboxed prewarm.
-      AppClasses classes = AppClasses.forHints(apk, pkg);
+      AppClasses classes = test == null ? AppClasses.forHints(apk, pkg) : AppClasses.forTestHints(apk, pkg);
       AppClasses tests = test == null ? null : AppClasses.forHints(test, classes, pkg + ".test");
       List<String> hints = test == null ? classes.startupHints() : usedBy(runs);
       if (hints.isEmpty()) {
@@ -149,7 +149,7 @@ public final class ApkAot {
           markFailed(failedPath, rtStat, rc);
           return;
         }
-        classes = AppClasses.forHints(apk, pkg);
+        classes = test == null ? AppClasses.forHints(apk, pkg) : AppClasses.forTestHints(apk, pkg);
         hints = classes.startupHints();
         if (hints.isEmpty()) {
           System.err.println("[apksim] apk-aot: no startup hints recorded for " + pkg);

@@ -3,14 +3,70 @@
     "commit": "",
     "pr": ""
   },
+  "permissions": {
+    "deny": [
+      "Read(/work/autofill/**)",
+      "Read(~/apksim/work/autofill/**)"
+    ]
+  },
   "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh",
+            "args": [
+              "-c",
+              "[ ! -f \"$0\" ] || exec python3 \"$0\"",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/guard-command.py"
+            ]
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__.*__(pull_request_merge|merge_pull_request)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh",
+            "args": [
+              "-c",
+              "[ ! -f \"$0\" ] || exec python3 \"$0\"",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/guard-command.py"
+            ]
+          }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "matcher": "Bash",
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/pr-created.py\""
+            "command": "sh",
+            "args": [
+              "-c",
+              "[ ! -f \"$0\" ] || exec python3 \"$0\"",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/pr-created.py"
+            ],
+            "if": "Bash(gh pr create*)"
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__.*__pull_request_create",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh",
+            "args": [
+              "-c",
+              "[ ! -f \"$0\" ] || exec python3 \"$0\"",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/pr-created.py"
+            ]
           }
         ]
       }

@@ -5,22 +5,38 @@ result data, `adb forward` to the server's local socket, requests that read the 
 then finish and uninstall. The server is the test app project's `uiserver` module.
 
   scripts/adb-check.py SERIAL UISERVER_APK [APP_APK]      (SERIAL: localhost:PORT, an instance started with --adb PORT)
+  scripts/adb-check.py --log FILE                         (then, that instance's log: what the injected events left there)
+  scripts/adb-check.py --update APP_APK UISERVER_APK [SERIAL]      (installs of another build, on SERIAL or instances of its own)
 
 Runs against the test app (phone device): it opens the Home tab, reads it with `uiautomator dump` (to /sdcard and to
-/dev/tty, full and --compressed), taps the FAB, then presses and holds it with `input swipe`; then `pm list features`
+/dev/tty, full and --compressed), taps the FAB, then presses and holds it with `input swipe`; then types into
+`apksim://edittext` with injected keys; then `pm list features`
 and `svc bluetooth disable|enable` on the app's apksim://bluetooth screen; then opens dialogs from `apksim://dialogs` and
-checks which windows UiAutomation, `uiautomator dump --windows` and `nodes` report. With APP_APK (the APK the instance
+checks which windows UiAutomation, `uiautomator dump --windows` and `nodes` report; and opens its `apksim-qa://` links with
+`open`, `restart` and `am start` (deep_links). With APP_APK (the APK the instance
 runs), `adb install -g` of it grants its runtime permissions, pushed or in an install session, and a plain install does not. Exits non-zero with the reason on the
 first failure. adb comes from PATH, or $ADB.
+
+--update: `adb install -r` of another build of the running app (the same content and key, another file) puts that build in
+place (issue 1143): Success once it is loaded, on the same connection, with the app's data and permissions, the
+instrumentation installed beside it, MY_PACKAGE_REPLACED, a following logcat and an open shell that go on, and `am start` as
+Expo and Android Studio send it. Without SERIAL: that on a cold launch, one from a standby (on a Mac) and one with `--adb
+emulator`, then on an unsigned build what a device refuses (a downgrade without -d, another signature, -R), the app's own
+restart after an update, the launched file left as it was, `--no-relaunch-on-exit`, a build that crashes as it starts
+(installed, and the instance ends) and, on a Mac, a restart that fails (the client hears why, and all goes on).
 """
+import atexit
 import os
 import re
+import shutil
 import socket
 import struct
 import subprocess
 import sys
 import tempfile
 import threading
+import zipfile
+import zlib
 import time
 import xml.etree.ElementTree as ET
 
@@ -41,8 +57,13 @@ def adb(serial, *args, check=True):
     return out
 
 
+LOG = None  # an instance's own (--update)
+
+
 def fail(why):
     print(f"adb check FAILED: {why}", file=sys.stderr)
+    if LOG:
+        print("the instance's log ends:\n" + "".join(open(LOG).readlines()[-25:]), file=sys.stderr)
     sys.exit(1)
 
 
@@ -58,6 +79,39 @@ def request(port, line):
                 lines.append(l.rstrip("\n"))
             return lines
         return f.readline().strip()
+
+
+def over_descriptor(port):
+    """The server goes on over the client's file descriptor: Os.recvfrom says EAGAIN and Os.poll times out while nothing
+    has come, then a line is read and answered with Os.recvfrom and Os.sendto, and closing it ends the connection."""
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as s:
+        s.sendall(b"descriptor\n")
+        f = s.makefile("r", encoding="utf-8")
+        if f.readline() != "ok\n":
+            fail("descriptor was not answered")
+        first = f.readline()
+        if first != "EAGAIN 0\n":
+            fail(f"an empty local socket's descriptor said {first!r}, not EAGAIN from recvfrom and 0 from poll")
+        text = "abc " * 5000  # more than one read
+        s.sendall((text + "\n").encode())
+        back = f.readline()
+        if back != text.upper() + "\n":
+            fail(f"over the descriptor {len(back)} characters came back of {len(text) + 1}: {back[:40]!r}")
+        if f.readline() != "":
+            fail("the connection stayed open after the server closed it")
+
+
+def socket_pair(port):
+    """What else a server may do with a socket whose descriptor it asked for: close a stream of it, send much or be cut
+    off in it, wait with a timeout, close it in another thread, and use it in an interrupted one."""
+    wrong = []
+    for name in ("stream-close", "send-all", "send-part", "send-dontwait", "close-while-sending", "read-timeout",
+                 "close-while-reading", "interrupt"):
+        said = request(port, f"sockets {name}")
+        if said != "ok":
+            wrong.append(f"{name}: {said}")
+    if wrong:
+        fail("a local socket with a descriptor: " + "; ".join(wrong))
 
 
 def screenrecord(serial):
@@ -415,6 +469,50 @@ def activity_flags(serial):
     expect(["MainActivity=resumed"], "a clear-task start left the task's earlier activities")
 
 
+def deep_links(serial):
+    """VIEW links by what their filter takes (issues 1046 and 1058): `open`, `restart`, `am start -d`, and that with
+    `-p PACKAGE` agree on a filter with DEFAULT alone and one with BROWSABLE too, and all refuse an unmatched host. A
+    browser's intent (`-c BROWSABLE`) still needs the BROWSABLE filter. Ends with MainActivity alone, as it began."""
+    view = "am start -W -a android.intent.action.VIEW"
+    alias, second = f"{APP}.QaLinks", f"{APP}.SecondActivity"
+
+    def alone():
+        adb(serial, "shell", "am", "start", "-W", "-n", f"{APP}/.MainActivity", "--activity-new-task", "--activity-clear-task")
+        stack = adb(serial, "shell", "apksim", "stack").strip()
+        if stack != f"{APP}.MainActivity=resumed":
+            fail(f"deep links: the stack before a link: {stack[:300]!r}")
+
+    ways = {
+        "open": (lambda u: f"apksim open {u}", f"opening in {alias}"),
+        "restart": (lambda u: f"apksim restart {u}", f"ok, {second}"),
+        "am start": (lambda u: f"{view} -d {u}", f"Activity: {alias}\n"),
+        "am start -p": (lambda u: f"{view} -d {u} -p {APP}", f"Activity: {APP}/{alias}\n"),
+        "am start -c BROWSABLE": (lambda u: f"{view} -c android.intent.category.BROWSABLE -d {u} -p {APP}", f"Activity: {APP}/{alias}\n"),
+        "am start -p another package": (lambda u: f"{view} -d {u} -p com.example.other", None),
+    }
+    plain = {"open", "restart", "am start", "am start -p"}
+    # The host, and the ways that reach it.
+    for link, reached in (("home", plain), ("item/123", plain), ("late", plain), ("web", plain | {"am start -c BROWSABLE"}),
+                          ("nope", set()), ("nodefault", set())):
+        for way, (command, opened) in ways.items():
+            if link == "nodefault" and way == "am start -p":
+                continue  # (its resolution does not ask for DEFAULT, as a device's does: not what this checks)
+            alone()
+            out = adb(serial, "shell", command(f"apksim-qa://{link}"), check=False)
+            stack = adb(serial, "shell", "apksim", "stack").strip()
+            # `open` answers "opening in ...": the start is posted, and a busy machine may run it after the next command.
+            deadline = time.monotonic() + 5
+            while way == "open" and way in reached and not stack.startswith(f"{second}=resumed") and time.monotonic() < deadline:
+                time.sleep(0.05)
+                stack = adb(serial, "shell", "apksim", "stack").strip()
+            if way in reached:
+                if opened not in out or not stack.startswith(f"{second}=resumed"):
+                    fail(f"{way} of apksim-qa://{link} did not open it: {out[:300]!r}, stack {stack[:200]!r}")
+            elif not re.search("no activity in |unable to resolve", out) or stack != f"{APP}.MainActivity=resumed":
+                fail(f"{way} of apksim-qa://{link}, which no filter takes, was not refused: {out[:300]!r}, stack {stack[:200]!r}")
+    alone()
+
+
 def dumpsys(serial):
     """`dumpsys activity activities|top`, `window windows`, `package`, `alarm`, `jobscheduler` and `notification`, in the
     formats tools grep: ActivityRecord and Window lines, Package [..] with versionName, Alarm and JOB and
@@ -497,6 +595,53 @@ def wait_texts(port, want, seconds=10):
         time.sleep(0.3)
 
 
+def typed_keys(serial, port):
+    """Keys injected through UiAutomation reach a focused text field, by either overload of injectInputEvent, as Maestro
+    types (issue 1129): letters, digits, shift by either of its bits, symbols on the number pad, a digit there with Num Lock,
+    a letter with Caps Lock, then backspace."""
+    shift, shift_left, caps_lock, num_lock = 1, 0x40, 0x100000, 0x200000
+    keys = [(48, shift), (37, 0), (16, 0), (62, 0), (8, shift_left), (69, shift_left), (77, 0), (157, 0), (162, 0), (55, 0), (149, num_lock), (29, caps_lock)]
+    for overload in ("", " 3"):
+        adb(serial, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", "apksim://edittext")
+        wait_texts(port, ["Type here"])
+        for code, meta in keys:
+            if request(port, f"key {code} {meta}{overload}") != "true":
+                fail(f"injecting key {code} was not answered true")
+        wait_texts(port, ["Ti9 !_@+(,5A"])
+        for _ in range(5):
+            request(port, f"key 67 0{overload}")
+        wait_texts(port, ["Ti9 !_@"])
+        if request(port, f"key 9999 0{overload}") != "false":
+            fail("injecting a key code that does not exist was not refused")
+        adb(serial, "shell", "input", "keyevent", "BACK")
+        time.sleep(1)
+
+
+def undelivered(port):
+    """Motion events that are not one finger's touch are answered false (log_check: each for its own reason)."""
+    for action, fingers in ((7, 1), (8, 1), (11, 1), (5, 2)):  # hover, scroll, a mouse button, and last a second finger
+        if request(port, f"motion {action} {fingers}") != "false":
+            fail(f"injecting motion action {action} with {fingers} finger(s) was not refused")
+
+
+def log_check(path):
+    """typed_keys and undelivered in the instance's log. What was typed is not to be read there, a key at a time or by its
+    modifiers (a password comes the same way), other keys are; and hover does not take the place of a dropped finger."""
+    text = open(path, encoding="utf-8", errors="replace").read()
+    keys = re.findall(r"^\[apksim\] control [\d:]+ (key .*)$", text, re.M)
+    if keys.count("key (1 characters)") < 24:
+        fail(f"--log {path}: the injected keys' lines are not there (typed_keys sends 24): {sorted(set(keys))}")
+    if "key DEL" not in keys:
+        fail(f"--log {path}: a key that types nothing (DEL) is not shown by its name: {sorted(set(keys))}")
+    told = [k for k in keys if re.match(r"key (\w|SPACE|MINUS|AT|NUMPAD_\w+|COMMA)\b(?!.*(ctrl|meta))", k)]
+    if told:
+        fail(f"--log {path}: typed keys can be read: {told}")
+    for why in ("a second finger", "hover", "scroll", "a mouse button"):
+        if len(re.findall(rf"injectInputEvent: not delivered \({why}", text)) != 1:
+            fail(f"--log {path}: not told once as not delivered: {why}")
+    print("adb check, the log: injected keys by their length, and why each undelivered event was dropped")
+
+
 def bluetooth(serial, port):
     """`pm list features` lists the device's (Bluetooth among them), and `svc bluetooth` switches the adapter, which
     the test app's apksim://bluetooth screen shows with the ACTION_STATE_CHANGED broadcasts it received."""
@@ -516,6 +661,7 @@ def bluetooth(serial, port):
     time.sleep(1)
     # The app turns it off itself (BluetoothAdapter.disable): the same broadcasts, and a device switch (the features
     # applied again) leaves it off; `bluetooth toggle` reads the adapter, so it turns it on.
+    adb(serial, "shell", "pm", "grant", APP, "android.permission.BLUETOOTH_CONNECT")  # disable() asks for it
     adb(serial, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", "apksim://bluetooth?disable=1")
     wait_texts(port, ["bluetooth: off, scanner yes", "broadcasts: TURNING_OFF OFF"])
     for d in ("tablet", "phone"):
@@ -553,8 +699,9 @@ def granting_install(serial, apk):
         "pm install -g": lambda: adb(serial, "shell", "pm", "install", "-r", "-g", remote),
     }
     for how, run in sent.items():
-        if "Success" not in run():
-            fail(f"{how} of the running app")
+        out = run()
+        if "Success" not in out:
+            fail(f"{how} of the running app: {out.strip()}")
         got = granted() - before
         if not (want <= got if "-g" in how else not got) or "android.permission.WRITE_SECURE_SETTINGS" in got:
             fail(f"{how} granted {sorted(got)}")
@@ -576,7 +723,358 @@ def granting_install(serial, apk):
     adb(serial, "shell", "rm", remote, check=False)
 
 
+def end_record(data):
+    """(offset, central directory's offset) of an APK's end record."""
+    at = data.rindex(b"PK\5\6")
+    return at, struct.unpack_from("<I", data, at + 16)[0]
+
+
+def rebuilt(apk, out, tag):
+    """APK with TAG in its signing block: another file with the same content, which its v2/v3 signature still covers."""
+    data = open(apk, "rb").read()
+    end, cd = end_record(data)
+    if data[cd - 16:cd] != b"APK Sig Block 42":
+        fail(f"{apk} has no v2 signature")
+    size = struct.unpack_from("<Q", data, cd - 24)[0]
+    pair = struct.pack("<QI", 4 + len(tag), 0x41504B53) + tag
+    block = struct.pack("<Q", size + len(pair)) + pair + data[cd - size:cd - 24]
+    block += struct.pack("<Q", size + len(pair)) + b"APK Sig Block 42"
+    tail = bytearray(data[cd:])
+    struct.pack_into("<I", tail, end - cd + 16, cd + len(pair))
+    with open(out, "wb") as f:
+        f.write(data[:cd - size - 8] + block + tail)
+    return out
+
+
+def other_certificate(apk, out):
+    """APK with another name in its signing certificate: the same length and the same entries."""
+    data = open(apk, "rb").read()
+    _, cd = end_record(data)
+    block = cd - struct.unpack_from("<Q", data, cd - 24)[0]
+    changed = data[block:cd].replace(b"Android Debug", b"Android Other")
+    if changed == data[block:cd]:
+        fail(f"{apk} is not signed with a debug key")
+    with open(out, "wb") as f:
+        f.write(data[:block] + changed + data[cd:])
+    return out
+
+
+def unsigned(apk, out, version, crashes=False):
+    """APK without its signature, with VERSION as its versionCode: a new manifest after the last entry. One that CRASHES
+    names an Application class it does not have."""
+    data = open(apk, "rb").read()
+    end, cd = end_record(data)
+    entries = bytearray(data[cd:end])
+    if data[cd - 16:cd] == b"APK Sig Block 42":
+        cd -= struct.unpack_from("<Q", data, cd - 24)[0] + 8
+    with zipfile.ZipFile(apk) as z:
+        xml = bytearray(z.read("AndroidManifest.xml"))
+    at, ids, done = 8, [], False
+    while not done:
+        kind, _, size = struct.unpack_from("<HHI", xml, at)
+        if kind == 0x0180:
+            ids = struct.unpack_from(f"<{(size - 8) // 4}I", xml, at + 8)
+        elif kind == 0x0102:  # the manifest element: its versionCode's value
+            start, step, count = struct.unpack_from("<HHH", xml, at + 24)
+            for a in range(at + 16 + start, at + 16 + start + step * count, step):
+                name = struct.unpack_from("<I", xml, a + 4)[0]
+                if name < len(ids) and ids[name] == 0x0101021B:
+                    struct.pack_into("<I", xml, a + 16, version)
+                    done = True
+            if not done:
+                fail(f"{apk}'s manifest has no versionCode")
+        at += size
+    before = bytes(xml)
+    if crashes:
+        for coding in ("utf-8", "utf-16-le"):
+            xml = xml.replace(f"{APP}.ComposeApp".encode(coding), f"{APP}.ComposeApq".encode(coding))
+        if xml == before:
+            fail(f"{apk}'s manifest names no {APP}.ComposeApp")
+    name = b"AndroidManifest.xml"
+    p = 0
+    while entries[p + 46:p + 46 + struct.unpack_from("<H", entries, p + 28)[0]] != name:
+        p += 46 + sum(struct.unpack_from("<HHH", entries, p + 28))
+    crc = zlib.crc32(xml)
+    struct.pack_into("<H", entries, p + 10, 0)
+    struct.pack_into("<III", entries, p + 16, crc, len(xml), len(xml))
+    struct.pack_into("<I", entries, p + 42, cd)
+    local = struct.pack("<IHHHHHIIIHH", 0x04034B50, 20, 0, 0, 0, 0x21, crc, len(xml), len(xml), len(name), 0) + name + xml
+    tail = bytearray(data[end:])
+    struct.pack_into("<I", tail, 16, cd + len(local))
+    with open(out, "wb") as f:
+        f.write(data[:cd] + local + entries + tail)
+    return out
+
+
+def streamed(serial, apk):
+    """The install as Android Studio and Gradle stream it: the APK, then pm's answer, on one connection to the adb server."""
+    with socket.create_connection(("127.0.0.1", int(os.environ.get("ANDROID_ADB_SERVER_PORT", 5037))), timeout=120) as s:
+        for service in (f"host:transport:{serial}", f"exec:cmd package install -r -t -S {os.path.getsize(apk)}"):
+            s.sendall(f"{len(service):04x}{service}".encode())
+            if (answer := s.recv(4, socket.MSG_WAITALL)) != b"OKAY":
+                fail(f"{service}: {answer!r}")
+        with open(apk, "rb") as f:
+            s.sendfile(f)
+        return s.makefile("rb").read().decode()
+
+
+def update(serial, apk, uiserver):
+    """`adb install` of another build of the running app, each way tools send it (issue 1143)."""
+    def path():
+        return adb(serial, "shell", "pm", "path", APP).strip()
+
+    def started(why, *args):
+        adb(serial, "shell", "am", "start", *args)
+        top = adb(serial, "shell", "apksim", "activity")
+        if "MainActivity" not in top:
+            fail(f"am start as {why} sends it, after the update: {top.strip()}")
+
+    def camera():
+        return re.search(rf"{re.escape(CAMERA)}: granted=(\w+)", adb(serial, "shell", "dumpsys", "package", APP))[1] == "true"
+
+    kept = f"/data/data/{APP}/files/adb-check-update"
+    adb(serial, "shell", f"echo kept > {kept}")
+    adb(serial, "shell", "pm", "grant", APP, CAMERA)
+    adb(serial, "install", "-r", uiserver)
+
+    def follow(*args):
+        p = subprocess.Popen([ADB, "-s", serial, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        lines = []
+        threading.Thread(target=lambda: lines.extend(iter(p.stdout.readline, "")), daemon=True).start()
+        return p, lines
+
+    def heard(what, lines, text, count=1):
+        deadline = time.time() + 10
+        while sum(text in l for l in lines) < count:
+            if time.time() > deadline:
+                fail(f"{what} from before the updates did not go on: {lines[-5:]}")
+            time.sleep(0.1)
+
+    log, lines = follow("logcat", "-T", "1", "-v", "tag")
+    file = "/data/local/tmp/adb-check.log"
+    to_file, _ = follow("shell", f"logcat -v tag > {file}")
+    shell, answers = follow("shell")
+    print(file=to_file.stdin, flush=True)  # which logcat never reads, so the first instance to end owes an OKAY for it
+    adb(serial, "shell", "log", "-t", "adbcheck", "before the updates")
+    print("cd /sdcard\necho before", file=shell.stdin, flush=True)
+    heard("a shell", answers, "before")
+    heard("logcat", lines, "before the updates")
+    seen = {path()}
+
+    def first_installed():
+        return re.search(r"firstInstallTime=(.*)", adb(serial, "shell", "dumpsys", "package", APP))[1].strip()
+
+    since = first_installed()
+
+    def installed(how, out):
+        now = path()
+        if "Success" not in out or "Failure" in out or now in seen:
+            fail(f"{how} of another build: {out.strip()}; pm path {now}")
+        seen.add(now)
+        if adb(serial, "shell", "cat", kept).strip() != "kept" or not camera():
+            fail(f"{how} lost the app's data or its camera permission")
+        if first_installed() != since:
+            fail(f"{how} changed firstInstallTime from {since} to {first_installed()}")
+        if PKG not in adb(serial, "shell", "pm", "list", "instrumentation"):
+            fail(f"{how} lost the instrumentation installed beside the app")
+        heard("logcat", lines, "got android.intent.action.MY_PACKAGE_REPLACED", len(seen) - 1)
+
+    with tempfile.TemporaryDirectory() as d:
+        new = rebuilt(apk, os.path.join(d, "new.apk"), b"1")
+        installed("adb install -r", adb(serial, "install", "-r", new))
+        started("Expo", "-f", "0x20000000", "-n", f"{APP}/.MainActivity")
+        started("Android Studio", "-n", f"{APP}/{APP}.MainActivity", "-a", "android.intent.action.MAIN", "-c",
+                "android.intent.category.LAUNCHER", "--splashscreen-show-icon")
+        now = path()
+        if "Success" not in adb(serial, "install", "-r", new) or path() != now:
+            fail("the build that runs, installed again, did not stay")
+        # As adb streams it (`cmd package install -S`), and a command line that goes on after it.
+        new = rebuilt(apk, os.path.join(d, "new2.apk"), b"22")
+        installed("a streamed install", streamed(serial, new))
+        new = rebuilt(apk, os.path.join(d, "new3.apk"), b"333")
+        adb(serial, "push", new, "/data/local/tmp/new.apk")
+        adb(serial, "shell", "pm", "revoke", APP, CAMERA)
+        sid = re.search(r"\[(\d+)\]", adb(serial, "shell", "cmd", "package", "install-create", "-r", "-g"))[1]
+        adb(serial, "shell", "pm", "install-write", sid, "base", "/data/local/tmp/new.apk")
+        out = adb(serial, "shell", f"pm install-commit {sid} && ls /data/local/tmp && echo went on")
+        installed("a session made with -g", out)
+        if "new.apk" not in out or "went on" not in out:
+            fail(f"the command line did not go on after the install: {out.strip()}")
+        adb(serial, "shell", "rm", "/data/local/tmp/new.apk")
+        now = path()
+        out = adb(serial, "install", "-r", unsigned(apk, os.path.join(d, "unsigned.apk"), 1), check=False)
+        if "INSTALL_PARSE_FAILED_NO_CERTIFICATES" not in out or path() != now:
+            fail(f"an unsigned build over a signed one: {out.strip()}")
+    adb(serial, "shell", "log", "-t", "adbcheck", "after the updates")
+    heard("logcat", lines, "after the updates")
+    print("pwd", file=shell.stdin, flush=True)
+    heard("a shell", answers, "/sdcard")
+    logged = []
+    deadline = time.time() + 10
+    while not any("after the updates" in l for l in logged) and time.time() < deadline:
+        logged = adb(serial, "shell", "cat", file).splitlines()
+    for text in ("before the updates", "after the updates"):
+        if not any(text in l for l in logged):
+            fail(f"the file a logcat writes to has nothing from {text}: {logged[-5:]}")
+    for p in (log, to_file, shell):
+        p.kill()
+        p.wait()
+    adb(serial, "shell", "rm", kept, file)
+    adb(serial, "uninstall", PKG)
+
+
+def own_instances(apk, uiserver):
+    """`--update`: the update on instances of its own, then what a device refuses."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    def free_port():
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            return s.getsockname()[1]
+
+    def launch(d, target, *options, standby=False, env=(), tries=5):
+        """(process, control port, serial) of an instance that is up: cold, or from a standby."""
+        global LOG
+        control = free_port()
+        log = LOG = os.path.join(d, "log")
+        with open(log, "w") as f:
+            p = subprocess.Popen([os.path.join(root, "apksim"), "--headless", "--fresh", "--control", str(control), *options, target],
+                                 stdout=f, stderr=f, env=dict(os.environ, **({"APKSIM_STANDBY": "0"} if not standby else {}), **dict(env)))
+        atexit.register(lambda: p.poll() is None and p.terminate())  # a check that failed leaves none
+        deadline = time.time() + 60
+        while "first-frame" not in (text := open(log).read()):
+            if p.poll() is not None or time.time() > deadline:
+                fail(f"{' '.join(options)} did not start: {text[-2000:]}")
+            time.sleep(0.1)
+        warm = "] handoff" in text
+        m = re.search(r"adb device on localhost:(\d+)(?: \((emulator-\d+))?", text)
+        serial = m[2] or f"localhost:{m[1]}"
+        if not m[2]:
+            subprocess.run([ADB, "connect", serial], capture_output=True, timeout=30)
+        adb(serial, "wait-for-device")
+        if standby and not warm:  # one is ready some seconds after a launch's first frame
+            if tries == 0:
+                fail(f"no standby took the launch: {text[-2000:]}")
+            time.sleep(4)
+            quit(p, control, serial)
+            time.sleep(3)
+            return launch(d, target, *options, standby=True, tries=tries - 1)
+        return p, control, serial
+
+    def quit(p, control, serial):
+        subprocess.run([sys.executable, os.path.join(root, "scripts", "drive.py"), str(control), "quit"], capture_output=True, timeout=30)
+        if p.wait(timeout=30) != 0:
+            fail(f"the updated instance ended with {p.returncode}")
+        subprocess.run([ADB, "disconnect", serial], capture_output=True, timeout=30)
+
+    with tempfile.TemporaryDirectory() as d:
+        for what, options, standby in (("a cold launch", ("--adb", "auto"), False),
+                                       ("a launch from a standby", ("--adb", "auto"), True),
+                                       ("--adb emulator", ("--adb", "emulator"), False)):
+            if standby and sys.platform != "darwin":
+                continue
+            seed = "adb-check-seed"
+            p, control, serial = launch(d, apk, *options, "--data-file", f"files/{seed}=text:launch", standby=standby)
+            if what == "a cold launch":
+                out = adb(serial, "install", "-r", other_certificate(apk, os.path.join(d, "other.apk")), check=False)
+                if "Success" in out or "Failure" not in out:
+                    fail(f"the same build with another certificate: {out.strip()}")
+            adb(serial, "shell", f"echo the app wrote this > /data/data/{APP}/files/{seed}")
+            update(serial, apk, uiserver)
+            if "the app" not in adb(serial, "shell", "cat", f"/data/data/{APP}/files/{seed}"):
+                fail("an update wrote --data-file again")
+            quit(p, control, serial)
+            print(f"ok   {what}: updated four ways")
+        five = unsigned(apk, os.path.join(d, "five.apk"), 5)
+        before = open(five, "rb").read()
+        p, control, serial = launch(d, five, "--adb", "auto")
+
+        def refused(why, how, *args):
+            now = adb(serial, "shell", "pm", "path", APP)
+            out = adb(serial, "install", *args, check=False)
+            if why not in out or adb(serial, "shell", "pm", "path", APP) != now:
+                fail(f"{how}: {out.strip()}")
+
+        def version(want, how, *args):
+            out = adb(serial, "install", *args, check=False)
+            got = re.search(r"versionCode=(\d+)", adb(serial, "shell", "dumpsys", "package", APP))[1]
+            if "Success" not in out or got != want:
+                fail(f"{how}: {out.strip()}, version {got}")
+
+        six = unsigned(apk, os.path.join(d, "six.apk"), 6)
+        four = unsigned(apk, os.path.join(d, "four.apk"), 4)
+        refused("INSTALL_FAILED_UPDATE_INCOMPATIBLE", "a build signed with another key", "-r", apk)
+        refused("INSTALL_FAILED_VERSION_DOWNGRADE", "a downgrade", "-r", four)
+        refused("INSTALL_FAILED_ALREADY_EXISTS", "-R", "-R", six)
+        version("6", "a newer version", "-r", six)
+        version("4", "a downgrade with -d", "-r", "-d", four)
+        # The app restarts its own process: the build adb installed is the one that comes back, at the same port.
+        now, up = adb(serial, "shell", "pm", "path", APP), adb(serial, "shell", "apksim", "stats")
+        folder = os.path.dirname(now.strip().removeprefix("package:"))
+        os.utime(folder, (1, 1))
+        adb(serial, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", "'apksim://exit?kind=restart'", check=False)
+        deadline = time.time() + 30
+        while adb(serial, "shell", "pm", "path", APP, check=False) != now or "launching it again" not in open(os.path.join(d, "log")).read():
+            if time.time() > deadline:
+                fail(f"the updated app did not come back from restarting itself (was {up.strip()})")
+            time.sleep(0.2)
+        if os.stat(folder).st_mtime < time.time() - 60:
+            fail("a cache sweep could take the build's folder while the app restarts itself")
+        if open(five, "rb").read() != before:
+            fail("the launched file changed")
+        quit(p, control, serial)
+        p, control, serial = launch(d, five, "--adb", "auto", "--no-relaunch-on-exit")
+        version("5", "the launched file, launched again and installed over itself", "-r", five)
+        refused("--no-relaunch-on-exit", "an update with --no-relaunch-on-exit", "-r", six)
+        quit(p, control, serial)
+        print("ok   an unsigned build: a newer one, a downgrade with -d, and what a device refuses")
+        # As on a device: installed, then its process dies as it starts. Here that is the device's end, as for any crash.
+        p, control, serial = launch(d, five, "--adb", "auto")
+        out = adb(serial, "install", "-r", unsigned(apk, os.path.join(d, "crashes.apk"), 7, crashes=True), check=False)
+        if "Success" not in out or p.wait(timeout=30) != 10:
+            fail(f"a build that crashes as it starts: {out.strip()}, exit {p.poll()}")
+        print("ok   a build that crashes as it starts is installed, and the instance ends with 10")
+        if sys.platform != "darwin":
+            return
+        # A restart that fails: a JDK that is gone meanwhile (a clone of it, which takes no space).
+        with open(os.path.join(root, "work", "jdk.path")) as f:
+            jdk = os.path.join(root, f.readline().strip())
+        own = os.path.join(d, "jdk")
+        subprocess.run(["/bin/cp", "-Rc", os.path.realpath(jdk), own], check=True)
+        java = os.path.join(own, "bin", "java")
+        p, control, serial = launch(d, five, "--adb", "auto", env={"APKSIM_JAVA": java})
+        shell = subprocess.Popen([ADB, "-s", serial, "shell"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        adb(serial, "push", six, "/data/local/tmp/six.apk")
+        os.rename(java, java + ".gone")
+        now = adb(serial, "shell", "pm", "path", APP)
+        out = adb(serial, "shell", "pm install -r /data/local/tmp/six.apk; ls /data/local/tmp; pm path " + APP, check=False)
+        if "could not restart" not in out or "six.apk\n" not in out or now.strip() not in out:
+            fail(f"an update whose restart fails: {out.strip()}")
+        out = adb(serial, "shell", "pm install -r /data/local/tmp/six.apk > /data/local/tmp/out; cat /data/local/tmp/out", check=False)
+        if not out.startswith("Failure") or "Success" in out:
+            fail(f"the same, into a file: {out!r}")
+        os.rename(java + ".gone", java)
+        version("6", "the same update, once it can restart", "-r", six)
+        out = shell.communicate("echo still here\nexit\n", timeout=30)[0]
+        if "\nstill here" not in out:
+            fail(f"a shell from before both: {out}")
+        quit(p, control, serial)
+        print("ok   an update whose restart fails: the client hears why, and the instance goes on")
+
+
 def main():
+    if sys.argv[1:2] == ["--log"] and len(sys.argv) == 3:
+        return log_check(sys.argv[2])
+    if len(sys.argv) in (4, 5) and sys.argv[1] == "--update":
+        if len(sys.argv) == 4:
+            own_instances(*sys.argv[2:])
+        else:
+            serial = sys.argv[4]
+            subprocess.run([ADB, "connect", serial], capture_output=True, timeout=30)
+            adb(serial, "wait-for-device")
+            update(serial, *sys.argv[2:4])
+        print("adb update check passed")
+        return
     if len(sys.argv) not in (3, 4):
         print(__doc__, file=sys.stderr)
         sys.exit(2)
@@ -587,6 +1085,7 @@ def main():
     screenrecord(serial)
     logcat_formats(serial)
     activity_flags(serial)
+    deep_links(serial)
 
     out = adb(serial, "install", "-t", "-g", apk)
     if "Success" not in out:
@@ -622,6 +1121,8 @@ def main():
 
     port = int(adb(serial, "forward", "tcp:0", f"localabstract:{SOCKET}").strip())
     try:
+        over_descriptor(port)
+        socket_pair(port)
         adb(serial, "shell", "input", "tap", "130", "1690")  # the Home tab
         time.sleep(1)
         texts = request(port, "texts")
@@ -655,6 +1156,8 @@ def main():
             time.sleep(0.1)
         else:
             fail(f"the hold had not lifted 5 s after input swipe returned (wanted {want!r}): {texts}")
+        typed_keys(serial, port)
+        undelivered(port)
         bluetooth(serial, port)
         dumpsys(serial)
         covered_windows(serial, port)
@@ -668,8 +1171,8 @@ def main():
         fail("adb uninstall failed")
     if len(sys.argv) == 4:
         granting_install(serial, sys.argv[3])
-    print("adb check passed: uiautomator dump, install, am instrument, am broadcast, forward to a local socket,"
-          " UiAutomation read and tap, input swipe hold, clear-task, no-history and clear-top starts, pm list features, svc bluetooth, dumpsys, windows covered by dialogs")
+    print("adb check passed: uiautomator dump, install, am instrument, am broadcast, forward to a local socket, its file descriptor,"
+          " UiAutomation read, tap and typed keys, input swipe hold, clear-task, no-history and clear-top starts, deep links, pm list features, svc bluetooth, dumpsys, windows covered by dialogs")
 
 
 if __name__ == "__main__":

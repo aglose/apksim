@@ -19,13 +19,14 @@ apksim is an open-source Android simulator (Apache 2.0). It runs unmodified APKs
 Install with Homebrew, then point apksim at your APK.
 
 ```bash
-brew tap aglose/apksim
-brew trust aglose/apksim
-brew install apksim
+brew install aglose/apksim/apksim
+```
+
+```bash
 apksim app-debug.apk
 ```
 
-On a Mac, click the **stack icon** in the menu bar and choose your app. New instances wait there without taking keyboard focus. Each row names the launcher and APK. Use `APKSIM_OWNER="checkout tests" apksim app-debug.apk` to label a run or `apksim --window front app-debug.apk` to open a standalone window immediately.
+On a Mac, click the **stack icon** in the menu bar to see running simulators. Only the simulator hosting the menu shows a live preview by default. Set `APKSIM_CANVAS_PREVIEW=1` on a launch to let it share its preview with the menu host. Choose **Show** to open a simulator or **Hide** (⌘W in its window) to put it back while it keeps running. New instances wait there without taking keyboard focus. Each row names the launcher and APK. Use `APKSIM_OWNER="checkout tests" apksim app-debug.apk` to label a run or `apksim --window front app-debug.apk` to open a standalone window immediately.
 
 To check an APK before launching it, run `apksim compat app-debug.apk` (requires Python 3). Add `--json` for per-library results and missing imports.
 
@@ -152,7 +153,7 @@ Read [system design](https://apksim.dev/latest/system-design/) and [how it was b
 
 Use a real device for release verification. Check the [compatibility guide](https://apksim.dev/latest/limitations/) before relying on device-specific behavior.
 
-- All apps run on Android 17. Play Services are absent, and apksim simulates the camera and sensors. Flutter software rendering is experimental on Apple Silicon. See [Flutter release APKs](#flutter-release-apks).
+- All apps run on Android 17. Play Services are absent, and apksim simulates the camera and sensors. Flutter release builds run on Apple Silicon with the Android SDK emulator's GLES library. For engines that still support software rendering, try `APKSIM_FLUTTER_SOFTWARE=1 ./apksim app-release.apk` without GLES. Both paths are experimental and Mac-only.
 - Each app has [one process](https://apksim.dev/latest/limitations/#one-process-per-app). Activities, services and receivers share statics and native libraries even when declared with `android:process`. Providers declared in a separate process are skipped.
 - Native libraries must match the host ABI. On Apple Silicon, use `arm64-v8a` and generally 16 KB page alignment.
 - Split APKs can run from a `.apks`, `.xapk` or `.apkm` archive or a folder of APKs. Isolated splits and on-demand delivery are unsupported.
@@ -176,21 +177,3 @@ See [building and contributing](https://apksim.dev/latest/building-and-contribut
 ## License
 
 Apache License 2.0 — see [LICENSE](LICENSE), [NOTICE](NOTICE) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Provided as is, with no warranty. Not affiliated with Google or Apple.
-
-### Flutter release APKs
-
-On Apple Silicon, build this checkout with `scripts/setup.sh --no-train`. For a trusted ARM64 Flutter release APK run
-
-```bash
-scripts/flutter-run.sh /path/to/app-release.apk --window front
-```
-
-The helper stages a temporary copy of the runtime and APK so a checkout under Desktop or Documents can keep the
-macOS sandbox. App data is temporary by default. Outside those folders you can also run
-`APKSIM_FLUTTER_SOFTWARE=1 ./apksim app-release.apk` to use the checkout's normal state directory.
-
-The smoke test covers the Flutter 3.50.2 counter, taps and rotation. This uses Flutter's
-deprecated Impeller opt-out. It requires an engine with the software backend and the supported FlutterJNI
-signature. Native EGL, Vulkan, debug/JIT, external textures and plugins requiring Android services are outside
-this experiment. The JVM and Dart VM share a process. An intermittent JVM crash occurred during development.
-See the [test procedure](docs/internals/native.md#experimental-flutter-software-rendering).

@@ -5,13 +5,27 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 
 ## Simulator features (Mac window)
 `--window canvas` (default) stays an accessory app with its window ordered out. The first instance hosts one
-NSStatusItem (stack icon and count) in `native/canvas.m`. Other instances join over a session-local CFMessagePort,
-with a random return port for show and hide. No control port, extra process, polling or surface copies. Losing
-a return port drops that row. Losing the menu's port makes the survivors register again, one hosting. If registration
-keeps failing, a window gets a menu of its own. An instance that finds the host busy retries without creating a competing menu.
-The service is local to the login session and unauthenticated. A label, APK title, PID and pending bit
-reach the host, never control ports, sheet contents or answers. Only choosing a row asks for activation. It restores the window's
-native menus and hides the other canvas windows. The close button puts it back, Cmd+Q quits. Attaching a sheet orders its hidden parent in.
+NSStatusItem (stack icon and count) and a transient NSPopover in `native/canvas.m`. Each CanvasRow is one
+button. Show brings that instance forward with its native menus and parks the others. Hide parks just that one,
+Hide All parks every window. A parked app keeps running. The window delegate and `applyWindowMode` report
+changes (including minimization, app hide and scripted changes), as does a title change on resize or rotation.
+Other instances join over a session-local CFMessagePort with a random return port. Losing a return port drops that
+row. Losing the menu's port makes the survivors register again, one hosting. If registration keeps failing, a window
+gets a menu of its own. An instance that finds the host busy retries without creating a competing menu.
+
+The v2 service has its own random name in a user-only file in the Darwin user temporary directory. The beam profile
+denies reading it. This keeps frames off the old public label service. It does not authenticate the host against
+other processes running as the same user. A process under the same account could pose as the host. By default (`local`)
+only the host samples its own display. A peer gaining the menu can then preview itself. Only
+`APKSIM_CANVAS_PREVIEW=1` on the sending instance allows it to advertise a remote preview and answer Sample.
+Neither a direct request nor opting in on the host can change another instance's policy. Shared frames do not
+require Screen Recording permission. Setting 0 leaves the frame callback nil, disabling even local previews. Older builds form a separate menu. A launch sends its owner, title,
+PID, visibility and pending bit. Only while open, a common-mode timer samples visible rows every 200 ms, asking
+for changes since the last commit seen. Each instance scales the current BGRA IOSurface directly with vImage
+to at most 248 × 304 pixels. No work on the frame path, control port, disk images, window capture, system overlays
+or sheets. Both sample and reply are one-way with zero send timeout. A dropped frame can retry next tick.
+Closing the popover invalidates the timer and drops the views and images. Only choosing Show requests activation.
+The close button or Window > Return to Canvas (Cmd+W) puts it back. Cmd+Q quits. Attaching a sheet orders its hidden parent in.
 `presentCanvasSheets` queues questions and file panels until the window is shown. The menu icon and
 the row flag the wait, including across host death, and a control reply clears it without a window. `--headless`, explicit standalone modes and `apksim os` stay separate.
 The launch label (`APKSIM_OWNER`, launch.md) is also the window subtitle. This identifies the caller at launch,
@@ -39,7 +53,12 @@ and biometric prompts show as sheets on the window; notifications as a banner (c
 Saves go to `work/screenshots` (the sandbox keeps the app out of ~/Desktop). Option-drag pinches around the screen
 centre, Option-Shift-drag pans with two fingers, trackpad pinch/rotate map to two fingers. The status bar (clock,
 Wi-Fi, battery, dark icons when the app asks for light bars) and gesture handle are drawn over the app as layers,
-each only while the device has it and the app has not hidden it (`wshot` shows them, `shot` does not). The Mac and app clipboards stay in sync both ways. http(s)/mailto links the
+each only while the device has it and the app has not hidden it (`wshot` shows them, `shot` does not). For a camera in the status bar,
+`DeviceControls` passes its horizontal bounds in device pixels. The window checks the clock's 16–56 point
+slot and the Wi-Fi/battery `W-60` to `W-16` point slot at the current zoom (`deviceScale`), shifting the clock
+8 points right or the right icons 8 points left of an overlapping camera (clamped clear of the clock). Streamed
+bars use the device density instead, with the same distances in dp.
+The Mac and app clipboards stay in sync both ways. http(s)/mailto links the
 app opens outside itself go to the Mac's browser/mail app. A browser sign-in comes back (issue 336,
 `DeviceControls.openOnHost`): a web link with a `redirect_uri`/`redirect_url` that one of the app's own VIEW/BROWSABLE
 filters takes (a custom scheme; an https App Link never: `ASWebAuthenticationSession` needs an Associated Domains entitlement for its host, so it goes the way below, issue 436) runs in `ASWebAuthenticationSession`
@@ -138,14 +157,18 @@ and finishes (urgent on a high-importance channel: a heads-up; progress with a b
 cannot be dismissed); each opens `apksim://composeapp/trips`. For the system shell's notification shade
 (`scripts/multiapp-check.sh`); the app needs POST_NOTIFICATIONS.
 `apksim://crossapp` opens `CrossAppActivity`: whether PackageManager shows the peer fixture (named in the test app's
-`<queries>`), and buttons that ask the peer for an answer with startActivityForResult, ask its activity that is not
-exported (answered cancelled), and open its launcher activity (docs/multi-app.md phase 3); below them the peer's
+`<queries>`), and buttons that ask the peer for an answer with startActivityForResult, ask with a unique token the
+peer echoes back, ask its activity that is not exported (answered cancelled), and open its launcher activity
+(docs/multi-app.md phase 3). The screen counts result callbacks, so a check can tell none, one and a duplicate apart; below them the peer's
 service (phase 4): bind and unbind it, call it through AIDL on a worker thread (a sum, a greeting, a one-way ping
 whose callback the peer calls back, the callback echoed back as itself, then 10,000 timed calls), bind its service
 that is not exported (refused), and lines for the connection's state and whether `linkToDeath` was told; below those
 its provider and broadcasts: "Use its provider" (getType on the main thread, then insert, update, query, delete, call
 `whoami` and a file on a worker thread; its provider that is not exported, refused) and "Ping the peer" (an explicit
-broadcast granting the test app's `SharedProvider` URI, answered by the peer's broadcast).
+broadcast granting the test app's `SharedProvider` URI, answered by the peer's broadcast). "Pick a sample" asks for a picture of a type that
+the test app's own `SamplePickerActivity` has (ACTION_PICK), as a button on the peer's main screen does.
+`apksim://labels` opens `LabelsActivity`: elements described by lines, named by a hint only, or by the same word in different ways, for `tap-text`
+(`ui-inspect-check.py`).
 `apksim://timer` opens `TimerActivity`: a 60 s CountDownTimer, SystemClock's drift from the wall clock, counts of
 onUserInteraction, touches and keys, a "Sleep worker" (SystemClock.sleep on a thread) and "Sleep on main" (an uptime
 deadline waited for with SystemClock.sleep); `scripts/timer-check.py
@@ -165,6 +188,10 @@ only the 6-arg `WorkSource` overload), enforcing the AOSP null checks and forwar
 `apksim://composeapp/trips?overlay=1` adds an empty, non-focusable overlay window after the activity's window (issue 123); `?overlay=full` adds a full-screen `FLAG_NOT_TOUCHABLE` one (issue 323: a window flagged so takes no touch or wheel, inside it or not, as InputDispatcher decides; `ci-smoke.sh` taps through it);
 `scripts/overlay-input-check.py PORT` types into the Trip note field under it over `--control` and expects "ab", so typing
 that reaches the wrong window fails it (`keyTarget` in `Host`: keys go to the topmost shown, sized, focusable window).
+It also opens a detail under a full overlay and checks that Back and the Back gesture close it.
+`apksim://frame-order` (`FrameOrderActivity`) shows whether a frame's drawing comes before the messages posted while the
+frame ran (issue 1079), for a Compose text set in one step and for a View, and that a view which asks for its next
+draw from `onDraw` is drawn once a frame; `?move=1` moves a view in a message posted by its frame, for the frame then shown, and `?move=layer` makes a Compose layer again there (`scripts/frame-order-check.sh PORT`, in `ci-smoke.sh`; host.md `Host.recordIfRunning`).
 `apksim://popup-trace` opens `PopupTraceActivity`: "Trace twice" begins one Trace async section twice, and dragging
 its slider leaves a non-focusable value Popup up, which a tap on "Tap me" outside it must not reach (`ci-smoke.sh`
 drives it; `PopupTouchTest` in a test run). The tap also gives the popup ACTION_OUTSIDE, so its `onDismissRequest` runs once ("outside: 1"). "Open menu" shows a framework PopupMenu, whose rows
@@ -178,6 +205,7 @@ View animations (issue 475): in running instances `SimRunner.realViewAnimations`
 `apksim://drawer` opens `DrawerActivity`: a `DrawerLayout` with three items that count clicks, settling through
 ViewDragHelper's Scroller (`DrawerSettleTest`, opt-in, see `--realtime-clock`).
 `apksim://inspect[?cells=N][&spin=1][&tick=1][&depth=N]` opens `InspectActivity`, the `ui` inspection's screen (docs/ui-inspection.md): an `AndroidView` inflating `inspect_header.xml`, which includes `inspect_included.xml` and the `<merge>` of `inspect_merged.xml` (XML provenance); a "Count N" text with the test tag `inspect_count` that recomposes on a tap (names, counts); a grid of N cells of four layout nodes each (250 by default: about 1,050 nodes); `spin=1` a box turned in a `graphicsLayer` every frame (frames without recomposition), `tick=1` a text that recomposes every frame, `depth=N` a text inside N nested boxes. `scripts/ui-inspect-check.py`.
+`apksim://own-nodes` opens `OwnNodesActivity`: a chart whose bars are nodes of its own accessibility provider, one with a negative id; `?bars=none` has none, `?bars=broken` throws as they are read, `?bars=late` comes after 1 s and has nodes only while accessibility is on, `?bars=renamed` renames a bar after a tap without a frame, `?bars=churn` makes an empty chart again every 200 ms, `?bars=mixed` has two charts of one class, one of them empty (`ui-inspect-check.py`).
 `apksim://interop` opens `InteropActivity`: a LazyColumn of `AndroidView` TextViews ("Row 0".."Row 19", "tapped: Row N" after a tap); `nodes` and `tap-text` reach them because `Nodes.walkView` also walks the child views of a view that has an accessibility provider, as the platform's tree does (issue 478; `ci-smoke.sh`).
 `apksim://injected` opens `InjectedActivity`, which has no no-argument constructor: the test app's `ComposeAppComponentFactory` (its manifest's `appComponentFactory`) makes it, and it reads "injected: from-factory (instances N, intent=...)". A resize (`size`) and `recreate` make a new one through the factory (issue 867; robolectric-overrides.md `ActivityController`; `ci-smoke.sh`, `ActivityConformanceTest`).
 `apksim://dialogs[?open=full|modal|nonmodal|compose]` opens `DialogsActivity`: a full-screen dialog, a small
@@ -191,6 +219,8 @@ implicit ACTION_SETTINGS with no package or result requested, Host shows a notic
 Back dismisses it. The simulator's language can be changed with `locale fr-FR` or at launch with `--locale fr-FR`.
 Unresolved Wi-Fi and package-scoped Settings requests still throw ActivityNotFoundException (issue 504). Test runs keep Robolectric's
 recorded starts, and starts for a result still receive RESULT_CANCELED. Checked by `ci-smoke.sh`.
+`apksim://documents` opens `DocumentsActivity`: "Pick a folder" (ACTION_OPEN_DOCUMENT_TREE) lists it with each file's length as read, and writes a note into it that java.io.File then finds; "Export report" (ACTION_CREATE_DOCUMENT) saves
+"trip report.txt". Each line counts its answers (control-commands.md; `ci-smoke.sh`, `slot-check.sh`).
 `apksim://slot` opens `SlotStateActivity`: the Settings.Global values `apksim_slot_check` and `apksim_slot_seed` and the
 file `/sdcard/apksim-slot-check.txt` as Application.onCreate saw them ("at app start") and now, the `apksim-seed` preference and `files/apksim-seed.txt` as it saw them ("own data at app start", `--data-file`), and "Write" to set the
 first and the file, plus typed values (Global putInt, Secure putLong, System putFloat; "typed:" reads them back with the
@@ -266,3 +296,10 @@ breaks in keys (a profile cannot add launcher options); `--location` builds `Loc
 constructor, before the first activity. A failure bundle's `repro.sh` and a warm launch's cold fallback replay the original
 command line without the default profile (`ORIG`), so replay with the same `device.json`. The serve page's device menu
 (`serve.html`, `compare.html`) and `scripts/mcp.py` do not list `wear` and `auto`; the `--device` option accepts them.
+
+### Startup display metrics
+
+For normal launches SimRunner supplies the device qualifiers before Application.attachBaseContext.
+Host reapplies the final configuration and resizes the window if fractional density rounding changed
+the frame size. Instrumentation keeps its own qualifiers. The TV leg of scripts/slot-check.sh reads
+the density cached during attach.

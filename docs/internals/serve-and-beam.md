@@ -29,8 +29,9 @@ PNG flagged 2 at offset 20 (a lossless 4:4:4 picture of the settled screen, crop
 sent with its header, so an odd-sized screen does not resize the page's canvas twice per settle; its own thread, nice
 10 on Linux, which ends once no subscriber asks and nothing is pending and is started again by the next `post`; a job
 that throws, an OutOfMemoryError in `Bitmap.createBitmap` say, loses that still only and is logged once; the previous
-one reused when the pixels and size are the same, dropped when an H.264 frame went out meanwhile or the subscriber is
-behind). Outside the chain everywhere: `Session.readFrames` queues it only when the tab asked (`tabStill`, set again by
+one reused when the pixels and size are the same, dropped when an H.264 frame went out meanwhile or the subscriber waits for a
+keyframe, and sent once what is queued has gone: dropped while the last refinement still waited for a busy machine to
+send it, no other came; with the sender held back 50 ms `share-check.py` failed so every time). Outside the chain everywhere: `Session.readFrames` queues it only when the tab asked (`tabStill`, set again by
 a rejoin's `still` param, under the session's lock once the hold's token matched) and nothing waits, else puts it aside
 (`asideStill`, queued by `acked` once nothing waits: a still dropped there leaves the screen at its H.264 version until
 the next change), a newer frame removes it, its ack skips the pacer and the ack round trips (`flying`'s third value;
@@ -558,7 +559,7 @@ out); 20 ms put silence inside the clip in 2 of 3 runs, 40 in none of 9. A write
 start the page's line again anyway (`JOIN_US`), and in the arm64 image (Colima) that is common: ExoPlayer writes every
 250 ms there, and of 116 gaps between its writes 42 came after the virtual output had played what it had, 17 of them by
 40-147 ms (an underrun of the track itself, which a PCM page hears as a resync too); each such stream ends padded, so `serve-audio-check.py`
-excuses silence at a break only when a parallel raw-PCM `audiowatch` on the same instance shows a matching track gap (> 3 ms, matched within 10 ms on start and 15 ms on end/duration, consumed 1-to-1; issue 947; the short underruns `OpusTap` joined since the stream's start are taken out first, `stream_lag`: they leave its last sound up to 30 ms earlier than the track's, which once failed the check on an 89 ms break), falling back to gaps over 30 ms only when the control port is unreachable. A format change ends the stream; a released track, or one silent for
+excuses silence at a break only when a parallel raw-PCM `audiowatch` on the same instance shows a matching track gap (> 3 ms, matched within 10 ms on start and 15 ms on end/duration, consumed 1-to-1; issue 947; the short underruns `OpusTap` joined since the stream's start are taken out first, `stream_lag`: they leave its last sound up to 30 ms earlier than the track's, which once failed the check on an 89 ms break; where late writes add up to over 30 ms `OpusTap` moves the times of the playing stream, and the lag is still counted from that stream's start, or the last of those writes counts twice), falling back to gaps over 30 ms only when the control port is unreachable. A format change ends the stream; a released track, or one silent for
 30 s, has its encoder closed, and the release is sent only once the track's writers have returned
 (`native_release` waits for them first), with a chunk still queued behind it dropped, so no encoder opens again for a
 released track. A stream whose encoding fails (`encode` < 0 throws) is closed and dropped (the track's next chunk opens
@@ -657,8 +658,30 @@ deadline and stops on the first error. The check counts taps across a timeout an
   session. Checked by `scripts/restart-check.py` (serve, and beam on a Mac) and in ci-smoke's serve leg. Not done: the
   session does not replay what the tab set over the socket (inspector rules, logcat, sysfs), a handoff asked for
   during a restart is refused (`h {"error"}`). A detached beam session (issue 334) gets `window front` again for the
-  new instance, and with its tab gone the stream and watchers are closed again as `tabLeftDetached` does (read from
-  the code, not run: no check drives a detached session's restart).
+  new instance, and with its tab gone the stream and watchers are closed again as `tabLeftDetached` does
+  (`beam-check.py --only attach`).
+- **A detached session taken back by a tab** (docs/beam.md "Out of the tab and back"): `Serve.attachStart` (`/beam/start`
+  with `attach`, a one-use `Beam.Kind.ATTACH` grant that names the session) and `attachSocket` (`/ws?attach=`), then
+  `Session.attach` and `openAttached`. The tab thread never ends while the session is detached: `nextTab` closes the
+  leaving tab's connections (`closeTab`) and waits there (`awaitingTab`) for `rejoined`, the field a reload's rejoin
+  uses too; `takeTab` is the part both share (socket, frame window, pace). `openTab`/`closeTab` were split out of
+  `launch`: stream, netwatch, fwdwatch, relaywatch, hostwatch, audiowatch, opened and closed under `restartLock`, so that an
+  app's restart and a tab's coming or going never both open them. `closeTab` clears each field, and a reader whose
+  socket is not the field's drops what it had buffered: a closed connection's last lines are not the next tab's.
+  `hostwatch` is closed with the tab since then: left open, the instance handed a sign-in link to a tab that was not there.
+  - `detached` stays true until the new tab says `attach` (`attached`), which the page does as it presents a decoded frame
+    (`sock.claim` in serve.html). The first `ack` was taken for that at first, and a browser that could not decode the
+    video, which acknowledges the frame all the same, then ended the app: the window gone, its fallback closed the socket
+    of a session that was the tab's. Deciding that and sending `window hide` are one step under `windowLock`, as is a restart's `window front`: without it an app that restarted just as a tab
+    attached had its window shown again beside the tab (the check found it).
+  - `streamEnded` takes the stream it was for, and for a session the window has lets go of the tab (`dropTab`), not the app.
+  - A tab hidden by the very window it opened asks for `maxfps 1`, which the instance applied to the window: `windowFps`
+    holds the tab's rate back while the window has the session, and is sent again after a `maxfps` that raced `detach`.
+  - An app that restarts with no tab there gets no tab connections (`launch`): opened and closed again, as before, a tab
+    attaching in between kept the last tab's codec and sound.
+  - `awaitSocketDone` waits for `told`, not `ended`: the connection's thread closes the socket as it returns, and the
+    reason the session ended (`e`, `x`) is sent after the instance has gone. A rejoined tab lost it too.
+  - `Beam.allowedAttach` is not `allowed` with another text: that one's "Always Allow" trusts the site for every start.
 - `serve/`: `apksim serve` itself (`Serve`, `Session`, `Catalog`, `Http`, `WebSocket`; `Beam`: `apksim beam`, the
   loopback agent that runs a browser session's app on the visitor's Mac, docs/beam.md, with the sites its owner
   allowed, the consent dialog (`/beam/hello`'s `asking` while it is up, issue 178) and the addresses it may download a

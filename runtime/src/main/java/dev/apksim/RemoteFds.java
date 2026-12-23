@@ -39,8 +39,8 @@ import org.robolectric.shadows.ShadowParcelFileDescriptor;
  * read the others' files (the launcher's sandbox limits writes to the state folder, which holds every app's data), and
  * because Robolectric's pipes are files too. What differs from a device: the two apps' offsets move apart after the
  * hand-over, and a file deleted while open (a temporary file unlinked at once) cannot be reopened, so it is refused.
- * A ParcelFileDescriptor made from a bare FileDescriptor (fromFd, adoptFd) has no file Robolectric can read in the
- * other app either, and crosses as its number, as before. A bare Parcel.writeFileDescriptor is not carried.
+ * A ParcelFileDescriptor made from a bare FileDescriptor (fromFd, adoptFd, dup(FileDescriptor)) is not carried either: the
+ * other app gets one that cannot be read. A bare Parcel.writeFileDescriptor is not carried.
  */
 final class RemoteFds {
   /** Where a marked item's file is, and whether the writer closed its own descriptor (PARCELABLE_WRITE_RETURN_VALUE). */
@@ -48,6 +48,12 @@ final class RemoteFds {
 
   /** A file that cannot cross (deleted while open, closed): refused when it would go to another app, not before. */
   private static final Ref UNREADABLE = new Ref(null, null, 0, false);
+
+  /**
+   * One made from a bare descriptor: the other app is given no file, and the duplicate put in transit for a reader here
+   * ({@link #send}) is closed once the item was sent.
+   */
+  static final Ref NONE = new Ref(null, null, 0, true);
 
   /** Marked Parcel items (ShadowParcel's FakeEncodedItem, which compares by identity) and their files. */
   private static final Map<Object, Ref> marked = Collections.synchronizedMap(new WeakHashMap<>());
@@ -59,7 +65,7 @@ final class RemoteFds {
    */
   private static final java.util.Set<Integer> sentAway = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
-  private static Field file, origFile, origMode, lazyFileId, transit, nextFileId, fdNumber, pledged;
+  private static Field file, origFile, origMode, lazyFileId, transit, nextFileId, fdNumber, pledged, closed, listener, handler;
 
   private RemoteFds() {}
 
@@ -73,6 +79,9 @@ final class RemoteFds {
     transit = field(s, "filesInTransitById");
     nextFileId = field(s, "NEXT_FILE_ID");
     pledged = field(s, "fileIdPledgedOnClose");
+    closed = field(s, "closed");
+    listener = field(s, "onCloseListener");
+    handler = field(s, "handler");
     fdNumber = field(FileDescriptor.class, "fd");
   }
 
@@ -126,7 +135,7 @@ final class RemoteFds {
       int lazy = lazyFileId.getInt(s);
       if (lazy != 0) f = transit().get(lazy);  // read from a Parcel and not opened yet: its file waits in transit
     }
-    if (f == null) return null;  // made from a bare FileDescriptor (fromFd, adoptFd): stays a plain number, as before
+    if (f == null) return fromDescriptor(s) ? NONE : null;
     File orig = (File) origFile.get(s);
     Ref from = opened.get(f);
     if (orig == null && from != null) return new Ref(from.path(), from.mode(), f.getFilePointer(), returned);
@@ -140,6 +149,100 @@ final class RemoteFds {
       mode = Files.isWritable(Path.of(path)) ? "rw" : "r";
     }
     return new Ref(path, mode, f.getFilePointer(), returned);
+  }
+
+  // ---------------------------------------------------------------- Robolectric's private state, for LocalSockets' shadow
+
+  static boolean closed(ShadowParcelFileDescriptor s) {
+    try {
+      reflect();
+      return closed.getBoolean(s);
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** Whether Robolectric opened the file: it has none for a ParcelFileDescriptor made from a descriptor or its number. */
+  static boolean hasFile(ShadowParcelFileDescriptor s) {
+    try {
+      reflect();
+      return file.get(s) != null;
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** Whether it was made from a descriptor or its number, and so has no file for Robolectric's Parcels. */
+  static boolean fromDescriptor(ShadowParcelFileDescriptor s) {
+    try {
+      return !hasFile(s) && !closed(s) && lazyFileId.getInt(s) == 0;
+    } catch (IllegalAccessException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** Puts a duplicate of [fd] in transit for the reader of the number answered: [last], if it was not read yet. */
+  static int send(FileDescriptor fd, int last) throws IOException {
+    try {
+      if (last != 0 && transit().containsKey(last)) return last;
+      RandomAccessFile copy = Descriptors.dupAsFile(fd);
+      int id = ((AtomicInteger) nextFileId.get(null)).incrementAndGet();
+      transit().put(id, copy);
+      return id;
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** A duplicate of one that has a file, which can go into a Parcel and to another app as [s] can. */
+  static ParcelFileDescriptor dup(ShadowParcelFileDescriptor s) throws IOException {
+    try {
+      reflect();
+      RandomAccessFile f = (RandomAccessFile) file.get(s);
+      RandomAccessFile copy = Descriptors.dupAsFile(f.getFD());
+      ParcelFileDescriptor out = new ParcelFileDescriptor(new FileDescriptor());  // as Robolectric's open makes one
+      ShadowParcelFileDescriptor o = org.robolectric.shadow.api.Shadow.extract(out);
+      file.set(o, copy);
+      origFile.set(o, origFile.get(s));
+      origMode.setInt(o, origMode.getInt(s));
+      Ref from = opened.get(f);
+      if (from != null) opened.put(copy, from);
+      return out;
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** Whether a Parcel holds this one's file, which moves to its reader when this one is closed. */
+  static boolean inParcel(ShadowParcelFileDescriptor s) {
+    try {
+      reflect();
+      return pledged.getInt(s) != 0 && file.get(s) != null;
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** Has the close tell [l] on [h]'s thread. */
+  static void tell(ShadowParcelFileDescriptor s, android.os.Handler h, ParcelFileDescriptor.OnCloseListener l) {
+    try {
+      reflect();
+      handler.set(s, h);
+      listener.set(s, l);
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** What the close listener is told at the close, which Robolectric makes null (no error). */
+  static void closesWith(ShadowParcelFileDescriptor s, IOException error) {
+    try {
+      reflect();
+      ParcelFileDescriptor.OnCloseListener l = (ParcelFileDescriptor.OnCloseListener) listener.get(s);
+      if (l != null) listener.set(s, (ParcelFileDescriptor.OnCloseListener) none -> l.onClose(error));
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   /** The item's file, if it is a marked one. */
@@ -197,9 +300,8 @@ final class RemoteFds {
     reflect();
     int n = fdNumber.getInt(fd);
     if (n < 0) throw new IOException("a closed descriptor");
-    Path proc = Path.of("/proc/self/fd/" + n);
-    if (Files.exists(Path.of("/proc/self/fd"))) {
-      String p = Files.readSymbolicLink(proc).toString();
+    if (!HostOs.MAC) {  // a Mac's /proc is the app's view (devicepaths.c), with device paths
+      String p = Files.readSymbolicLink(Path.of("/proc/self/fd/" + n)).toString();
       if (p.endsWith(" (deleted)") || !p.startsWith("/")) throw new IOException("not a file another app can open: " + p);
       return p;
     }

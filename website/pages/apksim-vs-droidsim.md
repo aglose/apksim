@@ -21,7 +21,7 @@ The commands differ, so both can be installed on one Mac.
 | | This project | Google's simulator |
 |---|---|---|
 | **Command** | `apksim` | `android`, with `apksim` as a subcommand |
-| **Installed with** | `brew install apksim` from the `aglose/apksim` tap, or this project's install script ([Installation](installation.md)) | Google's Android CLI: `brew install android-cli` from the `android/tap` tap, or Google's install script |
+| **Installed with** | `brew install aglose/apksim/apksim`, or this project's install script ([Installation](installation.md)) | Google's Android CLI: `brew install android-cli` from the `android/tap` tap, or Google's install script |
 | **Is it installed?** | `command -v apksim` | `command -v android` |
 | **What it says it is** | `apksim --version` prints `apksim` and the release, for example `apksim 0.92.1` (a source checkout prints its folder instead) | `ANDROID_CLI_APKSIM=1 android apksim -- version` prints a line that starts with droidsim and its version |
 
@@ -89,7 +89,7 @@ built it, or `work/testapp.apk` when setup downloaded it. The script prints the 
 - You want the simulator from the maker of Android, in a tool you already use. The Android CLI also creates projects,
   builds, installs and runs on devices and emulators, renders Compose previews, runs Journeys and profiles.
 - You need a full Android device. apksim is not one: it has no Google Play Services, runs one Android version (17,
-  API 37), runs each app in one process, and offers experimental Flutter software rendering from source on Apple Silicon ([Limitations](limitations.md)). The
+  API 37), runs each app in one process, and runs Flutter apps only as an early version ([Limitations](limitations.md)). The
   Android CLI's `emulator` and `run` commands work with emulators and connected devices, which is where to test what
   apksim does not have.
 - You work on Windows or an Intel Mac. apksim's window needs an Apple Silicon Mac, and elsewhere it runs only

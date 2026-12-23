@@ -33,21 +33,42 @@ public class ShadowSimWindowManagerImpl extends ShadowWindowManagerImpl {
   @Implementation
   @Override
   public void removeView(View view) {
-    boolean had = hasFocus(view);
-    super.removeView(view);
-    if (had) refocus(view);
+    remove(view, () -> super.removeView(view));
   }
 
   @Implementation
   @Override
   protected void removeViewImmediate(View view) {
+    remove(view, () -> super.removeViewImmediate(view));
+  }
+
+  /** Windows whose removal is under way: the app can remove another window from inside it (a detach callback). */
+  private static final java.util.Set<View> going = new java.util.HashSet<>();
+
+  private static void remove(View view, Runnable removal) {
     boolean had = hasFocus(view);
-    super.removeViewImmediate(view);
+    going.add(view);
+    try {
+      removal.run();
+    } finally {
+      going.remove(view);
+    }
     if (had) refocus(view);
   }
 
   private static boolean focusable(WindowManager.LayoutParams lp) {
     return (lp.flags & WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) == 0;
+  }
+
+  /**
+   * A shown focusable window that is not on its way out (issue 1090): one being removed, or dying (a window removed in
+   * its own traversal stays in WindowManagerGlobal's views until its ViewRootImpl's die message runs). A focus given
+   * to either went with it, to no window.
+   */
+  private static boolean canFocus(View v) {
+    Object global = android.view.WindowManagerGlobal.getInstance();
+    return v.getVisibility() == View.VISIBLE && v.getLayoutParams() instanceof WindowManager.LayoutParams lp && focusable(lp)
+        && !going.contains(v) && !ReflectionHelpers.<java.util.Collection<View>>getField(global, "mDyingViews").contains(v);
   }
 
   /** Gives {@code view}'s window the focus, taking it from every other window. */
@@ -67,7 +88,7 @@ public class ShadowSimWindowManagerImpl extends ShadowWindowManagerImpl {
     View top = null;
     for (int i = roots.size() - 1; i >= 0 && top == null; i--) {
       View v = roots.get(i);
-      if (v.getVisibility() == View.VISIBLE && v.getLayoutParams() instanceof WindowManager.LayoutParams lp && focusable(lp)) top = v;
+      if (canFocus(v)) top = v;
     }
     // A hidden window can hold it too: one added (and so focused) before it was hidden.
     for (View v : roots) if (v != top && hasFocus(v)) changed(v, false);
@@ -120,8 +141,7 @@ public class ShadowSimWindowManagerImpl extends ShadowWindowManagerImpl {
     List<View> roots = roots();
     for (int i = roots.size() - 1; i >= 0; i--) {
       View v = roots.get(i);
-      if (v == gone || v.getVisibility() != View.VISIBLE) continue;
-      if (v.getLayoutParams() instanceof WindowManager.LayoutParams lp && focusable(lp)) {
+      if (v != gone && canFocus(v)) {
         if (!hasFocus(v)) changed(v, true);
         return;
       }

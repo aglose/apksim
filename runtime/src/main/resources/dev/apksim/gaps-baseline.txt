@@ -41,6 +41,8 @@ android.os.Binder.getNativeFinalizer()J
 android.os.Binder.isDirectlyHandlingTransactionNative()Z
 android.os.Binder.restoreCallingIdentity(J)V
 android.os.Binder.setThreadStrictModePolicy(I)V
+android.os.FileObserver$ObserverThread.init()I
+android.os.FileObserver$ObserverThread.observe(I)V
 android.os.MessageQueue.nativeInit()J
 android.os.MessageQueue.nativeSetSkipEpollWaitForZeroTimeout(J)V
 android.os.Parcel.nativeHasFileDescriptors(J)Z

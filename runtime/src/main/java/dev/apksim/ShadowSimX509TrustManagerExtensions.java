@@ -60,7 +60,7 @@ public class ShadowSimX509TrustManagerExtensions {
       trustManager.checkServerTrusted(chain, authType);
     } catch (CertificateException e) {
       if (!trustManager.getClass().getName().equals("sun.security.ssl.X509TrustManagerImpl")
-          || !isUnknownAuthType(e) || chain == null || chain.length == 0 || chain[0] == null) throw e;
+          || !(isUnknownAuthType(e) || isKeyUsageMismatch(e)) || chain == null || chain.length == 0 || chain[0] == null) throw e;
       String mappedAuthType = leafAuthType(chain[0]);
       if (mappedAuthType.equals(authType)) throw e;
       trustManager.checkServerTrusted(chain, mappedAuthType);
@@ -72,6 +72,15 @@ public class ShadowSimX509TrustManagerExtensions {
   private static boolean isUnknownAuthType(CertificateException e) {
     String message = e.getMessage();
     return message != null && message.startsWith("Unknown authType:");
+  }
+
+  /**
+   * Conscrypt does not check the leaf's key usage against authType; the JDK's does, and Chromium names RSA (key
+   * encipherment) for every server, which certificates for signing only fail (Cronet: every HTTPS request).
+   */
+  private static boolean isKeyUsageMismatch(CertificateException e) {
+    String message = e.getMessage();
+    return message != null && message.startsWith("KeyUsage does not allow");
   }
 
   /** The authType matching the leaf key's signature algorithm, or UNKNOWN for the JDK's generic signature check. */

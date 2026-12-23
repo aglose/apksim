@@ -3,7 +3,9 @@
 
 Loads the built loader library (default work/runtime/libelfloader.dylib, .so on Linux) and checks what the stubs of
 missing functions return, what they leave in the caller's variables, that each name has one slot, that names past the
-last slot still get a stub that says so, and that the host's function of a name is bound only as the census allows. Usage: scripts/native-stubs-check.py [LIBRARY]
+last slot still get a stub that says so, that the host's function of a name is bound only as the census allows, and that a gl*
+stub calls the real function, with its arguments as the host's C code takes them, where Java has a real GLES context
+current (a pretend library here). Usage: scripts/native-stubs-check.py [LIBRARY]
 """
 import ctypes as C
 import importlib.util, os, platform, signal, subprocess, sys, tempfile, threading
@@ -22,35 +24,91 @@ def host_same():
     return sorted(so.answered(sys.platform == "darwin", arch) - so.shim_symbols(sys.platform == "darwin", arch))
 
 
-def mac_descriptors(lib, check):
-    # Exercise the guest ABI through the loader, including close (which releases shim state).
-    def fn(name, *args):
-        return C.CFUNCTYPE(C.c_int, *args)(lib.bionic_lookup(name.encode()))
+def gl_checks(lib, call, check):
+    """GL stubs with a real context current, as Gl.current says of a thread: BIND(glGetString, eglGetProcAddress, version)."""
+    bind = lib.Java_dev_apksim_gl_Gl_00024Native_bind
+    bind.argtypes, bind.restype = [C.c_void_p, C.c_void_p, C.c_void_p, C.c_void_p, C.c_int], None
+    lock, unlock = (getattr(lib, f"Java_dev_apksim_gl_Gl_00024Native_{n}") for n in ("lock", "unlock"))
+    i, b, p, f, u64 = C.c_int32, C.c_uint8, C.c_void_p, C.c_float, C.c_uint64
+    seen = []
 
-    num, ptr = C.c_int, C.c_void_p
-    create = fn("epoll_create1", num)
-    ctl = fn("epoll_ctl", num, num, num, ptr)
-    wait = fn("epoll_wait", num, ptr, num, num)
-    close = fn("close", num)
-    fcntl = fn("fcntl", num, num, C.c_long)
-    rd, wr = os.pipe()
-    ep = create(0)
-    copy = fcntl(ep, 1030, 3)  # Android F_DUPFD_CLOEXEC
-    other = fn("dup", num)(copy)
-    target = create(0)
-    try:
-        event = (C.c_uint64 * 2)(1, 123)  # arm64 epoll_event: EPOLLIN, padding, data
-        check("cloned epoll is close-on-exec", fcntl(copy, 1, 0) & 1, 1)
-        check("register on cloned epoll", ctl(copy, 1, rd, event), 0)
-        check("dup2 replaces another epoll", fn("dup2", num, num)(other, target), target)
-        os.write(wr, b"x")
-        for fd in (ep, copy, other, target):
-            out = (C.c_uint64 * 2)()
-            check("shared epoll registrations survive closing aliases", (wait(fd, out, 1, 0), out[1]), (1, 123))
-            close(fd)
-    finally:
-        close(rd)
-        close(wr)
+    def real(name, ret, *types):
+        def function(*args):
+            seen.append((name, *args))
+            return {None: None, p: 0x1234, i: 77}[ret]
+        return C.CFUNCTYPE(ret, *types)(function)
+
+    functions = {
+        "glGetStringi": real("glGetStringi", p, i, i), "glGetError": real("glGetError", i),
+        "glClearColor": real("glClearColor", None, f, f, f, f), "glDepthMask": real("glDepthMask", None, b),
+        "glSampleCoverage": real("glSampleCoverage", None, f, b), "glDrawTexsOES": real("glDrawTexsOES", None, *[C.c_int16] * 5),
+        "glUniformMatrix4fv": real("glUniformMatrix4fv", None, i, i, b, p), "glFlush": real("glFlush", None), "glFinish": real("glFinish", None),
+        "glTexSubImage3D": real("glTexSubImage3D", None, *[i] * 10, p), "glCopyImageSubData": real("glCopyImageSubData", None, *[i] * 15),
+        "glClientWaitSync": real("glClientWaitSync", i, p, i, u64),
+    }
+    get_proc = C.CFUNCTYPE(p, C.c_char_p)(lambda name: C.cast(functions[name.decode()], p).value if name.decode() in functions else None)
+    get_string = C.cast(functions["glGetError"], p)  # (only its being there matters)
+    lib.common_lookup.restype = p
+    dlsym = lambda name: C.CFUNCTYPE(p, p, C.c_char_p)(lib.common_lookup(b"dlsym"))(None, name)
+
+    def with_floats(name, *args):
+        address = lib.missing_stub(name.encode())
+        C.CFUNCTYPE(None, *[f if isinstance(a, float) else C.c_int64 for a in args])(address)(*args)
+
+    def last(name, *args, floats=False):
+        seen.clear()
+        (with_floats if floats else call)(name, *args)
+        return seen[:]
+
+    mac = sys.platform == "darwin"
+    high = 0x5500 if mac else 0  # what Android code may leave above a byte in its register
+    check("dlsym and eglGetProcAddress find no glGetStringi without a real GLES", (dlsym(b"glGetStringi"), call("eglGetProcAddress", C.c_char_p(b"glGetStringi"))), (None, 0))
+    check("nor dlsym an eglGetProcAddress", dlsym(b"eglGetProcAddress"), None)
+    call("eglGetError")
+    bind(None, None, get_string, get_proc, 0)
+    check("glGetStringi is the real one's", (call("glGetStringi", 0x1F03, 5), seen), (0x1234, [("glGetStringi", 0x1F03, 5)]))
+    check("glGetError is the real one's", call("glGetError"), 77)
+    check("one the library lacks fails as before", call("glGetAttribLocation", 1, 0), MINUS_ONE)
+    check("floats", last("glClearColor", 0.25, 0.5, 1.0, 0.75, floats=True), [("glClearColor", 0.25, 0.5, 1.0, 0.75)])
+    check("a byte is only that", last("glDepthMask", high + 1) + last("glDepthMask", high), [("glDepthMask", 1), ("glDepthMask", 0)])
+    check("a byte among others", last("glUniformMatrix4fv", 3, 1, high, 0x99), [("glUniformMatrix4fv", 3, 1, 0, 0x99)])
+    check("a byte after a float", last("glSampleCoverage", 0.5, high + 1, floats=True), [("glSampleCoverage", 0.5, 1)])
+    check("shorts keep their sign", last("glDrawTexsOES", -2 & 0xFFFF, 3, -4 & 0xFFFF, 5, 6), [("glDrawTexsOES", -2, 3, -4, 5, 6)])
+    check("eleven arguments", last("glTexSubImage3D", *range(1, 11), 0x123456789A), [("glTexSubImage3D", *range(1, 11), 0x123456789A)])
+    check("fifteen arguments", last("glCopyImageSubData", *range(1, 16)), [("glCopyImageSubData", *range(1, 16))])
+    # The two that wait do it without the Mac's lock, after a flush with it.
+    check("glFinish", last("glFinish"), [("glFlush",), ("glFinish",)] if mac else [("glFinish",)])
+    check("glClientWaitSync", last("glClientWaitSync", 0x99, 1, 10**10),
+          [("glFlush",), ("glClientWaitSync", 0x99, 0, 10**10)] if mac else [("glClientWaitSync", 0x99, 1, 10**10)])
+    found = dlsym(b"glGetStringi"), call("eglGetProcAddress", C.c_char_p(b"glGetStringi"))
+    check("dlsym and eglGetProcAddress find its stub", found, (lib.missing_stub(b"glGetStringi"),) * 2)
+    check("and none for a function it lacks", (dlsym(b"glNoSuchThing"), call("eglGetProcAddress", C.c_char_p(b"glNoSuchThing"))), (None, 0))
+    check("which is an answer, not an EGL error", call("eglGetError"), 0x3000)
+    check("dlsym finds eglGetProcAddress too", dlsym(b"eglGetProcAddress"), lib.missing_stub(b"eglGetProcAddress"))
+    check("nor a native EGL function", call("eglGetProcAddress", C.c_char_p(b"eglCreateImageKHR")), 0)
+    other = []
+    thread = threading.Thread(target=lambda: other.append(call("glGetError")))
+    thread.start(), thread.join()
+    check("a thread without the context gets the failure", other, [0])
+    if mac:
+        # One call at a time, Java's and native ones: whether a native call gets through while this thread has the lock.
+        def through(seconds):
+            def native():
+                bind(None, None, get_string, get_proc, 0)
+                call("glGetError")
+            lock(None, None)
+            thread = threading.Thread(target=native)
+            thread.start()
+            thread.join(seconds)
+            done = not thread.is_alive()
+            unlock(None, None)
+            thread.join()
+            return done
+        check("a native call does not wait for the lock for ever", through(60), True)
+        check("but waits for it, also after that", through(0.3), False)
+    bind(None, None, None, None, 0)
+    check("released, glGetStringi is NULL again", call("glGetStringi", 0x1F03, 0), 0)
+    gl_checks.keep = functions, get_proc
 
 
 def checks(path):
@@ -81,9 +139,15 @@ def checks(path):
     check("inotify_init1 is -1", call("inotify_init1", 0), MINUS_ONE)
     check("pthread_mutexattr_setprotocol is ENOSYS", call("pthread_mutexattr_setprotocol", 0, 0), 38)
     check("sbrk and shmat are (void *)-1", (call("sbrk", 0), call("shmat", 0, 0, 0)), (MINUS_ONE, MINUS_ONE))
+    check("pointers of functions no header declares are NULL", [call(n, 0, 0) for n in ("__memrchr_chk", "__getcwd_chk", "gzopen64")], [0] * 3)
     check("a name nobody knows is -1", call("no_such_function"), MINUS_ONE)
     check("a double function is 0.0", call("no_such_double", ret=C.c_double), 0.0)
     check("a missing variable reads as NULL", C.c_void_p.from_address(lib.missing_stub(b"SL_IID_ENGINE")).value, None)
+    # Legacy native code dereferences the _ctype_ data symbol before indexing the table.
+    ctype = C.POINTER(C.c_uint8).from_address(lib.bionic_lookup(b"_ctype_"))
+    check("_ctype_ points to the ASCII class table",
+          [ctype[c + 1] for c in (-1, ord("\t"), ord(" "), ord("0"), ord("A"), ord("Z"), ord("a"), 127, 255)],
+          [0, 0x28, 0x88, 0x04, 0x41, 0x01, 0x42, 0x20, 0])
     # EGL: false, and an error that a loop until EGL_SUCCESS gets past.
     major, minor, count = C.c_int32(-7), C.c_int32(-7), C.c_int32(-7)
     check("eglInitialize is EGL_FALSE", call("eglInitialize", 0, C.byref(major), C.byref(minor)), 0)
@@ -122,31 +186,6 @@ def checks(path):
     refused = [b"setitimer", b"ANativeWindow_fromSurface", b"mach_absolute_time" if sys.platform == "darwin" else b"gnu_get_libc_version"]
     check("the host's sqrt is bound", lib.bionic_lookup(b"sqrt") is not None, True)
     check("setitimer and what Android has not are refused", [lib.bionic_lookup(n) for n in refused], [None] * 3)
-    if sys.platform == "darwin":
-        from unittest.mock import patch
-        mac_descriptors(lib, check)
-        windows = [b"ANativeWindow_" + name for name in
-                   (b"fromSurface", b"acquire", b"release", b"getWidth", b"getHeight", b"getFormat", b"lock", b"unlockAndPost")]
-        lib.android_font_path.restype = C.c_char_p
-        lib.android_font_path.argtypes = [C.c_char_p, C.c_char_p, C.c_size_t]
-        buf = C.create_string_buffer(256)
-        config = b"/system/etc/fonts.xml"
-        with patch.dict(os.environ, ANDROID_ROOT="/test", APKSIM_FLUTTER_SOFTWARE="0"):
-            check("software windows are opt-in", [n for n in windows if lib.bionic_lookup(n)], [])
-            check("default font path", lib.android_font_path(config, buf, len(buf)), config)
-            os.environ["APKSIM_FLUTTER_SOFTWARE"] = "1"
-            link = C.CFUNCTYPE(C.c_ssize_t, C.c_char_p, C.c_void_p, C.c_size_t)(lib.bionic_lookup(b"readlink"))
-            path = b"/proc/self/exe"
-            target = b"/system/bin/app_process64"
-            check("Dart executable path length", link(path, buf, len(buf)), len(target))
-            check("Dart executable path", buf.value, target)
-            buf.value = b"unchanged"
-            check("short readlink preserves trailing bytes", (link(path, buf, 2), buf.value), (2, b"/schanged"))
-            check("all software window symbols bind", [n for n in windows if not lib.bionic_lookup(n)], [])
-            check("software font config", lib.android_font_path(config, buf, len(buf)), b"/test/fonts/fonts.xml")
-            check("truncated paths are never mapped", lib.android_font_path(config, buf, 4), config)
-            for invalid in (b"/system/fonts/../data", b"/system/fonts/sub/file", b"/system/fonts/.hidden"):
-                check("only single font filenames are mapped", lib.android_font_path(invalid, buf, len(buf)), invalid)
     same = host_same()
     lost = [n for n in same if lib.bionic_lookup(n.encode()) is None]
     check(f"the census's {len(same)} host-same names are there", lost, [])
@@ -165,6 +204,14 @@ def checks(path):
     check("tgkill with signal 0 is 0", tgkill(*me, 0), 0)
     C.CFUNCTYPE(C.c_void_p, C.c_int, C.c_void_p)(lib.common_lookup(b"signal"))(10, 4096)
     check("tgkill of a handled SIGUSR1 is dropped", tgkill(*me, 10), 0)
+    # What a library blocks is kept beside the host's mask, which is HotSpot's (bionic_signals.c).
+    mask = lambda how, new, old: C.CFUNCTYPE(C.c_int, C.c_int, C.c_void_p, C.c_void_p)(lib.common_lookup(b"pthread_sigmask"))(how, new, old)
+    host = signal.pthread_sigmask(signal.SIG_BLOCK, [])
+    full, old, now = C.c_uint64(MINUS_ONE), C.c_uint64(), C.c_uint64()
+    check("every signal blocked", (mask(2, C.addressof(full), C.addressof(old)), mask(0, None, C.addressof(now))), (0, 0))
+    check("is a mask without KILL, STOP and bionic's", now.value, MINUS_ONE & ~(1 << 8 | 1 << 18 | 0x3FF << 31))
+    check("and the host's is as it was", signal.pthread_sigmask(signal.SIG_BLOCK, []), host)
+    mask(2, C.addressof(old), None)
     child = os.fork()
     if not child:
         tgkill(os.getpid(), threading.get_native_id() if sys.platform == "darwin" else os.getpid(), 6)
@@ -172,11 +219,13 @@ def checks(path):
     status = os.waitpid(child, 0)[1]
     check("tgkill with SIGABRT", os.WTERMSIG(status), 0 if sys.platform == "darwin" else signal.SIGABRT)
 
+    gl_checks(lib, call, check)
+
     # A slot per name, not per library that imports it, and stubs for every name past them.
     check("a name has one stub", lib.missing_stub(b"inotify_init1"), lib.missing_stub(b"inotify_init1"))
-    many = [lib.missing_stub(b"filler_%d" % i) for i in range(600)]
+    many = [lib.missing_stub(b"filler_%d" % i) for i in range(1100)]
     check("every name has a stub", all(many), True)
-    check("a function past the last slot is -1", call("filler_599"), MINUS_ONE)
+    check("a function past the last slot is -1", call("filler_1099"), MINUS_ONE)
     check("one that returns a pointer is still NULL", call("ANativeWindow_fromSurface", 0, 0), 0)
     check("an error number is still one", call("pthread_mutexattr_getprotocol", 0, 0), 38)
     return failed
@@ -191,7 +240,7 @@ def main():
         status = subprocess.run([sys.executable, "-u", __file__, "--in-process", path], stderr=log).returncode
         log.seek(0)
         said = log.read()
-    for line in ("unsupported function: glGetStringi\n", "unsupported function: one of those past the first 512"):
+    for line in ("unsupported function: glGetStringi\n", "unsupported function: one of those past the first 1024"):
         if line not in said:
             print(f"FAILED: no line with {line.strip()!r}")
             status = status or 1

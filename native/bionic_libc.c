@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <fenv.h>
 #include <fnmatch.h>
+#include <ftw.h>
 #include <glob.h>
 #include <grp.h>
 #include <limits.h>
@@ -22,6 +23,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/uio.h>
 #include <unistd.h>
 #include <wchar.h>
 
@@ -89,10 +92,6 @@ static char *l_fgetln(FILE *f, size_t *n) { return fgetln(F, n); }
 static int l_fpurge(FILE *f) { return fpurge(F); }
 // macOS takes fopen's "e" (close on exec) and does nothing for it, and popen refuses it.
 static FILE *l_fopen(const char *path, const char *mode) {
-#ifdef __APPLE__
-  char font[PATH_MAX];
-  if (*mode == 'r' && !strchr(mode, '+')) path = android_font_path(path, font, sizeof font);
-#endif
   FILE *f = fopen(path, mode);
   if (f && strchr(mode, 'e')) fcntl(fileno(f), F_SETFD, FD_CLOEXEC);
   return f;
@@ -186,6 +185,40 @@ static const char *l_nl_langinfo(int item) {
   return text ? text : "";
 }
 static const char *l_nl_langinfo_l(int item, void *l) { return l_nl_langinfo(item); }
+
+// ---------------------------------------------------------------- nftw, ftw
+// The caller's callback takes bionic's struct stat (macOS's is another) and bionic's FTW_* numbers (glibc's are others;
+// struct FTW is the same everywhere). One walk per thread at a time, and one inside another's callback. A failure's
+// errno goes to Android's copy too, whose address the caller may have from before the call.
+typedef int (*WalkFn)(const char *, const void *, int, struct FTW *);
+static __thread WalkFn walk_fn;
+static int walked(const char *path, const struct stat *s, int type, struct FTW *f) {
+  int a = type == FTW_F ? 0 : type == FTW_D ? 1 : type == FTW_DNR ? 2 : type == FTW_DP ? 3 : type == FTW_NS ? 4 : type == FTW_SL ? 5 : 6;
+#ifdef __APPLE__
+  uint64_t android[16] = {0};
+  if (s && a != 4) bionic_stat_to_android(s, android);
+  s = (const struct stat *)android;
+#endif
+  WalkFn mine = walk_fn;
+  int r = mine(path, s, a, f);
+  walk_fn = mine;  // the callback may have walked something itself
+  return r;
+}
+static int walked_plain(const char *path, const struct stat *s, int type) { return walked(path, s, type, NULL); }
+static int l_nftw(const char *path, WalkFn fn, int fds, int af) {
+  int f = (af & 1 ? FTW_PHYS : 0) | (af & 2 ? FTW_MOUNT : 0) | (af & 4 ? FTW_DEPTH : 0) | (af & 8 ? FTW_CHDIR : 0);
+  walk_fn = fn;
+  int r = nftw(path, walked, fds, f);
+  if (r == -1) bionic_set_errno(errno);
+  return r;
+}
+// ftw's callback has no fourth argument, and does not look at the one it gets.
+static int l_ftw(const char *path, WalkFn fn, int fds) {
+  walk_fn = fn;
+  int r = ftw(path, walked_plain, fds);
+  if (r == -1) bionic_set_errno(errno);
+  return r;
+}
 
 // ---------------------------------------------------------------- glob
 // bionic's glob_t is BSD's with a 64-bit gl_matchc (an int on macOS, which left the upper half as it was). glibc's has
@@ -380,6 +413,19 @@ static Quad quad(double x) {
   lo = m << 60;
   return (Quad){lo, hi};
 }
+// The nearest integer, a half away from zero; bionic's answer for one that does not fit, and for NaN, is LONG_MAX.
+static long l_lroundl(Quad q) {
+  uint64_t hi = q[1], lo = q[0], m = (hi & ((1ull << 48) - 1)) | 1ull << 48;
+  int exp = (int)(hi >> 48 & 0x7fff) - 16383;  // the value is m.lo * 2^(exp - 48)
+  int negative = hi >> 63;
+  if (exp < -1) return 0;
+  if (exp > 63) return LONG_MAX;
+  // Twice the value, cut to an integer: its lowest bit is the half.
+  unsigned __int128 whole = ((unsigned __int128)m << 64 | lo) >> (112 - exp - 1);
+  uint64_t n = (uint64_t)((whole >> 1) + (whole & 1));
+  if (exp == 63 && !(negative && n == 1ull << 63)) return LONG_MAX;
+  return n > (uint64_t)LONG_MAX ? (negative && n == 1ull << 63 ? LONG_MIN : LONG_MAX) : negative ? -(long)n : (long)n;
+}
 static Quad l_strtold(const char *s, char **end) { return quad(strtod(s, end)); }
 static Quad l_strtold_l(const char *s, char **end, locale_t l) { return quad(strtod(s, end)); }
 static Quad l_wcstold(const wchar_t *s, wchar_t **end) { return quad(wcstod(s, end)); }
@@ -504,6 +550,7 @@ static size_t l_regerror(int e, const ARegex *a, char *buf, size_t n) { return r
 
 #ifdef __x86_64__
 // Android's long double is an IEEE quad on x86_64 too, returned in xmm0; glibc's is the x87's.
+static long l_lroundl(_Float128 x) { return x > -0x1p63Q - 0.5Q && x < 0x1p63Q - 0.5Q ? lroundf128(x) : LONG_MAX; }
 static _Float128 l_strtold(const char *s, char **end) { return strtof128(s, end); }
 static _Float128 l_strtold_l(const char *s, char **end, void *l) { return strtof128(s, end); }  // a locale is ignored, as in bionic_wchar.c
 static _Float128 l_wcstold(const wchar_t *s, wchar_t **end) { return wcstof128(s, end); }
@@ -526,7 +573,7 @@ void *libc_lookup(const char *name) {
       E("ftrylockfile", l_ftrylockfile), E("rewind", l_rewind), E("fseek", l_fseek), E("fseeko", l_fseek), E("fseeko64", l_fseek),
       E("ftell", l_ftell), E("ftello", l_ftell), E("ftello64", l_ftell), E("freopen", l_freopen), E("freopen64", l_freopen),
       E("strerror_r", l_strerror_r), E("pathconf", l_pathconf), E("fpathconf", l_fpathconf), E("isatty", l_isatty), E("localeconv", l_localeconv),
-      E("nl_langinfo", l_nl_langinfo), E("nl_langinfo_l", l_nl_langinfo_l), E("glob", l_glob), E("fwide", l_fwide),
+      E("nl_langinfo", l_nl_langinfo), E("nl_langinfo_l", l_nl_langinfo_l), E("glob", l_glob), E("nftw", l_nftw), E("nftw64", l_nftw), E("ftw", l_ftw), E("ftw64", l_ftw), E("fwide", l_fwide),
       E("getpwuid", l_getpwuid), E("getpwuid_r", l_getpwuid_r), E("getpwnam", l_getpwnam), E("getpwnam_r", l_getpwnam_r),
       E("getlogin", l_getlogin), E("getlogin_r", l_getlogin_r), E("getgrouplist", l_getgrouplist),
       E("getgrgid", l_getgrgid), E("getgrgid_r", l_getgrgid_r), E("getgrnam", l_getgrnam), E("getgrnam_r", l_getgrnam_r),
@@ -534,7 +581,7 @@ void *libc_lookup(const char *name) {
       E("fegetround", l_fegetround), E("fesetround", l_fesetround),
 #endif
 #if defined __APPLE__ || defined __x86_64__
-      E("ilogb", l_ilogb), E("ilogbf", l_ilogbf),
+      E("lroundl", l_lroundl), E("llroundl", l_lroundl), E("ilogb", l_ilogb), E("ilogbf", l_ilogbf),
       E("strtold", l_strtold), E("strtold_l", l_strtold_l), E("wcstold", l_wcstold), E("wcstold_l", l_wcstold_l),
 #endif
 #ifdef __APPLE__
@@ -545,6 +592,7 @@ void *libc_lookup(const char *name) {
       E("sched_getscheduler", l_sched_getscheduler), E("memalign", l_memalign), E("memrchr", l_memrchr), E("reallocarray", l_reallocarray),
       E("posix_fadvise", l_posix_fadvise), E("posix_fadvise64", l_posix_fadvise), E("getrandom", l_getrandom),
       E("ftruncate64", ftruncate), E("truncate64", truncate), E("pread64", pread), E("pwrite64", pwrite),
+      E("preadv64", preadv), E("pwritev64", pwritev),
 #else
       E("strerror_l", l_strerror_l), E("dirname", l_dirname), E("basename", l_basename), E("fnmatch", l_fnmatch),
       E("globfree", l_globfree), E("regcomp", l_regcomp), E("regexec", l_regexec), E("regfree", l_regfree), E("regerror", l_regerror),

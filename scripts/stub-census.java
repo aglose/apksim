@@ -46,17 +46,20 @@ import org.objectweb.asm.Type;
  *                      the $nativeBinding method
  *   registered-unbound registered, but no such shadow: the instrumented X returns the default (0, false, null), so
  *                      the registration is dead (observed: android.graphics.Camera, YuvImage.compressToJpeg)
+ *   apksim-native      a class Robolectric does not instrument, and native/*.c exports the method under its JNI name
+ *                      (native/expatparser.c, which NativeExpat loads at the class's first use)
  *   unshadowed         nothing: a call returns the default
  * Last column: public when the member is public or protected in a public class, else internal.
  *
  * Every run but --registered-from also checks the shadow maps (checkReplacements), and exits 1 when a framework class
- * below one apksim replaces keeps a shadow that does not extend the replacement.
+ * below one apksim replaces keeps a shadow that does not extend the replacement, or a framework method calls a method of
+ * java.io.FileDescriptor that only ART's has (checkDescriptorCalls).
  */
 public class StubCensus {
   static final int SDK = 37;
   static final String HEADER = "class\tmethod\tdescriptor\tstatus\taccess";
 
-  record Native(String cls, String name, String desc, boolean visible) {}
+  record Native(String cls, String name, String desc, boolean visible, boolean instrumented) {}
 
   /** A row of one of SimRunner's shadow maps: BASE_SHADOWS ([always]) or one addLazyShadows adds under a condition. */
   record Registration(String target, String shadow, boolean always) {}
@@ -107,9 +110,12 @@ public class StubCensus {
     shadowJars.add(sim);
 
     List<Native> natives = readNatives(framework);
+    Set<String> exported = readExports(root.resolve("native"));
     Map<String, Shadow> shadowClasses = new HashMap<>();
     for (Path jar : shadowJars) readShadows(jar, shadowClasses, jar.equals(sim));
-    if (!checkReplacements(readSupers(framework), shadowClasses, readRegistrations(sim, shadowClasses))) System.exit(1);
+    List<Registration> registrations = readRegistrations(sim, shadowClasses);
+    if (!checkReplacements(readSupers(framework), shadowClasses, registrations)) System.exit(1);
+    if (!checkDescriptorCalls(framework, shadowClasses, registrations)) System.exit(1);
     Map<String, List<String>> byShadowed = new HashMap<>();
     for (Shadow s : shadowClasses.values()) {
       if (!s.implementsSeen) continue;
@@ -151,6 +157,7 @@ public class StubCensus {
       if (best != null && bestRank < 2) status = "shadowed-by " + best.replace('/', '.');
       else if (best != null) status = "native-runtime";
       else if (registeredNative) status = callNative.getOrDefault(n.cls, false) ? "native-runtime" : "registered-unbound";
+      else if (!n.instrumented && exported.contains(jniName(n.cls, n.name))) status = "apksim-native";
       else if (sameName) nearMiss++;
       rows.add(String.join("\t", n.cls.replace('/', '.'), n.name, n.desc, status, n.visible ? "public" : "internal"));
       int[] c = perPackage.computeIfAbsent(topPackage(n.cls), k -> new int[4]);
@@ -313,7 +320,7 @@ public class StubCensus {
             @Override public MethodVisitor visitMethod(int acc, String name, String desc, String sig, String[] ex) {
               if ((acc & Opcodes.ACC_NATIVE) != 0) {
                 if (name.startsWith("$$robo$$") && name.endsWith("$nativeBinding")) {
-                  found.add(new String[] {name.substring(8, name.length() - 14), desc});
+                  found.add(new String[] {name.substring(8, name.length() - 14), desc, "instrumented"});
                 } else {
                   found.add(new String[] {name, desc});
                   access.put(name + desc, acc);
@@ -328,12 +335,28 @@ public class StubCensus {
           for (String[] f : found) {
             Integer acc = access.get(f[0] + f[1]);
             boolean vis = acc != null && publicClass && (acc & (Opcodes.ACC_PUBLIC | Opcodes.ACC_PROTECTED)) != 0;
-            out.add(new Native(cr.getClassName(), f[0], f[1], vis));
+            out.add(new Native(cr.getClassName(), f[0], f[1], vis, f.length > 2));
           }
         }
       }
     }
     return out;
+  }
+
+  /** The JNI functions apksim's own C exports, by their names in its sources. */
+  static Set<String> readExports(Path dir) throws IOException {
+    Set<String> out = new HashSet<>();
+    try (var s = Files.list(dir)) {
+      for (Path p : s.filter(f -> f.toString().endsWith(".c")).toList()) {
+        var m = java.util.regex.Pattern.compile("JNICALL (Java_\\w+)\\(").matcher(Files.readString(p, StandardCharsets.UTF_8));
+        while (m.find()) out.add(m.group(1));
+      }
+    }
+    return out;
+  }
+
+  static String jniName(String cls, String method) {
+    return "Java_" + (cls + "/" + method).replace("_", "_1").replace("$", "_00024").replace('/', '_');
   }
 
   static boolean extendsShadow(Map<String, Shadow> shadows, String shadow, String above) {
@@ -442,6 +465,75 @@ public class StubCensus {
     System.err.println("stub-census: " + bad.size() + " shadows do not extend the shadow of a class above theirs: an object of the class throws"
         + " ClassCastException at its first method that one answers. Register one that does in SimRunner.BASE_SHADOWS:");
     Collections.sort(bad);
+    for (String b : bad) System.err.println("  " + b);
+    return false;
+  }
+
+  /** Callers of ART's own FileDescriptor methods that never run here: the system server's code, and zygote's. */
+  private static final List<String> NOT_RUN = List.of(
+      "com/android/server/", "com/android/internal/os/ZygoteServer.", "dalvik/system/ZygoteHooks.");
+
+  /**
+   * ART's java.io.FileDescriptor has methods the JDK's lacks (getInt$, getOwnerId$, isSocket$...), and framework code that
+   * calls one throws NoSuchMethodError (issue 1053: ParcelFileDescriptor.detachFd). Robolectric answers three of them at the
+   * call site, where its instrumented jar has an invokedynamic instead, so what is left as a plain call or a method
+   * reference must sit in a method a registered shadow replaces, or in code that never runs here.
+   */
+  static boolean checkDescriptorCalls(Path framework, Map<String, Shadow> shadows, List<Registration> registered) throws IOException {
+    String owner = "java/io/FileDescriptor";
+    Set<String> jdk = new HashSet<>();
+    for (java.lang.reflect.Method m : java.io.FileDescriptor.class.getMethods()) jdk.add(m.getName() + Type.getMethodDescriptor(m));
+    for (java.lang.reflect.Constructor<?> c : java.io.FileDescriptor.class.getConstructors()) jdk.add("<init>" + Type.getConstructorDescriptor(c));
+    Map<String, List<String>> by = new HashMap<>();  // class -> the shadows it has: apksim's registered one, else Robolectric's
+    for (Registration r : registered) if (r.always) by.computeIfAbsent(r.target, k -> new ArrayList<>()).add(r.shadow);
+    Set<String> replaced = new HashSet<>(by.keySet());
+    for (Shadow s : shadows.values()) {
+      String target = s.shadowed != null ? s.shadowed : s.className;
+      if (!s.implementsSeen || target == null || s.name.startsWith("dev/apksim/") || replaced.contains(target)) continue;
+      if (s.minSdk > SDK || (s.maxSdk != -1 && s.maxSdk < SDK)) continue;
+      by.computeIfAbsent(target, k -> new ArrayList<>()).add(s.name);
+    }
+    int[] seen = new int[1];
+    java.util.TreeSet<String> bad = new java.util.TreeSet<>();
+    try (ZipFile z = new ZipFile(framework.toFile())) {
+      for (Enumeration<? extends ZipEntry> en = z.entries(); en.hasMoreElements(); ) {
+        ZipEntry e = en.nextElement();
+        if (!e.getName().endsWith(".class")) continue;
+        try (InputStream in = z.getInputStream(e)) {
+          ClassReader cr = new ClassReader(in);
+          String cls = cr.getClassName(), robo = "$$robo$$" + cls.replaceAll("[/$]", "_") + "$";
+          cr.accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override public MethodVisitor visitMethod(int acc, String method, String desc, String sig, String[] ex) {
+              String name = method.startsWith(robo) ? method.substring(robo.length()) : method;
+              return new MethodVisitor(Opcodes.ASM9) {
+                void call(String called, String calledDesc) {
+                  if (jdk.contains(called + calledDesc)) return;
+                  seen[0]++;
+                  if (NOT_RUN.stream().anyMatch((cls + ".")::startsWith)) return;
+                  for (String sh : by.getOrDefault(cls, List.of())) if (implemented(shadows, sh, name, desc) == 1) return;
+                  bad.add((cls + "." + name).replace('/', '.') + desc + " calls " + called + calledDesc);
+                }
+
+                @Override public void visitMethodInsn(int op, String o, String n, String d, boolean itf) {
+                  if (o.equals(owner)) call(n, d);
+                }
+
+                @Override public void visitInvokeDynamicInsn(String n, String d, org.objectweb.asm.Handle boot, Object... args) {
+                  for (Object a : args) if (a instanceof org.objectweb.asm.Handle h && h.getOwner().equals(owner)) call(h.getName(), h.getDesc());
+                }
+              };
+            }
+          }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        }
+      }
+    }
+    if (seen[0] < 5) throw new IllegalStateException("only " + seen[0] + " calls of ART's FileDescriptor methods found: has the jar changed?");
+    if (bad.isEmpty()) {
+      System.out.println("stub-census: no framework method that runs here calls a FileDescriptor method only ART has (" + seen[0] + " calls)");
+      return true;
+    }
+    System.err.println("stub-census: " + bad.size() + " framework methods call a method of java.io.FileDescriptor that the JDK's lacks, and throw"
+        + " NoSuchMethodError. Shadow each caller (Descriptors.ShadowSimIoUtils is one), or list it in NOT_RUN if it cannot run here:");
     for (String b : bad) System.err.println("  " + b);
     return false;
   }

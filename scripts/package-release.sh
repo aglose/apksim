@@ -38,21 +38,10 @@ cp "$ROOT/apksim" "$ROOT/LICENSE" "$ROOT/NOTICE" "$ROOT/THIRD-PARTY-NOTICES.md" 
 # test suites; snapshot.py screenshot tests; crawl.py reads an APK's package with subsystem-audit.py's manifest reader.
 # pr-evidence.py (docs/bug-to-pr.md) runs crawl.py and crawl-select.py beside it.
 cp "$ROOT/scripts/use.sh" "$ROOT/scripts/launch-config.sh" "$ROOT/scripts/finder.sh" "$ROOT/scripts/avd.sh" "$ROOT/scripts/migrate-state.sh" "$ROOT/scripts/train.sh" "$ROOT/scripts/ctl.py" "$ROOT/scripts/drive.py" "$ROOT/scripts/instrument.py" "$ROOT/scripts/throughput.py" \
-  "$ROOT/scripts/affected.py" "$ROOT/scripts/suitetimes.py" "$ROOT/scripts/suites.py" "$ROOT/scripts/launch-options.tsv" "$ROOT/scripts/capacity.py" "$ROOT/scripts/workers.py" "$ROOT/scripts/accounting.py" "$ROOT/scripts/coverage.py" "$ROOT/scripts/baseline-profile.py" "$ROOT/scripts/snapshot.py" "$ROOT/scripts/crawl.py" "$ROOT/scripts/crawl-select.py" "$ROOT/scripts/pr-evidence.py" "$ROOT/scripts/device-profile.py" "$ROOT/scripts/device-profile-args.py" "$ROOT/scripts/droidsim-engine.py" "$ROOT/scripts/replay-adb.py" "$ROOT/scripts/mcp.py" \
+  "$ROOT/scripts/affected.py" "$ROOT/scripts/suitetimes.py" "$ROOT/scripts/suites.py" "$ROOT/scripts/launch-options.tsv" "$ROOT/scripts/capacity.py" "$ROOT/scripts/workers.py" "$ROOT/scripts/accounting.py" "$ROOT/scripts/coverage.py" "$ROOT/scripts/baseline-profile.py" "$ROOT/scripts/snapshot.py" "$ROOT/scripts/crawl.py" "$ROOT/scripts/crawl-select.py" "$ROOT/scripts/pr-evidence.py" "$ROOT/scripts/device-profile.py" "$ROOT/scripts/device-profile-args.py" "$ROOT/scripts/droidsim-engine.py" "$ROOT/scripts/replay-adb.py" "$ROOT/scripts/maestro.py" "$ROOT/scripts/mcp.py" \
   "$ROOT/scripts/subsystem-audit.py" "$ROOT/scripts/compat.py" "$ROOT/scripts/compat-stubs.tsv" "$ROOT/scripts/so-imports.py" "$D/scripts/"
 python3 -I "$ROOT/scripts/so-imports.py" --loader-tables mac > "$D/scripts/compat-loader.json"
-# Every script a shipped one loads (`import NAME` of a sibling, or a quoted "NAME.py" / "NAME.sh" it opens by path)
-# must ship too: 0.60.0 left out subsystem-audit.py, and every crawl.py --keep-data walk failed in an installed copy.
-for f in "$D"/scripts/*.py; do
-  # A heuristic: names built at run time (importlib with a variable, a path joined with a separator) are not seen.
-  for n in $( (grep -E "^[[:space:]]*(import|from)[[:space:]]+[A-Za-z0-9_]" "$f" | sed -E 's/^[[:space:]]*(import|from)[[:space:]]+//; s/[[:space:]]+(import|as)[[:space:]].*//' \
-                 | tr ',' '\n' | awk '{print $1 ".py"}'
-               grep -oE "[\"'][A-Za-z0-9_-]+\.(py|sh)[\"']" "$f" | tr -d "\"'") | sort -u); do
-    if [[ -e "$ROOT/scripts/$n" && ! -e "$D/scripts/$n" ]]; then
-      fail "scripts/$(basename "$f") loads $n, which the release does not ship"
-    fi
-  done
-done
+"$ROOT/scripts/shipped-scripts-check.sh" "$D/scripts" "the release" || fail "a script is missing from the list above"
 cp "$ROOT/work/apksim.jar" "$D/work/"
 # The runtime's class path is work/runtime/lib (build.sh: work/lib with the runtime's own libraries relocated); work/lib,
 # what Gradle fetched, is never read by a launch and does not ship. Robolectric's native runtime is unpacked into
@@ -96,7 +85,7 @@ for f in "$FONTS"/*.ttf "$FONTS"/*.ttc "$FONTS"/*.otf; do
   # A <font> element's text is the file name, then its end tag, an <axis> child or a line break.
   awk -v n="$n" '{ i = index($0, ">" n); if (i) { c = substr($0, i + 1 + length(n), 1); if (c == "<" || c == "" || c ~ /[ \t\r]/) f = 1 } } END { exit !f }' \
     "$FONTS/fonts.xml" && continue
-  DROPPED_BYTES=$((DROPPED_BYTES + $(stat -f %z "$f"))); DROPPED=$((DROPPED + 1)); rm "$f"
+  DROPPED_BYTES=$((DROPPED_BYTES + $(/usr/bin/stat -f %z "$f"))); DROPPED=$((DROPPED + 1)); rm "$f"
 done
 for keep in Roboto-Regular.ttf NotoSansCJK-Regular.ttc NotoColorEmoji.ttf; do
   [[ -f "$FONTS/$keep" ]] || fail "fonts/$keep was pruned: fonts.xml no longer names it as expected"

@@ -32,7 +32,7 @@ A library module's device-test APK (KMP `androidDeviceTest`) instruments itself:
 ## 2. Run the tests in a container
 
 ```bash
-docker run --rm -v "$PWD/out:/work" --entrypoint instrument.py ghcr.io/aglose/apksim:0.101.0 \
+docker run --rm -v "$PWD/out:/work" --entrypoint instrument.py ghcr.io/aglose/apksim:0.103.0 \
   app-debug.apk app-debug-androidTest.apk --shards 4 --xml junit.xml --bundles bundles
 ```
 
@@ -60,7 +60,7 @@ Two steps for a job on `ubuntu-24.04`, after the Gradle build of the APKs:
       - name: Device tests on apksim
         run: |
           mkdir -p out && cp app/build/outputs/apk/debug/*.apk app/build/outputs/apk/androidTest/debug/*.apk out/
-          docker run --rm -v "$PWD/out:/work" --entrypoint instrument.py ghcr.io/aglose/apksim:0.101.0 \
+          docker run --rm -v "$PWD/out:/work" --entrypoint instrument.py ghcr.io/aglose/apksim:0.103.0 \
             app-debug.apk app-debug-androidTest.apk --shards 4 --xml junit.xml --bundles bundles
       - uses: actions/upload-artifact@v4
         if: always()
@@ -93,7 +93,8 @@ The image is about 565 MB and holds:
 - Mesa, for offscreen GLES;
 - `instrument.py`, `coverage.py`, `flake-hunt.py`, `snapshot.py`, `crawl.py`, `journey.py` and `drive.py` on the `PATH`.
 
-Another repository's CI needs nothing of apksim but the image.
+Another repository's CI needs nothing of apksim but the image. `apksim use`, `finder`, `avd`, `emulator`, `os`,
+`beam install` and `beam uninstall` are Mac only and refuse in it.
 
 ## Cache, network and warm launches
 
@@ -116,7 +117,8 @@ On Linux there is no window, Metal or VideoToolbox: rendering and shaders run on
 | Offscreen GLES in test runs | ANGLE on Metal | Mesa, in software |
 | MediaCodec video | VideoToolbox: H.264, HEVC | libavcodec: H.264. The published image has no HEVC or VP9 decoder; an image you build can add them |
 | WebRTC's H.264 (`org.webrtc`) | VideoToolbox | libavcodec |
-| MediaCodec audio | AudioToolbox | libavcodec: AAC and MP3 |
+| MediaCodec audio | AudioToolbox: AAC, MP3, Opus | libavcodec: AAC and MP3; libopus: Opus |
+| MediaCodec encoders | AAC-LC (AudioToolbox), H.264 (VideoToolbox) | AAC-LC (libavcodec), H.264 baseline (OpenH264) |
 | Sound | Played | Nothing is played aloud, but an app's sound reaches an `apksim serve` tab (as Opus, encoded with libopus, where the browser decodes it) |
 | App native code | `lib/arm64-v8a` | The host's: `lib/x86_64` or `lib/arm64-v8a` |
 | Sandbox | `sandbox-exec` | The container |
@@ -139,4 +141,6 @@ for:
 ## Build and configure the image
 
 [The Linux image reference](linux-docker.md) covers building the image yourself, running it on a Mac, the control
-channel, the cache volume's rules, video and audio decoders, warm launches, memory and measurements.
+channel, the cache volume's rules, video and audio decoders, warm launches, memory, measurements, and
+[running Maestro in Docker](linux-docker.md#maestro-in-docker) (the image has the runner; an image of your own adds
+grpcio, `adb` and the Maestro CLI).

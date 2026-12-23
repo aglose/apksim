@@ -12,6 +12,8 @@
             </intent-filter>
         </activity>
         <activity android:name=".EglActivity" android:exported="true" />
+        <activity android:name=".EglPictureActivity" android:exported="true" />
+        <activity android:name=".SurfaceActivity" android:exported="true" />
         <activity android:name=".VideoActivity" android:exported="true" />
         <activity android:name=".GroupActivity" android:exported="true" />
         <activity android:name=".TabsActivity" android:exported="true" />

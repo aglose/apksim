@@ -42,19 +42,24 @@ final class MethodTranslator implements Opcodes {
   private static final int L_OBJECTS = 4;
   private static final int L_BLOCK = 5;
   private static final int L_TMP = 6;
-  private static final int CHUNK_UNITS = 2500; // Dalvik code units per chunk; well under 64 KB of JVM code.
-  private static final String CHUNK_DESC = "([I[J[F[D[Ljava/lang/Object;I)I";
+  // Dalvik code units per chunk, usually well under 64 KB of JVM code; ClassTranslator retries with fewer when it is not.
+  static final int CHUNK_UNITS = 2500;
+  static final String CHUNK_MARK = "$apksim$"; // A chunk's name: chunkBase, this, its number.
+  static final String CHUNK_DESC = "([I[J[F[D[Ljava/lang/Object;I)I";
 
   private final DexFile dex;
   private MethodVisitor mv;
   private final ClassVisitor splitInto; // Non-null if this method exceeds the JVM's size limit.
   private final String methodName;
+  private String chunkBase;
+  private int chunkUnits = CHUNK_UNITS;
   private boolean inChunk;
   private final Predicate<String> isInterface;
   private final Hierarchy hierarchy;
   private final boolean directPeephole;
   private final java.util.function.Consumer<String> refSink;
   /** Hears an interface the class must declare as a direct superinterface for a super call of it (see emitInvoke). */
+  private ProtectedCalls protectedCalls;
   private java.util.function.Consumer<String> superInterfaceSink;
   private int[] paramAlias;
   private StoreElideVisitor storeElide;
@@ -148,9 +153,36 @@ final class MethodTranslator implements Opcodes {
   private boolean covIface;
   private Map<Integer, Integer> covLines; // source line -> slot, for this method
 
+  /** For a split method: what its chunks are named after (unique in the class) and the code units each may hold. */
+  void chunks(String base, int units) {
+    chunkBase = base;
+    chunkUnits = units;
+  }
+
+  /**
+   * Byte Buddy advice (a method annotated {@code @Advice.OnMethodEnter} or {@code @Advice.OnMethodExit}): Byte Buddy
+   * inlines its code into the advised method and maps its parameter slots onto that method's, so a parameter it writes
+   * ({@code returned = callable.call()} in MockK's and Mockito's exit advice) must be stored in the parameter's own slot,
+   * not in a copy made at entry as other methods' written parameters are (the stubbed answer was lost: a mock returned
+   * null). {@code writable} says for each parameter whether Byte Buddy lets the advice write it: those live in their
+   * argument slots unless a def of another kind or width covers the register. The others keep the copy: source code
+   * cannot write them, so a def there is the compiler reusing a dead parameter's register, and Byte Buddy refuses a
+   * store to its slot ("Cannot write to constant value").
+   */
+  void parametersInPlace(boolean[] writable) {
+    writableParams = writable;
+  }
+
+  private boolean[] writableParams; // null: not an advice method
+
   /** Where an interface this method's super calls need as a direct superinterface of the class is reported. */
   void superInterfaces(java.util.function.Consumer<String> sink) {
     superInterfaceSink = sink;
+  }
+
+  /** Which class a virtual call names, for a protected method HotSpot refuses to call on a sibling; null for no change. */
+  void protectedCalls(ProtectedCalls calls) {
+    protectedCalls = calls;
   }
 
   /** Coverage: this method has slot {@code method}; each line its debug info names gets a counter of its own. */
@@ -662,6 +694,10 @@ final class MethodTranslator implements Opcodes {
     return o == 0x2b || o == 0x2c;
   }
 
+  private static boolean isMonitor(int o) {
+    return o == 0x1d || o == 0x1e;
+  }
+
   private int[] switchTargets(int i) {
     int pc = addr[i];
     int p = b[i];
@@ -696,6 +732,8 @@ final class MethodTranslator implements Opcodes {
         leaders.set(i + 1);
       } else if (isReturnOrThrow(o)) {
         leaders.set(i + 1);
+      } else if (splitInto != null && isMonitor(o)) {
+        leaders.set(i + 1); // The driver does it, then resumes here (emitDriver).
       }
     }
     for (Try t : tries) {
@@ -706,6 +744,17 @@ final class MethodTranslator implements Opcodes {
         leaders.set(at);
         // A split method resumes after a handler's move-exception, possibly from another chunk.
         if (op[at] == 0x0d) leaders.set(at + 1);
+      }
+    }
+    // A single straight-line block can exceed the JVM limit. Keep move-result with its producer.
+    if (splitInto != null) {
+      int start = 0;
+      for (int i = 1; i < count; i++) {
+        if (leaders.get(i)) start = i;
+        else if (addr[i] - addr[start] >= chunkUnits && (op[i] < 0x0a || op[i] > 0x0d)) {
+          leaders.set(i);
+          start = i;
+        }
       }
     }
     blockOf = new int[count + 1];
@@ -1691,7 +1740,7 @@ final class MethodTranslator implements Opcodes {
 
   private void emit() {
     boolean doPeep = directPeephole && locals.isEmpty() && cov == null;
-    if (doPeep) computeParamAliases();
+    if (doPeep || writableParams != null) computeParamAliases();
     boolean[] elideStore = doPeep ? computeElideStore() : null;
     MethodVisitor origMv = mv;
     if (doPeep) {
@@ -1730,13 +1779,14 @@ final class MethodTranslator implements Opcodes {
     mv.visitLabel(start);
     LocalRanges lr = locals.isEmpty() ? null : new LocalRanges(labels);
     tracking = lr;
+    Label[] counted = cov != null && !tries.isEmpty() ? new Label[count] : null; // Ends of counters no try may cover.
     for (Try t : tries) {
       int si = addrToInsn[t.start];
       int ei = t.end <= unitCount ? addrToInsn[t.end] : count;
       if (si < 0 || ei < 0 || si >= ei) continue;
       for (Handler h : t.handlers) {
         Label stub = stubs.computeIfAbsent(h.addr, x -> new Label());
-        mv.visitTryCatchBlock(labels[si], labels[ei], stub, h.type == null ? null : internal(h.type));
+        if (counted == null) mv.visitTryCatchBlock(labels[si], labels[ei], stub, h.type == null ? null : internal(h.type));
       }
     }
     copyParams();
@@ -1755,6 +1805,7 @@ final class MethodTranslator implements Opcodes {
           if (cov != null && lines[i] != covLast) {
             covLast = lines[i];
             covHit(covLines.computeIfAbsent(lines[i], ln -> cov.line(covMethod, ln)));
+            if (counted != null && misleadsHandler(i, s)) mv.visitLabel(counted[i] = new Label());
           }
         }
         if (reachable) {
@@ -1766,6 +1817,7 @@ final class MethodTranslator implements Opcodes {
       if (storeElide != null) storeElide.flush();
     }
     mv.visitLabel(labels[count]);
+    if (counted != null) coveredTries(labels, counted, stubs);
     if (lr != null) lr.finish();
     tracking = null;
     for (var e : stubs.entrySet()) {
@@ -1792,8 +1844,54 @@ final class MethodTranslator implements Opcodes {
   }
 
   /**
+   * Whether a line's counter before instruction i must stay out of the try ranges. A counter never throws, but HotSpot
+   * takes its bytecodes for ones that can, and a GC that finds the method interpreted follows them to the handlers,
+   * with registers no DEX path brings there: where a handler reads an object and the register holds an int, the
+   * process ends ("Rewriting method not allowed at this stage"). Only such counters: one outside every try while a
+   * lock is held would keep the method from being compiled.
+   */
+  private boolean misleadsHandler(int i, int[] s) {
+    int[] hs = handlersOf(i);
+    if (hs == null) return false;
+    for (int h : hs) {
+      int[] in = blockState[h];
+      if (in == null) return true; // Nothing that throws leads there, so it has no code of its own.
+      for (int r = 0; r < regs; r++) {
+        if (in[r] >= 0 && resolved(in[r]) == K_OBJ && (s[r] < 0 || resolved(s[r]) != K_OBJ)) return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The try ranges of a covered method: each runs up to a counter that must stay out and goes on where that ends
+   * ({@code counted}). A run in which nothing can throw needs no handler, and could be empty, which the JVM refuses.
+   */
+  private void coveredTries(Label[] labels, Label[] counted, Map<Integer, Label> stubs) {
+    for (Try t : tries) {
+      int si = addrToInsn[t.start];
+      int ei = t.end <= unitCount ? addrToInsn[t.end] : count;
+      if (si < 0 || ei < 0 || si >= ei) continue;
+      Label from = labels[si];
+      boolean throwing = false;
+      for (int i = si; i <= ei; i++) {
+        if (i == ei || counted[i] != null) {
+          if (throwing) {
+            for (Handler h : t.handlers) mv.visitTryCatchBlock(from, labels[i], stubs.get(h.addr), h.type == null ? null : internal(h.type));
+          }
+          if (i == ei) break;
+          from = counted[i];
+          throwing = false;
+        }
+        throwing |= canThrow(op[i]) && blockState[blockOf[i]] != null;
+      }
+    }
+  }
+
+  /**
    * For a method too big for the JVM: registers live in arrays, shared by "chunk" methods that each hold
-   * a run of basic blocks. A chunk returns the next block to run (or -1), and a small driver loops.
+   * a run of basic blocks. A chunk returns the next block to run (or -1), and a small driver loops. A JVM method must
+   * release the locks it took, so chunks take none: they return {@link #monitorRequest} and the driver does it.
    */
   private void emitSplit() {
     List<int[]> chunks = new ArrayList<>(); // {first block, end block}
@@ -1801,7 +1899,7 @@ final class MethodTranslator implements Opcodes {
     int units = 0;
     for (int bl = 0; bl < blockCount; bl++) {
       int size = addr[blockStart[bl + 1]] - addr[blockStart[bl]];
-      if (units > 0 && units + size > CHUNK_UNITS) {
+      if (units > 0 && units + size > chunkUnits) {
         chunks.add(new int[] {first, bl});
         first = bl;
         units = 0;
@@ -1814,8 +1912,12 @@ final class MethodTranslator implements Opcodes {
   }
 
   private String chunkName(int c) {
-    String base = methodName.replace('<', '_').replace('>', '_');
-    return base + "$apksim$" + c;
+    return chunkBase + CHUNK_MARK + c;
+  }
+
+  /** What a chunk returns to have the driver do monitor-enter or -exit i, on the object left in the result's slot. */
+  private static int monitorRequest(int i) {
+    return -2 - i;
   }
 
   private void emitDriver(List<int[]> chunks) {
@@ -1896,6 +1998,22 @@ final class MethodTranslator implements Opcodes {
       main.visitLabel(next);
     }
     main.visitLabel(done);
+    int[] monitors = new int[count]; // Last instruction first: its request is the lowest.
+    int n = 0;
+    for (int i = count - 1; i >= 0; i--) if (isMonitor(op[i]) && blockState[blockOf[i]] != null) monitors[n++] = i;
+    monitors = Arrays.copyOf(monitors, n);
+    Label[] monitorAt = new Label[n];
+    if (n > 0) {
+      Label result = new Label();
+      int[] requests = new int[n];
+      for (int m = 0; m < n; m++) {
+        requests[m] = monitorRequest(monitors[m]);
+        monitorAt[m] = new Label();
+      }
+      main.visitVarInsn(ILOAD, block);
+      main.visitLookupSwitchInsn(result, requests, monitorAt);
+      main.visitLabel(result);
+    }
     if (ret.charAt(0) == 'V') {
       main.visitInsn(RETURN);
     } else {
@@ -1926,6 +2044,52 @@ final class MethodTranslator implements Opcodes {
           default -> DRETURN;
         });
       }
+    }
+    // Every lock is taken and released in this one frame. The loop makes that unstructured to HotSpot, which then never
+    // compiles the driver but only interprets it (JVMS 2.11.10 allows both). The chunks are not affected.
+    Map<Integer, Label> stubs = new HashMap<>();
+    for (int m = 0; m < n; m++) {
+      int i = monitors[m];
+      Label end = new Label();
+      for (Try t : tries) {
+        if (addr[i] < t.start || addr[i] >= t.end) continue;
+        for (Handler h : t.handlers) {
+          Label stub = stubs.computeIfAbsent(h.addr, x -> new Label());
+          main.visitTryCatchBlock(monitorAt[m], end, stub, h.type == null ? null : internal(h.type));
+        }
+      }
+      main.visitLabel(monitorAt[m]);
+      if (lines != null) {
+        int from = i;
+        while (from > 0 && lines[from] == 0) from--;
+        if (lines[from] > 0 && lines[from] <= 0xffff) main.visitLineNumber(lines[from], monitorAt[m]);
+      }
+      main.visitVarInsn(ALOAD, objects);
+      pushInt(regs);
+      main.visitInsn(AALOAD);
+      main.visitInsn(op[i] == 0x1d ? MONITORENTER : MONITOREXIT);
+      main.visitLabel(end);
+      pushInt(blockOf[i + 1]);
+      main.visitVarInsn(ISTORE, block);
+      main.visitJumpInsn(GOTO, loop);
+    }
+    // What the monitor instruction threw (a null lock) goes to the handler's block, as in a chunk.
+    for (var e : stubs.entrySet()) {
+      int target = insnAt(e.getKey());
+      boolean moves = op[target] == 0x0d;
+      main.visitLabel(e.getValue());
+      if (moves) {
+        main.visitVarInsn(ASTORE, block + 1);
+        main.visitVarInsn(ALOAD, objects);
+        pushInt(a[target]);
+        main.visitVarInsn(ALOAD, block + 1);
+        main.visitInsn(AASTORE);
+      } else {
+        main.visitInsn(POP);
+      }
+      pushInt(blockOf[moves ? target + 1 : target]);
+      main.visitVarInsn(ISTORE, block);
+      main.visitJumpInsn(GOTO, loop);
     }
     main.visitMaxs(8, objects + 3);
     main.visitEnd();
@@ -2038,11 +2202,22 @@ final class MethodTranslator implements Opcodes {
   private void computeParamAliases() {
     if (insWords == 0 || regs == 0) return;
     boolean[] written = new boolean[regs + 1];
+    // For an advice method's written parameters (writableParams): where wide and narrow defs start, and the kinds
+    // written at each register (K_* bits; UNKNOWN_KIND where the def's kind is not known).
+    boolean[] wideDef = new boolean[regs + 1];
+    boolean[] narrowDef = new boolean[regs + 1];
+    int[] defKinds = new int[regs + 1];
     for (int i = 0; i < count; i++) {
       int dr = defReg(i);
       if (dr >= 0) {
         written[dr] = true;
-        if (defWide(i)) written[dr + 1] = true;
+        if (defWide(i)) {
+          written[dr + 1] = true;
+          wideDef[dr] = true;
+        } else {
+          narrowDef[dr] = true;
+        }
+        if (writableParams != null) defKinds[dr] |= defNode != null && defNode[i] >= 0 ? resolved(defNode[i]) : UNKNOWN_KIND;
       }
     }
     int[] alias = new int[regs];
@@ -2058,12 +2233,15 @@ final class MethodTranslator implements Opcodes {
       in++;
       r++;
     }
+    int n = 0;
     for (String p : params) {
+      boolean writable = writableParams != null && writableParams[n++];
       int k = kindOf(p);
       boolean w = wideParam(p);
       int held = blockState[0] != null && blockState[0][r] >= 0 ? resolved(blockState[0][r]) : k;
       boolean needsConvert = held != k && held != K_OBJ && k != K_OBJ;
-      if (!needsConvert && !written[r] && (!w || !written[r + 1])) {
+      boolean unwritten = !written[r] && (!w || !written[r + 1]);
+      if (!needsConvert && (unwritten || writable && inPlace(r, w, k, wideDef, narrowDef, defKinds))) {
         alias[r] = in;
         any = true;
       }
@@ -2071,6 +2249,19 @@ final class MethodTranslator implements Opcodes {
       r += w ? 2 : 1;
     }
     if (any) paramAlias = alias;
+  }
+
+  private static final int UNKNOWN_KIND = 32;
+
+  /**
+   * Whether the register of a parameter the advice may write can live in the parameter's own slot: every def there is
+   * of the parameter's width and kind. D8 reuses a dead parameter's register for other values (an Object parameter's
+   * for a long, an int's for a String): those stay in a local of their own, or Byte Buddy would write them into the
+   * advised method's argument. A reuse for a value of the same kind cannot be told from a write, and is stored in place.
+   */
+  private static boolean inPlace(int r, boolean w, int kind, boolean[] wideDef, boolean[] narrowDef, int[] defKinds) {
+    if (r > 0 && wideDef[r - 1] || (defKinds[r] & ~kind) != 0) return false;
+    return w ? !narrowDef[r] && !narrowDef[r + 1] && !wideDef[r + 1] && defKinds[r + 1] == 0 : !wideDef[r];
   }
 
   private boolean[] computeElideStore() {
@@ -2367,7 +2558,21 @@ final class MethodTranslator implements Opcodes {
       case 0x1c: {
         String dt = dex.type(rb);
         if (refSink != null && dt.charAt(0) == 'L') refSink.accept(dt.substring(1, dt.length() - 1));
-        mv.visitLdcInsn(Type.getType(dt));
+        // A JVM class constant names a reference type. Primitive literals use the wrapper's TYPE field.
+        String wrapper = switch (dt) {
+          case "Z" -> "Boolean";
+          case "B" -> "Byte";
+          case "C" -> "Character";
+          case "S" -> "Short";
+          case "I" -> "Integer";
+          case "J" -> "Long";
+          case "F" -> "Float";
+          case "D" -> "Double";
+          case "V" -> "Void";
+          default -> null;
+        };
+        if (wrapper == null) mv.visitLdcInsn(Type.getType(dt));
+        else mv.visitFieldInsn(GETSTATIC, "java/lang/" + wrapper, "TYPE", "Ljava/lang/Class;");
         store(s, i, ra, K_OBJ, false);
         return;
       }
@@ -2380,12 +2585,15 @@ final class MethodTranslator implements Opcodes {
         store(s, i, ra, K_OBJ, false);
         return;
       case 0x1d:
-        load(s, ra, K_OBJ);
-        mv.visitInsn(MONITORENTER);
-        return;
       case 0x1e:
         load(s, ra, K_OBJ);
-        mv.visitInsn(MONITOREXIT);
+        if (inChunk) {
+          regStore(K_OBJ, regs);
+          pushInt(monitorRequest(i));
+          mv.visitInsn(IRETURN);
+          return;
+        }
+        mv.visitInsn(op[i] == 0x1d ? MONITORENTER : MONITOREXIT);
         return;
       case 0x1f: {
         String t = dex.internalType(rb);
@@ -2796,18 +3004,30 @@ final class MethodTranslator implements Opcodes {
         // Reflection with ART's access rules: a public member of a class that is not public is reachable. ArtAccess
         // swaps in an accessible copy of the member where ART would allow this class the call; the call itself stays
         // here, so a caller-sensitive target (Class.forName) still sees the app's class.
-        boolean ctor = "java/lang/reflect/Constructor".equals(ownerName);
+        boolean ctor = "java/lang/reflect/Constructor".equals(ownerName), method = "java/lang/reflect/Method".equals(ownerName);
         if (ctor) mv.visitInsn(ACONST_NULL);
         else load(s, rs[1], K_OBJ);
+        if (method) load(s, rs[2], K_OBJ);
         mv.visitLdcInsn(Type.getObjectType(owner));
-        String helper = ctor ? "constructor" : "java/lang/reflect/Method".equals(ownerName) ? "method"
-            : m.name().startsWith("set") ? "fieldWrite" : "fieldRead";
-        mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/dex/ArtAccess", helper,
-            "(L" + ownerName + ";Ljava/lang/Object;Ljava/lang/Class;)L" + ownerName + ";", false);
+        String helper = ctor ? "constructor" : method ? "method" : m.name().startsWith("set") ? "fieldWrite" : "fieldRead";
+        mv.visitMethodInsn(INVOKESTATIC, method ? "dev/apksim/JniNames" : "dev/apksim/dex/ArtAccess", helper,
+            "(L" + ownerName + ";Ljava/lang/Object;" + (method ? "[Ljava/lang/Object;" : "") + "Ljava/lang/Class;)L" + ownerName + ";", false);
+        if (method) {
+          // For loadClass with a JNI name the method that came back is one of JniNames', which takes other arguments.
+          mv.visitInsn(DUP);
+          loadArgs(s, rs, 1, m.params());
+          mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/JniNames", "arguments",
+              "(Ljava/lang/reflect/Method;Ljava/lang/Object;[Ljava/lang/Object;)[Ljava/lang/Object;", false);
+          load(s, rs[1], K_OBJ);
+          mv.visitInsn(SWAP);
+          call(INVOKEVIRTUAL, ownerName, m, false);
+          afterCall(i, m.ret());
+          return;
+        }
       }
       loadArgs(s, rs, 1, m.params());
       switch (kind) {
-        case 0 -> call(INVOKEVIRTUAL, ownerName, m, false);
+        case 0 -> call(INVOKEVIRTUAL, protectedCalls == null ? ownerName : protectedCalls.owner(ownerName, m), m, false);
         case 4 -> call(INVOKEINTERFACE, ownerName, m, true);
         default -> {
           boolean itf = !"<init>".equals(m.name()) && isInterface.test(ownerName);
@@ -3055,12 +3275,158 @@ final class MethodTranslator implements Opcodes {
       Map.entry("javax/net/ssl/HttpsURLConnection.setSSLSocketFactory(Ljavax/net/ssl/SSLSocketFactory;)V",
           new String[] {"setSSLSocketFactory", "(Ljavax/net/ssl/HttpsURLConnection;Ljavax/net/ssl/SSLSocketFactory;)V"}));
 
+  /**
+   * App calls to javax.xml that Android's own XML classes answer (dev.apksim.AndroidXml): the factories of the parsers,
+   * and what makes a document for the app. Each maps owner.name+descriptor to AndroidXml's static method, which takes
+   * the receiver, if there is one, as its first argument.
+   */
+  private static final Map<String, String> XML_HOOKS = Map.ofEntries(
+      Map.entry("javax/xml/parsers/SAXParserFactory.newInstance()Ljavax/xml/parsers/SAXParserFactory;", "saxFactory"),
+      Map.entry("javax/xml/parsers/DocumentBuilderFactory.newInstance()Ljavax/xml/parsers/DocumentBuilderFactory;", "domFactory"),
+      Map.entry("javax/xml/parsers/DocumentBuilderFactory.newDefaultInstance()Ljavax/xml/parsers/DocumentBuilderFactory;", "domFactory"),
+      Map.entry("javax/xml/parsers/DocumentBuilderFactory.newNSInstance()Ljavax/xml/parsers/DocumentBuilderFactory;", "domNsFactory"),
+      Map.entry("javax/xml/parsers/DocumentBuilderFactory.newDefaultNSInstance()Ljavax/xml/parsers/DocumentBuilderFactory;", "domNsFactory"),
+      Map.entry("javax/xml/transform/Transformer.transform(Ljavax/xml/transform/Source;Ljavax/xml/transform/Result;)V", "transform"),
+      Map.entry("javax/xml/transform/sax/TransformerHandler.setResult(Ljavax/xml/transform/Result;)V", "setResult"),
+      Map.entry("javax/xml/xpath/XPath.evaluate(Ljava/lang/String;Lorg/xml/sax/InputSource;)Ljava/lang/String;", "evaluate"),
+      Map.entry("javax/xml/xpath/XPath.evaluate(Ljava/lang/String;Lorg/xml/sax/InputSource;Ljavax/xml/namespace/QName;)Ljava/lang/Object;", "evaluate"),
+      Map.entry("javax/xml/xpath/XPathExpression.evaluate(Lorg/xml/sax/InputSource;)Ljava/lang/String;", "evaluate"),
+      Map.entry("javax/xml/xpath/XPathExpression.evaluate(Lorg/xml/sax/InputSource;Ljavax/xml/namespace/QName;)Ljava/lang/Object;", "evaluate"));
+
   /** The class app code should instantiate, or extend, in place of [type]. */
   static String instantiated(String type) {
     return SUBSTITUTES.getOrDefault(type, type);
   }
 
+  /** The classes of the platform whose {@code loadClass} is ClassLoader's own (DelegateLastClassLoader has another). */
+  private static final Set<String> CLASS_LOADERS = Set.of("java/lang/ClassLoader", "java/security/SecureClassLoader",
+      "java/net/URLClassLoader", "dalvik/system/BaseDexClassLoader", "dalvik/system/PathClassLoader",
+      "dalvik/system/DexClassLoader", "dalvik/system/InMemoryDexClassLoader");
+  private static final String DELEGATE_LAST = "dalvik/system/DelegateLastClassLoader";
+  private static final String LOAD_CLASS = "(Ljava/lang/String;)Ljava/lang/Class;";
+  private static final String LOAD_CLASS_RESOLVE = "(Ljava/lang/String;Z)Ljava/lang/Class;";
+
+  /**
+   * The method of {@code dev.apksim.JniNames} that makes this call when the class's name is spelled as in JNI, or null
+   * for a call of anything but a class loader's {@code loadClass}. A super call that runs a method of the app's is that
+   * method's, which has the platform's call in it if there is one. An interface's {@code loadClass} is one of these when
+   * its receiver turns out to be a class loader, which {@link #call} tests.
+   */
+  private String byJniName(int opcode, String ownerName, DexFile.MethodRef m) {
+    if (!"loadClass".equals(m.name()) || opcode != INVOKEVIRTUAL && opcode != INVOKESPECIAL && opcode != INVOKEINTERFACE) return null;
+    boolean resolve = LOAD_CLASS_RESOLVE.equals(m.descriptor());
+    if (!resolve && !LOAD_CLASS.equals(m.descriptor())) return null;
+    if (opcode == INVOKEINTERFACE) return resolve ? "loadProtected" : "load";
+    boolean virtual = opcode == INVOKEVIRTUAL;
+    String c = platformOwner(virtual, ownerName, m);
+    if (c == null || !CLASS_LOADERS.contains(c) && !(virtual && DELEGATE_LAST.equals(c))) return null;
+    return virtual && !resolve ? "load" : virtual || !resolve ? "loadProtected" : "loadInherited";
+  }
+
+  /**
+   * The first class above {@code ownerName}, or it, that is not the app's (the platform's, whose method the call runs
+   * unless a class of the app's overrides it), or null for a super call that runs a method of the app's.
+   */
+  private String platformOwner(boolean virtual, String ownerName, DexFile.MethodRef m) {
+    String c = ownerName;
+    for (int depth = 0; depth < 32; depth++) {
+      Hierarchy.Shape s = shape(c, m);
+      if (s == null) break;
+      if (!virtual && s.declares() || s.superclass() == null) return null;
+      c = s.superclass();
+    }
+    return c;
+  }
+
+  /** ThreadPoolExecutor and the platform's subclass of it, which inherits setCorePoolSize. */
+  private static final Set<String> THREAD_POOLS = Set.of("java/util/concurrent/ThreadPoolExecutor",
+      "java/util/concurrent/ScheduledThreadPoolExecutor");
+
+  /**
+   * ThreadPoolExecutor.setCorePoolSize, on a pool or on an app's subclass of one (Picasso's), or a super call of it: a
+   * size above the pool's maximum, which ART takes and the JDK refuses, is set by {@code dev.apksim.ThreadPools}. Any
+   * other stays the app's own call. An interface's setCorePoolSize is one of these when its receiver turns out to be a
+   * pool, which ThreadPools tests. Returns whether it emitted one.
+   */
+  private boolean corePoolSize(int opcode, String ownerName, DexFile.MethodRef m, boolean itf) {
+    if (!"setCorePoolSize".equals(m.name()) || !"(I)V".equals(m.descriptor())
+        || opcode != INVOKEVIRTUAL && opcode != INVOKESPECIAL && opcode != INVOKEINTERFACE) return false;
+    if (opcode != INVOKEINTERFACE) {
+      String c = platformOwner(opcode == INVOKEVIRTUAL, ownerName, m);
+      if (c == null || !THREAD_POOLS.contains(c)) return false;
+    }
+    String pool = "(Ljava/util/concurrent/ThreadPoolExecutor;I)";
+    Label own = new Label(), done = new Label();
+    mv.visitInsn(DUP2);  // the pool and the size
+    mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/ThreadPools", opcode == INVOKESPECIAL ? "superAboveMaximum" : "aboveMaximum",
+        opcode == INVOKESPECIAL ? pool + "Z" : "(Ljava/lang/Object;I)Z", false);
+    mv.visitJumpInsn(IFEQ, own);
+    if (opcode == INVOKEINTERFACE) {  // or the class does not verify, which it must once a mock library changes it
+      mv.visitInsn(SWAP);
+      mv.visitTypeInsn(CHECKCAST, "java/util/concurrent/ThreadPoolExecutor");
+      mv.visitInsn(SWAP);
+    }
+    mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/ThreadPools", "setCorePoolSize", pool + "V", false);
+    mv.visitJumpInsn(GOTO, done);
+    mv.visitLabel(own);
+    mv.visitMethodInsn(opcode, ownerName, m.name(), m.descriptor(), itf);
+    mv.visitLabel(done);
+    return true;
+  }
+
+  /** Puts the receiver of a {@code loadClass} call on top of the stack, above the call's own operands. */
+  private void copyReceiver(boolean resolve) {
+    if (resolve) {
+      mv.visitInsn(DUP2_X1);
+      mv.visitInsn(POP2);
+      mv.visitInsn(DUP_X2);
+    } else {
+      mv.visitInsn(SWAP);
+      mv.visitInsn(DUP_X1);
+    }
+  }
+
+  /**
+   * Makes the receiver below the operands of a {@code loadClass} call a ClassLoader for the verifier, which knows it by an
+   * interface of the app's. It looks only once a mock library changes the class.
+   */
+  private void castReceiver(boolean resolve) {
+    if (resolve) {
+      mv.visitInsn(DUP2_X1);
+      mv.visitInsn(POP2);
+      mv.visitTypeInsn(CHECKCAST, "java/lang/ClassLoader");
+      mv.visitInsn(DUP_X2);
+      mv.visitInsn(POP);
+    } else {
+      mv.visitInsn(SWAP);
+      mv.visitTypeInsn(CHECKCAST, "java/lang/ClassLoader");
+      mv.visitInsn(SWAP);
+    }
+  }
+
   private void call(int opcode, String ownerName, DexFile.MethodRef m, boolean itf) {
+    String byJniName = byJniName(opcode, ownerName, m);
+    if (byJniName != null) {
+      // The loader and the arguments are on the stack: for a name with slashes, which the JDK's loaders refuse, the call
+      // is apksim's; for any other it stays the app's own, in the stack trace too.
+      boolean resolve = LOAD_CLASS_RESOLVE.equals(m.descriptor());
+      Label own = new Label(), done = new Label();
+      mv.visitInsn(resolve ? DUP2 : DUP);
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/JniNames", "is", resolve ? "(Ljava/lang/String;Z)Z" : "(Ljava/lang/String;)Z", false);
+      mv.visitJumpInsn(IFEQ, own);
+      if (opcode == INVOKEINTERFACE) {
+        copyReceiver(resolve);
+        mv.visitTypeInsn(INSTANCEOF, "java/lang/ClassLoader");
+        mv.visitJumpInsn(IFEQ, own);
+        castReceiver(resolve);
+      }
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/JniNames", byJniName, "(Ljava/lang/ClassLoader;" + m.descriptor().substring(1), false);
+      mv.visitJumpInsn(GOTO, done);
+      mv.visitLabel(own);
+      mv.visitMethodInsn(opcode, ownerName, m.name(), m.descriptor(), itf);
+      mv.visitLabel(done);
+      return;
+    }
     if (opcode == INVOKEVIRTUAL && "android/graphics/Canvas".equals(ownerName) && GPU_DRAWS.contains(m.name() + m.descriptor())) {
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/gpu/GpuCanvas", m.name(), "(Landroid/graphics/Canvas;" + m.descriptor().substring(1), false);
       return;
@@ -3083,6 +3449,14 @@ final class MethodTranslator implements Opcodes {
       }
       if (hook != null) {
         mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/net/Net", hook[0], hook[1], false);
+        return;
+      }
+    }
+    if (opcode != INVOKESPECIAL && ownerName.startsWith("javax/xml/")) {
+      String hook = XML_HOOKS.get(ownerName + "." + m.name() + m.descriptor());
+      if (hook != null) {
+        mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/AndroidXml", hook,
+            opcode == INVOKESTATIC ? m.descriptor() : "(L" + ownerName + ";" + m.descriptor().substring(1), false);
         return;
       }
     }
@@ -3126,6 +3500,14 @@ final class MethodTranslator implements Opcodes {
         && ("(J)V".equals(m.descriptor()) || "(JI)V".equals(m.descriptor()))) {
       // A test sleeping on the main thread lets the main queue run meanwhile, as a device's own main thread would.
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/TestActivities", "sleep", m.descriptor(), false);
+      return;
+    }
+    if ((opcode == INVOKEVIRTUAL || opcode == INVOKESPECIAL) && "java/lang/Thread".equals(ownerName)
+        && "getStackTrace".equals(m.name()) && "()[Ljava/lang/StackTraceElement;".equals(m.descriptor())) {
+      mv.visitInsn(DUP);
+      mv.visitMethodInsn(opcode, ownerName, m.name(), m.descriptor(), false);
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/StackTraces", "withAndroidThreadFrame",
+          "(Ljava/lang/Thread;[Ljava/lang/StackTraceElement;)[Ljava/lang/StackTraceElement;", false);
       return;
     }
     if (opcode == INVOKESTATIC && "java/lang/System".equals(ownerName) && "exit".equals(m.name()) && "(I)V".equals(m.descriptor())) {
@@ -3214,6 +3596,7 @@ final class MethodTranslator implements Opcodes {
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/KeyStores", "getDefaultType", "()Ljava/lang/String;", false);
       return;
     }
+    if (corePoolSize(opcode, ownerName, m, itf)) return;
     if (opcode == INVOKEVIRTUAL && "javax/crypto/Cipher".equals(ownerName) && "init".equals(m.name())
         && ("(ILjava/security/Key;Ljava/security/spec/AlgorithmParameterSpec;)V".equals(m.descriptor())
             || "(ILjava/security/Key;Ljava/security/spec/AlgorithmParameterSpec;Ljava/security/SecureRandom;)V".equals(m.descriptor()))) {
@@ -3244,6 +3627,13 @@ final class MethodTranslator implements Opcodes {
       // APK's DEX files onto the app's path (AppLoader) for a VM before 2.1; other code (e.g. Objenesis/Mockito) keeps
       // HotSpot values.
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/AppProperties", "getProperty", m.descriptor(), false);
+      return;
+    }
+    if (opcode == INVOKEVIRTUAL && "java/lang/Class".equals(ownerName)
+        && ("getDeclaredField".equals(m.name()) || "getDeclaredFields".equals(m.name()))) {
+      // java.lang.reflect.Field's own accessFlags, which code written for ART clears FINAL in (ArtFields).
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/dex/ArtAccess", m.name(),
+          "(Ljava/lang/Class;" + m.descriptor().substring(1), false);
       return;
     }
     if (opcode == INVOKEVIRTUAL && "java/lang/Runtime".equals(ownerName) && ("loadLibrary".equals(m.name()) || "load".equals(m.name()))) {
@@ -3286,6 +3676,19 @@ final class MethodTranslator implements Opcodes {
     String name = m.name();
     String d = m.descriptor();
     if (opcode == INVOKESTATIC) {
+      // React Native compares timer deadlines to Choreographer frame times, which use simulated uptime.
+      // R8 can inline the static clock wrapper. Keep other nanoTime reads on host time: a polling loop
+      // on the main thread cannot advance the simulated clock.
+      // Apps can ship multiple React Native copies. Match the wrapper in the caller's own namespace.
+      if ("nanoTime".equals(name) && "()J".equals(d) && "createTimer".equals(methodName)
+          && owner.endsWith("/react/modules/core/JavaTimerManager")
+          && ("java/lang/System".equals(ownerName)
+              || ownerName.equals(owner.substring(0, owner.length() - "/modules/core/JavaTimerManager".length())
+                  + "/common/SystemClock"))) {
+        mv.visitMethodInsn(INVOKESTATIC, "android/os/SystemClock", "uptimeNanos", d, false);
+        mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/FrameTimerClock", "startNanos", "(J)J", false);
+        return true;
+      }
       if ("java/lang/System".equals(ownerName) && "currentTimeMillis".equals(name)) {
         mv.visitMethodInsn(INVOKESTATIC, SIM_CLOCK, name, d, false);
         return true;

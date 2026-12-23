@@ -4,23 +4,37 @@
 // landed on whatever the caller kept next to it. Also the variadic functions (Android passes their arguments in
 // registers, macOS on the stack) and dlopen's failures. A device passes all of it. NativeLoaderTest runs it.
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <jni.h>
+#include <limits.h>
+#include <linux/futex.h>
+#include <net/if.h>
+#include <netinet/in.h>
 #include <pthread.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/epoll.h>
+#include <sys/eventfd.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
 #include <sys/statvfs.h>
+#include <sys/syscall.h>
 #include <sys/time.h>
+#include <sys/timerfd.h>
+#include <sys/uio.h>
 #include <sys/utsname.h>
 #include <termios.h>
 #include <uchar.h>
@@ -95,6 +109,41 @@ static const char *check_times(void) {
   if (r.v.ru_utime.tv_usec < 0 || r.v.ru_utime.tv_usec >= 1000000) FAIL("getrusage: ru_utime %ld us", (long)r.v.ru_utime.tv_usec);
   // Kilobytes on Linux, bytes on macOS.
   if (r.v.ru_maxrss < 1024 || r.v.ru_maxrss > 64L << 20) FAIL("getrusage: ru_maxrss %ld kB", r.v.ru_maxrss);
+  return "ok";
+}
+
+// errno set to 0 and read through one pointer around a call, as the compiler does with __errno()'s answer (the function
+// is const): a failure has to reach that copy.
+static const char *check_socket_errno(void) {
+  int *volatile where = &errno;
+  int sv[2];
+  char b[8];
+  if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sv)) FAIL("socketpair: errno %d", errno);
+#define FAILS(call, want) *where = 0; if ((call) != -1 || *where != (want)) FAIL(#call ": errno %d, not %d", *where, want)
+  FAILS(recv(sv[0], b, sizeof b, 0), EAGAIN);
+  FAILS(recvfrom(sv[0], b, sizeof b, 0, NULL, NULL), EAGAIN);
+  struct iovec part = {b, sizeof b};
+  FAILS(recvmsg(sv[0], &(struct msghdr){.msg_iov = &part, .msg_iovlen = 1}, 0), EAGAIN);
+  FAILS(read(sv[0], b, sizeof b), EAGAIN);
+  FAILS(connect(-1, (struct sockaddr *)&(struct sockaddr_in){.sin_family = AF_INET}, sizeof(struct sockaddr_in)), EBADF);
+  FAILS(accept(-1, NULL, NULL), EBADF);
+  FAILS(send(-1, b, 1, 0), EBADF);
+  FAILS(sendmsg(-1, &(struct msghdr){.msg_iov = &part, .msg_iovlen = 1}, 0), EBADF);
+  FAILS(write(-1, b, 1), EBADF);
+  FAILS(getsockopt(-1, SOL_SOCKET, SO_ERROR, b, &(socklen_t){4}), EBADF);
+  FAILS(getpeername(-1, (struct sockaddr *)&(struct sockaddr_storage){0}, &(socklen_t){sizeof(struct sockaddr_storage)}), EBADF);
+  struct ifreq none = {.ifr_name = "nosuch0"};
+  FAILS(ioctl(sv[0], SIOCGIFINDEX, &none), ENODEV);
+  int timer = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK), epoll = epoll_create1(0);
+  uint64_t expired;
+  if (timer < 0 || epoll < 0) FAIL("timerfd_create, epoll_create1: errno %d", errno);
+  FAILS(read(timer, &expired, sizeof expired), EAGAIN);
+  FAILS(close(-1), EBADF);  // with an epoll instance open, which looks up every fd that closes
+#undef FAILS
+  close(timer);
+  close(epoll);
+  close(sv[0]);
+  close(sv[1]);
   return "ok";
 }
 
@@ -254,6 +303,73 @@ static const char *check_files(const char *dir) {
   return "ok";
 }
 
+// Another thread's record past the room being set aside, which must still be there after: fallocate never shortens a file.
+static struct { int fd; atomic_int go, done; } room_race;
+static void *room_writer(void *rounds) {
+  for (int i = 1; i <= (int)(intptr_t)rounds; i++) {
+    while (atomic_load(&room_race.go) < i) sched_yield();
+    for (volatile int k = i * 37 % 4000; k > 0; k--) {}
+    pwrite(room_race.fd, "room", 4, 1 << 20);
+    atomic_store(&room_race.done, i);
+  }
+  return NULL;
+}
+
+// Room set aside for a file that is mapped and written to after (Realm, issue 1179): posix_fallocate, whose error is its
+// answer, and fallocate.
+static const char *check_room(const char *dir) {
+  char f[512], b[8];
+  struct stat s;
+  snprintf(f, sizeof f, "%s/libcfixture.room", dir);
+  int fd = open(f, O_RDWR | O_CREAT | O_TRUNC, 0600);
+  if (fd < 0) FAIL("open(%s): errno %d", f, errno);
+  unlink(f);
+  if (write(fd, "apksim", 6) != 6) FAIL("write: errno %d", errno);
+  errno = 77;
+  int r = posix_fallocate(fd, 0, 1 << 20);
+  if (r || errno != 77) FAIL("posix_fallocate(0, 1 MB): %d, errno %d", r, errno);
+  if (fstat(fd, &s) || s.st_size != 1 << 20 || s.st_blocks * 512 < 1 << 20) FAIL("then the file has %ld bytes and %ld blocks", (long)s.st_size, (long)s.st_blocks);
+  memset(b, 9, sizeof b);
+  if (pread(fd, b, 8, 0) != 8 || memcmp(b, "apksim\0\0", 8) || pread(fd, b, 1, (1 << 20) - 1) != 1 || b[0]) FAIL("what was in the file is not, or what is new is not 0");
+  if ((r = posix_fallocate64(fd, 4096, 4096)) || fstat(fd, &s) || s.st_size != 1 << 20) FAIL("posix_fallocate64 inside the file: %d, %ld bytes", r, (long)s.st_size);
+  if ((r = posix_fallocate(fd, 1 << 20, 100)) || fstat(fd, &s) || s.st_size != (1 << 20) + 100) FAIL("posix_fallocate past the end: %d, %ld bytes", r, (long)s.st_size);
+  if (fallocate(fd, FALLOC_FL_KEEP_SIZE, 0, 2 << 20) || fstat(fd, &s) || s.st_size != (1 << 20) + 100) FAIL("fallocate(KEEP_SIZE): errno %d, %ld bytes", errno, (long)s.st_size);
+  if (fallocate64(fd, 0, 0, 2 << 20) || fstat(fd, &s) || s.st_size != 2 << 20) FAIL("fallocate64: errno %d, %ld bytes", errno, (long)s.st_size);
+  if (syscall(SYS_fallocate, fd, 0, (off_t)0, (off_t)(2 << 20) + 1) || fstat(fd, &s) || s.st_size != (2 << 20) + 1) FAIL("SYS_fallocate: errno %d, %ld bytes", errno, (long)s.st_size);
+  int p[2], ro = open("/dev/null", O_RDONLY);
+  if (ro < 0 || pipe(p)) FAIL("open or pipe: errno %d", errno);
+  if ((r = posix_fallocate(fd, 0, 0)) != EINVAL || (r = posix_fallocate(fd, -1, 5)) != EINVAL) FAIL("posix_fallocate of nothing: %d", r);
+  if ((r = posix_fallocate(-1, 0, 5)) != EBADF || (r = posix_fallocate(ro, 0, 5)) != EBADF) FAIL("posix_fallocate of a file that is not open, or to read: %d", r);
+  if ((r = posix_fallocate(p[1], 0, 5)) != ESPIPE) FAIL("posix_fallocate of a pipe: %d", r);
+  errno = 0;
+  if (fallocate(fd, 0, 0, INT64_MAX) != -1 || (errno != EFBIG && errno != ENOSPC)) FAIL("fallocate of too much: errno %d", errno);
+  if (fstat(fd, &s) || s.st_size != (2 << 20) + 1) FAIL("a call that failed left %ld bytes", (long)s.st_size);
+  close(fd), close(ro), close(p[0]), close(p[1]);
+  enum { ROUNDS = 1000 };
+  pthread_t t;
+  int lost = 0, failed = 0;
+  atomic_store(&room_race.go, 0), atomic_store(&room_race.done, 0);
+  if ((room_race.fd = open(f, O_RDWR | O_CREAT | O_TRUNC, 0600)) < 0) FAIL("open(%s): errno %d", f, errno);
+  unlink(f);
+  if (pthread_create(&t, NULL, room_writer, (void *)(intptr_t)ROUNDS)) FAIL("pthread_create");
+  for (int i = 1; i <= ROUNDS; i++) {
+    failed += ftruncate(room_race.fd, 0) != 0;
+    atomic_store(&room_race.go, i);
+    failed += posix_fallocate(room_race.fd, 0, 1 << 20) != 0;
+    while (atomic_load(&room_race.done) < i) sched_yield();
+    lost += pread(room_race.fd, b, 4, 1 << 20) != 4 || memcmp(b, "room", 4);
+  }
+  pthread_join(t, NULL);
+  close(room_race.fd);
+  if (lost || failed) FAIL("posix_fallocate cut off what another thread wrote past it %d times of %d, and %d calls failed", lost, ROUNDS, failed);
+  // The room for a file opened to append to is where it was asked for too.
+  if ((fd = open(f, O_RDWR | O_CREAT | O_TRUNC | O_APPEND, 0600)) < 0) FAIL("open(%s): errno %d", f, errno);
+  unlink(f);
+  if (write(fd, "apksim", 6) != 6 || (r = posix_fallocate(fd, 0, 4096)) || fstat(fd, &s) || s.st_size != 4096) FAIL("posix_fallocate of a file to append to: %d, %ld bytes", r, (long)s.st_size);
+  close(fd);
+  return "ok";
+}
+
 static void on_signal(int sig) { (void)sig; }
 static const char *check_signals(void) {
   if (kill(getpid(), 0)) FAIL("kill(self, 0): errno %d", errno);
@@ -267,6 +383,16 @@ static const char *check_signals(void) {
   errno = 0;
   if (tgkill(getpid(), gettid(), 99) != -1 || errno != EINVAL) FAIL("tgkill(99): errno %d", errno);
   if (pthread_kill(pthread_self(), 99) != EINVAL) FAIL("pthread_kill(99) was not EINVAL");
+  // The real-time signals: bionic keeps the first for itself (seven in Android 5, ten in Android 16), glibc two.
+  int first = SIGRTMIN, last = SIGRTMAX;
+  if (first < 32 + 7 || first > 48 || last != 64) FAIL("SIGRTMIN is %d, SIGRTMAX %d", first, last);
+  sigset_t set;
+  sigemptyset(&set);
+  if (sigaddset(&set, first) || sigaddset(&set, last) || !sigismember(&set, first) || !sigismember(&set, last) || sigismember(&set, first + 1)) FAIL("sigaddset(SIGRTMIN, SIGRTMAX)");
+  if (sigaction(first, &sa, &old) || old.sa_handler != SIG_DFL) FAIL("sigaction(SIGRTMIN): errno %d", errno);
+  int r = pthread_kill(pthread_self(), first);
+  if (r || raise(first) || tgkill(getpid(), gettid(), first)) FAIL("sending SIGRTMIN with a handler set: %d, errno %d", r, errno);
+  sigaction(first, &old, NULL);
   return "ok";
 }
 
@@ -339,6 +465,90 @@ static const char *check_variadics(const char *dir) {
   return "ok";
 }
 
+// The scanf family stores through as many pointers as the format has. A UUID parser's has 17: apksim passed 12 on, and
+// the rest was stored through whatever was on the stack.
+#define UUID "00112233-4455-6677-8899-aabbccddeeff"
+#define UUID_FORMAT(x, n) x x x x "-" x x "-" x x "-" x x "-" x x x x x x n
+#define UUID_POINTERS(u, n) &u[0], &u[1], &u[2], &u[3], &u[4], &u[5], &u[6], &u[7], &u[8], &u[9], &u[10], &u[11], &u[12], &u[13], &u[14], &u[15], &n
+static int call_vsscanf(const char *s, const char *f, ...) {
+  va_list v;
+  va_start(v, f);
+  int r = vsscanf(s, f, v);
+  va_end(v);
+  return r;
+}
+static int call_vfscanf(FILE *in, const char *f, ...) {
+  va_list v;
+  va_start(v, f);
+  int r = vfscanf(in, f, v);
+  va_end(v);
+  return r;
+}
+static int call_vswscanf(const wchar_t *s, const wchar_t *f, ...) {
+  va_list v;
+  va_start(v, f);
+  int r = vswscanf(s, f, v);
+  va_end(v);
+  return r;
+}
+static int call_vfwscanf(FILE *in, const wchar_t *f, ...) {
+  va_list v;
+  va_start(v, f);
+  int r = vfwscanf(in, f, v);
+  va_end(v);
+  return r;
+}
+static const char *check_scans(const char *dir) {
+  char path[512];
+  snprintf(path, sizeof path, "%s/libcfixture-uuid.txt", dir);
+  FILE *f = fopen(path, "w+e");
+  if (!f) FAIL("fopen: errno %d", errno);
+  if (fputs(UUID, f) < 0) FAIL("fputs: errno %d", errno);
+  static const char *const names[] = {"sscanf", "vsscanf", "fscanf", "vfscanf", "swscanf", "vswscanf", "fwscanf", "vfwscanf"};
+  for (int i = 0; i < 8; i++) {
+    unsigned char u[17];
+    memset(u, 0xee, sizeof u);
+    int n = -1, r = -1;
+    if (i == 6 && !(f = freopen(path, "re", f))) FAIL("freopen: errno %d", errno);  // a stream is of bytes or of wide characters
+    rewind(f);
+    static const char format[] = UUID_FORMAT("%2hhx", "%n");
+    static const wchar_t wide[] = UUID_FORMAT(L"%2hhx", L"%n");
+    switch (i) {
+      case 0: r = sscanf(UUID, format, UUID_POINTERS(u, n)); break;
+      case 1: r = call_vsscanf(UUID, format, UUID_POINTERS(u, n)); break;
+      case 2: r = fscanf(f, format, UUID_POINTERS(u, n)); break;
+      case 3: r = call_vfscanf(f, format, UUID_POINTERS(u, n)); break;
+      case 4: r = swscanf(L"" UUID, wide, UUID_POINTERS(u, n)); break;
+      case 5: r = call_vswscanf(L"" UUID, wide, UUID_POINTERS(u, n)); break;
+      case 6: r = fwscanf(f, wide, UUID_POINTERS(u, n)); break;
+      case 7: r = call_vfwscanf(f, wide, UUID_POINTERS(u, n)); break;
+    }
+    if (r != 16 || n != 36) FAIL("%s of a UUID gave %d and %d characters", names[i], r, n);
+    for (int k = 0; k < 16; k++) if (u[k] != k * 0x11) FAIL("%s of a UUID: byte %d is %02x", names[i], k, u[k]);
+    if (u[16] != 0xee) FAIL("%s of a UUID wrote past it", names[i]);
+  }
+  fclose(f);
+  unlink(path);
+  // What takes a pointer and what takes none: %*, %%, and sets with a ] or a %d of their own. The last one's is on the
+  // stack, so one too many or too few before it is another's.
+  int a = 0, b = 0, c = 0, d = 0, e = 0, last = 0, end = 0;
+  char set[8] = "", not[8] = "", s[8] = "";
+  int r = sscanf("1 2 3% ]%d zy] 4 5 word 6 7", "%d %*d %d%% %[]%d] %[^]]] %*[0-9] %d %*s %d %d%n%s", &a, &b, set, not, &c, &d, &e, &end, s);
+  if (r != 7 || a != 1 || b != 3 || strcmp(set, "]%d") || strcmp(not, "zy") || c != 5 || d != 6 || e != 7 || end != 27 || s[0]) FAIL("sscanf with %%*, %%%% and sets gave %d: %d %d \"%s\" \"%s\" %d %d %d, %d characters", r, a, b, set, not, c, d, e, end);
+  // More than any list written out: 40 numbers and the count.
+  int many[41];
+  memset(many, 0, sizeof many);
+#define TEN "%d%d%d%d%d%d%d%d%d%d"
+#define AT(i) &many[i], &many[i + 1], &many[i + 2], &many[i + 3], &many[i + 4], &many[i + 5], &many[i + 6], &many[i + 7], &many[i + 8], &many[i + 9]
+  r = sscanf(" 1 2 3 4 5 6 7 8 9 10 1 2 3 4 5 6 7 8 9 10 1 2 3 4 5 6 7 8 9 10 1 2 3 4 5 6 7 8 9 10", TEN TEN TEN TEN "%n", AT(0), AT(10), AT(20), AT(30), &last);
+  if (r != 40 || last != 84) FAIL("sscanf of 40 numbers gave %d, %d characters", r, last);
+  for (int i = 0; i < 41; i++) if (many[i] != (i < 40 ? i % 10 + 1 : 0)) FAIL("sscanf of 40 numbers: number %d is %d", i, many[i]);
+  // Fewer than the format has: only those are stored.
+  a = b = -1;
+  if (sscanf("8 x", "%d %d", &a, &b) != 1 || a != 8 || b != -1 || sscanf("", "%d", &a) != EOF) FAIL("sscanf of a short text gave %d and %d", a, b);
+  return "ok";
+}
+
 // Characters past ASCII through %ls and %lc: Android's locale is always UTF-8.
 static const char *check_wide_text(void) {
   wchar_t w[16], word[16];
@@ -405,13 +615,268 @@ static const char *probe_unimplemented(void) {
   return "none";
 }
 
+// What every app process of a device has in its environment and file system: ANDROID_ROOT, the /proc/self/exe link
+// (the Dart VM lstats and reads it as it starts, and copied -1 bytes when it was not there) and the system's fonts
+// (Skia's Android font manager: /system/etc/fonts.xml, then each file under $ANDROID_ROOT/fonts).
+static const char *check_device_files(const char *dir) {
+  const char *root = getenv("ANDROID_ROOT");
+  if (!root || strcmp(root, "/system")) FAIL("ANDROID_ROOT is %s", root ? root : "NULL");
+  struct stat s;
+  if (lstat("/proc/self/exe", &s)) FAIL("lstat(/proc/self/exe): errno %d", errno);
+  if (!S_ISLNK(s.st_mode)) FAIL("/proc/self/exe has mode %o, not a link's", (unsigned)s.st_mode);
+  char exe[256];
+  ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+  if (n <= 0) FAIL("readlink(/proc/self/exe): %zd, errno %d", n, errno);
+  exe[n] = 0;
+  if (strncmp(exe, "/system/bin/app_process", 23)) FAIL("/proc/self/exe is %s", exe);
+  // As much is written as is said: many read it into zeroed memory and take that for a string.
+  char zeroed[256] = "", in_own[256] = "";
+  int own = open("/proc/self", O_RDONLY | O_DIRECTORY);
+  if (own < 0) FAIL("open(/proc/self): errno %d", errno);
+  if (readlink("/proc/self/exe", zeroed, sizeof zeroed - 1) != n || strcmp(zeroed, exe)) FAIL("/proc/self/exe in zeroed memory is %s", zeroed);
+  if (readlinkat(own, "exe", in_own, sizeof in_own - 1) != n || strcmp(in_own, exe)) FAIL("exe in /proc/self in zeroed memory is %s", in_own);
+  char part[8] = "";
+  if (readlink("/proc/self/exe", part, 7) != 7 || strcmp(part, "/system")) FAIL("the first 7 bytes of /proc/self/exe are %s", part);
+  if (readlinkat(own, "exe", part, 7) != 7 || strcmp(part, "/system")) FAIL("the first 7 bytes of exe in /proc/self are %s", part);
+  close(own);
+  // Where it leads: a program, which an app may read and run but not change, in a folder (Swift's Foundation makes its
+  // main bundle of that folder, and traps without one).
+  char real[PATH_MAX] = "";
+  if (!realpath("/proc/self/exe", real) || strncmp(real, "/system/bin/app_process", 23)) FAIL("realpath(/proc/self/exe): %s, errno %d", real, errno);
+  const char *ways[] = {"/proc/self/exe", exe};
+  for (int i = 0; i < 2; i++) {
+    char magic[4] = "";
+    if (stat(ways[i], &s) || !S_ISREG(s.st_mode)) FAIL("stat(%s): errno %d, mode %o", ways[i], errno, (unsigned)s.st_mode);
+    if (access(ways[i], R_OK | X_OK) || !access(ways[i], W_OK)) FAIL("access(%s): errno %d", ways[i], errno);
+    int p = open(ways[i], O_RDONLY | O_CLOEXEC);
+    if (p < 0 || read(p, magic, 4) != 4 || memcmp(magic, "\177ELF", 4)) FAIL("open(%s): %d, errno %d; it starts with %.4s", ways[i], p, errno, magic);
+    char own_name[32], says[256] = "";
+    snprintf(own_name, sizeof own_name, "/proc/self/fd/%d", p);
+    if (readlink(own_name, says, sizeof says - 1) < 0 || strcmp(says, exe)) FAIL("the descriptor of %s is of %s, errno %d", ways[i], says, errno);
+    close(p);
+    if (open(ways[i], O_RDWR) >= 0) FAIL("%s can be written to", ways[i]);
+  }
+  if (stat("/system/bin", &s) || !S_ISDIR(s.st_mode)) FAIL("stat(/system/bin): errno %d, mode %o", errno, (unsigned)s.st_mode);
+  if (open("/system/bin/apksim-none", O_CREAT | O_WRONLY, 0600) >= 0) FAIL("a new file in /system/bin");
+  // The same by a name from the folder's descriptor, and from the working folder (issue 1135).
+  char link[512];
+  static const char *const folders[] = {"/system/bin", "/system/fonts", "/proc/self", "/apex/com.android.conscrypt/cacerts"};
+  int was = open(".", O_RDONLY | O_DIRECTORY);
+  for (int i = 0; i < 4; i++) {
+    int in = open(folders[i], O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (in < 0) FAIL("open(%s): errno %d", folders[i], errno);
+    const char *did = NULL;
+    if (openat(in, "apksim-none", O_CREAT | O_WRONLY, 0600) >= 0) did = "openat", unlinkat(in, "apksim-none", 0);
+    else if (!mkdirat(in, "./apksim-none", 0700)) did = "mkdirat", unlinkat(in, "apksim-none", AT_REMOVEDIR);
+    else if (!symlinkat("x", in, "apksim-none")) did = "symlinkat", unlinkat(in, "apksim-none", 0);
+    else if (i == 0 && openat(in, strrchr(exe, '/') + 1, O_RDWR) >= 0) did = "openat of the program";
+    else if (i == 0 && !faccessat(in, strrchr(exe, '/') + 1, W_OK, 0)) did = "faccessat of the program";
+    else if (i == 0) {
+      int program = openat(in, strrchr(exe, '/') + 1, O_RDONLY);
+      if (program < 0) did = "no openat to read the program";
+      else close(program);
+    }
+    if (!did && was >= 0 && !fchdir(in)) {
+      if (open("apksim-none", O_CREAT | O_WRONLY, 0600) >= 0) did = "open", unlink("apksim-none");
+      else if (!mkdir("apksim-none", 0700)) did = "mkdir", rmdir("apksim-none");
+      if (fchdir(was)) FAIL("back to the working folder: errno %d", errno);
+    }
+    close(in);
+    if (did) FAIL("%s in %s changed it", did, folders[i]);
+  }
+  // But a descriptor's name leads to its file, which may be written to if the descriptor may.
+  char name[16];
+  snprintf(link, sizeof link, "%s/libcfixture.written", dir);
+  int file = open(link, O_RDWR | O_CREAT | O_TRUNC, 0600), fds = open("/proc/self/fd", O_RDONLY | O_DIRECTORY);
+  snprintf(name, sizeof name, "%d", file);
+  DIR *listed = opendir("/proc/self/fd");  // a Mac's folder has what there was at the last listing
+  if (listed) closedir(listed);
+  int again = openat(fds, name, O_RDWR);
+  if (file < 0 || fds < 0 || again < 0 || write(again, "x", 1) != 1) FAIL("%s in /proc/self/fd to write to: %d, errno %d", name, again, errno);
+  if (faccessat(fds, name, W_OK, 0)) FAIL("faccessat of %s in /proc/self/fd: errno %d", name, errno);
+  close(again);
+  if (was >= 0 && !fchdir(fds)) {
+    FILE *w = fopen(name, "r+");
+    int no = access(name, W_OK), e = errno;
+    if (fchdir(was)) FAIL("back to the working folder: errno %d", errno);
+    if (!w || no) FAIL("%s from the working folder /proc/self/fd: fopen %d, access %d, errno %d", name, w != NULL, no, e);
+    fclose(w);
+  }
+  close(file), unlink(link);
+  int ends[2];  // the same of a pipe, which is no file to make or find there
+  char through = 0;
+  if (pipe(ends)) FAIL("pipe: errno %d", errno);
+  snprintf(name, sizeof name, "%d", ends[1]);
+  again = openat(fds, name, O_WRONLY);
+  if (again < 0 || write(again, "x", 1) != 1 || fcntl(ends[0], F_SETFL, O_NONBLOCK) || read(ends[0], &through, 1) != 1 || through != 'x') FAIL("a pipe's %s in /proc/self/fd: %d, errno %d", name, again, errno);
+  close(again), close(ends[0]), close(ends[1]), close(fds);
+  if (was >= 0) close(was);
+  // A link an app makes to a program says what it was given, whether or not the program is there.
+  static const char *programs[] = {"/system/bin/sh", "/system/bin/app_process64", "/system/bin"};
+  char to[PATH_MAX];
+  snprintf(link, sizeof link, "%s/libcfixture.program", dir);
+  for (int i = 0; i < 6; i++) {
+    const char *program = programs[i / 2];
+    unlink(link);
+    if (i % 2 ? symlinkat(program, AT_FDCWD, link) : symlink(program, link)) FAIL("a link to %s: errno %d", program, errno);
+    if ((n = readlink(link, to, sizeof to - 1)) < 0) FAIL("readlink of a link to %s: errno %d", program, errno);
+    to[n] = 0;
+    if (strcmp(to, program)) FAIL("a link to %s says %s", program, to);
+  }
+  unlink(link);
+  FILE *f = fopen("/system/etc/fonts.xml", "r");
+  if (!f) FAIL("fopen(/system/etc/fonts.xml): errno %d", errno);
+  static char xml[8192];
+  size_t got = fread(xml, 1, sizeof xml - 1, f);
+  fclose(f);
+  xml[got] = 0;
+  if (!strstr(xml, "<familyset")) FAIL("/system/etc/fonts.xml has no <familyset> in its first %zu bytes", got);
+  char path[256];
+  snprintf(path, sizeof path, "%s/fonts/Roboto-Regular.ttf", root);
+  int fd = open(path, O_RDONLY);
+  if (fd < 0) FAIL("open(%s): errno %d", path, errno);
+  unsigned char head[4] = {9, 9, 9, 9};
+  ssize_t r = read(fd, head, sizeof head);
+  close(fd);
+  if (r != 4 || memcmp(head, "\0\1\0\0", 4)) FAIL("%s does not start as a TrueType file (%zd bytes read)", path, r);
+  if (stat(path, &s) || !S_ISREG(s.st_mode) || s.st_size < 1000) FAIL("stat(%s): errno %d, mode %o", path, errno, (unsigned)s.st_mode);
+  DIR *d = opendir("/system/fonts");
+  if (!d) FAIL("opendir(/system/fonts): errno %d", errno);
+  int fonts = 0;
+  for (struct dirent *e; (e = readdir(d));) fonts += strstr(e->d_name, ".ttf") != NULL;
+  closedir(d);
+  if (fonts < 10) FAIL("/system/fonts lists %d .ttf files", fonts);
+  return "ok";
+}
+
+// The calls a Rust async runtime (tokio, through mio) makes as it is built, in its order: the poller, its waker, the
+// signal pipe's two ends and a duplicate of the reading one, each registered edge-triggered. One of them failing is the
+// runtime's creation failing, which an app's Rust library unwraps.
+static const char *check_async_runtime(void) {
+  int ep = epoll_create1(EPOLL_CLOEXEC);
+  if (ep < 0) FAIL("epoll_create1: errno %d", errno);
+  int waker = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+  if (waker < 0) FAIL("eventfd: errno %d", errno);
+  struct epoll_event ev = {.events = EPOLLIN | EPOLLRDHUP | EPOLLET, .data.u64 = 1};
+  if (epoll_ctl(ep, EPOLL_CTL_ADD, waker, &ev)) FAIL("epoll_ctl(waker): errno %d", errno);
+  int pair[2];
+  if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, pair)) FAIL("socketpair: errno %d", errno);
+  int copy = fcntl(pair[0], F_DUPFD_CLOEXEC, 3);
+  if (copy < 0) FAIL("fcntl(F_DUPFD_CLOEXEC): errno %d", errno);
+  // The registry the runtime keeps is a duplicate of the poller's descriptor: the same epoll instance.
+  int registry = fcntl(ep, F_DUPFD_CLOEXEC, 3);
+  if (registry < 0) FAIL("fcntl(epoll, F_DUPFD_CLOEXEC): errno %d", errno);
+  ev.data.u64 = 2;
+  if (epoll_ctl(registry, EPOLL_CTL_ADD, copy, &ev)) FAIL("epoll_ctl(the duplicate, signal pipe): errno %d", errno);
+  if (epoll_ctl(ep, EPOLL_CTL_ADD, copy, &ev) != -1 || errno != EEXIST) FAIL("the duplicate is another epoll: adding twice gave errno %d", errno);
+  struct epoll_event got[4];
+  if (epoll_wait(ep, got, 4, 0) != 0) FAIL("events before anything was written");
+  uint64_t one = 1;
+  if (write(waker, &one, sizeof one) != sizeof one) FAIL("write(waker): errno %d", errno);
+  if (write(pair[1], "x", 1) != 1) FAIL("write(signal pipe): errno %d", errno);
+  int n = epoll_wait(ep, got, 4, 1000), seen = 0;
+  for (int i = 0; i < n; i++) seen |= (int)got[i].data.u64;
+  if (seen != 3) FAIL("epoll_wait: %d events, tokens %d", n, seen);
+  // The duplicate outlives the first descriptor, and a dup's own duplicate is the instance too.
+  close(ep);
+  int third = dup(registry);
+  if (third < 0) FAIL("dup(epoll): errno %d", errno);
+  close(registry);
+  if (write(pair[1], "y", 1) != 1) FAIL("write(signal pipe): errno %d", errno);
+  n = epoll_wait(third, got, 4, 1000);
+  if (n != 1 || got[0].data.u64 != 2) FAIL("epoll_wait on a duplicate: %d events", n);
+  if (epoll_ctl(third, EPOLL_CTL_DEL, copy, NULL)) FAIL("epoll_ctl(DEL) on a duplicate: errno %d", errno);
+  close(copy), close(pair[0]), close(pair[1]), close(waker), close(third);
+  return "ok";
+}
+
+// Rust's thread parking and its mutexes and condition variables (std, parking_lot, so every tokio worker): the futex
+// system call with FUTEX_WAIT_BITSET, whose deadline is absolute on CLOCK_MONOTONIC. Answered with ENOSYS, each parked
+// thread took it for a wake-up and asked again: a core per idle thread.
+static _Atomic uint32_t futex_word;
+static void *futex_waker(void *arg) {
+  (void)arg;
+  usleep(60000);
+  atomic_store(&futex_word, 1);
+  syscall(SYS_futex, &futex_word, FUTEX_WAKE | FUTEX_PRIVATE_FLAG, 1);
+  return NULL;
+}
+static long ms_since(const struct timespec *start) {
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return (now.tv_sec - start->tv_sec) * 1000 + (now.tv_nsec - start->tv_nsec) / 1000000;
+}
+static const char *check_futex(void) {
+  struct timespec start, deadline;
+  clock_gettime(CLOCK_MONOTONIC, &start);
+  deadline = start;
+  deadline.tv_nsec += 80 * 1000000;
+  if (deadline.tv_nsec >= 1000000000) deadline.tv_nsec -= 1000000000, deadline.tv_sec++;
+  atomic_store(&futex_word, 0);
+  long r;
+  do {
+    errno = 0;
+    r = syscall(SYS_futex, &futex_word, FUTEX_WAIT_BITSET | FUTEX_PRIVATE_FLAG, 0, &deadline, NULL, FUTEX_BITSET_MATCH_ANY);
+  } while (r == 0 || (r == -1 && errno == EINTR));  // a wake-up nobody sent is allowed; the deadline stays
+  if (r != -1 || errno != ETIMEDOUT) FAIL("FUTEX_WAIT_BITSET until a deadline: %ld, errno %d", r, errno);
+  long waited = ms_since(&start);
+  if (waited < 70 || waited > 5000) FAIL("FUTEX_WAIT_BITSET until a deadline 80 ms away returned after %ld ms", waited);
+  errno = 0;
+  r = syscall(SYS_futex, &futex_word, FUTEX_WAIT_BITSET | FUTEX_PRIVATE_FLAG, 0, &deadline, NULL, FUTEX_BITSET_MATCH_ANY);
+  if (r != -1 || errno != ETIMEDOUT) FAIL("FUTEX_WAIT_BITSET with a deadline that has passed: %ld, errno %d", r, errno);
+  atomic_store(&futex_word, 5);
+  errno = 0;
+  r = syscall(SYS_futex, &futex_word, FUTEX_WAIT_BITSET | FUTEX_PRIVATE_FLAG, 0, NULL, NULL, FUTEX_BITSET_MATCH_ANY);
+  if (r != -1 || errno != EAGAIN) FAIL("FUTEX_WAIT_BITSET on a word that changed: %ld, errno %d", r, errno);
+  // Parked with no deadline until another thread wakes it: few returns, not one per turn of a spinning loop.
+  atomic_store(&futex_word, 0);
+  clock_gettime(CLOCK_MONOTONIC, &start);
+  pthread_t waker;
+  if (pthread_create(&waker, NULL, futex_waker, NULL)) FAIL("pthread_create failed");
+  int returns = 0;
+  while (atomic_load(&futex_word) == 0) {
+    errno = 0;
+    r = syscall(SYS_futex, &futex_word, FUTEX_WAIT_BITSET | FUTEX_PRIVATE_FLAG, 0, NULL, NULL, FUTEX_BITSET_MATCH_ANY);
+    if (r == -1 && errno != EAGAIN && errno != EINTR) { pthread_join(waker, NULL); FAIL("FUTEX_WAIT_BITSET with no deadline: errno %d", errno); }
+    if (++returns > 1000) { pthread_join(waker, NULL); FAIL("FUTEX_WAIT_BITSET returned %d times before anything woke it", returns); }
+  }
+  pthread_join(waker, NULL);
+  waited = ms_since(&start);
+  if (waited < 50) FAIL("woken after %ld ms by a thread that waits 60", waited);
+  if (syscall(SYS_futex, &futex_word, FUTEX_WAKE_BITSET | FUTEX_PRIVATE_FLAG, 1, NULL, NULL, FUTEX_BITSET_MATCH_ANY) != 0) FAIL("FUTEX_WAKE_BITSET with nobody waiting: errno %d", errno);
+  return "ok";
+}
+
 // hostfixture.c
 const char *check_numbers(void);
 const char *check_locale(void);
 const char *check_glob(const char *dir);
 const char *check_traceme(void);
+const char *check_proc(void);
+const char *check_proc_lists(const char *folder);
+const char *check_java_names_last(JNIEnv *env);
 const char *check_text(const char *dir);
 const char *check_transfers(const char *dir);
+const char *check_messages(void);
+const char *check_attributes(const char *dir);
+const char *check_pushed(const char *dir);
+// processorfixture.c
+const char *check_processors(void);
+const char *check_kernel_files(void);
+const char *check_own_memory(void);
+const char *check_walk(const char *dir);
+// sharedfixture.c
+const char *check_shared_memory(void);
+// futexfixture.c
+const char *check_pi_futex(void);
+const char *check_pi_futex_owner(void);
+const char *check_pi_futex_contended(void);
+// signalfixture.c
+const char *check_signal_masks(void);
+const char *check_signal_queue(void);
+const char *check_signalfd(void);
+const char *check_process_signals(void);
+const char *check_block_all(int block);
 
 JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_checkLibc(JNIEnv *env, jobject self, jstring jname, jstring jdir) {
   (void)self;
@@ -419,6 +884,7 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_checkLibc(JNI
   const char *r = !strcmp(name, "uname")          ? check_uname()
                   : !strcmp(name, "statfs")       ? check_statfs(dir)
                   : !strcmp(name, "times")        ? check_times()
+                  : !strcmp(name, "socketErrno")  ? check_socket_errno()
                   : !strcmp(name, "termios")      ? check_termios()
                   : !strcmp(name, "sigaltstack")  ? check_sigaltstack()
                   : !strcmp(name, "rlimits")      ? check_rlimits()
@@ -426,15 +892,40 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_checkLibc(JNI
                   : !strcmp(name, "files")        ? check_files(dir)
                   : !strcmp(name, "signals")      ? check_signals()
                   : !strcmp(name, "variadics")    ? check_variadics(dir)
+                  : !strcmp(name, "scans")        ? check_scans(dir)
                   : !strcmp(name, "wideText")     ? check_wide_text()
                   : !strcmp(name, "numbers")      ? check_numbers()
                   : !strcmp(name, "locale")       ? check_locale()
                   : !strcmp(name, "glob")         ? check_glob(dir)
                   : !strcmp(name, "traceme")      ? check_traceme()
+                  : !strcmp(name, "proc")         ? check_proc()
+                  : !strcmp(name, "procLists")    ? check_proc_lists(dir)
+                  : !strcmp(name, "javaNames")    ? check_java_names_last(env)
                   : !strcmp(name, "text")         ? check_text(dir)
                   : !strcmp(name, "transfers")    ? check_transfers(dir)
+                  : !strcmp(name, "messages")     ? check_messages()
+                  : !strcmp(name, "attributes")   ? check_attributes(dir)
+                  : !strcmp(name, "pushed")       ? check_pushed(dir)
+                  : !strcmp(name, "processors")   ? check_processors()
+                  : !strcmp(name, "kernelFiles")  ? check_kernel_files()
+                  : !strcmp(name, "ownMemory")    ? check_own_memory()
+                  : !strcmp(name, "walk")         ? check_walk(dir)
+                  : !strcmp(name, "sharedMemory") ? check_shared_memory()
+                  : !strcmp(name, "signalMasks")  ? check_signal_masks()
+                  : !strcmp(name, "signalQueue")  ? check_signal_queue()
+                  : !strcmp(name, "signalfd")     ? check_signalfd()
+                  : !strcmp(name, "processSignals") ? check_process_signals()
+                  : !strcmp(name, "blockAll")     ? check_block_all(1)
+                  : !strcmp(name, "unblockAll")   ? check_block_all(0)
                   : !strcmp(name, "dlopen")       ? check_dlopen(dir)
                   : !strcmp(name, "unimplemented") ? probe_unimplemented()
+                  : !strcmp(name, "deviceFiles")  ? check_device_files(dir)
+                  : !strcmp(name, "asyncRuntime") ? check_async_runtime()
+                  : !strcmp(name, "futex")        ? check_futex()
+                  : !strcmp(name, "piFutex")      ? check_pi_futex()
+                  : !strcmp(name, "piFutexOwner") ? check_pi_futex_owner()
+                  : !strcmp(name, "piFutexContended") ? check_pi_futex_contended()
+                  : !strcmp(name, "room")         ? check_room(dir)
                                                   : "no such check";
   (*env)->ReleaseStringUTFChars(env, jname, name);
   (*env)->ReleaseStringUTFChars(env, jdir, dir);

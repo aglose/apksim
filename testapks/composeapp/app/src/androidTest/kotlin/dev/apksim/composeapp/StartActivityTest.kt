@@ -1,11 +1,16 @@
 package dev.apksim.composeapp
 
+import android.app.Activity
+import android.app.ActivityManager
 import android.content.Intent
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -51,5 +56,85 @@ class StartActivityTest {
       }
       assertTrue("a new MainActivity is resumed: $resumed", resumed.any { it is MainActivity && it !== first })
     }
+  }
+
+  /** The task ids of the SecondActivity that comes up next and of the activity [start] is run on (the one launched). */
+  private fun taskIdsAcross(start: (Activity) -> Unit): Pair<Int, Int> {
+    assumeTrue(InstrumentationRegistry.getArguments().getString("startActivities") == "true")
+    val instrumentation = InstrumentationRegistry.getInstrumentation()
+    var before = -1
+    SecondActivity.resumed = false
+    ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+      scenario.onActivity {
+        before = it.taskId
+        start(it)
+      }
+      instrumentation.waitForIdleSync()
+      for (i in 1..50) if (!SecondActivity.resumed || scenario.state != Lifecycle.State.DESTROYED) Thread.sleep(100)
+      assertTrue(SecondActivity.resumed)
+      assertEquals("the first activity is gone", Lifecycle.State.DESTROYED, scenario.state)
+    }
+    var after = -1
+    instrumentation.runOnMainSync {
+      val second = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).single()
+      after = second.taskId
+      val tasks = second.getSystemService(ActivityManager::class.java).appTasks.map { it.taskInfo!!.taskId }
+      assertTrue("$after in $tasks", after in tasks)
+      second.finish()
+    }
+    instrumentation.waitForIdleSync()
+    return before to after
+  }
+
+  private fun second(from: Activity) = Intent(from, SecondActivity::class.java)
+
+  /** A splash screen's hand-off: the next activity starts in the task of the one that finishes behind it. */
+  @Test
+  fun aHandOffStaysInTheTask() {
+    val (before, after) = taskIdsAcross {
+      it.startActivity(second(it))
+      it.finish()
+    }
+    assertEquals(before, after)
+  }
+
+  /** The other order: the finishing activity is still there, and starts the next one in its own task. */
+  @Test
+  fun aFinishingActivityStartsTheNextInItsTask() {
+    val (before, after) = taskIdsAcross {
+      it.finish()
+      it.startActivity(second(it))
+    }
+    assertEquals(before, after)
+  }
+
+  /** With NEW_TASK a task whose every activity is finishing is not one to reuse. */
+  @Test
+  fun aNewTaskStartFromTheLastFinishingActivityIsANewTask() {
+    val (before, after) = taskIdsAcross {
+      it.finish()
+      it.startActivity(second(it).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+    assertNotEquals(before, after)
+  }
+
+  /** The same without NEW_TASK, from an activity whose task was removed (apksim's answer; not compared with a device). */
+  @Test
+  fun aRemovedActivityDoesNotPassItsTaskOn() {
+    val (before, after) = taskIdsAcross {
+      it.finishAndRemoveTask()
+      it.startActivity(second(it))
+    }
+    assertNotEquals(before, after)
+  }
+
+  /** A removed task is not reused either. */
+  @Test
+  fun aStartAfterTheTaskWasRemovedIsANewTask() {
+    val (before, after) = taskIdsAcross {
+      it.finishAndRemoveTask()
+      it.startActivity(second(it).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+    assertNotEquals(before, after)
   }
 }

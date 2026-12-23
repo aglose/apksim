@@ -19,29 +19,37 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   adaptive (material3-adaptive window size classes): below 600 dp of width a short navigation bar and a list, from
   600 dp a navigation rail and a grid; the top bar shows the class and window size in dp ("compact 411×891"), which
   `nodes` reads; Settings shows the wall clock in the locale's format. Scripts tap the tabs and the FAB by
-  coordinate ("Everyday commands"): keep four equal navigation items and a FAB that covers 733,1533 on the phone.
+  coordinate (AGENTS.md "Commands"): keep four equal navigation items and a FAB that covers 733,1533 on the phone.
   Its build needs AGP 9.1 and compile SDK 37 (Compose 1.12, which material3 1.5.0 brings); targetSdk stays 36. `apksim://stack` opens `SecondActivity` (plain views, a
 colour and tap count per level) over what is running, and its "Deeper" stacks another, for stack checks;
+`apksim-qa://home|item|late` opens it through the alias `.QaLinks`, whose filter has DEFAULT without BROWSABLE, `apksim-qa://web` with both,
+and `apksim-qa://nodefault` has neither, so nothing may open it (`adb-check.py`, issue 1046);
 `apksim://floating` a dialog-themed `FloatingActivity`; `apksim://floating-tall[?bars=hide]` a floating, translucent,
 dimming WRAP_CONTENT window with a list taller than the display (`FloatingTallActivity`, issue 506; `ci-smoke.sh` checks its size);
 `apksim://bottomsheet?kind=material|compose|plain[&rows=N]` (`BottomSheetActivity`) a bottom sheet over a screen that counts taps
 behind it: Material Components' BottomSheetDialog (the test app's only use of that library), Material 3's ModalBottomSheet, or a
 framework Dialog with BOTTOM gravity (`ci-smoke.sh` checks it ends at the navigation bar); its sheet has a "Count" button; `--feature dev.apksim.testapp.launch_overlay` has its
-Application add an empty 0x0 overlay window before any activity (`ci-smoke.sh`: the first frame still comes). `snapshots/` has its screenshot-test specs
+Application add an empty 0x0 overlay window before any activity, and `--feature dev.apksim.testapp.frame_monitor` has it post a
+frame callback that posts itself again for as long as it lives, as performance SDKs do (`ci-smoke.sh`: the first frame still comes with either). `snapshots/` has its screenshot-test specs
   (`spec.json`: 5 screens × 16 combinations; `ci.json`, the CI's). Build with `./gradlew :app:assembleDebug` inside it. Its `uiserver` module is an instrumentation-only APK, a
   tool's on-device server in miniature, for `scripts/adb-check.py` (`./gradlew :uiserver:assembleDebug`). Its `peer` module
   (`dev.apksim.peer`, plain views, no libraries) is a second app for cross-app activities: an exported ANSWER activity that
-  shows the question it was asked and answers or declines, one that is not exported, an exported `PeerService` answering
+  shows the question it was asked and answers or declines (a request with a `token` extra is answered with that token,
+  so a check can tell one delivery from another), one that is not exported, an exported `PeerService` answering
   the AIDL interface `IPeerService` (its `.aidl` files in `peer/src/main/aidl`, which the test app compiles too) and a
-  `PrivateService` that is not, an exported `PeerProvider` (notes, a file, `whoami`) and a `SecretProvider` that is not, a manifest `PingReceiver` answering `dev.apksim.peer.PING` with `PONG`, and no `<queries>`, so the test app stays invisible to it (`./gradlew :peer:assembleDebug`; `scripts/crossapp-check.py`, `scripts/multiapp-check.sh`).
+  `PrivateService` that is not, an exported `PeerProvider` (notes, a file, `whoami`) and a `SecretProvider` that is not, a manifest `PingReceiver` answering `dev.apksim.peer.PING` with `PONG`, a button that picks a sample from the test app's own picker, and no `<queries>`, so the test app stays invisible to it (`./gradlew :peer:assembleDebug`; `scripts/crossapp-check.py`, `scripts/multiapp-check.sh`).
   Its `probe` module (`dev.apksim.probe`, no libraries) is the device-difference probe as a running app: it reads the getters of
   `probe/src/shared`, which `:app`'s androidTest compiles too, from its application context and its Activity, prints them and
   exits (`./gradlew :probe:assembleDebug`; `scripts/device-probe-check.py`, docs/conformance.md).
   Its `plugin` module (`dev.apksim.plugin`, plain Java) is code loaded at run time: `:app`'s `pluginAsset` task puts its
   APK into the test APK's assets as `plugin.apk`, and `DexLoadingTest` hands it to each of Android's DEX class loaders
   as an APK, as bare `.dex` files and as buffers (translator-and-caches.md "Code loaded at run time"). The test APK has
-  a `dev.apksim.plugin.Which` too, so the answer says whose a loader found. Its `plugin-part` module (a Java library
-  `:plugin` depends on) is there for the APK's DEX files: a debug build puts a module's classes and its dependencies'
+  a `dev.apksim.plugin.Which` too, so the answer says whose a loader found. `FailInit` is only in the plugin: its
+  static initializer always fails, and `FailInitAttempts` (plugin and test APK) counts those runs for
+  `DexLoadingTest`'s failed-initialization tests. Those tests print each first and second attempt's cause chain as
+  `failinit.*.init1=` and `failinit.*.init2=`; the ART vs apksim comparison of that chain is still open
+  (docs/conformance.md). Its `plugin-part` module (a Java library `:plugin` depends on) is there for the APK's DEX
+  files: a debug build puts a module's classes and its dependencies'
   in different files, so `Ping` (`:plugin`) and `Pong` (`:plugin-part`, compiled against a stub `Ping` of a source set
   that is in no jar) are two files that call each other. `org.objectweb.asm.Type` in `:plugin` is a plugin's own copy
   of a library the runtime has on its class path. `PluginNative` and the two libraries in `plugin/src/main/jniLibs`
@@ -78,6 +86,8 @@ so a failure on a newer runtime is either the platform's change (look it up in t
 
 ## Test APKs
 - `testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk`: the main regression app.
+- `apksim://nativegl` (`NativeSurfaceActivity`): views native code alone draws, a SurfaceView with a render thread's EGL frames and a TextureView with a software
+  buffer (`eglfixture.c`; native.md "Native EGL"). Run by `scripts/native-gl-check.py`; the label says why where there is no native EGL.
 - Its protocol and media screens, run by `scripts/media-protocols-check.py APK [--serial SERIAL] [--rules]` (by hand; not in CI
   yet: it needs a LAN address and the Mac's decoders): `apksim://grpc` (grpc-okhttp: unary, server and bidi streams, a
   failing status, a deadline, 300 KB; TLS and plain h2), `apksim://websocket` (OkHttp: text, binary, a burst, 200 KB,
@@ -91,7 +101,7 @@ so a failure on a newer runtime is either the platform's change (look it up in t
   decoded wrong, out of order, mirrored or not shown is caught; audio is checked by pitch and output rate. The script
   compares every line with an expected table per platform (apksim on the Mac, the API 36 emulator) and, under apksim,
   checks the `--rec net` recording holds the gRPC trailers, WebSocket messages and HLS segments. Known apksim gaps it
-  records: no VP8, AV1, Opus or FLAC decoders, and no encoders.
+  records: no VP8, AV1 or FLAC decoders, and no HEVC, VP8 or VP9 encoders.
 - The owner's own app (R8 and debug builds, the latter 179 MB and exercising method splitting): see
   `~/.config/apksim/NOTES.md`.
 - An app whose native libraries are 4 KB-aligned (a debug build with Flipper): libflipper and libc++_shared load, but
@@ -106,7 +116,7 @@ so a failure on a newer runtime is either the platform's change (look it up in t
   xhdpi value, its native library and its `Feature` class are each only in a split, so the base alone throws before
   its first frame. Built by its `build.sh` (javac, D8, aapt2 `--split`, the NDK's clang; unsigned), the archive
   committed. `scripts/split-fixture-check.sh` (translator-and-caches.md "Split APKs").
-- `testapks/manifest-fixture`: "everything in the manifest" in one small app: `<meta-data>` on the application, a
+- `testapks/manifest-fixture`: "everything in the manifest" in one small app: `<meta-data>` and `<property>` on the application, a
   provider, service, receiver and activity in other processes, a provider with two authorities, an
   `AppComponentFactory` that injects every constructor, an `<activity-alias>`, launchers of different priority. It is
   apart from the test app because that one is the startup cache's training workload. Its `build.sh` also makes a variant
@@ -114,13 +124,34 @@ so a failure on a newer runtime is either the platform's change (look it up in t
   `expected.txt` has what a device gives, from the platform's documentation: not compared with an emulator yet.
   `scripts/manifest-fixture-check.sh`.
 - `testapks/replaced-class-fixture`: an activity each for GLSurfaceView, VideoView, ActivityGroup and TabActivity, one
-  with its own EGL code on a SurfaceView, and a test APK that uses three of them in a test run; both APKs are committed.
+  with its own EGL code on a SurfaceView, one that checks what TextureViews and SurfaceViews show of it, one that notes what a SurfaceView's callbacks hear, and a test APK that uses three of them in a test run and waits for idle while a thread draws into a TextureView; both APKs are committed.
   `scripts/replaced-class-check.sh` (robolectric-overrides.md "Replaced shadows").
+- `testapks/kotlin-reflect-fixture`: a Kotlin enum read through kotlin-reflect in an app R8 has minified (all but the enum and
+  the activity renamed), kept by the rules Expo's modules have. Built by its `build.sh` (kotlinc and its own libraries, R8,
+  aapt2; unsigned), the APK committed. `scripts/kotlin-reflect-check.sh` (translator-and-caches.md "Kotlin's metadata").
 - `testapks/gaps-fixture`: an app that declares what apksim ignores (other processes, an isolated service, a shared user
   id) and does one thing apksim lacks per `gapsfixture://NAME` link or `--feature gapsfixture.NAME`: `web-url`, `web-data`,
   `web-post`..., `sms`, `recorder`, `missing`, `crash` (a native crash after missing functions), `syscall` (its own `svc #1`, which the loader does not rewrite),
   `abort` (a missing function, then `abort()`), `no-library` (an UnsatisfiedLinkError), `throw`, `processes`. `gaps-fixture-quiet.apk` is the same code with nothing declared. Built by its `build.sh`, the APKs
   committed. `scripts/known-gaps-check.py` (robolectric-overrides.md "Known gaps").
+- `testapks/fd-fixture`: a small native library (`libfdfixture.so`) that opens, reads, writes and closes raw descriptors
+  and tells which inode one has open, for `DescriptorOwnershipTest`. Built by its `build.sh` (needs the NDK) into the
+  test app's `jniLibs`, committed there.
+- `testapks/flutter-fixture` (`dev.apksim.flutterfixture`): a Flutter app on the Flutter SDK alone (no pub packages; no
+  network but for the route `https`, which asks the address it is given: `flutter-check.py` makes a local server, with
+  the `openssl` command), one route per feature, opened by `flutterfixture://app/ROUTE`, by FlutterActivity's `route` extra or from its
+  first screen: `counter`, `list`, `text`, `animation`, `dialog`, `channels`, `platformview` (AndroidView), `hybridview`
+  (hybrid composition), `texture?kind=surfacetexture|producer`, `semantics`, `images`, `glyphs`, `shader`, `lifecycle`,
+  `files`, `https`, `isolate`, `metrics`, `clipboard`; `.TextureModeActivity` is the same app in a TextureView. A route prints
+  what it sees as `fixture ROUTE KEY=VALUE` (I/flutter; Kotlin's half `fixture-kt ...`), starts with a band in a colour of
+  its own, and says where its widgets are (`fixture spot NAME=X,Y`), so a check can tell "ran" from "drew" without the
+  accessibility tree. `app settled=` is a page transition's real length, `app slowFrame=` a frame whose Dart or raster
+  half took over 100 ms, `app vsyncOverhead=` the age of a frame's vsync on the engine's clock.
+  Not committed (17 MB for an arm64 release, 18 for x86_64, 77 to 92 for a debug build): its `build.sh` builds them into
+  `work/flutter-fixture/` with a pinned Flutter SDK (version, revision and SHA-256 in the script), whose settings and
+  caches stay in `work/flutter-sdk` (`FLUTTER_SDK_ROOT` to share one between worktrees). `make-assets.py` made its
+  pictures and its font of blocks. Its expected values come from Flutter's documentation and source: not compared with
+  an emulator yet. `scripts/flutter-check.py`.
 - `testapks/loader-fixture`: a native library of loader and bionic checks inside the test app (see "Instrumentation tests").
 
 ## Comparing with the emulator
@@ -148,7 +179,7 @@ it last and both tasks together. The property takes any target (below `minSdk` 2
 by an assumption; its `probe` prints one `t28.KEY=VALUE` status line per observation, which docs/conformance.md tables for
 API 30, API 36 and apksim, with the full-suite comparison). On API 33+ a target-28 app raises the POST_NOTIFICATIONS prompt,
 which takes the focus from later tests of an emulator run: close it (Back) while the run goes. `scripts/target-gate-check.sh
-DEFAULT.apk T28.apk` checks the notification gate of a running instance (`Notifications.allowed()`); CI's `tests-extra` leg runs
+DEFAULT.apk T28.apk` checks the notification gate of a running instance (`Notifications.allowed()`); CI's `options` leg runs
 Target28Test, BleTest, BluetoothTest and InstallPermissionsTest on the target-28 pair.
 
 ## Visual and motion checks
@@ -163,3 +194,10 @@ UiAutomation's cache is cleared before walking the active window. Test Storage c
 under the run ID. The test checks weak references after the fifth dismissal and again after teardown.
 The report records the jar and APK hashes and rejects changes to those files during a run.
 See docs/conformance.md "Visual and motion checks".
+
+## Wear Compose
+
+`testapks/wearapp` builds separately so the phone test app has no Wear dependencies.
+`MainActivity` uses the shared library, `ModernActivity` uses `rememberAmbientModeManager`.
+Both keep the same list state through ambient. See the fixture README for commands.
+`MeasureActivity` shows what Health Services' client is told (health-services.md).

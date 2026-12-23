@@ -1,9 +1,11 @@
 package org.robolectric.shadows;
 
-// apksim's copy of Robolectric 4.18.1's ShadowContextWrapper, ahead of it on the class path. One change: registerReceiver
-// remembers which Activity, Service or Application it is called on while the base context registers (registering()).
-// Robolectric gives them all the Application's base, so ContextImpl's shadow cannot tell whose the receiver is
-// (dev.apksim.SystemLimits). Here because every wrapper's shadow (ShadowActivity, ShadowService...) extends this class.
+// apksim's copy of Robolectric 4.18.1's ShadowContextWrapper, ahead of it on the class path. Two changes:
+// registerReceiver remembers which Activity, Service or Application it is called on while the base context registers
+// (registering()). Robolectric gives them all the Application's base, so ContextImpl's shadow cannot tell whose the
+// receiver is (dev.apksim.SystemLimits). grantPermissions and denyPermissions also sync Robolectric's telephony
+// permission flags when a telephony permission changes (dev.apksim.PermissionGuards). Here because every wrapper's
+// shadow (ShadowActivity, ShadowService...) extends this class.
 
 import android.app.Activity;
 import android.app.ActivityThread;
@@ -213,11 +215,13 @@ public class ShadowContextWrapper {
   /** Grant the given permissions for the current process and user. */
   public void grantPermissions(String... permissionNames) {
     getShadowInstrumentation().grantPermissions(permissionNames);
+    dev.apksim.PermissionGuards.syncTelephony(permissionNames);
   }
 
   /** Grant the given permissions for the given process and user. */
   public void grantPermissions(int pid, int uid, String... permissions) {
     getShadowInstrumentation().grantPermissions(pid, uid, permissions);
+    dev.apksim.PermissionGuards.syncTelephony(permissions);
   }
 
   /**
@@ -227,11 +231,13 @@ public class ShadowContextWrapper {
    */
   public void denyPermissions(String... permissionNames) {
     getShadowInstrumentation().denyPermissions(permissionNames);
+    dev.apksim.PermissionGuards.syncTelephony(permissionNames);
   }
 
   /** Revoke the given permissions for the given process and user. */
   public void denyPermissions(int pid, int uid, String... permissions) {
     getShadowInstrumentation().denyPermissions(pid, uid, permissions);
+    dev.apksim.PermissionGuards.syncTelephony(permissions);
   }
 
   static ShadowInstrumentation getShadowInstrumentation() {

@@ -1,0 +1,272 @@
+package dev.apksim.composeapp
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.SurfaceTexture
+import android.opengl.EGL14
+import android.opengl.EGLConfig
+import android.opengl.GLES20
+import android.os.SystemClock
+import android.view.Surface
+import android.view.TextureView
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.Timeout
+import org.junit.runner.RunWith
+
+/**
+ * Native EGL, GLES and ANativeWindow (testapks/loader-fixture/eglfixture.c), as a Flutter engine, a game or a video
+ * player's native code uses them: libEGL.so, libGLESv2.so/libGLESv3.so and libandroid.so's ANativeWindow_*. Each passes
+ * on a device. On the Mac they run on ANGLE (native/nativegl.c), and a window surface's frames reach the view that
+ * shows the Surface.
+ */
+@RunWith(AndroidJUnit4::class)
+class NativeEglTest {
+  private val apksim = System.getProperties().stringPropertyNames().any { it.startsWith("apksim.") }
+
+  @get:Rule val timeout: Timeout = Timeout.seconds(60)
+
+  // apksim has EGL for native code on an Apple Silicon Mac with a GLES library (ANGLE) only: the Linux image and a Mac
+  // without one skip these (scripts/native-loader-check.sh says so, and fails where one was found and they did not run).
+  @Before fun nativeEglIsHere() {
+    assumeTrue("no EGL for native code on this machine", !apksim || EglFixture.available())
+  }
+
+  // A context on a pbuffer, drawn into and read back; functions with arguments on the stack; eglGetProcAddress.
+  @Test fun aNativeContextDrawsIntoAPbuffer() = assertEquals("ok", EglFixture.offscreen())
+
+  // eglCreateWindowSurface on a TextureView's Surface: the view shows what the frame before eglSwapBuffers drew.
+  @Test fun aWindowSurfacesFramesReachTheTextureView() = onTexture { view, surface ->
+    val drawn = EglFixture.window(surface)
+    assertTrue(drawn, drawn.startsWith("ok "))
+    assertEquals("the window's size", "ok ${view.width}x${view.height}", drawn)
+    awaitQuarters(view, Color.BLUE)
+  }
+
+  // Buffers of an odd width the app fixed, scaled to the view, with the app's own glReadPixels padding its rows.
+  @Test fun aFixedOddSizeKeepsItsRows() = onTexture { view, surface ->
+    assertEquals("ok 333x177", EglFixture.window(surface, 333, 177))
+    awaitQuarters(view, Color.BLUE)
+  }
+
+  // ANativeWindow_lock and unlockAndPost: a 32x24 buffer drawn in software, scaled to the view.
+  @Test fun aLockedWindowsPixelsReachTheTextureView() = onTexture { view, surface ->
+    assertEquals("ok", EglFixture.software(surface))
+    awaitQuarters(view, Color.GREEN)
+  }
+
+  // RGBX_8888's fourth byte means nothing, and players leave it 0: the pixels cover what is behind them all the same.
+  // The view is not opaque here, so that it is the format that makes them so.
+  @Test fun anRgbxBufferIsOpaque() = onTexture { view, surface ->
+    InstrumentationRegistry.getInstrumentation().runOnMainSync { view.isOpaque = false }
+    assertEquals("ok", EglFixture.software(surface, rgbx = true))
+    awaitQuarters(view, Color.GREEN)
+  }
+
+  // An opaque TextureView (the default) shows a frame cleared to alpha 0 as if it had none.
+  @Test fun anOpaqueTextureViewIgnoresAlpha() = onTexture { view, surface ->
+    val drawn = EglFixture.window(surface, alpha = 0f)
+    assertTrue(drawn, drawn.startsWith("ok "))
+    awaitQuarters(view, Color.BLUE)
+  }
+
+  // The display is the process's, and goes with its last user: Java's EGL14 here, then two of native code.
+  @Test fun aTerminateLeavesTheOthersDrawing() = onTexture { view, surface ->
+    val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+    val version = IntArray(2)
+    assertTrue(EGL14.eglInitialize(display, version, 0, version, 1))
+    val renderer = EglFixture.start(surface)
+    try {
+      awaitQuarters(view, Color.BLUE)
+      assertTrue(EGL14.eglTerminate(display))
+      val before = EglFixture.frames(renderer)
+      val deadline = SystemClock.elapsedRealtime() + 20_000
+      while (EglFixture.frames(renderer) in 0..before + 3 && SystemClock.elapsedRealtime() < deadline) Thread.sleep(20)
+      assertTrue("frames after Java's eglTerminate: ${EglFixture.frames(renderer)}, $before before it", EglFixture.frames(renderer) > before + 3)
+    } finally {
+      assertEquals("ok", EglFixture.stop(renderer))
+    }
+    assertEquals("ok", EglFixture.users(surface, last = false))
+  }
+
+  // What an app leaves behind goes with the display. On a device its own renderer (HWUI) may be another user of it.
+  @Test fun theLastTerminateFreesWhatIsLeft() {
+    assumeTrue("the process may have other users of the display", apksim)
+    val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+    repeat(1000) { EGL14.eglTerminate(display) }  // the users other tests left
+    onTexture { _, surface -> assertEquals("ok", EglFixture.users(surface, last = true)) }
+    assertEquals("ok", EglFixture.offscreen())
+  }
+
+  // A picture the view is reading keeps its pixels while the render thread shows more of them, and when its window goes.
+  // On apksim only: a device's TextureView draws into no Canvas of the app's.
+  @Test fun aPictureBeingReadIsNotDrawnInto() = onTexture { view, surface ->
+    assumeTrue(apksim)
+    val renderer = EglFixture.start(surface)
+    assertTrue("the render thread did not start", renderer != 0L)
+    val deadline = SystemClock.elapsedRealtime() + 20_000
+    fun await(frames: Int) {
+      while (EglFixture.frames(renderer) in 0 until frames && SystemClock.elapsedRealtime() < deadline) Thread.sleep(5)
+    }
+    await(3)
+    var stopped = "not read"
+    var kept = false
+    val output = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+      view.draw(object : Canvas(output) {
+        override fun drawBitmap(bitmap: Bitmap, src: Rect?, dst: Rect, paint: Paint?) {
+          val before = bitmap.copy(Bitmap.Config.ARGB_8888, false)
+          await(EglFixture.frames(renderer) + 12)
+          stopped = EglFixture.stop(renderer)
+          kept = !bitmap.isRecycled && bitmap.sameAs(before)
+        }
+      })
+    }
+    assertEquals("ok", stopped)
+    assertTrue("the picture changed or was freed while it was read", kept)
+  }
+
+  // Native code's eglTerminate is the display's last: Java's window on a view goes with it, and so do its pictures.
+  @Test fun javasWindowGoesWithTheDisplayNativeCodeEnds() = onTexture { view, _ ->
+    assumeTrue("the process may have other users of the display", apksim)
+    val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+    repeat(1000) { EGL14.eglTerminate(display) }  // the users other tests left
+    val unseen = SurfaceTexture(false).apply { setDefaultBufferSize(64, 64) }
+    val renderer = EglFixture.start(Surface(unseen))
+    assertTrue("the render thread did not start", renderer != 0L)
+    val deadline = SystemClock.elapsedRealtime() + 20_000
+    while (EglFixture.frames(renderer) == 0 && SystemClock.elapsedRealtime() < deadline) Thread.sleep(5)
+    assertTrue("the render thread drew nothing", EglFixture.frames(renderer) > 0)
+    val pictures = mutableListOf<Bitmap>()
+    val java = FutureTask {
+      val version = IntArray(2)
+      check(EGL14.eglInitialize(display, version, 0, version, 1))
+      val configs = arrayOfNulls<EGLConfig>(1)
+      check(EGL14.eglChooseConfig(display, intArrayOf(EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT, EGL14.EGL_NONE), 0, configs, 0, 1, IntArray(1), 0))
+      val context = EGL14.eglCreateContext(display, configs[0], EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE), 0)
+      val window = EGL14.eglCreateWindowSurface(display, configs[0], view.surfaceTexture, intArrayOf(EGL14.EGL_NONE), 0)
+      check(EGL14.eglMakeCurrent(display, window, window, context))
+      repeat(2) {
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        check(EGL14.eglSwapBuffers(display, window))
+        view.draw(object : Canvas(Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)) {
+          override fun drawBitmap(bitmap: Bitmap, src: Rect?, dst: Rect, paint: Paint?) { pictures += bitmap }
+        })
+      }
+      EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+      EGL14.eglTerminate(display)
+    }
+    Thread(java).start()
+    try {
+      java.get(20, TimeUnit.SECONDS)
+      assertTrue("two frames, two pictures", pictures.size == 2 && pictures[0] !== pictures[1])
+      assertTrue("native code still uses the display", !pictures[0].isRecycled)
+    } finally {
+      assertEquals("ok", EglFixture.stop(renderer))
+    }
+    assertTrue("its window's pictures outlived the display", pictures[0].isRecycled)
+    assertTrue("the view keeps the last one", !pictures[1].isRecycled)
+  }
+
+  // RGBA_8888 for a TextureView, opaque or not (a SurfaceView's: scripts/native-gl-check.py).
+  @Test fun aTextureViewsWindowIsRgba() = onTexture { _, surface -> assertEquals(1, EglFixture.ownFormat(surface)) }
+
+  // A JNI method that failed tidies up with its exception pending: the caller gets it.
+  @Test fun aPendingExceptionIsTheCallers() = onTexture { _, surface ->
+    val thrown = runCatching { EglFixture.throwAndRelease(surface) }.exceptionOrNull()
+    assertTrue("$thrown", thrown is IllegalStateException && thrown.message == "the app's own")
+  }
+
+  // ANativeWindow_fromSurface twice on one Surface: one window, whose size and format both references see.
+  @Test fun aSurfaceAskedForTwiceIsOneWindow() = onTexture { _, surface -> assertEquals("ok", EglFixture.sameWindow(surface)) }
+
+  // The next EGL surface of a window may be made before the last one is gone (a device refuses it, or has the same).
+  @Test fun aWindowKeepsItsSizeForTheSurfaceThatIsLeft() = onTexture { _, surface -> assertEquals("ok", EglFixture.twoSurfaces(surface)) }
+
+  // Threads that each ask for the window, draw into it and let it go: one window, and one of them has its buffer at a time.
+  @Test fun aWindowIsSharedByThreads() = onTexture { _, surface -> assertEquals("ok", EglFixture.shared(surface)) }
+
+  // eglDestroySurface on another thread while a frame is shown and the window has changed size. Which moment of the swap
+  // it meets is chance, so it is tried many times, and most of them must have met one.
+  @Test fun aSurfaceDestroyedDuringASwapLeavesNoError() = onTexture { _, surface ->
+    val result = EglFixture.destroyedWhileSwapping(surface, 200)
+    assertTrue(result, result.startsWith("ok "))
+    assertTrue("$result of 200 met a swap", result.removePrefix("ok ").toInt() > 20)
+  }
+
+  // A render thread, as an engine's: frames until it is stopped, and the surface freed for the next producer.
+  @Test fun aRenderThreadDrawsUntilItIsStopped() = onTexture { view, surface ->
+    val renderer = EglFixture.start(surface)
+    assertTrue("the render thread did not start", renderer != 0L)
+    try {
+      val deadline = SystemClock.elapsedRealtime() + 20_000
+      while (EglFixture.frames(renderer) in 0..2 && SystemClock.elapsedRealtime() < deadline) Thread.sleep(20)
+      assertTrue("frames: ${EglFixture.frames(renderer)}", EglFixture.frames(renderer) >= 3)
+      awaitQuarters(view, Color.BLUE)
+    } finally {
+      assertEquals("ok", EglFixture.stop(renderer))
+    }
+    assertEquals("ok", EglFixture.software(surface))
+    awaitQuarters(view, Color.GREEN)
+  }
+
+  /** Runs [body] with a TextureView on screen and a Surface of its SurfaceTexture. */
+  private fun onTexture(body: (TextureView, Surface) -> Unit) {
+    val context = InstrumentationRegistry.getInstrumentation().targetContext
+    val intent = Intent(context, NativeSurfaceActivity::class.java).putExtra("auto", false)
+    ActivityScenario.launch<NativeSurfaceActivity>(intent).use { scenario ->
+      lateinit var view: TextureView
+      scenario.onActivity { view = it.texture }
+      val deadline = SystemClock.elapsedRealtime() + 20_000
+      while (!view.isAvailable && SystemClock.elapsedRealtime() < deadline) {
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+        Thread.sleep(20)
+      }
+      assertTrue("the TextureView never got its SurfaceTexture", view.isAvailable)
+      val surface = Surface(view.surfaceTexture)
+      try {
+        body(view, surface)
+      } finally {
+        surface.release()
+      }
+    }
+  }
+
+  /** Waits until the view shows [rest] with its top left quarter red. */
+  private fun awaitQuarters(view: TextureView, rest: Int) {
+    val deadline = SystemClock.elapsedRealtime() + 20_000
+    var seen = ""
+    while (SystemClock.elapsedRealtime() < deadline) {
+      var bitmap: Bitmap? = null
+      InstrumentationRegistry.getInstrumentation().runOnMainSync { bitmap = view.bitmap }
+      val b = bitmap
+      if (b != null) {
+        val w = b.width
+        val h = b.height
+        val at = listOf(b.getPixel(w / 4, h / 4), b.getPixel(w * 3 / 4, h / 4), b.getPixel(w / 4, h * 3 / 4), b.getPixel(w * 3 / 4, h * 3 / 4))
+        b.recycle()
+        if (near(at[0], Color.RED) && at.drop(1).all { near(it, rest) }) return
+        seen = at.joinToString { "#%08x".format(it) }
+      }
+      Thread.sleep(50)
+    }
+    throw AssertionError("the view shows $seen at its quarters, not red then #%08x".format(rest))
+  }
+
+  private fun near(colour: Int, want: Int): Boolean =
+    Math.abs(Color.red(colour) - Color.red(want)) <= 8 && Math.abs(Color.green(colour) - Color.green(want)) <= 8 &&
+      Math.abs(Color.blue(colour) - Color.blue(want)) <= 8
+}

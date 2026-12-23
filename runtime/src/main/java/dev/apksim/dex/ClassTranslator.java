@@ -2,7 +2,6 @@ package dev.apksim.dex;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -37,7 +36,10 @@ public final class ClassTranslator implements Opcodes {
   private final Consumer<String> refSink;
   private final boolean stripKotlinMetadata;
   private ClassWriter cw;
-  private Set<String> split = Set.of();
+  /** Methods (name and descriptor) over the JVM's size limit, and the DEX code units each of their chunks may hold. */
+  private final Map<String, Integer> split = new HashMap<>();
+  /** What the chunks of each split method are named after, and the method they belong to. */
+  private final Map<String, String> chunkBases = new HashMap<>();
   private String name;
   private boolean probe;
   private Coverage.Slots cov; // Non-null while translating a class that is covered.
@@ -74,7 +76,7 @@ public final class ClassTranslator implements Opcodes {
 
   /**
    * When {@code stripKotlinMetadata} is true, omits {@code @kotlin.Metadata} runtime annotations (typically 15-20% of
-   * translated class bytes, unused when the APK does not bundle kotlin-reflect).
+   * translated class bytes, unused when nothing in the app reads them: AppClasses.readsKotlinMetadata).
    */
   public ClassTranslator(DexFile dex, int classDefIdx, Predicate<String> isInterface, Hierarchy hierarchy, Consumer<String> refSink,
       boolean stripKotlinMetadata) {
@@ -93,24 +95,50 @@ public final class ClassTranslator implements Opcodes {
    */
   private final Set<String> addedInterfaces = new java.util.LinkedHashSet<>();
   private boolean interfacesGrew;
+  /** Null for an interface. */
+  private ProtectedCalls protectedCalls;
 
   public byte[] translate() {
-    Set<String> tooLarge = new HashSet<>();
     while (true) {
       try {
         interfacesGrew = false;
-        byte[] out = translateOnce(tooLarge);
+        byte[] out = translateOnce();
         if (interfacesGrew) continue;
         return out;
       } catch (MethodTooLargeException e) {
-        // Dalvik methods have no 64 KB limit. Redo the class, splitting this one.
-        if (!tooLarge.add(e.getMethodName() + e.getDescriptor())) throw e;
+        // Dalvik methods have no 64 KB limit. Redo the class, splitting this one, or into smaller chunks if it was one
+        // of a split method's chunks that is too large.
+        String method = e.getMethodName() + e.getDescriptor();
+        String chunked = chunkOwner(e);
+        if (chunked == null) {
+          if (split.putIfAbsent(method, MethodTranslator.CHUNK_UNITS) != null) throw e;
+        } else {
+          // How much JVM code a unit becomes varies widely: a call with 40 arguments is 3 units and over 200 bytes.
+          int units = split.get(chunked) / 2;
+          if (units == 0) throw e;
+          split.put(chunked, units);
+        }
       }
     }
   }
 
-  private byte[] translateOnce(Set<String> split) {
-    this.split = split;
+  /** The split method (name and descriptor) whose chunk was too large, or null if it was a method of the class itself. */
+  private String chunkOwner(MethodTooLargeException e) {
+    int at = e.getMethodName().lastIndexOf(MethodTranslator.CHUNK_MARK);
+    if (at < 0 || !MethodTranslator.CHUNK_DESC.equals(e.getDescriptor())) return null;
+    return chunkBases.get(e.getMethodName().substring(0, at));
+  }
+
+  /** A name for the chunks of a split method, its own for each: overloads would otherwise give two chunks one name. */
+  private String chunkBase(String method, String descriptor) {
+    String plain = method.replace('<', '_').replace('>', '_');
+    String base = plain;
+    for (int i = 1; chunkBases.putIfAbsent(base, method + descriptor) != null; i++) base = plain + "$" + i;
+    return base;
+  }
+
+  private byte[] translateOnce() {
+    chunkBases.clear();
     annotationDefaults = Map.of();
     memberClasses = null;
     signature = null;
@@ -161,6 +189,7 @@ public final class ClassTranslator implements Opcodes {
     cw.visit(V1_8, classAccess, name, signature, sup, interfaces);
     probe = Probes.ON && Probes.probed(name);
     isIface = (access & ACC_INTERFACE) != 0;
+    protectedCalls = isIface ? null : new ProtectedCalls(hierarchy, name, sup);
     if (COVERAGE && Coverage.selects(name)) {
       cov = new Coverage.Slots();
       if (!isIface) cw.visitField(ACC_PRIVATE | ACC_STATIC | ACC_SYNTHETIC, Coverage.COUNTERS_FIELD, "[I", null, null).visitEnd();
@@ -374,11 +403,14 @@ public final class ClassTranslator implements Opcodes {
       if (pa != null) writeParamAnnotations(pa, mv);
       if (code != 0) {
         try {
-          boolean big = split.contains(m.name() + m.descriptor());
-          MethodTranslator mt = new MethodTranslator(dex, mv, big ? cw : null, m.name(), isInterface, hierarchy, code, name, (access & ACC_STATIC) != 0, m.params(), m.ret(), node == null && PEEPHOLE, refSink);
+          Integer chunkUnits = split.get(m.name() + m.descriptor());
+          MethodTranslator mt = new MethodTranslator(dex, mv, chunkUnits != null ? cw : null, m.name(), isInterface, hierarchy, code, name, (access & ACC_STATIC) != 0, m.params(), m.ret(), node == null && PEEPHOLE, refSink);
+          if (annots != null && pa != null && isAdvice(annots)) mt.parametersInPlace(writableParams(pa, m.params().length));
           mt.superInterfaces(itf -> {
             if (addedInterfaces.add(itf)) interfacesGrew = true;
           });
+          mt.protectedCalls(protectedCalls);
+          if (chunkUnits != null) mt.chunks(chunkBase(m.name(), m.descriptor()), chunkUnits);
           if (cov != null) {
             covSlot = cov.method(m.name(), m.descriptor());
             mt.cover(cov, covSlot, isIface);
@@ -519,6 +551,41 @@ public final class ClassTranslator implements Opcodes {
         av.visitEnd();
       }
     }
+  }
+
+  /** Byte Buddy's {@code Advice.OnMethodEnter} or {@code OnMethodExit} in the set, wherever Byte Buddy was relocated to. */
+  private boolean isAdvice(int set) {
+    int n = dex.i32(set);
+    for (int i = 0; i < n; i++) {
+      String type = dex.type(dex.new Cursor(setItem(set, i)[1]).uleb());
+      if (type.endsWith("/asm/Advice$OnMethodEnter;") || type.endsWith("/asm/Advice$OnMethodExit;")) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Which of an advice method's {@code count} parameters Byte Buddy lets it write: those annotated {@code @Advice.Local},
+   * or with an {@code @Advice} annotation that says {@code readOnly = false} ({@code Return}, {@code Argument},
+   * {@code This}...; true unless given). Every other one is read-only to it: no annotation (the advised method's
+   * argument), {@code @Advice.Origin}, a library's own annotation bound to a constant. ({@code @Advice.Unused} takes a
+   * write and drops it, so where it goes does not matter.)
+   */
+  private boolean[] writableParams(int listOff, int count) {
+    boolean[] writable = new boolean[count];
+    int n = Math.min(dex.i32(listOff), count);
+    for (int i = 0; i < n; i++) {
+      int set = dex.i32(listOff + 4 + i * 4);
+      int size = set == 0 ? 0 : dex.i32(set);
+      for (int j = 0; j < size; j++) {
+        DexFile.Cursor cur = dex.new Cursor(setItem(set, j)[1]);
+        String type = dex.type(cur.uleb());
+        if (type.endsWith("/asm/Advice$Local;")
+            || type.contains("/asm/Advice$") && Boolean.FALSE.equals(readElements(cur).get("readOnly"))) {
+          writable[i] = true;
+        }
+      }
+    }
+    return writable;
   }
 
   private void writeParamAnnotations(int listOff, MethodVisitor mv) {

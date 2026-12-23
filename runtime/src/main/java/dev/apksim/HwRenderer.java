@@ -10,9 +10,11 @@ import android.media.Image;
 import android.media.ImageReader;
 import android.util.DisplayMetrics;
 import android.view.View;
+import android.view.ViewTreeObserver;
 import android.view.WindowManager;
 import com.android.internal.R;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
@@ -54,6 +56,10 @@ final class HwRenderer {
   private final Object frameLock = new Object();
   private final AtomicBoolean syncSignalled = new AtomicBoolean();
   private Image current;
+  // Main thread until go.release(), then the raster thread until idle.release().
+  private volatile ArrayList<Runnable> inFlightCommits;
+  private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+
   private boolean renderThreadBoosted;
   private volatile boolean closed;
   private volatile boolean surfaceTrimmed;
@@ -92,6 +98,11 @@ final class HwRenderer {
       signalSynced(); // In case HWUI skipped the frame and never called back.
       long t1 = System.nanoTime();
       Image next = reader.acquireNextImage();
+      var commits = inFlightCommits;
+      if (commits != null) {
+        inFlightCommits = null;
+        main.postAtFrontOfQueue(() -> commits.forEach(Runnable::run));
+      }
       if (next != null) {
         SimWindow.present(next.getPlanes()[0].getBuffer());
         if (FrameStream.active()) FrameStream.frame(next.getPlanes()[0].getBuffer(), next.getWidth(), next.getHeight());
@@ -131,13 +142,77 @@ final class HwRenderer {
     if (tracing) dev.apksim.trace.PerfettoTracer.beginSection("gfx", "HwRenderer.recordOnly");
     try {
       for (View root : roots) {
-        if (!drawn(root)) continue;
-        DrawingTime.stamp(root);
-        displayList(root);
+        if (drawn(root)) recording(root);
       }
+      recorded.clear();
     } finally {
       if (tracing) dev.apksim.trace.PerfettoTracer.endSection("gfx");
     }
+  }
+
+  /**
+   * The windows recorded in their own traversals since the last frame, with their display lists; null for one that has
+   * a hole in it by now ({@link #lost}).
+   */
+  private final java.util.Map<View, RenderNode> recorded = new java.util.WeakHashMap<>();
+
+  /** Records a window's display list in its traversal ({@link Host#recordIfRunning}), for the next frame to show. */
+  void record(View root) {
+    recorded.put(root, recordNow(root));
+  }
+
+  /** Whether the window was recorded in its traversal and no frame has shown that yet. */
+  boolean awaitsFrame(View root) {
+    return recorded.containsKey(root);
+  }
+
+  /** Whether a frame shows the window as its traversal recorded it. */
+  boolean recorded(View root) {
+    return recorded.get(root) != null;
+  }
+
+  /**
+   * A view of the window lost its display list (it was removed, moved to another parent or hidden), which the window's
+   * recording refers to: shown as it is, the frame would have a hole there and the rest of the window as before the
+   * change. The frame records the window again.
+   */
+  void lost(View root) {
+    if (recorded.containsKey(root)) recorded.put(root, null);
+  }
+
+  /**
+   * The app discarded the display list of a RenderNode of its own (Compose releasing a graphics layer), which any
+   * window's recording may refer to: each is recorded again if it is dirty, as after {@link #lost(View)}. Not one
+   * discarded while a window is recorded, which draws what it needs.
+   */
+  void lost() {
+    if (recording == 0 && !recorded.isEmpty()) recorded.replaceAll((root, node) -> null);
+  }
+
+  /** Recordings of a window under way. */
+  private int recording;
+
+  private RenderNode recordNow(View root) {
+    dev.apksim.gpu.TrackedRuntimeShader.recording();
+    DrawingTime.stamp(root);  // legacy view Animations read AttachInfo.mDrawingTime
+    recording++;
+    try {
+      return displayList(root);
+    } finally {
+      recording--;
+    }
+  }
+
+  /**
+   * What a frame draws of the window: the recording its traversal made, else one made now. A window recorded in its
+   * traversal is not recorded again when it is dirty by now (a view that invalidates itself in its onDraw, or a message
+   * that ran since): its views would draw twice a frame, and an animation that steps in onDraw run at twice its speed.
+   * That change has the next traversal, as on a device. Except one that took a view's display list ({@link #lost}).
+   */
+  private RenderNode recording(View root) {
+    RenderNode node = recorded.get(root);
+    if (node != null && node.hasDisplayList() && node.getWidth() == root.getWidth() && node.getHeight() == root.getHeight()) return node;
+    return recordNow(root);
   }
 
   /**
@@ -172,8 +247,58 @@ final class HwRenderer {
     return node;
   }
 
+  private static final java.lang.reflect.Method CAPTURE_COMMITS = captureMethod();
+
+  private static java.lang.reflect.Method captureMethod() {
+    try {
+      var method = ViewTreeObserver.class.getDeclaredMethod("captureFrameCommitCallbacks");
+      method.setAccessible(true);
+      return method;
+    } catch (ReflectiveOperationException e) {
+      throw new ExceptionInInitializerError(e);
+    }
+  }
+
+  // ViewRootImpl has no valid surface here. Take the one-shot list before dispatchOnDraw, matching
+  // ViewRootImpl.performDraw() calling captureFrameCommitCallbacks() before draw(). A message after
+  // this traversal can already be preparing the next frame.
+  private final java.util.Map<View, ArrayList<Runnable>> recordedCommits = new java.util.IdentityHashMap<>();
+
+  @SuppressWarnings("unchecked")
+  void captureCommits(View root) {
+    if (!root.isHardwareAccelerated()) return;
+    android.os.Handler handler = root.getHandler();
+    if (handler != null && handler.getLooper() != android.os.Looper.getMainLooper()) return;
+    try {
+      var callbacks = (ArrayList<Runnable>) CAPTURE_COMMITS.invoke(root.getViewTreeObserver());
+      if (callbacks == null || callbacks.isEmpty()) return;
+      var previous = recordedCommits.putIfAbsent(root, callbacks);
+      if (previous != null) previous.addAll(callbacks);
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  ArrayList<Runnable> takeCommits(List<View> roots) {
+    if (recordedCommits.isEmpty()) return null;
+    ArrayList<Runnable> result = null;
+    for (View root : roots) {
+      var callbacks = recordedCommits.remove(root);
+      if (callbacks == null) continue;
+      if (result == null) result = callbacks;
+      else result.addAll(callbacks);
+    }
+    // Deliver callbacks for windows (e.g. dialogs) that recorded in their traversal and dismissed before render.
+    for (var callbacks : recordedCommits.values()) {
+      if (result == null) result = callbacks;
+      else result.addAll(callbacks);
+    }
+    recordedCommits.clear();
+    return result;
+  }
+
   /** Records the windows bottom-to-top and starts rasterizing them; returns once HWUI has synced. */
-  void draw(List<View> roots, Placer placer) {
+  void draw(List<View> roots, Placer placer, ArrayList<Runnable> commits) {
     boolean tracing = dev.apksim.trace.PerfettoTracer.enabled;
     if (tracing) dev.apksim.trace.PerfettoTracer.beginSection("gfx", "HwRenderer.draw");
     try {
@@ -199,11 +324,11 @@ final class HwRenderer {
       }
       int[] at = placer.position(root);
       c.translate(at[0], at[1]);
-      DrawingTime.stamp(root);  // legacy view Animations read AttachInfo.mDrawingTime
-      c.drawRenderNode(displayList(root));
+      c.drawRenderNode(recording(root));
       c.restoreToCount(save);
     }
     rootNode.endRecording();
+    recorded.clear();
     // Layers with a runtime-shader RenderEffect over their content: rasterize that content and run the shader
     // on Metal now, so HWUI only draws the result (see GpuRenderNode).
     dev.apksim.gpu.GpuRenderNode.beforeSync();
@@ -211,6 +336,7 @@ final class HwRenderer {
     long t1 = System.nanoTime();
     // Recording may overlap the previous frame's raster, but HWUI takes one frame at a time.
     idle.acquireUninterruptibly();
+    inFlightCommits = commits;
     if (reader == null) {
       reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2);
       surface = reader.getSurface();

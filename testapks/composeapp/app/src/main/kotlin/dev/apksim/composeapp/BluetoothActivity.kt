@@ -52,7 +52,7 @@ class BluetoothActivity : Activity() {
     })
     registerReceiver(receiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), RECEIVER_EXPORTED)
     // apksim://bluetooth?disable=1: the app turns Bluetooth off itself (deprecated; apksim allows it at any target).
-    // It needs BLUETOOTH_CONNECT, which a device enforces and apksim does not.
+    // It needs BLUETOOTH_CONNECT, which a device and apksim both enforce.
     if (savedInstanceState == null && intent.data?.getQueryParameter("disable") == "1") {
       try {
         @Suppress("DEPRECATION", "MissingPermission")

@@ -21,11 +21,10 @@ import java.util.Map;
  *       any other maker is kept;
  *   <li>{@code keep}: the APK's choice, untouched;
  *   <li>{@code subclass} or {@code inline}: Mockito's {@code mock-maker-subclass} or {@code mock-maker-inline}, whatever
- *       the APK names. {@code inline} retransforms the classes it mocks, so it needs Byte Buddy's agent to attach
- *       ({@code --jvm -Djdk.attach.allowAttachSelf=true --jvm -XX:+EnableDynamicAgentLoading}, and
- *       {@code --jvm -Dnet.bytebuddy.experimental=true} for a Byte Buddy older than the JVM), and it mocks JDK types
- *       only: the APK's classes are translated without stack map frames, which a retransformed class must have
- *       (VerifyError). So {@code auto} maps even dexmaker's inline maker to the subclass maker;
+ *       the APK names. {@code inline} retransforms the classes it mocks through Byte Buddy's agent, which apksim loads
+ *       in the test process ({@link JvmAgent}; {@code --jvm -Dnet.bytebuddy.experimental=true} for a Byte Buddy older
+ *       than the JVM), and mocks the APK's final classes too. {@code auto} still maps dexmaker's inline maker to the
+ *       subclass maker, which needs no agent;
  *   <li>anything else: used as the mock maker as given, a Mockito alias or the class name of a maker on the test
  *       classpath.
  * </ul>

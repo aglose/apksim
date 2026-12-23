@@ -1,0 +1,80 @@
+#!/bin/bash
+# Run a Wear Compose activity against the local runtime or a Linux image. No companion or plugins.
+# wear-check.sh APK OUTPUT [IMAGE]   WEAR_MODERN=1 selects the wear-sdk activity.
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+out="$(mkdir -p "$2" && cd "$2" && pwd)"
+port="${WEAR_PORT:-7549}"
+cp "$1" "$out/wear.apk"
+args=(--headless --device watch --control "$port")
+if [[ "${WEAR_MODERN:-0}" == 1 ]]; then args+=(--activity .ModernActivity); fi
+drive() { APKSIM_DRIVE_TRIES=900 python3 "$root/scripts/drive.py" "$port" "$@"; }
+wait_ping() {
+  local max="${1:-480}"
+  for _ in $(seq 1 "$max"); do
+    APKSIM_DRIVE_TRIES=1 python3 "$root/scripts/drive.py" "$port" ping 2>/dev/null | grep -q pong && return 0
+    sleep 0.25
+  done
+  return 1
+}
+if [[ -n "${3:-}" ]]; then
+  name=apksim-wear-$$
+  platform="linux/$(docker image inspect -f '{{.Architecture}}' "$3")"
+  docker run -d --name "$name" --platform "$platform" -p "127.0.0.1:$port:$port" -v "$out:/work" "$3" \
+    "${args[@]}" --control-bind 0.0.0.0 wear.apk >/dev/null
+  trap 'docker logs "$name" >"$out/runtime.log" 2>&1 || true; docker rm -f "$name" >/dev/null || true' EXIT
+  shots=/work
+else
+  "${APKSIM:-$root/apksim}" "${args[@]}" "$out/wear.apk" >"$out/runtime.log" 2>&1 &
+  pid=$!
+  trap 'if kill -0 "$pid" 2>/dev/null; then kill "$pid" || true; fi' EXIT
+  shots=$out
+fi
+# Docker's port proxy accepts before the app listens, so wait for an answer rather than a connection.
+wait_ping || { echo "Wear app never answered on the control channel" >&2; exit 1; }
+
+# Wait for the animation to settle before comparing visible content and pixels.
+capture() {
+  local name=$1 expected=$2
+  drive "wait until textContains=$expected present 10000" 'settle 10000 300' nodes "shot $shots/$name.png" \
+    | tee "$out/$name.log"
+  grep -q '^wait until .* -> ok ' "$out/$name.log"
+  grep -q '^settle .* -> settled in' "$out/$name.log"
+  grep '^nodes ' "$out/$name.log" | grep -Fq "$expected"
+  grep -q '^shot .* -> ok' "$out/$name.log"
+  test -s "$out/$name.png"
+}
+capture start 'Round row 0'
+drive 'rotary 3'
+capture scrolled 'Round row 4'
+if grep -q '^nodes .*text="Round row 0"' "$out/scrolled.log"; then
+  echo "First row is still visible after turning the crown" >&2
+  exit 1
+fi
+drive 'ambient on'
+capture ambient 'Ambient'
+drive 'ambient off'
+capture restored 'Round row 4'
+if cmp -s "$out/start.png" "$out/scrolled.png" || cmp -s "$out/scrolled.png" "$out/ambient.png"; then
+  echo "Expected a visible change after scrolling and entering ambient" >&2
+  exit 1
+fi
+cmp "$out/scrolled.png" "$out/restored.png"
+# The display's flags reach the activity as it enters ambient, each its own, and a plain ambient after them has neither.
+flagged() {
+  drive "ambient $1" ambient | tee "$out/$2.flags.log"
+  grep -q '^ambient on.* -> ok$' "$out/$2.flags.log"
+  grep -Fxq "ambient -> ambient $1" "$out/$2.flags.log"
+  capture "$2" Ambient
+  grep '^nodes ' "$out/$2.log" | grep -Eq "text=\"Ambient [0-9]+$3\""
+  drive 'ambient off'
+}
+flagged 'on burnin' burnin ' burn-in'
+flagged 'on lowbit' lowbit ' low-bit'
+flagged 'on burnin lowbit' both ' burn-in low-bit'
+flagged on plain ''
+capture awake 'Round row 4'
+drive 'rotary -3'
+capture reversed 'Round row 0'
+drive quit >/dev/null
+echo "Wear Compose scrolled both ways and restored the same frame after ambient, which had its display's flags"

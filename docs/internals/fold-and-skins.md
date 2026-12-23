@@ -102,5 +102,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (`ShadowSimDisplay`) and each window's insets state as it arrives (`ShadowSimInsetsController.onStateChanged`:
   DisplayCutout, RoundedCorners and displayCutout() insets sources, as DisplayPolicy adds them). DeviceControls'
   `skinChanged` runs after a rotation, a reshape (which turns the skin off for another shape) and the command.
+  A corner cutout within 1 px of a tie between two edges uses the shorter edge of the display, so a top-left
+  camera on a portrait phone contributes to the top inset, then to the left or right inset in landscape.
+  `SystemBars` raises the visible status bar to at least the cutout's top safe inset. Changing skins resets
+  the bar behavior before windows are notified. `skin-window-check.py` checks fractional scaling, both rotations and skin removal.
   `shot --skin` composites on an Android Canvas (headless and Linux too). `scripts/skin-window-check.py` (CI headless in
   `ci-smoke.sh`; `--window` on the Mac).

@@ -118,6 +118,48 @@ public class Main extends Activity {
     Facts.say("launchers", order.toString().trim());
     Facts.say("factory", "application " + Facts.count("factory.application") + ", provider " + Facts.count("factory.provider")
         + ", activity " + Facts.count("factory.activity"));
+    properties(pm);
+  }
+
+  private static void properties(PackageManager pm) throws PackageManager.NameNotFoundException {
+    PackageManager.Property p = pm.getProperty(PKG + ".where", PKG);
+    Facts.say("property", p.getName().substring(PKG.length()) + " " + p.getString() + " of " + p.getPackageName() + " " + p.getClassName());
+    p = pm.getProperty(PKG + ".boolean", PKG);
+    Facts.say("property boolean", p.isBoolean() + " " + p.getBoolean());
+    p = pm.getProperty(PKG + ".integer", PKG);
+    Facts.say("property integer", p.isInteger() + " " + p.getInteger());
+    p = pm.getProperty(PKG + ".float", PKG);
+    Facts.say("property float", p.isFloat() + " " + p.getFloat());
+    p = pm.getProperty(PKG + ".reference", PKG);
+    Facts.say("property reference", p.isString() + " " + (p.getString() != null && !p.getString().isEmpty()));
+    p = pm.getProperty(PKG + ".resource", PKG);
+    Facts.say("property resource", p.isResourceId() + " " + (p.getResourceId() == android.R.string.ok));
+    for (String name : new String[] {"Main", "Alias", "MainService", "LowLauncher"}) {
+      Facts.say("property of " + name, where(pm, new ComponentName(PKG, PKG + "." + name)));
+    }
+    try {
+      pm.getProperty(PKG + ".missing", PKG);
+      Facts.say("property missing", "found");
+    } catch (PackageManager.NameNotFoundException e) {
+      Facts.say("property missing", "NameNotFoundException");
+    }
+    List<String> found = new ArrayList<>();
+    for (PackageManager.Property q : pm.queryActivityProperty(PKG + ".where")) found.add(q.getString());
+    java.util.Collections.sort(found);
+    Facts.say("activity properties", found);
+    Facts.say("service properties", pm.queryServiceProperty(PKG + ".where").size());
+    Facts.say("receiver properties", pm.queryReceiverProperty(PKG + ".where").size());
+    Facts.say("application properties", pm.queryApplicationProperty(PKG + ".where").size());
+  }
+
+  /** A component without the property does not answer with its application's. */
+  private static String where(PackageManager pm, ComponentName component) {
+    try {
+      PackageManager.Property p = pm.getProperty(PKG + ".where", component);
+      return p.getString() + " of " + p.getClassName().substring(PKG.length());
+    } catch (PackageManager.NameNotFoundException e) {
+      return "NameNotFoundException";
+    }
   }
 
   private static void differ(List<String> out, String name, String a, String b) {

@@ -115,7 +115,7 @@ the SDK; what apksim does there follows that code as of Android 14-17, and the r
 |---|---|
 | Scan results on the main thread; GATT callbacks on the app's `Handler` or else a binder thread (here `apksim-ble-binder`, no Looper), in order per callback (oneway binder calls) | framework (runs as is) |
 | `registerScanner` answered from another thread while the caller waits (up to 2 s): `apksim-ble-binder-2`, so a scan started from a Handler-less GATT callback (itself on `apksim-ble-binder`) registers, as a device's binder pool has more than one thread | framework's wrapper; the answer must come from another thread or the wait runs out |
-| Scan permission: BLUETOOTH_SCAN from target 31 (else BLUETOOTH_ADMIN), a `SecurityException` naming it; connect: BLUETOOTH_CONNECT from 31 (else BLUETOOTH), on every GATT call | system side (`Utils.checkScanPermissionForDataDelivery`, `checkConnectPermissionForDataDelivery`) |
+| Scan permission: BLUETOOTH_SCAN from target 31 (else BLUETOOTH_ADMIN), a `SecurityException` naming it; connect: BLUETOOTH_CONNECT from 31 (else BLUETOOTH), on every GATT call and on the adapter getters a device guards (`getName`, `getBondedDevices`, `getScanMode`, `isDiscovering`...) | system side (`Utils.checkScanPermissionForDataDelivery`, `checkConnectPermissionForDataDelivery`) |
 | Results only with ACCESS_FINE_LOCATION (target 29+; either location permission below 29), decided as the scan starts, and still held, with location on, at each delivery (apksim does not kill an app on `pm revoke` as a device does, so a revoked permission stops the results), unless BLUETOOTH_SCAN is marked `neverForLocation` (target 31+); without them the scan runs and reports nothing, no error (a permission granted later does not wake a running scan; revoking one kills the app on a device) | system side (`ScanController`, `hasScanResultPermission`, `blockedByLocationOff`) |
 | A sixth scan start within 30 s: registration answers SCAN_FAILED_SCANNING_TOO_FREQUENTLY and the app hears nothing at all | system side (`AppScanStats`, 5 starts per 30 s), framework (`mScannerId = -2`, silent) |
 | ALL_MATCHES: a result per advertising interval; FIRST_MATCH once, MATCH_LOST when it goes; `reportDelay`: batches every delay and on `flushPendingBatchResults`, the rest on stop; a `PendingIntent` scan gets `EXTRA_LIST_SCAN_RESULT` and `EXTRA_CALLBACK_TYPE`; an opportunistic scan reports only while another scan runs | system side |
@@ -181,7 +181,7 @@ No thread is started and nothing is posted until the app scans or connects; with
 - Reliable writes are applied at once; `executeReliableWrite` only answers `onExecuteWrite`.
 - Location switched off mid-scan stops results (checked at each delivery) but is not covered by a test: a device test
   cannot switch location mode here.
-- An app targeting below 31 is checked with the target-28 build of the test app (`-Papksim.targetSdk=28`, `-e expectTarget 28`; CI's `tests-extra` leg runs it): `Target28Test`, and
+- An app targeting below 31 is checked with the target-28 build of the test app (`-Papksim.targetSdk=28`, `-e expectTarget 28`; CI's `options` leg runs it): `Target28Test`, and
   `BleTest`'s permission tests, which then revoke BLUETOOTH_ADMIN and BLUETOOTH; docs/conformance.md). Not covered by a
   check: `neverForLocation` (read from
   `PackageInfo.requestedPermissionsFlags`; the test app's BLUETOOTH_SCAN is not marked, to check the location rule).

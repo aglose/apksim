@@ -72,6 +72,10 @@ def launch(home, apk, mode):
                 while not re.search(r"GPU gpuRuns=[1-9]\d* created=1 ", send("shaders")):
                     assert time.monotonic() < until, send("shaders")
                     time.sleep(.1)
+                # fast-drag runs its ~40 vsyncs with no frame shown between them: each records the animated shader, which
+                # must use its slot again (issue 1079). Past 32 slots the CPU drew it.
+                assert send("fast-drag 400 1200 400 700") == "ok"
+                assert "shaderSlots" not in counts(send("shaders")), send("shaders")
                 send("quit")
             assert p.wait(timeout=15) == 0, log.read_text()
         finally:

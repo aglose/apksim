@@ -28,6 +28,9 @@ final class SimWindow {
   static final int CANCEL = 14;
   /** The crown turned (`rotary N`, or the wheel on a watch): value is AXIS_SCROLL, negative clockwise; x, y the window point. */
   static final int ROTARY = 15;
+  /** A separately timed second contact in the same window as an ongoing touch. */
+  static final int SECOND_DOWN = 16;
+  static final int SECOND_UP = 17;
 
   /**
    * A CHAR event's y when the character comes from the clipboard (Cmd+V, `paste`), not the keyboard: the flight
@@ -325,11 +328,12 @@ final class SimWindow {
 
   private static native void nativeOpen(int w, int h, float scale, String title, int xOffset, int mode);
 
-  private static native void nativeCanvas(String owner, boolean shown);
+  private static native void nativeCanvas(String owner, boolean shown, boolean preview, boolean sharePreview);
 
   private static void openWindow(int w, int h, float scale, String title, int mode) {
     if (mode == CANVAS) {
-      nativeCanvas(owner(), Restarts.canvasShown());
+      String preview = System.getProperty("apksim.canvasPreview", "local");
+      nativeCanvas(owner(), Restarts.canvasShown(), !"0".equals(preview), "1".equals(preview));
       if (!Boolean.getBoolean("apksim.quiet")) {
         System.err.println("[apksim] Choose this instance from the stack icon in the Mac menu bar (" + owner() + ")");
       }
@@ -455,12 +459,12 @@ final class SimWindow {
    * Draws the status bar (clock, Wi-Fi, battery) and the gesture handle, or three navigation buttons, over the app;
    * dark icons for light bars.
    */
-  static void setSystemBars(int statusPx, int navPx, boolean darkStatusIcons, boolean darkHandle, boolean navButtons) {
-    if (!headless) nativeSetSystemBars(statusPx, navPx, darkStatusIcons, darkHandle, navButtons);
+  static void setSystemBars(int statusPx, int navPx, boolean darkStatusIcons, boolean darkHandle, boolean navButtons, int cutoutLeftPx, int cutoutRightPx) {
+    if (!headless) nativeSetSystemBars(statusPx, navPx, darkStatusIcons, darkHandle, navButtons, cutoutLeftPx, cutoutRightPx);
   }
 
   private static native void nativeSetSystemBars(int statusPx, int navPx, boolean darkStatusIcons, boolean darkHandle,
-      boolean navButtons);
+      boolean navButtons, int cutoutLeftPx, int cutoutRightPx);
 
   /** The status bar's clock follows the device's zone (TimeZones). */
   static void setTimeZone(String zone) {

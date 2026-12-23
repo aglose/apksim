@@ -3,8 +3,14 @@
 // utsname 1280 against 390) or took Linux's flags, signal and resource numbers for others.
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
+#include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/mount.h>
@@ -12,6 +18,8 @@
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <sys/time.h>
+#include <sys/uio.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 #include "elfloader.h"
@@ -74,6 +82,95 @@ static int s_statfs(const char *p, AStatfs *a) { struct statfs h; return to_stat
 static int s_fstatfs(int fd, AStatfs *a) { struct statfs h; return to_statfs(fstatfs(fd, &h), &h, a); }
 static int s_statvfs(const char *p, AStatvfs *a) { struct statfs h; return to_statvfs(statfs(p, &h), &h, a); }
 static int s_fstatvfs(int fd, AStatvfs *a) { struct statfs h; return to_statvfs(fstatfs(fd, &h), &h, a); }
+
+// ---------------------------------------------------------------- extended attributes
+// macOS's calls have more arguments, other flags and ENOATTR. An app's own are the "user." ones of files and folders,
+// kept by that name on the host's file, as Java's are (dev.apksim.FileAttributes, whose rules these are); the host's
+// others (com.apple.quarantine) are not listed, nor apksim's own (MediaStoreProvider.markPushed): not there for the app.
+#define APKSIMS "user.apksim."
+enum { A_XATTR_CREATE = 1, A_XATTR_REPLACE = 2, A_XATTR_SIZE_MAX = 65536 };
+enum { GET, REMOVE, SET };
+typedef struct { const char *path; int fd, options; } File;  // path, or fd when there is none
+
+static ssize_t attr_result(ssize_t r) {
+  if (r < 0) bionic_set_errno(errno == ENOATTR ? ENODATA : errno == ENOTSUP ? EOPNOTSUPP : errno);
+  return r;
+}
+// 0 when the app may have an attribute of that name on that file; else as the kernel refuses (-1, errno).
+static int attr_refused(File f, const char *name, int write) {  // GET, or a REMOVE or SET
+  size_t n = strlen(name);
+  if (!n || n > 255) return fail(ERANGE);
+  struct stat s;
+  if (f.path ? f.options & XATTR_NOFOLLOW ? lstat(f.path, &s) : stat(f.path, &s) : fstat(f.fd, &s)) return result(-1);
+  if (!strncmp(name, "security.", 9)) return fail(!write ? ENODATA : strcmp(name + 9, "selinux") ? EPERM : EACCES);
+  if (!strncmp(name, "trusted.", 8)) return fail(write ? EPERM : ENODATA);
+  if (strncmp(name, "user.", 5)) return fail(EOPNOTSUPP);
+  if (!S_ISREG(s.st_mode) && !S_ISDIR(s.st_mode)) return fail(write ? EPERM : ENODATA);
+  if (!strncmp(name, APKSIMS, sizeof APKSIMS - 1)) return fail(write == SET ? EPERM : ENODATA);
+  return name[5] ? 0 : fail(EINVAL);
+}
+static ssize_t attr_get(File f, const char *name, void *v, size_t n) {
+  if (attr_refused(f, name, GET)) return -1;
+  if (!n) v = NULL;
+  return attr_result(f.path ? getxattr(f.path, name, v, n, 0, f.options) : fgetxattr(f.fd, name, v, n, 0, 0));
+}
+static int attr_set(File f, const char *name, const void *v, size_t n, int flags) {
+  if (flags & ~(A_XATTR_CREATE | A_XATTR_REPLACE)) return fail(EINVAL);
+  if (n > A_XATTR_SIZE_MAX) return fail(E2BIG);
+  if (attr_refused(f, name, SET)) return -1;
+  int options = f.options | (flags & A_XATTR_CREATE ? XATTR_CREATE : 0);
+  if (flags & A_XATTR_REPLACE) {
+    // Both flags: there is no such file, as on Linux (macOS refuses them together).
+    if (flags & A_XATTR_CREATE) return attr_get(f, name, NULL, 0) < 0 ? -1 : fail(EEXIST);
+    options |= XATTR_REPLACE;
+  }
+  return (int)attr_result(f.path ? setxattr(f.path, name, v, n, 0, options) : fsetxattr(f.fd, name, v, n, 0, options));
+}
+static int attr_remove(File f, const char *name) {
+  if (attr_refused(f, name, REMOVE)) return -1;
+  return (int)attr_result(f.path ? removexattr(f.path, name, f.options) : fremovexattr(f.fd, name, 0));
+}
+static ssize_t attr_list(File f, char *out, size_t n) {
+  for (;;) {
+    ssize_t size = f.path ? listxattr(f.path, NULL, 0, f.options) : flistxattr(f.fd, NULL, 0, 0);
+    if (size <= 0) return attr_result(size);
+    char *all = malloc((size_t)size);
+    if (!all) return fail(ENOMEM);
+    ssize_t got = f.path ? listxattr(f.path, all, (size_t)size, f.options) : flistxattr(f.fd, all, (size_t)size, 0);
+    if (got < 0) {
+      int e = errno;
+      free(all);
+      if (e == ERANGE) continue;  // one was added meanwhile
+      errno = e;
+      return attr_result(-1);
+    }
+    size_t used = 0;
+    for (char *s = all; s < all + got;) {
+      size_t len = strlen(s) + 1;
+      if (!strncmp(s, "user.", 5) && strncmp(s, APKSIMS, sizeof APKSIMS - 1)) memmove(all + used, s, len), used += len;
+      s += len;
+    }
+    int fits = !n || used <= n;
+    if (n && fits) memcpy(out, all, used);
+    free(all);
+    return fits ? (ssize_t)used : fail(ERANGE);
+  }
+}
+#define BY_PATH(p) ((File){p, -1, 0})
+#define BY_LINK(p) ((File){p, -1, XATTR_NOFOLLOW})
+#define BY_FD(fd) ((File){NULL, fd, 0})
+static ssize_t s_getxattr(const char *p, const char *k, void *v, size_t n) { return attr_get(BY_PATH(p), k, v, n); }
+static ssize_t s_lgetxattr(const char *p, const char *k, void *v, size_t n) { return attr_get(BY_LINK(p), k, v, n); }
+static ssize_t s_fgetxattr(int fd, const char *k, void *v, size_t n) { return attr_get(BY_FD(fd), k, v, n); }
+static int s_setxattr(const char *p, const char *k, const void *v, size_t n, int f) { return attr_set(BY_PATH(p), k, v, n, f); }
+static int s_lsetxattr(const char *p, const char *k, const void *v, size_t n, int f) { return attr_set(BY_LINK(p), k, v, n, f); }
+static int s_fsetxattr(int fd, const char *k, const void *v, size_t n, int f) { return attr_set(BY_FD(fd), k, v, n, f); }
+static int s_removexattr(const char *p, const char *k) { return attr_remove(BY_PATH(p), k); }
+static int s_lremovexattr(const char *p, const char *k) { return attr_remove(BY_LINK(p), k); }
+static int s_fremovexattr(int fd, const char *k) { return attr_remove(BY_FD(fd), k); }
+static ssize_t s_listxattr(const char *p, char *o, size_t n) { return attr_list(BY_PATH(p), o, n); }
+static ssize_t s_llistxattr(const char *p, char *o, size_t n) { return attr_list(BY_LINK(p), o, n); }
+static ssize_t s_flistxattr(int fd, char *o, size_t n) { return attr_list(BY_FD(fd), o, n); }
 
 // ---------------------------------------------------------------- times
 typedef struct { int64_t sec, usec; } ATimeval;  // macOS's tv_usec is an int: the rest of Android's long stayed garbage
@@ -153,9 +250,7 @@ static int s_linkat(int fd, const char *p, int fd2, const char *p2, int flags) {
 }
 static int s_symlinkat(const char *target, int fd, const char *p) { return result(symlinkat(target, at_fd(fd), p)); }
 static int s_renameat(int fd, const char *p, int fd2, const char *p2) { return result(renameat(at_fd(fd), p, at_fd(fd2), p2)); }
-ssize_t android_readlink(const char *p, char *buf, size_t size);
 static ssize_t s_readlinkat(int fd, const char *p, char *b, size_t n) {
-  if (p && *p == '/') return android_readlink(p, b, n);
   ssize_t r = readlinkat(at_fd(fd), p, b, n);
   if (r < 0) bionic_set_errno(errno);
   return r;
@@ -213,7 +308,7 @@ static int s_msync(void *p, size_t n, int flags) {
 // ioctl(TCGETS) answers (bionic.c). macOS's termios is 72 bytes, Linux's 36.
 static int s_no_terminal(int fd) { return fcntl(fd, F_GETFD) < 0 ? result(-1) : fail(ENOTTY); }
 
-// ---------------------------------------------------------------- signals (the rest is in bionic_common.c)
+// ---------------------------------------------------------------- signals (the rest is in bionic_signals.c)
 // A library's alternate signal stack is for its own handlers, which run for a fault in Go code alone (rawsyscalls.c). The thread's stays the one apksim gave
 // it, for the JVM's (issue 876); what the library set is what it reads back.
 typedef struct { void *sp; int32_t flags; size_t size; } AStack;
@@ -249,21 +344,99 @@ static int s_getresgid(gid_t *r, gid_t *e, gid_t *s) { *r = *e = *s = getgid(); 
 static int s_setfsuid(uid_t u) { (void)u; return (int)getuid(); }
 static int s_setfsgid(gid_t g) { (void)g; return (int)getgid(); }
 
+// ---------------------------------------------------------------- process_vm_readv, process_vm_writev
+// Of this process only, as an app may (any other is EPERM). Libraries ask for their own memory to find out whether an
+// address can be read: LLVM's libunwind does at the end of each C++ unwind, and a bad one is EFAULT, not a fault.
+static long own_memory(int pid, const struct iovec *to, unsigned long to_n, const struct iovec *from, unsigned long from_n,
+                       const struct iovec *remote, unsigned long flags) {
+  if (flags || to_n > IOV_MAX || from_n > IOV_MAX) return fail(EINVAL);
+  if (pid != getpid()) return fail(kill(pid, 0) && errno == ESRCH ? ESRCH : EPERM);
+  long done = 0;
+  size_t t = 0, f = 0, t_at = 0, f_at = 0;
+  while (t < to_n && f < from_n) {
+    size_t left = to[t].iov_len - t_at, n = from[f].iov_len - f_at;
+    if (!left) { t++, t_at = 0; continue; }
+    if (!n) { f++, f_at = 0; continue; }
+    // A page of the other side at a time: the kernel answers with what came before the first it cannot reach.
+    uintptr_t other = remote == to ? (uintptr_t)to[t].iov_base + t_at : (uintptr_t)from[f].iov_base + f_at;
+    size_t page = 16384 - (other & 16383);
+    if (n > left) n = left;
+    if (n > page) n = page;
+    mach_vm_size_t got = 0;
+    if (mach_vm_read_overwrite(mach_task_self(), (mach_vm_address_t)from[f].iov_base + f_at, n,
+                               (mach_vm_address_t)to[t].iov_base + t_at, &got)) return done ? done : fail(EFAULT);
+    done += (long)n, t_at += n, f_at += n;
+  }
+  return done;
+}
+static long s_process_vm_readv(int pid, const struct iovec *l, unsigned long ln, const struct iovec *r, unsigned long rn, unsigned long flags) {
+  return own_memory(pid, l, ln, r, rn, r, flags);
+}
+static long s_process_vm_writev(int pid, const struct iovec *l, unsigned long ln, const struct iovec *r, unsigned long rn, unsigned long flags) {
+  return own_memory(pid, r, rn, l, ln, r, flags);
+}
+
 typedef struct { const char *name; void *fn; } Entry;
 #define E(a, b) {a, (void *)b}
+// Room for `n` bytes of the file from `at`, set aside so that writing there cannot find the disk full (a mapped file's
+// writer gets no error to look at: Realm's and other databases' files), and the file at least that long unless `keep`.
+// A host errno, or 0; the order of the checks is Linux's (vfs_fallocate). macOS sets room aside only past what a file
+// has: holes inside it stay holes, as they do on a volume that cannot set any aside (exFAT, a network's).
+// The file grows by a 0 written at its new end, as with glibc's stand-in for file systems without fallocate, and not by
+// ftruncate: that would cut off what another thread wrote past the end since the length was read. The mutex keeps the 0
+// of one call off what was written once another call had grown the file. Left of the race: a write of another thread to
+// that very byte, between the fstat and the pwrite.
+static int set_aside(int fd, int keep, off_t at, off_t n) {
+  static pthread_mutex_t one = PTHREAD_MUTEX_INITIALIZER;
+  int flags = fcntl(fd, F_GETFL);
+  if (flags < 0) return errno;
+  if (at < 0 || n <= 0) return EINVAL;
+  if ((flags & O_ACCMODE) == O_RDONLY) return EBADF;
+  struct stat s;
+  if (fstat(fd, &s)) return errno;
+  if (S_ISFIFO(s.st_mode)) return ESPIPE;
+  if (!S_ISREG(s.st_mode)) return ENODEV;
+  off_t end;
+  if (__builtin_add_overflow(at, n, &end)) return EFBIG;
+  int e = 0;
+  pthread_mutex_lock(&one);
+  if (fstat(fd, &s)) e = errno;
+  off_t has = s.st_blocks * 512 > s.st_size ? s.st_blocks * 512 : s.st_size;
+  fstore_t room = {.fst_flags = F_ALLOCATEALL, .fst_posmode = F_PEOFPOSMODE, .fst_length = end - has};
+  if (!e && end > has && fcntl(fd, F_PREALLOCATE, &room) && errno != ENOTSUP && errno != EOPNOTSUPP) e = errno;
+  if (!e && !keep && (fstat(fd, &s) || (end > s.st_size && pwrite(fd, "", 1, end - 1) < 0))) e = errno;
+  pthread_mutex_unlock(&one);
+  return e;
+}
+enum { A_FALLOC_FL_KEEP_SIZE = 1 };  // the other modes (punching holes and the like) are EOPNOTSUPP, as on a file system without them
+static int s_fallocate(int fd, int mode, off_t at, off_t n) {
+  int e = fcntl(fd, F_GETFD) < 0 ? EBADF : at < 0 || n <= 0 ? EINVAL : mode & ~A_FALLOC_FL_KEEP_SIZE ? EOPNOTSUPP : set_aside(fd, mode, at, n);
+  return e ? fail(e) : 0;
+}
+// The error is the answer; errno is as it was.
+static int s_posix_fallocate(int fd, off_t at, off_t n) {
+  int was = errno, e = set_aside(fd, 0, at, n);
+  errno = was;
+  return bionic_errno_to_android(e);
+}
 void *sys_lookup(const char *name) {
   static const Entry table[] = {
       E("uname", s_uname), E("statfs", s_statfs), E("statfs64", s_statfs), E("fstatfs", s_fstatfs), E("fstatfs64", s_fstatfs),
       E("statvfs", s_statvfs), E("statvfs64", s_statvfs), E("fstatvfs", s_fstatvfs), E("fstatvfs64", s_fstatvfs),
+      E("getxattr", s_getxattr), E("lgetxattr", s_lgetxattr), E("fgetxattr", s_fgetxattr), E("setxattr", s_setxattr),
+      E("lsetxattr", s_lsetxattr), E("fsetxattr", s_fsetxattr), E("removexattr", s_removexattr), E("lremovexattr", s_lremovexattr),
+      E("fremovexattr", s_fremovexattr), E("listxattr", s_listxattr), E("llistxattr", s_llistxattr), E("flistxattr", s_flistxattr),
       E("gettimeofday", s_gettimeofday), E("getrusage", s_getrusage),
       E("getrlimit", s_getrlimit), E("getrlimit64", s_getrlimit), E("setrlimit", s_setrlimit), E("setrlimit64", s_setrlimit),
       E("prlimit", s_prlimit), E("prlimit64", s_prlimit),
       E("unlinkat", s_unlinkat), E("mkdirat", s_mkdirat), E("faccessat", s_faccessat), E("fchmodat", s_fchmodat),
       E("fchownat", s_fchownat), E("linkat", s_linkat), E("symlinkat", s_symlinkat), E("renameat", s_renameat),
       E("readlinkat", s_readlinkat), E("utimensat", s_utimensat), E("futimens", s_futimens), E("msync", s_msync),
-      E("sendfile", s_sendfile), E("sendfile64", s_sendfile),
+      E("sendfile", s_sendfile), E("sendfile64", s_sendfile), E("fallocate", s_fallocate), E("fallocate64", s_fallocate),
+      E("posix_fallocate", s_posix_fallocate), E("posix_fallocate64", s_posix_fallocate),
       E("tcgetattr", s_no_terminal), E("tcsetattr", s_no_terminal),
       E("sigaltstack", s_sigaltstack),
+      E("process_vm_readv", s_process_vm_readv), E("process_vm_writev", s_process_vm_writev),
       E("setresuid", s_setresuid), E("setresgid", s_setresgid), E("getresuid", s_getresuid), E("getresgid", s_getresgid),
       E("setfsuid", s_setfsuid), E("setfsgid", s_setfsgid),
   };

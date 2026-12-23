@@ -5,6 +5,7 @@
 #include <android/log.h>
 #include <arpa/inet.h>
 #include <ctype.h>
+#include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -14,9 +15,12 @@
 #include <glob.h>
 #include <grp.h>
 #include <ifaddrs.h>
+#include <jni.h>
 #include <langinfo.h>
 #include <libgen.h>
 #include <limits.h>
+#include <linux/netlink.h>
+#include <linux/rtnetlink.h>
 #include <locale.h>
 #include <malloc.h>
 #include <math.h>
@@ -33,10 +37,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/eventfd.h>
+#include <sys/prctl.h>
 #include <sys/ptrace.h>
 #include <sys/resource.h>
 #include <sys/sendfile.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/uio.h>
+#include <sys/xattr.h>
 #include <time.h>
 #include <unistd.h>
 #include <wchar.h>
@@ -83,6 +92,12 @@ const char *check_numbers(void) {
   volatile double zero = 0, nothing = NAN;
   if (ilogb(zero) != FP_ILOGB0 || ilogb(nothing) != FP_ILOGBNAN || ilogbf((float)zero) != FP_ILOGB0) FAIL("ilogb(0) is %d, of NAN %d", ilogb(zero), ilogb(nothing));
   if (ilogb(1024) != 10 || ilogbf(0.5f) != -1) FAIL("ilogb(1024) is %d", ilogb(1024));
+  // A half goes away from zero, and a fraction a double cannot hold beside its integer counts.
+  volatile long double wide[] = {0.5L, -2.5L, 0.4999999999999999999999999L, 4611686018427387904.5L, -9223372036854775807.6L, 0x1p-16000L, 1e30L};
+  static const long long nearest[] = {1, -3, 0, 4611686018427387905LL, LLONG_MIN, 0, LLONG_MAX};
+  for (size_t i = 0; i < sizeof nearest / sizeof nearest[0]; i++) {
+    if (llroundl(wide[i]) != nearest[i] || lroundl(wide[i]) != nearest[i]) FAIL("llroundl of number %zu is %lld", i, llroundl(wide[i]));
+  }
   static const int modes[] = {FE_UPWARD, FE_DOWNWARD, FE_TOWARDZERO, FE_TONEAREST};
   static const double up[] = {2, 1, 1, 1}, down[] = {-1, -2, -1, -1};
   volatile double plus = 1.2, minus = -1.2;
@@ -282,6 +297,19 @@ const char *check_transfers(const char *dir) {
   close(pair[1]);
   if (ftruncate64(in, 4) || pread64(in, buf, sizeof buf, 1) != 3) FAIL("ftruncate64 or pread64");
   close(in);
+  snprintf(a, sizeof a, "%s/hostfixture_iovXXXXXX", dir);
+  int iovfd = mkstemp(a);
+  if (iovfd < 0) FAIL("mkstemp: errno %d", errno);
+  unlink(a);
+  if (write(iovfd, "0123456789", 10) != 10) FAIL("write iovfd: errno %d", errno);
+  struct iovec wiov[2] = {{"ab", 2}, {"cde", 3}};
+  if (pwritev64(iovfd, wiov, 2, 2) != 5) FAIL("pwritev64: errno %d", errno);
+  char v1[3] = "", v2[4] = "";
+  struct iovec riov[2] = {{v1, 2}, {v2, 3}};
+  if (preadv64(iovfd, riov, 2, 1) != 5 || memcmp(v1, "1a", 2) || memcmp(v2, "bcd", 3)) {
+    FAIL("preadv64: errno %d, \"%.2s\" \"%.3s\"", errno, v1, v2);
+  }
+  close(iovfd);
   int event = eventfd(0, 0);
   eventfd_t count = 0;
   if (eventfd_write(event, 3) || eventfd_read(event, &count) || count != 3) FAIL("eventfd_read gave %llu", (unsigned long long)count);
@@ -325,6 +353,138 @@ const char *check_transfers(const char *dir) {
   return "ok";
 }
 
+// recvmmsg and sendmmsg (QUIC libraries): several datagrams a call, the kernel's rules for how many and when it waits.
+const char *check_messages(void) {
+  struct sockaddr_in to = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)}, from = to, names[4];
+  socklen_t len = sizeof to;
+  int in = socket(AF_INET, SOCK_DGRAM, 0), out = socket(AF_INET, SOCK_DGRAM, 0), pair[2];
+  if (bind(in, (struct sockaddr *)&to, sizeof to) || getsockname(in, (struct sockaddr *)&to, &len)) FAIL("bind: errno %d", errno);
+  if (bind(out, (struct sockaddr *)&from, sizeof from) || getsockname(out, (struct sockaddr *)&from, &len)) FAIL("bind: errno %d", errno);
+  if (socketpair(AF_UNIX, SOCK_DGRAM, 0, pair)) FAIL("socketpair: errno %d", errno);
+  static char big[70000], buf[4][8];
+  struct iovec sent[4] = {{"one", 3}, {"tw", 2}, {"o!", 2}, {"thirteen here", 13}}, got[4];
+  struct mmsghdr s[3] = {{{&to, sizeof to, &sent[0], 1}}, {{&to, sizeof to, &sent[1], 2}}, {{&to, sizeof to, &sent[3], 1}}}, own[3];
+  struct mmsghdr fresh[4], many[4];
+  for (int i = 0; i < 4; i++) {
+    got[i] = (struct iovec){buf[i], sizeof buf[i]};
+    fresh[i] = (struct mmsghdr){{&names[i], sizeof names[i], &got[i], 1}, 77};
+  }
+#define RECV(fd, n, flags, t) (memcpy(many, fresh, sizeof many), recvmmsg(fd, many, n, flags, t))
+  errno = 0;
+  if (RECV(in, 4, MSG_DONTWAIT, NULL) != -1 || errno != EAGAIN) FAIL("recvmmsg of nothing: errno %d", errno);
+  int n = sendmmsg(out, s, 3, 0);
+  if (n != 3 || s[0].msg_len != 3 || s[1].msg_len != 4 || s[2].msg_len != 13) FAIL("sendmmsg is %d (errno %d), %u %u %u bytes", n, errno, s[0].msg_len, s[1].msg_len, s[2].msg_len);
+  n = RECV(in, 3, 0, NULL);  // waits for all three
+  if (n != 3) FAIL("recvmmsg of three is %d, errno %d", n, errno);
+  if (many[0].msg_len != 3 || many[1].msg_len != 4 || many[2].msg_len != 8 || memcmp(buf[0], "one", 3) || memcmp(buf[1], "two!", 4) || memcmp(buf[2], "thirteen", 8))
+    FAIL("recvmmsg gave %u, %u, %u bytes: %.3s, %.4s, %.8s", many[0].msg_len, many[1].msg_len, many[2].msg_len, buf[0], buf[1], buf[2]);
+  if (many[3].msg_len != 77) FAIL("recvmmsg wrote a fourth message: %u bytes", many[3].msg_len);
+  if ((many[1].msg_hdr.msg_flags & MSG_TRUNC) || !(many[2].msg_hdr.msg_flags & MSG_TRUNC)) FAIL("MSG_TRUNC: %#x, %#x", many[1].msg_hdr.msg_flags, many[2].msg_hdr.msg_flags);
+  if (many[1].msg_hdr.msg_namelen != sizeof from || names[1].sin_family != AF_INET || names[1].sin_port != from.sin_port || names[1].sin_addr.s_addr != from.sin_addr.s_addr)
+    FAIL("the sender: %u bytes, family %d, port %d", many[1].msg_hdr.msg_namelen, names[1].sin_family, ntohs(names[1].sin_port));
+  // How many, on a pair whose datagrams are there once sent (macOS's loopback takes a moment).
+  for (int i = 0; i < 3; i++) own[i] = (struct mmsghdr){{NULL, 0, s[i].msg_hdr.msg_iov, s[i].msg_hdr.msg_iovlen}};
+  if (sendmmsg(pair[0], own, 3, 0) != 3) FAIL("sendmmsg to a pair: errno %d", errno);
+  // On a socket that waits: the first at least, then what is there.
+  if ((n = RECV(pair[1], 4, MSG_WAITFORONE, NULL)) != 3) FAIL("recvmmsg(MSG_WAITFORONE) of three is %d, errno %d", n, errno);
+  // The time limit is looked at after each datagram, and what is left of it is written back.
+  struct timespec none = {0, 0}, some = {30, 0}, bad = {0, 1000000000};
+  if (sendmmsg(pair[0], own, 3, 0) != 3) FAIL("sendmmsg to a pair: errno %d", errno);
+  if ((n = RECV(pair[1], 4, 0, &none)) != 1 || none.tv_sec || none.tv_nsec) FAIL("recvmmsg without time is %d", n);
+  if ((n = RECV(pair[1], 2, 0, &some)) != 2 || some.tv_sec < 1 || some.tv_sec > 29) FAIL("recvmmsg with 30 s is %d, %ld s left", n, (long)some.tv_sec);
+  errno = 0;
+  if (RECV(pair[1], 1, 0, &bad) != -1 || errno != EINVAL) FAIL("recvmmsg with 10^9 ns: errno %d", errno);
+  // Sending stops at the first that fails: the ones before it are the answer, its error the next call's.
+  sent[1] = (struct iovec){big, sizeof big};
+  if ((n = sendmmsg(out, s, 3, 0)) != 1) FAIL("sendmmsg with a second datagram too large is %d, errno %d", n, errno);
+  errno = 0;
+  if (sendmmsg(out, s + 1, 2, 0) != -1 || errno != EMSGSIZE) FAIL("sendmmsg of one too large: errno %d", errno);
+  if (RECV(in, 1, 0, NULL) != 1 || RECV(in, 4, MSG_DONTWAIT, NULL) != -1) FAIL("more than the first datagram was sent");
+  // None at all, and descriptors that are no sockets.
+  int file = open("/dev/null", O_RDWR);
+  if (RECV(in, 0, 0, NULL) || sendmmsg(out, s, 0, 0)) FAIL("no messages: errno %d", errno);
+  errno = 0;
+  if (recvmmsg(-1, many, 0, 0, NULL) != -1 || errno != EBADF) FAIL("recvmmsg(-1): errno %d", errno);
+  errno = 0;
+  if (sendmmsg(file, s, 1, 0) != -1 || errno != ENOTSOCK) FAIL("sendmmsg to a file: errno %d", errno);
+  // As system calls, which Go's runtime makes itself (rawfixture.c).
+  errno = 0;
+  if (syscall(__NR_sendmmsg, file, s, 1, 0) != -1 || errno != ENOTSOCK) FAIL("the sendmmsg system call: errno %d", errno);
+  if (sendmmsg(pair[0], own, 1, 0) != 1 || syscall(__NR_recvmmsg, pair[1], memcpy(many, fresh, sizeof many), 4, MSG_DONTWAIT, NULL) != 1 || many[0].msg_len != 3)
+    FAIL("the recvmmsg system call: errno %d", errno);
+  // The addresses of the interfaces, whose socket is not a real one on a Mac.
+  struct { struct nlmsghdr h; struct ifaddrmsg m; } ask = {{sizeof ask, RTM_GETADDR, NLM_F_REQUEST | NLM_F_DUMP, 7, 0}, {0}};
+  struct iovec question = {&ask, sizeof ask}, answer = {big, sizeof big};
+  struct mmsghdr q = {{NULL, 0, &question, 1}}, a = {{NULL, 0, &answer, 1}};
+  int nl = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_ROUTE);
+  if (nl < 0 || sendmmsg(nl, &q, 1, 0) != 1 || q.msg_len != sizeof ask) FAIL("sendmmsg to netlink: errno %d", errno);
+  struct nlmsghdr *first = (struct nlmsghdr *)big;
+  if ((n = recvmmsg(nl, &a, 1, 0, NULL)) != 1 || a.msg_len < sizeof *first || first->nlmsg_type != RTM_NEWADDR || first->nlmsg_seq != 7)
+    FAIL("recvmmsg from netlink is %d (errno %d), %u bytes, type %d", n, errno, a.msg_len, first->nlmsg_type);
+  close(nl);
+  close(file);
+  close(in);
+  close(out);
+  close(pair[0]);
+  close(pair[1]);
+  return "ok";
+}
+
+// Attributes of the app's files: names under "user.", which the calls by path, by descriptor and Java (FrameworkNativesTest) share.
+const char *check_attributes(const char *dir) {
+  char p[512], link[520], v[16], names[256];
+  snprintf(p, sizeof p, "%s/attributesXXXXXX", dir);
+  int fd = mkstemp(p);
+  if (fd < 0) FAIL("mkstemp: errno %d", errno);
+  snprintf(link, sizeof link, "%s.link", p);
+  if (symlink(p, link)) FAIL("symlink: errno %d", errno);
+#define ERRNO(call, e) do { errno = 0; if ((call) != -1 || errno != (e)) FAIL("%s: errno %d, not %d", #call, errno, e); } while (0)
+  ERRNO(getxattr(p, "user.a", v, sizeof v), ENODATA);
+  ERRNO(setxattr(p, "user.a", "1", 1, XATTR_REPLACE), ENODATA);
+  if (setxattr(p, "user.a", "12345", 5, XATTR_CREATE)) FAIL("setxattr: errno %d", errno);
+  ERRNO(setxattr(p, "user.a", "1", 1, XATTR_CREATE), EEXIST);
+  if (getxattr(link, "user.a", NULL, 0) != 5 || fgetxattr(fd, "user.a", v, sizeof v) != 5 || memcmp(v, "12345", 5)) FAIL("getxattr: errno %d", errno);
+  ERRNO(getxattr(p, "user.a", v, 2), ERANGE);
+  if (syscall(__NR_getxattr, p, "user.a", v, sizeof v) != 5) FAIL("the getxattr system call: errno %d", errno);
+  if (fsetxattr(fd, "user.bc", "", 0, 0) || getxattr(p, "user.bc", v, sizeof v)) FAIL("an empty value: errno %d", errno);
+  ssize_t n = listxattr(p, NULL, 0);
+  if (n < 15 || n > (ssize_t)sizeof names || flistxattr(fd, names, sizeof names) != n) FAIL("listxattr is %zd, errno %d", n, errno);
+  int seen = 0;
+  for (char *s = names; s < names + n; s += strlen(s) + 1) {
+    if (!strcmp(s, "user.a") || !strcmp(s, "user.bc")) seen++;
+    else if (strncmp(s, "security.", 9)) FAIL("listxattr has \"%s\"", s);
+  }
+  if (seen != 2) FAIL("listxattr has %d of 2", seen);
+  ERRNO(listxattr(p, names, 3), ERANGE);
+  // What an app may not: other namespaces, a link's own.
+  ERRNO(setxattr(p, "plain", "1", 1, 0), EOPNOTSUPP);
+  ERRNO(getxattr(p, "plain", v, sizeof v), EOPNOTSUPP);
+  ERRNO(setxattr(p, "user.a", "1", 1, 4), EINVAL);
+  ERRNO(setxattr(p, "", "1", 1, 0), ERANGE);
+  ERRNO(lsetxattr(link, "user.a", "1", 1, 0), EPERM);
+  ERRNO(lgetxattr(link, "user.a", v, sizeof v), ENODATA);
+  ERRNO(getxattr("/no/such/file", "user.a", v, sizeof v), ENOENT);
+  if (removexattr(p, "user.a") || fremovexattr(fd, "user.bc")) FAIL("removexattr: errno %d", errno);
+  ERRNO(removexattr(p, "user.a"), ENODATA);
+  ERRNO(fgetxattr(-1, "user.a", v, sizeof v), EBADF);
+  close(fd);
+  unlink(link);
+  unlink(p);
+  return "ok";
+}
+
+// The file "pushed" has apksim's own mark (NativeLoaderTest), which is not there for the app.
+const char *check_pushed(const char *dir) {
+  char p[512], v[16];
+  snprintf(p, sizeof p, "%s/pushed", dir);
+  ssize_t n = listxattr(p, v, sizeof v);
+  if (n) FAIL("listxattr is %zd, errno %d", n, errno);
+  ERRNO(getxattr(p, "user.apksim.pushed", v, sizeof v), ENODATA);
+  ERRNO(removexattr(p, "user.apksim.pushed"), ENODATA);
+  ERRNO(setxattr(p, "user.apksim.pushed", "", 0, 0), EPERM);
+  return "ok";
+}
+
 // A library's own "let nobody debug this": answered, but whoever started this process does not become its tracer.
 // Not for a device, where zygote would.
 const char *check_traceme(void) {
@@ -336,4 +496,233 @@ const char *check_traceme(void) {
   if (f) fclose(f);
   if (tracer) FAIL("process %d traces this one", tracer);
   return "ok";
+}
+
+// What crash reporters and metrics libraries read of their own process, with fopen and with open: the pid, and a start
+// that fits the clock native code reads (CLOCK_BOOTTIME, in ticks of _SC_CLK_TCK).
+static const char *stat_of_self(char *stat) {
+  int pid = 0;
+  long long start = -1, hz = sysconf(_SC_CLK_TCK);
+  const char *p = strrchr(stat, ')');
+  if (sscanf(stat, "%d (", &pid) != 1 || pid != getpid() || !p) FAIL("not this process's stat: %s", stat);
+  for (int field = 2; p && field < 22; field++) p = strchr(p + 1, ' ');
+  if (!p || sscanf(p, " %lld", &start) != 1) FAIL("no start time: %s", stat);
+  struct timespec now;
+  clock_gettime(CLOCK_BOOTTIME, &now);
+  long long age = now.tv_sec - start / hz;
+  // A test's process is minutes old at most, a machine that counts from its own boot seldom. In apksim's Linux image, whose
+  // /proc/version can be read (a device refuses it, a Mac has none), it is the kernel's own answer, of a JVM of any age.
+  long long most = access("/proc/version", R_OK) ? 300 : 24 * 3600;
+  if (age < -1 || age > most) FAIL("started %lld s ago (start %lld, %lld a second)", age, start, hz);
+  return NULL;
+}
+const char *check_proc(void) {
+  char stat[1024] = "", line[256];
+  FILE *f = fopen("/proc/self/stat", "re");
+  if (!f) FAIL("fopen /proc/self/stat: errno %d", errno);
+  size_t n = fread(stat, 1, sizeof stat - 1, f);
+  fclose(f);
+  stat[n] = 0;
+  const char *bad = stat_of_self(stat);
+  if (bad) return bad;
+  snprintf(line, sizeof line, "/proc/%d/stat", getpid());
+  int fd = open(line, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) FAIL("open %s: errno %d", line, errno);
+  ssize_t r = read(fd, stat, sizeof stat - 1);
+  close(fd);
+  stat[r < 0 ? 0 : r] = 0;
+  if ((bad = stat_of_self(stat))) return bad;
+
+  int pid = 0, tracer = -1, threads = 0;
+  if (!(f = fopen("/proc/self/status", "re"))) FAIL("fopen /proc/self/status: errno %d", errno);
+  while (fgets(line, sizeof line, f)) {
+    sscanf(line, "Pid: %d", &pid);
+    sscanf(line, "TracerPid: %d", &tracer);
+    sscanf(line, "Threads: %d", &threads);
+  }
+  fclose(f);
+  if (pid != getpid() || tracer != 0 || threads < 2) FAIL("status: Pid %d, TracerPid %d, Threads %d", pid, tracer, threads);
+  if (access("/proc/self/stat", R_OK) || access("/proc/self/no-such-file", F_OK) != -1) FAIL("access: errno %d", errno);
+  if ((fd = open("/proc/self/apksim-probe", O_RDWR | O_CREAT, 0600)) >= 0) FAIL("a file was made in /proc/self");
+  if (!unlink("/proc/self/stat") || !rename("/proc/self/stat", "/proc/self/apksim-probe") || access("/proc/self/stat", R_OK)) FAIL("/proc/self/stat could be deleted or renamed");
+  return "ok";
+}
+
+// The process's limits, open files and threads there, as crash reporters, leak monitors and native code that is handed a
+// descriptor read them (issue 1095). [folder]: one the app may write to.
+/** Whether the folder [dir] lists [name]; -1 when it cannot be opened. */
+static int lists(const char *dir, long name) {
+  char want[24];
+  snprintf(want, sizeof want, "%ld", name);
+  DIR *d = opendir(dir);
+  if (!d) return -1;
+  int found = 0;
+  for (struct dirent *e; (e = readdir(d));) found |= !strcmp(e->d_name, want);
+  closedir(d);
+  return found;
+}
+static int limit_is(rlim_t v, const char *said) { return v == RLIM_INFINITY ? !strcmp(said, "unlimited") : strtoull(said, NULL, 10) == v; }
+static const char *check_limits(void) {
+  static const struct { const char *name; int resource; } rows[] = {
+      {"Max open files", RLIMIT_NOFILE}, {"Max stack size", RLIMIT_STACK}, {"Max core file size", RLIMIT_CORE},
+      {"Max address space", RLIMIT_AS}, {"Max pending signals", RLIMIT_SIGPENDING}, {"Max realtime timeout", RLIMIT_RTTIME}};
+  char line[256];
+  FILE *f = fopen("/proc/self/limits", "re");
+  if (!f) FAIL("fopen /proc/self/limits: errno %d", errno);
+  int seen = 0;
+  while (fgets(line, sizeof line, f)) {
+    for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+      if (strncmp(line, rows[i].name, strlen(rows[i].name))) continue;
+      char soft[32] = "", hard[32] = "";
+      struct rlimit r;
+      if (getrlimit(rows[i].resource, &r)) break;
+      if (sscanf(line + 25, "%31s %31s", soft, hard) != 2 || !limit_is(r.rlim_cur, soft) || !limit_is(r.rlim_max, hard)) {
+        fclose(f);
+        FAIL("getrlimit says %llu %llu, the file %s", (unsigned long long)r.rlim_cur, (unsigned long long)r.rlim_max, line);
+      }
+      seen++;
+    }
+  }
+  fclose(f);
+  if (seen != (int)(sizeof rows / sizeof rows[0])) FAIL("%d of the limits in the file", seen);
+  return NULL;
+}
+static const char *check_descriptors(const char *folder) {
+  char path[512], link[64], target[512], text[8] = "";
+  snprintf(path, sizeof path, "%s/proc-fd", folder);
+  int fd = open(path, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  if (fd < 0 || write(fd, "abcd", 4) != 4) FAIL("%s: errno %d", path, errno);
+  snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+  if (lists("/proc/self/fd", fd) != 1) FAIL("/proc/self/fd does not list %d: errno %d", fd, errno);
+  struct stat s, l;
+  if (stat(link, &s) || !S_ISREG(s.st_mode) || s.st_size != 4) FAIL("stat %s: errno %d", link, errno);
+  if (lstat(link, &l) || !S_ISLNK(l.st_mode)) FAIL("lstat %s: errno %d", link, errno);
+  ssize_t n = readlink(link, target, sizeof target - 1);
+  if (n <= 0) FAIL("readlink %s: errno %d", link, errno);
+  target[n] = 0;
+  struct stat t;
+  if (stat(target, &t) || t.st_ino != s.st_ino || !strstr(target, "/proc-fd")) FAIL("%s leads to %s", link, target);
+  // Opening the link opens the file again, from its start: what a library given such a path does.
+  int again = open(link, O_RDONLY | O_CLOEXEC);
+  if (again < 0 || read(again, text, sizeof text) != 4 || memcmp(text, "abcd", 4)) FAIL("open %s: errno %d, \"%.4s\"", link, errno, text);
+  close(again);
+  unlink(path);
+  n = readlink(link, target, sizeof target - 1);
+  target[n < 0 ? 0 : n] = 0;
+  if (!strstr(target, "/proc-fd (deleted)")) FAIL("a deleted file's is \"%s\"", target);
+  close(fd);
+  if (lists("/proc/self/fd", fd) == 1 && readlink(link, target, sizeof target - 1) > 0 && strstr(target, "/proc-fd")) FAIL("%d is still listed", fd);
+
+  int p[2];
+  if (pipe2(p, O_CLOEXEC)) FAIL("pipe2: errno %d", errno);
+  char ends[2][64] = {"", ""};
+  for (int i = 0; i < 2; i++) {
+    snprintf(link, sizeof link, "/proc/self/fd/%d", p[i]);
+    n = readlink(link, ends[i], sizeof ends[i] - 1);
+    if (n <= 0 || strncmp(ends[i], "pipe:[", 6)) FAIL("a pipe's is \"%s\", errno %d", ends[i], errno);
+  }
+  if (strcmp(ends[0], ends[1])) FAIL("a pipe's two ends are %s and %s", ends[0], ends[1]);
+  snprintf(link, sizeof link, "/proc/self/fd/%d", p[0]);
+  if ((again = open(link, O_RDONLY | O_CLOEXEC)) < 0 || write(p[1], "xy", 2) != 2 || read(again, text, 2) != 2) FAIL("a pipe by its number: errno %d", errno);
+  close(again), close(p[0]), close(p[1]);
+  int k = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  snprintf(link, sizeof link, "/proc/self/fd/%d", k);
+  n = readlink(link, target, sizeof target - 1);
+  target[n < 0 ? 0 : n] = 0;
+  close(k);
+  if (strncmp(target, "socket:[", 8)) FAIL("a socket's is \"%s\"", target);
+  if (access("/proc/self/fd/99999", F_OK) != -1 || errno != ENOENT) FAIL("a number that is not open: errno %d", errno);
+
+  // Looking costs nothing: the next descriptor is the same after a hundred looks.
+  int before = dup(0);
+  close(before);
+  for (int i = 0; i < 100; i++) lists("/proc/self/fd", 0);
+  int after = dup(0);
+  close(after);
+  if (after > before + 20) FAIL("the next descriptor was %d, and is %d after 100 listings", before, after);
+  return NULL;
+}
+struct worker { pthread_mutex_t lock; long tid; char own[16]; };
+static void *named_worker(void *arg) {
+  struct worker *w = arg;
+  pthread_setname_np(pthread_self(), "proc-other");
+  prctl(PR_SET_NAME, "proc-worker", 0L, 0L, 0L);  // the other way native code names a thread
+  prctl(PR_GET_NAME, w->own, 0L, 0L, 0L);
+  __atomic_store_n(&w->tid, (long)gettid(), __ATOMIC_SEQ_CST);
+  pthread_mutex_lock(&w->lock);  // until the test has looked
+  pthread_mutex_unlock(&w->lock);
+  return NULL;
+}
+static const char *thread_is(long tid, const char *name) {
+  char path[96], text[512] = "", want[64];
+  snprintf(path, sizeof path, "/proc/self/task/%ld/stat", tid);
+  FILE *f = fopen(path, "re");
+  if (!f) FAIL("fopen %s: errno %d", path, errno);
+  size_t n = fread(text, 1, sizeof text - 1, f);
+  fclose(f);
+  text[n] = 0;
+  snprintf(want, sizeof want, "%ld (%s) ", tid, name);
+  if (strncmp(text, want, strlen(want))) FAIL("%s is %s", path, text);
+  snprintf(path, sizeof path, "/proc/%d/task/%ld/comm", getpid(), tid);
+  int fd = open(path, O_RDONLY | O_CLOEXEC);
+  n = fd < 0 ? 0 : (size_t)read(fd, text, sizeof text - 1);
+  close(fd);
+  snprintf(want, sizeof want, "%s\n", name);
+  if (n != strlen(want) || memcmp(text, want, n)) FAIL("%s is %.*s", path, (int)n, text);
+  return NULL;
+}
+static const char *check_threads(void) {
+  if (syscall(__NR_gettid) != gettid()) FAIL("gettid is %d, the system call %ld", gettid(), syscall(__NR_gettid));
+  if (lists("/proc/self/task", gettid()) != 1) FAIL("/proc/self/task does not list this thread, %d: errno %d", gettid(), errno);
+  struct worker w = {PTHREAD_MUTEX_INITIALIZER, 0, ""};
+  pthread_mutex_lock(&w.lock);
+  pthread_t t;
+  if (pthread_create(&t, NULL, named_worker, &w)) FAIL("pthread_create");
+  long tid;
+  while (!(tid = __atomic_load_n(&w.tid, __ATOMIC_SEQ_CST))) usleep(1000);
+  int listed = lists("/proc/self/task", tid);
+  const char *bad = thread_is(tid, "proc-worker");
+  // A thread may name another of its process, as the one that made it does.
+  char name[16] = "";
+  int named = pthread_setname_np(t, "proc-by-other"), read = pthread_getname_np(t, name, sizeof name), too_long = pthread_setname_np(t, "sixteen letters.");
+  const char *renamed = thread_is(tid, "proc-by-other");
+  pthread_mutex_unlock(&w.lock);
+  pthread_join(t, NULL);
+  if (bad) return bad;
+  if (strcmp(w.own, "proc-worker")) FAIL("prctl(PR_GET_NAME) says \"%s\"", w.own);
+  if (renamed) return renamed;
+  if (named || read || strcmp(name, "proc-by-other")) FAIL("another thread's name: %d, %d, \"%s\"", named, read, name);
+  if (too_long != ERANGE) FAIL("a name of 16 characters: %d", too_long);
+  if (listed != 1) FAIL("/proc/self/task does not list a new thread, %ld", tid);
+  for (int i = 0; i < 200 && lists("/proc/self/task", tid) == 1; i++) usleep(5000);  // the kernel lets go of it a moment later
+  if (lists("/proc/self/task", tid) == 1) FAIL("an ended thread, %ld, is still listed", tid);
+  return NULL;
+}
+static void *names_the_other(void *other) {
+  return (void *)(long)pthread_setname_np(*(pthread_t *)other, "proc-by-other");
+}
+// Of the names a thread is given, by another and then by Java code of its own, the last is the one it has. On a Java thread, not the main one.
+const char *check_java_names_last(JNIEnv *env) {
+  pthread_t me = pthread_self(), t;
+  void *named = NULL;
+  char name[16] = "", own[16] = "";
+  jclass c = (*env)->FindClass(env, "java/lang/Thread");
+  jobject thread = (*env)->CallStaticObjectMethod(env, c, (*env)->GetStaticMethodID(env, c, "currentThread", "()Ljava/lang/Thread;"));
+  jmethodID set = (*env)->GetMethodID(env, c, "setName", "(Ljava/lang/String;)V");
+  if (pthread_create(&t, NULL, names_the_other, &me) || pthread_join(t, &named) || named) FAIL("naming a Java thread: %ld", (long)named);
+  const char *other = thread_is(gettid(), "proc-by-other");
+  if (other) return other;
+  (*env)->CallVoidMethod(env, thread, set, (*env)->NewStringUTF(env, "proc-by-java"));
+  const char *java = thread_is(gettid(), "proc-by-java");
+  pthread_getname_np(me, name, sizeof name);
+  prctl(PR_GET_NAME, own, 0L, 0L, 0L);
+  if (java) return java;
+  if (strcmp(name, "proc-by-java") || strcmp(own, name)) FAIL("named by Java last, a thread is \"%s\" and \"%s\"", name, own);
+  return "ok";
+}
+const char *check_proc_lists(const char *folder) {
+  const char *bad = check_limits();
+  if (!bad) bad = check_descriptors(folder);
+  if (!bad) bad = check_threads();
+  return bad ? bad : "ok";
 }

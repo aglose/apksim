@@ -9,6 +9,7 @@ import android.text.InputType
 import android.text.TextWatcher
 import android.view.GestureDetector
 import android.view.HapticFeedbackConstants
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
@@ -480,6 +481,51 @@ class InputUpgradeTest {
       val name = KeyEvent.keyCodeToString(key)
       assertEquals(listOf("second $name ${KeyEvent.ACTION_DOWN}", "second $name ${KeyEvent.ACTION_UP}"), taken())
     }
+  }
+
+  /** A key code's name both ways; a code without one answers its number. */
+  @Test
+  fun aKeyCodeHasItsName() {
+    assertEquals(listOf("KEYCODE_0", "KEYCODE_B", "KEYCODE_ENTER", "KEYCODE_NUMPAD_ADD", "9999"),
+        listOf(KeyEvent.KEYCODE_0, KeyEvent.KEYCODE_B, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ADD, 9999).map(KeyEvent::keyCodeToString))
+    assertEquals(KeyEvent.KEYCODE_B, KeyEvent.keyCodeFromString("KEYCODE_B"))
+  }
+
+  /** The number pad's symbols type themselves and its digits only with Num Lock; every question about a key agrees. */
+  @Test
+  fun theNumberPadTypes() {
+    val keys = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD)
+    val symbols = listOf(KeyEvent.KEYCODE_NUMPAD_ADD, KeyEvent.KEYCODE_NUMPAD_SUBTRACT, KeyEvent.KEYCODE_NUMPAD_MULTIPLY,
+        KeyEvent.KEYCODE_NUMPAD_DIVIDE, KeyEvent.KEYCODE_NUMPAD_COMMA, KeyEvent.KEYCODE_NUMPAD_LEFT_PAREN, KeyEvent.KEYCODE_NUMPAD_RIGHT_PAREN)
+    val digits = (KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9) + KeyEvent.KEYCODE_NUMPAD_DOT
+    fun of(codes: List<Int>, what: (Int) -> Char) = codes.joinToString("") { what(it).takeIf { c -> c.code != 0 }?.toString() ?: "none" }
+    assertEquals("+-*/,()", of(symbols) { keys.get(it, 0).toChar() })
+    assertEquals("0123456789.", of(digits) { keys.get(it, KeyEvent.META_NUM_LOCK_ON).toChar() })
+    assertEquals(List(11) { 0 }, digits.map { keys.get(it, 0) })
+    // Android's key map has nothing for these keys with Alt, and a modifier it has nothing for types nothing.
+    assertEquals(List(18) { 0 }, (symbols + digits).map { keys.get(it, KeyEvent.META_ALT_ON or KeyEvent.META_NUM_LOCK_ON) })
+    assertEquals("+-*/,()0123456789.", of(symbols + digits) { keys.getDisplayLabel(it) })
+    assertEquals("+-*/,()0123456789.", of(symbols + digits) { keys.getNumber(it) })
+    assertTrue((symbols + digits + KeyEvent.KEYCODE_NUMPAD_EQUALS).all { keys.isPrintingKey(it) })
+    val equals = KeyEvent.KEYCODE_NUMPAD_EQUALS
+    assertEquals(listOf('='.code, '='.code, 0), listOf(keys.get(equals, 0), keys.getDisplayLabel(equals).code, keys.getNumber(equals).code))
+    val enter = KeyEvent.KEYCODE_NUMPAD_ENTER
+    assertEquals(listOf('\n'.code, '\n'.code, 0), listOf(keys.get(enter, 0), keys.getDisplayLabel(enter).code, keys.getNumber(enter).code))
+    assertFalse(keys.isPrintingKey(enter))
+    // What a number or phone field asks: the key's digit, Num Lock or not.
+    fun match(code: Int, chars: String) = keys.getMatch(code, chars.toCharArray()).code
+    assertEquals(listOf('7'.code, 0, '+'.code), listOf(match(KeyEvent.KEYCODE_NUMPAD_7, "0123456789"),
+        match(KeyEvent.KEYCODE_NUMPAD_ADD, "0123456789"), match(KeyEvent.KEYCODE_NUMPAD_ADD, "0123456789+")))
+  }
+
+  /** Caps Lock turns the case of letters around, with Shift too, and leaves the other keys alone. */
+  @Test
+  fun capsLockIsForLetters() {
+    val keys = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD)
+    val of = listOf(KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_Z, KeyEvent.KEYCODE_1, KeyEvent.KEYCODE_MINUS)
+    fun typed(meta: Int) = of.map { keys.get(it, meta).toChar() }.joinToString("")
+    assertEquals(listOf("az1-", "AZ!_", "AZ1-", "az!_"), listOf(0, KeyEvent.META_SHIFT_ON, KeyEvent.META_CAPS_LOCK_ON,
+        KeyEvent.META_CAPS_LOCK_ON or KeyEvent.META_SHIFT_ON).map(::typed))
   }
 
   /** Backspace takes an emoji of several code points as the one character it looks like. */

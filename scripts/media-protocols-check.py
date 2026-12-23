@@ -61,14 +61,14 @@ SAME = {
     "codec aac-he.adts": "ok", "codec aac-he-v2.adts": "ok", "codec aac-he-24k.adts": "ok", "play aac-he-24k.adts": "ok",
 }
 EXPECTED = {
-    # apksim on a Mac (VideoToolbox and AudioToolbox): measured 2026-11-15.
+    # apksim on a Mac (VideoToolbox and AudioToolbox): measured 2026-11-15, Opus and the encoders 2026-12-21.
     "apksim": {
         **SAME,
         "play hevc-main10.mp4": "ok",
         "play vp8.webm": "unsupported", "play av1.mp4": "unsupported", "codec vp8.ivf": "unsupported", "codec av1.ivf": "unsupported",
-        "play opus.ogg": "unsupported", "play flac.flac": "unsupported",
-        "encode video/avc": "unsupported", "encode video/hevc": "unsupported", "encode video/x-vnd.on2.vp8": "unsupported",
-        "encode video/x-vnd.on2.vp9": "unsupported", "encode audio/mp4a-latm": "unsupported",
+        "play opus.ogg": "ok", "play flac.flac": "unsupported",
+        "encode video/avc": "ok", "encode video/hevc": "unsupported", "encode video/x-vnd.on2.vp8": "unsupported",
+        "encode video/x-vnd.on2.vp9": "unsupported", "encode audio/mp4a-latm": "ok",
     },
     # The API 36 emulator (ApksimCmp36, AGENTS.md "Comparing with the emulator"): measured 2026-11-15. Its HEVC
     # decoder (c2.goldfish.hevc.decoder) has no Main10.

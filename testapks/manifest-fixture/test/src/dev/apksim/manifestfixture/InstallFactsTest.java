@@ -29,6 +29,13 @@ public class InstallFactsTest {
     assertEquals(asked.deviceProtectedDataDir, app.getApplicationInfo().deviceProtectedDataDir);
   }
 
+  @Test
+  public void theManifestsPropertiesAreThere() throws Exception {
+    assertEquals(42, app.getPackageManager().getProperty(PKG + ".integer", PKG).getInteger());
+    assertEquals("alias", app.getPackageManager()
+        .getProperty(PKG + ".where", new android.content.ComponentName(PKG, PKG + ".Alias")).getString());
+  }
+
   /** Each test makes the Application and its providers again, in one process: the factory makes the one, never the other. */
   @Test
   public void onlyTheProvidersOfItsProcessAreMade() {

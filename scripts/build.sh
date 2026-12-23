@@ -21,6 +21,20 @@ cp -R "$ROOT/runtime/src/main/resources/." "$ROOT/work/classes/"
 # Write beside it and rename, so instances already running keep reading the jar they started with.
 "$JDK/bin/jar" cf0 "$ROOT/work/apksim.jar.new" -C "$ROOT/work/classes" .
 mv -f "$ROOT/work/apksim.jar.new" "$ROOT/work/apksim.jar"
+# Optional experimental pilot jars, kept outside work/apksim.jar and added to -cp only when opted in.
+if [[ -d "$ROOT/experimental" ]]; then
+  mkdir -p "$ROOT/work/experimental"
+  for dir in "$ROOT/experimental"/*; do
+    [[ -d "$dir/src/main/java" ]] || continue
+    name="$(basename "$dir")"
+    rm -rf "$ROOT/work/exp-classes-$name"
+    mkdir -p "$ROOT/work/exp-classes-$name"
+    "$JDK/bin/javac" -nowarn -Xlint:none --release 22 -cp "$ROOT/work/apksim.jar:$CP" \
+      -d "$ROOT/work/exp-classes-$name" $(find "$dir/src/main/java" -name "*.java")
+    "$JDK/bin/jar" cf0 "$ROOT/work/experimental/$name.jar.new" -C "$ROOT/work/exp-classes-$name" .
+    mv -f "$ROOT/work/experimental/$name.jar.new" "$ROOT/work/experimental/$name.jar"
+  done
+fi
 # Offline framework-jar trampoline flattener (B2): builds work/runtime/android-all-flat.jar when shadows or the jar change.
 ALL_JAR="$(ls "$ROOT"/work/runtime/lib/android-all-instrumented-*.jar 2>/dev/null | sort -V | tail -1 || true)"
 if [[ -n "$ALL_JAR" && "${APKSIM_SKIP_FLATTEN:-0}" != 1 ]]; then

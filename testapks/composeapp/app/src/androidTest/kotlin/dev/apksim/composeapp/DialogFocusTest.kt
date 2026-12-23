@@ -2,12 +2,17 @@ package dev.apksim.composeapp
 
 import android.app.AlertDialog
 import android.app.Dialog
+import android.graphics.PixelFormat
+import android.view.View
+import android.view.ViewTreeObserver
+import android.view.WindowManager
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -27,8 +32,69 @@ class DialogFocusTest {
       onView(withText("In a dialog")).check(matches(isDisplayed()))
       scenario.onActivity { assertFalse("the activity lost the focus", it.window.decorView.hasWindowFocus()) }
       scenario.onActivity { dialog.dismiss() }
-      androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+      idle()
       scenario.onActivity { assertTrue("the activity has the focus back", it.window.decorView.hasWindowFocus()) }
     }
   }
+
+  /**
+   * A focusable popup under a dialog removes itself in its own traversal, so its window lingers until its die message
+   * runs, and the dialog goes meanwhile: the focus goes to the activity, not to the dying popup (issue 1090).
+   */
+  @Test
+  fun aWindowDyingInItsTraversalIsNotGivenTheFocus() {
+    ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+      lateinit var popup: View
+      lateinit var dialog: Dialog
+      scenario.onActivity {
+        popup = View(it)
+        val lp = WindowManager.LayoutParams(200, 200, WindowManager.LayoutParams.TYPE_APPLICATION_PANEL, 0, PixelFormat.TRANSLUCENT)
+        lp.token = it.window.decorView.windowToken
+        it.windowManager.addView(popup, lp)
+        dialog = AlertDialog.Builder(it).setMessage("In a dialog").show()
+      }
+      idle()
+      scenario.onActivity {
+        val wm = it.windowManager
+        popup.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+          override fun onPreDraw(): Boolean {
+            popup.viewTreeObserver.removeOnPreDrawListener(this)
+            wm.removeViewImmediate(popup)
+            dialog.dismiss()
+            return true
+          }
+        })
+        popup.invalidate()
+      }
+      idle()
+      scenario.onActivity { assertTrue("the activity has the focus back", it.window.decorView.hasWindowFocus()) }
+    }
+  }
+
+  /**
+   * A dialog under a second one closes it from inside its own removal (a detach callback, as a DialogFragment that
+   * dismisses its child does): the focus goes to the activity, not to the window being removed (issue 1090).
+   */
+  @Test
+  fun aWindowBeingRemovedIsNotGivenTheFocus() {
+    ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+      scenario.onActivity {
+        lateinit var top: Dialog
+        val under = Dialog(it)
+        under.setContentView(object : View(it) {
+          override fun onDetachedFromWindow() {
+            super.onDetachedFromWindow()
+            top.dismiss()
+          }
+        })
+        under.show()
+        top = AlertDialog.Builder(it).setMessage("In a dialog").show()
+        under.window!!.decorView.post { under.dismiss() }
+      }
+      idle()
+      scenario.onActivity { assertTrue("the activity has the focus back", it.window.decorView.hasWindowFocus()) }
+    }
+  }
+
+  private fun idle() = InstrumentationRegistry.getInstrumentation().waitForIdleSync()
 }

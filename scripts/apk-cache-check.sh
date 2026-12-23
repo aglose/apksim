@@ -49,7 +49,7 @@ age() {
   if [[ -n "$IMAGE" ]]; then
     docker run --rm --platform "$PLATFORM" --entrypoint touch -v "$CACHE:/opt/apksim/work/cache" "$IMAGE" -d "@$t" "/opt/apksim/work/cache/${2#$CACHE/}"
   else
-    touch -t "$(date -r "$t" +%Y%m%d%H%M.%S)" "$2"
+    touch -t "$(/bin/date -r "$t" +%Y%m%d%H%M.%S)" "$2"
   fi
 }
 fail() { echo "FAILED: $*" >&2; ls -la "$CACHE" >&2; exit 1; }

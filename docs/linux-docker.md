@@ -22,10 +22,10 @@ apksim but the image. Pin a version: a new release can change how apps translate
 
 ```bash
 # A whole androidTest suite in one container, JUnit XML beside the APKs (one process per test, 4 at a time)
-docker run --rm -v "$PWD/out:/work" --entrypoint instrument.py ghcr.io/aglose/apksim:0.101.0 \
+docker run --rm -v "$PWD/out:/work" --entrypoint instrument.py ghcr.io/aglose/apksim:0.103.0 \
   app-debug.apk app-debug-androidTest.apk --isolate -j 4 --xml junit.xml
 # A library's device-test APK (KMP androidDeviceTest) instruments itself: pass it as both
-docker run --rm -v "$PWD/out:/work" ghcr.io/aglose/apksim:0.101.0 --instrument lib-androidTest.apk lib-androidTest.apk
+docker run --rm -v "$PWD/out:/work" ghcr.io/aglose/apksim:0.103.0 --instrument lib-androidTest.apk lib-androidTest.apk
 ```
 
 A GitHub Actions job (on `ubuntu-24.04`, after the Gradle build of the APKs):
@@ -34,7 +34,7 @@ A GitHub Actions job (on `ubuntu-24.04`, after the Gradle build of the APKs):
       - name: Device tests on apksim
         run: |
           mkdir -p out && cp app/build/outputs/apk/debug/*.apk app/build/outputs/apk/androidTest/debug/*.apk out/
-          docker run --rm -v "$PWD/out:/work" --entrypoint instrument.py ghcr.io/aglose/apksim:0.101.0 \
+          docker run --rm -v "$PWD/out:/work" --entrypoint instrument.py ghcr.io/aglose/apksim:0.103.0 \
             app-debug.apk app-debug-androidTest.apk --xml junit.xml
       - uses: actions/upload-artifact@v4
         if: always()
@@ -129,8 +129,8 @@ itself needs nothing for it: the APK and the data go from the server to the visi
 | H.264 (WebRTC) | VideoToolbox | libavcodec, software (see "Video" below) |
 | `apksim serve`'s stream | VideoToolbox H.264 (High), JPEG | VP9 (`libvpx`, BSD, Profile 0, `VP9E_CONTENT_SCREEN`, ~2.5 ms a phone frame on arm64, +13-15 dB over OpenH264) when the browser decodes VP9, OpenH264 (Constrained Baseline) fallback (~2-3 ms), optional `libx264` High Profile (`--build-arg ENABLE_X264=1`, GPL, off in the published image; `APKSIM_H264_ENCODER=auto|x264|openh264`), JPEG. A video stream on either sends a settled screen once more as a lossless PNG to a page that asks (`still=1`, docs/serve.md "Stream"): 31-45 ms to encode on its own thread at nice 10 in the arm64 image, 91-128 KB for the test app's screens |
 | MediaCodec video | VideoToolbox: H.264, HEVC | libavcodec, software, one thread per codec: H.264; HEVC only in an image built with it (see "Video" below) |
-| MediaCodec audio (AAC, MP3), AudioTrack | AudioToolbox, CoreAudio | Decoders: libavcodec's AAC (LC; HE-AAC untested) and MP3, software (`libsimaudio.so`, see "Audio" below). AudioTrack: a virtual clock (`VirtualOut`) that times writes and feeds serve's sound tap, nothing played |
-| GLES (test runs, offscreen) | ANGLE on Metal | Mesa llvmpipe (software), EGL's surfaceless platform (`EGL_PLATFORM=surfaceless`): pbuffers; a window surface is a pbuffer of its size, as on the Mac |
+| MediaCodec audio (AAC, MP3, Opus), AudioTrack | AudioToolbox, CoreAudio | Decoders: libavcodec's AAC (LC; HE-AAC untested) and MP3, and libopus, software; libavcodec's AAC encoder (`libsimaudio.so`, see "Audio" below). AudioTrack: a virtual clock (`VirtualOut`) that times writes and feeds serve's sound tap, nothing played |
+| GLES (test runs, offscreen) | ANGLE on Metal | Mesa llvmpipe (software), EGL's surfaceless platform (`EGL_PLATFORM=surfaceless`): pbuffers; a window surface is a pbuffer of its size, read back for its view, as on the Mac |
 | App native code | `lib/arm64-v8a` | `lib/x86_64` on amd64, `lib/arm64-v8a` on arm64 (most APKs ship both); 4 KB-aligned libraries load too |
 | Sandbox | `sandbox-exec` | The container |
 | Warm launches (standby) | On by default | `apksim serve`: on by default (`--warm-standby 0` off). Other launches: opt-in, `APKSIM_STANDBY=1` (see "Warm launches" below) |
@@ -138,7 +138,7 @@ itself needs nothing for it: the APK and the data go from the server to the visi
 
 Native libraries go through `native/elfloader.c` (shared with macOS, `#ifdef`s for x86_64 relocations and
 TLS), `native/linux/bionic_linux.c` (bionic→glibc: only what differs, since both use the Linux kernel ABI and
-the same calling convention), `native/bionic_common.c`, `native/bionic_libc.c` and `native/bionic_wchar.c` (shared with
+the same calling convention), `native/bionic_common.c`, `native/bionic_signals.c`, `native/bionic_libc.c` and `native/bionic_wchar.c` (shared with
 macOS: `dlopen`, signals, stubs of missing imports, functions with other numbers or structs, UTF-8 and locales) and `native/linux/jnibridge_linux.c` (no varargs translation needed). A function none of
 them has is taken from glibc only if `scripts/native-census.tsv` says it behaves as Android's; any other is a missing
 import (`docs/internals/native.md` "The native census"). On arm64, Android
@@ -217,16 +217,22 @@ has the same limit); no local sound (no audio output; an AudioTrack's PCM still 
 MediaCodec lists `audio/mp4a-latm` (`apksim.aac.decoder`) and `audio/mpeg` (`apksim.mp3.decoder`) on Linux as on the Mac
 (issue 548), so a player's audio renderer gets a decoder and writes the PCM to its AudioTrack, whose `VirtualOut` clock and
 `AudioTap` already carry it to a serve tab. The decoders are FFmpeg's `aac` and `mp3float`, built in the image's build stage
-from the same tarball as the video ones (`--build-arg AUDIO_DECODERS=aac,mp3float`, the default; empty builds none, and
-MediaCodec then lists no audio decoder, as before) and linked statically into `libsimaudio.so` (`native/linux/avaudio_linux.c`:
-the Linux half of `dev.apksim.video.SimAudio`, its decoder natives only; the Mac's library also has the output) with its
-symbols private. Output is 16-bit interleaved PCM (libavcodec's float or planar frames converted in the library). The
+from the same tarball as the video ones (`--build-arg AUDIO_DECODERS=aac,mp3float`, the default; empty leaves
+the whole library out, and MediaCodec then lists no audio codec at all, neither the Opus decoder nor the AAC encoder below)
+and linked statically into `libsimaudio.so` (`native/linux/avaudio_linux.c`: the Linux half of `dev.apksim.video.SimAudio`,
+the decoders and the AAC encoder; the Mac's library also has the output) with its symbols private. Output is 16-bit interleaved PCM (libavcodec's float or planar frames converted in the library). The
 decoder takes the stream's AudioSpecificConfig (csd-0), so an HE-AAC config's doubled rate and parametric stereo's two
 channels are in the output format the app is told; HE-AAC signalled only in the frames (ADTS, MPEG-TS) is decoded with SBR by libavcodec, and the app is told the new rate and channels
 when the first PCM with them arrives (`ShadowSimMediaCodec`, from the decoder's own report; `SimAudio.nativeSniffSbr` answers 0 here). HE-AAC is not
 checked on Linux yet: the fixtures are AAC-LC and MP3.
 The build stage decodes a 440 Hz tone per codec (`native/linux/avaudio_check.c`: access units, rate, channels, pitch, a reset, and
 that an absent decoder does not open); the clips are `testapks/media-fixture/clip.aac` and `clip.mp3`.
+
+`audio/opus` (`apksim.opus.decoder`) decodes with the distribution's `libopus0`, opened at run time (one or two channels).
+The AAC encoder (`apksim.aac.encoder`, AAC-LC) is libavcodec's own, built with `--build-arg AUDIO_ENCODERS=aac` (the default;
+empty leaves it out and MediaCodec lists none); the build stage encodes a tone and, when the AAC decoder is built too, decodes it back
+(`avaudio_check --encode`, `--opus`). The H.264 encoder (`apksim.avc.encoder`) is the one serve's stream uses: OpenH264, so
+baseline profile only, or x264's High in an image built with it. All three do what the Mac's do otherwise (docs/internals/media.md "Encoders").
 
 A serve tab whose browser decodes Opus gets the sound as Opus packets, about 140 kbit/s as sent for stereo where PCM is
 1.9 Mbit/s (docs/serve.md "Sound"): the image encodes with libopus (BSD-3-Clause; Ubuntu's `libopus0`, opened at run
@@ -294,15 +300,16 @@ An `--jvm -Xmx` of 32 GB or more still turns the cache off (31 GB keeps it).
 ## CI (GitHub Actions)
 
 `.github/workflows/ci.yml` runs on pushes to `main` and on pull requests, on `ubuntu-latest` (a change to docs alone
-skips the build and the tests, and a newer push cancels the older run): it fetches the libraries (`gradle deps`),
+skips the build and the tests, and a newer push to a pull request cancels its older run): it fetches the libraries (`gradle deps`),
 compiles the runtime with JDK 24 (`scripts/build.sh` takes `JAVA_HOME` on Linux), builds the test app and the image
-(`scripts/docker-build.sh`) in its `build` job, then runs `quick-checks` (`scripts/run-quick-checks.py`) and seven
-`linux` legs (`app`, `serve`, `device-replay`, `crawl`, `affected`, `tests`, `tests-extra`) side by side, splitting
-`scripts/ci-smoke.sh` with `SMOKE_PARTS` (`app`, `device`, `replay`, `crawl`, `serve`). The smoke test checks the first
+(`scripts/docker-build.sh`) in its `build` job, then runs `quick-checks` (`scripts/run-quick-checks.py`) and nine
+`linux` legs side by side (`app`, `timing`, `serve`, `replay`, `crawl`, `sweep`, `suites`, `options`, `tools`), and `linux-minified` for the R8 build. `scripts/ci-leg.sh LEG` runs one: parts
+of `scripts/ci-smoke.sh` (`SMOKE_PARTS`: `app`, `minified`, `timing`, `device`, `replay`, `bisect`, `crawl`, `sweep`, `evidence`, `serve`, `share`) and of
+`scripts/ci-tests.sh` (the test app's androidTest suite). The smoke test checks the first
 frame, then over the control channel switches to Trips, renames a trip (a SQLite write) and checks the list shows the
 new name, and goes on from there. Screenshots and logs are uploaded as each leg's `smoke-LEG` artifact. `build-arm64`
 and four `linux-arm64` legs (`app`, `serve-tests`, `device-replay`, `crawl`, rolled up as `linux-smoke-arm64`) run every
-part with the arm64 image on `ubuntu-24.04-arm`, without the adb device check (adb is x86_64-only on Linux), plus the
+smoke part with the arm64 image on `ubuntu-24.04-arm`, without the adb device check (adb is x86_64-only on Linux), plus the
 test app's suite; its APKs come from `build`, since Google's Android build tools are x86_64-only on Linux too. Run the
 same test locally (all parts unless `SMOKE_PARTS` names some, e.g. `SMOKE_PARTS="app serve"`):
 
@@ -313,5 +320,40 @@ scripts/docker-build.sh apksim:ci-arm64 --platform linux/arm64   # the arm64 ima
 ```
 
 Keep the output folder under your home folder: Colima shares only that with its VM. The jobs above cover the Linux
-path only. The same workflow's `startup-gate` job times launches on a Mac ([startup gate](startup-gate.md)); the Mac
+path only. A workflow of its own, `startup-gate.yml`, times launches on a Mac ([startup gate](startup-gate.md)); the Mac
 window, Metal and VideoToolbox are not checked in CI.
+
+## Maestro in Docker
+
+`apksim maestro APP.apk FLOW.yaml` works in the image from 0.103.0 on; 0.102.0 and older images
+do not have its script. The image leaves out what only this command needs, to stay small: grpcio, `adb` and the Maestro
+CLI, about 270 MB unpacked. The command names whatever is missing. Build an image of your own that adds them, with the
+version of apksim you pin for `VERSION`. The image already has the Java that Maestro runs on.
+
+```dockerfile
+FROM ghcr.io/aglose/apksim:VERSION
+RUN apt-get update && apt-get install -y --no-install-recommends adb python3-grpcio curl unzip \
+ && rm -rf /var/lib/apt/lists/* \
+ && curl -fsSL https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.2.0/maestro.zip -o /tmp/maestro.zip \
+ && unzip -q /tmp/maestro.zip -d /opt \
+ && rm /tmp/maestro.zip
+ENV PATH="/opt/maestro/bin:${PATH}" MAESTRO_CLI_NO_ANALYTICS=1
+```
+
+```bash
+docker build -t apksim-maestro .
+docker run --rm --network none -v "$PWD:/work" apksim-maestro maestro app.apk flow.yaml
+```
+
+As another user than root, `adb` and Maestro need a home folder they can write:
+
+```bash
+docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/work" apksim-maestro maestro app.apk flow.yaml
+```
+
+The rest of the command is on [the adb device page](https://apksim.dev/latest/adb-device/#maestro).
+
+## Commands that are Mac only
+
+`apksim use`, `finder`, `avd`, `emulator`, `os`, `beam install` and `beam uninstall` refuse in the image, with exit code 2.
+A beamed instance does not start there either, because its sandbox is macOS's.

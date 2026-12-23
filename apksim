@@ -44,19 +44,27 @@ elif [[ -f "$ROOT/work/release" ]]; then
     "$ROOT/scripts/migrate-state.sh" "$HOME/.apksim" "$STATE" >&2 || true
   fi
 else STATE="$ROOT/work"; fi
+# has_script COMMAND SCRIPT, in front of a Mac-only command's script: the Linux image has only the scripts of commands that
+# work there (docker-build.sh; scripts/check-shipped-scripts.py finds a script this file runs that is in neither).
+has_script() {
+  [[ -e "$ROOT/scripts/$2" ]] && return 0
+  if [[ "$OS" == Darwin ]]; then echo "apksim $1: scripts/$2 is missing from this copy of apksim ($ROOT): install it again" >&2
+  else echo "apksim $1: Mac only (scripts/$2 is not in the Linux image)" >&2; fi
+  exit 2
+}
 # Two short commands, handled here so they work whatever version is pinned: `apksim use` (scripts/use.sh) pins this Mac
 # to a release, and `apksim inspect` lets a web app's sessions ask for the network inspector.
 case "${1:-}" in
-  use) shift; exec "$ROOT/scripts/use.sh" "$ROOT" "${BASH_SOURCE[0]}" "$@" ;;
+  use) has_script use use.sh; shift; exec "$ROOT/scripts/use.sh" "$ROOT" "${BASH_SOURCE[0]}" "$@" ;;
   # Saved launch options (docs/saved-options.md) and the Finder opener; both are run by scripts, not the launcher.
   config) shift; exec "$ROOT/scripts/launch-config.sh" "${APKSIM_CONFIG_DIR:-${XDG_CONFIG_HOME:-${HOME:-/nonexistent}/.config}/apksim}" "$@" ;;
-  finder) shift; exec "$ROOT/scripts/finder.sh" "${BASH_SOURCE[0]}" "$@" ;;
+  finder) has_script finder finder.sh; shift; exec "$ROOT/scripts/finder.sh" "${BASH_SOURCE[0]}" "$@" ;;
   # An AVD that Android Studio's Device Manager lists and starts (docs/internals/adb.md "Android Studio's Device
   # Manager"): `avd install|uninstall|list|status`, and `emulator`, what the AVD's shim runs for Studio's Start. Both
   # here, ahead of the pin, as `beam install` is: the shim names this launcher, and `emulator` ends by launching it
   # again with --avd, which the pin then applies to.
-  avd) shift; exec "$ROOT/scripts/avd.sh" "${BASH_SOURCE[0]}" "$@" ;;
-  emulator) shift; exec "$ROOT/scripts/avd.sh" "${BASH_SOURCE[0]}" emulator "$@" ;;
+  avd) has_script avd avd.sh; shift; exec "$ROOT/scripts/avd.sh" "${BASH_SOURCE[0]}" "$@" ;;
+  emulator) has_script emulator avd.sh; shift; exec "$ROOT/scripts/avd.sh" "${BASH_SOURCE[0]}" emulator "$@" ;;
   inspect)
     case "${2:-optional}" in on|optional|off) ;; *) echo "apksim inspect [optional|on|off]" >&2; exit 2 ;; esac
     "${BASH_SOURCE[0]}" beam config inspect-network "${2:-optional}"
@@ -110,22 +118,23 @@ read_aot_root() {
 }
 # Per-APK AOT cache key and runtime stamp: one stat call covers the APK, runtime jar, flattened framework jar, and
 # framework AOT cache so any APK rebuild or runtime/training change cleanly invalidates the per-APK cache. With a test
-# APK the key is the pair's.
+# APK the key is the pair's. BSD's stat by its path: GNU coreutils' may be first in PATH, and answers -f with text about
+# the file system (issue 1113). The key names files, so each field must be numbers.
 apk_cds_info() {
   local apk="$1" s1 s2 s3 s4 s5="" test="${2:-}"
   APK_CDS_KEY="" APK_CDS_RT_STAT=""
   if [[ "$OS" == Darwin ]]; then
     { read -r s1; read -r s2; read -r s3; read -r s4; read -r s5 || [[ -z "$test" ]]; } < <(
-      stat -L -f '%i_%z_%m' "$apk" "$ROOT/work/apksim.jar" "$ROOT/work/runtime/android-all-flat.jar" "$STATE/app.aot" ${test:+"$test"} 2>/dev/null
+      /usr/bin/stat -L -f '%i_%z_%m' "$apk" "$ROOT/work/apksim.jar" "$ROOT/work/runtime/android-all-flat.jar" "$STATE/app.aot" ${test:+"$test"} 2>/dev/null
     ) || return 1
   else
     { read -r s1; read -r s2; read -r s3; read -r s4; read -r s5 || [[ -z "$test" ]]; } < <(
       stat -L -c '%i_%s_%Y' "$apk" "$ROOT/work/apksim.jar" "$ROOT/work/runtime/android-all-flat.jar" "$STATE/app.aot" ${test:+"$test"} 2>/dev/null
     ) || return 1
   fi
-  [[ -n "$s1" && -n "$s2" && -n "$s3" && -n "$s4" ]] || return 1
-  [[ -z "$test" || -n "$s5" ]] || return 1
-  APK_CDS_KEY="$s1${s5:+-$s5}"
+  local f n='^[0-9]+_[0-9]+_[0-9]+$'
+  for f in "$s1" "$s2" "$s3" "$s4" ${test:+"$s5"}; do [[ "$f" =~ $n ]] || return 1; done
+  APK_CDS_KEY="$s1${test:+-$s5}"
   APK_CDS_RT_STAT="$s2:$s3:$s4"
 }
 # Whether a build of APK_CDS_KEY failed with this runtime (ApkAot.markFailed): a first timeout does not count.
@@ -153,6 +162,7 @@ find_java() {
   fi
 }
 # Resolves LIBS (space-free symlink to work/runtime/lib) and base CP (without trailing colon).
+EXTRA_CP=""  # not from the environment: only opt-in experimental flags add jars
 build_base_cp() {
   TMP="${TMPDIR:-/tmp}"
   LIBDIR="$ROOT/work/runtime/lib"
@@ -171,13 +181,15 @@ build_base_cp() {
     CP="$ROOT/work/apksim.jar:$(ls "$LIBS"/ | sed "s#^#$LIBS/#" | grep "\.jar$" | grep -v nativeruntime-dist | tr '\n' ':')"
   fi
   CP="${CP%:}"
+  if [[ -n "${EXTRA_CP:-}" ]]; then CP="$CP:$EXTRA_CP"; fi
 }
 # An installed release builds the startup cache in the background (once, and after an upgrade: a new folder or release), from the
 # first launch that finds app.aot.root naming another folder, or when the beam agent starts. Detached, so the launch goes
-# ahead without it. A source checkout builds it with scripts/train.sh.
+# ahead without it. A source checkout builds it with scripts/train.sh. APKSIM_NO_TRAIN: never, for a state folder that is
+# deleted after the run (maestro.py); APKSIM_NOCACHE would also leave the sandbox off.
 start_training() {
   local train_pid=""
-  [[ -f "$ROOT/work/release" && "$OS" == Darwin && -z "${APKSIM_NOCACHE:-}" ]] || return 0
+  [[ -f "$ROOT/work/release" && "$OS" == Darwin && -z "${APKSIM_NOCACHE:-}${APKSIM_NO_TRAIN:-}" ]] || return 0
   read_aot_root
   [[ "$AOT_ROOT" != "$ROOT" ]] || return 0
   { read -r train_pid < "$STATE/train.pid"; } 2>/dev/null || true
@@ -219,6 +231,7 @@ Usage: apksim [options] APP.apk      (or a set of splits: APP.apks, APP.xapk, AP
        apksim avd install [--name N] [--device D] [--config C] APP.apk | uninstall N | list | status [N]
                                            an AVD Android Studio's Device Manager starts and stops (docs/adb-device.md)
        apksim use [X.Y.Z|latest|default]   switch this Mac to a release, older or newer (a web app's pinned version)
+       apksim maestro APP.apk FLOW.yaml   run Maestro headless with cold restarts and clearState
        apksim compat [--json] APP.apk    check compatibility without launching the app
        apksim inspect [optional|on|off]    allow a web app's network inspector, and restart the beam agent
 
@@ -241,6 +254,7 @@ Common options (each is listed with its values in the README, "Devices and launc
   --avd-wipe ID                 its last Wipe Data: the app's data is erased once per ID
   --headless, --window canvas|front|nofocus|background|minimized|hidden
                                 canvas (Mac default) waits in the menu bar. APKSIM_OWNER labels the launch.
+                                APKSIM_CANVAS_PREVIEW=local (default), 1 to share this preview, 0 for none.
                                 With --instrument, type --window MODE to watch the tests.
   --float-on-top                keep the Mac window above other apps' windows (Window > Float on Top)
   --network record|replay FILE, --network-profile offline|3g|lossy
@@ -255,6 +269,7 @@ Common options (each is listed with its values in the README, "Devices and launc
   --header "NAME: VALUE", --netrc   HTTP headers or ~/.netrc credentials for URL launches (Artifactory, private releases)
   --skip-library NAME           the app's System.loadLibrary(NAME) throws UnsatisfiedLinkError (repeatable)
   --move-shared-data            macOS: load 4 KB-aligned libraries with data on a code page (experimental)
+  --experimental-gms-location   opt-in source-checkout GMS Fused Location pilot (getLastLocation() only; #1011)
 
 Full reference: https://github.com/aglose/apksim#devices-and-launch-options
 EOF
@@ -367,6 +382,10 @@ EOF
     [[ -x "$ROOT/work/runtime/apksim-shell" ]] || { echo "apksim os: work/runtime/apksim-shell is missing (scripts/build-native.sh)" >&2; exit 2; }
     [[ $# -gt 0 ]] || { echo "usage: apksim os [--control PORT|auto] [--theme light|dark] [--wallpaper IMAGE] [--nav gestures|buttons] [--weather off|LAT,LON] APP.apk [APP.apk...]" >&2; exit 2; }
     exec "$ROOT/work/runtime/apksim-shell" --root "$ROOT" --cache "$STATE/cache/shell" "$@" ;;
+  # Its device has a state folder of its own, deleted at the end: the script links this install's startup cache into it.
+  maestro) refuse_engine "$@"; shift; read_aot_root
+    if [[ "$AOT_ROOT" == "$ROOT" ]]; then set -- --startup-cache "$STATE" "$@"; fi
+    exec python3 "$ROOT/scripts/maestro.py" "$@" ;;
   # An MCP server over stdio so AI agents can drive instances (docs/mcp.md): a stdlib Python script.
   mcp) refuse_engine "$@"; shift; exec python3 "$ROOT/scripts/mcp.py" --apksim "$ROOT/apksim" "$@" ;;
   # Device skins (docs/skins.md): the local store and its commands, on a plain JVM like serve.
@@ -382,6 +401,9 @@ EOF
   rec) if [[ "${2:-}" == view ]]; then SERVE=1; TRACEVIEW=1; shift 2
        elif [[ "${2:-}" == secrets ]]; then SERVE=1; RECSECRETS=1; shift 2; fi ;;
   beam) refuse_engine "$@"; SERVE=1; shift; set -- --beam "$@"
+    if [[ "$OS" != Darwin && ( "${2:-}" == install || "${2:-}" == uninstall ) ]]; then
+      echo "apksim beam $2: Mac only (launchd starts the agent)" >&2; exit 2
+    fi
     APKSIM_LAUNCHER_PATH="${BASH_SOURCE[0]}"; [[ "$APKSIM_LAUNCHER_PATH" == /* ]] || APKSIM_LAUNCHER_PATH="$PWD/$APKSIM_LAUNCHER_PATH"
     export APKSIM_LAUNCHER_PATH
     # The agent itself (not `beam config`, `beam saved`...) is not sandboxed: it builds the startup cache after an
@@ -389,8 +411,21 @@ EOF
     [[ ( -z "${2:-}" || "${2:-}" == --* ) && "${2:-}" != --help && "${2:-}" != -h ]] && start_training ;;
 esac
 # Builds a per-APK framed JAR and Leyden AOT cache in STATE/cache/cds so cold launches map startup APK classes from
-# clean shared file pages instead of private Metaspace (dev.apksim.ApkAot).
+# clean shared file pages instead of private Metaspace (dev.apksim.ApkAot). Exits 0 only when that cache is there and
+# current at the end, else 2 (a bad command line) or 1, with a line saying why; but with --background, as a launch starts
+# it, always 0 and quietly: nothing went wrong for that launch.
 if [[ "${1:-}" == --build-apk-aot ]]; then
+  no_apk_aot() {  # STATUS WHY
+    [[ -n "$CDS_BG" ]] && exit 0
+    echo "[apksim] apk-aot: $2" >&2
+    exit "$1"
+  }
+  apk_aot_current() {
+    local root="" stat="" cp=""
+    [[ -f "$CDS_STAMP" && ! -L "$CDS_STAMP" && -f "$CDS_JAR" && ! -L "$CDS_JAR" && -f "$CDS_AOT" && ! -L "$CDS_AOT" ]] || return 1
+    { read -r root; read -r stat; read -r cp; } < "$CDS_STAMP" 2>/dev/null || true
+    [[ "$root" == "$ROOT" && "$stat" == "$APK_CDS_RT_STAT" && "$cp" == "$CP" ]]
+  }
   shift
   CDS_BG="" CDS_WAIT_PID="" CDS_TEST=""
   while [[ $# -gt 1 ]]; do
@@ -398,42 +433,54 @@ if [[ "${1:-}" == --build-apk-aot ]]; then
       --background) CDS_BG=1; shift ;;
       --wait-pid) CDS_WAIT_PID="$2"; shift 2 ;;
       # The cache of a pair: the app's and its test APK's classes, for test processes (TestAot).
-      --test) CDS_TEST="$2"; [[ "$2" == /* ]] || CDS_TEST="$PWD/${2#./}"; [[ -f "$CDS_TEST" ]] || exit 0; shift 2 ;;
+      --test) CDS_TEST="$2"; [[ "$2" == /* ]] || CDS_TEST="$PWD/${2#./}"; shift 2 ;;
       *) break ;;
     esac
   done
   CDS_APK="${1:-}"
   [[ -n "$CDS_APK" ]] || { echo "usage: apksim --build-apk-aot [--background] [--wait-pid PID] [--test TEST.apk] APK" >&2; exit 2; }
   [[ "$CDS_APK" == /* ]] || CDS_APK="$PWD/${CDS_APK#./}"
-  [[ "$CDS_APK" == *.apk && -f "$CDS_APK" ]] || exit 0
+  [[ -f "$CDS_APK" ]] || no_apk_aot 2 "there is no APK $CDS_APK"
+  [[ "$CDS_APK" == *.apk ]] || no_apk_aot 2 "not an .apk file: $CDS_APK"
+  [[ -z "$CDS_TEST" || -f "$CDS_TEST" ]] || no_apk_aot 2 "there is no test APK $CDS_TEST"
   if [[ -n "$CDS_WAIT_PID" && "$CDS_WAIT_PID" =~ ^[0-9]+$ ]]; then
     for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
       kill -0 "$CDS_WAIT_PID" 2>/dev/null || break
       sleep 0.5
     done
   fi
-  read_aot_root
-  [[ "$AOT_ROOT" == "$ROOT" && "${APKSIM_FLAT_FRAMEWORK:-1}" != 0 ]] || exit 0
-  apk_cds_info "$CDS_APK" "$CDS_TEST" || exit 0
+  [[ "${APKSIM_FLAT_FRAMEWORK:-1}" != 0 ]] || no_apk_aot 1 "launches with APKSIM_FLAT_FRAMEWORK=0 use no startup cache of an APK"
+  APKSIM_NOCACHE="" read_aot_root
+  [[ "$AOT_ROOT" == "$ROOT" ]] || no_apk_aot 1 "$STATE has no startup cache for this apksim yet: run apksim --train first"
+  apk_cds_info "$CDS_APK" "$CDS_TEST" \
+    || no_apk_aot 1 "cannot read one of $CDS_APK, $ROOT/work/apksim.jar, $ROOT/work/runtime/android-all-flat.jar"
   CDS_DIR="$STATE/cache/cds"
   [[ -L "$CDS_DIR" ]] && rm -f "$CDS_DIR"
-  mkdir -p "$CDS_DIR"
-  [[ -L "$CDS_DIR/build.pid" ]] && rm -f "$CDS_DIR/build.pid"
-  if ! (set -C; echo $$ > "$CDS_DIR/build.pid") 2>/dev/null; then
-    OTHER="$(cat "$CDS_DIR/build.pid" 2>/dev/null || true)"
-    if [[ -n "$OTHER" ]] && kill -0 "$OTHER" 2>/dev/null; then exit 0; fi
-    echo $$ > "$CDS_DIR/build.pid"
-  fi
-  trap '[[ "$(cat "$CDS_DIR/build.pid" 2>/dev/null || true)" == "$$" ]] && rm -f "$CDS_DIR/build.pid"; true' EXIT
+  mkdir -p "$CDS_DIR" 2>/dev/null || no_apk_aot 1 "cannot write $CDS_DIR"
   find_java
   build_base_cp
   CDS_STAMP="$CDS_DIR/$APK_CDS_KEY.stamp"
   CDS_JAR="$CDS_DIR/$APK_CDS_KEY.jar"
   CDS_AOT="$CDS_DIR/$APK_CDS_KEY.aot"
-  if [[ -f "$CDS_STAMP" && ! -L "$CDS_STAMP" && -f "$CDS_JAR" && ! -L "$CDS_JAR" && -f "$CDS_AOT" && ! -L "$CDS_AOT" ]]; then
-    { read -r L1; read -r L2; read -r L3; } < "$CDS_STAMP" 2>/dev/null || true
-    [[ "${L1:-}" == "$ROOT" && "${L2:-}" == "$APK_CDS_RT_STAT" && "${L3:-}" == "$CP" ]] && exit 0
-  fi
+  apk_aot_current && exit 0
+  [[ -L "$CDS_DIR/build.pid" ]] && rm -f "$CDS_DIR/build.pid"
+  # One build at a time. Another one, as the one a first launch starts, is waited for (most take under
+  # a minute), 15 minutes at most: ApkAot's own time limits add up to 12 for a pair, and one that died is seen below.
+  CDS_WAITED=0
+  until (set -C; echo $$ > "$CDS_DIR/build.pid") 2>/dev/null; do
+    OTHER="$(cat "$CDS_DIR/build.pid" 2>/dev/null || true)"
+    if [[ -z "$OTHER" ]] || ! kill -0 "$OTHER" 2>/dev/null; then
+      { echo $$ > "$CDS_DIR/build.pid"; } 2>/dev/null || no_apk_aot 1 "cannot write $CDS_DIR"
+      break
+    fi
+    [[ -z "$CDS_BG" ]] || exit 0
+    [[ $CDS_WAITED -lt 900 ]] || no_apk_aot 1 "another build is still running (pid $OTHER, from $CDS_DIR/build.pid)"
+    [[ $CDS_WAITED -gt 0 ]] || echo "[apksim] apk-aot: waiting for another build (pid $OTHER; if that is no build, delete $CDS_DIR/build.pid)" >&2
+    sleep 1
+    CDS_WAITED=$((CDS_WAITED + 1))
+    apk_aot_current && exit 0
+  done
+  trap '[[ "$(cat "$CDS_DIR/build.pid" 2>/dev/null || true)" == "$$" ]] && rm -f "$CDS_DIR/build.pid"; true' EXIT
   PRIO=()
   if [[ -n "$CDS_BG" ]]; then
     if [[ "$OS" == Darwin ]]; then PRIO=(taskpolicy -c utility); else PRIO=(nice -n 15); fi
@@ -442,8 +489,10 @@ if [[ "${1:-}" == --build-apk-aot ]]; then
     -Drobolectric.dependency.dir="$LIBS" \
     -Dapksim.root="$ROOT" -Dapksim.cacheRoot="$STATE/cache" -Dapksim.runtime="$ROOT/work/runtime" \
     -Dapksim.apkAot=true -Dapksim.quiet=true -cp "$CP" dev.apksim.ApkAot \
-    "$CDS_APK" "$CDS_DIR" "$APK_CDS_KEY" "$ROOT" "$STATE" "$APK_CDS_RT_STAT" "$CP" ${CDS_TEST:+"$CDS_TEST"}
-  exit $?
+    "$CDS_APK" "$CDS_DIR" "$APK_CDS_KEY" "$ROOT" "$STATE" "$APK_CDS_RT_STAT" "$CP" ${CDS_TEST:+"$CDS_TEST"} || true
+  # Not by its status: it says why it built nothing and ends with 0 then.
+  apk_aot_current || no_apk_aot 1 "no startup cache was built for $CDS_APK (above)"
+  exit 0
 fi
 # Warm launches: a standby is a JVM that has already booted the framework and waits for an APK (Standby.java). It
 # is per apksim folder and sandbox flags. Instances start one in the background after their first
@@ -711,6 +760,10 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
       EXTRA+=("-Dapksim.record.format=$2"); shift 2 ;;
     --font-scale) EXTRA+=("-Dapksim.fontScale=$2"); shift 2 ;;
     --permissions) EXTRA+=("-Dapksim.permissions=$2"); shift 2 ;;
+    --experimental-gms-wearable)
+      EXP_JAR="$ROOT/work/experimental/gms-wearable.jar"
+      [[ -f "$EXP_JAR" ]] || { echo "[apksim] --experimental-gms-wearable: $EXP_JAR not built (run scripts/build.sh)" >&2; exit 2; }
+      EXTRA+=("-Dapksim.experimental.gmsWearable=true"); EXTRA_CP="${EXTRA_CP:+$EXTRA_CP:}$EXP_JAR"; APK_AOT_OFF=1; shift ;;
     # Device identity (DeviceIdentity.java): Build.getSerial(), a system feature (repeatable; NAME=false removes one),
     # any Build or Build.VERSION field (repeatable: MODEL=..., VERSION.RELEASE=...).
     --serial) EXTRA+=("-Dapksim.serial=$2"); shift 2 ;;
@@ -777,6 +830,11 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     --location)
       [[ "$2" =~ ^-?[0-9]+(\.[0-9]+)?,-?[0-9]+(\.[0-9]+)?$ ]] || { echo "--location takes LAT,LNG (51.5007,-0.1246)" >&2; exit 2; }
       EXTRA+=("-Dapksim.location=${2/,/ }"); shift 2 ;;
+    # Opt-in GMS Fused Location pilot (issue #1011): outside work/apksim.jar, cold-only, never loaded into standbys.
+    --experimental-gms-location)
+      EXP_JAR="$ROOT/work/experimental/gms-location.jar"
+      [[ -f "$EXP_JAR" ]] || { echo "[apksim] --experimental-gms-location: $EXP_JAR not built (run scripts/build.sh)" >&2; exit 2; }
+      EXTRA+=("-Dapksim.experimental.gmsLocation=true"); EXTRA_CP="${EXTRA_CP:+$EXTRA_CP:}$EXP_JAR"; APK_AOT_OFF=1; shift ;;
     # Scripted BLE peripherals (dev.apksim.ble, docs/ble.md): a JSON file or a preset (heart-rate, battery). Repeatable.
     --ble) EXTRA+=("-Dapksim.ble.${BLE_N:-0}=$2"); BLE_N=$((${BLE_N:-0} + 1)); shift 2 ;;
     # Health Connect records to start with (dev.apksim.health, docs/health-connect.md): a JSON file or a preset (week).
@@ -990,7 +1048,11 @@ if [[ -z "${STANDBY_SOCK:-}" ]]; then
   if [[ -n "${NO_RELAUNCH:-}" ]]; then EXTRA+=("-Dapksim.relaunch=off")
   elif [[ "${APKSIM_RELAUNCH:-}" == session ]]; then EXTRA+=("-Dapksim.relaunch=session"); fi
   RESTART_RE='^[a-z0-9=;:.-]+$'  # (no {1,400}: macOS's bash takes a repeat count up to 255)
-  if [[ "${APKSIM_RESTART:-}" =~ $RESTART_RE && ${#APKSIM_RESTART} -le 400 ]]; then EXTRA+=("-Dapksim.restart=$APKSIM_RESTART"); fi
+  if [[ "${APKSIM_RESTART:-}" =~ $RESTART_RE && ${#APKSIM_RESTART} -le 400 ]]; then
+    EXTRA+=("-Dapksim.restart=$APKSIM_RESTART")
+    # `adb install` put another build in place (Updates.java): not with the startup cache of the launch's own APK.
+    if [[ "$APKSIM_RESTART" == *update=* ]]; then APK_AOT_OFF=1; fi
+  fi
 fi
 [[ -n "${RECORD_MODE:-}" && -z "${RECORD_DIR:-}" ]] && { echo "--record needs --record-dir DIR" >&2; exit 2; }
 if [[ -n "${AVD_NAME:-}" ]]; then
@@ -1064,6 +1126,15 @@ elif [[ -z "$OWNER" ]]; then
 fi
 OWNER=${OWNER//[[:cntrl:]]/ }
 EXTRA+=("-Dapksim.owner=${OWNER:0:64}")
+# The launch chooses the audio shim, even when a standby inherited a different environment.
+if [[ "$OS" == Darwin ]]; then
+  [[ "${APKSIM_AAUDIO:-0}" == 1 ]] && EXTRA+=("-Dapksim.aaudio=true") || EXTRA+=("-Dapksim.aaudio=false")
+fi
+# Where a GLES library may be (Gl.libraryDir): the launch's own environment, not the one its standby was started with.
+[[ " ${EXTRA[*]+"${EXTRA[*]}"} " == *" -Dapksim.gles.dir="* ]] || EXTRA+=("-Dapksim.gles.dir=${APKSIM_GLES_DIR:-}")
+EXTRA+=("-Dapksim.gles.sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}")
+# Always pass the preview policy, even on a warm hand-off from a caller with a different setting.
+EXTRA+=("-Dapksim.canvasPreview=${APKSIM_CANVAS_PREVIEW:-local}")
 # A test run is headless; a --window typed on the command line (not APKSIM_WINDOW or a saved option) shows its screen in a
 # window that only watches (TestRecorder's frames; issue 881, docs/instrumentation-tests.md).
 [[ -n "${TEST_RUN:-}" && -n "$TYPED_WINDOW" && -n "${WINDOW_MODE:-}" ]] && EXTRA+=("-Dapksim.testWindow=$WINDOW_MODE")
@@ -1119,11 +1190,11 @@ fi
 # serve sets for its instances by default (--warm-standby 0 off): a container running one app or one suite has no
 # next launch to keep a standby (~56 MB of an arm64 container's memory, ~105 MB on amd64) booted for. (cold: the
 # client handed this launch back; it still starts the next standby.)
-STANDBY_ON=""
-# A standby inherits its own environment, including the native renderer setting.
+# A standby JVM may have inherited a different Flutter engine setting.
 if [[ "$OS" == Darwin && "${APKSIM_FLUTTER_SOFTWARE:-}" == 1 ]]; then
-  export APKSIM_STANDBY=0 ANDROID_ROOT="$ROOT/work/runtime"
+  export APKSIM_STANDBY=0
 fi
+STANDBY_ON=""
 if [[ "$OS" == Darwin ]]; then [[ "${APKSIM_STANDBY:-1}" != 0 ]] && STANDBY_ON=1
 elif [[ "$OS" == Linux && ( "${APKSIM_STANDBY:-}" == 1 || "${APKSIM_STANDBY:-}" == cold ) ]]; then STANDBY_ON=1; fi
 WARM_OK="" COLD_OPT=""
@@ -1137,7 +1208,7 @@ if [[ -n "$STANDBY_ON" && -x "$CLIENT" && -z "${APKSIM_NOCACHE:-}" && -z "${APKS
     case "$e" in
       -Dapksim.activity=*|-Dapksim.noActivity=*|-Dapksim.peer.*|-Dapksim.screenshot=*|-Dapksim.exitAfterFirstFrame=*|-Dapksim.control=*|-Dapksim.controlBind=*|-Dapksim.controlTokenFile=*|-Dapksim.adb=*|-Dapksim.adbServerPort=*|-Dapksim.consoleTokenFile=*|-Dapksim.avdName=*|-Dapksim.avdPath=*|-Dapksim.avdWipe=*) ;;
       -Dapksim.device=*|-Dapksim.fold=*|-Dapksim.deviceKind=*|-Dapksim.skinShape=*|-Dapksim.skin=*|-Dapksim.skinsDir=*|-Dapksim.skinsShared=*|-Dapksim.appearance=*|-Dapksim.locale=*|-Dapksim.timezone=*|-Dapksim.fontScale=*|-Dapksim.permissions=*|-Dapksim.clock=*) ;;
-      -Dapksim.serial=*|-Dapksim.features=*|-Dapksim.skipLibraries=*|-Dapksim.moveSharedData=*|-Dapksim.nativeFallthrough=*|-Dapksim.build.*|-Dapksim.bluetooth=*|-Dapksim.wifi=*|-Dapksim.cellular=*|-Dapksim.wifiSignal=*|-Dapksim.sensors=*|-Dapksim.location=*|-Dapksim.sysfs.*|-Dapksim.ble.*|-Dapksim.health.*|-Dapksim.camera=*|-Dapksim.cameraSizes=*|-Dapksim.setting.*) ;;
+      -Dapksim.serial=*|-Dapksim.features=*|-Dapksim.skipLibraries=*|-Dapksim.moveSharedData=*|-Dapksim.aaudio=*|-Dapksim.gles.dir=*|-Dapksim.gles.sdk=*|-Dapksim.nativeFallthrough=*|-Dapksim.build.*|-Dapksim.bluetooth=*|-Dapksim.wifi=*|-Dapksim.cellular=*|-Dapksim.wifiSignal=*|-Dapksim.sensors=*|-Dapksim.location=*|-Dapksim.sysfs.*|-Dapksim.ble.*|-Dapksim.health.*|-Dapksim.camera=*|-Dapksim.cameraSizes=*|-Dapksim.setting.*) ;;
       # Seeds and broadcasts travel twice in the hand-off's argv (macOS limits it): large ones launch cold.
       -Dapksim.sdcard.*|-Dapksim.dataFile.*|-Dapksim.broadcast.*) SDCARD_BYTES=$((${SDCARD_BYTES:-0} + ${#e})); ((SDCARD_BYTES <= 49152)) || { WARM_OK=""; COLD_OPT="seeds and broadcasts over 48 KB"; } ;;
       -Dapksim.timeout=*|-Dapksim.anrTimeout=*|-Dapksim.maxFps=*|-Dapksim.video=*|-Dapksim.audio=*|-Dapksim.animScale=*|-Dapksim.tabRelay=*|-Dapksim.forwardLink=*) ;;
@@ -1146,7 +1217,7 @@ if [[ -n "$STANDBY_ON" && -x "$CLIENT" && -z "${APKSIM_NOCACHE:-}" && -z "${APKS
       -Dapksim.trace=*) [[ "${e#*=}" == "$STATE"/* ]] || { WARM_OK=""; COLD_OPT="$e (outside the state folder)"; } ;;
       -Dapksim.trace.*) ;;
       -Dapksim.replay.out=*) [[ "${e#*=}" == "$STATE"/* ]] || { WARM_OK=""; COLD_OPT="$e (outside the state folder)"; } ;;  # a standby's sandbox writes only under STATE
-      -Dapksim.biometricsEnrolled=*|-Dapksim.biometricsAutoMatch=*|-Dapksim.softKeyboard=*|-Dapksim.statusBar=*|-Dapksim.navBar=*|-Dapksim.windowX=*|-Dapksim.window=*|-Dapksim.owner=*|-Dapksim.floatOnTop=*|-Dapksim.headless=*|-Dapksim.fresh=*|-Dapksim.relaunch=*|-Dapksim.restart=*|-Dapksim.logcat=*|-Dapksim.noAutofill=*|-Dapksim.dataSlots=*) ;;
+      -Dapksim.biometricsEnrolled=*|-Dapksim.biometricsAutoMatch=*|-Dapksim.softKeyboard=*|-Dapksim.statusBar=*|-Dapksim.navBar=*|-Dapksim.windowX=*|-Dapksim.window=*|-Dapksim.owner=*|-Dapksim.canvasPreview=*|-Dapksim.floatOnTop=*|-Dapksim.headless=*|-Dapksim.fresh=*|-Dapksim.relaunch=*|-Dapksim.restart=*|-Dapksim.logcat=*|-Dapksim.noAutofill=*|-Dapksim.dataSlots=*) ;;
       -Dapksim.timing=*|-Dapksim.noBoost=*|-Dapksim.profile=*|-Dapksim.profile.*|-Dapksim.jfr=*|-Dapksim.quiet=*|-Dapksim.traceExit=*|-Dapksim.crashes=*|-Dapksim.crashTest.*|-Dapksim.providerFailures=*) ;;
       # Not java.net.preferIPv4Stack: the JDK reads it once at JVM start, so a standby would ignore it (a beamed
       # instance's own `=true` is its standby's, from the beam profile below, when that JVM starts).
@@ -1334,7 +1405,7 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
 (allow file-write* (literal \"$NET_FETCH_FILE\") (literal \"$NET_FETCH_FILE.apksim-tmp\") (literal \"$NET_FETCH_FILE.secrets\") (literal \"$NET_FETCH_FILE.secrets.apksim-tmp\"))}${TEST_OUTPUTS:+
 (allow file-write* (subpath \"$TEST_OUTPUTS\"))}
 (deny file-write* (regex #\"^$RTQ/apksim-(rt-)?$X12\$\") (regex #\"^$RSQ/(app\\.aot|testapp[-.]|train[-.]|cache/cds(/|\$))\")
-  (regex #\"^$RRQ/work/(apksim\\.jar|lib|runtime|jre|jdk|site-venv|release|testapp)\")
+  (regex #\"^$RRQ/work/(apksim\\.jar|lib|runtime|jre|jdk|site-venv|release|testapp|experimental)\")
   (subpath \"$RR/apksim\") (subpath \"$RR/scripts\"))
 (deny file-read* (subpath \"$HOME/.ssh\") (subpath \"$HOME/.aws\") (subpath \"$HOME/.gnupg\") (subpath \"$HOME/.config\")
   (subpath \"$HOME/Library/Keychains\") (subpath \"$HOME/Library/Cookies\") (subpath \"$HOME/Documents\") (subpath \"$HOME/Desktop\")
@@ -1409,6 +1480,7 @@ ${BEAM_LB_RULES}(deny network-outbound (remote unix-socket))
 (allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\") (path-literal \"/private/var/run/syslog\")))
 (deny signal)
 (allow signal (target self))
+(deny file-read* (regex #\"/dev[.]apksim[.]canvas[.]2$\"))
 (deny mach-lookup (global-name \"com.apple.pasteboard.1\"))"
     EXTRA+=("-Djava.net.preferIPv4Stack=true")
     # Its crash report where it may write (its scratch), for the agent to summarise (Session.beamHsErr).
@@ -1438,7 +1510,12 @@ fi
 if [[ "$OS" == Darwin && -n "${NO_NET:-}" && -z "${NO_SANDBOX:-}" && -f "$ROOT/work/runtime/libloopback.dylib" ]]; then
   PRELOAD="${PRELOAD:+$PRELOAD:}$ROOT/work/runtime/libloopback.dylib"
 fi
-if [[ -n "$PRELOAD" && "$OS" == Darwin ]]; then ENVP=(/usr/bin/env "DYLD_INSERT_LIBRARIES=$PRELOAD")
+if [[ -n "$PRELOAD" && "$OS" == Darwin ]]; then
+  # libdevicepaths makes tmpfile streams beside java.io.tmpdir's other files, writable even in the beam sandbox.
+  # Keep the path valid across chdir, including a standby taking a launch from another directory.
+  TMPFILE_DIR="$STATE/tmp/$$"
+  [[ "$TMPFILE_DIR" == /* ]] || TMPFILE_DIR="$PWD/$TMPFILE_DIR"
+  ENVP=(/usr/bin/env "DYLD_INSERT_LIBRARIES=$PRELOAD" "APKSIM_TMPFILE_DIR=$TMPFILE_DIR")
 elif [[ -n "$PRELOAD" ]]; then
   OLD_PRELOAD=""
   IFS=: read -r -a PRE_PARTS <<< "${LD_PRELOAD:-}"
@@ -1627,6 +1704,9 @@ else
   done
   set +f
   if [[ -n "$JVM_EXIT" ]]; then EXTRA+=("-Dapksim.quickExit=false"); fi
+  # Inline mocking (MockK, Mockito's inline maker) loads apksim's Java agent in the running JVM (JvmAgent): without
+  # this the JVM warns about a dynamically loaded agent on stderr. It changes nothing else (the startup cache still maps).
+  EXTRA=(-XX:+EnableDynamicAgentLoading "${EXTRA[@]+"${EXTRA[@]}"}")
 fi
 exec "${SANDBOX[@]+"${SANDBOX[@]}"}" "${ENVP[@]+"${ENVP[@]}"}" "$JAVA" "${NOCORE[@]+"${NOCORE[@]}"}" "${CRASHREPORT[@]+"${CRASHREPORT[@]}"}" \
   -XX:+UnlockDiagnosticVMOptions -XX:+UseSerialGC -XX:+UseCompressedOops "${HEAP_FLAGS[@]}" -XX:-BytecodeVerificationRemote \

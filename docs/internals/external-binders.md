@@ -1,0 +1,44 @@
+# External Bound Services (`dev.apksim.ExternalBinders`)
+
+`ExternalBinders` is a small, zero-overhead seam for registering external bound services and
+synthetic package/service visibility on `PackageManager`:
+
+- **Lazy binding (`ExternalBinders.register`):** records a `ComponentName`, an `Intent` matcher,
+  and a `Function<Intent, IBinder>` factory. The factory is invoked only when `Context.bindService`
+  matches — never at registration or during `PackageManager.resolveService` / `queryIntentServices`.
+  Returning `null` from the factory causes `bindService` to return `false` cleanly without invoking
+  `onServiceConnected(null, null)`.
+- **Synthetic package merging (`ExternalBinders.registerPackage`):** installs or merges synthetic
+  `PackageInfo` (preserving signing certificates in both `signatures` and `signingInfo` and the
+  higher `longVersionCode`) plus activities and services on `ShadowPackageManager`, so independent
+  subsystems targeting the same external package (for example `com.google.android.gms` or
+  `com.android.vending`) do not clobber each other.
+- **Fast path & lazy allocation:** `ExternalBinders.hasEntries()` is a single volatile boolean
+  (`false` on ordinary launches and standby JVMs), and all internal registry collections remain
+  `null` until the first registration, so `TestActivities` and `ShadowSimPackageManager` allocate
+  nothing and do no extra work unless an external binder is registered.
+- **Per-binding delivery:** `activeBindings` reuses a connection's token across concurrent
+  multi-service binds (binding A then B on one `ServiceConnection` without unbinding delivers both),
+  while `unbindService` removes the token so a later rebind gets a fresh token and stale queued
+  callbacks never fire.
+- **Reset & instrumentation teardown:** `SimRunner.SimTestEnvironment.resetState()` calls
+  `ExternalBinders.clear()` (only if `ExternalBinders` was loaded), clearing registrations,
+  synthetic package tracking, and active bindings between tests in the same JVM.
+
+## Opt-in Fused Location pilot (`--experimental-gms-location`, #1011)
+
+Built from `experimental/gms-location/` into `work/experimental/gms-location.jar` by
+`scripts/build.sh` (kept outside `work/apksim.jar` and not staged in Docker/release packages).
+Added to `-cp` only when `--experimental-gms-location` is passed (cold launches only) and
+installed reflectively from `ShadowSimInstrumentation.callApplicationOnCreate` before
+`InstallState.beforeApplicationOnCreate` so startup providers and `Application.onCreate` see GMS
+in both live launches and `--instrument` runs.
+
+- **Scope & limits:** implements `FusedLocationProviderClient.getLastLocation()` backed by
+  `LocationSim` (no `requestLocationUpdates` or geofences). With only `ACCESS_COARSE_LOCATION`,
+  coordinates are coarsened to a ~2000 m grid (accuracy `>= 2000 m`, latitude clamped to
+  `[-90, 90]`, longitude wrapped to `[-180, 180]`, fine-only fields stripped).
+- **Verification:** `scripts/fused-location-pilot-check.sh` is a manual source-checkout check
+  (not wired into `ci-smoke.sh`, since the Docker image does not stage `work/experimental/`). It
+  verifies out-of-JAR packaging, disabled zero-classload baseline, fine/coarse-only/date-line/
+  revoked/cleared/fresh-launch cases, and an `--instrument` journey (`FusedLocationInstrumentTest`).

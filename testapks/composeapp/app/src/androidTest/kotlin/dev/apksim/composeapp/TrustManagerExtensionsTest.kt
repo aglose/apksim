@@ -49,6 +49,15 @@ class TrustManagerExtensionsTest {
     }
   }
 
+  // Chromium (Cronet, WebView) names RSA for every server; Conscrypt does not hold the leaf's key usage against it.
+  @Test
+  fun aSigningOnlyLeafPassesWithTheRsaAuthType() {
+    val ca = cert(EC_CA)
+    val leaf = cert(EC_LEAF)
+    val extensions = X509TrustManagerExtensions(defaultTrustManager(ca))
+    assertEquals(listOf(leaf, ca), extensions.checkServerTrusted(arrayOf(leaf), "RSA", "test.example"))
+  }
+
   @Test
   fun wrapsTheDefaultTrustManagerAndReturnsTheChainToItsAnchor() {
     val ca = cert(CA)

@@ -16,7 +16,10 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import org.robolectric.Robolectric;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ServiceController;
 import org.robolectric.shadows.ShadowAlarmManager;
 
@@ -28,14 +31,30 @@ import org.robolectric.shadows.ShadowAlarmManager;
  */
 final class BackgroundWork {
   private final Application app;
-  private final Map<String, ServiceController<? extends Service>> services = new HashMap<>();
+  private final Map<ComponentName, ServiceController<? extends Service>> services = new HashMap<>();  // started
+  /** Those and the ones about to be, as startService and stopService left them, from any thread. */
+  private final Set<ComponentName> asked = ConcurrentHashMap.newKeySet();
+  /** How many starts of each have not run yet. */
+  private final Map<ComponentName, Integer> queued = new ConcurrentHashMap<>();
   private final Map<Integer, Long> firstSeen = new HashMap<>();  // job id -> uptime it was first seen
   private final Map<Integer, Long> lastRun = new HashMap<>();
   private final Map<Integer, ServiceController<? extends Service>> runningJobs = new HashMap<>();
   private int startId;
 
-  BackgroundWork(Application app) {
+  private BackgroundWork(Application app) {
     this.app = app;
+  }
+
+  private static BackgroundWork current;
+
+  static synchronized BackgroundWork of(Application app) {
+    if (current == null || current.app != app) current = new BackgroundWork(app);
+    return current;
+  }
+
+  /** Whether anything asked for it yet: a service was started, or a command read it. */
+  static synchronized boolean used(Application app) {
+    return current != null && current.app == app;
   }
 
   /** Before the app runs: Robolectric then fires alarms itself when the clock reaches them. */
@@ -47,7 +66,8 @@ final class BackgroundWork {
 
   /**
    * Makes bindService(intent) connect to this app service, created now and kept: Robolectric connects a binding only
-   * to a binder registered for it. In-process, the binder is the service's own object, as with a local service.
+   * to a binder registered for it. In-process, the binder is the service's own object, as with a local service. (Not
+   * the instance BoundServices keeps: an app that also starts its messaging service then has two.)
    */
   void bindable(Intent intent, ComponentName c) {
     if (bound.containsKey(c.getClassName())) return;
@@ -63,46 +83,83 @@ final class BackgroundWork {
   }
 
   void tick() {
-    startServices();
+    if (!services.isEmpty()) BoundServices.of(app).inOrder(this::stoppedThemselves);
     if (LazySystemServices.isLoaded("jobscheduler")) runJobs(-1);
   }
 
-  private void startServices() {
-    Intent si;
-    while ((si = shadowOf(app).getNextStartedService()) != null) {
-      ComponentName c = si.getComponent();
-      if (c == null) {
-        ResolveInfo r = app.getPackageManager().resolveService(si, 0);
-        if (r == null || r.serviceInfo == null) {
-          System.err.println("[apksim] no service for " + si);
-          continue;
-        }
-        c = new ComponentName(r.serviceInfo.packageName, r.serviceInfo.name);
-      }
-      if (!c.getPackageName().equals(app.getPackageName())) {
-        System.err.println("[apksim] service outside the app, ignored: " + c.flattenToShortString());
-        continue;
-      }
-      try {
-        ServiceController<? extends Service> s = services.get(c.getClassName());
-        if (s == null) {
-          Class<? extends Service> cls = Class.forName(c.getClassName(), true, app.getClassLoader()).asSubclass(Service.class);
-          s = Robolectric.buildService(cls, si).create();
-          services.put(c.getClassName(), s);
-          System.err.println("[apksim] service started: " + c.getShortClassName());
-        }
-        s.withIntent(si).startCommand(0, ++startId);
-      } catch (ReflectiveOperationException | RuntimeException e) {
-        System.err.println("[apksim] service " + c.getShortClassName() + " failed to start: " + e);
-      }
+  /**
+   * The app's startService and stopService, on the main looper after the call returns, as on a device, and so in the order
+   * they were made with bindService and unbindService: startService then unbindService in one method keeps the service.
+   */
+  static void startService(Intent intent) {
+    BackgroundWork w = of(RuntimeEnvironment.getApplication());
+    Intent si = new Intent(intent);
+    ComponentName c = w.resolve(si);
+    if (c != null) {
+      w.asked.add(c);
+      w.queued.merge(c, 1, Integer::sum);
     }
-    services.entrySet().removeIf(e -> {
-      if (!shadowOf(e.getValue().get()).isStoppedBySelf()) return false;
-      e.getValue().destroy();
-      SystemLimits.destroyed(e.getValue().get());
-      System.err.println("[apksim] service stopped: " + e.getKey());
-      return true;
+    BoundServices.of(w.app).inOrder(() -> w.start(si));
+  }
+
+  /** Whether the service was started, which is what a device answers. */
+  static boolean stopService(Intent intent) {
+    BackgroundWork w = of(RuntimeEnvironment.getApplication());
+    ComponentName c = w.resolve(intent);
+    if (c == null) return false;
+    boolean started = w.asked.remove(c);
+    BoundServices.of(w.app).inOrder(() -> {
+      if (w.services.remove(c) != null) w.stopped(c);
     });
+    return started;
+  }
+
+  private ComponentName resolve(Intent si) {
+    if (si.getComponent() != null) return si.getComponent();
+    ResolveInfo r = app.getPackageManager().resolveService(si, 0);
+    return r == null || r.serviceInfo == null ? null : new ComponentName(r.serviceInfo.packageName, r.serviceInfo.name);
+  }
+
+  private void start(Intent si) {
+    shadowOf(app).getNextStartedService();  // Robolectric's record of it
+    stoppedThemselves();
+    ComponentName c = resolve(si);
+    if (c == null) {
+      System.err.println("[apksim] no service for " + si);
+      return;
+    }
+    queued.computeIfPresent(c, (k, n) -> n > 1 ? n - 1 : null);
+    if (!c.getPackageName().equals(app.getPackageName())) {
+      asked.remove(c);
+      System.err.println("[apksim] service outside the app, ignored: " + c.flattenToShortString());
+      return;
+    }
+    try {
+      Class<? extends Service> cls = Class.forName(c.getClassName(), true, app.getClassLoader()).asSubclass(Service.class);
+      ServiceController<? extends Service> s = BoundServices.of(app).start(c, cls, si);
+      if (services.put(c, s) == null) {
+        System.err.println("[apksim] service started: " + c.getShortClassName());
+      }
+      BoundServices.of(app).connect(c);  // a binding without BIND_AUTO_CREATE was waiting for it
+      s.withIntent(si).startCommand(0, ++startId);
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      System.err.println("[apksim] service " + c.getShortClassName() + " failed to start: " + e);
+      if (!services.containsKey(c)) asked.remove(c);
+    }
+  }
+
+  private void stoppedThemselves() {
+    for (ComponentName c : List.copyOf(services.keySet())) {
+      if (!shadowOf(services.get(c).get()).isStoppedBySelf()) continue;
+      services.remove(c);
+      if (!queued.containsKey(c)) asked.remove(c);
+      stopped(c);
+    }
+  }
+
+  private void stopped(ComponentName c) {
+    BoundServices.of(app).stopped(c);
+    System.err.println("[apksim] service stopped: " + c.getClassName());
   }
 
   /** Runs due jobs, or with force >= 0 that job now whatever its constraints. */
@@ -173,7 +230,7 @@ final class BackgroundWork {
         return out.isEmpty() ? "none" : String.join(" ; ", out);
       }
       case "services" -> {
-        return services.isEmpty() ? "none" : String.join(", ", services.keySet());
+        return services.isEmpty() ? "none" : services.keySet().stream().map(ComponentName::getClassName).collect(java.util.stream.Collectors.joining(", "));
       }
       default -> {
         List<String> out = new ArrayList<>();

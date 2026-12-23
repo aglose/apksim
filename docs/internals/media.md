@@ -13,6 +13,29 @@ compile-only org.webrtc signatures: never give a stub field an initializer, java
 for every app (startup, shadows) must not touch a class that references org.webrtc: APKs without libwebrtc then fail
 to start (NoClassDefFoundError). `VideoToolbox` holds the natives for both paths and references no APK library.
 `scripts/train.sh` trains on the test app, so a regression like that shows up there as a failed stage.
+
+On ImageReader surfaces, the direct framework post is followed by ShadowNativeSurface's listener filter.
+If the runtime lacks SurfaceNatives.nativeLockCanvas, an RGBA_8888 reader takes the software bitmap through
+the same bounded image queue as the fake camera. The reader keeps premultiplied RGBA bytes. A full queue
+or a concurrent close drops the incoming frame. SurfaceCanvasTest checks notification, pixels and queue reuse.
+
+A software producer can lock the Surface of a registered texture. `ShadowSimSurface` uses the buffer
+size or the view size, widens the dirty region to the full frame and publishes on unlock through `VideoSurfaces`.
+This lets Rive Android 11.10.0 draw through its Canvas fallback after its native EGL probe fails.
+View draws and bitmap copies pin the selected picture for the duration of the call. Hardware display lists and
+`Picture` recordings can still read the bitmap after draw returns. Keep the two latest distinct recorded frames
+pinned across producer updates, since HWUI can rasterize the preceding frame while the next is being recorded.
+Detaching drops the current and recorded references. When the producer replaces a busy or resized pool slot or
+releases the Surface, its retired bitmap is recycled after its last pin drops. A locked frame stays writable until
+unlock. A matching unlock after release intentionally discards the unfinished frame, for Java and JNI producers
+alike. The last posted picture remains visible until replaced or detached.
+
+A direct JNI worker can enter lock before layout or during teardown, even before its first frame. Rive queries
+the canvas width even if lock threw. Return a private 1x1 discard canvas in that case and recycle it on unlock.
+Java callers still get the normal exception when locking a released surface. `SurfaceCanvasTest` covers Java
+release, slow reads, resizing and deferred rasterization. It does not exercise the direct JNI late lock.
+Hardware canvas locks remain unsupported.
+
 Recorded video: `ShadowSimMediaCodec` lists `apksim.avc.decoder` (H.264) and `apksim.hevc.decoder` (HEVC Main/Main10),
 both on VideoToolbox, and `apksim.aac.decoder` / `apksim.mp3.decoder` on AudioToolbox (`native/audio.m`) in
 MediaCodecList, and registers each with Robolectric's MediaCodec under both its type and its name (players create
@@ -39,6 +62,58 @@ sleep limit to 250 ms, the test app could drop most of the clip even with zero d
 two consecutive 3 s samples after reopening the clip drew 19 and 11 pictures, against 173 and 182 with the
 old 40 ms limit. `ShadowSimMediaCodec` timestamps nonempty video input in `VideoSurfaces` so Host can cap
 idle sleep during playback (host.md). This leaves the same `video-check.py` deadline and frame count in CI.
+Opus (issue 958, `apksim.opus.decoder`): AudioToolbox on the Mac, `libopus0` on Linux (dlopened by `avaudio_linux.c`;
+without it the type is not listed), one or two channels, always 48 kHz out. The header in csd-0 (or Android's `AOPUSHDR`
+form of it) gives the channels and the lead-in to throw away, csd-1 and csd-2 (nanoseconds) that and what to throw away
+after a flush (80 ms without one). AudioToolbox itself drops a new converter's first 120 samples, which `native/audio.m`
+puts back as silence so the lead-in is counted once. A `BUFFER_FLAG_CODEC_CONFIG` input of an audio decoder is taken as
+configuration and gives no output buffer; when the rate or channels it gives are others (HE-AAC), the app is told.
+Encoders (issue 958, `SimEncoder`): `apksim.aac.encoder` (AAC-LC, 8-48 kHz, one or two channels, 16-bit or float PCM;
+AudioToolbox, libavcodec's `aac` on Linux) and `apksim.avc.encoder` (H.264 from input buffers or an input Surface; `H264Encoder.openYuv`: an
+ordinary VideoToolbox session, OpenH264 on Linux). Robolectric's bookkeeping gives each input one output of the same
+number, which no encoder of sound can keep to, so `ShadowSimMediaCodec` sends every call on an encoder to `SimEncoder`,
+which has 4 input and 8 output buffers of its own, encodes inside `queueInputBuffer`, and offers no input while 16 packets
+wait. The app gets, as on a device, the format with `csd-*`, the same as a CODEC_CONFIG buffer, the packets, and an empty
+end-of-stream buffer; both modes. The list says what works and configure refuses the rest (IllegalArgumentException): the
+AAC rates and channels above, YUV420 flexible (NV12, `getInputImage`), semi-planar and planar, even sizes from 16 to 4096,
+and the profiles the library makes (constrained baseline, baseline, main and high on the Mac; the baselines on Linux, or
+high with x264). AAC profiles other than LC are refused. An H.264 profile the library lacks is not: the simplest it makes is
+used instead, with a line on stderr, and the output format says which, as AOSP's encoder does (C2SoftAvcEnc's ProfileLevelSetter). Bit rates outside what the
+converter takes for a rate are moved to the nearest it takes. Key frames come by
+KEY_I_FRAME_INTERVAL and `request-sync`, `video-bitrate` changes the rate while it runs, and the parameter sets leave the
+key frames for `csd-0` and `csd-1` unless KEY_PREPEND_HEADER_TO_SYNC_FRAMES asks, or an encoder made again for a bit rate
+has others (OpenH264 is opened with CONSTANT_ID: by default every key frame's sets have new ids).
+The stream names its colours only when the format does. `getCodecInfo` gives a codec's own entry
+(it was the list's first, the H.264 decoder's, for every codec). Both are listed as software: libwebrtc and the like ask Surface input of a hardware encoder. The buffers
+are the garbage collector's after release, as an app may still hold views of them.
+An input Surface (`createInputSurface`, `createPersistentInputSurface` with `setInputSurface`, MediaRecorder's): `InputSurface`,
+a SurfaceTexture's Surface with no view, of the encoder's size. Every producer ends in `VideoSurfaces.publish` already (EGL by
+`EglWindow`'s readback at the swap, a Canvas, a decoder's `releaseOutputBuffer`, the simulated camera, native code's EGL and
+`ANativeWindow_unlockAndPost`), and that hands a picture for one of these to its encoder, on the thread that drew it, with its time.
+- *Times*: `eglPresentationTimeANDROID` (Java's by `ShadowSimEGL14.Extensions`, native code's in `nativegl.c`) holds for every
+  swap after it, as AOSP keeps it (Surface.cpp's `mTimestamp`). A decoder's picture has the time given to `releaseOutputBuffer`, or
+  its own. The camera's has the moment of its SENSOR_TIMESTAMP on `System.nanoTime`'s clock, as AOSP's Camera3OutputStream gives a video
+  encoder's stream (`mTimestampOffset`), so it lines up with sound an app times by that clock; the two clocks are unrelated here. A picture without one (a Canvas has no way to give it) has the time it came, on
+  `System.nanoTime`'s clock. One not later than the picture before is dropped (GraphicBufferSource's `calculateCodecTimestamp_l`).
+- *Room*: with 16 packets waiting, a swap, `lockCanvas` or a post waits until the app takes some, as a producer does for a buffer
+  on a device; stderr says so after 5 s. The camera drops its frame instead. A decoder's `releaseOutputBuffer` into the Surface
+  never waits: the packets of an app that shows pictures and takes none pile up.
+- *Size*: a window's buffers are of the encoder's size. One made on a persistent Surface that no encoder has taken yet is 1x1,
+  as a BufferQueue's default, and gets the size with its first swap after one takes it; what it showed until then is not encoded, where a device has that picture.
+- *The end*: `signalEndOfInputStream` gives the empty end-of-stream buffer, with time 0 as AOSP's source has it. The calls throw where
+  MediaCodec.cpp refuses them: a Surface outside the configured state, an input buffer beside a Surface, the end twice.
+- *Colours*: the picture's RGB is made BT.709 limited range, and format and stream say so.
+- *Where*: COLOR_FormatSurface is listed, and configure takes it, only where OpenGL draws (`Gl.on`: test runs with a GLES
+  library, on the image Mesa's; a running instance with `--gles on`). Elsewhere what most apps draw would come to nothing: configure
+  refuses it with a line that names the option.
+- Not done: `eglSwapBuffers` still succeeds on the Surface of a released encoder, where a device gives EGL_BAD_SURFACE; `repeat-previous-frame-after`, `max-fps-to-encoder`, `capture-rate`, `time-offset-us`, a suspension from a given time
+  (`drop-start-time-us`). An app that passes its source through OpenGL as an external texture (`SurfaceTexture.updateTexImage`: Media3's
+  Transformer on a video, CameraX's effects) still draws nothing, by rendering.md "Window surfaces" (issue 1146). CameraX's VideoCapture was not tried.
+
+Not done: HE-AAC, multichannel AAC and Opus encoders, and encoders of other types. `MediaCodecsTest`: tones by pitch, level and
+channel, pictures by colour after a muxer and a retriever, bit rates on noise, key frames, every listed setting opened, and an input
+Surface, a codec's own and a persistent one, drawn into by OpenGL, a Canvas, a decoder and native code. On
+the image it checks libavcodec's, OpenH264's and libopus's halves, in `mac-native` the Mac's. Not compared with a device.
 In async mode (Media3's default) Robolectric's start hands the app one input buffer and gives each back only when the
 output it became is released, so a player had one picture in flight and ExoPlayer decoded ~40 a second: a 1080p60
 clip showed ~9 pictures a second and dropped the rest as late. `handOutInputs` offers every buffer at start but the
@@ -107,7 +182,11 @@ device. Frames of `getFrameAtTime`/`getScaledFrameAtTime`/`getFrameAtIndex` are 
 the decoder MediaCodec uses (`Frames`), so one the platform has no decoder for is null. Any source is opened again by
 its descriptor's path (`MediaInput`, `Descriptors`): the app may close its own right after `setDataSource`, as on a
 device. What a test registers (`ShadowMediaExtractor.addTrack`, `ShadowMediaMetadataRetriever.addMetadata`/`addFrame`)
-answers for its source as before. Not done: other containers (an extractor finds no tracks in WebM, MP3, Ogg, MPEG-TS,
+answers for its source as before. An Ogg file's Opus is read too (`OggOpus`: a voice note; packets across pages, the times
+from the granule positions less the lead-in; `scripts/check-media-probe.sh` has the odd files), and a WebM's Opus, VP8, VP9 and AV1 tracks (`WebM`: laced blocks and the unknown
+lengths of a live recording too; formats as AOSP's MatroskaExtractor gives them, so a file without a duration says 0). VP8 and AV1 have
+no decoder here. Not done: other containers (an extractor finds no tracks in MP3, Ogg Vorbis, MPEG-TS; Matroska's H.264, HEVC, AAC and Vorbis
+tracks are left out; MediaMetadataRetriever and MediaPlayer know nothing of WebM),
 a muxer keeps Robolectric's bare samples for WebM, Ogg and HEIF, and for AMR, H.263, AV1 and Opus tracks in an MP4;
 stderr says so once), encrypted samples,
 `getImageAtIndex`, embedded pictures. `MediaFilesTest` in the suite (tracks, samples, a round trip through the muxer, a
@@ -115,10 +194,12 @@ frame); MediaStore's columns and thumbnails use the same code (`MediaFacts`; sto
 
 Recording and synchronisation (issue 940):
 - `ShadowSimMediaRecorder` writes MP4 or 3GP through `Mp4Writer`. A path or an open file descriptor works.
-  The recorder's input Surface takes Camera2 frames from `FakeCamera`, Canvas posts, or pictures a decoder
-  releases to it. `H264Encoder` encodes them. Pause time is taken out. The microphone is still absent, so
+  The recorder's input Surface, its own or a persistent one (`setInputSurface`), is an `InputSurface` ("Encoders" above): it takes
+  what OpenGL and a Canvas draw, Camera2 frames from `FakeCamera`, and pictures a decoder
+  releases to it. `H264Encoder` encodes them, timed from `start`: a picture's time counts on `System.nanoTime`'s clock or `SystemClock`'s,
+  whichever it is nearer to, and one from before `start` is dropped with a line on stderr (MediaCodecSource's `skip-frames-before`). Pause time is taken out. The microphone is still absent, so
   an audio track is AAC-LC silence (mono or stereo), generated at stop from the elapsed recording time.
-  An audio recording still says so through `KnownGaps`. No legacy Camera, EGL input, file rollover or size
+  An audio recording still says so through `KnownGaps`. No legacy Camera, file rollover or size
   and duration callbacks. `ShadowSimCamcorderProfile` gives both profile APIs the fake cameras' listed
   sizes up to 1080p, 30 fps, H.264 and AAC. No high-speed or time-lapse profiles.
 - `ShadowSimMediaSync` leaves the audio queue, writes and callbacks to the framework. Its clock follows
@@ -188,7 +269,7 @@ check new variadic ones against `bionic.c`. Condition variables keep the clock `
 relative wait. It used to return at once, and two of WebRTC's threads spun a core each for as long as an app with
 libjingle ran. `jnibridge.c`'s `fill_args` parks a native thread that calls into Java once the VM is exiting (JVMTI
 then gives no signature; reading it crashed short test runs' exits while WebRTC's threads were starting). `syscall()` (`s_syscall`) takes Linux arm64's numbers: gettid, getpid, getrandom,
-futex WAIT/WAKE (on `os_sync_wait_on_address`) and the rest of `rawsyscalls.c`'s table; what that lacks is ENOSYS. libc++abi's guard for function-local
+futex WAIT/WAKE (on `os_sync_wait_on_address`), the PI locks (native.md "Futexes that know their owner") and the rest of `rawsyscalls.c`'s table; what that lacks is ENOSYS. libc++abi's guard for function-local
 statics needs the first two: with gettid -1 on every thread, two threads meeting at one static aborted an app now
 and then at WebRTC start ("__cxa_guard_acquire detected recursive initialization", which it logged via syslog).
 libjnigraphics (`native/jnigraphics.c`, the same file in the Linux build; `NativeBitmaps` for the Java side):
@@ -232,6 +313,16 @@ to its handler (the main thread's without one), as a device; Robolectric called 
 `AudioTrack.getRoutedDevice`, devices coming and going (Bluetooth, a headset); those a test
 adds through Robolectric's shadow are still told from inside its call, not on the handler.
 
+Microphone probe (issue 1013): `AudioRecordProbeTest` in the test app records today's no-input baseline
+(`FEATURE_MICROPHONE` is false, `GET_DEVICES_INPUTS` is empty, `AudioRecord` falls through to Robolectric's
+`ShadowAudioRecord` where `DEFAULT_SOURCE` returns the requested length without writing the buffer, and unshadowed
+`native_setup`/`native_get_buffer_size_in_frames` leave `bufferSizeInFrames == 0` and do not check `RECORD_AUDIO`)
+and holds an opt-in `-e mic synthetic` acceptance gate with a deterministic mono 16-bit PCM pattern. Smallest missing
+input hook: an opt-in flag declaring `FEATURE_MICROPHONE` and a `TYPE_BUILTIN_MIC` in `AudioDevices`, plus a
+`ShadowSimAudioRecord extends ShadowAudioRecord` that checks `RECORD_AUDIO` in `native_setup`, reports
+`native_get_buffer_size_in_frames`, and wires a synthetic `ShadowAudioRecord.AudioRecordSource` via
+`ShadowAudioRecord.setSourceProvider(...)`.
+
 ## Camera
 `--camera fake` (`Cameras`, issue 219; `fake=IMAGE` for a still image, resolved like any path) declares
 android.hardware.camera, camera.any and camera.front and lists two cameras in CameraManager, as an emulator: "0" back
@@ -245,7 +336,9 @@ else 1280x720. `camera` lists the sizes. CameraX counts a size larger than the d
 822x1782) as a RECORD stream, so two such use cases are no LIMITED combination, as on a device with that display. A front
 camera alone with android.hardware.camera declared (it means a back camera) made CameraX refuse to start ("Expected
 camera missing from device"). `ShadowSimCameraManager`: openCamera throws SecurityException without CAMERA (Robolectric
-opened it anyway). Robolectric's CameraDevice opens and configures sessions but never produces a frame, so
+opened it anyway). A camera a test leaves open is free in the next one, and the availability callbacks still registered
+hear so, as CameraX's one for the process waits for it (SimRunner's reset: Robolectric runs only its own shadows'
+`@Resetter`s, `CameraLeftOpenTest`). Robolectric's CameraDevice opens and configures sessions but never produces a frame, so
 `ShadowSimCameraCaptureSession` hands capture, burst and repeating requests (Handler or Executor), stopRepeating,
 abortCaptures and close to `FakeCamera`, which runs them on its own thread (`apksim-camera`) at 30 fps, as a device
 does: each frame takes the next single capture, else the repeating request; draws the `Scene` (colour bars, a white bar
@@ -255,26 +348,44 @@ sweeping across every 2 s, frame number and time, a black triangle at the top; o
 onCaptureSequenceCompleted/Aborted as sequences end. Timestamps are SystemClock.elapsedRealtimeNanos, kept strictly
 increasing (the simulated clock may stand still in a test run): CameraX pairs Images with results by timestamp.
 Targets: an ImageReader's Surface (Robolectric's native Surface shadow names its reader) gets an Image from
-`ShadowSimImageReader` (a subclass of Robolectric's native ImageReader shadow; readers the camera never wrote to, HWUI's
-included, are Robolectric's): YUV_420_888 as a device's NV21-backed planes (Y, then U and V views of one interleaved
+`ShadowSimImageReader` (a subclass of Robolectric's native ImageReader shadow; readers fed by neither the camera nor the software
+Canvas fallback, including HWUI's, stay on Robolectric's native path): YUV_420_888 as a device's NV21-backed planes (Y, then U and V views of one interleaved
 buffer, pixel stride 2, direct ByteBuffers for native readers), JPEG, RGBA_8888, or PRIVATE without planes, under the
 reader's maxImages (a frame with no free buffer is dropped, as the camera stalls on a device). A TextureView's or
-SurfaceView's Surface gets a picture through `VideoSurfaces`, as video does. Orientation follows the device: an
+SurfaceView's Surface gets a picture through `VideoSurfaces`, as video does, and an encoder's (`InputSurface`) one of its own size, timed on `System.nanoTime`'s clock ("Encoders"; `OutputConfiguration.setTimestampBase` is not read). Orientation follows the device: an
 ImageReader's buffer is the scene turned so that the rotation apps compute ((sensor + display) mod 360 front, (sensor -
 display) back) makes it upright; a TextureView shows the buffer as the camera's transform turns it (mirrored for the
 front camera) and CameraX's PreviewView corrects for the display with the view's transform, which `ShadowSimTextureView`
 now applies; a SurfaceView's buffer is composited with the display's rotation, so it shows the scene upright.
+
 Two framework gaps this needed: a Surface made from a SurfaceTexture had no native object, so `isValid()` was false and
 CameraX's SurfaceRequest refused the preview ("invalid surface"): `video.ShadowSimSurface` gives it a negative handle that
 no native code sees (every native Surface method answers for it), and answers for SurfaceNatives' JNI methods Robolectric's
 runtime lacks (isValid, release threw UnsatisfiedLinkError for an ImageReader's Surface). And `ShadowSimSurfaceView`'s
 holder honours setFixedSize in surfaceChanged (PreviewView waits there for the camera's resolution).
+The holder's `getSurface()` is never null and is the same Surface for the view's life, as SurfaceView's `mSurface` is: invalid
+until the surface comes up, valid while it is up, invalid again once the view left its window. It was null without a surface, and
+Flutter's video_player in a platform view, which asks for it in onVisibilityChanged while the view is attached, ended the app
+with a NullPointerException. A new surface's name and handle move into the kept object (`Surface.transferFrom`), so `tell` and
+the rest go by the SurfaceTexture, which is a new one each time. In a test run Robolectric's holder has such a Surface too
+(`TestHolder`), always invalid. Not done: a producer that kept the Surface over the view's leaving and coming back (a codec
+nobody released) goes on into the new surface, where a device's has lost its queue.
+When a SurfaceView's callbacks are told (running instances; issue 1079): from an OnPreDrawListener, as SurfaceView's own,
+so in the traversal, after the layout, before the draw and before any message the frame posted. They were told in `draw()`
+and by the message `addCallback` posts: once windows were recorded in their traversals, both told a callback added
+before the view was attached, and an app whose surfaceCreated starts its thread crashed. `tell` keeps what each callback has
+heard: surfaceCreated once for a surface, surfaceChanged once for a size, whether it was added before the view was
+attached, later (then from a posted message, never inside `addCallback`; a device never tells it), inside another's
+surfaceCreated, or twice. A view first laid out in the window's draw gets its surface in the next traversal. Hidden views get
+none until they are shown. Not done: a device destroys the surface of a hidden view or a stopped activity's window, and here it stays until the
+view leaves its window; a callback removed before that or while hidden, and added again, hears of it again, as it would there.
+`replaced-class-check.sh` (SurfaceActivity; ReplacedClassesTest for the Surface in a test run). A TextureView's listener is told in `draw()`, as on a device.
 `camera pattern|image PATH|off` and Features > Camera (Image File... opens the file panel) switch the source; `camera`
 alone reports it. In test runs it is reachable through `executeShellCommand("apksim camera ...")` until the next setup.
 serve accepts `--camera off|fake` as an app option and `camera pattern|off` from a tab. Not done: the Mac's webcam, a
 looping video file, CameraX VideoCapture, reprocessing, the flight
 recorder (no frames recorded). `CameraTest` (`-e camera fake|off` with `--camera fake|off`; CI runs both) covers
-detection, the permission, Camera2 into an ImageReader (layout, changing frames, orientation, results) and CameraX's
+detection, the permission, Camera2 into an ImageReader (layout, changing frames, orientation, results), a recorder's and an encoder's Surface, and CameraX's
 Preview and ImageAnalysis on `apksim://camera`.
 
 ## Per-instance costs (frame rate, video, audio, animations)
@@ -303,13 +414,13 @@ has the measurements.
   instances before the first activity and in test runs at each test's setup, since Robolectric resets it
   (`AnimScaleOptionTest`, CI runs it with `-e animScale 0`). Changes what a test sees: one that waits on an
   animation's middle fails, as on a device with animations off.
-- `--gles on|off`: offscreen GLES (on in test runs by default; off falls back to Robolectric's stand-ins).
+- `--gles on|off`: a real GLES (on in test runs by default; off falls back to Robolectric's stand-ins).
 Not switchable, because unused features cost nothing: GLES loads at its first call, codecs and CoreAudio only when
 the app opens one, WebRTC only in APKs that have it, network hooks one static read.
 
 ## Code notes
 - `AudioFx`: `android.media.audiofx.Visualizer` (issue 514): Robolectric leaves its natives unshadowed, so `getCaptureSizeRange()` answered null and `getMaxCaptureRate()` 0, and an app sizing its capture from them died on the first play. They answer as AOSP's (128..1024, 20000 mHz, 44.1 kHz); a visualizer's setters return SUCCESS and only the capture size reads back (enabled and the modes read as defaults); it gets no data, and a size change while enabled is not refused. `VisualizerTest`.
-- `video/VirtualOut`: see `AudioTap` below. In the Linux image MediaCodec's AAC and MP3 decoders are libavcodec's (`native/linux/avaudio_linux.c` → `libsimaudio.so`, the decoder half of `SimAudio`; `SimAudio.decodersAvailable()` vs `available()`, which is output and Mac only; `AUDIO_DECODERS` build arg; checked in the Dockerfile by `avaudio_check.c`: docs/linux-docker.md "Audio", issue 548).
+- `video/VirtualOut`: see `AudioTap` below. In the Linux image MediaCodec's AAC and MP3 decoders and AAC encoder are libavcodec's and its Opus decoder libopus's (`native/linux/avaudio_linux.c` → `libsimaudio.so`, the codec half of `SimAudio`; `SimAudio.decodersAvailable()` vs `available()`, which is output and Mac only; `AUDIO_DECODERS` and `AUDIO_ENCODERS` build args; checked in the Dockerfile by `avaudio_check.c`: docs/linux-docker.md "Audio", issue 548).
 - `video/AudioTap` (`audiowatch`, issue 532): the app's AudioTrack output as 16-bit PCM `u PRESENTED_US TRACK RATE
   CHANNELS BASE64` lines for a serve tab that asked (`/ws?audio=stream`, `Session.watchAudio`; docs/serve.md "Sound";
   `scripts/audio-tap-check.py`, `serve-audio-check.py`), or Opus packets, `o ...` lines, for a listener that sent

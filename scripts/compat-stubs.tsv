@@ -165,9 +165,7 @@ android.media.AudioSystem	systemReady()I
 android.media.AudioSystem	triggerSystemPropertyUpdate(J)V
 android.media.AudioSystem	unregisterAudioVolumeGroupCallback(Landroid/media/INativeAudioVolumeGroupCallback;)I
 android.media.AudioSystem	updatePolicyMixes([Landroid/media/audiopolicy/AudioMix;[Landroid/media/audiopolicy/AudioMixingRule;)I
-android.media.MediaCodec	createInputSurface()Landroid/view/Surface;
 android.media.MediaCodec	setVideoScalingMode(I)V
-android.media.MediaCodec	signalEndOfInputStream()V
 android.media.MediaCrypto	release()V
 android.media.MediaCrypto	requiresSecureDecoderComponent(Ljava/lang/String;)Z
 android.media.MediaCrypto	setMediaDrmSession([B)V
@@ -416,7 +414,6 @@ android.opengl.EGL15	eglGetPlatformDisplay(IJ[JI)Landroid/opengl/EGLDisplay;
 android.opengl.EGL15	eglGetSyncAttrib(Landroid/opengl/EGLDisplay;Landroid/opengl/EGLSync;I[JI)Z
 android.opengl.EGL15	eglWaitSync(Landroid/opengl/EGLDisplay;Landroid/opengl/EGLSync;I)Z
 android.opengl.EGLExt	eglGetNativeClientBufferANDROID(Landroid/hardware/HardwareBuffer;)J
-android.opengl.EGLExt	eglPresentationTimeANDROID(Landroid/opengl/EGLDisplay;Landroid/opengl/EGLSurface;J)Z
 android.opengl.ETC1	decodeBlock(Ljava/nio/Buffer;Ljava/nio/Buffer;)V
 android.opengl.ETC1	decodeImage(Ljava/nio/Buffer;Ljava/nio/Buffer;IIII)V
 android.opengl.ETC1	encodeBlock(Ljava/nio/Buffer;ILjava/nio/Buffer;)V

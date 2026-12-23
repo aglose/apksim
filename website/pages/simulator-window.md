@@ -34,9 +34,15 @@ Activities receive the exact configuration change they would on a device: they r
 
 ## Find a running instance {#canvas}
 
-Mac launches start in the **apksim canvas** by default. The stack icon in the menu bar shows how many instances are running. Choose a row to show that simulator and hide the others. The red close button puts the window back in the menu. **Hide All Simulators** leaves every run going. To end the selected instance, press ⌘Q.
+Mac launches start in the **apksim canvas** by default. Click the stack icon in the menu bar to see your running apps. By default, only the simulator hosting the menu shows a live preview. The others say **Preview off** and still support Show and Hide. The number beside the icon counts the simulators. Scroll to see more runs.
 
-An exclamation mark on the menu and the affected row means a prompt is waiting. Choose that instance to answer it or use the control channel. Permission, biometric and file picker sheets wait for you to show the window.
+- **Show** brings a simulator forward and tucks the others away. Click anywhere in its row, including the preview.
+- **Hide** returns that window to the canvas. You can also use the red close button or **Window → Return to Canvas** (⌘W).
+- **Hide All** puts all the windows away. Apps keep running while hidden. To quit a simulator, show it and press ⌘Q.
+
+Previews update up to five times a second while the canvas is open. They show the app display without the Mac window, device skin or permission sheets. Open the window to interact with the app.
+
+An exclamation mark in the menu bar and a “Waiting for input” label on the row mean a prompt is waiting. Choose that instance to answer it or use the control channel. Permission, biometric and file picker sheets wait for you to show the window.
 
 Each row shows who launched the instance, the APK and the process ID. Find control ports separately with `scripts/ctl.py list` in a checkout.
 
@@ -46,7 +52,19 @@ apksim recognizes T3 Code, Codex, Claude Code and Cursor from their environment 
 APKSIM_OWNER="Checkout flow" apksim app-debug.apk
 ```
 
-The menu runs in one of the instances and uses local messaging within your Mac login session. Keep sensitive details out of the labels. Labels describe the launch. They grant no control rights and don't change when another tool connects. The menu shares no app data or input between instances. Use `--headless` to skip the menu and window entirely, or `--window front` to open a standalone window immediately. A saved [window mode](devices-and-launch-options.md) still applies. Instrumented tests stay headless unless you explicitly pass `--window MODE`. Use `--window canvas` to put a test viewer in the menu.
+The menu runs in one of the instances and uses local messaging within your Mac login session. Keep sensitive details out of the labels. Labels describe the launch. They grant no control rights and don't change when another tool connects. Older builds use a separate menu.
+
+**Preview privacy.** The first simulator usually hosts the menu. If it quits, another running simulator takes over. With the default `local` setting, each simulator can display its own frames while hosting and never sends them to another process.
+
+To let a specific run share its preview with another simulator hosting the menu, opt in when starting that run. Setting this on the host alone can’t enable previews for other runs.
+
+```bash
+APKSIM_CANVAS_PREVIEW=1 apksim app-debug.apk
+```
+
+Only opt in if you trust other processes under your Mac account. Another process could impersonate the menu and request shared frames without macOS Screen Recording permission. The menu keeps images in memory and discards them when closed. Use `APKSIM_CANVAS_PREVIEW=0` to disable even the local preview for a run.
+
+Use `--headless` to skip the menu and window entirely, or `--window front` to open a standalone window immediately. A saved [window mode](devices-and-launch-options.md) still applies. Instrumented tests stay headless unless you explicitly pass `--window MODE`. Use `--window canvas` to put a test viewer in the menu.
 
 ## Menus
 
@@ -266,6 +284,6 @@ The Android clipboard stays in sync with your Mac's pasteboard in both direction
 <div class="sim-card-label">System panels</div>
 **Share sheet & file picker**
 
-Android sharing opens the macOS share menu, and document or photo pickers open the native macOS file panel.
+Android sharing opens the macOS share menu, and document or photo pickers open the native macOS file panel. An app that asks for a folder or for a place to save a file gets a chooser over its own screen, with the folders of the simulated device's `/sdcard`; it cannot be given a folder of your Mac. From a script, answer with `pick` (`pick /sdcard/My Trips`, or `pick` alone to save under the suggested name in Download).
 </div>
 </div>

@@ -43,6 +43,8 @@ ALLOWED = {
         "dev/apksim/AppLoader$Added": "the same",
         "dev/apksim/AppInfo": "the manifest's classes and the activity a launch starts: which classes to translate ahead",
         "dev/apksim/BaselineProfile": "the APK's baseline profile: which classes to translate ahead",
+        "dev/apksim/MappedClassPath": "decodes the name a class path URL asks for (decodePercent): which class is looked"
+                                      " up, not how it is translated",
         "dev/apksim/MockMakers": "rewrites a resource the app's class loader serves, not a class",
         "dev/apksim/ReplacedClasses": "names of classes not to load ahead",
         "dev/apksim/Splits": "which APKs' DEX files there are (a set of splits): each is keyed by its own CRC",
@@ -52,6 +54,12 @@ ALLOWED = {
     "dev/apksim/ClassCache": {
         "dev/apksim/BeamSandbox": "the folders a beamed app's caches are in, each named by the key itself",
         "dev/apksim/Storage": "names temporary files",
+    },
+    "dev/apksim/dex/ArtFields": {
+        "dev/apksim/CompatTable": "run time only: translated code's writes of final fields follow the app's target",
+    },
+    "dev/apksim/dex/TranslatorCheck": {
+        "dev/apksim/CompatTable": "the CI harness sets the target its fixture runs as",
     },
     "dev/apksim/dex/Probes": {
         "dev/apksim/ResourceHits": "run time only: probed classes report the resources an app read (Probes.cacheKey"
@@ -68,7 +76,8 @@ PROPERTIES = {
     "apksim.deps.packages": "Probes.cacheKey",
     "apksim.package": "Probes.cacheKey",
     "apksim.recordProfile": "MethodCounts.cacheKey",
-    "apksim.instrument": "MethodCounts.cacheKey (no counters in a test run)",
+    "apksim.instrument": "MethodCounts.cacheKey (no counters in a test run) and the -nokm suffix (a test process keeps"
+                         " Kotlin's metadata)",
     "apksim.debugTypes": "nothing: it chooses only what the translator prints",
 }
 GETTERS = {("java/lang/System", "getProperty"), ("java/lang/System", "getenv"), ("java/lang/Boolean", "getBoolean"),
@@ -78,8 +87,9 @@ LOADERS = {("java/lang/Class", "forName"), ("java/lang/ClassLoader", "loadClass"
            ("java/lang/ClassLoader", "getResource"), ("java/lang/ClassLoader", "getResourceAsStream"),
            ("java/lang/ClassLoader", "getResources"), ("java/lang/ClassLoader", "getSystemResource"),
            ("java/lang/ClassLoader", "getSystemResourceAsStream"), ("java/util/ServiceLoader", "load")}
-# The translator's CI harness loads the fixture classes it translated; it translates nothing for an app.
-LOADER_EXEMPT = {"dev/apksim/dex/TranslatorCheck"}
+# The translator's CI harness loads the fixture classes it translated; it translates nothing for an app. ArtFields runs
+# when translated code writes a final field, never in a translation, and names only a JDK class.
+LOADER_EXEMPT = {"dev/apksim/dex/TranslatorCheck", "dev/apksim/dex/ArtFields"}
 
 
 def java_check(jar):

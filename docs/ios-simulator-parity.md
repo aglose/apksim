@@ -21,7 +21,7 @@ software keyboard with IME insets, and an adb device (`--adb PORT`, then `adb co
 screencap).
 Everything except the window-only parts also works in the Linux image.
 
-Not yet: device bezels, external display, other API levels, CREATE_DOCUMENT (save) pickers, sharing files from Linux, audio, the Mac's webcam as a camera, binding to app services in general (only FCM's
+Not yet: device bezels, external display, other API levels, sharing files from Linux, audio, the Mac's webcam as a camera, binding to app services in general (only FCM's
 is wired), widgets, installing other apps and `jdwp` on the adb device, a view inspector beyond `nodes`/`a11y`.
 
 ## Shared groundwork (do these first)
@@ -105,7 +105,7 @@ Most rows below depend on four pieces. Building them once makes the rest mostly 
 | Process death and restore | No equivalent | None | Android-specific and worth more than parity: `kill-restore` saves instance state (`onSaveInstanceState` bundles + `SavedStateHandle`), restarts the process and relaunches with the saved bundle. Catches the classic Compose/ViewModel bugs | M |
 | Deep links / URLs | `simctl openurl`, drop a URL | None | `open <url>` command and Mac `apksim open`: resolve intent filters from the manifest (Robolectric `PackageManager` already parses them), deliver to `onNewIntent` or a new activity per launch mode | S |
 | Intents leaving the app | Opens Safari, Mail, Maps… | Logged and ignored (`Host.updateActivityStack`) | Map the common ones to the Mac: `VIEW http(s)` → default browser (`NSWorkspace`); `mailto`/`tel`/`geo` → Mail/FaceTime/Maps; `ACTION_SEND` → `NSSharingServicePicker`; return `RESULT_CANCELED` to `startActivityForResult`/activity result APIs instead of hanging | M |
-| Document and photo pickers | Files and Photos apps | None | `ACTION_OPEN_DOCUMENT`/`GET_CONTENT`/`PickVisualMedia`/`CREATE_DOCUMENT` → `NSOpenPanel`/`NSSavePanel`, returning a `content://` URI served by a small `ContentProvider` over the chosen file | M |
+| Document and photo pickers | Files and Photos apps | None | `ACTION_OPEN_DOCUMENT`/`GET_CONTENT`/`PickVisualMedia` → `NSOpenPanel`, returning a `content://` URI served by a small `ContentProvider` over the chosen file; `OPEN_DOCUMENT_TREE` and `CREATE_DOCUMENT` → a chooser over the app, on the device's own storage | M |
 | Notifications | Notification Center; `simctl push` | Ignored | Read posted notifications from `ShadowNotificationManager` and show them as macOS notifications (`UNUserNotificationCenter`); clicking sends the `contentIntent`. Permission prompt for `POST_NOTIFICATIONS` | M |
 | Push notifications | `simctl push`, drop an `.apns` file | None | Needs groundwork 4. `push <json>` builds the FCM `com.google.firebase.MESSAGING_EVENT` intent and delivers it to the app's `FirebaseMessagingService`, bypassing Play Services | M |
 | Widgets / Live Activities | Yes | None | App widgets: host `AppWidgetProvider` `RemoteViews` in a second small window, updating via broadcasts. Low priority | L |

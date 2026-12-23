@@ -294,12 +294,14 @@ public final class Ble {
   }
 
   /** BLUETOOTH_SCAN from API 31, else the legacy BLUETOOTH_ADMIN. */
-  static void enforceScan(String op, AttributionSource source) {
+  public static void enforceScan(String op, AttributionSource source) {
+    if (dev.apksim.PermissionGuards.skipBluetooth()) return;
     need(target() >= 31 ? Manifest.permission.BLUETOOTH_SCAN : Manifest.permission.BLUETOOTH_ADMIN, op, source);
   }
 
   /** BLUETOOTH_CONNECT from API 31, else the legacy BLUETOOTH. */
-  static void enforceConnect(String op, AttributionSource source) {
+  public static void enforceConnect(String op, AttributionSource source) {
+    if (dev.apksim.PermissionGuards.skipBluetooth()) return;
     need(target() >= 31 ? Manifest.permission.BLUETOOTH_CONNECT : Manifest.permission.BLUETOOTH, op, source);
   }
 

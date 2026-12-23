@@ -17,16 +17,17 @@ static const char ndk_names[] =
     "0AConfiguration_isBetterThan\0" "0AConfiguration_new\0" "0AFileDescriptor_create\0" "0AFontMatcher_create\0"
     "0AFontMatcher_match\0" "0AFont_getAxisCount\0" "0AFont_getAxisTag\0" "0AFont_getCollectionIndex\0"
     "0AFont_getFontFilePath\0" "0AFont_getLocale\0" "0AFont_getWeight\0" "0AFont_isItalic\0"
-    "0AHardwareBuffer_fromHardwareBuffer\0" "0AHardwareBuffer_isSupported\0" "0AHardwareBuffer_toHardwareBuffer\0"
-    "0AIBinder_Class_define\0" "0AIBinder_Class_getDescriptor\0" "0AIBinder_DeathRecipient_new\0"
-    "0AIBinder_Weak_clone\0" "0AIBinder_Weak_lt\0" "0AIBinder_Weak_new\0" "0AIBinder_Weak_promote\0"
-    "0AIBinder_associateClass\0" "0AIBinder_fromJavaBinder\0" "0AIBinder_getCallingUid\0" "0AIBinder_getClass\0"
-    "0AIBinder_getUserData\0" "0AIBinder_isAlive\0" "0AIBinder_isHandlingTransaction\0" "0AIBinder_isRemote\0"
-    "0AIBinder_lt\0" "0AIBinder_new\0" "0AIBinder_toJavaBinder\0" "0AImageDecoderFrameInfo_create\0"
-    "0AImageDecoderFrameInfo_getFrameRect\0" "0AImageDecoderFrameInfo_hasAlphaWithinBounds\0"
-    "0AImageDecoderHeaderInfo_getMimeType\0" "0AImageDecoder_getHeaderInfo\0" "0AImageDecoder_getMinimumStride\0"
-    "0AImageDecoder_isAnimated\0" "0AImageDecoder_resultToString\0" "0AInputEvent_toJava\0" "0AInputQueue_fromJava\0"
-    "0AInputQueue_hasEvents\0" "0AInputReceiverCallbacks_create\0" "0AInputReceiver_createBatchedInputReceiver\0"
+    "0AHardwareBuffer_fromHardwareBuffer\0" "0AHardwareBuffer_getNativeHandle\0" "0AHardwareBuffer_isSupported\0"
+    "0AHardwareBuffer_toHardwareBuffer\0" "0AIBinder_Class_define\0" "0AIBinder_Class_getDescriptor\0"
+    "0AIBinder_DeathRecipient_new\0" "0AIBinder_Weak_clone\0" "0AIBinder_Weak_lt\0" "0AIBinder_Weak_new\0"
+    "0AIBinder_Weak_promote\0" "0AIBinder_associateClass\0" "0AIBinder_fromJavaBinder\0" "0AIBinder_getCallingUid\0"
+    "0AIBinder_getClass\0" "0AIBinder_getUserData\0" "0AIBinder_isAlive\0" "0AIBinder_isHandlingTransaction\0"
+    "0AIBinder_isRemote\0" "0AIBinder_lt\0" "0AIBinder_new\0" "0AIBinder_toJavaBinder\0"
+    "0AImageDecoderFrameInfo_create\0" "0AImageDecoderFrameInfo_getFrameRect\0"
+    "0AImageDecoderFrameInfo_hasAlphaWithinBounds\0" "0AImageDecoderHeaderInfo_getMimeType\0"
+    "0AImageDecoder_getHeaderInfo\0" "0AImageDecoder_getMinimumStride\0" "0AImageDecoder_isAnimated\0"
+    "0AImageDecoder_resultToString\0" "0AInputEvent_toJava\0" "0AInputQueue_fromJava\0" "0AInputQueue_hasEvents\0"
+    "0AInputReceiverCallbacks_create\0" "0AInputReceiver_createBatchedInputReceiver\0"
     "0AInputReceiver_createUnbatchedInputReceiver\0" "0AInputReceiver_getInputTransferToken\0"
     "0AInputTransferToken_fromJava\0" "0AInputTransferToken_toJava\0" "0AKeyEvent_fromJava\0" "0ALooper_forThread\0"
     "0ALooper_prepare\0" "DAMEDIACODEC_KEY_HDR10_PLUS_INFO\0" "DAMEDIACODEC_KEY_LOW_LATENCY\0"
@@ -134,33 +135,41 @@ static const char ndk_names[] =
     "DXA_IID_OUTPUTMIX\0" "DXA_IID_PLAY\0" "DXA_IID_PLAYBACKRATE\0" "DXA_IID_PREFETCHSTATUS\0" "DXA_IID_RADIO\0"
     "DXA_IID_RDS\0" "DXA_IID_RECORD\0" "DXA_IID_SEEK\0" "DXA_IID_SNAPSHOT\0" "DXA_IID_STREAMINFORMATION\0"
     "DXA_IID_THREADSYNC\0" "DXA_IID_VIBRA\0" "DXA_IID_VIDEODECODERCAPABILITIES\0" "DXA_IID_VIDEOENCODER\0"
-    "DXA_IID_VIDEOENCODERCAPABILITIES\0" "DXA_IID_VIDEOPOSTPROCESSING\0" "DXA_IID_VOLUME\0" "0__cmsg_nxthdr\0"
-    "0__ctype_get_mb_cur_max\0" "0__errno\0" "0__fbufsize\0" "D__fe_dfl_env\0" "0__fpending\0" "0__freadahead\0"
-    "0__get_h_errno\0" "0__p_class\0" "D__p_class_syms\0" "0__p_type\0" "D__p_type_syms\0" "D__progname\0"
-    "0__res_randomid\0" "D__sF\0" "0__sched_cpualloc\0" "D__stack_chk_guard\0" "0__strchr_chk\0" "0__strlen_chk\0"
-    "0__strrchr_chk\0" "0__system_property_area_serial\0" "0__system_property_find\0" "0__system_property_find_nth\0"
-    "0__system_property_serial\0" "0__system_property_wait\0" "0__system_property_wait_any\0" "D_ctype_\0" "0adler32\0"
-    "0adler32_combine\0" "0adler32_z\0" "0alarm\0" "0aligned_alloc\0" "0android_crash_detail_register\0"
-    "0android_dlopen_ext\0" "0android_fdsan_create_owner_tag\0" "0android_fdsan_get_owner_tag\0"
-    "0android_fdsan_get_tag_type\0" "0android_fdsan_get_tag_value\0" "0arc4random\0" "0arc4random_uniform\0"
-    "0asctime\0" "0asctime_r\0" "0backtrace_symbols\0" "0bsearch\0" "0c16rtomb\0" "0c32rtomb\0" "0calloc\0"
-    "0catgets\0" "0catopen\0" "0cfgetispeed\0" "0cfgetospeed\0" "Eclock_nanosleep\0" "0compressBound\0" "0crc32\0"
-    "0crc32_combine\0" "0crc32_z\0" "0ctermid\0" "0ctime\0" "0ctime_r\0" "Ddaylight\0" "0deflateBound\0" "0dirname\0"
-    "0div\0" "0dlerror\0" "0dlopen\0" "0dlsym\0" "0dlvsym\0" "0duplocale\0" "0eglBindAPI\0" "0eglBindTexImage\0"
-    "0eglChooseConfig\0" "0eglClientWaitSync\0" "0eglClientWaitSyncKHR\0" "0eglCopyBuffers\0" "0eglCreateContext\0"
-    "0eglCreateImage\0" "0eglCreateImageKHR\0" "0eglCreateNativeClientBufferANDROID\0"
-    "0eglCreatePbufferFromClientBuffer\0" "0eglCreatePbufferSurface\0" "0eglCreatePixmapSurface\0"
-    "0eglCreatePlatformPixmapSurface\0" "0eglCreatePlatformWindowSurface\0" "0eglCreateStreamFromFileDescriptorKHR\0"
-    "0eglCreateStreamKHR\0" "0eglCreateStreamProducerSurfaceKHR\0" "0eglCreateSync\0" "0eglCreateSyncKHR\0"
-    "0eglCreateWindowSurface\0" "0eglDestroyContext\0" "0eglDestroyImage\0" "0eglDestroyImageKHR\0"
-    "0eglDestroyStreamKHR\0" "0eglDestroySurface\0" "0eglDestroySync\0" "0eglDestroySyncKHR\0" "0eglGetConfigAttrib\0"
-    "0eglGetConfigs\0" "0eglGetCurrentContext\0" "0eglGetCurrentDisplay\0" "0eglGetCurrentSurface\0" "0eglGetDisplay\0"
-    "0eglGetError\0" "0eglGetNativeClientBufferANDROID\0" "0eglGetPlatformDisplay\0" "0eglGetProcAddress\0"
-    "-eglGetStreamFileDescriptorKHR\0" "0eglGetSyncAttrib\0" "0eglGetSyncAttribKHR\0" "0eglGetSystemTimeFrequencyNV\0"
-    "0eglGetSystemTimeNV\0" "0eglInitialize\0" "0eglLockSurfaceKHR\0" "0eglMakeCurrent\0"
-    "0eglPresentationTimeANDROID\0" "0eglQueryAPI\0" "0eglQueryContext\0" "0eglQueryStreamKHR\0"
-    "0eglQueryStreamTimeKHR\0" "0eglQueryStreamu64KHR\0" "0eglQueryString\0" "0eglQuerySurface\0"
-    "0eglReleaseTexImage\0" "0eglReleaseThread\0" "0eglSetDamageRegionKHR\0" "0eglSignalSyncKHR\0"
+    "DXA_IID_VIDEOENCODERCAPABILITIES\0" "DXA_IID_VIDEOPOSTPROCESSING\0" "DXA_IID_VOLUME\0"
+    "0_Unwind_FindEnclosingFunction\0" "0_Unwind_Find_FDE\0" "0_Unwind_GetCFA\0" "0_Unwind_GetDataRelBase\0"
+    "0_Unwind_GetGR\0" "0_Unwind_GetIP\0" "0_Unwind_GetIPInfo\0" "0_Unwind_GetLanguageSpecificData\0"
+    "0_Unwind_GetRegionStart\0" "0_Unwind_GetTextRelBase\0" "0__cmsg_nxthdr\0" "0__ctype_get_mb_cur_max\0" "0__errno\0"
+    "0__fbufsize\0" "D__fe_dfl_env\0" "0__fgets_chk\0" "0__fpending\0" "0__freadahead\0" "0__get_h_errno\0"
+    "0__getcwd_chk\0" "0__gnu_basename\0" "0__hostalias\0" "0__loc_ntoa\0" "0__memchr_chk\0" "0__memcpy_chk\0"
+    "0__memmove_chk\0" "0__mempcpy_chk\0" "0__memrchr_chk\0" "0__memset_chk\0" "0__p_cdname\0" "0__p_cdnname\0"
+    "0__p_class\0" "D__p_class_syms\0" "0__p_fqname\0" "0__p_fqnname\0" "0__p_option\0" "0__p_rcode\0"
+    "0__p_secstodate\0" "0__p_time\0" "0__p_type\0" "D__p_type_syms\0" "D__progname\0" "0__res_hostalias\0"
+    "0__res_randomid\0" "D__sF\0" "0__sched_cpualloc\0" "D__stack_chk_guard\0" "0__stpcpy_chk\0" "0__stpncpy_chk\0"
+    "0__stpncpy_chk2\0" "0__strcat_chk\0" "0__strchr_chk\0" "0__strcpy_chk\0" "0__strlen_chk\0" "0__strncat_chk\0"
+    "0__strncpy_chk\0" "0__strncpy_chk2\0" "0__strrchr_chk\0" "0__sym_ntop\0" "0__sym_ntos\0"
+    "0__system_property_area_serial\0" "0__system_property_find\0" "0__system_property_find_nth\0"
+    "0__system_property_serial\0" "0__system_property_wait\0" "0__system_property_wait_any\0" "0__tls_get_addr\0"
+    "D_ctype_\0" "0adler32\0" "0adler32_combine\0" "0adler32_z\0" "0alarm\0" "0aligned_alloc\0"
+    "0android_crash_detail_register\0" "0android_dlopen_ext\0" "0android_fdsan_create_owner_tag\0"
+    "0android_fdsan_get_owner_tag\0" "0android_fdsan_get_tag_type\0" "0android_fdsan_get_tag_value\0" "0arc4random\0"
+    "0arc4random_uniform\0" "0asctime\0" "0asctime_r\0" "0backtrace_symbols\0" "0basename\0" "0bsearch\0" "0c16rtomb\0"
+    "0c32rtomb\0" "0calloc\0" "0catgets\0" "0catopen\0" "0cfgetispeed\0" "0cfgetospeed\0" "Eclock_nanosleep\0"
+    "0compressBound\0" "0crc32\0" "0crc32_combine\0" "0crc32_z\0" "0ctermid\0" "0ctime\0" "0ctime_r\0" "Ddaylight\0"
+    "0deflateBound\0" "0dirname\0" "0div\0" "0dlerror\0" "0dlopen\0" "0dlsym\0" "0dlvsym\0" "0duplocale\0"
+    "0eglBindAPI\0" "0eglBindTexImage\0" "0eglChooseConfig\0" "0eglClientWaitSync\0" "0eglClientWaitSyncKHR\0"
+    "0eglCopyBuffers\0" "0eglCreateContext\0" "0eglCreateImage\0" "0eglCreateImageKHR\0"
+    "0eglCreateNativeClientBufferANDROID\0" "0eglCreatePbufferFromClientBuffer\0" "0eglCreatePbufferSurface\0"
+    "0eglCreatePixmapSurface\0" "0eglCreatePlatformPixmapSurface\0" "0eglCreatePlatformWindowSurface\0"
+    "0eglCreateStreamFromFileDescriptorKHR\0" "0eglCreateStreamKHR\0" "0eglCreateStreamProducerSurfaceKHR\0"
+    "0eglCreateSync\0" "0eglCreateSyncKHR\0" "0eglCreateWindowSurface\0" "0eglDestroyContext\0" "0eglDestroyImage\0"
+    "0eglDestroyImageKHR\0" "0eglDestroyStreamKHR\0" "0eglDestroySurface\0" "0eglDestroySync\0" "0eglDestroySyncKHR\0"
+    "0eglGetConfigAttrib\0" "0eglGetConfigs\0" "0eglGetCurrentContext\0" "0eglGetCurrentDisplay\0"
+    "0eglGetCurrentSurface\0" "0eglGetDisplay\0" "0eglGetError\0" "0eglGetNativeClientBufferANDROID\0"
+    "0eglGetPlatformDisplay\0" "0eglGetProcAddress\0" "-eglGetStreamFileDescriptorKHR\0" "0eglGetSyncAttrib\0"
+    "0eglGetSyncAttribKHR\0" "0eglGetSystemTimeFrequencyNV\0" "0eglGetSystemTimeNV\0" "0eglInitialize\0"
+    "0eglLockSurfaceKHR\0" "0eglMakeCurrent\0" "0eglPresentationTimeANDROID\0" "0eglQueryAPI\0" "0eglQueryContext\0"
+    "0eglQueryStreamKHR\0" "0eglQueryStreamTimeKHR\0" "0eglQueryStreamu64KHR\0" "0eglQueryString\0"
+    "0eglQuerySurface\0" "0eglReleaseTexImage\0" "0eglReleaseThread\0" "0eglSetDamageRegionKHR\0" "0eglSignalSyncKHR\0"
     "0eglStreamAttribKHR\0" "0eglStreamConsumerAcquireKHR\0" "0eglStreamConsumerGLTextureExternalKHR\0"
     "0eglStreamConsumerReleaseKHR\0" "0eglSurfaceAttrib\0" "0eglSwapBuffers\0" "0eglSwapBuffersWithDamageKHR\0"
     "0eglSwapInterval\0" "0eglTerminate\0" "0eglUnlockSurfaceKHR\0" "0eglWaitClient\0" "0eglWaitGL\0"
@@ -173,55 +182,56 @@ static const char ndk_names[] =
     "Egetgrgid_r\0" "0getgrnam\0" "Egetgrnam_r\0" "0gethostbyaddr\0" "0gethostbyname\0" "0gethostbyname2\0"
     "0gethostent\0" "0getlogin\0" "Egetlogin_r\0" "0getmntent\0" "0getmntent_r\0" "0getnetbyaddr\0" "0getnetbyname\0"
     "0getnetent\0" "0getprogname\0" "0getprotobyname\0" "0getprotobynumber\0" "0getprotoent\0" "0getpwent\0"
-    "0getpwnam\0" "Egetpwnam_r\0" "0getpwuid\0" "Egetpwuid_r\0" "0getservbyname\0" "0getservbyport\0" "0getservent\0"
-    "0getuid\0" "0getutent\0" "0glCheckFramebufferStatus\0" "0glCheckFramebufferStatusOES\0" "0glClientWaitSync\0"
-    "0glCreateProgram\0" "0glCreateShader\0" "0glCreateShaderProgramv\0" "0glExtIsProgramBinaryQCOM\0" "0glFenceSync\0"
-    "-glGetAttribLocation\0" "0glGetDebugMessageLog\0" "0glGetDebugMessageLogKHR\0" "0glGetError\0"
-    "-glGetFragDataLocation\0" "0glGetGraphicsResetStatus\0" "0glGetProgramResourceIndex\0"
-    "-glGetProgramResourceLocation\0" "0glGetString\0" "0glGetStringi\0" "0glGetUniformBlockIndex\0"
-    "-glGetUniformLocation\0" "0glIsBuffer\0" "0glIsEnabled\0" "0glIsEnabledi\0" "0glIsEnablediEXT\0" "0glIsFenceNV\0"
-    "0glIsFramebuffer\0" "0glIsFramebufferOES\0" "0glIsProgram\0" "0glIsProgramPipeline\0" "0glIsQuery\0"
-    "0glIsRenderbuffer\0" "0glIsRenderbufferOES\0" "0glIsSampler\0" "0glIsShader\0" "0glIsSync\0" "0glIsTexture\0"
-    "0glIsTransformFeedback\0" "0glIsVertexArray\0" "0glIsVertexArrayOES\0" "0glMapBufferOES\0" "0glMapBufferRange\0"
-    "0glQueryMatrixxOES\0" "0glTestFenceNV\0" "0glUnmapBuffer\0" "0glUnmapBufferOES\0" "0gmtime\0" "0gmtime_r\0"
-    "0gzdopen\0" "0gzerror\0" "0gzfread\0" "0gzfwrite\0" "0gzgets\0" "0gzopen\0" "0hasmntopt\0" "0hsearch\0"
-    "0hstrerror\0" "0htonl\0" "0htons\0" "0iconv\0" "0iconv_open\0" "0if_indextoname\0" "0if_nameindex\0"
-    "0if_nametoindex\0" "0imaxdiv\0" "Din6addr_any\0" "Din6addr_loopback\0" "0inet_makeaddr\0" "0inet_nsap_addr\0"
-    "0inet_nsap_ntoa\0" "0inet_ntoa\0" "0inet_ntop\0" "0inflateCodesUsed\0" "0initstate\0" "0isalnum\0" "0isalpha\0"
-    "0isascii\0" "0isatty\0" "0isblank\0" "0iscntrl\0" "0isdigit\0" "0isgraph\0" "0isinff\0" "0isinfl\0" "0islower\0"
-    "0isnanf\0" "0isnanl\0" "0isprint\0" "0ispunct\0" "0isspace\0" "0isupper\0" "0iswalnum\0" "0iswalpha\0"
-    "0iswblank\0" "0iswcntrl\0" "0iswctype\0" "0iswdigit\0" "0iswgraph\0" "0iswlower\0" "0iswprint\0" "0iswpunct\0"
-    "0iswspace\0" "0iswupper\0" "0iswxdigit\0" "0isxdigit\0" "0ldiv\0" "0lfind\0" "0lldiv\0" "0localeconv\0"
-    "0localtime\0" "0localtime_r\0" "0localtime_rz\0" "0lsearch\0" "0mallinfo\0" "0malloc\0" "0malloc_usable_size\0"
-    "0mallopt\0" "0mbrlen\0" "0mbrtoc16\0" "0mbrtoc32\0" "0mbrtowc\0" "0mbsnrtowcs\0" "0mbsrtowcs\0" "0mbsrtowcs_l\0"
-    "0mbstowcs\0" "0memalign\0" "0memccpy\0" "0memchr\0" "0memcpy\0" "0memmem\0" "0memmove\0" "0mempcpy\0" "0memrchr\0"
-    "0memset\0" "0memset_explicit\0" "0mkdtemp\0" "0mktemp\0" "0mmap\0" "0mmap64\0" "0mremap\0" "0newlocale\0"
-    "0nl_langinfo\0" "0nl_langinfo_l\0" "0ns_get16\0" "0ns_get32\0" "0ntohl\0" "0ntohs\0" "0open_memstream\0"
-    "0open_wmemstream\0" "0opendir\0" "Doptarg\0" "Dopterr\0" "Doptind\0" "Doptopt\0" "Doptreset\0" "0popen\0"
-    "Eposix_fadvise\0" "Eposix_fadvise64\0" "Eposix_fallocate\0" "Eposix_fallocate64\0" "Eposix_madvise\0"
-    "Eposix_memalign\0" "Eposix_spawn\0" "Eposix_spawn_file_actions_addchdir_np\0"
-    "Eposix_spawn_file_actions_addclose\0" "Eposix_spawn_file_actions_adddup2\0"
-    "Eposix_spawn_file_actions_addfchdir_np\0" "Eposix_spawn_file_actions_addopen\0"
-    "Eposix_spawn_file_actions_destroy\0" "Eposix_spawn_file_actions_init\0" "Eposix_spawnattr_destroy\0"
-    "Eposix_spawnattr_getflags\0" "Eposix_spawnattr_getpgroup\0" "Eposix_spawnattr_getschedparam\0"
-    "Eposix_spawnattr_getschedpolicy\0" "Eposix_spawnattr_getsigdefault\0" "Eposix_spawnattr_getsigdefault64\0"
-    "Eposix_spawnattr_getsigmask\0" "Eposix_spawnattr_getsigmask64\0" "Eposix_spawnattr_init\0"
-    "Eposix_spawnattr_setflags\0" "Eposix_spawnattr_setpgroup\0" "Eposix_spawnattr_setschedparam\0"
-    "Eposix_spawnattr_setschedpolicy\0" "Eposix_spawnattr_setsigdefault\0" "Eposix_spawnattr_setsigdefault64\0"
-    "Eposix_spawnattr_setsigmask\0" "Eposix_spawnattr_setsigmask64\0" "Eposix_spawnp\0" "Epthread_atfork\0"
-    "Epthread_attr_destroy\0" "Epthread_attr_getdetachstate\0" "Epthread_attr_getguardsize\0"
-    "Epthread_attr_getinheritsched\0" "Epthread_attr_getschedparam\0" "Epthread_attr_getschedpolicy\0"
-    "Epthread_attr_getscope\0" "Epthread_attr_getstack\0" "Epthread_attr_getstacksize\0" "Epthread_attr_init\0"
-    "Epthread_attr_setdetachstate\0" "Epthread_attr_setguardsize\0" "Epthread_attr_setinheritsched\0"
-    "Epthread_attr_setschedparam\0" "Epthread_attr_setschedpolicy\0" "Epthread_attr_setscope\0"
-    "Epthread_attr_setstack\0" "Epthread_attr_setstacksize\0" "Epthread_barrier_destroy\0" "Epthread_barrier_init\0"
-    "Epthread_barrier_wait\0" "Epthread_barrierattr_destroy\0" "Epthread_barrierattr_getpshared\0"
-    "Epthread_barrierattr_init\0" "Epthread_barrierattr_setpshared\0" "Epthread_cond_broadcast\0"
-    "Epthread_cond_clockwait\0" "Epthread_cond_destroy\0" "Epthread_cond_init\0" "Epthread_cond_signal\0"
-    "Epthread_cond_timedwait\0" "Epthread_cond_timedwait_monotonic_np\0" "Epthread_cond_wait\0"
-    "Epthread_condattr_destroy\0" "Epthread_condattr_getclock\0" "Epthread_condattr_getpshared\0"
-    "Epthread_condattr_init\0" "Epthread_condattr_setclock\0" "Epthread_condattr_setpshared\0" "Epthread_create\0"
-    "Epthread_detach\0" "0pthread_equal\0" "Epthread_getattr_np\0" "Epthread_getcpuclockid\0" "Epthread_getname_np\0"
+    "0getpwnam\0" "Egetpwnam_r\0" "0getpwuid\0" "Egetpwuid_r\0" "0gets\0" "0getservbyname\0" "0getservbyport\0"
+    "0getservent\0" "0getuid\0" "0getutent\0" "0glCheckFramebufferStatus\0" "0glCheckFramebufferStatusOES\0"
+    "0glClientWaitSync\0" "0glCreateProgram\0" "0glCreateShader\0" "0glCreateShaderProgramv\0"
+    "0glExtIsProgramBinaryQCOM\0" "0glFenceSync\0" "-glGetAttribLocation\0" "0glGetDebugMessageLog\0"
+    "0glGetDebugMessageLogKHR\0" "0glGetError\0" "-glGetFragDataLocation\0" "0glGetGraphicsResetStatus\0"
+    "0glGetProgramResourceIndex\0" "-glGetProgramResourceLocation\0" "0glGetString\0" "0glGetStringi\0"
+    "0glGetUniformBlockIndex\0" "-glGetUniformLocation\0" "0glIsBuffer\0" "0glIsEnabled\0" "0glIsEnabledi\0"
+    "0glIsEnablediEXT\0" "0glIsFenceNV\0" "0glIsFramebuffer\0" "0glIsFramebufferOES\0" "0glIsProgram\0"
+    "0glIsProgramPipeline\0" "0glIsQuery\0" "0glIsRenderbuffer\0" "0glIsRenderbufferOES\0" "0glIsSampler\0"
+    "0glIsShader\0" "0glIsSync\0" "0glIsTexture\0" "0glIsTransformFeedback\0" "0glIsVertexArray\0"
+    "0glIsVertexArrayOES\0" "0glMapBufferOES\0" "0glMapBufferRange\0" "0glQueryMatrixxOES\0" "0glTestFenceNV\0"
+    "0glUnmapBuffer\0" "0glUnmapBufferOES\0" "0gmtime\0" "0gmtime_r\0" "0gzdopen\0" "0gzerror\0" "0gzfread\0"
+    "0gzfwrite\0" "0gzgets\0" "0gzopen\0" "0gzopen64\0" "0hasmntopt\0" "0hsearch\0" "0hstrerror\0" "0htonl\0"
+    "0htons\0" "0iconv\0" "0iconv_open\0" "0if_indextoname\0" "0if_nameindex\0" "0if_nametoindex\0" "0imaxdiv\0"
+    "Din6addr_any\0" "Din6addr_loopback\0" "0inet_makeaddr\0" "0inet_nsap_addr\0" "0inet_nsap_ntoa\0" "0inet_ntoa\0"
+    "0inet_ntop\0" "0inflateCodesUsed\0" "0initstate\0" "0isalnum\0" "0isalpha\0" "0isascii\0" "0isatty\0" "0isblank\0"
+    "0iscntrl\0" "0isdigit\0" "0isgraph\0" "0isinff\0" "0isinfl\0" "0islower\0" "0isnanf\0" "0isnanl\0" "0isprint\0"
+    "0ispunct\0" "0isspace\0" "0isupper\0" "0iswalnum\0" "0iswalpha\0" "0iswblank\0" "0iswcntrl\0" "0iswctype\0"
+    "0iswdigit\0" "0iswgraph\0" "0iswlower\0" "0iswprint\0" "0iswpunct\0" "0iswspace\0" "0iswupper\0" "0iswxdigit\0"
+    "0isxdigit\0" "0ldiv\0" "0lfind\0" "0lldiv\0" "0localeconv\0" "0localtime\0" "0localtime_r\0" "0localtime_rz\0"
+    "0lsearch\0" "0mallinfo\0" "0malloc\0" "0malloc_usable_size\0" "0mallopt\0" "0mbrlen\0" "0mbrtoc16\0" "0mbrtoc32\0"
+    "0mbrtowc\0" "0mbsnrtowcs\0" "0mbsrtowcs\0" "0mbsrtowcs_l\0" "0mbstowcs\0" "0memalign\0" "0memccpy\0" "0memchr\0"
+    "0memcpy\0" "0memmem\0" "0memmove\0" "0mempcpy\0" "0memrchr\0" "0memset\0" "0memset_explicit\0" "0mkdtemp\0"
+    "0mktemp\0" "0mmap\0" "0mmap64\0" "0mremap\0" "0newlocale\0" "0nl_langinfo\0" "0nl_langinfo_l\0" "0ns_get16\0"
+    "0ns_get32\0" "0ntohl\0" "0ntohs\0" "0open_memstream\0" "0open_wmemstream\0" "0opendir\0" "Doptarg\0" "Dopterr\0"
+    "Doptind\0" "Doptopt\0" "Doptreset\0" "0popen\0" "Eposix_fadvise\0" "Eposix_fadvise64\0" "Eposix_fallocate\0"
+    "Eposix_fallocate64\0" "Eposix_madvise\0" "Eposix_memalign\0" "Eposix_spawn\0"
+    "Eposix_spawn_file_actions_addchdir_np\0" "Eposix_spawn_file_actions_addclose\0"
+    "Eposix_spawn_file_actions_adddup2\0" "Eposix_spawn_file_actions_addfchdir_np\0"
+    "Eposix_spawn_file_actions_addopen\0" "Eposix_spawn_file_actions_destroy\0" "Eposix_spawn_file_actions_init\0"
+    "Eposix_spawnattr_destroy\0" "Eposix_spawnattr_getflags\0" "Eposix_spawnattr_getpgroup\0"
+    "Eposix_spawnattr_getschedparam\0" "Eposix_spawnattr_getschedpolicy\0" "Eposix_spawnattr_getsigdefault\0"
+    "Eposix_spawnattr_getsigdefault64\0" "Eposix_spawnattr_getsigmask\0" "Eposix_spawnattr_getsigmask64\0"
+    "Eposix_spawnattr_init\0" "Eposix_spawnattr_setflags\0" "Eposix_spawnattr_setpgroup\0"
+    "Eposix_spawnattr_setschedparam\0" "Eposix_spawnattr_setschedpolicy\0" "Eposix_spawnattr_setsigdefault\0"
+    "Eposix_spawnattr_setsigdefault64\0" "Eposix_spawnattr_setsigmask\0" "Eposix_spawnattr_setsigmask64\0"
+    "Eposix_spawnp\0" "Epthread_atfork\0" "Epthread_attr_destroy\0" "Epthread_attr_getdetachstate\0"
+    "Epthread_attr_getguardsize\0" "Epthread_attr_getinheritsched\0" "Epthread_attr_getschedparam\0"
+    "Epthread_attr_getschedpolicy\0" "Epthread_attr_getscope\0" "Epthread_attr_getstack\0"
+    "Epthread_attr_getstacksize\0" "Epthread_attr_init\0" "Epthread_attr_setdetachstate\0"
+    "Epthread_attr_setguardsize\0" "Epthread_attr_setinheritsched\0" "Epthread_attr_setschedparam\0"
+    "Epthread_attr_setschedpolicy\0" "Epthread_attr_setscope\0" "Epthread_attr_setstack\0"
+    "Epthread_attr_setstacksize\0" "Epthread_barrier_destroy\0" "Epthread_barrier_init\0" "Epthread_barrier_wait\0"
+    "Epthread_barrierattr_destroy\0" "Epthread_barrierattr_getpshared\0" "Epthread_barrierattr_init\0"
+    "Epthread_barrierattr_setpshared\0" "Epthread_cond_broadcast\0" "Epthread_cond_clockwait\0"
+    "Epthread_cond_destroy\0" "Epthread_cond_init\0" "Epthread_cond_signal\0" "Epthread_cond_timedwait\0"
+    "Epthread_cond_timedwait_monotonic_np\0" "Epthread_cond_wait\0" "Epthread_condattr_destroy\0"
+    "Epthread_condattr_getclock\0" "Epthread_condattr_getpshared\0" "Epthread_condattr_init\0"
+    "Epthread_condattr_setclock\0" "Epthread_condattr_setpshared\0" "Epthread_create\0" "Epthread_detach\0"
+    "0pthread_equal\0" "Epthread_getattr_np\0" "Epthread_getcpuclockid\0" "Epthread_getname_np\0"
     "Epthread_getschedparam\0" "0pthread_getspecific\0" "Epthread_join\0" "Epthread_key_create\0"
     "Epthread_key_delete\0" "Epthread_kill\0" "Epthread_mutex_clocklock\0" "Epthread_mutex_destroy\0"
     "Epthread_mutex_init\0" "Epthread_mutex_lock\0" "Epthread_mutex_timedlock\0"
@@ -285,74 +295,77 @@ static const char ndk_names[] =
 
 static const uint16_t ndk_offsets[] = {
     0, 27, 51, 71, 94, 112, 132, 161, 196, 229, 257, 290, 311, 334, 356, 392, 430, 452, 509, 573, 601, 630, 650, 674,
-    695, 715, 735, 753, 779, 802, 819, 836, 852, 888, 917, 951, 974, 1004, 1033, 1054, 1072, 1091, 1114, 1139, 1164,
-    1188, 1207, 1229, 1247, 1279, 1298, 1311, 1325, 1348, 1379, 1416, 1461, 1498, 1527, 1559, 1585, 1615, 1635, 1657,
-    1680, 1712, 1755, 1800, 1838, 1868, 1896, 1916, 1935, 1952, 1985, 2014, 2043, 2079, 2104, 2134, 2165, 2210, 2249,
-    2293, 2342, 2385, 2432, 2462, 2493, 2517, 2544, 2574, 2609, 2634, 2676, 2711, 2736, 2767, 2801, 2828, 2859, 2891,
-    2923, 2954, 2985, 3015, 3048, 3081, 3111, 3140, 3167, 3216, 3257, 3303, 3344, 3372, 3401, 3431, 3468, 3509, 3531,
-    3555, 3579, 3603, 3629, 3656, 3679, 3702, 3731, 3762, 3795, 3827, 3854, 3886, 3920, 3943, 3973, 4001, 4042, 4072,
-    4101, 4125, 4156, 4184, 4223, 4257, 4291, 4316, 4346, 4385, 4411, 4443, 4472, 4509, 4541, 4576, 4603, 4648, 4674,
-    4698, 4725, 4748, 4778, 4805, 4836, 4867, 4898, 4935, 4964, 4997, 5038, 5066, 5089, 5127, 5167, 5216, 5265, 5298,
-    5331, 5364, 5395, 5422, 5448, 5471, 5516, 5562, 5589, 5626, 5656, 5700, 5729, 5757, 5779, 5810, 5848, 5873, 5903,
-    5939, 5978, 6014, 6049, 6086, 6123, 6158, 6191, 6225, 6255, 6284, 6310, 6334, 6361, 6391, 6423, 6447, 6476, 6503,
-    6526, 6563, 6598, 6638, 6665, 6696, 6729, 6762, 6791, 6819, 6847, 6876, 6905, 6943, 6961, 7006, 7028, 7053, 7077,
-    7112, 7137, 7168, 7197, 7234, 7266, 7297, 7329, 7350, 7374, 7398, 7421, 7444, 7467, 7489, 7511, 7535, 7553, 7576,
-    7596, 7624, 7641, 7664, 7693, 7723, 7750, 7775, 7814, 7853, 7878, 7902, 7918, 7942, 7974, 8003, 8027, 8058, 8088,
-    8115, 8143, 8184, 8212, 8236, 8265, 8298, 8331, 8366, 8394, 8432, 8449, 8472, 8491, 8529, 8553, 8576, 8603, 8641,
-    8675, 8720, 8740, 8764, 8784, 8798, 8813, 8848, 8878, 8899, 8923, 8957, 8983, 9021, 9057, 9085, 9115, 9141, 9167,
-    9192, 9210, 9232, 9249, 9267, 9286, 9305, 9327, 9344, 9384, 9420, 9453, 9482, 9504, 9538, 9564, 9596, 9629, 9662,
-    9683, 9716, 9750, 9768, 9788, 9809, 9844, 9866, 9885, 9900, 9927, 9955, 9973, 9985, 10012, 10038, 10058, 10079,
-    10097, 10114, 10131, 10144, 10159, 10177, 10191, 10204, 10225, 10248, 10269, 10287, 10302, 10315, 10334, 10348,
-    10368, 10390, 10405, 10438, 10471, 10492, 10525, 10559, 10574, 10601, 10625, 10646, 10681, 10703, 10718, 10736,
-    10758, 10791, 10812, 10833, 10866, 10878, 10905, 10931, 10957, 10970, 10985, 11003, 11016, 11037, 11060, 11074,
-    11086, 11101, 11114, 11131, 11157, 11176, 11190, 11223, 11244, 11277, 11305, 11320, 11335, 11359, 11368, 11380,
-    11394, 11406, 11420, 11435, 11446, 11462, 11472, 11487, 11499, 11515, 11521, 11539, 11558, 11572, 11586, 11601,
-    11632, 11656, 11684, 11710, 11734, 11762, 11771, 11780, 11797, 11808, 11815, 11830, 11861, 11881, 11913, 11942,
-    11970, 11999, 12011, 12031, 12040, 12051, 12070, 12079, 12089, 12099, 12107, 12116, 12125, 12138, 12151, 12168,
-    12183, 12190, 12205, 12214, 12223, 12230, 12239, 12249, 12263, 12272, 12277, 12286, 12294, 12301, 12309, 12320,
-    12332, 12349, 12366, 12385, 12407, 12423, 12441, 12457, 12476, 12512, 12546, 12571, 12595, 12627, 12659, 12697,
-    12717, 12752, 12767, 12785, 12809, 12828, 12845, 12865, 12886, 12905, 12921, 12940, 12960, 12975, 12997, 13019,
-    13041, 13056, 13069, 13102, 13125, 13144, 13175, 13193, 13214, 13243, 13263, 13278, 13297, 13313, 13341, 13354,
-    13371, 13390, 13413, 13435, 13451, 13468, 13488, 13506, 13529, 13547, 13567, 13596, 13635, 13664, 13682, 13698,
-    13727, 13744, 13758, 13779, 13794, 13805, 13820, 13833, 13849, 13858, 13879, 13899, 13921, 13933, 13947, 13959,
-    13973, 13981, 13992, 14000, 14007, 14023, 14031, 14041, 14048, 14057, 14064, 14080, 14089, 14100, 14114, 14124,
-    14134, 14143, 14154, 14162, 14179, 14193, 14208, 14219, 14227, 14236, 14244, 14253, 14261, 14271, 14281, 14293,
-    14303, 14315, 14330, 14345, 14361, 14373, 14383, 14395, 14406, 14419, 14433, 14447, 14458, 14471, 14487, 14505,
-    14518, 14528, 14538, 14550, 14560, 14572, 14587, 14602, 14614, 14622, 14632, 14658, 14687, 14705, 14722, 14738,
-    14762, 14788, 14801, 14822, 14844, 14869, 14881, 14904, 14930, 14957, 14987, 15000, 15014, 15038, 15060, 15072,
-    15085, 15099, 15116, 15129, 15146, 15166, 15179, 15200, 15211, 15229, 15250, 15263, 15275, 15285, 15298, 15321,
-    15338, 15358, 15374, 15392, 15411, 15426, 15441, 15459, 15467, 15477, 15486, 15495, 15504, 15514, 15522, 15530,
-    15541, 15550, 15561, 15568, 15575, 15582, 15594, 15610, 15624, 15640, 15649, 15662, 15680, 15695, 15711, 15727,
-    15738, 15749, 15767, 15778, 15787, 15796, 15805, 15813, 15822, 15831, 15840, 15849, 15857, 15865, 15874, 15882,
-    15890, 15899, 15908, 15917, 15926, 15936, 15946, 15956, 15966, 15976, 15986, 15996, 16006, 16016, 16026, 16036,
-    16046, 16057, 16067, 16073, 16080, 16087, 16099, 16110, 16123, 16137, 16146, 16156, 16164, 16184, 16193, 16201,
-    16211, 16221, 16230, 16242, 16253, 16266, 16276, 16286, 16295, 16303, 16311, 16319, 16328, 16337, 16346, 16354,
-    16371, 16380, 16388, 16394, 16402, 16410, 16421, 16434, 16449, 16459, 16469, 16476, 16483, 16499, 16516, 16525,
-    16533, 16541, 16549, 16557, 16567, 16574, 16589, 16606, 16623, 16642, 16657, 16673, 16686, 16724, 16759, 16793,
-    16832, 16866, 16900, 16931, 16956, 16982, 17009, 17040, 17072, 17103, 17136, 17164, 17194, 17216, 17242, 17269,
-    17300, 17332, 17363, 17396, 17424, 17454, 17468, 17484, 17506, 17535, 17562, 17592, 17620, 17649, 17672, 17695,
-    17722, 17741, 17770, 17797, 17827, 17855, 17884, 17907, 17930, 17957, 17982, 18004, 18026, 18055, 18087, 18113,
-    18145, 18169, 18193, 18215, 18234, 18255, 18279, 18316, 18335, 18361, 18388, 18417, 18440, 18467, 18496, 18512,
-    18528, 18543, 18563, 18586, 18606, 18629, 18650, 18664, 18684, 18704, 18718, 18743, 18766, 18786, 18806, 18831,
-    18869, 18892, 18914, 18941, 18972, 19002, 19029, 19053, 19084, 19114, 19141, 19155, 19183, 19211, 19235, 19256,
-    19279, 19307, 19348, 19376, 19417, 19443, 19469, 19492, 19515, 19543, 19574, 19605, 19630, 19661, 19692, 19712,
-    19735, 19757, 19778, 19795, 19814, 19832, 19854, 19873, 19892, 19914, 19935, 19944, 19955, 19966, 19975, 19986,
-    19999, 20010, 20019, 20033, 20043, 20053, 20059, 20067, 20077, 20088, 20099, 20109, 20116, 20124, 20133, 20141,
-    20148, 20156, 20163, 20171, 20179, 20188, 20200, 20208, 20216, 20227, 20235, 20244, 20252, 20262, 20274, 20286,
-    20303, 20313, 20325, 20334, 20343, 20351, 20360, 20369, 20378, 20387, 20396, 20406, 20418, 20427, 20435, 20446,
-    20454, 20462, 20470, 20480, 20489, 20500, 20510, 20522, 20533, 20542, 20553, 20569, 20582, 20595, 20604, 20613,
-    20620, 20630, 20639, 20650, 20658, 20667, 20676, 20685, 20696, 20705, 20713, 20726, 20747, 20766, 20790, 20811,
-    20828, 20840, 20853, 20869, 20885, 20902, 20921, 20935, 20952, 20968, 20984, 21001, 21017, 21028, 21039, 21049,
-    21060, 21071, 21084, 21095, 21106, 21117, 21128, 21139, 21150, 21161, 21172, 21184, 21194, 21206, 21216, 21227,
-    21238, 21251, 21261, 21277, 21292, 21308, 21331, 21346, 21368, 21390, 21414, 21428, 21449, 21462, 21482, 21492,
-    21502, 21514, 21524, 21535, 21546, 21557, 21568, 21581, 21592, 21602, 21614, 21632, 21649, 21669, 21697, 21712,
-    21729, 21757, 21769, 21786, 21798, 21817, 21834, 21845, 21857, 21876, 21899, 21931, 21949, 21960, 21987, 22003,
-    22015, 22049, 22084, 22097, 22113, 22124, 22145, 22164, 22181, 22202, 22224, 22246, 22268, 22288, 22307, 22325,
-    22344, 22369, 22395, 22402, 22428, 22451, 22474, 22506, 22530, 22554, 22579, 22605, 22621, 22642, 22672, 22689,
-    22711, 22730, 22747, 22770, 22781, 22794, 22807, 22821, 22840, 22858, 22874, 22888, 22904, 22924, 22938, 22964,
-    22997, 23036, 23057, 23080, 23088, 23097, 23106, 23114, 23122, 23130, 23139, 23147, 23157, 23169, 23178, 23187,
-    23195, 23204, 23213, 23222, 23234, 23243, 23252, 23263, 23276, 23284, 23292, 23300, 23310, 23319, 23330, 23340,
-    23352, 23363, 23372, 23383, 23392, 23403, 23412, 23421, 23431, 23441, 23450, 23458, 23476,
+    695, 715, 735, 753, 779, 802, 819, 836, 852, 888, 921, 950, 984, 1007, 1037, 1066, 1087, 1105, 1124, 1147, 1172,
+    1197, 1221, 1240, 1262, 1280, 1312, 1331, 1344, 1358, 1381, 1412, 1449, 1494, 1531, 1560, 1592, 1618, 1648, 1668,
+    1690, 1713, 1745, 1788, 1833, 1871, 1901, 1929, 1949, 1968, 1985, 2018, 2047, 2076, 2112, 2137, 2167, 2198, 2243,
+    2282, 2326, 2375, 2418, 2465, 2495, 2526, 2550, 2577, 2607, 2642, 2667, 2709, 2744, 2769, 2800, 2834, 2861, 2892,
+    2924, 2956, 2987, 3018, 3048, 3081, 3114, 3144, 3173, 3200, 3249, 3290, 3336, 3377, 3405, 3434, 3464, 3501, 3542,
+    3564, 3588, 3612, 3636, 3662, 3689, 3712, 3735, 3764, 3795, 3828, 3860, 3887, 3919, 3953, 3976, 4006, 4034, 4075,
+    4105, 4134, 4158, 4189, 4217, 4256, 4290, 4324, 4349, 4379, 4418, 4444, 4476, 4505, 4542, 4574, 4609, 4636, 4681,
+    4707, 4731, 4758, 4781, 4811, 4838, 4869, 4900, 4931, 4968, 4997, 5030, 5071, 5099, 5122, 5160, 5200, 5249, 5298,
+    5331, 5364, 5397, 5428, 5455, 5481, 5504, 5549, 5595, 5622, 5659, 5689, 5733, 5762, 5790, 5812, 5843, 5881, 5906,
+    5936, 5972, 6011, 6047, 6082, 6119, 6156, 6191, 6224, 6258, 6288, 6317, 6343, 6367, 6394, 6424, 6456, 6480, 6509,
+    6536, 6559, 6596, 6631, 6671, 6698, 6729, 6762, 6795, 6824, 6852, 6880, 6909, 6938, 6976, 6994, 7039, 7061, 7086,
+    7110, 7145, 7170, 7201, 7230, 7267, 7299, 7330, 7362, 7383, 7407, 7431, 7454, 7477, 7500, 7522, 7544, 7568, 7586,
+    7609, 7629, 7657, 7674, 7697, 7726, 7756, 7783, 7808, 7847, 7886, 7911, 7935, 7951, 7975, 8007, 8036, 8060, 8091,
+    8121, 8148, 8176, 8217, 8245, 8269, 8298, 8331, 8364, 8399, 8427, 8465, 8482, 8505, 8524, 8562, 8586, 8609, 8636,
+    8674, 8708, 8753, 8773, 8797, 8817, 8831, 8846, 8881, 8911, 8932, 8956, 8990, 9016, 9054, 9090, 9118, 9148, 9174,
+    9200, 9225, 9243, 9265, 9282, 9300, 9319, 9338, 9360, 9377, 9417, 9453, 9486, 9515, 9537, 9571, 9597, 9629, 9662,
+    9695, 9716, 9749, 9783, 9801, 9821, 9842, 9877, 9899, 9918, 9933, 9960, 9988, 10006, 10018, 10045, 10071, 10091,
+    10112, 10130, 10147, 10164, 10177, 10192, 10210, 10224, 10237, 10258, 10281, 10302, 10320, 10335, 10348, 10367,
+    10381, 10401, 10423, 10438, 10471, 10504, 10525, 10558, 10592, 10607, 10634, 10658, 10679, 10714, 10736, 10751,
+    10769, 10791, 10824, 10845, 10866, 10899, 10911, 10938, 10964, 10990, 11003, 11018, 11036, 11049, 11070, 11093,
+    11107, 11119, 11134, 11147, 11164, 11190, 11209, 11223, 11256, 11277, 11310, 11338, 11353, 11384, 11402, 11418,
+    11442, 11457, 11472, 11491, 11524, 11548, 11572, 11587, 11611, 11620, 11632, 11646, 11659, 11671, 11685, 11700,
+    11714, 11730, 11743, 11755, 11769, 11783, 11798, 11813, 11828, 11842, 11854, 11867, 11878, 11894, 11906, 11919,
+    11931, 11942, 11958, 11968, 11978, 11993, 12005, 12022, 12038, 12044, 12062, 12081, 12095, 12110, 12126, 12140,
+    12154, 12168, 12182, 12197, 12212, 12228, 12243, 12255, 12267, 12298, 12322, 12350, 12376, 12400, 12428, 12444,
+    12453, 12462, 12479, 12490, 12497, 12512, 12543, 12563, 12595, 12624, 12652, 12681, 12693, 12713, 12722, 12733,
+    12752, 12762, 12771, 12781, 12791, 12799, 12808, 12817, 12830, 12843, 12860, 12875, 12882, 12897, 12906, 12915,
+    12922, 12931, 12941, 12955, 12964, 12969, 12978, 12986, 12993, 13001, 13012, 13024, 13041, 13058, 13077, 13099,
+    13115, 13133, 13149, 13168, 13204, 13238, 13263, 13287, 13319, 13351, 13389, 13409, 13444, 13459, 13477, 13501,
+    13520, 13537, 13557, 13578, 13597, 13613, 13632, 13652, 13667, 13689, 13711, 13733, 13748, 13761, 13794, 13817,
+    13836, 13867, 13885, 13906, 13935, 13955, 13970, 13989, 14005, 14033, 14046, 14063, 14082, 14105, 14127, 14143,
+    14160, 14180, 14198, 14221, 14239, 14259, 14288, 14327, 14356, 14374, 14390, 14419, 14436, 14450, 14471, 14486,
+    14497, 14512, 14525, 14541, 14550, 14571, 14591, 14613, 14625, 14639, 14651, 14665, 14673, 14684, 14692, 14699,
+    14715, 14723, 14733, 14740, 14749, 14756, 14772, 14781, 14792, 14806, 14816, 14826, 14835, 14846, 14854, 14871,
+    14885, 14900, 14911, 14919, 14928, 14936, 14945, 14953, 14963, 14973, 14985, 14995, 15007, 15022, 15037, 15053,
+    15065, 15075, 15087, 15098, 15111, 15125, 15139, 15150, 15163, 15179, 15197, 15210, 15220, 15230, 15242, 15252,
+    15264, 15270, 15285, 15300, 15312, 15320, 15330, 15356, 15385, 15403, 15420, 15436, 15460, 15486, 15499, 15520,
+    15542, 15567, 15579, 15602, 15628, 15655, 15685, 15698, 15712, 15736, 15758, 15770, 15783, 15797, 15814, 15827,
+    15844, 15864, 15877, 15898, 15909, 15927, 15948, 15961, 15973, 15983, 15996, 16019, 16036, 16056, 16072, 16090,
+    16109, 16124, 16139, 16157, 16165, 16175, 16184, 16193, 16202, 16212, 16220, 16228, 16238, 16249, 16258, 16269,
+    16276, 16283, 16290, 16302, 16318, 16332, 16348, 16357, 16370, 16388, 16403, 16419, 16435, 16446, 16457, 16475,
+    16486, 16495, 16504, 16513, 16521, 16530, 16539, 16548, 16557, 16565, 16573, 16582, 16590, 16598, 16607, 16616,
+    16625, 16634, 16644, 16654, 16664, 16674, 16684, 16694, 16704, 16714, 16724, 16734, 16744, 16754, 16765, 16775,
+    16781, 16788, 16795, 16807, 16818, 16831, 16845, 16854, 16864, 16872, 16892, 16901, 16909, 16919, 16929, 16938,
+    16950, 16961, 16974, 16984, 16994, 17003, 17011, 17019, 17027, 17036, 17045, 17054, 17062, 17079, 17088, 17096,
+    17102, 17110, 17118, 17129, 17142, 17157, 17167, 17177, 17184, 17191, 17207, 17224, 17233, 17241, 17249, 17257,
+    17265, 17275, 17282, 17297, 17314, 17331, 17350, 17365, 17381, 17394, 17432, 17467, 17501, 17540, 17574, 17608,
+    17639, 17664, 17690, 17717, 17748, 17780, 17811, 17844, 17872, 17902, 17924, 17950, 17977, 18008, 18040, 18071,
+    18104, 18132, 18162, 18176, 18192, 18214, 18243, 18270, 18300, 18328, 18357, 18380, 18403, 18430, 18449, 18478,
+    18505, 18535, 18563, 18592, 18615, 18638, 18665, 18690, 18712, 18734, 18763, 18795, 18821, 18853, 18877, 18901,
+    18923, 18942, 18963, 18987, 19024, 19043, 19069, 19096, 19125, 19148, 19175, 19204, 19220, 19236, 19251, 19271,
+    19294, 19314, 19337, 19358, 19372, 19392, 19412, 19426, 19451, 19474, 19494, 19514, 19539, 19577, 19600, 19622,
+    19649, 19680, 19710, 19737, 19761, 19792, 19822, 19849, 19863, 19891, 19919, 19943, 19964, 19987, 20015, 20056,
+    20084, 20125, 20151, 20177, 20200, 20223, 20251, 20282, 20313, 20338, 20369, 20400, 20420, 20443, 20465, 20486,
+    20503, 20522, 20540, 20562, 20581, 20600, 20622, 20643, 20652, 20663, 20674, 20683, 20694, 20707, 20718, 20727,
+    20741, 20751, 20761, 20767, 20775, 20785, 20796, 20807, 20817, 20824, 20832, 20841, 20849, 20856, 20864, 20871,
+    20879, 20887, 20896, 20908, 20916, 20924, 20935, 20943, 20952, 20960, 20970, 20982, 20994, 21011, 21021, 21033,
+    21042, 21051, 21059, 21068, 21077, 21086, 21095, 21104, 21114, 21126, 21135, 21143, 21154, 21162, 21170, 21178,
+    21188, 21197, 21208, 21218, 21230, 21241, 21250, 21261, 21277, 21290, 21303, 21312, 21321, 21328, 21338, 21347,
+    21358, 21366, 21375, 21384, 21393, 21404, 21413, 21421, 21434, 21455, 21474, 21498, 21519, 21536, 21548, 21561,
+    21577, 21593, 21610, 21629, 21643, 21660, 21676, 21692, 21709, 21725, 21736, 21747, 21757, 21768, 21779, 21792,
+    21803, 21814, 21825, 21836, 21847, 21858, 21869, 21880, 21892, 21902, 21914, 21924, 21935, 21946, 21959, 21969,
+    21985, 22000, 22016, 22039, 22054, 22076, 22098, 22122, 22136, 22157, 22170, 22190, 22200, 22210, 22222, 22232,
+    22243, 22254, 22265, 22276, 22289, 22300, 22310, 22322, 22340, 22357, 22377, 22405, 22420, 22437, 22465, 22477,
+    22494, 22506, 22525, 22542, 22553, 22565, 22584, 22607, 22639, 22657, 22668, 22695, 22711, 22723, 22757, 22792,
+    22805, 22821, 22832, 22853, 22872, 22889, 22910, 22932, 22954, 22976, 22996, 23015, 23033, 23052, 23077, 23103,
+    23110, 23136, 23159, 23182, 23214, 23238, 23262, 23287, 23313, 23329, 23350, 23380, 23397, 23419, 23438, 23455,
+    23478, 23489, 23502, 23515, 23529, 23548, 23566, 23582, 23596, 23612, 23632, 23646, 23672, 23705, 23744, 23765,
+    23788, 23796, 23805, 23814, 23822, 23830, 23838, 23847, 23855, 23865, 23877, 23886, 23895, 23903, 23912, 23921,
+    23930, 23942, 23951, 23960, 23971, 23984, 23992, 24000, 24008, 24018, 24027, 24038, 24048, 24060, 24071, 24080,
+    24091, 24100, 24111, 24120, 24129, 24139, 24149, 24158, 24166, 24184,
 };
 
 static char ndk_failure(const char *name) {

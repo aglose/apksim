@@ -64,7 +64,7 @@ public final class TestActivities {
     List<View> views = ReflectionHelpers.getField(android.view.WindowManagerGlobal.getInstance(), "mViews");
     List<Activity> out = new ArrayList<>();
     for (View v : new ArrayList<>(views)) {
-      Activity a = activityOf(v);
+      Activity a = v == null ? null : activityOf(v);  // null: the main thread removed a window during the copy
       if (a != null && !a.isFinishing() && !a.isDestroyed() && !out.contains(a)) out.add(a);
     }
     return out;
@@ -497,8 +497,9 @@ public final class TestActivities {
    * The activity's side of back and finish. Robolectric's onBackPressed only calls finish(), where Android 16 runs
    * Activity.onBackInvoked: ActivityClient.onBackPressed, which moves a launcher task's root to the background (see
    * below). And its finish() only marks the activity finishing; the system would then pause, stop and destroy it and
-   * resume the one below, which Host does in its own stack and is done here for a test run. (ActivityScenario's
-   * close finishes and destroys at once, so it finds it destroyed already.)
+   * resume the one below, which Host does in its own stack and is done here for a test run (finished).
+   * ActivityScenario's close calls finish() and then pauses, stops and destroys the activity itself, so that post
+   * finds it destroyed.
    */
   @Implements(Activity.class)
   public static class ShadowSimActivity extends org.robolectric.shadows.ShadowActivity {
@@ -510,6 +511,19 @@ public final class TestActivities {
         return;
       }
       org.robolectric.util.reflector.Reflector.reflector(ActivityReflector.class, realActivity).onBackPressed();
+    }
+
+    /**
+     * The focused view of the activity's window, as Activity has it. Robolectric's is a field only a test sets, so it was
+     * always null: React Native reloaded a dev build at a second "r" typed into a text field, as with no field focused.
+     */
+    @Implementation
+    @Override
+    protected View getCurrentFocus() {
+      View set = super.getCurrentFocus();
+      if (set != null) return set;
+      android.view.Window window = realActivity.getWindow();
+      return window != null ? window.getCurrentFocus() : null;
     }
 
     /** The app says its screen is complete, which ends the start of a Baseline Profile being recorded. */
@@ -537,7 +551,8 @@ public final class TestActivities {
      * runs inside another. The relaunch is a configuration change of this activity (Host.recreate), as the `recreate`
      * command: Robolectric's ActivityController.recreate() left the new window detached and threw an NPE in
      * windowFocusChanged waiting for its focus, which ended the app (issue 410: an in-app theme switch). Running
-     * instances only; test runs keep Robolectric's.
+     * instances only; test runs keep Robolectric's posted ActivityController.recreate, held while another lifecycle
+     * transition runs and dropped once the activity is destroyed.
      */
     private volatile boolean recreatePending;
 
@@ -545,7 +560,17 @@ public final class TestActivities {
     @Override
     protected void recreate() {
       if (testRun()) {
-        super.recreate();
+        ActivityController<?> c = controller(realActivity);
+        if (c == null) {
+          super.recreate();  // Robolectric's exception for an activity no controller manages
+          return;
+        }
+        // Robolectric's: a message that recreates the controller's activity. Not inside another lifecycle transition,
+        // and not once that activity is destroyed (ActivityThread drops a relaunch whose record is gone, where
+        // Robolectric threw "destroyed already").
+        post(() -> ActivityController.whenSettled(() -> {
+          if (!c.get().isDestroyed()) c.recreate();
+        }));
         return;
       }
       if (recreatePending) return;
@@ -565,18 +590,36 @@ public final class TestActivities {
       super.finishAffinity();
     }
 
-    /** Every activity is in the one task ({@link AppTasks}); -1 once it has finished and gone, as on a device (a recreated one's token lives on). */
+    /**
+     * The task it started in ({@link AppTasks}), also while it finishes; -1 once it has finished and gone, as on a device
+     * (a recreated one's record lives on).
+     */
     @Implementation
     @Override
     protected int getTaskId() {
-      return realActivity.isDestroyed() && realActivity.isFinishing() ? -1 : AppTasks.ID;
+      return realActivity.isDestroyed() && realActivity.isFinishing() ? -1 : AppTasks.of(realActivity);
+    }
+
+    /** Every activity record is attached to its controller before onCreate: it joins the task then, or starts a new one. */
+    @Override
+    @SuppressWarnings("rawtypes")
+    public <T extends Activity> void attachController(ActivityController controller) {
+      super.attachController(controller);
+      AppTasks.attached(realActivity, controller);
     }
 
     @Implementation
     @Override
     protected void finishAndRemoveTask() {
       Exits.finishing(realActivity, "finishAndRemoveTask");
+      Bundles.finishing(realActivity);
+      AppTasks.removed(List.of(realActivity));
       super.finishAndRemoveTask();
+      // Destroyed as finish() is (Robolectric's only marks it finishing); in a running instance Host's loop does it.
+      if (testRun()) {
+        Activity a = realActivity;
+        post(() -> finished(a));
+      }
     }
 
     /**
@@ -638,7 +681,18 @@ public final class TestActivities {
     Host.arrange(controllers(withWindows()), false, true);
   }
 
+  /**
+   * The system's side of finishing {@code a}: paused, stopped and destroyed, then what it covered comes back. Never
+   * inside another lifecycle transition (ActivityController.whenSettled): a main-thread park in onStop runs the main
+   * queue here, and ActivityScenario.close's own finish() posted this, which then ran between the controller's stop
+   * and its destroy, so the activity was destroyed before it was stopped and then once more. Once a controller (a
+   * scenario's close, moveToState(DESTROYED)) has destroyed it, nothing is left to do.
+   */
   static void finished(Activity a) {
+    ActivityController.whenSettled(() -> finishedNow(a));
+  }
+
+  private static void finishedNow(Activity a) {
     ActivityController<?> c = controller(a);
     if (c == null || a.isDestroyed()) return;
     // One that finished while stopped (below the top, or with its task in the background) uncovers nothing; one in
@@ -646,7 +700,7 @@ public final class TestActivities {
     boolean shown = !Host.isStopped(a);
     if (a.isResumed()) c.pause();
     if (!(boolean) ReflectionHelpers.getField(a, "mStopped")) c.stop();
-    c.destroy();
+    Host.destroyActivity(c);
     // The new top is resumed, and what a see-through chain from it shows is paused and visible again (stopped ones
     // with their windows shown, Host.arrange); nothing is stopped here.
     if (shown) Host.arrange(controllers(withWindows()), false, true);
@@ -814,13 +868,12 @@ public final class TestActivities {
       }
     }
     if (left.isEmpty()) return;  // nothing was torn down: the queue stays as the test left it, as before
-    android.view.WindowManager wm = (android.view.WindowManager)
-        RuntimeEnvironment.getApplication().getSystemService(Context.WINDOW_SERVICE);
-    List<View> roots = ReflectionHelpers.getField(android.view.WindowManagerGlobal.getInstance(), "mViews");
+    android.view.WindowManagerGlobal wm = android.view.WindowManagerGlobal.getInstance();
+    List<View> roots = ReflectionHelpers.getField(wm, "mViews");
     for (View root : new ArrayList<>(roots)) {
       try {
         Activity owner = activityOf(root);
-        if (owner != null && left.contains(owner)) wm.removeViewImmediate(root);
+        if (owner != null && left.contains(owner)) Host.removeActivityWindow(wm, root);
       } catch (Throwable e) {
         System.err.println("[apksim] removing a window left open by the test: " + e);
       }
@@ -947,6 +1000,22 @@ public final class TestActivities {
    */
   @Implements(className = "android.app.ContextImpl", isInAndroidSdk = false)
   public static class ShadowSimContextImpl extends org.robolectric.shadows.ShadowContextImpl {
+    /** Recorded as Robolectric does; a running instance then runs it (BackgroundWork), a test run does not. */
+    @Implementation
+    @Override
+    protected android.content.ComponentName startService(Intent service) {
+      android.content.ComponentName c = super.startService(service);
+      if (!testRun()) BackgroundWork.startService(service);
+      return c;
+    }
+
+    @Implementation
+    @Override
+    protected boolean stopService(Intent service) {
+      boolean recorded = super.stopService(service);
+      return testRun() ? recorded : BackgroundWork.stopService(service);
+    }
+
     @org.robolectric.annotation.RealObject private Context self;
 
     /** The package's loader, as on a device: for the app's own, a PathClassLoader (AppLoader). */
@@ -1143,12 +1212,12 @@ public final class TestActivities {
       boolean fromLauncher = in != null && Intent.ACTION_MAIN.equals(in.getAction()) && in.hasCategory(Intent.CATEGORY_LAUNCHER);
       Activity a = target;
       if (fromLauncher) {
-        post(() -> {
+        post(() -> ActivityController.whenSettled(() -> {
           ActivityController<?> c = controller(a);
-          if (c == null || a.isFinishing()) return;
+          if (c == null || a.isFinishing() || a.isDestroyed()) return;
           a.moveTaskToBack(true);
           Host.arrange(controllers(withWindows()), true);  // the task's activities stopped, their windows hidden
-        });
+        }));
       } else {
         try {
           callback.requestFinish();
@@ -1288,6 +1357,9 @@ public final class TestActivities {
       // a standby's warm-up, which has no APK.
       if (testRun() ? !RunnerApplication.probing : instance) {
         Timing.detail("device-identity");
+        if (Boolean.getBoolean("apksim.experimental.gmsLocation")) {
+          SimRunner.installExperimentalPilot("dev.apksim.FusedLocationPilot", app);
+        }
         try {
           InstallState.beforeApplicationOnCreate(app);
         } catch (Throwable crash) {
@@ -1409,7 +1481,8 @@ public final class TestActivities {
     // (BoundServices), anything else as Robolectric does.
     @Override
     protected boolean bindService(Intent intent, android.content.ServiceConnection connection, int flags) {
-      if (bindHere(intent, flags, null, connection)) return true;
+      int here = bindHere(intent, flags, null, connection);
+      if (here != ExternalBinders.NOT_HANDLED) return here == ExternalBinders.BOUND;
       if (!setUpByTest(intent) && !resolves(intent, connection)) return false;
       refused.remove(connection);
       return super.bindService(intent, connection, flags);
@@ -1417,7 +1490,8 @@ public final class TestActivities {
 
     @Override
     protected boolean bindService(Intent intent, int flags, java.util.concurrent.Executor executor, android.content.ServiceConnection connection) {
-      if (bindHere(intent, flags, executor, connection)) return true;
+      int here = bindHere(intent, flags, executor, connection);
+      if (here != ExternalBinders.NOT_HANDLED) return here == ExternalBinders.BOUND;
       if (!setUpByTest(intent) && !resolves(intent, connection)) return false;
       refused.remove(connection);
       return super.bindService(intent, flags, executor, connection);
@@ -1430,7 +1504,8 @@ public final class TestActivities {
       boolean wasRefused = refused.remove(connection);
       // (Both: one connection may be bound to a service here and to another app's.)
       boolean remote = RemoteServices.unbind(connection);
-      if (!BoundServices.of(RuntimeEnvironment.getApplication()).unbind(connection) && !remote) {
+      boolean external = ExternalBinders.unbind(connection);
+      if (!BoundServices.of(RuntimeEnvironment.getApplication()).unbind(connection) && !remote && !external) {
         List<android.content.ServiceConnection> robolectric = ReflectionHelpers.getField(this, "boundServiceConnections");
         if (wasRefused && !robolectric.contains(connection)) return;  // its binds returned false: nothing to call back
         super.unbindService(connection);
@@ -1452,17 +1527,24 @@ public final class TestActivities {
           || getUnbindableActions().contains(intent.getAction()) || unbindable.contains(intent.getComponent());
     }
 
-    private boolean bindHere(Intent intent, int flags, java.util.concurrent.Executor executor, android.content.ServiceConnection connection) {
+    private int bindHere(Intent intent, int flags, java.util.concurrent.Executor executor, android.content.ServiceConnection connection) {
       // What a test set up through ShadowApplication stays Robolectric's.
-      if (setUpByTest(intent)) return false;
+      if (setUpByTest(intent)) return ExternalBinders.NOT_HANDLED;
       if (!BoundServices.of(RuntimeEnvironment.getApplication()).bind(intent, flags, executor, connection)
-          && !RemoteServices.bind(intent, flags, executor, connection)) return false;  // (another app's, under `apksim os`)
+          && !RemoteServices.bind(intent, flags, executor, connection)) {
+        int ext = ExternalBinders.bind(intent, executor, connection);
+        if (ext == ExternalBinders.REFUSED) {
+          refused.add(connection);
+          return ExternalBinders.REFUSED;
+        }
+        if (ext == ExternalBinders.NOT_HANDLED) return ExternalBinders.NOT_HANDLED;
+      }
       refused.remove(connection);
       List<android.content.ServiceConnection> bound = ReflectionHelpers.getField(this, "boundServiceConnections");
       List<android.content.ServiceConnection> unbound = ReflectionHelpers.getField(this, "unboundServiceConnections");
       bound.add(connection);
       unbound.remove(connection);
-      return true;
+      return ExternalBinders.BOUND;
     }
 
     @Implementation
@@ -1479,9 +1561,11 @@ public final class TestActivities {
       }
       Instrumentation.ActivityResult r = super.execStartActivity(who, contextThread, token, target, intent, requestCode, options);
       Restarts.started(intent);  // running instances: a start just before an exit is the app restarting (issue 658)
+      AppTasks.requested(intent, who);
       if (testRun() && requestCode < 0) {
         Intent copy = new Intent(intent);
-        post(() -> deliverToRunning(copy));
+        AppTasks.requested(copy, who);
+        post(() -> ActivityController.whenSettled(() -> deliverToRunning(copy)));  // not inside a pause or stop
       }
       return r;
     }
@@ -1493,6 +1577,7 @@ public final class TestActivities {
         String target, Intent intent, int requestCode, Bundle options) {
       Instrumentation.ActivityResult r = super.execStartActivity(who, contextThread, token, target, intent, requestCode, options);
       Restarts.started(intent);
+      AppTasks.requested(intent, who);
       return r;
     }
 
@@ -1515,7 +1600,7 @@ public final class TestActivities {
       if (below != null && top.isResumed()) below.pause();
       Intent start = new Intent(intent);
       if (start.getComponent() == null) start.setComponent(new android.content.ComponentName(info.packageName, info.name));
-      org.robolectric.Robolectric.buildActivity(cls, start).setup();
+      AppTasks.start(intent, () -> org.robolectric.Robolectric.buildActivity(cls, start)).setup();
       // Those below are stopped and hidden, as ActivityThread hides a stopped activity's window (UiAutomator found the
       // views of every activity below, and screenshots and failure bundles drew them under the top one), unless the
       // new one is see-through (a dialog-themed activity): then they stay visible, paused.
@@ -1543,7 +1628,7 @@ public final class TestActivities {
       try {
         if (old.isResumed()) c.pause();
         if (!(boolean) ReflectionHelpers.getField(old, "mStopped")) c.stop();
-        c.destroy();
+        Host.destroyActivity(c);
       } catch (RuntimeException e) {
         System.err.println("[apksim] clearing " + old.getClass().getName() + ": " + e);
       }

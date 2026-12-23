@@ -23,6 +23,8 @@ keytool are here, `dataFrom`: a saved session of the test APK signed with a key 
 (one asset more, same key) started on a copy of it, and refused when altered after signing, when signed by another
 key, or on the debug-signed saved session.
 
+And a detached session taken back by a later tab (`--only attach`): attach_checks.
+
 Everything runs in a state folder of its own (`APKSIM_HOME`, removed at the end), so the Mac's own agent, trusted
 sites and builds are not touched; its instances therefore start without the class cache or startup cache.
 """
@@ -54,7 +56,8 @@ check, WS = sc.check, sc.WS
 
 A, B = "https://beam-check-a.example", "https://beam-check-b.example"
 STATE = tempfile.mkdtemp(prefix="beam-check-")
-ENV = dict(os.environ, APKSIM_HOME=STATE)
+# A detached session's window opens behind the others (Session.SHOW_WINDOW): somebody may be using this Mac meanwhile.
+ENV = dict(os.environ, APKSIM_HOME=STATE, APKSIM_BEAM_WINDOW="background")
 PKG = "dev.apksim.composeapp"
 # The test app's slot screen (--activity SlotStateActivity) on the phone: its "Write" button on a fresh screen, used
 # only when the screen cannot be read (write_point). The button moves whenever the screen gains a line or one wraps
@@ -1239,7 +1242,7 @@ def forward_checks(apksim, apk, sha, size):
         got = ""
         for _ in range(30):
             got = instance(pid, "nodes")
-            if "get okhttp: 201" in got or "get okhttp: " in got and "idle" not in got.split("get okhttp: ")[1][:6]:
+            if "get okhttp: 201" in got or "get okhttp: " in got and not got.split("get okhttp: ")[1].startswith(("idle", "fetching")):
                 break
             time.sleep(1)
         check("get okhttp: 201" in got, f"forward: the app got the backend's 201 ({got.split('get okhttp:')[1][:60] if 'get okhttp:' in got else got[:120]!r})")
@@ -1741,13 +1744,215 @@ def rejoin_checks(apksim, apk, sha, size):
         subprocess.run([apksim, "--stop-standbys"], capture_output=True, env=env, timeout=60)
 
 
+def attach_checks(apksim, apk, sha, size):
+    """A detached session taken back by a later tab of its site: `GET /beam/detached`, a start with `"attach": ID`, and
+    `/ws?attach=ID`. The same process with its state, its window hidden once the tab has shown a frame and not before,
+    the session the tab's again (a closed tab ends it, an armed hold works), and refused to another site, without a
+    grant, and while a tab has it. A tab that never shows a frame leaves the app in its window. The new tab gets the
+    codec it asks for, the network exchanges from before it came, and an app that restarted itself with no tab there.
+    A state folder and an agent of its own; the windows open behind the others."""
+    state = tempfile.mkdtemp(prefix="beam-check-attach-")
+    env = dict(os.environ, APKSIM_HOME=state, APKSIM_BEAM_CONSENT="allow", APKSIM_BEAM_WINDOW="background")
+    gp, origin, other = free_port(), "http://attach.beam-check.test", "http://other.beam-check.test"
+    base = f"http://127.0.0.1:{gp}"
+    with open(apk, "rb") as f:
+        body = f.read()
+    start = {"sha256": sha, "name": "beam-check.apk", "size": size, "options": [], "label": "env=attach"}
+    subprocess.run([apksim, "beam", "config", "inspect-network", "on"], capture_output=True, env=env, timeout=60)
+    logpath = os.path.join(state, "agent.log")
+    g = subprocess.Popen([apksim, "beam", "--port", str(gp), "--rejoin-grace", "5"], stdout=subprocess.DEVNULL, stderr=open(logpath, "w"), env=env)
+
+    def instance(pid, cmd):
+        """One command to an instance of this state folder (its scratch folder names its control port)."""
+        try:
+            with open(os.path.join(state, "tmp", str(pid), "control.port")) as f:
+                port = int(f.read().strip())
+            with socket.create_connection(("127.0.0.1", port), timeout=30) as c:
+                c.sendall((cmd + "\n").encode())
+                return c.makefile("r").readline().strip()
+        except (OSError, ValueError) as e:
+            return f"error: {e}"
+
+    def window(pid):
+        return instance(pid, "window").split(",")[0]
+
+    def detached(o=origin):
+        return json.loads(req(gp, "GET", "/beam/detached", o)[2])
+
+    def said(s, prefix, seconds=10):
+        s.pump(seconds, until=lambda: any(t.startswith(prefix) for t in s.texts))
+        return next((t for t in reversed(s.texts) if t.startswith(prefix)), "")
+
+    def detach(s):
+        s.texts.clear()
+        s.ws.send("detach")
+        return said(s, 'd {"detached":"')
+
+    def ask(sid, o=origin):
+        st, _, b = req(gp, "POST", "/beam/start", o, {"attach": sid, "protocol": 1})
+        return st, json.loads(b) if st == 200 else b.decode()
+
+    def socket_for(sid, token, extra="", o=origin, acking=True):
+        w = WS(base, f"/ws?attach={sid}&token={token}{extra}", {"Origin": o})
+        s = sc.Session.__new__(sc.Session)
+        s.ws, s.frames, s.stills, s.codec, s.acking, s.offset, s.best_rtt = w, [], [], "jpeg", acking, 0.0, float("inf")
+        s.texts, s.stats, s.ack_delay, s.acks = [], {}, 0, []
+        return s
+
+    def attach(sid, extra="", acking=True):
+        st, grant = ask(sid)
+        return socket_for(sid, grant["token"] if st == 200 else "", extra, acking=acking)
+
+    try:
+        check(wait_up(gp, "/beam/hello"), "attach: an agent")
+        check(json.loads(req(gp, "GET", "/beam/hello", origin)[2]).get("attach") is True, "attach: /beam/hello offers it")
+        grant, _ = begin(gp, origin, start, body)
+        s = open_session(gp, grant, origin)
+        pid, sid = s.stats.get("pid", 0), session_info(s).get("id", "")
+        check(pid > 0 and window(pid) == "hidden", f"attach: a session runs, its window hidden ({pid}, {window(pid)!r})")
+        st, why = ask(sid)
+        check(st == 409, f"attach: a session in its tab is not one to take ({st} {why!r})")
+        # Something to find again: the network exchange of a screen opened now, and that screen itself.
+        instance(pid, "open apksim://network?url=http://app.example.test/hello")
+        s.pump(2)
+        instance(pid, "tap-text Get")
+        check("n e " in said(s, "n e ", 20), "attach: the first tab sees the app's request")
+        s.ws.send("maxfps 1")  # a hidden tab's: not the window's pace
+        check(detach(s) != "", "attach: detached")
+        check(until(lambda: instance(pid, "maxfps") == "maxfps 120", 5), f"attach: the window has its own pace, not the hidden tab's ({instance(pid, 'maxfps')})")
+        s.ws.send("maxfps 1")
+        s.pump(1)
+        check(instance(pid, "maxfps") == "maxfps 120", "attach: nor what that tab asks for later")
+        check(detached() == [], "attach: not listed while its tab is there")
+        st, why = ask(sid)
+        check(st == 409 and "another tab" in str(why), f"attach: nor taken from that tab ({st} {why!r})")
+        s.ws.s.close()
+        check(until(lambda: len(detached()) == 1, 10), "attach: listed once its tab has gone")
+        d = (detached() or [{}])[0]
+        check(d.get("id") == sid and d.get("sha256") == sha and d.get("label") == "env=attach" and d.get("app"), f"attach: with its id, build and label ({d})")
+        check(detached(other) == [], "attach: not to another site")
+        check(window(pid) == "visible", f"attach: the app is in its window ({window(pid)!r})")
+
+        st, why = ask(sid, other)
+        check(st == 404, f"attach: another site cannot take it ({st})")
+        check(ask("0" * 12)[0] == 404 and ask("../x")[0] == 400, "attach: an unknown id, and what is no id, are refused")
+        # A site trusted no longer is asked about again (the dialog's stand-in says yes), and one refused for good sees nothing.
+        subprocess.run([apksim, "beam", "trust", "revoke", origin], capture_output=True, env=env, timeout=60)
+        st, _ = ask(sid)
+        with open(logpath) as f:
+            log = f.read()
+        check(st == 200 and f"{origin} asked to take back beam-check.apk" in log, f"attach: the owner is asked for a site not trusted ({st})")
+        check(json.loads(req(gp, "GET", "/beam/hello", origin)[2]).get("trusted") is False, "attach: and a yes to that does not let the site run apps")
+        subprocess.run([apksim, "beam", "trust", "deny", origin], capture_output=True, env=env, timeout=60)
+        st, _ = ask(sid)
+        check(st == 403 and detached() == [], f"attach: a site the owner refuses gets neither a grant nor the list ({st})")
+        subprocess.run([apksim, "beam", "trust", "allow", origin], capture_output=True, env=env, timeout=60)
+        st, grant = ask(sid)
+        check(st == 200 and grant.get("attach") == sid and "token" in grant, f"attach: its own site gets a grant ({st})")
+        for who, tok, o in (("no grant", "0" * 48, origin), ("another site's page", grant["token"], other)):
+            w = socket_for(sid, tok, o=o)
+            check(w.ws.status == 403, f"attach: {who} is refused ({w.ws.status})")
+
+        # A tab that comes and shows nothing: the window keeps the app, though the frames are acknowledged (a page does that
+        # for one it could not decode, too).
+        t = attach(sid)
+        t.pump(20, until=lambda: len(t.frames) > 0)
+        t.pump(1)
+        check(t.ws.status == 101 and len(t.frames) > 0 and window(pid) == "visible", f"attach: the window stays until the tab says it shows the app ({t.ws.status}, {window(pid)!r})")
+        t.ws.s.close()
+        check(until(lambda: len(detached()) == 1, 10) and alive(pid) and window(pid) == "visible", "attach: a tab that left before that changes nothing")
+
+        t0 = time.time()
+        t = attach(sid, "&codec=h264")
+        t.pump(20, until=lambda: len(t.frames) > 0)
+        took = 1000 * (time.time() - t0)
+        i = session_info(t)
+        check(len(t.frames) > 0 and i.get("id") == sid and i.get("rejoined") is True and i.get("attached") is True,
+              f"attach: frames in the new tab after {took:.0f} ms, the same session ({i.get('id')})")
+        check(t.codec == "h264" and t.frames and t.frames[0][7], f"attach: in the codec it asked for, from a keyframe ({t.codec})")
+        t.ws.send("attach")
+        check('"detached":null' in said(t, 'd {"detached"'), "attach: told that the session is the tab's again")
+        check(until(lambda: window(pid) == "hidden", 5), f"attach: the window has gone ({window(pid)!r})")
+        check("app.example.test" in said(t, "n e "), "attach: the exchange from before it came is told")
+        t.ws.send("stats")
+        t.pump(5, until=lambda: t.stats.get("pid", 0) > 0)
+        nodes = instance(pid, "nodes")
+        check(t.stats.get("pid") == pid and "get okhttp" in nodes, f"attach: the same process, on the screen it was on ({t.stats.get('pid')} was {pid})")
+        check(any(x == "k on" for x in t.texts) and any(x.startswith("f ") for x in t.texts), "attach: it hears that the data is kept, and its key")
+        st, why = ask(sid)
+        check(detached() == [] and st == 409, f"attach: and nobody else can take it now ({st})")
+        h = (sc.arm_hold(t) or {}).get("hold")
+        check(bool(h), "attach: a hold is armed again")
+        t.ws.send("hold off")
+
+        # Out and back in the same tab, then a restart of the app's own while no tab is there.
+        check(detach(t) != "" and window(pid) == "visible", "attach: detached a second time")
+        t.texts.clear()
+        t.ws.send("attach")
+        check('"detached":null' in said(t, 'd {"detached"') and until(lambda: window(pid) == "hidden", 5), "attach: `attach` from the tab that is still there takes it back")
+        check(detach(t) != "", "attach: and detached once more")
+        instance(pid, "window hide")  # as its close button does while a tab watches
+        t.ws.s.close()
+        until(lambda: len(detached()) == 1, 10)
+        check(until(lambda: window(pid) == "visible", 5), f"attach: a window closed while the tab watched is shown again when it leaves ({window(pid)!r})")
+        instance(pid, "open apksim://exit?kind=restart")
+        check(until(lambda: not alive(pid), 20), "attach: the app restarts its own process with no tab there")
+        t = attach(sid)  # while it comes back, or after
+        t.pump(60, until=lambda: len(t.frames) > 0)
+        t.ws.send("stats")
+        t.pump(10, until=lambda: t.stats.get("pid", 0) not in (0, pid))
+        pid2 = t.stats.get("pid", 0)
+        check(len(t.frames) > 0 and pid2 not in (0, pid), f"attach: a tab shows the app launched again ({pid2} was {pid})")
+        t.ws.send("attach")
+        t.pump(3)  # past the restart's own `window front`, which must not come after the tab's `attach` hid it
+        check(window(pid2) == "hidden", f"attach: its window hidden too, and it stays so ({window(pid2)!r})")
+        sc.close_ws(t)
+        check(until(lambda: not alive(pid2), 30), "attach: closing the tab ends the session, as before it was detached")
+        saved = json.loads(req(gp, "GET", "/beam/saved", origin)[2])
+        until(lambda: len(json.loads(req(gp, "GET", "/beam/saved", origin)[2])) == 1, 10)
+        saved = json.loads(req(gp, "GET", "/beam/saved", origin)[2])
+        check(len(saved) == 1, f"attach: and its data is kept ({len(saved)})")
+
+        # An app that crashes in a tab that took it back: that tab is told, as the first one would be.
+        grant, _ = begin(gp, origin, start, body)
+        s = open_session(gp, grant, origin)
+        pid, sid = s.stats.get("pid", 0), session_info(s).get("id", "")
+        detach(s)
+        s.ws.s.close()
+        until(lambda: len(detached()) == 1, 10)
+        t = attach(sid)
+        t.pump(20, until=lambda: len(t.frames) > 0)
+        t.ws.send("attach")
+        said(t, 'd {"detached"')
+        # A tab that leaves in the middle of a restart: the session is listed at once, and taken back once the app is there.
+        detach(t)
+        instance(pid, "open apksim://exit?kind=restart")
+        said(t, 'd {"restart"', 20)
+        t.ws.s.close()
+        check(until(lambda: len(detached()) == 1, 1.5), "attach: listed though its app is restarting")
+        t = attach(sid)
+        t.pump(40, until=lambda: len(t.frames) > 0)
+        t.ws.send("attach")
+        t.ws.send("stats")
+        t.pump(10, until=lambda: t.stats.get("pid", 0) not in (0, pid))
+        check(len(t.frames) > 0 and t.stats.get("pid", 0) not in (0, pid), f"attach: and taken back once it runs again ({t.stats.get('pid')} was {pid})")
+        pid = t.stats.get("pid", 0)
+        instance(pid, "open apksim://crash?kind=post")
+        check("crash" in said(t, "e ", 20) and said(t, "x ") != "", f"attach: a crash reaches the tab ({[x[:80] for x in t.texts if x[:2] in ('e ', 'x ')]})")
+    finally:
+        stop(g)
+        if sc.FAILED:
+            print(open(logpath).read()[-3000:])
+        subprocess.run([apksim, "--stop-standbys"], capture_output=True, env=env, timeout=60)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("apk")
     ap.add_argument("--apksim", default=os.path.join(os.path.dirname(HERE), "apksim"))
     ap.add_argument("--server-port", type=int, default=47480)
     ap.add_argument("--agent-port", type=int, default=47481)
-    ap.add_argument("--only", choices=["adb", "forward", "loopback", "allow", "crash", "rejoin", "env"], help="run only this part")
+    ap.add_argument("--only", choices=["adb", "forward", "loopback", "allow", "crash", "rejoin", "attach", "env"], help="run only this part")
     a = ap.parse_args()
     sp, gp, apksim = a.server_port, a.agent_port, a.apksim
     if a.only == "allow":
@@ -1799,6 +2004,13 @@ def main():
             sys.exit(1)
         print("beam check passed (rejoin)")
         return
+    if a.only == "attach":
+        attach_checks(apksim, a.apk, sha, size)
+        if sc.FAILED:
+            print(f"{len(sc.FAILED)} check(s) failed")
+            sys.exit(1)
+        print("beam check passed (attach)")
+        return
     if a.only == "adb":
         adb_checks(apksim, a.apk, sha, size)
         if sc.FAILED:
@@ -1820,6 +2032,7 @@ def main():
     loopback_checks(apksim, a.apk)
     env_checks(apksim, a.apk)
     forward_checks(apksim, a.apk, sha, size)
+    attach_checks(apksim, a.apk, sha, size)
     r = beam(apksim, "status")
     check(r.returncode == 0 and "agent: not running" in r.stdout, f"status: no agent yet ({r.stdout.splitlines()[:1]})")
     server = subprocess.Popen([apksim, "serve", "--port", str(sp), "--allow-beam", "--beam-port", str(gp), "--apps", a.apk],

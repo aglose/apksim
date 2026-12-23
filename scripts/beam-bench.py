@@ -116,7 +116,7 @@ def scratch_state(apksim):
         if os.path.exists(p):
             dst = os.path.join(state, name)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
-            if sh("cp", "-Rc", p, dst).returncode:
+            if sh("/bin/cp", "-Rc", p, dst).returncode:
                 subprocess.run(["cp", "-R", p, dst], check=True)
     return state
 

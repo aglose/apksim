@@ -862,6 +862,7 @@ final class FrameStream {
     /** Video only: this subscriber asked for still frames (`still`); one that did not never gets one. */
     final boolean still;
     private final ArrayDeque<Frame> queue = new ArrayDeque<>();  // guarded by this
+    private Frame waitingStill;  // a still frame, sent once the queue is empty; guarded by this
     private boolean waitKey = true;  // video: dropping frames until a keyframe; guarded by this
     private boolean closed;  // guarded by this
     /** This viewer's `pace` request in ns (0: none). Guarded by LOCK. */
@@ -900,19 +901,21 @@ final class FrameStream {
 
     /**
      * A still frame (flag 2), unless an H.264 frame was offered since its pixels were encoded (seq: then it would draw
-     * over newer content) or this subscriber is behind (frames still queued, or waiting for a keyframe): it is never
-     * queued behind video, and dropping it costs nothing (the H.264 frame before it shows the same screen). It neither
-     * starts nor ends a wait for a keyframe. Checked under this subscriber's lock, against the count the encoder raises
-     * before it offers a frame: a video frame offered after the check is queued behind the still, and drawn over it.
+     * over newer content) or this subscriber waits for a keyframe (the screen settles again after it, with a still of its
+     * own). It is never queued with video, only sent once that has gone ({@link #run}): the last refinement is offered
+     * just before, and a still whose encoding is reused comes a millisecond or two later, before a busy machine has woken
+     * the sender. Dropped then, no other followed, and the screen stayed at its H.264 version. It neither starts nor ends a
+     * wait for a keyframe. Checked under this subscriber's lock, against the count the encoder raises before it offers a
+     * frame: a video frame offered after the check takes an unsent still's place ({@link #offer}), or is drawn over it.
      */
-    synchronized boolean offerStill(Frame f, long seq) {
-      if (closed || waitKey || !queue.isEmpty() || seq != videoSeq) return false;
-      queue.add(f);
+    synchronized void offerStill(Frame f, long seq) {
+      if (closed || waitKey || seq != videoSeq) return;
+      waitingStill = f;
       notifyAll();
-      return true;
     }
 
     synchronized void offer(Frame f) {
+      waitingStill = null;  // older pixels than this frame's
       if (!video()) {
         queue.clear();  // the newest only
       } else if (f.key) {
@@ -936,9 +939,13 @@ final class FrameStream {
       while (true) {
         Frame f;
         synchronized (this) {
-          while (queue.isEmpty() && !closed) wait();
+          while (queue.isEmpty() && waitingStill == null && !closed) wait();
           if (closed) return;
           f = queue.poll();
+          if (f == null) {
+            f = waitingStill;
+            waitingStill = null;
+          }
         }
         try {
           out.writeInt(4 + 4 + 8 + 4 + f.data.length);

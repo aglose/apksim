@@ -252,7 +252,12 @@ public class LinkCheck {
     boolean ok;
     if ((acc & Opcodes.ACC_PUBLIC) != 0) ok = true;
     else if ((acc & Opcodes.ACC_PRIVATE) != 0) ok = cur.name.equals(r.owner.name);
-    else if ((acc & Opcodes.ACC_PROTECTED) != 0) ok = pkg(cur.name).equals(pkg(r.owner.name)) || subclassOf(cur, r.owner.name);
+    else if ((acc & Opcodes.ACC_PROTECTED) != 0) {
+      // HotSpot asks more than the JVMS's text for resolution (Reflection::verify_member_access): from another package, the
+      // class an instance call names must also be the caller's own, a superclass of it or a subclass.
+      ok = pkg(cur.name).equals(pkg(r.owner.name))
+          || subclassOf(cur, r.owner.name) && (isStatic || cur.name.equals(owner) || subclassOf(cur, owner) || subclassOf(o, cur.name));
+    }
     else ok = pkg(cur.name).equals(pkg(r.owner.name));
     if (!ok) add("illegal-access", cur.name, method, insn, "method of " + r.owner.name + " is not accessible from " + cur.name);
   }
@@ -312,7 +317,7 @@ public class LinkCheck {
       int[] at = where.get(cls);
       if (at == null) return null;
       DexFile d = dexes.get(at[0]);
-      return new Hierarchy.Shape(d.superclassOf(at[1]), d.interfacesOf(at[1]), d.declaresMethod(at[1], name, desc));
+      return new Hierarchy.Shape(d.superclassOf(at[1]), d.interfacesOf(at[1]), d.methodAccess(at[1], name, desc));
     };
     // Self-test switch: -Dlinkcheck.hierarchy=single (each class sees only its own DEX file: before issue 522) or none
     // (no super-call retargeting: before issues 275 and 299). The check must then fail on the committed fixtures.

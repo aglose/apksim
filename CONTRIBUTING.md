@@ -186,7 +186,7 @@ new worktree, follow the separate runtime and cache instructions in AGENTS.md.
 | Startup, memory or frame pacing | Follow the [measurement rules](docs/internals/launch.md) and [startup gate](docs/startup-gate.md). Include interleaved comparisons, machine load and what you measured. |
 
 These checks combine when a change spans areas. Run `git diff --check` and `git diff --cached --check`.
-Add a new image check to the appropriate `scripts/ci-smoke.sh` leg. Document behavior and limits in
+Add a new image check to the part of `scripts/ci-smoke.sh` or `scripts/ci-tests.sh` whose leg has room (`scripts/ci-leg.sh`). Document behavior and limits in
 the user guide and matching internal notes. Keep AGENTS.md short.
 
 ### Adding a corpus app from a fork

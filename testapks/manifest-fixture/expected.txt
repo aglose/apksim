@@ -11,6 +11,9 @@
 #   alias       the intent and getComponentName() name the alias; ActivityInfo.targetActivity the class
 #               (activity-alias-element)
 #   launchers   PackageManager orders by priority: the launcher is the alias (0), not the activity declared first (-1)
+#   property    PackageManager.Property's types and ParsingPackageUtils.parseMetaData: a resource's ID, else the value as
+#               compiled; PackageProperty: a component's and its application's do not answer for each other, and an
+#               alias's are its own, among the activities'
 # Known differences, which the fixture does not look at: apksim runs the activities, services and receivers of other
 # processes in the app's one process, and a call to another process's provider finds none
 # (website/pages/limitations.md "One process per app").
@@ -48,5 +51,20 @@ launchers=.Alias 0; .LowLauncher -1;
 factory=application 1, provider 1, activity 1
 receiver=injected
 service=injected
+property=.where application of dev.apksim.manifestfixture null
+property boolean=true true
+property integer=true 42
+property float=true 1.5
+property reference=true true
+property resource=true true
+property of Main=activity of .Main
+property of Alias=alias of .Alias
+property of MainService=service of .MainService
+property of LowLauncher=NameNotFoundException
+property missing=NameNotFoundException
+activity properties=[activity, alias]
+service properties=1
+receiver properties=0
+application properties=1
 recreated=injected, made by the factory 2 times
 done=true

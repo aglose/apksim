@@ -42,7 +42,7 @@ first request. Only tools are offered.
 | `tap` | By `ref` (`e3`), by `text` (exact, else substring; several matches answer with their refs), by `selector` (below; it must name one node), or `x`,`y`. |
 | `type`, `key`, `swipe`, `back`, `open_url` | `type` may tap a `ref`/`tap_text`/`selector` first. `swipe` by `direction` or coordinates (sent as `drag`: it scrolls the distance, no fling). |
 | `steps` | Run up to 50 actions on one instance in order. Return the trace through the first failure. |
-| `device` | `appearance`, `locale`, `fontscale`, `rotate`, `network`, `permission`, plus `timezone`, `animscale`, `bluetooth`, `device`, `lock`, `unlock`, `home`, `resume`, `recreate`. Values are matched against a pattern per setting. |
+| `device` | `appearance`, `locale`, `fontscale`, `rotate`, `network`, `permission`, plus `timezone`, `animscale`, `bluetooth`, `device`, `lock`, `unlock`, `home`, `resume`, `recreate`, `process-death`. Values are matched against a pattern per setting. |
 | `nodes` | The screen, filtered by `text`; `bounds` adds coordinates. With `selector`: its matches, a line each: ref (or `@l,t,r,b` for a node `nodes` folds away), label, `#tag`, role, actions. |
 | `inspect` | The UI hierarchy for layout questions, views and Compose layout nodes together (docs/ui-inspection.md). `action` `tree` (default): an outline, a line a node (`id`, composable or class, `#resource-id` or test tag, text, bounds, state, `(File.kt:line)` or the layout XML, recompositions), at most `max_lines` (150), narrowed by `under` (an id), `depth`, `text`; `node`: everything about one `id` as JSON; `at`: the node at `x`,`y` and its path; `names` `on`/`off`: composables' names and call sites (on composes the screen again); `recompositions` `on`/`off`/`reset`. |
 | `screenshot` | An image, long side 640 px unless `max_size` says otherwise (0: full size). Only when called. |
@@ -51,6 +51,27 @@ first request. Only tools are offered.
 | `cursor` | Show scripted touches in a Mac window. Set `value` to `on` or `off`, or omit for status. |
 | `claim` | Reserve writes for this MCP instance. Choose `action` from `acquire` (default), `status`, `release` or `force`. |
 | `record` | `start`/`stop`/`status` of the flight recorder; `save` writes a `.apkrec` into `--out` (`docs/flight-recorder.md`; the replay lane plays it). |
+
+### Testing process death
+
+Type a draft, call `device` with `{"setting":"process-death"}`, then call `nodes` to check the draft.
+The tool backgrounds the app, saves the activity stack, replaces the JVM and brings the task back
+in the same MCP instance. To spend time in the background first, call `device` with
+`{"setting":"home"}` before `process-death`. The tool returns with the app in the foreground.
+
+The new Application sees the same app data, even with `fresh` enabled. Activities get their original
+intents and saved instance state. A draft kept in `rememberSaveable` or a persisted file can come
+back. One kept only in a ViewModel, singleton or `remember` is lost. Use `recreate` to test a
+configuration change that keeps ViewModels.
+
+This triggers death on demand. It does not model Android's memory pressure or choice of victim.
+apksim rebuilds the whole stack eagerly. Changes made through `device` such as rotation, locale,
+appearance and network conditions can reset to launch defaults. The restore skips launch
+broadcasts and file seeds. `--no-relaunch-on-exit` applies to exits initiated by the app.
+An explicit `process-death` still restores the task.
+
+Save any recording first. Unsaved recording history, events and write leases end with the old
+process. If you launched with `record: true`, the new JVM starts a fresh recording.
 
 ### Sharing an instance
 
@@ -204,8 +225,7 @@ whose selector matches several nodes taps none: the error lists each match, so a
 
 `scripts/mcp-check.py` (Mac; `APKSIM_STANDBY=0` while others share the machine) speaks both protocol eras to the server
 and runs the journey: tap the FAB and read the count from the change, rename a trip, dark appearance, screenshot, save a
-recording and check it is a zip, plus the refusals. The server is not run in the Linux image from `ci-smoke.sh` (it
-launches the Mac launcher; a Linux run would need the image to carry the script).
+recording and check it is a zip, plus the refusals. The Linux image ships the server from 0.103.0 on. The check passed inside the arm64 image, run by hand; `ci-smoke.sh` does not run it.
 
 Measured on the test app (2026-11-10, Mac, headless):
 

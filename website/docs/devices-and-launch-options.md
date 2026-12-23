@@ -55,9 +55,15 @@ same names, with each phone's punch-hole camera reported to the app as its displ
 
 - **What the app sees:** `isScreenRound`, watch UI mode and `android.hardware.type.watch`.
 - **Input:** the wheel is the crown (rotary input; `rotary N`), and `key STEM_1`, `STEM_2` and `STEM_PRIMARY` are
-    the buttons.
-- **Ambient mode:** `ambient on|off` enters it through a stand-in `com.google.android.wearable` library.
-- **Shape:** `serve` streams the frame with the corners cleared; the Mac window shows a square.
+    the buttons. Positive `rotary N` scrolls down, negative scrolls up. Apps can query the crown through
+    `InputDevice` and read its `AXIS_SCROLL` range. Use `rotary 1 4 30` for four turns at least 30 ms apart
+    (default interval 20 ms).
+- **Ambient mode:** `ambient on|off` (`ambient on burnin lowbit` for a display that asks for burn-in protection or low-bit drawing) enters it through a stand-in `com.google.android.wearable` library and Wear Compose's `rememberAmbientModeManager()`.
+- **Health Services:** `MeasureClient` works, and measures the heart rate that `sensor heart-rate 72` sets
+    (`off`: no reading). `ExerciseClient` and `PassiveMonitoringClient` are not there yet.
+- **Shape:** On round watches, `shot watch.png` and first-frame `--shot watch.png` save a PNG with transparent
+    corners, using the same circle as `serve`. Use `shot --raw watch.png` to keep the full rectangular frame
+    for existing screenshot baselines. The Mac window stays square.
 
 Density is 2 (xhdpi) unless given (the named phones and folds have their own). You can also switch devices while the app runs, from the Device menu or with the
 `device` command.
@@ -79,9 +85,14 @@ Read each finding as a prediction for the path that uses that feature.
 - **Partial** covers simulated hardware and limits such as network traffic the recorder cannot see. Camera,
   BLE and biometrics findings include the relevant controls. Cronet and Ktor CIO bypass the network tap.
   Bundled SQLite bypasses framework SQL recording. A Play Services or WebView reference may come from
-  unused library code. An unresolved function import can let the library load but fail when called.
-- **Likely blocker** covers a missing ABI, a required native library absent for this ABI, or an incomplete
-  split set. On Mac, if writable data shares a 16 KB page with code, rebuild for 16 KB pages. The experimental
+  unused library code. An unresolved function import can let the library load but fail when called. An
+  enabled activity that is, or extends, `android.app.NativeActivity` that is not the launcher (nor the
+  target of an enabled alias) cannot start.
+- **Likely blocker** covers a missing ABI, a required native library absent for this ABI, an incomplete split
+  set, or an enabled launcher activity (or enabled alias targeting one) that is, or extends,
+  `android.app.NativeActivity` (apksim does not implement its native loader). Components explicitly
+  disabled with `android:enabled="false"` (or under a disabled application) are ignored. On Mac, if
+  writable data shares a 16 KB page with code, rebuild for 16 KB pages. The experimental
   `--move-shared-data` option may help. Linux does not enforce this Mac restriction.
 
 JSON includes `findings` with `status`, `check` and `message`, the exact framework method signatures in
@@ -89,8 +100,8 @@ JSON includes `findings` with `status`, `check` and `message`, the exact framewo
 `sharedCodeData16k` separately. The loader can accept a 4 KB library when only read-only data will share
 a code page. These checks concern ELF segments. They do not check the APK's ZIP alignment.
 `missingDependencies` lists required libraries (`DT_NEEDED`) absent from both the host ABI's APK directory
-and the loader's system library list. `missingImports` lists unresolved strong imports, including native EGL,
-GLES and OpenSL ES calls. An unreadable library has an `error` instead.
+and the loader's system library list. `missingImports` lists unresolved strong imports, including OpenSL ES calls and, outside a Mac, native EGL
+and GLES ones. An unreadable library has an `error` instead.
 
 The scanner reads manifest declarations and DEX references, including unused dependencies. It can miss
 renamed classes, reflection, dynamically loaded code and imports resolved at run time. It assumes the APK's
@@ -296,11 +307,11 @@ never come.
 |---|---|
 | `--timeout SEC`, `--anr-timeout N` | End the run with status 124 after SEC seconds; end it with status 11 and every thread's stack when the main thread does not answer for N seconds (default 5, 0 off). See [Exit Statuses](exit-statuses.md) |
 | `--max-fps N` | At most N frames a second (1-120), not the display's rate |
-| `--video on\|blank\|off` | `blank`: players play at their pace but nothing is decoded or drawn (TextureViews stay empty). `off`: no video decoders are listed, as on a device without them. Launch only for `off` |
-| `--audio on\|mute\|off` | `mute` keeps the timing and plays silence; `off` lists no AAC or MP3 decoders |
+| `--video on\|blank\|off` | `blank`: players play at their pace but nothing is decoded or drawn (TextureViews stay empty). `off`: no video decoders or encoders are listed, as on a device without them. Launch only for `off` |
+| `--audio on\|mute\|off` | `mute` keeps the timing and plays silence; `off` lists no AAC, MP3 or Opus codecs |
 | `--anim-scale N` | The animator duration scale from the start: 0 jumps animations to their end, 10 slows them. In test runs it is set again at each test's setup |
 | `--ui-inspect names,recompositions,attributes` | Turn on parts of the [UI inspection](ui-inspection.md) before the first screen: composables' names and call sites, recomposition counts, views' XML attributes. Without it each is a control command followed by `recreate` |
-| `--gles on\|off` | Offscreen GLES (on in test runs by default; off falls back to Robolectric's stand-ins) |
+| `--gles on\|off` | OpenGL ES for Java and Kotlin code, and for native code in a context they made current, offscreen and in a `TextureView`; in running instances also in a `SurfaceView` or `GLSurfaceView`, which stay blank with `--instrument`. `MediaCodec`'s H.264 encoder lists `COLOR_FormatSurface` and takes an input Surface only where this is on (on in test runs by default; off falls back to Robolectric's stand-ins, which draw nothing, and takes native EGL from native code on a Mac) |
 
 **`--max-fps`** keeps animations at their speed in fewer frames, and the app still sees the display's refresh
 rate. It is the biggest saving for many headless instances: the test app's Shader tab costs about 0.7 of a core at
@@ -362,7 +373,7 @@ and backs the app's current data up first. Look at the plan with `--dry-run` bef
 |---|---|
 | `--instrument TEST.apk` | Run a test APK against the app ([below](instrumented-tests.md)) |
 | `-e KEY VALUE` | An instrumentation argument (`class`, `package`, or any your tests read) |
-| `--realtime-clock` | In test runs, the clock follows real time instead of skipping idle time |
+| `--realtime-clock` | In test runs, the clock follows real time instead of skipping idle time. Needed for an app that asks for frames without end from its start, such as one with a frame-rate monitor |
 | `--precise-waits on\|off\|auto` | With `--realtime-clock`, spin the last part of short waits where the OS wakes sleeps late (VM CI runners); `auto` probes and does nothing on a desktop Mac |
 | `--uia engine\|classic` | In test runs, UiAutomator's idle waits, gesture time and accessibility events decided in-process (`engine`, experimental: docs/uiautomator-engine.md); `classic` is the default |
 | `--start-activities` | In test runs, an activity the app starts comes up, as on a device, instead of only being recorded |
@@ -372,7 +383,9 @@ and backs the app's current data up first. Look at the plan with `--dry-run` bef
 
 **`--mock-maker`** values: `auto` swaps the ART makers a test APK names (mockito-android, dexmaker) for Mockito's
 subclass maker. `keep` leaves the APK's. `subclass` and `inline` force `mock-maker-subclass` and
-`mock-maker-inline`; `inline` needs Byte Buddy's agent and mocks JDK types only, not the APK's translated classes.
+`mock-maker-inline`; `inline` mocks the APK's final classes too, through Byte Buddy's agent, which apksim loads in the
+test process at the first such mock (a Byte Buddy older than the JVM also needs
+`--jvm -Dnet.bytebuddy.experimental=true`). `auto` maps dexmaker's inline maker to the subclass maker as well.
 Any other value is used as given.
 
 ### Screenshot test options

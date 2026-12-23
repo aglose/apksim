@@ -28,6 +28,7 @@ import android.os.SystemClock
 import androidx.test.core.app.ActivityScenario
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executor
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -102,6 +103,59 @@ class CameraTest {
       reader.selectTrack(0)
       assertTrue(reader.advance())
     } finally { reader.release() }
+  }
+
+  /**
+   * A MediaCodec's Surface as a session's output: an encoder's packets have the times of their frames on System.nanoTime's clock,
+   * which an app times its sound by, not on SENSOR_TIMESTAMP's.
+   */
+  @Test fun aCameraSessionWritesToAnEncodersSurface() {
+    assumeTrue(mode == "fake")
+    shell("pm grant ${context.packageName} ${Manifest.permission.CAMERA}")
+    val surfaces = android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface
+    val format = android.media.MediaFormat.createVideoFormat("video/avc", 640, 480).apply {
+      setInteger(android.media.MediaFormat.KEY_COLOR_FORMAT, surfaces)
+      setInteger(android.media.MediaFormat.KEY_BIT_RATE, 1_000_000)
+      setInteger(android.media.MediaFormat.KEY_FRAME_RATE, 30)
+      setInteger(android.media.MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+    }
+    val codec = android.media.MediaCodec.createEncoderByType("video/avc")
+    assumeTrue("no encoder takes a Surface without OpenGL", surfaces in codec.codecInfo.getCapabilitiesForType("video/avc").colorFormats)
+    codec.configure(format, null, null, android.media.MediaCodec.CONFIGURE_FLAG_ENCODE)
+    val surface = codec.createInputSurface()
+    codec.start()
+    val device = open(context.getSystemService(Context.CAMERA_SERVICE) as CameraManager)
+    var session: CameraCaptureSession? = null
+    val encoded = mutableListOf<Long>()
+    val before = System.nanoTime() / 1000
+    try {
+      @Suppress("DEPRECATION")
+      device.createCaptureSession(listOf(surface), object : CameraCaptureSession.StateCallback() {
+        override fun onConfigured(s: CameraCaptureSession) { session = s }
+        override fun onConfigureFailed(s: CameraCaptureSession) { fail("encoder session") }
+      }, handler)
+      waitFor("an encoder's session") { session != null }
+      val request = device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply { addTarget(surface) }.build()
+      session!!.setRepeatingRequest(request, null, handler)
+      val info = android.media.MediaCodec.BufferInfo()
+      waitFor("six encoded frames") {
+        val o = codec.dequeueOutputBuffer(info, 10_000)
+        if (o >= 0) {
+          if (info.size > 0 && info.flags and android.media.MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) encoded += info.presentationTimeUs
+          codec.releaseOutputBuffer(o, false)
+        }
+        encoded.size >= 6
+      }
+      session!!.stopRepeating()
+    } finally {
+      session?.close()
+      device.close()
+      codec.release()
+      surface.release()
+    }
+    val after = System.nanoTime() / 1000
+    assertEquals("times in order", encoded.sorted().distinct(), encoded)
+    assertTrue("$encoded within $before..$after", encoded.first() >= before && encoded.last() <= after)
   }
 
   @Test fun recordingProfilesMatchTheFakeCameras() {
@@ -293,6 +347,14 @@ class CameraTest {
       waitFor("the camera to become unavailable") { "unavailable 0" in events }
       device.close()
       waitFor("the camera to become available again") { "available 0" in events }
+      // Closed from onOpened, which this executor runs before openCamera returns: free again all the same.
+      events.clear()
+      cm.openCamera("0", Executor { it.run() }, object : CameraDevice.StateCallback() {
+        override fun onOpened(camera: CameraDevice) { camera.close() }
+        override fun onDisconnected(camera: CameraDevice) {}
+        override fun onError(camera: CameraDevice, e: Int) {}
+      })
+      waitFor("the camera closed in onOpened to become available") { events.toList() == listOf("unavailable 0", "available 0") }
     } finally {
       cm.unregisterAvailabilityCallback(callback)
     }

@@ -95,7 +95,7 @@ static int x264Available(void) {
   return x264Load();
 }
 
-static void *x264Open(int w, int h, int kbps) {
+static void *x264Open(int w, int h, int kbps, const H264Colour *colour) {
   if (!x264Load()) return NULL;
   X264Ctx *c = calloc(1, sizeof *c);
   if (!c) return NULL;
@@ -122,11 +122,10 @@ static void *x264Open(int w, int h, int kbps) {
   p->rc.f_rf_constant = 20.0f;
   p->rc.i_vbv_max_bitrate = kbps;
   p->rc.i_vbv_buffer_size = kbps / 2 > 100 ? kbps / 2 : 100;
-  // BT.709, limited range, matching toI420().
-  p->vui.i_colorprim = 1;
-  p->vui.i_transfer = 1;
-  p->vui.i_colmatrix = 1;
-  p->vui.b_fullrange = 0;
+  p->vui.i_colorprim = colour->primaries;
+  p->vui.i_transfer = colour->transfer;
+  p->vui.i_colmatrix = colour->matrix;
+  p->vui.b_fullrange = colour->fullRange;
   if (x264Api.paramApplyProfile(p, "high") != 0) {
     free(c);
     return NULL;
@@ -195,6 +194,7 @@ static void x264Close(void *ctx) {
 
 __attribute__((visibility("hidden"))) const H264Backend H264_BACKEND_X264 = {
   .name = "x264",
+  .profiles = 8,
   .available = x264Available,
   .open = x264Open,
   .setBitrate = x264SetBitrate,

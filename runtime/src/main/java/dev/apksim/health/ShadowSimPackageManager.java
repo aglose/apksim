@@ -24,11 +24,20 @@ import org.robolectric.shadows.ShadowApplicationPackageManager;
  * whatever the manifest asks for). It also stamps the app's install
  * times ({@link #stampInstallTime}) and populates the app's own signing certificates lazily from its APK for
  * {@code GET_SIGNATURES}, {@code GET_SIGNING_CERTIFICATES} and {@code hasSigningCertificate} (issue 800).
+ * The manifest's {@code <property>} elements are {@link dev.apksim.ManifestProperties}'s.
  */
 @Implements(value = ApplicationPackageManager.class, isInAndroidSdk = false)
 public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
   private record CachedSigners(String apkPath, SigningDetails details) {}
   private static volatile CachedSigners cachedSigners;
+
+  @Implementation
+  @Override
+  protected android.content.pm.InstrumentationInfo getInstrumentationInfo(android.content.ComponentName name, int flags)
+      throws PackageManager.NameNotFoundException {
+    var info = dev.apksim.Packages.instrumentationInfo(name);
+    return info != null ? info : super.getInstrumentationInfo(name, flags);
+  }
 
   @Implementation
   @Override
@@ -102,6 +111,27 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
     return set.get(packageName);
   }
 
+  /**
+   * An app's icon, its own drawable or the system's default one, unless a test set one (setApplicationIcon).
+   * Robolectric answers only what was set: NameNotFoundException or null for every other package, the app's own too,
+   * so an app that shows its icon, or lists the installed ones, got none.
+   */
+  @Implementation
+  @Override
+  protected android.graphics.drawable.Drawable getApplicationIcon(android.content.pm.ApplicationInfo info)
+      throws PackageManager.NameNotFoundException {
+    java.util.Map<String, android.graphics.drawable.Drawable> set = org.robolectric.util.ReflectionHelpers.getStaticField(
+        org.robolectric.shadows.ShadowPackageManager.class, "applicationIcons");
+    android.graphics.drawable.Drawable icon = set.get(info.packageName);
+    return icon != null ? icon : info.loadIcon(RuntimeEnvironment.getApplication().getPackageManager());
+  }
+
+  @Implementation
+  @Override
+  protected android.graphics.drawable.Drawable getApplicationIcon(String packageName) throws PackageManager.NameNotFoundException {
+    return getApplicationIcon(getApplicationInfo(packageName, 0));
+  }
+
   /** No instant app: no cookie (Robolectric's IPackageManager throws for the question). */
   @Implementation
   protected byte[] getInstantAppCookie() {
@@ -169,12 +199,7 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
       Signature[] sigs = details.getSignatures();
       if (sigs != null) pi.signatures = sigs.clone();
     }
-    if (wantInfo && pi.signingInfo == null) {
-      SigningInfo info = new SigningInfo(details);
-      Signature[] sigs = details.getSignatures();
-      if (sigs != null) org.robolectric.Shadows.shadowOf(info).setSignatures(sigs.clone());
-      pi.signingInfo = info;
-    }
+    if (wantInfo && pi.signingInfo == null) pi.signingInfo = new SigningInfo(details);
   }
 
   private static SigningDetails ownSigningDetails(android.app.Application app) {
@@ -217,7 +242,8 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
     PackageInfo info = ((ShadowSimPackageManager) org.robolectric.shadow.api.Shadow.extract(app.getPackageManager()))
         .getInternalMutablePackageInfo(app.getPackageName());
     if (info == null) return;
-    if (info.firstInstallTime == 0) info.firstInstallTime = millis;
+    // An app updated by `adb install` keeps the time it was first installed (Updates).
+    if (info.firstInstallTime == 0) info.firstInstallTime = Long.getLong("apksim.firstInstallTime", millis);
     if (info.lastUpdateTime == 0) info.lastUpdateTime = millis;
   }
 
@@ -256,5 +282,90 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
           ? info.requestedPermissionsFlags[i] | PackageInfo.REQUESTED_PERMISSION_GRANTED
           : info.requestedPermissionsFlags[i] & ~PackageInfo.REQUESTED_PERMISSION_GRANTED;
     }
+  }
+
+  @Implementation
+  @Override
+  protected java.util.List<android.content.pm.ResolveInfo> queryIntentServices(android.content.Intent intent, int flags) {
+    java.util.List<android.content.pm.ResolveInfo> base = super.queryIntentServices(intent, flags);
+    if (!dev.apksim.ExternalBinders.hasEntries()) return base;
+    return mergeExternalServices(base, dev.apksim.ExternalBinders.queryIntentServices(intent));
+  }
+
+  private static java.util.List<android.content.pm.ResolveInfo> mergeExternalServices(
+      java.util.List<android.content.pm.ResolveInfo> base,
+      java.util.List<android.content.pm.ResolveInfo> extra) {
+    if (extra.isEmpty()) return base;
+    java.util.List<android.content.pm.ResolveInfo> merged = new java.util.ArrayList<>(
+        (base != null ? base.size() : 0) + extra.size());
+    java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+    if (base != null) {
+      for (android.content.pm.ResolveInfo ri : base) {
+        merged.add(ri);
+        if (ri != null && ri.serviceInfo != null) {
+          seen.add(ri.serviceInfo.packageName + "/" + ri.serviceInfo.name);
+        }
+      }
+    }
+    for (android.content.pm.ResolveInfo ri : extra) {
+      if (ri != null && ri.serviceInfo != null
+          && seen.add(ri.serviceInfo.packageName + "/" + ri.serviceInfo.name)) {
+        merged.add(ri);
+      }
+    }
+    return merged;
+  }
+
+  @Implementation
+  @Override
+  protected PackageManager.Property getProperty(String name, String packageName) throws PackageManager.NameNotFoundException {
+    return dev.apksim.ManifestProperties.get(manager(), name, packageName, null);
+  }
+
+  @Implementation
+  @Override
+  protected PackageManager.Property getProperty(String name, android.content.ComponentName component)
+      throws PackageManager.NameNotFoundException {
+    return dev.apksim.ManifestProperties.get(manager(), name, component.getPackageName(), component.getClassName());
+  }
+
+  @Implementation
+  protected PackageManager.Property getPropertyAsUser(String name, String packageName, String className, int user)
+      throws PackageManager.NameNotFoundException {
+    return dev.apksim.ManifestProperties.get(manager(), name, packageName, className);
+  }
+
+  @Implementation
+  protected java.util.List<PackageManager.Property> queryApplicationProperty(String name) {
+    return queryProperty("application", name);
+  }
+
+  @Implementation
+  protected java.util.List<PackageManager.Property> queryActivityProperty(String name) {
+    return queryProperty("activity", name);
+  }
+
+  @Implementation
+  protected java.util.List<PackageManager.Property> queryProviderProperty(String name) {
+    return queryProperty("provider", name);
+  }
+
+  @Implementation
+  protected java.util.List<PackageManager.Property> queryReceiverProperty(String name) {
+    return queryProperty("receiver", name);
+  }
+
+  @Implementation
+  protected java.util.List<PackageManager.Property> queryServiceProperty(String name) {
+    return queryProperty("service", name);
+  }
+
+  /** Of the app's own package, the one an app can see here. */
+  private static java.util.List<PackageManager.Property> queryProperty(String kind, String name) {
+    return dev.apksim.ManifestProperties.query(manager(), kind, name, RuntimeEnvironment.getApplication().getPackageName());
+  }
+
+  private static PackageManager manager() {
+    return RuntimeEnvironment.getApplication().getPackageManager();
   }
 }

@@ -149,6 +149,14 @@ it finishes, or Back leaves its last activity, the first app slides back. A resu
 Activity Result APIs) comes back to the requester, and RESULT_CANCELED when the other app ends without answering. An
 activity that is not exported is refused (by the app that has it too, whatever the sender says): a request is answered
 RESULT_CANCELED, where a device would throw SecurityException. Only the app a request went to can answer it.
+A request to pick a file or a photo opens another app that has a filter for it; the Mac's file panel is for one nothing else answers.
+A folder or a place to save a file is chosen in a dialog over the app that asks, on that app's own /sdcard.
+The URI of a file saved there means the same path on another app's own /sdcard, when that app is given it.
+Leaving the other app, or switching through a third app, while a request is still pending does not deliver a result:
+the request stays open until that app answers or ends. The requester then gets exactly one callback, and another
+switch does not deliver it again. `scripts/crossapp-check.py` checks this on the headless protocol path (it stands in
+for the shell, homes and resumes the instances, and visits a third instance as the unrelated app).
+`scripts/multiapp-check.sh` checks the same scenarios on the macOS shell.
 
 How it works: the shell tells each instance about the others (`system peer APK`); an instance prints an intent for
 another app on its output (`[apksim] system: start ID INTENT APK`, the intent as base64 of its Parcel), the shell opens
@@ -217,8 +225,8 @@ flags reach the service's app (they travel in the intent and are taken out befor
 BIND_AUTO_CREATE waits there for the service to be created, as on a device; the service's app is still started for it.
 
 Not done yet: a bare file descriptor in a Parcel (`Parcel.writeFileDescriptor`; Robolectric's Parcel holds one as its
-number, so the other app reads a number that means nothing in its process) and a ParcelFileDescriptor made from one
-(`fromFd`, `adoptFd`), which crosses as that number, and a service's binders released when no other app holds them (an
+number, so the other app is told of none: `readFileDescriptor` is null) and a ParcelFileDescriptor made from one
+(`fromFd`, `adoptFd`, `dup(FileDescriptor)`), which the other app gets but cannot read, and a service's binders released when no other app holds them (an
 app keeps each binder it handed out until it ends).
 
 ### Broadcasts across apps
@@ -291,7 +299,7 @@ Each phase is a set of pull requests that ships on its own and ends with a check
    `<queries>`), an intent for another app goes to the system (`Host.updateActivityStack`, `SystemLink`), and results
    come back (`ActivityResults`). Check: the peer fixture answers `startActivityForResult` from the test app
    (`scripts/crossapp-check.py` in CI, `scripts/multiapp-check.sh` with the shell on a Mac). `adb install` into the
-   system's registry is not done: each instance still takes only instrumentation APKs (`Packages`).
+   system's registry is not done: each instance takes only its own app's builds and instrumentation APKs (`Packages`).
 4. **Binder transport (done).** Cross-app `bindService` through generic binder proxies over loopback sockets
    between the processes, binder threads, `linkToDeath` (done: "Services across apps" above; `scripts/crossapp-check.py`
    binds the peer fixture's AIDL service, calls it with a callback and a one-way call, times 10,000 calls and ends the

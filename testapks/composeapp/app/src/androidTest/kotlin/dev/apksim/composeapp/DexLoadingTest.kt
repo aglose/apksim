@@ -1,5 +1,7 @@
 package dev.apksim.composeapp
 
+import android.os.Build
+import android.os.Bundle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dalvik.system.DelegateLastClassLoader
@@ -22,6 +24,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -188,6 +191,121 @@ class DexLoadingTest {
     assertEquals(1, first.loadClass(GREETER).getField("instances").getInt(null))
   }
 
+  /**
+   * Failed initialization is per class, and a class is per loader (JLS §12.4.2). `FailInit` lives only in the plugin
+   * APK. The attempt counter is the host's `FailInitAttempts` (parent-first), so a second loader's initializer is the
+   * next attempt rather than a count of its own. Exception classes and cause classes are compared; message text is not.
+   */
+  @Test
+  fun aFailingInitializerIsTriedOncePerLoader() {
+    assertThrows(ClassNotFoundException::class.java) { host.loadClass(FAIL_INIT) }
+    failedInitOncePerLoader("DexClassLoader") { DexClassLoader(pluginApk().path, null, null, host) }
+  }
+
+  @Test
+  fun otherDexLoadersKeepFailedInitApart() {
+    failedInitOncePerLoader("PathClassLoader") { PathClassLoader(pluginApk().path, host) }
+    val buffers = pluginDex().map { ByteBuffer.wrap(it) }.toTypedArray()
+    failedInitOncePerLoader("InMemoryDexClassLoader") { InMemoryDexClassLoader(buffers, host) }
+  }
+
+  /** The sequence issue 1017 asks for, on two independent loaders of the same plugin DEX. */
+  private fun failedInitOncePerLoader(kind: String, make: () -> ClassLoader) {
+    dev.apksim.plugin.FailInitAttempts.reset()
+    val loader1 = make()
+    val cls1 = Class.forName(FAIL_INIT, false, loader1)
+    assertSame("$kind: loader1 defines FailInit", loader1, cls1.classLoader)
+    assertEquals("$kind: forName(false) does not run <clinit>", 0, attempts())
+
+    val first1 = thrown { Class.forName(FAIL_INIT, true, loader1) }
+    reportCause("$kind.loader1.init1", first1)
+    assertEquals("$kind: first init in loader1", ExceptionInInitializerError::class.java, first1.javaClass)
+    assertNotNull("$kind: first init cause", first1.cause)
+    assertEquals("$kind: first init cause class", IllegalStateException::class.java, first1.cause!!.javaClass)
+    assertEquals("$kind: <clinit> ran once", 1, attempts())
+
+    val second1 = thrown { Class.forName(FAIL_INIT, true, loader1) }
+    reportCause("$kind.loader1.init2", second1)
+    assertEquals("$kind: second init in loader1", NoClassDefFoundError::class.java, second1.javaClass)
+    assertRepeatInitCause("$kind: second init in loader1", second1)
+    assertEquals("$kind: <clinit> did not run again", 1, attempts())
+
+    val again1 = Class.forName(FAIL_INIT, false, loader1)
+    assertSame("$kind: forName(false) after a failed init", cls1, again1)
+    assertEquals("$kind: forName(false) after a failed init still does not run <clinit>", 1, attempts())
+
+    val loader2 = make()
+    assertNotSame("$kind: two loaders", loader1, loader2)
+    val cls2 = Class.forName(FAIL_INIT, false, loader2)
+    assertNotSame("$kind: each loader has its own FailInit", cls1, cls2)
+    assertSame("$kind: loader2 defines FailInit", loader2, cls2.classLoader)
+    assertEquals("$kind: forName(false) in loader2 does not run <clinit>", 1, attempts())
+
+    val first2 = thrown { Class.forName(FAIL_INIT, true, loader2) }
+    reportCause("$kind.loader2.init1", first2)
+    assertEquals("$kind: first init in loader2", ExceptionInInitializerError::class.java, first2.javaClass)
+    assertNotNull("$kind: loader2 first init cause", first2.cause)
+    assertEquals("$kind: loader2 first init cause class", IllegalStateException::class.java, first2.cause!!.javaClass)
+    assertEquals("$kind: loader2 runs its own <clinit>", 2, attempts())
+
+    val second2 = thrown { Class.forName(FAIL_INIT, true, loader2) }
+    reportCause("$kind.loader2.init2", second2)
+    assertEquals("$kind: second init in loader2", NoClassDefFoundError::class.java, second2.javaClass)
+    assertRepeatInitCause("$kind: second init in loader2", second2)
+    assertEquals("$kind: loader2 <clinit> did not run again", 2, attempts())
+
+    val again2 = Class.forName(FAIL_INIT, false, loader2)
+    assertSame("$kind: loader2 forName(false) after a failed init", cls2, again2)
+    assertEquals(2, attempts())
+  }
+
+  private fun attempts(): Int = dev.apksim.plugin.FailInitAttempts.get()
+
+  private fun thrown(block: () -> Unit): Throwable {
+    try {
+      block()
+    } catch (t: Throwable) {
+      return t
+    }
+    throw AssertionError("expected a failure")
+  }
+
+  /**
+   * A later use of a class whose initializer failed is a NoClassDefFoundError (JLS §12.4.2). HotSpot and ART both
+   * supply an ExceptionInInitializerError as its cause. A passing run does not record whether that error still
+   * has IllegalStateException as its cause: [reportCause] prints the chain so a device run can. Nested causes
+   * are compared by class, never by message text.
+   */
+  private fun assertRepeatInitCause(where: String, thrown: Throwable) {
+    val cause = thrown.cause
+    assertNotNull("$where cause", cause)
+    assertEquals("$where cause", ExceptionInInitializerError::class.java, cause!!.javaClass)
+    val nested = cause.cause
+    if (nested != null) {
+      assertEquals("$where nested cause", IllegalStateException::class.java, nested.javaClass)
+    }
+  }
+
+  /** Class names of [thrown] and its cause chain, for a later ART vs apksim comparison. Message text is left out. */
+  private fun causeChain(thrown: Throwable): String {
+    val parts = mutableListOf(thrown.javaClass.name)
+    var cause = thrown.cause
+    val seen = mutableSetOf<Throwable>()
+    if (cause == null) parts.add("cause=null")
+    while (cause != null && seen.add(cause) && parts.size < 8) {
+      parts.add(cause.javaClass.name)
+      cause = cause.cause
+    }
+    return parts.joinToString(" -> ")
+  }
+
+  /** Instrumentation status (device `am instrument -r`) and stdout (apksim `--instrument`). */
+  private fun reportCause(key: String, thrown: Throwable) {
+    val value = causeChain(thrown)
+    println("failinit.$key=$value")
+    instrumentation.sendStatus(0, Bundle().apply { putString("failinit.$key", value) })
+  }
+
   @Test
   fun aParentIsAskedFirst() {
     // The test APK has dev.apksim.plugin.Which too.
@@ -325,6 +443,31 @@ class DexLoadingTest {
     }
   }
 
+  // ART takes a class name with slashes wherever a loader is asked for one; the JDK's own loaders refuse it (issue 1067).
+  @Test
+  fun loadersTakeNamesWithSlashes() {
+    val apk = pluginApk().path
+    val greeter = GREETER.replace('.', '/')
+    val activity = MainActivity::class.java
+    val alone = ClassLoader.getSystemClassLoader()
+    val own = object : DexClassLoader(apk, null, null, host) {
+      override fun loadClass(name: String, resolve: Boolean): Class<*> = super.loadClass(name, resolve)
+    }
+    for (loader in listOf(DexClassLoader(apk, null, null, host), PathClassLoader(apk, host), DelegateLastClassLoader(apk, host), own)) {
+      val found = loader.loadClass(greeter)
+      assertSame("$loader", loader, found.classLoader)
+      assertSame("$loader, again", found, loader.loadClass(greeter))
+      assertSame("$loader, with dots", found, loader.loadClass(GREETER))
+      assertSame("$loader, its parent's", activity, loader.loadClass(activity.name.replace('.', '/')))
+      assertThrows(ClassNotFoundException::class.java) { loader.loadClass("missing/NoSuchClass") }
+    }
+    for (loader in listOf(DexClassLoader(apk, null, null, alone), DexClassLoader(apk, null, null, null), DelegateLastClassLoader(apk, alone))) {
+      assertSame("$loader", loader, loader.loadClass(greeter).classLoader)
+      assertSame("$loader", android.app.Activity::class.java, loader.loadClass("android/app/Activity"))
+      assertThrows(ClassNotFoundException::class.java) { loader.loadClass(activity.name.replace('.', '/')) }
+    }
+  }
+
   @Test
   fun theAppsLoaderIsAPathClassLoader() {
     val loader = appLoader
@@ -346,6 +489,22 @@ class DexLoadingTest {
     val texts = services.map { url -> url.openStream().use { it.reader().readText() } }
     assertTrue("$services", texts.isNotEmpty())
     assertEquals("$services", texts.distinct(), texts)
+  }
+
+  @Test
+  fun resourcesOfSharedLibrariesAreListed() {
+    // A loader with shared libraries (<uses-library>) lists theirs, its own and those of the libraries after it. Only
+    // hidden constructors take them, and a device refuses those to an app.
+    assumeTrue("hidden API", Build.FINGERPRINT == "robolectric")
+    fun loader(name: String, vararg libraries: Any?) = PathClassLoader::class.java.getConstructor(String::class.java,
+      String::class.java, ClassLoader::class.java, Array<ClassLoader>::class.java, Array<ClassLoader>::class.java)
+      .newInstance(pluginApk(name).path, null, ClassLoader.getSystemClassLoader(), *libraries)
+    fun found(loader: ClassLoader) = loader.getResources("AndroidManifest.xml").toList().map { File(it.path.substringBefore('!')).name }
+    val before = loader("before.apk", null, null)
+    val after = loader("after.apk", null, null)
+    assertEquals(listOf("before.apk"), found(before))
+    assertEquals(listOf("before.apk", "own.apk", "after.apk"), found(loader("own.apk", arrayOf(before), arrayOf(after))))
+    assertEquals(listOf("own.apk", "after.apk"), found(loader("own.apk", null, arrayOf(after))))
   }
 
   @Test
@@ -411,8 +570,11 @@ class DexLoadingTest {
   private fun assertPluginNatives(natives: Class<*>) {
     // 2 of its own, 40 of the library it needs: the plugin's libonloadgrand.so, though the app has one of that name.
     assertEquals(42, natives.getMethod("answer").invoke(null))
+    assertEquals(40, natives.getMethod("depAnswer").invoke(null))
     assertEquals(14, natives.getMethod("registered", Int::class.java).invoke(null, 7))
     assertEquals(1, natives.getMethod("loads").invoke(null))
+    // FindClass once JNI_OnLoad is over: the loader of the native method's class (issue 1131).
+    assertSame(natives.classLoader!!.loadClass("dev.apksim.plugin.Tone"), natives.getMethod("findTone").invoke(null))
   }
 
   @Test
@@ -474,6 +636,42 @@ class DexLoadingTest {
     load(copy, "pluginfixture")
     assertPluginNatives(copy)
     assertPluginNatives(first)
+  }
+
+  // A library's JNI_OnLoad calls Java, which calls a native method of another loader's class: FindClass there asks the
+  // method's loader, not the one whose library is being loaded (issue 1131). Each of the two has a Tone of its own.
+  @Test
+  fun aNativeMethodCalledByJniOnLoadFindsItsOwnLoadersClasses() {
+    val first = native(DexClassLoader(pluginApk().path, null, pluginLibraries("libs5").path, host))
+    load(first, "pluginfixture")
+    val second = native(DexClassLoader(pluginApk("second.apk").path, null, pluginLibraries("libs6").path, host))
+    var found: Any? = null
+    second.getField("whileLoading").set(null, Runnable { found = first.getMethod("findTone").invoke(null) })
+    load(second, "pluginfixture")
+    assertSame(first.classLoader!!.loadClass("dev.apksim.plugin.Tone"), found)
+    assertPluginNatives(second)
+    assertNotSame(found, second.getMethod("findTone").invoke(null))
+  }
+
+  @Test
+  fun aPluginsPathDlopenDistinguishesDirectories() {
+    val dirA = pluginLibraries("dlopenA")
+    val dirB = pluginLibraries("dlopenB")
+    val natives = native(DexClassLoader(pluginApk().path, null, dirA.path, host))
+    load(natives, "pluginfixture")
+    val dlopenPath = natives.getMethod("dlopenPath", String::class.java, Boolean::class.java)
+    val aGrand = File(dirA, "libonloadgrand.so").path
+    val bGrand = File(dirB, "libonloadgrand.so").path
+    // dirA/libonloadgrand.so is already loaded in this loader's space as libpluginfixture.so's dependency.
+    val hA = dlopenPath.invoke(null, aGrand, true) as Long
+    assertTrue("expected dirA handle", hA != 0L)
+    // dirB/libonloadgrand.so shares the basename but is a different file/inode: RTLD_NOLOAD must return NULL,
+    // and RTLD_NOW must load dirB's copy as a distinct handle rather than returning dirA's.
+    assertEquals(0L, dlopenPath.invoke(null, bGrand, true))
+    val hB = dlopenPath.invoke(null, bGrand, false) as Long
+    assertTrue("expected dirB handle", hB != 0L)
+    assertFalse("dirB handle must differ from dirA handle", hB == hA)
+    assertEquals(hB, dlopenPath.invoke(null, bGrand, true))
   }
 
   // ---- What a loader sees through its parent
@@ -586,6 +784,7 @@ class DexLoadingTest {
   private companion object {
     const val GREETER = "dev.apksim.plugin.Greeter"
     const val WHICH = "dev.apksim.plugin.Which"
+    const val FAIL_INIT = "dev.apksim.plugin.FailInit"
     const val PING = "dev.apksim.plugin.Ping"
     const val PONG = "dev.apksim.plugin.part.Pong"
     const val LIBRARY = "org.objectweb.asm.Type"

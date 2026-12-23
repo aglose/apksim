@@ -65,9 +65,8 @@ record Device(String name, String kind, int widthDp, int heightDp, float density
   }
 
   /**
-   * Whether the system's Configuration is this device's yet: Robolectric starts every Application with its own default (a
-   * light phone), and the launch's qualifiers and --appearance are applied after Application.onCreate (Host.run; a
-   * test's setup, SimRunner).
+   * Whether Host or the test runner has applied the final configuration. A normal launch seeds
+   * display qualifiers before Application.attachBaseContext. Instrumentation retains its test configuration.
    */
   static volatile boolean configured;
 

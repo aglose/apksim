@@ -19,6 +19,7 @@
 #include <sched.h>
 #include <semaphore.h>
 #include <pthread.h>
+#include <stdarg.h>
 #include <stdatomic.h>
 #include <setjmp.h>
 #include <stdint.h>
@@ -1335,6 +1336,38 @@ static const char *check_epoll(void) {
   return "ok";
 }
 
+// close of what is not a descriptor (-1, or AT_FDCWD, which Flutter's file code holds as a base folder and closes) is
+// EBADF and touches nothing: the epoll shim keeps a table by descriptor, and once cleared a byte in front of it. Blocks
+// of the table's size, on both sides of it, show such a write.
+static const char *check_close_bad_fd(void) {
+  enum { BLOCKS = 256, SIZE = 512 };
+  unsigned char *near[BLOCKS];
+  int fds[2], ep = -1;
+  if (pipe(fds)) FAIL("pipe: errno %d", errno);
+  for (int i = 0; i < BLOCKS; i++) {
+    if (i == BLOCKS / 2) {
+      ep = epoll_create1(EPOLL_CLOEXEC);
+      struct epoll_event e = {.events = EPOLLIN};
+      if (ep < 0 || epoll_ctl(ep, EPOLL_CTL_ADD, fds[0], &e)) FAIL("epoll: errno %d", errno);
+    }
+    if (!(near[i] = malloc(SIZE))) FAIL("malloc");
+    memset(near[i], 0xee, SIZE);
+  }
+  if (close(AT_FDCWD) != -1 || errno != EBADF) FAIL("close(AT_FDCWD) was not EBADF (errno %d)", errno);
+  int written = 0;
+  for (int fd = -1; fd >= -1024; fd--)
+    if (close(fd) != -1 || errno != EBADF) FAIL("close(%d) was not EBADF (errno %d)", fd, errno);
+  for (int i = 0; i < BLOCKS; i++) {
+    for (int j = 0; j < SIZE; j++) written += near[i][j] != 0xee;
+    free(near[i]);
+  }
+  close(ep);
+  close(fds[0]);
+  close(fds[1]);
+  if (written) FAIL("closing negative descriptors wrote %d bytes of other blocks", written);
+  return "ok";
+}
+
 // libc entry points bionic has and macOS does not, which Dart's file code reaches first: the fortified openat
 // (__openat_2, what openat without a mode compiles to), lseek64 and malloc_usable_size.
 int __openat_2(int, const char *, int);
@@ -1675,6 +1708,35 @@ JNIEXPORT jclass JNICALL Java_dev_apksim_composeapp_LoaderFixture_loadA(JNIEnv *
   return (jclass)(*env)->CallObjectMethodA(env, loader, load, args);
 }
 
+// The other ways native code has to a loader's loadClass (issue 1097), by [form]: 0 varargs, 1 va_list, 2 jvalue[]. Not
+// virtual means ClassLoader's own method, whatever the loader overrides; [resolve] the protected overload, with true.
+// A virtual call takes its method id from the loader's class, or by forms 3 to 5 from ClassLoader.
+static jobject load_v(JNIEnv *env, jobject loader, jclass cls, jmethodID load, ...) {
+  va_list args;
+  va_start(args, load);
+  jobject r = cls ? (*env)->CallNonvirtualObjectMethodV(env, loader, cls, load, args) : (*env)->CallObjectMethodV(env, loader, load, args);
+  va_end(args);
+  return r;
+}
+
+JNIEXPORT jclass JNICALL Java_dev_apksim_composeapp_LoaderFixture_loadBy(
+    JNIEnv *env, jobject self, jobject loader, jstring name, jboolean virt, jboolean resolve, jint form) {
+  (void)self;
+  jclass base = (*env)->FindClass(env, "java/lang/ClassLoader"), cls = virt ? NULL : base;
+  jmethodID load = (*env)->GetMethodID(env, virt && form < 3 ? (*env)->GetObjectClass(env, loader) : base, "loadClass",
+                                       resolve ? "(Ljava/lang/String;Z)Ljava/lang/Class;" : "(Ljava/lang/String;)Ljava/lang/Class;");
+  jvalue args[] = {{.l = name}, {.z = JNI_TRUE}};  // the (String) method does not look at the second
+  switch (form % 3) {
+    case 0:
+      return (jclass)(virt ? (*env)->CallObjectMethod(env, loader, load, name, JNI_TRUE)
+                           : (*env)->CallNonvirtualObjectMethod(env, loader, cls, load, name, JNI_TRUE));
+    case 1: return (jclass)load_v(env, loader, cls, load, name, JNI_TRUE);
+    default:
+      return (jclass)(virt ? (*env)->CallObjectMethodA(env, loader, load, args)
+                           : (*env)->CallNonvirtualObjectMethodA(env, loader, cls, load, args));
+  }
+}
+
 JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_check(JNIEnv *env, jobject self, jstring jname) {
   (void)self;
   const char *name = (*env)->GetStringUTFChars(env, jname, NULL);
@@ -1693,6 +1755,7 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_check(JNIEnv 
                   : !strcmp(name, "pipe2")    ? check_pipe2()
                   : !strcmp(name, "eventfd")  ? check_eventfd()
                   : !strcmp(name, "epoll")    ? check_epoll()
+                  : !strcmp(name, "closebadfd") ? check_close_bad_fd()
                   : !strcmp(name, "properties") ? check_properties()
                   : !strcmp(name, "libcNames") ? check_libc_names()
                   : !strcmp(name, "ioctl")    ? check_ioctl()

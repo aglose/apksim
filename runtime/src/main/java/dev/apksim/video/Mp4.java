@@ -21,7 +21,7 @@ import java.util.List;
 final class Mp4 {
   private static final int MOOV_MAX = 128 << 20;
   /** A day and a half at 30 a second, in about 90 MB; a device's extractor has a limit on its tables too. */
-  private static final int SAMPLES_MAX = 1 << 22;
+  static final int SAMPLES_MAX = 1 << 22;
 
   static final class Track {
     int id;
@@ -58,7 +58,7 @@ final class Mp4 {
       return mime != null && mime.startsWith("audio/");
     }
 
-    private void add(long off, int bytes, long ticks, boolean key) throws IOException {
+    void add(long off, int bytes, long ticks, boolean key) throws IOException {
       if (bytes < 0) throw new IOException("a sample of " + bytes + " bytes");
       if (count == offset.length) {
         int n = Math.max(256, count * 2);
@@ -112,6 +112,13 @@ final class Mp4 {
   private Mp4(MediaProbe.Source in) throws IOException {
     this.in = in;
     this.length = in.length();
+  }
+
+  /** Tracks another container's reader found ({@link OggOpus}, {@link WebM}), their samples' offsets being into [s]. */
+  static Mp4 of(MediaProbe.Source s, Track... tracks) throws IOException {
+    Mp4 m = new Mp4(s);
+    m.tracks.addAll(List.of(tracks));
+    return m;
   }
 
   /** Whether the file starts as one of this family does. */

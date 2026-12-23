@@ -2,10 +2,14 @@ package dev.apksim;
 
 import android.app.Application;
 import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.content.AttributionSource;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.provider.Settings;
+import java.time.Duration;
+import java.util.Set;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
@@ -105,7 +109,7 @@ public final class Bluetooth {
         boolean want = on != null ? on : state == 0 ? launchState() : isOn(state);
         if (state == 0 || want != isOn(state)) s.setState(want ? BluetoothAdapter.STATE_ON : BluetoothAdapter.STATE_OFF);
         s.setAddress("02:00:00:00:00:00");
-        a.setName(Build.MODEL);
+        PermissionGuards.withoutBluetoothCheck(() -> a.setName(Build.MODEL));
         writeSetting(app, want);
       }
     }
@@ -141,8 +145,9 @@ public final class Bluetooth {
   static String status(Application app) {
     if (!supported(app)) return "none (no android.hardware.bluetooth)";
     BluetoothAdapter a = BluetoothAdapter.getDefaultAdapter();
-    return (a.isEnabled() ? "on" : "off") + " (" + stateName(a.getState()) + ", name " + a.getName() + ", address "
-        + a.getAddress() + ")";
+    return PermissionGuards.withoutBluetoothCheck(() ->
+        (a.isEnabled() ? "on" : "off") + " (" + stateName(a.getState()) + ", name " + a.getName() + ", address "
+            + a.getAddress() + ")");
   }
 
   /** Switches the adapter (see switchTo), from any thread. */
@@ -245,9 +250,22 @@ public final class Bluetooth {
       ensureInitialized();
     }
 
+    private static AttributionSource source() {
+      return RuntimeEnvironment.getApplication().getAttributionSource();
+    }
+
+    private static void connect(String op) {
+      dev.apksim.ble.Ble.enforceConnect(op, source());
+    }
+
+    private static void scan(String op) {
+      dev.apksim.ble.Ble.enforceScan(op, source());
+    }
+
     @Implementation
     @Override
     protected boolean enable() {
+      connect("enable");
       set(RuntimeEnvironment.getApplication(), true);
       return true;
     }
@@ -255,8 +273,91 @@ public final class Bluetooth {
     @Implementation
     @Override
     protected boolean disable() {
+      connect("disable");
       set(RuntimeEnvironment.getApplication(), false);
       return true;
+    }
+
+    @Implementation
+    @Override
+    protected boolean disable(boolean persist) {
+      return disable();
+    }
+
+    @Implementation
+    @Override
+    protected String getName() {
+      connect("getName");
+      return super.getName();
+    }
+
+    @Implementation
+    @Override
+    protected String getAddress() {
+      connect("getAddress");
+      return super.getAddress();
+    }
+
+    @Implementation
+    @Override
+    protected Set<BluetoothDevice> getBondedDevices() {
+      connect("getBondedDevices");
+      return super.getBondedDevices();
+    }
+
+    @Implementation
+    @Override
+    protected boolean setName(String name) {
+      connect("setName");
+      return super.setName(name);
+    }
+
+    @Implementation
+    @Override
+    protected int getScanMode() {
+      scan("getScanMode");
+      return super.getScanMode();
+    }
+
+    @Implementation
+    @Override
+    protected boolean isDiscovering() {
+      scan("isDiscovering");
+      return super.isDiscovering();
+    }
+
+    @Implementation
+    @Override
+    protected boolean startDiscovery() {
+      scan("startDiscovery");
+      return super.startDiscovery();
+    }
+
+    @Implementation
+    @Override
+    protected boolean cancelDiscovery() {
+      scan("cancelDiscovery");
+      return super.cancelDiscovery();
+    }
+
+    /** API 33+: the framework getter returns a Duration; Robolectric shadows it as getDiscoverableTimeoutT. */
+    @Implementation
+    protected Duration getDiscoverableTimeoutT() {
+      scan("getDiscoverableTimeout");
+      return super.getDiscoverableTimeoutT();
+    }
+
+    @Implementation
+    protected int getMaxConnectedAudioDevices() {
+      connect("getMaxConnectedAudioDevices");
+      return -1;
+    }
+
+    @Implementation
+    @Override
+    protected int getProfileConnectionState(int profile) {
+      connect("getProfileConnectionState");
+      return super.getProfileConnectionState(profile);
     }
 
     /** The system side of BluetoothGatt and BluetoothLeScanner: apksim's scripted peripherals (Ble). */

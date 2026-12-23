@@ -80,8 +80,8 @@ final class RealTimeClock {
     handler = new Handler(Looper.getMainLooper());
     vsyncPostedAt = -1;
     fastForward = 0;  // balanced by its users; a test never inherits one left up
-    barrierSince = -1;
-    barrierSeen = -1;
+    barriers = 0;
+    releasedAt = 0;
     ShadowChoreographer.setPaused(true);
     simBaseNanos = ApksimClock.uptimeNanos();
     elapsedBaseNanos = ApksimClock.elapsedRealtimeNanos();
@@ -274,12 +274,14 @@ final class RealTimeClock {
   }
 
   /**
-   * Main thread only: since when (System.nanoTime) the looper's looks at the queue have kept finding a barrier at its
-   * head, none more than BARRIER_WAIT_MS after the one before, or -1.
+   * Main thread only: how many different sync barriers the looper has found at the head of its queue since it was last
+   * idle, when it found the first (System.nanoTime), and the token of the last.
    */
-  private static long barrierSince = -1;
-  /** Main thread only: when a look last found a barrier at the head, or -1. */
-  private static long barrierSeen = -1;
+  private static int barriers;
+  private static long barrierSince;
+  private static int barrierToken;
+  /** Main thread only: when a streak last ended an idle, its frame still to come (System.nanoTime), or 0. */
+  private static long releasedAt;
   /**
    * `--jvm -Dapksim.barrierStreakMs=N` (issue 215): a Scroller-driven settle (DrawerLayout, ViewPager) is a finite run of
    * barriers like an endless animation's, and counts as idle once the streak passes this, with Espresso acting on a
@@ -287,6 +289,14 @@ final class RealTimeClock {
    * what the longer idle wait costs a suite under an endless animation.
    */
   private static final long BARRIER_STREAK_MS = Long.getLong("apksim.barrierStreakMs", 250);
+  /**
+   * How many barriers a streak needs besides its time. On a machine with no core to spare a few slow frames take the
+   * 250 ms by themselves: a launch then counted as an endless animation, and waitForIdleSync returned before its first
+   * layout (a list with no rows, a smooth scroll RecyclerView drops because nothing is laid out yet). A launch has 4 or
+   * fewer in the test app's suite, a swiped row's animation up to 10. 60 frames a second have 15 in 250 ms; an endless
+   * animation whose frames take 60 ms holds an idle for 0.8 s rather than 0.25 s.
+   */
+  private static final int BARRIER_STREAK_FRAMES = 12;
 
   /**
    * Main thread only: above 0 while a caller runs just the messages already due (Compose's test clock stepping a
@@ -302,26 +312,34 @@ final class RealTimeClock {
    * (the frame that runs the traversal and lifts it) is due within BARRIER_WAIT_MS, waits for it in real time.
    */
   private static void waitOutBarrier() {
-    if (noBarrierWait > 0) return;
     android.os.MessageQueue q = Looper.getMainLooper().getQueue();
     long frameAt = -1;
     try {
       synchronized (q) {
         Message m = (Message) MESSAGES.get(q);
-        long nowNanos = System.nanoTime();
-        // A streak ends only once no barrier has been seen for longer than a frame could take (BARRIER_WAIT_MS), not
-        // at the first look that finds something else at the head: a screen that changes a view from a message
-        // between frames (a ticker, a post from each frame) has that message at the head between every two
-        // barriers, and resetting there kept the streak from ever reaching BARRIER_STREAK_MS (issue 131).
-        boolean gap = barrierSeen < 0 || nowNanos - barrierSeen > BARRIER_WAIT_MS * 1_000_000L;
-        if (m == null || m.getTarget() != null) {  // no barrier at the head
-          if (gap) barrierSince = -1;
+        long nowMs = ApksimClock.uptimeNanos() / 1_000_000L;
+        // A streak ends when the looper has nothing due and no barrier: it is idle. Not at the first look that finds
+        // something else at the head: a screen that changes a view from a message between frames (a ticker, a post from
+        // each frame) has that message due there between every two barriers, and resetting for it kept the streak from
+        // ever reaching its limit (issue 131). Nor after a long frame within one idle: on a busy machine an endless
+        // animation has one every so often, and an idle that began again at each never ended.
+        if (m == null || (m.getTarget() != null && m.getWhen() > nowMs)) {
+          barriers = 0;
           return;
         }
-        if (gap || barrierSince < 0) barrierSince = nowNanos;
-        barrierSeen = nowNanos;
+        if (noBarrierWait > 0 || m.getTarget() != null) return;
+        long nowNanos = System.nanoTime();
+        // Once a streak has ended an idle, it is over after longer than a frame could take: the animation may have stopped
+        // since, with no look here to see the looper idle (a sleep or a latch's wait looks through isIdle), and an
+        // unrelated layout's frame was then not waited for.
+        if (releasedAt != 0 && nowNanos - releasedAt > BARRIER_WAIT_MS * 1_000_000L) barriers = 0;
+        releasedAt = 0;
+        if (barriers == 0) barrierSince = nowNanos;
+        if (barriers == 0 || m.arg1 != barrierToken) {  // arg1: the barrier's token, a new one for each
+          barrierToken = m.arg1;
+          barriers++;
+        }
         boolean waiting = false;  // work held behind the barrier that is due now (an Espresso check, a posted task)
-        long nowMs = ApksimClock.uptimeNanos() / 1_000_000L;
         for (Message n = (Message) NEXT.get(m); n != null; n = (Message) NEXT.get(n)) {
           if (n.isAsynchronous()) {
             if (frameAt < 0) frameAt = n.getWhen();
@@ -335,7 +353,10 @@ final class RealTimeClock {
         // the wait for this frame (Espresso blocks the main thread on its check's result once the queue is idle) but
         // does not start the streak again: a 16 ms ticker has its next tick due behind nearly every barrier, and
         // restarting there made one idle wait out frame after frame for as long as the screen ran (issue 131).
-        if (!waiting && nowNanos - barrierSince > BARRIER_STREAK_MS * 1_000_000L) return;
+        if (!waiting && barriers >= BARRIER_STREAK_FRAMES && nowNanos - barrierSince > BARRIER_STREAK_MS * 1_000_000L) {
+          if (frameAt < 0 || frameAt > nowMs) releasedAt = nowNanos;  // else the frame is due, and this idle goes on
+          return;
+        }
       }
     } catch (IllegalAccessException e) {
       return;
@@ -395,8 +416,13 @@ final class RealTimeClock {
   public static class ShadowRealTimeSystemClock extends ShadowPausedSystemClock {
     @Implementation
     protected static long uptimeMillis() {
+      return uptimeNanos() / 1_000_000L;
+    }
+
+    @Implementation
+    protected static long uptimeNanos() {
       catchUp();
-      return readNanos(ApksimClock.uptimeNanos(), simBaseNanos) / 1_000_000L;
+      return readNanos(ApksimClock.uptimeNanos(), simBaseNanos);
     }
 
     @Implementation

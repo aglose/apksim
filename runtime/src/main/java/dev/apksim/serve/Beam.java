@@ -74,12 +74,12 @@ final class Beam {
   private static final long PROMPT_MS = Long.getLong("apksim.beam.promptMs", 150_000);
   private static final SecureRandom RANDOM = new SecureRandom();
 
-  enum Kind { UPLOAD, DATA, SESSION }
+  enum Kind { UPLOAD, DATA, SESSION, ATTACH }
 
   /**
    * What a grant lets one request do, for one origin. `extra`: for a session grant, the slot the agent unpacked a moved
-   * session's data into (phase 5); for an upload grant, the data's `ticket url` to fetch once the APK arrives. Null
-   * otherwise. `protocol`: the one the start that made it named (an upload's answer depends on it).
+   * session's data into (phase 5); for an upload grant, the data's `ticket url` to fetch once the APK arrives; for an
+   * attach grant, the detached session's id. Null otherwise. `protocol`: the one the start that made it named (an upload's answer depends on it).
    */
   record Grant(Kind kind, String origin, String app, String sha256, String name, List<String> launch, long expires, String extra,
                int protocol, String label) {}
@@ -222,6 +222,51 @@ final class Beam {
           return false;
         }
       }
+    }
+  }
+
+  /** origin -> when it may ask for an app in apksim's window again after a refusal. */
+  private final Map<String, Long> deniedAttachUntil = new ConcurrentHashMap<>();
+
+  /**
+   * Whether this origin may take a detached session of its own back into its tab. A trusted site may; another is asked
+   * about in a dialog of its own, for this once: its "Allow" says nothing about running apps, so it saves no trust, and
+   * a refusal (10 minutes) does not refuse a start either. `there`: whether the session can still be taken; looked at
+   * once this request's turn has come, so that no dialog asks about an app that has gone (true then: the caller looks
+   * again, and says what became of it).
+   */
+  boolean allowedAttach(String origin, String name, java.util.function.BooleanSupplier there) throws IOException {
+    if (trusted(origin)) return true;  // not behind another site's dialog
+    synchronized (prompting) {
+      String saved = trust().get(origin);
+      if ("always".equals(saved)) return true;
+      if ("never".equals(saved)) return false;
+      Long until = deniedAttachUntil.get(origin);
+      if (until != null && until > System.currentTimeMillis()) return false;
+      if (!there.getAsBoolean()) return true;
+      Boolean answer;  // null: nobody answered
+      askingFor = origin;
+      try {
+        answer = switch (consentMode) {
+          case "allow" -> true;
+          case "deny" -> false;
+          case "allow-after-2s" -> {
+            sleep(2000);
+            yield true;
+          }
+          default -> {
+            notifyOwner(origin, "asks to show a running app in its tab again: choose Allow in apksim's dialog");
+            yield yesOrNo(origin + " wants to show " + (name == null || name.isBlank() ? "an app" : "“" + name + "”") + " in its tab again.\n\n"
+                + "The app is running in apksim's window on this Mac. The page takes it over as it is now, with what is on its screen.",
+                "Don't Allow", "Allow");
+          }
+        };
+      } finally {
+        askingFor = null;
+      }
+      if (Boolean.FALSE.equals(answer)) deniedAttachUntil.put(origin, System.currentTimeMillis() + DENIED_MS);
+      System.err.printf("[beam] %s asked to take back %s: %s%n", origin, name, answer == null ? "no answer" : answer ? "Allow" : "refused");
+      return Boolean.TRUE.equals(answer);
     }
   }
 

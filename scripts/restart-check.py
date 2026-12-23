@@ -10,7 +10,8 @@ calls Runtime.exit(0), as restart helpers do.
 plain: a launch with `--control auto --fresh`, cold (APKSIM_STANDBY=0) and, on a Mac, from a standby: after the
 restart the same control port answers, the app is at its launcher activity in a new process (a warm launch: another
 JVM; a cold one: the same PID, a new JVM start), in the same data slot with a file written before the restart still
-there (so `--fresh` did not empty it again); `restart-kill` (Process.killProcess) does the same; the fourth restart
+there (so `--fresh` did not empty it again), and reads the processors' files as before it and its open files in
+/proc/self/fd (`apksim://slot`; a cold one finds the last JVM's scratch folder: devicepaths.c); `restart-kill` (Process.killProcess) does the same; the fourth restart
 within a minute ends the instance with its exit line; `--no-relaunch-on-exit` ends it at the first.
 
 serve: a session whose app restarts gets `d {"restart": 1}`, frames again and a first-frame line, takes input, and
@@ -68,6 +69,17 @@ def until(pred, seconds, step=0.1):
 def stat(port, key):
     m = re.search(r"\b%s=(\S+)" % key, ctl(port, "stats") or "")
     return m.group(1) if m else None
+
+
+def open_files(port):
+    """Whether the app finds files it opens in /proc/self/fd: the "open files:" line of apksim://slot, read after processors()."""
+    return (re.search(r'text="open files: ([^"]*)"', ctl(port, "nodes") or "") or [None, None])[1]
+
+
+def processors(port):
+    """What the app reads in /sys/devices/system/cpu/possible and /proc/cpuinfo: the "processors:" line of apksim://slot."""
+    ctl(port, "open apksim://slot")
+    return until(lambda: (re.search(r'text="processors: ([^"]*)"', ctl(port, "nodes") or "") or [None, None])[1], 15)
 
 
 class Launch:
@@ -132,6 +144,8 @@ def plain(apksim, apk, out, warm):
         os.makedirs(os.path.dirname(marker), exist_ok=True)
         with open(marker, "w") as f:
             f.write("written before the restart")
+        cpus = processors(port)
+        check(re.fullmatch(r"0(-\d+)?, [1-9]\d* in cpuinfo", cpus or "") is not None, f"{how}: the app reads the processors' files ({cpus})")
         check((ctl(port, RESTART) or "").startswith("opening"), f"{how}: the restart screen opens")
         check(until(lambda: len(a.ports()) >= 2, 60), f"{how}: a second launch announces its control port")
         check(a.up(2) == port, f"{how}: the same control port, {port} ({a.ports()})")
@@ -146,6 +160,10 @@ def plain(apksim, apk, out, warm):
         check(pid2 != pid if warm else pid2 == str(a.p.pid), f"{how}: {'another JVM' if warm else 'the same PID'} ({pid} -> {pid2})")
         check(stat(port, "data") == slot, f"{how}: the same data slot")
         check(os.path.exists(marker), f"{how}: what was written before the restart is there (--fresh did not empty the slot again)")
+        again = processors(port)
+        check(again == cpus, f"{how}: the processors' files read the same after the restart ({again})")
+        files = open_files(port)
+        check((files or "").startswith("own named, sdcard "), f"{how}: /proc/self/fd is this JVM's after the restart ({files})")
         if warm:
             check(text.count("[apksim] handoff") >= 2, "warm: the restarted launch came from a standby too")
         else:

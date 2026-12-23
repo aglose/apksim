@@ -13,6 +13,7 @@
 // libonloadlater1.so and libonloadlater2.so (-DLATER=1, 2), and libonloadparent.so, which needs the child.
 #include <dlfcn.h>
 #include <jni.h>
+#include <pthread.h>
 
 // Each forwarding definition counts how deep it is, so a lookup that loops fails the test instead of the stack.
 static __thread int chain_depth __attribute__((unused));
@@ -39,9 +40,65 @@ int onload_chain(void) {
 
 static jint child_value(JNIEnv *env, jclass c) { return onload_child_value(); }
 
+// FindClass from a native method, after JNI_OnLoad returned (issue 1131): the loader of the method's class is asked, and
+// the class is not initialized.
+JNIEXPORT jclass JNICALL Java_dev_apksim_composeapp_OnLoadFixture_findClass(JNIEnv *env, jclass c, jstring name) {
+  char buf[256];
+  jsize n = (*env)->GetStringUTFLength(env, name);
+  if (n >= (jsize)sizeof buf) return NULL;
+  (*env)->GetStringUTFRegion(env, name, 0, (*env)->GetStringLength(env, name), buf);
+  buf[n] = 0;
+  return (*env)->FindClass(env, buf);
+}
+
+// The same from a thread of the library's own, where no Java method is running.
+struct attached { JavaVM *vm; char name[256]; int found; };
+
+static void *attached_main(void *p) {
+  struct attached *a = p;
+  JNIEnv *env;
+  if ((*a->vm)->AttachCurrentThread(a->vm, &env, NULL) != JNI_OK) return NULL;
+  a->found = (*env)->FindClass(env, a->name) != NULL;
+  (*env)->ExceptionClear(env);
+  (*a->vm)->DetachCurrentThread(a->vm);
+  return NULL;
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_apksim_composeapp_OnLoadFixture_findClassOnNativeThread(JNIEnv *env, jclass c, jstring name) {
+  struct attached a = {0};
+  pthread_t t;
+  jsize n = (*env)->GetStringUTFLength(env, name);
+  if (n >= (jsize)sizeof a.name || (*env)->GetJavaVM(env, &a.vm) != JNI_OK) return JNI_FALSE;
+  (*env)->GetStringUTFRegion(env, name, 0, (*env)->GetStringLength(env, name), a.name);
+  if (pthread_create(&t, NULL, attached_main, &a)) return JNI_FALSE;
+  pthread_join(t, NULL);
+  return a.found ? JNI_TRUE : JNI_FALSE;
+}
+
+// NewObjectArray of a class nothing has initialized, which must not initialize it either.
+JNIEXPORT jobjectArray JNICALL Java_dev_apksim_composeapp_OnLoadFixture_newArray(JNIEnv *env, jclass c, jclass of, jint n, jobject initial) {
+  return (*env)->NewObjectArray(env, n, of, initial);
+}
+
+static jint late_value(JNIEnv *env, jobject o) { return 77; }
+
+// What React Native's libreactnativejni_common_so does while NativeMap's initializer runs: it finds a subclass, then
+// (betweenLookups stands for the time that takes) registers the natives of a subclass of that one.
+JNIEXPORT void JNICALL Java_dev_apksim_composeapp_OnLoadFixture_registerLate(JNIEnv *env, jclass c) {
+  if (!(*env)->FindClass(env, "dev/apksim/composeapp/LateMiddle")) return;
+  jmethodID between = (*env)->GetStaticMethodID(env, c, "betweenLookups", "()V");
+  if (!between) return;
+  (*env)->CallStaticVoidMethod(env, c, between);
+  jclass leaf = (*env)->ExceptionCheck(env) ? NULL : (*env)->FindClass(env, "dev/apksim/composeapp/LateLeaf");
+  JNINativeMethod m = {"value", "()I", (void *)late_value};
+  if (leaf) (*env)->RegisterNatives(env, leaf, &m, 1);
+}
+
 JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
   JNIEnv *env;
   if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
+  // Resolving a class during JNI registration must not run its static initializer.
+  if (!(*env)->FindClass(env, "dev/apksim/composeapp/OnLoadProbe")) return JNI_ERR;
   jclass c = (*env)->FindClass(env, "dev/apksim/composeapp/OnLoadFixture");
   if (!c) return JNI_ERR;
   JNINativeMethod m = {"childValue", "()I", (void *)child_value};

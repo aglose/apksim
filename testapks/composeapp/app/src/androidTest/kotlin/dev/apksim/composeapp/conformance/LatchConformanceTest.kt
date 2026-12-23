@@ -103,7 +103,13 @@ class LatchConformanceTest {
     val loop = FrameLoop().apply { start() }
     try {
       val done = CountDownLatch(1)
-      Thread { Thread.sleep(50); done.countDown() }.start()
+      val giveUp = System.nanoTime() + 2_000_000_000L
+      Thread {
+        // A busy machine may take longer than any fixed time to run the first frame.
+        while (loop.frames.get() == 0 && System.nanoTime() < giveUp) Thread.sleep(5)
+        Thread.sleep(50)
+        done.countDown()
+      }.start()
       val start = System.nanoTime()
       assertTrue("opened", done.await(5, TimeUnit.SECONDS))
       val tookMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
@@ -119,6 +125,8 @@ class LatchConformanceTest {
   fun aWaitTimesOutDuringAnEndlessFrameLoop() {
     val loop = FrameLoop().apply { start() }
     try {
+      val giveUp = System.nanoTime() + 2_000_000_000L  // the first frame may be slow on a busy machine
+      while (loop.frames.get() == 0 && System.nanoTime() < giveUp) Thread.sleep(5)
       val start = System.nanoTime()
       assertFalse(CountDownLatch(1).await(300, TimeUnit.MILLISECONDS))
       val tookMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)

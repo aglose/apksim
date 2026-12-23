@@ -3,17 +3,18 @@ package dev.apksim.video;
 import java.nio.ByteBuffer;
 
 /**
- * Sound (native/audio.m): AAC and MP3 decoding on AudioToolbox for MediaCodec, and AudioTrack's PCM played on the
- * Mac's default output. Output is Mac only ({@link #available}; elsewhere Robolectric's silent AudioTrack stays, or the
- * Linux image's {@code VirtualOut}). The decoders are also on Linux, in libavcodec (native/linux/avaudio_linux.c).
+ * Sound (native/audio.m): AAC, MP3 and Opus decoding and AAC encoding on AudioToolbox for MediaCodec, and AudioTrack's
+ * PCM played on the Mac's default output. Output is Mac only ({@link #available}; elsewhere Robolectric's silent AudioTrack
+ * stays, or the Linux image's {@code VirtualOut}). The codecs are also on Linux, in libavcodec and, for Opus, libopus
+ * (native/linux/avaudio_linux.c).
  * {@code --audio off} turns it off, {@code --audio mute} keeps the timing but plays silence ({@link dev.apksim.Features}:
  * read at each launch, so a standby that loaded the library still serves a launch without sound).
  */
 public final class SimAudio {
   private SimAudio() {}
 
-  static final int AAC = 0, MP3 = 1;
-  /** Whether libsimaudio loaded: on a Mac with its output too, on Linux only its AAC and MP3 decoders (libavcodec). */
+  static final int AAC = 0, MP3 = 1, OPUS = 2;
+  /** Whether libsimaudio loaded: on a Mac with its output too, on Linux only its codecs. */
   private static final boolean AVAILABLE = load();
 
   /** Sound output (CoreAudio): Mac only. On Linux AudioTrack's clock is {@code VirtualOut}. */
@@ -24,6 +25,16 @@ public final class SimAudio {
   /** The AAC and MP3 MediaCodec decoders: AudioToolbox on a Mac, libavcodec in the Linux image. */
   static boolean decodersAvailable() {
     return AVAILABLE && dev.apksim.Features.audio() != dev.apksim.Features.Audio.OFF;
+  }
+
+  /** The Opus decoder: always on a Mac, on Linux where libopus is installed (the image has it). */
+  static boolean opusAvailable() {
+    return decodersAvailable() && nativeOpusAvailable();
+  }
+
+  /** The AAC encoder: always on a Mac, on Linux unless the image was built without it (AUDIO_ENCODERS). */
+  static boolean encoderAvailable() {
+    return decodersAvailable() && nativeEncoderAvailable();
   }
 
   /** Whether streams play silence (--audio mute), read when a stream opens or its volume changes. */
@@ -54,7 +65,7 @@ public final class SimAudio {
       String option = System.getProperty("apksim.audio", "on");
       if (option.equals("off") || option.equals("false")) return false;
       java.nio.file.Path lib = dev.apksim.HostOs.runtimeLib("libsimaudio");
-      // Linux: libsimaudio.so is the decoders alone (docker/Dockerfile), and an install without it just has no audio decoders.
+      // Linux: libsimaudio.so is the codecs alone (docker/Dockerfile), and an install without it just has none.
       if (!dev.apksim.HostOs.MAC && !java.nio.file.Files.exists(lib)) return false;
       System.load(lib.toString());
       return true;
@@ -64,7 +75,27 @@ public final class SimAudio {
     }
   }
 
-  /** A decoder from AAC (config: the AudioSpecificConfig, MediaCodec's csd-0) or MP3 to 16-bit PCM, or 0. */
+  private static native boolean nativeOpusAvailable();
+
+  private static native boolean nativeEncoderAvailable();
+
+  /** An AAC-LC encoder from 16-bit PCM of one or two channels at 8 to 48 kHz, or 0. */
+  static native long nativeEncoderCreate(int sampleRate, int channels, int bitrate);
+
+  /**
+   * Takes up to 1024 samples a channel and writes at most one packet, a raw AAC frame; both buffers are direct. Returns its
+   * length, 0 when there is none yet, or -1. With end no PCM follows: called again with none until it answers 0.
+   */
+  static native int nativeEncode(long encoder, ByteBuffer pcm, int offset, int frames, boolean end, ByteBuffer out, int capacity);
+
+  static native void nativeEncoderReset(long encoder);
+
+  static native void nativeEncoderRelease(long encoder);
+
+  /**
+   * A decoder from AAC (config: the AudioSpecificConfig, MediaCodec's csd-0), MP3 or Opus (one or two channels, always
+   * 48 kHz) to 16-bit PCM, or 0.
+   */
   static native long nativeDecoderCreate(int codec, int sampleRate, int channels, byte[] config);
 
   /** Decodes one access unit; returns the PCM bytes written to out, or -1. Both buffers are direct. */

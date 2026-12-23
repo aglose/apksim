@@ -1,5 +1,6 @@
 package dev.apksim;
 
+import android.Manifest;
 import android.hardware.biometrics.BiometricManager;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
@@ -15,18 +16,21 @@ public class ShadowNoBiometrics extends ShadowBiometricManager {
   @Implementation
   @Override
   protected int canAuthenticate() {
+    PermissionGuards.need(Manifest.permission.USE_BIOMETRIC);
     return Biometrics.canAuthenticate();
   }
 
   @Implementation
   @Override
   protected int canAuthenticate(int authenticators) {
+    PermissionGuards.need(Manifest.permission.USE_BIOMETRIC);
     return Biometrics.canAuthenticate();
   }
 
   @Implementation
   @Override
   protected int canAuthenticate(int userId, int authenticators) {
+    PermissionGuards.need(Manifest.permission.USE_BIOMETRIC);
     return Biometrics.canAuthenticate();
   }
 }

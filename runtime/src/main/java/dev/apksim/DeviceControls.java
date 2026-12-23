@@ -53,7 +53,6 @@ final class DeviceControls {
   // Created on first use, or a second after launch: making the system services they need costs startup time.
   private Notifications notifications;
   private LocationSim location;
-  private BackgroundWork background;
   private final long createdNanos = System.nanoTime();
   private String recording;
   private ClipboardManager clipboard;
@@ -187,8 +186,7 @@ final class DeviceControls {
   }
 
   private BackgroundWork background() {
-    if (background == null) background = new BackgroundWork(app);
-    return background;
+    return BackgroundWork.of(app);
   }
 
   /** Back closes the software keyboard first, as on a device; true if it did. */
@@ -382,7 +380,7 @@ final class DeviceControls {
           System.err.println("[apksim] sign-in cancelled");
         } else {
           String[] r = new String[1];
-          Crashes.app((Runnable) () -> r[0] = open(back));
+          Crashes.app((Runnable) () -> r[0] = open(back, browserLink(app, back)));
           System.err.println("[apksim] sign-in redirect delivered: " + r[0]);
         }
       }
@@ -402,10 +400,7 @@ final class DeviceControls {
     slowTickNanos = now;
     if (location != null) location.tick();
     if (notifications != null || LazySystemServices.isLoaded("notification")) notifications().tick();
-    if (background != null || LazySystemServices.isLoaded("jobscheduler")
-        || org.robolectric.Shadows.shadowOf(app).peekNextStartedService() != null) {
-      background().tick();
-    }
+    if (BackgroundWork.used(app) || LazySystemServices.isLoaded("jobscheduler")) background().tick();
     if (SimWindow.isHeadless()) return;
     if (clipboard == null) {
       clipboard = (ClipboardManager) app.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
@@ -422,15 +417,20 @@ final class DeviceControls {
     clipboard.setPrimaryClip(ClipData.newPlainText("Mac", text));
   }
 
-  /** The bars the device has (24 dp each), less those the app hid; dark icons and handle for light bars. */
+  /** The bars the device has, less those the app hid; dark icons and handle for light bars. */
   private void updateSystemBars() {
     int[] bars = SystemBars.drawn(hiddenBy != null);
     boolean none = bars[0] == 0 && bars[1] == 0;
     boolean[] dark = none ? new boolean[2] : darkBars();
     boolean buttons = !none && SystemBars.navButtons(Device.current());
-    SimWindow.setSystemBars(bars[0], bars[1], dark[0], dark[1], buttons);
+    Skinning.Layout layout = bars[0] > 0 ? SkinShape.layout() : null;
+    int[] bounds = layout == null ? null : layout.cutout();
+    boolean inBar = bounds != null && bounds[1] < bars[0];
+    int left = inBar ? bounds[0] : 0;
+    int right = inBar ? bounds[2] : 0;
+    SimWindow.setSystemBars(bars[0], bars[1], dark[0], dark[1], buttons, left, right);
     if (FrameStream.drawsBars()) {
-      StreamBars.update(bars[0], bars[1], dark[0], dark[1], buttons, w, h, Device.current().density());
+      StreamBars.update(bars[0], bars[1], dark[0], dark[1], buttons, w, h, Device.current().density(), left, right);
     }
   }
 
@@ -696,14 +696,26 @@ final class DeviceControls {
         return dev.apksim.health.Health.command(a);
       }
       case "ambient" -> {
-        // ambient [on|off]: Wear OS ambient mode (the stand-in com.google.android.wearable library): the activities that
-        // enabled it get onEnterAmbient/onExitAmbient. Never entered otherwise.
-        if (a.length < 2) return com.google.android.wearable.compat.WearableActivityController.ambient() ? "ambient on" : "ambient off";
-        if (!a[1].equals("on") && !a[1].equals("off")) return "usage: ambient [on|off]";
+        // ambient [on [burnin] [lowbit]|off]: Wear OS ambient mode (the stand-in com.google.android.wearable library): the activities that
+        // enabled it get onEnterAmbient/onExitAmbient, with what the display asks of an ambient screen. Never entered otherwise.
+        if (a.length < 2) {
+          return com.google.android.wearable.compat.WearableActivityController.ambient()
+              ? "ambient on" + com.google.android.wearable.compat.WearableActivityController.displayFlags() : "ambient off";
+        }
         boolean on = a[1].equals("on");
+        List<String> flags = List.of(a).subList(2, a.length);
+        if (!on && (!a[1].equals("off") || !flags.isEmpty()) || !List.of("burnin", "lowbit").containsAll(flags)) {
+          return "usage: ambient [on [burnin] [lowbit]|off]";
+        }
+        if (on && com.google.android.wearable.compat.WearableActivityController.ambient()
+            && !com.google.android.wearable.compat.WearableActivityController.displayFlags()
+                .equals((flags.contains("burnin") ? " burnin" : "") + (flags.contains("lowbit") ? " lowbit" : ""))) {
+          return "error: already ambient: ambient off first, a screen is told its display's flags as it enters";
+        }
         boolean[] told = new boolean[1];
         Crashes.app(() -> {
-          told[0] = com.google.android.wearable.compat.WearableActivityController.setAmbient(on);
+          told[0] = com.google.android.wearable.compat.WearableActivityController.setAmbient(
+              on, flags.contains("burnin"), flags.contains("lowbit"));
         });
         return told[0] ? "ok" : "ok (no activity has ambient mode enabled)";
       }
@@ -956,9 +968,9 @@ final class DeviceControls {
         return rotate(turn, before);
       }
       case "open" -> {
-        // open URL: a deep link into the app, as a link tapped elsewhere would deliver it.
+        // open URL: a deep link into the app, as a link tapped elsewhere or `am start -a VIEW -d URL` would deliver it.
         if (a.length < 2) return "usage: open URL";
-        return open(a[1]);
+        return open(a[1], link(app, a[1]));
       }
       default -> {
         return null;
@@ -1030,8 +1042,7 @@ final class DeviceControls {
   }
 
   /**
-   * The app's own launcher icon, from its resources: Robolectric's PackageManager answers getApplicationIcon with the
-   * framework's default icon for every app, so the shell's home screen showed the same robot for all of them.
+   * The app's own launcher icon, from its resources, in its theme (which PackageManager.getApplicationIcon does not use).
    */
   private Drawable launcherIcon() {
     android.content.pm.ApplicationInfo info = app.getApplicationInfo();
@@ -1194,18 +1205,43 @@ final class DeviceControls {
     }
   }
 
-  private String open(String url) {
-    Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url))
-        .addCategory(Intent.CATEGORY_BROWSABLE)
-        .setPackage(app.getPackageName())
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-    List<ResolveInfo> handlers = app.getPackageManager().queryIntentActivities(intent, 0);
-    if (handlers.isEmpty()) return "no activity in " + app.getPackageName() + " handles " + url;
+  /**
+   * The intent that opens `url` in the app, its component set (an alias stays the alias), or null when no activity's
+   * filter takes the link. As a browser sends it first ({@link #browserLink}); a link no BROWSABLE filter takes is
+   * then the plain VIEW intent of `am start -a VIEW -d URL`, for one a filter keeps from web pages (test automation's
+   * and other apps' links: issue 1046). For that one the filter must have DEFAULT, without which a device starts no
+   * implicit intent; the browser's is not held to it, so that a link opens as it did before.
+   */
+  static Intent link(Application app, String url) {
+    Intent browser = browserLink(app, url);
+    if (browser != null) return browser;
+    Intent plain = new Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(app.getPackageName());
+    // Asked with the category, not MATCH_DEFAULT_ONLY: Robolectric tests that flag on an activity's first matching
+    // filter alone, and a later one of the same activity may have it.
+    return resolved(app, plain, new Intent(plain).addCategory(Intent.CATEGORY_DEFAULT));
+  }
+
+  /** The intent of a link clicked in a browser (VIEW, BROWSABLE), or null when no activity of the app takes it. */
+  private static Intent browserLink(Application app, String url) {
+    Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(app.getPackageName());
+    return resolved(app, intent, intent);
+  }
+
+  /** `intent` for the activity that takes `query`, or null. */
+  private static Intent resolved(Application app, Intent intent, Intent query) {
+    ResolveInfo r = app.getPackageManager().resolveActivity(query, 0);
+    if (r == null || r.activityInfo == null) return null;
+    return intent.setComponent(new android.content.ComponentName(app.getPackageName(), r.activityInfo.name));
+  }
+
+  private String open(String url, Intent intent) {
+    if (intent == null) return "no activity in " + app.getPackageName() + " handles " + url;
+    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
     ActivityController<? extends Activity> top = stack.peek();
     if (hiddenBy != null) show();
     if (top != null) top.get().startActivity(intent);
     else app.startActivity(intent);
-    return "opening in " + handlers.get(0).activityInfo.name;
+    return "opening in " + intent.getComponent().getClassName();
   }
 
   /**
@@ -1402,18 +1438,21 @@ final class DeviceControls {
     if (top != null && hiddenBy == null) top.pause().stop();
     for (ActivityController<? extends Activity> c : old) Host.destroyActivity(c);
     stack.clear();
-    for (int i = 0; i < old.size(); i++) {
-      Activity was = old.get(i).get();
-      android.os.Bundle b = states.get(i);
-      ActivityController<? extends Activity> c = org.robolectric.Robolectric.buildActivity(was.getClass(), was.getIntent());
-      c.create(b).start().restoreInstanceState(b).postCreate(b);
-      if (i == old.size() - 1 && hiddenBy == null) {
-        c.resume().visible();
-      } else {
-        c.stop();
+    // The system keeps the task through its process's death: the new activities are in it, with its id (AppTasks).
+    AppTasks.rebuild(() -> {
+      for (int i = 0; i < old.size(); i++) {
+        Activity was = old.get(i).get();
+        android.os.Bundle b = states.get(i);
+        ActivityController<? extends Activity> c = org.robolectric.Robolectric.buildActivity(was.getClass(), was.getIntent());
+        c.create(b).start().restoreInstanceState(b).postCreate(b);
+        if (i == old.size() - 1 && hiddenBy == null) {
+          c.resume().visible();
+        } else {
+          c.stop();
+        }
+        stack.push(c);
       }
-      stack.push(c);
-    }
+    });
     Host.arrange(new java.util.ArrayList<>(stack), hiddenBy != null);  // those a see-through top shows, too
     return "ok, " + old.size() + " activit" + (old.size() == 1 ? "y" : "ies") + " rebuilt from saved state";
   }

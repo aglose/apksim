@@ -1,7 +1,8 @@
 // H.264 encoding of the screen for `apksim serve`'s video stream (dev.apksim.video.H264Encoder), on VideoToolbox. Input
 // is a presented frame's BGRA pixels; output one access unit in Annex B (start codes), with the SPS and PPS in front of
 // every keyframe, as WebCodecs takes H.264 without a description. Low latency: real time, no frame reordering, and
-// each frame waited for before the call returns.
+// each frame waited for before the call returns. And MediaCodec's encoder (SimEncoder): YUV frames an app wrote into
+// its input buffers, at the profile, bit rate and colours it asked for, every one of them encoded.
 #import <CoreMedia/CoreMedia.h>
 #import <VideoToolbox/VideoToolbox.h>
 #include <jni.h>
@@ -19,6 +20,10 @@ typedef struct {
   uint8_t *out;  // [0] keyframe flag, then Annex B
   size_t outLen, outCap;
   int ok;
+  // MediaCodec's encoder only
+  int media;
+  CVPixelBufferRef frame;  // the one being encoded: 4:2:0 from an input buffer, or BGRA from an input Surface
+  int fullRange, constant;
 } Encoder;
 
 // Returns 0 when the buffer could not grow (the old one is kept, unchanged).
@@ -171,7 +176,7 @@ JNIEXPORT jboolean JNICALL Java_dev_apksim_video_H264Encoder_nativeSetBitrate(JN
   int bps = kbps * 1000;
   CFNumberRef n = CFNumberCreate(NULL, kCFNumberIntType, &bps);
   if (!n) return JNI_FALSE;
-  OSStatus s = VTSessionSetProperty(e->session, kVTCompressionPropertyKey_AverageBitRate, n);
+  OSStatus s = VTSessionSetProperty(e->session, e->constant ? kVTCompressionPropertyKey_ConstantBitRate : kVTCompressionPropertyKey_AverageBitRate, n);
   CFRelease(n);
   if (s != noErr) return JNI_FALSE;
   e->kbps = kbps;
@@ -182,22 +187,128 @@ JNIEXPORT void JNICALL Java_dev_apksim_video_H264Encoder_nativeClose(JNIEnv *env
   Encoder *e = (Encoder *)h;
   if (!e) return;
   closeSession(e);
+  if (e->frame) CVPixelBufferRelease(e->frame);
   free(e->out);
   free(e);
 }
 
+JNIEXPORT jint JNICALL Java_dev_apksim_video_H264Encoder_nativeYuvProfiles(JNIEnv *env, jclass c) {
+  return 1 | 2 | 4 | 8;  // H264Encoder.CONSTRAINED_BASELINE, BASELINE, MAIN, HIGH
+}
+
+/**
+ * An encoder for 4:2:0 frames: [profile] one of nativeYuvProfiles' bits, [constant] a constant bit rate rather than an
+ * average, and what the stream says its colours are, as ISO/IEC 23091-2 (H.273) numbers (0: nothing). Not the low-latency encoder and not
+ * RealTime, which drop frames when they are behind: a MediaCodec encoder has all the time it takes.
+ */
+JNIEXPORT jlong JNICALL Java_dev_apksim_video_H264Encoder_nativeOpenYuv(JNIEnv *env, jclass c, jint w, jint h, jint bps, jint fps,
+                                                                        jint profile, jboolean constant, jboolean fullRange,
+                                                                        jint primaries, jint transfer, jint matrix) {
+  VTCompressionSessionRef session = NULL;
+  Encoder *e = calloc(1, sizeof(Encoder));
+  if (!e) return 0;
+  e->w = w;
+  e->h = h;
+  e->media = 1;
+  e->fullRange = fullRange;
+  if (VTCompressionSessionCreate(NULL, w, h, kCMVideoCodecType_H264, NULL, NULL, NULL, onEncoded, e, &session) != noErr) {
+    free(e);
+    return 0;
+  }
+  e->session = session;
+  VTSessionSetProperty(session, kVTCompressionPropertyKey_RealTime, kCFBooleanFalse);
+  VTSessionSetProperty(session, kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse);
+  CFStringRef level = profile == 8 ? kVTProfileLevel_H264_High_AutoLevel : profile == 4 ? kVTProfileLevel_H264_Main_AutoLevel
+      : profile == 2 ? kVTProfileLevel_H264_Baseline_AutoLevel : kVTProfileLevel_H264_ConstrainedBaseline_AutoLevel;
+  OSStatus s = VTSessionSetProperty(session, kVTCompressionPropertyKey_ProfileLevel, level);
+  setInt(session, kVTCompressionPropertyKey_MaxKeyFrameInterval, 0x7fffffff);  // key frames only when asked for: SimEncoder counts
+  if (fps > 0) setInt(session, kVTCompressionPropertyKey_ExpectedFrameRate, fps);
+  CFNumberRef rate = CFNumberCreate(NULL, kCFNumberIntType, &bps);
+  if (constant) {
+    if (VTSessionSetProperty(session, kVTCompressionPropertyKey_ConstantBitRate, rate) == noErr) e->constant = 1;
+  }
+  if (!e->constant) VTSessionSetProperty(session, kVTCompressionPropertyKey_AverageBitRate, rate);
+  CFRelease(rate);
+  CFStringRef p = primaries ? CVColorPrimariesGetStringForIntegerCodePoint(primaries) : NULL;
+  CFStringRef t = transfer ? CVTransferFunctionGetStringForIntegerCodePoint(transfer) : NULL;
+  CFStringRef m = matrix ? CVYCbCrMatrixGetStringForIntegerCodePoint(matrix) : NULL;
+  if (p) VTSessionSetProperty(session, kVTCompressionPropertyKey_ColorPrimaries, p);
+  if (t) VTSessionSetProperty(session, kVTCompressionPropertyKey_TransferFunction, t);
+  if (m) VTSessionSetProperty(session, kVTCompressionPropertyKey_YCbCrMatrix, m);
+  if (s == noErr) s = VTCompressionSessionPrepareToEncodeFrames(session);
+  if (s != noErr) {
+    closeSession(e);
+    free(e);
+    return 0;
+  }
+  return (jlong)e;
+}
+
+// MediaCodec's frame, made with the first in [format]: one for them all, as each is encoded before the call returns.
+static CVPixelBufferRef mediaFrame(Encoder *e, OSType format) {
+  if (e->frame) return e->frame;
+  const void *k[] = {kCVPixelBufferIOSurfacePropertiesKey};
+  CFDictionaryRef none = CFDictionaryCreate(NULL, NULL, NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+  const void *values[] = {none};
+  CFDictionaryRef attributes = CFDictionaryCreate(NULL, k, values, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+  CVPixelBufferCreate(NULL, e->w, e->h, format, attributes, &e->frame);
+  CFRelease(attributes);
+  CFRelease(none);
+  return e->frame;
+}
+
+/**
+ * Encodes one 4:2:0 frame in a direct buffer: luma rows [stride] apart from [y], and chroma from [u] and [v], rows [chromaStride] and samples
+ * [step] apart (1: planar, 2: semi-planar). The caller has checked that they are inside the buffer. Returns as nativeEncode.
+ */
+JNIEXPORT jbyteArray JNICALL Java_dev_apksim_video_H264Encoder_nativeEncodeYuv(JNIEnv *env, jclass c, jlong h, jobject frame, jint y, jint stride,
+                                                                               jint u, jint v, jint chromaStride, jint step, jlong micros,
+                                                                               jboolean key) {
+  Encoder *e = (Encoder *)h;
+  const uint8_t *src = (*env)->GetDirectBufferAddress(env, frame);
+  if (!e || !e->session || !src) return NULL;
+  CVPixelBufferRef buf = mediaFrame(e, e->fullRange ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
+  if (!buf) return NULL;
+  if (CVPixelBufferLockBaseAddress(buf, 0) != kCVReturnSuccess) return NULL;
+  uint8_t *luma = CVPixelBufferGetBaseAddressOfPlane(buf, 0), *chroma = CVPixelBufferGetBaseAddressOfPlane(buf, 1);
+  size_t lumaStride = CVPixelBufferGetBytesPerRowOfPlane(buf, 0), chromaRow = CVPixelBufferGetBytesPerRowOfPlane(buf, 1);
+  for (int row = 0; row < e->h; row++) memcpy(luma + row * lumaStride, src + y + (size_t)row * stride, (size_t)e->w);
+  for (int row = 0; row < e->h / 2; row++) {
+    const uint8_t *a = src + u + (size_t)row * chromaStride, *b = src + v + (size_t)row * chromaStride;
+    uint8_t *d = chroma + row * chromaRow;
+    if (step == 2 && b == a + 1) {
+      memcpy(d, a, (size_t)e->w);
+      continue;
+    }
+    for (int x = 0; x < e->w / 2; x++) {
+      d[2 * x] = a[x * step];
+      d[2 * x + 1] = b[x * step];
+    }
+  }
+  CVPixelBufferUnlockBaseAddress(buf, 0);
+  if (!encodeFrame(e, buf, micros, key)) return NULL;
+  jbyteArray out = (*env)->NewByteArray(env, (jsize)e->outLen);
+  if (out) (*env)->SetByteArrayRegion(env, out, 0, (jsize)e->outLen, (const jbyte *)e->out);
+  return out;
+}
+
 /**
  * Encodes one frame (rows of stride bytes, the encoder's width and height of them; BGRA unless bgra is false) and
- * returns [keyframe flag] + Annex B, or null.
+ * returns [keyframe flag] + Annex B, or null. Of nativeOpenYuv's encoder too: VideoToolbox makes 4:2:0 of it by the colours that was given.
  */
 JNIEXPORT jbyteArray JNICALL Java_dev_apksim_video_H264Encoder_nativeEncode(JNIEnv *env, jclass c, jlong h, jbyteArray pixels,
                                                                             jint stride, jboolean bgra, jlong micros,
                                                                             jboolean key) {
   Encoder *e = (Encoder *)h;
   if (!e->session) return NULL;  // the ordinary session did not open after the low-latency one failed its first frame
-  CVPixelBufferPoolRef pool = VTCompressionSessionGetPixelBufferPool(e->session);
   CVPixelBufferRef buf = NULL;
-  if (!pool || CVPixelBufferPoolCreatePixelBuffer(NULL, pool, &buf) != kCVReturnSuccess) return NULL;
+  if (e->media) {
+    buf = CVPixelBufferRetain(mediaFrame(e, kCVPixelFormatType_32BGRA));
+    if (!buf) return NULL;
+  } else {
+    CVPixelBufferPoolRef pool = VTCompressionSessionGetPixelBufferPool(e->session);
+    if (!pool || CVPixelBufferPoolCreatePixelBuffer(NULL, pool, &buf) != kCVReturnSuccess) return NULL;
+  }
   CVPixelBufferLockBaseAddress(buf, 0);
   uint8_t *dst = CVPixelBufferGetBaseAddress(buf);
   size_t dstStride = CVPixelBufferGetBytesPerRow(buf);

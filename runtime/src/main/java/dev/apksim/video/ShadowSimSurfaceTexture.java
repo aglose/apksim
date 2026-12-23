@@ -18,10 +18,20 @@ import org.robolectric.util.reflector.ForType;
 @Implements(value = SurfaceTexture.class, isInAndroidSdk = false)
 public class ShadowSimSurfaceTexture extends ShadowSurfaceTexture {
   @RealObject private SurfaceTexture real;
+  private volatile long defaultSize;
+
+  /** The size [texture] was given with setDefaultBufferSize, {width, height}, or null: also for one no view shows. */
+  public static int[] defaultSize(SurfaceTexture texture) {
+    if (texture == null) return null;
+    Object shadow = org.robolectric.shadow.api.Shadow.extract(texture);
+    long size = shadow instanceof ShadowSimSurfaceTexture ? ((ShadowSimSurfaceTexture) shadow).defaultSize : 0;
+    return size == 0 ? null : new int[] {(int) (size >>> 32), (int) size};
+  }
 
   @Implementation
   protected void setDefaultBufferSize(int width, int height) {
     VideoSurfaces.bufferSize(real, width, height);
+    defaultSize = width > 0 && height > 0 && width <= 16384 && height <= 16384 ? (long) width << 32 | height : 0;
     try {
       reflector(Direct_.class, real).setDefaultBufferSize(width, height);
     } catch (UnsatisfiedLinkError e) {

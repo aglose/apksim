@@ -82,7 +82,7 @@ public final class MediaStoreProvider extends ContentProvider {
   static final String AUTHORITY = MediaStore.AUTHORITY;
 
   /** The extended attribute of a file that came from outside the app (adb push, --sdcard-file): not the app's own. */
-  private static final String PUSHED = "apksim.pushed";
+  private static final String PUSHED = FileAttributes.APKSIMS + "pushed";
 
   /** A row's size and time when last scanned; null until the file has been seen. */
   private static final String SEEN = "_apksim_seen";

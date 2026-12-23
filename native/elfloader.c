@@ -36,6 +36,7 @@
 #define DT_RELA 7
 #define DT_RELASZ 8
 #define DT_INIT 12
+#define DT_SONAME 14
 #define DT_JMPREL 23
 #define DT_INIT_ARRAY 25
 #define DT_INIT_ARRAYSZ 27
@@ -188,11 +189,14 @@ void *elf_find_global(const char *name) {
 // with no Module (system ones) are left out: the shim has their symbols. At most GROUP_MAX: a group past that (no
 // app comes near it) is cut short, and a symbol only its tail defines falls through to the shim and host libraries.
 enum { GROUP_MAX = 256 };
-static Module *loaded_in(uint64_t space, const char *basename) {
+static Module *loaded_in(uint64_t space, const char *name) {
+  Module *by_name = NULL, *by_soname = NULL;
   for (Module *m = modules; m; m = m->next) {
-    if (m->space == space && !strcmp(m->name, basename)) return m;
+    if (m->space != space) continue;
+    if (!strcmp(m->name, name)) by_name = m;
+    if (m->soname[0] && !strcmp(m->soname, name)) by_soname = m;
   }
-  return NULL;
+  return by_name ? by_name : by_soname;
 }
 
 // The library a DT_NEEDED name of m's means: its own loader's, else the app's.
@@ -201,8 +205,9 @@ static Module *needed_by(const Module *m, const char *name) {
   return d ? d : loaded_in(0, name);
 }
 
-static int local_group(Module *root, Module **group) {
+static int local_group(Module *root, Module **group, int max) {
   int n = 0;
+  if (!root || max <= 0) return 0;
   group[n++] = root;
   for (int i = 0; i < n; i++) {
     Module *g = group[i];
@@ -213,10 +218,28 @@ static int local_group(Module *root, Module **group) {
       if (!dep) continue;
       int seen = 0;
       for (int j = 0; j < n && !seen; j++) seen = group[j] == dep;
-      if (!seen && n < GROUP_MAX) group[n++] = dep;
+      if (!seen && n < max) group[n++] = dep;
     }
   }
   return n;
+}
+
+int elf_local_group(Module *root, Module **group, int max) {
+  pthread_mutex_lock(&load_lock);
+  int n = local_group(root, group, max > GROUP_MAX ? GROUP_MAX : max);
+  pthread_mutex_unlock(&load_lock);
+  return n;
+}
+
+void *elf_find_in_group(Module *root, const char *name) {
+  if (!root) return NULL;
+  pthread_mutex_lock(&load_lock);
+  Module *group[GROUP_MAX];
+  int n = local_group(root, group, GROUP_MAX);
+  void *p = NULL;
+  for (int i = 0; i < n && !p; i++) p = lookup_in(group[i], name);
+  pthread_mutex_unlock(&load_lock);
+  return p;
 }
 
 // dlsym(RTLD_NEXT, name) from code at `caller` (issue 875): the next definition after the caller's library, never its
@@ -239,12 +262,12 @@ void *elf_find_next(const void *caller, const char *name) {
       if (m->space != self->space) continue;
       void *q = lookup_in(m, name);
       if (!q) continue;
-      int n = local_group(m, group), needs_caller = 0;
+      int n = local_group(m, group, GROUP_MAX), needs_caller = 0;
       for (int j = 1; j < n && !needs_caller; j++) needs_caller = group[j] == self;
       if (!needs_caller) p = q;
     }
     if (!p) {
-      int n = local_group(self, group);
+      int n = local_group(self, group, GROUP_MAX);
       for (int i = 1; i < n && !p; i++) p = lookup_in(group[i], name);
     }
   }
@@ -262,12 +285,8 @@ Module *elf_module_for(const void *addr) {
 
 void *elf_find_visible(Module *from, const char *name) {
   if (from && from->space) {
-    Module *group[GROUP_MAX];
-    int n = local_group(from, group);
-    for (int i = 0; i < n; i++) {
-      void *p = lookup_in(group[i], name);
-      if (p) return p;
-    }
+    void *p = elf_find_in_group(from, name);
+    if (p) return p;
   }
   return elf_find_global(name);
 }
@@ -280,7 +299,10 @@ static void *resolve(Module *self, const Sym *sym, int is_call) {
   if (p) return p;
   p = bionic_lookup(name);
   if (p) return p;
-  if ((sym->info >> 4) == 2 /* weak */) return NULL;
+  int weak = (sym->info >> 4) == 2;
+  // The GLES library's: called through the stub, which loads it at the first call.
+  if (nativegl_binds(name)) return weak ? gles_symbol(name) : missing_stub(name);
+  if (weak) return NULL;
   // Once per name: a symbol is imported by a GLOB_DAT and a JUMP_SLOT relocation alike.
   for (int i = 0; i < self->missing_count; i++) {
     if (!strcmp(self->missing_seen[i], name)) return missing_stub(name);
@@ -997,6 +1019,10 @@ static int is_system_lib(const char *n) {
 
 // Those nothing here implements a function of: dlopen answers as on a device without them (bionic_common.c).
 int elf_system_lib(const char *n) {
+#ifdef __APPLE__
+  extern int aaudio_enabled(void);
+  if (!strcmp(n, "libaaudio.so") && aaudio_enabled()) return ELF_SYSTEM;
+#endif
   static const char *none[] = {"libvulkan.so", "libaaudio.so", "libOpenSLES.so", "libOpenMAXAL.so", "libmediandk.so", "libcamera2ndk.so",
                                "libneuralnetworks.so", "libnativewindow.so", "libbinder_ndk.so", "libamidi.so", "libicu.so", "libsync.so"};
   if (!is_system_lib(n)) return 0;
@@ -1017,7 +1043,32 @@ void elf_set_move_shared_data(int on) { move_shared_data = on; }
 
 void elf_set_search_dir(const char *dir) { strlcpy(search_dir, dir, sizeof search_dir); }
 
-Module *elf_loaded(const char *basename) { return loaded_in(0, basename); }
+Module *elf_loaded_in(uint64_t space, const char *name) {
+  pthread_mutex_lock(&load_lock);
+  Module *m = loaded_in(space, name);
+  pthread_mutex_unlock(&load_lock);
+  return m;
+}
+
+Module *elf_loaded(const char *basename) { return elf_loaded_in(0, basename); }
+
+static Module *loaded_file_in(uint64_t space, const char *path) {
+  struct stat st;
+  int has_st = !stat(path, &st);
+  for (Module *m = modules; m; m = m->next) {
+    if (m->space != space) continue;
+    if (has_st && m->file_dev == (uint64_t)st.st_dev && m->file_ino == (uint64_t)st.st_ino) return m;
+    if (m->path && !strcmp(m->path, path)) return m;
+  }
+  return NULL;
+}
+
+Module *elf_loaded_file(uint64_t space, const char *path) {
+  pthread_mutex_lock(&load_lock);
+  Module *m = loaded_file_in(space, path);
+  pthread_mutex_unlock(&load_lock);
+  return m;
+}
 
 static Module *load_in(uint64_t space, const char *path, char *err, size_t errlen);
 
@@ -1027,6 +1078,7 @@ Module *elf_load_for(uint64_t space, const char *path, char *err, size_t errlen)
 
 static void free_module(Module *m) {
   free(m->dir);
+  free(m->path);
   free(m->phdr_copy);
   free(m);
 }
@@ -1036,17 +1088,7 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
   Module *result = NULL;
   const char *base_name = strrchr(path, '/');
   base_name = base_name ? base_name + 1 : path;
-  struct stat st;
-  if (!space) {
-    if ((result = elf_loaded(base_name))) goto done;
-  } else if (!stat(path, &st)) {
-    for (Module *m = modules; m; m = m->next) {
-      if (m->space == space && m->file_dev == (uint64_t)st.st_dev && m->file_ino == (uint64_t)st.st_ino) {
-        result = m;
-        goto done;
-      }
-    }
-  }
+  if ((result = loaded_file_in(space, path))) goto done;
   if (init_arena()) {
     snprintf(err, errlen, "cannot reserve address space");
     goto done;
@@ -1057,6 +1099,7 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
     else snprintf(err, errlen, APK_ENTRY " cannot be opened: %s", base_name, strerror(errno));
     goto done;
   }
+  struct stat st;
   fstat(fd, &st);
   uint8_t *file = mmap(NULL, st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
   if (file == MAP_FAILED || memcmp(file, "\177ELF", 4) || file[4] != 2 || *(uint16_t *)(file + 18) != ELF_MACHINE) {
@@ -1150,6 +1193,7 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
   strlcpy(m->name, base_name, sizeof m->name);
   m->space = space;
   if (space) m->dir = strndup(path, base_name > path ? (size_t)(base_name - path - 1) : 0);
+  m->path = strdup(path);
   m->file_dev = (uint64_t)st.st_dev;
   m->file_ino = (uint64_t)st.st_ino;
   m->base = base;
@@ -1239,13 +1283,15 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
 
   const uint64_t *d = (const uint64_t *)at(m, base + dyn->vaddr);
   m->dynamic = d;
-  uint64_t rela = 0, relasz = 0, jmprel = 0, pltsz = 0, relr = 0, relrsz = 0, arela = 0, arelasz = 0, init = 0, inita = 0, initasz = 0;
+  uint64_t rela = 0, relasz = 0, jmprel = 0, pltsz = 0, relr = 0, relrsz = 0, arela = 0, arelasz = 0, init = 0, inita = 0, initasz = 0, soname = 0;
+  int has_soname = 0;
   for (const uint64_t *e = d; e[0] != DT_NULL; e += 2) {
     switch (e[0]) {
       case DT_STRTAB: m->strtab = (const char *)at(m, base + e[1]); break;
       case DT_SYMTAB: m->symtab = (const void *)at(m, base + e[1]); break;
       case DT_HASH: m->sysv_hash = (const uint32_t *)at(m, base + e[1]); break;
       case DT_GNU_HASH: m->gnu_hash = (const uint32_t *)at(m, base + e[1]); break;
+      case DT_SONAME: soname = e[1]; has_soname = 1; break;
       case DT_RELA: rela = e[1]; break;
       case DT_RELASZ: relasz = e[1]; break;
       case DT_JMPREL: jmprel = e[1]; break;
@@ -1259,6 +1305,7 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
       case DT_INIT_ARRAYSZ: initasz = e[1]; break;
     }
   }
+  if (has_soname && m->strtab && m->strtab[soname]) strlcpy(m->soname, m->strtab + soname, sizeof m->soname);
   for (int i = 0; i < phnum; i++) {
     if (ph[i].type == PT_TLS) {
       m->tls_image = (const void *)at(m, base + ph[i].vaddr);
@@ -1270,15 +1317,17 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
   for (const uint64_t *e = d; e[0] != DT_NULL; e += 2) {
     if (e[0] != DT_NEEDED) continue;
     const char *dep = m->strtab + e[1];
-    // Impeller proceeds with an invalid config after the EGL stubs fail, then crashes in libflutter (#845).
-    // Refuse only the engine that needs native EGL. Merely packaging Flutter or using Java EGL is harmless.
-    if (!strcmp(base_name, "libflutter.so") && !strcmp(dep, "libEGL.so")
-#ifdef __APPLE__
-        && !flutter_software_enabled()
-#endif
-    ) {
+    if (!strcmp(dep, m->name) || (m->soname[0] && !strcmp(dep, m->soname))) continue;
+    // Without a GLES library the EGL calls are stubs, and Impeller goes on with an invalid config after they fail,
+    // then crashes in libflutter (#845). Refuse only the engine that needs native EGL: merely packaging Flutter or
+    // using Java's EGL is harmless. The opt-in FlutterJNI software path uses the existing CPU window locks.
+    if (!strcmp(base_name, "libflutter.so") && !strcmp(dep, "libEGL.so") && !flutter_software_enabled() && !nativegl_load()) {
       snprintf(err, errlen, APK_ENTRY " needs native EGL (eglGetDisplay, eglInitialize) for Flutter rendering, "
-               "which apksim does not support. --gles on provides Java offscreen rendering only", base_name);
+#if defined(__APPLE__) && defined(__aarch64__)
+               "but %s", base_name, nativegl_problem());
+#else
+               "which apksim does not support here. --gles on provides Java offscreen rendering only", base_name);
+#endif
       // ReLinker catches UnsatisfiedLinkError and can replace it with a misleading missing-library message.
       fprintf(stderr, "[apksim] %s\n", err);
     } else {
@@ -1293,9 +1342,14 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
           goto dep_failed;
         }
       }
+      if (system == ELF_SYSTEM || loaded_in(0, dep)) continue;
       snprintf(dep_path, sizeof dep_path, "%s/%s", search_dir, dep);
       // The APK's own copy of one nothing here implements goes ahead of stubs, as it does on a device.
-      if (system == ELF_SYSTEM || elf_loaded(dep) || (system && access(dep_path, F_OK))) continue;
+      if (access(dep_path, F_OK)) {
+        if (system) continue;
+        snprintf(err, errlen, APK_ENTRY " is not in the APK", dep);
+        goto dep_failed;
+      }
       if (elf_load(dep_path, err, errlen)) continue;
     }
   dep_failed:
@@ -1334,8 +1388,11 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
       snprintf(refused, sizeof refused, "; the host has %d of them but not as Android's (%s): --jvm -Dapksim.nativeFallthrough=true binds those, for one release",
                m->refused_count, m->refused_names);
     }
-    fprintf(stderr, "[apksim] " APK_ENTRY ": %d import%s no implementation: %s%s%s\n", base_name, m->missing_count,
-            m->missing_count == 1 ? " has" : "s have", m->missing_names, m->missing_cut ? " (list cut)" : "", refused);
+    int gl = 0;
+    for (int i = 0; i < m->missing_count; i++) gl |= is_gl(m->missing_seen[i]) && !nativegl_available();
+    fprintf(stderr, "[apksim] " APK_ENTRY ": %d import%s no implementation: %s%s%s%s\n", base_name, m->missing_count,
+            m->missing_count == 1 ? " has" : "s have", m->missing_names, m->missing_cut ? " (list cut)" : "",
+            gl ? " (the gl* ones work in a context made current from Java, with --gles on or in a test run)" : "", refused);
     crash_note_missing(m, base_name);
   }
   crash_notes_install();
@@ -1362,8 +1419,7 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
       munmap(file, st.st_size);
       if (modules == m) {
         modules = m->next;
-        free(m->phdr_copy);
-        free(m);
+        free_module(m);
         release_range(base, total, page);
       }
       goto done;

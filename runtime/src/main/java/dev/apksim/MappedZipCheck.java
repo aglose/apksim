@@ -70,6 +70,8 @@ public final class MappedZipCheck {
 
     String encoded = "res/" + URLEncoder.encode("caf\u00e9 100%.txt", StandardCharsets.UTF_8).replace("+", "%20");
     assertEq("coffee-ok", readUrl(base, encoded), "non-ASCII and percent-encoded resource");
+    // Written by hand, not encoded: the name takes more bytes than it has characters.
+    assertEq("coffee-ok", readUrl(base, "res/caf\u00e9 100%.txt"), "non-ASCII resource with a literal percent sign");
 
     try {
       readUrl(base, "pkg/DoesNotExist.class");

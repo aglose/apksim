@@ -4,6 +4,20 @@ Agent reference notes, moved out of AGENTS.md so they are read only when needed.
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
 ## Code notes
+- The host draws into its own surface. ViewRootImpl never gets a valid surface on which to
+  submit its frame commit callbacks. Before each main-looper hardware window's `dispatchOnDraw`,
+  take its one-shot list on the main thread (matching `ViewRootImpl.performDraw()` calling
+  `captureFrameCommitCallbacks()` before `draw()`). A pending callback forces a raster even in
+  lazy mode, `flushRaster` passes `hw.takeCommits(roots)` so already-captured traversal commits
+  are not orphaned when a screenshot flushes a recorded frame, and `takeCommits` delivers every
+  captured list even if a dialog dismissed before `Host.render`. The raster thread posts the
+  batch to the front of the main queue after `syncAndDraw()` (even when `acquireNextImage()`
+  returns `null` on a still screen). `scripts/frame-order-check.sh` taps Commit, Late and
+  OnDraw on `apksim://frame-order`: Commit registers a second callback and invalidates
+  (`draw, commit, draw, next`); Late registers in a message after the traversal recorded a draw
+  (`draw, message, draw, commit`); OnDraw registers inside `ViewTreeObserver.OnDrawListener.onDraw`
+  and invalidates after 100 ms (`ondraw, draw, draw, commit`). Instrumentation-only draws do not
+  use this path.
 - `HwRenderer`: Android's real HWUI pipeline (CPU Skia). A window ViewRootImpl did not make hardware accelerated
   (no FLAG_HARDWARE_ACCELERATED: every window of an app targeting API 13 or lower, `android:hardwareAccelerated="false"`)
   has no ThreadedRenderer, so `updateDisplayListIfDirty` records nothing for it and it drew blank; `displayList`
@@ -18,8 +32,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   good: the owner's app grew ~16 MB per visit to a shader screen). One shader drawn at several places in a frame (a
   shared RuntimeShader whose uniforms change between cards) gets a slot per draw site, keyed by the RenderNode and
   its draw's order in the frame, each with two bitmaps (HWUI may still be drawing the last frame's); past 32 draw sites
-  of one shader in a frame, and in test runs past 32 draws (no frame boundary moves slots on), HWUI's CPU shader
-  draws the rest. A software Canvas (`Canvas(bitmap)`) draws at once and shares one bitmap per shader; a Picture's canvas,
+  of one shader in a window, and in test runs past 32 draws (nothing moves slots on), HWUI's CPU shader
+  draws the rest. The slots are free again at each recording of a window (`TrackedRuntimeShader.recording`), not at each
+  frame: a window is recorded in its traversal, and `fast-drag` runs ~40 of those before a frame, `lazyRaster` any
+  number; each took a new slot, waiting for the GPU, and then the CPU drew (`gpu-check.py --metal`). A software Canvas (`Canvas(bitmap)`) draws at once and shares one bitmap per shader; a Picture's canvas,
   which records for later, goes to the CPU. A node that does not clip to its bounds is not clipped to them (a glow past
   a card's edge), but a clip the app set inside it still bounds the shaded area (a clip that contains the node's
   bounds, mapped back through the canvas matrix, counts as none); strokes are padded by half their width times the miter limit or sqrt(2) for square caps.
@@ -117,7 +133,7 @@ Mesa's llvmpipe with `EGL_PLATFORM=surfaceless`: pbuffers, no display server), c
 `scripts/gen-gles-shadows.py` from the framework jar's signatures, mapping Java to C as Android's bindings do
 (array+offset and Buffer arguments are pointers, an int where another overload has a Buffer is a buffer-object
 offset, GLsizeiptr widened to 64 bits); `ShadowSimEGL14` is by hand, and a window surface is a pbuffer of its size
-(nothing presents GLES to the Mac window). So `eglChooseConfig` asks the real EGL for pbuffer configs where the app asked
+(EGL has no window here; "Window surfaces" below says how its frames reach the view). So `eglChooseConfig` asks the real EGL for pbuffer configs where the app asked
 for window ones or named no surface type (EGL's default is windows), and drops `EGL_RECORDABLE_ANDROID`: Mesa's
 surfaceless platform has no window configs, and WebRTC's `EglBase.create()` threw "Unable to find any matching EGL
 config" in every journey that showed a live camera. On a Mac `eglGetDisplay` asks for ANGLE's Metal display
@@ -133,33 +149,58 @@ once in 116 runs of the suite, less than half a second after its process first u
 without it: `glFinish` and `glClientWaitSync` flush under the lock and then wait outside it (the flush can use those maps
 too). Measured 2026-12-20 with three threads that clear at once on a new display, through `Gl`, 60 rounds a process, old and new interleaved:
 22 of 500 processes died before, 0 of 500 after. In C, with GuardMalloc (`DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib`), one round a process: 38 of 100 without a
-lock around `glClear`, 0 of 100 with it. `scripts/check-gles-race.sh` (by hand, on a Mac) runs the first of these. Outside the lock: native
-`glGetString` (below), which only reads strings ANGLE made with the context. Not done: `eglWaitClient` and `eglWaitGL` keep the lock, for as long as ANGLE waits in them (not measured); `glReadPixels` holds the lock while it waits for the GPU, so other GL threads wait too,
+lock around `glClear`, 0 of 100 with it. `scripts/check-gles-race.sh` (by hand, on a Mac) runs the first of these. The lock is native (`gl_lock`, jnigraphics.c), as
+native code's GL calls take it too (below). Outside it: native `glGetString`, which only reads strings ANGLE made with the context. Not done: `eglWaitClient` and `eglWaitGL` keep the lock, for as long as ANGLE waits in them (not measured); `glReadPixels` holds the lock while it waits for the GPU, so other GL threads wait too,
 and so does a `glFlush` (also the one before `glFinish`) after a `glWaitSync` on a fence whose context has not flushed it: ANGLE gives up on that after 5 s,
 with or without the lock, but with it an unrelated context's `glClear` waits those 5 s too (without it, it returned at once). On Linux Mesa is called without a lock.
 macOS stops writing a program's crash reports when there are many of them (that run's abort left none): what it found is then only in the unified log
 (`/usr/bin/log show --predicate 'process == "ReportCrash"'`: "ASI found", "Log limit exceeded").
 Without a library the shadows fall back to Robolectric's stand-ins.
-Native `glGetString` (issue 811): `ShadowSimEGL14` sets the thread's function pointer in `jnigraphics.c` on a
-successful make-current and clears it on unbind or release. ANGLE or Mesa owns the returned strings. With the
-stand-in, only GL_VERSION is known (the requested ES version, labelled as a stub). macOS's desktop GL entry
-points assume a CGL context and crashed on this call: `bionic_lookup` keeps other unimplemented gl* calls out
-of desktop GL too. `GlesTest` compares the Java and native version strings on a pbuffer and checks unbinding.
+**GL from the app's native code** (issues 811 and 897; a context native code makes itself, on a Mac: native.md "Native EGL", the same path):
+a context that Java's EGL makes current is current in ANGLE or Mesa for the thread, so native code there can call the same library. `ShadowSimEGL14` tells `jnigraphics.c` at each successful
+make-current (`Gl.current`: `glGetString`'s and `eglGetProcAddress`'s addresses) and clears it on unbind or release. A stand-in context of Java's, or its unbinding, leaves
+one that native code made current alone.
+- *Which functions*: every `gl*` one the library has, extensions too, by import, by `dlsym` and by native
+  `eglGetProcAddress` (which `dlsym` finds too). An import is bound when its library loads, perhaps before Java has touched GL, so it stays a
+  `missing_stub` (native.md): on a thread with a real context the stub calls the library's function (looked up at
+  its first call, `gles_target`), on any other it fails as before. `dlsym` and `eglGetProcAddress` give that stub once a real
+  context has been current, else NULL; with native EGL (native.md) at any time, loading ANGLE for the first. Linux's libEGL is libglvnd's, whose `eglGetProcAddress` answers any `gl*` name with a
+  function that does nothing: there a name must be one `libGLESv2` exports (OpenGL ES 3.2) or end as an extension's does
+  (`gles_function`). A vendor function Mesa lacks is still found and does nothing, without a log line or zeroed results, so
+  the extension list decides, as EGL's specification has it. Nothing is loaded or looked up for an app that makes no GL call.
+- *Arguments on a Mac* (`gles_enter`): Apple's convention wants a GLboolean extended to an int, where Android's leaves the rest
+  of the register as it was, and packs stack arguments, where Android gives each eight bytes (`glTexSubImage3D`'s eleven,
+  `glBlitFramebuffer`'s ten). `native/gles_abi.h` lists the functions this is about, from the NDK's headers
+  (`scripts/gen-ndk-returns.py`).
+- *The lock on a Mac* is Java's and native code's together, with the exceptions for `glFinish` and `glClientWaitSync` on both sides, and for native code `eglWaitClient`, `eglWaitGL` and `eglClientWaitSync` too. A
+  native call waits 2 s for it and then goes ahead: inside `GetPrimitiveArrayCritical` it holds off the garbage
+  collection that the lock's holder, in Java, may be waiting for.
+- *With the stand-in* (no `--gles on`, or no library) native code gets no extensions, no error and NULL (with native EGL, functions that need a context of its own), as Java does, and a
+  labelled `glGetString(GL_VERSION)`. macOS's desktop GL entry points assume a CGL context and crashed: `bionic_lookup`
+  never binds them.
+- *Checks*: `GlesTest` (`glesfixture.c`: version, extensions and errors against Java's, a draw with calls of each shape on a pbuffer,
+  into a TextureView's window, three threads at once, unbinding, a thread without a context, a name no library has); `native-stubs-check.py` (arguments and the lock, against a pretend
+  library, also where there is no GLES); the issue's app, built from its source: 93 extensions with `--gles on`, 0 and NULL without.
+- *Not done*: on Linux, native EGL but for `eglGetProcAddress` of a GL function (`eglGetCurrentContext` is always NULL), so a library
+  that makes its own context has none there (what it draws in Java's a view shows once Java swaps: "Window surfaces"); OpenGL ES 1's
+  functions (ANGLE has them in another library, untried; Linux's `libGLESv2` has none); a library's own `eglSwapBuffers` on a window surface
+  Java made (its frame is not shown: Java's swap does that); on a Mac, an extension function the NDK's headers lack (ANGLE's own) with a byte or packed stack
+  arguments. Not compared with a device.
 The legacy `javax.microedition.khronos.egl.EGL10` (`EGLContext.getEGL()`) works too (issue 574): apksim.jar carries its
 own `com.google.android.gles_jni.EGLImpl` and `EGLContextImpl` ahead of the framework's (that jar's EGLImpl is not
 instrumented, so its natives cannot be shadowed, and its class initializer, like GLImpl's, called one nothing
 implements: touching EGL10 ended the app). EGLImpl is EGL10 over `android.opengl.EGL14`, so a real EGL where
-`ShadowSimEGL14` has one and Robolectric's stand-ins otherwise; a window surface is EGL14's pbuffer (512 square for a SurfaceTexture: its
-default buffer size is not read). Not done: pixmap surfaces, `eglCopyBuffers`, `EGLContext.getGL()` (null; the GL10/GL11 interface). `GlesTest`
+`ShadowSimEGL14` has one and Robolectric's stand-ins otherwise; a window surface is EGL14's pbuffer (512 square for a SurfaceTexture no
+view shows: its default buffer size is not read). Not done: pixmap surfaces, `eglCopyBuffers`, `EGLContext.getGL()` (null; the GL10/GL11 interface). `GlesTest`
 renders through it.
 GLSurfaceView (issue 898) runs its own code on `ShadowSimSurfaceView`'s surface in running instances: the GL thread makes
 its context when the surface comes up, and the renderer's three callbacks run, through onPause and onResume. Without
-`--gles on` that is Robolectric's stand-in GL: calls are accepted and nothing is drawn. With it, ANGLE or Mesa draws into
-a pbuffer. Either way **the view stays blank**: nothing reads a window surface back (issue 900). For it:
+`--gles on` that is Robolectric's stand-in GL: calls are accepted, nothing is drawn and **the view stays blank**. With it,
+ANGLE or Mesa draws and the view shows it (next section). For it:
 - `eglSwapBuffers` of a window a view shows (a SurfaceHolder, or the Surface or SurfaceTexture of a SurfaceView or
   TextureView) waits for the display (`awaitDisplay`, the instance's `--max-fps`): a pbuffer's returns at once, so a
   view in its default continuous mode would keep a core busy. A video encoder's, an ImageReader's or a lone
-  SurfaceTexture's does not wait, nor does any in a test run.
+  SurfaceTexture's does not wait.
 - The stand-in's configs answer `eglGetConfigAttrib` with what `eglChooseConfig` was asked for, and as a device's do about
   the surface type, ES versions, id and buffer size (`standInAttribute`). On a real EGL a pbuffer config says it draws
   into windows too, as it does here. A context without a
@@ -170,26 +211,71 @@ a pbuffer. Either way **the view stays blank**: nothing reads a window surface b
 - Not done: `EGLContext.getGL()` is null, so an OpenGL ES 1 renderer that uses its `GL10` argument fails.
 `scripts/replaced-class-check.sh`.
 
+### Window surfaces
+
+`video.EglWindow` (issue 900): an EGL window surface on a TextureView or SurfaceView (the view, its holder, its Surface or its
+SurfaceTexture; `EGL14`, `EGL10` and GLSurfaceView all end in `ShadowSimEGL14`). After a successful `eglSwapBuffers`,
+`swapped(HANDLE)` reads the pbuffer with `glReadPixels` on the thread that swapped and publishes a Bitmap through `VideoSurfaces`,
+so the view, `shot`, recordings and the browser stream have it. The handle and the current context are all it needs, so another
+way to swap (a library's own `eglSwapBuffers`) can end there too. Windows native code makes itself are shown by `nativegl.c` instead (native.md "Native EGL").
+- *Size*: the texture's buffer size (`setDefaultBufferSize`, `setFixedSize`), else the view's. When that changed, the first swap
+  after it makes a pbuffer of the new size current, as a device's window takes it with its next buffer. The app keeps its handle:
+  that is the first pbuffer's, which lives until `eglDestroySurface` so that no other surface gets its address.
+- *Its size before the first draw*: ANGLE on Metal makes a pbuffer's pixels with the first draw or read. Until then it is 0 by 0,
+  for `eglQuerySurface`, for a new context's viewport and for a scissored `glClear`, which draws nothing. `makePixels`
+  reads a pixel of each window's pbuffer as it is made. An app's own pbuffers (`eglCreatePbufferSurface`) still start that way.
+- *Pixels*: GL's rows start at the bottom. The colours go in as they are, premultiplied, as a device composites them. Alpha is
+  made opaque for an opaque view (`TextureView.setOpaque`; a SurfaceView until `SurfaceHolder.setFormat` asks for alpha) and for a
+  config chosen with an alpha size of 0.
+- *The app's GL state* is put back: the read framebuffer, its read buffer, the pack buffer and the pack parameters, and the read
+  surface when it is not the draw surface. The context's version is read from `GL_VERSION`: asking an ES 2 context for
+  `GL_MAJOR_VERSION` would leave the app a GL error. The thread keeps its context throughout, a resize only changes the
+  surface under it, so `Gl.current` needs no telling; `makePixels`' context is current on a thread of its own only. Each GL
+  call takes the lock on a Mac by itself (`Gl.call`), so other threads' calls go in between.
+- *Native drawing*: what a library draws in the context Java made current goes into the same pbuffer, so the view shows it after
+  Java's `eglSwapBuffers`: seen on a Mac with a GLSurfaceView whose renderer draws in C, and with a TextureView, also after a resize
+  and with the library's own framebuffer left bound. A library's own `eglSwapBuffers` on Java's window shows nothing: on a Mac it
+  swaps the pbuffer, which nobody then reads; on Linux it answers 0, and `eglGetCurrentDisplay`, `eglGetCurrentSurface` and
+  `eglGetCurrentContext` answer NULL.
+- *eglTerminate* closes the display's windows only when its last user leaves (native.md: the count is Java's and native code's
+  together), whichever side that is (`e_terminate`, `NativeWindows.displayEnded`). `GlesTest.aViewsWindowOutlivesAnotherUsersEglTerminate`,
+  `NativeEglTest.javasWindowGoesWithTheDisplayNativeCodeEnds`.
+- *The pictures* are four in rotation (`VideoSurfaces.spare`, native code's windows too), under `VideoSurfaces`' pins (media.md): one that a view or a display list still reads is passed
+  over, or replaced when all are read. One replaced or resized is recycled after its last reader, as all are when the window is
+  destroyed; the last one stays until its view goes.
+- *Every frame is read*, none dropped to save time: an app that draws on demand would lose its last one. Swaps are paced to the
+  display before that (above).
+- *The main thread* is told once of the frames that came since it last heard (`VideoSurfaces.publish`, for video and the camera
+  too): the view shows the latest. The post goes through a Handler of apksim's own. An app can clear its view's
+  (`View.getHandler`), and with a post lost there the view heard of no later frame.
+- *Test runs*: a TextureView shows its frames. A SurfaceView or GLSurfaceView does not: no surface comes up there, so
+  Robolectric's SurfaceHolder tells its callbacks nothing and its `getSurface()` is never valid (nor null, media.md).
+  Swaps are paced there too, because an idle wait (`waitForIdleSync`) ends only when the main thread has nothing due. With an unpaced thread drawing into a 200 by 200 view and 4 ms of the app's own work for each frame it
+  went on for thousands of frames. A screen whose frame takes longer than the display's (8 ms) can still hold it up:
+  `--max-fps 30` leaves more room.
+- A surface whose view is gone is not read. After `eglDestroySurface` the view keeps its last picture.
+- Checked by `EglPictureActivity` and `GlActivity` of `replaced-class-fixture` (`scripts/replaced-class-check.sh`, `--gles on`), and
+  in a test run by `ReplacedClassesTest.anIdleWaitEndsWhileAViewIsDrawnAllTheTime` and `GlesTest` (`aViewShowsWhatNativeCodeDraws`,
+  `aPictureBeingReadIsNotDrawnInto`).
+- An encoder's Surface (MediaCodec's, MediaRecorder's) has its frames read the same way, opaque and with the time `eglPresentationTimeANDROID` gave
+  (media.md "Encoders"). Its swaps wait for the encoder, not for the display.
+- Not done: frames for an ImageReader's surface, or a SurfaceTexture read with `updateTexImage` (issue 1146);
+  surfaces of a `TextureView.setSurfaceTexture`; EGL calls of an APK's own libraries on Linux (the plan below).
+
 ### Visible GLES and native EGL plan
 
 [Roadmap and acceptance tests](../public-roadmap.md#visible-gles-and-native-egl). Proposed steps,
-keeping the existing HWUI pipeline and loading graphics libraries only when needed.
+keeping the existing HWUI pipeline and loading graphics libraries only when needed. Steps 2 and 3 are done on
+Apple Silicon Macs for native code, with a readback of its own (native.md "Native EGL").
 
-1. **Present a window frame** (issue 900). Associate the EGL window handle with the attached
-   `SurfaceTexture` and its buffer size. Start with a readback of the default framebuffer at swap,
-   preserving the app's GL state. Publish through `VideoSurfaces` so the view, `shot`, recording and
-   browser stream see the same content. Check row order, alpha, transforms, clipping and overlays.
-   Leave true offscreen pbuffers alone. Use a headless running instance for the view test given
-   the instrumentation SurfaceHolder behavior above.
+1. **Present a window frame** (issue 900): done for Java's `eglSwapBuffers`, whoever drew, with a readback at each swap ("Window surfaces").
 2. **Share surface ownership** (issue 899). Give `ANativeWindow_fromSurface` a reference-counted
    handle with dimensions, format, stride and buffer geometry. Exercise lock and unlock-and-post
    without EGL first. Bound the buffers in flight, release them after the last reader and reject
    stale posts after detach. Stress resize, context loss and teardown alongside video playback.
-3. **Expose EGL and GLES to APK libraries.** Route ELF imports, dynamic lookup and
-   `eglGetProcAddress` through the same backend as Java. Adapt window configs and swaps, share
-   thread-local current context state across JNI and preserve the Mac serialization and wait
-   rules above. Check that native `glGetIntegerv(GL_NUM_EXTENSIONS)` and `glGetStringi` see the
-   current context (issue 897). Test both Java-bound and native-created contexts. Trace
+3. **Expose EGL to APK libraries.** GLES calls in a context Java made current are done (issue 897, "GL from
+   the app's native code"). Route the EGL imports through the same backend as Java. Adapt window configs
+   and swaps, and tell `jnigraphics.c` of a context that native code makes current. Trace
    `eglCreateImageKHR` and `eglDestroyImageKHR` when an app uses EGL images. Run the
    existing offscreen, WebRTC and concurrent context checks on the applicable hosts.
 4. **Measure presentation separately.** The [HWUI experiment](hwui-gpu-spike.md) measured
@@ -198,13 +284,9 @@ keeping the existing HWUI pipeline and loading graphics libraries only when need
    synchronized IOSurface buffers and Metal composition with readback. Check capture parity,
    p95 frame intervals, missed presentations and idle and peak memory. Retain a headless Mesa
    path. Check unrelated launches and UI suites against the same build without the change.
-5. **Validate Flutter release APKs.** The [Mac import baseline at 2e2d5714](https://github.com/aglose/apksim/blob/2e2d5714fc66f72a5308080ae029a87da79b9f44/scripts/corpus-baseline.json)
-   lists the same 7 missing window, 19 EGL and 105 GL imports for `libflutter.so` in LocalSend,
-   Trudido, Sossoldi and TU Expense. Trace calls actually reached. Track missing
-   `inotify_*` calls in all four engines and `__poll_chk` in LocalSend and TU Expense
-   separately from graphics. Keep the [loader diagnostic](native.md)
-   when native EGL is unavailable. Exercise assets, fonts, Dart startup, Host-driven vsync, text,
-   scrolling and accessibility in a small fixture, then rerun all four pinned journeys.
+5. **Validate Flutter release APKs.** LocalSend, Trudido, Sossoldi and TU Expense reach their first screen on a Mac and
+   take a tap (native.md "Flutter", which lists what is missing). Next: exercise text, scrolling at 120 Hz and
+   accessibility in a small fixture, then run all four pinned journeys.
 
 ## Rules
 - **Native memory counts towards collection** (`NativeMemory`, running instances on macOS via `phys_footprint` and on

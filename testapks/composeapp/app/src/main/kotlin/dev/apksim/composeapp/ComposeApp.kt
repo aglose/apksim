@@ -11,6 +11,7 @@ import android.provider.Settings
 import android.util.Log
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
+import android.view.Choreographer
 import android.view.Display
 import android.view.Gravity
 import android.view.WindowManager
@@ -33,7 +34,9 @@ open class ComposeApp : Application() {
    */
   override fun attachBaseContext(base: android.content.Context) {
     super.attachBaseContext(base)
+    densityAtAttach = base.resources.displayMetrics.densityDpi
     brightnessAtAttach = try { Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS) } catch (e: Settings.SettingNotFoundException) { null }
+    statAtAttach = readProc("stat")
     if (System.getProperty(CRASH_IN_ATTACH).toBoolean()) throw IllegalStateException("thrown in attachBaseContext")
   }
 
@@ -65,6 +68,7 @@ open class ComposeApp : Application() {
     slotAtCreate = SlotStateActivity.describe(this)
     dataAtCreate = SlotStateActivity.describeData(this)
     if (packageManager.hasSystemFeature(LAUNCH_OVERLAY)) addLaunchOverlay()
+    if (packageManager.hasSystemFeature(FRAME_MONITOR)) monitorFrames()
     listenForTheNetwork()
     listenForFlags()
   }
@@ -159,7 +163,25 @@ open class ComposeApp : Application() {
     Log.i("ComposeApp", "launch overlay added")
   }
 
+  /**
+   * With `--feature dev.apksim.testapp.frame_monitor`: a frame callback that posts itself again from every frame, for as
+   * long as the process lives, as performance SDKs started in onCreate measure the frame rate. apksim emptied the main
+   * queue before its loop had the frames, each callback queued the next, and the launch never ended (issue 1149).
+   */
+  private fun monitorFrames() {
+    var frames = 0
+    val start = android.os.SystemClock.uptimeMillis()
+    Choreographer.getInstance().postFrameCallback(object : Choreographer.FrameCallback {
+      override fun doFrame(frameTimeNanos: Long) {
+        if (++frames == 30) Log.i("ComposeApp", "frame monitor: 30 frames in ${android.os.SystemClock.uptimeMillis() - start} ms")
+        Choreographer.getInstance().postFrameCallback(this)
+      }
+    })
+    Log.i("ComposeApp", "frame monitor started")
+  }
+
   companion object {
+    const val FRAME_MONITOR = "dev.apksim.testapp.frame_monitor"
     const val LAUNCH_OVERLAY = "dev.apksim.testapp.launch_overlay"
     const val CRASH_IN_ATTACH = "dev.apksim.testapp.crash_in_attach"
     /** ConnectivityManager's default network in Application.onCreate, or null before it ran. */
@@ -170,6 +192,24 @@ open class ComposeApp : Application() {
     @Volatile var animScaleAtCreate: Float? = null
     /** A setting every device has, in attachBaseContext (DeviceDefaultsTest); null if there was none. */
     @Volatile var brightnessAtAttach: Int? = null
+    private fun readProc(name: String): String? =
+      try { java.io.RandomAccessFile(java.io.File("/proc/self/$name"), "r").use { it.readLine() } } catch (e: java.io.IOException) { null }
+    /** /proc/self/stat and cmdline in this class's static initializer, before there is an Application (ProcFilesTest). */
+    val statAtClassInit: String? = readProc("stat")
+    val cmdlineAtClassInit: String? = readProc("cmdline")
+    /** Whether a temporary file opened there has its name in /proc/self/fd (`apksim://slot`), or why not. */
+    val openFileAtClassInit: String = try {
+      val file = java.io.File(System.getProperty("java.io.tmpdir"), "open-at-class-init")
+      val mode = android.os.ParcelFileDescriptor.MODE_READ_WRITE or android.os.ParcelFileDescriptor.MODE_CREATE
+      android.os.ParcelFileDescriptor.open(file, mode).use {
+        val said = android.system.Os.readlink("/proc/self/fd/${it.fd}")
+        file.delete()
+        if (said.endsWith("/open-at-class-init")) "named" else said
+      }
+    } catch (e: Exception) { "$e" }
+    /** /proc/self/stat in attachBaseContext, as a startup metrics library opens it (ProcFilesTest); null if it could not. */
+    @Volatile var statAtAttach: String? = null
+    @Volatile var densityAtAttach: Int = 0
     /** [describeUi] in onCreate. */
     @Volatile var uiAtCreate: String? = null
 

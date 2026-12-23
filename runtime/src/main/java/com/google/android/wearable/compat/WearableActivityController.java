@@ -22,6 +22,8 @@ public class WearableActivityController {
 
   private static final List<WearableActivityController> LIVE = new ArrayList<>();
   private static boolean ambientNow;
+  /** What the display asks of an ambient screen: to move its pixels about, and to draw without anti-aliasing. */
+  private static boolean burnInProtection, lowBit;
 
   private final Activity activity;
   private final AmbientCallback callback;
@@ -88,17 +90,46 @@ public class WearableActivityController {
   }
 
   public void onDestroy() {
+    enabled = false;
+    resumed = false;
+    ambient = false;
     handler.removeCallbacks(update);
     synchronized (LIVE) {
       LIVE.remove(this);
     }
   }
 
-  /** Enters or leaves ambient mode for every live controller whose activity enabled it; true if any was told. */
+  /** Clears live controllers and ambient state between instrumentation tests. */
+  public static void reset() {
+    List<WearableActivityController> all;
+    synchronized (LIVE) {
+      ambientNow = burnInProtection = lowBit = false;
+      all = new ArrayList<>(LIVE);
+      LIVE.clear();
+    }
+    for (WearableActivityController c : all) {
+      c.enabled = false;
+      c.resumed = false;
+      c.ambient = false;
+      c.handler.removeCallbacks(c.update);
+    }
+  }
+
+  /** {@link #setAmbient(boolean, boolean, boolean)} on a display that asks nothing of an ambient screen. */
   public static boolean setAmbient(boolean on) {
+    return setAmbient(on, false, false);
+  }
+
+  /**
+   * Enters or leaves ambient mode for every live controller whose activity enabled it; true if any was told. The flags
+   * are the display's, for the next activities to enter too: they do not change while a screen is ambient, as on a watch.
+   */
+  public static boolean setAmbient(boolean on, boolean burnInProtection, boolean lowBit) {
     List<WearableActivityController> now;
     synchronized (LIVE) {
       ambientNow = on;
+      WearableActivityController.burnInProtection = on && burnInProtection;
+      WearableActivityController.lowBit = on && lowBit;
       now = new ArrayList<>(LIVE);
     }
     boolean told = false;
@@ -106,7 +137,9 @@ public class WearableActivityController {
       // Callbacks come between onResume and onPause; a paused activity is told when it resumes.
       if (!c.enabled || !c.resumed || c.ambient == on) continue;
       told = true;
-      Runnable r = () -> c.change(on);
+      Runnable r = () -> {
+        if (c.enabled && c.resumed && c.ambient != on) c.change(on);
+      };
       if (Looper.myLooper() == Looper.getMainLooper()) r.run();
       else new Handler(Looper.getMainLooper()).post(r);
     }
@@ -119,14 +152,21 @@ public class WearableActivityController {
     }
   }
 
+  /** The display's flags while ambient, as the {@code ambient} command names them: "", " burnin", " lowbit" or both. */
+  public static String displayFlags() {
+    synchronized (LIVE) {
+      return (burnInProtection ? " burnin" : "") + (lowBit ? " lowbit" : "");
+    }
+  }
+
   /** Wear OS updates an ambient screen about once a minute (onUpdateAmbient), while the activity is resumed. */
   private static final long UPDATE_MS = 60_000;
   private final Handler handler = new Handler(Looper.getMainLooper());
   private final Runnable update = new Runnable() {
     @Override public void run() {
-      if (!ambient || !resumed) return;
+      if (!ambient || !resumed || !enabled) return;
       if (callback != null) callback.onUpdateAmbient();
-      handler.postDelayed(this, UPDATE_MS);
+      if (ambient && resumed && enabled) handler.postDelayed(this, UPDATE_MS);
     }
   };
 
@@ -136,18 +176,25 @@ public class WearableActivityController {
   }
 
   private void change(boolean on) {
+    if (!enabled || !resumed) return;
     ambient = on;
     handler.removeCallbacks(update);
-    if (on) handler.postDelayed(update, UPDATE_MS);
-    if (callback == null) return;
-    if (on) {
-      Bundle b = new Bundle();
-      b.putBoolean(EXTRA_BURN_IN_PROTECTION, false);
-      b.putBoolean(EXTRA_LOWBIT_AMBIENT, false);
-      callback.onEnterAmbient(b);
-    } else {
-      callback.onExitAmbient();
+    if (callback != null) {
+      if (on) {
+        boolean burnIn, low;
+        synchronized (LIVE) {
+          burnIn = burnInProtection;
+          low = lowBit;
+        }
+        Bundle b = new Bundle();
+        b.putBoolean(EXTRA_BURN_IN_PROTECTION, burnIn);
+        b.putBoolean(EXTRA_LOWBIT_AMBIENT, low);
+        callback.onEnterAmbient(b);
+      } else {
+        callback.onExitAmbient();
+      }
     }
+    if (on && ambient && resumed && enabled) handler.postDelayed(update, UPDATE_MS);
   }
 
   /** The callbacks the controller sends an activity. */

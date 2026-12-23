@@ -13,6 +13,7 @@ public class GlActivity extends Activity implements GLSurfaceView.Renderer {
   private boolean resumedOnce;
   private int frames;
   private long first;
+  private String version;
 
   @Override
   protected void onCreate(Bundle state) {
@@ -27,7 +28,8 @@ public class GlActivity extends Activity implements GLSurfaceView.Renderer {
   @Override
   public void onSurfaceCreated(GL10 gl, EGLConfig config) {
     Say.line("onSurfaceCreated on " + (Thread.currentThread() == getMainLooper().getThread() ? "the main thread" : "a GL thread"));
-    android.util.Log.i("replacedversion", String.valueOf(GLES20.glGetString(GLES20.GL_VERSION)));
+    version = String.valueOf(GLES20.glGetString(GLES20.GL_VERSION));
+    android.util.Log.i("replacedversion", version);
   }
 
   @Override
@@ -50,6 +52,11 @@ public class GlActivity extends Activity implements GLSurfaceView.Renderer {
   }
 
   private void next() {
+    // The stand-in (without --gles on) draws nothing to show.
+    android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(view.getWidth(), view.getHeight(), android.graphics.Bitmap.Config.ARGB_8888);
+    view.draw(new android.graphics.Canvas(b));
+    int expected = version.startsWith("OpenGL ES") ? android.graphics.Color.GREEN : 0;
+    Say.line("shows what a real GL drew " + (b.getPixel(b.getWidth() / 2, b.getHeight() / 2) == expected));
     if (!resumedOnce) {
       resumedOnce = true;
       view.onPause();  // returns once the GL thread has stopped

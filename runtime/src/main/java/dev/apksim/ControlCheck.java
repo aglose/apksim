@@ -11,8 +11,9 @@ import java.nio.file.Path;
 
 /**
  * Checks who the control channel lets in (scripts/check-control-auth.sh, on a plain JVM): an HTTP request is never
- * read as commands, and with `--control-token-file` a connection must present the token first. Only the gate is
- * exercised: commands themselves need Host's loop.
+ * read as commands, and with `--control-token-file` a connection must present the token first. Also what the log
+ * shows of a command: typed text by its length, whichever command types it. Only the gate and the log line are exercised:
+ * commands themselves need Host's loop.
  */
 final class ControlCheck {
   private static int failed;
@@ -35,7 +36,30 @@ final class ControlCheck {
     }
   }
 
+  private static String logged(String command) {
+    return CommandLog.shown(command.split(" "));
+  }
+
+  private static void log() {
+    for (String k : new String[] {"H", "h", "H shift", "7", "7 shift", "SPACE", "MINUS shift", "AT", "NUMPAD_ADD", "SHIFT_LEFT", "H alt", "H 1 shift", "NUMPAD_7 numlock", "H capslock", "!", "\u00df"}) {
+      expect("log: `key " + k + "` is a length", logged("key " + k).equals("key (1 characters)"));
+    }
+    expect("log: a repeated one its count", logged("key SPACE 3").equals("key (3 characters)"));
+    for (String k : new String[] {"ENTER", "NUMPAD_ENTER", "DEL 2", "TAB", "DPAD_LEFT shift", "H ctrl", "H 1 ctrl shift", "7 meta", "NO_SUCH_KEY"}) {
+      expect("log: `key " + k + "` types nothing and is shown", logged("key " + k).equals("key " + k));
+    }
+    expect("log: typed text is a length", logged("type a b").equals("type (3 characters)") && logged("type64 YWI=").equals("type64 (4 Base64 characters)")
+        && logged("autofill fill a=b").equals("autofill fill (3 characters)") && logged("devpush p.k abc").equals("devpush p.k (3 characters)")
+        && logged("system deliver p.k a=b").equals("system deliver p.k (3 characters)"));
+    expect("log: the reply to an unknown key repeats a name, not a character", CommandLog.unknownKey("NO_SUCH_KEY").equals("unknown key: NO_SUCH_KEY")
+        && CommandLog.unknownKey("!").startsWith("unknown key: ") && !CommandLog.unknownKey("!").contains("!")
+        && !CommandLog.unknownKey("\u00df").contains("\u00df"));
+    expect("log: other commands are as sent", logged("tap 1 2").equals("tap 1 2") && logged("autofill off").equals("autofill off")
+        && logged("system peers").equals("system peers") && logged("key").equals("key"));
+  }
+
   public static void main(String[] args) throws Exception {
+    log();
     expect("an HTTP request line is recognised", Control.looksLikeHttp("POST / HTTP/1.1") && Control.looksLikeHttp("GET /x?y HTTP/1.0"));
     expect("any method, any case, leading space", Control.looksLikeHttp("PROPFIND / HTTP/1.1") && Control.looksLikeHttp(" post /x HTTP/1.1")
         && Control.looksLikeHttp("PRI * HTTP/2.0"));

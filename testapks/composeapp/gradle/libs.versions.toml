@@ -13,6 +13,7 @@ androidxTestUiautomator = "2.4.0"
 coroutines = "1.10.2"
 junit = "4.13.2"
 mockito = "5.11.0"
+mockk = "1.14.11"
 kotlin = "2.3.20"
 nav3Core = "1.0.1"
 lifecycleViewmodelNav3 = "2.10.0"
@@ -75,6 +76,7 @@ androidx-test-services-storage = { module = "androidx.test.services:storage", ve
 androidx-test-services = { module = "androidx.test.services:test-services", version.ref = "androidxTestServices" }
 junit = { module = "junit:junit", version.ref = "junit" }
 mockito-android = { module = "org.mockito:mockito-android", version.ref = "mockito" }
+mockk-android = { module = "io.mockk:mockk-android", version.ref = "mockk" }
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 androidx-navigation3-runtime = { module = "androidx.navigation3:navigation3-runtime", version.ref = "nav3Core" }
 androidx-navigation3-ui = { module = "androidx.navigation3:navigation3-ui", version.ref = "nav3Core" }

@@ -38,14 +38,20 @@ public class ShadowSimActivityManager extends ShadowActivityManager {
       super.getMemoryInfoU(out);
       return;
     }
-    Runtime r = Runtime.getRuntime();
-    long available = Math.max(2 * THRESHOLD, TOTAL - OTHERS - (r.totalMemory() - r.freeMemory()));
+    long[] memory = memory();
     out.advertisedMem = ADVERTISED;
-    out.totalMem = TOTAL;
-    out.availMem = available;
-    out.freeMem = Math.max(THRESHOLD, available - CACHED);  // without what could be reclaimed
+    out.totalMem = memory[0];
+    out.availMem = memory[1];
+    out.freeMem = memory[2];  // without what could be reclaimed
     out.threshold = THRESHOLD;
     out.lowMemory = false;
+  }
+
+  /** The device's memory in bytes: all of it, what an app could have, and what is free. /proc/meminfo's too (DevicePaths). */
+  static long[] memory() {
+    Runtime r = Runtime.getRuntime();
+    long available = Math.max(2 * THRESHOLD, TOTAL - OTHERS - (r.totalMemory() - r.freeMemory()));
+    return new long[] {TOTAL, available, Math.max(THRESHOLD, available - CACHED)};
   }
 
   /** As ActivityTaskManagerService fills it: from the device's configuration, and the GLES version gl/ gives (3.0). */

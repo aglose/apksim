@@ -28,10 +28,12 @@ static inline size_t apksim_strlcat(char *d, const char *s, size_t n) {
 typedef struct Module {
   struct Module *next;
   char name[128];
+  char soname[128];  // DT_SONAME if present, else ""
   // The class loader it was loaded for (ElfLoader numbers them; 0 is the app's own), as Android's linker keeps a
   // namespace for each: libraries of one name may be in several, and a loader's see their own and then the app's.
   uint64_t space;
-  char *dir;  // the folder it came from, where what it needs is looked for first; NULL for the app's
+  char *dir;   // the folder it came from, where what it needs is looked for first; NULL for the app's
+  char *path;  // the path it was loaded from (alongside dev/ino, guards against concurrent cache re-extraction)
   uint64_t file_dev, file_ino;
   uintptr_t base;
   size_t size;
@@ -82,9 +84,13 @@ void elf_set_search_dir(const char *dir);
 void elf_set_move_shared_data(int on);  // --move-shared-data
 #endif
 Module *elf_modules(void);
-Module *elf_loaded(const char *basename);  // of the app's own libraries
+Module *elf_loaded(const char *basename);  // of the app's own libraries (bare name: filename or DT_SONAME)
+Module *elf_loaded_in(uint64_t space, const char *name);
+Module *elf_loaded_file(uint64_t space, const char *path);  // already loaded in `space` for the file at `path` (dev/ino)
 Module *elf_module_for(const void *addr);
 void *elf_find(Module *m, const char *name);
+int elf_local_group(Module *root, Module **group, int max);  // root and its transitive DT_NEEDEDs, breadth first
+void *elf_find_in_group(Module *root, const char *name);  // dlsym(handle, name): root and its DT_NEEDEDs
 void *elf_find_global(const char *name);  // in the app's own libraries
 void *elf_find_visible(Module *from, const char *name);  // what from's code sees: its loader's libraries, the app's
 void *elf_find_next(const void *caller, const char *name);  // dlsym(RTLD_NEXT) from code at caller
@@ -110,10 +116,16 @@ int elf_system_lib(const char *basename);
 void *bionic_lookup(const char *name);
 // bionic_common.c: what both hosts' shims share.
 void *missing_stub(const char *name);
+void *gles_symbol(const char *name);   // a GL or EGL function by name (dlsym, eglGetProcAddress), or NULL
 void *common_lookup(const char *name);
 void bionic_set_errno(int host);       // errno, and the copy Android code reads (macOS)
 int bionic_keeps_output(int oldfd, int newfd);  // dup2 over 1 or 2, which are apksim's here
 void *wchar_lookup(const char *name);  // bionic_wchar.c
+void *signals_lookup(const char *name);  // bionic_signals.c, as are these: for pthread_create, whose thread has its maker's mask
+void *signals_new_thread(void);          // its state; holds a lock until
+void signals_made(void *state, pthread_t id, int failed);
+void signals_begin(void *state);         // on the thread
+int signal_syscall(long n, long a, long b, long c, long d, long *answer);  // 1: one of its system calls; minus the host's errno
 locale_t bionic_locale(void);          // Android's: Unicode characters, all else as in "C"
 void *libc_lookup(const char *name);   // bionic_libc.c
 extern char bionic_sF[];               // bionic's __sF, and the host's FILE for a place in it
@@ -125,6 +137,8 @@ int bionic_host_has(const char *name);  // whether that switch finds it
 int bionic_errno_to_host(int android);
 int bionic_errno_to_android(int host);
 void *sys_lookup(const char *name);  // bionic_sys.c
+struct stat;
+void bionic_stat_to_android(const struct stat *host, void *android);  // bionic.c: into 128 bytes
 int *bionic_errno_location(void);                  // Android's errno, as __errno gives it
 void bionic_errno_restore(int host, int android);  // both copies as they were
 void raw_handler(int signal, void *handler, const void *caller);  // rawsyscalls.c: Linux's SIGSEGV or SIGBUS
@@ -144,18 +158,66 @@ void crash_notes_install(void);                              // macOS: say why a
 // jnigraphics.c: libjnigraphics (AndroidBitmap_*), through dev.apksim.NativeBitmaps. Init takes a JNIEnv *.
 void jnigraphics_init(void *env);
 void *jnigraphics_lookup(const char *name);
+// And GL and EGL, called by missing_stub's gl* and egl* stubs. A call: gles_target, NULL where nothing can answer it
+// (GL without a real context current on this thread, EGL without a GLES library to load); gles_enter with what the
+// caller passed; the function, with x and the first of out; gles_unlock when gles_enter said it locked.
+#ifdef __x86_64__
+enum { STUB_REGISTERS = 6 };
+#else
+enum { STUB_REGISTERS = 8 };
+#endif
+enum { GLES_STACK = 10 };  // stack arguments of a call: glCopyImageSubData has 15 in all, 9 of them there on x86_64
+typedef struct { _Atomic(void *) fn; const char *args; char waits; } GlesCall;  // what gles_target found out for a name
+void *gles_target(const char *name, GlesCall *call);
+int gles_enter(const GlesCall *call, uint64_t *x, const uint64_t *stack, uint64_t *out);
+void gles_lock(void);  // for native code: one call at a time goes into the library, Java's too. Never held over a call of JNI
+void gles_unlock(void);
+int gles_has(const char *name);  // whether the real GLES has this function: the one Java loaded, or the one nativegl.c would (NULL: whether there is one)
+typedef const unsigned char *(*GlesString)(unsigned);
+typedef void *(*GlesProc)(const char *);
+void gles_library(GlesProc get_proc);     // the real library's eglGetProcAddress, once it is loaded
+void gles_set_current(GlesString get_string);  // this thread now has a context of it current (its glGetString), or none (NULL)
+int gles_current(void);                   // whether it has
+// eglInitialize and eglTerminate for Java and native code, by the library's own [fn]: the display is one, and goes with its last user.
+unsigned gles_initialize(void *fn, void *display, int *major, int *minor);
+unsigned gles_terminate(void *fn, void *display, int *ended);
+int gles_stand_in(void);                  // whether it has none, but a context of Java's EGL stand-in instead
 // assets.c: libandroid's AAssetManager_*, AAsset_*, AAssetDir_*, through dev.apksim.NativeAssets. Init takes a JNIEnv *.
 void assets_init(void *env);
 void *assets_lookup(const char *name);
+// nativegl.c (macOS on arm64): native code's own EGL on a GLES library (ANGLE), and libandroid's ANativeWindow_*, through
+// dev.apksim.NativeWindows. Init takes a JNIEnv *. lookup has the functions that are apksim's; every other gl* and egl*
+// name is the library's, through missing_stub.
+#if defined(__APPLE__) && defined(__aarch64__)
+int flutter_software_enabled(void);
+void nativegl_init(void *env);
+void *nativegl_lookup(const char *name);
+int nativegl_available(void);              // whether there is such a library on this machine; loads nothing
+int nativegl_binds(const char *name);      // whether an import of this gl* or egl* name is that library's
+int nativegl_load(void);                   // loads it, once; 0 if there is none or it cannot be
+const char *nativegl_problem(void);        // why it could not
+int nativegl_current(void);                // whether native code has a context of it current on this thread
+void *nativegl_surfaces_end(void);         // the display ends: takes every window surface off the list, for
+void nativegl_surfaces_free(void *all);    // this, which calls Java: not under gles_lock
+#else
+static inline int flutter_software_enabled(void) { return 0; }
+static inline void nativegl_init(void *env) { (void)env; }
+static inline int nativegl_available(void) { return 0; }
+static inline int nativegl_binds(const char *name) { (void)name; return 0; }
+static inline int nativegl_load(void) { return 0; }
+static inline int nativegl_current(void) { return 0; }
+static inline void *nativegl_surfaces_end(void) { return NULL; }
+static inline void nativegl_surfaces_free(void *all) { (void)all; }
+#endif
+static inline int is_gl(const char *n) { return n[0] == 'g' && n[1] == 'l' && n[2] >= 'A' && n[2] <= 'Z'; }
+static inline int is_egl(const char *n) { return n[0] == 'e' && n[1] == 'g' && n[2] == 'l' && n[3] >= 'A' && n[3] <= 'Z'; }
 // alooper.c: the NDK's ALooper_*, backed by a thread's Java Looper when it has one (dev.apksim.NativeLoopers).
 void alooper_init(void *env);
 void *alooper_lookup(const char *name);
 // atrace.c: libandroid's ATrace_*, through dev.apksim.NativeTrace -> PerfettoTracer.
 void atrace_init(void *env);
 void *atrace_lookup(const char *name);
-
-#ifdef __APPLE__
-int flutter_software_enabled(void);
-const char *android_font_path(const char *path, char *out, size_t capacity);
-void *window_lookup(const char *name);
-#endif
+// sharedmem.c: libandroid's ASharedMemory_*, and what mmap asks of a descriptor: minus the errno (the host's) it fails
+// with, else what the map may ever do (PROT_*).
+void *sharedmem_lookup(const char *name);
+int sharedmem_limit(int fd, size_t length, int prot);

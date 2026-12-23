@@ -5,6 +5,7 @@ import static org.robolectric.util.reflector.Reflector.reflector;
 import android.graphics.Bitmap;
 import android.media.Image;
 import android.media.ImageReader;
+import dev.apksim.NativeBitmaps;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -23,8 +24,8 @@ import org.robolectric.util.reflector.ForType;
  * An ImageReader the fake camera can fill ({@link FakeCamera}). Robolectric's native ImageReader takes pictures only
  * from a Canvas or HWUI, in RGBA; a camera fills YUV_420_888 and JPEG readers. A reader the camera has written to hands
  * out the camera's Images from acquireNextImage/acquireLatestImage, under the reader's maxImages as a device's buffer
- * queue: while every buffer is queued or acquired, the camera's frame for it is dropped. Every other reader (HWUI's
- * output, an app's own) is Robolectric's, unchanged.
+ * queue: while every buffer is queued or acquired, the camera's frame for it is dropped. The same queue accepts RGBA Canvas
+ * posts on runtimes missing nativeLockCanvas. Other readers keep Robolectric's native path.
  */
 @Implements(value = ImageReader.class, minSdk = 28, isInAndroidSdk = false, callNativeMethodsByDefault = true)
 public class ShadowSimImageReader extends ShadowNativeImageReader {
@@ -44,6 +45,17 @@ public class ShadowSimImageReader extends ShadowNativeImageReader {
   static final int JPEG = 0x100;
   static final int PRIVATE = 0x22;
   static final int RGBA_8888 = 1;
+
+  /** Software Surface.lockCanvas fallback on hosts without SurfaceNatives.nativeLockCanvas. */
+  public static ImageReader rgbaReader(android.view.Surface surface) {
+    ImageReader r = FakeCamera.readerOf(surface);
+    return r != null && r.getImageFormat() == RGBA_8888 && of(r) != null ? r : null;
+  }
+
+  public static void postCanvas(ImageReader reader, Bitmap frame) {
+    // A full queue or a close racing this post drops the new frame, just as for camera input.
+    offer(reader, frame, System.nanoTime(), 0, true);
+  }
 
   private static ShadowSimImageReader of(ImageReader r) {
     Object s = Shadow.extract(r);
@@ -75,6 +87,10 @@ public class ShadowSimImageReader extends ShadowNativeImageReader {
 
   /** Queues the camera's frame (sensor-oriented ARGB, the reader's size) as an Image and tells the reader's listener. */
   static boolean offer(ImageReader r, Bitmap raw, long timestamp, int jpegOrientation) {
+    return offer(r, raw, timestamp, jpegOrientation, false);
+  }
+
+  private static boolean offer(ImageReader r, Bitmap raw, long timestamp, int jpegOrientation, boolean canvas) {
     ShadowSimImageReader s = of(r);
     if (s == null) return false;
     int w = r.getWidth(), h = r.getHeight(), format = r.getImageFormat();
@@ -92,7 +108,8 @@ public class ShadowSimImageReader extends ShadowNativeImageReader {
       }
       case RGBA_8888 -> {
         buffer = sized(buffer, w * h * 4);
-        rgba(raw, w, h, buffer);
+        if (canvas) copyCanvas(raw, buffer);
+        else rgba(raw, w, h, buffer);
         image.planes = new Image.Plane[] {new FakePlane(buffer, w * 4, 4)};
         image.buffer = buffer;
       }
@@ -114,7 +131,8 @@ public class ShadowSimImageReader extends ShadowNativeImageReader {
       executor = ReflectionHelpers.getField(r, "mListenerExecutor");
     }
     synchronized (s.lock) {
-      if (s.closed) return false;
+      // Another producer may have filled the queue while we copied the pixels.
+      if (s.closed || s.queued.size() + s.acquired >= r.getMaxImages()) return false;
       s.fed = true;
       s.queued.add(image);
     }
@@ -197,6 +215,18 @@ public class ShadowSimImageReader extends ShadowNativeImageReader {
         out.put(i, (byte) v);
         out.put(i + 1, (byte) u);
       }
+    }
+  }
+
+  // Canvas stores premultiplied bytes. getPixels would undo the alpha multiplication.
+  private static void copyCanvas(Bitmap raw, ByteBuffer out) {
+    raw.copyPixelsToBuffer(out);
+    out.rewind();
+    if (!NativeBitmaps.bgra()) return;
+    for (int i = 0; i < out.limit(); i += 4) {
+      byte blue = out.get(i);
+      out.put(i, out.get(i + 2));
+      out.put(i + 2, blue);
     }
   }
 

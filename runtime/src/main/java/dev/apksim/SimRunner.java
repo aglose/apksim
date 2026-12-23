@@ -278,8 +278,16 @@ public class SimRunner extends RobolectricTestRunner {
     private static ConfigurationStrategy.Configuration withRunnerApplication(ConfigurationStrategy.Configuration c) {
       Class<? extends android.app.Application> chosen = RunnerApplication.chosen;
       Config base = c.get(Config.class);
-      if (chosen == null || base == null || !Config.Builder.isDefaultApplication(base.application())) return c;
-      Config changed = new Config.Builder(base).setApplication(chosen).build();
+      // A running launch gets the device's qualifiers before Application.attachBaseContext/onCreate so code that
+      // caches DisplayMetrics.density or screen size at startup does not see Robolectric's 320x470 mdpi default.
+      String launchQualifiers = !TestActivities.testRun() ? System.getProperty("apksim.qualifiers") : null;
+      boolean setApp = chosen != null && base != null && Config.Builder.isDefaultApplication(base.application());
+      boolean setQualifiers = launchQualifiers != null && base != null && base.qualifiers().isEmpty();
+      if (!setApp && !setQualifiers) return c;
+      Config.Builder b = new Config.Builder(base);
+      if (setApp) b.setApplication(chosen);
+      if (setQualifiers) b.setQualifiers(launchQualifiers);
+      Config changed = b.build();
       java.util.Map<Class<?>, Object> map = new java.util.HashMap<>(c.map());
       map.put(Config.class, changed);
       return new ConfigurationStrategy.Configuration() {
@@ -335,9 +343,10 @@ public class SimRunner extends RobolectricTestRunner {
       if (TestActivities.testRun()) SystemLimits.testStarting(testName);
       // SystemClock's shadow reads it; super publishes it again.
       org.robolectric.config.ConfigurationRegistry.instance = new org.robolectric.config.ConfigurationRegistry(config.map());
-      ShadowSimProcess.starting();
+      ShadowSimProcess.starting(manifest);
       Device.configured = false;
       DeviceSettings.seed();
+      AdbServer.loaded();  // `adb install` of this build over another one: its answer, before the app's own code
       try {
         super.setUpApplicationState(testName, withRunnerApplication(config), manifest);
       } catch (Throwable crash) {
@@ -475,6 +484,7 @@ public class SimRunner extends RobolectricTestRunner {
       if (isLoaded(loader, "dev.apksim.SimServices")) SimServices.reset();
       if (isLoaded(loader, "dev.apksim.ShadowSimJobScheduler")) ShadowSimJobScheduler.reset();
       if (isLoaded(loader, "dev.apksim.ShadowSimCookieManager")) ShadowSimCookieManager.reset();
+      if (isLoaded(loader, "dev.apksim.ShadowSimParcel")) ShadowSimParcel.resetSim();
       if (isLoaded(loader, "dev.apksim.Sensors")) Sensors.reset();
       if (isLoaded(loader, "dev.apksim.Fold")) Fold.set(null);
       if (isLoaded(loader, "dev.apksim.FoldExtensions")) FoldExtensions.reset();
@@ -483,6 +493,13 @@ public class SimRunner extends RobolectricTestRunner {
       if (isLoaded(loader, "dev.apksim.net.NetFailures")) dev.apksim.net.NetFailures.reset();
       if (isLoaded(loader, "dev.apksim.net.TrafficCounters")) dev.apksim.net.TrafficCounters.reset();
       if (isLoaded(loader, "dev.apksim.camera.FakeCamera")) dev.apksim.camera.FakeCamera.reset();
+      if (isLoaded(loader, "dev.apksim.camera.ShadowSimCameraManager")) dev.apksim.camera.ShadowSimCameraManager.reset();
+      if (isLoaded(loader, "dev.apksim.ExternalBinders")) ExternalBinders.clear();
+      if (isLoaded(loader, "dev.apksim.wear.HealthServices")) dev.apksim.wear.HealthServices.reset();
+      if (isLoaded(loader, "com.google.android.wearable.compat.WearableActivityController")) {
+        com.google.android.wearable.compat.WearableActivityController.reset();
+      }
+      if (isLoaded(loader, "dev.apksim.FusedLocationPilot")) resetExperimentalPilot("dev.apksim.FusedLocationPilot");
       if (mediaCodecInstalled) {
         mediaCodecInstalled = false;
         dev.apksim.video.ShadowSimMediaCodec.resetInstalled();
@@ -603,8 +620,13 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.graphics.drawable.RippleDrawable", "dev.apksim.ShadowFastRipple", "0"},
       {"android.view.DisplayEventReceiver", "dev.apksim.ShadowSimDisplayEventReceiver", "0"},
       {"android.widget.Magnifier", "dev.apksim.ShadowSimMagnifier", "0"},
+      {"libcore.icu.ICU", "dev.apksim.ShadowSimICU", "0"},
+      {"libcore.icu.TimeZoneNames$ZoneStringsCache", "dev.apksim.ShadowSimZoneStrings", "0"},
+      {"libcore.net.InetAddressUtils", "dev.apksim.ShadowSimInetAddressUtils", "0"},
       {"android.view.KeyCharacterMap", "dev.apksim.ShadowDeviceKeyCharacterMap", "0"},
+      {"android.view.KeyEvent", "dev.apksim.ShadowSimKeyEvent", "0"},
       {"android.hardware.biometrics.BiometricManager", "dev.apksim.ShadowNoBiometrics", "0"},
+      {"android.security.advancedprotection.AdvancedProtectionManager", "dev.apksim.ShadowSimAdvancedProtection", "0"},
       {"android.hardware.biometrics.BiometricPrompt", "dev.apksim.ShadowSimBiometricPrompt", "0"},
       {"android.app.UiAutomation", "dev.apksim.ShadowSimUiAutomation", "0"},
       {"android.app.ActivityClient", "dev.apksim.TestActivities$ShadowSimActivityClient", "0"},
@@ -618,6 +640,7 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.opengl.GLES20", "dev.apksim.gl.ShadowSimGLES20", "0"},
       {"android.opengl.GLES30", "dev.apksim.gl.ShadowSimGLES30", "0"},
       {"android.opengl.EGL14", "dev.apksim.gl.ShadowSimEGL14", "0"},
+      {"android.opengl.EGLExt", "dev.apksim.gl.ShadowSimEGL14$Extensions", "0"},
       {"com.android.internal.policy.DecorView", "dev.apksim.TestActivities$ShadowSimDecorView", "0"},
       {"android.app.Instrumentation", "dev.apksim.TestActivities$ShadowSimInstrumentation", "0"},
       {"android.app.Application", "dev.apksim.AppCallbacks$ShadowSimApplication", "0"},
@@ -639,16 +662,23 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.media.MediaScannerConnection", "dev.apksim.ShadowSimMediaScannerConnection", "0"},
       {"android.media.MediaPlayer", "dev.apksim.video.ShadowSimMediaPlayer", "0"},
       {"android.provider.MediaStore$Images$Media", "dev.apksim.ShadowSimImagesMedia", "0"},
+      {"android.provider.DocumentsProvider", "dev.apksim.ShadowSimDocumentsProvider", "0"},
       {"android.os.Environment", "dev.apksim.ShadowSimEnvironment", "0"},
       {"android.os.storage.StorageManager", "dev.apksim.ShadowSimStorageManager", "0"},
       {"android.media.AudioTrack", "dev.apksim.video.ShadowSimAudioTrack", "0"},
       {"android.net.LocalServerSocket", "dev.apksim.LocalSockets$ShadowSimLocalServerSocket", "0"},
       {"android.net.LocalSocket", "dev.apksim.LocalSockets$ShadowSimLocalSocket", "0"},
+      {"libcore.io.IoUtils", "dev.apksim.Descriptors$ShadowSimIoUtils", "0"},
+      {"libcore.io.IoBridge", "dev.apksim.Descriptors$ShadowSimIoBridge", "0"},
+      {"libcore.io.BlockGuardOs", "dev.apksim.Descriptors$ShadowSimBlockGuardOs", "0"},
       {"libcore.io.Linux", "dev.apksim.LocalSockets$ShadowSimLinux", "0"},
       {"android.system.Os", "dev.apksim.LocalSockets$ShadowSimOs", "0"},
+      {"android.os.SharedMemory", "dev.apksim.ShadowSimSharedMemory", "0"},
+      {"android.os.Parcel", "dev.apksim.ShadowSimParcel", "0"},
       {"android.os.ParcelFileDescriptor", "dev.apksim.LocalSockets$ShadowSimParcelFileDescriptor", "0"},
       {"android.net.ssl.SSLSockets", "dev.apksim.ShadowSimSSLSockets", "0"},
       {"android.net.http.X509TrustManagerExtensions", "dev.apksim.ShadowSimX509TrustManagerExtensions", "0"},
+      {"android.system.SystemCleaner", "dev.apksim.ShadowSimSystemCleaner", "0"},
       {"android.bluetooth.BluetoothAdapter", "dev.apksim.Bluetooth$ShadowSimBluetoothAdapter", "0"},
       {"android.bluetooth.le.BluetoothLeScanner", "dev.apksim.ble.Devices$ShadowSimBluetoothLeScanner", "0"},
       {"android.bluetooth.BluetoothGatt", "dev.apksim.ble.Devices$ShadowSimBluetoothGatt", "0"},
@@ -664,6 +694,7 @@ public class SimRunner extends RobolectricTestRunner {
       {"com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$NamedTrack", "dev.apksim.trace.ShadowSimPerfettoTrace$ShadowNamedTrack", "0"},
       {"com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$CounterTrack", "dev.apksim.trace.ShadowSimPerfettoTrace$ShadowCounterTrack", "0"},
       {"com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Flow", "dev.apksim.trace.ShadowSimPerfettoTrace$ShadowFlow", "0"},
+      {"android.view.WindowManagerGlobal", "dev.apksim.ShadowSimWindowManagerGlobal", "0"},
       {"android.view.WindowManagerImpl", "dev.apksim.ShadowSimWindowManagerImpl", "0"},
       {"android.graphics.RenderNode", "dev.apksim.gpu.ShadowGpuRenderNode", "1"},
       {"android.graphics.RenderEffect", "dev.apksim.gpu.ShadowGpuRenderEffect", "1"},
@@ -704,9 +735,14 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.view.inputmethod.InputMethodManager", "dev.apksim.ShadowSimInputMethodManager", "0"},
       {"android.telephony.SmsManager", "dev.apksim.ShadowKnownGaps$ShadowAnnouncedSmsManager", "0"},
       {"android.telephony.TelephonyManager", "dev.apksim.ShadowSimTelephony$ShadowSimTelephonyManager", "0"},
+      {"android.telephony.SubscriptionManager", "dev.apksim.ShadowSimTelephony$ShadowSimSubscriptionManager", "0"},
       {"android.telecom.TelecomManager", "dev.apksim.ShadowSimTelephony$ShadowSimTelecomManager", "0"},
+      {"android.telephony.CarrierConfigManager", "dev.apksim.ShadowSimTelephony$ShadowSimCarrierConfigManager", "0"},
       {"android.media.MediaRecorder", "dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder", "0"},
       {"android.content.pm.PackageParser", "dev.apksim.ShadowSimPackageParser", "0"},
+      {"android.content.pm.SigningInfo", "dev.apksim.ApkSignatures$ShadowSimSigningInfo", "0"},
+      {"android.util.apk.MemoryMappedFileDataSource", "dev.apksim.ApkSignatures$ShadowSimMappedFile", "0"},
+      {"android.util.jar.StrictJarFile", "dev.apksim.ApkSignatures$ShadowSimStrictJarFile", "0"},
       {"android.app.ActivityManager", "dev.apksim.ShadowSimActivityManager", "0"},
       {"android.app.ActivityManager$AppTask", "dev.apksim.AppTasks$ShadowSimAppTask", "0"},
       {"android.os.StatFs", "dev.apksim.ShadowSimStatFs", "0"},
@@ -751,5 +787,27 @@ public class SimRunner extends RobolectricTestRunner {
       String pkg = System.getProperty("apksim.package");
       return new ManifestIdentifier(pkg, cache.resolve("AndroidManifest.xml"), null, null, List.of(), apk);
     };
+  }
+
+  /** Loads and installs an optional experimental pilot from {@code work/experimental/*.jar} without linking it into {@code apksim.jar}. */
+  static void installExperimentalPilot(String className, android.app.Application app) {
+    try {
+      Class.forName(className, true, ClassLoader.getSystemClassLoader())
+          .getMethod("install", android.app.Application.class)
+          .invoke(null, app);
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException("Failed to install experimental pilot " + className, e);
+    }
+  }
+
+  /** Resets an experimental pilot between instrumentation tests if its class was loaded. */
+  static void resetExperimentalPilot(String className) {
+    try {
+      Class.forName(className, false, ClassLoader.getSystemClassLoader())
+          .getMethod("reset")
+          .invoke(null);
+    } catch (ReflectiveOperationException e) {
+      System.err.println("[apksim] reset " + className + ": " + e);
+    }
   }
 }

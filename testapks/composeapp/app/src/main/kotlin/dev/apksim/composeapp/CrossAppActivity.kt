@@ -40,7 +40,9 @@ import androidx.compose.ui.unit.dp
  * - "peer installed": whether PackageManager knows dev.apksim.peer, and whether it did in Application.onCreate
  *   (apksim tells an instance of the other apps at its launch, `--peer`, or once it runs, `system peer`).
  * - "Ask the peer": startActivityForResult with the peer's dev.apksim.peer.ANSWER action (an implicit intent); the
- *   "answer" line shows the result code and the peer's answer.
+ *   "answer" line shows the result code and the peer's answer. "callbacks" counts every result this screen received,
+ *   so a check can tell none, one and a duplicate apart.
+ * - "Ask uniquely": the same request with a unique token extra; the peer echoes that token as its answer.
  * - "Ask a hidden activity": an explicit intent for the peer's activity that is not exported, which must be refused
  *   (answer: cancelled).
  * - "Open the peer": a plain startActivity of the peer's launcher activity.
@@ -54,7 +56,9 @@ import androidx.compose.ui.unit.dp
  *   one-way call whose callback, a binder of this app, the peer calls back), echo (this app's binder handed back
  *   must be the same object, not a proxy), then 10,000 calls of add: the "latency" line is the mean per call.
  *   The "files" line: openNote returns a ParcelFileDescriptor of the peer's own file, which this app reads; readFile
- *   hands the peer one of this app's files, opened here and read 4 bytes in, which the peer reads from there on.
+ *   hands the peer one of this app's files, opened here and read 4 bytes in, which the peer reads from there on; then
+ *   copies (dup) of both, which must cross the same way; then 50 made from a bare descriptor, none of which may stay
+ *   open here once it was sent and closed.
  * - "Bind a private one": the peer's PrivateService is not exported, so the bind throws SecurityException.
  * - "Unbind": unbindService; no onServiceDisconnected, as on a device.
  *
@@ -66,9 +70,15 @@ import androidx.compose.ui.unit.dp
  * - "Ping the peer": an explicit broadcast dev.apksim.peer.PING with this app's SharedProvider URI granted for reading
  *   (the provider is not exported); the peer's manifest receiver reads it and answers dev.apksim.peer.PONG, which this
  *   screen's receiver (RECEIVER_EXPORTED) shows on the "broadcast" line.
+ *
+ * "Pick a sample" starts ACTION_PICK for [SamplePickerActivity]'s type: this app's own picker answers, not the system's
+ * documents app, and "sample" shows what it gave. The peer's main screen has the same button, for the same activity.
  */
 class CrossAppActivity : androidx.activity.ComponentActivity() {
   private var answer by mutableStateOf("none yet")
+  private var callbacks by mutableStateOf(0)
+  private var asked by mutableStateOf("none")
+  private var nextAsk = 1
   private var service by mutableStateOf("not bound")
   private var calls by mutableStateOf("none yet")
   private var callback by mutableStateOf("none yet")
@@ -81,6 +91,7 @@ class CrossAppActivity : androidx.activity.ComponentActivity() {
   private var providerFile by mutableStateOf("none yet")
   private var privateProvider by mutableStateOf("not tried")
   private var broadcast by mutableStateOf("none yet")
+  private var sample by mutableStateOf("none yet")
   private val pongReceiver = object : android.content.BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
       broadcast = "pong ${intent.getIntExtra("n", 0)} from ${intent.getStringExtra("from")} (sent by ${intent.getStringExtra("sender")}), " +
@@ -157,6 +168,8 @@ class CrossAppActivity : androidx.activity.ComponentActivity() {
     }
   }
 
+  private fun openFiles() = java.io.File("/proc/self/fd").list()!!.size
+
   private fun callService() {
     val p = peer ?: run { calls = "not bound"; return }
     calls = "calling"
@@ -169,9 +182,24 @@ class CrossAppActivity : androidx.activity.ComponentActivity() {
         val note = ParcelFileDescriptor.AutoCloseInputStream(p.openNote()).use { String(it.readBytes()) }
         val mine = java.io.File(cacheDir, "for-peer.txt").apply { writeText("skipHello from the test app") }
         val given = ParcelFileDescriptor.open(mine, ParcelFileDescriptor.MODE_READ_ONLY)
-        java.io.FileInputStream(given.fileDescriptor).skip(4)  // the offset goes with the descriptor
-        val read = given.use { p.readFile(it) }
-        runOnUiThread { files = "$note, peer read: $read" }
+        val (copy, read) = listOf(given.dup(), given).map { pfd ->
+          android.system.Os.lseek(pfd.fileDescriptor, 4, android.system.OsConstants.SEEK_SET)  // the offset goes with the descriptor
+          pfd.use(p::readFile)
+        }
+        val noteCopy = p.openNote().use { it.dup().use(p::readFile) }
+        val before = openFiles()
+        repeat(50) {
+          val bare = ParcelFileDescriptor.open(mine, ParcelFileDescriptor.MODE_READ_ONLY).use { ParcelFileDescriptor.dup(it.fileDescriptor) }
+          // On a device the peer reads it; apksim does not carry one made from a descriptor (docs/multi-app.md).
+          bare.use { runCatching { p.readFile(it) } }
+        }
+        val kept = openFiles() - before
+        val copies = when {
+          copy != read || noteCopy != note -> "but the copies: $copy, $noteCopy"
+          kept >= 25 -> "but $kept stayed open"
+          else -> "copies too"
+        }
+        runOnUiThread { files = "$note, peer read: $read, $copies" }
         val n = 10_000
         val start = System.nanoTime()
         var total = 0L
@@ -188,11 +216,31 @@ class CrossAppActivity : androidx.activity.ComponentActivity() {
   }
 
   private val ask = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+    callbacks += 1
     answer = if (r.resultCode == Activity.RESULT_OK) {
       "ok, ${r.data?.getStringExtra("answer")} from ${r.data?.getStringExtra("from")}"
     } else {
       "cancelled"
     }
+  }
+
+  private val pickSample = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+    sample = if (r.resultCode == Activity.RESULT_OK) "${r.data?.data}" else "cancelled"
+  }
+
+  private fun askPeer(unique: Boolean) {
+    callbacks = 0
+    answer = "asking"
+    val intent = Intent("$PEER.ANSWER").putExtra("question", "six times seven?")
+    if (unique) {
+      val token = "ask-$nextAsk-${android.os.SystemClock.elapsedRealtimeNanos()}"
+      nextAsk += 1
+      asked = token
+      intent.putExtra("token", token)
+    } else {
+      asked = "none"
+    }
+    ask.launch(intent)
   }
 
   override fun onDestroy() {
@@ -217,10 +265,15 @@ class CrossAppActivity : androidx.activity.ComponentActivity() {
             Text("Another app", style = MaterialTheme.typography.headlineMedium)
             Text("peer installed: $installed, at the app's start: ${if (ComposeApp.peerAtCreate) "yes" else "no"}", Modifier.padding(top = 16.dp))
             Text("answer: $answer", Modifier.padding(top = 8.dp))
-            Button({ answer = "asking"; ask.launch(Intent("$PEER.ANSWER").putExtra("question", "six times seven?")) }, Modifier.fillMaxWidth().padding(top = 24.dp)) {
+            Text("callbacks: $callbacks", Modifier.padding(top = 4.dp))
+            Text("asked: $asked", Modifier.padding(top = 4.dp))
+            Button({ askPeer(false) }, Modifier.fillMaxWidth().padding(top = 24.dp)) {
               Text("Ask the peer")
             }
-            OutlinedButton({ answer = "asking"; ask.launch(Intent().setComponent(ComponentName(PEER, "$PEER.SecretActivity"))) }, Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            OutlinedButton({ askPeer(true) }, Modifier.fillMaxWidth().padding(top = 8.dp)) {
+              Text("Ask uniquely")
+            }
+            OutlinedButton({ callbacks = 0; answer = "asking"; asked = "none"; ask.launch(Intent().setComponent(ComponentName(PEER, "$PEER.SecretActivity"))) }, Modifier.fillMaxWidth().padding(top = 8.dp)) {
               Text("Ask a hidden activity")
             }
             OutlinedButton({ startActivity(Intent().setComponent(ComponentName(PEER, "$PEER.MainActivity"))) }, Modifier.fillMaxWidth().padding(top = 8.dp)) {
@@ -286,6 +339,10 @@ class CrossAppActivity : androidx.activity.ComponentActivity() {
               OutlinedButton({ ping() }, Modifier.weight(1f)) {
                 Text("Ping the peer")
               }
+            }
+            Text("sample: $sample", Modifier.padding(top = 24.dp))
+            OutlinedButton({ sample = "asking"; pickSample.launch(Intent(Intent.ACTION_PICK).setType(SamplePickerActivity.TYPE)) }, Modifier.fillMaxWidth().padding(top = 8.dp)) {
+              Text("Pick a sample")
             }
           }
         }

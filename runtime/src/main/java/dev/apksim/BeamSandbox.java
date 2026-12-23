@@ -80,9 +80,9 @@ final class BeamSandbox {
     try {
       java.nio.file.Files.createDirectories(root);
       // cp -c clones (copy on write) on APFS, --reflink=auto where GNU cp's file system can; -R copies links as links,
-      // never what they point to.
+      // never what they point to. macOS's cp by its path: GNU's, which may be first in PATH, refuses -c.
       String flags = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("mac") ? "-cR" : "-R";
-      List<String> cmd = new java.util.ArrayList<>(List.of("cp", flags));
+      List<String> cmd = new java.util.ArrayList<>(List.of(flags.equals("-cR") ? "/bin/cp" : "cp", flags));
       if (!flags.equals("-cR")) cmd.add("--reflink=auto");
       cmd.addAll(List.of(b.resolve("apk") + "/.", root + "/"));
       Process p = new ProcessBuilder(cmd)

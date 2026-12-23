@@ -369,7 +369,7 @@ Measured (2026-12-20, M4 Pro, 12 cores, load average 6-16): the test app's suite
 
 Here the gain is the shared budget's: side by side, each run sized itself for the whole machine (11 workers each); in one
 run the two shared 12 processes. With suites of very different lengths the order matters more; that was not measured.
-`scripts/suites-check.py` (CI's tests leg, beside `instrument-check.py`) checks the file, the summary, the merged XML,
+`scripts/suites-check.py` (CI's quick checks) checks the file, the summary, the merged XML,
 `--only` and the usage errors against the stand-in apksim.
 
 ## Measured
@@ -860,7 +860,7 @@ The clip is the test app's 3 s 640x360 HEVC + AAC (Settings, "Play clip"); a fir
 classes, which is the app's own cost and stays. apksim's own share of a play with video on is small: ~15 ms of
 VideoToolbox decoding and ~5-50 ms of drawing for 90 pictures (`video` counters), plus a screen frame per picture.
 With blank or off the clip still ends at 3.0 s. "Before the grid fix": the frame loop spun the main thread between
-grid lines whenever anything animated (AGENTS.md, Hard-won rules), so every headless instance and every hidden
+grid lines whenever anything animated (docs/internals/host.md, Rules), so every headless instance and every hidden
 window paid about half a core extra while animating. So for many instances: cap the frame rate first (anything animating
 costs in proportion), then video, which only matters on screens that play it. Memory hardly moves with any of
 these: resident size was 330-500 MB in every run, the peak set by the player's own buffers.

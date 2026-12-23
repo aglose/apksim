@@ -218,8 +218,13 @@ public final class DexFile {
 
   /** Whether class definition {@code def} declares a method with this name and descriptor. */
   public boolean declaresMethod(int def, String name, String descriptor) {
+    return methodAccess(def, name, descriptor) >= 0;
+  }
+
+  /** The access flags of the method the class declares itself, or -1 when it declares none of that name and descriptor. */
+  public int methodAccess(int def, String name, String descriptor) {
     int data = i32(classDefOffset(def) + 24);
-    if (data == 0) return false;
+    if (data == 0) return -1;
     Cursor cur = new Cursor(data);
     int sf = cur.uleb();
     int inf = cur.uleb();
@@ -233,13 +238,13 @@ public final class DexFile {
       int idx = 0;
       for (int i = 0; i < n; i++) {
         idx += cur.uleb();
-        cur.uleb();
+        int access = cur.uleb();
         cur.uleb();
         MethodRef m = method(idx);
-        if (m.name().equals(name) && m.descriptor().equals(descriptor)) return true;
+        if (m.name().equals(name) && m.descriptor().equals(descriptor)) return access & 0xffff;
       }
     }
-    return false;
+    return -1;
   }
 
   /**
@@ -283,6 +288,32 @@ public final class DexFile {
       char q = i == 0 ? 'L' : i == n - 1 ? ';' : name.charAt(i - 1);
       if (c != q) return c < q ? -1 : 1;
     }
+  }
+
+  /** Whether the file has a string that starts with {@code prefix}, which is ASCII: a binary search, as strings are sorted. */
+  public boolean hasStringStarting(String prefix) {
+    int lo = 0;
+    int hi = stringIdsSize - 1;
+    while (lo <= hi) {
+      int mid = (lo + hi) >>> 1;
+      int c = compareStart(mid, prefix);
+      if (c < 0) lo = mid + 1; else if (c > 0) hi = mid - 1; else return true;
+    }
+    return false;
+  }
+
+  /** Compares the start of string {@code idx} with {@code prefix} by UTF-16 values: 0 if the string starts with it. */
+  private int compareStart(int idx, String prefix) {
+    int p = i32(stringIds + idx * 4);
+    while (d.get(p++) < 0) {
+      // Skip the ULEB128 length.
+    }
+    for (int i = 0; i < prefix.length(); i++) {
+      int a = d.get(p + i) & 0xff;
+      if (a == 0xc0) a = 0; // U+0000 is written C0 80; every other character past ASCII has a lead byte above ASCII.
+      if (a != prefix.charAt(i)) return a < prefix.charAt(i) ? -1 : 1;
+    }
+    return 0;
   }
 
   public String className(int classDefIdx) {
