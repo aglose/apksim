@@ -24,6 +24,9 @@ STOPPED = "App stopped. Run launchApp or openLink first."
 # The driver's answer (a ViewHierarchyResponse) with no app on screen.
 EMPTY = b"""<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>\r\n<hierarchy rotation="0" />"""
 EMPTY = b"\n" + bytes([len(EMPTY)]) + EMPTY
+# The runtime's exit line (Exits.java) once the user left the app: its last activity finished. Exit status 0 alone does
+# not say so: an app's own crash handler, or a restart of its process, can end in System.exit(0).
+LEFT = re.compile(rb"\[apksim\] exit 0: (the last activity, |no activity left)")
 
 
 async def adb(*args):
@@ -56,14 +59,44 @@ class Device(grpc.GenericRpcHandler if grpc else object):
         self.package = None
         self.permissions = {}
         self.size = b""  # the driver's last DeviceInfo
-        # Why no app runs, for a call that needs one; None once the flow stopped it: the device then shows its home
-        # screen (here an empty one). A crash or a failed start is not that, or `assertNotVisible` would pass on it.
+        # Why no app runs, for a call that needs one; None once the flow stopped it or its last activity finished: the
+        # device then shows its home screen (here an empty one). A crash, an exit of the app's own or a failed start is
+        # not that, or `assertNotVisible` would pass on it.
         self.stopped = STOPPED
+        # The worker's stderr: our end of its pipe, the start of the line it is on, and whether a line was LEFT.
+        self.log, self.line, self.left = None, b"", False
+
+    def read_log(self):
+        """Passes on what the worker wrote on stderr so far, and looks for LEFT at the start of a line."""
+        if self.log is None:
+            return
+        try:
+            data = os.read(self.log, 1 << 20)  # more than a pipe holds: one read takes everything
+        except BlockingIOError:
+            return
+        if not data:
+            self.close_log()
+            return
+        lines = (self.line + data).split(b"\n")
+        self.left = self.left or any(LEFT.match(line) for line in lines)
+        self.line = lines[-1][:200]
+        try:
+            sys.stderr.buffer.write(data)
+            sys.stderr.buffer.flush()
+        except OSError:
+            pass  # nobody reads it any more: the worker must not block on it
+
+    def close_log(self):
+        if self.log is not None:
+            asyncio.get_running_loop().remove_reader(self.log)
+            os.close(self.log)
+            self.log = None
 
     async def reap(self):
         # An app can exit without a stop command. Discard its transport before the next launch.
         if self.proc and self.proc.returncode is not None:
-            left = self.proc.returncode == 0  # by Back from its last screen, or its own exit; a crash is 10
+            self.read_log()  # what it wrote before it ended is in the pipe
+            left = self.proc.returncode == 0 and self.left
             await self.stop()
             self.stopped = None if left else STOPPED
 
@@ -84,10 +117,18 @@ class Device(grpc.GenericRpcHandler if grpc else object):
     async def _start(self, line):
         env = dict(os.environ, APKSIM_HOME=str(self.home), APKSIM_STANDBY="0", APKSIM_APK_AOT="0", APKSIM_NO_TRAIN="1")
         permissions = ",".join(op + name for name, op in self.permissions.items())
-        self.proc = await asyncio.create_subprocess_exec(
-            ROOT / "apksim", "--headless", "--adb", "auto", "--no-relaunch-on-exit",
-            *(["--no-activity"] if line else []),
-            "--jvm", "-Dapksim.maestroPermissions=" + permissions, self.apk, env=env)
+        # A pipe of our own, not asyncio's: Process.wait() can wait for that one's end, which a child of the app may hold.
+        self.log, stderr = os.pipe()
+        self.line, self.left = b"", False
+        os.set_blocking(self.log, False)
+        asyncio.get_running_loop().add_reader(self.log, self.read_log)
+        try:
+            self.proc = await asyncio.create_subprocess_exec(
+                ROOT / "apksim", "--headless", "--adb", "auto", "--no-relaunch-on-exit",
+                *(["--no-activity"] if line else []),
+                "--jvm", "-Dapksim.maestroPermissions=" + permissions, self.apk, env=env, stderr=stderr)
+        finally:
+            os.close(stderr)
         port = self.home / "tmp" / str(self.proc.pid) / "adb.port"
         for _ in range(600):
             if self.proc.returncode is not None:
@@ -174,6 +215,8 @@ class Device(grpc.GenericRpcHandler if grpc else object):
                     self.proc.kill()
                     await self.proc.wait()
             self.proc = None
+            self.read_log()
+        self.close_log()
         if self.serial:
             await adb("disconnect", self.serial)
             self.serial = None
@@ -249,7 +292,7 @@ class Device(grpc.GenericRpcHandler if grpc else object):
                 # openLink, or any other start of an activity.
                 if re.match(r"(am start(-activity)?|monkey)\s", cmd):
                     return await self.start(cmd)
-                raise RuntimeError(STOPPED)
+                raise RuntimeError(self.stopped or STOPPED)
             if cmd.startswith("am instrument ") and "dev.mobile.maestro.test/" in cmd:
                 self.driver = int(re.search(r" -e port (\d+)", cmd)[1])
                 await self.instrument()

@@ -131,7 +131,9 @@ dialog do not carry over.
 - `openLink` after `stopApp` also starts a new process. The link's activity is the first one, `getIntent()` has the
   link, and `back` leaves the app. A link that no activity of the app takes fails the flow and leaves the app stopped.
 - After `stopApp` the screen is empty, as if the launcher had no icons: `pressKey: Home`, `back` and
-  `assertNotVisible` work there, and tapping the app's icon does not. After a crash these steps fail.
+  `assertNotVisible` work there, and tapping the app's icon does not. The same holds once the app's last activity has
+  finished. After a crash, or when the app ends its own process (`System.exit`, a restart), these steps fail until the
+  next `launchApp` or `openLink`.
 - `clearState` or `launchApp` with `clearState: true` also clears the package's private data and its external
   data and media folders. Shared files and device settings survive within the run.
 - The runner supports one app. It starts the app once to set up the driver. A restart also starts a new copy of

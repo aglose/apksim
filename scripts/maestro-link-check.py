@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Checks what scripts/maestro.py does with a stopped app (issue 1240), without apksim, adb, grpcio or Maestro: a
 stand-in worker says how it was launched and which shell lines it ran. A link then starts a new process with no
-activity and the CLI's line, as it is, in it; what am refuses leaves the app stopped, and its words and status reach the
-CLI; Home, Back and an empty screen are answered after stopApp but not after a crash. `python3 scripts/maestro-link-check.py
-[OTHER/maestro.py]`, about a second. The real thing, by hand: scripts/maestro-link.yaml."""
+activity and the CLI's line, as it is, in it; what am refuses leaves the app stopped, and its words and status reach
+the CLI; Home, Back and an empty screen are answered after stopApp and once the user left the app, but not after a
+crash or an exit of the app's own. `python3 scripts/maestro-link-check.py [OTHER/maestro.py]`, about a second. The
+real thing, by hand: scripts/maestro-link.yaml."""
 import asyncio
 import importlib.util
 import os
@@ -100,9 +101,15 @@ async def shell(port, line):
 
 async def run(tmp):
     launched = tmp / "launched"
-    (tmp / "apksim").write_text(f'#!/bin/sh\necho "$@" >> "{launched}"\nmkdir -p "$APKSIM_HOME/tmp/$$"\n'
-                                'echo 1 > "$APKSIM_HOME/tmp/$$/adb.port"\ntrap "exit 0" USR1\n'
-                                'while :; do sleep .05; done\n')
+    # USR1: Back from the last activity, whose exit line comes in two writes, behind more than one read's worth of log.
+    # USR2: the app's own exit 0, as a crash handler or a restart ends. The traps are set before the port says it is up.
+    (tmp / "apksim").write_text(f'#!/bin/sh\ntrap \'cat "{tmp}/log" >&2; printf "[apksim] exit 0: the last" >&2; sleep .1; '
+                                'echo " activity, a.Main, finished" >&2; exit 0\' USR1\n'
+                                'trap \'echo "I/App: [apksim] exit 0: the last activity, " >&2; '
+                                'echo "[apksim] exit 0: the app called System.exit(0) on thread main" >&2; exit 0\' USR2\n'
+                                f'echo "$@" >> "{launched}"\nmkdir -p "$APKSIM_HOME/tmp/$$"\n'
+                                'echo 1 > "$APKSIM_HOME/tmp/$$/adb.port"\nwhile :; do sleep .05; done\n')
+    (tmp / "log").write_text("a line of the app's log\n" * 10000)
     (tmp / "apksim").chmod(0o755)
 
     async def adb(*args):
@@ -122,6 +129,7 @@ async def run(tmp):
     launches = lambda: launched.read_text().splitlines() if launched.exists() else []
     server = await asyncio.start_server(lambda r, w: maestro.transport(device, r, w), "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
+    fds = len(os.listdir("/dev/fd")) + 2  # and one adb stream's two ends, which may be closing yet
     try:
         await device.start()
         check(len(launches()) == 1 and "--no-activity" not in launches()[0], "a plain start is at the launcher activity")
@@ -156,6 +164,8 @@ async def run(tmp):
         out, status = await shell(port, VIEW + '"other://x"')
         check(status == 1 and "unable to resolve" in out, f"a link nothing takes fails with am's words: {status} {out!r}")
         check(not device.proc, "and leaves the app stopped")
+        out, status = await shell(port, "input keyevent 4")
+        check(status == 1 and "unable to resolve" in out, f"the next shell line that needs the app fails with them: {status} {out!r}")
         said = await call("viewHierarchy")
         check("unable to resolve" in str(said), f"which the next call says too, for a CLI that ignored the status: {said!r}")
 
@@ -167,12 +177,20 @@ async def run(tmp):
         await device.proc.wait()
         said = await call("viewHierarchy")
         check("App stopped" in str(said), f"after a crash the screen is not an empty one: {said!r}")
-        await call("launchApp")
-        await call("deviceInfo")
-        device.proc.send_signal(signal.SIGUSR1)
-        await device.proc.wait()
-        said = await call("viewHierarchy")
-        check(isinstance(said, bytes) and b"<hierarchy" in said, f"after the app left by itself (exit 0) it is: {said!r}")
+        for sig, how in ((signal.SIGUSR2, "exits by itself with status 0"), (signal.SIGUSR1, "ends as its last activity finished")):
+            await call("launchApp")
+            await call("deviceInfo")
+            device.proc.send_signal(sig)
+            await device.proc.wait()
+            said = await call("viewHierarchy")
+            home, status = await shell(port, "input keyevent 3")
+            if sig == signal.SIGUSR2:
+                check("App stopped" in str(said) and status == 1 and "App stopped" in home,
+                      f"nor after the app {how}: {said!r} {status} {home!r}")
+            else:
+                check(isinstance(said, bytes) and b"<hierarchy" in said and (home, status) == ("", 0),
+                      f"after the app {how} it is: {said!r} {status} {home!r}")
+        check(getattr(device, "log", None) is None and len(os.listdir("/dev/fd")) <= fds, "no pipe of an ended process is left open")
     finally:
         await device.stop()
         server.close()
