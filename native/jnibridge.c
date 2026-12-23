@@ -481,13 +481,14 @@ JNIEXPORT jlong JNICALL Java_dev_apksim_ElfLoader_nativeLoad(JNIEnv *env, jclass
 }
 
 // Once per library, at its first load from Java, even when it came in earlier as another's dependency: ART keeps its
-// own list of libraries System.load'ed and runs JNI_OnLoad for one not on it (fbjni registers its natives there).
+// own list of libraries System.load'ed and runs JNI_OnLoad for one not on it (fbjni registers its natives there). It
+// asks bionic's dlsym for it, which finds that of a library it needs when it has none (issue 1135).
 JNIEXPORT void JNICALL Java_dev_apksim_ElfLoader_nativeOnLoad(JNIEnv *env, jclass c, jlong handle, jobject loader) {
   if (!jt_alt_ready) jt_alt_install();
   Module *m = (Module *)handle;
   if (!m->jni_onload_done) {
     m->jni_onload_done = 1;
-    jint (*onload)(JavaVM *, void *) = elf_find(m, "JNI_OnLoad");
+    jint (*onload)(JavaVM *, void *) = elf_find_in_group(m, "JNI_OnLoad");
     if (onload) {
       jobject outer = onload_loader;
       onload_loader = loader;

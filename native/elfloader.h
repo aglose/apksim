@@ -68,8 +68,8 @@ typedef struct Module {
   char refused_names[200];
   char **missing_seen;  // every distinct name, to count each once
   int missing_cap;
-  // JNI_OnLoad has run: at the app's first System.load/loadLibrary of this library, as ART runs it, whether or not
-  // the library was already in the process as another's DT_NEEDED (the linker never runs it).
+  // JNI_OnLoad, its own or the first one among its DT_NEEDEDs, has run: at the app's first System.load/loadLibrary of
+  // this library, as ART runs it, whether or not it was already in the process as another's DT_NEEDED (the linker never runs it).
   int jni_onload_done;
 } Module;
 
@@ -131,6 +131,7 @@ void signals_begin(void *state);         // on the thread
 int signal_syscall(long n, long a, long b, long c, long d, long *answer);  // 1: one of its system calls; minus the host's errno
 locale_t bionic_locale(void);          // Android's: Unicode characters, all else as in "C"
 void *libc_lookup(const char *name);   // bionic_libc.c
+void *fts_lookup(const char *name);    // bionic_fts.c
 extern char bionic_sF[];               // bionic's __sF, and the host's FILE for a place in it
 FILE *bionic_file(FILE *f);
 // Takes every import and dlsym the shim has no function for from the host's libraries again, whatever the census says.

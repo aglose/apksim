@@ -52,6 +52,19 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   ran only for a library not loaded yet: libfbjni, which React Native's libreactnative needs and `HybridData` then loads,
   never registered its natives (`UnsatisfiedLinkError: NativeRunnable.run()` on the JS thread). `onloadfixture.c` /
   `NativeLoaderTest.jniOnLoadRunsForALibraryFirstLoadedAsADependency`.
+- **Whose `JNI_OnLoad`** (issue 1135): the library's own, else the first one among its DT_NEEDED libraries, breadth first
+  (`elf_find_in_group`). ART's `JavaVMExt::LoadNativeLibrary` calls `dlsym(handle, "JNI_OnLoad")` once for each library
+  on that list, and bionic's `dlsym` with a handle walks the library and then its dependencies (`dlsym_handle_lookup_impl`,
+  `walk_dependencies_tree`; the system's libraries are in another namespace and are skipped, and are not modules here). So
+  a dependency's can run several times: for each library without one that Java loads, and for the dependency itself.
+  apksim looked in the opened library alone, so a Swift app made with Skip never got its bridge: its Java loads
+  `libHowdySkip.so`, which has none, and `libSkipBridge.so` under it has. `onloaddepsfixture.c` /
+  `NativeLoaderTest.jniOnLoadOfADependencyRunsForALibraryWithout` counts them. `JNI_OnUnload` is looked for the same way on a
+  device, when a class loader was collected; nothing is unloaded here, so it never runs. HowdySkip 1.8.13 (Skip's public sample app) ended with
+  SIGTRAP as it loaded; with this and `<fts.h>` (below) it runs on a Mac: its three tabs, editing an item, saving to a file and reading it back after `restart`. Its libraries still
+  lack `AChoreographer_*`, `pthread_mutex_timedlock`, `sigsuspend`, `clone`, `execvpe` and `posix_spawnattr_setflags`, none of which was called. Not done: ART's list is by path
+  as it was given, apksim's by file, so two spellings of one path run it once here and twice there; and what
+  `JNI_OnLoad` returns is not read (ART throws UnsatisfiedLinkError for `JNI_ERR` or an unknown version).
 - `dlsym(RTLD_NEXT, name)` (bionic's handle -1) finds the next definition after the calling library, never its own
   (issue 875): `s_dlsym` takes the caller from its return address and `elf_find_next` searches the libraries loaded
   after it (ahead of it in the newest-first `modules` list; the nearest wins), then its local group past it (its
@@ -101,8 +114,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   searches `handle`'s local group (`elf_find_in_group`) before falling back to `elf_find_visible`. `depjavafixture.c` /
   `NativeLoaderTest.javaSymbolsInDtNeededDependenciesAreBound`, `rebindingDependencyDoesNotOverwriteRegisterNatives`,
   and `pluginfixture.c` / `DexLoadingTest` check direct and transitive `DT_NEEDED` `Java_*` exports, precedence,
-  `RegisterNatives` preservation, `dlsym(handle)` against a newer conflicting global library, plugin class loaders, and
-  that a dependency's `JNI_OnLoad` still does not run prematurely. An overload's long name (`Java_cls_method__SIG`) is matched by mangling each native method's argument
+  `RegisterNatives` preservation, `dlsym(handle)` against a newer conflicting global library, and plugin class loaders. An overload's long name (`Java_cls_method__SIG`) is matched by mangling each native method's argument
   descriptor as JNI does: `/` `_`, `_` `_1`, `;` `_2`, `[` `_3`, and every other character but ASCII letters and
   digits `_0xxxx` (lowercase hex). Before, only the first four were escaped, so an overload whose signature named a
   nested class (`Outer$Inner`, `_00024` in the symbol) or any other such character was never bound
@@ -455,6 +467,17 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   - `sched_getcpu` and the getcpu system call (the processor macOS names, below sysconf's count); `lroundl`, `llroundl`
     (x86_64 Linux too: a long double is an IEEE quad); `nftw`, `ftw` and their 64 forms on both hosts (the callback gets
     bionic's `struct stat`, and bionic's FTW_ numbers, where glibc has others).
+  - `fts_open`, `fts_read`, `fts_children`, `fts_set` and `fts_close` on both hosts (`bionic_fts.c`, issue 1135): the app
+    reads `FTS`, `FTSENT` and the `struct stat` in it, and the hosts have others by those names, so it is bionic's own
+    `fts.c` (OpenBSD's, BSD licence, THIRD-PARTY-NOTICES.md) over the host's `opendir`, `readdir` and `fstatat`, which map device
+    paths: `fts_path` and `fts_accpath` stay the paths the app gave. Swift's Foundation lists
+    `/system/etc/security/cacerts` with it and got ENOSYS. As on a device, a walk without `FTS_NOCHDIR` or `FTS_LOGICAL` changes
+    the process's working folder until `fts_close`, the JVM's too. A folder mapped inside a mapped one is listed as it is on
+    the host. Checked against bionic's `fts.c`, both compiled for the Mac: 8,000 walks of random trees with random options, `fts_set`
+    and `fts_children` between the reads and folders that cannot be read (`FTS_AGAIN` for files only: on a followed link
+    bionic's uses freed memory) gave the same
+    entries, errors and working folders. `ftsfixture.c` / `NativeLoaderTest.ftsWalksAsAndroids`, `ftsListsAFolderOfTheDevice`; it also
+    runs as a program against a host's own `<fts.h>`.
   - `process_vm_readv` and `process_vm_writev`, and their system calls 270 and 271, for the process's own memory (another
     process: EPERM). libunwind asks this way whether an address can be read: EFAULT, not a fault. Newer ones, and Abseil,
     ask `rt_sigprocmask` with a `how` of ~0: EFAULT for an address that cannot be read, else EINVAL.

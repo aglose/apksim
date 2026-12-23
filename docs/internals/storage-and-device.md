@@ -55,7 +55,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   old glibc has no `stat`; on the Mac `copyfile`, `renamex_np`, the plain `realpath` and UNIX03 `fopen` symbols that
   `bionic_lookup`'s dlsym hands an app's native code; and calls libc makes inside itself, which a preload or dyld
   interposing never sees, by wrapping their entry: `creat`, `scandir`, `glob` (matches unmapped back), `nftw`/`ftw`
-  (the callback sees device paths), `fts_open` (its root only), `inotify_add_watch` on Linux), so the JDK,
+  (the callback sees device paths), `fts_open` (its root only; native code of the app has its own, native.md), `inotify_add_watch` on Linux), so the JDK,
   Robolectric's SQLite and the app's ELF code all reach it; `realpath` of a device path answers a device path (also
   in its buffer when it fails), and so does `getcwd` inside it, so `getCanonicalPath` shows nothing of the host. A
   device path is folded lexically first (`..` included: `/storage/emulated/0/..` is `/storage/emulated`, as the
@@ -70,7 +70,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (adb's `/sdcard`, a tab's pushes, seeds) reaches it either way. Not mapped: a relative path that climbs out after a
   `chdir` into external storage, a symlink's target read back (an absolute device target is written as the host
   path, which a moved slot leaves dangling), a descriptor's path (`fcntl F_GETPATH`; `/proc/self/fd` on Linux), the entries
-  `fts_read` walks, child processes (`ProcessBuilder.directory` in external storage fails), and test runs (they keep
+  the host's `fts_read` walks, child processes (`ProcessBuilder.directory` in external storage fails), and test runs (they keep
   Robolectric's temp folders). `getExternalFilesDir(null)` is Robolectric's `.../Android/data/PKG` (a device adds
   `/files`), before and after. `apksim://slot`'s "paths:" and "fileops:" lines (mkdir, write, rename, list, copy,
   canonical and real paths, the parent and `..`, a SQLite database, delete in external storage), `scripts/slot-check.sh`

@@ -865,6 +865,8 @@ const char *check_processors(void);
 const char *check_kernel_files(void);
 const char *check_own_memory(void);
 const char *check_walk(const char *dir);
+const char *check_fts(const char *dir);
+const char *check_fts_device(void);
 // sharedfixture.c
 const char *check_shared_memory(void);
 // futexfixture.c
@@ -910,6 +912,8 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_checkLibc(JNI
                   : !strcmp(name, "kernelFiles")  ? check_kernel_files()
                   : !strcmp(name, "ownMemory")    ? check_own_memory()
                   : !strcmp(name, "walk")         ? check_walk(dir)
+                  : !strcmp(name, "fts")          ? check_fts(dir)
+                  : !strcmp(name, "ftsDevice")    ? check_fts_device()
                   : !strcmp(name, "sharedMemory") ? check_shared_memory()
                   : !strcmp(name, "signalMasks")  ? check_signal_masks()
                   : !strcmp(name, "signalQueue")  ? check_signal_queue()

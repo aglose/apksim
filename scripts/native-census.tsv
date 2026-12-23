@@ -1163,11 +1163,11 @@ ftok	c	host-same	host-same
 ftruncate	c	host-same	host-same
 ftruncate64	c	shim	host-same
 ftrylockfile	c	shim	shim
-fts_children	c	host-differs	host-differs	mac: FTS is 80 bytes against 72, _ftsent is 128 bytes against 112, FTS_MAXLEVEL 32767/2147483647, FTS_NAMEONLY 4096/256, FTS_OPTIONMASK 255/3327, FTS_STOP 8192/512; arm64: FTS is 80 bytes against 72, _ftsent is 128 bytes against 120, FTS_NAMEONLY 4096/256, FTS_STOP 8192/512; x86_64: FTS is 80 bytes against 72, _ftsent is 128 bytes against 120, FTS_NAMEONLY 4096/256, FTS_STOP 8192/512	FTS, FTSENT and FTS_* differ
-fts_close	c	host-differs	host-differs	mac: FTS is 80 bytes against 72, FTS_MAXLEVEL 32767/2147483647, FTS_NAMEONLY 4096/256, FTS_OPTIONMASK 255/3327, FTS_STOP 8192/512; arm64: FTS is 80 bytes against 72, FTS_NAMEONLY 4096/256, FTS_STOP 8192/512; x86_64: FTS is 80 bytes against 72, FTS_NAMEONLY 4096/256, FTS_STOP 8192/512	FTS, FTSENT and FTS_* differ
-fts_open	c	host-differs	host-differs	mac: FTS is 80 bytes against 72, _ftsent is 128 bytes against 112, FTS_MAXLEVEL 32767/2147483647, FTS_NAMEONLY 4096/256, FTS_OPTIONMASK 255/3327, FTS_STOP 8192/512; arm64: FTS is 80 bytes against 72, _ftsent is 128 bytes against 120, FTS_NAMEONLY 4096/256, FTS_STOP 8192/512; x86_64: FTS is 80 bytes against 72, _ftsent is 128 bytes against 120, FTS_NAMEONLY 4096/256, FTS_STOP 8192/512	FTS, FTSENT and FTS_* differ
-fts_read	c	host-differs	host-differs	mac: FTS is 80 bytes against 72, _ftsent is 128 bytes against 112, FTS_MAXLEVEL 32767/2147483647, FTS_NAMEONLY 4096/256, FTS_OPTIONMASK 255/3327, FTS_STOP 8192/512; arm64: FTS is 80 bytes against 72, _ftsent is 128 bytes against 120, FTS_NAMEONLY 4096/256, FTS_STOP 8192/512; x86_64: FTS is 80 bytes against 72, _ftsent is 128 bytes against 120, FTS_NAMEONLY 4096/256, FTS_STOP 8192/512	FTS, FTSENT and FTS_* differ
-fts_set	c	host-differs	host-differs	mac: FTS is 80 bytes against 72, _ftsent is 128 bytes against 112, FTS_MAXLEVEL 32767/2147483647, FTS_NAMEONLY 4096/256, FTS_OPTIONMASK 255/3327, FTS_STOP 8192/512; arm64: FTS is 80 bytes against 72, _ftsent is 128 bytes against 120, FTS_NAMEONLY 4096/256, FTS_STOP 8192/512; x86_64: FTS is 80 bytes against 72, _ftsent is 128 bytes against 120, FTS_NAMEONLY 4096/256, FTS_STOP 8192/512	FTS, FTSENT and FTS_* differ
+fts_children	c	shim	shim
+fts_close	c	shim	shim
+fts_open	c	shim	shim
+fts_read	c	shim	shim
+fts_set	c	shim	shim
 ftw	c	shim	shim
 ftw64	c	shim	shim
 funlockfile	c	shim	shim
