@@ -320,6 +320,11 @@ class DescriptorOwnershipTest {
     sent(writes).close()
     writes.close()
     assertEquals(-1, ParcelFileDescriptor.AutoCloseInputStream(reads).use { it.read() })
+    // Also the reading end's, or the writer would not learn that nobody reads.
+    val (unread, writer) = ParcelFileDescriptor.createPipe()
+    sent(unread).close()
+    unread.close()
+    ParcelFileDescriptor.AutoCloseOutputStream(writer).use { out -> assertThrows(IOException::class.java) { out.write(1) } }
   }
 
   /** The error itself does not reach the reader, but the end of the content does. */

@@ -48,7 +48,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   is still a file, because RemoteFds hands a file over by its path. Not done: the message of a `closeWithError` does not reach the other end;
   a thread that waits in a read of a pipe is not woken when another thread closes the reading end (a device throws InterruptedIOException there), only when the last writer closes;
   a `ParcelFileDescriptor`'s duplicate in a Parcel nobody reads stays open, so the reader of a pipe whose writing end is in one waits;
-  two read from the same place in one Parcel share a duplicate, so closing one unused closes the other's.
+  two read from the same place in one Parcel, or read after one was written twice with neither copy read yet, share a duplicate, so closing one unused closes the other's.
   A non-blocking descriptor with nothing to read or no room is EAGAIN (0, which is the end of a file); `sendfile` and `splice` stop there, with what had no room still in the input. `OsDescriptorsTest`; its last test has eight threads open, share and
   close at once. Not done: sockets (`Os.socket`), `Os.poll` of a pipe, fdsan's tags, `Parcel.hasFileDescriptors`; on a Mac `fcntl` has only the
   commands to duplicate and to get and set flags. A number closed behind its owner's back (by native code, or through a second FileDescriptor of the
