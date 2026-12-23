@@ -2704,7 +2704,42 @@ public class Host {
 
   /** A key event to its window, unless leaving touch mode used it up (TouchMode.key: a device's early input stage). */
   private static void sendKeyEvent(View root, KeyEvent k) {
-    if (!TouchMode.key(root, k)) root.dispatchKeyEvent(k);
+    if (!TouchMode.key(root, k)) dispatchKey(root, k);
+  }
+
+  static void dispatchKey(View root, KeyEvent k) {
+    if (!root.dispatchKeyEvent(k) && k.getAction() == KeyEvent.ACTION_DOWN) navigateFocus(root, k);
+  }
+
+  private static void navigateFocus(View root, KeyEvent k) {
+    int code = k.getKeyCode();
+    int direction = 0;
+    if (k.hasNoModifiers()) {
+      if (code == KeyEvent.KEYCODE_DPAD_LEFT) direction = View.FOCUS_LEFT;
+      else if (code == KeyEvent.KEYCODE_DPAD_RIGHT) direction = View.FOCUS_RIGHT;
+      else if (code == KeyEvent.KEYCODE_DPAD_UP) direction = View.FOCUS_UP;
+      else if (code == KeyEvent.KEYCODE_DPAD_DOWN) direction = View.FOCUS_DOWN;
+      else if (code == KeyEvent.KEYCODE_TAB) direction = View.FOCUS_FORWARD;
+    } else if (code == KeyEvent.KEYCODE_TAB && k.hasModifiers(KeyEvent.META_SHIFT_ON)) {
+      direction = View.FOCUS_BACKWARD;
+    }
+    if (direction == 0) return;
+    View focused = root.findFocus();
+    if (focused == null) {
+      root.restoreDefaultFocus();
+      return;
+    }
+    View next = focused.focusSearch(direction);
+    if (next != null && next != focused) {
+      android.graphics.Rect from = new android.graphics.Rect();
+      focused.getFocusedRect(from);
+      if (root instanceof ViewGroup group) {
+        group.offsetDescendantRectToMyCoords(focused, from);
+        group.offsetRectIntoDescendantCoords(next, from);
+      }
+      if (next.requestFocus(direction, from)) return;
+    }
+    root.dispatchUnhandledMove(focused, direction);
   }
 
   private static int metaSide(int mask) {

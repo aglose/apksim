@@ -247,6 +247,11 @@ echo "Touch mode: $tm0 | $tm1 | $tm2"
 [[ "$tm0" == "touch mode on; DecorView touch window-focus" && "$tm1" == "touch mode off; DecorView keys window-focus focus="* \
     && "$tm2" == "touch mode on; DecorView touch window-focus"* ]] || { echo "touch mode did not follow the input" >&2; exit 1; }
 
+drive 'open apksim://dialogs' 'wait 1500' 'key DPAD_DOWN 3' 'wait 300' 'key ENTER' 'wait 1000' >/dev/null
+dpad="$(drive nodes)"
+drive 'back' 'wait 500' 'back' 'wait 800' >/dev/null
+grep -q 'text="dialog taps: 0"' <<<"$dpad" || { echo "D-pad keys did not move the focus between Views: $dpad" >&2; exit 1; }
+
 # Adaptive layout: the test app shows its window size class in the top bar. Another device, then a custom size.
 sizeclass() { drive nodes | grep -oE 'text="(compact|medium|expanded) [0-9]+×[0-9]+"' | head -1; }
 drive 'device tablet' 'wait 2000' >/dev/null

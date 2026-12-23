@@ -97,6 +97,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   and finishing the top of a recreated stack left nothing on screen. In test runs a finish only brings activities
   up (a test may have launched several side by side), and UiDevice rotation restores each activity's own state
   (Robolectric's instrumentation recreates ActivityScenario's activities itself on `setQualifiers`).
+- A D-pad or Tab press no view handled moves the focus (`Host.navigateFocus`, issue 1221). A device does this in
+  ViewRootImpl, which Host and UiAutomation's injection in test runs both skip. Checked by
+  `InputUpgradeTest.arrowAndTabKeysMoveTheFocus` and, for Host, `ci-smoke.sh`.
 - Both plain Back and gesture preview use `keyTarget` before querying a window's back dispatcher. The last root
   can be a hidden, empty or non-focusable overlay with a callback of its own. Sending Back there could leave
   the activity below resumed. A visible, sized, focusable dialog still takes priority over the activity.

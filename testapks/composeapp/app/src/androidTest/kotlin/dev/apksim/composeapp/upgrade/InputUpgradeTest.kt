@@ -483,6 +483,36 @@ class InputUpgradeTest {
     }
   }
 
+  @Test
+  fun arrowAndTabKeysMoveTheFocus() {
+    screen.close()
+    screen = ViewScreen(touchMode = false)
+    val buttons = mutableListOf<Button>()
+    screen.show { c ->
+      LinearLayout(c).apply {
+        orientation = LinearLayout.VERTICAL
+        for (pair in listOf("A", "B", "C", "D").chunked(2)) addView(LinearLayout(c).apply {
+          for (name in pair) addView(Button(c).apply { text = name; buttons += this }, LinearLayout.LayoutParams(0, ViewScreen.WRAP, 1f))
+        })
+      }
+    }
+    val (a, b, c, d) = buttons
+    val device = UiDevice.getInstance(screen.instrumentation)
+    fun press(key: Int, meta: Int = 0) = assertTrue("pressed", device.pressKeyCode(key, meta))
+    screen.onMain { assertTrue(a.requestFocus()) }
+    for ((key, next) in listOf(KeyEvent.KEYCODE_DPAD_RIGHT to b, KeyEvent.KEYCODE_DPAD_DOWN to d,
+        KeyEvent.KEYCODE_DPAD_LEFT to c, KeyEvent.KEYCODE_DPAD_UP to a, KeyEvent.KEYCODE_TAB to b)) {
+      press(key)
+      screen.until("${KeyEvent.keyCodeToString(key)} focuses ${next.text}") { next.isFocused }
+    }
+    press(KeyEvent.KEYCODE_TAB, KeyEvent.META_SHIFT_ON)
+    screen.until("Shift+Tab focuses A") { a.isFocused }
+    screen.onMain { a.setOnKeyListener { _, _, _ -> true } }
+    press(KeyEvent.KEYCODE_DPAD_RIGHT)
+    screen.pass(100)
+    assertTrue("a handled key leaves the focus", screen.onMain { a.isFocused })
+  }
+
   /** A key code's name both ways; a code without one answers its number. */
   @Test
   fun aKeyCodeHasItsName() {

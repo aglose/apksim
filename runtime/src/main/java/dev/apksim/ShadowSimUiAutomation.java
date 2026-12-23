@@ -556,7 +556,7 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
     // this thread, so the queue would never be served: dispatch directly, as in test runs.
     if (TestActivities.testRun() || Looper.myLooper() == Looper.getMainLooper()) {
       Uia.connect(real);  // --uia engine: a test's first use of UiAutomation turns accessibility on, as on a device
-      return super.injectInputEvent(event, sync);
+      return event instanceof KeyEvent k && onMain(() -> dispatchKey(k)) || super.injectInputEvent(event, sync);
     }
     if (event instanceof android.view.MotionEvent m) {
       int masked = m.getActionMasked();
@@ -589,6 +589,13 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
       return live(sync, c.toArray(new String[0])) || dropped(event, "the Host refused the key");
     }
     return dropped(event, "neither touch nor key");
+  }
+
+  private static boolean dispatchKey(KeyEvent k) {
+    View root = Host.keyTarget(rootViews());
+    if (root == null) return false;
+    Host.dispatchKey(root, k);
+    return true;
   }
 
   /**
