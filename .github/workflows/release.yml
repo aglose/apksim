@@ -176,6 +176,16 @@ jobs:
         with:
           name: notarized-dist
           path: dist
+      # Again: these jobs can be started long after `promote` (a retry), and the release may have been made by hand since.
+      - name: No release for this tag yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\") | .id")
+          if [ -n "$ids" ]; then
+            echo "::error::$GITHUB_REF_NAME has a release already (draft or published): delete it, then push the tag again, to make it again"
+            exit 1
+          fi
       - name: Draft the promoted release and tag its images
         env:
           GH_TOKEN: ${{ github.token }}
@@ -186,7 +196,7 @@ jobs:
           AMD64: ${{ needs.promote.outputs.digest-amd64 }}
           ARM64: ${{ needs.promote.outputs.digest-arm64 }}
         run: |
-          # No release had this tag (the promotion guard), so a draft of it now is this step's own. By the list, as there.
+          # No release had this tag (the step above), so a draft of it now is this step's own. By the list, as there.
           drop_draft() {
             for id in $(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
                           --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\" and .draft) | .id"); do
@@ -699,11 +709,21 @@ jobs:
       matrix:
         arch: [amd64, arm64]
     permissions:
-      contents: read
+      contents: write   # list releases, including drafts
       packages: write
     env:
       IMAGE: ghcr.io/${{ github.repository }}
     steps:
+      # As in `promoted-draft`.
+      - name: No release for this tag yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\") | .id")
+          if [ -n "$ids" ]; then
+            echo "::error::$GITHUB_REF_NAME has a release already (draft or published): delete it, then push the tag again, to make it again"
+            exit 1
+          fi
       - uses: actions/download-artifact@v4
         with:
           name: image-${{ matrix.arch }}
@@ -739,6 +759,16 @@ jobs:
         with:
           name: notarized-dist
           path: dist
+      # As in `promoted-draft`.
+      - name: No release for this tag yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\") | .id")
+          if [ -n "$ids" ]; then
+            echo "::error::$GITHUB_REF_NAME has a release already (draft or published): delete it, then push the tag again, to make it again"
+            exit 1
+          fi
       - name: :VERSION as both architectures
         run: |
           V="${GITHUB_REF#refs/tags/v}"

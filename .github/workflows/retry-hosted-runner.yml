@@ -87,8 +87,8 @@ jobs:
               wanted = f"the latest release ({branch})"
               current = api(f"repos/{repo}/releases/latest")["tag_name"] == branch
           elif branch != "main":
-              # Not from a tag that was moved or deleted since (matching-refs answers an empty list then), nor beside a newer
-              # run of a tag pushed again: `promote`, which stops a second release, is not among the jobs started again.
+              # Not from a tag that was moved or deleted since (matching-refs has no such ref then), nor beside a newer run of a
+              # tag pushed again. That no release was made by hand meanwhile, release.yml checks itself before it drafts one.
               wanted = f"tag {branch}'s newest run"
               tag = next((r["object"] for r in api(f"repos/{repo}/git/matching-refs/tags/{branch}")
                           if r["ref"] == f"refs/tags/{branch}"), None)
