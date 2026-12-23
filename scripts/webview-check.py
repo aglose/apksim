@@ -128,7 +128,7 @@ def closed(out, port):
                 data = data.replace((name + "T").encode("utf-16-le"), (name + "X").encode("utf-16-le"))
             new.writestr(item, data)
     log = suite(out, "closed", tests=",".join([PAGE_TEST + "#noNetworkForAnyAddress", NAVIGATION_TEST + "#aFrameIsAskedForOnlyWhereItIsNoWebAddress",
-                NAVIGATION_TEST + "#aPageThatIsRefusedAnAddressWhileItLoadsSettles", PAGE_TEST + "#aTextSharesItsCookiesWithTheApp"]), least=4, skips=0, app=app)
+                NAVIGATION_TEST + "#aPageThatIsRefusedAnAddressWhileItLoadsSettles", *(f"{PAGE_TEST}#{case}" for case in ("aTextSharesItsCookiesWithTheApp", "aTextLeavesNoCookies", "aTextLeavesNoCookiesEither"))]), least=6, skips=0, app=app)
     check("the log says once that it is the permission", log.count("webview: the app has no INTERNET permission") == 1)
 
 
@@ -283,16 +283,16 @@ def web(out, port):
                     for cookie in ("session=1; Path=/; HttpOnly", "dated=2; Path=/; Max-Age=1000"):
                         shows(say, f"https://web.apksim.test/set?cookie={quote(cookie)}")
                 settled, page = shows(say, "https://web.apksim.test/sent")
-                check(f"the {launch} launch's page has the cookies", "session=1" in page and "dated=2" in page, (settled, page))
+                check(f"the {launch} launch's page has the cookies", f"session={1 if launch == 'first' else 3}" in page and "dated=2" in page, (settled, page))
                 if launch == "first":  # its network process, by what speaks with this app's proxy
                     pid = re.search(r"pid=(\d+)", say("stats"))[1]
                     listens = {local for _, local, to in connections([pid]) if not to}
                     mine = {p for p, _, to in connections(webkit()) if to in listens}
                     for p in mine:
                         os.kill(int(p), signal.SIGKILL)
-                    shows(say, "https://web.apksim.test/ok")
+                    shows(say, f"https://web.apksim.test/set?cookie={quote('session=3; Path=/; HttpOnly')}")
                     settled, page = shows(say, "https://web.apksim.test/sent?again")
-                    check("they are not lost with WebKit's network process", len(mine) == 1 and "session=1" in page and "dated=2" in page, (mine, settled, page))
+                    check("they are not lost with WebKit's network process, nor what came after it", len(mine) == 1 and "session=3" in page and "dated=2" in page, (mine, settled, page))
         recording = out / "page.har"
         recording.unlink(missing_ok=True)
         with app(out / "app.log", port, *options, "--network", "record", str(recording)) as (say, proc):

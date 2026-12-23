@@ -51,10 +51,11 @@ class CookieManagerTest {
         for (host in listOf("my_app.example.com", "EXAMPLE.org", "user:pass@with.example.net:8443", "dot.example.com.", "b\u00fccher.example", "[2001:db8::1]", "10.0.2.2:80")) {
             assertEquals(host, true, cm.set("https://$host/in/page?state=a|b#{x}", "at=1"))
             for (rest in listOf("/in/", "/in/other?f={x}", "/in/a?q=[1]^2 3#/")) assertEquals(host + rest, "at=1", cm.getCookie("https://$host$rest"))
+            assertEquals(host, "at=1", cm.getCookie("https://$host\\in\\page"))
             assertNull(host, cm.getCookie("https://$host?/in/"))
         }
         assertEquals("at=1", cm.getCookie("xn--bcher-kva.example/in/"))
-        for (none in listOf("", "https://", "https:///in/", "https://a b/", "https://a:b/", "://a/")) {
+        for (none in listOf("", "https://", "https:///in/", "https://a b/", "https://a:b/", "://a/", "https://fa\u00df.example/")) {
             assertEquals(none, false, cm.set(none, "a=1"))
             assertNull(none, cm.getCookie(none))
         }

@@ -66,10 +66,11 @@ public class ShadowSimCookieManager extends ShadowCookieManager {
     /** What was set before this is there now: {@link #all} answers from here on. */
     void filled();
 
-    /** All there are; null: not filled yet, or no answer in time; {@link #LOST}: none of them is there any more. */
-    List<Cookie> all();
+    /** Null: not filled yet, or no answer in time. */
+    All all();
 
-    List<Cookie> LOST = new ArrayList<>();
+    /** `lost`: those of before are no longer there, and what is has come since. */
+    record All(List<Cookie> cookies, boolean lost) {}
   }
 
   private static volatile Pages pages;
@@ -181,14 +182,16 @@ public class ShadowSimCookieManager extends ShadowCookieManager {
     /** Takes over what pages have set, changed and removed. */
     private void look() {
       if (!shared) return;
-      List<Cookie> theirs = pages.all();
+      Pages.All theirs = pages.all();
       if (theirs == null) return;
-      if (theirs == Pages.LOST) {
+      if (theirs.lost()) {
+        store.removeIf(c -> theirs.cookies().stream().anyMatch(c::replaces));
+        store.addAll(theirs.cookies());
         told = null;
         fill();
         return;
       }
-      List<Cookie> left = new ArrayList<>(theirs);
+      List<Cookie> left = new ArrayList<>(theirs.cookies());
       List<Cookie> now = new ArrayList<>();
       for (Cookie c : store) {
         int at = 0;
@@ -560,6 +563,7 @@ public class ShadowSimCookieManager extends ShadowCookieManager {
       }
       if (host.endsWith(".")) host = host.substring(0, host.length() - 1);  // as WebKit has it
       if (!host.startsWith("[")) {
+        if (host.matches(".*[\u00df\u1e9e\u03c2\u200c\u200d].*")) return null;  // java.net.IDN would make another site's name of it (ss for \u00df)
         try {
           host = java.net.IDN.toASCII(host, java.net.IDN.ALLOW_UNASSIGNED);
         } catch (IllegalArgumentException e) {
@@ -569,7 +573,7 @@ public class ShadowSimCookieManager extends ShadowCookieManager {
       if (host.isEmpty() ? !scheme.equals("file") : host.matches(".*[\\s<>%^|\"`{}].*")) return null;
       int to = end;
       while (to < rest.length() && "?#".indexOf(rest.charAt(to)) < 0) to++;
-      String path = rest.substring(end, to);
+      String path = rest.substring(end, to).replace('\\', '/');
       return new ParsedUrl(scheme, host.toLowerCase(Locale.ROOT), path.isEmpty() ? "/" : path);
     }
 

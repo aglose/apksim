@@ -1662,7 +1662,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeReset(JNIEnv *env, jcla
   filled = NO;
   onMain(^{
     whenReady(^{
-      if (!webOpen || whyNot) return;
+      if (whyNot) return;
       ready = NO;
       dataStore = [WKWebsiteDataStore nonPersistentDataStore];
       useProxy();
@@ -1735,7 +1735,6 @@ JNIEXPORT jobjectArray JNICALL Java_dev_apksim_webview_Mac_nativeCookies(JNIEnv 
       [cookies getAllCookies:^(NSArray<NSHTTPCookie *> *all) {
         if (networkProcess() != filledIn) {  // another one answers, or none: that there are no cookies is not the pages' doing
           [fields addObject:@"lost"];
-          all = @[];
         }
         for (NSHTTPCookie *k in all) {
           NSString *site = [k.sameSitePolicy isEqual:NSHTTPCookieSameSiteLax] ? @"lax" : [k.sameSitePolicy isEqual:NSHTTPCookieSameSiteStrict] ? @"strict" : @"";

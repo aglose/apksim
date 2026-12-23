@@ -110,7 +110,8 @@ public final class Mac {
   }
 
   /** Before a page that may have cookies, which it can without a network too. */
-  static void shareCookies() {
+  static synchronized void shareCookies() {
+    left = true;
     ShadowSimCookieManager.share(COOKIES);
   }
 
@@ -132,21 +133,21 @@ public final class Mac {
       nativeCookiesFilled();
     }
 
-    @Override public List<Cookie> all() {
+    @Override public All all() {
       String[] f = nativeCookies(COOKIES_MS);
       if (f == null) return null;
-      if (f.length == 1) {
+      boolean lost = f.length % 8 == 1;
+      if (lost) {
         System.err.println("[apksim] webview: WebKit's network process ended, and pages' cookies with it: they have those CookieManager saw last");
-        return LOST;
       }
       List<Cookie> all = new ArrayList<>();
-      for (int i = 0; i + 8 <= f.length; i += 8) {
+      for (int i = lost ? 1 : 0; i + 8 <= f.length; i += 8) {
         String domain = f[i + 2];
         boolean host = !domain.startsWith(".");
         all.add(new Cookie(f[i], f[i + 1], (host ? domain : domain.substring(1)).toLowerCase(Locale.ROOT), host, f[i + 3], !f[i + 4].isEmpty(), !f[i + 5].isEmpty(),
             f[i + 6], f[i + 7].isEmpty() ? Cookie.SESSION : Long.parseLong(f[i + 7])));
       }
-      return all;
+      return new All(all, lost);
     }
 
     private boolean send(boolean gone, Cookie c) {
@@ -158,6 +159,8 @@ public final class Mac {
   /** How long CookieManager waits for WebKit's cookies, which take under 1 ms, before it answers with those it saw last. */
   private static final int COOKIES_MS = 250;
   private static java.util.concurrent.ExecutorService saver;
+  /** Whether WebKit has cookies since the last reset. */
+  private static boolean left;
 
   /** A web page has loaded: what it set is written down, by a thread that may wait for WebKit. */
   static synchronized void saveCookies() {
@@ -257,8 +260,11 @@ public final class Mac {
       if (v != null) v.end();
     }
     evaluations.clear();
-    if (proxy == null) return;
-    proxy.closeConnections();
+    if (proxy != null) proxy.closeConnections();
+    synchronized (Mac.class) {
+      if (proxy == null && !left) return;
+      left = false;
+    }
     nativeReset();
   }
 
@@ -336,7 +342,7 @@ public final class Mac {
 
   private static native void nativeCookiesFilled();
 
-  /** name, value, domain, path, "1" if secure, "1" if HttpOnly, SameSite, milliseconds since 1970 or "", of each; null before nativeCookiesFilled is through, or after `ms`; a single one: the process that had them has ended. */
+  /** name, value, domain, path, "1" if secure, "1" if HttpOnly, SameSite, milliseconds since 1970 or "", of each; null before nativeCookiesFilled is through, or after `ms`; one more, first: the process that had those of before has ended. */
   private static native String[] nativeCookies(int ms);
 
   private static native Object[] nativeNextEvent();

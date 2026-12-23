@@ -319,7 +319,7 @@ An app has one set of cookies: what it gives `CookieManager` is in its pages' re
   1 ms and waits for 250 ms at most (`COOKIES_MS`), then the list as last seen answers and stderr says so. WebKit answers in the order it was asked, loads
   included, and its thread never calls into Java, so the app's main thread can wait for it.
 - WebKit's network process has them in memory alone. When it has ended (`_networkProcessIdentifier`, private, is another), an empty answer is not taken for a
-  sign-out: pages get the list as last seen. The first page after that may have gone without.
+  sign-out: pages get the list as last seen, but for what they have set since. The first page after that may have gone without.
 - A cookie WebKit does not take, one without a name, stays the app's alone (`notInPages`).
 - To remove a cookie WebKit wants all of it: without `HttpOnly` it leaves such a one in place.
 - **`setAcceptCookie(false)`** is about pages, as in Chromium: they send none and set none, while `setCookie` and `getCookie` go on. With WebKit's policy "disallow" those

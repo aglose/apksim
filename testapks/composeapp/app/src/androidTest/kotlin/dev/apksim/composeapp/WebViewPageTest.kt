@@ -207,7 +207,6 @@ class WebViewPageTest {
     assertEquals("a stop with nothing loading is silent", 2, heard.count { it.startsWith("finished") })
   }
 
-  /** What an AndroidView's update does when it runs twice in a row: the last page is the one there. */
   /** A page given as text has the cookies of the address it is said to be from, without the permission for the network too. */
   @Test fun aTextSharesItsCookiesWithTheApp() {
     val cookies = CookieManager.getInstance()
@@ -218,6 +217,19 @@ class WebViewPageTest {
     waitFor("the page's cookie") { cookies.getCookie("https://local.invalid/") == "app=1; page=2" }
   }
 
+  /** Twice, as whichever runs second would find what the other left. */
+  @Test fun aTextLeavesNoCookies() = leavesNoCookies()
+
+  @Test fun aTextLeavesNoCookiesEither() = leavesNoCookies()
+
+  private fun leavesNoCookies() {
+    val web = web()
+    load(web, "<script>var had = document.cookie; document.cookie = 'left=1; path=/'</script>", "https://local.invalid/")
+    assertEquals("\"\"", evaluate(web, "had"))
+    waitFor("the page's cookie") { CookieManager.getInstance().getCookie("https://local.invalid/") == "left=1" }
+  }
+
+  /** What an AndroidView's update does when it runs twice in a row: the last page is the one there. */
   @Test fun aLoadRightAfterAnotherTakesItsPlace() {
     // On a view's first page too, where both wait for WebKit to start.
     for (web in listOf(web(), web().also { load(it, "<p>there</p>") })) for (base in listOf(BASE, "file:///android_asset/")) {
