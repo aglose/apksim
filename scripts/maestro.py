@@ -43,6 +43,15 @@ async def adb(*args):
     return output.decode().strip()
 
 
+# The driver's calls that leave the app as it is.
+READS = ("deviceInfo", "viewHierarchy", "isWindowUpdating", "screenshot")
+
+
+def launch_request(package):
+    """A LaunchAppRequest without arguments."""
+    return b"\n" + bytes([len(package)]) + package.encode()
+
+
 class Answer(bytes):
     """What a finished shell line printed, and its exit status."""
     status = 0
@@ -65,6 +74,8 @@ class Device(grpc.GenericRpcHandler if grpc else object):
         self.stopped = STOPPED
         # The worker's stderr: our end of its pipe, the start of the line it is on, and whether a line was LEFT.
         self.log, self.line, self.left = None, b"", False
+        # The run's first process, at the launcher activity before the flow launched anything, and still as it came up.
+        self.untouched = False
 
     def read_log(self):
         """Passes on what the worker wrote on stderr so far, and looks for LEFT at the start of a line."""
@@ -100,12 +111,13 @@ class Device(grpc.GenericRpcHandler if grpc else object):
             await self.stop()
             self.stopped = None if left else STOPPED
 
-    async def start(self, line=None):
-        """A new process of the app: at its launcher activity, or (issue 1240) at the one that `line`, an `am start`,
-        starts, whose intent is then the first the app gets, as a device starts a stopped app. Returns line's Answer."""
+    async def start(self, line=None, activity=False):
+        """A new process of the app, as a device starts a stopped one: with no activity, so that the first is the one that
+        the driver's launchApp then starts or that `line`, an `am start`, does (issue 1240), with its intent. With
+        `activity` it is at its launcher activity. Returns line's Answer."""
         self.stopped = STOPPED
         try:
-            answer = await self._start(line)
+            answer = await self._start(line, activity)
             if answer is not None and answer.status:
                 await self.stop()  # nothing takes the intent: a device then leaves the app stopped
                 self.stopped = answer.decode(errors="replace").strip()  # CLI 2.2.0 ignores a shell line's status
@@ -114,7 +126,7 @@ class Device(grpc.GenericRpcHandler if grpc else object):
             await self.stop()
             raise
 
-    async def _start(self, line):
+    async def _start(self, line, activity):
         env = dict(os.environ, APKSIM_HOME=str(self.home), APKSIM_STANDBY="0", APKSIM_APK_AOT="0", APKSIM_NO_TRAIN="1")
         permissions = ",".join(op + name for name, op in self.permissions.items())
         # A pipe of our own, not asyncio's: Process.wait() can wait for that one's end, which a child of the app may hold.
@@ -125,7 +137,7 @@ class Device(grpc.GenericRpcHandler if grpc else object):
         try:
             self.proc = await asyncio.create_subprocess_exec(
                 ROOT / "apksim", "--headless", "--adb", "auto", "--no-relaunch-on-exit",
-                *(["--no-activity"] if line else []),
+                *([] if activity else ["--no-activity"]),
                 "--jvm", "-Dapksim.maestroPermissions=" + permissions, self.apk, env=env, stderr=stderr)
         finally:
             os.close(stderr)
@@ -226,6 +238,11 @@ class Device(grpc.GenericRpcHandler if grpc else object):
             async with self.lock:
                 await self.reap()
                 method = details.method.rpartition("/")[2]
+                untouched, self.untouched = self.untouched, self.untouched and method in READS
+                # launchApp with stopApp: false, first in the flow. A device would start the app here, with the arguments;
+                # brought to the front, the launcher activity we started for the driver would not get them.
+                if untouched and method == "launchApp" and request != launch_request(self.package):
+                    await self.stop()
                 home = {"viewHierarchy": EMPTY, "deviceInfo": self.size, "isWindowUpdating": b""}
                 if not self.proc:
                     if self.stopped is None and method in home:
@@ -233,6 +250,9 @@ class Device(grpc.GenericRpcHandler if grpc else object):
                     if method != "launchApp":
                         await context.abort(grpc.StatusCode.FAILED_PRECONDITION, self.stopped or STOPPED)
                     await self.start()
+                elif method == "launchApp":
+                    # The driver starts the activity as the app would, which leaves it behind the home screen.
+                    await self.shell("apksim resume")
                 try:
                     answer = await self.channel.unary_unary(details.method)(request, timeout=context.time_remaining())
                     if method == "deviceInfo":
@@ -268,6 +288,8 @@ class Device(grpc.GenericRpcHandler if grpc else object):
             return await asyncio.open_connection(LOCAL, self.grpc_port)
         async with self.lock:
             await self.reap()
+            if re.match(r"(am (?!instrument )|input |monkey )", cmd):
+                self.untouched = False
             if cmd in ("am force-stop " + self.package, "am kill " + self.package, "pm clear " + self.package):
                 await self.stop()
                 self.stopped = None
@@ -434,7 +456,8 @@ async def run(args):
         device.grpc_port = rpc.add_insecure_port(LOCAL + ":0")
         await rpc.start()
         try:
-            await device.start()
+            await device.start(activity=True)  # for a flow with no launchApp
+            device.untouched = True
             async with await asyncio.start_server(lambda r, w: transport(device, r, w), LOCAL, 0) as server:
                 serial = "localhost:" + str(server.sockets[0].getsockname()[1])
                 await adb("connect", serial)

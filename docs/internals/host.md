@@ -75,6 +75,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   moves the frame a relayout gives to that place, and `syncWindowPositions` each loop turn, so AttachInfo's window
   position (getLocationOnScreen, boundsInScreen, Compose's window position) is where the window is drawn. Before, a
   centred dialog's views thought they were at the top left, and `nodes`, `tap-text` and UiAutomator missed them.
+  The intent the task was started with, sent again with NEW_TASK, makes no activity and calls no onNewIntent: the task
+  comes to the front as it is, also when that first activity has finished (`AppTasks.bringsToFront`, kept as
+  `AppTasks.base`; AOSP 16's `ActivityStarter.complyActivityFlags` and `Task.isSameIntentFilter`, which compare action, data, type and
+  categories, not extras). `getLaunchIntentForPackage`, `monkey` and Maestro's `launchApp` send it; it was stacked as one more
+  launcher activity. Another intent for the same activity still makes a new one (`adb-check.py`, `activity_flags`). It also comes back from `home`, where a device refuses
+  an app's own start from the background. Not done: in a test run (`--instrument --start-activities`) such a start still makes an activity.
   A start that a running activity takes itself is delivered to its onNewIntent, not stacked (`Host.deliverToRunning`,
   issue 336: singleTask/singleInstance, singleTop on top, CLEAR_TOP with SINGLE_TOP or a non-standard mode; those
   above it finish; not a start for a result, which stacks as before. Starts that finish activities, which stayed

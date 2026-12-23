@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Checks what scripts/maestro.py does with a stopped app (issue 1240), without apksim, adb, grpcio or Maestro: a
-stand-in worker says how it was launched and which shell lines it ran. A link then starts a new process with no
-activity and the CLI's line, as it is, in it; what am refuses leaves the app stopped, and its words and status reach
+"""Checks how scripts/maestro.py starts the app, and what it does with a stopped one (issue 1240), without apksim, adb, grpcio or Maestro: a
+stand-in worker says how it was launched and which shell lines it ran. launchApp and a link then start a new process with
+no activity, so that the driver's intent or the CLI's line, as it is, brings the only one; what am refuses leaves the app stopped, and its words and status reach
 the CLI; Home, Back and an empty screen are answered after stopApp and once the user left the app, but not after a
 crash or an exit of the app's own. `python3 scripts/maestro-link-check.py [OTHER/maestro.py]`, about a second. The
-real thing, by hand: scripts/maestro-link.yaml."""
+real thing, by hand: scripts/maestro-link.yaml and scripts/maestro-launch.yaml."""
 import asyncio
 import importlib.util
 import io
@@ -65,6 +65,7 @@ class Channel:
             if self.dies:
                 self.device.proc.send_signal(self.dies)
                 raise RpcError
+            self.device.calls += ((method.rpartition("/")[2], self.device.proc.pid),)
             return method.rpartition("/")[2].encode()
         return call
 
@@ -74,6 +75,7 @@ class Channel:
 
 class Device(maestro.Device):
     ran = ()
+    calls = ()  # the driver's, each with the process it reached
 
     async def instrument(self):
         self.channel = Channel(self)
@@ -139,9 +141,9 @@ async def run(tmp):
     device = Device(tmp / "app.apk", tmp)
     device.driver = 7001
 
-    async def call(method):
+    async def call(method, request=b"\n\x0f" + PKG.encode()):
         try:
-            return await device.service(types.SimpleNamespace(method="/maestro_android.MaestroDriver/" + method))(b"", Context())
+            return await device.service(types.SimpleNamespace(method="/maestro_android.MaestroDriver/" + method))(request, Context())
         except Refused as e:
             return str(e)
     launches = lambda: launched.read_text().splitlines() if launched.exists() else []
@@ -149,8 +151,9 @@ async def run(tmp):
     port = server.sockets[0].getsockname()[1]
     fds = len(os.listdir("/dev/fd")) + 2  # and one adb stream's two ends, which may be closing yet
     try:
-        await device.start()
-        check(len(launches()) == 1 and "--no-activity" not in launches()[0], "a plain start is at the launcher activity")
+        await device.start(activity=True)
+        device.untouched = True
+        check(len(launches()) == 1 and "--no-activity" not in launches()[0], "the run's own start is at the launcher activity")
         await call("deviceInfo")
         first = device.proc.pid
         check(await shell(port, "am force-stop " + PKG) == ("", 0) and not device.proc, "stopApp ends the process")
@@ -190,7 +193,8 @@ async def run(tmp):
         out, status = await shell(port, VIEW + '"crash://x"')
         check(status == 1 and "FAILED" in out and not device.proc, f"an app that dies at the link fails it: {status} {out!r}")
         await call("launchApp")
-        check(bool(device.proc) and "--no-activity" not in launches()[-1], "launchApp starts at the launcher activity again")
+        check(bool(device.proc) and "--no-activity" in launches()[-1] and device.calls[-1] == ("launchApp", device.proc.pid),
+              f"launchApp starts a process with no activity, and the driver's call starts the only one: {launches()[-1]!r} {device.calls[-1:]}")
         device.proc.kill()
         await device.proc.wait()
         said = await call("viewHierarchy")
@@ -215,6 +219,23 @@ async def run(tmp):
             said = await call("viewHierarchy")
             check(isinstance(said, bytes) and b"<hierarchy" in said if left else "Socket closed" in str(said),
                   f"a call that finds the process ending as the app {how}: {said!r}")
+        await device.stop()
+        arguments = b"\n\x0f" + PKG.encode() + b"\x12\x0a\n\x03who\x12\x03you"
+        for request, before, again, how in (
+                (None, (), False, "launchApp without stopping the app, first in the flow, uses the run's own process"),
+                (arguments, ("viewHierarchy",), True, "with arguments, which that one did not get, a new one with no activity"),
+                (arguments, ("tap",), False, "but not once the flow did something in it"),
+                (arguments, ("launchApp",), False, "or launched it")):
+            await device.start(activity=True)
+            device.untouched = True
+            pid, count = device.proc.pid, len(launches())
+            for method in ("deviceInfo", *before):
+                await call(method)
+            said = await (call("launchApp", request) if request else call("launchApp"))
+            check(said == b"launchApp" and (device.proc.pid != pid) == again and len(launches()) == count + again
+                  and ("--no-activity" in launches()[-1]) == again, f"{how}: {said!r} {launches()[count:]}")
+            check(again or device.ran[-1:] == ("shell,v2,raw:apksim resume",), f"  and the app comes back from the home screen: {device.ran[-1:]}")
+            await device.stop()
         passed = log.getvalue()
         check(passed.count(b"a line of the app's log\n") == 20000 and b"\n[apksim] exit 0: the last activity, a.Main, finished\n" in passed,
               f"the app's own log is passed on, whole ({len(passed)} bytes)")

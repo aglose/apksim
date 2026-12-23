@@ -6,6 +6,7 @@ import android.app.IAppTask;
 import android.app.IApplicationThread;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.graphics.Rect;
 import android.os.Binder;
 import android.os.Bundle;
@@ -70,6 +71,13 @@ final class AppTasks {
   /** The task the activity being made was asked to start in ({@link #start}), or null. Main thread. */
   private static Integer starting;
 
+  /**
+   * The intent the task was started with and its activity's class (an alias's target), as Task.intent and realActivity:
+   * they stay when that activity has finished. Guarded by AppTasks.class.
+   */
+  private static Intent base;
+  private static String baseClass;
+
   /** Set while activities are rebuilt in the task they had (the process-death command): no new task for them. Main thread. */
   private static boolean rebuilding;
 
@@ -102,6 +110,7 @@ final class AppTasks {
       if (BY_RECORD.containsKey(record)) return;  // recreated: the same record, the same task
       alive |= starting != null && starting == current;
       if (started && !alive) current++;
+      if (!started || !alive) base(a.getIntent(), a.getClass().getName());
       started = true;
       BY_RECORD.put(record, current);
     }
@@ -124,6 +133,31 @@ final class AppTasks {
     synchronized (AppTasks.class) {
       if (task == null) REQUESTED.remove(intent); else REQUESTED.put(intent, task);
     }
+  }
+
+  /** The task's base intent from now on: a new task's first, a clear-task start's, or one its root activity was given. */
+  static synchronized void base(Intent intent, String className) {
+    base = intent == null ? null : new Intent(intent);
+    baseClass = className;
+  }
+
+  /**
+   * Whether a start of a standard or singleTop activity ({@code launchMode}) only brings the task to the front, as the
+   * launcher's intent does for a running app: NEW_TASK, and the intent the task was started with. No activity is made,
+   * and none gets the intent, whose extras are lost (AOSP 16: ActivityStarter.complyActivityFlags and
+   * Task.isSameIntentFilter, which compares neither extras nor flags). A different intent for the same activity makes a
+   * new one on top; a singleTop one that is on top gets it, which the caller checks first.
+   */
+  static synchronized boolean bringsToFront(Intent intent, String className, int launchMode) {
+    if (launchMode > ActivityInfo.LAUNCH_SINGLE_TOP) return false;
+    int other = Intent.FLAG_ACTIVITY_MULTIPLE_TASK | Intent.FLAG_ACTIVITY_NEW_DOCUMENT | Intent.FLAG_ACTIVITY_CLEAR_TASK
+        | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT;
+    if ((intent.getFlags() & (Intent.FLAG_ACTIVITY_NEW_TASK | other)) != Intent.FLAG_ACTIVITY_NEW_TASK) return false;
+    Integer task = REQUESTED.get(intent);
+    if (task == null || task != current || base == null || !className.equals(baseClass)) return false;
+    Intent same = new Intent(intent).setComponent(base.getComponent());
+    if (same.getSelector() == null) same.setPackage(base.getPackage());
+    return same.filterEquals(base);
   }
 
   /** Makes, with {@code make}, the activity that {@code intent} starts: it goes to the task settled when the app asked. Main thread. */
@@ -150,6 +184,7 @@ final class AppTasks {
   static synchronized void reset() {
     current = FIRST;
     started = false;
+    base = null;
     BY_RECORD.clear();
     REQUESTED.clear();
     REMOVED.clear();

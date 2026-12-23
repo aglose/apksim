@@ -1,0 +1,75 @@
+# launchApp leaves one launcher activity, as on a device: `apksim maestro testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk
+# scripts/maestro-launch.yaml`, by 2.2.0. See docs/internals/adb.md "Maestro".
+appId: dev.apksim.composeapp
+---
+# The run's own process, started before the flow: with arguments launchApp starts the app anew, or they would be lost.
+- launchApp:
+    stopApp: false
+    arguments:
+      tab: trips
+- assertVisible: "Trip note"
+# Running already: only brought to the front, where it was. The new arguments are lost.
+- launchApp:
+    stopApp: false
+    arguments:
+      tab: home
+- assertVisible: "Trip note"
+- back
+- assertNotVisible: "Trips"
+# Back from the home screen, still the same activity.
+- launchApp:
+    stopApp: false
+- assertVisible: "Trip note"
+# Over another activity of the task: that one stays in front, with the launcher activity under it.
+- openLink: "apksim://injected"
+- assertVisible: "injected.*"
+- launchApp:
+    stopApp: false
+- assertVisible: "injected.*"
+- back
+- assertVisible: "Trip note"
+- back
+- assertNotVisible: "Trips"
+# Stopped first, Maestro's default: a new process whose one activity has the arguments.
+- launchApp:
+    arguments:
+      tab: trips
+- assertVisible: "Trip note"
+- launchApp
+- assertVisible: "Trips"
+- assertNotVisible: "Trip note"
+- back
+- assertNotVisible: "Trips"
+- launchApp:
+    clearState: true
+- assertVisible: "Trips"
+- back
+- assertNotVisible: "Trips"
+# A task that a link started: the launcher activity goes on top of the link's, which Back shows again.
+- stopApp
+- openLink: "apksim://injected"
+- assertVisible: "injected.*"
+- launchApp:
+    stopApp: false
+- assertVisible: "Trips"
+- back
+- assertVisible: "injected.*"
+- back
+- assertNotVisible: "injected.*"
+# The same activity by a link and by the launcher are two.
+- stopApp
+- openLink: "apksim://composeapp/trips"
+- assertVisible: "Trip note"
+- launchApp:
+    stopApp: false
+- assertNotVisible: "Trip note"
+- back
+- assertVisible: "Trip note"
+# From the home screen too, and it takes touches.
+- pressKey: Home
+- assertNotVisible: "Trip note"
+- launchApp:
+    stopApp: false
+- assertNotVisible: "Trip note"
+- tapOn: "Trips"
+- assertVisible: "Trip note"

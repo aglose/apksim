@@ -439,11 +439,12 @@ def activity_flags(serial):
     """Starts whose flags finish activities, as a device's activity manager does; they stayed stopped in the stack, their
     windows up. NEW_TASK | CLEAR_TASK (issue 892: an app restarting itself) finishes the whole task; CLEAR_TOP on a
     standard activity finishes it and those above it, and makes it again; a no-history activity finishes once an opaque
-    one covers it. Each step starts from MainActivity alone."""
+    one covers it. And the intent the task was started with, which makes no activity. Each step starts from MainActivity alone."""
     pkg = "dev.apksim.composeapp"
+    other = "-a", "android.intent.action.VIEW"  # (not the intent the task was started with, which only brings it to the front)
 
     def start(cls, *flags):
-        adb(serial, "shell", "am", "start", "-W", "-n", f"{pkg}/.{cls}", *flags)
+        return adb(serial, "shell", "am", "start", "-W", "-n", f"{pkg}/.{cls}", *flags)
 
     def expect(want, why):
         stack = adb(serial, "shell", "apksim", "stack").strip()
@@ -458,12 +459,41 @@ def activity_flags(serial):
     start("MainActivity", "--activity-clear-top")
     expect(["MainActivity=resumed"], "a clear-top start of a standard activity left the ones above it")
     start("SecondActivity", "--activity-no-history")
-    start("MainActivity")  # (not SecondActivity again: am start of the top activity only brings it to the front)
+    start("MainActivity", *other)
     expect(["MainActivity=resumed", "MainActivity=stopped"], "a no-history activity stayed once another covered it")
     start("SecondActivity", "--activity-no-history")
     start("FloatingActivity")  # see-through: the one below stays, paused
     expect(["FloatingActivity=resumed", "SecondActivity=paused", "MainActivity=stopped", "MainActivity=stopped"],
            "a no-history activity finished under a see-through one")
+    # The launcher's intent for a running app: its task comes to the front as it is, the arguments of the new one are lost
+    # (Maestro's launchApp and monkey send it). Another intent makes another activity on top.
+    main = "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER"
+    start("MainActivity", *main, "--activity-new-task", "--activity-clear-task")
+    start("SecondActivity")
+    covered = ["SecondActivity=resumed", "MainActivity=stopped"]
+    launcher = "am start -W " + " ".join(main)
+    for line in (f"{launcher} -n {pkg}/.MainActivity", f"{launcher} -n {pkg}/.MainActivity --es tab trips",
+                 f"{launcher} -p {pkg}", f"monkey -p {pkg} -c android.intent.category.LAUNCHER 1"):
+        for home in (False, True):
+            if home:
+                adb(serial, "shell", "input", "keyevent", "3")
+            out = adb(serial, "shell", line)
+            expect(covered, f"{line} did not bring the running task to the front as it was")
+            if "its current task has been brought to the front" not in out:
+                fail(f"{line} does not say so: {out[:300]!r}")
+    start("MainActivity", *other)
+    expect(["MainActivity=resumed", "SecondActivity=stopped", "MainActivity=stopped"], "another intent for the first activity")
+    # With the first activity on top, extras do not make another one either.
+    start("MainActivity", *main, "--activity-new-task", "--activity-clear-task")
+    start("MainActivity", *main, "--es", "tab", "trips")
+    expect(["MainActivity=resumed"], "the launcher's intent with an extra made a second launcher activity")
+    # The first activity has finished (a splash): the task is still the one its intent started.
+    splash = "SecondActivity", *main, "--activity-no-history"
+    start(*splash, "--activity-new-task", "--activity-clear-task")
+    start("MainActivity")
+    expect(["MainActivity=resumed"], "a no-history first activity stayed once another covered it")
+    start(*splash[:-1])
+    expect(["MainActivity=resumed"], "the intent of a task whose first activity has finished made another one")
     # The steps after this one expect MainActivity alone, as the launch left it.
     start("MainActivity", "--activity-new-task", "--activity-clear-task")
     expect(["MainActivity=resumed"], "a clear-task start left the task's earlier activities")

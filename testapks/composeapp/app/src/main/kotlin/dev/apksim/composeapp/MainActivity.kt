@@ -64,8 +64,10 @@ class MainActivity : ComponentActivity() {
     super.onCreate(savedInstanceState)
     val db = Db(this)
     Log.i("ComposeApp", "onCreate; rows=" + db.all())
-    // A deep link apksim://composeapp/<tab> opens on that tab (apksim's `open` command).
-    val startTab = listOf("home", "trips", "settings", "shader").indexOf(intent?.data?.lastPathSegment).coerceAtLeast(0)
+    // A deep link apksim://composeapp/<tab> opens on that tab (apksim's `open` command), and so does the extra "tab"
+    // (the arguments of Maestro's launchApp: scripts/maestro-launch.yaml).
+    val startTab = listOf("home", "trips", "settings", "shader")
+      .indexOf(intent?.data?.lastPathSegment ?: intent?.getStringExtra("tab")).coerceAtLeast(0)
     // Follows the system's dark mode, in the app's own Material 3 Expressive theme (ui/theme).
     setContent { ComposeAppTheme { Root(db, startTab) } }
     // overlay=full is a full-screen one that is FLAG_NOT_TOUCHABLE (issue 323): taps must go to the activity below.

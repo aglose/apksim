@@ -24,7 +24,7 @@ Compose nodes and testTagsAsResourceId ids show; default
 /sdcard/window_dump.xml, `/dev/tty` prints it, so `adb exec-out uiautomator dump /dev/tty`; `--compressed` drops views
 not important for accessibility, lifting their children; it waits up to 1 s for the main thread to go idle first),
 `adb shell am start -a android.intent.action.VIEW -d apksim://composeapp/trips` (= `open URL`; with `-p PKG`, `-c` or extras `AdbShell.start` resolves the intent as given, so `-c android.intent.category.BROWSABLE` finds only BROWSABLE filters. `resolveActivity(intent, 0)` there also takes a filter without DEFAULT, which a device refuses. A package or component as the last argument brings MAIN and LAUNCHER only when no `-a` names an action, as on a device: `am start -a VIEW -d URI PKG` is a link), `am start [-W] -n
-PKG/.Act` (an already running activity is brought to the front, not stacked; `-W` returns once the launched activity is resumed and has drawn two frames, 3 s at most, as a device's waits
+PKG/.Act` (the activity on top is brought to the front, not stacked, and so is a task whose first activity was started with the same intent, host.md; `-W` returns once the launched activity is resumed and has drawn two frames, 3 s at most, as a device's waits
 for its first frame; a redirecting activity makes it wait the full 3 s), `am broadcast|startservice`, `monkey -p
 PKG 1`, `pm list packages|features|instrumentation`, `pm path|grant|revoke`, `wm size|density`, `settings get|put
 global|system|secure` (`animator_duration_scale` = `animscale`, `font_scale` = `fontscale`, global `bluetooth_on` =
@@ -328,9 +328,20 @@ does not tell the two apart: a crash handler of the app's own, or a restart (whi
 carry out), can end in `System.exit(0)`. So maestro.py passes the worker's stderr on through a pipe and looks for Exits'
 line, `[apksim] exit 0: the last activity, ...`. An app's "quit" button that calls `System.exit(0)` therefore counts as
 stopped, not left. `scripts/maestro-link-check.py` (quick check, against a stand-in worker); the real thing by hand with
-`scripts/maestro-link.yaml`, run with 2.2.0 and 2.13.0 on a Mac. Not done: `launchApp` after a stop starts the launcher
-activity with the process and again with the driver's intent, which has the launch arguments, so two are on the stack;
+`scripts/maestro-link.yaml`, run with 2.2.0 and 2.13.0 on a Mac. Not done:
 `am start -S` does not stop the app; a plain `--adb` device still ends with its app.
+**One launcher activity after `launchApp`.** The driver calls `startActivity` with `getLaunchIntentForPackage` and the
+arguments as extras. The process used to start the launcher activity itself, so this made a second one, and Back showed
+the same screen again. Now the process `launchApp` starts has no activity (`--no-activity`), and the driver's is the
+first, with the arguments. With `stopApp: false` the app may be running: `Host.deliverToRunning` then only brings its task
+to the front (`AppTasks.bringsToFront`, host.md), and the arguments are lost, as on a device. Two cases need maestro.py.
+The run starts one process at the launcher activity before the flow, for a flow with no `launchApp`; while the flow has
+done nothing in it (`Device.untouched`), a `launchApp` with arguments starts the app anew, since a device would start it
+there. And a start by the driver leaves the app behind the home screen when it makes a new activity or a `singleTask`
+one takes it, so maestro.py sends `apksim resume` first (`am start` does the same). Checks: `maestro-link-check.py`,
+`adb-check.py` (`activity_flags`), and by hand `scripts/maestro-launch.yaml`, run with 2.2.0 on a Mac. The device's side
+is read from AOSP 16's source, not run on an emulator. Not done: on a plain `--adb` device `launchApp` after Home stays
+behind the home screen in those two cases; the first `openLink` of a flow with no stop before it opens over the launcher activity.
 **Typing** (issue 1129): `inputText` and `eraseText` inject a key press per character through UiAutomation, 2.2.0 by
 `UiDevice.pressKeyCode`, 2.13.0 by reflection on the three-argument `injectInputEvent`, whose answer it ignores. Upper
 case is the letter with META_SHIFT_ON, `!` and its like the key with META_SHIFT_LEFT_ON alone, `+` is NUMPAD_ADD.

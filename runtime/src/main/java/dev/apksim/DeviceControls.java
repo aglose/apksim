@@ -1019,12 +1019,12 @@ final class DeviceControls {
   }
 
   /**
-   * The app brought its own task to the front (AppTasks). Under `apksim os` it is the shell that says which app is in
-   * front, and it is not told (docs/multi-app.md).
+   * The app's own task was brought to the front (AppTasks: AppTask.moveToFront, or the intent it was launched with).
+   * Under `apksim os` it is the shell that says which app is in front, and it is not told (docs/multi-app.md).
    */
   void taskToFront() {
     if (!"home".equals(hiddenBy)) return;
-    if (SystemLink.linked()) System.err.println("[apksim] AppTask.moveToFront: not done under apksim os");
+    if (SystemLink.linked()) System.err.println("[apksim] bringing the app's own task to the front: not done under apksim os");
     else show();
   }
 

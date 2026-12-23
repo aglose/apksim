@@ -1924,7 +1924,8 @@ public class Host {
    * SINGLE_TOP to a singleTask activity); stacked as a second copy, that one finished at once and the first saw a
    * cancel. Activities that are finishing do not count as being above it (the redirect activity itself). A standard
    * activity under CLEAR_TOP alone is finished with those above it, and the caller makes it again, as a device does.
-   * Still stacked: a start for a result. NEW_TASK | CLEAR_TASK is a fresh instance over an emptied task
+   * The intent the task was started with (the launcher's) only brings the task to the front ({@link
+   * AppTasks#bringsToFront}). Still stacked: a start for a result. NEW_TASK | CLEAR_TASK is a fresh instance over an emptied task
    * (updateActivityStack). Approximate: there is one stack, so a singleInstance activity's return finishes what is
    * above it, where a device keeps those in another task.
    */
@@ -1946,9 +1947,13 @@ public class Host {
       }
       onTop = false;
     }
-    if (target == null) return false;
     boolean singleTop = info.launchMode == android.content.pm.ActivityInfo.LAUNCH_SINGLE_TOP
         || (intent.getFlags() & Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0;
+    if (!(singleTop && onTop && target != null) && AppTasks.bringsToFront(intent, className, info.launchMode)) {
+      controls.taskToFront();
+      return true;
+    }
+    if (target == null) return false;
     boolean task = info.launchMode == android.content.pm.ActivityInfo.LAUNCH_SINGLE_TASK
         || info.launchMode == android.content.pm.ActivityInfo.LAUNCH_SINGLE_INSTANCE;
     boolean clearTop = (intent.getFlags() & Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0
@@ -1982,6 +1987,7 @@ public class Host {
       }
       // As ActivityThread: a resumed one is paused around onNewIntent; a stopped one gets it before onRestart.
       if (running.get().isResumed()) running.pause();
+      if (stack.peekLast() == running) AppTasks.base(delivered, className);
       running.newIntent(delivered);
       arrange(new ArrayList<>(stack), controls.hidden());
       return null;
@@ -2061,6 +2067,7 @@ public class Host {
       if (!forResult && token == 0 && deliverToRunning(c.getClassName(), next)) continue;
       List<ActivityController<? extends Activity>> cleared = clearsTask(next) ? new ArrayList<>(stack) : List.of();
       start(c.getClassName(), next);
+      if (clearsTask(next)) AppTasks.base(next, AppInfo.activityClass(c.getClassName()));
       // The task's earlier activities finish (issue 892), and a no-history one (a splash, a sign-in screen) once an
       // opaque start covers it, as a device finishes it on stop: the loops below stop and destroy them.
       Activity top = stack.peek().get();

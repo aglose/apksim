@@ -1065,18 +1065,22 @@ final class AdbShell {
     control("resume");
     String target = ri.activityInfo.packageName + "/" + ri.activityInfo.name;
     // (An alias counts as its targetActivity, as a device's ActivityRecord.mActivityComponent does.)
-    if (AppInfo.activityClass(ri.activityInfo.name).equals(control("activity")) && in.getData() == null && in.getExtras() == null
+    String cls = AppInfo.activityClass(ri.activityInfo.name), top = control("activity");
+    if (cls.equals(top) && in.getData() == null && in.getExtras() == null
         && (in.getFlags() & ~Intent.FLAG_ACTIVITY_NEW_TASK) == 0) {
       // As on a device, launching what is already running brings it to the front instead of stacking a copy.
       print("Warning: Activity not started, its current task has been brought to the front\n");
       return target;
     }
     in.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-    onMain(() -> {
+    boolean front = onMain(() -> {
       app().startActivity(in);
-      return null;
+      return !cls.equals(top) && !TestActivities.testRun() && AppTasks.bringsToFront(in, cls, ri.activityInfo.launchMode);
     });
-    return target;
+    if (!front) return target;
+    // The app's first activity is under others, which stay where they are (Host.deliverToRunning).
+    print("Warning: Activity not started, its current task has been brought to the front\n");
+    return ri.activityInfo.packageName + "/" + top;
   }
 
   private static final class Parsed {
