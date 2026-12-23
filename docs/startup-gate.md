@@ -181,7 +181,7 @@ cache's written pages as `mapped file`).
 
 ### One reviewed pull request job
 
-For an occasional Mac, leave `STARTUP_GATE_RUNNER` unset. Review the exact head commit's diff against `main`,
+For an occasional Mac, leave `STARTUP_GATE_RUNNER` and `PACKAGE_RUNNER` unset. Review the exact head commit's diff against `main`,
 including the workflow. GitHub runs the workflow and checks out the merge of that head with the base for the
 PR event. The reservation below is the operator's approval to run one job on the Mac. It is separate from
 GitHub's workflow approvals and PR reviews.
@@ -223,6 +223,24 @@ GitHub has no fallback: with the variable set and the Mac asleep, off or its run
 (up to a day). Delete the variable before closing the Mac, or start a waiting job again after deleting it. On `main`,
 cancel the waiting run too (`gh run cancel RUN`): the runs of later pushes wait for it to end, a new push does not cancel it.
 
+`PACKAGE_RUNNER` (the same kind of value) does so for `release.yml`'s `package`, the other Mac job a pull request must
+pass, on pull requests from this repository's own branches only. What `main` and a tag package is what people download, so
+that is always built on GitHub's machine.
+
+```bash
+gh variable set PACKAGE_RUNNER --body '["self-hosted","macOS","ARM64"]'   # after the Mac has the current hook (below)
+gh variable delete PACKAGE_RUNNER                                         # back to macos-15
+```
+
+A Mac that starts a runner only when a job waits has to look for `package` of `release.yml` too, not for `startup-gate`
+alone, or the job waits for a runner that never comes: change that before setting the variable.
+
+Delete both variables before closing the Mac: a waiting `package` holds `release-checks`. A runner takes one job at a
+time, so with both set the two jobs wait for each other, and for other pull requests'. Do not run a second runner on the
+same Mac: it would disturb the gate's timings. There `package` takes the runtime's
+libraries from CI's cache: a Mac that is a new virtual machine for each job has none, and Maven Central answers 429 (Too
+Many Requests) after a few downloads of the 430 MB.
+
 The repository is public, so a pull request's code is anyone's code, its workflow files included. `startup-gate.yml` sends the
 job to the Mac only for pushes, manual runs and pull requests from this repository's own branches, but that is only
 routing: a fork's pull request runs the fork's workflows, which could name the runner's labels in any job. A personal
@@ -230,7 +248,8 @@ account's repository has no runner groups to restrict a runner to a workflow, so
 anything a pull request can change: `scripts/runner-job-started.sh`, installed as the runner's job-started hook, fails
 every job before its first step unless it is this repository's `startup-gate` (`startup-gate.yml`'s, or `ci.yml`'s, where
 the job was before) for a push, a manual run, or
-a pull request whose head branch is in this repository (read from GitHub's event payload, which a fork cannot change).
+a pull request whose head branch is in this repository (read from GitHub's event payload, which a fork cannot change), or
+`release.yml`'s `package` for such a pull request. `scripts/runner-hook-check.py`, a quick check of CI's, holds that list.
 The runner runs the hook as a step of the job, and a failed step only fails the job: a later step with `if: always()`
 or `failure()` would still run. So the hook does not just exit non-zero: it kills the job's `Runner.Worker`, and the
 runner reports the job failed before any of its steps have run. Keep "Require approval for all external
@@ -248,7 +267,8 @@ Setting the Mac up, once:
   (`~/actions-runner-hooks/job-started.sh`; a job must not be able to rewrite it) and add
   `ACTIONS_RUNNER_HOOK_JOB_STARTED=/Users/USER/actions-runner-hooks/job-started.sh` to the runner's `.env`.
   Copy it again whenever the script changes in the repository. (A copy made before `startup-gate.yml` existed knows only
-  `ci.yml` and refuses every run now; the script since takes both.)
+  `ci.yml` and refuses every run now; the script since takes both. One made before `PACKAGE_RUNNER` existed refuses
+  `package`: copy the script first, then set the variable.)
 - Only then `./svc.sh install` and `./svc.sh start`. A job's log starts with "self-hosted runner hook: ... allowed";
   a refused one ends right there, failed. After changing `.env` later, restart it (`./svc.sh stop`, `./svc.sh start`).
 - Check the hook once on the real runner before setting the variable: push a scratch branch with a workflow that
