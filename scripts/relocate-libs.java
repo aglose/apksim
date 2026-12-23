@@ -574,9 +574,16 @@ public class RelocateLibs {
   static ClassVisitor patchShadowView(ClassVisitor next) {
     return new ClassVisitor(Opcodes.ASM9, next) {
       private int patched;
+      private boolean removedVisibleFrame;
 
       @Override
       public MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] ex) {
+        // The shadow returns the whole display even with the IME up. Let View ask ViewRootImpl
+        // for this window's display frame minus its visible insets, including the keyboard.
+        if ("getWindowVisibleDisplayFrame".equals(name) && "(Landroid/graphics/Rect;)V".equals(desc)) {
+          removedVisibleFrame = true;
+          return null;
+        }
         MethodVisitor out = super.visitMethod(access, name, desc, sig, ex);
         if (!"areRealDrawTraversalsEnabled".equals(name)) return out;
         return new MethodVisitor(Opcodes.ASM9, out) {
@@ -593,6 +600,7 @@ public class RelocateLibs {
 
       @Override public void visitEnd() {
         // A Robolectric upgrade that changes the method must not bring the second draw back unnoticed.
+        if (!removedVisibleFrame) throw new IllegalStateException("ShadowView.getWindowVisibleDisplayFrame not found");
         if (patched != 1) throw new IllegalStateException("ShadowView.areRealDrawTraversalsEnabled: SDK 37 check not found");
         super.visitEnd();
       }
