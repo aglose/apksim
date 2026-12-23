@@ -6,8 +6,22 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.assertion.ViewAssertions.matches
+import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
+import androidx.test.espresso.matcher.ViewMatchers.isRoot
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.AfterClass
@@ -18,6 +32,7 @@ import org.junit.Assert.assertTrue
 import org.junit.BeforeClass
 import org.junit.ClassRule
 import org.junit.FixMethodOrder
+import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
 import org.junit.runner.Description
@@ -115,6 +130,46 @@ class JUnit4FixturesTest {
     fun afterClass() {
       runnersApplication().getSharedPreferences("fixtures", Context.MODE_PRIVATE).edit().clear().commit()
       ruled = null
+    }
+  }
+}
+
+/** Compose's rule and Espresso, test after test in the one environment such a class has. */
+@RunWith(JUnit4::class)
+class JUnit4SharedUiTest {
+  @get:Rule
+  val compose = createComposeRule()
+
+  @Test
+  fun oneTestDrivesItsScreen() = drive()
+
+  @Test
+  fun theNextDrivesOneOfItsOwn() = drive()
+
+  private fun drive() {
+    assertSame("the class's Application", shared, runnersApplication())
+    compose.setContent {
+      var taps by remember { mutableIntStateOf(0) }
+      Button(onClick = { taps++ }) { Text("taps $taps") }
+    }
+    compose.onNodeWithText("taps 0").performClick()
+    compose.onNodeWithText("taps 1").assertIsDisplayed()
+    onView(isRoot()).check(matches(isDisplayed()))
+  }
+
+  companion object {
+    private var shared: Application? = null
+
+    @JvmStatic
+    @BeforeClass
+    fun beforeClass() {
+      shared = runnersApplication()
+    }
+
+    @JvmStatic
+    @AfterClass
+    fun afterClass() {
+      shared = null
     }
   }
 }

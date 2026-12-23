@@ -45,7 +45,7 @@ This page is about apksim, the open-source project at [github.com/aglose/apksim]
 
 An app runs in one process in apksim, whatever its manifest declares. Activities, services and receivers declared with `android:process` (for example `android:process=":remote"`) run in that process too, on the same main thread:
 
-- In an ordinary launch the `Application` is created, and its `onCreate` runs, once. On a device it runs again in each process the app starts. (A test run creates a fresh `Application` for each test, as it does for any app, but statics persist across tests.)
+- In an ordinary launch the `Application` is created, and its `onCreate` runs, once. On a device it runs again in each process the app starts. (A test run creates a fresh `Application` for each test, or for each class with some runners, as it does for any app, but statics persist across tests.)
 - Statics, Kotlin `object`s and other singletons exist once, shared by all of the app's components.
 - Each native library is loaded once, so its static state (C++ singletons, globals, `JNI_OnLoad` work) is shared too. A library that each process initialises separately can fail on its second initialisation, for example with "already initialized".
 - `Process.myPid()`, `getpid()` and other process-wide ids are the same for every component. Code that compares them, or keys state by them, sees one process.

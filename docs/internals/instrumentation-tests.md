@@ -36,8 +36,8 @@ default `cache/test-outputs` in the state folder) is registered again before eac
 a comma inside a name and `\\` a backslash, for Parameterized's `test[0: x, y]`: an apksim extension, which
 `instrument.py` writes when it names tests; any other backslash is literal), and every `-e` reaches
 `InstrumentationRegistry.getArguments()`; `--device tablet` is 2560x1600 at density 2, the emulator's Nexus 10.
-Each test gets a fresh Application and data folder (the app's persistent data is not used), but app statics carry over
-within a process. `scripts/instrument.py APP TEST [--isolate] [-j N|auto] [--shards N|auto [--timings XML] [--shard I]]
+Each test gets a fresh Application and data folder (the app's persistent data is not used; the classes of a
+`SimForeignRunner`, below, get one per class), but app statics carry over within a process. `scripts/instrument.py APP TEST [--isolate] [-j N|auto] [--shards N|auto [--timings XML] [--shard I]]
 [--xml FILE] [--record-deps FILE | --affected-by FILE --changed PATH...|--diff REV] [--test-timeout SEC]
 [--order interleave|longest-first|suite] [--exit-marks] [--reap-early SEC] [--run-ignored] [-- APKSIM_OPTS]` runs a
 suite and writes JUnit XML (with each test's time, from when its output arrived); `--isolate` gives every test its own
@@ -646,8 +646,8 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   get their runners by the same rules, and a class no runner can be made for is one `initializationError`, where a
   class without `@RunWith` ended the run. `OtherRunnersTest`, `scripts/check-instrument-runners.sh`; checked by hand
   with Hilt 2.61's own rule under `JUnit4`, `BlockJUnit4ClassRunner`, TestParameterInjector and MockitoJUnitRunner.
-  Not yet: the `@BeforeClass`, `@AfterClass` and `@ClassRule` of a class with `AndroidJUnit4` or no `@RunWith`
-  (SimRunners, as ever: each test has an environment of its own) and of a `@RunWith(Suite.class)` itself run outside
+  Not yet: the `@BeforeClass`, `@AfterClass` and `@ClassRule` of a class with `AndroidJUnit4`, `Parameterized` or no
+  `@RunWith` (SimRunners, as ever: each test has an environment of its own) and of a `@RunWith(Suite.class)` itself run outside
   the tests' environments, so preferences, files or permissions they set up are gone when the tests run, and
   `ApplicationProvider` may answer an earlier test's Application or, before the first, the plain one; statics carry
   over. `-e class` with a suite's name selects none of its classes' tests, and JUnit 3 classes are found only through

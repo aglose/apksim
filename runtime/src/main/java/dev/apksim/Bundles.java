@@ -42,8 +42,8 @@ import org.robolectric.util.ReflectionHelpers;
  * rules have run, and ActivityScenarioRule and Compose's rule close their activity in that teardown, so a listener
  * finds no windows. So the test method itself is wrapped ({@link #wrap}, from SimRunner's helper runner): a Throwable
  * out of it is captured on the main thread before anything unwinds, then rethrown as it was. The listener
- * ({@link #listenerFailure}) covers what that cannot see (@Before/@After and rule failures, classes with their own
- * runner), and the Timeout watchdog writes what it can before it ends the process ({@link #watchdog}).
+ * ({@link #listenerFailure}) covers what that cannot see (@Before/@After and rule failures, classes whose
+ * runner is not a SimRunner), and the Timeout watchdog writes what it can before it ends the process ({@link #watchdog}).
  *
  * <p>A capture must not change the result or the state it shows: every part has its own try/catch, the test's own
  * Throwable is the one reported, and nothing here runs the main queue, moves the clock or asks for a frame. Nor does it
@@ -971,8 +971,8 @@ public final class Bundles {
   private static String threads() {
     Map<Thread, StackTraceElement[]> all = Thread.getAllStackTraces();
     List<Thread> order = new ArrayList<>(all.keySet());
-    // The Android main thread, when there is one to name: a run whose classes all have their own plain JUnit runner,
-    // or one that failed before the sandbox existed, may have no main Looper; the dump is written all the same.
+    // The Android main thread, when there is one to name: a run that failed before the
+    // sandbox existed may have no main Looper; the dump is written all the same.
     Thread main = null;
     try {
       Looper l = Looper.getMainLooper();

@@ -134,9 +134,10 @@ public final class SimParameterized extends Suite {
   }
 
   /**
-   * Only the children: each is a SimRunner, which runs the class's @BeforeClass, @AfterClass and @ClassRule inside the
-   * test environment. Suite's own class block would run them once more, outside it, where an instrumentation-dependent
-   * fixture fails. (So they run once per parameter set, not once for the class as JUnit's Parameterized does.)
+   * Only the children: each is a SimRunner, which runs the class's @BeforeClass, @AfterClass and @ClassRule itself, on
+   * the main thread with an instrumentation there. Suite's own class block would run them once more, without one, where
+   * an instrumentation-dependent fixture fails. (So they run once per parameter set, not once for the class as JUnit's
+   * Parameterized does, and, as in every SimRunner, before each test's own environment is made.)
    */
   @Override
   protected org.junit.runners.model.Statement classBlock(org.junit.runner.notification.RunNotifier notifier) {
