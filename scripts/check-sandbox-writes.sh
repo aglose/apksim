@@ -15,9 +15,11 @@ unset APKSIM_HOME APKSIM_NO_PIN APKSIM_SANDBOXED APKSIM_NOCACHE
 fails=0
 check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in: $2"; fails=1; fi; }
 
-# A folder the launcher runs as far as its sandbox: a client that starts no training, a library to link, an APK to name.
+# A folder the launcher runs as far as its sandbox: a client that starts no training, a library to link, an APK to name,
+# and a java of its own as a release has (a beamed app's sandbox names its folder; CI's Macs have no Homebrew one).
 standin() {
-  mkdir -p "$1/scripts" "$1/work/runtime/lib" "$1/work/lib"
+  mkdir -p "$1/scripts" "$1/work/runtime/lib" "$1/work/lib" "$1/work/jdk-24/Contents/Home/bin"
+  printf '#!/bin/sh\n' > "$1/work/jdk-24/Contents/Home/bin/java"; chmod +x "$1/work/jdk-24/Contents/Home/bin/java"
   cp apksim "$1/"; cp scripts/use.sh "$1/scripts/"
   printf '#!/bin/sh\n' > "$1/work/runtime/apksim-client"; chmod +x "$1/work/runtime/apksim-client"
   : > "$1/work/runtime/lib/stand-in.jar"; : > "$1/work/apksim.jar"
