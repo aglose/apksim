@@ -18,6 +18,9 @@ public class SyncService extends WearableListenerService {
     /** Bound for nodes that come and go, by the old filter. */
     public static final class Nodes extends SyncService {}
 
+    /** Has SyncService's filters and is not exported, so it is never woken. */
+    public static final class Hidden extends SyncService {}
+
     private void note(String event) {
         events.add(getClass().getSimpleName() + " " + event);
     }

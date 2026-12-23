@@ -103,7 +103,8 @@ public final class WearablePilot {
   private static final int TX_ADD_LOCAL_CAPABILITY = 46;
   private static final int TX_REMOVE_LOCAL_CAPABILITY = 47;
   private static final int TX_SEND_REQUEST = 58;
-  private static final int TX_SEND_REQUEST_WITH_OPTIONS = 59;
+  /** sendMessage with MessageOptions (a priority), which 20.x no longer has. */
+  private static final int TX_SEND_MESSAGE_WITH_OPTIONS = 59;
   private static final int TX_GET_COMPANION_PACKAGE = 63;
   private static final int TX_GET_NODE_ID = 67;
 
@@ -771,7 +772,7 @@ public final class WearablePilot {
           if (reply != null) reply.writeNoException();
           return true;
         }
-        case TX_SEND_MESSAGE -> {
+        case TX_SEND_MESSAGE, TX_SEND_MESSAGE_WITH_OPTIONS -> {
           data.enforceInterface(DESCRIPTOR);
           IBinder cb = data.readStrongBinder();
           String targetNode = data.readString();
@@ -807,8 +808,7 @@ public final class WearablePilot {
         }
         case TX_PUT_DATA, TX_GET_DATA_ITEM, TX_GET_ALL_DATA_ITEMS, TX_GET_DATA_ITEMS, TX_DELETE_DATA_ITEMS,
             TX_GET_FD_FOR_ASSET, TX_GET_CAPABILITY, TX_GET_ALL_CAPABILITIES, TX_ADD_LOCAL_CAPABILITY,
-            TX_REMOVE_LOCAL_CAPABILITY, TX_GET_COMPANION_PACKAGE, TX_GET_NODE_ID, TX_SEND_REQUEST,
-            TX_SEND_REQUEST_WITH_OPTIONS -> {
+            TX_REMOVE_LOCAL_CAPABILITY, TX_GET_COMPANION_PACKAGE, TX_GET_NODE_ID, TX_SEND_REQUEST -> {
           data.enforceInterface(DESCRIPTOR);
           IBinder cb = data.readStrongBinder();
           try {
@@ -852,7 +852,7 @@ public final class WearablePilot {
         SafeParcels.Fields asset = SafeParcels.readArgument(args);
         data.assetFd(cb, asset == null ? null : asset.string(3));
       }
-      case TX_SEND_REQUEST, TX_SEND_REQUEST_WITH_OPTIONS -> {
+      case TX_SEND_REQUEST -> {
         String target = args.readString();
         String path = args.readString();
         byte[] payload = args.createByteArray();

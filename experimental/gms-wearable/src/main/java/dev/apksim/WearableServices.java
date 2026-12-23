@@ -10,6 +10,7 @@ import android.net.Uri;
 import android.os.IBinder;
 import java.util.ArrayDeque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Queue;
@@ -26,7 +27,7 @@ final class WearableServices {
   /** How long a service stays bound after its last event (a guess: not measured). */
   private static final long IDLE_MS = 10_000;
 
-  private static final class Bound implements ServiceConnection {
+  private final class Bound implements ServiceConnection {
     final ComponentName name;
     final Queue<Consumer<IBinder>> waiting = new ArrayDeque<>();
     IBinder binder;
@@ -45,6 +46,7 @@ final class WearableServices {
     public void onServiceConnected(ComponentName component, IBinder service) {
       binder = service;
       drain();
+      used(this);  // a check made before it was connected let it be
     }
 
     @Override
@@ -61,6 +63,8 @@ final class WearableServices {
 
   private final WearablePilot pilot;
   private final Map<ComponentName, Bound> bound = new HashMap<>();
+  /** Those the log has said are not exported. */
+  private final Set<ComponentName> refused = new HashSet<>();
   private Application app;
 
   WearableServices(WearablePilot pilot) {
@@ -73,12 +77,18 @@ final class WearableServices {
     bound.clear();
   }
 
-  /** The app's services for an event. */
+  /** The app's services for an event. Play services has another uid, so it cannot bind one that is not exported. */
   Set<ComponentName> matching(String action, Uri uri) {
     Set<ComponentName> names = new LinkedHashSet<>();
     Intent intent = new Intent(action, uri).setPackage(app.getPackageName());
     for (ResolveInfo found : app.getPackageManager().queryIntentServices(intent, 0)) {
-      names.add(new ComponentName(found.serviceInfo.packageName, found.serviceInfo.name));
+      ComponentName name = new ComponentName(found.serviceInfo.packageName, found.serviceInfo.name);
+      if (found.serviceInfo.exported) {
+        names.add(name);
+      } else if (refused.add(name)) {
+        System.err.println("[wearable-pilot] " + name.flattenToShortString()
+            + " gets no events: it is not exported, and a device's Play services could not bind it");
+      }
     }
     return names;
   }

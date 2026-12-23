@@ -118,5 +118,7 @@ public final class PairedTest {
         until("the item put before this node connected", () -> await(data.getDataItem(kept)) != null);
         assertEquals("for the next run", Commands.text(await(data.getDataItem(kept)).getData()));
         assertEquals("none", onPeer("get", "wear://watch-1/art"));
+        String events = onPeer("events", "1");
+        assertTrue(events, events.contains("Nodes disconnected watch-1"));  // the run before
     }
 }

@@ -224,6 +224,16 @@ public final class WearableInstrumentTest {
         Events.await(SyncService.events, "SyncService message /service/m= from local-1");
     }
 
+    /** Ten seconds after its last event. */
+    @Test
+    public void idleServiceIsDestroyed() throws Exception {
+        await(Wearable.getMessageClient(context).sendMessage("local-1", "/service/idle", new byte[0]));
+        long deadline = System.nanoTime() + 20_000_000_000L;
+        while (!SyncService.events.contains("SyncService destroyed") && System.nanoTime() < deadline) Waits.pause();
+        Events.await(SyncService.events, "SyncService created", "SyncService message /service/idle= from local-1",
+                "SyncService destroyed");
+    }
+
     @Test
     public void messagesToThisNode() throws Exception {
         MessageClient messages = Wearable.getMessageClient(context);
@@ -234,6 +244,22 @@ public final class WearableInstrumentTest {
         until("the message", () -> ids.equals(Arrays.asList(id)));
         assertEquals(8, failure(messages.sendMessage("local-1", "/self", new byte[1_040_161])));
         assertEquals(4000, failure(messages.sendMessage("unknown", "/self", new byte[0])));
+        await(messages.removeListener(listener));
+    }
+
+    /** By reflection: 20.x has no MessageOptions, and the fixture is built with it too. */
+    @Test
+    public void messageWithPriority() throws Exception {
+        Class<?> options = Class.forName("com.google.android.gms.wearable.MessageOptions");
+        Object high = options.getConstructor(int.class).newInstance(options.getField("MESSAGE_PRIORITY_HIGH").getInt(null));
+        MessageClient messages = Wearable.getMessageClient(context);
+        List<Integer> ids = new CopyOnWriteArrayList<>();
+        MessageClient.OnMessageReceivedListener listener = event -> ids.add(event.getRequestId());
+        await(messages.addListener(listener, uri("wear://*/urgent"), MessageClient.FILTER_LITERAL));
+        Object sent = MessageClient.class.getMethod("sendMessage", String.class, String.class, byte[].class, options)
+                .invoke(messages, "local-1", "/urgent", new byte[3], high);
+        Object id = await((Task<?>) sent);
+        until("the message", () -> ids.equals(Arrays.asList(id)));
         await(messages.removeListener(listener));
     }
 

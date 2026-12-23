@@ -52,13 +52,16 @@ A message to this node's own id is delivered to it. One of more than 1,040,160 b
 `WearableRequests` is `sendRequest` (`REQ` and `RSP` lines): the other app's `RpcService`s are asked first, then its services with a
 `REQUEST_RECEIVED` filter for the path, then those with a `MESSAGE_RECEIVED` one, until one answers. No answer, a failed one or
 a null task is 15 after a minute, and a request to an unknown node never ends (the log says so), both as on a device.
+A message's `MessageOptions` (its priority, 18.x only) change nothing: everything is sent at once.
+**Not done:** a request has no size limit here; a device's was not measured.
 
 ## Listener services
 `WearableServices` finds the app's `WearableListenerService`s for an event through its manifest's filters, binds them (the runtime's
 `BoundServices` creates them as a device does) and calls the same `IWearableListener` the live listeners have. The library
 refuses a caller that is not Play services, so calls are made with the pilot package's uid. A service is unbound, and so
 destroyed, 10 s after its last event (the time is a guess) or once its request is answered. One with the old `BIND_LISTENER`
-filter is told of peers that connect and disconnect, and of nothing else.
+filter is told of peers that connect and disconnect, and of nothing else. One that is not exported gets nothing, as on a
+device, where Play services has another uid (the log says so once).
 **Not done:** an app that is not running is not started: each instance runs its app from the launch on.
 
 ## Checks
