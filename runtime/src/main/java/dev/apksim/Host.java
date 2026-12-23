@@ -124,6 +124,19 @@ public class Host {
   private long settledTreeRev = -1;
   private String settledTreeAct;
   private String settledTreeBody;
+  private long settledTreeNanos;
+  /**
+   * How long that tree stands for the screen. The revision does not tell all: a view made clickable, or given a
+   * description, draws nothing, and on a still screen the tree without it was given out for as long as no frame came.
+   */
+  private static final long SETTLED_TREE_NANOS = 15_000_000L;
+
+  private void keepSettledTree(long rev, String act, String body) {
+    settledTreeRev = rev;
+    settledTreeAct = act;
+    settledTreeBody = body;
+    settledTreeNanos = System.nanoTime();
+  }
   /** The Host main-loop thread, unparked by {@link #wake()} when a control command arrives during a paced sleep. */
   private static volatile Thread mainThread;
 
@@ -718,9 +731,7 @@ public class Host {
 
     private boolean finishWith(String body) {
       String act = stack.peek().get().getClass().getName();
-      settledTreeRev = Inspect.rev();
-      settledTreeAct = act;
-      settledTreeBody = body;
+      keepSettledTree(Inspect.rev(), act, body);
       pending.finish(act + "\u001d" + body);
       return true;
     }
@@ -809,9 +820,8 @@ public class Host {
             if (lastTreeSig != null && layoutIdle && now - treeStableSince >= treeQuietNanos
                 && (frames == lastTreeSampleFrames || now - lastTreeSampleNanos < 20_000_000L)) {
               if (!rasterDirty) hw.withLatestFrame(b -> {});
-              settledTreeRev = Inspect.rev() - frames == lastTreeSampleChanges ? Inspect.rev() : -1;
-              settledTreeAct = lastTreeAct;
-              settledTreeBody = lastTreeBody;
+              keepSettledTree(Inspect.rev() - frames == lastTreeSampleChanges ? Inspect.rev() : -1, lastTreeAct, lastTreeBody);
+              settledTreeNanos = lastTreeSampleNanos;
               pending.finish("error: not settled after " + (now - start) / 1_000_000 + " ms (tree stable): " + busy);
               return true;
             }
@@ -3788,14 +3798,13 @@ public class Host {
         String act = stack.peek().get().getClass().getName();
         boolean checkTruncation = !(a.length > 1 && a[1].equals("fast"));
         if (!checkTruncation && settledTreeRev == Inspect.rev() && settledTreeBody != null
+            && System.nanoTime() - settledTreeNanos < SETTLED_TREE_NANOS
             && act.equals(settledTreeAct) && pendingScript.isEmpty() && drag == null) {
           return act + "\u001d" + settledTreeBody;
         }
         String body = Nodes.tree(AccessibleWindows.reported(rootViews()), checkTruncation);
         if (!checkTruncation && pendingScript.isEmpty() && drag == null) {
-          settledTreeRev = Inspect.rev();
-          settledTreeAct = act;
-          settledTreeBody = body;
+          keepSettledTree(Inspect.rev(), act, body);
         }
         return act + "\u001d" + body;
       }

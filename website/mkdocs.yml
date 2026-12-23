@@ -158,6 +158,7 @@ nav:
       - 'Replay': replay.md
       - 'Trace Viewer': trace-viewer.md
       - 'Crawler': crawl.md
+      - 'App Map': app-map.md
       - 'Bug to Pull Request': bug-to-pr.md
       - 'Verify a Fix in CI': ci-network-replay.md
   - 'Reference':

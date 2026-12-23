@@ -222,6 +222,60 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   sessions on a running `apksim serve --keep-max N`),
   `crawl.py` (explores an APK's screens breadth-first over the control channel: graph, replayable paths, a capture per
   screen per matrix combination, crashes, `--base` comparison of two builds, `--seed`/`--only` walks, `--record-deps` per-screen classes, sources and resources; each replay from the data the app had at its launch: an instance whose app wrote since is launched again on an emptied slot, `relaunches` in crawl.json, `--keep-app-state` for the old way; `--keep-data` with `-j N`, each instance on a clone of the prepared slot; `--autofill` signs each launch in with the app's saved sign-in and a start screen with a password field otherwise warns that the walk stays signed out (`signin` in crawl.json, which also records `timezone`: UTC); SIGTERM/SIGINT write what is known, `stopped`, exit 143; every crawl.json names `unexplored`, `partly_explored` and `cut_by`, and `--seed RUN --only-file IDS` goes on from there; docs/crawl.md; `crawl-select.py` picks the screens a PR's changed files can affect from a seed's per-screen deps (`crawl-select-check.py`; `crawl-diff-seed-check.py`: gone screens, `edge_changes` and unstable screens on a synthetic graph) and `--diff-seed SEED` walks only those, reusing the seed's other screens and writing a semantic `ui_diff` (docs/crawl.md; `--json` says why per screen (`screens`), `ignored`, `unplaced` (changed sources no screen ran), `full` (file and rule) and `diff_controls`; a constants-only file selects the screens of the files that mention its constants, a screen never explored is selected by any non-ignored change, so a baseline with one never answers `none`; a changed handler is only a `diff_controls: all` suggestion, and runtime `.txt`/`.md` content selects nothing); `crawl-check.py` checks it; a screen whose content changed when read again `--stable-ms` later, or that was reached while the app's requests failed (`network failures`), is `unstable` in crawl.json, and `--diff-seed`/`--base` list such pairs apart as `unstable`, not changed/new/gone (docs/crawl.md "Unstable screens", `apksim://unstable?mode=tick|fail`, `--no-stability-check`, `--fail-on-unstable`); a screen whose path no longer replays (live data) is `flaky` and its controls are still tried where the path leads now, docs/crawl.md "Screens whose replay is not exact", `crawl-replay-check.py` on a stand-in app; `--freeze-network` (one shared `OUT/network.har` via `--network-unmatched fetch:FILE`, clock pinned to start, `crawl-freeze-check.py`) and `--deterministic` (stop walking past routes that do not replay); screen ids ignore label length changes (`crawl-ids-check.py`); plain walks (no `--base`/`--sweep`) run on the GPU with `--max-fps 30 --audio off --anim-scale 0`, `-Dapksim.lazyRaster=true`, `-Dapksim.fastTransitions=true`, combined `ui-tree`, in-process `wait-tree`, `fast-drag`, `Settle.check` tree-quiet fast-exit, shared standby pool (`APKSIM_STANDBY_POOL=2`, 400 ms stagger), capped crawl JVM memory (`APKSIM_CRAWL_MEM=1`, `-Xms128m -Xmx512m`), async worker retirement on per-generation slots, WAL-incremental SQLite hashing, navigation-constant learning, screen-variant / sibling-template deduplication (`--no-dedup-variants`, `variant_aliases`, multi-window overlay guard, `--diff-seed` carried-destination protection), action-level work stealing, in-place / warm-`restart` reuse, and inline capture of the default combination: a ~169-screen app with `-j 6` and light captures, 8,762 s → 966 s, issue 623),
+  In a plain walk, `Instance.observe` confirms new destinations with `screen_sig` and the structural id even after
+  a tree-quiet early exit. A visible progress bar keeps the bounded four-read loop going. For a known intermediate
+  step `reach` uses `wait_waypoint(exact=True)` so a quiet loading screen does not immediately trigger the next tap.
+  Patient fast replays settle after a waypoint match because the transition can still intercept input.
+  Four long-lived workers timed out after 85–127 restarts in a five-worker signed-in APK walk. Isolated plain walks
+  replace the process before the next replay after 64 restarts (`recycles` in `crawl.json`). Keep-state, active
+  autofill, frozen network and dependency recording are excluded. `crawl-replay-check.py` covers replacement,
+  a delayed list with and without host `wait-tree`, a pending transition, changing rows and a persistent spinner.
+  It also checks the crash on Back seen in a worker log. A nonzero exit or crash during a speculative return
+  gets a separate finding with the return step, keeping the forward edge intact.
+  A second signed-in walk's failed replays had these causes, each with a case in `crawl-replay-check.py`, `crawl-ids-check.py`
+  or `crawl-diff-seed-check.py`: a control-less popup counted as part of the screen (`own_windows`, `SCREEN_IDS` 3); a
+  tap lost within ~150 ms of a list's rows appearing, though `settle ... tree 80` had answered (`ignored`, `tap_again`, `tap`; only the
+  settle without `tree` sees the animation end); a screen found on data another replay wrote (`pristine`, stricter than
+  `changed_files`, and `force_fresh`); a structure read before it was whole (`hold`, `early`); unlabeled bar buttons that
+  made any two screens of an activity pass for one (`alike`); a stored path that stopped on an explored screen and had
+  its transitions dropped (`reattach`, `cut_off`).
+  A walk with no failed control still had wrong transitions, found by trying a random sample again slowly from launch data: a tab
+  that was left takes taps for 100-300 ms after it is gone from the tree (`layered`, `uncover`: a full settle, ~1 s in an app whose
+  tab names pop up, so only after a move inside one activity); the replay that proves a new screen lost its own tap and
+  recorded "does nothing"; the scroll that looks for more controls closed a dropdown, and the screen under it became an
+  alias of the open one (`left`, `scrolled`). Together they made that app's walk about a quarter longer. `ui-tree fast` reuses `settle`'s tree for 15 ms only
+  (`Host.SETTLED_TREE_NANOS`): a view made clickable draws no frame, so a tree kept until the next frame was wrong on a still screen.
+  `appmap.py` (`apksim map`, docs/app-map.md: crawl.py's `report.html`, a site folder with `embed.js`, or one file; `appmap.html` is the page, vanilla JS on a
+  canvas, `appmap.woff2` its font, `appmap-font-OFL.txt` that font's licence. `map_data` turns crawl.json into one place per pair: `echoes` marks a changed screen whose differing areas lie, 85% of them, in those
+  of a changed screen above it and whose words are the same (a dialog dims the edited screen behind it): only under a window smaller than the screen, or an overlay, and only
+  for the screen directly behind, and no area of its own (`own_area`: a crawl lists the eight largest, so one missing from a full list may be the screen's behind it).
+  `route_changes` compares two graphs, for the page (`moves_of`) and for crawl.py's `edge_changes` (`compare_edges`): every control tried has a transition, so one with none was
+  not tried (`untried`) and is no difference. `far_screens` marks the new and gone screens a walk's limits may explain, and the page says so. Only PNGs inside the crawl's folder are read, and a page to share (`--site`, `--file`) has queries cut
+  from links. `--site` writes over a folder only when it holds an earlier map, and removes only that map's own unused pictures. Pictures: `apksim map-images`, `serve/MapImages.java`, area-averages captures to 132 and 480 pixel JPEGs, 112 in 1.1 s; without a runtime the
+  page reads the captures. The policy in the page allows its own script and style by hash, so an app's text cannot run. Layout: Flow is a tree packed from the leaves up over about 20 widths, lines
+  never crossing a screen; Sheet is strips of siblings, wrapped. Galaxy (key 3, the default from 20 screens) cuts the tree in reading order,
+  keeping small branches together. It assigns branches sectors, separates overlapping devices during layout and packs the clusters
+  along 72 bearings. One canvas and one camera at all scales. A point becomes its picture once decoded, and a change mark travels
+  to the corner. `pointAt` uses those positions. `explore` queues the branch's pictures and flies to it. The wheel and pinch keep
+  the world point under the pointer. For a wide cluster, the camera lands
+  on a match when filtering. The centre of even a small hub stays outside the change badge's click area.
+  Galaxy uses each screen's widest capture and separates the devices by their diagonals before zooming.
+  Switching displays keeps the camera in place. The inspector's Compare displays matches the appearance,
+  locale and text scale when available and shows the actual captures from the chosen build. The other
+  layouts are built on demand, image decoding shares six slots and only the two adjacent review stops are preloaded.
+  The inspector leaves the map's geometry alone. `arrival` matches the incoming control and its
+  enclosing row for captions, search and the outline. When the caption would be an English relative time or "Image",
+  it takes the destination title or activity name instead. Keep the matched prefix for extracting the rest of the row
+  and keep the action text for search. `tapOn` skips taps after scrolling, replay failures and mismatched captures.
+  The inspector steps through the cluster in walk order or, with inline thumbnails, by greatest difference from the closest picture
+  already seen (9 by 16 samples, highlighted first in Changes). The order never moves a screen on the graph. Checked zoom frame
+  by frame in headless Chrome on the sample comparison and a 587-screen walk, opening all 18 clusters on the latter. A site's
+  pictures are named by content, so a cached one never shows for another screen. `appmap-check.py`, a CI quick check, has made-up crawls and headless
+  Chrome: focus, history, phone, tablet and foldable pictures, a missing base capture, every control reachable
+  at eight window sizes, fingers, an embedded map's scrolling and focus, the time of a frame at 600 screens
+  and finding one change in 3,200 states. A stop while the page is made leaves the finished crawl.json (`write_finished`).
+  The sample map on the site is `website/assets/app-map`, made by `apksim map DIR --site website/assets/app-map --no-full --title "Sample travel app"`
+  from a comparison of the test app with an edit and `--matrix device=phone,pixel-10-pro-fold,galaxy-z-trifold,tablet`),
   `pr-evidence.py` (docs/bug-to-pr.md: a recorded bug to pull request evidence, shipped in releases and the image beside
   `crawl.py`: `baseline` (crawl.py `--record-deps` to `--depth`, crawl.py's `--max-depth`, going on from screens a budget
   left unexplored, counting the screens with no deps and why), `verify` (the recording replayed on a base and a new

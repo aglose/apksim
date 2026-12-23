@@ -224,6 +224,7 @@ Usage: apksim [options] APP.apk      (or a set of splits: APP.apks, APP.xapk, AP
        apksim --instrument TEST.apk [-e KEY VALUE]... APP.apk
        apksim os [--control PORT|auto] APP.apk [APP.apk...]   several apps in one window: home, recents, switching
        apksim skin add|list|show|preview|remove|export   device skins (docs/skins.md)
+       apksim map CRAWL_DIR [--site DIR|--file FILE.html]   a crawl's screens as a map in the browser (docs/app-map.md)
        apksim replay [--apk APK] [--live-network] [OPTIONS] BUNDLE.apkrec   a flight recording replayed (docs/replay.md)
        apksim rec secrets [on|off|list|forget ID|all]   passwords typed while recording kept apart, for replays
        apksim --prepare [--instrument TEST.apk] APP.apk   fill the APKs' caches and exit, running nothing (docs/parallel.md)
@@ -396,6 +397,10 @@ EOF
   mcp) refuse_engine "$@"; shift; exec python3 "$ROOT/scripts/mcp.py" --apksim "$ROOT/apksim" "$@" ;;
   # Device skins (docs/skins.md): the local store and its commands, on a plain JVM like serve.
   skin) SERVE=1; SKIN=1; shift ;;
+  # The app map (docs/app-map.md): a crawl's screens as one page in the browser, or a folder to host. A stdlib Python
+  # script; `map-images`, on a plain JVM below, makes its small pictures.
+  map) refuse_engine "$@"; shift; exec python3 "$ROOT/scripts/appmap.py" "$@" ;;
+  map-images) SERVE=1; MAPIMAGES=1; shift ;;
   # A browser session's app run on this Mac (docs/beam.md): serve in its loopback-only agent mode, same JVM below.
   # (The path it was run as, before links are followed: `apksim beam install` writes that into launchd's job, so a
   # Homebrew upgrade, which moves the install folder, leaves bin/apksim and the job working.)
@@ -1094,7 +1099,7 @@ fi
 # What the warm-launch client keeps for a cold fallback (it is alive, and in `ps`, as long as the app runs): the
 # arguments with each --header pair taken out and the headers file named once instead.
 CLIENT_ARGS=(); PREV=""
-for a in "${ORIG[@]}"; do
+for a in ${ORIG[@]+"${ORIG[@]}"}; do
   if [[ "$a" == --header || "$a" == --header-file ]]; then PREV="$a"; continue; fi
   if [[ "$PREV" == --header || "$PREV" == --header-file ]]; then PREV=""; continue; fi
   CLIENT_ARGS+=("$a"); PREV="$a"
@@ -1104,7 +1109,7 @@ done
 # --header's value is left out (it is a credential: repro.sh is uploaded with CI artifacts).
 if [[ -n "${BUNDLES:-}" ]]; then
   REDACTED=(); PREV=""
-  for a in "${ORIG[@]}"; do
+  for a in ${ORIG[@]+"${ORIG[@]}"}; do
     if [[ "$PREV" == --header ]]; then REDACTED+=("${a%%:*}: REDACTED")
     elif [[ "$PREV" == --header-file ]]; then REDACTED+=("REDACTED")
     else REDACTED+=("$a"); fi
@@ -1275,6 +1280,9 @@ fi
 if [[ -n "${RECSECRETS:-}" ]]; then
   exec "$JAVA" -XX:+UseSerialGC -Xmx256m -XX:TieredStopAtLevel=1 -Dapksim.state="$STATE" -Dapksim.secrets.dir="$HOME/.apksim-secrets" \
     -cp "$ROOT/work/apksim.jar" dev.apksim.Secrets "$@"
+fi
+if [[ -n "${MAPIMAGES:-}" ]]; then
+  exec "$JAVA" -XX:+UseSerialGC -Xmx1g -Djava.awt.headless=true -cp "$ROOT/work/apksim.jar" dev.apksim.serve.MapImages "$@"
 fi
 if [[ -n "${TRACEVIEW:-}" ]]; then
   exec "$JAVA" -XX:+UseSerialGC -Xmx256m -XX:TieredStopAtLevel=1 -cp "$ROOT/work/apksim.jar" dev.apksim.serve.TraceView "$@"

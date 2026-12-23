@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Checks --diff-seed's gone screens, `edges` section and unstable screens on a synthetic graph (no app, no instance)."""
 import importlib.util
+import json
 import os
+import subprocess
 import sys
 import types
 
@@ -58,6 +60,19 @@ assert ed["removed"] == [] and ed.get("note"), ed
 # A transition a budget kept from being followed: what that screen led to is unknown.
 new.diff_controls = "changed"; new.edges.append(edge("B", "z", None))
 assert crawl.lost_carried(new, seed).get("D") == "unknown"
+
+# What a screen the seed never explored leads to is news to the seed, not to the app: no transition of it is "added", and
+# its controls, read for the first time, are not compared.
+seed3 = {"screens": [{"id": "A"}, {"id": "U"}, {"id": "V"}], "unexplored": ["U"], "edges": [edge("A", "u", "U")]}
+new3 = types.SimpleNamespace(explored={"A", "U"}, partial=set(), dropped={},
+                             screens={"A": scr("A", "walked"), "U": scr("U", "walked", "A"), "V": scr("V", "walked", "U")},
+                             edges=[edge("A", "u", "U"), edge("U", "v", "V")])
+ed = crawl.compare_edges(new3, seed3)
+assert ed["added"] == [] and ed["removed"] == [], ed
+old_ui = {"title": "T", "texts": ["a"], "actions": []}
+new_ui = {"title": "T", "texts": ["a"], "actions": [{"label": "Go", "cmd": "tap-text Go", "kind": "control"}]}
+assert (crawl.ui_diff(old_ui, new_ui) or {}).get("controls"), "a control added is a change"
+assert not (crawl.ui_diff(old_ui, new_ui, controls=False) or {}).get("controls"), "controls one side never read were compared"
 
 # --diff-seed variant protection: a PR change on a carried child screen must NOT be silently collapsed
 # into the old carried screen, while a known seed variant alias or non-protected variant still collapses.
@@ -138,6 +153,140 @@ crawl.SeedCompare(new2, seed2, out_dir, doc3, args2, out_dir).finish(None)
 st3 = {p["id"] or p["base"]: p["status"] for p in doc3["compare"]}
 assert st3 == {"H": "same", "L": "changed", "E": "gone", "T": "changed", "S": "same", "N": "new"}, st3
 assert doc3["unstable"] == []
+
+
+# The path of a screen that is gone ends on another one: the screens it passed keep their own pairs, it is gone, and a
+# screen the seed knows is never paired with the lost one it now stands for.
+seed4 = {"screens": [{"id": "H", "texts": ["Home"], "actions": [], "parent": None}, {"id": "S", "texts": ["Settings"], "actions": [], "parent": "H"},
+                     {"id": "T", "texts": ["Trip"], "actions": [], "parent": "S"}],
+         "edges": [edge("H", "s", "S"), edge("S", "t", "T")], "unexplored": []}
+new4 = types.SimpleNamespace(order=["H", "S2"], explored={"H", "S2"}, partial=set(), instances=[], dropped={"T": "S2", "S": "S2"},
+    screens={"H": dict(seed4["screens"][0], origin="walked", captures={}, replaces="T"),
+             "S2": dict(seed4["screens"][1], id="S2", texts=["Settings", "Profile"], origin="walked", captures={}, replaces="S")},
+    edges=[edge("H", "s", "S2")], event=lambda kind, **f: None)
+doc4 = {"combos": [], "findings": []}
+crawl.SeedCompare(new4, seed4, out_dir, doc4, crawl.parse(["app.apk", "--out", out_dir, "--seed", out_dir, "--only", "H,S,T", "--diff-seed"]), out_dir).finish(None)
+st4 = {(p["id"], p["base"]): p["status"] for p in doc4["compare"]}
+assert st4 == {("H", "H"): "same", ("S2", "S"): "changed", (None, "T"): "gone"}, st4
+
+# compare_edges when a replaced screen is still reached: its transitions are both screens' to compare, and one a walk did
+# not follow (no destination: its limits) is neither added, removed nor retargeted.
+seed5 = {"screens": [{"id": i} for i in "HST"], "unexplored": [],
+         "edges": [edge("H", "s", "S"), edge("S", "t", "T"), edge("S", "u", None), edge("S", "gone", "H")]}
+new5 = types.SimpleNamespace(
+    screens={"H": {"origin": "walked"}, "S": {"origin": "walked"}, "S2": {"origin": "walked", "replaces": "S"}, "T": {"origin": "seed"}},
+    edges=[edge("H", "s", "S2"), edge("S", "t", "T"), edge("S", "u", "T"), edge("S", "gone", "H"),
+           edge("S2", "t", None), edge("S2", "u", None), edge("S2", "v", None), edge("S2", "w", "T")])
+got = crawl.compare_edges(new5, seed5)
+assert got == {"added": [{"from": "S2", "action": "w", "to": "T"}], "retargeted": [],
+               "removed": [{"from": "S2", "action": "gone", "base_to": "H"}]}, got
+
+# The real Explorer.explore_seeded, its instance stood in for: [reached] is what each --only screen's path arrives at,
+# [walked] what the walk then finds on a screen ({id: (controls, transitions, whether the time ran out on it)}).
+def seeded(seed, only, reached, walked, diff=True):
+    folder = tempfile.mkdtemp(dir=out_dir)
+    x = object.__new__(crawl.Explorer)
+    x.name, x.args = "new", crawl.parse(["app.apk", "--out", folder, "--seed", folder, "--only", ",".join(only)] + ["--diff-seed"] * diff)
+    x.screens, x.order, x.edges, x.findings, x.incomplete, x.explored, x.partial, x.cut_by = {}, [], [], [], [], set(), set(), set()
+    x.dedup_variants, x.ctx, x.waypoints, x.announced, x.lock = False, {"unsettled": set()}, {}, set(), threading.RLock()
+    x.run_on_pool = lambda screens, _: [{"obs": {"id": reached[t["id"]][0], "activity": "A", "nodes": 3, "recs": fake_recs([reached[t["id"]][0]])},
+                                         **({"note": "a control is not there"} if reached[t["id"]][1] else {})} for t in screens]
+
+    def walk(level):
+        for s in level:
+            if s["id"] in walked:
+                controls, ways, late = walked[s["id"]]
+                s["actions"] = [{"label": c, "kind": "control"} for c in controls]
+                x.edges += [edge(s["id"], a, t) for a, t in ways]
+                x.explored.add(s["id"])
+                x.partial |= {s["id"]} if late else set()
+    x.walk = walk
+    x.instances, x.budget = [], crawl.Budget(x.args)
+    x.explore_seeded(seed, only)
+    if not diff:
+        return x
+    doc = {"combos": [], "findings": []}
+    crawl.SeedCompare(x, seed, folder, doc, x.args, folder).finish(None)
+    return x, {p["base"] or p["id"]: p["status"] for p in doc["compare"]}, doc["edge_changes"]
+
+
+def seed_of(screens, edges, **k):
+    """{id: (parent, controls)}"""
+    return {"screens": [{"id": i, "activity": "A", "title": i, "texts": [i], "nodes": 3, "depth": 0, "parent": p, "path": {"start": None, "steps": [i]},
+                         "captures": {}, "actions": [{"label": c, "kind": "control"} for c in controls]} for i, (p, controls) in screens.items()],
+            "edges": [edge(*e) for e in edges], "unexplored": [], **k}
+
+
+# Home lost its Filter button, and More, which was not walked again, still has one: the screen is not gone, and More's
+# button does not lead to Home.
+two = seed_of({"Home": (None, ["Filter", "More"]), "Filter": ("Home", ["Up"]), "More": ("Home", ["Filter"]), "Up": ("Filter", [])},
+              [("Home", "Filter", "Filter"), ("Home", "More", "More"), ("More", "Filter", "Filter"), ("Filter", "Up", "Up")])
+x, st, ed = seeded(two, ["Home", "Filter"], {"Home": ("Home", False), "Filter": ("Home", True)}, {"Home": (["More"], [("More", "More")], False)})
+assert st == {"Home": "changed", "Filter": "unknown", "More": "same", "Up": "same"}, st
+assert ("More", "Filter", "Filter") in [(e["from"], e["action"], e["to"]) for e in x.edges], x.edges
+assert x.screens["Up"]["parent"] == "Filter" and "Filter" in x.unexplored() and any(t.startswith("Filter not walked again") for t in x.incomplete), x.incomplete
+assert ed == {"added": [], "removed": [{"from": "Home", "action": "Filter", "base_to": "Filter"}], "retargeted": []}, ed
+# Nothing else leads to it: gone, as before.
+one = seed_of({"Home": (None, ["Filter"]), "Filter": ("Home", [])}, [("Home", "Filter", "Filter")])
+x, st, ed = seeded(one, ["Home", "Filter"], {"Home": ("Home", False), "Filter": ("Home", True)}, {"Home": ([], [], False)})
+assert st["Filter"] == "gone" and "Filter" not in x.screens, st
+# A control a walk saw and did not try is no transition that changed, in either walk; what it led to may still be there.
+ab = seed_of({"Home": (None, ["Alpha", "Beta"]), "A": ("Home", []), "B": ("Home", [])}, [("Home", "Alpha", "A"), ("Home", "Beta", "B")])
+same = {"added": [], "removed": [], "retargeted": []}
+for late in (True, False):  # out of time, or past --max-actions
+    _, st, ed = seeded(ab, ["Home"], {"Home": ("Home", False)}, {"Home": (["Alpha", "Beta"], [("Alpha", "A")], late)})
+    assert ed == same and st == {"Home": "same", "A": "same", "B": "unknown"}, (late, st, ed)
+_, st, ed = seeded(ab, ["Home"], {"Home": ("Home", False)}, {})
+assert ed == same and "gone" not in st.values(), (st, ed)
+_, st, ed = seeded(ab, ["Home"], {"Home": ("Home", False)}, {"Home": (["Alpha"], [("Alpha", "A")], False)})
+assert [e["action"] for e in ed["removed"]] == ["Beta"] and st["B"] == "gone", (st, ed)
+cut = seed_of({"Home": (None, ["Alpha", "Beta"]), "A": ("Home", [])}, [("Home", "Alpha", "A")], unexplored=["Home"], partly_explored=["Home"])
+_, st, ed = seeded(cut, ["Home"], {"Home": ("Home", False)}, {"Home": (["Alpha", "Beta"], [("Alpha", "A"), ("Beta", "A")], False)})
+assert ed == same, ed
+
+# The same build walked on (--seed without --diff-seed): a stored path that stops partway lands on List, which the seed has
+# explored. List keeps its transitions, and so Sheet its way in; Editor stays as the seed had it.
+deep = seed_of({"Home": (None, ["List"]), "List": ("Home", ["Sheet"]), "Sheet": ("List", ["Editor"]), "Editor": ("Sheet", [])},
+               [("Home", "List", "List"), ("List", "Sheet", "Sheet"), ("Sheet", "Editor", "Editor")], unexplored=["Editor"])
+for k, s in enumerate(deep["screens"]):
+    s.update(depth=k, path={"start": None, "steps": ["List", "Sheet", "Editor"][:k]})
+x = seeded(deep, ["Editor"], {"Editor": ("List", True)}, {"List": ([], [], False)}, diff=False)
+assert set(x.screens) == {"Home", "List", "Sheet", "Editor"} and not x.cut_off(), (list(x.screens), x.edges)
+assert x.unexplored() == ["Editor"] and x.screens["List"]["origin"] == "carried" and not x.cut_by, (x.unexplored(), x.incomplete)
+# List was walked again and no longer leads to Sheet: its stored path is replayed, and is a way in again, or it is said so.
+for back in (True, False):
+    x = seeded(deep, ["List"], {"List": ("List", False), "Sheet": ("Sheet" if back else "Home", False), "Editor": ("Home", False)}, {"List": ([], [], False)}, diff=False)
+    if back:
+        assert not x.cut_off() and [e["to"] for e in x.edges if e["from"] == "List"] == ["Sheet"], x.edges
+    else:
+        assert x.cut_off() == ["Sheet", "Editor"] and "Home" in x.screens["Sheet"]["cut_off"], x.screens
+        assert [f["kind"] for f in x.findings] == ["cut-off"] * 2, x.findings
+        # Walked on once more: said once, not twice; and not at all once a screen leads there again.
+        again = {"screens": [x.screens[i] for i in x.order], "edges": x.edges, "findings": x.findings, "unexplored": [], "combos": []}
+        gone = {"Sheet": ("Home", False), "Editor": ("Home", False)}
+        y = seeded(again, ["Home"], {"Home": ("Home", False), **gone}, {"Home": (["List"], [("List", "List")], False)}, diff=False)
+        assert [f["kind"] for f in y.findings] == ["cut-off"] * 2, y.findings
+        y = seeded(again, ["Home"], {"Home": ("Home", False), **gone}, {"Home": (["List", "S"], [("List", "List"), ("S", "Sheet")], False)}, diff=False)
+        assert not y.findings and not any("cut_off" in s for s in y.screens.values()), y.findings
+# Sheet, on the way to Editor, is gone from the graph: Editor hangs on List by both taps, not by a control List lacks.
+short = {**deep, "screens": [s for s in deep["screens"] if s["id"] != "Sheet"], "edges": [e for e in deep["edges"] if "Sheet" not in (e["from"], e["to"])]}
+x = seeded(short, ["List"], {"List": ("List", False), "Editor": ("Editor", False)}, {"List": ([], [], False)}, diff=False)
+assert [(e["from"], e["action"], e["steps"]) for e in x.edges if e["to"] == "Editor"] == [("List", "Sheet > Editor", ["Sheet", "Editor"])], x.edges
+# The start opens on a screen it used to lead to (an intro shown once): that screen is the start, and nothing is cut off.
+x = seeded(deep, ["Home"], {"Home": ("List", False)}, {"List": (["Sheet"], [("Sheet", "Sheet")], False)}, diff=False)
+assert x.screens["List"]["parent"] is None and not x.cut_off() and not x.findings, (x.screens["List"], x.findings)
+
+# A stop while the page of a finished walk is being made: 143, and crawl.json is the finished walk, not one cut short.
+late = os.path.join(out_dir, "late")
+os.makedirs(late)
+code = ("import json, os, signal, sys, time; sys.path.insert(0, sys.argv[1]); import crawl\n"
+        "crawl.end_walk = lambda why, code: os._exit(9)\n"  # writes the walk so far over crawl.json
+        "signal.signal(signal.SIGTERM, crawl.on_stop)\n"
+        "crawl.write_finished(sys.argv[2], {'screens': [], 'compare': [1]})\n"
+        "os.kill(os.getpid(), signal.SIGTERM); time.sleep(5); print('still running')")
+done = subprocess.run([sys.executable, "-B", "-c", code, os.path.dirname(os.path.abspath(crawl.__file__)), late], capture_output=True, text=True)
+assert done.returncode == 143 and "still running" not in done.stdout, done
+assert json.load(open(os.path.join(late, "crawl.json"))) == {"screens": [], "compare": [1]} and os.listdir(late) == ["crawl.json"], os.listdir(late)
 
 
 # Explorer.instability on a stand-in instance: a second read that differs, and failed requests during the reach.

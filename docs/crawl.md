@@ -20,11 +20,11 @@ scripts/crawl.py APK --out DIR [--base APK2] [--start URL]... [--max-screens N] 
                  [-- APKSIM_OPTION...]
 ```
 
-- `--out DIR`: `report.html` (one file: the map as a graph you can click, a card per screen with its matrix, findings,
-  and with `--base` the comparison with difference images), `crawl.json` (everything the report shows, for other tools),
+- `--out DIR`: `report.html` ([the app map](app-map.md): every screen in its place, what leads to it, findings, and with
+  `--base` or `--diff-seed` what differs, base beside current), `crawl.json` (everything the report shows, for other tools),
   `screens/<screen id>/<combination>.png`, `base-screens/` and `diff/` with `--base`, and each instance's log in `logs/`.
-  The first combination of each screen and the difference images are inlined in the HTML; the rest of the matrix is
-  inlined while the page stays under 12 MB, else linked (then keep the folder with the report).
+  Keep the folder with the page: it holds small pictures and reads the full-size ones from there. `apksim map DIR --file`
+  or `--site` makes a copy that stands alone.
 - Budget: `--max-screens N` (stop adding screens), `--max-seconds S` (wall time, checked between actions: what is left
   is listed under `incomplete`), `--max-depth N` (screens more than N actions from a start are found but not explored;
   `--max-depth 0` only observes the starts), `--max-actions N` (controls tried on one screen, default 40), `--stable-ms N` (see "Measured", default 200),
@@ -148,7 +148,8 @@ Three ways to walk what a signed-in user sees, from least to most set-up:
    depend on which instance was quicker.
 3. Controls below the fold: it drags up on the biggest scrollable node (`drag`: no fling), reads again, up to `--max-scrolls` times while
    new controls show; those are tried after the same swipes. The screen scrolled is the same screen (its id after
-   each scroll is an alias).
+   each scroll is an alias), unless the drag closed a window over it, such as a dropdown: what shows then is the screen
+   under it, and is not scrolled further.
 4. A path is a start and a list of control commands (`tap-text Trips`, `tap 158 1110`, `drag ...`), what `drive.py`
    takes: `crawl.json` has it as `path`, the report prints it on the card. It is the shortest the walk found (breadth
    first), not the shortest possible.
@@ -164,14 +165,38 @@ An app with live data (a forecast, alerts, a feed) shows another structure, or o
 recorded once may not lead back to its screen. The walk is forgiving before it gives up, and does not give up on the
 screen's subtree:
 
+- In a plain walk, a list can appear empty before its data arrives. Before recording a destination the crawler
+  checks for two matching reads of its structure, visible text and controls, up to four reads `--stable-ms` apart.
+  A visible progress bar uses all four reads if it stays on screen. When replaying the path, the crawler waits
+  for each known intermediate screen before continuing, up to the waypoint wait limit. A loading screen can be
+  quiet while the control at the next tap's position is still missing.
+- In a plain walk, a structure the walk has not seen before is read again 0.4 s later before it becomes a screen: a row
+  can turn into a control, or a placeholder into a list, after two reads have agreed. What it became is the screen.
+- A tap can be lost: a list drops clicks on rows it is still animating in. In a plain walk, a tap that changes nothing
+  (the screen, the app's data, a label it brings up), sent when the screen had not been seen at rest, is sent once more
+  when it is, unless an answer has come meanwhile. So a control that does nothing may be tapped twice. `crawl.json`
+  counts the ones repeated while replaying paths in `taps_repeated`.
+- A tab or a sheet that was left can still be fading out over the next screen of the same activity, gone from the tree and
+  taking the taps. A plain walk therefore waits until nothing is drawn any more before it tries a control there, on the
+  way in and after Back; else the control would be recorded as leading where one of the old screen's does.
+- What a control leads to is told from the data the app had at launch. A screen not seen before that was reached after other
+  replays had written to the app's data (a visit counted, a setting changed) is reached again from launch data, and
+  what shows then is where the control leads (a note on the transition names the other). A control that
+  seems to do nothing there is tried once more first, as a lost tap looks the same. When that replay fails, the screen
+  first seen is kept and the note says it is not proved. A replay that missed is retried from launch data too
+  (`clean_retries`). This works on data the walk watches: `--data-ignore 'databases/*'` hides an app's settings when it
+  keeps them in a database, and one replay's setting then changes the next one's start screen.
 - A replay step that fails (a `tap-text` whose label is not there yet, a reply that did nothing) is tried again after a
   real wait of 1.5 s and `settle 6000 300`; so is a control's own `tap-text` before it falls back to the control's
   coordinates. A screen reached with another structure is read again after the same wait.
 - A screen is replayed up to three times before it is explored, the third waiting longer for the start screen.
+  In plain walks that third replay and retries allowing changed labels also wait for transitions to settle at
+  intermediate screens. A control can appear before it accepts taps.
 - When all three fail, the screen is a `flaky` finding (and `flaky` in `crawl.json`, "FLAKY" on its card), and its
   controls, as the walk saw them when it found the screen, are still tried, each on what the path reaches now: any
-  structure of the same activity will do, as long as it is not another screen the walk knows and shares a control with
-  the screen as first seen (in a single-activity app every screen is "the same activity"). A step whose label changed
+  structure of the same activity will do, as long as it is not another screen the walk knows and has at least half of the
+  named controls of the screen as first seen (in a single-activity app every screen is "the same activity", and unlabeled
+  buttons, the same in every bottom bar, do not count). A step whose label changed
   (`tap-text Ski 3°`, now 4°) is tried as the tap at its coordinates when it was recorded, but only on a control there
   now that the skip list allows: a layout that moved never puts a Delete or Sign out under the old point. What the
   controls lead to is followed as from any screen, so screens below a flaky one are found, and may be flaky in turn.
@@ -283,10 +308,15 @@ So each replay starts from the data the app had at its launch:
   (`shared_prefs/x.xml#last_seen*`). Put there what `relaunch_files` shows a walk relaunching for.
 - `--keep-app-state` replays on the instance as it is (faster; the old behaviour). With `--keep-data` a relaunch is on a new
   copy of the prepared slot.
+- In a long plain walk the crawler replaces an isolated process after 64 warm restarts, before the next path.
+  This bounds how long app state can accumulate in memory. `crawl.json` counts these replacements in `recycles`
+  (part of `relaunches`). The limit does not apply when retaining app state, recording dependencies, using
+  network freezing or running with autofill active.
 - Within a single screen's exploration, when a control leaves the slot's data unchanged from arriving at that screen,
   the crawler reuses the screen in place (for self-loops, or after a verified `back` / dismiss button returns to the
   exact same screen and UI signature) or uses a self-verifying warm `restart` (falling back to a full relaunch if the
-  replayed screen's signature differs). Plain walks (without `--base` or `--sweep`) run with GPU rendering, `--max-fps 30`,
+  replayed screen's signature differs). A crash or abnormal exit on the way back gets its own finding with the
+  return command in its path. The forward action keeps its observed destination. Plain walks (without `--base` or `--sweep`) run with GPU rendering, `--max-fps 30`,
   `--audio off`, `--anim-scale 0` at launch, `-Dapksim.lazyRaster=true` (skip CPU raster until `shot`),
   `-Dapksim.fastTransitions=true`, combined `ui-tree` reads, in-process `wait-tree` waypoint waits, `fast-drag`,
   tree-quiet early exit in `settle` for continuously animating screens, a shared standby pool (`APKSIM_STANDBY_POOL`,
@@ -364,7 +394,12 @@ The crawler does not decide what is affected; it is told.
    records `replaces: OLD_ID`, and is explored. The old id is gone: transitions into it and children's `parent` point to
    the new one. A path that fails is also a `replay` finding; one that ends the app or crashes keeps the old entry with
    `flaky` and no transitions. If the structure it reaches is already a screen of the seed, that screen is walked again
-   (and `replaces` the old id) and the old entry is dropped.
+   (and `replaces` the old id) and the old entry is dropped. When the path failed on the way (its control is gone) and a
+   screen that was not walked again still leads to the old one, the old one stays, as it was in the seed: it is named in
+   `unexplored` and `incomplete`, and `--diff-seed` calls it `unknown`, not `gone`. Without `--diff-seed` (the same build
+   walked on), a path that stops on a screen the seed has explored leaves both as the seed had them. Walking a
+   screen again replaces its transitions, and a carried screen may have hung on one of them only: its stored path is then
+   replayed, and either gives it its way in again or makes it a `cut-off` finding (`cut_off` on the screen).
 5. `--start` is not used (every screen's path has its start). The matrix must be the seed's (`combos` in its
    `crawl.json`, so the carried captures fit; a different one is refused). `--seed` with neither `--only` nor `--only-file` would walk
    nothing and is refused (leave out `--seed` to walk everything again); `--seed` with `--base` or `--base-option`, and with
@@ -398,10 +433,11 @@ directly against the seed's `crawl.json` and `screens/` without re-walking the b
 A carried screen that the new graph no longer leads to from a start is not `same`. Its `compare` entry is `gone`
 (`id` null, `base` its id, with `why`) when every screen that led to it in the seed was walked again or is itself
 gone, and `unknown` when one that led to it was neither (a screen the seed never explored, or it had no recorded way
-in), as it may still exist. `doc["edge_changes"]` (`edges` stays the graph's own list) lists the transitions out of screens walked again against the seed's:
+in), or when the control that led to it is still there and was not tried (`--max-actions`), as it may still exist. `doc["edge_changes"]` (`edges` stays the graph's own list) lists the transitions out of screens walked again against the seed's:
 `added` (`from`, `action`, `to`), `removed` (`from`, `action`, `base_to`) and `retargeted` (`from`, `action`, `to`,
-`base_to`), with ids of screens replaced in the walk mapped to their new ids; skipped controls are ignored, and `removed` is
-unreliable when the walk was cut short. A screen walked again that crashed, was cut short or is `flaky` is unknown
+`base_to`), with ids of screens replaced in the walk mapped to their new ids. Only what both walks know is listed: a control that one
+of them saw and did not try or follow (skipped, past `--max-actions` or `--max-screens`, out of time, a replay that
+failed) is no difference, nor are those of a screen whose controls one of them never read. A screen walked again that crashed, was cut short or is `flaky` is unknown
 ground: what only it led to is `unknown`, not `gone`. `unknown` does not fail the exit status; `gone` does. With `--diff-controls none` (one screenful read, nothing
 tapped) no carried screen is ever `gone`, only `unknown`, and `removed` is left empty with a `note`; the same holds for
 what a screen led to when a budget kept one of its transitions from being followed. Transitions of carried screens are the
@@ -572,8 +608,10 @@ are one screen; neither are sizes or colours.
 
 A text that is not a control and has nothing under it (a label) is placed where its parent is, not by its own centre:
 its box is as wide as its text, so a longer one ("Massachusetts, United States" where another place has "Florida,
-United States") would move into the next third and make a detail screen per item. Walks write this as `"screen_ids": 2`
-in `crawl.json`; walks before it made ids from every node's own centre (`1`, a `crawl.json` with no `screen_ids`). A
+United States") would move into the next third and make a detail screen per item. A window over the screen that holds no
+control and leaves the screen usable (a tooltip, a tab's name shown for a second) is not part of it either, nor of its title;
+one that takes the screen's input, a dialog or a menu, is. Walks write this as `"screen_ids": 3` in `crawl.json`. Walks before it
+counted those windows (`2`), and before that made ids from every node's own centre (`1`, a `crawl.json` with no `screen_ids`). A
 seeded walk makes ids the way its seed did, so the screens it walks again are compared with the seed's; a whole walk
 made after an update has other ids than one made before it for screens with such labels.
 

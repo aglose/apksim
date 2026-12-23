@@ -11,7 +11,7 @@ title: "Crawler: map and diff an Android app's screens"
 
 <div class="sim-pills">
 <span class="sim-pill">Zero test code</span>
-<span class="sim-pill">Interactive HTML screen map</span>
+<span class="sim-pill">Interactive app map</span>
 <span class="sim-pill">Incremental PR crawls</span>
 <span class="sim-pill">Resilience sweeps</span>
 </div>
@@ -25,7 +25,7 @@ title: "Crawler: map and diff an Android app's screens"
 <div class="sim-card-label">Explore</div>
 **Screen map &amp; matrix captures**
 
-Explores breadth-first within a time/screen/depth budget, records the shortest replayable path to every screen, and captures each screen across devices, dark mode, locales, and font scales into `report.html` + `crawl.json`.
+Explores breadth-first within a time/screen/depth budget, records the shortest replayable path to every screen, and captures each screen across devices, dark mode, locales, and font scales into `report.html` ([the app map](app-map.md)) + `crawl.json`.
 </div>
 <div class="sim-card" markdown>
 <div class="sim-card-label">Compare</div>
@@ -46,6 +46,14 @@ Record which classes, source files, and resources each screen executes (`--recor
 Tests every discovered screen against process death, activity recreation, rotation, offline mode, denied permissions, `2.0×` font scale, RTL (`ar-EG`), and dark mode — outputting JUnit XML with repro steps for crashes, lost state, endless spinners, and truncated text.
 </div>
 </div>
+
+## See the result
+
+Every crawl ends with [an app map](app-map.md). On walks of 20 screens or more, Galaxy groups related screens into clusters.
+Zoom into a cluster to see its screenshots along the routes that connect them. Hover over a screen to enlarge it and see the tap that opened it.
+In a comparison, each cluster counts the highlighted screens. Click a change mark to compare that screen.
+[Open a sample map](https://apksim.dev/latest/site-assets/app-map/index.html), or put your
+own on any static host with `apksim map crawl/ --site public/`.
 
 ## Common workflows
 
@@ -87,7 +95,7 @@ Tests every discovered screen against process death, activity recreation, rotati
 
 | Option | What it does |
 |---|---|
-| `--out DIR` | Output directory (`report.html`, `crawl.json`, `screens/`, `diff/`, `logs/`) |
+| `--out DIR` | Output directory (`report.html`, the app map; `crawl.json`, `screens/`, `diff/`, `logs/`) |
 | `--start URL` | Extra deep-link starting points (repeatable); merges all roots into one graph |
 | `--max-screens N`, `--max-seconds S`, `--max-depth N` | Bound exploration size, wall time, and navigation depth |
 | `--matrix AXIS=V,V` / `--matrix-file SPEC.json` | Capture every screen across `device`, `appearance`, `locale`, and `fontscale` |

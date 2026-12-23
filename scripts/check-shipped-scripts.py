@@ -65,7 +65,7 @@ def problems(read, exists):
         out.append("docker/Dockerfile does not copy scripts/")
     for f in sorted(n for n in image if n.endswith(".py") and exists("scripts/" + n)):
         text = read("scripts/" + f)
-        names = set(re.findall(r'["\']([A-Za-z0-9_-]+\.(?:py|sh))["\']', text))
+        names = set(re.findall(r'["\']([A-Za-z0-9_-]+\.(?:py|sh|tsv|html|woff2))["\']', text))
         for mods in re.findall(r"^\s*(?:import|from)\s+([\w., ]+)", text, re.M):
             names |= {m.split()[0] + ".py" for m in mods.split(" import ")[0].split(",") if m.strip()}
         out += ["scripts/%s loads %s, which the Linux image does not ship" % (f, n)

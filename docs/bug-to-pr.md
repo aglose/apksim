@@ -144,7 +144,7 @@ diff: 13 s; 1 changed, 2 same
   changed: DetailActivity-20cae433: text 'Total 0.1' -> 'Total 8.0' (phone-light-en-US-1: 580 pixels in 1 region)
 ```
 
-`evidence/diff/report.html` is the full report. `--changed PATH...` names files without git.
+`evidence/diff/report.html` is [the app map](app-map.md): every screen, with the ones that differ marked and beside their base. `--changed PATH...` names files without git.
 
 ## 4. Write the pull request comment
 
@@ -167,6 +167,9 @@ scripts/pr-evidence.py comment --out evidence/comment.md --verify evidence/verif
     --image-base https://ci.example.com/pr/123/evidence
 gh pr comment 123 --body-file evidence/comment.md
 ```
+
+`--map URL` links [the app map](app-map.md#on-every-pull-request) hosted at that address from the comment, and each changed, new or gone screen to its place
+on it.
 
 Either half may be missing: a comment from `verify` alone, or from `diff` alone.
 

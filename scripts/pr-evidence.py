@@ -34,7 +34,7 @@ is given its own. Name the APK or the recording first: an option this script doe
 follows it. Standard library only; needs crawl.py, crawl-select.py and the apksim launcher beside it (an
 installed release has them), or `APKSIM=/path/to/apksim`.
 """
-import argparse, hashlib, json, os, re, shlex, shutil, subprocess, sys, threading, time, zipfile
+import argparse, hashlib, json, os, re, shlex, shutil, subprocess, sys, threading, time, zipfile, urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -678,7 +678,7 @@ def cmd_diff(a, crawl_opts, sim):
     for line in doc.get("incomplete", []):
         if not line.startswith("seed: "):
             say("  incomplete: " + line)
-    say(f"diff: report {os.path.join(out, 'report.html')}")
+    say(f"diff: app map {os.path.join(out, 'report.html')} (to host it: apksim map {shlex.quote(out)} --site DIR)")
     return 0
 
 
@@ -764,7 +764,7 @@ def repro_md(path, md, label="Reproduce"):
         md.append(f"\n<details><summary>{label}</summary>\n\n```\n{body}\n```\n\n</details>")
 
 
-def comment_walk(walk_dir, images, md, max_screens):
+def comment_walk(walk_dir, images, md, max_screens, map_url=None):
     result = load(os.path.join(walk_dir, STATE_FILE), {})
     sel = load(os.path.join(walk_dir, "select.json"), {})
     md.append("### What else the change touches")
@@ -807,6 +807,12 @@ def comment_walk(walk_dir, images, md, max_screens):
     base_by_id = {s["id"]: s for s in doc.get("base_screens", [])}
     diffs = doc.get("diffs") or {}
     combos = doc.get("combos") or []
+    if map_url:
+        on_map = lambda sid: f" · [on the map]({map_url}#screen={urllib.parse.quote(sid)})"
+        md.append(f"**[Open the app map]({map_url})**: every screen of the app, with the ones that differ marked and each beside its base.")
+        md.append("")
+    else:
+        on_map = lambda sid: ""
     changed = [p for p in pairs if p["status"] == "changed"]
     cut_by = [c for c in sorted(doc.get("cut_by") or []) if c != "max-depth"]
     unexplored, partly = list(doc.get("unexplored") or []), list(doc.get("partly_explored") or [])
@@ -823,7 +829,7 @@ def comment_walk(walk_dir, images, md, max_screens):
         sid, bid = p["id"], p.get("base") or p["id"]
         ns, bs = by_id.get(sid, {}), base_by_id.get(bid, {})
         title = ns.get("title") or bs.get("title") or sid
-        md.append(f"#### Changed: {code(title)} (`{sid}`)")
+        md.append(f"#### Changed: {code(title)} (`{sid}`){on_map(sid)}")
         md.append("")
         for line in ui_diff_lines(p.get("ui_diff") or {}):
             md.append("- " + line)
@@ -862,7 +868,7 @@ def comment_walk(walk_dir, images, md, max_screens):
                           "failed, in the baseline or this walk: docs/crawl.md \"Unstable screens\")")):
         some = [p for p in pairs if p["status"] == status]
         if some:
-            md.append(f"**{head}:** " + "; ".join(f"`{p.get('id') or p.get('base')}`" + (f" ({code(p['why'])})" if p.get("why") else "") for p in some[:12]))
+            md.append(f"**{head}:** " + "; ".join(f"`{p.get('id') or p.get('base')}`" + (f" ({code(p['why'])})" if p.get("why") else "") + on_map(p.get("id") or p.get("base")) for p in some[:12]))
             if incomplete and status == "gone":
                 md.append("")
                 md.append("_The walk was incomplete: a screen listed here may only be one it did not reach._")
@@ -932,7 +938,7 @@ def cmd_comment(a):
     if v is not None:
         comment_verify(v, images, md)
     if have_walk:
-        comment_walk(os.path.abspath(a.walk), images, md, a.pictures)
+        comment_walk(os.path.abspath(a.walk), images, md, a.pictures, a.map)
     os.makedirs(md_dir, exist_ok=True)
     with open(out, "w") as f:
         f.write("\n".join(md).rstrip() + "\n")
@@ -973,7 +979,7 @@ def cmd_run(a, crawl_opts, sim):
         forget(os.path.join(work, "diff"), STATE_FILE, "select.json", "crawl.json")  # not the log its message names
     say()
     cmd_comment(argparse.Namespace(out=os.path.join(work, "comment.md"), verify=os.path.join(work, "verify"), walk=os.path.join(work, "diff"),
-                                   images=a.images, image_base=a.image_base, pictures=a.pictures))
+                                   images=a.images, image_base=a.image_base, pictures=a.pictures, map=a.map))
     if failed:
         say("run: the diff step failed (above); the comment has the replay's verdict only")
     return failed or v
@@ -1018,6 +1024,7 @@ def main(argv=None):
     def comment_opts(p):
         p.add_argument("--images", metavar="DIR", help="where to copy the pictures (default FILE-images beside the Markdown)")
         p.add_argument("--image-base", metavar="URL", help="where the pictures will be hosted: put in front of their names")
+        p.add_argument("--map", metavar="URL", help="where the app map of diff's --out is hosted (`apksim map DIR --site`, docs/app-map.md): linked from the comment")
         p.add_argument("--pictures", type=int, default=12, metavar="N", help="changed screens shown with pictures (default 12)")
 
     v = sub.add_parser("verify", allow_abbrev=False, help="replay the recording on both builds and print a verdict")

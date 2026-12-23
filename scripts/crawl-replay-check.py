@@ -20,7 +20,7 @@ Shop twice (found, then listed) and to Alerts after, with eight controls. The wa
 
 Exit status 1 on any failed expectation.
 """
-import os, sys, tempfile
+import os, sys, tempfile, threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import crawl  # noqa: E402
@@ -142,7 +142,484 @@ class StandIn(crawl.Instance):
         return "ok"  # clock, pick cancel
 
 
+def loading():
+    """A quiet frame can be a placeholder. A tap there goes to the wrong detail."""
+    class Feed(StandIn):
+        reads = wrong = 0
+        ready_after = 2
+        transitioning = False
+
+        def tree(self):
+            if self.screen == "Loading":
+                self.reads += 1
+                if self.reads <= self.ready_after:
+                    return "0\tProgressBar\t\tv\t0,0,800,1600\t\t\t"
+                self.screen = "Ready"
+            if self.screen == "Updating":
+                self.reads += 1
+                return f"0\tButton\t\tvc\t0,0,800,200\tRow {min(self.reads, 3)}\t\t"
+            return super().tree()
+
+        def say(self, cmd):
+            if cmd == "tap-text Feed":
+                self.screen, self.reads = "Loading", 0
+                return "ok"
+            if cmd == "tap 400 275":
+                self.wrong += self.screen != "Ready" or self.transitioning
+                self.screen = "Detail" if self.screen == "Ready" else "Other"
+                return "ok"
+            if cmd.startswith("settle") and self.screen == "Ready":
+                self.transitioning = False
+            if cmd.startswith("settle") and self.screen == "Loading":
+                return "error: not settled (tree stable): a frame is wanted"
+            if cmd.startswith(("ui-tree", "wait-tree")):
+                return "dev.example.Main\x1d" + self.tree()
+            return super().say(cmd)
+
+    inst = Feed({"explore_fast": True, "crashes": [], "stable_ms": 0, "unsettled": set(), "lock": threading.Lock()})
+    try:
+        inst.screen = "Ready"
+        ready = inst.observe()["id"]
+        inst.screen = "Detail"
+        detail = inst.observe()["id"]
+        inst.step("tap-text Feed")
+        check(inst.observe()["id"] == ready, "two quiet reads of a loading indicator do not become a saved destination")
+        path = {"start": None, "steps": ["tap-text Feed", "tap 400 275"]}
+        for busy, native in ((False, True), (True, True), (False, False)):
+            inst._has_wait_tree = native
+            inst.ctx["unsettled"] = {ready} if busy else set()
+            inst.reach(path, waypoints=[ready, detail], explore_fast=True)
+            check(not inst.wrong and inst.observe()["id"] == detail,
+                  f"a coordinate waits for the saved waypoint (unsettled={busy}, wait-tree={native})")
+        inst.transitioning = True
+        inst.reach(path, waypoints=[ready, detail], explore_fast=True, patient=True)
+        check(not inst.wrong, "a patient replay lets the intermediate transition finish before tapping")
+        inst.screen, inst.reads = "Updating", 0
+        check(inst.observe()["recs"][0].text == "Row 3", "a list's changing controls matter even with the same structure")
+        inst.ready_after = 8
+        inst.step("tap-text Feed")
+        check(inst.observe()["id"] != ready and inst.reads == 4, "a permanent progress bar does not stall the walk")
+    finally:
+        os.rmdir(inst.stage)
+
+
+def recycling():
+    """An isolated worker is replaced between paths, without treating the limit as an app write."""
+    class Worker(StandIn):
+        fresh_start = crawl.Instance.fresh_start
+        from_launch_data = crawl.Instance.from_launch_data
+        generation = 1
+        retired = False
+
+        def changed_files(self):
+            return []
+
+        def quit(self, fast=False):
+            self.retired = True
+
+        def launch(self):
+            assert self.retired
+            self.generation += 1
+            self.warm_restarts = 0
+
+    ctx = {"crashes": [], "fresh": True, "explore_fast": True, "lock": threading.Lock(),
+           "relaunches": [0], "relaunch_files": {}}
+    inst = Worker(ctx)
+    try:
+        inst.warm_restarts = crawl.MAX_WARM_RESTARTS - 1
+        inst.fresh_start()
+        check(not inst.retired, "an isolated process below the restart limit is reused")
+        inst.warm_restarts += 1
+        for key, off in (("keep_state", True), ("explore_fast", False), ("record_deps", True), ("autofill", True)):
+            ctx[key] = off
+            inst.fresh_start()
+            check(not inst.retired, f"no forced replacement with {key}={off}")
+            ctx[key] = not off
+        inst.fresh_start()
+        inst.fresh_start()
+        check(inst.generation == 2 and ctx["recycles"] == 1 and ctx["relaunches"] == [1] and not ctx["relaunch_files"],
+              "a long isolated walk starts a new process once and records no spurious data change")
+    finally:
+        os.rmdir(inst.stage)
+
+
+def return_crash():
+    """An app can crash on Back after the forward action has already reached its destination."""
+    class ReturnCrash(StandIn):
+        def say(self, cmd):
+            if cmd == "back" and self.screen == "Weather":
+                raise crawl.Gone({"kind": "crash", "detail": "detached fragment", "exit": 10, "after": cmd})
+            return super().say(cmd)
+
+    with tempfile.TemporaryDirectory(prefix="crawl-return-") as out:
+        args = crawl.parse(["stand-in.apk", "--out", out, "-j", "1", "--max-depth", "1", "--stable-ms", "0"])
+        ex = crawl.Explorer("new", "stand-in.apk", args, out, [])
+        ex.instances = [ReturnCrash(ex.ctx)]
+        try:
+            ex.explore()
+            crashes = [f for f in ex.findings if f["kind"] == "crash"]
+            check(len(crashes) == 1 and crashes[0]["path"]["steps"] == ["tap-text Weather", "back"],
+                  "a crash while returning has its own path", str(crashes)[:200])
+            check(any(e["action"] == "Weather" and e["to"] in ex.screens for e in ex.edges),
+                  "a crash on Back preserves the observed forward edge")
+        finally:
+            ex.close()
+
+
+def walked(app, **ctx):
+    """[app], a class of stand-in, walked: (the explorer, its screens by title, the instance)."""
+    out = tempfile.mkdtemp(prefix="crawl-replay-check-")
+    args = crawl.parse(["stand-in.apk", "--out", out, "-j", "1", "--max-depth", "6", "--stable-ms", "0"])
+    ex = crawl.Explorer("new", "stand-in.apk", args, out, [])
+    ex.ctx.update(patience_s=0, stable_ms=0, **ctx)
+    inst = app(ex.ctx)
+    ex.instances = [inst]
+    try:
+        ex.explore()
+    finally:
+        ex.close()
+    titles = {}
+    for sid in ex.order:
+        titles.setdefault(ex.screens[sid]["title"], []).append(ex.screens[sid])
+    return ex, titles, inst
+
+
+class Small(StandIn):
+    """A stand-in of a few buttons: {screen: [(label, screen it leads to)]}."""
+    app = {}
+
+    def buttons(self):
+        return [(label, target, True) for label, target in self.app.get(self.screen, [])]
+
+    def say(self, cmd):
+        if cmd.startswith(("ui-tree", "wait-tree")):
+            return "dev.example.Main\x1d" + self.tree()
+        return super().say(cmd)
+
+
+def lost_taps():
+    """A list drops taps until it has stopped moving, which its tree does not show."""
+    class List(Small):
+        app = {"Home": [("Files", "Files")], "Files": [("Readme", "Readme"), ("Nothing", "Files")], "Readme": [("Raw", "Raw")]}
+        still, dropped, sent = True, 0, 0
+
+        def say(self, cmd):
+            if cmd.startswith("settle"):
+                if "tree" in cmd and not self.still:
+                    return "error: not settled after 90 ms (tree stable): a frame is wanted"
+                self.still = True
+            if cmd.startswith("restart"):
+                self.still = True
+            if cmd.startswith("tap"):
+                self.sent += "Nothing" in cmd
+                if not self.still:
+                    self.dropped += 1
+                    return "ok"
+                reply = super().say(cmd)
+                self.still = self.screen != "Files"
+                return reply
+            return super().say(cmd)
+
+    ex, titles, inst = walked(List)
+    failed = [e for e in ex.edges if e["to"] == "FAILED"]
+    check(inst.dropped and "Readme" in titles and "Raw" in titles, "a tap lost on a moving list is sent again: what is behind it is found",
+          f"{inst.dropped} dropped, {list(titles)}")
+    check(not failed and not any(s.get("flaky") for s in ex.screens.values()), "and its path replays", str(failed)[:300])
+    check(ex.doc().get("taps_repeated", 0) > 0, "a replay's repeated taps are counted in crawl.json")
+    check(inst.sent <= 2, "a control that does nothing is tapped twice at most", str(inst.sent))
+
+
+def fading():
+    """Back from a tab: the tree is Home's at once, and the tab, still fading out over it, takes the taps."""
+    class Tabs(Small):
+        app = {"Home": [("Tab", "Tab"), ("Avatar", "Profile")], "Tab": [("Sort", "Sorted"), ("Row", "Repo")], "Profile": [("Bio", "Bio")]}
+        over, stolen = None, 0
+
+        def say(self, cmd):
+            if cmd.startswith("restart") or cmd.startswith("settle") and "tree" not in cmd:
+                self.over = None
+            if cmd == "back" and self.screen == "Tab":
+                self.over, self.screen = "Tab", "Home"
+                return "ok"
+            if cmd.startswith("tap-text ") and self.over:
+                k = [label for label, _, _ in self.buttons()].index(cmd[len("tap-text "):])
+                self.stolen += 1
+                self.go(self.app[self.over][k][1])
+                self.over = None
+                return "ok"
+            return super().say(cmd)
+
+    ex, titles, inst = walked(Tabs)
+    avatar = [e["to"] for e in ex.edges if e["action"] == "Avatar"]
+    check(not inst.stolen and "Profile" in titles and avatar == [titles["Profile"][0]["id"]] and "Bio" in titles,
+          "after Back the next control is tapped once the screen that was left is gone", f"{inst.stolen} stolen, {list(titles)}, {avatar}")
+    check(not any(s.get("flaky") for s in ex.screens.values()), "and no screen is left with a path of another")
+
+
+def covered():
+    """The same on the way in: the tab is read as shown while the screen it was opened from still takes the taps."""
+    class Tabs(Small):
+        app = {"Home": [("Tab", "Tab"), ("Avatar", "Profile")], "Tab": [("Sort", "Sorted"), ("Row", "Repo")], "Profile": [("Bio", "Bio")]}
+        over = None
+
+        def say(self, cmd):
+            if cmd.startswith("restart") or cmd.startswith("settle") and "tree" not in cmd:
+                self.over = None
+            if cmd.startswith("tap-text ") and self.over:
+                k = [label for label, _, _ in self.buttons()].index(cmd[len("tap-text "):])
+                target, self.over = self.app[self.over][k][1], None
+                self.go(target)
+                return "ok"
+            before = self.screen
+            reply = super().say(cmd)
+            if before == "Home" and self.screen == "Tab":
+                self.over = "Home"
+            return reply
+
+    ex, titles, _ = walked(Tabs)
+    ids = {s["id"]: t for t, group in titles.items() for s in group}
+    led = {e["action"]: ids.get(e["to"]) for e in ex.edges if ids.get(e["from"]) == "Tab"}
+    check(led == {"Sort": "Sorted", "Row": "Repo"}, "a tab's controls are tapped once the screen before it is gone", str(led))
+
+
+def lost_proof():
+    """The replay that is to prove where a control leads loses its tap: that is not "it does nothing"."""
+    class Loses(Small):
+        app = {"Home": [("List", "List")], "List": [("Item", "Item")], "Item": [("More", "More")]}
+        generation, warm_restarts, fresh_at_root = 1, 0, False
+        fresh_start = crawl.Instance.fresh_start
+        writes, lose, lost = 0, False, 0
+
+        def from_launch_data(self):
+            return True
+
+        def data_state(self, use_cache=False):
+            return {"db": {"writes": self.writes}}
+
+        def changed_files(self):
+            return []
+
+        def launch(self):
+            self.writes, self.screen, self.lose = 0, "Home", True
+
+        def quit(self, fast=False):
+            pass
+
+        def go(self, target):
+            if target == "Item" and self.lose:
+                self.lose, self.lost = False, self.lost + 1
+                return
+            self.writes += target == "List"
+            super().go(target)
+
+    ex, titles, inst = walked(Loses)
+    item = [e["to"] for e in ex.edges if e["action"] == "Item"]
+    check(inst.lost and "More" in titles and item == [titles["Item"][0]["id"]],
+          "a control that led somewhere and then does nothing is tried once more before that is believed", f"{inst.lost} lost, {item}, {list(titles)}")
+
+
+def closed_by_scroll():
+    """A dropdown over a list: the drag that would scroll it closes it. An entry of it leads back to the list."""
+    class Drop(Small):
+        app = {"Form": [("Owner", "Owner open"), ("Help", "Help")], "Home": [("Form", "Form")]}
+
+        def buttons(self):
+            if self.screen == "Owner open":
+                return super().buttons() + [("River", "Form", True)]
+            return super().buttons()
+
+        def tree(self):
+            form = self.screen in ("Form", "Owner open")
+            shown, self.screen = self.screen, "Form" if form else self.screen
+            recs = super().tree().split("\x1e")
+            self.screen = shown
+            if form:  # a list that can scroll
+                recs.append("1\tScrollView\t\tsv\t0,100,800,1600\t\t\t")
+            if shown == "Owner open":
+                recs += ["0\tFrameLayout\t\tv\t0,1200,800,1400\t\t\t", "1\tTextView\t\tvc\t0,1200,800,1350\tRiver\t\t"]
+            return "\x1e".join(recs)
+
+        def say(self, cmd):
+            if cmd.startswith(("drag ", "fast-drag ")) and self.screen == "Owner open":
+                self.screen = "Form"
+                return "ok"
+            return super().say(cmd)
+
+    ex, _, _ = walked(Drop)
+    owner = {e["from"]: e["to"] for e in ex.edges if e["action"] == "Owner"}
+    river = [(e["from"], e["to"]) for e in ex.edges if e["action"] == "River"]
+    check(len(river) == 1 and river[0][0] != river[0][1] and owner.get(river[0][1]) == river[0][0],
+          "a dropdown that a drag closes is not the screen under it: its entry leads back there", f"{river} {owner}")
+
+
+def late_answers():
+    """A tap whose answer comes while the walk waits for rest is not sent again on the screen it led to; nor is one that
+    brought up a label, or wrote something."""
+    class Late(Small):
+        app = {"Home": [("Open", "Detail"), ("Tip", "Home"), ("Save", "Home")], "Detail": [("Danger", "Wrong")]}
+        waiting, tip, saves, tips = False, False, 0, 0
+        generation, warm_restarts, fresh_at_root = 1, 0, False
+
+        def from_launch_data(self):
+            return True
+
+        def data_state(self, use_cache=False):
+            return {"saves": self.saves}
+
+        def changed_files(self):
+            return []
+
+        def tree(self):
+            return super().tree() + ("\x1e0\tFrameLayout\t\tv\t300,1500,500,1580\t\t\t\x1e1\tTextView\t\tv\t310,1510,490,1570\tA tip\t\t" if self.tip else "")
+
+        def say(self, cmd):
+            if cmd.startswith("restart"):
+                self.waiting = self.tip = False
+            if cmd.startswith("settle") and "tree" in cmd:
+                return "error: not settled after 90 ms (tree stable): a frame is wanted"
+            if cmd.startswith("settle") and self.waiting:
+                self.waiting, self.screen = False, "Detail"
+            if cmd.startswith("wait-tree") and self.waiting:
+                return "dev.example.Main\x1d" + self.tree()
+            if cmd == "tap-text Open" and self.screen == "Home":
+                self.waiting = True
+                return "ok"
+            if cmd == "tap-text Tip" and self.screen == "Home":
+                self.tip, self.tips = True, self.tips + 1
+                return "ok"
+            if cmd == "tap-text Save" and self.screen == "Home":
+                self.saves += 1
+                return "ok"
+            return super().say(cmd)
+
+    ex, titles, inst = walked(Late)
+    opened = [e["to"] for e in ex.edges if e["action"] == "Open"]
+    check("Detail" in titles and opened == [titles["Detail"][0]["id"]], "an answer that comes late is where the control leads", str(opened))
+    check(inst.tips == 1, "a tap that brought up a label is not sent again", str(inst.tips))
+    check(inst.saves == 1, "nor one that wrote to the app's data", str(inst.saves))
+
+
+def written_data():
+    """What a control leads to is told from launch data: History shows a visit only after another replay made one."""
+    class Visits(Small):
+        app = {"Home": [("Repo", "Repo"), ("History", "History")]}
+        visits = launches = 0
+        generation, warm_restarts, fresh_at_root = 1, 0, False
+        fresh_start = crawl.Instance.fresh_start
+
+        def from_launch_data(self):
+            return True
+
+        def data_state(self, use_cache=False):
+            return {"db": {"visits": self.visits}}
+
+        def changed_files(self):  # navigation writes it each time, so replays go on with it (learn_defaults)
+            return []
+
+        def launch(self):
+            self.visits, self.screen, self.settles = 0, "Home", 0
+            self.launches += 1
+
+        def quit(self, fast=False):
+            pass
+
+        def buttons(self):
+            if self.screen == "History" and self.visits:
+                return [("Visited repo", "Repo", True)]
+            return super().buttons()
+
+        def go(self, target):
+            self.visits += target == "Repo"
+            super().go(target)
+
+    ex, titles, inst = walked(Visits)
+    history = titles.get("History") or []
+    check(len(history) == 1 and not history[0]["actions"] and not history[0].get("flaky"),
+          "a screen first seen with another replay's data is read again from launch data", str(history)[:300])
+    check(not [e for e in ex.edges if e["to"] == "FAILED"] and inst.launches, "no control is tried on data its path does not make")
+
+
+def unproved():
+    """Launch data cannot be replayed to the source again: the control did lead somewhere, and is no failure."""
+    class Fails(Small):
+        app = {"Home": [("List", "List")], "List": [("Item", "Item")], "Item": []}
+        generation, warm_restarts, fresh_at_root = 1, 0, False
+        fresh_start = crawl.Instance.fresh_start
+        writes, forced = 0, False
+
+        def from_launch_data(self):
+            return True
+
+        def data_state(self, use_cache=False):
+            return {"db": {"writes": self.writes}}
+
+        def changed_files(self):
+            return []
+
+        def launch(self):
+            self.writes, self.screen, self.forced = 0, "Home", True
+
+        def quit(self, fast=False):
+            pass
+
+        def go(self, target):
+            if self.forced and target == "List":  # from launch data the list is not there any more
+                target = "Empty"
+            self.writes += target == "List"
+            super().go(target)
+
+    ex, titles, inst = walked(Fails)
+    item = [e for e in ex.edges if e["action"] == "Item"]
+    check("Item" in titles and item and item[0]["to"] == titles["Item"][0]["id"] and "not from launch data" in item[0].get("note", ""),
+          "a control seen to lead to a screen is not FAILED because the replay that should prove it is", str(item)[:300])
+
+
+def grows():
+    """A row that becomes a control a moment after two equal reads: one screen, not two."""
+    class Late(Small):
+        app = {"Home": [("People", "People")], "People": [("Ann", "Ann")]}
+        reads = 0
+
+        def tree(self):
+            if self.screen != "People":
+                self.reads = 0
+                return super().tree()
+            self.reads += 1
+            return super().tree() if self.reads > 3 else super().tree().replace("\tvc\t", "\tv\t")
+
+    ex, titles, _ = walked(Late)
+    check(len(titles.get("People") or []) == 1 and "Ann" in titles, "a screen that is still filling in is not kept as one of its own",
+          str({k: len(v) for k, v in titles.items()}))
+
+
+def not_alike():
+    """Two screens with a bottom bar of unlabeled buttons share no control by that."""
+    ex = object.__new__(crawl.Explorer)
+    ex.skip_re = crawl.re.compile(crawl.DEFAULT_SKIP, crawl.re.I)
+
+    def screen(*labels):
+        bar = [f"1\tButton\t\tvc\t{100 * k},1500,{100 * k + 80},1580\t\t\t" for k in range(5)]
+        return crawl.parse_tree("\x1e".join(["0\tFrameLayout\t\tv\t0,0,800,1600\t\t\t"] + bar + [
+            f"1\tButton\t\tvc\t0,{100 * k},800,{100 * k + 90}\t{t}\t\t" for k, t in enumerate(labels)]))
+    check(not ex.alike(screen("Issue 1", "Issue 2"), screen("Edit", "Close")), "a shared bar does not make another screen pass for a flaky one")
+    check(not ex.alike(screen("A", "B", "C", "D"), screen("A", "X", "Y")), "nor one control in four")
+    check(ex.alike(screen("Ski 3°", "Forecast"), screen("Ski 4°", "Forecast", "Alert")), "the same controls with other numbers do")
+
+
 def main():
+    lost_taps()
+    fading()
+    covered()
+    lost_proof()
+    closed_by_scroll()
+    late_answers()
+    written_data()
+    unproved()
+    grows()
+    not_alike()
+    loading()
+    return_crash()
+    recycling()
     out = tempfile.mkdtemp(prefix="crawl-replay-check-")
     args = crawl.parse(["stand-in.apk", "--out", out, "-j", "1", "--max-depth", "6", "--stable-ms", "0"])
     ex = crawl.Explorer("new", "stand-in.apk", args, out, [])
@@ -201,8 +678,9 @@ def main():
     check(shop is not None and len(shop_edges) == 8 and len(not_tried) == 8 - 1 - crawl.ARRIVE_MISSES,
           "Shop, found and then missed by its path, lists its eight controls, the rest marked not tried",
           f"{len(shop_edges)} edges, {len(not_tried)} not tried: {[e.get('note') for e in shop_edges][:3]}")
-    # a miss replays the path up to three times (exact, then where it leads now); without the stop, 18 here
-    check(misses <= 3 * crawl.ARRIVE_MISSES + 1, "Shop's path is not replayed for each of its controls once it misses",
+    # a miss replays the path up to three times (exact, then where it leads now), and the screen's first once more from
+    # launch data; without the stop, 19 here
+    check(misses <= 3 * crawl.ARRIVE_MISSES + 2, "Shop's path is not replayed for each of its controls once it misses",
           f"{misses} replays landed on Alerts instead")
     check(any(shop and f["detail"].startswith(f"{shop['id']}: controls not tried") for f in ex.findings),
           "a flaky finding says Shop's controls were not tried")

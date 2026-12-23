@@ -2,6 +2,10 @@
 # imports or runs must be here too: scripts/shipped-scripts-check.sh. (Not a .txt: CI takes those for documents, scripts/ci-changes.sh.)
 accounting.py
 affected.py
+appmap-font-OFL.txt
+appmap.html
+appmap.py
+appmap.woff2
 baseline-profile.py
 capacity.py
 compat-stubs.tsv

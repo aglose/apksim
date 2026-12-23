@@ -87,6 +87,7 @@ CHECKS = [
     ("crawl.py replay check", [sys.executable, "scripts/crawl-replay-check.py"]),
     ("crawl-select.py and --diff-seed check", [sys.executable, "scripts/crawl-select-check.py"]),
     ("crawl.py --diff-seed gone screens", [sys.executable, "scripts/crawl-diff-seed-check.py"]),
+    ("app map check", [sys.executable, "scripts/appmap-check.py"]),
     ("crawl.py data comparison", [sys.executable, "scripts/crawl-data-check.py"]),
     ("crawl.py screen ids", [sys.executable, "scripts/crawl-ids-check.py"]),
     ("crawl.py --freeze-network recording", [sys.executable, "scripts/crawl-freeze-check.py"]),

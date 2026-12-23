@@ -14,7 +14,7 @@ apart) or a crash or the end of the app. Then every screen is captured in every 
 (device, appearance, locale, fontscale: snapshot.py's axes). With --base the other build is walked the same way and
 the two are compared: screens new, gone and changed, with a difference image.
 
-Writes OUT/report.html (a clickable map and a card per screen), OUT/crawl.json (graph, paths, captures, findings),
+Writes OUT/report.html (the app map: every screen and what leads to it, docs/app-map.md), OUT/crawl.json (graph, paths, captures, findings),
 OUT/screens/ (captures) and OUT/logs/. Exit status: 0 when the walk finished, 1 when it found crashes (or, with --base,
 differences), 2 for bad arguments or an instance that never started, 143 when stopped (SIGTERM or SIGINT: the walk so
 far is written, `"stopped": true`, its instances killed). crawl.json's `unexplored` lists the screens found and not
@@ -26,10 +26,11 @@ new screen they lead to); the rest is carried over with its captures (docs/crawl
 line of JSON per finished screen and level on stdout.
 """
 import xml.etree.ElementTree as ET
-import argparse, base64, concurrent.futures, difflib, hashlib, html, itertools, json, os, re, shlex, shutil, signal, subprocess, sys
+import argparse, concurrent.futures, difflib, hashlib, itertools, json, os, re, shlex, shutil, signal, subprocess, sys
 import fnmatch, sqlite3, struct, tempfile, threading, time, urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import appmap  # noqa: E402  (scripts/appmap.py: report.html)
 import snapshot  # noqa: E402  (scripts/snapshot.py: instances, matrix axes, captures)
 
 ROOT = snapshot.ROOT
@@ -57,6 +58,8 @@ SETTLE_FAST = "settle 1500 80 1000 tree 80"
 SETTLE_LONG = "settle 6000 300"
 SETTLE_LONG_FAST = "settle 6000 180 1000 tree 180"
 PATIENCE_S = 1.5
+# Activity restarts reuse the app process. Bound accumulated state in long isolated walks.
+MAX_WARM_RESTARTS = 64
 WAYPOINT_SETTLE = "settle 800 60"
 WAYPOINT_SETTLE_FAST = "settle 800 40 1000 tree 50"
 SCROLL_SETTLE = "settle 450 60"
@@ -71,6 +74,9 @@ DISMISS_LABELS = frozenset({"back", "navigate up", "close", "cancel", "not now",
 LAUNCH_CONFIG_FLAGS = frozenset({"--device", "--dark", "--appearance", "--locale", "--font-scale", "--activity"})
 TIME_RE = re.compile(r"\b\d{1,2}:\d{2}\b")
 PSEUDO = ("EXIT", "CRASH", "SKIPPED", "FAILED")  # where an edge leads when it does not lead to a screen
+# A structure the walk has not seen is read again this much later before it becomes a screen (Explorer.hold): a row can
+# become a control, or a placeholder a list, after two reads --stable-ms apart agree.
+HOLD_S = 0.4
 ARRIVE_MISSES = 3  # replays in a row that miss a screen before its other controls are given up (each is a launch)
 
 
@@ -150,9 +156,34 @@ def screen_size(recs):
 
 # How a screen's id is made (canon), written to crawl.json as "screen_ids". 1: every record placed by its own centre.
 # 2: a text with nothing under it, not a control, is placed where its parent is, so a label whose text is longer ("Massachusetts,
-# United States" against "Florida, United States") does not move into the next third and make another screen. A seeded
-# walk makes ids the way its seed did (load_seed), so it is compared with the seed's screens.
-SCREEN_IDS = 2
+# United States" against "Florida, United States") does not move into the next third and make another screen.
+# 3: windows over the screen that hold no control and take no input from it (own_windows) are left out: a tab's name in a
+# popup that fades after a second made two screens of one.
+# A seeded walk makes ids the way its seed did (load_seed), so it is compared with the seed's screens.
+SCREEN_IDS = 3
+
+
+def own_windows(recs, always=False):
+    """[recs] without the passive windows over the screen: `nodes tree` lists a window's records bottom to top and leaves
+    out what a modal one covers, so a window above another that is still listed took nothing from it, and one without a
+    control offers nothing either (a tooltip, a label that fades). The bottom window always stays. With older screen ids
+    nothing is left out, unless [always]."""
+    if SCREEN_IDS < 3 and not always:
+        return recs
+    roots = [i for i, r in enumerate(recs) if r.depth == 0]
+    if len(roots) < 2:
+        return recs
+    out = list(recs[:roots[1]])
+    for a, b in zip(roots[1:], roots[2:] + [len(recs)]):
+        if any("v" in r.flags and any(c in r.flags for c in STRUCT_FLAGS) for r in recs[a:b]):
+            out += recs[a:b]
+    return out
+
+
+def popup_texts(recs):
+    """What the passive windows over the screen (own_windows) say: one that a tap brought up shows that it was taken."""
+    own = {id(r) for r in own_windows(recs)}
+    return {r.text or r.desc for r in recs if id(r) not in own and (r.text or r.desc)}
 
 
 def canon(recs, kids, i, w, h, scrolling, at=None):
@@ -187,6 +218,7 @@ TITLES_ARE_IDENTITY = False
 
 
 def structure(activity, recs):
+    recs = own_windows(recs)
     kids = build(recs)
     w, h = screen_size(recs)
     c = "|".join(canon(recs, kids, i, w, h, False) for i in kids[-1])
@@ -199,6 +231,7 @@ def structure(activity, recs):
 def screen_sig(recs):
     """Visible text and interactive-control state of a screen, used to confirm an in-place return or warm restart left
     the UI unchanged. Clock/timer strings (HH:MM) are stripped so live timers do not force cold relaunches."""
+    recs = own_windows(recs)
     texts = tuple(TIME_RE.sub("", r.text) for r in recs if "v" in r.flags and r.text)
     controls = tuple((r.cls, r.rid, r.flags, r.box, TIME_RE.sub("", r.text), TIME_RE.sub("", r.desc)) for r in recs
                      if "v" in r.flags and any(c in r.flags for c in "ckedK"))
@@ -509,8 +542,11 @@ class Instance(snapshot.Worker):
     """A headless instance and what a walk does with it: replaying paths, reading the screen, capturing."""
     fresh_at_root = False
     last_settled = True
-    last_tree_stable = False
     parked = None
+    warm_restarts = 0
+    moving = True           # the last wait did not see the screen come to rest: a tap may have been lost on it
+    layered = False         # it came from another screen of its activity, which may still be fading out over it
+    force_fresh = False     # the next replay starts from launch data, whatever changed_files says
     signin_checked = False  # --autofill: this start's sign-in has been seen through
     no_signin = False       # --autofill: this start must not sign in (the sweep's offline case)
 
@@ -523,7 +559,6 @@ class Instance(snapshot.Worker):
         self.applied = {a: None for a in AXES}  # unknown: a launch option may have set any of them
         self.fresh_at_root = False
         self.last_settled = True
-        self.last_tree_stable = False
         self.crashes = ctx["crashes"]
         self.slot = None      # the data slot's folders (the slot and its .device), read from the launch's log
         self.baseline = None  # what they held once this launch's app had started (see reach)
@@ -549,6 +584,7 @@ class Instance(snapshot.Worker):
             kept = list(self.own_options) if self.ctx.get("restore") else []
             self.own_options = kept + NET.options(f"{self.ctx['name']}-{self.i}")
         self.generation = next_gen
+        self.warm_restarts = 0
         self.slot = self.baseline = None
         self.log = os.path.join(self.ctx["out"], "logs", f"{self.ctx['name']}-instance-{self.i}.{self.generation}.log")
         self.proc = self.file = self.sock = None
@@ -614,15 +650,55 @@ class Instance(snapshot.Worker):
             raise ReplayFailed(f"{cmd!r}: {reply}")
         return reply
 
-    def settle(self, cmd=SETTLE):
-        """Waits for the screen to be still; a screen that animates for ever is read as it is."""
-        if self.ctx.get("explore_fast"):
+    def settle(self, cmd=SETTLE, full=False):
+        """Waits for the screen to be still; a screen that animates for ever is read as it is. [full]: until nothing is
+        drawn any more, where a fast walk is content with a tree that stopped changing."""
+        if self.ctx.get("explore_fast") and not full:
             cmd = FAST_SETTLES.get(cmd, cmd)
         reply = self.say(cmd)
         ok = not reply.startswith("error")
         self.last_settled = ok
-        self.last_tree_stable = "(tree stable)" in reply
+        self.moving = not ok
+        if full:
+            self.layered = False
         return ok
+
+    def uncover(self):
+        """Waits until nothing is drawn any more when the screen was reached from another of its activity (layered): the tab
+        or sheet it came from can still be fading out over it, gone from the tree and taking the taps and drags."""
+        if self.layered:
+            self.settle(SETTLE, full=True)
+
+    @staticmethod
+    def same_view(a, b):
+        """Whether two observations show the same screen in the same state."""
+        return a is not None and b is not None and a["activity"] == b["activity"] and a["id"] == b["id"] and \
+            screen_sig(a["recs"]) == screen_sig(b["recs"])
+
+    def look(self):
+        """The screen in one read, as observe gives it."""
+        act, recs = self.read_ui()
+        if act == "none":
+            return {"id": "EXIT", "activity": "none", "nodes": 0, "recs": []}
+        sid, n = structure(act, recs)
+        return {"id": sid, "activity": act, "nodes": n, "recs": recs}
+
+    def ignored(self, cmd, before, after):
+        """Whether the tap [cmd] was lost: sent while the screen may still have been moving, and nothing has changed. A
+        list drops clicks on rows it is still animating in, though they are all there to read."""
+        return cmd.startswith("tap") and self.same_view(before, after) and \
+            not popup_texts(after["recs"]) - popup_texts(before["recs"])
+
+    def tap_again(self, step, before, other=None):
+        """The tap [step] once more, if nothing has changed since [before] now that the screen is at rest: an answer that
+        came meanwhile must not get the tap meant for the screen before it. Whether it was sent."""
+        self.settle(SETTLE, full=True)
+        if not self.ignored(step, before, self.look()):
+            return False
+        self.step(step, other, settle_cmd=None)
+        with self.ctx["lock"]:
+            self.ctx["taps_repeated"] = self.ctx.get("taps_repeated", 0) + 1
+        return True
 
     def wait_longer(self):
         """More time for what a replay expects and does not find yet: a label that comes with the network's answer, a
@@ -638,7 +714,6 @@ class Instance(snapshot.Worker):
     def step(self, cmd, alt=None, settle_cmd=SETTLE):
         """One replay step, tried again after wait_longer when it fails (a reply that failed did nothing), then as [alt]
         (the same tap by its coordinates, for a label that live data changed) when given."""
-        self.last_tree_stable = False
         try:
             self.expect_ok(cmd)
         except ReplayFailed:
@@ -699,20 +774,22 @@ class Instance(snapshot.Worker):
     def observe(self, expected_id=None):
         """The screen as it is: read until two reads in a row agree (a list still composing, a transition ending).
         When [expected_id] is given (confirming arrival at a known screen), a matching first read returns immediately."""
-        single = self.last_tree_stable and expected_id is None and self.ctx.get("explore_fast")
-        self.last_tree_stable = False
+        # A quiet tree during an animation can still be the empty shell of a list.
+        # Confirm the controls too before saving a new destination and its tap coordinates.
+        discovering = expected_id is None and self.ctx.get("explore_fast")
         prev = None
-        for attempt in range(1 if single else 4):
+        for attempt in range(4):
             act, recs = self.read_ui()
             if act == "none":
                 return {"id": "EXIT", "activity": "none", "nodes": 0, "recs": []}
             sid, n = structure(act, recs)
             if expected_id is not None and sid == expected_id:
                 break
-            if sid == prev:
+            sample = (sid, screen_sig(recs)) if discovering else sid
+            if sample == prev and not (discovering and any("v" in r.flags and r.cls.endswith("ProgressBar") for r in recs)):
                 break
-            prev = sid
-            if not single and attempt < 3:
+            prev = sample
+            if attempt < 3:
                 # `settle` does not wait for a coroutine's delay() or a posted Runnable: a screen that fills in a
                 # moment after it is still is read again until two reads --stable-ms apart agree.
                 time.sleep(self.ctx.get("stable_ms", 200) / 1000)
@@ -722,6 +799,7 @@ class Instance(snapshot.Worker):
         """Waits for [want_id] or a stabilized screen change using Host's in-process `wait-tree` (1 round-trip),
         falling back to `ui-tree` polling on older hosts. With [exact], only returns early when [want_id] arrives
         (used when waiting through async startup/splash/biometric transitions to reach the root screen)."""
+        self.moving = True
         if getattr(self, "_has_wait_tree", True):
             deadline = time.monotonic() + timeout
             last = None
@@ -915,6 +993,12 @@ class Instance(snapshot.Worker):
             with self.ctx["lock"]:
                 reapers.append(t)
 
+    def recycle_due(self):
+        """Only replace the process between paths when a clean copy can reproduce the launch."""
+        return (self.warm_restarts >= MAX_WARM_RESTARTS and self.ctx.get("explore_fast") and
+                self.from_launch_data() and NET is None and not self.ctx.get("record_deps") and
+                not self.ctx.get("autofill"))
+
     def fresh_start(self):
         """A running instance whose app has not written to its data since its launch's first replay: this one, or a
         new launch on an emptied slot. A case that sets state on the instance before replaying (`network offline`)
@@ -926,7 +1010,9 @@ class Instance(snapshot.Worker):
             self.close()
             self.launch()
             return
-        if changed == ["<permission>"] and self.baseline.get("<permission>") == "waiting: none; granted: none":
+        force, self.force_fresh = self.force_fresh and self.from_launch_data() and not self.fresh_at_root, False
+        recycle = self.recycle_due() or force
+        if not recycle and changed == ["<permission>"] and self.baseline.get("<permission>") == "waiting: none; granted: none":
             try:
                 if self.say("permission reset") == "ok":
                     return
@@ -934,7 +1020,7 @@ class Instance(snapshot.Worker):
                 self.close()
                 self.launch()
                 return
-        if changed:
+        if recycle or changed:
             if NET is None and self.generation > 1 and self.ctx.get("restore") and self.ctx.get("remove_slot"):
                 self.retire()
             else:
@@ -945,6 +1031,10 @@ class Instance(snapshot.Worker):
             self.launch()
             with self.ctx["lock"]:
                 self.ctx["relaunches"][0] += 1
+                if force:
+                    self.ctx["clean_retries"] = self.ctx.get("clean_retries", 0) + 1
+                elif recycle:
+                    self.ctx["recycles"] = self.ctx.get("recycles", 0) + 1
                 for f in changed:
                     self.ctx["relaunch_files"][f] = self.ctx["relaunch_files"].get(f, 0) + 1
 
@@ -952,6 +1042,25 @@ class Instance(snapshot.Worker):
         """Whether replays start from the data the app had at its launch: an emptied slot (--fresh) or, with --keep-data,
         a new copy of the prepared one. Not with --keep-app-state."""
         return bool(self.ctx.get("fresh") or self.ctx.get("restore")) and not self.ctx.get("keep_state")
+
+    def pristine(self, state):
+        """Whether [state] (data_state) is the data the app had at launch, but for defaults its screens write when first
+        opened. Stricter than changed_files, which lets pass what navigation writes each time (a visit counter): good
+        enough to replay a path on, not to tell what a control leads to."""
+        if state is None or self.baseline is None or not self.from_launch_data():
+            return True
+        with self.ctx["lock"]:
+            first = dict(self.ctx.get("first_values") or ())
+        for f in self.baseline.keys() | state.keys():
+            a, b = self.baseline.get(f), state.get(f)
+            if a == b:
+                continue
+            if not isinstance(b, dict) or not (a is None or isinstance(a, dict)):
+                return False
+            for k in (a or {}).keys() | b.keys():
+                if (a or {}).get(k) != b.get(k) and (k in (a or {}) or first.get((f, k), _MISSING) != b.get(k)):
+                    return False
+        return True
 
     def learn_defaults(self, nav_depth=0):
         """After a clean path's steps (navigation, before any control is tried):
@@ -988,7 +1097,7 @@ class Instance(snapshot.Worker):
         """Back to a screen: the default configuration, a fresh start (at the path's deep link), the path's steps.
         From the data the app had at its start: a launch whose app has written to its data since is replaced by a
         new one on an emptied slot (--fresh) first, or with --keep-data on a new copy of the prepared slot.
-        [patient] waits longer for the start screen first; [alt] is the path's steps with text taps as coordinates,
+        [patient] gives startup and fast intermediate transitions more time; [alt] is the path's steps with text taps as coordinates,
         each tried when its step fails twice (Explorer.alt_paths). [count_failures]: the app's failed requests are read
         first (failures_base: 0 for a launch made here), so the caller can tell those that failed while it reached."""
         self.parked = None
@@ -1021,6 +1130,7 @@ class Instance(snapshot.Worker):
             self.fresh_at_root = False
             self.say(f"clock {CLOCK}")
             self.expect_ok("restart" + (f" {path['start']}" if path.get("start") else ""))
+            self.warm_restarts += 1
             self.signin_checked = False
             if self.ctx.get("autofill") and not self.no_signin:
                 self.say("autofill on")  # an app that signs in per start shows its form again
@@ -1048,9 +1158,22 @@ class Instance(snapshot.Worker):
         for idx, (step, other) in enumerate(zip(steps, alt)):
             want = waypoints[idx] if (waypoints and idx < len(waypoints)) else None
             is_last = (idx == len(steps) - 1) and not extra
+            before = self.look() if explore_fast and want is not None and want != prev_wp and step.startswith("tap") else None
             self.step(step, other, settle_cmd=None)
             last_obs = None
-            if want is not None and want in unsettled:
+            if explore_fast and want is not None and not is_last:
+                # The first change can be a loading screen. Wait for the recorded
+                # waypoint before sending the next input, even if settle would
+                # report the intermediate layout as quiet.
+                last_obs = self.wait_waypoint(want, prev_id=prev_wp, exact=True)
+                if last_obs["id"] != want and self.ignored(step, before, last_obs):
+                    self.tap_again(step, before, other)
+                    last_obs = self.wait_waypoint(want, prev_id=prev_wp, exact=True)
+                self.last_settled = False
+                if patient:
+                    # A matching tree can precede the end of a transition that still consumes input.
+                    self.settle(SETTLE, full=True)
+            elif want is not None and want in unsettled:
                 last_obs = self.wait_waypoint(want, prev_id=prev_wp)
                 self.last_settled = False
             elif explore_fast and step.startswith("drag "):
@@ -1065,12 +1188,24 @@ class Instance(snapshot.Worker):
                             unsettled.add(want)
             else:
                 ok = self.settle(SETTLE)
+                if before is not None and self.ignored(step, before, self.look()):
+                    last_obs = self.wait_waypoint(want, prev_id=prev_wp, exact=True)  # an answer may still be on its way
+                    if last_obs["id"] != want and self.ignored(step, before, last_obs):
+                        self.tap_again(step, before, other)
+                        last_obs = None
+                        ok = self.settle(SETTLE)
                 if not ok and want is not None:
                     with self.ctx["lock"]:
                         unsettled.add(want)
             prev_wp = want
         if self.from_launch_data() and relaunch:
             self.learn_defaults(nav_depth=len(steps))
+        self.layered = False
+        if explore_fast and steps:
+            came = waypoints[-2] if waypoints and len(waypoints) > 1 else self.ctx.get("root_id") if not path.get("start") else None
+            self.layered = not (waypoints and came and came.rsplit("-", 1)[0] != waypoints[-1].rsplit("-", 1)[0])
+        if extra:
+            self.uncover()
         for step in extra:
             sc = (None if (explore_fast and getattr(self, "_has_fast_drag", True)) else SCROLL_SETTLE) if step.startswith("drag ") else SETTLE
             self.step(step, settle_cmd=sc)
@@ -1204,6 +1339,8 @@ class Instance(snapshot.Worker):
             if not (lenient and got["activity"] == screen["activity"]):
                 raise ReplayFailed(f"replay reached {got['id']}, not {screen['id']}")
             got["drift"] = True
+        if extra:
+            self.uncover()
         for step in extra:
             sc = (None if (explore_fast and getattr(self, "_has_fast_drag", True)) else SCROLL_SETTLE) if step.startswith("drag ") else SETTLE
             self.step(step, settle_cmd=sc)
@@ -1756,6 +1893,8 @@ class Explorer:
         self.on_captured = None  # --diff-seed: called with (screen id, instance) once a screen's captures are all taken
         self.cap_left = {}
         self.first_recs = {}    # id -> the records the screen showed when it was found (a flaky screen's controls)
+        self.proved = set()     # ids of structures reached from launch data (or shown by it again): see explore_level
+        self.early = {}         # a structure read too soon -> the one it became (hold)
         self.alt_paths = {}     # id -> its path's steps with every tap as coordinates (Instance.reach's alt)
         self.signin_warnings = []  # start screens with a password field (signin_warning)
         os.makedirs(os.path.join(out, "logs"), exist_ok=True)
@@ -2077,10 +2216,13 @@ class Explorer:
     # --- a seeded walk: an earlier walk's graph, with only the named screens walked again
     def explore_seeded(self, seed, only):
         t0 = time.time()
+        self.dropped = {}  # an --only id no longer there -> the screen its path arrives at
+        self.kept_lost = {}  # an --only id not reached again that a carried screen still leads to -> that screen
         for s in seed["screens"]:
             c = dict(s)
             c["origin"] = "carried"
             c.pop("replaces", None)
+            c.pop("cut_off", None)  # reattach says again what still is
             self.screens[c["id"]] = c
             self.order.append(c["id"])
             if self.dedup_variants:
@@ -2108,7 +2250,7 @@ class Explorer:
             return isinstance(path, dict) and path.get("start") == p.get("start") and \
                 list(path.get("steps") or [])[:len(p["steps"])] == list(p["steps"])
         # The seed's findings on screens carried over stand; those on or past a screen walked again are found again.
-        self.findings.extend(f for f in seed.get("findings", []) if f.get("kind") not in ("sweep", "compare")
+        self.findings.extend(f for f in seed.get("findings", []) if f.get("kind") not in ("sweep", "compare", "cut-off")
                              and not any(under(f.get("path"), t) for t in targets))
         # A stop of the seed is not carried: this walk goes on from it, and says itself whether it is cut short.
         self.incomplete += [f"seed: {x}" for x in seed.get("incomplete", []) if not x.startswith("stopped (")]
@@ -2120,9 +2262,12 @@ class Explorer:
                 self.screen_event(self.screens[sid])
         # First the --only screens: each reached by its stored path and observed again.
         results = self.run_on_pool(targets, self.observe_at)
+        seeds, kept = {s["id"]: s for s in seed["screens"]}, set()
         now = {t["id"]: t["id"] for t in targets}  # an --only id -> the screen at its position now
         level = []
-        for screen, r in zip(targets, results):
+        # A path that stops partway (its control is gone) ends on a screen above its own: that screen's own path says which
+        # one it is, so those come first. (A Settings screen without its "Choose trip" row was paired with the chooser.)
+        for screen, r in sorted(zip(targets, results), key=lambda t: bool(t[1].get("note"))):
             old = screen["id"]
             screen["origin"] = "walked"
             for k in ("captures", "settled", "unsettled", "flaky", "actions", "deps", "unstable"):
@@ -2135,9 +2280,14 @@ class Explorer:
                 self.screen_event(screen)
                 continue
             obs = r["obs"]
+            stopped_on = self.screens.get(obs["id"])
+            # The path stopped partway, on a screen the seed has explored, in the same build: that one is no stand-in for the
+            # screen, and walking it again would drop its transitions, with whatever only they lead to.
+            keep = bool(r.get("note")) and not getattr(self.args, "diff_seed", False) and stopped_on is not None \
+                and stopped_on.get("origin") == "carried" and obs["id"] not in self.seed_unexplored
             if r.get("note"):
-                self.finding("replay", f"{old}: the stored path no longer replays ({r['note']}): what it reaches stands for it",
-                             screen["path"])
+                self.finding("replay", f"{old}: the stored path no longer replays ({r['note']}): "
+                             + ("kept as the seed had it" if keep else "what it reaches stands for it"), screen["path"])
             if obs["id"] in PSEUDO:
                 screen["flaky"] = "the stored path ends the app"
                 self.explored.add(old)
@@ -2149,8 +2299,15 @@ class Explorer:
                 if screen not in level:
                     level.append(screen)
                 continue
-            # The path now arrives at another structure: that is the screen at this position.
             new_id = obs["id"]
+            if keep:
+                self.screens[old] = {**{k: v for k, v in seeds[old].items() if k not in ("replaces", "cut_off")}, "origin": "carried"}
+                self.edges += [dict(e) for e in self.seed_edges_by_from.get(old, [])]
+                kept.add(old)
+                self.incomplete.append(f"{old} not walked again: its stored path no longer replays ({r['note']})")
+                self.screen_event(self.screens[old], explored=False)
+                continue
+            # The path now arrives at another structure: that is the screen at this position.
             if new_id in self.screens:
                 ns = self.screens[new_id]
                 if ns.get("origin") == "carried":
@@ -2165,29 +2322,112 @@ class Explorer:
                       "title": title_of(obs["recs"]), **view_of(obs["recs"]), "origin": "walked"}
                 self.screens[new_id] = ns
                 self.order[self.order.index(old)] = new_id
-            ns["replaces"] = old
+            ns.setdefault("replaces", old)
+            self.dropped[old] = new_id
             now[old] = new_id
             del self.screens[old]
             if self.dedup_variants:
                 self.variant_sigs.pop(old, None)
                 if obs.get("recs"):
                     self.variant_sigs[new_id] = self._variant_sig(obs["activity"], obs["recs"], ns.get("parent"))
+            # A path that failed on the way (its control is gone) says nothing about other ways to the screen: a carried
+            # screen's transition to it stands.
             for e in self.edges:
-                if e["to"] == old:
+                if e["to"] == old and not r.get("note"):
                     e["to"] = new_id
             for s in self.screens.values():
                 if s.get("parent") == old:
                     s["parent"] = new_id
+            if screen["parent"] is None:  # a start now opens on it, whatever led to it before
+                ns.update(parent=None, path=screen["path"], depth=screen["depth"])
             level = [x for x in level if x["id"] != old]
             if ns not in level:
                 level.append(ns)
             log(f"[{self.name}] {old} is now {new_id}: its path arrives at another structure")
         self.walk(level)
-        left = [now[o] for o in only if now[o] in self.screens and now[o] not in self.explored]
+        self.keep_lost(seed)
+        if not getattr(self.args, "diff_seed", False):
+            self.reattach()
+        left = [now[o] for o in only if now[o] in self.screens and now[o] not in self.explored and o not in kept]
         if left:
             self.incomplete.append(f"--max-seconds {self.args.max_seconds}: --only screen(s) not explored: {', '.join(left)}")
             self.cut_by.add("max-seconds")
         self.t_explore = time.time() - t0
+
+    def cut_off(self):
+        """The screens no transition leads to from a start, nearest first."""
+        seen = {sid for sid, s in self.screens.items() if s.get("parent") is None}
+        out, todo = {}, list(seen)
+        for e in self.edges:
+            out.setdefault(e["from"], []).append(e["to"])
+        while todo:
+            for t in out.get(todo.pop(), ()):
+                if t in self.screens and t not in seen:
+                    seen.add(t)
+                    todo.append(t)
+        return sorted((sid for sid in self.screens if sid not in seen), key=lambda i: (self.screens[i]["depth"], i))
+
+    def reattach(self):
+        """A seeded walk replaces the transitions of the screens it walks again, and a carried screen may have hung on one
+        of them only. Each such screen's stored path is replayed from launch data: one that still leads there is its way in
+        again; else the screen is said to be cut off, not left on the map as if a tap led to it."""
+        for sid in self.cut_off():
+            if sid not in self.cut_off():
+                continue  # it hung on one put back just now
+            screen = self.screens[sid]
+            if self.budget.out_of_time():
+                self.incomplete.append(f"{sid}: no transition leads to it any more, and no time was left to replay its path")
+                continue
+
+            def replay(inst, s):
+                inst.force_fresh = True
+                return self.observe_at(inst, s)
+            r = self.run_on_pool([screen], replay)[0]
+            steps = screen["path"]["steps"]
+            if r.get("crash"):
+                self.findings.append(self.crash_finding(r["crash"], screen["path"]))
+                why = "it ends the app"
+            elif r.get("note"):
+                why = r["note"]
+            elif r["obs"]["id"] != sid:
+                why = f"it leads to {r['obs']['id']}"
+            else:
+                lost = set(self.cut_off())
+                # From the screen furthest along the path that a transition does lead to.
+                by = max((s for i, s in self.screens.items() if i not in lost and s["path"].get("start") == screen["path"].get("start")
+                          and len(s["path"]["steps"]) < len(steps) and s["path"]["steps"] == steps[:len(s["path"]["steps"])]),
+                         key=lambda s: len(s["path"]["steps"]), default=None)
+                if by is not None:
+                    rest = steps[len(by["path"]["steps"]):]
+                    taps = [x.removeprefix("tap-text ") for x in rest if not x.startswith(("drag ", "type "))]
+                    # Several taps when a screen between them is gone from the graph: said as such, not as one control's.
+                    self.edges.append({"from": by["id"], "action": " > ".join(taps) or rest[-1], "cmd": " > ".join(rest) if len(taps) > 1 else rest[-1],
+                                       "kind": "control", "to": sid, "steps": rest, "note": "its stored path still leads here"})
+                    screen["parent"] = by["id"]
+                    continue
+                why = "no screen on it is left"
+            screen["cut_off"] = why
+            self.finding("cut-off", f"{sid}: no transition leads to it any more, and its stored path does not bring it back ({why})",
+                         screen["path"])
+
+    def keep_lost(self, seed):
+        """An --only screen whose path failed on the way, and that this walk did not come by otherwise, is still in the app
+        where a carried screen leads to it: carried as the seed has it, and not explored, so that it is neither called gone
+        nor the same."""
+        seeds = {s["id"]: s for s in seed["screens"]}
+        for old, new_id in self.dropped.items():
+            by = next((e["from"] for e in self.edges if e["to"] == old and e["from"] in self.screens), None)
+            if old in self.screens or by is None:
+                continue
+            self.screens[old] = {**{k: v for k, v in seeds[old].items() if k != "replaces"}, "origin": "carried"}
+            self.order.insert(self.order.index(new_id) + 1 if new_id in self.order else len(self.order), old)
+            self.edges += [dict(e) for e in self.seed_edges_by_from.get(old, [])]
+            for i, s in seeds.items():  # what hung below it hangs there again
+                if s.get("parent") == old and self.screens.get(i, {}).get("origin") == "carried":
+                    self.screens[i]["parent"] = old
+            self.kept_lost[old] = by
+            self.incomplete.append(f"{old} not walked again: its stored path no longer replays, and {by}, which was not walked "
+                                   "again, still leads to it")
 
     def observe_at(self, inst, screen):
         """An --only screen's stored path replayed: what it reaches now ({obs}, a {note} when a step failed) or a {crash}.
@@ -2274,7 +2514,7 @@ class Explorer:
 
     def _variant_sig(self, act, recs, parent=None):
         norm = lambda s: re.sub(r"\s+", " ", re.sub(r"\b\d+(?:[.,:/-]\d+)*\b", "#", s or "")).strip().lower()
-        has_overlay = sum(1 for r in recs if r.depth == 0) > 1
+        has_overlay = sum(1 for r in own_windows(recs) if r.depth == 0) > 1
         nt = norm(title_of(recs))
         ts = frozenset(norm(r.text) for r in recs if "v" in r.flags and r.text and len(r.text.strip()) > 1)
         cs = frozenset(norm(a["label"]) for a in candidates(recs, self.skip_re, False)
@@ -2347,7 +2587,7 @@ class Explorer:
         s = {"id": obs["id"], "activity": obs["activity"], "nodes": obs["nodes"], "path": path, "parent": parent,
              "depth": depth, "actions": [], "captures": {}, "title": title_of(obs["recs"]),
              **view_of(obs["recs"]), "origin": "walked"}
-        if sum(1 for r in obs["recs"] if r.depth == 0) > 1:
+        if sum(1 for r in own_windows(obs["recs"]) if r.depth == 0) > 1:
             s["overlay"] = True
         self.screens[s["id"]] = s
         self.order.append(s["id"])
@@ -2371,17 +2611,46 @@ class Explorer:
         same activity, or be behind a label that live data changed (its path's taps tried by their coordinates)."""
         if not lenient:
             return inst.reach_screen(screen, extra, waypoints=waypoints, explore_fast=explore_fast, relaunch=relaunch, need_deps=need_deps)
-        got = inst.reach_screen(screen, extra, alt=self.alt_paths.get(screen["id"]), lenient=True,
+        got = inst.reach_screen(screen, extra, patient=explore_fast, alt=self.alt_paths.get(screen["id"]), lenient=True,
                                 waypoints=waypoints, explore_fast=explore_fast, relaunch=relaunch, need_deps=need_deps)
         if got.get("drift"):
             # Any screen of the activity would pass (one activity holds every screen of a Compose app): not another
             # screen the walk knows, and one with some of the controls the screen had when it was found.
             if got["id"] in self.screens:
                 raise ReplayFailed(f"replay reached {got['id']}, another screen, not {screen['id']}")
-            mine = self.control_set(self.first_recs.get(screen["id"]) or [])
-            if mine and not mine & self.control_set(got["recs"]):
-                raise ReplayFailed(f"replay reached {got['id']}, which has none of {screen['id']}'s controls")
+            if not self.alike(self.first_recs.get(screen["id"]) or [], got["recs"]):
+                raise ReplayFailed(f"replay reached {got['id']}, which has too few of {screen['id']}'s controls")
         return got
+
+    def alike(self, first, now):
+        """Whether [now] has at least half of the named controls [first] had. An unlabeled control says nothing: its label
+        is its class and place ("<Button at 118,1646>"), the same on every screen with a bottom bar."""
+        def named(recs):
+            return {c for c in self.control_set(recs) if not c.startswith("<")}
+        mine, theirs = named(first), named(now)
+        if not mine:
+            mine, theirs = self.control_set(first), self.control_set(now)
+        return not mine or 2 * len(mine & theirs) >= len(mine)
+
+    def hold(self, inst, obs):
+        """[obs], a structure the walk has not seen, once it has lasted HOLD_S; else what it became, remembered (early),
+        so that the next time it is read too soon it is waited out."""
+        seen = {obs["id"]}
+        for _ in range(3):
+            if obs["id"] in PSEUDO:
+                break
+            time.sleep(HOLD_S)
+            later = inst.observe()
+            if later["id"] == obs["id"]:
+                return later
+            if later["id"] in seen:  # it goes back and forth: the first is as good as any
+                break
+            if later["id"] not in PSEUDO:
+                with self.lock:
+                    self.early[obs["id"]] = later["id"]
+            seen.add(later["id"])
+            obs = later
+        return obs
 
     def capture_inline(self, inst, screen):
         """Takes the default combination's capture while the instance is already cleanly on [screen] during explore."""
@@ -2427,6 +2696,7 @@ class Explorer:
                     break
                 except ReplayFailed as e:
                     flaky = str(e)
+                    inst.force_fresh = True  # not again on data another replay wrote to
                 except Gone as e:
                     entry["findings"].append(self.crash_finding(e.crash, screen["path"]))
                     entry["flaky"] = "ended on arrival"
@@ -2496,6 +2766,8 @@ class Explorer:
                 if a["kind"] == "field":
                     prep += [f"tap {a['x']} {a['y']}", f"type {args.fill}"]
             try:
+                if prep:
+                    inst.uncover()
                 for step in prep:
                     inst.expect_ok(step)
                 inst.settle(SETTLE)
@@ -2518,11 +2790,13 @@ class Explorer:
         scrolls = []
         seen = {a["label"] for a in acts}
         max_scrolls = 0 if (reuse_seed_controls and self.diff_controls == "none") else args.max_scrolls
+        left = False
         for k in range(1, max_scrolls + 1):
             sc = scroll_cmd(recs)
             if not sc:
                 break
             try:
+                inst.uncover()
                 inst.expect_ok(sc)
                 if not (self.explore_fast and getattr(inst, "_has_fast_drag", True)):
                     inst.settle(SCROLL_SETTLE if self.explore_fast else SETTLE)
@@ -2534,9 +2808,16 @@ class Explorer:
                 entry["flaky"] = "ended while scrolling"
                 entry["failed"] = True
                 return False, False, None, ()
+            if sum(r.depth == 0 for r in own_windows(scrolled, True)) < sum(r.depth == 0 for r in own_windows(recs, True)):
+                # The drag closed a window (a dropdown, a menu): what shows now is the screen under it, not this one scrolled.
+                left = True
+                break
             scrolls.append(sc)
             recs = scrolled
-            aliases.add(structure(here["activity"], recs)[0])
+            sid = structure(here["activity"], recs)[0]
+            aliases.add(sid)
+            if sid != screen["id"]:
+                entry["scrolled"].add(sid)
             entry["sig_by_prefix"][tuple(scrolls)] = screen_sig(recs)
             fresh = [a for a in candidates(recs, self.skip_re, args.tap_unlabeled, scrolls=k) if a["kind"] == "control"
                      and a["label"] not in seen]
@@ -2582,7 +2863,7 @@ class Explorer:
                     entry["todo"].append((idx, a))
             else:
                 entry["todo"].append((idx, a))
-        at_ok = (not lenient)
+        at_ok = not lenient and not left
         at_prefix = tuple(scrolls)
         if parked_state is not None and not scrolls and not prep:
             s_state = parked_state
@@ -2630,9 +2911,10 @@ class Explorer:
         if not level:
             return []
         entries = [{"screen": s, "discovered": False, "here": None, "sig": None, "sig_by_prefix": {}, "prep": [], "acts": [],
-                    "aliases": set(), "deps": None, "flaky": None, "unstable": None, "lenient": False, "failed": False,
+                    "aliases": set(), "scrolled": set(), "deps": None, "flaky": None, "unstable": None, "lenient": False, "failed": False,
                     "todo": [], "next_pos": 0, "edges_by_idx": {}, "findings": [], "truncated": False,
-                    "back_failed": False, "failed_returns": set(), "relaunch_needed": False, "restart_misses": 0, "arrive_misses": 0} for s in level]
+                    "back_failed": False, "failed_returns": set(), "relaunch_needed": False, "restart_misses": 0, "arrive_misses": 0,
+                    "clean_missed": False} for s in level]
         cond = threading.Condition()
         undiscovered = list(entries)
         discovered = []
@@ -2659,6 +2941,48 @@ class Explorer:
             item = todo[pos]
             entry["next_pos"] = pos + 1
             return item
+
+        def unseen(to, screen, a):
+            """Whether [to] would become a new screen on this one reading."""
+            return (to["id"] not in PSEUDO and to["id"] not in self.screens and to["id"] not in self.proved
+                    and self.find_variant_match(screen["id"], to, edge_cmd=a["cmd"]) is None)
+
+        def tap(inst, a, alt, state):
+            """Tries the control [a] of the screen [inst] is on, the app's data being [state]: (whether the app came to
+            rest, the screen after it)."""
+            def send():
+                try:
+                    inst.expect_ok(a["cmd"])
+                except ReplayFailed as e:
+                    # tap-text compares the label as the app has it; `nodes tree` flattens tabs and line breaks
+                    if not a["cmd"].startswith("tap-text") or "not found" not in str(e):
+                        raise
+                    inst.wait_longer()  # a label that comes with data still loading
+                    try:
+                        inst.expect_ok(a["cmd"])
+                    except ReplayFailed:
+                        if self.args.deterministic:
+                            raise  # the label is there or not from one launch to the next: its old place is a guess
+                        a["cmd"] = alt
+                        inst.tap_checked(a["cmd"])
+                settled = inst.settle(SETTLE)
+                inst.say("pick cancel")
+                return settled, inst.observe()
+
+            inst.uncover()  # else this control would be recorded as leading where one of the old screen's does
+            before = inst.look() if self.explore_fast else None
+            moving = inst.moving
+            settled, to = send()
+            if moving and inst.ignored(a["cmd"], before, to) and (state is None or inst.data_state() == state):
+                # Nothing changed, on the screen or in the app's data: a control that does nothing here, or a tap lost while
+                # the screen was still moving. Once more at rest, unless an answer has come meanwhile.
+                settled = inst.settle(SETTLE, full=True)
+                now = inst.observe()
+                if not inst.ignored(a["cmd"], before, now):
+                    return settled, now
+                a["sent"] = 2
+                settled, to = send()
+            return settled, to
 
         def worker(inst):
             cur = None
@@ -2735,7 +3059,7 @@ class Explorer:
                 note = None
                 lenient = entry["lenient"]
                 wp = self.waypoints.get(screen["id"])
-                arrived = False
+                arrived = astray = False
                 try:
                     if at_screen and len(want_prefix) >= len(at_prefix) and want_prefix[:len(at_prefix)] == at_prefix:
                         # Already on [screen] at [at_prefix]: apply any remaining scroll steps in place.
@@ -2745,10 +3069,13 @@ class Explorer:
                                 inst.settle(SCROLL_SETTLE if self.explore_fast else SETTLE)
                     else:
                         reused = False
-                        if try_restart and not lenient and state_at_s is not None and inst.from_launch_data():
+                        if (try_restart and not lenient and state_at_s is not None and inst.from_launch_data()
+                                and not inst.recycle_due()):
                             try:
                                 got = inst.reach_screen(screen, waypoints=wp, explore_fast=self.explore_fast, relaunch=False)
                                 if screen_sig(got["recs"]) == entry["sig"]:
+                                    if prep or a["prefix"]:
+                                        inst.uncover()
                                     for step in prep + a["prefix"]:
                                         inst.expect_ok(step)
                                         if not (self.explore_fast and step.startswith("drag ") and getattr(inst, "_has_fast_drag", True)):
@@ -2771,8 +3098,18 @@ class Explorer:
                             except ReplayFailed:
                                 if lenient or self.args.deterministic:
                                     raise
-                                # It replayed for the screen and not now: try this control where the path leads now.
-                                got = self.arrive(inst, screen, prep + a["prefix"], True, waypoints=wp, explore_fast=self.explore_fast)
+                                # It replayed for the screen and not now: once more, from launch data and in no hurry
+                                # (not for each control of a screen that such a replay has missed).
+                                try:
+                                    if entry["clean_missed"]:
+                                        raise ReplayFailed("missed from launch data before")
+                                    inst.force_fresh = True
+                                    got = inst.reach_screen(screen, prep + a["prefix"], patient=True, waypoints=wp,
+                                                            explore_fast=self.explore_fast)
+                                except ReplayFailed:
+                                    entry["clean_missed"] = True
+                                    # Then this control where the path leads now.
+                                    got = self.arrive(inst, screen, prep + a["prefix"], True, waypoints=wp, explore_fast=self.explore_fast)
                             if got.get("drift"):
                                 with cond:
                                     entry["aliases"].add(got["id"])
@@ -2784,29 +3121,47 @@ class Explorer:
                     at_screen = False
                     at_prefix = ()
                     try_restart = False
-                    try:
-                        inst.expect_ok(a["cmd"])
-                    except ReplayFailed as e:
-                        # tap-text compares the label as the app has it; `nodes tree` flattens tabs and line breaks
-                        if not a["cmd"].startswith("tap-text") or "not found" not in str(e):
-                            raise
-                        inst.wait_longer()  # a label that comes with data still loading
+                    settled, to = tap(inst, a, alt, state_at_s)
+                    steps = prep + a["prefix"] + [a["cmd"]]
+                    with self.lock:
+                        grown = self.early.get(to["id"])
+                    if grown is not None and to["id"] not in self.screens:
+                        later = inst.wait_waypoint(grown, exact=True)
+                        to = later if later["id"] == grown else to
+                    if self.explore_fast and unseen(to, screen, a):
+                        to = self.hold(inst, to)
+                    if self.explore_fast and not lenient and not inst.pristine(state_at_s) and unseen(to, screen, a):
+                        # Reached after other replays had written to the app's data (a visit counted, a setting changed):
+                        # its own path starts from launch data and may lead elsewhere. That is what the control leads to.
+                        inst.force_fresh = True
+                        first = to
                         try:
-                            inst.expect_ok(a["cmd"])
-                        except ReplayFailed:
-                            if self.args.deterministic:
-                                raise  # the label is there or not from one launch to the next: its old place is a guess
-                            a["cmd"] = alt
-                            steps = prep + a["prefix"] + [a["cmd"]]
-                            inst.tap_checked(a["cmd"])
-                    settled = inst.settle(SETTLE)
-                    inst.say("pick cancel")
-                    to = inst.observe()
+                            inst.reach_screen(screen, prep + a["prefix"], patient=True, waypoints=wp, explore_fast=self.explore_fast)
+                            state_at_s = inst.data_state(use_cache=not prep and not a["prefix"])
+                            inst.settle(SETTLE, full=True)
+                            before = inst.look()
+                            settled, to = tap(inst, a, alt, state_at_s)
+                            if inst.ignored(a["cmd"], before, to) and (state_at_s is None or inst.data_state() == state_at_s):
+                                # It led somewhere and now does nothing at all: a lost tap looks the same, so once more.
+                                inst.settle(SETTLE, full=True)
+                                a["sent"] = 2
+                                settled, to = tap(inst, a, alt, state_at_s)
+                            if unseen(to, screen, a):
+                                to = self.hold(inst, to)
+                            if to["id"] != first["id"]:
+                                note = f"on data other replays had written it led to {first['id']}"
+                        except ReplayFailed as e:
+                            # The control did lead there: kept, and said not to be proved. The instance is elsewhere now.
+                            to, astray = first, True
+                            note = f"seen on data other replays had written, and not from launch data ({e})"
+                    if to["id"] not in PSEUDO and not astray:
+                        with self.lock:
+                            self.proved.add(to["id"])
                     if not settled and to["id"] not in PSEUDO:
                         with self.ctx["lock"]:
                             self.ctx["unsettled"].add(to["id"])
                     # Inline capture for newly discovered screens (depth >= 1) while the instance is already cleanly on [to].
-                    if (self.inline_capture and to["id"] not in PSEUDO and to["id"] not in self.screens
+                    if (self.inline_capture and not astray and to["id"] not in PSEUDO and to["id"] not in self.screens
                             and self.find_variant_match(screen["id"], to, edge_cmd=a["cmd"]) is None):
                         take_shot = False
                         with self.lock:
@@ -2835,7 +3190,7 @@ class Explorer:
                             edge["note"] = note
                     with cond:
                         entry["edges_by_idx"][act_idx] = edge
-                        more_here = entry["next_pos"] < len(entry["todo"])
+                        more_here = entry["next_pos"] < len(entry["todo"]) and not astray
                 except ReplayFailed as e:
                     with cond:
                         entry["edges_by_idx"][act_idx] = {"label": a["label"], "cmd": a["cmd"], "kind": "control",
@@ -2862,7 +3217,7 @@ class Explorer:
                     try_restart = False
                     continue
                 except Gone as e:
-                    f = self.crash_finding(e.crash, self.full_path(screen, steps))
+                    f = self.crash_finding(e.crash, self.full_path(screen, steps + [a["cmd"]] * (a.get("sent", 1) - 1)))
                     with cond:
                         entry["findings"].append(f)
                         entry["edges_by_idx"][act_idx] = {"label": a["label"], "cmd": a["cmd"], "kind": "control",
@@ -2896,6 +3251,10 @@ class Explorer:
                                 if ret_cmd:
                                     inst.expect_ok(ret_cmd)
                                     obs = inst.wait_waypoint(screen["id"], prev_id=to["id"], timeout=0.18)
+                                    if self.explore_fast and to["activity"] == screen["activity"] and obs["id"] in same_ids:
+                                        # As in uncover: what was left may still be fading out over this screen.
+                                        inst.settle(SETTLE, full=True)
+                                        obs = inst.look()
                                     if obs["id"] == "EXIT":
                                         entry["failed_returns"].add((to["id"], ret_cmd))
                                         if ret_cmd == "back":
@@ -2924,7 +3283,13 @@ class Explorer:
                     except ReplayFailed:
                         if ret_cmd:
                             entry["failed_returns"].add((to["id"], ret_cmd))
-                    except Gone:
+                    except Gone as e:
+                        # The forward edge is already recorded. Closing the last activity on Back
+                        # is normal, but a crash or watchdog exit during return needs its own repro.
+                        if e.crash.get("kind") == "crash" or e.crash.get("exit"):
+                            path = self.full_path(screen, steps + ([ret_cmd] if ret_cmd else []))
+                            with cond:
+                                entry["findings"].append(self.crash_finding(e.crash, path))
                         if ret_cmd == "back":
                             entry["back_failed"] = True
                         inst.close()
@@ -2947,6 +3312,8 @@ class Explorer:
             mine = self.control_set(entry["here"]["recs"]) if entry["lenient"] and entry["here"] else None
             for e in edges:
                 to = e["to"]
+                if to["id"] in entry["scrolled"] and to["id"] in self.screens and len(e["steps"]) == len(entry["prep"]) + 1:
+                    continue  # tried unscrolled, and it leads to a screen of its own that looks like this one scrolled
                 if to["id"] in aliases:
                     e["to"] = {"id": screen["id"]}
                 elif mine and to.get("recs") is not None and to.get("activity") == screen["activity"] \
@@ -3068,6 +3435,9 @@ class Explorer:
         d["cut_by"] = sorted(self.cut_by)
         # Launches that replaced an instance whose app had written to its data (Instance.reach).
         d["relaunches"] = self.ctx["relaunches"][0]
+        for k in ("recycles", "clean_retries", "taps_repeated"):
+            if self.ctx.get(k):
+                d[k] = self.ctx[k]
         # The zone every instance ran in (snapshot.Worker passes --timezone UTC; one after `--` wins), so walks made on
         # different machines, or a plain launch in the Mac's own zone, are not compared unawares.
         d["timezone"] = self.timezone()
@@ -3107,7 +3477,7 @@ def view_of(recs):
 
 def title_of(recs):
     """A name for the screen's card: its first text that is not a number."""
-    for r in recs:
+    for r in own_windows(recs):
         if r.text and "v" in r.flags and not r.text.strip().isdigit():
             return r.text[:40]
     return ""
@@ -3631,8 +4001,9 @@ def diff_seq(old, new, old_boxes=None, new_boxes=None):
     return out
 
 
-def ui_diff(base_s, new_s, above_fold_only=False):
-    """Semantic diff of two screens' title, visible texts (excluding clock ticks) and controls."""
+def ui_diff(base_s, new_s, above_fold_only=False, controls=True):
+    """Semantic diff of two screens' title, visible texts (excluding clock ticks) and controls ([controls] False where a
+    walk never explored the screen on one side: it has no controls there because none were read)."""
     out = {}
     bt, nt = base_s.get("title") or "", new_s.get("title") or ""
     if bt != nt and not (TIME_RE.search(bt) and TIME_RE.search(nt)):
@@ -3656,7 +4027,7 @@ def ui_diff(base_s, new_s, above_fold_only=False):
 
     b_acts, b_ab = keep_acts(base_s)
     n_acts, n_ab = keep_acts(new_s)
-    ad = diff_seq(b_acts, n_acts, b_ab, n_ab)
+    ad = diff_seq(b_acts, n_acts, b_ab, n_ab) if controls else None
     if ad:
         out["controls"] = ad
     size = new_s.get("size") or base_s.get("size")
@@ -3699,7 +4070,7 @@ class SeedCompare:
                 matched_base.add(sid)
                 continue
             old_id = ns.get("replaces")
-            if old_id and old_id in seed_by_id:
+            if old_id and old_id in seed_by_id and sid not in seed_by_id:
                 pairs.append({"id": sid, "base": old_id, "status": "changed",
                               "why": f"structure differs: {old_id} in the base build"})
                 matched_base.add(old_id)
@@ -3721,6 +4092,11 @@ class SeedCompare:
                 else:
                     p.update(status="unknown", why="no transition of the new graph leads to it, but a screen that led to it "
                              "was not walked again (or the seed never explored it), so it may still exist")
+        for p in pairs:
+            by = getattr(new, "kept_lost", {}).get(p["id"])
+            if by and p["status"] == "same":
+                p.update(status="unknown", why=f"its stored path no longer replays, but {by}, which was not walked again, still "
+                         "leads to it: it was not compared")
         self.diffs = {}
         self.base_screens = []
         self.base_by_pair = {}
@@ -3767,6 +4143,11 @@ class SeedCompare:
         staged[bs["id"]] = bc
         return bc
 
+    def read_controls(self, base_id, sid):
+        """Whether both walks read the screen's controls (each explored it)."""
+        explored = getattr(self.new, "explored", None)
+        return base_id not in self.seed.get("unexplored", []) and (explored is None or sid in explored)
+
     def compare(self, sid, inst):
         """Compares one walked screen with its base and prints its `compare` event. Once only."""
         with self.lock:
@@ -3775,7 +4156,8 @@ class SeedCompare:
             return
         doc, args, out = self.doc, self.args, self.out
         ns, bs = self.new.screens[sid], self.base_by_pair[sid]
-        ud = ui_diff(bs, ns, above_fold_only=(getattr(args, "diff_controls", "all") == "none"))
+        ud = ui_diff(bs, ns, above_fold_only=(getattr(args, "diff_controls", "all") == "none"),
+                     controls=self.read_controls(bs["id"], sid))
         if ud:
             p["ui_diff"] = ud
             summary = format_ui_diff(ud)
@@ -3840,6 +4222,7 @@ class SeedCompare:
         doc["diffs"] = self.diffs
         doc["base_screens"] = self.base_screens
         doc["base_edges"] = self.seed.get("edges", [])
+        doc["base_unexplored"] = self.seed.get("unexplored", [])
         doc["edge_changes"] = compare_edges(self.new, self.seed)
 
 
@@ -3873,7 +4256,8 @@ def unstable_list(pairs):
 def lost_carried(new, seed):
     """Carried screens that no transition of the new graph leads to from a start: {id: "gone" | "unknown"}.
     Gone when every screen that led to it (in the seed) was walked again or is itself gone; unknown when one that led
-    to it was neither (the seed never explored it) or it had no recorded way in."""
+    to it was neither (the seed never explored it), when the control that did is still there and was not tried
+    (--max-actions), or it had no recorded way in."""
     ids = set(new.screens)
     seen = {sid for sid in ids if new.screens[sid].get("parent") is None}
     todo = list(seen)
@@ -3900,16 +4284,21 @@ def lost_carried(new, seed):
             walked_old.add(sid)
             if ns.get("replaces"):
                 walked_old.add(ns["replaces"])
+    walked_old.update(old for old, sid in getattr(new, "dropped", {}).items() if sid in walked_old)
     lost_set = set(lost)
-    inbound = {}
+    now = {**{ns["replaces"]: sid for sid, ns in new.screens.items() if ns.get("replaces")}, **getattr(new, "dropped", {})}
+    not_tried = appmap.untried([{**ns, "id": sid} for sid, ns in new.screens.items() if ns.get("origin") == "walked"], new.edges)
+    inbound, still = {}, set()
     for e in seed.get("edges", []):
         if e.get("to") in lost_set:
             inbound.setdefault(e["to"], set()).add(e["from"])
+            if {(e["from"], e["action"]), (now.get(e["from"]), e["action"])} & not_tried:
+                still.add(e["to"])
     unexplored = set(seed.get("unexplored", []))
     status = {}
     for sid in lost:
         srcs = inbound.get(sid, set())
-        bad = not srcs or any(f in unexplored and f not in walked_old for f in srcs) \
+        bad = not srcs or sid in still or any(f in unexplored and f not in walked_old for f in srcs) \
             or any(f not in walked_old and f not in lost_set for f in srcs)
         status[sid] = "unknown" if bad else "gone"
     changed = True
@@ -3923,37 +4312,22 @@ def lost_carried(new, seed):
 
 
 def compare_edges(new, seed):
-    """Transitions out of screens walked again, new graph against the seed: added, removed, retargeted."""
-    replaced = {ns["replaces"]: sid for sid, ns in new.screens.items() if ns.get("replaces")}
-    walked = {sid for sid, ns in new.screens.items() if ns.get("origin") == "walked"}
-
-    def key_all(edges, mapf):
-        out, count = {}, {}
-        for e in edges:
-            f = mapf(e["from"])
-            if f not in walked or e.get("kind") == "skipped" or e["to"] in ("SKIPPED", "FAILED"):
-                continue
-            k = (f, e["action"])
-            count[k] = count.get(k, 0) + 1
-            out[k + (count[k],)] = e
-        return out
-    base = key_all(seed.get("edges", []), lambda f: replaced.get(f, f))
-    cur = key_all(new.edges, lambda f: f)
-    res = {"added": [], "removed": [], "retargeted": []}
-    for k, e in cur.items():
-        b = base.get(k)
-        if b is None:
-            res["added"].append({"from": k[0], "action": k[1], "to": e["to"]})
-            continue
-        bto = replaced.get(b["to"], b["to"])
-        if bto != e["to"]:
-            res["retargeted"].append({"from": k[0], "action": k[1], "to": e["to"], "base_to": b["to"]})
+    """Transitions out of screens walked again, new graph against the seed: added, removed, retargeted
+    (appmap.route_changes, which the page uses for two full walks)."""
+    screens, seeds = [s if "id" in s else {**s, "id": i} for i, s in new.screens.items()], seed.get("screens", [])
+    seed_ids = {s["id"] for s in seeds}
+    walked = [s for s in screens if s.get("origin") == "walked"]
+    # A screen another one replaces may still be reached: its transitions in the seed are then both screens' to compare.
+    pairs = [(s["id"], s["id"]) for s in walked if s["id"] in seed_ids] + \
+            [(s["id"], s["replaces"]) for s in walked if s.get("replaces") and s["id"] not in seed_ids]
+    explored = getattr(new, "explored", None)
+    late = [s["id"] for s in walked if explored is not None and s["id"] not in explored]
+    res = appmap.route_changes({"screens": screens, "edges": new.edges}, {"screens": seeds, "edges": seed.get("edges", [])}, pairs,
+                               appmap.unread(walked, late, None),
+                               appmap.unread(seeds, seed.get("unexplored"), seed.get("partly_explored")))
     if getattr(new, "diff_controls", "all") == "none":
+        res["removed"] = []
         res["note"] = "--diff-controls none: controls were not all read, so removed transitions are not listed"
-        return res
-    for k, b in base.items():
-        if k not in cur:
-            res["removed"].append({"from": k[0], "action": k[1], "base_to": b["to"]})
     return res
 
 
@@ -4101,162 +4475,15 @@ def diff_images(inst, a_path, b_path, name, outdir, delta, pixels, root):
 
 # --------------------------------------------------------------------------------------------------- report
 
-def data_uri(path):
-    with open(path, "rb") as f:
-        return "data:image/png;base64," + base64.b64encode(f.read()).decode()
-
-
-def html_report(out, doc):
-    """One HTML file: the map (click a screen), a card per screen with its captures, findings, differences."""
-    # The first combination's capture of each screen (the map's thumbnail) and difference images are always inlined; the
-    # rest of the matrix is inlined while the page stays under 12 MB, else linked (keep the folder with the report).
-    total = sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(out) for f in fs
-                if f.endswith(".png") and ("screens" in r or "diff" in r))
-    embed = total <= 12 * 1024 * 1024
-    first = set(doc["combos"][:1])
-    images = {}
-
-    def img(rel, always=False):
-        if not rel:
-            return ""
-        if embed or always:
-            p = os.path.join(out, rel)
-            if rel not in images and os.path.exists(p):
-                images[rel] = data_uri(p)
-            return images.get(rel, "")
-        return html.escape(rel)
-
-    shots = {}
-    inline_first = embed or len(doc.get("screens", [])) <= 40
-    for key in ("screens", "base_screens"):
-        for s in doc.get(key, []):
-            shots.setdefault(key, {})[s["id"]] = {c: img(p, inline_first and c in first) for c, p in s["captures"].items()}
-    diffs = {k: {c: {**d, "map": img(d.get("map"), True)} for c, d in v.items()} for k, v in doc.get("diffs", {}).items()}
-    sweep_images = {}
-    for f in doc["findings"]:
-        for k in ("before", "after", "diff"):
-            if f.get(k):
-                sweep_images[f[k]] = img(f[k], True)
-    data = {"screens": [{k: v for k, v in s.items() if k not in ("captures", "deps")} for s in doc["screens"]],
-            "edges": doc["edges"], "findings": doc["findings"], "shots": shots.get("screens", {}),
-            "baseShots": shots.get("base_screens", {}), "compare": doc.get("compare"), "diffs": diffs,
-            "incomplete": doc.get("incomplete", []), "sweep": doc.get("sweep"), "sweepImages": sweep_images, "seconds": doc.get("seconds"), "combos": doc["combos"],
-            "baseScreens": [{k: v for k, v in s.items() if k not in ("captures", "deps")} for s in doc.get("base_screens", [])]}
-    page = PAGE.replace("__TITLE__", html.escape(doc["apk"])).replace("__DATA__", json.dumps(data).replace("</", "<\\/"))
-    with open(os.path.join(out, "report.html"), "w") as f:
-        f.write(page)
-
-
-PAGE = r"""<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-<title>Screen map</title>
-<style>
-:root{--bg:#fff;--fg:#1d1d1f;--muted:#6e6e73;--line:#d2d2d7;--card:#f5f5f7;--bad:#d70015;--warn:#b25000;--ok:#248a3d;--acc:#0071e3}
-@media (prefers-color-scheme:dark){:root{--bg:#1c1c1e;--fg:#f2f2f7;--muted:#98989d;--line:#48484a;--card:#2c2c2e;--bad:#ff6961;--warn:#ffb340;--ok:#30d158;--acc:#0a84ff}}
-body{background:var(--bg);color:var(--fg);font:14px/1.4 -apple-system,system-ui,sans-serif;margin:0;padding:16px}
-h1{font-size:20px;margin:0 0 4px}h2{font-size:16px;margin:24px 0 8px}.sum{color:var(--muted);margin:0 0 12px}
-#map{overflow:auto;border:1px solid var(--line);border-radius:8px;background:var(--card)}
-svg text{fill:var(--fg);font-size:11px}svg .node{cursor:pointer}svg .node rect{fill:var(--bg);stroke:var(--line);stroke-width:1.5}
-svg .node:hover rect,svg .node.sel rect{stroke:var(--acc);stroke-width:2.5}svg .node.crash rect{stroke:var(--bad)}
-svg .node.new rect{stroke:var(--ok);stroke-width:2.5}svg .node.changed rect{stroke:var(--warn);stroke-width:2.5}
-svg path.edge{fill:none;stroke:var(--line);stroke-width:1.3;opacity:.6}svg path.edge.hot{stroke:var(--acc);stroke-width:2.2}
-svg .elabel{font-size:10px;fill:var(--muted)}svg .special rect{fill:var(--card);stroke-dasharray:4 3}
-.card{border:1px solid var(--line);border-radius:8px;padding:12px;margin:12px 0;background:var(--bg)}
-.card.sel{outline:2px solid var(--acc)}.card h3{margin:0 0 4px;font-size:15px}code,pre{font:12px ui-monospace,Menlo,monospace}
-pre{background:var(--card);padding:6px 8px;border-radius:6px;overflow:auto;margin:4px 0}small,.muted{color:var(--muted)}
-.shots{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px}.shots figure{margin:0}
-.shots img{max-width:150px;max-height:300px;border:1px solid var(--line);display:block}.shots figcaption{font-size:11px;color:var(--muted);max-width:150px}
-.badge{font-size:12px;padding:1px 6px;border-radius:4px;border:1px solid currentColor}.bad{color:var(--bad)}.warn{color:var(--warn)}.ok{color:var(--ok)}
-a{color:var(--acc);cursor:pointer}table{border-collapse:collapse}td,th{padding:2px 10px 2px 0;text-align:left;vertical-align:top}
-</style>
-<h1>Screen map: __TITLE__</h1>
-<p class=sum id=sum></p>
-<div id=map></div>
-<div id=findings></div>
-<div id=compare></div>
-<div id=cards></div>
-<script>
-const D=__DATA__;
-const E=(t,a,...k)=>{const e=document.createElement(t);for(const[x,v]of Object.entries(a||{}))e.setAttribute(x,v);for(const c of k)e.append(c);return e};
-const S=Object.fromEntries(D.screens.map(s=>[s.id,s]));
-const status=Object.fromEntries((D.compare||[]).filter(p=>p.id).map(p=>[p.id,p.status]));
-document.getElementById('sum').textContent=D.screens.length+' screens, '+D.edges.length+' transitions, '+D.findings.filter(f=>f.kind==='crash').length+' crash(es), '+D.combos.length+' capture combination(s) per screen'+(D.seconds?'; walk '+D.seconds.explore+' s, captures '+D.seconds.capture+' s':'')+(D.incomplete.length?'. Incomplete: '+D.incomplete.join('; '):'')+'.';
-// Layout: a column per depth, screens in discovery order; EXIT/CRASH/SKIPPED targets are not drawn as nodes.
-const cols={};D.screens.forEach(s=>(cols[s.depth]=cols[s.depth]||[]).push(s));
-const W=150,H=84,GX=90,GY=26,pos={};
-Object.entries(cols).forEach(([d,l])=>l.forEach((s,i)=>pos[s.id]={x:20+d*(W+GX),y:20+i*(H+GY)}));
-const maxCol=Math.max(...Object.keys(cols).map(Number),0),maxRows=Math.max(...Object.values(cols).map(l=>l.length),1);
-const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
-svg.setAttribute('width',40+(maxCol+1)*(W+GX));svg.setAttribute('height',40+maxRows*(H+GY));
-const NS='http://www.w3.org/2000/svg';const N=(t,a,...k)=>{const e=document.createElementNS(NS,t);for(const[x,v]of Object.entries(a||{}))e.setAttribute(x,v);for(const c of k)e.append(c);return e};
-const edgeEls=[];
-const seenPair={};
-D.edges.forEach(e=>{if(!pos[e.from]||!pos[e.to])return;const k=e.from+'>'+e.to;if(seenPair[k]){seenPair[k].t.textContent+=', '+e.action;return}
- const a=pos[e.from],b=pos[e.to];let d;
- if(e.from===e.to){d=`M${a.x+W},${a.y+20} c40,-30 40,50 0,40`}
- else{const x1=a.x+W,y1=a.y+H/2,x2=b.x,y2=b.y+H/2;d=b.x>a.x?`M${x1},${y1} C${x1+GX/2},${y1} ${x2-GX/2},${y2} ${x2},${y2}`:`M${a.x+W/2},${a.y+H} C${a.x+W/2},${a.y+H+60} ${b.x+W/2},${b.y-60} ${b.x+W/2},${b.y}`}
- const p=N('path',{d,class:'edge'});const t=N('title');t.textContent=e.action;p.append(t);seenPair[k]={t};svg.append(p);edgeEls.push([e,p])});
-function select(id){document.querySelectorAll('.sel').forEach(x=>x.classList.remove('sel'));document.querySelectorAll('[data-id="'+id+'"]').forEach(x=>x.classList.add('sel'));
- edgeEls.forEach(([e,p])=>p.classList.toggle('hot',e.from===id||e.to===id));const c=document.getElementById('card-'+id);if(c)c.scrollIntoView({behavior:'smooth',block:'start'})}
-const shotOf=id=>{const s=D.shots[id]||{};return s[D.combos[0]]||Object.values(s)[0]||''};
-D.screens.forEach(s=>{const p=pos[s.id];const cls=['node'];if(status[s.id]&&status[s.id]!=='same')cls.push(status[s.id]);
- const g=N('g',{class:cls.join(' '),'data-id':s.id,transform:`translate(${p.x},${p.y})`});g.addEventListener('click',()=>select(s.id));
- g.append(N('rect',{width:W,height:H,rx:8}));const im=shotOf(s.id);if(im)g.append(N('image',{href:im,x:6,y:6,width:40,height:72,preserveAspectRatio:'xMidYMid meet'}));
- const t1=N('text',{x:52,y:22});t1.textContent=s.activity.split('.').pop();const t2=N('text',{x:52,y:38});t2.textContent=(s.title||'').slice(0,18);
- const t3=N('text',{x:52,y:54});t3.textContent=s.id.split('-').pop()+' · '+s.nodes+' nodes';g.append(t1,t2,t3);svg.append(g)});
-document.getElementById('map').append(svg);
-// Findings
-const fd=document.getElementById('findings');
-const walkF=D.findings.filter(f=>f.kind!=='note'&&f.kind!=='sweep'),sweepF=D.findings.filter(f=>f.kind==='sweep');
-if(walkF.length){fd.append(E('h2',{},'Walk findings'));
- walkF.forEach(f=>{const d=E('div',{class:'card'},E('span',{class:'badge '+(f.kind==='crash'?'bad':'warn')},f.kind),' ',(f.build||''),E('pre',{},f.detail||''),
- E('small',{},'path: '),E('code',{},JSON.stringify(f.path)));fd.append(d)})}
-if(D.sweep){fd.append(E('h2',{},'Resilience sweep'));
- fd.append(E('p',{class:'muted'},D.sweep.plan.join(', ')+': '+D.sweep.checked+' cases in '+D.sweep.seconds+' s, '+sweepF.filter(f=>!f.allowed).length+' finding(s), '+sweepF.filter(f=>f.allowed).length+' allowed'+(D.sweep.stale.length?'. Allow-list entries matching nothing: '+D.sweep.stale.join('; '):'')+'.'));
- sweepF.forEach(f=>{const c=E('div',{class:'card'},E('span',{class:'badge '+(f.allowed?'warn':'bad')},f.allowed?'allowed':f.rule),' ',E('b',{},f.perturbation),' · ',f.rule+' · ',
-   (S[f.screen]?E('a',{onclick:'select("'+f.screen+'")'},f.screen):f.screen),E('div',{},f.detail),
-   E('small',{},'reproduce with drive.py: '),E('pre',{},f.repro.concat(f.repro_cmds||[]).join('\n')));
-  const row=E('div',{class:'shots'});[['before',f.before],['after',f.after],['difference',f.diff]].forEach(([k,v])=>{if(v){const im=D.sweepImages[v];if(im)row.append(E('figure',{},E('img',{src:im}),E('figcaption',{},k)))}});
-  c.append(row);fd.append(c)})}
-// Comparison
-const cp=document.getElementById('compare');
-if(D.compare){cp.append(E('h2',{},'Against the base build'));
- const changed=D.compare.filter(p=>p.status!=='same'&&p.status!=='unstable'),same=D.compare.filter(p=>p.status==='same'),unst=D.compare.filter(p=>p.status==='unstable');
- cp.append(E('p',{class:'muted'},changed.length+' changed/new/gone, '+same.length+' unchanged'+(unst.length?', '+unst.length+' unstable (not compared)':'')));
- const mkTable=list=>{const t=E('table',{});list.forEach(p=>{const cl=p.status==='same'?'ok':p.status==='changed'?'warn':p.status==='unstable'?'muted':'bad';
-  t.append(E('tr',{},E('td',{},E('span',{class:'badge '+cl},p.status)),E('td',{},p.id&&S[p.id]?E('a',{onclick:'select("'+p.id+'")'},p.id):(p.id||p.base)),E('td',{class:'muted'},p.why||'')))});return t};
- if(changed.length)cp.append(mkTable(changed));
- if(unst.length){cp.append(E('p',{class:'muted'},'Unstable: content that changed between two reads, or requests that failed while it was reached, in the seed or in this walk. Not compared:'));cp.append(mkTable(unst))}
- if(same.length<=10){if(same.length)cp.append(mkTable(same))}
- else{const det=E('details',{},E('summary',{class:'muted'},same.length+' unchanged screen(s)'),mkTable(same));cp.append(det)}
- changed.concat(unst).filter(p=>p.id&&(D.diffs[p.id]||p.ui_diff)).forEach(p=>{
-  cp.append(E('h3',{},S[p.id]?E('a',{onclick:'select("'+p.id+'")'},p.id):p.id,' ',E('span',{class:'badge '+(p.status==='new'?'ok':p.status==='unstable'?'muted':'warn')},p.status+(p.was?' (otherwise '+p.was+')':''))));
-  if(p.ui_diff){const lines=[];
-   if(p.ui_diff.title)lines.push('title: '+JSON.stringify(p.ui_diff.title.from)+' -> '+JSON.stringify(p.ui_diff.title.to));
-   [['texts','text'],['controls','control']].forEach(([k,lbl])=>{const u=p.ui_diff[k]||{};
-    (u.replaced||[]).forEach(([a,b])=>lines.push(lbl+': '+JSON.stringify(a)+' -> '+JSON.stringify(b)));
-    (u.added||[]).forEach(a=>lines.push('+'+lbl+': '+JSON.stringify(a)));
-    (u.removed||[]).forEach(a=>lines.push('-'+lbl+': '+JSON.stringify(a)))});
-   if(lines.length)cp.append(E('pre',{},lines.join('\n')))}
-  if(D.diffs[p.id]){const d=D.diffs[p.id];const row=E('div',{class:'shots'});
-   Object.entries(d).forEach(([c,x])=>{if(x.map||x.differs){const b=(D.baseShots[p.base]||{})[c],n=(D.shots[p.id]||{})[c];
-    if(b)row.append(E('figure',{},E('img',{src:b}),E('figcaption',{},'base, '+c)));if(n)row.append(E('figure',{},E('img',{src:n}),E('figcaption',{},'new, '+c)));
-    row.append(E('figure',{},x.map?E('img',{src:x.map}):'',E('figcaption',{},'difference: '+(x.error||x.pixels+' px differ'))))}});
-   if(row.childNodes.length)cp.append(row)}});
- D.compare.filter(p=>p.status==='gone').forEach(p=>cp.append(E('p',{class:'muted'},'Gone: '+p.base)))}
-// Cards
-const cd=document.getElementById('cards');cd.append(E('h2',{},'Screens'));
-D.screens.forEach(s=>{const c=E('div',{class:'card',id:'card-'+s.id,'data-id':s.id});
- const st=status[s.id];
- c.append(E('h3',{},s.id,' ',st&&st!=='same'?E('span',{class:'badge '+(st==='new'?'ok':'warn')},st):''),
-  E('div',{class:'muted'},s.activity+' · depth '+s.depth+' · '+s.nodes+' nodes'+(s.settled===false?' · never settled (animates)':'')+(s.flaky?' · FLAKY: '+s.flaky:'')+(s.unstable?' · UNSTABLE: '+s.unstable:'')));
- const steps=[(s.path.start?'restart '+s.path.start:'restart')].concat(s.path.steps);
- c.append(E('small',{},'replay with drive.py: '),E('pre',{},steps.join('\n')));
- const out=D.edges.filter(e=>e.from===s.id);
- if(out.length){const t=E('table',{});out.forEach(e=>{const a=E('a',{},e.to||'(not followed)');if(S[e.to])a.onclick=()=>select(e.to);
-   t.append(E('tr',{},E('td',{},e.action),E('td',{},e.kind==='skipped'?E('span',{class:'warn'},'skipped'):a),E('td',{class:'muted'},e.note||'')))});c.append(t)}
- const row=E('div',{class:'shots'});Object.entries(D.shots[s.id]||{}).forEach(([k,v])=>row.append(E('figure',{},E('img',{src:v,loading:'lazy'}),E('figcaption',{},k))));c.append(row);cd.append(c)});
-</script>
-"""
+def write_report(out, doc):
+    """OUT/report.html: the app map, one page (scripts/appmap.py, docs/app-map.md). A page that cannot be made does not
+    fail the walk: crawl.json is written before it, and `apksim map OUT` makes the page from that."""
+    try:
+        appmap.write_report(out, doc)
+        return True
+    except Exception as e:  # noqa: BLE001
+        log(f"report.html not written ({type(e).__name__}: {e}); `apksim map {out}` tries again")
+        return False
 
 
 # ------------------------------------------------------------------------------------------------------ main
@@ -4504,6 +4731,22 @@ def kill_instances(walks):
                     pass
 
 
+def write_finished(out, doc):
+    """crawl.json of a walk that ran to its end, written whole. A stop from here on ends the process (143) and must not
+    write the walk again as one cut short (on_stop): only the page, which takes a while for a large app, is left out."""
+    stopped = []
+    for s in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(s, lambda *_: stopped.append(1))
+    path = os.path.join(out, "crawl.json")
+    with open(path + ".part", "w") as f:
+        json.dump(doc, f, indent=1)
+    os.replace(path + ".part", path)
+    for s in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(s, lambda *_: sys.exit(143))
+    if stopped:
+        sys.exit(143)
+
+
 END_ONCE = threading.Lock()
 
 
@@ -4569,10 +4812,7 @@ def end_walk(why, code):
             with open(os.path.join(STOP["out"], "crawl.json.part"), "w") as f:
                 json.dump(doc, f, indent=1)
             os.replace(os.path.join(STOP["out"], "crawl.json.part"), os.path.join(STOP["out"], "crawl.json"))
-            try:
-                html_report(STOP["out"], doc)
-            except Exception:  # noqa: BLE001
-                pass
+            write_report(STOP["out"], doc)
             log(f"stopped: {len(doc['screens'])} screens, {len(doc['unexplored'])} not explored, written to "
                 f"{os.path.join(STOP['out'], 'crawl.json')}")
     finally:
@@ -4702,7 +4942,7 @@ def main():
                     continue
                 d = {}
                 ns, bs = new.screens[p["id"]], base.screens[p["base"]]
-                ud = ui_diff(bs, ns)
+                ud = ui_diff(bs, ns, controls=p["base"] in base.explored and p["id"] in new.explored)
                 if ud:
                     p["ui_diff"] = ud
                 unstable = set(ns.get("unsettled", [])) | set(bs.get("unsettled", []))
@@ -4736,6 +4976,7 @@ def main():
             doc["diffs"] = diffs
             doc["base_screens"] = base.doc()["screens"]
             doc["base_edges"] = base.edges
+            doc["base_unexplored"] = base.unexplored()
             doc["findings"] += [f for f in base.findings if f["kind"] != "note"]
             doc["incomplete"] += [f"base: {x}" for x in base.incomplete]
         doc["seconds"]["total"] = round(time.time() - t0, 1)
@@ -4753,10 +4994,9 @@ def main():
                 f"answered from the recording and the server refused what followed (first: {first.get('status')} "
                 f"{first.get('method')} {first.get('url')}: {first.get('reason')}). Screens walked then may show a "
                 "signed-out or error state; see crawl.json network.not_kept_requests")
-    html_report(out, doc)
-    with open(os.path.join(out, "crawl.json"), "w") as f:
-        json.dump(doc, f, indent=1)
-    log(f"report: {os.path.join(out, 'report.html')}")
+    write_finished(out, doc)
+    if write_report(out, doc):
+        log(f"report: {os.path.join(out, 'report.html')}")
     if args.sweep:
         junit(args.junit or os.path.join(out, "junit.xml"), sweep)
     crashes = [f for f in doc["findings"] if f["kind"] in ("crash", "compare") or (f["kind"] == "sweep" and not f["allowed"])]
