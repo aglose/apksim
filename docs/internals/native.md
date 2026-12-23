@@ -593,7 +593,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `getDlError` returns and clears the thread-local error, and Java-side loader errors are kept in the shadow field.
   Surface and input-queue natives are no-ops: the activity is never handed an `ANativeWindow` or `AInputQueue`
   (once per run `loadNativeCode` names that missing window through `KnownGaps.note`); native EGL/GLES and
-  `ANativeWindow_*` exist for an APK's own code on Apple Silicon (nativegl.c), while
+  `ANativeWindow_*` exist for an APK's own code on Apple Silicon and in the Linux image (nativegl.c), while
   `AConfiguration_*`, the `ANativeActivity_*` helpers and Vulkan remain missing, so a winit/Vulkan NativeActivity
   still draws nothing. Fixture `testapks/nativeactivity-fixture` and `scripts/nativeactivity-check.py` check load, create,
   the main lifecycle, focus, content-rect, configuration, low-memory, saved state across a recreate, and the
