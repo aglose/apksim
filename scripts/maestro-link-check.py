@@ -224,6 +224,7 @@ async def run(tmp):
         for request, before, again, how in (
                 (None, (), False, "launchApp without stopping the app, first in the flow, uses the run's own process"),
                 (arguments, ("viewHierarchy",), True, "with arguments, which that one did not get, a new one with no activity"),
+                (arguments, ("addMedia",), True, "also once the flow put a file on the device"),
                 (arguments, ("tap",), False, "but not once the flow did something in it"),
                 (arguments, ("launchApp",), False, "or launched it")):
             await device.start(activity=True)

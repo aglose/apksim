@@ -747,7 +747,8 @@ final class AdbShell {
         return reply(control("back"), false);
       }
       case "HOME" -> {
-        return reply(control("home"), false);
+        String r = control("home");
+        return reply(r.equals("no activity") ? "ok" : r, false);  // the home screen shows already
       }
       case "SLEEP" -> {
         return reply(quiet(control("lock")), false);
@@ -1073,12 +1074,15 @@ final class AdbShell {
       return target;
     }
     in.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    // As Host.deliverToRunning, which starts it: a singleTop activity that is on top gets the intent.
+    boolean delivered = cls.equals(top) && (ri.activityInfo.launchMode == android.content.pm.ActivityInfo.LAUNCH_SINGLE_TOP
+        || (in.getFlags() & Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0);
     boolean front = onMain(() -> {
       app().startActivity(in);
-      return !cls.equals(top) && !TestActivities.testRun() && AppTasks.bringsToFront(in, cls, ri.activityInfo.launchMode);
+      return !delivered && !TestActivities.testRun() && AppTasks.bringsToFront(in, cls, ri.activityInfo.launchMode);
     });
     if (!front) return target;
-    // The app's first activity is under others, which stay where they are (Host.deliverToRunning).
+    // The task stays as it is, and the intent's extras are lost.
     print("Warning: Activity not started, its current task has been brought to the front\n");
     return ri.activityInfo.packageName + "/" + top;
   }

@@ -43,8 +43,8 @@ async def adb(*args):
     return output.decode().strip()
 
 
-# The driver's calls that leave the app as it is.
-READS = ("deviceInfo", "viewHierarchy", "isWindowUpdating", "screenshot")
+# The driver's calls that leave the app as it is (addMedia's file is on /sdcard, which a new process keeps).
+READS = ("deviceInfo", "viewHierarchy", "isWindowUpdating", "screenshot", "addMedia")
 
 
 def launch_request(package):

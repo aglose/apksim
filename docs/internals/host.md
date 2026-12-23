@@ -78,9 +78,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   The intent the task was started with, sent again with NEW_TASK, makes no activity and calls no onNewIntent: the task
   comes to the front as it is, also when that first activity has finished (`AppTasks.bringsToFront`, kept as
   `AppTasks.base`; AOSP 16's `ActivityStarter.complyActivityFlags` and `Task.isSameIntentFilter`, which compare action, data, type and
-  categories, not extras). `getLaunchIntentForPackage`, `monkey` and Maestro's `launchApp` send it; it was stacked as one more
+  categories, not extras). A task keeps that intent for its life: AOSP's `Task.setIntent` leaves the one it has (unless
+  the activity has `relinquishTaskIdentity`, not simulated), so neither a link delivered to the first activity nor a sign-in screen's clear-task start of
+  the home screen changes what the launcher's intent does. The same goes for a link that started the task (`restart URL`): `open` or
+  `am start` with it again leaves the task as it is, and only `am start` with more than the link prints the warning. `getLaunchIntentForPackage`, `monkey` and Maestro's `launchApp` send it; it was stacked as one more
   launcher activity. Another intent for the same activity still makes a new one (`adb-check.py`, `activity_flags`). It also comes back from `home`, where a device refuses
-  an app's own start from the background. Not done: in a test run (`--instrument --start-activities`) such a start still makes an activity.
+  an app's own start from the background. Not done: in a test run (`--instrument --start-activities`) such a start still makes an activity; `FLAG_ACTIVITY_RESET_TASK_IF_NEEDED`
+  (a launcher's icon, a device's `monkey`), with which a device only brings the task to the front also when another activity started it.
   A start that a running activity takes itself is delivered to its onNewIntent, not stacked (`Host.deliverToRunning`,
   issue 336: singleTask/singleInstance, singleTop on top, CLEAR_TOP with SINGLE_TOP or a non-standard mode; those
   above it finish; not a start for a result, which stacks as before. Starts that finish activities, which stayed

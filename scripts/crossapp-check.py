@@ -39,7 +39,7 @@ Checked:
   exported through the grant (and is refused another URI of it, which was not granted) and answers with a broadcast the test app's RECEIVER_EXPORTED receiver gets;
 - an app started with no activity (`--no-activity`, as a device starts a process for a bind, and what an app of
   services alone runs as): the peer started so has no activity, stays past the moment an app whose last activity
-  finished is given, and the test app binds its service.
+  finished is given, answers Home and Back over adb as done, and the test app binds its service.
 
 Usage: crossapp-check.py LAUNCHER APP_APK PEER_APK   (in the Linux image: apksim app.apk peer.apk)
 Exit 0 when it passes, 1 otherwise.
@@ -48,6 +48,7 @@ import os
 import queue
 import re
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -118,6 +119,31 @@ class Instance:
             self.proc.wait(10)
         except subprocess.TimeoutExpired:
             self.proc.kill()
+
+
+def adb_shell(port, line):
+    """(output, exit status) of a shell line on an instance's adb device: `adb shell` says no status here."""
+    with socket.create_connection(("127.0.0.1", port), timeout=30) as s, s.makefile("rb") as f:
+        def send(tag, a, b, data):
+            s.sendall(struct.pack("<4s5I", tag, a, b, len(data), sum(data), int.from_bytes(tag, "little") ^ 0xffffffff) + data)
+        send(b"CNXN", 0x01000001, 1 << 18, b"host::\0")
+        send(b"OPEN", 1, 0, f"shell,v2,raw:{line}\0".encode())
+        got, tag = b"", b""
+        while tag != b"CLSE":
+            tag, theirs, _, size, _, _ = struct.unpack("<4s5I", f.read(24))
+            data = f.read(size)
+            if tag == b"WRTE":
+                got += data
+                send(b"OKAY", 1, theirs, b"")
+    out, status = b"", None
+    while got:  # shell v2: a kind (3 is the exit status), a length, the bytes
+        kind, size = struct.unpack("<BI", got[:5])
+        if kind == 3:
+            status = got[5]
+        else:
+            out += got[5:5 + size]
+        got = got[5 + size:]
+    return out.decode(errors="replace").strip(), status
 
 
 def main():
@@ -582,7 +608,7 @@ def main():
                 l for l in re.findall(r"(?:service|peer died): [^|\n\"]*", app.ctl("nodes"))))
 
         # 7. An app started with no activity: the process alone, kept, and its service bound.
-        peer = Instance(launcher, peer.apk, "peer", ("--no-activity",))
+        peer = Instance(launcher, peer.apk, "peer", ("--no-activity", "--adb", "auto"))
         end = time.time() + 300
         while peer.port is None and peer.proc.poll() is None and time.time() < end:
             time.sleep(0.1)
@@ -605,6 +631,11 @@ def main():
             time.sleep(0.05)
         if any("secret" in line for line in list(peer.log)):
             raise RuntimeError("text typed with no activity is in the log")
+        # Home and Back on what is the home screen already: nothing to do, and no failure.
+        device = next(int(m[1]) for m in (re.search(r"adb device on localhost:(\d+)", line) for line in list(peer.log)) if m)
+        for key in ("3", "HOME", "4"):
+            if (said := adb_shell(device, f"input keyevent {key}")) != ("", 0):
+                raise RuntimeError(f"input keyevent {key} with no activity: {said}")
         app.ctl("open apksim://crossapp")
         app.ctl("settle")
         bind()

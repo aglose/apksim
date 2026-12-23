@@ -134,12 +134,15 @@ dialog do not carry over.
   link, and `back` leaves the app. A link that no activity of the app takes fails the flow and leaves the app stopped.
 - After `stopApp` the screen is empty, as if the launcher had no icons: `pressKey: Home`, `back` and
   `assertNotVisible` work there, and tapping the app's icon does not. The same holds once the app's last activity has
-  finished. After a crash, or when the app ends its own process (`System.exit`, a restart), these steps fail until the
-  next `launchApp` or `openLink`.
+  finished, but a process that `launchApp` or `openLink` started stays until the next stop, as on a device. After a
+  crash, or when the app ends its own process (`System.exit`, a restart), these steps fail until the next `launchApp` or
+  `openLink`.
 - `clearState` or `launchApp` with `clearState: true` also clears the package's private data and its external
   data and media folders. Shared files and device settings survive within the run.
 - The runner supports one app. It starts the app once to set up the driver. A restart also starts a new copy of
-  the driver, which can take several seconds. Cross-app flows and parallel shards are outside this mode.
+  the driver, which can take several seconds. `setLocation` does not work. Run one `apksim maestro` at a time: Maestro
+  uses a fixed port. If Maestro says that the device "is not connected", look for an `offline` entry in `adb devices`
+  and `adb disconnect` it. Cross-app flows and parallel shards are outside this mode.
 
 For a running instance with `--adb 5600`, use `adb connect localhost:5600` and
 `maestro --device localhost:5600 test flow.yaml`. This simpler mode supports taps and visibility assertions.

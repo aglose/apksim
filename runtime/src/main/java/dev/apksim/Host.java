@@ -1987,7 +1987,6 @@ public class Host {
       }
       // As ActivityThread: a resumed one is paused around onNewIntent; a stopped one gets it before onRestart.
       if (running.get().isResumed()) running.pause();
-      if (stack.peekLast() == running) AppTasks.base(delivered, className);
       running.newIntent(delivered);
       arrange(new ArrayList<>(stack), controls.hidden());
       return null;
@@ -2067,7 +2066,6 @@ public class Host {
       if (!forResult && token == 0 && deliverToRunning(c.getClassName(), next)) continue;
       List<ActivityController<? extends Activity>> cleared = clearsTask(next) ? new ArrayList<>(stack) : List.of();
       start(c.getClassName(), next);
-      if (clearsTask(next)) AppTasks.base(next, AppInfo.activityClass(c.getClassName()));
       // The task's earlier activities finish (issue 892), and a no-history one (a splash, a sign-in screen) once an
       // opaque start covers it, as a device finishes it on stop: the loops below stop and destroy them.
       Activity top = stack.peek().get();

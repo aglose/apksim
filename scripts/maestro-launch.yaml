@@ -56,6 +56,13 @@ appId: dev.apksim.composeapp
 - assertVisible: "injected.*"
 - back
 - assertNotVisible: "injected.*"
+# The last activity has finished: Home does nothing, and launchApp makes a new one in the process that is still there.
+- pressKey: Home
+- launchApp:
+    stopApp: false
+- assertVisible: "Trips"
+- back
+- assertNotVisible: "Trips"
 # The same activity by a link and by the launcher are two.
 - stopApp
 - openLink: "apksim://composeapp/trips"

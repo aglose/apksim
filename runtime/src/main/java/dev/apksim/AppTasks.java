@@ -72,8 +72,11 @@ final class AppTasks {
   private static Integer starting;
 
   /**
-   * The intent the task was started with and its activity's class (an alias's target), as Task.intent and realActivity:
-   * they stay when that activity has finished. Guarded by AppTasks.class.
+   * The intent the task was started with and its activity's class (an alias's target), as Task.intent and realActivity.
+   * They stay for the task's life: when that activity has finished, when another intent was delivered to it, and when a
+   * clear-task start replaced it (a sign-in screen's start of the home screen). ActivityStarter calls Task.setIntent in
+   * the last two cases, but that keeps the intent a task has (AOSP 13 and 16), unless its activity has
+   * relinquishTaskIdentity, which is not simulated. Guarded by AppTasks.class.
    */
   private static Intent base;
   private static String baseClass;
@@ -110,7 +113,10 @@ final class AppTasks {
       if (BY_RECORD.containsKey(record)) return;  // recreated: the same record, the same task
       alive |= starting != null && starting == current;
       if (started && !alive) current++;
-      if (!started || !alive) base(a.getIntent(), a.getClass().getName());
+      if (!started || !alive) {
+        base = a.getIntent() == null ? null : new Intent(a.getIntent());
+        baseClass = a.getClass().getName();
+      }
       started = true;
       BY_RECORD.put(record, current);
     }
@@ -133,12 +139,6 @@ final class AppTasks {
     synchronized (AppTasks.class) {
       if (task == null) REQUESTED.remove(intent); else REQUESTED.put(intent, task);
     }
-  }
-
-  /** The task's base intent from now on: a new task's first, a clear-task start's, or one its root activity was given. */
-  static synchronized void base(Intent intent, String className) {
-    base = intent == null ? null : new Intent(intent);
-    baseClass = className;
   }
 
   /**

@@ -485,15 +485,22 @@ def activity_flags(serial):
     expect(["MainActivity=resumed", "SecondActivity=stopped", "MainActivity=stopped"], "another intent for the first activity")
     # With the first activity on top, extras do not make another one either.
     start("MainActivity", *main, "--activity-new-task", "--activity-clear-task")
-    start("MainActivity", *main, "--es", "tab", "trips")
+    out = start("MainActivity", *main, "--es", "tab", "trips")
     expect(["MainActivity=resumed"], "the launcher's intent with an extra made a second launcher activity")
-    # The first activity has finished (a splash): the task is still the one its intent started.
-    splash = "SecondActivity", *main, "--activity-no-history"
-    start(*splash, "--activity-new-task", "--activity-clear-task")
-    start("MainActivity")
-    expect(["MainActivity=resumed"], "a no-history first activity stayed once another covered it")
-    start(*splash[:-1])
-    expect(["MainActivity=resumed"], "the intent of a task whose first activity has finished made another one")
+    if "its current task has been brought to the front" not in out:
+        fail(f"am start does not say that the activity on top did not get the intent: {out[:300]!r}")
+    out = start("MainActivity", *main, "--es", "tab", "trips", "--activity-single-top")
+    if "its current task has been brought to the front" in out:
+        fail(f"am start says that a single-top activity on top did not get the intent: {out[:300]!r}")
+    # A task keeps the intent it was started with: when its first activity was given another one, and when that activity
+    # is gone (a sign-in screen that started the home screen with a clear-task start).
+    start("MainActivity", *other, "--activity-single-top")
+    start("SecondActivity")
+    start("MainActivity", *main)
+    expect(covered, "the launcher's intent made another activity after a link was delivered to the first one")
+    start("SecondActivity", "--activity-new-task", "--activity-clear-task")
+    start("MainActivity", *main)
+    expect(["SecondActivity=resumed"], "the launcher's intent made another activity after a clear-task start finished the first one")
     # The steps after this one expect MainActivity alone, as the launch left it.
     start("MainActivity", "--activity-new-task", "--activity-clear-task")
     expect(["MainActivity=resumed"], "a clear-task start left the task's earlier activities")
@@ -541,6 +548,8 @@ def deep_links(serial):
                     fail(f"{way} of apksim-qa://{link} did not open it: {out[:300]!r}, stack {stack[:200]!r}")
             elif not re.search("no activity in |unable to resolve", out) or stack != f"{APP}.MainActivity=resumed":
                 fail(f"{way} of apksim-qa://{link}, which no filter takes, was not refused: {out[:300]!r}, stack {stack[:200]!r}")
+            if way == "restart":  # a task that the link started: the same link again would only bring it to the front
+                adb(serial, "shell", "apksim", "restart")
     alone()
     out = adb(serial, "shell", "am", "start", "-n", f"{APP}/.NoSuchActivity", check=False)
     if f"Error: Activity class {{{APP}/{APP}.NoSuchActivity}} does not exist." not in out:
