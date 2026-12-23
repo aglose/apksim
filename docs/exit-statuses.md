@@ -16,6 +16,9 @@ so a script or a CI job can tell a finished run from a crashed one from a hung o
 | 137 | The app killed its own process (`Process.killProcess(myPid())`), as a device does | `Exits` |
 | other | The app's own `System.exit(N)` or `Runtime.halt(N)`, with `N` as the app gave it; a test run's (`--instrument`) status is its result | the line says `the app called System.exit(N) on thread ...`, or `native code ended the process` for a Go library's own exit |
 
+`apksim --train` runs no app of yours and has statuses of its own: 1 when it built no startup cache, 3 when it built the
+one every app uses but not the one of the app it trained on (`APKSIM_APK_AOT=0` leaves that one out).
+
 A status over 128 is also what a shell reports for a process a signal killed (`kill -9`: 137, SIGTERM: 143); apksim
 does not rewrite those.
 

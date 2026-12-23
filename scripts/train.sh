@@ -2,7 +2,8 @@
 # Records which classes a launch touches and builds the JVM ahead-of-time cache from them.
 # The cache holds the framework only, so it works for every APK. Rebuild it after changing the runtime.
 # Usage: train.sh [--headless] [APK]. --headless trains without opening a window (an installed release trains in the
-# background on its first launch, see the launcher).
+# background on its first launch, see the launcher). Exits 1 when the cache was not built, 3 when only the trained
+# APK's own is missing (at the end).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # This install's own cache: a pin set while it trains must not hand its stages to another release (apksim use).
@@ -176,6 +177,10 @@ printf '%s' "$ROOT" > "$STATE/app.aot.root.$$" && mv -f "$STATE/app.aot.root.$$"
 ls -la "$STATE/app.aot"
 # Build the per-APK Leyden AOT cache for the trained APK so its cold launches immediately map startup APK classes
 # from clean shared file pages (dev.apksim.ApkAot); other APKs build theirs in the background after their first launch.
-if [[ -z "$BACKGROUND" && "${APKSIM_APK_AOT:-1}" != 0 && -f "$ORIG_APK" && "$ORIG_APK" == *.apk ]]; then
-  APKSIM_HOME="$STATE" "$ROOT/apksim" --build-apk-aot "$ORIG_APK" || true
+# Without it training ends with 3 (1: nothing was built). Not asked for by launches that use no such cache.
+if [[ -z "$BACKGROUND" && "${APKSIM_APK_AOT:-1}" != 0 && "${APKSIM_FLAT_FRAMEWORK:-1}" != 0 && "$ORIG_APK" == *.apk ]]; then
+  APKSIM_HOME="$STATE" "$ROOT/apksim" --build-apk-aot "$ORIG_APK" || {
+    echo "train.sh: the startup cache is built, but not the one for $ORIG_APK (above); launches work without that one" >&2
+    exit 3
+  }
 fi

@@ -482,7 +482,12 @@ before the hand-off and after the first frame (`jcmd` cannot attach inside the s
   the runtime changes, after a timeout only from the second one on; the 5 built last are kept) by the first eligible cold launch that finds none. Eligible: a cold launch (not a standby, so warm
   launches do not use it), not beam, `--jvm` (but for `-Dapksim.gapsAtExit`, which corpus-run.py adds; a test run: below), `--debug`, `--coverage`, `--ui-inspect`, `-Dapksim.deps`,
   `-Dapksim.classCache=false`, `APKSIM_AOT_RELOCATE=1` or `APKSIM_FLAT_FRAMEWORK=0`, with `app.aot` built for this
-  folder. `APKSIM_APK_AOT=0` turns it off, `APKSIM_APK_AOT_AUTO=0` only the background build. The sandbox denies the
+  folder. Asked for by name it must be there at the end (issue 1176): `--build-apk-aot` without `--background` exits 0
+  only with a current cache (the launcher looks at the stamp, not at `ApkAot`'s status), else 2 for a bad command line
+  or 1, with a line saying why, and waits up to 15 minutes for another build; `train.sh` then exits 3, with the framework
+  cache kept (1: that was not built). `setup.sh` goes on after a 3, the image trains with `APKSIM_APK_AOT=0` (it ships no
+  such cache), and `--background` always exits 0 (background training asks for no such cache). `check-train-status.sh` (quick check).
+  `APKSIM_APK_AOT=0` turns it off, `APKSIM_APK_AOT_AUTO=0` only the background build. The sandbox denies the
   app writes to `cache/cds/`.
 - Per-APK AOT cache, test runs (`ApkAot --test`, `TestAot`, `APKSIM_TEST_AOT`): a process of `--instrument` uses a cache
   of its *pair*, the app's and the test APK's classes (KEY is both APKs' inode, size and mtime). It is used whenever
