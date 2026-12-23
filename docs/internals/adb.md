@@ -96,7 +96,8 @@ or another `am instrument` ends it with its local sockets and their connections,
 a server that listens on TCP keeps its port, a socket or thread that a
 callback on the main looper starts after `onCreate` stays, since it has the app's class loader, and for Maestro's driver `am force-stop` does nothing and prints nothing), `am broadcast`
 is ordered and prints the result code and data, `adb forward tcp:N localabstract:NAME` (or `tcp:PORT`) reaches an
-`android.net.LocalServerSocket` (`LocalSockets`: names on loopback ports, `Os.poll` on the server's descriptor, adb's
+`android.net.LocalServerSocket` (`LocalSockets`: names on loopback ports, `Os.poll` on the server's descriptor, which says
+`POLLNVAL` once another thread closes the server, as a waiting `accept` throws an IOException, adb's
 connections from the shell uid 2000; a connection's own descriptor, `LocalSocket.getFileDescriptor`, is a duplicate of
 the loopback socket's that closes with it, and `Os.poll`, `recvfrom` and `sendto` on it are the host's calls with
 Android's flags and errno numbers, `SocketIo`, since a server that bounds each read by a deadline reads that way; it

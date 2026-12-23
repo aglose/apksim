@@ -226,7 +226,10 @@ final class LiveInstrumentation {
         instr.onCreate(args);
       } finally {
         main.setContextClassLoader(kept);
-        if (loader.killed) stop(loader);  // meanwhile: with what onCreate has started since
+        if (loader.killed) {  // meanwhile: with what onCreate has started or set since
+          stop(loader);
+          keepCrashHandling();
+        }
       }
       return null;
     });
@@ -289,7 +292,8 @@ final class LiveInstrumentation {
       o.write(s.getBytes(StandardCharsets.UTF_8));
       o.flush();
     } catch (IOException e) {
-      out = null;  // the adb stream closed; the instrumentation goes on
+      // The adb stream closed; the instrumentation goes on. Or kill interrupted this, and the last lines are still to come.
+      if (!killed) out = null;
     }
   }
 

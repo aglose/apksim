@@ -62,7 +62,6 @@ final class Crashes {
   static final class KillApplication implements Thread.UncaughtExceptionHandler {
     @Override
     public void uncaughtException(Thread t, Throwable e) {
-      if (LiveInstrumentation.killed(t.getContextClassLoader())) return;  // the end of its own process, not of the app's
       boolean own = false;
       try {
         own = t.getName().startsWith(OWN_THREADS);
@@ -77,6 +76,11 @@ final class Crashes {
           // Only that thread ends, as before.
         }
         return;
+      }
+      try {
+        if (LiveInstrumentation.killed(t.getContextClassLoader())) return;  // the end of its own process, not of the app's
+      } catch (Throwable unknown) {
+        // The class may not initialize (out of memory): the app's.
       }
       log(t, e);
       if (keepRunning) {

@@ -103,7 +103,8 @@ def over_descriptor(port):
 
 def socket_pair(port):
     """What else a server may do with a socket whose descriptor it asked for: close a stream of it, send much or be cut
-    off in it, wait with a timeout, close it in another thread, and use it in an interrupted one."""
+    off in it, wait with a timeout, close it in another thread, and use it in an interrupted one; and close a server
+    that waits in accept or poll."""
     wrong = []
     # A Mac's send(2) does not say what went before the peer's reset when that comes during the call. That is by chance, a
     # few times in 100 at first and more often once the server's code is compiled. Linux's does say it: one try is enough.
@@ -113,7 +114,7 @@ def socket_pair(port):
             wrong.append(f"send-part, try {i + 1}: {said}")
             break
     for name in ("stream-close", "send-all", "send-dontwait", "close-while-sending", "read-timeout",
-                 "close-while-reading", "interrupt"):
+                 "close-while-reading", "interrupt", "close-while-accepting", "close-while-polling"):
         said = request(port, f"sockets {name}")
         if said != "ok":
             wrong.append(f"{name}: {said}")
@@ -178,6 +179,17 @@ def server_answers(serial):
     return "socket=" in adb(serial, "shell", "am", "broadcast", "-a", f"{PKG}.GET_INFO")
 
 
+def apps_handler_after(serial, what):
+    """The server logs whose the default uncaught-exception handler is before another one starts, which repairs it."""
+    deadline = time.time() + 5
+    while not (said := re.search(f"default handler after {what}: (.*)", adb(serial, "logcat", "-d"))):
+        if time.time() > deadline:
+            fail(f"the server did not log the default uncaught-exception handler after {what}")
+        time.sleep(0.3)
+    if said.group(1).strip() != "the app's":
+        fail(f"right after {what} the default uncaught-exception handler is not the app's: {said.group(1)}")
+
+
 def crash_handling(serial):
     """The app's threads still end the app when they crash: AndroidX's Instrumentation.finish sets the default handler
     back to one it never saved, null, and a server that force-stop ends may get there too. One with a handler of its own
@@ -196,26 +208,21 @@ def crash_handling(serial):
     if before == "null" or after != before:
         fail(f"the default uncaught-exception handler is {after} after am force-stop, was {before}")
     ask("finish")
-    time.sleep(1)
+    apps_handler_after(serial, "finish")
+    time.sleep(1)  # its socket closes
     start_server(serial)
     after = ask("crash-handler")
     if after != before:
         fail(f"the default uncaught-exception handler is {after} after finish, was {before}")
     start_server(serial, "handler")
     adb(serial, "shell", "am", "force-stop", PKG)
-    deadline = time.time() + 5
-    while not (said := re.search("default handler after the stop: (.*)", adb(serial, "logcat", "-d"))):
-        if time.time() > deadline:
-            fail("the stopped server did not log the default uncaught-exception handler")
-        time.sleep(0.3)
-    if said.group(1).strip() != "the app's":
-        fail(f"right after am force-stop the default uncaught-exception handler is the server's: {said.group(1)}")
+    apps_handler_after(serial, "the stop")
     start_server(serial)
 
 
 def stopped_while_starting(serial):
     """am force-stop during onCreate: what onCreate still starts does not listen, and the app's main thread, which runs
-    it, is not interrupted."""
+    it, is not interrupted. Nor does a crash handler stay that onCreate sets."""
     start_server(serial, "slow-start", 100)
     adb(serial, "shell", "am", "force-stop", PKG)
     time.sleep(3)
@@ -223,6 +230,7 @@ def stopped_while_starting(serial):
         fail("a server that am force-stop ended while it started listens all the same")
     if "the main thread was interrupted" in adb(serial, "logcat", "-d"):
         fail("am force-stop interrupted the app's main thread")
+    apps_handler_after(serial, "a stop during onCreate")
     start_server(serial)
 
 
@@ -235,6 +243,24 @@ def stopped_in_accept(serial):
         time.sleep(1)
         if "instrumentation:" not in adb(serial, "shell", "pm", "list", "instrumentation", check=False):
             fail(f"am force-stop of a server that waits in accept ended the app ({how})")
+
+
+def stopped_in_status(serial):
+    """One that is stopped while it waits for the client to take a status still ends as crashed."""
+    proc = subprocess.Popen([ADB, "-s", serial, "shell", f"am instrument -w -e how status {PKG}/.UiServer"],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    time.sleep(3)  # nobody reads: it waits by now
+    adb(serial, "shell", "am", "force-stop", PKG)
+    time.sleep(1)
+    try:
+        out = proc.communicate(timeout=60)[0]
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        fail("am instrument went on after am force-stop")
+    if out.count("STATUS_CODE: 300") > 400:
+        fail("the client took every status: none was waiting")
+    if not out.endswith("INSTRUMENTATION_RESULT: shortMsg=Process crashed.\nINSTRUMENTATION_CODE: 0\n"):
+        fail(f"am instrument did not say that a server stopped in a status crashed: {out[-200:]!r}")
 
 
 def stopped_in_poll(serial):
@@ -1335,6 +1361,7 @@ def main():
     stopped_while_starting(serial)
     stopped_in_accept(serial)
     stopped_in_poll(serial)
+    stopped_in_status(serial)
     start_server(serial)
 
     info = adb(serial, "shell", "am", "broadcast", "-a", f"{PKG}.GET_INFO")

@@ -77,9 +77,13 @@ public final class LocalSockets {
     /** Whether a connection is waiting, after waiting up to timeoutMs for one (-1: for ever, 0: not at all). */
     synchronized boolean ready(int timeoutMs) throws IOException {
       if (!channel.isOpen()) return false;
-      int n = timeoutMs == 0 ? selector.selectNow() : selector.select(Math.max(0, timeoutMs));
-      selector.selectedKeys().clear();
-      return n > 0;
+      try {
+        int n = timeoutMs == 0 ? selector.selectNow() : selector.select(Math.max(0, timeoutMs));
+        selector.selectedKeys().clear();
+        return n > 0;
+      } catch (java.nio.channels.ClosedSelectorException e) {
+        return false;  // closed meanwhile, the channel first: accept then throws an IOException, and poll says POLLNVAL
+      }
     }
 
     Socket accept() throws IOException {

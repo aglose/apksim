@@ -942,6 +942,11 @@ crash_run crash-library.log --activity .CrashActivity --skip-library loaderfixtu
 echo "Crash over a library that did not load: exit $code, $(grep '^\[apksim\] exit ' "$OUT/crash-library.log" || true)"
 [[ "$code" == 10 ]] && grep -q '^\[apksim\] exit 10: .*); earlier, lib/.*/libloaderfixture.so is skipped (--skip-library)$' "$OUT/crash-library.log" \
   || { echo "the exit line does not say why the library did not load" >&2; tail -40 "$OUT/crash-library.log" >&2; exit 1; }
+# With the heap full while the handler runs: a class it needs may not load, and the process ends all the same. That takes
+# up to 20 s, a collection at each step.
+crash_run crash-memory.log --activity .CrashActivity --timeout 120 --jvm -Xmx256m --jvm -Ddev.apksim.testapp.crash_kind=memory
+echo "Crash with the heap full: exit $code"
+[[ "$code" == 10 ]] || { echo "a crash with the heap full did not end the app" >&2; tail -40 "$OUT/crash-memory.log" >&2; exit 1; }
 # Every way the app ends itself says so in one `[apksim] exit N: ...` line (issue 116: a process ended with status 0
 # and nothing in the log). The test app's ExitActivity: finishAffinity() on the only activity names the call and
 # exits 0; finish() then a start 200 ms later from a posted message lands, as a device's process lingers (that

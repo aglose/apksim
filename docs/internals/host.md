@@ -173,7 +173,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   thread is the app's (not judged by the exception's stack, which may be a JDK one or have none). The adb log's tee is
   put back in front of ShadowLog.stream before logging, and stderr gets the crash whenever Log.e failed. `--jvm -Dapksim.crashes=log` logs and runs on (the
   main loop too), to look at a broken screen. Logging and each cleanup step are best-effort (an OutOfMemoryError may
-  be the crash) and `Standby.haltNow` always halts with 10, the client told first; `-Dapksim.crashTest.failCleanup=true`
+  be the crash) and `Standby.haltNow` always halts with 10 (`ci-smoke.sh` crashes the app with its heap full), the client told first; `-Dapksim.crashTest.failCleanup=true`
   makes the cache save throw, to check it. Test runs install nothing: AndroidJUnitRunner's handler
   (MonitoringInstrumentation's, set in its onCreate) logs and the test goes on (`UncaughtExceptionTest`).
 - Fatal signals (a JVM crash in native code, issue 523): the launcher gives every launch that is not serve's or beam's
