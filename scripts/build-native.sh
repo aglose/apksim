@@ -31,7 +31,7 @@ cc clang -O2 -fobjc-arc -dynamiclib -I"$JDK/include" -I"$JDK/include/darwin" \
 cc clang -O2 -fobjc-arc -dynamiclib -I"$JDK/include" -I"$JDK/include/darwin" -framework AudioToolbox \
   -o "$ROOT/work/runtime/libaudioenc.dylib.new" "$ROOT/native/opusenc.m"
 # android.webkit.WebView's pages (dev.apksim.webview): loaded when an app first loads one.
-cc clang -O2 -fobjc-arc -Wall -dynamiclib -I"$JDK/include" -I"$JDK/include/darwin" -framework Cocoa -framework Network -framework WebKit -framework Carbon \
+cc clang -O2 -fobjc-arc -Wall -dynamiclib -I"$JDK/include" -I"$JDK/include/darwin" -framework Cocoa -framework Network -framework Security -framework WebKit -framework Carbon \
   -o "$ROOT/work/runtime/libwebview.dylib.new" "$ROOT/native/webview.m"
 # Warm launches (Standby.java): the standby's socket hand-off and the launcher's client.
 cc clang -O2 -dynamiclib -I"$JDK/include" -I"$JDK/include/darwin" -o "$ROOT/work/runtime/libstandby.dylib.new" "$ROOT/native/standby.c"

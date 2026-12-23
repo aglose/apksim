@@ -1,6 +1,7 @@
 package dev.apksim.composeapp
 
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -593,7 +594,9 @@ class WebViewPageTest {
     }
   }
 
+  /** Of an app without the INTERNET permission, which this one is only in webview-check.py's part `closed`. */
   @Test fun noNetworkForAnyAddress() {
+    assumeTrue("has the INTERNET permission", context.checkSelfPermission(android.Manifest.permission.INTERNET) != PackageManager.PERMISSION_GRANTED)
     val listener = Listener()
     try {
       val to = "http://127.0.0.1:${listener.tcp.localPort}"

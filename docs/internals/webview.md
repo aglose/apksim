@@ -2,18 +2,17 @@
 
 Agent reference notes. What a user sees is in `website/pages/limitations.md` "WebView pages".
 
-On an Apple Silicon Mac a page that an app gives to its WebView as text (`loadData`, `loadDataWithBaseURL`, a `data:`
-address) is loaded, laid out, scripted and drawn by the Mac's own WKWebView (issue 903, the first part of the roadmap's
+On an Apple Silicon Mac a page that an app gives to its WebView, as text (`loadData`, `loadDataWithBaseURL`, a `data:`
+address) or as a web address (issue 916), is loaded, laid out, scripted and drawn by the Mac's own WKWebView (issue 903, the first part of the roadmap's
 WebView work; issue 916 has the wider design). Before, `android.webkit.WebView` was Robolectric's `ShadowWebView`: it kept
 what it was given and loaded nothing. Linux, `apksim beam` and `--jvm -Dapksim.webview=false` still have that stand-in
 (`ShadowKnownGaps$ShadowAnnouncedWebView`), which says so once.
 
-**Pages have no network, files or dialogs yet,** and each of these says so when an app meets it. Touches, scrolling and typing
-work ("Input" below, the next part of issue 916).
-Back, downloads, cookies and message ports are missing without a word ("Not done" below).
+**Pages have no files, dialogs, back or cookies shared with `CookieManager` yet,** and each of these says so when an app meets it.
+Message ports are missing without a word ("Not done" below).
 
 ## The parts
-- `SimRunner.addLazyShadows` replaces two shadows, named as strings: `WebViewShadows$ShadowSimWebView` (no methods of its
+- `SimRunner.addLazyShadows` replaces three shadows, named as strings: `WebViewShadows$ShadowSimWebSettings` (the user agent), `$ShadowSimWebView` (no methods of its
   own but the package query, so the framework's own `WebView` class runs) and `$ShadowSimWebViewFactory`, whose
   `getProvider` makes the providers. The rest of the factory (cookies, storage, statics) answers as before.
 - `SimWebView`: the `WebViewProvider`, `ViewDelegate` and `ScrollDelegate` of one WebView, a `java.lang.reflect.Proxy` that
@@ -31,7 +30,7 @@ Back, downloads, cookies and message ports are missing without a word ("Not done
   with a random prefix; the page's script stands still in it until Java answers, so the method's value is returned
   directly (0.6 ms a call, measured in the probe). `prompt()` works before and during the page's first script.
 
-**Nothing until it is needed.** No class of `dev.apksim.webview` is loaded by an app that has no WebView, the library and
+**Nothing until it is needed.** No class of `dev.apksim.webview` is loaded by an app that has no WebView (but `WebViewShadows` for one that asks for `WebSettings.getDefaultUserAgent`), the library and
 WebKit only when a page is first loaded or a script evaluated (`webview-check.py` part `cost`). `loadUrl("about:blank")` in a
 view that has had no page starts neither (`SimWebView.blank`): apps warm a WebView up with it, or empty one before
 `destroy()`. The app hears of it as of any page, and a script asked for later finds WebKit's own first page, which is
@@ -147,11 +146,14 @@ that takes the focus itself and has no open shadow root counts as one with a clo
 - Date, time and colour fields and `<datalist>` open pickers: switched off (`offFeatures`), so such a field takes text.
 - Spelling correction, smart quotes and text replacement change what is typed: off for this process.
 
-## No network
+## The network
 WebKit loads in helper processes that launchd starts, **outside the launcher's sandbox**: in the profile of `--no-network` a
 plain WKWebView loaded https://example.com/, where `curl` was refused. The network tap does not see them either. So a page is
-kept off the network by WebKit itself, always, and if a part of that cannot be put in place there is no page but an
-`onReceivedError` (`closeNetwork`, `featureLeftOn`, `namesAreKept`):
+kept off the network by WebKit itself until it needs the web, and from then on it gets there through `net/PageProxy` in this process alone,
+which connects as the app's own sockets do (network.md "The page proxy"). If a part of either cannot be put in place there is no page but an
+`onReceivedError` (`closeNetwork`, `nativeOpen`, `featureLeftOn`, `namesAreKept`).
+
+**Until then** (an app that only shows its own texts stays here, and pays for nothing below):
 - A content rule list blocks every address but `data:`, `blob:` and `about:`, for documents, images, styles, `fetch`, workers
   and WebSockets.
 - WebRTC, which sends UDP whatever the rules say, link and DNS prefetching, preconnects, WebTransport, media devices,
@@ -175,8 +177,41 @@ kept off the network by WebKit itself, always, and if a part of that cannot be p
 - The data store has a proxy nothing listens on (macOS 14 on; earlier there are no pages). It is a second line only: WebKit
   does not use a proxy for this machine's own addresses.
 
+**What opens the web** (`SimWebView.openWeb`, once in a run): `loadUrl` of an http(s) address, a page that goes to one, and a text or script that
+names one, or something relative where the page has one for its base (`needsWeb`). A script that puts an address together out of parts finds its page
+closed: that request fails, which stderr says once, and what comes after it goes through. Never without the INTERNET permission in the
+manifest: each address is then the error a device gives, `net::ERR_INTERNET_DISCONNECTED`, and stderr says once why. `Mac.open` starts the proxy and
+makes its keys on a thread of its own (`apksim-webview-open`); what is asked of WebKit meanwhile waits (`whenReady`). `nativeOpen` then puts the
+proxy into the data store and reads it back (one, no going round it), asks again whether names are kept, compiles the new rules, and
+only then lets them take the place of the closed ones in every page.
+- **Rules:** http, https, ws and wss are let through too. WebKit asks the proxy for all of them but this machine's own addresses (loopback and the
+  ones it has on its networks), which it connects to by itself.
+- **An address is WebKit's own reading of it** (`webAddress`): the app's goes through the parser WebKit has (`WKURLCreateWithBaseURL`, a C
+  function of its framework; without it the web does not open) before it is looked at or loaded. `https://3232235777/`, `https:/HOST`, `https:\\HOST` and a
+  dot at the end are all the same address to it, and an accent is encoded once: the bytes of an NSURL are Latin-1 to WebKit, so `/é` was asked for as
+  `/%C3%83%C2%A9`, and `bücher` was another host.
+- **`--no-network`** (`-Dapksim.noNetwork`, which the launcher adds; a standby for it has it) opens as well, for mapped hosts, a replayed recording
+  and `*.localhost`. The proxy refuses every other name without a lookup. What WebKit would connect to by itself is blocked in the rules
+  (`closedAddresses`): https and wss to any address in digits and to `localhost`, http and ws to any but loopback. Not one that is mapped or recorded and is none of this
+  Mac's as the web opens (`PageProxy.answeredAddresses`, `10.0.2.2` say): the proxy gets those. What is let through
+  is matched as the whole host: `http://127.0.0.1:x@192.168.1.2/` has it as a name and password only, and reached that server. `https://x.localhost` goes
+  through the proxy (seen with lsof), to this Mac. Reason: for https WebKit has the
+  Mac's `trustd` look at the certificate, and that fetches a missing issuer from whatever address the certificate names, in a process no profile of
+  ours holds. A server at the Mac's own LAN address got such a fetch out. The same is asked before a page goes anywhere (`barred`), as
+  WebKit connects for a document it is allowed to load before it looks at the rules, and for a load of the app's even before it asks.
+- **Certificates:** the page takes one with `PageProxy.leafKey()` in it, a key made in this run, and else WebKit judges for itself. No trust setting of the Mac
+  changes. For a host WebKit knows as https-only from its own list it takes no certificate but the server's: `nativeOnlyItsOwn` asks CFNetwork
+  (private, `_CFNetworkIsKnownHSTSHostWithSession`), and the proxy carries such a host as it is. Without that function those hosts fail.
+- **App Transport Security** would refuse http and our certificates, as `java` has no word against it in its Info.plist. `nativeInit` puts one in
+  before anything else, as CFNetwork reads it once. Should something in the process have used CFNetwork first, pages fail with -1022, and stderr says that "the
+  switch for it did not hold".
+- Cookies, cache and storage are the run's. A test's reset closes the proxy's connections and gives the next pages a new store.
+
 A page that tries every way out we knew reached a TCP and a UDP listener on this Mac 25 times with none of this, and never
-with it (`WebViewPageTest` has the same kind of page). The rules also held for what is not loaded by the page itself: a
+while closed (`WebViewPageTest#noNetworkForAnyAddress`, run in the test app without its permission). With the web open and `--no-network`, `webview-check.py` part
+`web` has a page try a server at this Mac's own address by https with a style sheet, picture, background, font, frame, form, script, `fetch`, beacon, worker, WebSocket, video,
+playlist, preconnect and WebRTC (a UDP listener), and the app load it in eleven spellings, by a link and by redirects; pictures and pages of https servers at `::1` and `localhost` and
+of a plain one at the Mac's address too. None of them nor the address in the certificate heard anything, and `lsof` showed WebKit's network process connected to the proxy and to loopback only. Without `--no-network` the same page reaches both. The rules also held for what is not loaded by the page itself: a
 SharedWorker's `fetch` and WebSocket (they are off all the same), and the parts of an HLS playlist given as a `data:`
 address (a `blob:` one does not play). Without the rules each of these reached the listener. Whether WebKit still asks for
 a DNS name could not be observed on macOS 26: only that the setting is off. On 27.2 WebKit counted none in a plain
@@ -192,12 +227,15 @@ scratch folder, so nothing is left in `~/Library`.
 a place in the document, `javascript:`, and a frame's about:blank or `srcdoc`.
 - `shouldOverrideUrlLoading` is asked for a GET; in a frame only for what is neither http(s) nor about:; not for back and
   forward; for a redirect always, the app's own load's too. That is `ShouldOverrideUrlLoading` in Chromium's source.
-- True: cancelled, and nothing else is heard. False: `data:`, `blob:` and `about:` load, everything else is the error it was.
+- True: cancelled, and nothing else is heard. False: http(s), `data:`, `blob:` and `about:` load, everything else is the error it was.
 - The app may load, stop or destroy the view from within it: the navigation is cancelled first, whatever the app answers
   (`overtake`). An app that throws crashes as in any callback, with the decision cancelled before.
 - WebKit raises for a decision that is answered twice or never. `SimWebView.policy` always answers, also after the page's process
   has ended; for a view that goes first `decideAll` does (`destroy()`, a view that was collected, the ones a test leaves), and for
   a page the app replaces.
+- A new window (`target=_blank`, `window.open`) is asked about as well, then its page takes the view's place, as on a device without
+  `setSupportMultipleWindows`. A form's is sent as WebKit has the request, body and all (`forms`). One that no touch opened is dropped unless `setJavaScriptCanOpenWindowsAutomatically`. The page gets null from
+  `window.open`, and `onCreateWindow` is not called.
 - Refusing a navigation makes WebKit print a backtrace to stderr (macOS 26), which reads like a crash; `refusing` drops its lines. **Not
   caught:** the one WebKit prints when it gives up a held navigation itself, as the page asks for another before Java has answered, or
   its process ends.
@@ -249,31 +287,50 @@ there is no page. A tap and a key do give a page that right, and the clipboard i
 - A load that ends before its page is there (`stopLoading()`, a redirect the app takes): only `onPageFinished` with its address.
   `getUrl` is the load's until then and the page's again afterwards. So does a link that is left for another before its page is there: its
   `onPageFinished` comes before the other's `onPageStarted`.
-- A page's own navigation that the app leaves, and `loadUrl` or `postUrl` with
-  any address that is not `data:`, `about:` or `javascript:`: started, `onReceivedError`, finished, and the known gap
-  `webview-network` once. The errors are `ERROR_HOST_LOOKUP` with `net::ERR_INTERNET_DISCONNECTED` for http(s), `ERROR_UNKNOWN`
-  with `net::ERR_ACCESS_DENIED` for `file:` and `content:`, `ERROR_UNSUPPORTED_SCHEME` for the rest. The choice of
-  codes was not compared with a device. The page stays; if it was still loading its own `onPageFinished` is not heard after that, as
-  a device has its error page in that place.
-- A blocked image, script or `fetch` is an `onReceivedError` that is not for the main frame.
+- A web address: `onLoadResource` first, then `shouldOverrideUrlLoading` for each redirect, then as above for where it ended. `reload()` is WebKit's own
+  for a web page (`isReload` true, as for `loadUrl` of the page there is), and asks `onFormResubmission` each time for one that came by a POST, or that a POST did not get to (webview.m keeps the last few
+  requests, `forms`). Where a first load ended without a page it loads that again. `isReload` goes by the address asked for, not by where a redirect ended. An error of 400 or
+  more is `onReceivedHttpError`, before `onPageStarted`; its reason is the usual one for the number, as WebKit does not say the server's. A server
+  that wants a password gets none, so its 401 page shows.
+- 204 and 205: only `onPageFinished`. A file (`Content-Disposition: attachment`, a type WebKit cannot show, or one that only WebKit shows, as a PDF: `onlyWebKitShows`): nothing, and a line on stderr, as there is no
+  `DownloadListener` yet. The page stays for both. If that was still loading WebKit has given up the rest of it, without a word, so its
+  `onPageFinished` comes then (`endsWithout`). A page that breaks off after it is there: `onPageFinished`, no error.
+- A page that fails: started, `onReceivedError`, finished. `PageErrors` has Android's code and Chromium's name: WebKit says of every connection
+  the proxy did not get only that it was lost, so the proxy is asked why (`PageProxy.failure`), then WebKit's own number is used. A
+  certificate that is not good is `ERROR_FAILED_SSL_HANDSHAKE` with `net::ERR_CERT_...`, not `onReceivedSslError`.
+- What a page's own requests come to is told by `_WKResourceLoadDelegate`, which is private; without it only what is said of the page itself is heard:
+  `onLoadResource` for each, `onReceivedError` and `onReceivedHttpError` not for the main frame. A socket's failure is the page's alone.
+- `history.pushState` and `replaceState`: `doUpdateVisitedHistory`, and `getUrl` follows. A move to a `#place`: `onPageFinished` too. For
+  pages from the web only; of a text's own moves nothing is heard. All of it is read from `_committedURL`: WKWebView's `URL` is that of a link on its way.
+- After a failed load the page before is gone to the app, though WebKit still has it (`gone`): an address in it with a `#place` is loaded, not moved to.
+- Any other address, and `postUrl`: started, `onReceivedError`, finished, and the known gap `webview-network` once for `file:`, `content:` (`ERROR_UNKNOWN`
+  with `net::ERR_ACCESS_DENIED`) and a post (`net::ERR_INTERNET_DISCONNECTED`); `ERROR_UNSUPPORTED_SCHEME` for the rest. The page stays; if it was still loading
+  its own `onPageFinished` is not heard after that, as a device has its error page in that place. None of the codes was compared with a device.
+- The user agent is an Android WebView's of the version the stand-in package has (`Mac.CHROMIUM`), with this device's Android version, model and build, "Mobile"
+  on a phone, unless the app sets one. `WebSettings.getDefaultUserAgent` says the same.
 - `evaluateJavascript` gives JSON as Chromium does (`undefined` is `null`; numbers in their shortest form). `loadData` decodes
   percent escapes and base64, and takes a charset in the MIME type.
 
 ## Not done
 - A page cannot go to a `data:` address in its main frame: WebKit itself refuses it after the decision. The app hears
   `shouldOverrideUrlLoading` and `onPageFinished`, no error; what a device does was not compared.
-- A link to a new window (`target=_blank`) is asked about and then refused as an address that cannot load. Without a
-  `WebViewClient` a page's own navigation starts no other app, as it would on a device.
-- `doUpdateVisitedHistory`'s `isReload` is always false. No page can go wrong after its commit yet; with web addresses the
-  error would bring a second `onPageStarted`.
-- Network addresses, `file:`, `content:`, `file:///android_asset/`, `shouldInterceptRequest`, custom headers: known gap
-  `webview-network`. The next step needs them to go through apksim's own network layer, for the tap and `--no-network`.
+- Without a `WebViewClient` a page's own navigation starts no other app, as it would on a device.
+- `isReload` is false for a page that reloads itself (`location.reload()`).
+- `file:`, `content:`, `file:///android_asset/`, `postUrl`, headers given to `loadUrl`, `shouldInterceptRequest`: known gap
+  `webview-network`, for the last at the first page that opens the web in a client that has such a method. `X-Requested-With` is not sent.
+- `CookieManager` and web pages have cookies of their own (`webview-cookies`, said once an app has used both), and those of pages are gone with the run: a sign-in in
+  a page does not last, `removeAllCookies` does not sign out. No back list (`canGoBack` is false, `goBack` does nothing): `webview-history`, once there is a page
+  to go back to.
+- `onReceivedSslError`, `onReceivedHttpAuthRequest`, `DownloadListener`, `onCreateWindow` are never called. The app's `network_security_config` does not hold for pages, nor for its
+  own sockets.
+- A server that leaves out an intermediate certificate fails, as the JDK fetches none; Chromium does.
+- This Mac's own addresses are not seen by the proxy: they are not recorded, shaped or taken offline. An address with a port browsers do not go to
+  (`http://127.0.0.1:1/`) shows about:blank and no error.
 - Known gap `webview-input`: pickers for date, time, colour and files, pinch zoom, and selecting text with a long press (no handles,
   no copy and paste menu). `alert`, `confirm`, `prompt`: `webview-dialogs`, each answered as dismissed.
 - Arguments of a `@JavascriptInterface` method are converted more kindly than Chromium is known to (`JsBridge.toJava`): `'2'`
   for an `int` is 2, where Chromium gives 0, and `undefined` for a `String` is null, where it gives `"undefined"`. That is
   from what is known of Chromium's code: compare with a device before changing it.
-- `getUrl` does not follow `history.pushState` or a move to a `#place` that the page makes itself, and `doUpdateVisitedHistory` is not called for them.
 - A view that was never in a window but was measured and laid out has a picture too (an app that draws a receipt by
   itself), but a moment after `onPageFinished`: drawn within that call it is still empty.
 - Touch and pointer events of a finger are not trusted ones; a page that asks `isTrusted` of them sees it. A second tap is a click of
@@ -281,17 +338,17 @@ there is no page. A tap and a key do give a page that right, and the clipboard i
 - A frame of another origin gets the click and the keys, not the touch events, and nothing scrolls in it by a drag.
 - The page is not in the accessibility tree: `nodes` and `tap-text` do not see its text.
 - An input method's `setSelection` does nothing in a `contenteditable`.
-- `CookieManager` and the page do not share cookies. No back list (`goBack` does nothing), no console messages, downloads,
-  find, zoom, `WebMessagePort`. `androidx.webkit`'s feature queries answer as before.
-- The `android.software.webview` feature is still absent and the default user agent still Robolectric's.
+- No console messages, find, zoom, `WebMessagePort`. `androidx.webkit`'s feature queries answer as before.
+- The `android.software.webview` feature is still absent.
 - WebKit is not Chromium: what a page can use and how it measures text differ. The viewport `meta` tag is ignored. The page's
-  language, time zone and clock are the Mac's, not the simulated device's.
+  language (`Accept-Language` too), time zone and clock are the Mac's, not the simulated device's.
 - Linux and `beam`: the stand-in.
 - Not checked: beside an emulator (so neither what `wrap_content` does to `100vh`, which is from what is known of Chromium), in a visible window, in `apksim os`, on an Intel Mac, on macOS 14 or 15, in a signed release.
 
 ## Checks and costs
 `scripts/webview-check.py` (a Mac with somebody logged in; `skipped` elsewhere, so CI does not run it), over
-`WebViewPageTest` (24 tests, only with `-e webview true`), `WebViewInputTest` (44, the same), `WebViewNavigationTest` (24, the same) and the
+`WebViewPageTest` (24 tests, only with `-e webview true`), `WebViewInputTest` (44, the same), `WebViewNavigationTest` (24, the same),
+`WebViewNetworkTest` (28, with `-e webviewWeb PORT` and the servers of `scripts/webview-fixture.py`, on this machine) and the
 test app's screen `apksim://webview`. The lines the stand-in and the pages say: `known-gaps-check.py`.
 
 A page from memory is there at once, so 8 of `WebViewNavigationTest`'s cases need pages that take their time: with
@@ -310,5 +367,9 @@ Measured on one Mac (macOS 26.1, 2026-12-22), 822x1782:
   A malloc flush after the page went still changed nothing and was not kept.
 - The first page in a process takes ~0.6 s to load (probe: AppKit 0.1 s, the view 0.2 s, the load 0.3 s). `settle` answers
   about 0.5 s after the screen was opened (2.1 s until the second bitmap went by `EV_STILL`).
+- An app that opens a hidden WebView on a web page as it starts (the test app with that line in `onCreate`, the page from this machine; cold, 5
+  launches each, 2026-12-23): before, when such an address was refused without starting WebKit, first frame 748 ms, 74 MB in the app; now 777 ms,
+  97 MB, and 34 MB in WebKit's three processes. The test app itself, which has no such page, is as before (`bench.py`, 5 of each in turn: cold 989 ms
+  before and 816 after, warm 298 and 317, 88 MB both).
 - Each tap, key or drag: `settle` answers in 0.2 to 0.4 s, after a fling in up to 2 s. A page with the focus in a field and one without
   cost about 1% of a core at rest.

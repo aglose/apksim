@@ -7,6 +7,7 @@ import android.view.View;
 import android.webkit.ValueCallback;
 import dev.apksim.Host;
 import dev.apksim.HostOs;
+import dev.apksim.net.PageProxy;
 import java.lang.ref.Cleaner;
 import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
@@ -25,9 +26,13 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class Mac {
   private Mac() {}
 
+  /** The version of the WebView package an app finds (InstallState), and pages in the user agent. */
+  public static final String CHROMIUM = "130.0.6723.102";
+
   static final int EV_STATE = 1, EV_STARTED = 2, EV_COMMITTED = 3, EV_FINISHED = 4, EV_ERROR = 5, EV_POLICY = 6, EV_BRIDGE = 7, EV_EVAL = 8,
       EV_FRAME = 9, EV_SIZE = 10, EV_DIALOG = 11, EV_CRASHED = 12, EV_BLOCKED = 13, EV_STOPPED = 14, EV_INPUT = 15,
-      EV_PAGE = 16, EV_COPIED = 17, EV_SAME = 18, EV_TAKE_FOCUS = 19, EV_STILL = 20, EV_PLACE = 21;
+      EV_PAGE = 16, EV_COPIED = 17, EV_SAME = 18, EV_TAKE_FOCUS = 19, EV_STILL = 20, EV_PLACE = 21, EV_RESOURCE = 22,
+      EV_HTTP_ERROR = 23, EV_FAILED_PART = 24;
 
   static final int GOES_MAIN = 1, GOES_REDIRECT = 2, GOES_GESTURE = 4, GOES_HISTORY = 8, GOES_NEW_WINDOW = 16;
 
@@ -36,6 +41,13 @@ public final class Mac {
 
   /** What a @JavascriptInterface call's prompt() begins with: not something a page says by accident. */
   static final String BRIDGE = "apksim-bridge-" + Long.toHexString(new java.security.SecureRandom().nextLong()) + ":";
+
+  /** --no-network: names only a mapped host or a recording answers, and this Mac's loopback without TLS. */
+  static final boolean NO_NETWORK = Boolean.getBoolean("apksim.noNetwork");
+
+  /** Pages' way to the web, once one of them has needed it ({@link #open}). */
+  static volatile PageProxy proxy;
+  private static boolean opening;
 
   private static Boolean available;
   private static Cleaner cleaner;
@@ -67,6 +79,32 @@ public final class Mac {
     cleaner = Cleaner.create(r -> daemon(r, "apksim-webview-cleaner"));
     daemon(Mac::events, "apksim-webview").start();
     return available = true;
+  }
+
+  /**
+   * Before the first thing of an app's pages that may need the web: they have no network until then, and an app that never
+   * gets here has neither the proxy's threads nor its keys. What is asked of pages after this waits until they have it.
+   */
+  static synchronized void open() {
+    if (opening) return;
+    opening = true;
+    nativeOpening();
+    daemon(() -> {
+      try {
+        PageProxy p = PageProxy.start(NO_NETWORK, Mac::nativeOnlyItsOwn);
+        byte[] key = p.leafKey().getEncoded();
+        proxy = p;
+        nativeOpen(null, p.port(), p.user(), p.password(), java.util.Arrays.copyOfRange(key, key.length - 65, key.length), NO_NETWORK,
+            NO_NETWORK ? PageProxy.answeredAddresses().toArray(String[]::new) : null);
+      } catch (Exception | LinkageError e) {
+        nativeOpen(String.valueOf(e), 0, "", "", new byte[0], true, null);
+      }
+    }, "apksim-webview-open").start();
+  }
+
+  /** Whether pages have the web by now, or will before what is asked of them next. */
+  static synchronized boolean opened() {
+    return opening;
   }
 
   private static Thread daemon(Runnable r, String name) {
@@ -156,6 +194,9 @@ public final class Mac {
       if (v != null) v.end();
     }
     evaluations.clear();
+    if (proxy == null) return;
+    proxy.closeConnections();
+    nativeReset();
   }
 
   /** On the bridge thread: with a Looper, as Chromium's has, or a @JavascriptInterface method could show no Toast. */
@@ -217,6 +258,14 @@ public final class Mac {
 
   private static native boolean nativeInit(String bridgePrefix, String ruleDir, String pageKey, String pageScript, String watchScript, boolean testPages);
 
+  private static native void nativeOpening();
+
+  private static native void nativeOpen(String why, int port, String user, String password, byte[] leafPoint, boolean noNetwork, String[] answered);
+
+  private static native void nativeReset();
+
+  private static native boolean nativeOnlyItsOwn(String host);
+
   private static native Object[] nativeNextEvent();
 
   private static native void nativeFree(long address, long length);
@@ -234,8 +283,13 @@ public final class Mac {
 
   static native void nativeTransparent(long id, boolean transparent);
 
-  /** base null: `data` is a data: URL, in ASCII. EV_PLACE with `token` follows if it was a move in the page there. */
-  static native void nativeLoad(long id, long token, byte[] data, String mime, String base, String userAgent, String script, boolean javaScript, boolean dark);
+  /**
+   * base null: `data` is the address. data null: the page there is, from its server again. EV_PLACE with `token` follows if it was a
+   * move in the page there. `form`: what is sent to the address is what the page posted, by the decision on that; 0: nothing.
+   * `anew`: the app takes the page there for gone, so this is no move in it.
+   */
+  static native void nativeLoad(long id, long token, byte[] data, String mime, String base, String userAgent, String script, boolean javaScript, boolean dark,
+      long form, boolean anew);
 
   /** EV_STOPPED with `token` follows. */
   static native void nativeStop(long id, long token, boolean say);

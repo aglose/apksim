@@ -13,14 +13,16 @@
 // Java's answer (EV_POLICY, nativeDecide): WebKit holds the navigation, not this thread.
 //
 // Network. WebKit loads in helper processes that launchd starts, outside the launcher's sandbox: `--no-network` does
-// not hold for them, nor does the network tap see them. Until pages have the network through apksim's own layer they
-// have none: see `closed` below, which refuses to make a page unless every part of that is in place.
+// not hold for them, nor does the network tap see them. So pages have none until the app first loads a web address, and
+// from then on only through dev.apksim.net.PageProxy in this process: see `closeNetwork` and `nativeOpen`, without
+// every part of which no page is made.
 #import <Cocoa/Cocoa.h>
 #import <Network/Network.h>
 #import <WebKit/WebKit.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <Carbon/Carbon.h>  // DisableSecureEventInput
+#include <arpa/inet.h>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <jni.h>
@@ -49,7 +51,11 @@ enum {                 // the same numbers in Mac.java
   EV_SAME = 18,         // the count EV_INPUT gave, when the picture taken since is the one there was
   EV_TAKE_FOCUS = 19,   // 1: backwards
   EV_STILL = 20,        // no new picture for a second
-  EV_PLACE = 21,        // nativeLoad's token, whose load was a move to a #place in the page | url
+  EV_PLACE = 21,        // nativeLoad's token, whose load was a move to a #place in the page | url. Token -1: the page went itself;
+                        // 0: to a #place, else its history says so
+  EV_RESOURCE = 22,     // | url: a request is sent for it
+  EV_HTTP_ERROR = 23,   // status, 1: the page itself | url, method, MIME type, encoding, then each header's name and value
+  EV_FAILED_PART = 24,  // code | url, method, domain: something in the page did not load
 };
 
 enum { GOES_MAIN = 1, GOES_REDIRECT = 2, GOES_GESTURE = 4, GOES_HISTORY = 8, GOES_NEW_WINDOW = 16 };  // EV_POLICY's, as in Mac.java
@@ -114,9 +120,9 @@ static NSString *urlString(NSURL *u) {
   return (u ? [[NSString alloc] initWithData:u.absoluteURL.dataRepresentation encoding:NSUTF8StringEncoding] : nil) ?: u.absoluteString ?: @"";
 }
 
-// ---------------------------------------------------------------- no network
+// ---------------------------------------------------------------- the network
 
-// What WebKit can reach something with that a content rule list does not cover, or uses a service of the Mac's: turned
+// What WebKit can reach something with that a content rule list or a proxy does not cover, or uses a service of the Mac's: turned
 // off by name. A page then finds no RTCPeerConnection (which sends UDP whatever the rules say), no speech recognition
 // (a server of Apple's, and the microphone), no speech, no notifications. The rules do hold for a SharedWorker (seen on
 // macOS 26), but it does not run in the page they were given to; Android's WebView has neither it nor navigator.share.
@@ -157,89 +163,200 @@ static NSString *featureLeftOn(WKPreferences *p) {
 }
 
 static WKWebsiteDataStore *dataStore;
+static id proxy;                          // the store's (nw_proxy_config_t)
 static WKContentRuleList *ruleList;
+static NSString *rulesFolder;
+static BOOL webOpen;                      // pages reach the web, by PageProxy
+static BOOL noNetwork;                    // --no-network, set with it
+static NSSet<NSString *> *answered;       // the addresses in digits a page may ask for with it: what the options map or replay
+static NSData *proxyKey;                  // the public key of the certificates PageProxy answers with
 static NSArray<NSString *> *testSchemes;  // TestPages', or nil
 static NSString *whyNot;  // no page can be made: the reason, said once by Java
 static BOOL ready;
 static NSMutableArray<dispatch_block_t> *waiting;
 
-// Runs `block` once it is known whether a page can be shut off from the network. Three things do that, in the order
-// they matter: a content rule list that blocks every address but data:, blob: and about: (WebKit applies it to
-// documents, subresources, fetch, workers, WebSockets and media); the features above; and a proxy nothing listens on,
-// for what WebKit's network process would do by itself (it exempts this machine's own addresses, so it is not enough).
-// Where WebKit has no feature for DNS prefetching (macOS 27.2), the proxy stands in for it: namesAreKept().
+// Runs `block`, after those that came before it, once pages have the network they are to have: none (closeNetwork), or
+// the web's (nativeOpen).
 static void whenReady(dispatch_block_t block) {
-  if (ready) {
-    block();
-    return;
-  }
-  [waiting addObject:[block copy]];
+  if (ready) block();
+  else [waiting addObject:[block copy]];
 }
 
 static void pagesAreReady(void) {
-  if (ready) return;
   ready = YES;
-  NSArray<dispatch_block_t> *run = [waiting copy];
-  [waiting removeAllObjects];
-  for (dispatch_block_t b in run) b();
+  while (ready && waiting.count) {  // one of them may be to open the network, which the rest waits for
+    dispatch_block_t next = waiting.firstObject;
+    [waiting removeObjectAtIndex:0];
+    next();
+  }
 }
 
 // <link rel=dns-prefetch> sends a name the page chose to the Mac's DNS server, and WebKit on macOS 27.2 has no
-// LinkDNSPrefetchEnabled to turn off (-[WKPreferences _setDNSPrefetchingEnabled:] is there and does nothing). The rule
-// list stops it, and so does a data store with a proxy, which this one has. WebKit can be asked about the second, so it
+// LinkDNSPrefetchEnabled to turn off (-[WKPreferences _setDNSPrefetchingEnabled:] is there and does nothing). A rule list
+// that blocks all stops it, and so does a data store with a proxy, which this one always has. WebKit can be asked about the second, so it
 // is, in place of the switch: no page is made unless it says that names cannot be looked up. WebKit's network process
 // answers, and when that ends first every question still open is answered NO. So a store without a proxy is asked right
 // after, of the same process: its YES says that the NO before it was an answer.
-static void namesAreKept(void) {
+static void namesAreKept(dispatch_block_t then) {
   for (id f in webkitFeatures()) {
     if ([[f valueForKey:@"key"] isEqual:@"LinkDNSPrefetchEnabled"]) {
-      pagesAreReady();
+      then();
       return;
     }
   }
+  __block BOOL said = NO;
+  void (^say)(NSString *) = ^(NSString *why) {
+    if (said) return;
+    said = YES;
+    if (why) whyNot = why;
+    then();
+  };
   NSString *no = @"this macOS's WebKit cannot be told to keep a page from looking up names";
   SEL ask = NSSelectorFromString(@"_canPrefetchDNSForTesting:");
   if (![dataStore respondsToSelector:ask]) {
-    whyNot = no;
-    pagesAreReady();
+    say(no);
     return;
   }
   void (*canPrefetch)(id, SEL, void (^)(BOOL)) = (void (*)(id, SEL, void (^)(BOOL)))objc_msgSend;
   __block BOOL can = YES;
   canPrefetch(dataStore, ask, ^(BOOL answer) { can = answer; });
   canPrefetch([WKWebsiteDataStore nonPersistentDataStore], ask, ^(BOOL answered) {
-    if (!answered) whyNot = @"WebKit's network process ended before it said whether it looks up names";
-    else if (can) whyNot = no;
-    pagesAreReady();
+    say(!answered ? @"WebKit's network process ended before it said whether it looks up names" : can ? no : nil);
   });
-  onMainAfter(20, ^{  // no answer is not a no
-    if (!ready) whyNot = @"WebKit did not say within 20 s whether it looks up names";
-    pagesAreReady();
-  });
+  onMainAfter(20, ^{ say(@"WebKit did not say within 20 s whether it looks up names"); });  // no answer is not a no
 }
 
-static void closeNetwork(NSString *ruleDir) {
+// The data store with `proxy` and no way round it, or `whyNot`.
+static void useProxy(void) {
   if (@available(macOS 14.0, *)) {
-    nw_proxy_config_t none = nw_proxy_config_create_socksv5(nw_endpoint_create_host("127.0.0.1", "1"));
-    nw_proxy_config_set_failover_allowed(none, false);
-    dataStore.proxyConfigurations = @[none];
+    nw_proxy_config_set_failover_allowed(proxy, false);
+    dataStore.proxyConfigurations = @[proxy];
+    if (dataStore.proxyConfigurations.count == 1 && !nw_proxy_config_get_failover_allowed(dataStore.proxyConfigurations[0])) return;
+  }
+  whyNot = @"WebKit does not take a proxy for pages";
+}
+
+// The rules of every page: one that blocks all, and what is let through or blocked after it. WebKit applies them to
+// documents, subresources, fetch, workers, WebSockets and media. One rule per scheme: its expressions have no alternation.
+static void useRules(NSString *name, NSArray<NSString *> *schemes, NSString *rest, dispatch_block_t then) {
+  NSMutableString *rules = [@"[{\"trigger\":{\"url-filter\":\".*\"},\"action\":{\"type\":\"block\"}}" mutableCopy];
+  for (NSString *s in [schemes arrayByAddingObjectsFromArray:testSchemes ?: @[]])
+    [rules appendFormat:@",{\"trigger\":{\"url-filter\":\"^%@:\"},\"action\":{\"type\":\"ignore-previous-rules\"}}", s];
+  [rules appendFormat:@"%@]", rest];
+  // In the run's scratch folder: the default store is in ~/Library, which the launcher's sandbox keeps from this process.
+  WKContentRuleListStore *store = [WKContentRuleListStore storeWithURL:[NSURL fileURLWithPath:rulesFolder isDirectory:YES]];
+  [store compileContentRuleListForIdentifier:name encodedContentRuleList:rules completionHandler:^(WKContentRuleList *list, NSError *error) {
+    if (list) ruleList = list;
+    else whyNot = [NSString stringWithFormat:@"the rules of what a page may reach did not compile: %@", error.localizedDescription];
+    then();
+  }];
+}
+
+// Pages from memory only: a rule list that blocks every address but data:, blob: and about:, the features above, and a
+// proxy nothing listens on, for what WebKit's network process would do by itself (it exempts this machine's own
+// addresses, so it is not enough). Where WebKit has no feature for DNS prefetching (macOS 27.2), the proxy stands in for it.
+static void closeNetwork(void) {
+  if (@available(macOS 14.0, *)) {
+    proxy = nw_proxy_config_create_socksv5(nw_endpoint_create_host("127.0.0.1", "1"));
+    useProxy();
   } else {
     whyNot = @"pages need macOS 14 or later";
   }
-  // One rule per scheme: WebKit's expressions have no alternation.
-  NSString *allow = @",{\"trigger\":{\"url-filter\":\"^%@:\"},\"action\":{\"type\":\"ignore-previous-rules\"}}";
-  NSMutableString *rules = [@"[{\"trigger\":{\"url-filter\":\".*\"},\"action\":{\"type\":\"block\"}}" mutableCopy];
-  for (NSString *s in [@[@"data", @"blob", @"about"] arrayByAddingObjectsFromArray:testSchemes ?: @[]]) [rules appendFormat:allow, s];
-  [rules appendString:@"]"];
-  // In the run's scratch folder: the default store is in ~/Library, which the launcher's sandbox keeps from this process.
-  WKContentRuleListStore *store = [WKContentRuleListStore storeWithURL:[NSURL fileURLWithPath:ruleDir isDirectory:YES]];
-  [store compileContentRuleListForIdentifier:@"apksim-no-network" encodedContentRuleList:rules
-                           completionHandler:^(WKContentRuleList *list, NSError *error) {
-    ruleList = list;
-    if (!list) whyNot = [NSString stringWithFormat:@"the rules that keep a page off the network did not compile: %@", error.localizedDescription];
+  useRules(@"apksim-no-network", @[@"data", @"blob", @"about"], @"", ^{
     if (whyNot) pagesAreReady();
-    else namesAreKept();
-  }];
+    else namesAreKept(^{ pagesAreReady(); });
+  });
+}
+
+// What a page may not reach although `nativeOpen` let its scheme through: WebKit goes to this machine's own addresses without
+// a proxy, for https with a look at the certificate that may fetch what the certificate names, from anywhere, in a process of
+// the Mac's. So with --no-network https is for names alone, which the proxy gets, and http for them and loopback. The proxy
+// also gets the addresses in digits that something here answers for (`answered`, none of them this machine's).
+static NSString *closedAddresses(void) {
+  NSMutableString *rules = [NSMutableString string];
+  void (^block)(NSString *, NSString *) = ^(NSString *scheme, NSString *host) {
+    [rules appendFormat:@",{\"trigger\":{\"url-filter\":\"^%@://([^/]*@)?%@\"},\"action\":{\"type\":\"block\"}}", scheme, host];
+  };
+  // The whole host and nothing before it: in http://127.0.0.1:x@192.168.1.2/ that is somebody's name and password.
+  void (^let)(NSString *, NSString *) = ^(NSString *scheme, NSString *host) {
+    [rules appendFormat:@",{\"trigger\":{\"url-filter\":\"^%@://%@(:[0-9]+)?/\"},\"action\":{\"type\":\"ignore-previous-rules\"}}", scheme, host];
+  };
+  for (NSString *s in @[@"https", @"wss", @"http", @"ws"]) {
+    block(s, @"[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+[:/]");
+    block(s, @"\\\\[");
+    if (s.length > 4 || [s isEqualToString:@"wss"]) {
+      block(s, @"localhost[.]?[:/]");
+    } else {
+      let(s, @"127[.][0-9.]*");
+      let(s, @"\\\\[::1\\\\]");
+    }
+    for (NSString *a in answered) {
+      NSString *host = [a stringByReplacingOccurrencesOfString:@"." withString:@"[.]"];
+      let(s, [a containsString:@":"] ? [NSString stringWithFormat:@"\\\\[%@\\\\]", host] : host);
+    }
+  }
+  return rules;
+}
+
+// The addresses in digits of `list`, written as WebKit writes them.
+static NSSet<NSString *> *digits(NSArray<NSString *> *list) {
+  NSMutableSet *set = [NSMutableSet set];
+  for (NSString *a in list) {
+    char b[INET6_ADDRSTRLEN];
+    struct in_addr v4;
+    struct in6_addr v6;
+    if (inet_pton(AF_INET, a.UTF8String, &v4) == 1) [set addObject:@(inet_ntop(AF_INET, &v4, b, sizeof b))];
+    else if (inet_pton(AF_INET6, a.UTF8String, &v6) == 1 && !IN6_IS_ADDR_V4MAPPED(&v6) && !IN6_IS_ADDR_V4COMPAT(&v6)) [set addObject:@(inet_ntop(AF_INET6, &v6, b, sizeof b))];
+  }
+  return set;
+}
+
+// A web address as WebKit reads it, by WebKit's own parser (a C interface of its framework): a host in capitals, with an accent
+// or in digits of any kind (0x7f.1, 2130706433) has one spelling after that, the one `barred` looks at, and all is ASCII, as
+// the bytes of an NSURL with an accent are taken for Latin-1. Nil: no address. `text` nil: whether there is such a parser.
+static NSURL *webAddress(NSString *text, BOOL *can) {
+  static void *(*make)(const char *), *(*within)(void *, const char *), *(*hostOf)(void *), *(*textOf)(void *);
+  static CFStringRef (*copy)(CFAllocatorRef, void *);
+  static void (*drop)(void *);
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    make = dlsym(RTLD_DEFAULT, "WKURLCreateWithUTF8CString");
+    within = dlsym(RTLD_DEFAULT, "WKURLCreateWithBaseURL");
+    hostOf = dlsym(RTLD_DEFAULT, "WKURLCopyHostName");
+    textOf = dlsym(RTLD_DEFAULT, "WKURLCopyString");
+    copy = dlsym(RTLD_DEFAULT, "WKStringCopyCFString");
+    drop = dlsym(RTLD_DEFAULT, "WKRelease");
+  });
+  BOOL there = make && within && hostOf && textOf && copy && drop;
+  if (can) *can = there;
+  if (!there || !text.UTF8String) return nil;
+  void *none = make("about:blank"), *url = within(none, text.UTF8String), *host = url ? hostOf(url) : NULL, *all = url ? textOf(url) : NULL;
+  NSString *name = host ? CFBridgingRelease(copy(NULL, host)) : nil, *address = all ? CFBridgingRelease(copy(NULL, all)) : nil;
+  void *made[] = {none, url, host, all};
+  for (int i = 0; i < 4; i++) if (made[i]) drop(made[i]);
+  NSData *bytes = [address dataUsingEncoding:NSASCIIStringEncoding];
+  if (!name.length || !bytes) return nil;
+  // Bytes: NSURL would have some escaped that go to the server as they are.
+  return CFBridgingRelease(CFURLCreateAbsoluteURLWithBytes(NULL, bytes.bytes, (CFIndex)bytes.length, kCFStringEncodingUTF8, NULL, true));
+}
+
+static BOOL ofTheWeb(NSURL *url) { return [@[@"http", @"https"] containsObject:url.scheme.lowercaseString ?: @""]; }
+
+// The same for where a page goes, its address as WebKit writes it: WebKit opens a connection for a document that may load before it looks at the rules.
+static BOOL barred(NSURL *url) {
+  if (!ofTheWeb(url)) return NO;
+  if (!webOpen || !noNetwork) return !webOpen;
+  NSString *host = url.host.lowercaseString ?: @"";
+  if (!host.length) return YES;
+  if ([answered containsObject:host]) return NO;
+  struct in_addr v4;
+  BOOL four = inet_pton(AF_INET, host.UTF8String, &v4) == 1, literal = four || [host containsString:@":"];
+  if ([url.scheme.lowercaseString isEqualToString:@"http"]) return literal && !(four && [host hasPrefix:@"127."]) && ![host isEqualToString:@"::1"];
+  return literal || [host isEqualToString:@"localhost"] || [host isEqualToString:@"localhost."];
+}
+
+static NSError *barredError(NSURL *url) {
+  return [NSError errorWithDomain:@"WebKitErrorDomain" code:104 userInfo:@{NSURLErrorFailingURLErrorKey: url}];  // as a rule's
 }
 
 // ---------------------------------------------------------------- memory
@@ -576,6 +693,7 @@ typedef void (^Answer)(NSString *answer);
   long long loadToken;             // Java's, to know which it was
   NSString *address;
   BOOL fromText, thereFromText;    // it is loadDataWithBaseURL's; and so is the page there
+  NSMutableDictionary<NSNumber *, NSURLRequest *> *forms;  // what the page last posted, by Java's decision on it
   WKUserScript *place;             // adds its #place, which it was asked for without (nativeLoad)
   NSArray *unsaid;                 // a page that came although the load had been given up: address, `of:`, whether of the app's
   __weak WKNavigation *coming;  // the page's next document: `newest`, or where the page itself was let go
@@ -587,6 +705,8 @@ typedef void (^Answer)(NSString *answer);
   int openWidth;    // pixels to lay the page out for where the view's width is the page's own; 0: the view's
   BOOL openHeight;  // the view's height is the page's own
   BOOL shown, snapshotting, frameOut, timerArmed, forceFrame;
+  BOOL download;               // what the page's next document turned out to be: it is not one
+  WKContentRuleList *rules;
   CFAbsoluteTime changedAt;
   uint64_t lastHash, lookTurn, frames;
   long long contentWidth, contentHeight;
@@ -637,6 +757,8 @@ typedef void (^Answer)(NSString *answer);
   if (on) return [NSString stringWithFormat:@"this macOS's WebKit cannot be told to turn %@ off", on];
   if (![WKWebView instancesRespondToSelector:evaluateSelector()]) return @"this macOS's WebKit runs an app's scripts only as if the user had touched the page";
   [cfg.userContentController addContentRuleList:ruleList];
+  rules = ruleList;
+  cfg.preferences.javaScriptCanOpenWindowsAutomatically = YES;  // SimWebView.policy says whether they do
   cfg.preferences.tabFocusesLinks = YES;  // Tab stops at links and buttons, as Chromium's does
   [cfg.userContentController addScriptMessageHandler:self contentWorld:WKContentWorld.defaultClientWorld name:@"apksim"];
   // Only an author's own ::-webkit-scrollbar is drawn: the Mac's scroll bars take room when a mouse is plugged in, Android's none.
@@ -654,8 +776,10 @@ typedef void (^Answer)(NSString *answer);
   appLoads = [NSMapTable weakToStrongObjectsMapTable];
   pageLoads = [NSMapTable weakToStrongObjectsMapTable];
   decisions = [NSMutableDictionary dictionary];
+  forms = [NSMutableDictionary dictionary];
   [self applyDensity];
   [self applyLayout];
+  if (webOpen) [self openWeb];
   SEL mute = NSSelectorFromString(@"_setPageMuted:");
   if ([web respondsToSelector:mute]) ((void (*)(id, SEL, NSUInteger))objc_msgSend)(web, mute, 1);  // no sound from the Mac
   // A window off every screen is occluded, and WebKit stops painting for one.
@@ -675,6 +799,18 @@ typedef void (^Answer)(NSString *answer);
   [web addObserver:self forKeyPath:@"estimatedProgress" options:0 context:NULL];
   [web addObserver:self forKeyPath:@"title" options:0 context:NULL];
   return nil;
+}
+
+// The rules pages have now, and word of each request. The new rules first: with both nothing gets through.
+- (void)openWeb {
+  WKUserContentController *ucc = web.configuration.userContentController;
+  if (rules != ruleList) {
+    [ucc addContentRuleList:ruleList];
+    [ucc removeContentRuleList:rules];
+    rules = ruleList;
+  }
+  SEL tell = NSSelectorFromString(@"_setResourceLoadDelegate:");  // private; without it the app hears of the page's own document alone
+  if ([web respondsToSelector:tell]) ((void (*)(id, SEL, id))objc_msgSend)(web, tell, self);
 }
 
 - (void)resizeTo:(int)w height:(int)h density:(float)d {
@@ -762,6 +898,12 @@ typedef void (^Answer)(NSString *answer);
   return navigation && [appLoads objectForKey:navigation];
 }
 
+// The address of the page there is: WKWebView's URL is that of a load on its way.
+- (NSURL *)there {
+  SEL s = NSSelectorFromString(@"_committedURL");
+  return [web respondsToSelector:s] ? ((NSURL * (*)(id, SEL))objc_msgSend)(web, s) : web.backForwardList.currentItem.URL;
+}
+
 static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
   @try {
     return [[action valueForKey:name] boolValue];
@@ -784,7 +926,7 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
   if (main && !mine) drops = 0;
   BOOL again = action.navigationType == WKNavigationTypeReload || action.navigationType == WKNavigationTypeFormSubmitted
       || action.navigationType == WKNavigationTypeFormResubmitted;
-  BOOL inPage = !again && [urlString(url) containsString:@"#"] && [withoutFragment(url) isEqualToString:withoutFragment(main ? w.URL : action.targetFrame.request.URL)];
+  BOOL inPage = !again && [urlString(url) containsString:@"#"] && [withoutFragment(url) isEqualToString:withoutFragment(main ? self.there : action.targetFrame.request.URL)];
   BOOL script = [scheme isEqualToString:@"javascript"], empty = !main && [scheme isEqualToString:@"about"];
   if (action.targetFrame && !action.shouldPerformDownload && (mine || inPage || script || empty)) {
     decisionHandler(WKNavigationActionPolicyAllow, preferences);
@@ -801,8 +943,11 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
   long long decision = nextCall++;
   __weak SimWebView *me = self;  // which keeps the block
   decisions[@(decision)] = ^(BOOL allow) {
-    if (!allow) {
+    BOOL bar = allow && barred(url);
+    if (!allow || bar) {
       refusing(^{ decisionHandler(WKNavigationActionPolicyCancel, preferences); });
+      if (bar && main) [me failed:barredError(url) of:redirect ? [me of:navigation] : decision at:nil before:YES];
+      else if (bar) [me blocked:url];
       return;
     }
     SimWebView *v = main && !redirect ? me : nil;
@@ -814,9 +959,23 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
     decisionHandler(WKNavigationActionPolicyAllow, preferences);
     [v expect:navigation to:url];
   };
+  NSString *method = action.request.HTTPMethod ?: @"GET";
+  if (main && ![method isEqualToString:@"GET"]) {  // Java may want it sent again, or from the view for a new window
+    forms[@(decision)] = action.request;
+    if (forms.count > 8) [forms removeObjectForKey:[forms.allKeys valueForKeyPath:@"@min.self"]];
+  }
   int flags = (main ? GOES_MAIN : 0) | (redirect ? GOES_REDIRECT : 0) | (gesture ? GOES_GESTURE : 0)
       | (action.navigationType == WKNavigationTypeBackForward ? GOES_HISTORY : 0) | (action.targetFrame ? 0 : GOES_NEW_WINDOW);
-  emit(EV_POLICY, ident, decision, flags, 0, @[urlString(url), action.request.HTTPMethod ?: @"GET"]);
+  emit(EV_POLICY, ident, decision, flags, 0, @[urlString(url), method]);
+}
+
+// window.open(), which WebKit asks about here alone. The page gets null for its window.
+- (WKWebView *)webView:(WKWebView *)w createWebViewWithConfiguration:(WKWebViewConfiguration *)c forNavigationAction:(WKNavigationAction *)action
+    windowFeatures:(WKWindowFeatures *)features {
+  NSURL *url = action.request.URL;
+  if (urlString(url).length && ![url.scheme.lowercaseString isEqualToString:@"about"])
+    emit(EV_POLICY, ident, nextCall++, GOES_MAIN | GOES_NEW_WINDOW | (flag(action, @"_isUserInitiated") ? GOES_GESTURE : 0), 0, @[urlString(url), @"GET"]);
+  return nil;
 }
 
 // Java's answer, or that of whatever ended the wait for it: WebKit raises for a decision that is answered twice, or never.
@@ -892,10 +1051,12 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
   return web.loading || ([web respondsToSelector:other] && ((pid_t (*)(id, SEL))objc_msgSend)(web, other));
 }
 
+- (void)blocked:(NSURL *)url { emit(EV_BLOCKED, ident, 0, 0, 0, @[urlString(url)]); }
+
 // The rule list blocked a load inside a page (an image, a fetch, a socket). WebKit's own name for this is private; without
 // it only the page notices.
 - (void)_webView:(WKWebView *)w contentRuleListWithIdentifier:(NSString *)identifier performedAction:(id)action forURL:(NSURL *)url {
-  emit(EV_BLOCKED, ident, 0, 0, 0, @[urlString(url)]);
+  [self blocked:url];
 }
 
 // Loads come one at a time: asked for a second while it decides on the first, WebKit drops the first with a backtrace on
@@ -930,7 +1091,7 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
       emit(EV_COMMITTED, v->ident, [v->unsaid[2] boolValue], 0, 0, @[v->unsaid[0]]);
     }
     v->unsaid = nil;
-    emit(EV_STOPPED, v->ident, token, 0, 0, @[urlString(v->web.URL)]);
+    emit(EV_STOPPED, v->ident, token, 0, 0, @[urlString(v.there)]);
     [v->web stopLoading];
     [v facts:^(NSString *title, long long cw, long long ch) {  // its title too: no end of the page's own tells it now
       SimWebView *v = me;
@@ -985,6 +1146,86 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
   return held || (navigation && [appLoads objectForKey:navigation] && navigation != newest);
 }
 
+// Not a page to Android's WebView, though WebKit shows them on a Mac (from what is known of Chromium's list of types).
+static BOOL onlyWebKitShows(NSString *type) {
+  return [@[@"application/pdf", @"text/pdf", @"application/postscript", @"application/x-webarchive", @"image/tiff", @"image/heic", @"image/heif", @"image/jp2",
+            @"video/quicktime"] containsObject:type.lowercaseString ?: @""];
+}
+
+// What came is not always a page: nothing (204), or a file for the app's DownloadListener. WebKit would show both.
+- (void)webView:(WKWebView *)w decidePolicyForNavigationResponse:(WKNavigationResponse *)r decisionHandler:(void (^)(WKNavigationResponsePolicy))decisionHandler {
+  NSHTTPURLResponse *http = [r.response isKindOfClass:NSHTTPURLResponse.class] ? (NSHTTPURLResponse *)r.response : nil;
+  BOOL none = http.statusCode == 204 || http.statusCode == 205;
+  BOOL file = !none && (!r.canShowMIMEType || onlyWebKitShows(r.response.MIMEType) || [[http valueForHTTPHeaderField:@"Content-Disposition"].lowercaseString hasPrefix:@"attachment"]);
+  if (r.forMainFrame && ![self superseded:coming]) [self heard:http of:nil];
+  if (!none && !file) {
+    decisionHandler(WKNavigationResponsePolicyAllow);
+    return;
+  }
+  download = file && r.forMainFrame;
+  refusing(^{ decisionHandler(WKNavigationResponsePolicyCancel); });
+}
+
+// Whose certificate a page takes: PageProxy's, by the key no other server has. The proxy has verified the real server's before it
+// answers with one. Any other gets WebKit's own judgement; with --no-network none, as WebKit may fetch parts of the chain for it.
+// Nobody is asked for a name and password: the page shows what the server says without them.
+- (void)webView:(WKWebView *)w didReceiveAuthenticationChallenge:(NSURLAuthenticationChallenge *)challenge
+    completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential *))answer {
+  SecTrustRef trust = challenge.protectionSpace.serverTrust;
+  if (!trust) {
+    answer(NSURLSessionAuthChallengeUseCredential, nil);
+    return;
+  }
+  NSArray *chain = CFBridgingRelease(SecTrustCopyCertificateChain(trust));
+  id key = chain.count ? CFBridgingRelease(SecCertificateCopyKey((__bridge SecCertificateRef)chain[0])) : nil;
+  NSData *point = key ? CFBridgingRelease(SecKeyCopyExternalRepresentation((__bridge SecKeyRef)key, NULL)) : nil;
+  if (proxyKey && [point isEqual:proxyKey]) answer(NSURLSessionAuthChallengeUseCredential, [NSURLCredential credentialForTrust:trust]);
+  else answer(noNetwork ? NSURLSessionAuthChallengeCancelAuthenticationChallenge : NSURLSessionAuthChallengePerformDefaultHandling, nil);
+}
+
+// ---- what a page loads (_WKResourceLoadDelegate, private). `load`: a _WKResourceLoadInfo
+
+static BOOL thePage(id load) {
+  @try {
+    return [[load valueForKey:@"resourceType"] integerValue] == 3 && ![load valueForKey:@"parentFrame"];  // _WKResourceLoadInfoResourceTypeDocument
+  } @catch (NSException *e) {
+    return NO;
+  }
+}
+
+static NSString *methodOf(id load) {
+  @try {
+    return [load valueForKey:@"originalHTTPMethod"] ?: @"GET";
+  } @catch (NSException *e) {
+    return @"GET";
+  }
+}
+
+// An HTTP error, of the page itself (`load` nil) or of something in it.
+- (void)heard:(NSURLResponse *)response of:(id)load {
+  NSHTTPURLResponse *http = (NSHTTPURLResponse *)response;
+  if (![http isKindOfClass:NSHTTPURLResponse.class] || http.statusCode < 400) return;
+  NSMutableArray *what = [@[urlString(http.URL), load ? methodOf(load) : @"GET", http.MIMEType ?: @"", http.textEncodingName ?: @""] mutableCopy];
+  [http.allHeaderFields enumerateKeysAndObjectsUsingBlock:^(id name, id value, BOOL *stop) { [what addObjectsFromArray:@[[name description], [value description]]]; }];
+  emit(EV_HTTP_ERROR, ident, http.statusCode, !load, 0, what);
+}
+
+- (void)webView:(WKWebView *)w resourceLoad:(id)load didSendRequest:(NSURLRequest *)request { emit(EV_RESOURCE, ident, 0, 0, 0, @[urlString(request.URL)]); }
+
+- (void)webView:(WKWebView *)w resourceLoad:(id)load didReceiveResponse:(NSURLResponse *)response {
+  if (!thePage(load)) [self heard:response of:load];
+}
+
+- (void)webView:(WKWebView *)w resourceLoad:(id)load didCompleteWithError:(NSError *)error response:(NSURLResponse *)response {
+  if (!error || error.code == NSURLErrorCancelled || error.code == 102 || thePage(load)) return;
+  NSURL *url = error.userInfo[NSURLErrorFailingURLErrorKey];
+  @try {
+    if (![url isKindOfClass:NSURL.class]) url = [load valueForKey:@"originalURL"];
+  } @catch (NSException *e) {
+  }
+  emit(EV_FAILED_PART, ident, error.code, 0, 0, @[urlString(url), methodOf(load), error.domain ?: @""]);
+}
+
 - (void)webView:(WKWebView *)w didStartProvisionalNavigation:(WKNavigation *)navigation {
   if (!starting || navigation != coming) [self comes:navigation];
   begun = YES;
@@ -1009,8 +1250,13 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
 }
 
 // WebKit says nothing else of a load of the app's that was a move to a #place in the page. Type 0: that, and not the page's history.
+// The page may move by itself while a load is on its way, the app's too.
 - (void)_webView:(WKWebView *)w navigation:(WKNavigation *)navigation didSameDocumentNavigation:(NSInteger)type {
-  if (type != 0 || !appLoad || !starting || begun || !coming || coming != newest || ![urlString(w.URL) isEqualToString:address]) return;
+  NSString *at = urlString(self.there);
+  if (type != 0 || !appLoad || !starting || begun || !coming || coming != newest || ![at isEqualToString:address]) {
+    if (!thereFromText && !unsaid && ofTheWeb(self.there)) emit(EV_PLACE, ident, -1, type, 0, @[at]);
+    return;
+  }
   BOOL last = !held;
   [self settled];
   if (!last) return;
@@ -1021,7 +1267,7 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
 
 - (void)webView:(WKWebView *)w didFinishNavigation:(WKNavigation *)navigation {
   if ([self superseded:navigation]) return;
-  NSString *url = urlString(w.URL);
+  NSString *url = urlString(self.there);
   // WebKit's title property follows the document's a moment later: asked for, so that the app hears the title first.
   [self facts:^(NSString *title, long long cw, long long ch) {
     if ([self superseded:navigation]) return;  // stopped or replaced while the page answered: `stop` has told the app
@@ -1038,7 +1284,7 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
   NSURL *failing = error.userInfo[NSURLErrorFailingURLErrorKey];
   if ([failing isKindOfClass:[NSURL class]]) url = urlString(failing);
   emit(EV_ERROR, ident, error.code, which, before, @[url ?: urlString(web.URL), error.domain ?: @"", error.localizedDescription ?: @""]);
-  if (error.code != NSURLErrorCancelled && error.code != 102) return;  // 102: WebKitErrorFrameLoadInterruptedByPolicyChange
+  if (before && error.code != NSURLErrorCancelled && error.code != 102) return;  // 102: WebKitErrorFrameLoadInterruptedByPolicyChange
   forceFrame = YES;  // the page stays, as far as it came: Java waits for its picture
   [self changed];
 }
@@ -1046,6 +1292,8 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
 - (void)webView:(WKWebView *)w didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
   BOOL old = [self superseded:navigation];
   if (navigation == coming || !coming) [self settled];
+  if (download && error.code == 102) error = [NSError errorWithDomain:@"apksim.download" code:102 userInfo:error.userInfo];
+  download = NO;
   if (!old) [self failed:error of:[self of:navigation] at:nil before:YES];
 }
 - (void)webView:(WKWebView *)w didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
@@ -1300,6 +1548,10 @@ static void unhandledKey(NSEvent *e) {
 // asked to start there.
 JNIEXPORT jboolean JNICALL Java_dev_apksim_webview_Mac_nativeInit(JNIEnv *env, jclass c, jstring jprefix, jstring jruleDir, jstring jkey, jstring jpageScript, jstring jwatchScript,
                                                                     jboolean testPages) {
+  // App Transport Security would refuse a page all of http, and PageProxy's certificates: `java` has an Info.plist that does
+  // not say otherwise. CFNetwork reads it once, when a process first uses it, so this is before anything else.
+  CFMutableDictionaryRef info = (CFMutableDictionaryRef)CFBundleGetInfoDictionary(CFBundleGetMainBundle());
+  if (info) CFDictionarySetValue(info, CFSTR("NSAppTransportSecurity"), (__bridge CFDictionaryRef)@{@"NSAllowsArbitraryLoads": @YES});
   CFDictionaryRef session = CGSessionCopyCurrentDictionary();
   if (!session) return JNI_FALSE;
   CFRelease(session);
@@ -1327,9 +1579,101 @@ JNIEXPORT jboolean JNICALL Java_dev_apksim_webview_Mac_nativeInit(JNIEnv *env, j
     waiting = [NSMutableArray array];
     bridgePrefix = prefix;
     dataStore = [WKWebsiteDataStore nonPersistentDataStore];  // nothing of a page is left in the user's ~/Library
-    closeNetwork(dir);
+    rulesFolder = dir;
+    closeNetwork();
   });
   return JNI_TRUE;
+}
+
+static BOOL opening;
+static dispatch_block_t openNow;
+
+// The app has asked for the web: what is asked of pages from here on waits for nativeOpen.
+JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeOpening(JNIEnv *env, jclass c) {
+  onMain(^{
+    whenReady(^{
+      ready = NO;
+      opening = YES;
+      if (openNow) openNow();
+    });
+  });
+}
+
+// The way to the web: PageProxy at this port, for whoever has the password, with certificates for `key`. `why`: there is none.
+// The rules let the web through last, once all else is in place.
+JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeOpen(JNIEnv *env, jclass c, jstring jwhy, jint port, jstring juser, jstring jpassword, jbyteArray jkey,
+                                                               jboolean onlyMapped, jobjectArray janswered) {
+  NSString *why = str(env, jwhy), *user = str(env, juser), *password = str(env, jpassword);
+  NSMutableArray *addresses = [NSMutableArray array];
+  for (jsize i = 0, n = janswered ? (*env)->GetArrayLength(env, janswered) : 0; i < n; i++) {
+    jstring a = (*env)->GetObjectArrayElement(env, janswered, i);
+    [addresses addObject:str(env, a)];
+    (*env)->DeleteLocalRef(env, a);
+  }
+  NSMutableData *key = nil;
+  if (jkey) {
+    key = [NSMutableData dataWithLength:(*env)->GetArrayLength(env, jkey)];
+    (*env)->GetByteArrayRegion(env, jkey, 0, (jsize)key.length, key.mutableBytes);
+  }
+  dispatch_block_t done = ^{
+    if (whyNot) {
+      fprintf(stderr, "[apksim] webview: pages have no network: %s\n", whyNot.UTF8String);
+    } else {
+      webOpen = YES;
+      for (SimWebView *v in views.allValues) [v openWeb];
+    }
+    pagesAreReady();
+  };
+  dispatch_block_t open = ^{
+    if (!whyNot) whyNot = why;
+    BOOL can;
+    webAddress(nil, &can);
+    if (!whyNot && !can) whyNot = @"this macOS's WebKit does not say how it reads an address";
+    if (@available(macOS 14.0, *)) {
+      if (!whyNot) {
+        proxyKey = key;
+        noNetwork = onlyMapped;
+        answered = digits(addresses);
+        proxy = nw_proxy_config_create_http_connect(nw_endpoint_create_host("127.0.0.1", @(port).stringValue.UTF8String), NULL);
+        nw_proxy_config_set_username_and_password(proxy, user.UTF8String, password.UTF8String);
+        useProxy();
+      }
+    }
+    if (whyNot) {
+      done();
+      return;
+    }
+    namesAreKept(^{
+      if (whyNot) done();
+      else useRules(@"apksim-web", @[@"data", @"blob", @"about", @"http", @"https", @"ws", @"wss"], noNetwork ? closedAddresses() : @"", done);
+    });
+  };
+  onMain(^{
+    openNow = open;
+    if (opening) open();  // else pages still wait for closeNetwork, and nativeOpening's block with them
+  });
+}
+
+// Between two tests: nothing a page has left (cookies, cache, storage) is there for the next.
+JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeReset(JNIEnv *env, jclass c) {
+  onMain(^{
+    whenReady(^{
+      if (!webOpen || whyNot) return;
+      ready = NO;
+      dataStore = [WKWebsiteDataStore nonPersistentDataStore];
+      useProxy();
+      namesAreKept(^{ pagesAreReady(); });
+    });
+  });
+}
+
+// Whether a page takes no certificate for this host but its own: WebKit knows it for one of https only.
+JNIEXPORT jboolean JNICALL Java_dev_apksim_webview_Mac_nativeOnlyItsOwn(JNIEnv *env, jclass c, jstring jhost) {
+  static Boolean (*known)(CFURLRef, void *);
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{ known = dlsym(RTLD_DEFAULT, "_CFNetworkIsKnownHSTSHostWithSession"); });
+  NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"https://%@/", str(env, jhost)]];
+  return known && url && known((__bridge CFURLRef)url, NULL);
 }
 
 JNIEXPORT jobjectArray JNICALL Java_dev_apksim_webview_Mac_nativeNextEvent(JNIEnv *env, jclass c) {
@@ -1438,16 +1782,21 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeTransparent(JNIEnv *env
 }
 
 // A document from memory. `script`: the @JavascriptInterface objects, defined in every frame before the page's own
-// scripts. Without a base the data is a data: URL (loadData), else a document at that address. `token`: for EV_PLACE.
+// scripts. Without a base the data is an address, else a document at that one; no data: the page there again. `token`: for EV_PLACE.
+// `form`: what the page posted there is sent (Java's decision on it). `anew`: to the app the page there has gone, so nothing is a move in it.
 JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeLoad(JNIEnv *env, jclass c, jlong ident, jlong token, jbyteArray jdata, jstring jmime, jstring jbase,
-                                                               jstring juserAgent, jstring jscript, jboolean javaScript, jboolean dark) {
-  NSMutableData *data = [NSMutableData dataWithLength:(*env)->GetArrayLength(env, jdata)];
-  (*env)->GetByteArrayRegion(env, jdata, 0, (jsize)data.length, data.mutableBytes);
+                                                               jstring juserAgent, jstring jscript, jboolean javaScript, jboolean dark, jlong form, jboolean anew) {
+  NSMutableData *data = jdata ? [NSMutableData dataWithLength:(*env)->GetArrayLength(env, jdata)] : nil;
+  if (data) (*env)->GetByteArrayRegion(env, jdata, 0, (jsize)data.length, data.mutableBytes);
   NSString *mime = str(env, jmime), *base = str(env, jbase), *userAgent = str(env, juserAgent), *script = str(env, jscript);
   void (^load)(SimWebView *) = ^(SimWebView *v) {
     v->javaScript = javaScript;
     [v applyAgent:userAgent dark:dark];
-    NSURL *url = base ? [NSURL URLWithString:base] : [NSURL URLWithString:[[NSString alloc] initWithData:data encoding:NSASCIIStringEncoding]];
+    NSURLRequest *posted = data && form ? v->forms[@(form)] : nil;
+    BOOL web = data.length > 4 && !base && strncasecmp(data.bytes, "http", 4) == 0;
+    NSURL *url = !data ? v.there : posted ? posted.URL : base ? [NSURL URLWithString:base]
+        : web ? webAddress([[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding], NULL)
+        : CFBridgingRelease(CFURLCreateAbsoluteURLWithBytes(NULL, data.bytes, (CFIndex)data.length, kCFStringEncodingUTF8, NULL, true));
     if (base && !url) url = [NSURL URLWithString:@"about:blank"];
     v->address = urlString(url);
     v->loadToken = token;
@@ -1456,12 +1805,13 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeLoad(JNIEnv *env, jclas
     // which was then not loaded. Where either is a text it is a new page: loaded without its #place, which a script adds.
     v->place = nil;
     v->unsaid = nil;
-    if ([v->address containsString:@"#"] && (base || v->thereFromText) && [withoutFragment(url) isEqualToString:withoutFragment(v->web.URL)]) {
+    if ([v->address containsString:@"#"] && (base || v->thereFromText || anew) && [withoutFragment(url) isEqualToString:withoutFragment(v.there)]) {
       NSMutableString *add = [NSMutableString stringWithString:@"try{history.replaceState(null,'',"];
       appendJson(add, [v->address substringFromIndex:[v->address rangeOfString:@"#"].location]);
       [add appendString:@")}catch(e){}"];
       v->place = [[WKUserScript alloc] initWithSource:add injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES];
-      url = [NSURL URLWithString:withoutFragment(url)];
+      NSData *rest = [withoutFragment(url) dataUsingEncoding:NSUTF8StringEncoding];
+      url = CFBridgingRelease(CFURLCreateAbsoluteURLWithBytes(NULL, rest.bytes, (CFIndex)rest.length, kCFStringEncodingUTF8, NULL, true));
     }
     WKUserContentController *ucc = v->web.configuration.userContentController;
     [ucc removeAllUserScripts];
@@ -1471,9 +1821,12 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeLoad(JNIEnv *env, jclas
                                              inContentWorld:WKContentWorld.defaultClientWorld]];
     if (script) [ucc addUserScript:[[WKUserScript alloc] initWithSource:script injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:NO]];
     WKNavigation *navigation = nil;
-    if (base) navigation = [v->web loadData:data MIMEType:mime characterEncodingName:@"utf-8" baseURL:url];
-    else if (url) navigation = [v->web loadRequest:[NSURLRequest requestWithURL:url]];
-    else [v failed:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorBadURL userInfo:nil] of:0 at:nil before:YES];
+    if (data && !base && barred(url)) [v failed:barredError(url) of:0 at:nil before:YES];  // told to load it, WebKit connects before it asks
+    else if (!data) navigation = [v->web reload];
+    else if (base) navigation = [v->web loadData:data MIMEType:mime characterEncodingName:@"utf-8" baseURL:url];
+    else if (url && (posted || !form)) navigation = [v->web loadRequest:posted ?: [NSURLRequest requestWithURL:url]];
+    else [v failed:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorBadURL userInfo:nil] of:0
+                               at:data.length ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil before:YES];
     if (navigation) [v->appLoads setObject:urlString(url) forKey:navigation];
     v->newest = navigation;
     if (navigation) {

@@ -188,8 +188,8 @@ cached DNS placeholders. Capture stays off unless the recorder or inspector need
 restarted later keeps recorded networking only for `replayNetwork=recorded`.
 
 ## The page proxy
-`net/PageProxy` is the way a WebView's pages will reach the network (issue 916). **Nothing uses it yet:** pages are still
-kept off the network (webview.md "No network"). WebKit loads pages in processes of its own, outside this JVM and its
+`net/PageProxy` is the way a WebView's pages reach the network (issue 916), started by the first one that needs it: webview.md "The network" has
+what WebKit is told, and what of it goes round the proxy. WebKit loads pages in processes of its own, outside this JVM and its
 sandbox, and can be told to use a proxy: it then sends `CONNECT host:port` for every connection, plain http and WebSockets
 too, and looks no name up itself.
 
@@ -231,7 +231,8 @@ too, and looks no name up itself.
 - **Cost:** nothing until `start`; then a socket and a parked thread. The keys are made at the first `leafKey()` or https
   connection. A connection has two virtual threads.
 
-Checked by `scripts/check-page-proxy.sh` with the JDK's client, **not with WebKit**. Not done: `shouldInterceptRequest`,
+Checked by `scripts/check-page-proxy.sh` with the JDK's client, and with WebKit by `webview-check.py` part `web` (a recording and its replay, offline, the reasons
+of failures, `--no-network`). Not done: `shouldInterceptRequest`,
 reading a relayed host, https to a name with an underscore under `noNetwork`, replay or a rule, a server's chain for
 `onReceivedSslError`, client certificates. If an app has put Conscrypt first
 among the security providers, the JDK's TLS fails ("Could not generate XDH keypair"), here as in the engine; with Bouncy

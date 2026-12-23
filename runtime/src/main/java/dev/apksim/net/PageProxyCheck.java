@@ -513,8 +513,9 @@ final class PageProxyCheck {
     int shop = tls(servers, "shop.test", null, PageProxyCheck::http1), local = tls(servers, "a.localhost", null, PageProxyCheck::http1);
     int plain = serve(PageProxyCheck::http1);
     String address = "127.0.0.1:" + plain;
-    System.setProperty("apksim.networkHost", "shop.test=127.0.0.1:" + shop + ",my_app.test=127.0.0.1:" + shop + "," + NO_LOOKUP + ".test=" + address + ",2001:db8::1=" + address + ",203.0.113.5=" + address);
+    System.setProperty("apksim.networkHost", "shop.test=127.0.0.1:" + shop + ",my_app.test=127.0.0.1:" + shop + "," + NO_LOOKUP + ".test=" + address + ",2001:db8::1=" + address + ",203.0.113.5=" + address + ",127.0.0.9=" + address);
     Net.configure();
+    check(PageProxy.answeredAddresses().equals(java.util.List.of("2001:db8::1", "203.0.113.5")), "the mapped addresses in digits, not this Mac's: " + PageProxy.answeredAddresses());
     proxy = PageProxy.start(true, h -> true);
     HttpClient page = page(proxy.leafKey());
     same("200 HTTP_1_1 /a", () -> get(page, "https://shop.test/a"), "a mapped host, never carried untouched");

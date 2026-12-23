@@ -7,6 +7,7 @@ import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Message;
 import android.util.TypedValue;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -21,11 +22,13 @@ import android.webkit.WebHistoryItem;
 import android.webkit.WebMessagePort;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.webkit.WebViewProvider;
 import dev.apksim.KnownGaps;
+import dev.apksim.ShadowSimCookieManager;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -38,6 +41,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 import org.json.JSONObject;
 import org.robolectric.fakes.RoboWebMessagePort;
 import org.robolectric.fakes.RoboWebSettings;
@@ -52,9 +56,9 @@ import org.robolectric.util.ReflectionHelpers;
  * queued for the AppKit main thread and return; what the app reads back (address, title, progress, size) is the last
  * state WebKit reported, and the clients are called on the app's main thread in WebKit's order.
  *
- * <p>Pages come from memory only (loadData, loadDataWithBaseURL, data:, about:). Every other address is refused here,
- * and for what a page asks for itself in webview.m: the app hears the error a device without a network gives, and
- * {@link KnownGaps} says why in the log.
+ * <p>Web addresses load for an app with the INTERNET permission, through {@link dev.apksim.net.PageProxy}; the first thing that
+ * may need one opens that way ({@link #openWeb}). Every other address is refused here, and for what a page asks for itself in
+ * webview.m: the app hears the error a device gives, and {@link KnownGaps} says why in the log.
  *
  * <p>Touches, the wheel and scrolling are {@link PageInput}'s; keys and the focused field {@link PageField}'s.
  *
@@ -98,8 +102,14 @@ final class SimWebView {
   private String coming;     // the address of the load that has not committed yet
   private long comingAs;     // the decision that let the page go there; 0: a load of the app's
   private boolean served;    // it is of a server, not from memory
+  private String asked;      // what the app's load asked for, before any redirect, as WebKit writes it
+  private long form;         // it is what a server answered to a form: the decision that let the form go; 0: it is not
+  private long pageForm;     // the same of the page there
+  private long since;        // the load began after this (System.nanoTime)
   private String pageUrl;    // `url` and `dataUrl` of the page there, for when that load is stopped
   private String pageDataUrl;
+  private String pageAt;     // its address as onPageStarted had it: a text's base
+  private Runnable gone;     // a load that failed has the place of the page WebKit still has, as its error page has on a device: loads that again
 
   // The picture: replaced whenever a look at the page differs from the last. Two bitmaps while the page changes, as HWUI
   // may still be drawing the one before.
@@ -123,6 +133,7 @@ final class SimWebView {
     this.webView = webView;
     this.view = view;
     this.density = webView.getResources().getDisplayMetrics().density;
+    RoboWebSettings.setDefaultUserAgentOverride(WebViewShadows.userAgent(webView.getContext()));
     input = new PageInput(this, webView, view, density);
     field = new PageField(this, webView);
   }
@@ -154,7 +165,7 @@ final class SimWebView {
     });
     try {
       if (mine != NONE) return mine.invoke(mine.getDeclaringClass() == SimWebView.class ? this : view, args);
-      if (NOT_YET.contains(name) && SAID.add(name)) System.err.println("[apksim] webview: WebView." + name + " does nothing yet");
+      if (NOT_YET.contains(name)) once("WebView." + name + " does nothing yet");
       if (m.getDeclaringClass() == WebViewProvider.class && !m.isDefault()) return m.invoke(EMPTY, args);
     } catch (InvocationTargetException e) {
       throw e.getCause();
@@ -170,6 +181,10 @@ final class SimWebView {
       return m;
     }
     return null;
+  }
+
+  private static void once(String line) {
+    if (SAID.add(line)) System.err.println("[apksim] webview: " + line);
   }
 
   public void init(Map<String, Object> javaScriptInterfaces, boolean privateBrowsing) {
@@ -217,8 +232,10 @@ final class SimWebView {
   void end() {
     if (page != null) page.end().clean();
     page = null;
-    again = null;
-    loading = undrawn = shown = started = committed = unfinished = false;
+    again = gone = null;
+    form = pageForm = 0;
+    pageAt = null;
+    loading = undrawn = shown = started = committed = unfinished = behind = false;
     deciding = 0;  // webview.m answers what is open
     coming = null;
     answers.clear();
@@ -280,22 +297,53 @@ final class SimWebView {
     } else if (page == null && to.trim().equalsIgnoreCase("about:blank") && bridge.isEmpty()) {
       blank(to);
     } else if (scheme.equals("data") || scheme.equals("about") || testPage(scheme)) {
-      load("loadUrl", asciiUrl(to), null, null, to, null);
+      load("loadUrl", asciiUrl(to), null, null, to, null, false, 0);
+    } else if (web(scheme) && internet()) {
+      if (headers != null && !headers.isEmpty()) KnownGaps.used("webview-network", "WebView.loadUrl with headers");
+      load("loadUrl", to.trim().getBytes(StandardCharsets.UTF_8), null, null, to.trim(), null, true, 0);
     } else {
-      again = () -> loadUrl(to, headers);
-      refuse(to, "WebView.loadUrl", "GET");
+      refuse(to, "WebView.loadUrl", "GET", () -> loadUrl(to, headers));
     }
   }
 
+  private static boolean web(String scheme) {
+    return scheme.equals("http") || scheme.equals("https");
+  }
+
+  /** The manifest's permission is all it takes, on a device too. */
+  private boolean internet() {
+    return webView.getContext().checkSelfPermission(android.Manifest.permission.INTERNET) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+  }
+
+  /** The page's way to the web, before what may need it. */
+  private void openWeb() {
+    if (!internet()) return;
+    Mac.open();
+    if (client == null) return;
+    for (Class<?> last : new Class<?>[] {WebResourceRequest.class, String.class}) {
+      try {
+        if (client.getClass().getMethod("shouldInterceptRequest", WebView.class, last).getDeclaringClass() != WebViewClient.class)
+          KnownGaps.used("webview-network", "WebViewClient.shouldInterceptRequest");
+      } catch (NoSuchMethodException e) {
+        throw new AssertionError(e);
+      }
+    }
+  }
+
+  private static final Pattern ADDRESS = Pattern.compile("(?i)\\b(?:https?|wss?):(?!//www\\.w3\\.org/)");
+  private static final Pattern RELATIVE = Pattern.compile("(?i)\\b(?:src|srcset|poster)\\s*=|<link\\b|url\\(|@import|\\bfetch\\(|XMLHttpRequest|\\bimport\\(");
+
+  /** A text or script that names something on the web. One that puts an address together finds its page without a network, once. */
+  private static boolean needsWeb(String text, String base) {
+    return ADDRESS.matcher(text).find() || web(scheme(base)) && RELATIVE.matcher(text).find();
+  }
+
   /** A load of the app's that cannot be: it ends the one before all the same (EV_STOPPED), whose page stays. */
-  private void refuse(String to, String who, String method) {
+  private void refuse(String to, String who, String method, Runnable anew) {
     overtake();
     loads++;
-    url = pageUrl = to;
-    dataUrl = pageDataUrl = null;
-    title = "";
-    started = committed = stopping = false;
-    coming = null;
+    failed(to, anew);
+    started = stopping = false;
     if (page != null) Mac.nativeStop(page.id(), loads, false);
     refuse(to, who, true, method, false, false);
   }
@@ -322,7 +370,12 @@ final class SimWebView {
 
   public void postUrl(String to, byte[] body) {
     if (to == null || destroyed) return;
-    refuse(to, "WebView.postUrl", "POST");
+    if (!web(scheme(to))) {
+      loadUrl(to);  // as a device does
+      return;
+    }
+    KnownGaps.used("webview-network", "WebView.postUrl");
+    refuse(to, "WebView.postUrl", "POST", () -> postUrl(to, body));
   }
 
   public void loadData(String data, String mimeType, String encoding) {
@@ -331,8 +384,9 @@ final class SimWebView {
     String text = data == null ? "" : data;
     // A '#' ends the document for an app that targets Android 10 or later, as in any data: URL.
     if (webView.getContext().getApplicationInfo().targetSdkVersion < 29) text = text.replace("#", "%23");
-    String to = "data:" + mime + ("base64".equalsIgnoreCase(encoding) ? ";base64" : "") + "," + text;
-    load("loadData", asciiUrl(to), null, null, to, null);
+    boolean base64 = "base64".equalsIgnoreCase(encoding);
+    String to = "data:" + mime + (base64 ? ";base64" : "") + "," + text;
+    load("loadData", asciiUrl(to), null, null, to, null, needsWeb(base64 ? new String(base64(text), StandardCharsets.UTF_8) : text, ""), 0);
   }
 
   public void loadDataWithBaseURL(String baseUrl, String data, String mimeType, String encoding, String historyUrl) {
@@ -342,22 +396,27 @@ final class SimWebView {
       loadData(data, mimeType, encoding);
       return;
     }
-    byte[] bytes = (data == null ? "" : data).getBytes(StandardCharsets.UTF_8);
-    if ("base64".equalsIgnoreCase(encoding)) {
-      try {
-        bytes = Base64.getMimeDecoder().decode(bytes);
-      } catch (IllegalArgumentException e) {
-        bytes = new byte[0];
-      }
-    }
+    String text = data == null ? "" : data;
+    byte[] bytes = "base64".equalsIgnoreCase(encoding) ? base64(text) : text.getBytes(StandardCharsets.UTF_8);
     String mime = mimeType == null || mimeType.isEmpty() ? "text/html" : mimeType.split(";", 2)[0].trim();
     String history = historyUrl == null || historyUrl.isEmpty() ? "about:blank" : historyUrl;
-    load("loadDataWithBaseURL", bytes, mime, base, history, history);
+    load("loadDataWithBaseURL", bytes, mime, base, history, history, needsWeb(new String(bytes, StandardCharsets.UTF_8), base), 0);
   }
 
-  private void load(String call, byte[] data, String mime, String base, String shownUrl, String dataUrl) {
+  private static byte[] base64(String text) {
+    try {
+      return Base64.getMimeDecoder().decode(text);
+    } catch (IllegalArgumentException e) {
+      return new byte[0];
+    }
+  }
+
+  /** Without `data`: the page there is, from its server again. `form`: the decision on what is posted there, or 0. */
+  private void load(String call, byte[] data, String mime, String base, String shownUrl, String dataUrl, boolean needsWeb, long form) {
     overtake();
-    again = () -> load(call, data, mime, base, shownUrl, dataUrl);
+    if (form != 0) again = sendsAgain(shownUrl, form);
+    else if (data != null) again = () -> load(call, data, mime, base, shownUrl, dataUrl, needsWeb, 0);
+    else again = () -> load(call, shownUrl.getBytes(StandardCharsets.UTF_8), null, null, shownUrl, null, true, 0);  // for a reload() before this one's page is there
     loads++;
     this.dataUrl = dataUrl;
     url = shownUrl;
@@ -365,17 +424,44 @@ final class SimWebView {
       fail(base == null ? shownUrl : base, WebViewClient.ERROR_UNKNOWN, "net::ERR_FAILED", true, "GET", false, false);
       return;
     }
+    if (needsWeb) openWeb();
+    if (Mac.proxy != null) Mac.proxy.forgetFailures();
+    since = System.nanoTime();
     loading = undrawn = true;
     started = committed = stopping = false;
+    this.form = form;
     coming = base == null ? shownUrl : base;
+    asked = coming;
     comingAs = 0;
-    served = base == null && testPage(scheme(shownUrl));
+    served = base == null && (web(scheme(shownUrl)) || testPage(scheme(shownUrl)));
     busy();
-    Mac.nativeLoad(page.id(), loads, data, mime, base, settings.getUserAgentString(), bridge.script(), settings.getJavaScriptEnabled(), dark());
+    Mac.nativeLoad(page.id(), loads, data, mime, base, settings.getUserAgentString(), bridge.script(), settings.getJavaScriptEnabled(), dark(), form, gone != null);
   }
 
   public void reload() {
-    if (again != null) again.run();
+    if (page == null || !committed || pageUrl == null || pageDataUrl != null || !web(scheme(pageUrl))) {
+      if (again != null) again.run();
+    } else if (pageForm != 0) {
+      resubmission(this::refresh);
+    } else {
+      refresh();
+    }
+  }
+
+  private void refresh() {
+    if (page != null) load("reload", null, null, null, pageUrl, null, false, pageForm);
+  }
+
+  /** What is posted once goes out again only if the app says so. */
+  private void resubmission(Runnable send) {
+    getWebViewClient().onFormResubmission(webView, Message.obtain(handler, () -> {}), Message.obtain(handler, send));
+  }
+
+  /** reload() of what a form was sent to, where there is no page of it. */
+  private Runnable sendsAgain(String to, long form) {
+    return () -> resubmission(() -> {
+      if (page != null) load("reload", to.getBytes(StandardCharsets.UTF_8), null, null, to, null, true, form);
+    });
   }
 
   public void stopLoading() {
@@ -397,8 +483,8 @@ final class SimWebView {
   }
 
   /** What a page goes to loads, or is refused. */
-  private static boolean loads(String scheme) {
-    return scheme.equals("data") || scheme.equals("about") || scheme.equals("blob") || testPage(scheme);
+  private boolean loads(String scheme) {
+    return web(scheme) && internet() || scheme.equals("data") || scheme.equals("about") || scheme.equals("blob") || testPage(scheme);
   }
 
   private static boolean testPage(String scheme) {
@@ -418,6 +504,13 @@ final class SimWebView {
       return;
     }
     if (main && redirect) coming = to;
+    // A new window has the view's page make way for it, as on a device without setSupportMultipleWindows; one nobody has touched
+    // the page for does not open.
+    boolean window = (goes & Mac.GOES_NEW_WINDOW) != 0;
+    if (window && !gesture && !settings.getJavaScriptCanOpenWindowsAutomatically()) {
+      decide(false);
+      return;
+    }
     boolean asks = method.equalsIgnoreCase("GET") && (redirect || (goes & Mac.GOES_HISTORY) == 0)
         && (main || !(scheme.equals("http") || scheme.equals("https") || scheme.equals("about")));
     boolean taken = true;
@@ -427,16 +520,24 @@ final class SimWebView {
       if (taken) overtake();  // an app that throws has not answered either
     }
     if (deciding == 0) return;  // taken, or the app loads something else, or has destroyed the view
-    boolean goesOn = loads(scheme) && (goes & Mac.GOES_NEW_WINDOW) == 0;
+    if (window && loads(scheme)) {
+      if (settings.supportMultipleWindows()) once("WebChromeClient.onCreateWindow is not called yet: a new window's page loads in the view it came from");
+      load("window.open", to.getBytes(StandardCharsets.UTF_8), null, null, to, null, true, method.equalsIgnoreCase("GET") ? 0 : decision);  // which answers this one
+      return;
+    }
+    boolean goesOn = loads(scheme);
+    if (goesOn && web(scheme)) openWeb();
     if (goesOn && main) {
       loading = undrawn = started = true;  // `settle` waits from here on
       coming = to;
-      served = testPage(scheme);
+      served = web(scheme) || testPage(scheme);
+      form = method.equalsIgnoreCase("GET") ? 0 : redirect && form != 0 ? form : decision;
+      since = System.nanoTime() - 1_000_000_000L;  // WebKit may have asked the proxy for a connection to it by now
       if (!redirect) comingAs = decision;
       busy();
     } else if (main && redirect) {  // the load ends with it, and not once more when WebKit says so
       loading = false;
-      failed(to);
+      failed(to, () -> loadUrl(to));
       busy();
     }
     decide(goesOn);
@@ -449,6 +550,7 @@ final class SimWebView {
       if (callback != null) Mac.onMain(() -> callback.onReceiveValue("null"));
       return;
     }
+    if (needsWeb(script, coming != null ? coming : pageAt != null ? pageAt : "")) openWeb();
     Mac.evaluate(page.id(), script, callback);
   }
 
@@ -518,12 +620,14 @@ final class SimWebView {
     @Override public CharSequence getDescription() { return description; }
   }
 
-  /** An address pages do not have yet: the error a device gives offline, or for a scheme it does not know. */
+  /** An address pages do not have: the error a device gives offline, or for a scheme it does not know. */
   private void refuse(String to, String who, boolean main, String method, boolean redirect, boolean gesture) {
     int code = WebViewClient.ERROR_HOST_LOOKUP;
     String text = "net::ERR_INTERNET_DISCONNECTED";
     switch (scheme(to)) {
-      case "http", "https", "ws", "wss", "ftp" -> KnownGaps.used("webview-network", who);
+      case "http", "https" -> {
+        if (!internet()) once("the app has no INTERNET permission, so its pages have no network");
+      }
       case "file", "content" -> {
         KnownGaps.used("webview-network", who);
         code = WebViewClient.ERROR_UNKNOWN;
@@ -572,6 +676,7 @@ final class SimWebView {
         loading = undrawn = started = true;
         coming = s[0];
         comingAs = n[2];
+        if (n[2] == 0) asked = s[0];
         busy();
       }
       case Mac.EV_COMMITTED -> {
@@ -582,14 +687,20 @@ final class SimWebView {
         coming = null;
         bridge.committed();
         if (n[2] == 0) dataUrl = null;  // the page went there itself
+        boolean server = web(scheme(s[0])) && dataUrl == null, same = s[0].equals(pageUrl), reloaded = n[2] != 0 && server && asked.equals(pageUrl);
+        behind |= pageUrl != null && server && !same && !pageUrl.equals("about:blank");
         url = pageUrl = dataUrl == null ? s[0] : url;
         pageDataUrl = dataUrl;
+        pageForm = form;
+        pageAt = s[0];
+        gone = null;
+        if (server) ShadowSimCookieManager.webPage();
         titleSent = false;
         title = "";
         committed = unfinished = true;
         String of = url;  // the app may load another from within these
         if (client != null) client.onPageStarted(webView, s[0], null);
-        if (client != null) client.doUpdateVisitedHistory(webView, of, false);
+        if (client != null) client.doUpdateVisitedHistory(webView, of, reloaded);
         if (client != null) client.onPageCommitVisible(webView, s[0]);
       }
       case Mac.EV_FINISHED -> {
@@ -604,17 +715,26 @@ final class SimWebView {
       }
       case Mac.EV_STOPPED -> {
         if (n[2] != loads) return;  // another load since
-        loading = false;
-        if (stopping && (coming != null || unfinished)) finished(stopped(s[0]));
-        stopping = false;
+        boolean ends = stopping && (coming != null || unfinished);
+        loading = stopping = false;  // first: the app may load another from within onPageFinished
+        if (ends) endsWithout(s[0], true);
         busy();
       }
       case Mac.EV_PLACE -> {
+        if (n[2] < 0) {  // the page's own doing, a web page's
+          if (pageUrl == null || gone != null) return;
+          boolean moved = !s[0].equals(pageUrl);  // WebKit tells of a #place twice
+          pageUrl = pageAt = s[0];
+          if (committed) url = s[0];  // else getUrl() is the address of the app's load, on its way
+          if (moved && client != null) client.doUpdateVisitedHistory(webView, s[0], false);
+          if (n[3] == 0 && client != null) client.onPageFinished(webView, s[0]);  // a link to a #place, not pushState
+          return;
+        }
         if (n[2] != loads) return;  // another load since
         coming = null;
         loading = stopping = false;
         started = committed = true;
-        url = pageUrl = s[0];
+        url = pageUrl = pageAt = s[0];
         dataUrl = pageDataUrl = null;
         if (client != null) client.doUpdateVisitedHistory(webView, s[0], false);
         finished(s[0]);
@@ -631,22 +751,45 @@ final class SimWebView {
         // Cancelled by the page: window.stop(), or gone elsewhere. Or a redirect the app has taken (WebKit's 102).
         if (s[1].equals("NSURLErrorDomain") && n[2] == -999 || s[1].equals("WebKitErrorDomain") && n[2] == 102) {
           if (!loading || !started) return;
-          loading = false;  // the picture of what it has comes next (webview.m)
-          finished(stopped(s[0]));
+          endsWithout(s[0], true);  // the picture of what it has comes next (webview.m)
+        } else if (s[1].equals("apksim.download")) {
+          once("a page's download is not passed to the app's DownloadListener yet: " + s[0]);
+          endsWithout(s[0], false);
+        } else if (!before) {  // it broke off: what there is of the page stays
+          loading = false;
+          if (unfinished) finished(s[0]);
         } else {
           loading = undrawn = false;
-          if (coming != null) failed(s[0]);
-          boolean address = s[1].equals("NSURLErrorDomain") && (n[2] == -1000 || n[2] == -1002);
-          fail(s[0], address ? WebViewClient.ERROR_BAD_URL : WebViewClient.ERROR_UNKNOWN, address ? "net::ERR_INVALID_URL" : "net::ERR_FAILED",
-              true, "GET", false, false);
+          if (coming != null) failed(s[0], form != 0 ? sendsAgain(s[0], form) : () -> loadUrl(s[0]));
+          PageErrors e = PageErrors.of(s[1], n[2], s[0], since);
+          fail(s[0], e.code(), e.text(), true, form != 0 ? "POST" : "GET", false, false);
         }
         busy();
       }
       case Mac.EV_POLICY -> policy(n[2], (int) n[3], s[0], s[1]);
       case Mac.EV_BLOCKED -> {
-        // A socket's failure is the page's alone to hear, as on a device.
-        if (scheme(s[0]).startsWith("ws")) KnownGaps.used("webview-network", "WebSocket in a page");
-        else refuse(s[0], "a page's own request", false, "GET", false, false);
+        String scheme = scheme(s[0]);
+        boolean socket = scheme.equals("ws") || scheme.equals("wss");  // whose failure is the page's alone to hear, as on a device
+        if ((socket || web(scheme)) && !Mac.opened() && internet()) {  // nothing had said that the page would need it: it is there from now on
+          once("a page asked for " + s[0] + " before it had a network, and nothing in its text had said that it would: that request failed, the next ones do not for this reason");
+          openWeb();
+        }
+        if (!socket) refuse(s[0], "a page's own request", false, "GET", false, false);
+      }
+      case Mac.EV_RESOURCE -> {
+        if (client != null) client.onLoadResource(webView, s[0]);
+      }
+      case Mac.EV_FAILED_PART -> {
+        if (client == null || !web(scheme(s[0]))) return;
+        PageErrors e = PageErrors.of(s[2], n[2], s[0], since);
+        client.onReceivedError(webView, new Request(Uri.parse(s[0]), false, s[1], false, false), new Failure(e.code(), e.text()));
+      }
+      case Mac.EV_HTTP_ERROR -> {
+        if (client == null) return;
+        Map<String, String> headers = new HashMap<>();
+        for (int i = 4; i + 1 < s.length; i += 2) headers.put(s[i], s[i + 1]);
+        client.onReceivedHttpError(webView, new Request(Uri.parse(s[0]), n[3] != 0, n[3] != 0 && form != 0 ? "POST" : s[1], false, false),
+            new WebResourceResponse(true, s[2], s[3], (int) n[2], reason((int) n[2]), headers, null));  // the public one throws for a status like 999
       }
       case Mac.EV_INPUT -> {
         if (n[3] > 0) inputDone = n[3];  // the last there was: a picture taken since shows what came of it
@@ -683,6 +826,23 @@ final class SimWebView {
     }
   }
 
+  /** WebKit does not give the server's words. Android's for a server that has none (HTTP/2) are the last. */
+  private static String reason(int status) {
+    return switch (status) {
+      case 400 -> "Bad Request";
+      case 401 -> "Unauthorized";
+      case 403 -> "Forbidden";
+      case 404 -> "Not Found";
+      case 405 -> "Method Not Allowed";
+      case 429 -> "Too Many Requests";
+      case 500 -> "Internal Server Error";
+      case 502 -> "Bad Gateway";
+      case 503 -> "Service Unavailable";
+      case 504 -> "Gateway Timeout";
+      default -> "UNKNOWN REASON";
+    };
+  }
+
   /** Whether a load WebKit speaks of is one the page has since left for another. */
   private boolean left(long as) {
     return as >= 0 && comingAs >= 0 && as != comingAs;
@@ -695,12 +855,26 @@ final class SimWebView {
     coming = null;
     url = pageUrl;
     dataUrl = pageDataUrl;
-    committed = true;
+    committed = pageUrl != null && gone == null;
+    if (gone != null) again = gone;
     return of;
   }
 
-  /** A load that has failed has the page's place, its error page's on a device. */
-  private void failed(String of) {
+  /**
+   * The same, which the app hears of or not (`say`). It ends the page there is too, if that was still loading: WebKit gave the rest
+   * of it up for the load, without a word.
+   */
+  private void endsWithout(String there, boolean say) {
+    loading = false;
+    boolean its = coming != null && unfinished;
+    String of = stopped(there);
+    if (say) finished(of);
+    if (its) finished(pageAt);
+  }
+
+  /** A load that has failed has the page's place, its error page's on a device. `anew` loads it again. */
+  private void failed(String of, Runnable anew) {
+    again = gone = anew;
     coming = null;
     committed = false;
     url = pageUrl = of;
@@ -1168,7 +1342,32 @@ final class SimWebView {
     return null;
   }
 
-  /** The page there is: there is no going back yet. */
+  // No going back yet: said to an app that asks once there is a page to go back to.
+  private boolean behind;
+
+  private void noHistory(String call) {
+    if (behind) KnownGaps.used("webview-history", "WebView." + call);
+  }
+
+  public boolean canGoBack() {
+    noHistory("canGoBack");
+    return false;
+  }
+
+  public void goBack() {
+    noHistory("goBack");
+  }
+
+  public boolean canGoBackOrForward(int steps) {
+    if (steps < 0) noHistory("canGoBackOrForward");
+    return false;
+  }
+
+  public void goBackOrForward(int steps) {
+    if (steps < 0) noHistory("goBackOrForward");
+  }
+
+  /** The page there is. */
   public WebBackForwardList copyBackForwardList() {
     return new History(url, getTitle());
   }

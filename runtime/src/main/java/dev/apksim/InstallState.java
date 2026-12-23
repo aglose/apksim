@@ -272,7 +272,7 @@ final class InstallState {
       } catch (android.content.pm.PackageManager.NameNotFoundException e) {
         pi = new android.content.pm.PackageInfo();
         pi.packageName = WEBVIEW;
-        pi.versionName = "130.0.6723.102";
+        pi.versionName = dev.apksim.webview.Mac.CHROMIUM;  // a constant: loads nothing
         pi.setLongVersionCode(672310233L);
         pi.applicationInfo = new android.content.pm.ApplicationInfo();
         pi.applicationInfo.packageName = WEBVIEW;

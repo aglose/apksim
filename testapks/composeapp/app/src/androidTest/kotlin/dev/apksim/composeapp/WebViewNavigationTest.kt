@@ -1,6 +1,7 @@
 package dev.apksim.composeapp
 
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Looper
 import android.view.View
@@ -42,6 +43,11 @@ class WebViewNavigationTest {
   private fun hear(event: String) { heard += event.replace(Regex("blob:\\S*"), TWO) }
 
   private val wrong = CopyOnWriteArrayList<String>()
+
+  /** What comes of an address nobody serves: `-e webviewUnreached`, where the app has a network (webview-check.py). */
+  private val unreached = InstrumentationRegistry.getArguments().getString("webviewUnreached") ?: "net::ERR_INTERNET_DISCONNECTED"
+
+  private val network = context.checkSelfPermission(android.Manifest.permission.INTERNET) == PackageManager.PERMISSION_GRANTED
 
   /** What shouldOverrideUrlLoading does. */
   @Volatile private var override: (WebView, WebResourceRequest) -> Boolean = { _, _ -> false }
@@ -217,7 +223,7 @@ class WebViewNavigationTest {
       "<iframe src='data:text/html,<body>from data'></iframe><iframe src='myapp://frame'></iframe>")
     waitFor("the frames") { heard.count { it.startsWith("error") } == 2 }
     assertEquals(setOf("asked myapp://frame part", "asked data:text/html,<body>from data part"), heard.filter { it.startsWith("asked") }.toSet())
-    assertEquals(setOf("error myapp://frame net::ERR_UNKNOWN_URL_SCHEME part", "error https://other.invalid/ net::ERR_INTERNET_DISCONNECTED part"),
+    assertEquals(setOf("error myapp://frame net::ERR_UNKNOWN_URL_SCHEME part", "error https://other.invalid/ $unreached part"),
       heard.filter { it.startsWith("error") }.toSet())
     assertEquals("the page itself is one page", 1, heard.count { it.startsWith("started") })
   }
@@ -357,12 +363,13 @@ class WebViewNavigationTest {
     }
   }
 
-  /** Refused while the page still loads: on a device an error page has its place, so its own end is not heard. Here it loads on, and `settle` waits for that and no longer. */
+  /** Refused while the page still loads: on a device an error page has its place, so its own end is not heard. Here it loads on, and `settle` waits for that and
+   *  no longer. An app with a network leaves it for the address, which ends it, before that one fails. */
   @Test fun aPageThatIsRefusedAnAddressWhileItLoadsSettles() = onScreen { web ->
     // Each frame adds the next before it has ended, so the page has turns of its own between them and still loads.
     val frames = "<body><script>var left = 40; function more() { if (left-- > 0) document.body.append(Object.assign(document.createElement('iframe'), " +
       "{srcdoc: '<script>for (const t = Date.now(); Date.now() < t + 20;); parent.more()<' + '/script>'})) } more()</script>"
-    val errors = mapOf("https://bank.invalid/" to "net::ERR_INTERNET_DISCONNECTED", "myapp://x" to "net::ERR_UNKNOWN_URL_SCHEME")
+    val errors = mapOf("https://bank.invalid/" to unreached, "myapp://x" to "net::ERR_UNKNOWN_URL_SCHEME")
     for ((to, error) in errors) for (stops in listOf(false, true)) {
       heard.clear()
       onMain { web.put("<title>There</title><script>setTimeout(() => location.href = '$to', 100)</script>$frames") }
@@ -371,7 +378,7 @@ class WebViewNavigationTest {
       waitFor("the page's own end", 5) { settled() }
       quiet(50)
       assertEquals(listOf("started $BASE", "visited about:blank", "visible $BASE", "asked $to", "started $to", "error $to $error main", "finished $to"),
-        heard.filter { !it.startsWith("title") })
+        heard.filter { !it.startsWith("title") && (it != "finished $BASE" || !network || to.startsWith("myapp")) })
     }
   }
 
@@ -521,7 +528,7 @@ class WebViewNavigationTest {
       Triple("loadDataWithBaseURL", { it.put("<p>other</p>", OTHER) }, listOf("started $OTHER", "visited about:blank", "visible $OTHER", "finished $OTHER")),
       Triple("loadUrl", { it.loadUrl(ONE) }, listOf("started $ONE", "visited $ONE", "visible $ONE", "title One", "finished $ONE")),
       Triple("another slow page", { it.loadUrl("$TEST://page/slow?ms=30") }, listOf("$TEST://page/slow?ms=30").flatMap { listOf("started $it", "visited $it", "visible $it", "title /slow", "finished $it") }),
-      Triple("an address that cannot be", { it.loadUrl("https://no.invalid/") }, listOf("started https://no.invalid/", "error https://no.invalid/ net::ERR_INTERNET_DISCONNECTED main", "finished https://no.invalid/")))
+      Triple("an address that cannot be", { it.loadUrl("https://no.invalid/") }, listOf("started https://no.invalid/", "error https://no.invalid/ $unreached main", "finished https://no.invalid/")))
     // The app's own load, or where the page went; sooner and later; in a view with a page and in a new one.
     for ((what, end, hears) in endings) for (own in listOf(true, false)) for (after in listOf(0L, 5L, 30L, 400L)) {
       val web = if (own && after != 5L) web().also { load(it, start) } else web()

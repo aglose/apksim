@@ -597,6 +597,8 @@ public class SimRunner extends RobolectricTestRunner {
           "dev.apksim.webview.WebViewShadows$ShadowSimWebView", false);
       org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.webkit.WebViewFactory",
           "dev.apksim.webview.WebViewShadows$ShadowSimWebViewFactory", false);
+      org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.webkit.WebSettings",
+          "dev.apksim.webview.WebViewShadows$ShadowSimWebSettings", false);
     } else {
       org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.webkit.WebView",
           "dev.apksim.ShadowKnownGaps$ShadowAnnouncedWebView", false);

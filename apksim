@@ -1729,6 +1729,9 @@ else
   # this the JVM warns about a dynamically loaded agent on stderr. It changes nothing else (the startup cache still maps).
   EXTRA=(-XX:+EnableDynamicAgentLoading "${EXTRA[@]+"${EXTRA[@]}"}")
 fi
+# A WebView's pages load in processes outside this one's sandbox: what is let through to them is dev.apksim.webview.Mac's to know.
+# Not in EXTRA above, where it would make the launch cold: a standby with --no-network was started here with it.
+[[ -n "${NO_NET:-}" ]] && EXTRA+=("-Dapksim.noNetwork=true")
 exec "${SANDBOX[@]+"${SANDBOX[@]}"}" "${ENVP[@]+"${ENVP[@]}"}" "$JAVA" "${NOCORE[@]+"${NOCORE[@]}"}" "${CRASHREPORT[@]+"${CRASHREPORT[@]}"}" \
   -XX:+UnlockDiagnosticVMOptions -XX:+UseSerialGC -XX:+UseCompressedOops "${HEAP_FLAGS[@]}" -XX:-BytecodeVerificationRemote \
   --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.reflect=ALL-UNNAMED \

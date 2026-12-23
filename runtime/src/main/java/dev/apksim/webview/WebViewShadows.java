@@ -1,9 +1,12 @@
 package dev.apksim.webview;
 
+import android.content.Context;
 import android.content.pm.PackageInfo;
+import android.os.Build;
 import android.os.RemoteException;
 import android.os.ServiceManager;
 import android.webkit.IWebViewUpdateService;
+import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewFactoryProvider;
 import android.webkit.WebViewProvider;
@@ -11,6 +14,7 @@ import java.lang.reflect.Proxy;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.shadows.ShadowViewGroup;
+import org.robolectric.shadows.ShadowWebSettings;
 import org.robolectric.util.ReflectionHelpers;
 
 /**
@@ -20,6 +24,20 @@ import org.robolectric.util.ReflectionHelpers;
  */
 final class WebViewShadows {
   private WebViewShadows() {}
+
+  /** An Android WebView's, of the package InstallState.standInWebView shows, on this device. */
+  static String userAgent(Context context) {
+    return "Mozilla/5.0 (Linux; Android " + Build.VERSION.RELEASE + "; " + Build.MODEL + " Build/" + Build.ID + "; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/"
+        + Mac.CHROMIUM + (context.getResources().getConfiguration().smallestScreenWidthDp < 600 ? " Mobile" : "") + " Safari/537.36";
+  }
+
+  @Implements(WebSettings.class)
+  public static class ShadowSimWebSettings extends ShadowWebSettings {
+    @Implementation
+    protected static String getDefaultUserAgent(Context context) {
+      return userAgent(context);
+    }
+  }
 
   /** In place of Robolectric's ShadowWebView, which answers every method itself: here WebView's own code runs. */
   @Implements(WebView.class)

@@ -3,6 +3,7 @@
      WebView, SmsManager and MediaRecorder. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.apksim.gapsfixture">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
+    <uses-permission android:name="android.permission.INTERNET" />
     <application android:label="gaps fixture" android:extractNativeLibs="true">
         <activity android:name=".Main" android:exported="true" android:launchMode="singleTop">
             <intent-filter>

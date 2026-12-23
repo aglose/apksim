@@ -14,6 +14,8 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -27,6 +29,7 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -141,6 +144,26 @@ public final class PageProxy {
   /** The key of every certificate this proxy answers with. No other server has it. */
   public PublicKey leafKey() throws IOException {
     return ca().leafPublicKey();
+  }
+
+  /** The addresses in digits that the options map or a recording has, but this Mac's own: a page may ask for them without a network too. */
+  public static List<String> answeredAddresses() throws IOException {
+    Set<String> hosts = new LinkedHashSet<>(Net.hostMap.keySet());
+    if (Net.mode == Net.Mode.REPLAY && Net.fetched == null) {
+      for (Recording.Entry e : Net.recording.entries) {
+        try {
+          hosts.add(String.valueOf(new URI(e.url).getHost()));
+        } catch (URISyntaxException x) {
+          // its host is no address in digits then, or none a page can ask for
+        }
+      }
+    }
+    List<String> out = new ArrayList<>();
+    for (String h : hosts) {
+      InetAddress a = literal(name(h));
+      if (a != null && !thisMac(a)) out.add(name(h));
+    }
+    return out;
   }
 
   /** Ends every connection, as between two tests. */

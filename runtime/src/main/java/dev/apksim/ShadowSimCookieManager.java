@@ -50,6 +50,21 @@ public class ShadowSimCookieManager extends ShadowCookieManager {
     ShadowCookieManager.resetCookies();
   }
 
+  private static volatile String used;
+  private static volatile boolean webPage;
+
+  /** An app that asks this class for cookies and has a web page, in either order, may miss that they are not the same yet. */
+  private static void used(String call) {
+    if (used == null) used = call;
+    if (webPage) KnownGaps.used("webview-cookies", used);
+  }
+
+  /** A WebView has a page from a server. */
+  public static void webPage() {
+    webPage = true;
+    if (used != null) KnownGaps.used("webview-cookies", used);
+  }
+
   private static final class SimCookieManager extends android.webkit.RoboCookieManager {
     private static final long SESSION = Long.MIN_VALUE;
     private static final String STORE_FILE = "apksim-cookies.tsv";
@@ -137,6 +152,7 @@ public class ShadowSimCookieManager extends ShadowCookieManager {
 
     @Override
     public void setCookie(String url, String value, ValueCallback<Boolean> callback) {
+      used("CookieManager.setCookie");
       boolean stored = storeCookie(url, value);
       if (callback != null) callback.onReceiveValue(stored);
     }
@@ -240,6 +256,7 @@ public class ShadowSimCookieManager extends ShadowCookieManager {
 
     @Override
     public String getCookie(String url, boolean privateBrowsing) {
+      used("CookieManager.getCookie");
       if (url == null) return null;
       ParsedUrl u = parseUrl(url);
       if (u == null) return null;
@@ -272,6 +289,7 @@ public class ShadowSimCookieManager extends ShadowCookieManager {
 
     @Override
     public void removeSessionCookies(ValueCallback<Boolean> callback) {
+      used("CookieManager.removeSessionCookies");
       boolean removed;
       long now = System.currentTimeMillis();
       synchronized (store) {
@@ -288,6 +306,7 @@ public class ShadowSimCookieManager extends ShadowCookieManager {
 
     @Override
     public void removeAllCookies(ValueCallback<Boolean> callback) {
+      used("CookieManager.removeAllCookies");
       boolean removed;
       long now = System.currentTimeMillis();
       synchronized (store) {
