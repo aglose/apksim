@@ -105,7 +105,14 @@ def socket_pair(port):
     """What else a server may do with a socket whose descriptor it asked for: close a stream of it, send much or be cut
     off in it, wait with a timeout, close it in another thread, and use it in an interrupted one."""
     wrong = []
-    for name in ("stream-close", "send-all", "send-part", "send-dontwait", "close-while-sending", "read-timeout",
+    # A Mac's send(2) does not say what went before the peer's reset when that comes during the call. That is by chance, a
+    # few times in 100 at first and more often once the server's code is compiled. Linux's does say it: one try is enough.
+    for i in range(500 if sys.platform == "darwin" else 1):
+        said = request(port, "sockets send-part")
+        if said != "ok":
+            wrong.append(f"send-part, try {i + 1}: {said}")
+            break
+    for name in ("stream-close", "send-all", "send-dontwait", "close-while-sending", "read-timeout",
                  "close-while-reading", "interrupt"):
         said = request(port, f"sockets {name}")
         if said != "ok":

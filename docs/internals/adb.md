@@ -91,7 +91,10 @@ is ordered and prints the result code and data, `adb forward tcp:N localabstract
 connections from the shell uid 2000; a connection's own descriptor, `LocalSocket.getFileDescriptor`, is a duplicate of
 the loopback socket's that closes with it, and `Os.poll`, `recvfrom` and `sendto` on it are the host's calls with
 Android's flags and errno numbers, `SocketIo`, since a server that bounds each read by a deadline reads that way; it
-was null, and agent-device's snapshot helper dropped every connection), and UiAutomation in a running instance reads the windows as in test runs and
+was null, and agent-device's snapshot helper dropped every connection. `sendto` gives `send(2)` at most 64 KB a call
+(`SocketIo.SEND_BYTES`): a Mac's answers ECONNRESET or EPIPE, not how many bytes went, when the peer resets during a call that
+has sent some. 128 KB and 256 KB still lost the count, once and 24 times in some 4,000 tries, so try a larger size with
+`adb-check.py` against an instance on a Mac, the only check that sees it: CI runs it on Linux, where the count is kept), and UiAutomation in a running instance reads the windows as in test runs and
 injects through the Host's input queue (`touch down|move|up X Y`, `key NAME`) without moving the clock: by
 `injectInputEvent`'s public overload and by the hidden one of three arguments (API 31), with a modifier told by either of
 its bits, and Num Lock and Caps Lock. An event that cannot be delivered (a second finger, hover, scroll, a mouse button, a code without a name) answers

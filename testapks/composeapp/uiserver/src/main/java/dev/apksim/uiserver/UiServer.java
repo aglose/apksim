@@ -232,21 +232,25 @@ public class UiServer extends MonitoringInstrumentation {
     return java.util.Arrays.equals(got[0], data) ? "ok" : "other bytes came";
   }
 
-  /** An error after some bytes went: how many did. */
+  /** An error after some bytes went: how many did, which is what the peer read or more. */
   private static String sendPart(LocalSocket client, LocalSocket server) throws Exception {
-    byte[] data = new byte[MUCH];
+    int part = 8 << 20;
+    byte[] data = new byte[2 * MUCH];
+    FileDescriptor from = server.getFileDescriptor();
     Thread reader = new Thread(() -> {
       try {
-        server.getInputStream().readNBytes(1 << 20);
+        // As fast as the sender, which a send(2) of everything then keeps busy until the connection ends.
+        byte[] b = new byte[128 << 10];
+        for (int left = part; left > 0; ) left -= Os.recvfrom(from, b, 0, Math.min(left, b.length), 0, null);
         server.close();
-      } catch (IOException e) {
+      } catch (ErrnoException | IOException e) {
         // Told by the count.
       }
     });
     reader.start();
     int n = Os.sendto(client.getFileDescriptor(), data, 0, data.length, MSG_NOSIGNAL, null, 0);
     reader.join(10_000);
-    return n >= 1 << 20 && n < data.length ? "ok" : "sent " + n;
+    return n >= part && n < data.length ? "ok" : "sent " + n;
   }
 
   /** With MSG_DONTWAIT, sendto takes what there is room for, though nobody reads. */

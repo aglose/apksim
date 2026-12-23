@@ -24,6 +24,8 @@ final class SocketIo {
   private static final int DONTWAIT = HostOs.MAC ? 0x80 | 0x20000 : ANDROID_DONTWAIT;
   private static final int NOSIGNAL = HostOs.MAC ? 0x80000 : ANDROID_NOSIGNAL;
   private static final int SLICE_MS = 100;
+  /** The most one send(2) gets: a Mac's says only ECONNRESET or EPIPE, not what went before, when the peer resets during it. */
+  private static final int SEND_BYTES = 64 << 10;
 
   /** recv(2) into [to] from its position, which moves on; 0 at the end of the stream. */
   static int receive(FileDescriptor fd, ByteBuffer to, int flags, int timeoutMs) throws ErrnoException {
@@ -38,15 +40,16 @@ final class SocketIo {
   /** send(2) of what [from] has left, which moves on by what was taken: all, unless MSG_DONTWAIT, or an error after some. */
   static int send(FileDescriptor fd, ByteBuffer from, int flags, int timeoutMs) throws ErrnoException {
     try (Arena arena = Arena.ofConfined()) {
-      MemorySegment bytes = arena.allocate(Math.max(1, from.remaining()));
-      bytes.asByteBuffer().put(from.duplicate());
       long deadline = deadline(timeoutMs);
       int size = from.remaining();
+      MemorySegment bytes = arena.allocate(Math.max(1, Math.min(size, SEND_BYTES)));
       int n = 0;
       try {
         do {
-          n += transfer("sendto", "send", fd, bytes.asSlice(n), size - n, flags | ANDROID_NOSIGNAL, OsConstants.POLLOUT, deadline);
-        } while (n < size && (flags & ANDROID_DONTWAIT) == 0);
+          int next = Math.min(size - n, SEND_BYTES);
+          bytes.asByteBuffer().put(from.slice(from.position() + n, next));
+          n += transfer("sendto", "send", fd, bytes, next, flags | ANDROID_NOSIGNAL, OsConstants.POLLOUT, deadline);
+        } while (n < size);  // with MSG_DONTWAIT too, up to EAGAIN
       } catch (ErrnoException e) {
         if (n == 0) throw e;
       }
