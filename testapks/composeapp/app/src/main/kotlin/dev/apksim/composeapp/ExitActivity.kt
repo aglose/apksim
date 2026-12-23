@@ -78,7 +78,7 @@ class ExitActivity : androidx.activity.ComponentActivity() {
         "kill" -> android.os.Process.killProcess(android.os.Process.myPid())
         "restart", "restart-kill", "restart-once" -> {
           if (kind == "restart-once") java.io.File(filesDir, MARKER).writeText("pid " + android.os.Process.myPid() + " starts " + STARTS)
-          val launch = packageManager.getLaunchIntentForPackage(packageName)!!
+          val launch = packageManager.getLaunchIntentForPackage(packageName) ?: Intent(this, MainActivity::class.java)
           startActivity(Intent.makeRestartActivityTask(launch.component))
           if (kind != "restart-kill") Runtime.getRuntime().exit(0)
           else android.os.Process.killProcess(android.os.Process.myPid())

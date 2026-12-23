@@ -261,7 +261,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `java` with its own input arguments (RuntimeMXBean), class path and `Main.launchArgs`, plus `-Dapksim.restart=STATE`
   (`nativeExec` in standby.c sets FD_CLOEXEC on every descriptor from 3 up, clears the signal mask and sets APKSIM_T0,
   so Timing counts from the restart). No shutdown hooks run on either path: what they would save is flushed first
-  (`SlotDevice`, `ClassCache`, `Net`). STATE is `slot=NAME;control=PORT;at=X:Y;shown=1;float=on|off;adb=PORT;times=T1:T2`, with `update=ID` ahead of it once `adb install` put another build in place and `fds=N:N` after it for the adb sockets handed over (adb.md) (the launcher passes
+  (`SlotDevice`, `ClassCache`, `Net`). STATE is `slot=NAME;control=PORT;at=X:Y;shown=1;float=on|off;adb=PORT;times=T1:T2`, with `update=ID` ahead of it once `adb install` put another build in place (and `stopped=1` for no activity) and `fds=N:N` after it for the adb sockets handed over (adb.md) (the launcher passes
   `APKSIM_RESTART` on only if it is made of `[a-z0-9=;:.-]`): `Storage.dataDir` takes exactly that slot (waiting up to
   10 s for its lock, and refusing one outside the launch's `--data-slots` name), `Host` skips `--fresh`, `SlotDevice`
   the `--sdcard-file` and `--setting` seeds (not `--data-file`, written again), `LaunchBroadcasts` its broadcasts, `AppInfo` `--activity`, `Main` binds the

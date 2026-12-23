@@ -193,13 +193,29 @@ __asm__(".text\n.globl raw_dup3\n.hidden raw_dup3\n.type raw_dup3, %function\n.p
 enum { THUNK = 20 };  // instructions, the two addresses at the end included
 static int is_svc(uint32_t i) { return i == 0xd4000001; }
 static int is_mrs(uint32_t i) { return (i & 0xffffffe0) == 0xd53bd040; }
+static int is_ctr(uint32_t i) { return (i & 0xffffffe0) == 0xd53b0020; }
 
 // How much room the thunks of code with these instructions take. A library that makes no system call of its own needs
 // none: its thread pointer is for the stack guard, and stays the shared page (patch_thread_pointer).
-void raw_count(const uint8_t *code, size_t size, int *calls, int *reads) {
+// cache_types: reads of CTR_EL0 (raw_patch_cache_type), counted in the same pass over the code.
+void raw_count(const uint8_t *code, size_t size, int *calls, int *reads, int *cache_types) {
   const uint32_t *c = (const uint32_t *)code;
-  for (size_t i = 0; i < size / 4; i++) *calls += is_svc(c[i]), *reads += is_mrs(c[i]);
+  for (size_t i = 0; i < size / 4; i++) *calls += is_svc(c[i]), *reads += is_mrs(c[i]), *cache_types += is_ctr(c[i]);
 }
+
+#ifdef __APPLE__
+// The cache line sizes, CTR_EL0: compiler-rt's __clear_cache reads them, so any library that writes code at run time
+// has this instruction (Dart's JIT in a debug Flutter engine, libffi), and Linux lets it. macOS ends the process with
+// SIGILL. `mrs xN, ctr_el0` becomes `mov xN, #0x0004000400040004`: lines of 64 bytes, which is 16 words as the register
+// counts them, for both caches, and neither IDC nor DIC, so that both are cleaned. The `dc cvau` and `ic ivau` that
+// follow work here. (A library that exports __clear_cache has that function replaced: patch_clear_cache.)
+void raw_patch_cache_type(uint8_t *start, size_t size) {
+  uint32_t *code = (uint32_t *)start;
+  for (size_t i = 0; i < size / 4; i++) {
+    if (is_ctr(code[i])) code[i] = 0xb20e83e0 | (code[i] & 0x1f);
+  }
+}
+#endif
 size_t raw_thunks_size(int calls, int reads) { return (size_t)(calls + reads) * THUNK * 4; }
 
 // Offsets are in instructions.

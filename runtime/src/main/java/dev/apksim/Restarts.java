@@ -156,9 +156,17 @@ final class Restarts {
     return relaunch(recent(), "restore=" + id + ";", new int[0]);
   }
 
-  /** Restarts into the build {@code adb install} put in place (Updates), which is no restart of the app's own either. */
-  static String update(String id, int[] sockets) {
-    return relaunch(recent(), "update=" + id + ";", sockets);
+  /**
+   * Restarts into the build {@code adb install} put in place (Updates), which is no restart of the app's own either.
+   * With [stopped] it starts no activity.
+   */
+  static String update(String id, boolean stopped, int[] sockets) {
+    return relaunch(recent(), "update=" + id + ";" + (stopped ? "stopped=1;" : ""), sockets);
+  }
+
+  /** Whether this launch is of a build installed after {@code am force-stop}: no activity until something starts one. */
+  static boolean stopped() {
+    return handed("stopped") != null;
   }
 
   private static String relaunch(java.util.List<Long> times, String prefix, int[] sockets) {

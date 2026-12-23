@@ -23,7 +23,7 @@ window's tree as UiAutomation reads it here (`--windows`: every window it report
 Compose nodes and testTagsAsResourceId ids show; default
 /sdcard/window_dump.xml, `/dev/tty` prints it, so `adb exec-out uiautomator dump /dev/tty`; `--compressed` drops views
 not important for accessibility, lifting their children; it waits up to 1 s for the main thread to go idle first),
-`adb shell am start -a android.intent.action.VIEW -d apksim://composeapp/trips` (= `open URL`; with `-p PKG`, `-c` or extras `AdbShell.start` resolves the intent as given, so `-c android.intent.category.BROWSABLE` finds only BROWSABLE filters. `resolveActivity(intent, 0)` there also takes a filter without DEFAULT, which a device refuses), `am start [-W] -n
+`adb shell am start -a android.intent.action.VIEW -d apksim://composeapp/trips` (= `open URL`; with `-p PKG`, `-c` or extras `AdbShell.start` resolves the intent as given, so `-c android.intent.category.BROWSABLE` finds only BROWSABLE filters. `resolveActivity(intent, 0)` there also takes a filter without DEFAULT, which a device refuses. A package or component as the last argument brings MAIN and LAUNCHER only when no `-a` names an action, as on a device: `am start -a VIEW -d URI PKG` is a link), `am start [-W] -n
 PKG/.Act` (an already running activity is brought to the front, not stacked; `-W` returns once the launched activity is resumed and has drawn two frames, 3 s at most, as a device's waits
 for its first frame; a redirecting activity makes it wait the full 3 s), `am broadcast|startservice`, `monkey -p
 PKG 1`, `pm list packages|features|instrumentation`, `pm path|grant|revoke`, `wm size|density`, `settings get|put
@@ -50,6 +50,12 @@ than `activities` and `top`. `scripts/adb-check.py` checks the deep links above,
 `adb logcat` reads `AdbLog`: ShadowLog.stream is replaced by a
 tee that timestamps lines into a 20k-line ring and still passes them on (`logcat on` keeps working; a watcher puts the
 tee back when the stream is reassigned); supports `-d -c -t N|TIME -T N|TIME -s -e`, `TAG:LEVEL` and `*:S`.
+Native code's lines (`__android_log_*`, `syslog`, a fatal assert) are in it too, in order with Java's and with their own time and
+thread (its number as Java's lines have it, so the main thread's is the PID, but in the Linux image): `bionic_log` (`native/bionic_common.c`) prints each as before (`L/tag: message` on stderr) and queues it in C, at most
+256 KB (the oldest lines go first), as the writing thread may be unknown to the JVM; `AdbLog` takes the queue before each read or line
+of its own, and a thread waiting in `nativeAwaitLog` does while nobody reads. A message of several lines is one entry a line, as logcat prints it. `flutter attach` and
+`flutter run` find the Dart VM's address in the line `I/flutter: The Dart VM service is listening on ...`, which the engine writes from C. `NativeLogTest`. (Java's own lines are kept from the
+first `logcat` on; the native queue holds what came before it.)
 Formats (issue 880, `LogcatFormat`): `-v brief|process|tag|thread|raw|time|threadtime|long` with `epoch`, `usec`, `nsec`,
 `uid`, `year`, `zone` and a zone's name, worded as AOSP's logprint.cpp (`epoch` right-aligned in 19 columns, `%19lld`;
 `uid` as getpwuid names it, `u0_a1`, when that fits 5 columns, else the number, then `:` before the pid, a space in
@@ -112,7 +118,7 @@ one it runs (a split for another ABI, which the launch left out, included), rest
 its splits (below; with `-p PKG` the given splits replace or join the installed ones), and refuses another app's splits
 with the reason (`Packages.install`; `split-fixture-check.sh`).
 Not supported: other apps beside the running one, an instrumentation with splits, `am force-stop`
-(it is this process; `adb shell apksim quit`), `jdwp`, interactive shell_v2 and separate stderr and
+(it is this process; `adb shell apksim quit`; the next install acts on it, below), `jdwp`, interactive shell_v2 and separate stderr and
 logcat's `--proto`. Bound to loopback, or to the `--control-bind` address (containers). The adb server only discovers emulator ports at its own start, so use `adb connect`, not port 5555, or `--adb emulator`, which tells the server (below).
 
 **Installing another build of the running app** (`adb install -r`, its streamed form, `install-multiple`, `pm install`,
@@ -131,6 +137,15 @@ another build too, though its key can be the same.
   An unsigned build updates an unsigned one, since apksim runs those. Refused for apksim's own reasons, with the reason: a test run, a serve
   or beam session, `--no-relaunch-on-exit`, a replay, a network or profile recording, a `--screenshot` launch, a shell that is not adb's,
   and a build with no launcher activity.
+- After `am force-stop PKG` (`Updates.stopAsked`) the next install restarts the instance for the build it runs too, and without an activity (`stopped=1` in the state, `Restarts.stopped`): Application.onCreate and
+  `MY_PACKAGE_REPLACED` only, a build with no launcher activity too, then nothing until something starts one. From its
+  first activity on it ends as any launch does. `flutter run` needs both: it stops, installs, then starts with extras of
+  its own (`route`, `enable-dart-profiling`), which a second start of a running engine ignores. It also stops the app as
+  it quits (`q`), and here the app stays on screen: any start (`am start`, `monkey`, `open`, `restart`, a service, an
+  instrumentation) and any input end the request, so a later install of the same build is the no-op it was. A launch
+  that cannot restart (the list above) never takes it (`Updates.startsOver`). A build with no launcher activity comes
+  back with none after a restart of its own, too.
+  A plain install starts the launcher activity, which a device does not do, so that the window shows the new build.
 - Kept: the data slot, runtime permissions (`-g` grants all), `firstInstallTime`, the instrumentations installed beside
   the app, `/data/local/tmp` (moved to `ID/tmp` before the old process ends: a booting standby sweeps a dead one's scratch folder), the ports. The app gets `MY_PACKAGE_REPLACED` before its first activity. `--data-file` is not written again.
 - The adb connections go on in the new process (`AdbServer.handOver`, `adopt`), so the serial never goes offline and

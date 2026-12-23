@@ -87,6 +87,7 @@ final class ElfLoader {
       nativeSetOffline(dev.apksim.net.Net.offline());
       dev.apksim.net.Net.onOfflineChange(ElfLoader::nativeSetOffline);
     }
+    AdbLog.nativeLog();
     libDir = dir;
     return dir;
   }
@@ -449,6 +450,12 @@ final class ElfLoader {
   private static native long[] nativeLocalGroup(long handle);
 
   private static native void nativeSetOffline(boolean offline);
+
+  /** The lines native code logged since the last call (AdbLog.nativeLines reads them), or null. */
+  static native byte[] nativeTakeLog();
+
+  /** Returns once native code has logged a line nobody took. */
+  static native void nativeAwaitLog();
 
   private static native void nativeSetScratch(String folder);
 

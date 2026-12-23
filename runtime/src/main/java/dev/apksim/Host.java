@@ -236,7 +236,10 @@ public class Host {
       }
     }
 
-    boolean background = AppInfo.noActivity();
+    // Installed after `am force-stop` (Updates.stopAsked): the app is there and not running, until something starts it.
+    // An app restarting itself later in such a build, one without a launcher activity, comes back the same way.
+    boolean background = AppInfo.noActivity() || Restarts.stopped()
+        || Restarts.updateId() != null && System.getProperty("apksim.startActivity") == null;
     // apksim replay BUNDLE (docs/replay.md): the checkpoint's stack instead of the start activity.
     Replay replay = Replay.load();
     if (replay != null) cursor = true;
@@ -484,6 +487,11 @@ public class Host {
         }
         looperNanos += System.nanoTime() - looperStart - (hw.recordNanos - recordedBefore);  // recordIfRunning's part
         updateActivityStack();
+        // Something started the app (perhaps an activity that is gone already): from here on it is as any launch.
+        if (background && !AppInfo.noActivity() && (!stack.isEmpty() || lastFinished != null)) {
+          background = false;
+          emptySince = 0;
+        }
         if (stack.isEmpty()) {
           if (events != null) events.sample(null, List.of());
           if (Inspect.wanted()) Inspect.serve(rootViews(), false, false, 0, w, h, null);  // answered, with no windows
@@ -600,6 +608,7 @@ public class Host {
     String reply;
     boolean hostOwned = Watchdog.hostOwned(cmd.args[0]);
     if (hostOwned) Watchdog.hold();
+    if (startsActivity(cmd.args) || cmd.args[0].equals("restart")) Updates.stopAsked = false;
     try {
       reply = runCommand(cmd.args);
     } catch (Crashes.AppCrash crash) {
@@ -953,7 +962,8 @@ public class Host {
     String pkg = System.getProperty("apksim.package");
     // Started with no activity (--no-activity), it has none to start again: only a URL names one.
     if (url == null && System.getProperty("apksim.startActivity") == null) {
-      return "error: the app was started with no activity (--no-activity): restart URL starts the one that handles URL";
+      return "error: " + (AppInfo.noActivity() ? "the app was started with no activity (--no-activity)" : "the installed build has no launcher activity")
+          + ": restart URL starts the one that handles URL";
     }
     Intent intent = url == null ? startIntent() : null;
     if (url != null) {
@@ -2229,6 +2239,7 @@ public class Host {
     settledTreeRev = -1;
     for (Due m : missed) FlightRecorder.input(m.event(), m.at());  // a replay plays each at its time
     FlightRecorder.input(e, now);
+    if (Updates.stopAsked && e.type() != SimWindow.MOVE && e.type() != SimWindow.UP) Updates.stopAsked = false;  // the app is in use again
     switch (e.type()) {
       case SimWindow.DOWN, SimWindow.MOVE, SimWindow.UP, SimWindow.CANCEL -> {
         dispatchTouch(e, now, missed);

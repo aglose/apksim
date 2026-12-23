@@ -816,7 +816,7 @@ final class AdbShell {
    * the instance (Updates), which answers for this one and goes on with the command line after it.
    */
   private String install(List<Path> apks, List<String> a) throws Exception {
-    String r = Packages.install(apks, a.contains("-p"));
+    String r = Packages.install(apks, a.contains("-p"), stream != null && Updates.startsOver());
     if (r != null) return r;
     if (stream == null) return Updates.failure("only adb puts another build in place, not a shell in the app or a page");
     boolean told = redirected;
@@ -916,6 +916,7 @@ final class AdbShell {
         Parsed p = intent(a.subList(1, a.size()));
         if (p == null) return 1;
         Intent in = p.intent;
+        Updates.stopAsked = false;
         print("Starting: " + describe(in) + "\n");
         long t0 = System.nanoTime();
         String r;
@@ -942,6 +943,7 @@ final class AdbShell {
         Parsed p = intent(a.subList(1, a.size()));
         if (p == null) return 1;
         Intent in = p.intent;
+        Updates.stopAsked = false;
         print("Starting service: " + describe(in) + "\n");
         ComponentName c = onMain(() -> app().startService(in));
         if (c == null) {
@@ -993,11 +995,14 @@ final class AdbShell {
         return 0;
       }
       case "instrument" -> {
+        Updates.stopAsked = false;
         return instrument(a.subList(1, a.size()));
       }
       case "force-stop", "kill", "kill-all", "stop-app" -> {
-        // The app is this process, so stopping it would end the device too.
-        print("apksim: " + op + " is not supported: the app is this process (quit it with `adb shell apksim quit`)\n");
+        // The app is this process, so stopping it would end the device too. The next install acts on it, though.
+        if (op.equals("force-stop") && a.contains(pkg())) Updates.stopAsked = true;
+        print("apksim: " + op + " is not supported: the app is this process (quit it with `adb shell apksim quit`"
+            + (stream != null && Updates.startsOver() ? "; installing it now starts it over" : "") + ")\n");
         return 0;
       }
       case "get-current-user" -> {
@@ -1083,12 +1088,13 @@ final class AdbShell {
     }
   }
 
-  /** am's intent arguments: -a -d -t -c -n -p -f, --es/--ez/--ei/--el/--ef/--eu/--esn extras, a few flags, a trailing URI or package. */
+  /** am's intent arguments: -a -d -t -c -n -p -f, --es/--ez/--ei/--el/--ef/--eu/--esn extras, a few flags, a trailing URI, component or package. */
   private Parsed intent(List<String> a) throws IOException {
     Parsed p = new Parsed();
     Intent in = p.intent;
     String data = null;
     String type = null;
+    boolean launcher = false;
     for (int i = 0; i < a.size(); i++) {
       String o = a.get(i);
       String v = i + 1 < a.size() ? a.get(i + 1) : null;
@@ -1185,8 +1191,17 @@ final class AdbShell {
             } else if (o.contains(":")) {
               data = o;
             } else {
-              in.setPackage(o);
-              p.other = true;
+              // A component (flutter run's `am start ... PKG/PKG.MainActivity`) or a package, to launch as its icon does,
+              // but for what the options name (Intent.parseCommandArgs).
+              if (o.contains("/")) {
+                ComponentName c = ComponentName.unflattenFromString(o);
+                if (c == null) throw new IllegalArgumentException("Bad component name: " + o);
+                in.setComponent(c);
+              } else {
+                in.setPackage(o);
+                p.other = true;
+              }
+              launcher = true;
             }
           }
         }
@@ -1194,6 +1209,10 @@ final class AdbShell {
         print("Error: bad argument for " + o + ": " + e.getMessage() + "\n");
         return null;
       }
+    }
+    if (launcher && in.getAction() == null) {
+      in.setAction(Intent.ACTION_MAIN);
+      if (in.getCategories() == null) in.addCategory(Intent.CATEGORY_LAUNCHER);
     }
     if (data != null && type != null) in.setDataAndType(Uri.parse(data), type);
     else if (data != null) in.setData(Uri.parse(data));
@@ -1649,6 +1668,7 @@ final class AdbShell {
       print("** No activities found to run, monkey aborted.\n");
       return 1;
     }
+    Updates.stopAsked = false;
     String r = start(in);
     if (r.startsWith("Error")) {
       print(r + "\n");

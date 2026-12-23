@@ -938,6 +938,12 @@ class NativeLoaderTest {
       e.message.orEmpty().contains("lib/x86_64/libpagefixtureskipped.so is skipped"))
   }
 
+  // libcodefixture.so: a library that writes code at run time asks the processor for its cache lines to flush them
+  // (compiler-rt's __clear_cache, in Dart's JIT and libffi). macOS ends the process at that instruction.
+  @Test fun theCacheLineSizesCanBeRead() = assertEquals("ok", CodeFixture.check("cacheType"))
+
+  @Test fun codeWrittenAgainRunsAsLastWritten() = assertEquals("ok", CodeFixture.check("rewrittenCode"))
+
   // librawfixture.so: what Go's runtime does without the C library (WireGuard, gomobile). Before, its first write to the
   // thread block faulted (one read-only page stood for every thread's), and its own `svc` ended the process with SIGSYS.
   private fun raw(name: String) =
