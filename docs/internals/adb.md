@@ -89,9 +89,15 @@ instrument` does; it outlives the adb stream that started it, and its receivers 
 is ordered and prints the result code and data, `adb forward tcp:N localabstract:NAME` (or `tcp:PORT`) reaches an
 `android.net.LocalServerSocket` (`LocalSockets`: names on loopback ports, `Os.poll` on the server's descriptor, adb's
 connections from the shell uid 2000), and UiAutomation in a running instance reads the windows as in test runs and
-injects through the Host's input queue (`touch down|move|up X Y`) without moving the clock. `scripts/adb-check.py`
-checks all of it with the test app project's `uiserver` module (CI: `ci-smoke.sh`); `-Dapksim.adbTrace=true` logs
-every service a client opens. Test APKs that target the app still run with `--instrument`, not over adb: they need
+injects through the Host's input queue (`touch down|move|up X Y`, `key NAME`) without moving the clock: by
+`injectInputEvent`'s public overload and by the hidden one of three arguments (API 31), with a modifier told by either of
+its bits, and Num Lock and Caps Lock. An event that cannot be delivered (a second finger, hover, scroll, a mouse button, a code without a name) answers
+false and is logged once a reason. A second finger is not sent as `touch second-down` (#1108): that contact stays where it
+went down while an injected pinch moves both, so the app would get another gesture and the tool a true. A key that types is
+logged by its length (control-commands.md). `scripts/adb-check.py`
+checks all of it with the test app project's `uiserver` module (CI: `ci-smoke.sh`), and with `--log FILE` what the
+injected events left in the instance's log; `-Dapksim.adbTrace=true` logs every service a client opens, with the text of an
+`input text` or `input keyevent`. Test APKs that target the app still run with `--instrument`, not over adb: they need
 Robolectric's test environment. The server runs in the app's process, so a crash in it ends the app too.
 A launch from a set of splits (`apksim app.apks`, translator-and-caches.md "Split APKs") is one package with several
 APKs: `pm path` lists the base and each split, and `adb install-multiple` (adb's `pm install-create/-write/-commit`
@@ -249,10 +255,17 @@ pm clear. Stop waits for exit before deleting anything. Clear removes only this 
 and public files. The package queries and sync RECV of the APK that Maestro issues before launching work while
 stopped. The next launch installs the driver's pair again from the CLI jar. InstallState applies the saved
 `pm grant` and `pm revoke` choices for requested runtime permissions before onCreate (`apksim.maestroPermissions`).
+**Typing** (issue 1129): `inputText` and `eraseText` inject a key press per character through UiAutomation, 2.2.0 by
+`UiDevice.pressKeyCode`, 2.13.0 by reflection on the three-argument `injectInputEvent`, whose answer it ignores. Upper
+case is the letter with META_SHIFT_ON, `!` and its like the key with META_SHIFT_LEFT_ON alone, `+` is NUMPAD_ADD.
+`pressKey` is `adb shell input keyevent CODE`. Neither version types other than ASCII here: 2.2.0 refuses it, 2.13.0
+switches to an input method of its own with `ime`, which `AdbShell` does not have. Check with `scripts/maestro-text.yaml`
+(`apksim maestro --client DIR/lib/maestro-client.jar`, that version's `maestro` first on PATH).
 Check with `./apksim maestro testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk scripts/maestro-lifecycle.yaml`:
 rename a SQLite row, stop and launch (new PID, rename kept), clear and launch (original name again).
 A grant made through an in-app dialog is not recorded by this path. The temporary listeners are loopback-only
-and unauthenticated, like the worker's adb port. This local check needs Maestro 2.2.0. The proxy handles the services this client uses, not arbitrary adb clients.
+and unauthenticated, like the worker's adb port. This local check needs Maestro 2.2.0. `maestro-text.yaml` and `maestro-lifecycle.yaml` also passed with
+2.13.0 on a Mac, as did typing into a React Native `TextInput` (an open-source app) with both; no other version was run. The proxy handles the services this client uses, not arbitrary adb clients.
 
 The temporary APKSIM_HOME has no startup cache, so the launcher passes its own state folder (`--startup-cache`, only
 when the cache there fits this install) and the script links `app.aot` and its two stamps. With no cache that fits, the

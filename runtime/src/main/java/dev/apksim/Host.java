@@ -360,15 +360,8 @@ public class Host {
         Control.Pending cmd;
         while ((cmd = Control.QUEUE.poll()) != null) {
           // Logged so a scripted session can be followed afterwards. Not each move of a drag (a browser sends one per
-          // frame) or the redraws a stream asks for, and not what is typed (passwords, pasted tokens): only its length.
-          String shown = cmd.args[0].equals("type") ? "type (" + (String.join(" ", cmd.args).length() - 5) + " characters)"
-              : cmd.args[0].equals("autofill") && cmd.args.length > 2 && cmd.args[1].equals("fill") ? "autofill fill (" + cmd.args[2].length() + " characters)"
-              : cmd.args[0].equals("type64") ? "type64 (" + (cmd.args.length > 1 ? cmd.args[1].length() : 0) + " Base64 characters)"
-              : cmd.args[0].equals("devpush") && cmd.args.length > 1 ? "devpush " + cmd.args[1] + " (" + (cmd.args.length > 2 ? cmd.args[2].length() : 0) + " characters)"
-              : cmd.args[0].equals("system") && cmd.args.length > 2 && (cmd.args[1].equals("deliver") || cmd.args[1].equals("result") || cmd.args[1].equals("bind") || cmd.args[1].equals("broadcast"))
-                  ? String.join(" ", java.util.Arrays.copyOf(cmd.args, cmd.args.length - 1)) + " (" + cmd.args[cmd.args.length - 1].length() + " characters)"  // an intent's extras
-              : String.join(" ", cmd.args);
-          if (!(cmd.args[0].equals("touch") && cmd.args.length > 1 && cmd.args[1].equals("move")) && !cmd.args[0].equals("redraw") && !cmd.args[0].equals("vsync")) System.err.printf("[apksim] control %tT %s%n", System.currentTimeMillis(), shown);
+          // frame) or the redraws a stream asks for, and not what is typed (CommandLog).
+          if (!(cmd.args[0].equals("touch") && cmd.args.length > 1 && cmd.args[1].equals("move")) && !cmd.args[0].equals("redraw") && !cmd.args[0].equals("vsync")) System.err.printf("[apksim] control %tT %s%n", System.currentTimeMillis(), CommandLog.shown(cmd.args));
           if (cmd.args[0].equals("settle")) {
             // Answered later, from the loop, once the UI is quiet (or it gives up).
             Settle next;
@@ -3457,9 +3450,9 @@ public class Host {
         if (count > 1) pendingScript.add(new SimWindow.Event(REPEAT_ROTARY, count - 1, interval, delta));
       }
       case "key" -> {
-        // key NAME [COUNT] [ctrl|shift|alt|meta ...]: a raw key, such as DEL, MOVE_END or A with ctrl.
-        int code = KeyEvent.keyCodeFromString("KEYCODE_" + a[1].toUpperCase());
-        if (code == KeyEvent.KEYCODE_UNKNOWN) return "unknown key: " + a[1];
+        // key NAME [COUNT] [ctrl|shift|alt|meta|numlock|capslock ...]: a raw key, such as DEL, MOVE_END or A with ctrl.
+        int code = KeyEvent.keyCodeFromString("KEYCODE_" + a[1].toUpperCase(java.util.Locale.ROOT));
+        if (code == KeyEvent.KEYCODE_UNKNOWN) return CommandLog.unknownKey(a[1]);
         int count = 1;
         int meta = 0;
         for (int i = 2; i < a.length; i++) {
@@ -3468,6 +3461,8 @@ public class Host {
             case "shift" -> meta |= KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON;
             case "alt" -> meta |= KeyEvent.META_ALT_ON | KeyEvent.META_ALT_LEFT_ON;
             case "meta" -> meta |= KeyEvent.META_META_ON | KeyEvent.META_META_LEFT_ON;
+            case "numlock" -> meta |= KeyEvent.META_NUM_LOCK_ON;  // the number pad's digits type only with it
+            case "capslock" -> meta |= KeyEvent.META_CAPS_LOCK_ON;
             default -> count = Integer.parseInt(a[i]);
           }
         }

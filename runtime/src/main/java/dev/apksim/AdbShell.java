@@ -693,17 +693,8 @@ final class AdbShell {
 
   private int key(String k) throws Exception {
     String name = k.toUpperCase(Locale.ROOT);
-    // A key code (`input keyevent 66`), as adb tools send them, by its name: the control command takes names, and
-    // KeyEvent.keyCodeToString has no native table here (it answers the number).
-    if (name.matches("\\d+")) {
-      int code = Integer.parseInt(name);
-      for (java.lang.reflect.Field f : KeyEvent.class.getFields()) {
-        if (f.getType() == int.class && f.getName().startsWith("KEYCODE_") && f.getInt(null) == code) {
-          name = f.getName();
-          break;
-        }
-      }
-    }
+    // A key code (`input keyevent 66`), as adb tools send them, by its name: the control command takes names.
+    if (name.matches("\\d+")) name = KeyEvent.keyCodeToString(Integer.parseInt(name));
     if (name.startsWith("KEYCODE_")) name = name.substring(8);
     // KEYCODE_0..9 (codes 7..16) are the digit keys, not key codes 0..9 nor Back and Home below.
     if (name.matches("\\d")) return reply(control("key", name), false);

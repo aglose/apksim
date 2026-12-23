@@ -4157,8 +4157,8 @@ android.view.KeyCharacterMap	nativeObtainEmptyKeyCharacterMap	(I)Landroid/view/K
 android.view.KeyCharacterMap	nativeObtainMapWithOverlay	(JLjava/lang/String;Ljava/lang/String;)Landroid/view/KeyCharacterMap;	unshadowed	internal
 android.view.KeyCharacterMap	nativeReadFromParcel	(Landroid/os/Parcel;)J	unshadowed	internal
 android.view.KeyCharacterMap	nativeWriteToParcel	(JLandroid/os/Parcel;)V	unshadowed	internal
-android.view.KeyEvent	nativeKeyCodeFromString	(Ljava/lang/String;)I	shadowed-by org.robolectric.shadows.ShadowKeyEvent	internal
-android.view.KeyEvent	nativeKeyCodeToString	(I)Ljava/lang/String;	unshadowed	internal
+android.view.KeyEvent	nativeKeyCodeFromString	(Ljava/lang/String;)I	shadowed-by dev.apksim.ShadowSimKeyEvent	internal
+android.view.KeyEvent	nativeKeyCodeToString	(I)Ljava/lang/String;	shadowed-by dev.apksim.ShadowSimKeyEvent	internal
 android.view.KeyEvent	nativeNextId	()I	unshadowed	internal
 android.view.MotionEvent	nativeAddBatch	(JJ[Landroid/view/MotionEvent$PointerCoords;I)V	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
 android.view.MotionEvent	nativeApplyTransform	(JLandroid/graphics/Matrix;)V	unshadowed	internal
