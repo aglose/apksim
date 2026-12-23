@@ -117,7 +117,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     `FileUtils.copy` takes `sendfile` or `splice` once `fstat` tells the type (it read and wrote itself while the mode was 0), so those have to work, and `pipe2`,
     through which it copies a socket: they copy through a buffer. These calls and `read`, `write`, `lseek` and `fsync` go through the JDK's channels, which close their file when the
     thread is interrupted; `Descriptors.uninterruptible` turns that off (a cancelled job's `FileUtils.copy` closed the app's descriptor). A beamed app's `statvfs` is `StatFs`' made-up disk
-    (storage-and-device.md). `OsFilesTest`. Not done: `st_blocks` is the size's (a sparse file looks full), `posix_fallocate` sets the length but no blocks aside, `sendfile` to
+    (storage-and-device.md). `OsFilesTest`. Not done: `st_blocks` is the size's (a sparse file looks full), `posix_fallocate` sets no blocks aside on a Mac, only the length (by a 0 at the new last byte: `ftruncate` after a look at the size cut off what another thread wrote past it meanwhile; in the Linux image it is `fallocate`), `sendfile` to
     an `O_APPEND` file works (EINVAL on a device), group and other bits stay the host's (as for `chmod`), and `Os.link` is allowed (SELinux refuses an app hard links).
   - `libcore.io.Linux.mmap`, `munmap`, `msync`, `mincore`, `mlock` and `munlock` (`OsMemory`; issue 1172): the host's calls through `Libc`, so the address is
     good for native code. They answered 0 and did nothing, and native code given that address crashed. A Mac's flags are translated; `mincore`, which has no error there for

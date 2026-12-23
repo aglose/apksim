@@ -30,6 +30,7 @@ import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.lang.reflect.InvocationTargetException
 import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -477,6 +478,54 @@ class OsFilesTest {
       assertTrue("st_blocks", Os.fstat(it.fd).st_blocks * 512 >= 100_000)
     }
     RandomAccessFile(f, "r").use { errno("posix_fallocate to read", OsConstants.EBADF) { Os.posix_fallocate(it.fd, 0, 1_000_000) } }
+  }
+
+  /** The file is made longer without cutting off what another thread writes past its new end meanwhile. */
+  @Test
+  fun allocatingLeavesWhatAnotherThreadWritesPastIt() {
+    val rounds = 2000
+    val room = 4096L
+    val go = AtomicInteger()
+    val done = AtomicInteger()
+    var lost = 0
+    RandomAccessFile(file("race", ""), "rw").use { f ->
+      var failed: Throwable? = null
+      val writer = thread {
+        try {
+          for (i in 1..rounds) {
+            while (go.get() < i) Thread.yield()
+            if (go.get() > rounds) break
+            Os.pwrite(f.fd, "room".toByteArray(), 0, 4, room)
+            done.set(i)
+          }
+        } catch (e: Throwable) {
+          failed = e
+        } finally {
+          done.set(rounds)  // whatever happened, nobody waits for it
+        }
+      }
+      try {
+        val read = ByteArray(4)
+        for (i in 1..rounds) {
+          Os.ftruncate(f.fd, 0)
+          go.set(i)
+          Os.posix_fallocate(f.fd, 0, room)
+          while (done.get() < i) Thread.yield()
+          if (Os.pread(f.fd, read, 0, 4, room) != 4 || String(read) != "room") lost++
+        }
+      } finally {
+        go.set(rounds + 1)
+        writer.join()
+      }
+      failed?.let { throw it }
+    }
+    assertEquals("writes lost of $rounds", 0, lost)
+    // And where it was asked for in a file opened to append to.
+    val f = file("append", "hello")
+    val fd = Os.open(f.path, O_WRONLY or O_APPEND, 0)
+    try { Os.posix_fallocate(fd, 0, 100) } finally { Os.close(fd) }
+    assertEquals(100L, f.length())
+    assertEquals("hello", String(f.readBytes().copyOf(5)))
   }
 
   @Test

@@ -322,8 +322,13 @@ final class OsFiles {
     Libc.call("ftruncate", number("ftruncate", fd), length);
   }
 
-  /** The file is made long enough; its blocks are not set aside, so a full disk shows at the write. */
-  static void posix_fallocate(FileDescriptor fd, long offset, long length) throws ErrnoException {
+  /**
+   * The file is made long enough. On Linux by its fallocate; a Mac's blocks are not set aside, so a full disk shows at the
+   * write. Not by ftruncate, which cuts off what another thread has written past the new end since the size was read: a
+   * Mac's file grows by a 0 at its new last byte, as native code's does (native/bionic_sys.c set_aside). One thread at a
+   * time, or that 0 could land on what was written once another's call was done (native code's calls have a lock of their own).
+   */
+  static synchronized void posix_fallocate(FileDescriptor fd, long offset, long length) throws ErrnoException {
     String call = "posix_fallocate";
     StructStat s = fstat(fd);
     if ((Libc.call("fcntl", number(call, fd), OsConstants.F_GETFL, 0) & OsConstants.O_ACCMODE) == OsConstants.O_RDONLY) {
@@ -333,7 +338,22 @@ final class OsFiles {
     if (!OsConstants.S_ISREG(s.st_mode)) throw new ErrnoException(call, OsConstants.ENODEV);
     if (offset < 0 || length <= 0) throw new ErrnoException(call, OsConstants.EINVAL);
     if (offset + length < 0) throw new ErrnoException(call, OsConstants.EFBIG);
-    if (offset + length > s.st_size) ftruncate(fd, offset + length);
+    int n = number(call, fd);
+    if (HostOs.MAC) {
+      if (offset + length <= fstat(fd).st_size) return;
+      try (Arena arena = Arena.ofConfined()) {
+        Libc.callLong("pwrite", n, arena.allocate(1), 1L, offset + length - 1);
+      } catch (ErrnoException e) {
+        throw new ErrnoException(call, e.errno, e);
+      }
+      return;
+    }
+    try {
+      Libc.call("fallocate", n, 0, offset, length);
+    } catch (ErrnoException e) {
+      if (e.errno != OsConstants.EOPNOTSUPP) throw new ErrnoException(call, e.errno, e);
+      if (offset + length > fstat(fd).st_size) ftruncate(fd, offset + length);  // a file system without it
+    }
   }
 
   static int readv(FileDescriptor fd, Object[] buffers, int[] offsets, int[] counts) throws ErrnoException {
