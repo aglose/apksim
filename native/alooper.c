@@ -81,11 +81,12 @@ typedef struct Looper {
   int64_t vsync_at;     // when the looper runs the frame callbacks itself, 0 when none wait
   int hosted;           // the main thread's under Host's loop, which gives its vsyncs: only the delays are waited for here
   int64_t last_vsync;
+  int64_t budget;       // no frame callback runs at a vsync much before this (Host.vsyncFrameAt's frameBudgetNanos)
 } Looper;
 
 static JavaVM *vm;
 static jclass helper;
-static jmethodID m_my_looper, m_post, m_post_frame, m_next_vsync, m_period, m_display_period;
+static jmethodID m_my_looper, m_post, m_post_frame, m_next_vsync, m_period, m_display_period, m_step;
 static pthread_key_t tls;
 static pthread_once_t tls_once = PTHREAD_ONCE_INIT;
 
@@ -497,19 +498,11 @@ static int poll_once(Looper *l, int timeout_ms, int *out_fd, int *out_events, vo
 // Choreographer (dev.apksim.NativeVsync). Any other thread's looper waits for them itself, on the same grid: in
 // poll_inner, or for a Java looper (and the main one's in a test run, which has no such loop) on its watcher thread.
 
-// The time between two frames, which `maxfps` lengthens; the display's own; and a vsync, as last heard from Java.
-static _Atomic int64_t period_ns = 1000000000 / 120, display_ns = 1000000000 / 120, some_vsync;
+// The time between two frames, which `maxfps` lengthens; the one the app is told is the display's; the time between two
+// vsyncs, those of a window's or a viewer's display when frames follow one; and a vsync, as last heard from Java.
+static _Atomic int64_t period_ns = 1000000000 / 120, display_ns = 1000000000 / 120, step_ns = 1000000000 / 120, some_vsync;
 
-// This thread's JNIEnv, attached when it was not (*attached: detach it after).
-static JNIEnv *env_attach(int *attached) {
-  JNIEnv *env = env_for_thread(attached);
-  if (env || !vm) return env;
-  JavaVMAttachArgs a = {JNI_VERSION_1_6, "apksim-choreographer", NULL};
-  *attached = (*vm)->AttachCurrentThreadAsDaemon(vm, (void **)&env, &a) == JNI_OK;
-  return *attached ? env : NULL;
-}
-
-// The same, attached until it ends: a thread of the engine's own, which asks for every frame.
+// This thread's JNIEnv, attached until it ends when it was not: a thread of the engine's own, which asks for every frame.
 static pthread_key_t attached_key;
 static pthread_once_t attached_once = PTHREAD_ONCE_INIT;
 static void detach_thread(void *unused) {
@@ -536,6 +529,8 @@ static int64_t java_long(JNIEnv *env, jmethodID m, int64_t or_else) {
 static void read_periods(JNIEnv *env) {
   period_ns = java_long(env, m_period, period_ns);
   display_ns = java_long(env, m_display_period, display_ns);
+  int64_t step = java_long(env, m_step, step_ns);
+  if (step > 0) step_ns = step;
 }
 
 // A time of Java's System.nanoTime() on now_ns' clock. On Linux and on a device they are one; on a Mac nanoTime stands
@@ -556,24 +551,26 @@ static int64_t from_java_time(int64_t t) {
 
 // The next vsync at or after `from`.
 static int64_t next_vsync(Looper *l, int64_t from) {
-  JNIEnv *env = helper && m_display_period ? env_until_it_ends() : NULL;
+  JNIEnv *env = helper && m_step ? env_until_it_ends() : NULL;
   if (env) {
     read_periods(env);
     some_vsync = from_java_time(java_long(env, m_next_vsync, 0));
   }
-  int64_t period = period_ns, at = some_vsync;
-  // At most one frame a period: a display may have more vsyncs than frames are drawn for.
-  if (from < l->last_vsync + period / 2) from = l->last_vsync + period / 2;
-  if (at < from) at += (from - at + period - 1) / period * period;
-  else at -= (at - from) / period * period;
+  int64_t step = step_ns, at = some_vsync;
+  if (from < l->last_vsync + step / 2) from = l->last_vsync + step / 2;  // once a vsync
+  if (at < from) at += (from - at + step - 1) / step * step;
+  else at -= (at - from) / step * step;
+  // A display faster than frames are drawn: a vsync before the next frame's time is skipped, as Host.vsyncFrameAt does.
+  if (step < period_ns - 20000) {
+    while (at < l->budget - 500000) at += step;
+  }
   return at;
 }
 
 // Whether Host's loop gives a Java looper's vsyncs; it is asked for the next one with `now`.
 static int host_vsync(Looper *l, int now) {
   if (!l->jlooper) return 0;
-  int attached;
-  JNIEnv *env = env_attach(&attached);
+  JNIEnv *env = env_until_it_ends();
   if (!env) return 0;
   jvalue a[3] = {{.l = l->jlooper}, {.j = (jlong)(intptr_t)l}, {.z = now != 0}};
   jboolean hosted = (*env)->CallStaticBooleanMethodA(env, helper, m_post_frame, a);
@@ -582,7 +579,6 @@ static int host_vsync(Looper *l, int now) {
     (*env)->ExceptionClear(env);
     hosted = JNI_FALSE;
   }
-  if (attached) (*vm)->DetachCurrentThread(vm);
   return hosted;
 }
 
@@ -612,6 +608,8 @@ static void frames_run(Looper *l, int64_t time) {
   static _Atomic int64_t vsync_ids;
   if (time <= l->last_vsync) time = l->last_vsync + 1;  // never backwards
   l->last_vsync = time;
+  int64_t frame_ns = period_ns, idle = time - frame_ns;
+  l->budget = (l->budget > idle ? l->budget : idle) + frame_ns;  // after a pause it starts again
   int64_t now = now_ns(), period = display_ns;
   pthread_mutex_lock(&l->mu);
   l->vsync_at = 0;
@@ -822,6 +820,7 @@ void alooper_init(void *jenv) {
   m_next_vsync = !m_post_frame ? NULL : (*env)->GetStaticMethodID(env, c, "nextVsync", "()J");
   m_period = !m_next_vsync ? NULL : (*env)->GetStaticMethodID(env, c, "framePeriod", "()J");
   m_display_period = !m_period ? NULL : (*env)->GetStaticMethodID(env, c, "displayPeriod", "()J");
+  m_step = !m_display_period ? NULL : (*env)->GetStaticMethodID(env, c, "vsyncStep", "()J");
   JNINativeMethod natives[] = {{"pump", "(JI)V", (void *)pump}, {"frame", "(JJ)V", (void *)frame}};
   if ((*env)->ExceptionCheck(env) || (*env)->RegisterNatives(env, c, natives, 2)) {
     (*env)->ExceptionDescribe(env);

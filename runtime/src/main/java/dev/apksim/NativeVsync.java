@@ -30,6 +30,8 @@ final class NativeVsync {
   private static volatile long clockOffset;
   /** The main thread's native choreographer, when it asked for a frame. Guarded by the class. */
   private static long mainAsked;
+  /** The same from {@link #latch} until its callbacks run. Main thread only. */
+  private static long latched;
   /** Native windows with a picture queued. Guarded by the class. */
   private static final ArrayDeque<NativeWindows.Window> queued = new ArrayDeque<>();
 
@@ -59,15 +61,14 @@ final class NativeVsync {
   }
 
   /**
-   * A vsync begins: each window's next picture is the one its view shows, in the frame this turn draws. Returns the
-   * native choreographer that waits for the vsync, for {@link #callbacks} after that frame, or 0. The turn is about to
+   * A vsync begins: each window's next picture is the one its view shows, in the frame this turn draws. The
+   * native choreographer that waits for the vsync has its {@link #callbacks} after that frame. The turn is about to
    * move the clock to [uptimeMs]; what its messages ask for on the way there is for the line after.
    */
-  static long latch(long uptimeMs) {
+  static void latch(long uptimeMs) {
     NativeWindows.Window[] windows;
-    long asked;
     synchronized (NativeVsync.class) {
-      asked = mainAsked;
+      if (mainAsked != 0) latched = mainAsked;
       mainAsked = 0;
       dueMs = NONE;
       servedMs = uptimeMs;
@@ -75,12 +76,23 @@ final class NativeVsync {
       queued.clear();
     }
     for (NativeWindows.Window w : windows) w.latch();
-    return asked;
   }
 
   /** Runs the frame callbacks {@link #latch} found asked for, for the vsync that was at [vsyncNanos] of System.nanoTime(). */
-  static void callbacks(long asked, long vsyncNanos) {
+  static void callbacks(long vsyncNanos) {
+    long asked = latched;
+    latched = 0;
     if (asked != 0) NativeLoopers.frame(asked, vsyncNanos);
+  }
+
+  /**
+   * App code threw out of a turn and the loop goes on (-Dapksim.crashes=log): callbacks it did not come to run at the
+   * next vsync, or an engine that asks for its next frame only from them would never draw again.
+   */
+  static void turnThrew() {
+    long asked = latched;
+    latched = 0;
+    if (asked != 0) post(asked, true);
   }
 
   /**
@@ -139,5 +151,11 @@ final class NativeVsync {
     if (until >= 0) return now + until;
     long hz = hz(), offset = clockOffset;
     return offset + ((now - offset) * hz / 1_000_000_000L + 1) * 1_000_000_000L / hz;
+  }
+
+  /** The time between two vsyncs as {@link #next} gives them, in nanoseconds: the display's when it follows one. */
+  static long step() {
+    long period = Features.maxFps() >= 120 ? SimWindow.vsyncPeriodNanos() : -1;
+    return period > 0 ? period : 1_000_000_000L / hz();
   }
 }

@@ -7,7 +7,11 @@ import android.hardware.display.DisplayManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.Choreographer
 import android.view.Display
+import android.view.MotionEvent
+import android.view.View
+import android.widget.LinearLayout
 import android.widget.TextView
 
 /**
@@ -15,6 +19,12 @@ import android.widget.TextView
  * First 20 frame callbacks of an AChoreographer on a thread native code made (the main thread waits for them); then 100 writes to a pipe on the main thread's ALooper from another thread, and how long until each callback ran;
  * then 20 of the main thread's AChoreographer; then the animation stops. The label has the numbers, and
  * the display's refresh rate. scripts/native-pace-check.py reads it.
+ *
+ * `?crash`: 20 frames of the main thread's AChoreographer while every other frame of Java's throws, for a launch that
+ * goes on after a crash (-Dapksim.crashes=log).
+ *
+ * `?touch`: the upper half asks for its touches unbuffered with each MOVE, as a FlutterView does; the lower half says
+ * whether a request was left from an earlier gesture when its own DOWN came. A device forgets it before each event.
  */
 class NativePaceActivity : Activity() {
   private val handler = Handler(Looper.getMainLooper())
@@ -24,7 +34,9 @@ class NativePaceActivity : Activity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     label = TextView(this).apply { textSize = 16f; setPadding(40, 200, 40, 40) }
+    if (intent.data?.query == "touch") return setContentView(touched())
     setContentView(label)
+    if (intent.data?.query == "crash") return throwing()
     val animator = ValueAnimator.ofInt(0, 255).apply {
       duration = 500
       repeatCount = ValueAnimator.INFINITE
@@ -45,6 +57,47 @@ class NativePaceActivity : Activity() {
       }
     }, 1500)
   }
+
+  private fun throwing() {
+    val frames = object : Choreographer.FrameCallback {
+      var n = 0
+      override fun doFrame(time: Long) {
+        Choreographer.getInstance().postFrameCallback(this)
+        if (n++ % 2 == 0) throw IllegalStateException("nativepace: a frame that throws")
+      }
+    }
+    handler.postDelayed({
+      // Asked for first, so that both are for the same vsync.
+      run("choreographerStart", "choreographerReport", "choreographer") {
+        Choreographer.getInstance().removeFrameCallback(frames)
+        label.text = "$said\nchecked ${LoaderFixture.check("choreographerResult")}"
+      }
+      Choreographer.getInstance().postFrameCallback(frames)
+    }, 1500)
+  }
+
+  private fun touched() = LinearLayout(this).apply {
+    orientation = LinearLayout.VERTICAL
+    val half = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+    addView(View(context).apply {
+      setOnTouchListener { v, e ->
+        if (e.actionMasked == MotionEvent.ACTION_MOVE) v.requestUnbufferedDispatch(e)
+        true
+      }
+    }, half)
+    label.text = "not touched"
+    label.setOnTouchListener { v, e ->
+      if (e.actionMasked == MotionEvent.ACTION_DOWN) label.text = "asked before: ${unbufferedAsked(v)}"
+      true
+    }
+    addView(label, half)
+  }
+
+  /** What ViewRootImpl reads after it has dispatched a touch; not for an app to see on a device. */
+  private fun unbufferedAsked(view: View): Any? = runCatching {
+    val attach = View::class.java.getDeclaredField("mAttachInfo").apply { isAccessible = true }.get(view)!!
+    attach.javaClass.getDeclaredField("mUnbufferedDispatchRequested").apply { isAccessible = true }.get(attach)
+  }.getOrElse { it }
 
   /** Starts a check on this thread, asks for its result until it has one, and goes on to [next]. */
   private fun run(start: String, result: String, name: String, next: () -> Unit) {

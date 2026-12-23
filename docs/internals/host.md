@@ -279,12 +279,19 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (`NativeWindows`, native.md "Native EGL"). What is asked for here counts as a pending vsync wherever the loop looks at the Choreographer's (`vsyncWanted`). The turn that
   reaches the line first makes each window's next picture the shown one (`latch`), then steps the clock, draws, and runs the callbacks last, with the line's exact time on
   System.nanoTime(). A callback asked for during the step is for the line after (`servedMs`: without it one line was served twice, 1 ns apart).
+  Callbacks taken by a turn that threw before it ran them are asked for again (`turnThrew`; only with `-Dapksim.crashes=log` does the loop go on): an engine
+  that asks for its next frame only from the last one's callback, as Flutter's does, stopped drawing for good.
+- One clock reading (`turnNanos`) says whether a turn has reached the display's vsync, for the app's clock and for native code alike. Read twice, a turn that a wake
+  began microseconds before the vsync could serve native code and use the vsync up, and the Java Choreographer's frame waited for the next. A vsync that came during a
+  turn begun before it runs at once in the next turn (`paceInner`), where it was skipped before. From the code: neither was reproduced.
 - A ready descriptor on the main thread's ALooper wakes the loop (`NativeLoopers.post`). Before, its message waited for the next frame line while anything animated:
   2.3 ms at the median and 7.9 at p90 on the Flutter fixture's list, now 0.03 and 0.08, and a Flutter frame needs three or four of them one after another. So the loop
   turns between two lines, and a timed drag's move goes out only on a turn that reaches one (`moveDue`).
 - *Unbuffered touches*: a view that called `requestUnbufferedDispatch` for the touch (a FlutterView does) gets a timed drag's moves 3.5 ms after each vsync, as a device
   hands them over when its screen reports them. An engine that asks for a frame when a move arrives otherwise drew every second one: LocalSend's list was on pace for 47%
   of its frames with moves only at the vsync, for 98-99% with this. Read once after the DOWN; views that did not ask get their moves at the vsync as before.
+  The request is forgotten before each DOWN, as ViewRootImpl does before each event: one made on a MOVE (a FlutterView makes them) otherwise held for the next gesture,
+  whichever view of the window that was on (`native-pace-check.py --case touch`).
 
 ## Rules
 - Robolectric's looper clock has **1 ms resolution and drops fractions**. Always advance by whole ms (see

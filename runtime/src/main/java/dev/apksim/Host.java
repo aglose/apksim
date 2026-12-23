@@ -84,6 +84,8 @@ public class Host {
   private static final boolean FOLLOW_DISPLAY = !"grid".equals(System.getProperty("apksim.vsync"));
   /** When display pacing is on: the System.nanoTime() of the vsync the next frame is for, or 0 to use the grid. */
   private long frameAtNanos;
+  /** The System.nanoTime() this turn's clock step was decided at: what it is before or after, frameAtNanos above all. */
+  private long turnNanos;
 
   private final ArrayDeque<ActivityController<? extends Activity>> stack = new ArrayDeque<>();
   private Application app;
@@ -421,7 +423,8 @@ public class Host {
         // by whole milliseconds and leave the remainder for next time, or simulated time runs slow.
         // Time a main-thread SystemClock.sleep already gave the clock (ShadowRealSleep) is not given again.
         last += ShadowRealSleep.takeMainAdvancedMs() * 1_000_000L;
-        long availableMs = (System.nanoTime() - last) / 1_000_000;
+        turnNanos = System.nanoTime();
+        long availableMs = (turnNanos - last) / 1_000_000;
         long nowMs = SystemClock.uptimeMillis();
         long stepMs = availableMs;
         boolean boosting = fastTransitionMs > 0 && !firstFrame && pendingScript.isEmpty() && drag == null;
@@ -446,7 +449,7 @@ public class Host {
           }
           if (frameAtNanos != 0) {
             // Following the display: the frame waits for its vsync, then the clock catches up to now.
-            if (System.nanoTime() < frameAtNanos) stepMs = 0;
+            if (turnNanos < frameAtNanos) stepMs = 0;
           } else if (effectiveGridHz() < 120 && !firstFrame) {
             // Under a frame rate cap the clock follows real time, and the Choreographer's frame delay (the cap's interval,
             // applyFrameDelay) spaces the frames: moving the clock only to the cap's grid lines froze uptime between
@@ -479,10 +482,10 @@ public class Host {
         FrameTimerClock.anchor(nowMs + (boosting ? stepMs : 0), last);
         // The vsync native code asked for (NativeVsync), before this turn: at the display's, or on its line of the grid.
         // Known before the clock moves, so that what its windows queued is shown by the frame this turn draws.
-        boolean nativeVsync = NativeVsync.wanted() && (frameAtNanos != 0 ? System.nanoTime() >= frameAtNanos
+        boolean nativeVsync = NativeVsync.wanted() && (frameAtNanos != 0 ? turnNanos >= frameAtNanos
             : nowMs + Math.max(0, stepMs) >= NativeVsync.dueMs());
         long displayVsync = frameAtNanos == 0 ? 0 : frameAtNanos - VSYNC_SLACK_NANOS;
-        long nativeCallbacks = nativeVsync ? NativeVsync.latch(nowMs + Math.max(0, stepMs)) : 0;
+        if (nativeVsync) NativeVsync.latch(nowMs + Math.max(0, stepMs));
         if (stepMs > 0) {
           if (!boosting) last += stepMs * 1_000_000;
           looper.idleFor(Duration.ofMillis(stepMs));
@@ -498,7 +501,7 @@ public class Host {
           emptySince = 0;
         }
         if (stack.isEmpty()) {
-          if (nativeVsync) NativeVsync.callbacks(nativeCallbacks, vsyncNanos(displayVsync, last));
+          if (nativeVsync) NativeVsync.callbacks(vsyncNanos(displayVsync, last));
           if (events != null) events.sample(null, List.of());
           if (Inspect.wanted()) Inspect.serve(rootViews(), false, false, 0, w, h, null);  // answered, with no windows
           // The last activity finished. A device's process lingers, and a hand-off that finished first may start the
@@ -571,7 +574,7 @@ public class Host {
           }
         }
         // After the frame: native code may draw its own next one right here.
-        if (nativeVsync) NativeVsync.callbacks(nativeCallbacks, vsyncNanos(displayVsync, last));
+        if (nativeVsync) NativeVsync.callbacks(vsyncNanos(displayVsync, last));
         if (exitAfterSettleAt != 0L && System.nanoTime() >= exitAfterSettleAt) {
           Timing.done();
           exit(0, "apksim.exitAfterSettleMs");
@@ -606,6 +609,7 @@ public class Host {
         // App code (a posted Runnable, input, a lifecycle callback, a draw) threw out of the main looper: on a
         // device the main thread dies with it (Crashes). Returns only with -Dapksim.crashes=log.
         Crashes.mainThreadDied(crash);
+        NativeVsync.turnThrew();
       }
     }
     exit(0, closed ? "the window was closed (or Cmd+Q)" : Exits.lastActivityFinished(lastFinished));
@@ -1159,7 +1163,8 @@ public class Host {
     if (followsDisplay() && wanted && SimWindow.untilVsync() >= 0) {
       // Just after the vsync, so the frame is ready well before the next one, where the screen shows it.
       long now = System.nanoTime();
-      if (frameAtNanos == 0 || now >= frameAtNanos) frameAtNanos = Math.max(0, vsyncFrameAt(now));
+      // One that came during a turn begun before it has not had its frame: the next turn, at once, runs it.
+      if (frameAtNanos == 0 || turnNanos >= frameAtNanos) frameAtNanos = Math.max(0, vsyncFrameAt(now));
       wait = frameAtNanos - now;
     } else if (wanted) {
       frameAtNanos = 0;
@@ -2624,6 +2629,7 @@ public class Host {
     }
     m.offsetLocation(-touchDx, -touchDy);
     m.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+    if (e.type() == SimWindow.DOWN) unbufferedAsked(touchTarget);  // forgets what an earlier gesture's moves asked for
     touchTarget.dispatchTouchEvent(m);
     if (e.type() == SimWindow.DOWN) unbuffered = touchTarget != null && unbufferedAsked(touchTarget);
     m.recycle();

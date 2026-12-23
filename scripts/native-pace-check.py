@@ -8,11 +8,16 @@
 - so do those of a thread native code made, which no Java call was made on;
 - the display reports 120 Hz, the rate frames are drawn at, to Java and to AChoreographer's refresh rate callback;
   under --max-fps the callbacks come at the cap and the display still says 120;
-- the screen can be left before its checks have begun.
+- both keep to a viewer's display (`vsync`): 60 a second on a 60 Hz one, and still 120 on a 240 Hz one;
+- the screen can be left before its checks have begun;
+- frames that throw lose no AChoreographer callback when the app runs on after a crash (-Dapksim.crashes=log);
+- a view's touches are unbuffered only if it asked, not because another's earlier gesture did.
 
-    native-pace-check.py [APP.apk] [--port N]
+    native-pace-check.py [APP.apk] [--port N] [--case NAME]...
 
-A test run has no such frame loop: NativeLoaderTest checks the functions there. Standard library only."""
+The cases are left-early, 120, cap-60, viewer-60, viewer-240, crash and touch; crash, touch and left-early time nothing,
+so they run on a busy Mac too. choreographer-check.sh has the vsyncs of more displays, on a simulated clock. A test
+run has no such frame loop: NativeLoaderTest checks the functions there. Standard library only."""
 import argparse, json, os, re, socket, subprocess, sys, time
 from pathlib import Path
 
@@ -20,6 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 ap = argparse.ArgumentParser()
 ap.add_argument("apk", nargs="?", default=str(ROOT / "testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk"))
 ap.add_argument("--port", type=int, default=7463)
+ap.add_argument("--case", action="append", choices=["left-early", "120", "cap-60", "viewer-60", "viewer-240", "crash", "touch"])
 a = ap.parse_args()
 fails = 0
 
@@ -36,11 +42,13 @@ def command(line):
         return conn.makefile().readline().strip()
 
 
-def said(pattern, seconds=40):
-    """The match of [pattern] in what the screen says, waited for."""
+def said(pattern, seconds=40, viewer=0):
+    """The match of [pattern] in what the screen says, waited for; meanwhile with a viewer's display of [viewer] Hz."""
     deadline = time.monotonic() + seconds
     while True:
         try:
+            if viewer:
+                command(f"vsync {round(1_000_000 / viewer)} 0")
             text = command("nodes")
         except OSError:
             text = ""
@@ -50,17 +58,22 @@ def said(pattern, seconds=40):
         time.sleep(.2)
 
 
-def launched(options, look):
+CHECKED = r"checked (.*?)(?:\\n|\n|\")"
+
+
+def launched(case, options, look, viewer=0, activity="NativePaceActivity"):
+    if a.case and case not in a.case:
+        return
     env = {**os.environ, "APKSIM_STANDBY": "0"}
     log = ROOT / "work/native-pace-check.log"
     log.parent.mkdir(exist_ok=True)
     with open(log, "w") as out:
-        app = subprocess.Popen([str(ROOT / "apksim"), "--headless", "--control", str(a.port), "--activity", "dev.apksim.composeapp/.NativePaceActivity",
+        app = subprocess.Popen([str(ROOT / "apksim"), "--headless", "--no-network", "--control", str(a.port), "--activity", f"dev.apksim.composeapp/.{activity}",
                                 *options, a.apk], stdin=subprocess.DEVNULL, stdout=out, stderr=out, env=env)
         try:
-            if look is left_early:
+            if look in (left_early, thrown, touched):
                 return look(app)
-            m, text = said(r"checked (.*?)(?:\\n|\n|\")")
+            m, text = said(CHECKED, viewer=viewer)
             if not m:
                 return check(False, f"the screen did not finish: {text[:300]} (log: {log})")
             look(m.group(1), text)
@@ -116,7 +129,33 @@ def at_60(checked, text):
     frames(text, 60)
 
 
-launched([], left_early)
-launched([], at_120)
-launched(["--max-fps", "60"], at_60)
+def opened(url):
+    """Opens [url] over the first screen, once that is there."""
+    said("Stack 1")
+    return command(f"open {url}")
+
+
+def thrown(app):
+    opened("apksim://nativepace?crash")
+    m, text = said(CHECKED, 20)
+    check(m and m.group(1) == "ok", f"20 frames of AChoreographer's while every other Java frame throws: {m.group(1) if m else text[:300]}")
+
+
+def touched(app):
+    opened("apksim://nativepace?touch")
+    said("not touched")
+    command("swipe 400 300 400 600 300")
+    command("settle")
+    command("tap 400 1400")
+    m, text = said(r"asked before: ([^\"\\\n]*)", 10)
+    check(m and m.group(1).strip() == "false", f"unbuffered touches asked for before the lower view's DOWN: {m.group(1) if m else text[:300]}")
+
+
+launched("left-early", [], left_early)
+launched("120", [], at_120)
+launched("cap-60", ["--max-fps", "60"], at_60)
+launched("viewer-60", [], lambda checked, text: frames(text, 60), viewer=60)
+launched("viewer-240", [], lambda checked, text: frames(text, 120), viewer=240)
+launched("crash", ["--jvm", "-Dapksim.crashes=log"], thrown, activity="SecondActivity")
+launched("touch", [], touched, activity="SecondActivity")
 sys.exit(1 if fails else 0)

@@ -534,7 +534,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   - `AChoreographer` (getInstance; postFrameCallback, 64 and the delayed ones; postVsyncCallback with one frame timeline;
     refresh rate callbacks): one per thread with a looper. The main thread's callbacks run at Host's vsync, after its frame (`NativeVsync`); another
     thread's at the next line of the same grid, which its own `ALooper_pollOnce` or, for a Java looper, the watcher waits for; in a test run the main
-    thread's too, as no frame loop runs there. A thread Java has not seen is attached, until it ends, to ask for that line and for the rate. Frame times are CLOCK_MONOTONIC. A Flutter engine that does not find these uses Java's
+    thread's too, as no frame loop runs there. A thread Java has not seen is attached once, until it ends, to ask for that line and for the rate,
+    or to post to the main thread's (attached and detached for each post before: 28-134 us, now 1-2). When frames follow a display (the window's, a viewer's) the line is that
+    display's vsync, and one before the 120 Hz budget is skipped, as `Host.vsyncFrameAt` does (`next_vsync`, `NativeVsync.step`): it stepped by 1/120 s whatever the display, and a native
+    thread got 120 callbacks a second on a 60 Hz display, half of them off its vsyncs, and 240 on a 240 Hz one (`choreographer-check.sh`). Frame times are CLOCK_MONOTONIC. A Flutter engine that does not find these uses Java's
     Choreographer, whose frame times are on the app's clock: each vsync looked 38 hours late to it (`flutter-check.py`'s `vsync_clock`), now 0-2 ms.
     A refresh rate callback is called once, as the display has one mode. Checked by three `NativeLoaderTest`s (`choreographer` in `loaderfixture.c`: a native
     thread, the main thread, a HandlerThread), `native-pace-check.py` and `flutter-check.py`; not compared with a device. Not done: `ASurfaceControl` and

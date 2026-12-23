@@ -50,6 +50,11 @@ final class NativeLoopers {
     return 1_000_000_000L / Features.displayHz();
   }
 
+  /** The time between two vsyncs of {@link #nextVsync}, in nanoseconds. */
+  static long vsyncStep() {
+    return NativeVsync.step();
+  }
+
   /** Runs the main thread's native frame callbacks, for the vsync at [nanoTime] of System.nanoTime(); as pump. */
   static native void frame(long choreographer, long nanoTime);
 
