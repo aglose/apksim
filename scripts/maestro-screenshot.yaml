@@ -1,0 +1,10 @@
+# takeScreenshot through `apksim maestro`: Maestro's driver asks UiAutomation for the screen on a gRPC thread, not the
+# main one. Run against the Compose test app; the PNGs land in the folder it runs from (822x1782, the app's screen).
+appId: dev.apksim.composeapp
+---
+- launchApp:
+    clearState: true
+- takeScreenshot: maestro-screenshot-home
+- tapOn: "Settings"
+- assertVisible: "Preferences"
+- takeScreenshot: maestro-screenshot-settings

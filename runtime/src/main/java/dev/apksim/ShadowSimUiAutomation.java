@@ -8,6 +8,7 @@ import android.app.Activity;
 import android.app.UiAutomation;
 import android.content.Context;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
@@ -503,6 +504,18 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
   @Implementation(minSdk = 31)
   protected ParcelFileDescriptor[] executeShellCommandRwe(String command) {
     return new ParcelFileDescriptor[] {executeShellCommand(command), sink(), output(new byte[0])};
+  }
+
+  /**
+   * Robolectric reads the windows and the started activities through runOnMainSyncNoIdle, which only leaves the caller's
+   * thread in an instrumentation test run; in a running instance it runs inline, so a screenshot asked from another
+   * thread (Maestro's driver answers on a gRPC thread) read the activity monitor off the main thread and failed with
+   * "Querying activity state off main thread". Taken on the main thread, as every other call here is.
+   */
+  @Implementation
+  @Override
+  protected Bitmap takeScreenshot() throws Exception {
+    return onMain(() -> super.takeScreenshot());
   }
 
   /** Robolectric grants here without going through {@code shadowOf(app)}; telephony flags follow the grant (issue 955). */

@@ -365,6 +365,12 @@ case is the letter with META_SHIFT_ON, `!` and its like the key with META_SHIFT_
 `pressKey` is `adb shell input keyevent CODE`. Neither version types other than ASCII here: 2.2.0 refuses it, 2.13.0
 switches to an input method of its own with `ime`, which `AdbShell` does not have. Check with `scripts/maestro-text.yaml`
 (`apksim maestro --client DIR/lib/maestro-client.jar`, that version's `maestro` first on PATH).
+**Screenshots:** `takeScreenshot` is a gRPC call that the driver answers on its own thread with
+`UiAutomation.takeScreenshot`. Robolectric's shadow reads the windows and the started activities through
+`runOnMainSyncNoIdle`, which leaves the caller's thread only in an instrumentation test run, so here it read the
+activity monitor off the main thread and the call failed with "Querying activity state off main thread is not
+allowed". `ShadowSimUiAutomation.takeScreenshot` takes it on the main thread, like the other calls. Check with
+`scripts/maestro-screenshot.yaml` (two PNGs, 822x1782, of the Home and Settings screens).
 Check with `./apksim maestro testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk scripts/maestro-lifecycle.yaml`:
 rename a SQLite row, stop and launch (new PID, rename kept), clear and launch (original name again).
 A grant made through an in-app dialog is not recorded by this path. The temporary listeners are loopback-only
