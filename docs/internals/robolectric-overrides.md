@@ -162,11 +162,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 - `ShadowSimNativeActivity` (issue 1144) extends `TestActivities.ShadowSimActivity` for `android.app.NativeActivity`
   (one shadow per object) and implements its framework natives (`loadNativeCode`, `getDlError`, `unloadNativeCode`
   and the `on*Native` callbacks) through `NativeActivityBridge` / `native/nativeactivity.c` (native.md). The framework's
-  own Java lifecycle code still runs; surface and input-queue callbacks are no-ops until `ANativeWindow` and
-  `AInputQueue` exist (issues 899, 1132).
+  own Java lifecycle code still runs; NativeActivity's surface and input-queue callbacks are no-ops until the window
+  and input wiring exist (issues 899, 1132), and `loadNativeCode` notes the missing window once through `KnownGaps.note`.
 - Known gaps (`KnownGaps`, `ShadowKnownGaps`): what apksim is known to lack, said when an app meets it (the tripwire above
-  finds the natives nobody knew of). Two kinds, each in `gaps` (`known gap: ...` after the natives), after the exit line
-  (`[apksim] known gaps in this run: ...`, `Exits.log`) and in a native crash's summary (host.md "Fatal signals"):
+  finds the natives nobody knew of). Three kinds, each in `gaps` (`known gap: ...` after the natives), after the exit
+  line (`[apksim] known gaps in this run: ...`, `Exits.log`) and in a native crash's summary (host.md "Fatal signals"):
   - The manifest's declarations apksim ignores, one line at launch: components with another `android:process` (count and
     names; providers apart, as `InstallState.installProviders` never creates those), `isolatedProcess` services,
     `sharedUserId` (not with a `sharedUserMaxSdkVersion` below 37, which a device's Android 17 ignores too). A
@@ -181,6 +181,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     and say nothing on `testapks/gaps-fixture`. Left out, not tried there: `AudioRecord`
     without `--mic`, `SpeechRecognizer`, classic Bluetooth sockets, the legacy
     camera, data and multimedia messages. A new entry needs a `missing` row (`partial` where only a part is) in `subsystem-audit.py`'s STATUS.
+  - Limitations of a partly supported subsystem, one line when reached (`KnownGaps.note`): a loaded `NativeActivity`
+    has no `ANativeWindow` or `AInputQueue` yet, so an app that draws stays black (`ShadowSimNativeActivity`).
 
   The state is in system properties: `AppInfo` runs outside the sandbox, the shadows inside it, each with its own copy of
   the class. In a test run the lines come once per process, whatever the test; `serve` and `beam` sessions have them in

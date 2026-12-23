@@ -9,9 +9,10 @@ import java.util.Set;
 
 /**
  * What apksim is known to lack, said when an app meets it (website/pages/limitations.md lists it all): the manifest
- * declarations it ignores, in one line at launch ({@link Declared}), and the first real use of a subsystem it has only
- * a silent stand-in for ({@link #used}), in one line a run. Both are in {@code gaps}, on the exit line (Exits.log) and
- * in a native crash's summary. {@link Gaps} is the other half: framework natives nobody knew were missing.
+ * declarations it ignores, in one line at launch ({@link Declared}), the first real use of a subsystem it has only
+ * a silent stand-in for ({@link #used}), and a partially supported subsystem's own limitation ({@link #note}), each
+ * one line a run. All are in {@code gaps}, on the exit line (Exits.log) and in a native crash's summary.
+ * {@link Gaps} is the other half: framework natives nobody knew were missing.
  *
  * <p>Kept in system properties, not statics: AppInfo reads the manifest outside Robolectric's sandbox, the shadows and
  * Host run inside it, and each side has its own copy of this class. The manifest's facts come out of the parse every
@@ -26,6 +27,7 @@ public final class KnownGaps {
   static final String PAGE = "https://apksim.dev/latest/limitations/";
   private static final String DECLARED = "apksim.knownGaps.declared";
   private static final String USED = "apksim.knownGaps.used";
+  private static final String NOTES = "apksim.knownGaps.notes";
 
   /**
    * Subsystems an app can use without any sign that nothing happens (no exception, no error callback, no "not
@@ -133,6 +135,7 @@ public final class KnownGaps {
     String text = d.text();
     System.setProperty(DECLARED, text);
     System.clearProperty(USED);
+    System.clearProperty(NOTES);
     if (text.isEmpty()) return;
     if (!Boolean.getBoolean("apksim.quiet")) {
       System.err.println("[apksim] known gaps: the manifest declares what apksim ignores: " + text + ". " + PAGE + "#one-process-per-app");
@@ -156,12 +159,26 @@ public final class KnownGaps {
     forCrashSummary();
   }
 
+  /**
+   * A limitation of a subsystem apksim partly supports, said once when the app reaches it: text has no semicolon.
+   */
+  static synchronized void note(String key, String text) {
+    String before = System.getProperty(NOTES, "");
+    if ((";" + before).contains(";" + key + "=")) return;
+    System.setProperty(NOTES, before + key + "=" + text + ";");
+    if (!Boolean.getBoolean("apksim.quiet")) {
+      System.err.println("[apksim] known gaps: " + text + ". " + PAGE);
+    }
+    forCrashSummary();
+  }
+
   /** What was declared and used this run, an entry each; empty for an app that met none. */
   static List<String> entries() {
     List<String> l = new ArrayList<>();
     String declared = System.getProperty(DECLARED, "");
     if (!declared.isEmpty()) l.add("manifest: " + declared);
     for (Map.Entry<String, String> u : uses().entrySet()) l.add(u.getValue() + ": " + USES.get(u.getKey()));
+    for (String n : notes().values()) l.add(n);
     return l;
   }
 
@@ -170,6 +187,15 @@ public final class KnownGaps {
     for (String u : System.getProperty(USED, "").split(";")) {
       int eq = u.indexOf('=');
       if (eq > 0 && USES.containsKey(u.substring(0, eq))) m.put(u.substring(0, eq), u.substring(eq + 1));
+    }
+    return m;
+  }
+
+  private static Map<String, String> notes() {
+    Map<String, String> m = new LinkedHashMap<>();
+    for (String n : System.getProperty(NOTES, "").split(";")) {
+      int eq = n.indexOf('=');
+      if (eq > 0) m.put(n.substring(0, eq), n.substring(eq + 1));
     }
     return m;
   }

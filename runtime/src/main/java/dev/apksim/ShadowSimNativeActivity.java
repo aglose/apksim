@@ -34,7 +34,13 @@ public class ShadowSimNativeActivity extends TestActivities.ShadowSimActivity {
     }
     long handle = NativeActivityBridge.create(module, funcName, realActivity, internalDataPath, externalDataPath,
         obbDir, sdkVersion, assets, savedState);
-    if (handle == 0) dlError = NativeActivityBridge.takeError();
+    if (handle == 0) {
+      dlError = NativeActivityBridge.takeError();
+    } else {
+      KnownGaps.note("native-activity-window",
+          "NativeActivity has no ANativeWindow or AInputQueue yet: its surface and input-queue callbacks are not "
+              + "dispatched, so an app that draws stays black");
+    }
     return handle;
   }
 
@@ -96,7 +102,10 @@ public class ShadowSimNativeActivity extends TestActivities.ShadowSimActivity {
   }
 
   // No ANativeWindow or AInputQueue exists yet (issues 899 and 1132): surface and input-queue callbacks have
-  // nothing to hand to the library, so they are no-ops until those pieces exist.
+  // nothing to hand to the library, so they are no-ops until those pieces exist. Filling them in needs more than
+  // this: a later window PR must make a Surface for the taken SurfaceHolder and call NativeActivity's
+  // SurfaceHolder callbacks itself (as ShadowSimSurfaceView does), because ShadowSimViewRootImpl leaves the render
+  // target invalid and framework code never calls onSurfaceCreatedNative here.
   @Implementation
   protected void onSurfaceCreatedNative(long handle, Surface surface) {}
 

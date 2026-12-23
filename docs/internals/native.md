@@ -582,15 +582,18 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (the app's own space, its module handle now returned by the loader) and calls `elf_find_in_group` for the
   metadata-selected entry point (default `ANativeActivity_onCreate`) in that module and its DT_NEEDED group. The
   framework's `classLoader`/`ldLibraryPath` arguments are not used: the library is loaded in the app's own
-  class-loader space, so a library or NativeActivity subclass from another loader is not covered. The native side
-  fills an `ANativeActivity` (AOSP layout: callback table, VM/env, global ref to the activity, owned
+  class-loader space, so a library or NativeActivity subclass from another loader is not covered.
+  `ElfLoader.loadFile` runs `JNI_OnLoad` here inside `super.onCreate`, where a device's framework `loadNativeCode`
+  only opens the library and looks up the entry point. The native side fills an `ANativeActivity` (AOSP layout:
+  callback table, VM/env, global ref to the activity, owned
   internal/external/OBB paths, SDK, `AAssetManager_fromJava`) and calls the entry point with the saved state.
   Lifecycle natives call the app's callback
   pointers; `onSaveInstanceState` copies the returned buffer into a `byte[]` and frees it; content rect passes an
   `ARect`; `unloadNativeCode` calls `onDestroy`, deletes the refs and frees the state (libraries are never dlclosed);
   `getDlError` returns and clears the thread-local error, and Java-side loader errors are kept in the shadow field.
   Surface and input-queue natives are no-ops: the activity is never handed an `ANativeWindow` or `AInputQueue`
-  (native EGL/GLES and `ANativeWindow_*` exist for an APK's own code on Apple Silicon, nativegl.c), and
+  (once per run `loadNativeCode` names that missing window through `KnownGaps.note`); native EGL/GLES and
+  `ANativeWindow_*` exist for an APK's own code on Apple Silicon (nativegl.c), while
   `AConfiguration_*`, the `ANativeActivity_*` helpers and Vulkan remain missing, so a winit/Vulkan NativeActivity
   still draws nothing. Fixture `testapks/nativeactivity-fixture` and `scripts/nativeactivity-check.py` check load, create,
   the main lifecycle, focus, content-rect, configuration, low-memory, saved state across a recreate, and the

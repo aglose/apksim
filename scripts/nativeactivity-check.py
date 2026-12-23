@@ -61,6 +61,12 @@ first = events[0] if events else ""
 check("the library loads and ANativeActivity_onCreate runs with the activity and assets",
       code == 0 and first.startswith("create ") and "saved=0" in first and all(k in first for k in fields),
       f"exit {code}\n" + "\n".join(events[:8] or lines[-20:]))
+check("the lifecycle run reports the known NativeActivity window gap",
+      any("known gap" in line and "NativeActivity" in line and "ANativeWindow" in line and "input" in line
+          for line in lines),
+      "\n".join(lines[-20:]))
+check("no NativeActivity framework native is reported as an unshadowed gap",
+      "android.app.NativeActivity" not in "\n".join(line for line in lines if "gaps" in line), "\n".join(lines[-20:]))
 expected = ["create", "start", "resume", "low-memory", "configuration", "content-rect", "focus",
             "pause", "stop", "save", "destroy", "create", "start", "resume", "pause", "stop", "destroy"]
 check("the lifecycle callbacks arrive in the expected order", names == expected,
@@ -85,7 +91,5 @@ check("a skipped library reports getDlError's message",
       code == 10 and "Unable to load native library" in text and "skipped (--skip-library)" in text
       and ": null" not in text,
       f"exit {code}\n" + "\n".join(lines[-20:]))
-check("no NativeActivity framework native is reported as an unshadowed gap",
-      "android.app.NativeActivity" not in "\n".join(l for l in lines if "gaps" in l))
 
 sys.exit(1 if failures else 0)
