@@ -135,7 +135,7 @@ def views(rotation, mirror, flip):
         encoder = "no encoder Surface" not in cmd("nodes")
         cmd(f"shot {args.shots[0]}/webrtc-views.png")
         w, h, px = png(os.path.join(args.shots[1], "webrtc-views.png"))
-        half, side = w // 2, min(w // 2, h // 5)
+        half, side = w // 2, min(w // 4, h // 5)
         bad = {}
         # Where ViewsActivity.place puts them. SurfaceViewRenderer has no vertical mirroring; the app's own turn is no mirroring.
         for name, box, how in (
@@ -144,15 +144,16 @@ def views(rotation, mirror, flip):
                 ("an app's EglRenderer on a Surface with a layout ratio", (0, h // 2, half, h * 2 // 5), (mirror, flip, True)),
                 ("a FrameListener's bitmap", (half, h // 2, w // 4, h // 5), (mirror, flip, False)),
                 ("a movie of an encoder's Surface", (half + w // 4, h // 2, w // 4, h // 5), (mirror, flip, False)),
-                ("a TextureView the app turns itself", (half, h * 7 // 10, side, side), (False, False, False))):
+                ("a TextureView the app turns itself", (half, h * 7 // 10, side, side), (False, False, False)),
+                ("an ImageReader's image", (half + w // 4, h * 7 // 10, w // 4, h // 5), (mirror, flip, False))):
             if "encoder" in name and not encoder: continue
             found = wrong(px, box, rotation, *how)
             if found: bad[name] = found
         if not bad: break
         if time.time() > deadline:
             fail(f"webrtc://views?{query}: " + "; ".join(f"{k}: {v}" for k, v in bad.items()) + f"; {cmd('video')}")
-    print(f"webrtc://views?{query}: the picture is right in all {'six' if encoder else 'five'} views"
-          + ("" if encoder else " (the sixth is an encoder's Surface: --gles on)"))
+    print(f"webrtc://views?{query}: the picture is right in all {'seven' if encoder else 'six'} views"
+          + ("" if encoder else " (the seventh is an encoder's Surface: --gles on)"))
 
 
 def turned_stream():

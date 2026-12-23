@@ -4,7 +4,10 @@ import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.PixelFormat;
 import android.graphics.SurfaceTexture;
+import android.media.Image;
+import android.media.ImageReader;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaCodecList;
@@ -13,6 +16,8 @@ import android.media.MediaMetadataRetriever;
 import android.media.MediaMuxer;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.Surface;
 import android.view.TextureView;
@@ -45,7 +50,7 @@ import org.webrtc.VideoSink;
  * 2: an app's EglRenderer that makes a Surface of the SurfaceTexture it is given ({@link Wrapping}), given its view's shape,
  * 3, upper half: what a FrameListener of 0's got and what an EglRenderer drew into an encoder's Surface, in ImageViews that
  * stretch them; lower half: a square TextureView that the app turns itself, its frames without the rotation (which must
- * not be turned twice).
+ * not be turned twice), and what an EglRenderer drew into an ImageReader's Surface, as a Flutter app's does.
  * scripts/webrtc-check.py compares each with where the picture's points belong.
  */
 public final class ViewsActivity extends Activity {
@@ -56,10 +61,11 @@ public final class ViewsActivity extends Activity {
   private final ScheduledExecutorService camera = Executors.newSingleThreadScheduledExecutor();
   private final JavaI420Buffer picture = picture();
   private EglBase egl;
-  private EglRenderer stretched, cut, plain;
+  private EglRenderer stretched, cut, plain, forReader;
+  private ImageReader reader;
   private SurfaceViewRenderer stock;
   private TextureView turnedByApp;
-  private ImageView heard, encoded;
+  private ImageView heard, encoded, read;
   private TextView status;
   private volatile int rotation;
 
@@ -72,18 +78,24 @@ public final class ViewsActivity extends Activity {
     stretched = renderer(new EglRenderer("stretched"));
     cut = renderer(new Wrapping("cut"));
     plain = renderer(new EglRenderer("plain"));
+    forReader = renderer(new EglRenderer("reader"));
+    // Neither the picture's shape nor its size: wider than it is once turned, higher than it is otherwise.
+    reader = ImageReader.newInstance(400, 480, PixelFormat.RGBA_8888, 3);
+    reader.setOnImageAvailableListener(this::show, new Handler(Looper.getMainLooper()));
+    forReader.createEglSurface(reader.getSurface());
     stock = new SurfaceViewRenderer(this);
     stock.init(egl.getEglBaseContext(), null);
     TextureView shaped = view(cut, false);
     shaped.addOnLayoutChangeListener((v, l, t, r, b, a, c, d, e) -> cut.setLayoutAspectRatio((r - l) / (float) (b - t)));
     heard = new ImageView(this);
     encoded = new ImageView(this);
-    for (ImageView v : new ImageView[] {heard, encoded}) v.setScaleType(ImageView.ScaleType.FIT_XY);
+    read = new ImageView(this);
+    for (ImageView v : new ImageView[] {heard, encoded, read}) v.setScaleType(ImageView.ScaleType.FIT_XY);
     turnedByApp = view(plain, true);
     status = new TextView(this);
     status.setBackgroundColor(Color.BLACK);
     status.setTextColor(Color.WHITE);
-    View[] views = {view(stretched, false), stock, shaped, heard, encoded, turnedByApp};
+    View[] views = {view(stretched, false), stock, shaped, heard, encoded, turnedByApp, read};
     ViewGroup root = new ViewGroup(this) {
       @Override
       protected void onMeasure(int w, int h) {
@@ -113,9 +125,10 @@ public final class ViewsActivity extends Activity {
 
   /** Where view [i] is in a window of [w] x [h]: x, y, width, height. The check has the same. */
   private static int[] place(int i, int w, int h) {
-    int side = Math.min(w / 2, h / 5);
+    int side = Math.min(w / 4, h / 5);
     return i == 3 || i == 4 ? new int[] {w / 2 + (i - 3) * (w / 4), h / 2, w / 4, h / 5}
         : i == 5 ? new int[] {w / 2, h * 7 / 10, side, side}
+        : i == 6 ? new int[] {w / 2 + w / 4, h * 7 / 10, w / 4, h / 5}
         : new int[] {i % 2 * (w / 2), i / 2 * (h / 2), w / 2, i == 2 ? h * 2 / 5 : h / 2};
   }
 
@@ -133,7 +146,8 @@ public final class ViewsActivity extends Activity {
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
     }
-    for (EglRenderer r : new EglRenderer[] {stretched, cut, plain}) r.release();
+    for (EglRenderer r : new EglRenderer[] {stretched, cut, plain, forReader}) r.release();
+    reader.close();
     stock.release();
     egl.release();
     picture.release();
@@ -144,7 +158,7 @@ public final class ViewsActivity extends Activity {
     Uri uri = intent.getData();
     int degrees = Integer.parseInt(uri.getQueryParameter("rotation"));
     boolean mirror = uri.getBooleanQueryParameter("mirror", false), flip = uri.getBooleanQueryParameter("flip", false);
-    for (EglRenderer r : new EglRenderer[] {stretched, cut}) {
+    for (EglRenderer r : new EglRenderer[] {stretched, cut, forReader}) {
       r.setMirror(mirror);
       r.setMirrorVertically(flip);
     }
@@ -166,6 +180,16 @@ public final class ViewsActivity extends Activity {
       }
       runOnUiThread(() -> encoded.setImageBitmap(b));
     });
+  }
+
+  private void show(ImageReader from) {
+    try (Image image = from.acquireLatestImage()) {
+      if (image == null) return;
+      Image.Plane plane = image.getPlanes()[0];
+      Bitmap b = Bitmap.createBitmap(plane.getRowStride() / plane.getPixelStride(), image.getHeight(), Bitmap.Config.ARGB_8888);
+      b.copyPixelsFromBuffer(plane.getBuffer());
+      read.setImageBitmap(Bitmap.createBitmap(b, 0, 0, image.getWidth(), image.getHeight()));
+    }
   }
 
   /** createEglSurface and clearImage call the other overload, which is no way back to them in libwebrtc's own class. */
@@ -233,7 +257,7 @@ public final class ViewsActivity extends Activity {
 
   private void frame() {
     stretched.addFrameListener((Bitmap b) -> runOnUiThread(() -> heard.setImageBitmap(b)), 0.5f);
-    draw(rotation, System.nanoTime(), stretched, stock, cut);
+    draw(rotation, System.nanoTime(), stretched, stock, cut, forReader);
     draw(0, System.nanoTime(), plain);
   }
 

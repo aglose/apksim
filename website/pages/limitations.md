@@ -78,12 +78,13 @@ apply. Framework MediaPlayer reports size, duration and playback position withou
 drawing frames. `MediaSync` supports normal speed and pause with an AudioTrack and timestamped video.
 
 A video with a rotation, as phones record when held upright, is shown upright in a `TextureView` or `SurfaceView`
-by `MediaCodec` and the players built on it, such as ExoPlayer. A decoder's pictures do not reach an `ImageReader` or a
-`SurfaceTexture` the app reads itself.
+by `MediaCodec` and the players built on it, such as ExoPlayer. In an `ImageReader` or a
+`SurfaceTexture` the app reads itself its pictures arrive as they are stored, and the texture's matrix does not say how to turn them.
 
 WebRTC video (`org.webrtc`) shows in libwebrtc's `SurfaceViewRenderer` and in an app's own `EglRenderer`, on a `TextureView` or a
-`SurfaceView`, with each frame's rotation, the mirroring and the crop to the view's shape. Frame rate reduction, `pauseVideo` and an
-app's own `GlDrawer` have no effect. Two kinds of WebRTC video do not show: a Flutter app's (`flutter_webrtc`), and the preview of the
+`SurfaceView`, with each frame's rotation, the mirroring and the crop to the view's shape, and in an `ImageReader` or
+`SurfaceTexture` the app reads itself. Frame rate reduction, `pauseVideo` and an
+app's own `GlDrawer` have no effect. One kind of WebRTC video does not show: the preview of the
 device's own camera (`Camera2Capturer`), whose frames are OpenGL textures; with `--gles on` libwebrtc cannot set that capture up at all.
 
 ## WebView pages

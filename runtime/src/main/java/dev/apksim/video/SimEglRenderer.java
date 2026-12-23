@@ -2,6 +2,7 @@ package dev.apksim.video;
 
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.SurfaceTexture;
@@ -17,8 +18,9 @@ import org.webrtc.VideoFrame;
 import org.webrtc.VideoFrameDrawer;
 
 /**
- * libwebrtc's renderer without GLES: each frame becomes a Bitmap that the target draws, a TextureView, a SurfaceView
- * (libwebrtc's own SurfaceViewRenderer) or an encoder (see {@link VideoSurfaces}). As the GL renderer does, for every
+ * libwebrtc's renderer without GLES: each frame becomes a Bitmap for its {@link SurfaceTarget}: a TextureView, a SurfaceView
+ * (libwebrtc's own SurfaceViewRenderer), an encoder, or an ImageReader or SurfaceTexture the app reads itself (Flutter's
+ * flutter_webrtc). As the GL renderer does, for every
  * target: a frame is turned clockwise by its rotation, cut around its middle to the layout's aspect ratio if one was
  * set, mirrored as it is then seen, and stretched to the target. Apps get this class wherever they create or extend an
  * EglRenderer (see MethodTranslator).
@@ -38,7 +40,7 @@ public class SimEglRenderer extends EglRenderer {
   private Bitmap unturned;
   /** A frame of ours is on the view (decode thread only): `video blank` takes it off. */
   private boolean shown;
-  private SurfaceTexture surface;
+  private SurfaceTarget surface;
   private boolean mirror;
   private boolean mirrorVertically;
   /** Width over height of what the target shows, or 0: the frame's own. */
@@ -69,17 +71,17 @@ public class SimEglRenderer extends EglRenderer {
 
   @Override
   public void createEglSurface(SurfaceTexture surfaceTexture) {
-    drawInto(surfaceTexture);
+    drawInto(surfaceTexture == null ? null : new SurfaceTarget(null, surfaceTexture));
   }
 
-  /** A SurfaceView's (SurfaceViewRenderer), one an app made from a SurfaceTexture, or an encoder's. Another kind shows nothing. */
+  /** A SurfaceView's (SurfaceViewRenderer), one an app made from a SurfaceTexture, an ImageReader's or an encoder's. */
   @Override
   public void createEglSurface(Surface s) {
-    drawInto(VideoSurfaces.textureOf(s));
+    drawInto(SurfaceTarget.of(s));
   }
 
   /** Not by way of the other overload, which an app's subclass may have overridden to call this one: the original's do not meet. */
-  private void drawInto(SurfaceTexture target) {
+  private void drawInto(SurfaceTarget target) {
     synchronized (lock) {
       surface = target;
     }
@@ -164,7 +166,7 @@ public class SimEglRenderer extends EglRenderer {
 
   @Override
   public void onFrame(VideoFrame frame) {
-    SurfaceTexture target;
+    SurfaceTarget target;
     List<Object[]> waiting;
     boolean mirrored;
     boolean flipped;
@@ -185,7 +187,7 @@ public class SimEglRenderer extends EglRenderer {
       // Switched to blank while frames were drawn (`video blank`): the last one comes off the view, once.
       if (target != null && shown) {
         shown = false;
-        VideoSurfaces.publish(target, null);
+        if (target.keeps()) VideoSurfaces.publish(target.texture(), null);
       }
       if (waiting.isEmpty()) return;
       target = null;
@@ -194,18 +196,25 @@ public class SimEglRenderer extends EglRenderer {
     for (Object[] l : waiting) ((FrameListener) l[0]).onFrame(whole(frame.getBuffer(), rotation, (Float) l[1], mirrored, flipped));
     if (target == null) return;
     synchronized (drawing) {
-      Bitmap picture = picture(frame.getBuffer(), rotation, mirrored, flipped, aspect, VideoSurfaces.viewSize(target));
-      VideoSurfaces.publish(target, picture, usePresentationTimeStamp ? frame.getTimestampNs() : InputSurface.NOW);
+      boolean exact = readByApp(target);
+      int[] size = exact ? target.size() : VideoSurfaces.viewSize(target.texture());
+      Bitmap picture = picture(frame.getBuffer(), rotation, mirrored, flipped, aspect, size, exact);
+      target.post(picture, usePresentationTimeStamp ? frame.getTimestampNs() : InputSurface.NOW);
       shown = true;
     }
+  }
+
+  /** Whether the app itself takes the frames, which then have the size of the target's buffers: no view or encoder scales them. */
+  private static boolean readByApp(SurfaceTarget target) {
+    return target.reader() != null || target.view() == null && InputSurface.of(target.texture()) == null;
   }
 
   /**
    * What a target of [view] (null: not known) shows of [source], in a pooled Bitmap. No larger than the view: scaled down
    * before converting, with libyuv on this (the decode) thread, as drawing a 4K picture into a phone-sized view cost
-   * the raster thread ~50 ms a frame. A smaller one the view scales up.
+   * the raster thread ~50 ms a frame. A smaller one the view scales up, or this does if the Bitmap must be [exact]ly as large.
    */
-  private Bitmap picture(VideoFrame.Buffer source, int rotation, boolean mirrored, boolean flipped, float aspect, int[] view) {
+  private Bitmap picture(VideoFrame.Buffer source, int rotation, boolean mirrored, boolean flipped, float aspect, int[] view, boolean exact) {
     boolean onItsSide = rotation % 180 != 0;
     int w = source.getWidth();
     int h = source.getHeight();
@@ -233,8 +242,8 @@ public class SimEglRenderer extends EglRenderer {
     } finally {
       if (part != null) part.release();
     }
-    Bitmap picture = onItsSide ? nextPicture(toH, toW) : nextPicture(toW, toH);
-    if (rotation == 0 && !mirrored && !flipped) picture.copyPixelsFromBuffer(rgba);
+    Bitmap picture = exact ? nextPicture(view[0], view[1]) : onItsSide ? nextPicture(toH, toW) : nextPicture(toW, toH);
+    if (rotation == 0 && !mirrored && !flipped && picture.getWidth() == toW && picture.getHeight() == toH) picture.copyPixelsFromBuffer(rgba);
     else turn(toW, toH, rotation, mirrored, flipped, picture);
     return picture;
   }
@@ -310,10 +319,19 @@ public class SimEglRenderer extends EglRenderer {
 
   @Override
   public void clearImage(float r, float g, float b, float a) {
-    SurfaceTexture target;
+    SurfaceTarget target;
     synchronized (lock) {
       target = surface;
     }
-    if (target != null) VideoSurfaces.publish(target, null);
+    if (target == null) return;
+    if (!readByApp(target)) {
+      VideoSurfaces.publish(target.texture(), null);
+      return;
+    }
+    int[] size = target.size();
+    Bitmap clear = Bitmap.createBitmap(size[0], size[1], Bitmap.Config.ARGB_8888);
+    clear.eraseColor(Color.argb(a, r, g, b));
+    target.post(clear, InputSurface.NOW);
+    clear.recycle();
   }
 }
