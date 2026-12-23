@@ -5,6 +5,10 @@ The app plays the stream of a second peer connection of its own, or with --url a
 window. The stream must be the module's pattern (make-clip.sh): red, green, blue and yellow quarters with a white square
 moving along the top edge. Checks libwebrtc's own decoded-frame count going up with H.264 from --decoder, no decode
 errors, the four colours in two screenshots, and the square in another place in the second. APP_DIR is HOST_DIR as the app sees it.
+Then, without --url, what libwebrtc's renderers make of a frame's rotation, mirroring and the layout's aspect ratio: on
+webrtc://views (ViewsActivity) every view's points against where the picture's belong (an encoder's Surface too in an
+instance with --gles on), and the stream itself sent with a rotation of 90
+into a mirrored SurfaceViewRenderer.
 Exit 1 with the reason on the first failure."""
 import argparse, os, re, socket, struct, sys, time, zlib
 
@@ -83,6 +87,92 @@ def picture(name):
     return sum(white) / len(white) / w
 
 
+def close(got, want):
+    return all(abs(a - b) <= 24 for a, b in zip(got, want))
+
+
+def upright(u, v, rotation, mirror, flip):
+    """The point of the picture as sent, 0..1, that is seen at u, v once it is turned clockwise and then mirrored."""
+    if mirror: u = 1 - u
+    if flip: v = 1 - v
+    return {0: (u, v), 90: (v, 1 - u), 180: (1 - u, 1 - v), 270: (1 - v, u)}[rotation]
+
+
+def still(x, y):
+    """The colour of ViewsActivity's picture at x, y, 0..1, or None beside an edge."""
+    x, y = x * 640 - 320, y * 360 - 180
+    if any(abs(d) < 8 for d in (abs(max(abs(x), abs(y)) - 60), x, y)): return None
+    if max(abs(x), abs(y)) < 60: return 255, 255, 255
+    return (((255, 0, 0), (0, 255, 0)), ((0, 0, 255), (255, 255, 0)))[y > 0][x > 0]
+
+
+def wrong(px, box, rotation, mirror, flip, cut):
+    """The first point of a view in [box] that is not the picture's, or None. [cut]: to the view's shape, else stretched."""
+    left, top, w, h = box
+    keep_x = keep_y = 1
+    if cut:
+        frame, shape = (9 / 16 if rotation % 180 else 16 / 9), w / h
+        if frame > shape: keep_x = shape / frame
+        else: keep_y = frame / shape
+    seen = set()
+    for row in range(24):
+        for column in range(24):
+            u, v = (column + .5) / 24, (row + .5) / 24
+            want = still(*upright((u - .5) * keep_x + .5, (v - .5) * keep_y + .5, rotation, mirror, flip))
+            if not want: continue
+            x, y = left + int(u * w), top + int(v * h)
+            if not close(px(x, y), want): return f"{px(x, y)} and not {want} at {x},{y}"
+            seen.add(want)
+    return None if len(seen) == 5 else f"only {len(seen)} colours to compare"
+
+
+def views(rotation, mirror, flip):
+    query = f"rotation={rotation}&mirror={str(mirror).lower()}&flip={str(flip).lower()}"
+    cmd("open webrtc://views?" + query)
+    deadline = time.time() + 20
+    while True:
+        time.sleep(0.5)
+        encoder = "no encoder Surface" not in cmd("nodes")
+        cmd(f"shot {args.shots[0]}/webrtc-views.png")
+        w, h, px = png(os.path.join(args.shots[1], "webrtc-views.png"))
+        half, side = w // 2, min(w // 2, h // 5)
+        bad = {}
+        # Where ViewsActivity.place puts them. SurfaceViewRenderer has no vertical mirroring; the app's own turn is no mirroring.
+        for name, box, how in (
+                ("an EglRenderer without a layout ratio", (0, 0, half, h // 2), (mirror, flip, False)),
+                ("SurfaceViewRenderer", (half, 0, half, h // 2), (mirror, False, True)),
+                ("an EglRenderer on a Surface with a layout ratio", (0, h // 2, half, h * 2 // 5), (mirror, flip, True)),
+                ("a FrameListener's bitmap", (half, h // 2, w // 4, h // 5), (mirror, flip, False)),
+                ("a movie of an encoder's Surface", (half + w // 4, h // 2, w // 4, h // 5), (mirror, flip, False)),
+                ("a TextureView the app turns itself", (half, h * 7 // 10, side, side), (False, False, False))):
+            if "encoder" in name and not encoder: continue
+            found = wrong(px, box, rotation, *how)
+            if found: bad[name] = found
+        if not bad: break
+        if time.time() > deadline:
+            fail(f"webrtc://views?{query}: " + "; ".join(f"{k}: {v}" for k, v in bad.items()) + f"; {cmd('video')}")
+    print(f"webrtc://views?{query}: the picture is right in all {'six' if encoder else 'five'} views"
+          + ("" if encoder else " (the sixth is an encoder's Surface: --gles on)"))
+
+
+def turned_stream():
+    """The stream sent with a rotation of 90, mirrored: columns swap, then the top edge's square is at the left."""
+    cmd("open webrtc://loopback?rotation=90&mirror=true")
+    deadline = time.time() + 40
+    while True:
+        time.sleep(0.5)
+        cmd(f"shot {args.shots[0]}/webrtc-turned.png")
+        w, h, px = png(os.path.join(args.shots[1], "webrtc-turned.png"))
+        got = [px(int(w * x), int(h * y)) for x, y in ((.25, .3), (.75, .3), (.25, .7), (.75, .7))]
+        right = all(map(close, got, ((255, 0, 0), (0, 0, 255), (0, 255, 0), (255, 255, 0))))
+        square = [y for y in range(h * 9 // 10) if min(px(int(w * .01), y)) > 200]
+        if right and square and status()[1] >= 5: break
+        if time.time() > deadline:
+            fail(f"a stream with a rotation of 90 in a mirrored SurfaceViewRenderer: quarters {got}, "
+                 f"square at the left {bool(square)}; {status()[0]}; {cmd('video')}")
+    print("the stream with a rotation of 90 is upright and mirrored in a SurfaceViewRenderer")
+
+
 if args.url:
     print(cmd("open " + args.url))
     time.sleep(2)
@@ -112,3 +202,7 @@ if fps < 5:
 counts = cmd("video")
 if not re.search(r"decodeErrors=0 ", counts):
     fail("decode errors: " + counts)
+if not args.url:
+    for case in ((0, False, False), (90, False, False), (180, True, False), (270, False, True), (90, True, True)):
+        views(*case)
+    turned_stream()

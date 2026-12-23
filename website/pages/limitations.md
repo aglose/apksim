@@ -81,6 +81,10 @@ A video with a rotation, as phones record when held upright, is shown upright in
 by `MediaCodec` and the players built on it, such as ExoPlayer. A decoder's pictures do not reach an `ImageReader` or a
 `SurfaceTexture` the app reads itself.
 
+WebRTC video (`org.webrtc`) shows in libwebrtc's `SurfaceViewRenderer` and in an app's own `EglRenderer`, on a `TextureView` or a
+`SurfaceView`, with each frame's rotation, the mirroring and the crop to the view's shape. Frame rate reduction, `pauseVideo` and an
+app's own `GlDrawer` have no effect.
+
 ## WebView pages
 
 On an Apple Silicon Mac with macOS 14 or later, a `WebView` shows pages that the app gives it as text, with `loadData` or `loadDataWithBaseURL`. This works with `--headless` and in screenshots too:

@@ -7,7 +7,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 WebRTC (libwebrtc in the APK) works end to end: `bionic_net.c` translates sockets and emulates the netlink
 interface dump; `HostNetworks` shows the host's interfaces to ConnectivityManager (libwebrtc ignores unnamed ones);
 `SimVideoDecoderFactory` adds H.264 (`VtH264Decoder`: VideoToolbox, `native/videotoolbox.m`; on Linux libavcodec, below); `SimEglRenderer`
-draws frames without GL into TextureViews via `ShadowSimTextureView` and `VideoSurfaces`. The translator substitutes
+draws frames without GL into TextureViews and SurfaceViews via `VideoSurfaces` ("WebRTC's renderer" below). The translator substitutes
 these for `DefaultVideoDecoderFactory` and `EglRenderer` (`MethodTranslator.SUBSTITUTES`). `runtime/stubs/` holds
 compile-only org.webrtc signatures: never give a stub field an initializer, javac inlines constants. Code that runs
 for every app (startup, shadows) must not touch a class that references org.webrtc: APKs without libwebrtc then fail
@@ -313,6 +313,22 @@ busy M-series Mac: 5.2 ms a picture on the player's thread with a rotation of 90
 `MediaCodecsTest` checks all of it by pixels (a TextureView for each angle, MediaSync, an encoder's Surface), and `TurnedVideoActivity` of
 `replaced-class-fixture` a SurfaceView, which has a surface only in a running instance. `VideoView`
 has no picture to turn (MediaPlayer draws none).
+WebRTC's renderer (`SimEglRenderer`, in place of `EglRenderer`) shows a frame as the original's matrices do (read in the bytecode of
+stream-webrtc-android 1.3.10: `renderFrameOnRenderThread`, `VideoFrameDrawer.drawFrame`; not compared with a device), the same for every
+target: turned clockwise by `VideoFrame.getRotation()`, cut around its middle to `setLayoutAspectRatio` (0: not cut), mirrored
+(`setMirror`, `setMirrorVertically`) as it is then seen, and stretched to the target. A `FrameListener` gets all of the frame, turned
+and mirrored, not cut. Targets are what `VideoSurfaces.textureOf` knows: a TextureView's SurfaceTexture, or a Surface of one, of a
+SurfaceView (`createEglSurface(Surface)`, which `SurfaceEglRenderer` calls for libwebrtc's own `SurfaceViewRenderer`; that view was
+empty before) or of an encoder, which gets the frame's time when `init` asked for it. Cut and scaled down to the view by libyuv, with
+the sides swapped for 90 and 270; a turn or a mirroring is one more draw through a kept Bitmap (`unturned`, as a decoder's), and a frame
+that needs neither costs what it did.
+An app that turns or mirrors its view itself has frames without the rotation, or would be turned twice on a device too; a stream
+without a rotation in a view with no layout ratio is drawn as before. `scripts/webrtc-check.py` checks all of it by pixels on the
+`webrtc` module's `webrtc://views`, that case too, and a stream sent with a rotation in a `SurfaceViewRenderer`.
+Not done: a Surface of an ImageReader or of a SurfaceTexture no view shows, which stays without frames (Flutter's
+flutter_webrtc draws into such a one); frames held in a GL texture (the local camera's, `TextureBuffer`), whose `toI420` needs a real
+EGL (flutter_webrtc's camera was flat green without one, on another branch); an app's own `GlDrawer`; `setFpsReduction` and `pauseVideo`; `clearImage`'s colour. In a test
+run (`--instrument`) a SurfaceView has no surface, so a `SurfaceViewRenderer` shows nothing there.
 Control commands: `video` (decoded/drawn counts, surfaces, `codecsConfigured` (all video codecs so far), each view's own `pictures=N` and `no codec attached` until a codec (configured with it or moved to it) or a publisher reaches it; MediaCodec counters with decode/draw ms, the video decoders
 MediaCodecList lists (`listed`), and each live
 codec's output: a view size, or `untracked` when the player moved it to its own placeholder surface, i.e. it has no

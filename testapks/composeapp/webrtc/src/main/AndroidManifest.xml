@@ -9,12 +9,23 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- webrtc://whep?url=http://HOST:1984/api/webrtc?src=NAME plays a server's stream instead. -->
+            <!-- webrtc://whep?url=http://HOST:1984/api/webrtc?src=NAME plays a server's stream instead,
+                 webrtc://loopback?rotation=90&mirror=true its own turned, in a SurfaceViewRenderer. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="webrtc" />
+                <data android:scheme="webrtc" android:host="whep" />
+                <data android:scheme="webrtc" android:host="loopback" />
+            </intent-filter>
+        </activity>
+        <!-- webrtc://views?rotation=90&mirror=true&flip=true: what the renderers make of such frames. -->
+        <activity android:name=".ViewsActivity" android:exported="true" android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="webrtc" android:host="views" />
             </intent-filter>
         </activity>
     </application>

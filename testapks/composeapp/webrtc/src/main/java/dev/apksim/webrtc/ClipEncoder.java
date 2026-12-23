@@ -72,7 +72,7 @@ final class ClipEncoder implements VideoEncoder {
     ByteBuffer data = ByteBuffer.allocateDirect(unit.length);
     data.put(unit).flip();
     EncodedImage image = EncodedImage.builder().setBuffer(data, null).setEncodedWidth(WIDTH).setEncodedHeight(HEIGHT)
-        .setCaptureTimeNs(frame.getTimestampNs()).setRotation(0)
+        .setCaptureTimeNs(frame.getTimestampNs()).setRotation(frame.getRotation())
         .setFrameType(key ? EncodedImage.FrameType.VideoFrameKey : EncodedImage.FrameType.VideoFrameDelta).createEncodedImage();
     callback.onEncodedFrame(image, new CodecSpecificInfoH264());
     image.release();

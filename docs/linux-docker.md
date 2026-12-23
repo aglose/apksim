@@ -207,7 +207,8 @@ ExoPlayer plays the Settings tab's HEVC clip to its end.
 
 WebRTC: an app's libwebrtc (`org.webrtc`) is offered H.264 as on the Mac, decoded by the same libavcodec, so a live
 camera stream from a WHEP server (go2rtc and the like) shows. `scripts/webrtc-check.py` (`ci-smoke.sh`) receives one
-over a peer connection and checks the picture's colours and that it moves. Of a stream with B-frames libwebrtc drops
+over a peer connection and checks the picture's colours and that it moves, and that libwebrtc's renderers show a frame's
+rotation and mirroring (`SurfaceViewRenderer` too). Of a stream with B-frames libwebrtc drops
 most pictures, as it wants them in capture order.
 
 Limits: a stream whose decoder holds back more than five pictures loses the ones past that at its very end (the Mac

@@ -891,7 +891,8 @@ echo "Camera: $analysed, $previews"
 [[ -n "$analysed" && "$previews" =~ previews\ [1-9] ]] || { echo "CameraX got no frames from --camera fake" >&2; exit 1; }
 
 # H.264 over WebRTC (scripts/webrtc-check.py): an app with libwebrtc (the test app project's webrtc module) receives a
-# stream from a peer connection of its own, decoded by libavcodec behind DefaultVideoDecoderFactory, and its pixels are right.
+# stream from a peer connection of its own, decoded by libavcodec behind DefaultVideoDecoderFactory, and its pixels are right;
+# so are frames with a rotation, mirrored or cut to the view, in a SurfaceViewRenderer and an app's own EglRenderers.
 WEBRTC_APK="$(dirname "$APK")/../../../../../webrtc/build/outputs/apk/debug/webrtc-debug.apk"
 if [[ -f "$WEBRTC_APK" ]]; then
   RTC_PORT=7410 RTC_NAME=$NAME-webrtc

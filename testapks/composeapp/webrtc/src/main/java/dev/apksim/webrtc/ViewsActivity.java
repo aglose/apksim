@@ -1,0 +1,299 @@
+package dev.apksim.webrtc;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.SurfaceTexture;
+import android.media.MediaCodec;
+import android.media.MediaCodecInfo;
+import android.media.MediaCodecList;
+import android.media.MediaFormat;
+import android.media.MediaMetadataRetriever;
+import android.media.MediaMuxer;
+import android.net.Uri;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.Surface;
+import android.view.TextureView;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.TextView;
+import java.io.File;
+import java.nio.ByteBuffer;
+import java.util.Arrays;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import org.webrtc.EglBase;
+import org.webrtc.EglRenderer;
+import org.webrtc.GlRectDrawer;
+import org.webrtc.JavaI420Buffer;
+import org.webrtc.PeerConnectionFactory;
+import org.webrtc.SurfaceViewRenderer;
+import org.webrtc.VideoFrame;
+import org.webrtc.VideoSink;
+
+/**
+ * One still picture, ten times a second, through libwebrtc's renderers, as webrtc://views?rotation=90&mirror=true&flip=true
+ * says: red, green, blue and yellow quarters with a white square in the middle. The window's quarters are
+ * 0: an EglRenderer on a TextureView's SurfaceTexture, with no layout aspect ratio: all of the picture, stretched,
+ * 1: a SurfaceViewRenderer, which gives its renderer the view's shape: cut to it (it cannot flip),
+ * 2: an EglRenderer on a Surface of a TextureView's, given that view's shape,
+ * 3, upper half: what a FrameListener of 0's got and what an EglRenderer drew into an encoder's Surface, in ImageViews that
+ * stretch them; lower half: a square TextureView that the app turns itself, its frames without the rotation (which must
+ * not be turned twice).
+ * scripts/webrtc-check.py compares each with where the picture's points belong.
+ */
+public final class ViewsActivity extends Activity {
+  private static final int WIDTH = 640, HEIGHT = 360, SQUARE = 120;
+  // Y, U, V in BT.709's limited range: red, green, blue, yellow, white.
+  private static final int[][] YUV = {{63, 102, 240}, {173, 42, 26}, {32, 240, 118}, {219, 16, 138}, {235, 128, 128}};
+
+  private final ScheduledExecutorService camera = Executors.newSingleThreadScheduledExecutor();
+  private final JavaI420Buffer picture = picture();
+  private EglBase egl;
+  private EglRenderer stretched, cut, plain;
+  private SurfaceViewRenderer stock;
+  private TextureView turnedByApp;
+  private ImageView heard, encoded;
+  private TextView status;
+  private volatile int rotation;
+
+  @Override
+  protected void onCreate(Bundle state) {
+    super.onCreate(state);
+    PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(getApplicationContext())
+        .createInitializationOptions());
+    egl = EglBase.create();
+    stretched = renderer("stretched");
+    cut = renderer("cut");
+    plain = renderer("plain");
+    stock = new SurfaceViewRenderer(this);
+    stock.init(egl.getEglBaseContext(), null);
+    TextureView shaped = view(cut, true);
+    shaped.addOnLayoutChangeListener((v, l, t, r, b, a, c, d, e) -> cut.setLayoutAspectRatio((r - l) / (float) (b - t)));
+    heard = new ImageView(this);
+    encoded = new ImageView(this);
+    for (ImageView v : new ImageView[] {heard, encoded}) v.setScaleType(ImageView.ScaleType.FIT_XY);
+    turnedByApp = view(plain, true);
+    status = new TextView(this);
+    status.setBackgroundColor(Color.BLACK);
+    status.setTextColor(Color.WHITE);
+    View[] views = {view(stretched, false), stock, shaped, heard, encoded, turnedByApp};
+    ViewGroup root = new ViewGroup(this) {
+      @Override
+      protected void onMeasure(int w, int h) {
+        super.onMeasure(w, h);
+        for (int i = 0; i < views.length; i++) {
+          int[] p = place(i, getMeasuredWidth(), getMeasuredHeight());
+          views[i].measure(MeasureSpec.makeMeasureSpec(p[2], MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(p[3], MeasureSpec.EXACTLY));
+        }
+      }
+
+      @Override
+      protected void onLayout(boolean changed, int l, int t, int r, int b) {
+        for (int i = 0; i < views.length; i++) {
+          int[] p = place(i, r - l, b - t);
+          views[i].layout(p[0], p[1], p[0] + p[2], p[1] + p[3]);
+        }
+      }
+    };
+    for (View v : views) root.addView(v);
+    FrameLayout all = new FrameLayout(this);
+    all.addView(root);
+    all.addView(status, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+    setContentView(all);
+    show(getIntent());
+    camera.scheduleAtFixedRate(this::frame, 0, 100, TimeUnit.MILLISECONDS);
+  }
+
+  /** Where view [i] is in a window of [w] x [h]: x, y, width, height. The check has the same. */
+  private static int[] place(int i, int w, int h) {
+    int side = Math.min(w / 2, h / 5);
+    return i == 3 || i == 4 ? new int[] {w / 2 + (i - 3) * (w / 4), h / 2, w / 4, h / 5}
+        : i == 5 ? new int[] {w / 2, h * 7 / 10, side, side}
+        : new int[] {i % 2 * (w / 2), i / 2 * (h / 2), w / 2, i == 2 ? h * 2 / 5 : h / 2};
+  }
+
+  @Override
+  protected void onNewIntent(Intent intent) {
+    super.onNewIntent(intent);
+    show(intent);
+  }
+
+  @Override
+  protected void onDestroy() {
+    camera.shutdown();
+    try {
+      camera.awaitTermination(5, TimeUnit.SECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+    for (EglRenderer r : new EglRenderer[] {stretched, cut, plain}) r.release();
+    stock.release();
+    egl.release();
+    picture.release();
+    super.onDestroy();
+  }
+
+  private void show(Intent intent) {
+    Uri uri = intent.getData();
+    int degrees = Integer.parseInt(uri.getQueryParameter("rotation"));
+    boolean mirror = uri.getBooleanQueryParameter("mirror", false), flip = uri.getBooleanQueryParameter("flip", false);
+    for (EglRenderer r : new EglRenderer[] {stretched, cut}) {
+      r.setMirror(mirror);
+      r.setMirrorVertically(flip);
+    }
+    stock.setMirror(mirror);
+    turnedByApp.setRotation(degrees);
+    rotation = degrees;
+    encoded.setImageBitmap(null);
+    boolean surfaces = encodesSurfaces();  // not on apksim without --gles on
+    status.setText("views rotation=" + degrees + " mirror=" + mirror + " flip=" + flip + (surfaces ? "" : " no encoder Surface"));
+    if (!surfaces) return;
+    camera.execute(() -> {
+      Bitmap b;
+      try {
+        b = encoded(degrees, mirror, flip);
+      } catch (Exception e) {
+        android.util.Log.e("views", "no movie", e);
+        return;
+      }
+      runOnUiThread(() -> encoded.setImageBitmap(b));
+    });
+  }
+
+  private EglRenderer renderer(String name) {
+    EglRenderer r = new EglRenderer(name);
+    r.init(egl.getEglBaseContext(), EglBase.CONFIG_PLAIN, new GlRectDrawer());
+    return r;
+  }
+
+  private TextureView view(EglRenderer renderer, boolean bySurface) {
+    TextureView view = new TextureView(this);
+    view.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
+      private Surface surface;
+
+      @Override
+      public void onSurfaceTextureAvailable(SurfaceTexture s, int w, int h) {
+        if (bySurface) renderer.createEglSurface(surface = new Surface(s));
+        else renderer.createEglSurface(s);
+      }
+
+      @Override public void onSurfaceTextureSizeChanged(SurfaceTexture s, int w, int h) {}
+      @Override public void onSurfaceTextureUpdated(SurfaceTexture s) {}
+
+      @Override
+      public boolean onSurfaceTextureDestroyed(SurfaceTexture s) {
+        CountDownLatch gone = new CountDownLatch(1);
+        renderer.releaseEglSurface(gone::countDown);
+        try {
+          gone.await(5, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+        if (surface != null) surface.release();
+        return true;
+      }
+    });
+    return view;
+  }
+
+  private void frame() {
+    stretched.addFrameListener((Bitmap b) -> runOnUiThread(() -> heard.setImageBitmap(b)), 0.5f);
+    draw(rotation, System.nanoTime(), stretched, stock, cut);
+    draw(0, System.nanoTime(), plain);
+  }
+
+  private static boolean encodesSurfaces() {
+    for (MediaCodecInfo codec : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
+      if (!codec.isEncoder() || !Arrays.asList(codec.getSupportedTypes()).contains(MediaFormat.MIMETYPE_VIDEO_AVC)) continue;
+      for (int format : codec.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).colorFormats) {
+        if (format == MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface) return true;
+      }
+    }
+    return false;
+  }
+
+  /** The first picture of a movie an EglRenderer drew into an encoder's Surface, if its pictures have the frames' times. */
+  private Bitmap encoded(int degrees, boolean mirror, boolean flip) throws Exception {
+    MediaFormat format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, 320, 240);
+    format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+    format.setInteger(MediaFormat.KEY_BIT_RATE, 1_000_000);
+    format.setInteger(MediaFormat.KEY_FRAME_RATE, 10);
+    format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
+    MediaCodec codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
+    codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+    Surface input = codec.createInputSurface();
+    codec.start();
+    EglRenderer renderer = new EglRenderer("encoder");
+    renderer.init(egl.getEglBaseContext(), EglBase.CONFIG_RECORDABLE, new GlRectDrawer(), true);
+    renderer.setMirror(mirror);
+    renderer.setMirrorVertically(flip);
+    renderer.createEglSurface(input);
+    for (int i = 0; i < 3; i++) {
+      draw(degrees, i * 100_000_000L, renderer);
+      Thread.sleep(50);  // libwebrtc draws on a thread of its own, which skips a frame that has a newer one behind it
+    }
+    codec.signalEndOfInputStream();
+    File file = new File(getCacheDir(), "views.mp4");
+    MediaMuxer muxer = new MediaMuxer(file.getPath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+    MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+    StringBuilder times = new StringBuilder();
+    int track = -1;
+    while ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) == 0) {
+      int out = codec.dequeueOutputBuffer(info, 5_000_000);
+      if (out == MediaCodec.INFO_TRY_AGAIN_LATER) throw new Exception("nothing from the encoder in 5 s");
+      if (out == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+        track = muxer.addTrack(codec.getOutputFormat());
+        muxer.start();
+      }
+      if (out < 0) continue;
+      if (info.size > 0 && (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+        times.append(info.presentationTimeUs).append(' ');
+        muxer.writeSampleData(track, codec.getOutputBuffer(out), info);
+      }
+      codec.releaseOutputBuffer(out, false);
+    }
+    renderer.release();
+    codec.release();
+    input.release();
+    muxer.stop();
+    muxer.release();
+    if (!times.toString().equals("0 100000 200000 ")) throw new Exception("pictures at " + times);
+    MediaMetadataRetriever movie = new MediaMetadataRetriever();
+    movie.setDataSource(file.getPath());
+    Bitmap first = movie.getFrameAtTime(0);
+    movie.release();
+    return first;
+  }
+
+  private void draw(int degrees, long timeNs, VideoSink... to) {
+    picture.retain();
+    VideoFrame frame = new VideoFrame(picture, degrees, timeNs);
+    for (VideoSink s : to) s.onFrame(frame);
+    frame.release();
+  }
+
+  private static JavaI420Buffer picture() {
+    System.loadLibrary("jingle_peerconnection_so");
+    JavaI420Buffer b = JavaI420Buffer.allocate(WIDTH, HEIGHT);
+    ByteBuffer[] planes = {b.getDataY(), b.getDataU(), b.getDataV()};
+    int[] strides = {b.getStrideY(), b.getStrideU(), b.getStrideV()};
+    for (int p = 0; p < 3; p++) {
+      int step = p == 0 ? 1 : 2;
+      for (int y = 0; y < HEIGHT; y += step) {
+        for (int x = 0; x < WIDTH; x += step) {
+          boolean square = Math.abs(2 * x + 1 - WIDTH) < SQUARE && Math.abs(2 * y + 1 - HEIGHT) < SQUARE;
+          int colour = square ? 4 : (x < WIDTH / 2 ? 0 : 1) + (y < HEIGHT / 2 ? 0 : 2);
+          planes[p].put(y / step * strides[p] + x / step, (byte) YUV[colour][p]);
+        }
+      }
+    }
+    return b;
+  }
+}

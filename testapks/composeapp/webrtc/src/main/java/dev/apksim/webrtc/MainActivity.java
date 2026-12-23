@@ -32,13 +32,17 @@ import org.webrtc.PeerConnectionFactory;
 import org.webrtc.RTCStats;
 import org.webrtc.RtpTransceiver;
 import org.webrtc.SessionDescription;
+import org.webrtc.SurfaceViewRenderer;
 import org.webrtc.VideoFrame;
+import org.webrtc.VideoSink;
 import org.webrtc.VideoSource;
 
 /**
  * Plays H.264 from a peer connection across the whole window: from a second connection in this app that sends a clip
  * (no server or network needed), or from a WHEP server (webrtc://whep?url=...). The text at the bottom has the
- * connection's state and libwebrtc's own count of decoded frames, codec and decoder.
+ * connection's state and libwebrtc's own count of decoded frames, codec and decoder. A TextureView and an EglRenderer
+ * show it, or with webrtc://loopback?rotation=90&mirror=true, whose frames are sent with that rotation, libwebrtc's
+ * SurfaceViewRenderer.
  */
 public final class MainActivity extends Activity {
   private static final boolean LOADED = load();
@@ -48,6 +52,8 @@ public final class MainActivity extends Activity {
   private ScheduledExecutorService camera;
   private EglBase egl;
   private EglRenderer renderer;
+  private SurfaceViewRenderer stock;
+  private FrameLayout root;
   private PeerConnectionFactory factory;
   private VideoSource source;
   private Peer receiver, sender;
@@ -82,7 +88,7 @@ public final class MainActivity extends Activity {
     status = new TextView(this);
     status.setBackgroundColor(Color.BLACK);
     status.setTextColor(Color.WHITE);
-    FrameLayout root = new FrameLayout(this);
+    root = new FrameLayout(this);
     root.addView(video);
     root.addView(status, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
     setContentView(root);
@@ -115,14 +121,22 @@ public final class MainActivity extends Activity {
     try {
       PeerConnectionFactory.Builder builder = PeerConnectionFactory.builder().setOptions(options)
           .setVideoDecoderFactory(new DefaultVideoDecoderFactory(egl.getEglBaseContext()));
-      if (uri != null) {
+      if (uri != null && "whep".equals(uri.getHost())) {
         factory = builder.createPeerConnectionFactory();
         whep(uri.toString().substring(uri.toString().indexOf("url=") + 4));
       } else {
         try (InputStream clip = getResources().openRawResource(R.raw.pattern)) {
           factory = builder.setVideoEncoderFactory(ClipEncoder.factory(clip.readAllBytes())).createPeerConnectionFactory();
         }
-        loopback();
+        if (uri == null) {
+          loopback(renderer, 0);
+        } else {
+          stock = new SurfaceViewRenderer(this);
+          stock.init(egl.getEglBaseContext(), null);
+          stock.setMirror(uri.getBooleanQueryParameter("mirror", false));
+          root.addView(stock, 1);  // over the TextureView, under the text
+          loopback(stock, Integer.parseInt(uri.getQueryParameter("rotation")));
+        }
       }
     } catch (Exception e) {
       fail(e.toString());
@@ -133,8 +147,8 @@ public final class MainActivity extends Activity {
     main.post(() -> error = message);
   }
 
-  private void loopback() {
-    receiver = new Peer(factory, renderer, c -> main.post(() -> { if (sender != null) sender.connection.addIceCandidate(c); }), this::fail);
+  private void loopback(VideoSink video, int rotation) {
+    receiver = new Peer(factory, video, c -> main.post(() -> { if (sender != null) sender.connection.addIceCandidate(c); }), this::fail);
     sender = new Peer(factory, null, c -> main.post(() -> { if (receiver != null) receiver.connection.addIceCandidate(c); }), this::fail);
     source = factory.createVideoSource(false);
     sender.connection.addTrack(factory.createVideoTrack("clip", source));
@@ -143,7 +157,7 @@ public final class MainActivity extends Activity {
     camera = Executors.newSingleThreadScheduledExecutor();
     // The pictures themselves never leave: ClipEncoder sends a frame of the clip for each.
     camera.scheduleAtFixedRate(() -> {
-      VideoFrame frame = new VideoFrame(JavaI420Buffer.allocate(ClipEncoder.WIDTH, ClipEncoder.HEIGHT), 0, System.nanoTime());
+      VideoFrame frame = new VideoFrame(JavaI420Buffer.allocate(ClipEncoder.WIDTH, ClipEncoder.HEIGHT), rotation, System.nanoTime());
       out.onFrameCaptured(frame);
       frame.release();
     }, 0, 1000 / ClipEncoder.FPS, TimeUnit.MILLISECONDS);
@@ -182,6 +196,11 @@ public final class MainActivity extends Activity {
     for (Peer p : peers) if (p != null) p.connection.dispose();
     if (source != null) source.dispose();
     if (factory != null) factory.dispose();
+    if (stock != null) {
+      root.removeView(stock);
+      stock.release();
+    }
+    stock = null;
     camera = null;
     source = null;
     factory = null;

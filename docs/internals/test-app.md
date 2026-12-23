@@ -63,6 +63,9 @@ frame callback that posts itself again for as long as it lives, as performance S
   hands out the frames of `pattern.h264`, as libwebrtc has no software H.264), or `webrtc://whep?url=URL` plays a WHEP
   server's stream, e.g. go2rtc's `http://HOST:1984/api/webrtc?src=NAME` (`./gradlew :webrtc:assembleDebug`;
   `scripts/webrtc-check.py`, whose `--url` wants the same pattern from the server).
+  `webrtc://loopback?rotation=90&mirror=true` sends the frames with a rotation and shows them in libwebrtc's `SurfaceViewRenderer`;
+  `webrtc://views?rotation=90&mirror=true&flip=true` (`ViewsActivity`) shows one still picture through every way to a renderer: a
+  SurfaceTexture, a Surface, a SurfaceViewRenderer, a FrameListener, an encoder's Surface (with `--gles on`), and a view the app turns itself.
 
 The `minified` build type (`:app:assembleMinified`, `app/minified-rules.pro`) is the release build through R8 with the
 debug signing key: the only build here whose Compose classes are renamed (`scripts/ui-inspect-check.py --minified`).
