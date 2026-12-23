@@ -279,9 +279,16 @@ copy, or swscale for the full range many cameras send). Without B-frames a pictu
 with them libwebrtc drops those that arrive out of capture order (two B-frames: ~9 of 25 a second drawn, the picture
 right). `SimEglRenderer` converts with `i420ToRgba`, which Linux also lacked, so no codec's frames could be drawn there.
 `native/linux/avdecoder_linux.c` keeps up to 8 idle scalers, one taken per conversion, so streams of different sizes
-neither wait for each other nor rebuild theirs. Checked by `scripts/webrtc-check.py` on `testapks/composeapp/webrtc`
-(test-app.md), in ci-smoke's app leg. The build stage runs
-`native/linux/avdecoder_check.c` on `testapks/media-fixture/clip.h264` (B-frames, pts, size, colours, the I420 conversions, a reset; `.h265`
+neither wait for each other nor rebuild theirs. FFmpeg 7.1.5's swscale writes in blocks, so two kinds of picture are
+converted between padded buffers and their own columns copied out. RGB at the picture's own size, when the width is no
+multiple of 16: the x86 code wrote up to 60 bytes past the end (the heap was corrupt and the process crashed, seen in
+CI with WebRTC frames of odd shapes) or left out the last 1 to 7 columns, the NEON code left out the last column of an
+odd width. And anything less than 16 pixels wide, I420 included: up to 14 bytes past a plane's end. Scaled output of
+16 or more needs none of it. A 1080x1920 picture takes 0.6 ms on arm64 (1.4 ms before) and 0.9 ms on x86_64 under
+Rosetta (0.6 ms before). Checked by `scripts/webrtc-check.py` on `testapks/composeapp/webrtc` (test-app.md), in
+ci-smoke's app leg. The build stage runs `native/linux/avdecoder_check.c` on `testapks/media-fixture/clip.h264`
+(B-frames, pts, size, colours, the I420 conversions, a reset, and `check_widths`: every pixel, and the bytes after
+them, at 70 widths and in five formats; `.h265`
 too when HEVC is built, else it checks HEVC does not open).
 Control commands: `video` (decoded/drawn counts, surfaces, `codecsConfigured` (all video codecs so far), each view's own `pictures=N` and `no codec attached` until a codec (configured with it or moved to it) or a publisher reaches it; MediaCodec counters with decode/draw ms, the video decoders
 MediaCodecList lists (`listed`), and each live

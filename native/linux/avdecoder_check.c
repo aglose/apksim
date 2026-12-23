@@ -10,10 +10,13 @@
 //     from another thread) the pixel at (w/16, h/2), testsrc2's leftmost bar, must be red.
 //  3. libwebrtc's way: the same pixel red after avd_picture_to_i420 (rows wider than the picture, untouched past it)
 //     and avd_i420_to_rgba, and a full-range picture coming out as limited range.
+//  4. Every pixel of pictures of many widths, multiples of 16 or not, at one size and scaled, to RGBA and to I420, and
+//     nothing written past the end of the pixels (check_widths).
 // Exits 0 when all hold, 1 on a failed check, 2 on bad arguments or input.
 #define AVDEC_NO_JNI 1
 #include "avdecoder_linux.c"
 
+#include <malloc.h>
 #include <stdio.h>
 
 #define MAX_UNITS 4096
@@ -114,6 +117,103 @@ static void check_webrtc(const AVFrame *pic, int w, int h) {
         black, white, grey);
   free_i420(o);
   av_frame_free(&full);
+}
+
+// Looks at one conversion to w x h, made into [out] with 256 bytes of 0xEE after it: [grey] all over, or with 0 the
+// stripes grey_picture draws.
+static void check_width(const char *what, int ok, const uint8_t *out, int w, int h, int grey) {
+  int wrong = 0, column = 0, past = 0;
+  for (int y = 0; y < h; y++) {
+    for (int x = 0; x < w; x++) {
+      const uint8_t *p = out + ((size_t)y * w + x) * 4;
+      int want = ((grey ? grey : 40 + x % 7 * 25) - 16) * 255 / 219;
+      if (abs(p[0] - want) > 3 || abs(p[1] - want) > 3 || abs(p[2] - want) > 3 || p[3] != 255) wrong++, column = x;
+    }
+  }
+  for (int i = 0; i < 256; i++) if (out[(size_t)w * h * 4 + i] != 0xEE) past = i + 1;
+  CHECK(ok && !wrong && !past, "%s to %dx%d: %d pixels wrong (one in column %d), written %d bytes past the end", what, w, h, wrong, column, past);
+}
+
+// A picture of one grey, or with 0 of seven greys in turn, one per column, so a column missed or moved shows.
+static AVFrame *grey_picture(int w, int h, int grey) {
+  AVFrame *f = av_frame_alloc();
+  f->width = w, f->height = h, f->format = AV_PIX_FMT_YUV420P;
+  CHECK(av_frame_get_buffer(f, 0) >= 0, "no %dx%d frame", w, h);
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++) f->data[0][y * f->linesize[0] + x] = grey ? grey : 40 + x % 7 * 25;
+  for (int p = 1; p < 3; p++) memset(f->data[p], 128, (size_t)f->linesize[p] * ((h + 1) / 2));
+  return f;
+}
+
+// A picture of one colour to RGBA and to I420: every column has the first one's, and nothing is written past the end.
+static void check_even(const char *what, int format, int w, int h) {
+  int cw = (w + 1) / 2, ch = (h + 1) / 2;
+  size_t rgba = (size_t)w * h * 4, i420 = (size_t)w * h + 2 * (size_t)cw * ch;
+  uint8_t *out = malloc(rgba + 256), *planes = malloc(i420 + 256);
+  AVFrame *f = av_frame_alloc();
+  f->width = w, f->height = h, f->format = format;
+  CHECK(av_frame_get_buffer(f, 0) >= 0, "no %dx%d frame", w, h);
+  static const uint8_t yuv[3] = {120, 90, 170};
+  for (int p = 0; p < 3; p++) {
+    int rows = p ? AV_CEIL_RSHIFT(h, av_pix_fmt_desc_get(format)->log2_chroma_h) : h;
+    int own = av_image_get_linesize(format, w, p);
+    for (int y = 0; y < rows; y++) {  // past its own columns another colour
+      memset(f->data[p] + y * f->linesize[p], 255 - yuv[p], f->linesize[p]);
+      memset(f->data[p] + y * f->linesize[p], yuv[p], own);
+    }
+  }
+  memset(out, 0xEE, rgba + 256);
+  int ok = avd_picture_to_rgba(f, w, h, out, 1), wrong = 0, past = 0;
+  for (size_t i = 0; i < rgba; i++) wrong += abs(out[i] - out[i % 4]) > 3;
+  for (int i = 0; i < 256; i++) if (out[rgba + i] != 0xEE) past = i + 1;
+  CHECK(ok && out[2] > out[0] + 60 && !wrong && !past, "%s %dx%d to RGBA: %d bytes wrong, %d written past the end", what, w, h, wrong, past);
+  uint8_t *const dst[3] = {planes, planes + (size_t)w * h, planes + (size_t)w * h + (size_t)cw * ch};
+  memset(planes, 0xEE, i420 + 256);
+  ok = avd_picture_to_i420(f, dst, (const int[3]){w, cw, cw}), wrong = past = 0;
+  for (size_t i = 0; i < i420; i++) {
+    int p = i < (size_t)w * h ? 0 : i < (size_t)w * h + (size_t)cw * ch ? 1 : 2;
+    int want = !avd_full_range(f) ? yuv[p] : p ? 128 + (yuv[p] - 128) * 224 / 255 : 16 + yuv[p] * 219 / 255;
+    wrong += abs(planes[i] - want) > 3;
+  }
+  for (int i = 0; i < 256; i++) if (planes[i420 + i] != 0xEE) past = i + 1;
+  CHECK(ok && !wrong && !past, "%s %dx%d to I420: %d bytes wrong, %d written past the end", what, w, h, wrong, past);
+  av_frame_free(&f);
+  free(planes);
+  free(out);
+}
+
+static void check_widths(void) {
+  static const int wider[] = {166, 411, 822, 1080}, heights[] = {2, 3, 90};
+  for (int i = 1; i <= 66 + 4; i++) {
+    int w = i > 66 ? wider[i - 67] : i;
+    for (int j = 0; j < 3; j++) {
+      check_even("full-range 4:2:0", AV_PIX_FMT_YUVJ420P, w, heights[j]);
+      check_even("4:4:0", AV_PIX_FMT_YUV440P, w, heights[j]);
+      check_even("4:2:2", AV_PIX_FMT_YUV422P, w, heights[j]);
+      check_even("4:4:4", AV_PIX_FMT_YUV444P, w, heights[j]);
+      int h = heights[j], cw = (w + 1) / 2, ch = (h + 1) / 2;
+      size_t size = (size_t)w * h * 4 + 256;
+      uint8_t *out = malloc(size), *planes = malloc((size_t)w * h + 2 * (size_t)cw * ch);
+      // four times as high, no more: shrunk 24 times and over, swscale's x86 rounding alone makes a picture darker
+      AVFrame *f = grey_picture(w, h, 0), *large = grey_picture(640, h * 4, 100);
+      uint8_t *const dst[3] = {planes, planes + (size_t)w * h, planes + (size_t)w * h + (size_t)cw * ch};
+      const int stride[3] = {w, cw, cw};
+      CHECK(avd_picture_to_i420(f, dst, stride), "no I420 of %dx%d", w, h);
+      memset(out, 0xEE, size);
+      int ok = avd_i420_to_rgba((const uint8_t *const *)dst, stride, w, h, out, 1);
+      check_width("I420", ok, out, w, h, 0);
+      memset(out, 0xEE, size);
+      ok = avd_picture_to_rgba(f, w, h, out, 1);
+      check_width("a picture of that size", ok, out, w, h, 0);
+      memset(out, 0xEE, size);
+      ok = avd_picture_to_rgba(large, w, h, out, 1);
+      check_width("a picture 640 wide", ok, out, w, h, 100);
+      av_frame_free(&f);
+      av_frame_free(&large);
+      free(planes);
+      free(out);
+    }
+  }
 }
 
 // Decodes the units with pts[i] each; the output pts in order of arrival go to outPts. Returns how many pictures came.
@@ -246,6 +346,8 @@ int main(int argc, char **argv) {
   int64_t t;
   CHECK(avd_receive(d, &t) == NULL, "a picture came out of a reset decoder");
   avd_release(d);
+  mallopt(M_PERTURB, 0x5A);  // what a conversion reads of memory it never filled is then not a lucky zero
+  check_widths();
   if (failures) {
     fprintf(stderr, "%d checks failed\n", failures);
     return 1;

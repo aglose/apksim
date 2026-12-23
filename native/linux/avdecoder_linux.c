@@ -180,12 +180,59 @@ static void scaler_put(const ScalerKey *k, struct SwsContext *ctx) {
   sws_freeContext(oldest);
 }
 
-static int scale(const ScalerKey *k, const uint8_t *const *src, const int *srcStride, uint8_t *const *dst,
-                 const int *dstStride) {
+static int convert(const ScalerKey *k, const uint8_t *const *src, const int *srcStride, uint8_t *const *dst,
+                   const int *dstStride) {
   struct SwsContext *ctx = scaler_take(k);
   if (!ctx) return 0;
   int ok = sws_scale(ctx, src, srcStride, 0, k->sh, dst, dstStride) == k->dh;
   scaler_put(k, ctx);
+  return ok;
+}
+
+// Repeats the last pixel of each row of a picture [w] wide up to [wide]: swscale mixes the chroma of some formats (4:4:0)
+// across columns, so what follows a picture's own columns shows in the last of them.
+static void repeat_last(uint8_t *const *planes, const int *stride, int format, int w, int wide, int h) {
+  const AVPixFmtDescriptor *d = av_pix_fmt_desc_get(format);
+  int step[4];
+  av_image_fill_max_pixsteps(step, NULL, d);
+  for (int p = 0; p < 4 && planes[p]; p++) {
+    int from = av_image_get_linesize(format, w, p), to = av_image_get_linesize(format, wide, p);
+    int rows = p == 1 || p == 2 ? AV_CEIL_RSHIFT(h, d->log2_chroma_h) : h;
+    for (int y = 0; y < rows; y++) {
+      uint8_t *row = planes[p] + (ptrdiff_t)y * stride[p];
+      for (int x = from; x < to; x++) row[x] = row[x - step[p]];
+    }
+  }
+}
+
+// swscale writes in blocks of its vector instructions, so two kinds of picture go through buffers of ours, and only their
+// own columns are copied out (FFmpeg 7.1.5; avdecoder_check.c's check_widths):
+//  - RGB at the picture's own size, when the width is no multiple of 16. The x86 code wrote up to 60 bytes past the end of
+//    the last row or, where a row has no room, none of its last 1 to 7 columns; the NEON code left out the last column of
+//    an odd width. It reads the planes in such blocks too. Converted at the next multiple of 16.
+//  - Anything less than 16 pixels wide, I420 included: up to 14 bytes past the end of a plane. Gets rows with room.
+static int scale(const ScalerKey *k, const uint8_t *const *src, const int *srcStride, uint8_t *const *dst,
+                 const int *dstStride) {
+  int wide = (k->dw + 15) & ~15;
+  int widen = k->dfmt != AV_PIX_FMT_YUV420P && k->sw == k->dw && k->sh == k->dh && wide != k->dw;
+  if (!widen && k->dw >= 16) return convert(k, src, srcStride, dst, dstStride);
+  ScalerKey padded = *k;
+  uint8_t *from[4] = {0}, *to[4] = {0};
+  int fromStride[4], toStride[4], ok = 0;
+  if (av_image_alloc(to, toStride, wide, k->dh, k->dfmt, 64) < 0) return 0;
+  if (widen) {
+    padded.sw = padded.dw = wide;
+    if (av_image_alloc(from, fromStride, wide, k->sh, k->sfmt, 32) < 0) goto done;
+    av_image_copy(from, fromStride, (const uint8_t **)src, srcStride, k->sfmt, k->sw, k->sh);
+    repeat_last(from, fromStride, k->sfmt, k->sw, wide, k->sh);
+    src = (const uint8_t *const *)from;
+    srcStride = fromStride;
+  }
+  ok = convert(&padded, src, srcStride, to, toStride);
+  if (ok) av_image_copy((uint8_t **)dst, (int *)dstStride, (const uint8_t **)to, toStride, k->dfmt, k->dw, k->dh);
+done:
+  av_freep(&from[0]);
+  av_freep(&to[0]);
   return ok;
 }
 
