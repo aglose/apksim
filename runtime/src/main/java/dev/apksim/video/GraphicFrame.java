@@ -36,8 +36,23 @@ public final class GraphicFrame {
   private static final int R_8 = 0x38;
 
   private static final AtomicLong IDS = new AtomicLong(ProcessHandle.current().pid() << 32);
+
+  /** A frame's bytes, which the next frame of that size gets. */
+  private static final class Memory {
+    final ByteBuffer bytes;
+    /**
+     * An app or its native code was once given the bytes themselves, and may still have them: never freed, only left to
+     * the garbage collector. The next frame may be drawn into them: on a device too a plane is invalid once its Image is closed.
+     */
+    boolean seen;
+
+    Memory(int size) {
+      bytes = ByteBuffer.allocateDirect(size);
+    }
+  }
+
   /** Memory of frames just let go, for the next of that size: a producer draws 60 of them a second. */
-  private static final ArrayDeque<ByteBuffer> FREE = new ArrayDeque<>();
+  private static final ArrayDeque<Memory> FREE = new ArrayDeque<>();
   private static final int KEPT = 3;
 
   public final int width;
@@ -48,21 +63,22 @@ public final class GraphicFrame {
   public final long usage;
   public final long id = IDS.incrementAndGet();
 
+  private final Memory memory;
+  /** The memory's bytes, null once the last holder let go. */
   private ByteBuffer pixels;
   private boolean bgra;
-  /** Something was given the memory itself, so it is left to the garbage collector. */
-  private boolean seen;
   private int refs = 1;
   /** Native code's AHardwareBuffer for this frame (native/hwbuffer.c), or 0. */
   private long peer;
 
-  private GraphicFrame(int width, int height, int layers, int format, long usage, ByteBuffer pixels, boolean bgra) {
+  private GraphicFrame(int width, int height, int layers, int format, long usage, Memory memory, boolean bgra) {
     this.width = width;
     this.height = height;
     this.layers = layers;
     this.format = format;
     this.usage = usage;
-    this.pixels = pixels;
+    this.memory = memory;
+    pixels = memory.bytes;
     this.bgra = bgra;
   }
 
@@ -91,24 +107,24 @@ public final class GraphicFrame {
     if (width <= 0 || height <= 0 || layers <= 0) return null;
     long size = size(width, height, layers, format);
     if (size <= 0 || size > Integer.MAX_VALUE) return null;
-    return new GraphicFrame(width, height, layers, format, usage, ByteBuffer.allocateDirect((int) size), false);
+    return new GraphicFrame(width, height, layers, format, usage, new Memory((int) size), false);
   }
 
   /** A frame with a copy of [width] x [height] pixels in a Bitmap's byte order, from the buffer's start. */
   public static GraphicFrame of(ByteBuffer bitmapPixels, int width, int height, long usage) {
-    ByteBuffer to = memory(width * height * 4);
+    Memory to = memory(width * height * 4);
     ByteBuffer from = bitmapPixels.duplicate();
-    from.position(0).limit(to.capacity());
-    to.put(from).clear();
+    from.position(0).limit(to.bytes.capacity());
+    to.bytes.put(from).clear();
     return new GraphicFrame(width, height, 1, RGBA_8888, usage, to, VideoToolbox.BITMAP_BGRA);
   }
 
   /** A frame with a copy of a Bitmap's pixels. */
   public static GraphicFrame of(Bitmap b, long usage) {
     Bitmap plain = b.getConfig() == Bitmap.Config.ARGB_8888 ? b : b.copy(Bitmap.Config.ARGB_8888, false);
-    ByteBuffer to = memory(b.getWidth() * b.getHeight() * 4);
-    plain.copyPixelsToBuffer(to);
-    to.clear();
+    Memory to = memory(b.getWidth() * b.getHeight() * 4);
+    plain.copyPixelsToBuffer(to.bytes);
+    to.bytes.clear();
     if (plain != b) plain.recycle();
     return new GraphicFrame(b.getWidth(), b.getHeight(), 1, RGBA_8888, usage, to, VideoToolbox.BITMAP_BGRA);
   }
@@ -118,25 +134,25 @@ public final class GraphicFrame {
     Bitmap b = bitmap();
     Bitmap small = b.copy(Bitmap.Config.RGB_565, false);
     b.recycle();
-    ByteBuffer to = memory(width * height * 2);
-    small.copyPixelsToBuffer(to);
-    to.clear();
+    Memory to = memory(width * height * 2);
+    small.copyPixelsToBuffer(to.bytes);
+    to.bytes.clear();
     small.recycle();
     return new GraphicFrame(width, height, 1, RGB_565, usage, to, false);
   }
 
-  private static ByteBuffer memory(int size) {
+  private static Memory memory(int size) {
     synchronized (FREE) {
-      for (java.util.Iterator<ByteBuffer> i = FREE.iterator(); i.hasNext(); ) {
-        ByteBuffer b = i.next();
-        if (b.capacity() == size) {
+      for (java.util.Iterator<Memory> i = FREE.iterator(); i.hasNext(); ) {
+        Memory m = i.next();
+        if (m.bytes.capacity() == size) {
           i.remove();
-          b.clear();
-          return b;
+          m.bytes.clear();
+          return m;
         }
       }
     }
-    return ByteBuffer.allocateDirect(size);
+    return new Memory(size);
   }
 
   public synchronized GraphicFrame retain() {
@@ -146,31 +162,34 @@ public final class GraphicFrame {
   }
 
   public void release() {
-    ByteBuffer free;
     long native_;
     synchronized (this) {
       if (--refs != 0) return;
-      free = seen ? null : pixels;
       pixels = null;
       native_ = peer;
       peer = 0;
     }
     if (native_ != 0) freePeer(native_);
-    if (free != null) keep(free);
+    keep(memory);
   }
 
-  private static void keep(ByteBuffer memory) {
+  private static void keep(Memory memory) {
     synchronized (FREE) {
       FREE.addFirst(memory);
       memory = FREE.size() > KEPT ? FREE.removeLast() : null;
     }
-    dev.apksim.DirectBuffers.free(memory);
+    if (memory != null) drop(memory);
+  }
+
+  private static void drop(Memory memory) {
+    if (!memory.seen) dev.apksim.DirectBuffers.free(memory.bytes);
+    else dalvik.system.VMRuntime.getRuntime().registerNativeAllocation(memory.bytes.capacity());  // NativeMemory collects it
   }
 
   /** Gives the memory kept for the next frames back (the idle trim). */
   public static void trim() {
     synchronized (FREE) {
-      FREE.forEach(dev.apksim.DirectBuffers::free);
+      FREE.forEach(GraphicFrame::drop);
       FREE.clear();
     }
   }
@@ -182,7 +201,7 @@ public final class GraphicFrame {
   public synchronized ByteBuffer bitmapOrder() {
     if (pixels == null) throw new IllegalStateException("a graphics buffer that was let go");
     if (bgra == VideoToolbox.BITMAP_BGRA || bytesPerPixel(format) != 4) {
-      seen = true;
+      memory.seen = true;
       return pixels.duplicate().order(ByteOrder.nativeOrder());
     }
     ByteBuffer turned = ByteBuffer.allocateDirect(pixels.capacity());
@@ -193,7 +212,7 @@ public final class GraphicFrame {
   /** The memory itself, red first and in rows without padding, as a device's buffer: for a camera's Image and AHardwareBuffer_lock. */
   public synchronized ByteBuffer rgba() {
     if (pixels == null) throw new IllegalStateException("a graphics buffer that was let go");
-    seen = true;
+    memory.seen = true;
     if (bgra) {
       if (peer != 0) toRgba(peer);
       else swap(pixels, pixels);
@@ -229,9 +248,9 @@ public final class GraphicFrame {
     if (config == null || layers != 1) return null;
     Bitmap b = Bitmap.createBitmap(width, height, config);
     if (config == Bitmap.Config.ARGB_8888 && bgra != VideoToolbox.BITMAP_BGRA) {
-      ByteBuffer turned = memory(pixels.capacity());
-      swap(pixels, turned);
-      b.copyPixelsFromBuffer(turned);
+      Memory turned = memory(pixels.capacity());
+      swap(pixels, turned.bytes);
+      b.copyPixelsFromBuffer(turned.bytes);
       keep(turned);
     } else {
       b.copyPixelsFromBuffer(pixels.duplicate());

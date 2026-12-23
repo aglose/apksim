@@ -20,7 +20,7 @@ fake camera): an app's ImageReader, or a SurfaceTexture, shown by a view (`Video
   Robolectric's gave an Image whenever it was asked, so `acquireLatestImage`, which acquires until there is no more, never
   returned. Each RGB or PRIVATE image is a `GraphicFrame`, a direct buffer that a `HardwareBuffer` (`ShadowSimHardwareBuffer`),
   a Bitmap (`Bitmap.wrapHardwareBuffer`: a copy, `ShadowSimBitmap`) and native code's `AHardwareBuffer` share. A frame of a Canvas or the camera is dropped
-  while every buffer is queued or acquired; HWUI, EGL and codecs, which a device makes wait there, lose their oldest queued frame
+  while every buffer is queued or acquired; HWUI, EGL and codecs (into YUV_420_888 too), which a device makes wait there, lose their oldest queued frame
   instead, so the last one drawn is what the app gets. The listener's call for the frame that went stands for the new one while it is
   still to come or running: an app that acquires once a call got null for each frame dropped. A listener that returned without taking an image is called
   again (it may only have been busy, and would hear of no other frame), so one that leaves its images to another thread can still find none there,
@@ -30,6 +30,12 @@ fake camera): an app's ImageReader, or a SurfaceTexture, shown by a view (`Video
 - *Plane bytes*: a Canvas's and the camera's images are R, G, B, A (premultiplied), as on a device. HWUI's, EGL's and a codec's are in a Bitmap's
   order, blue first on a Mac: apps read them with `Bitmap.copyPixelsFromBuffer`, which takes that order here
   (`RenderingUpgradeTest`). An app that reads those bytes itself has red and blue exchanged. Not done: a device's order for both.
+- *Frame memory*: `GraphicFrame` keeps the last three buffers let go for the next frames of their size, also those whose bytes an app was given
+  (`Image.getPlanes`, `AHardwareBuffer_lock`): a closed Image's plane then shows a later frame, and on a device it is not to be read at all. Only a buffer
+  nobody was given is ever freed; another one goes with the garbage collector, told to `NativeMemory`. Left to it each time, a 1280x720 RGBA reader
+  read at 60 fps went from 170 MB to 3.1 GB and back; now it stays at 150-165 MB.
+- *Timestamps*: a codec's picture has its presentation time (`releaseOutputBuffer(index, true)`), or the time the app gave, and the camera's the
+  request's SENSOR_TIMESTAMP, in a reader and in a SurfaceTexture alike; what a Canvas, HWUI or EGL drew has the time it was posted.
 - *SurfaceTexture* (`ShadowSimSurfaceTexture`): one no view shows queues up to three frames, calls the listener, and `updateTexImage` puts the oldest in the
   app's texture (native.md "External textures"; without a GLES library it only moves the queue). `getTransformMatrix` is the identity until there is a
   frame, then a device's upside-down one. It was all zeroes, which Flutter's engine inverts, and ended the app on.
@@ -42,7 +48,8 @@ fake camera): an app's ImageReader, or a SurfaceTexture, shown by a view (`Video
   `NativeMemory` (which counts those of 300,000 bytes or more; smaller ones wait for the next collection): the framework's registry reports only what has a native free function, and these have none. An app that closes none of
   120 buffers of 4 MB a second went past 5 GB; now it stays below 270 MB.
 - *lockCanvas* (`ShadowSimSurface`; `SurfaceHolder`'s and `TextureView`'s too): a reader or lone SurfaceTexture gets a copy of a Bitmap the
-  Surface keeps, so what is outside a dirty rectangle stays; a view's has the pool below.
+  Surface keeps, so what is outside a dirty rectangle stays; a view's has the pool below. `nativeLockCanvas` returns the Surface's own handle, as on a
+  device (with another the framework logs a warning at every post), so the `nativeRelease` that ends `unlockCanvasAndPost` is told from the Surface's (`POSTED`).
 - *Checks*: `SurfaceProducerTest` (every producer into a reader and a SurfaceTexture), `SurfaceCanvasTest`, `CameraTest`, and `scripts/native-gl-check.py` for
   the holder's canvases, as a test run has Robolectric's holder.
 - *Not done*: a producer never waits for a free buffer; `ImageWriter`; YUV `HardwareBuffer`s; a hardware Bitmap is an immutable ARGB_8888 one.

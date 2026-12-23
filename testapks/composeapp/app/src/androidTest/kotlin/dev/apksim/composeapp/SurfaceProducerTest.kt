@@ -21,7 +21,9 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Parcel
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.util.Log
 import android.view.Surface
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -176,6 +178,47 @@ class SurfaceProducerTest {
     assertNull(r.acquireLatestImage())
     SystemClock.sleep(50)
     assertEquals("one call for each frame", 3, events.get())
+  }
+
+  // What the app read is the next frame's too: a buffer for each left hundreds of megabytes a second to the collector.
+  @Test fun aFrameWhosePlanesWereReadIsDrawnIntoAgain() {
+    assumeTrue(Build.FINGERPRINT == "robolectric")  // a closed Image's plane is not to be read
+    for (draw in listOf<(Surface, Int) -> Unit>(::software, ::hardware)) reader(PixelFormat.RGBA_8888, 2) { r, _ ->
+      fun plane(): ByteBuffer = r.acquireNextImage().use { it.planes[0].buffer }
+      draw(r.surface, Color.BLUE)
+      val first = plane()
+      val blue = first.getInt(0)
+      var frames = 1
+      while (first.getInt(0) == blue && frames++ < 20) {
+        draw(r.surface, Color.GREEN)
+        plane()
+      }
+      assertNotEquals("the first image's memory after $frames frames", blue, first.getInt(0))
+    }
+  }
+
+  // The framework logs one when the handle lockCanvas got is not the Surface's own.
+  @Test fun aPostedCanvasLogsNoWarning() = reader(PixelFormat.RGBA_8888, 3) { r, _ ->
+    fun log() = ParcelFileDescriptor.AutoCloseInputStream(
+      InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("logcat -d -v tag -s Surface"),
+    ).bufferedReader().readLines()
+    log()  // apksim keeps the lines from the first look on
+    val marker = "posted ${System.nanoTime()}"
+    Log.w("Surface", "before $marker")
+    val texture = SurfaceTexture(false).apply { setDefaultBufferSize(W, H) }
+    val surface = Surface(texture)
+    for (left in intArrayOf(Color.BLUE, Color.GREEN)) for (to in listOf(r.surface, surface)) software(to, left)
+    // A Surface released while it is locked is not posted to.
+    val late = surface.lockCanvas(null)
+    surface.release()
+    halves(late, Color.WHITE)
+    assertThrows(IllegalStateException::class.java) { surface.unlockCanvasAndPost(late) }
+    texture.release()
+    Log.w("Surface", "after $marker")
+    var lines = emptyList<String>()
+    waitFor("the log") { log().also { lines = it }.any { it.endsWith("after $marker") } }
+    lines = lines.dropWhile { !it.endsWith("before $marker") }
+    assertEquals("$lines", emptyList<String>(), lines.filter { "mLockedObject" in it })
   }
 
   @Test fun aHardwareCanvasDrawsIntoAReader() = reader(PixelFormat.RGBA_8888, 3) { r, events ->
@@ -335,8 +378,8 @@ class SurfaceProducerTest {
     assertTrue(texture.isReleased)
   }
 
-  /** Decodes frames of res/raw/clip.mp4 into [surface] until [done]; the video's size. */
-  private fun decodeInto(surface: Surface, done: () -> Boolean): String {
+  /** Decodes frames of res/raw/clip.mp4 into [surface] until [done]; the video's size. [rendered]: their times, in ns. */
+  private fun decodeInto(surface: Surface, rendered: MutableList<Long> = ArrayList(), done: () -> Boolean): String {
     val context = InstrumentationRegistry.getInstrumentation().targetContext
     val extractor = MediaExtractor()
     context.resources.openRawResourceFd(R.raw.clip).use { extractor.setDataSource(it.fileDescriptor, it.startOffset, it.length) }
@@ -358,7 +401,10 @@ class SurfaceProducerTest {
           extractor.advance()
         }
         val output = codec.dequeueOutputBuffer(info, 0)
-        if (output >= 0) codec.releaseOutputBuffer(output, true)
+        if (output >= 0) {
+          if (info.size > 0) rendered.add(info.presentationTimeUs * 1000)
+          codec.releaseOutputBuffer(output, true)
+        }
         done()
       }
     } finally {
@@ -393,6 +439,30 @@ class SurfaceProducerTest {
     decodeInto(surface) { events.get() >= 3 }
     surface.release()
     texture.release()
+  }
+
+  @Test fun aDecodedPictureHasItsOwnTime() {
+    ImageReader.newInstance(W, H, ImageFormat.PRIVATE, 4, HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE).use { r ->
+      val rendered = ArrayList<Long>()
+      val times = ArrayList<Long>()
+      decodeInto(r.surface, rendered) {
+        r.acquireNextImage()?.use { times.add(it.timestamp) }
+        times.size >= 5
+      }
+      assertEquals(rendered.take(5), times)
+      assertEquals("$times", 5, times.toSet().size)
+    }
+  }
+
+  // A device's codec waits while the reader is full; here the oldest picture goes, from a YUV reader as from an opaque one.
+  @Test fun aFullReaderKeepsTheLastDecodedPicture() {
+    assumeTrue(Build.FINGERPRINT == "robolectric")
+    for (format in intArrayOf(ImageFormat.YUV_420_888, ImageFormat.PRIVATE)) reader(format, 2) { r, events ->
+      val rendered = ArrayList<Long>()
+      decodeInto(r.surface, rendered) { rendered.size >= 10 }
+      assertEquals("format $format", rendered.last(), r.acquireLatestImage().use { it.timestamp })
+      waitFor("calls for the pictures after the first two") { events.get() > 2 }
+    }
   }
 
   companion object {

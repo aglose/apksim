@@ -125,12 +125,17 @@ public class ShadowSimImageReader extends ShadowNativeImageReader {
 
   /** Queues the camera's frame (sensor-oriented ARGB, the reader's size) as an Image and tells the reader's listener. */
   static boolean offer(ImageReader r, Bitmap raw, long timestamp, int jpegOrientation) {
+    return offer(r, raw, timestamp, jpegOrientation, true);
+  }
+
+  /** [drop]: the frame goes when no buffer is free, else the oldest one queued. */
+  private static boolean offer(ImageReader r, Bitmap raw, long timestamp, int jpegOrientation, boolean drop) {
     ShadowSimImageReader s = of(r);
     if (s == null || s.raster) return false;
     int w = r.getWidth(), h = r.getHeight(), format = r.getImageFormat();
     ByteBuffer buffer;
     synchronized (s.lock) {
-      if (s.closed || s.queued.size() + s.acquired >= r.getMaxImages()) return false;
+      if (s.closed || drop && s.queued.size() + s.acquired >= r.getMaxImages()) return false;
       buffer = s.freeBuffers.poll();
     }
     FakeImage image = new FakeImage(s, format, w, h, timestamp);
@@ -150,15 +155,7 @@ public class ShadowSimImageReader extends ShadowNativeImageReader {
       }
       default -> image.frame = GraphicFrame.of(raw, usage(r));
     }
-    synchronized (s.lock) {
-      if (s.closed) {
-        image.release();
-        return false;
-      }
-      s.queued.add(image);
-    }
-    s.tell(false);
-    return true;
+    return s.add(image, drop);
   }
 
   /** Whether [r] still takes frames. */
@@ -193,7 +190,7 @@ public class ShadowSimImageReader extends ShadowNativeImageReader {
     if (s == null || !open(r)) return;
     if (!drawable(r)) {
       // A codec's pictures in a YUV_420_888 reader. The conversion reads the reader's size from the Bitmap.
-      if (picture.getWidth() == r.getWidth() && picture.getHeight() == r.getHeight()) offer(r, picture, timestamp, 0);
+      if (picture.getWidth() == r.getWidth() && picture.getHeight() == r.getHeight()) offer(r, picture, timestamp, 0, false);
       return;
     }
     offer(r, GraphicFrame.of(picture, usage(r)), timestamp);
@@ -217,11 +214,16 @@ public class ShadowSimImageReader extends ShadowNativeImageReader {
       image.frame = frame.to565();
       frame.release();
     }
+    add(image, canvas);
+  }
+
+  /** Queues [image] and tells the listener. [drop]: it goes when no buffer is free, else the oldest one queued. */
+  private boolean add(FakeImage image, boolean drop) {
     FakeImage old = null;
     boolean refused;
     synchronized (lock) {
       int max = reader.getMaxImages();
-      refused = closed || canvas && queued.size() + acquired >= max;
+      refused = closed || drop && queued.size() + acquired >= max;
       if (!refused) {
         if (queued.size() >= max) old = queued.poll();
         queued.add(image);
@@ -229,10 +231,11 @@ public class ShadowSimImageReader extends ShadowNativeImageReader {
     }
     if (refused) {
       image.release();
-      return;
+      return false;
     }
     if (old != null) old.close();
     tell(old != null);
+    return true;
   }
 
   /** What the buffers can be used for: what the app asked of the reader, and what every producer's need. */

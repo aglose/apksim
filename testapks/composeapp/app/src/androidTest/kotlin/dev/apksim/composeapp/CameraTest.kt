@@ -32,7 +32,6 @@ import android.view.Surface
 import androidx.test.core.app.ActivityScenario
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.Executor
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -395,14 +394,15 @@ class CameraTest {
     val texture = SurfaceTexture(false).apply { setDefaultBufferSize(640, 480) }
     val surface = Surface(texture)
     val colours = CopyOnWriteArrayList<Int>()
-    val frames = AtomicInteger()
+    val frames = CopyOnWriteArrayList<Long>()
+    val sensor = ConcurrentHashMap.newKeySet<Long>()
     reader.setOnImageAvailableListener({ r ->
       r.acquireLatestImage()?.use { image ->
         val b = image.hardwareBuffer!!.use { Bitmap.wrapHardwareBuffer(it, null)!!.copy(Bitmap.Config.ARGB_8888, false) }
         if (colours.isEmpty()) for (i in 0 until 64) colours.addIfAbsent(b.getPixel((i % 8 * 2 + 1) * 40, (i / 8 * 2 + 1) * 30))
       }
     }, handler)
-    texture.setOnFrameAvailableListener({ frames.incrementAndGet() }, handler)
+    texture.setOnFrameAvailableListener({ it.updateTexImage(); frames.add(it.timestamp) }, handler)
     var session: CameraCaptureSession? = null
     try {
       val outputs = listOf(OutputConfiguration(reader.surface), OutputConfiguration(surface))
@@ -416,10 +416,16 @@ class CameraTest {
         addTarget(reader.surface)
         addTarget(surface)
       }.build()
-      session!!.setRepeatingRequest(request, null, handler)
+      session!!.setRepeatingRequest(request, object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
+          sensor.add(result.get(CaptureResult.SENSOR_TIMESTAMP)!!)
+        }
+      }, handler)
       waitFor("the reader's frame") { colours.isNotEmpty() }
       assertTrue("the preview is one colour: $colours", colours.size > 1)
-      waitFor("the SurfaceTexture's frames") { frames.get() >= 3 }
+      waitFor("the SurfaceTexture's frames") { frames.size >= 3 }
+      val times = frames.take(3)
+      waitFor("results with the frames' times: $times, not $sensor") { sensor.containsAll(times) }
     } finally {
       session?.close()
       device.close()

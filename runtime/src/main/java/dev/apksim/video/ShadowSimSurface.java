@@ -183,22 +183,25 @@ public class ShadowSimSurface extends ShadowNativeSurface {
 
   /** What a Surface's Canvas draws into: kept between frames, so a dirty rectangle's outside is the last one's. */
   private static final class Software {
-    final long surface;  // not its consumer: SOFTWARE would keep a reader the app has dropped
     final int[] size;
     Bitmap bitmap;
 
-    Software(long surface, int[] size) {
-      this.surface = surface;
+    Software(int[] size) {
       this.size = size;
     }
   }
 
-  /** By the Surface's handle, until it is released. */
+  /** By the Surface's handle (not its consumer, or a reader the app has dropped would stay), until it is released. */
   private static final java.util.concurrent.ConcurrentHashMap<Long, Software> SOFTWARE =
       new java.util.concurrent.ConcurrentHashMap<>();
-  /** The locked ones, by the handle Surface.lockCanvas got for the time it is locked (and releases itself). */
+  /** The locked ones, by the Surface's handle, until they are posted or the Surface is released. */
   private static final java.util.concurrent.ConcurrentHashMap<Long, Software> LOCKED =
       new java.util.concurrent.ConcurrentHashMap<>();
+  /**
+   * The handles whose next nativeRelease is unlockCanvasAndPost's: it lets go of the reference that nativeLockCanvas takes on
+   * a device, and there is none here.
+   */
+  private static final java.util.Set<Long> POSTED = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
   private static SurfaceTarget targetOf(long handle) {
     if (ours(handle)) {
@@ -245,9 +248,10 @@ public class ShadowSimSurface extends ShadowNativeSurface {
 
   @Implementation
   protected static void nativeRelease(long handle) {
-    if (handle == 0) return;
+    if (handle == 0 || POSTED.remove(handle)) return;
     Software drawn = SOFTWARE.remove(handle);
-    if (drawn != null && !LOCKED.containsValue(drawn)) drawn.bitmap.recycle();
+    // One that is locked is still drawn into, though no longer posted: the collector takes it.
+    if (LOCKED.remove(handle) == null && drawn != null) drawn.bitmap.recycle();
     if (ours(handle)) {
       TEXTURES.remove(handle);
       return;
@@ -274,7 +278,7 @@ public class ShadowSimSurface extends ShadowNativeSurface {
     int[] size = target.size();
     Software s = SOFTWARE.get(handle);
     if (s == null || s.size[0] != size[0] || s.size[1] != size[1]) {
-      Software made = new Software(handle, size);
+      Software made = new Software(size);
       made.bitmap = Bitmap.createBitmap(size[0], size[1], Bitmap.Config.ARGB_8888);
       made.bitmap.setDensity(Bitmap.DENSITY_NONE);
       if (s != null) s.bitmap.recycle();
@@ -285,19 +289,19 @@ public class ShadowSimSurface extends ShadowNativeSurface {
     if (dirty == null) s.bitmap.eraseColor(0);
     canvas.setBitmap(s.bitmap);
     if (dirty != null) canvas.clipRect(dirty);
-    long lock = -NEXT.incrementAndGet();
-    LOCKED.put(lock, s);
-    return lock;
+    LOCKED.put(handle, s);
+    return handle;  // as on a device: with any other, unlockCanvasAndPost logs a warning for each frame
   }
 
   @Implementation
   protected static void nativeUnlockCanvasAndPost(long handle, Canvas canvas) {
+    POSTED.add(handle);
     Software s = LOCKED.remove(handle);
     if (s == null) return;
     canvas.setBitmap(null);
-    SurfaceTarget target = targetOf(s.surface);
+    SurfaceTarget target = targetOf(handle);
     if (target == null) {
-      // The Surface was released, or its consumer is gone.
+      // Its consumer is gone.
     } else if (target.reader() != null) {
       dev.apksim.camera.ShadowSimImageReader.offerCanvas(target.reader(), s.bitmap, System.nanoTime());
     } else if (target.keeps()) {
@@ -308,7 +312,6 @@ public class ShadowSimSurface extends ShadowNativeSurface {
     } else {
       target.post(s.bitmap, System.nanoTime());
     }
-    if (SOFTWARE.get(s.surface) != s) s.bitmap.recycle();
   }
 
   @Implementation

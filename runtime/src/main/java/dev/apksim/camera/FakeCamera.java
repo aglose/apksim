@@ -645,7 +645,7 @@ public final class FakeCamera {
     }
     Bitmap picture = pool[i];
     w.scene.draw(new Canvas(picture), pw, ph, turn, front(cameraId), n, wall);
-    VideoSurfaces.publish(texture, picture);
+    VideoSurfaces.publish(texture, picture, timestamp);
     previews.incrementAndGet();
   }
 

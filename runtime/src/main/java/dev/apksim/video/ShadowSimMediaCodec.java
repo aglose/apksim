@@ -292,7 +292,7 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
       SurfaceTexture t = VideoSurfaces.textureOf(s);
       int[] view = VideoSurfaces.viewSize(t);
       b.append(" [").append(d.kind == VideoToolbox.CODEC_VP9 ? "vp9" : d.kind == VideoToolbox.CODEC_HEVC ? "hevc" : "avc").append(d.blank ? " blank" : "").append(" -> ")
-          .append(s == null ? "no surface" : t == null ? "untracked " + ReflectionHelpers.getField(s, "mName")
+          .append(s == null || !s.isValid() ? "no surface" : t == null ? "untracked " + ReflectionHelpers.getField(s, "mName")
               : view == null ? "view not laid out" : view[0] + "x" + view[1]).append(']');
     }
     return b.toString();
