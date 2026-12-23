@@ -54,6 +54,8 @@ same names, with each phone's punch-hole camera reported to the app as its displ
 **Watches** (`watch`, `watch-small`, `watch-large`):
 
 - **What the app sees:** `isScreenRound`, watch UI mode and `android.hardware.type.watch`.
+    `WearableButtons` (Wear Input) reports two buttons on every watch: `STEM_PRIMARY`, the crown, at three o'clock, and
+    `STEM_1` at four.
 - **Input:** the wheel is the crown (rotary input; `rotary N`), and `key STEM_1`, `STEM_2` and `STEM_PRIMARY` are
     the buttons. Positive `rotary N` scrolls down, negative scrolls up. Apps can query the crown through
     `InputDevice` and read its `AXIS_SCROLL` range. Use `rotary 1 4 30` for four turns at least 30 ms apart

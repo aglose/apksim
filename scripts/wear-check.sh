@@ -1,6 +1,7 @@
 #!/bin/bash
 # Run a Wear Compose activity against the local runtime or a Linux image. No companion or plugins.
-# wear-check.sh APK OUTPUT [IMAGE]   WEAR_MODERN=1 selects the wear-sdk activity.
+# wear-check.sh APK OUTPUT [IMAGE]   WEAR_MODERN=1 selects the wear-sdk activity,
+#   WEAR_BUTTONS=1 the hardware buttons (checked on their own).
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 out="$(mkdir -p "$2" && cd "$2" && pwd)"
@@ -8,6 +9,7 @@ port="${WEAR_PORT:-7549}"
 cp "$1" "$out/wear.apk"
 args=(--headless --device watch --control "$port")
 if [[ "${WEAR_MODERN:-0}" == 1 ]]; then args+=(--activity .ModernActivity); fi
+if [[ "${WEAR_BUTTONS:-0}" == 1 ]]; then args+=(--activity .ButtonsActivity); fi
 drive() { APKSIM_DRIVE_TRIES=900 python3 "$root/scripts/drive.py" "$port" "$@"; }
 wait_ping() {
   local max="${1:-480}"
@@ -44,6 +46,42 @@ capture() {
   grep -q '^shot .* -> ok' "$out/$name.log"
   test -s "$out/$name.png"
 }
+if [[ "${WEAR_BUTTONS:-0}" == 1 ]]; then
+  # says NAME LINE...: each line is a whole text on the screen NAME captured.
+  says() {
+    local name=$1 line
+    shift
+    for line in "$@"; do
+      grep '^nodes ' "$out/$name.log" | grep -Fq "text=\"$line\"" || { echo "$name: no \"$line\"" >&2; exit 1; }
+    done
+  }
+  # What androidx.wear.input.WearableButtons says of the watch, then a press of each button it names.
+  upright=('rotation 0' 'STEM_PRIMARY east, Center right' 'STEM_1 east-south-east, Bottom right' 'STEM_2 absent')
+  capture buttons 'pressed none'
+  says buttons 'count 2' 'older label Bottom right' "${upright[@]}"
+  for key in STEM_PRIMARY STEM_1; do
+    drive "key $key"
+    capture "$key" "pressed $key"
+  done
+  # The crown, read as an app built with com.google.android.support:wearable reads it.
+  drive 'rotary 2'
+  capture rotary 'turned -2.0'
+  says rotary 'turned -2.0, factor true'
+  # Another square size is not a turn, and a turn is kept through one.
+  drive 'size 240x240'
+  capture resized 'rotation 0'
+  says resized "${upright[@]}"
+  drive 'rotate right' 'size 227x227'
+  capture rotated 'rotation 90'
+  says rotated 'STEM_PRIMARY zone 4, Top'
+  # A phone has none, and the older library, which takes no null for them, does not crash.
+  drive 'device phone'
+  capture phone 'STEM_PRIMARY absent'
+  says phone 'STEM_1 absent' 'older label null'
+  drive quit >/dev/null
+  echo "The watch's two buttons are described and pressed, and the crown read through the older library"
+  exit
+fi
 capture start 'Round row 0'
 drive 'rotary 3'
 capture scrolled 'Round row 4'

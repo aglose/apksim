@@ -198,6 +198,13 @@ See docs/conformance.md "Visual and motion checks".
 ## Wear Compose
 
 `testapks/wearapp` builds separately so the phone test app has no Wear dependencies.
-`MainActivity` uses the shared library, `ModernActivity` uses `rememberAmbientModeManager`.
+`MainActivity` uses the shared library, `ModernActivity` uses `rememberAmbientModeManager`, `ButtonsActivity` the Wear
+Input library. That one asks the shared library's stand-in (`WearableSharedLib`, version 1; `WearableInputDevice`) for
+the buttons: the crown (STEM_PRIMARY, three o'clock) and one more (STEM_1, four o'clock), on every watch. At version 0
+it said nothing was known of them (count -1). A device without `FEATURE_WATCH` has none. No watch was measured,
+and the buttons cannot be configured. Version 1 also promises `RotaryEncoderHelper`, which the older
+com.google.android.support:wearable reads the crown through (below 1 it reports no rotary input at all); 2 would promise
+`WearableDisplayHelper`, which is missing. A square display starts as ROTATION_0 in an app, in a test run and after `size`
+(`DeviceControls.naturalRotation`): Robolectric calls it turned, and the library then moves the buttons a quarter turn.
 Both keep the same list state through ambient. See the fixture README for commands.
 `MeasureActivity` shows what Health Services' client is told (health-services.md).

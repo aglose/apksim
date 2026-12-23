@@ -6,6 +6,7 @@ import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.view.Display
+import android.view.Surface
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
@@ -38,6 +39,14 @@ class DisplayDetailsTest {
   @After
   fun asBefore() {
     if (onApksim) shell("apksim bars status off nav off")
+  }
+
+  /** A watch's display is not turned. CI runs this one with `--device watch`; on any other it is skipped. */
+  @Test
+  fun aSquareDisplayStartsUpright() {
+    val mode = display.mode
+    assumeTrue("run with --device watch", mode.physicalWidth == mode.physicalHeight)
+    assertEquals(Surface.ROTATION_0, display.rotation)
   }
 
   /** The bars WindowMetrics has are the window's own: none, both, buttons, and hidden by the app. */

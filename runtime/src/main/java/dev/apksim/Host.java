@@ -214,12 +214,7 @@ public class Host {
     if (w != display.widthPx() || h != display.heightPx()) SimWindow.resize(w, h, false);
     hw = new HwRenderer(app, w, h);
     controls = new DeviceControls(app, stack, w, h, this::resizeDisplay);
-    // A folding device starts in its natural orientation, as a `device` switch to it leaves the display: Robolectric
-    // counts a display wider than tall (the Galaxy Z TriFold's inner one) as ROTATION_90, which turned its skin's cutout
-    // half a turn (SkinShape reads the framework's rotation).
-    if (Fold.spec(Device.current()) != null) {
-      org.robolectric.Shadows.shadowOf(app.getSystemService(android.view.WindowManager.class).getDefaultDisplay()).setRotation(0);
-    }
+    DeviceControls.naturalRotation(app, 0);
     recorder = new FlightRecorder(app, stack, controls);
     controls.showTitle();
     Timing.detail("controls");

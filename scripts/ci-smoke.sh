@@ -1045,6 +1045,7 @@ if part wear; then
 wear="$ROOT/testapks/wearapp/build/outputs/apk/debug/wearapp-debug.apk"
 if [[ -f "$wear" || "${SMOKE_WEAR:-}" == required ]]; then  # CI: a lost artifact path must not pass as "skipped"
   "$ROOT/scripts/wear-check.sh" "$wear" "$OUT/wear" "$IMAGE"
+  WEAR_BUTTONS=1 "$ROOT/scripts/wear-check.sh" "$wear" "$OUT/wear-buttons" "$IMAGE"
   if [[ -f "$ROOT/runtime/src/main/java/com/google/wear/services/ambient/AmbientManager.java" ]]; then
     WEAR_MODERN=1 "$ROOT/scripts/wear-check.sh" "$wear" "$OUT/wear-modern" "$IMAGE"
   fi

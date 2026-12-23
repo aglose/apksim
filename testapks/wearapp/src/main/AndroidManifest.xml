@@ -6,6 +6,7 @@
         <uses-library android:name="wear-sdk" android:required="false" />
         <activity android:name=".ModernActivity" android:exported="true" />
         <activity android:name=".MeasureActivity" android:exported="true" android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+        <activity android:name=".ButtonsActivity" android:exported="true" />
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

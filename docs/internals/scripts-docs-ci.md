@@ -851,3 +851,6 @@ part `wear`, beside `minified` in `linux-minified` and in the `linux-arm64` `app
 uploads it as `wearapp`: in `build` and the `app` leg, every other leg would wait for it. It is a Gradle project of its
 own, so its heap is set in its own `gradle.properties`: with Gradle's default of 512 MB, `:mergeExtDexDebug` ran out of
 memory (main's run of #1195, and 3 of 3 clean builds on a 4-core Linux machine). At 2 GB the most in use was 768 MB.
+`WEAR_BUTTONS=1` runs `ButtonsActivity` instead: what androidx.wear.input.WearableButtons says of the watch's hardware
+buttons (count, zone, label, one that is absent), `key STEM_PRIMARY` and `key STEM_1` reaching the activity, `rotary`
+through com.google.android.support:wearable's `RotaryEncoder`, the buttons after `size` and `rotate`, and none on a phone.

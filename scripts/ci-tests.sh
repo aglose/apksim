@@ -247,6 +247,10 @@ for f, want in zip(sys.argv[1:], (2, 1, 2, 2)):
     assert len(ran) == want, f"{f}: {len(ran)} tests ran, expected {want}"
 print("fold tests ran open and closed")
 EOF
+  # A watch's square display
+  python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
+    --xml tests/junit-square.xml -e class dev.apksim.composeapp.DisplayDetailsTest#aSquareDisplayStartsUpright -- --device watch
+  python3 scripts/ci-no-skips.py tests/junit-square.xml 1
   # Animation scale
   python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
     --xml tests/junit-animscale.xml -e class dev.apksim.composeapp.AnimScaleOptionTest -e animScale 0 -- --anim-scale 0

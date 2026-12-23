@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Named by a style of com.google.android.support:wearable, from support libraries this app does without. -->
+<resources>
+    <attr name="layout_marginTopPercent" format="fraction" />
+    <attr name="layout_marginBottomPercent" format="fraction" />
+    <attr name="layout_marginStartPercent" format="fraction" />
+    <attr name="layout_marginEndPercent" format="fraction" />
+</resources>
