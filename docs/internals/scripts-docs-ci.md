@@ -669,7 +669,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   completes, if its commit is still `main`'s or an open pull request's head, `run_attempt < 3`, and every non-success/non-skipped
   non-gate job was cancelled with `"not acquired by Runner of type hosted"`, reruns the failed jobs (`gh run rerun --failed`);
   never reruns real test/build failures. GitHub gives up on a job after about 25 minutes without a Mac, and a pull
-  request's `release-checks` was then red until somebody looked. The file on `main` is what runs, for pull requests too.
+  request's `release-checks` was then red until somebody looked. It does the same for a release's two runs of release.yml: the
+  tag's push (`notarize`; v0.103.0 waited unsigned until it was rerun by hand), while the tag is still on that commit, and the
+  publishing (`tap`, `image-latest`), while that release is the latest. The file on `main` is what runs, for pull requests too.
   For a reviewed same-repository PR, an operator can reserve a disposable Mac for either `startup-gate` or
   `mac-native` by head SHA and attempt (`MAC_STARTUP_GATE_<sha>_<run>_<attempt>` or
   `MAC_NATIVE_<sha>_<run>_<attempt>`, docs/startup-gate.md). This takes precedence over the usual runner.
