@@ -75,8 +75,11 @@ kept off the network by WebKit itself, always, and if a part of that cannot be p
   connection before the rules stopped the load. The app's own loads are told from them by the `WKNavigation` each was given
   (`isAppLoad`), as an app may load twice in a row or while the page is leaving. One flag for "the next is the app's"
   refused the second load and let the page's own through.
-  A load right after another is held until the first has started (`load:`; the last one held counts), because WebKit drops
-  a load it is still deciding on with a backtrace in the log. The app hears of the last one only (`superseded:`).
+  A load right after another is held until the first has committed or failed (`load:`; the last one held counts). Sooner,
+  WebKit drops one of them: a load it is still deciding on, with a backtrace in the log, or, once the first has started
+  and waits for a process of its own (another origin than the page before), the second without a word. Held only until
+  the first had started, a page never came in about one run of three of `aLoadRightAfterAnotherTakesItsPlace`. The app
+  hears of the last one only (`superseded:`).
 - The data store has a proxy nothing listens on (macOS 14 on; earlier there are no pages). It is a second line only: WebKit
   does not use a proxy for this machine's own addresses.
 

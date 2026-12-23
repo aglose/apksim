@@ -264,8 +264,8 @@ static NSString *const PAGE_FACTS = @"(function(){var d=document.documentElement
   BOOL javaScript, destroyed;
   NSMapTable<WKNavigation *, NSString *> *appLoads;  // the app's own loads WebKit still has (weak), and their addresses
   __weak WKNavigation *newest;  // the last of them
-  BOOL starting;                // it has not started yet
-  dispatch_block_t held;        // the load that takes its place once it has
+  BOOL starting;                // it has neither committed nor failed yet
+  dispatch_block_t held;        // the load that takes its place once it has done either
   int openWidth;    // pixels to lay the page out for where the view's width is the page's own; 0: the view's
   BOOL openHeight;  // the view's height is the page's own
   BOOL shown, snapshotting, frameOut, timerArmed, forceFrame;
@@ -453,7 +453,9 @@ static NSString *const PAGE_FACTS = @"(function(){var d=document.documentElement
 }
 
 // Loads come one at a time: asked for a second while it decides on the first, WebKit drops the first with a backtrace on
-// stderr that `refusing` cannot catch. So the second is held until the first has started, and the last one held counts.
+// stderr that `refusing` cannot catch. Asked for it once the first has started but not committed, with a new process on
+// its way for the first's origin, WebKit commits the first and drops the second without a word. So the second is held
+// until the first has committed or failed, and the last one held counts.
 - (void)load:(dispatch_block_t)go {
   if (!starting) {
     go();
@@ -461,12 +463,24 @@ static NSString *const PAGE_FACTS = @"(function(){var d=document.documentElement
   }
   BOOL first = !held;
   held = go;
+  if (first) [self release:20];
+}
+
+// Should WebKit never say so: once it has no load any more, or after `seconds` at most. Sooner would lose the load on a
+// Mac too busy to start a process.
+- (void)release:(int)seconds {
   long long view = ident;
-  if (first) onMainAfter(2, ^{ [views[@(view)] started]; });  // should WebKit never say so
+  WKNavigation *of = newest;
+  onMainAfter(2, ^{
+    SimWebView *v = views[@(view)];
+    if (!v || !v->held || v->newest != of) return;
+    if (seconds > 2 && v->web.loading) [v release:seconds - 2];
+    else [v settled];
+  });
 }
 
 // Not from within WebKit's own call: a load begun there may never be heard of again.
-- (void)started {
+- (void)settled {
   if (!held) starting = NO;
   if (!starting) return;
   long long view = ident;
@@ -486,14 +500,14 @@ static NSString *const PAGE_FACTS = @"(function(){var d=document.documentElement
 }
 
 - (void)webView:(WKWebView *)w didStartProvisionalNavigation:(WKNavigation *)navigation {
-  BOOL old = [self superseded:navigation];
-  if (navigation == newest) [self started];
-  if (!old) emit(EV_STARTED, ident, 0, 0, 0, @[urlString(w.URL)]);
+  if (![self superseded:navigation]) emit(EV_STARTED, ident, 0, 0, 0, @[urlString(w.URL)]);
 }
 
 - (void)webView:(WKWebView *)w didCommitNavigation:(WKNavigation *)navigation {
   if (openWidth > 0 || openHeight) [self applyLayout];
-  if (![self superseded:navigation]) emit(EV_COMMITTED, ident, 0, 0, 0, @[urlString(w.URL)]);
+  BOOL old = [self superseded:navigation];
+  if (navigation && navigation == newest) [self settled];
+  if (!old) emit(EV_COMMITTED, ident, 0, 0, 0, @[urlString(w.URL)]);
 }
 
 - (void)webView:(WKWebView *)w didFinishNavigation:(WKNavigation *)navigation {
@@ -517,7 +531,7 @@ static NSString *const PAGE_FACTS = @"(function(){var d=document.documentElement
 
 - (void)webView:(WKWebView *)w didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
   BOOL old = [self superseded:navigation];
-  if (navigation && navigation == newest) [self started];
+  if (navigation && navigation == newest) [self settled];
   if (!old) [self failed:error];
 }
 - (void)webView:(WKWebView *)w didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
