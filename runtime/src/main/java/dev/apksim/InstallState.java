@@ -32,6 +32,7 @@ final class InstallState {
     if (TestActivities.testRun() || dev.apksim.net.Net.offline() || Radios.custom()) hostNetworks(app);
     else HostNetworks.arm(app);
     standInBrowser(app);  // before the providers: AndroidX Startup initializers may look for a browser
+    standInPicker(app);
     standInWebView(app);  // and for the WebView's version (crash reporters, device info)
     MediaStoreProvider.install(app);  // a system provider: there before the app's own start
     installProviders(app);
@@ -164,6 +165,81 @@ final class InstallState {
     } catch (Exception | Error e) {
       System.err.println("[apksim] stand-in browser: " + e);
     }
+  }
+
+  /** The system's documents app: the stand-in's package, as Google's images name it. */
+  private static final String DOCUMENTS = "com.google.android.documentsui";
+
+  /**
+   * The system's documents app: what resolves a request for a file, and here for a photo too (a device's gallery). Apps
+   * and libraries ask before they start one (Flutter's file_picker: "Can't find a valid activity to handle the
+   * request", and nothing is picked). A start for a result is answered as before, by ActivityResults (the Mac's file
+   * panel, `pick`). It says nothing of what ActivityResults cannot answer: ACTION_CREATE_DOCUMENT and
+   * ACTION_OPEN_DOCUMENT_TREE.
+   *
+   * <p>It stands behind every other activity (priority -1), as the app's own picker or another app's is what opens for a
+   * request it has a filter for; Host asks for the apps this one cannot see first ({@link #isPicker}). On a device
+   * the documents app comes first (priority 100) and offers those as places to pick from, which the Mac's panel cannot.
+   */
+  private static void standInPicker(Application app) {
+    try {
+      android.content.pm.PackageManager pm = app.getPackageManager();
+      try {
+        pm.getPackageInfo(DOCUMENTS, 0);
+        return;
+      } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+        // not there yet
+      }
+      android.content.pm.PackageInfo pi = new android.content.pm.PackageInfo();
+      pi.packageName = DOCUMENTS;
+      pi.versionName = "17";
+      pi.signatures = new android.content.pm.Signature[0];
+      pi.applicationInfo = new android.content.pm.ApplicationInfo();
+      pi.applicationInfo.packageName = DOCUMENTS;
+      pi.applicationInfo.nonLocalizedLabel = "Files";
+      pi.applicationInfo.enabled = true;
+      pi.applicationInfo.flags = android.content.pm.ApplicationInfo.FLAG_SYSTEM | android.content.pm.ApplicationInfo.FLAG_INSTALLED;
+      org.robolectric.shadows.ShadowPackageManager spm = org.robolectric.Shadows.shadowOf(pm);
+      spm.addPackage(pi);
+      android.content.ComponentName cn = new android.content.ComponentName(DOCUMENTS, "com.android.documentsui.picker.PickActivity");
+      spm.addActivityIfNotPresent(cn).exported = true;  // (an activity the package came with could take no filters)
+      android.content.IntentFilter files = new android.content.IntentFilter(android.content.Intent.ACTION_OPEN_DOCUMENT);
+      files.addAction(android.content.Intent.ACTION_GET_CONTENT);
+      files.addCategory(android.content.Intent.CATEGORY_DEFAULT);
+      files.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+      files.addDataType("*/*");
+      files.setPriority(-1);
+      spm.addIntentFilterForActivity(cn, files);
+      android.content.IntentFilter media = new android.content.IntentFilter(android.content.Intent.ACTION_PICK);
+      media.addAction(android.provider.MediaStore.ACTION_PICK_IMAGES);
+      media.addCategory(android.content.Intent.CATEGORY_DEFAULT);
+      media.addDataType("image/*");
+      media.addDataType("video/*");
+      media.addDataType(android.provider.MediaStore.Images.Media.CONTENT_TYPE);
+      media.addDataType(android.provider.MediaStore.Video.Media.CONTENT_TYPE);
+      media.setPriority(-1);
+      spm.addIntentFilterForActivity(cn, media);
+      // A pick from the images with no type: a device asks the provider for it, Robolectric's PackageManager does not.
+      android.content.IntentFilter collection = new android.content.IntentFilter(android.content.Intent.ACTION_PICK);
+      collection.addCategory(android.content.Intent.CATEGORY_DEFAULT);
+      collection.addDataScheme("content");
+      collection.addDataAuthority(android.provider.MediaStore.AUTHORITY, null);
+      collection.addDataPath("/.*/images/media", android.os.PatternMatcher.PATTERN_SIMPLE_GLOB);
+      collection.addDataPath("/.*/video/media", android.os.PatternMatcher.PATTERN_SIMPLE_GLOB);
+      collection.setPriority(-1);
+      spm.addIntentFilterForActivity(cn, collection);
+      android.content.IntentFilter photos = new android.content.IntentFilter(android.provider.MediaStore.ACTION_PICK_IMAGES);
+      photos.addCategory(android.content.Intent.CATEGORY_DEFAULT);
+      photos.setPriority(-1);
+      spm.addIntentFilterForActivity(cn, photos);
+    } catch (Exception | Error e) {
+      System.err.println("[apksim] stand-in documents app: " + e);
+    }
+  }
+
+  /** Whether an activity is the stand-in documents app's: nothing that opens, only a yes to who asks. */
+  static boolean isPicker(android.content.ComponentName c) {
+    return DOCUMENTS.equals(c.getPackageName());
   }
 
   /** The stand-in WebView provider's package. */

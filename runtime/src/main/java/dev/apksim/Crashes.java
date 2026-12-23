@@ -147,7 +147,8 @@ final class Crashes {
       // Swept at the next launch.
     }
     try {
-      Exits.log(10, "the app crashed (FATAL EXCEPTION above)");
+      String refusal = lastCrash == null ? null : ElfLoader.refusal(lastCrash);
+      Exits.log(10, "the app crashed (FATAL EXCEPTION above)" + (refusal == null ? "" : "; earlier, " + refusal));
       String hint = EngineHint.of(lastCrash);
       if (hint != null) say(hint);
     } catch (Throwable ignored) {

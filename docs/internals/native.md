@@ -224,6 +224,17 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `epoll_pwait` (the JVM's), EPOLLHUP for an fd registered without EPOLLIN. `loaderfixture.c` `pipe2`,
   `eventfd`, `epoll`, `closebadfd` / `NativeLoaderTest.pipe2TakesLinuxFlags`, `eventfdCountsLikeLinux`, `epollLevelEdgeAndOneShot`,
   `closeOfANegativeDescriptorWritesNothing`; `libcfixture.c` `asyncRuntime` / `anAsyncRuntimesPollerAndWakersAreBuilt`.
+- `bionic_inotify.c` (Mac only; Linux has glibc's): `inotify_init`/`init1`/`add_watch`/`rm_watch`, which Dart's `Directory.watch` and other file watchers use. The
+  fd is one end of a socket pair, as an eventfd's, so poll, epoll, ALooper and FIONREAD see it; the events are Linux's bytes in it, whole ones per `read` (EINVAL for a
+  buffer too small). One thread (`apksim-inotify`, started by the first watch) has a kqueue with a knote on each watched folder and each file in it, looks at a folder again when it changed and
+  says what came, went and moved (a pair with one cookie, also between two watched folders of an instance; what had the new name is told first, so a log's rotation comes in its order: `gone`), IN_ISDIR, IN_ONESHOT, IN_MASK_ADD, IN_ONLYDIR, and IN_IGNORED at a watch's end. kqueue does not tell of a close: a file that was written to is looked for among this process's
+  descriptors until none has it open for writing, and that is IN_CLOSE_WRITE. Four things under load made a file's story wrong now and then, each traced: a file is born a moment before
+  its folder lists it, so one that a look just missed seemed older than that look, hence moved in (now the time it was added to the folder, ATTR_CMN_ADDEDTIME, must differ from its birth's);
+  NOTE_ATTRIB also comes for a mapped read's access time and for the `com.apple.provenance` macOS gives a new file (IN_ATTRIB needs a new ctime that is not that attribute's); a file is there before
+  the `open()` that makes it has a descriptor (an empty new one is asked about 20 ms later); and a write or close can be seen before its knote's event (IN_MODIFY is then said first, once). A file cut shorter has only a changed attribute for kqueue: its size says it was modified. A file whose name does not lead
+  to it is looked for by its descriptor (F_GETPATH), not only in the names just read, which a rename meanwhile can leave out. IN_Q_OVERFLOW comes as soon as an event is lost, in the room kept for it, since there may be no later event. *Not done*: IN_OPEN, IN_ACCESS and IN_CLOSE_NOWRITE never come; changes in quick succession can be
+  told as one (a file made and deleted between two looks is not told at all; two files that swap names are told as two moves); a `truncate` by path is followed by an IN_CLOSE_WRITE, which Linux does not send; writes to a file by another
+  process are closed at once as far as IN_CLOSE_WRITE goes; at most 4,096 watched files and folders in the process have a descriptor (`MAX_FILES`), and past that a file is followed by name only: its writes, closes and changed attributes are not told; so is a symlink or a pipe always, and one moved to another watched folder is an IN_DELETE there and an IN_MOVED_TO here, not a pair; a `dup` of the fd is a plain socket. `inotifyfixture.c` / `InotifyTest`; an earlier version of the same source as a program (`-DMAIN`) passed on a Linux 6.8 kernel, 3 of 3 runs.
 - Also for Flutter (Mac only): `__system_property_find` answers NULL for every name, as `__system_property_get`
   answers "" (no property has a value; Linux's shim did so already), and `__system_property_read_callback`/`_read` take
   the NULL (before, the stub's -1 came back as a pointer); `sched_setaffinity` succeeds and changes nothing,
@@ -231,7 +242,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   SCHED_OTHER (Linux's 0) at 0; `__openat_2`, `lseek64`, `malloc_usable_size` (`malloc_size`), and `__gnu_strerror_r`
   (Mac and Linux, issue 801: translates Android errno with `a2d_errno` on macOS, unlike host `strerror` fallthrough,
   and falls back to `Unknown error N`).
-  `loaderfixture.c` `properties`, `priority`, `libcNames`. `__poll_chk` (`_FORTIFY_SOURCE`'s `poll`), and `getenv` (Mac and Linux) has
+  `loaderfixture.c` `properties`, `priority`, `libcNames`. What `_FORTIFY_SOURCE` makes of ordinary calls, each with the buffer's size last and an abort past it: `__poll_chk`,
+  `__ppoll_chk`, `__pread64_chk`, `__pwrite64_chk`, `__readlinkat_chk`, `__recvfrom_chk`, `__sendto_chk`, `__mempcpy_chk`, `__memrchr_chk`, `__getcwd_chk`, `__umask_chk` (`__stpncpy_chk2` is still missing); and `ppoll`, whose
+  wait is rounded up to a whole millisecond and whose signal mask is ignored (Linux: only those glibc lacks). `fortifyfixture.c` / `NativeLoaderTest.fortifiedCallsAreThere`. And `getenv` (Mac and Linux) has
   ANDROID_ROOT, ANDROID_DATA and ANDROID_STORAGE, which init gives every app: Skia opens `$ANDROID_ROOT/fonts/...` with no fallback.
   The fonts themselves and `/proc/self/exe`, which the Dart VM reads as it starts, are storage-and-device.md's.
   `libcfixture.c` `deviceFiles` / `NativeLoaderTest.aDevicesEnvironmentAndSystemFilesAreThere`.
@@ -318,13 +331,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   - *Without a GLES library* `elf_load` refuses `libflutter.so`, if it has a DT_NEEDED on `libEGL.so`, before its constructors run (issue
     845), as Impeller goes on with a NULL config after EGL failed (SIGSEGV). One line says what is missing (`nativegl_problem`: no library found and how to get one, `--gles off`, or why
     dyld would not load it) and is the UnsatisfiedLinkError's text too: Flutter's ReLinker catches that and blames the ABI ("Could not find
-    'libflutter.so'. Looked for: [armeabi-v7a]"), an uncaught exception, exit 10. Checked with LocalSend for the three. On Linux it is always refused.
+    'libflutter.so'. Looked for: [armeabi-v7a]"), an uncaught exception, exit 10. The exit line, the log's last, says the real reason again (`ElfLoader.refusal`, for any library an uncaught exception names that did not load earlier). Checked with LocalSend for the three. On Linux it is always refused.
   - *Not done*: typed text does not arrive (TU Expense's search field takes the focus and shows its caret; the control command `type` answers ok and
     the field stays empty; not traced). The first frame takes 3.2-5.7 s in a cold JVM, the activity being up after 1.0-1.4 (one `sample` of LocalSend: 1.6 of the
     raster thread's 2.5 s are in `glLinkProgram`, waiting for Metal's compiler; the same without the sandbox). Impeller's external-texture pipeline does not link (ANGLE's Metal has no
     `GL_OES_EGL_image_external_essl3`): a line in the log, and video or camera textures are not drawn. A descriptor that is ready on the main ALooper (the engine's tasks are a timerfd there) is a message to the main Looper, which waits for
-    Host's next vsync line while something animates, and a frame takes several: animations miss frames. `nodes` and `tap-text` see nothing of a Flutter screen (its semantics are off). Missing imports: `inotify_init1`, `inotify_add_watch`, `inotify_rm_watch` (Dart's
-    `FileSystemEntity.watch`), and `libvulkan.so`'s `vk*` in TU Expense's llama.cpp libraries. Debug builds (Dart's JIT) were not tried.
+    Host's next vsync line while something animates, and a frame takes several: animations miss frames. `nodes` and `tap-text` see nothing of a Flutter screen (its semantics are off). Missing imports: `libvulkan.so`'s `vk*` in TU Expense's llama.cpp libraries. Debug builds (Dart's JIT) were not tried.
 - `elfloader.c` logs, once per library as it loads, the imports nothing implements (neither another loaded library,
   the shim nor a `host-same` row of the census): `[apksim] lib/arm64-v8a/NAME.so: N imports have no implementation: a, b, c` (names
   counted once each, the list cut at ~400 characters with `(list cut)`, weak imports left out), and after it those the
@@ -529,21 +541,24 @@ native code (issues 899 and 1010), which makes its context and draws into a view
 - *Nothing until it is used*: the folder is looked for when a library that imports GL or EGL is loaded, and ANGLE is loaded (13 ms) at the first EGL
   call, or with `libflutter.so`. For an app with other native libraries it costs 0.07-0.14 ms once (looking up `NativeWindows`), for one without any nothing. The test app maps no ANGLE.
 - *Windows*: an `ANativeWindow` is a counted handle on a Java `Surface`, with the size of its view, its fixed size or `setBuffersGeometry`'s, and the format of the SurfaceView's holder (RGB_565 unless it was given one) until `setBuffersGeometry` or an EGL surface on it (its config's) sets another.
+  One Surface is one window while a reference is held (`NativeWindows.open`, `Window.id`): the same pointer, and a size or format set through one reference is the other's, until the last EGL surface on it has ended (AOSP's `Surface::disconnect`; a device has one EGL surface on a window at most,
+  here a second may be made while the first one's frame is still being shown). One thread at a time has its software buffer, from `ANativeWindow_lock` to the end of `unlockAndPost`.
   `ANativeWindow_lock` gives memory of ours (RGBA, RGBX, 565) and `unlockAndPost` a picture to the view (`VideoSurfaces`, as a decoded video frame), so `shot`, recordings
   and streams have it. No GLES library is needed for these. The picture is one that nobody reads (rendering.md "Window surfaces").
 - *Opaque means opaque*: an RGBX buffer, and any frame for an opaque SurfaceView or TextureView (the default for both), is handed over with its alpha
   set to 255 (`covers`), as players leave X at 0 and a game may clear to alpha 0. `Bitmap.setHasAlpha(false)` alone did not do: the pixels were copied
   with the alpha they had. It is done in the loop that turns the frame over, which takes no longer for it (0.24 ms for 822x1782).
 - *A window surface is a pbuffer* of the window's size. `eglSwapBuffers` reads it back (`glReadPixels`, the context's state left as it was), turns it over, posts it,
-  waits for the display's next frame (`--max-fps`; not in a test run or at swap interval 0) and takes the window's new size, if it has one. Surfaces and windows are counted, as a surface can be destroyed while another thread swaps it.
+  waits for the display's next frame (`--max-fps`; not in a test run or at swap interval 0) and takes the window's new size, if it has one. Surfaces and windows are counted, as a surface can be destroyed while another thread swaps it. The last user destroys the pbuffer (unless the display ended first): a swap that
+  takes the window's new size after `eglDestroySurface` has put a new one there, which leaked, and destroyed the old one twice (EGL_BAD_SURFACE after a swap that succeeded).
 - *What differs from ANGLE's own answer*: one display (ANGLE's Metal one), whose users are counted as by Android's libEGL (`gles_initialize`, `gles_terminate` in jnigraphics.c, for Java's EGL14 too, on both hosts):
   only the last `eglTerminate` reaches the library, and it frees the contexts and window surfaces that are left (a thread that ends lets go of its context first, by a pthread key older than ANGLE's, `thread_ended`: ANGLE on a Mac hears nothing of it, and does not end a display with a context current;
   the destructors of an app's own keys come after, and their GL calls answer as with no context);
   `EGL_RECORDABLE_ANDROID` and `EGL_FRAMEBUFFER_TARGET_ANDROID` hold for every config; `EGL_NATIVE_VISUAL_ID` is the window format; a
   context's priority is ignored.
-- *No Java call under the GL lock*: a collection may wait for a Java thread that holds it.
+- *No Java call under the GL lock*, nor under nativegl.c's own (which is taken inside it): a collection may wait for a Java thread that holds or wants it.
 - *Checks*: `NativeEglTest` (`eglfixture.c`; in `native-loader-check.sh`, skipped with a line where there is no library): a pbuffer, a program, ten and eleven arguments,
-  window frames in a TextureView, an odd fixed size, alpha 0 in an opaque view, software buffers (RGBA and RGBX), a render thread, two users of the display, Java's window as native code ends it, a picture still being read, a pending exception of the app's. `scripts/native-gl-check.py` (by hand): the test app's
+  window frames in a TextureView, an odd fixed size, alpha 0 in an opaque view, software buffers (RGBA and RGBX), a render thread, two users of the display, Java's window as native code ends it, a picture still being read, a pending exception of the app's, one window for one Surface (its size and format, two EGL surfaces on it, four threads), 200 surfaces destroyed during a swap. `scripts/native-gl-check.py` (by hand): the test app's
   `apksim://nativegl` in a running instance, its pixels, 120 frames a second, a rotation, back and again. `native-stubs-check.py` has the stubs' side.
 - *Not done*: Linux (Mesa is there for Java only: the names stay missing imports). The frame is read back on the thread that swaps, and there is one lock for all contexts, so an engine's IO thread waits for its raster thread. Android's native fences, `AHardwareBuffer` and
   `eglCreateImageKHR` on one, `EGL_ANDROID_presentation_time` (accepted, not kept), window colour spaces. A pbuffer's EGL_WIDTH is 0 until something is drawn into it

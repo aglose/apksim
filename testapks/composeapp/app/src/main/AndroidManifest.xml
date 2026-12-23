@@ -191,6 +191,14 @@
                 <data android:scheme="apksim" android:host="crossapp" />
             </intent-filter>
         </activity>
+        <!-- A picker of this app's own (PickerDiscoveryTest, scripts/crossapp-check.py). -->
+        <activity android:name=".SamplePickerActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.PICK" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/vnd.apksim.sample" />
+            </intent-filter>
+        </activity>
         <!-- apksim://timer: SystemClock against the wall clock, and onUserInteraction per input path (scripts/timer-check.py). -->
         <activity android:name=".TimerActivity" android:exported="true">
             <intent-filter>

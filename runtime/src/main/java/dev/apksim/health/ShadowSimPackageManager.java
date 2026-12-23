@@ -111,6 +111,27 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
     return set.get(packageName);
   }
 
+  /**
+   * An app's icon, its own drawable or the system's default one, unless a test set one (setApplicationIcon).
+   * Robolectric answers only what was set: NameNotFoundException or null for every other package, the app's own too,
+   * so an app that shows its icon, or lists the installed ones, got none.
+   */
+  @Implementation
+  @Override
+  protected android.graphics.drawable.Drawable getApplicationIcon(android.content.pm.ApplicationInfo info)
+      throws PackageManager.NameNotFoundException {
+    java.util.Map<String, android.graphics.drawable.Drawable> set = org.robolectric.util.ReflectionHelpers.getStaticField(
+        org.robolectric.shadows.ShadowPackageManager.class, "applicationIcons");
+    android.graphics.drawable.Drawable icon = set.get(info.packageName);
+    return icon != null ? icon : info.loadIcon(RuntimeEnvironment.getApplication().getPackageManager());
+  }
+
+  @Implementation
+  @Override
+  protected android.graphics.drawable.Drawable getApplicationIcon(String packageName) throws PackageManager.NameNotFoundException {
+    return getApplicationIcon(getApplicationInfo(packageName, 0));
+  }
+
   /** No instant app: no cookie (Robolectric's IPackageManager throws for the question). */
   @Implementation
   protected byte[] getInstantAppCookie() {

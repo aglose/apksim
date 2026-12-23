@@ -112,7 +112,11 @@ Compose apps need a `recreate`), `a11y [show]` (unlabeled controls, touch target
 (answers a document/photo picker). Activities started for a result now get one (`ActivityResults`): an in-app
 activity's setResult when it finishes; OPEN_DOCUMENT/GET_CONTENT/PICK/PICK_IMAGES open the Mac file panel (sheet;
 headless: `pick`) and return `content://dev.apksim.files/N/NAME` (`PickedFiles`: name, size, stream); anything else
-leaving the app answers RESULT_CANCELED. The launcher sandbox blocks ~/Documents and ~/Desktop, so pick from
+leaving the app answers RESULT_CANCELED. They resolve to a stand-in for the system's documents app (`InstallState.standInPicker`), as
+libraries ask before they open one (Flutter's file_picker: "Can't find a valid activity to handle the request"; `PickerDiscoveryTest`). A pick from the images or videos resolves with a type or by MediaStore's collection alone (Robolectric's PackageManager does not ask the provider for its type). ACTION_CREATE_DOCUMENT (saving a file)
+and ACTION_OPEN_DOCUMENT_TREE (a folder) are not done, and resolve to nothing. The stand-in is a system package named Files and comes last (priority -1; a
+device's has 100, and offers the others' pickers inside it): the app's own picker for the type opens before it, then another app's under `apksim os`, also
+one its PackageManager does not show (`Host.updateActivityStack`; `crossapp-check.py`), and only then the file panel. The launcher sandbox blocks ~/Documents and ~/Desktop, so pick from
 Downloads. ACTION_SEND (and choosers) go to the Mac share menu and the log.
 Background work (`BackgroundWork`): started services run (and stop on stopSelf), JobScheduler jobs run once their
 delay passes (charging/idle ones wait for `jobs run ID`; WorkManager rides on this), alarms fire on the simulated clock
@@ -325,7 +329,13 @@ The Android Keystore (`SimKeyStore`, provider "AndroidKeyStore": KeyStore includ
 `getEntry`/`setEntry`/`entryInstanceOf` without entry passwords, AES/HMAC KeyGenerator, EC/RSA
 KeyPairGenerator with KeyGenParameterSpec) is a test keystore: keys, their certificate chains and trusted certificates
 persist in the app's data folder in the clear and no use restriction is enforced (`scripts/check-simkeystore.sh`,
-`SimKeyStoreCheck`). A generated pair's certificate is a stand-in with only its public key.
+`SimKeyStoreCheck`). A generated pair's certificate is a stand-in with only its public key. Its keys are ordinary
+JDK keys, so its second provider, "AndroidKeyStoreBCWorkaround" (`KeyStoreCiphers`: the ciphers, MACs and signatures that work on the store's
+keys, which some libraries name in `Cipher.getInstance`), passes each to the first of the other providers that takes the key
+(Bouncy Castle's AES takes a key that does not call itself AES, the JDK's does not). It serves only who names it: a request that names no provider
+(but see `KeyStoreCiphers` for one asked about itself before it has a key) tries the others anyway, and once went round through this one to a StackOverflowError with a key they all refuse. Without it Flutter's secure storage plugin threw
+NoSuchProviderException at its first read, and an app waiting for it showed a spinner for good
+(`KeyStoreTest.keystoreKeysWorkWithTheWorkaroundProvidersCiphers`, `aKeyNoCipherTakesIsRefusedAndAKeyOneTakesWorks`).
 `record` without a Mac window (headless, Linux) writes Motion-JPEG `.avi` (`MjpegRecorder`, 30 fps, Android's JPEG
 encoder); with a window `.mov` H.264, or `.avi` if the file name says so. Configuration changes recreate activities as on a device (state not in
 `rememberSaveable`/`onSaveInstanceState` resets). A command that throws answers `error: ...` instead of ending the app.

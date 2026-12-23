@@ -20,6 +20,8 @@ Checked:
   (this script stands in for the shell); the macOS shell path is scripts/multiapp-check.sh;
 - an explicit intent for the peer's activity that is not exported is refused in the test app (cancelled), and never
   reaches the system;
+- ACTION_PICK of a type the test app's own picker has opens that picker, from the test app and from the peer, which does
+  not see the test app: not the Mac's file panel, for which a stand-in documents app resolves such requests;
 - services across apps (phase 4), each app's binder endpoint closing a connection that does not open with its key; the test app binds the peer's exported PeerService (`bind` to the system, `system
   bind` to the peer, `bound` back, `system bound` to the test app) and calls it through AIDL: a return value, strings,
   a one-way call whose callback (the test app's own binder) the peer calls back on a binder thread, the callback
@@ -347,6 +349,50 @@ def main():
             fail("the intent for an activity that is not exported was not answered cancelled")
         else:
             ok("an activity that is not exported is refused")
+
+        # 4b. A request to pick a file or a picture (ACTION_PICK of a type the test app's own picker has): that picker,
+        # not the Mac's file panel, which is for a request nothing else answers. In the app itself, and from the peer,
+        # whose PackageManager does not show the test app.
+        def picker_line(i):
+            return next((l for l in reversed(i.log) if "file picker" in l), "no file picker either")
+
+        def choose():
+            app.ctl("settle")
+            if not app.shows("The app's own picker", 5):
+                raise RuntimeError(f"the test app's picker did not open: {picker_line(app)}")
+            app.ctl("tap-text Choose the sample")
+            app.ctl("settle")
+
+        for _ in range(3):  # below the fold on a phone
+            app.ctl("drag 411 1500 411 300")
+            app.ctl("settle")
+        app.ctl("tap-text Pick a sample")
+        choose()
+        if app.shows("sample: content://dev.apksim.composeapp.sample/1"):
+            ok("the app's own picker answers its request")
+        else:
+            fail("the app's own picker did not answer")
+        ev = app.next_event(1)
+        if ev:
+            fail(f"a request the app answers itself reached the system: {ev[:2]}")
+        peer.ctl("restart")
+        peer.ctl("settle")
+        peer.ctl("tap-text Pick a sample")
+        ev = peer.next_event(20)
+        if not ev or ev[0] != "start" or " ".join(ev[3:]) != app.apk:
+            raise RuntimeError(f"the peer's request did not go to the test app's picker: {ev or picker_line(peer)}")
+        r = app.ctl(f"system deliver 9 {ev[2]}")
+        if r != "ok":
+            raise RuntimeError(f"system deliver: {r}")
+        choose()
+        back = app.next_event(20)
+        if not back or back[:2] != ["result", "9"]:
+            raise RuntimeError(f"no result from the test app's picker: {back}")
+        peer.ctl(f"system result {ev[1]} {back[2]} {back[3]}")
+        if peer.shows("sample: content://dev.apksim.composeapp.sample/1"):
+            ok("another app's picker answers, which this app's PackageManager does not show")
+        else:
+            fail("the other app's pick did not come back")
 
         # 5. Services across apps.
         tokens = iter(range(11, 100))

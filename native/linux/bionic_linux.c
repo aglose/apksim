@@ -11,9 +11,11 @@
 #include <fcntl.h>
 #include <locale.h>
 #include <netdb.h>
+#include <poll.h>
 #include <pthread.h>
 #include <semaphore.h>
 #include <setjmp.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdatomic.h>
 #include <stdint.h>
@@ -23,6 +25,7 @@
 #include <sys/ptrace.h>
 #include <sys/select.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
@@ -295,6 +298,23 @@ static ssize_t s_pwrite_chk(int fd, const void *b, size_t n, off_t off, size_t c
 static ssize_t s_readlink_chk(const char *p, char *b, size_t n, size_t c) {
   if (n > c) fortify_fatal("readlink", n, c);
   return readlink(p, b, n);
+}
+// The 64-bit names and those glibc never had. Its own __poll_chk, __ppoll_chk and __recvfrom_chk take the same arguments.
+static ssize_t s_sendto_chk(int fd, const void *b, size_t n, size_t c, int flags, const struct sockaddr *a, socklen_t alen) {
+  if (n > c) fortify_fatal("sendto", n, c);
+  return sendto(fd, b, n, flags, a, alen);
+}
+static void *s_memrchr_chk(const void *s, int ch, size_t n, size_t c) {
+  if (n > c) fortify_fatal("memrchr", n, c);
+  return memrchr(s, ch, n);
+}
+static mode_t s_umask_chk(mode_t m) {
+  if (m & ~0777) fortify_fatal("umask", m, 0777);
+  return umask(m);
+}
+static int s_ppoll64_chk(struct pollfd *fds, nfds_t n, const struct timespec *t, const sigset_t *mask, size_t c) {
+  if (n > c / sizeof *fds) fortify_fatal("ppoll64", n * sizeof *fds, c);
+  return ppoll(fds, n, t, mask);
 }
 static void s_assert2(const char *file, int line, const char *fn, const char *msg) {
   fprintf(stderr, "F/libc: %s:%d: %s: assertion \"%s\" failed\n", file, line, fn, msg);
@@ -665,6 +685,8 @@ static const Entry table[] = {
     E("__memcpy_chk", s_memcpy_chk),
     E("__memchr_chk", s_memchr_chk),
     E("__strncpy_chk2", s_strncpy_chk2), E("__fgets_chk", s_fgets_chk), E("__fread_chk", s_fread_chk), E("__pread_chk", s_pread_chk),
+    E("__pwrite64_chk", s_pwrite_chk), E("__sendto_chk", s_sendto_chk), E("__memrchr_chk", s_memrchr_chk), E("__umask_chk", s_umask_chk),
+    E("ppoll64", ppoll), E("__ppoll64_chk", s_ppoll64_chk),
     E("__pwrite_chk", s_pwrite_chk), E("__write_chk", s_write_chk), E("__readlink_chk", s_readlink_chk), E("__assert2", s_assert2), E("__get_h_errno", s_get_h_errno),
     E("__cxa_atexit", s_cxa_atexit), E("__cxa_finalize", s_cxa_finalize), E("__cxa_thread_atexit_impl", s_cxa_atexit),
     E("dladdr", s_dladdr),

@@ -1,5 +1,5 @@
 // Linux's event plumbing for ELF code on macOS: pipe2, eventfd (on a pipe) and epoll (on kqueue), as Dart's event
-// handler (every Flutter app) and Rust's mio use them. Linux's own image has glibc's. Each check is in
+// handler (every Flutter app) and Rust's mio use them; inotify is bionic_inotify.c's. Linux's own image has glibc's. Each check is in
 // testapks/loader-fixture (`pipe2`, `eventfd`, `epoll`); docs/internals/native.md says what is not done.
 #include <errno.h>
 #include <fcntl.h>
@@ -157,10 +157,15 @@ static ssize_t efd_write(EventFd *e, const void *buf, size_t n) {
 }
 
 int timerfd_settled(int fd);  // bionic.c
+int inotify_reads(int fd, void *buf, size_t n, ssize_t *r);  // bionic_inotify.c
+void inotify_closing(int fd);
+void *inotify_lookup(const char *name);
 ssize_t events_read(int fd, void *buf, size_t n) {
   EventFd *e = efd_get(fd);
   if (e) return efd_read(e, buf, n);
-  ssize_t r = read(fd, buf, n);
+  ssize_t r;
+  if (inotify_reads(fd, buf, n, &r)) return r;
+  r = read(fd, buf, n);
   if (r < 0 && errno == EAGAIN) {
     if (timerfd_settled(fd)) r = read(fd, buf, n);
     else errno = EAGAIN;
@@ -464,6 +469,7 @@ static int s_epoll_pwait(int epfd, AEpollEvent *events, int maxevents, int timeo
 void events_closing(int fd) {
   eventfd_closing(fd);
   ep_closing(fd);
+  inotify_closing(fd);
 }
 
 // dup2 over an eventfd or an epoll fd (or a watched one) closes it, as close does.
@@ -498,5 +504,5 @@ static const Entry table[] = {
 void *events_lookup(const char *name) {
   for (size_t i = 0; i < sizeof table / sizeof table[0]; i++)
     if (!strcmp(table[i].name, name)) return table[i].fn;
-  return NULL;
+  return inotify_lookup(name);
 }

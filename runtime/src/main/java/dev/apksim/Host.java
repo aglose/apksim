@@ -1997,7 +1997,10 @@ public class Host {
       if (c == null) {
         android.content.pm.ResolveInfo r = app.getPackageManager().resolveActivity(next, 0);
         if (r != null && r.activityInfo != null) c = new ComponentName(r.activityInfo.packageName, r.activityInfo.name);
-        else c = SystemLink.resolve(next);  // another app's, which this app's PackageManager may not show
+        if (c == null || InstallState.isPicker(c)) {  // (nothing's, or the file panel's: last)
+          ComponentName other = SystemLink.resolve(next);  // another app's, which this app's PackageManager may not show
+          if (other != null) c = other;
+        }
         if (c == null) {
           if (forResult) {
             results.outside(requester, next);  // a picker, or cancelled
