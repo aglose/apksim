@@ -268,11 +268,13 @@ codec per instance; `?keep=1` hands the ExoPlayer to the next instance (`onRetai
 ViewModel-held-player pattern), so `codecsConfigured` stays 1 across rotations (issue 492's player shape).
 `apksim://anr?kind=sleep|spin&ms=N` (`AnrActivity`) blocks the main thread 600 ms after opening, for N ms (default 60000):
 the ANR watchdog's check (docs/exit-statuses.md).
-`apksim://crash?kind=coroutine|post|worker|bare|resume|config|destroy|handled|chained` opens `CrashActivity`, which throws 300 ms later: in
+`apksim://crash?kind=coroutine|post|worker|bare|resume|config|destroy|handled|chained|library|library-unrelated|memory` opens `CrashActivity`, which throws 300 ms later: in
 viewModelScope.launch, a posted Runnable, a worker thread, a worker thread with an exception made without a stack trace
 (`bare`); `resume`, `config`, `destroy` throw from the second onResume (`recreate`, `restart URL`), onConfigurationChanged
 (`appearance dark`, `rotate`) and onDestroy (`restart`); `handled` first sets a default handler that keeps the app
-running ("crash: handled by the app ..."), `chained` one that passes it on (`--activity .CrashActivity` is `coroutine`;
+running ("crash: handled by the app ..."), `chained` one that passes it on; `library` catches the error of a library
+that does not load (`--skip-library loaderfixture`) and throws a guess at the reason, `library-unrelated` something else
+after it; `memory` throws on a worker thread with the heap full until its handler returns (`--activity .CrashActivity` is `coroutine`;
 `ci-smoke.sh` checks it exits 10 with FATAL EXCEPTION, `handled`, and the test app's attachBaseContext throwing with
 `--jvm -Ddev.apksim.testapp.crash_in_attach=true`).
 `apksim://system-sources` opens `SystemSourcesActivity`: system state as apps read it and await it in coroutines
