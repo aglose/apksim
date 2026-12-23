@@ -335,6 +335,19 @@ class WebViewInputTest {
   @Test fun fieldsInAFrameOfAnotherOriginsFrame() = fieldsInFrames("<iframe sandbox='allow-scripts' style='position:absolute;left:20px;top:110px;width:200px;height:200px;border:0' " +
     "srcdoc=\"<body style='margin:0'><iframe style='width:200px;height:200px;border:0' srcdoc=&quot;$inFrame&quot;></iframe>\"></iframe>")
 
+  /** The keyboard of a field in a frame of another origin: by a key from another field too, and again by a tap. */
+  @Test fun theKeyboardOfAFrameOfAnotherOrigin() = page("<input class=box style='top:40px'>" +
+    "<iframe sandbox='allow-scripts' style='position:absolute;left:20px;top:110px;width:200px;height:60px;border:0' srcdoc=\"$inFrame\"></iframe>") {
+    tap(60f, 70f)
+    assertTrue("the page's field", keyboard())
+    key(KeyEvent.KEYCODE_TAB)
+    assertTrue("the frame's, by a key", keyboard())
+    onMain { context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(web.windowToken, 0) }
+    assertFalse(keyboard())
+    tap(60f, 140f)
+    assertTrue("again by a tap", keyboard())
+  }
+
   @Test fun theFingerThatLiftsLast() = page("<div style='height:3000px'></div>") {
     drag(60f, 300f, 60f, 200f)
     val at = scrollY()

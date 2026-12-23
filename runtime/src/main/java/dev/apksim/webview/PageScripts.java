@@ -414,7 +414,11 @@ final class PageScripts {
         const now = () => { if (document.hasFocus()) report(false); else last = ''; };
         for (const type of ['focusin', 'focusout', 'input', 'selectionchange', 'change', 'focus', 'blur']) addEventListener(type, later, true);
         // Before the answer to the key or tap that moved the focus here, which no report of this frame's comes with.
-        if (apart) for (const type of ['focusin', 'focus']) addEventListener(type, now, true);
+        // And as the focus leaves it: the frame that has it next may be one no script of ours runs in (sandbox="").
+        if (apart) {
+          addEventListener('focusin', now, true);
+          addEventListener('blur', e => { if (e.target === window && !document.hasFocus()) { last = ''; post({k: 'field', left: true}); } }, true);
+        }
 
         // An input method's own edits, which name places in the text.
         window.apksimEdit = (op, a, b) => {

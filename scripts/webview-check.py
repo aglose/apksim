@@ -214,9 +214,11 @@ def input(out, port):
             do(f"tap {x} {field}", f"type {text}")
             do(f"tap {365 * d} {field}", f"type {closed}")
             do(f"tap {x} {field}")
-            do(f"tap {365 * d} {secret}", f"type {framed}")
+            do(f"tap {347 * d} {secret}", f"type {framed}")
+            do(f"tap {382 * d} {secret}", "type n")  # the frame's other field
+            do(f"tap {365 * d} {button}", f"type {framed}")  # beside it, and with no script of ours: nobody says anything
         chars = recorded(say, out / "input-frames.apkrec")
-        check("nor of one in a closed shadow root or a frame of another origin", chars == ("jkvw", 16), chars)
+        check("nor of one in a closed shadow root or a frame of another origin", chars == ("jknvwn", 24), chars)
         clip, front, secure = mac()
         check("a password is typed over the one Tab selected, and turns on no secure keyboard entry for the Mac"
               + (" (not checked: another app has it on)" if secure_before else ""), got[2] == 3 and (secure_before or not secure), (got, secure))

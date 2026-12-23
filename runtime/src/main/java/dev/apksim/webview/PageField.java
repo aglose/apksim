@@ -60,7 +60,15 @@ final class PageField {
 
   void report(JSONObject m, boolean settled) {
     boolean elsewhere = m.optBoolean("elsewhere");
-    if (elsewhere && apart) return;  // that frame has said what has the focus in it
+    if (m.optBoolean("left")) {  // such a frame: the one that has the focus now says so next, if it can
+      apart = false;
+      unknown = true;
+      return;
+    }
+    if (elsewhere && apart) {  // that frame has said what has the focus in it, but only the top one hears of a tap
+      if (m.optBoolean("tap") && field != null && view.hasFocus() && !field.optString("m").equals("none")) manager().showSoftInput(view, 0);
+      return;
+    }
     apart = m.optBoolean("apart") && !elsewhere;
     unknown = elsewhere || m.optBoolean("unknown");
     JSONObject was = field, now = m.has("t") ? m : null;
