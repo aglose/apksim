@@ -363,8 +363,9 @@ An app has one set of cookies: what it gives `CookieManager` is in its pages' re
   second one does ("One load at a time"), and Java hears of one load. `thereWith` has the same for the app's `reload()`: a session may have ended since, whose
   server then redirects to a sign-in elsewhere. For a page's own `location.reload()` WebKit sends none. https and http are one site, as in Chromium. A site is what `_CFHostIsDomainTopLevel` (private, Apple's list of public
   suffixes) leaves of a host's name; without it, the host.
-- A file is known by its response, which is refused. A page's own link to one is asked about first, as any. `<a download>` is no navigation: WebKit
-  makes a `WKDownload` of it, for `blob:` and `data:` too (`GOES_FILE`: Java opens the web for it first, but does not ask the app), which is ended as soon as its response says what it is. Nothing is saved: a device leaves that to the app too. The
+- A file is known by its response, which is refused. A page's own link to one is asked about first, as any. `<a download>` is no navigation: It
+  becomes a `WKDownload`: of the web by a request of its own (`fetches:`), as WebKit drops the click's when the same script goes on to another page, and after Java has opened the web where
+  that is closed yet (`GOES_FILE`); for `blob:` and `data:` WebKit's own, which such a script does lose. It is ended as soon as its response says what it is. Nothing is saved: a device leaves that to the app too. The
   listener is called once the page is back in its place, so `getUrl` is the page's. The size is the server's `Content-Length`, -1 without. A server's error to `<a download>` is not heard.
   With no listener a line on stderr says so, once for each address.
 

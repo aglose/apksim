@@ -1019,16 +1019,28 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
     refusing(^{ decisionHandler(WKNavigationActionPolicyCancel, preferences); });
     return;
   }
+  if (file && !ofTheWeb(url)) {  // a page's own, which only its process has
+    decisionHandler(WKNavigationActionPolicyDownload, preferences);
+    return;
+  }
   if (file) {
+    // Not WebKit's own, which it drops when the same script goes on to the next page ("your download has started").
+    refusing(^{ decisionHandler(WKNavigationActionPolicyCancel, preferences); });
+    if (!barred(url)) {
+      [self fetches:action.request];
+      return;
+    }
+    // Java opens the web first, if it is only closed yet.
     long long decision = nextCall++;
+    NSURLRequest *request = action.request;
     __weak SimWebView *me = self;  // which keeps the block
     decisions[@(decision)] = ^(BOOL allow) {
-      BOOL bar = allow && barred(url);
-      if (allow && !bar) decisionHandler(WKNavigationActionPolicyDownload, preferences);
-      else refusing(^{ decisionHandler(WKNavigationActionPolicyCancel, preferences); });
-      if (bar) [me blocked:url];
+      SimWebView *v = me;
+      if (!v || !allow) return;
+      if (barred(url)) [v blocked:url];
+      else [v fetches:request];
     };
-    emit(EV_POLICY, ident, decision, GOES_FILE, 0, @[urlString(url), @"GET"]);  // Java opens the web first, where it is closed yet
+    emit(EV_POLICY, ident, decision, GOES_FILE, 0, @[urlString(url), @"GET"]);
     return;
   }
   SEL s = NSSelectorFromString(@"_mainFrameNavigation");
@@ -1313,6 +1325,11 @@ static BOOL onlyWebKitShows(NSString *type) {
   NSString *length = [http valueForHTTPHeaderField:@"Content-Length"];  // the server's: WebKit does not know it of what comes compressed
   emit(EV_DOWNLOAD, ident, length ? length.longLongValue : r.expectedContentLength, 0, 0,
        @[urlString(r.URL), [http valueForHTTPHeaderField:@"Content-Disposition"] ?: @"", r.MIMEType ?: @""]);
+}
+
+- (void)fetches:(NSURLRequest *)request {
+  __weak SimWebView *me = self;
+  [web startDownloadUsingRequest:request completionHandler:^(WKDownload *file) { file.delegate = me; }];
 }
 
 - (void)webView:(WKWebView *)w navigationAction:(WKNavigationAction *)action didBecomeDownload:(WKDownload *)file { file.delegate = self; }

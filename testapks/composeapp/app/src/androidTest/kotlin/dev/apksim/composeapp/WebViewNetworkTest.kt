@@ -1265,6 +1265,15 @@ class WebViewNetworkTest {
     onMain(click("none"))
     quiet(700)
     assertEquals("there is no such file", emptyList<String>(), heard.filter { !it.startsWith("resource") })
+    // "Your download has started": the page goes on at once.
+    repeat(5) {
+      load(web, page(html))
+      heard.clear()
+      onMain { web.evaluateJavascript("document.getElementById('saves').click(); location.href = '/page?title=started&html=x'", null) }
+      waitFor("the next page") { heard.any { it.startsWith("finished $WEB/page?title=started") } }
+      quiet(300)
+      assertEquals("$heard", 1, heard.count { it.startsWith("file $WEB/ok ") })
+    }
     // The app shows it with another page, from within.
     onMain { web.setDownloadListener { url, _, _, _, _ -> web.loadUrl("$WEB/asked?$url") } }
     load(web, "$WEB/file", "$WEB/asked?$WEB/file")

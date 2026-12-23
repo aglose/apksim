@@ -679,6 +679,9 @@ class WebViewPageTest {
         waitFor("the app's page $i") { evaluate(web, "document.body.textContent") == "\"after $i\"" }
       }
       assertEquals("\"undefined\"", evaluate(web, "typeof WebTransport"))
+      load(web, "<a id=a href=/saved download>its own site's</a>", "$to/")
+      evaluate(web, "document.getElementById('a').click(); 0")
+      waitFor("the download") { heard.contains("error $to/saved -2 net::ERR_INTERNET_DISCONNECTED part") }
       load(web, "text", "http://example.invalid/")
       evaluate(web, "var f = document.createElement('form'); f.action = '$to/form'; f.method = 'post'; document.body.appendChild(f); f.submit(); 0")
       waitFor("the form") { heard.contains("finished $to/form") }

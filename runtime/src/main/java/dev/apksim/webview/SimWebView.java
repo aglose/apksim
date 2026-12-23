@@ -595,9 +595,9 @@ final class SimWebView {
   private void policy(long decision, int goes, String to, String method) {
     boolean main = (goes & Mac.GOES_MAIN) != 0, redirect = (goes & Mac.GOES_REDIRECT) != 0, gesture = (goes & Mac.GOES_GESTURE) != 0;
     String scheme = scheme(to);
-    if ((goes & Mac.GOES_FILE) != 0) {  // <a download>, which the app is not asked about
+    if ((goes & Mac.GOES_FILE) != 0) {  // <a download> while the web was closed: the app is not asked about it
       if (web(scheme)) openWeb();
-      Mac.nativeDecide(page.id(), decision, !web(scheme) || internet());
+      Mac.nativeDecide(page.id(), decision, true);  // where there is no web it is EV_BLOCKED next
       return;
     }
     deciding = decision;
