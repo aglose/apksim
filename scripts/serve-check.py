@@ -973,10 +973,12 @@ def session_state(url, token, sid):
 
 
 def arm_hold(s):
-    """Sends `hold`; the server's answer (the `d {"hold": ...}` message), or None."""
+    """Sends `hold`; the server's answer (the `d {"hold": ...}` message), or None. Only what comes after it counts: an
+    earlier answer (`hold off`'s) is still in texts, and any other message that arrived first ended the wait with that one."""
+    n = len(s.texts)
     s.ws.send("hold")
-    s.pump(5, until=lambda: any(t.startswith('d {"hold"') for t in s.texts))
-    return next((json.loads(t[2:]) for t in reversed(s.texts) if t.startswith('d {"hold"')), None)
+    s.pump(5, until=lambda: any(t.startswith('d {"hold"') for t in s.texts[n:]))
+    return next((json.loads(t[2:]) for t in s.texts[n:] if t.startswith('d {"hold"')), None)
 
 
 def close_ws(s):
