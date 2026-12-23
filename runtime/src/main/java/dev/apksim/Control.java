@@ -132,6 +132,11 @@ final class Control {
           dev.apksim.net.ForwardLink.serve(in, out);
           return;
         }
+        if (args[0].equals("logwatch")) {
+          // logwatch: this connection becomes the app's log, a line each (LogWatch).
+          LogWatch.serve(in, out);
+          return;
+        }
         if (args[0].equals("hostwatch")) {
           // hostwatch: this connection hears of the web links the app opens outside itself, `o URL [REDIRECT]` (HostLinks).
           HostLinks.serve(in, out);

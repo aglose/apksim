@@ -409,7 +409,7 @@ public class SimRunner extends RobolectricTestRunner {
       Device.configured = true;
       SlotDevice.afterTestQualifiers();  // that reset a --setting system:font_scale onCreate had seen
       SystemBars.testSetUp();  // no system bars, as before, unless --status-bar/--nav-bar ask for them
-      if (Boolean.getBoolean("apksim.logcat")) org.robolectric.shadows.ShadowLog.stream = System.err;
+      if (Boolean.getBoolean("apksim.logcat")) AdbLog.showOn(System.err);
       // That replaced the log tee failure bundles read (AdbLog): put it back now, not at its watcher's next turn
       // (250 ms), which a short test can outrun.
       if (Bundles.ON) AdbLog.install();

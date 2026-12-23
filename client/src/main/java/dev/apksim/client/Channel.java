@@ -4,6 +4,7 @@ import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
 import java.io.DataInputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -33,12 +34,17 @@ final class Channel implements Closeable {
   String exchange(String line, int timeoutMs) throws IOException {
     socket.setSoTimeout(timeoutMs);
     send(line);
-    ByteArrayOutputStream answer = new ByteArrayOutputStream();
+    return line();
+  }
+
+  /** The next line. An {@link EOFException} when there is none: the connection closed. */
+  String line() throws IOException {
+    ByteArrayOutputStream line = new ByteArrayOutputStream();
     for (int b; (b = in.read()) != '\n'; ) {
-      if (b < 0) throw new IOException("the control channel closed");
-      if (b != '\r') answer.write(b);
+      if (b < 0) throw new EOFException("the control channel closed");
+      if (b != '\r') line.write(b);
     }
-    return answer.toString(StandardCharsets.UTF_8);
+    return line.toString(StandardCharsets.UTF_8);
   }
 
   void send(String line) throws IOException {

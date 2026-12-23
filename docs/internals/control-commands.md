@@ -484,6 +484,11 @@ night=false fontScale=1.0 locales=en-US api=37 package=PKG activity=CLASS|none b
 `name`, which comes last as it may have spaces (`ApksimInfo` in the client skips keys it does not know). The client's `shell()` is
 `tabshell full BASE64` with each argument quoted, so it is the adb device's shell without `--adb`. The answer, `ok STATUS BASE64`, ends in
 ` truncated` when the command printed more than the 256 KB it has (`TabShell.answer`), which the client's result and a tab's `a` message pass on.
+`logwatch` (`LogWatch`; the client's `ApksimLaunch.log`): the connection becomes the app's log, `LEVEL NANOS TID TAG<tab>MESSAGE` a line, with `\\`, `\t`,
+`\n` and `\r` escaped. It reads the ring `adb logcat` reads (`AdbLog`), which nothing keeps until the first watcher, `logcat` or `--adb` asks, so it
+costs nothing unused. The client connects as the control port is announced, normally before the app's Application is made, so it has the start too, but nothing
+holds the app back for it; a later watcher gets what is kept. The app never waits for a watcher: one 20,000 lines behind misses the oldest, and a line
+`W NANOS 0 apksim<tab>N lines of the app's log missed...` stands for them. What replaces `ShadowLog.stream` goes through `AdbLog.showOn`, or the log has a hole. A halt waits up to 200 ms for the last lines, which are the crash.
 A sub-command nobody knows is a `usage: ` answer in `permission`, `notifications`, `keyboard`, `biometrics`, `jobs`,
 `memory`, `logcat` and `debug layout`, which took it for a status question or for their default, and `location` refuses
 a point outside -90 to 90 and -180 to 180.
