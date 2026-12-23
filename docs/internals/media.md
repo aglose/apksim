@@ -131,7 +131,7 @@ a SurfaceTexture's Surface with no view, of the encoder's size. Every producer e
   encoder's stream (`mTimestampOffset`), so it lines up with sound an app times by that clock; the two clocks are unrelated here. A picture without one (a Canvas has no way to give it) has the time it came, on
   `System.nanoTime`'s clock. One not later than the picture before is dropped (GraphicBufferSource's `calculateCodecTimestamp_l`).
 - *Room*: with 16 packets waiting, a swap, `lockCanvas` or a post waits until the app takes some, as a producer does for a buffer
-  on a device; stderr says so after 5 s. The camera drops its frame instead. A decoder's `releaseOutputBuffer` into the Surface
+  on a device; stderr says so after 5 s. The camera drops its frame instead, and so does WebRTC's renderer, which draws on the thread that brings the frame. A decoder's `releaseOutputBuffer` into the Surface
   never waits: the packets of an app that shows pictures and takes none pile up.
 - *Size*: a window's buffers are of the encoder's size. One made on a persistent Surface that no encoder has taken yet is 1x1,
   as a BufferQueue's default, and gets the size with its first swap after one takes it; what it showed until then is not encoded, where a device has that picture.
@@ -309,8 +309,8 @@ reads the buffers decides:
 
 A value that is no multiple of 90 is no turn, and -90 is 270, as there. Cost, a 1080x1920 clip at 60 a second through ExoPlayer in an 822x1461 view on a
 busy M-series Mac: 5.2 ms a picture on the player's thread with a rotation of 90 against 1.6 ms for the same clip coded upright, none dropped; no difference on the raster thread.
-`MediaCodecsTest` checks all of it by pixels (a TextureView for each angle, MediaSync, an encoder's Surface), and `TurnedVideoActivity` of
-`replaced-class-fixture` a SurfaceView, which has a surface only in a running instance. `VideoView`
+`MediaCodecsTest` checks these by pixels: a TextureView for each angle, MediaSync, an encoder's Surface and an ImageReader (not a SurfaceTexture an app reads itself); `TurnedVideoActivity` of
+`replaced-class-fixture` has a SurfaceView, which has a surface only in a running instance. `VideoView`
 has no picture to turn (MediaPlayer draws none).
 WebRTC's renderer (`SimEglRenderer`, in place of `EglRenderer`) shows a frame as the original's matrices do (read in the bytecode of
 stream-webrtc-android 1.3.10: `renderFrameOnRenderThread`, `VideoFrameDrawer.drawFrame`; not compared with a device), the same for every
@@ -326,7 +326,8 @@ the sides swapped for 90 and 270; a turn or a mirroring is one more draw through
 that needs neither costs what it did.
 An app that turns or mirrors its view itself has frames without the rotation, or would be turned twice on a device too; a stream
 without a rotation in a view with no layout ratio is drawn as before. `scripts/webrtc-check.py` checks all of it by pixels on the
-`webrtc` module's `webrtc://views`, that case and an ImageReader's image too, and that a SurfaceTexture the app reads itself gets each frame with its time, and a stream sent with a rotation in a `SurfaceViewRenderer`.
+`webrtc` module's `webrtc://views`, that case and an ImageReader's image too, and that a SurfaceTexture the app reads itself gets each frame with its time, that `clearImage` and `releaseEglSurface`'s callback come after a frame
+being drawn (as on the original's one render thread; without the wait it covered what the app drew next), and a stream sent with a rotation in a `SurfaceViewRenderer`.
 Not done: flutter_webrtc itself was not run on this (its app needs a second peer); the local camera's frames, held in a GL texture (`TextureBuffer`): with
 `--camera fake` a `Camera2Capturer` starts, but its `SurfaceTextureHelper` hears of no frame, and with `--gles on` `SurfaceTextureHelper.create`
 gives null (`generateTexture: GLES20 error: 1280`, an invalid enum: probably the external texture; both tried once, by hand). Once such frames do arrive, their `toI420` needs a real EGL

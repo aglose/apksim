@@ -1,6 +1,8 @@
 package dev.apksim.composeapp
 
+import android.graphics.ImageFormat
 import android.media.AudioFormat
+import android.media.ImageReader
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaCodecInfo.CodecCapabilities
@@ -1052,6 +1054,28 @@ class MediaCodecsTest {
   @Test fun aViewTurnsAPictureBy270() = aViewTurns(270, sync = false)
   /** MediaSync hands each buffer on with its transform (renderOneBufferItem_l). */
   @Test fun aViewTurnsAPictureThatCameByMediaSync() = aViewTurns(90, sync = true)
+
+  /** An ImageReader's images are as they were decoded: the turn is beside them, for whoever draws them. */
+  @Test
+  fun anImageReaderHasAPictureAsItWasDecoded() {
+    val source = encodePictures(avc(), 10)
+    for (degrees in listOf(90, 180)) ImageReader.newInstance(w, h, ImageFormat.YUV_420_888, 3).use { reader ->
+      var seen = 0
+      show(MediaFormat(source.format).apply { setInteger(MediaFormat.KEY_ROTATION, degrees) }, source.packets, reader.surface) {
+        reader.acquireLatestImage()?.use { image ->
+          seen++
+          assertEquals("$w x $h", "${image.width} x ${image.height}")
+          val luma = image.planes[0]
+          for (right in listOf(false, true)) for (below in listOf(false, true)) {
+            val at = (if (below) h * 3 / 4 else h / 4) * luma.rowStride + (if (right) w * 3 / 4 else w / 4) * luma.pixelStride
+            val got = luma.buffer.get(at).toInt() and 255
+            assertTrue("rotation $degrees, right $right, below $below: $got", abs(got - colour(0, right, below)[0]) <= 16)
+          }
+        }
+      }
+      assertTrue("rotation $degrees: no image", seen > 0)
+    }
+  }
 
   /** An app that draws faster than it takes the packets away waits, and goes on when it does. */
   @Test

@@ -92,6 +92,7 @@ public class SimEglRenderer extends EglRenderer {
     synchronized (lock) {
       surface = null;
     }
+    synchronized (drawing) {}  // as on the original's render thread: a frame being drawn is on the Surface first, then it is the app's
     if (completionCallback != null) completionCallback.run();
   }
 
@@ -196,6 +197,11 @@ public class SimEglRenderer extends EglRenderer {
     for (Object[] l : waiting) ((FrameListener) l[0]).onFrame(whole(frame.getBuffer(), rotation, (Float) l[1], mirrored, flipped));
     if (target == null) return;
     synchronized (drawing) {
+      synchronized (lock) {
+        if (surface != target) return;  // released since
+      }
+      InputSurface encoder = target.texture() == null ? null : InputSurface.of(target.texture());
+      if (encoder != null && !encoder.room()) return;  // nobody takes its packets: the original waits in its swap, and drops what comes meanwhile
       boolean exact = readByApp(target);
       int[] size = exact ? target.size() : VideoSurfaces.viewSize(target.texture());
       Bitmap picture = picture(frame.getBuffer(), rotation, mirrored, flipped, aspect, size, exact);
@@ -324,14 +330,16 @@ public class SimEglRenderer extends EglRenderer {
       target = surface;
     }
     if (target == null) return;
-    if (!readByApp(target)) {
-      VideoSurfaces.publish(target.texture(), null);
-      return;
+    synchronized (drawing) {  // after a frame being drawn
+      if (!readByApp(target)) {
+        VideoSurfaces.publish(target.texture(), null);
+        return;
+      }
+      int[] size = target.size();
+      Bitmap clear = Bitmap.createBitmap(size[0], size[1], Bitmap.Config.ARGB_8888);
+      clear.eraseColor(Color.argb(a, r, g, b));
+      target.post(clear, InputSurface.NOW);
+      clear.recycle();
     }
-    int[] size = target.size();
-    Bitmap clear = Bitmap.createBitmap(size[0], size[1], Bitmap.Config.ARGB_8888);
-    clear.eraseColor(Color.argb(a, r, g, b));
-    target.post(clear, InputSurface.NOW);
-    clear.recycle();
   }
 }

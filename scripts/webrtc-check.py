@@ -7,7 +7,8 @@ moving along the top edge. Checks libwebrtc's own decoded-frame count going up w
 errors, the four colours in two screenshots, and the square in another place in the second. APP_DIR is HOST_DIR as the app sees it.
 Then, without --url, what libwebrtc's renderers make of a frame's rotation, mirroring and the layout's aspect ratio: on
 webrtc://views (ViewsActivity) every view's points against where the picture's belong (an encoder's Surface too in an
-instance with --gles on), and the stream itself sent with a rotation of 90
+instance with --gles on); that a frame being drawn is never over what the app draws after clearImage or releaseEglSurface, and that
+frames for an encoder nobody empties are dropped; and the stream itself sent with a rotation of 90
 into a mirrored SurfaceViewRenderer.
 Exit 1 with the reason on the first failure."""
 import argparse, os, re, socket, struct, sys, time, zlib
@@ -153,6 +154,10 @@ def views(rotation, mirror, flip):
             if "encoder" in name and not encoder: continue
             found = wrong(px, box, rotation, *how)
             if found: bad[name] = found
+        order = (re.findall(r"last word=(ok|[^\"]*)", nodes) or ["nothing yet"])[0]
+        if order != "ok": bad["a frame being drawn when its Surface is cleared or released"] = order
+        crowded = re.search(r"crowded encoder=(\d+) of 40", nodes)
+        if encoder and not (crowded and 0 < int(crowded.group(1)) < 40): bad["an encoder nobody empties"] = crowded and crowded.group(0)
         if frames <= first: bad["a SurfaceTexture the app reads"] = f"no new frame with its time after {frames}"
         if not bad: break
         if time.time() > deadline:

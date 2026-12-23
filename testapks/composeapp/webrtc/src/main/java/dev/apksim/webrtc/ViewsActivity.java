@@ -70,7 +70,7 @@ public final class ViewsActivity extends Activity {
   private EglBase reading;
   private final Set<Long> sent = ConcurrentHashMap.newKeySet();
   private int textureFrames;
-  private String asked = "";
+  private String asked = "", ordered = "", crowded = "";
   private SurfaceViewRenderer stock;
   private TextureView turnedByApp;
   private ImageView heard, encoded, read;
@@ -144,6 +144,22 @@ public final class ViewsActivity extends Activity {
     all.addView(status, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
     setContentView(all);
     show(getIntent());
+    camera.execute(() -> {
+      String late, taken = "";
+      try {
+        late = lastWord();
+        if (encodesSurfaces()) taken = " crowded encoder=" + movie(40, 10, 0, false, false).split(" ").length + " of 40";
+      } catch (Exception e) {
+        android.util.Log.e("views", "order", e);
+        late = e.toString();
+      }
+      String l = " last word=" + late, t = taken;
+      runOnUiThread(() -> {
+        ordered = l;
+        crowded = t;
+        tell();
+      });
+    });
     camera.scheduleAtFixedRate(this::frame, 0, 100, TimeUnit.MILLISECONDS);
   }
 
@@ -210,7 +226,63 @@ public final class ViewsActivity extends Activity {
   }
 
   private void tell() {
-    status.setText(asked + " texture frames=" + textureFrames);
+    status.setText(asked + " texture frames=" + textureFrames + ordered + crowded);
+  }
+
+  /** A frame that takes its time to convert. */
+  private final class Slow implements VideoFrame.Buffer {
+    private final CountDownLatch begun = new CountDownLatch(1);
+
+    private JavaI420Buffer slowly() {
+      begun.countDown();
+      android.os.SystemClock.sleep(300);
+      return picture;
+    }
+
+    @Override public int getWidth() { return WIDTH; }
+    @Override public int getHeight() { return HEIGHT; }
+    @Override public void retain() {}
+    @Override public void release() {}
+    @Override public VideoFrame.I420Buffer toI420() { return slowly().toI420(); }
+    @Override public VideoFrame.Buffer cropAndScale(int x, int y, int w, int h, int toW, int toH) { return slowly().cropAndScale(x, y, w, h, toW, toH); }
+  }
+
+  /**
+   * clearImage, and what an app draws once releaseEglSurface has called back, come after a frame that was being drawn at the
+   * time: libwebrtc does all three on one thread. "ok", or what an ImageReader had last instead.
+   */
+  private String lastWord() throws Exception {
+    EglRenderer renderer = renderer(new EglRenderer("order"));
+    String wrong = "ok";
+    try (ImageReader last = ImageReader.newInstance(320, 180, PixelFormat.RGBA_8888, 3)) {
+      renderer.createEglSurface(last.getSurface());
+      for (boolean release : new boolean[] {false, true}) {
+        Slow slow = new Slow();
+        Thread sender = new Thread(() -> renderer.onFrame(new VideoFrame(slow, 0, System.nanoTime())), "order");
+        sender.start();
+        if (!slow.begun.await(5, TimeUnit.SECONDS)) throw new Exception("no frame was drawn");
+        if (release) {
+          CountDownLatch gone = new CountDownLatch(1);
+          renderer.releaseEglSurface(gone::countDown);
+          if (!gone.await(5, TimeUnit.SECONDS)) throw new Exception("not released");
+          android.graphics.Canvas canvas = last.getSurface().lockCanvas(null);
+          canvas.drawColor(Color.MAGENTA);
+          last.getSurface().unlockCanvasAndPost(canvas);
+        } else {
+          renderer.clearImage(0, 1, 0, 1);
+        }
+        sender.join();
+        Thread.sleep(300);
+        try (Image image = last.acquireLatestImage()) {
+          ByteBuffer p = image == null ? null : image.getPlanes()[0].getBuffer();  // its corner, red in the frame (or blue: apksim on a Mac)
+          int seen = p == null ? 0 : Color.rgb(p.get(0) & 255, p.get(1) & 255, p.get(2) & 255);
+          if (wrong.equals("ok") && seen != (release ? Color.MAGENTA : Color.GREEN)) wrong = (release ? "release: " : "clear: ") + Integer.toHexString(seen);
+        }
+      }
+    } finally {
+      renderer.release();
+    }
+    return wrong;
   }
 
   private void show(ImageReader from) {
@@ -307,6 +379,17 @@ public final class ViewsActivity extends Activity {
 
   /** The first picture of a movie an EglRenderer drew into an encoder's Surface, if its pictures have the frames' times. */
   private Bitmap encoded(int degrees, boolean mirror, boolean flip) throws Exception {
+    String times = movie(3, 50, degrees, mirror, flip);
+    if (!times.equals("0 100000 200000 ")) throw new Exception("pictures at " + times);
+    MediaMetadataRetriever movie = new MediaMetadataRetriever();
+    movie.setDataSource(new File(getCacheDir(), "views.mp4").getPath());
+    Bitmap first = movie.getFrameAtTime(0);
+    movie.release();
+    return first;
+  }
+
+  /** Draws [frames], one every [ms], before anything takes the encoder's packets; the times of those that are in the movie. */
+  private String movie(int frames, long ms, int degrees, boolean mirror, boolean flip) throws Exception {
     MediaFormat format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, 320, 240);
     format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
     format.setInteger(MediaFormat.KEY_BIT_RATE, 1_000_000);
@@ -321,9 +404,9 @@ public final class ViewsActivity extends Activity {
     renderer.setMirror(mirror);
     renderer.setMirrorVertically(flip);
     renderer.createEglSurface(input);
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < frames; i++) {
       draw(degrees, i * 100_000_000L, renderer);
-      Thread.sleep(50);  // libwebrtc draws on a thread of its own, which skips a frame that has a newer one behind it
+      Thread.sleep(ms);  // libwebrtc draws on a thread of its own, which skips a frame that has a newer one behind it
     }
     codec.signalEndOfInputStream();
     File file = new File(getCacheDir(), "views.mp4");
@@ -350,12 +433,7 @@ public final class ViewsActivity extends Activity {
     input.release();
     muxer.stop();
     muxer.release();
-    if (!times.toString().equals("0 100000 200000 ")) throw new Exception("pictures at " + times);
-    MediaMetadataRetriever movie = new MediaMetadataRetriever();
-    movie.setDataSource(file.getPath());
-    Bitmap first = movie.getFrameAtTime(0);
-    movie.release();
-    return first;
+    return times.toString();
   }
 
   private void draw(int degrees, long timeNs, VideoSink... to) {
