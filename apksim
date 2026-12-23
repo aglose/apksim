@@ -1502,7 +1502,12 @@ fi
 if [[ "$OS" == Darwin && -n "${NO_NET:-}" && -z "${NO_SANDBOX:-}" && -f "$ROOT/work/runtime/libloopback.dylib" ]]; then
   PRELOAD="${PRELOAD:+$PRELOAD:}$ROOT/work/runtime/libloopback.dylib"
 fi
-if [[ -n "$PRELOAD" && "$OS" == Darwin ]]; then ENVP=(/usr/bin/env "DYLD_INSERT_LIBRARIES=$PRELOAD")
+if [[ -n "$PRELOAD" && "$OS" == Darwin ]]; then
+  # libdevicepaths makes tmpfile streams beside java.io.tmpdir's other files, writable even in the beam sandbox.
+  # Keep the path valid across chdir, including a standby taking a launch from another directory.
+  TMPFILE_DIR="$STATE/tmp/$$"
+  [[ "$TMPFILE_DIR" == /* ]] || TMPFILE_DIR="$PWD/$TMPFILE_DIR"
+  ENVP=(/usr/bin/env "DYLD_INSERT_LIBRARIES=$PRELOAD" "APKSIM_TMPFILE_DIR=$TMPFILE_DIR")
 elif [[ -n "$PRELOAD" ]]; then
   OLD_PRELOAD=""
   IFS=: read -r -a PRE_PARTS <<< "${LD_PRELOAD:-}"
