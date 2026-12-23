@@ -1,5 +1,5 @@
 #!/bin/bash
-# Rebuilds libloaderfixture.so (loaderfixture.c, libcfixture.c, hostfixture.c, processorfixture.c, ftsfixture.c, sharedfixture.c, signalfixture.c, futexfixture.c, threadendfixture.c), libmissingfixture.so (missingfixture.c, glesfixture.c), librawfixture.so (rawfixture.c), libgofixture.so (gofixture.c), libunwind{runtime,fixture}.so (unwindfixture.cpp), libeglfixture.so (eglfixture.c), libcodefixture.so (codefixture.c), libinotifyfixture.so (inotifyfixture.c), libfortifyfixture.so (fortifyfixture.c), libonload{grand,child,later1,later2,parent}.so (onloadfixture.c), libonloaddep{near,deep,mid,root,own}.so (onloaddepsfixture.c), libdepjava{grand,child,parent,other,reg,reguser}.so (depjavafixture.c), libsoname{dep,dep_dup,user,dep2,user2,dep3,clash_v2,clash}.so (sonamefixture.c) for arm64-v8a and x86_64 with the Android NDK, into the test app's
+# Rebuilds libloaderfixture.so (loaderfixture.c, libcfixture.c, hostfixture.c, processorfixture.c, ftsfixture.c, sharedfixture.c, signalfixture.c, futexfixture.c, threadendfixture.c), libmissingfixture.so (missingfixture.c, glesfixture.c), librawfixture.so (rawfixture.c), libgofixture.so (gofixture.c), libunwind{runtime,fixture}.so (unwindfixture.cpp, unwinderfixture.c), libeglfixture.so (eglfixture.c), libcodefixture.so (codefixture.c), libinotifyfixture.so (inotifyfixture.c), libfortifyfixture.so (fortifyfixture.c), libonload{grand,child,later1,later2,parent}.so (onloadfixture.c), libonloaddep{near,deep,mid,root,own}.so (onloaddepsfixture.c), libdepjava{grand,child,parent,other,reg,reguser}.so (depjavafixture.c), libsoname{dep,dep_dup,user,dep2,user2,dep3,clash_v2,clash}.so (sonamefixture.c) for arm64-v8a and x86_64 with the Android NDK, into the test app's
 # jniLibs, where NativeLoaderTest loads it, and lib{pluginfixture,onloadgrand}.so (pluginfixture.c) into the :plugin module's (DexLoadingTest). The libraries are committed so the test app builds without an NDK.
 # NDK: $ANDROID_NDK_HOME, else the one below (sdkmanager --install "ndk;29.0.14206865"). Not the newest installed: NDK
 # 30's stdlib.h turns strtod_l and strtold_l into strtod and strtold, and the loader tests then missed those two.
@@ -73,8 +73,11 @@ for pair in arm64-v8a:aarch64 x86_64:x86_64; do
     -Wl,-soname,libunwindruntime.so -o "$OUT/$abi/libunwindruntime.so" -Wl,--whole-archive "$sysroot/libc++abi.a" -Wl,--no-whole-archive \
     "$sysroot/libc++_static.a" "$("$BIN/clang" --target="$target" --print-file-name=libunwind.a)" -Wl,--exclude-libs,libunwind.a \
     "$("$BIN/clang" --target="$target" -print-libgcc-file-name)" -llog -ldl -lm -lc
+  "$BIN/clang" --target="$target" -O2 -fPIC -fexceptions -c -Wall -Werror -o "$OUT/$abi/unwinderfixture.o" "$HERE/unwinderfixture.c"
   "$BIN/clang" --target="$target" -O2 -fPIC -shared -nostdlib -Wall -Werror -Wl,-z,max-page-size=16384 -Wl,--build-id=none \
-    -o "$OUT/$abi/libunwindfixture.so" "$HERE/unwindfixture.cpp" -L"$OUT/$abi" -lunwindruntime -lc
+    -o "$OUT/$abi/libunwindfixture.so" "$HERE/unwindfixture.cpp" "$OUT/$abi/unwinderfixture.o" -L"$OUT/$abi" -lunwindruntime \
+    "$("$BIN/clang" --target="$target" -print-libgcc-file-name)" -lc
+  rm "$OUT/$abi/unwinderfixture.o"
   for name in runtime fixture; do "$BIN/llvm-strip" --strip-unneeded "$OUT/$abi/libunwind$name.so"; done
   # Code written at run time, and native log lines (codefixture.c).
   "$BIN/clang" --target="$arch-linux-android29" -O2 -fPIC -shared -Wall -Werror -Wl,-z,max-page-size=16384 -Wl,--build-id=none \

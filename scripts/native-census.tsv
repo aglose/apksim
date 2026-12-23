@@ -406,24 +406,24 @@ AndroidBitmap_lockPixels	jnigraphics	shim	shim
 AndroidBitmap_unlockPixels	jnigraphics	shim	shim
 _Exit	c	host-same	host-same
 _Fork	c	missing	host-same
-_Unwind_Backtrace	c	host-differs	missing	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
-_Unwind_DeleteException	c	host-differs	missing	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
-_Unwind_FindEnclosingFunction	c	host-differs	missing	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
+_Unwind_Backtrace	c	host-differs	missing/shim	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
+_Unwind_DeleteException	c	host-differs	missing/shim	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
+_Unwind_FindEnclosingFunction	c	host-differs	missing/shim	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
 _Unwind_Find_FDE	c	host-differs	missing	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
-_Unwind_ForcedUnwind	c	host-differs	missing	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
-_Unwind_GetCFA	c	host-differs	missing	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
-_Unwind_GetDataRelBase	c	host-differs	missing	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
-_Unwind_GetGR	c	host-differs	missing	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
-_Unwind_GetIP	c	host-differs	missing	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
-_Unwind_GetIPInfo	c	host-differs	missing	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
-_Unwind_GetLanguageSpecificData	c	host-differs	missing	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
-_Unwind_GetRegionStart	c	host-differs	missing	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
-_Unwind_GetTextRelBase	c	host-differs	missing	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
-_Unwind_RaiseException	c	host-differs	missing	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
+_Unwind_ForcedUnwind	c	host-differs	missing/shim	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
+_Unwind_GetCFA	c	host-differs	missing/shim	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
+_Unwind_GetDataRelBase	c	host-differs	missing/shim	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
+_Unwind_GetGR	c	host-differs	missing/shim	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
+_Unwind_GetIP	c	host-differs	missing/shim	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
+_Unwind_GetIPInfo	c	host-differs	missing/shim	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
+_Unwind_GetLanguageSpecificData	c	host-differs	missing/shim	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
+_Unwind_GetRegionStart	c	host-differs	missing/shim	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
+_Unwind_GetTextRelBase	c	host-differs	missing/shim	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
+_Unwind_RaiseException	c	host-differs	missing/shim	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
 _Unwind_Resume	c	host-differs	missing/shim	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
-_Unwind_Resume_or_Rethrow	c	host-differs	missing	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
-_Unwind_SetGR	c	host-differs	missing	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
-_Unwind_SetIP	c	host-differs	missing	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
+_Unwind_Resume_or_Rethrow	c	host-differs	missing/shim	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
+_Unwind_SetGR	c	host-differs	missing/shim	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
+_Unwind_SetIP	c	host-differs	missing/shim	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
 _ZSt7nothrow	stdc++	host-same	host-same
 _ZdaPv	stdc++	host-same	host-same
 _ZdaPvRKSt9nothrow_t	stdc++	host-same	host-same
@@ -2814,7 +2814,7 @@ tgamma	m	host-same	host-same
 tgammaf	m	host-same	host-same
 tgammal	m	host-differs	host-same/host-differs	mac: long double is 16 bytes, IEEE quad, against 8; x86_64: __float128 (__float128) against long double (long double) noexcept	Mac: Android's long double is IEEE quad; macOS's is a double; x86_64 Linux: Android's long double is IEEE quad; glibc's is the x87's
 tgkill	c	shim	shim
-thrd_create	c	missing	host-same	arm64: declared nowhere; x86_64: declared nowhere	undeclared on one side; the same arguments, structs and numbers
+thrd_create	c	missing	shim	arm64: declared nowhere; x86_64: declared nowhere	undeclared on one side; the same arguments, structs and numbers
 thrd_current	c	missing	host-same	arm64: declared nowhere; x86_64: declared nowhere	undeclared on one side; the same arguments, structs and numbers
 thrd_detach	c	missing	host-same	arm64: declared nowhere; x86_64: declared nowhere	undeclared on one side; the same arguments, structs and numbers
 thrd_equal	c	missing	host-same	arm64: declared nowhere; x86_64: declared nowhere	undeclared on one side; the same arguments, structs and numbers

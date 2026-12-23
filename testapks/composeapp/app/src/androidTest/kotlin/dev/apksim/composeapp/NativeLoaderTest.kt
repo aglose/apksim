@@ -1121,4 +1121,13 @@ class NativeLoaderTest {
     val seen = UnwindFixture.nested()
     assertTrue(seen, seen == "arm64" || seen == "1000 7 0")
   }
+
+  // The rest of it, for a library that throws or walks the stack with it. Not on arm64 yet.
+  @Test fun theUnwinderOfAndroidsLibcWalksAndCleansUp() {
+    val seen = UnwindFixture.unwinder()
+    assertTrue(seen, seen == "arm64" || seen == "walked, cleaned 12, raised 5")
+    // And leaves those that are not its own alone: a thread that ends in C++ code, and a C++ exception through a C function.
+    val others = UnwindFixture.others()
+    assertTrue(others, others == "arm64" || others == "left 0, caught 42")
+  }
 }

@@ -498,7 +498,10 @@ void bionic_pthread_exit(void *value) {
     cleanups = c->previous;
     c->routine(c->arg);
   }
-  pthread_exit(value);  // glibc's unwinds the stack, but libgcc finds no frames for a library of the app's and stops there
+#ifdef __linux__
+  leave_thread(value);
+#endif
+  pthread_exit(value);
 }
 
 // The number of another thread, as gettid gives it there; -1 when there is none.

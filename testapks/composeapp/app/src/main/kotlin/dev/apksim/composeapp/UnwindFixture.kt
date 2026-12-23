@@ -11,4 +11,10 @@ object UnwindFixture {
 
   /** "<an exception's value> <that of one in the destructor of the exception before it> <1 if the first was gone too early>", or "arm64". */
   external fun nested(): String
+
+  /** Android's unwinder itself: "walked, cleaned 12, raised 5", what went wrong, or "arm64". */
+  external fun unwinder(): String
+
+  /** What uses another unwinder, after [unwinder]: "left 0, caught 42", what went wrong, or "arm64". */
+  external fun others(): String
 }

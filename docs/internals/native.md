@@ -663,8 +663,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `__pthread_cleanup_push` and `__pthread_cleanup_pop` on Android, which neither host has, so a library that uses them had
   missing imports. The handlers are kept by thread, and `pthread_exit`, a shim for that, runs those still pushed, the last first,
   before the host's ends the thread and its keys' destructors run. Android cannot cancel a thread, so nothing else runs them.
-  glibc's unwinds the stack too, which would run C++ destructors, as Android's does not. It stops at the first frame of an app's library, as libgcc knows only the libraries that glibc loaded: a library whose frames are ever made known to it
-  (`__register_frame_info`) needs another way out. `thrd_exit` is a shim on Linux for the same handlers; the Mac has no `<threads.h>`, and it stays missing there.
+  On Linux it then goes back to where the thread began (`leave_thread`), as glibc's would unwind the stack and run C++ destructors, which Android's does not, once libgcc knows the app's frames ("The rest of the unwinder"). `thrd_exit` and `thrd_create` are shims there for the same;
+  the Mac has no `<threads.h>`, and they stay missing. A thread that Java or glibc (a timer's) made still ends by glibc's, which can crash in C++ code once the frames are known.
   Not done: `__cxa_thread_atexit_impl` is a stub on both hosts, so the destructors of an app's C++ `thread_local` objects never run, however the thread ends.
   `pthread_gettid_np` was missing too: another thread's `gettid`, from its clock on Linux and by `apksim_thread_id_of`
   (`devicepaths.c`) on the Mac, where the main thread's is the process's; -1 for none.
@@ -794,6 +794,17 @@ Bionic's libc exports `_Unwind_Resume`, and a library linked without the NDK's u
 The host's libgcc cannot go on with it: `libc++_shared.so`'s `__gxx_personality_v0` reads its own unwinder's frames, and that unwinder is hidden. On x86_64 Linux `bionic_unwind_resume` catches the exception with the functions of the C++ library that this one links and jumps to its `__cxa_rethrow_primary_exception` from the same frame, so the
 search goes on from there. One reference to the last exception of each thread is kept until the next one, as the rethrow does not return, so its destructor runs then, or never if the thread ends first. An exception that is not C++'s, or no `libc++_shared.so`: a line that names the library and says which, and abort.
 `unwindfixture.cpp` / `NativeLoaderTest.exceptionsPassThroughALibraryWithoutAnUnwinder`: 100 exceptions, rethrown ones among them, 300 cleanups. Not done: arm64, on both hosts (the import is missing there as before).
+
+### The rest of the unwinder
+Bionic's libc has all of `_Unwind_*`, and a Rust or C++ library linked without its own calls it to throw, to clean up or to walk its stack. They were missing imports. On x86_64 Linux they are libgcc's, whose structs and registers' numbers are the
+same. It finds a function's frame description only in libraries that glibc loaded, so each of the app's gives its `.eh_frame` to `__register_frame_info` before the first walk after it was loaded (`know_modules`; nothing at load, and nothing in a process that never walks).
+`_Unwind_Resume` goes on with libgcc's for an exception that this unwinder raised, which a list of the last 16 on each thread tells, and as above for one of a library's own unwinder. The last also compares the exception's kind, as a caught one's memory may be another's by then.
+- *Other unwinders.* From the first walk on libgcc can read the app's frames in every unwind of the process. glibc's `pthread_exit` is one, which then ran C++ frames' handlers with a context they cannot read (SIGSEGV): so `pthread_exit` no longer unwinds (`leave_thread`, above).
+  And the functions that ask about a frame (`_Unwind_GetIP` and the others) also get LLVM's contexts, from a C++ exception that passes a C function with a cleanup whose personality imports them: those are told by their first word, a table in one of the app's libraries, and answered with 0 as the missing
+  import was, so that function's cleanup is passed over (it runs on a device), and so is a `catch` of a C++ library whose personality is its own but not its unwinder.
+- *Tests*: `unwinderfixture.c`, `unwindfixture.cpp` / `NativeLoaderTest.theUnwinderOfAndroidsLibcWalksAndCleansUp`: a walk that finds the function that asked for it, a function of a library loaded after that walk, a forced unwind whose cleanup starts another, an exception that nobody catches, then a thread that ends in C++ code and a C++ exception through C.
+- *Not done*: arm64, on both hosts; `_Unwind_Find_FDE` and `__register_frame`; an exception of this unwinder that passes a function of `libc++_shared.so`'s with a `catch` or a destructor, whose personality would read its context as LLVM's; a library whose frames' records do not end with an empty one, or whose table is not of the version every linker writes, is passed over, so a walk ends there. The first walk after a load takes a lock and memory, so one from a handler of a crash inside
+  `malloc` can hang.
 
 ## Native EGL
 `native/nativegl.c` and `NativeWindows` (Apple Silicon Macs): `libEGL.so`, `libGLESv2.so` and `libandroid.so`'s `ANativeWindow_*` for an APK's own

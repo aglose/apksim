@@ -7,6 +7,7 @@
 #define _GNU_SOURCE
 #endif
 #include <dlfcn.h>
+#include <elf.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <link.h>
@@ -32,6 +33,7 @@
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
+#include <unwind.h>
 #include <wchar.h>
 
 #include "../elfloader.h"
@@ -543,11 +545,29 @@ static int s_mutex_clocklock(void *m, clockid_t c, const struct timespec *t) { r
 
 // A thread has its maker's signal mask (../bionic_signals.c).
 typedef struct { void *(*fn)(void *); void *arg, *signals; } ThreadStart;
+// pthread_exit goes back to where the thread began. glibc's own unwinds the stack to get there, and would run the C++
+// destructors and handlers on the way once libgcc knows the app's frames (know_modules); Android's runs none.
+static __thread jmp_buf *beginning;
+static __thread void *exit_value;
+// Not FORTIFY's __longjmp_chk, which <setjmp.h> would take: it aborts for a thread that ends on a stack of its own, above.
+extern void unchecked_longjmp(struct __jmp_buf_tag *there, int value) __asm__("_longjmp") __attribute__((noreturn));
 static void *thread_start(void *p) {
   ThreadStart s = *(ThreadStart *)p;
   free(p);
   signals_begin(s.signals);
-  return s.fn(s.arg);
+  jmp_buf here;
+  if (_setjmp(here)) return exit_value;
+  beginning = &here;
+  void *value = s.fn(s.arg);
+  beginning = NULL;  // the keys' destructors run after this frame
+  return value;
+}
+void leave_thread(void *value) {
+  if (!beginning) return;
+  jmp_buf *there = beginning;
+  beginning = NULL;
+  exit_value = value;
+  unchecked_longjmp(*there, 1);
 }
 static int s_pthread_create(pthread_t *t, void *a, void *(*fn)(void *), void *arg) {
 #ifdef __aarch64__
@@ -564,7 +584,11 @@ static int s_pthread_create(pthread_t *t, void *a, void *(*fn)(void *), void *ar
   if (r) free(s);
   return r;
 }
-// C11's, which would end the thread past what it has pushed.
+// C11's, over the two above.
+static int s_thrd_create(pthread_t *t, int (*fn)(void *), void *arg) {
+  int r = s_pthread_create(t, NULL, (void *(*)(void *))fn, arg);  // thrd_join takes the low half of what it returns
+  return !r ? 0 : r == ENOMEM ? 3 : 2;  // thrd_success, thrd_nomem, thrd_error, on both
+}
 static void s_thrd_exit(int value) { bionic_pthread_exit((void *)(uintptr_t)value); }
 
 // pthread_cond_t is 48 bytes on both, but bionic's is only int-aligned while glibc uses 64-bit atomics on its
@@ -746,6 +770,117 @@ int bionic_is_go_asking(const char *name, const void *caller) {
   return 1;
 }
 
+// ---------------------------------------------------------------- the unwinder (x86_64)
+// Android's libc has the whole of it (_Unwind_*), and a Rust or C++ library built without its own takes it from there. The
+// host's, libgcc's, does the same for frames it can describe. It knows of the libraries that glibc loaded, so before it walks
+// the stack it is told where each of the app's keeps its frames' descriptions.
+extern void __register_frame_info(const void *frames, void *object);
+
+// Whether the records from [at] on end as libgcc needs, with an empty one, within the module.
+static int is_terminated(const Module *m, uintptr_t at) {
+  uintptr_t end = m->base + m->size;
+  uint32_t length;
+  for (; at >= m->base && at + 4 <= end; at += 4 + (uint64_t)length) {
+    memcpy(&length, (const void *)at, sizeof length);
+    if (!length) return 1;
+    if (length == 0xffffffff) return 0;  // a record of 4 GB or more
+  }
+  return 0;
+}
+
+static void know_modules(void) {
+  static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+  static Module *newest;  // a module is never unloaded once it has run, and a new one goes to the front
+  Module *first = elf_modules();
+  if (first == __atomic_load_n(&newest, __ATOMIC_ACQUIRE)) return;
+  pthread_mutex_lock(&lock);
+  first = elf_modules();
+  for (Module *m = first; m && m != newest; m = m->next) {
+    const ElfW(Phdr) *ph = (const void *)m->phdr;
+    for (int i = 0; ph && i < m->phnum; i++) {
+      if (ph[i].p_type != PT_GNU_EH_FRAME) continue;
+      // Version 1, and .eh_frame's place as a distance from its own field: what every linker writes.
+      const uint8_t *header = (const uint8_t *)(m->base + ph[i].p_vaddr);
+      if (header[0] != 1 || header[1] != 0x1b) continue;
+      int32_t distance;
+      memcpy(&distance, header + 4, sizeof distance);
+      const uint8_t *frames = header + 4 + distance;
+      uint32_t length;
+      memcpy(&length, frames, sizeof length);
+      void *object = length && is_terminated(m, (uintptr_t)frames) ? calloc(1, 64) : NULL;  // libgcc's struct object, 48 bytes, which it keeps
+      if (object) __register_frame_info(frames, object);
+    }
+  }
+  __atomic_store_n(&newest, first, __ATOMIC_RELEASE);
+  pthread_mutex_unlock(&lock);
+}
+
+// The exceptions that this unwinder has raised on this thread and that are not over, the newest last: a cleanup may raise and
+// catch one of its own. By these _Unwind_Resume tells them from those of an unwinder that a library has to itself. The oldest
+// is forgotten when there are more.
+// One that was caught may be gone, and its place another's, so its kind is compared too.
+enum { RAISED = 16 };
+typedef struct { struct _Unwind_Exception *exception; uint64_t kind; void *cleanup; } Raised;
+static __thread Raised raised[RAISED];
+static __thread int raised_count;
+
+static void forget(struct _Unwind_Exception *exception) {
+  int n = 0;
+  for (int i = 0; i < raised_count; i++) if (raised[i].exception != exception) raised[n++] = raised[i];
+  raised_count = n;
+}
+static void begin_unwinding(struct _Unwind_Exception *exception) {
+  know_modules();
+  forget(exception);
+  if (raised_count == RAISED) memmove(raised, raised + 1, (size_t)--raised_count * sizeof raised[0]);
+  raised[raised_count++] = (Raised){exception, exception->exception_class, (void *)exception->exception_cleanup};
+}
+static int was_raised(const struct _Unwind_Exception *exception) {
+  for (int i = raised_count; i-- > 0;) {
+    if (raised[i].exception != exception) continue;
+    if (raised[i].kind != exception->exception_class || raised[i].cleanup != (void *)exception->exception_cleanup) return 0;
+    return raised_count = i + 1;  // those after it are over by now
+  }
+  return 0;
+}
+
+// A frame's personality asks about it by these, also for an exception of an unwinder that a library has to itself, LLVM's,
+// whose context is an object of its own: its first word is its class's table, in that library. libgcc's has the place of a
+// register there, on the stack. Of LLVM's nothing can be said, and with no data for the frame a personality passes it by.
+static int is_foreign(struct _Unwind_Context *context) { return elf_module_for(*(void **)context) != NULL; }
+#define ASKS(result, name) static result s_##name(struct _Unwind_Context *c) { return is_foreign(c) ? (result)0 : _Unwind_##name(c); }
+ASKS(_Unwind_Word, GetCFA) ASKS(_Unwind_Ptr, GetIP) ASKS(void *, GetLanguageSpecificData) ASKS(_Unwind_Ptr, GetRegionStart)
+ASKS(_Unwind_Ptr, GetDataRelBase) ASKS(_Unwind_Ptr, GetTextRelBase)
+static _Unwind_Ptr s_GetIPInfo(struct _Unwind_Context *c, int *before) { return is_foreign(c) ? (*before = 0) : _Unwind_GetIPInfo(c, before); }
+static _Unwind_Word s_GetGR(struct _Unwind_Context *c, int i) { return is_foreign(c) ? 0 : _Unwind_GetGR(c, i); }
+static void s_SetGR(struct _Unwind_Context *c, int i, _Unwind_Word v) { if (!is_foreign(c)) _Unwind_SetGR(c, i, v); }
+static void s_SetIP(struct _Unwind_Context *c, _Unwind_Ptr v) { if (!is_foreign(c)) _Unwind_SetIP(c, v); }
+
+static _Unwind_Reason_Code s_raise_exception(struct _Unwind_Exception *exception) {
+  begin_unwinding(exception);
+  return _Unwind_RaiseException(exception);
+}
+static _Unwind_Reason_Code s_resume_or_rethrow(struct _Unwind_Exception *exception) {
+  begin_unwinding(exception);
+  return _Unwind_Resume_or_Rethrow(exception);
+}
+static _Unwind_Reason_Code s_forced_unwind(struct _Unwind_Exception *exception, _Unwind_Stop_Fn stop, void *arg) {
+  begin_unwinding(exception);
+  return _Unwind_ForcedUnwind(exception, stop, arg);
+}
+static void s_delete_exception(struct _Unwind_Exception *exception) {
+  forget(exception);
+  _Unwind_DeleteException(exception);
+}
+static _Unwind_Reason_Code s_backtrace(_Unwind_Trace_Fn trace, void *arg) {
+  know_modules();
+  return _Unwind_Backtrace(trace, arg);
+}
+static void *s_find_enclosing_function(void *pc) {
+  know_modules();
+  return _Unwind_FindEnclosingFunction(pc);
+}
+
 // ---------------------------------------------------------------- C++ exceptions (x86_64)
 // Android's libc has the C++ unwinder's _Unwind_Resume, and a library built without its own (React Native's Reanimated)
 // imports it: its functions call it once they have cleaned up after an exception that passes through them. The host's
@@ -765,6 +900,7 @@ static void *runtime_function(Module *from, const char *name) {
 }
 
 __attribute__((visibility("hidden"), used)) Rethrow bionic_rethrow(uint64_t *exception, void *caller) {
+  if (was_raised((const struct _Unwind_Exception *)exception)) return (Rethrow){exception, (void *)_Unwind_Resume};  // the unwinder above goes on with its own
   static __thread void *held;
   static __thread void (*release)(void *);
   Module *from = elf_module_for(caller);
@@ -834,6 +970,13 @@ static const Entry table[] = {
     E("sem_unlink", s_sem_unlink),
 #ifdef __x86_64__
     E("__tls_get_addr", elf_tls_get_addr), E("_Unwind_Resume", bionic_unwind_resume),
+    E("_Unwind_RaiseException", s_raise_exception), E("_Unwind_Resume_or_Rethrow", s_resume_or_rethrow),
+    E("_Unwind_ForcedUnwind", s_forced_unwind), E("_Unwind_DeleteException", s_delete_exception), E("_Unwind_Backtrace", s_backtrace),
+    E("_Unwind_FindEnclosingFunction", s_find_enclosing_function), E("_Unwind_GetCFA", s_GetCFA),
+    E("_Unwind_GetDataRelBase", s_GetDataRelBase), E("_Unwind_GetTextRelBase", s_GetTextRelBase),
+    E("_Unwind_GetGR", s_GetGR), E("_Unwind_SetGR", s_SetGR), E("_Unwind_GetIP", s_GetIP), E("_Unwind_SetIP", s_SetIP),
+    E("_Unwind_GetIPInfo", s_GetIPInfo), E("_Unwind_GetLanguageSpecificData", s_GetLanguageSpecificData),
+    E("_Unwind_GetRegionStart", s_GetRegionStart),
 #else
     E("pthread_mutex_init", s_mutex_init), E("pthread_mutex_destroy", s_mutex_destroy), E("pthread_mutex_lock", s_mutex_lock),
     E("pthread_mutex_trylock", s_mutex_trylock), E("pthread_mutex_unlock", s_mutex_unlock),
@@ -865,7 +1008,7 @@ static const Entry table[] = {
     E("tcgetattr", s_no_terminal), E("tcsetattr", s_no_terminal),
     E("sysconf", s_sysconf), E("getaddrinfo", s_getaddrinfo), E("freeaddrinfo", s_freeaddrinfo), E("gai_strerror", s_gai_strerror),
     E("getnameinfo", s_getnameinfo),
-    E("newlocale", s_newlocale), E("setlocale", s_setlocale), E("gettid", s_gettid), E("syscall", s_syscall), E("pthread_create", s_pthread_create), E("thrd_exit", s_thrd_exit), E("ptrace", s_ptrace),
+    E("newlocale", s_newlocale), E("setlocale", s_setlocale), E("gettid", s_gettid), E("syscall", s_syscall), E("pthread_create", s_pthread_create), E("thrd_create", s_thrd_create), E("thrd_exit", s_thrd_exit), E("ptrace", s_ptrace),
     E("__gnu_strerror_r", s_gnu_strerror_r),
     E("__strlen_chk", s_strlen_chk), E("__strchr_chk", s_strchr_chk), E("__strrchr_chk", s_strrchr_chk),
     E("__strlcpy_chk", s_strlcpy_chk), E("__strlcat_chk", s_strlcat_chk), E("strlcpy", s_strlcpy), E("strlcat", s_strlcat),
