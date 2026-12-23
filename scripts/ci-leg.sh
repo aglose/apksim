@@ -5,6 +5,7 @@
 # `scripts/ci-leg.sh --check` (a quick check) says which is not, and compares the legs with ci.yml's.
 #   scripts/ci-leg.sh LEG [IMAGE]     a leg of `leg` below; IMAGE defaults to apksim:ci
 # The `testapp` artifact's APKs must be in place, adb on the PATH, and SHIPPED_IMAGE the image without filled caches.
+# `flutter` needs the `flutter-fixture` artifact in work/flutter-fixture too (testapks/flutter-fixture/build.sh release).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 APKS=testapks/composeapp
@@ -31,6 +32,7 @@ leg() {
     options) tests options ;;
     tools) run_lanes tools::tools device::device ;;
     minified) run_lanes minified::minified wear::wear; smoke share ;;  # share: alone, after them
+    flutter) smoke flutter ;;
     *) echo "ci-leg.sh: no leg '$1'" >&2; exit 2 ;;
   esac
 }
@@ -48,7 +50,7 @@ if [[ "${1:-}" == --check ]]; then
   for p in $parts; do
     grep -qx "$p" <<<"$covered" || { echo "ci-leg.sh: no leg runs the part '$p' of ci-smoke.sh or ci-tests.sh" >&2; missing=1; }
   done
-  # The `linux` job's matrix, and the leg a job of its own names (`linux-minified`).
+  # The `linux` job's matrix, and the leg a job of its own names (`linux-minified`, `linux-flutter`).
   ci_legs="$({
     sed -nE '/^  linux:$/,/^    steps:$/s/^ +leg: \[(.*)\]$/\1/p' .github/workflows/ci.yml | tr -d ' ' | tr ',' '\n'
     sed -nE 's/^ +scripts\/ci-leg\.sh ([a-z]+)([[:space:]].*)?$/\1/p' .github/workflows/ci.yml
@@ -60,7 +62,7 @@ if [[ "${1:-}" == --check ]]; then
   exit "$missing"
 fi
 LEG="${1:?usage: scripts/ci-leg.sh LEG [IMAGE]}" IMAGE="${2:-apksim:ci}"
-export SMOKE_MINIFIED=required SMOKE_WEAR=required SMOKE_WEBRTC=required GAPS_CHECK=strict
+export SMOKE_MINIFIED=required SMOKE_WEAR=required SMOKE_FLUTTER=required SMOKE_WEBRTC=required GAPS_CHECK=strict
 OUT=smoke; mkdir -p "$OUT"
 rm -f "$OUT"/*/.lane-*-done
 . scripts/ci-lanes.sh  # run_lanes

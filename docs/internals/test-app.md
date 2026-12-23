@@ -151,7 +151,7 @@ so a failure on a newer runtime is either the platform's change (look it up in t
   `work/flutter-fixture/` with a pinned Flutter SDK (version, revision and SHA-256 in the script), whose settings and
   caches stay in `work/flutter-sdk` (`FLUTTER_SDK_ROOT` to share one between worktrees). `make-assets.py` made its
   pictures and its font of blocks. Its expected values come from Flutter's documentation and source: not compared with
-  an emulator yet. `scripts/flutter-check.py`.
+  an emulator yet. `scripts/flutter-check.py`; in CI on the Linux image (scripts-docs-ci.md "Flutter in CI", which caches the APKs).
 - `apksim://nativepace` (`NativePaceActivity`): while a color animates, 20 frames of AChoreographer's on a thread of native code's own, how long the main thread's ALooper takes to run a ready descriptor's callback, 20
   frames on the main thread, and the display's refresh rate, as text (`loaderfixture.c`). `?crash`: 20 of the main thread's while every other Java frame throws; `?touch`: whether an
   unbuffered touch request of the upper half's is still set when the lower half gets its DOWN. Run by `scripts/native-pace-check.py`.

@@ -152,7 +152,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `wearable-pilot-check.sh [APK]` (manual source-checkout check for `--experimental-gms-wearable` #1026; not in `ci-smoke.sh` since the Docker image does not stage `work/experimental/`: out-of-JAR check, disabled baseline, unpaired error, 3-node targeted routing + `/sync today` path round-trip + broker-quit cleanup + socket rebind, two simultaneous parallel pairs, and fresh launch),
   `frame-order-check.sh PORT [DIR]` (a frame's drawing comes before the messages it posted, and once, on `apksim://frame-order`, frame commit callbacks run once per registration, and a view or a Compose layer such a message moves is in every frame; ci-smoke's app leg),
   `flutter-engine-strings.py VERSION|FILE...` (whether a Flutter version's debug engine has the strings the loader changes for Dart's JIT, native.md "Flutter": downloads the engine, 12 to 190 MB; by hand, for a new Flutter release),
-  `flutter-check.py [APK] [--launcher PATH] [--only CASE,...] [--list]` (Flutter apps with the APK's own engine, on `testapks/flutter-fixture`: a case per feature, each from the app's own lines, `shot`'s pixels and `nodes`; logs and pictures in `work/flutter-check`; by hand, about two minutes, on a Mac with ANGLE or in the Linux image with the checkout mounted, `--launcher /opt/apksim/apksim`, where the frame times are not judged and `text_pasted` is skipped; needs the APK from the fixture's `build.sh`; not in CI, where `NativeEglTest` stands for it),
+  `flutter-check.py [APK] [--launcher PATH] [--only CASE,...] [--list]` (Flutter apps with the APK's own engine, on `testapks/flutter-fixture`: a case per feature, each from the app's own lines, `shot`'s pixels and `nodes`; logs and pictures in `work/flutter-check`; by hand, about two minutes, on a Mac with ANGLE or in the Linux image with the checkout mounted, `--launcher /opt/apksim/apksim`, where the frame times are not judged and `text_pasted` is skipped; needs the APK from the fixture's `build.sh`; CI runs it in the image, `ci-smoke.sh`'s part `flutter`, "Flutter in CI" below),
   `flutter-run-check.py [APP.apk]` (`flutter run` twice and `flutter attach` with the pinned SDK on the Flutter fixture: reload keeps the count, restart does not, by pixels; Mac, by hand, about two minutes),
   `test-window-check.py` (Mac, by hand: `--window` with `--instrument` shows each test's screen, issue 881), `maestro.py`, `maestro-lifecycle.yaml`, `maestro-text.yaml`, `maestro-link.yaml`, `maestro-launch.yaml` and `maestro-check.yaml` (local Maestro lifecycle, typing, links after stopApp, one activity after launchApp and direct adb tests, see adb.md), `maestro-link-check.py` (CI quick check: how maestro.py starts the app, and maestro.py with the app stopped, against a stand-in worker, no Maestro or adb), `adb-check.py` (the adb device as a tool's on-device server uses it, and `logcat -v long -v epoch` and `-B` as Android Studio and liblog read them, see "adb device"; `--update APK UISERVER_APK [SERIAL]`: `adb install` of another build of the running app, in ci-smoke's app leg, and without SERIAL, by hand, on cold, warm and `--adb emulator` launches of its own with what is refused, a build that crashes as it starts and a restart that fails), `perfetto-check.py` (Perfetto tracing: `--trace`/`--trace-samples`, control `trace start`/`stop`, `adb shell perfetto` and `atrace`, validating emitted `.perfetto-trace` protobuf packets, slices, counters and callstack samples; in `ci-smoke.sh` app leg), `adb-emu-check.py` (`--adb emulator`: listed as `emulator-N`, `adb emu ping|avd|status|kill`, a wrong console token refused, the exit line; Mac, by hand; issue 879), `avd-check.py` (`apksim avd`, issue 878: install's files, Android Studio's own sdklib and EmulatorCommandBuilder and adblib console run against the AVD through `avd-studio-probe.java`, Start's command lines run as Studio runs them, Stop by `adb emu kill` and by SIGTERM, a second AVD, FATAL lines, a stale lock, Studio's Wipe Data, uninstall; all in a scratch HOME and SDK clone with a private adb server, and it fails if the real SDK or `~/.android/avd` changed; Mac, by hand), `video-check.py` (recorded
   video over `--control`: selftest on the H.264 fixture clip, `apksim://video`, no HEVC decoder listed; `--hevc` for an
@@ -356,7 +356,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `index`, `tag`, `check-image`), `promote-release-check.py` (CI quick check: it on a fake registry that wants a
   token and redirects blob reads, made-up runs and a made-up tarball, and `INERT` against release.yml's `paths-ignore`
   on every file in the repository; no network, under a second) `ci-leg.sh`, `ci-tests.sh`, `ci-lanes.sh`,
-  `ci-changes.sh`, `ci-builder.sh`, `ci-class-apks.sh`, `ci-load-image.sh`, `ci-fetch-artifact.py` and `ci-visual-diff.sh` (what `ci.yml`'s jobs
+  `ci-changes.sh`, `ci-builder.sh`, `ci-class-apks.sh`, `ci-load-image.sh`, `ci-fetch-artifact.py`, `ci-flutter-apk.sh` and `ci-visual-diff.sh` (what `ci.yml`'s jobs
   run, "How long a pull request waits"; `ci-changes.sh --files < LIST` says what a list of files starts;
   see "Releases" and "Releases from candidates"),
   `gen-device-skins.java` (every built-in skin, see `Fold`), `fold-frames.m` (the fold animation rendered
@@ -644,9 +644,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `scripts/ci-leg.sh`, which runs one on any machine with Docker (`scripts/ci-leg.sh replay`). `affected` runs beside
   them when a change can reach it (all runs on `main`). `linux-smoke`, the required check, passes when `changes`,
   `build`, `minified`, `instrument-checks`, `quick-checks`, `linux` and `linux-minified` did and `affected` did or was
-  skipped as not wanted.
+  skipped as not wanted. `linux-flutter`, after it, is the Flutter fixture's leg and not required ("Flutter in CI" below).
   - `scripts/ci-smoke.sh`'s parts are `app`, `minified`, `wear`, `timing`, `device`, `replay`, `bisect`, `crawl` and `sweep`
-    (`crawl-check.py --part walk` and `sweep`), `evidence`, `serve` and `share`; `scripts/ci-tests.sh`'s, the
+    (`crawl-check.py --part walk` and `sweep`), `evidence`, `serve`, `share` and `flutter`; `scripts/ci-tests.sh`'s, the
     androidTest suite with `--instrument`, are `observer`, `suites`, `options` and `tools`. Both run
     lanes side by side with `run_lanes` (`scripts/ci-lanes.sh`), each writing `lane-*.log` and ending with a `lanes:` line
     of seconds. `ci-leg.sh --check` (a quick check) fails for a part no leg runs and for a leg `ci.yml` does not name.
@@ -672,7 +672,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   hide another shard's absence. `coverage-diff.py` merges even after a failed run, marks it partial and writes the job
   summary and `coverage-diff` artifact. A depth-two checkout includes the base parent of the merge commit the APK came
   from. Checked on a three-shard Mac run and the diff of PR 831 against JaCoCo XML (docs/coverage.md).
-  `build-arm64`, `linux-arm64` (`app`, `serve-tests`, `device-replay`, `crawl`: all of `ci-smoke.sh`'s parts and the suite) and `linux-smoke-arm64` (the arm64 image built on an arm64 runner with `buildcache-arm64`, then checked in four parallel legs; on pull requests after `linux-smoke` and only when natives, the image, the Gradle build, a native fixture or the scripts these jobs run change, always on `main`; not required, but `release-checks` is, and it runs every part on the arm64 image when `docker/Dockerfile` or the image's build changes).
+  `build-arm64`, `linux-arm64` (`app`, `serve-tests`, `device-replay`, `crawl`: all of `ci-smoke.sh`'s parts, `flutter` in `crawl`, and the suite) and `linux-smoke-arm64` (the arm64 image built on an arm64 runner with `buildcache-arm64`, then checked in four parallel legs; on pull requests after `linux-smoke` and only when natives, the image, the Gradle build, a native fixture or the scripts these jobs run change, always on `main`; not required, but `release-checks` is, and it runs every part but `flutter` on the arm64 image when `docker/Dockerfile` or the image's build changes).
   `.github/workflows/startup-gate.yml` runs
   `startup-gate` on an Apple Silicon runner (`macos-15`, or a self-hosted Mac while the `STARTUP_GATE_RUNNER` repository variable is set; caches `work/jdk-24` on GitHub-hosted runners only, takes the runtime's libraries (`work/lib`, `work/runtime/lib`) on every Mac from the cache the Linux builds fill (a self-hosted Mac that is a fresh virtual machine for each job fetched them from Maven Central every time, and got 429s), trains the anchor while this commit builds, packages with `APKSIM_PACKAGE_DIR_ONLY=1` to skip tar/untar, snapshots fresh APFS clones of the newly trained homes for `footprint-gate` when both gates name the same anchor release; the Mac's job-started hook, `scripts/runner-job-started.sh`, lets through only this job and, on pull requests, `release.yml`'s `package`, which `PACKAGE_RUNNER` sends there, and refuses forks: docs/startup-gate.md). ci.yml's `changes` job skips the build, test and Mac jobs for a pull request or push to `main` that
   touches only Markdown, `.txt`, `docs/`, `.claude/`, LICENSE or NOTICE, and startup-gate.yml's `gate-changes` skips `startup-gate` for one that touches
@@ -789,8 +789,8 @@ What was changed, and what keeps it short:
   run on the image with the classes translated (after a promotion `ci-load-image.sh --image` fills them in 12 s), and
   the suite is in four shards on arm64. On x86_64 a pull request runs a fifth of it: `ci.yml`'s `suites` runs all of it
   on that image, and in ~60 releases a tag's legs never failed what a pull request's had passed.
-- **Nothing advisory before `linux-smoke`.** `test-cpu-gate`, `visual-diff`, `changed-lines`, `mac-native` and the arm64
-  jobs start after it on a pull request; `affected`, `test-cpu-gate` and the arm64 jobs run only for changes that can reach them.
+- **Nothing advisory before `linux-smoke`.** `test-cpu-gate`, `visual-diff`, `changed-lines`, `mac-native`, the Flutter
+  jobs and the arm64 jobs start after it on a pull request; `affected`, `test-cpu-gate`, the Flutter and the arm64 jobs run only for changes that can reach them.
   `affected` runs for every change to the device tests too, 28 of `main`'s last 66 commits: it runs them all, and a new one
   that notices a file it breaks would otherwise fail on `main` first. A job
   after `linux-smoke` needs `!cancelled()` in its `if:`: without a status function GitHub skips a job when any job it
@@ -805,7 +805,7 @@ What was changed, and what keeps it short:
 - **What is advisory waits for its turn.** After `linux-smoke` those jobs still took runners from the pull requests that
   were not done. Each kind now has a queue that all pull requests share (`concurrency` with `queue: max` on the job:
   `advisory-changed-lines`, `-test-cpu-gate`, `-visual-diff`, `-mac-native`, and `-arm64-…` for each leg, the image's build in
-  `app`'s), so they hold 8 of the 20 places at most. A job in a queue holds none, and none is dropped (up to 100 wait).
+  `app`'s, and `-flutter`, its APKs' build and its leg), so they hold 9 of the 20 places at most. A job in a queue holds none, and none is dropped (up to 100 wait).
   Replayed (below), the small ones were done 3 minutes after the pull request's green in the median and within 11 in 9 of 10,
   the arm64 legs after 14 and 66 minutes (without queues 11 and 24): **wait for them, or look at `main`'s, after a change they are the
   only check of.** Two arm64 queues in place of four made that 34 and 113, for a third of a minute of the others' time.
@@ -848,6 +848,44 @@ median and for some jobs never.
 
 Not done: Macs and runners are the account's. With 40 jobs at once (GitHub Pro) the same replay gives 7.5 on average;
 with no limit it would be under 7, which is `changes`, `build` and one leg.
+
+## Flutter in CI
+
+`flutter-check.py` runs on the Flutter fixture (`testapks/flutter-fixture`, test-app.md) in the Linux image, where Mesa draws. Two jobs:
+
+- `flutter-apk` has the fixture's two release APKs (arm64 and x86_64, 36 MB). They come from Actions' cache under a
+  hash of `testapks/flutter-fixture`, its `build.sh` included, and go on as the artifact `flutter-fixture`; only without
+  them does `scripts/ci-flutter-apk.sh` run `build.sh release`, which fetches the 1.5 GB SDK. The SDK and Gradle's
+  caches are not kept: they are read only when the fixture changes, and would push the others' entries out of the 10 GB. Every code
+  change on `main` asks for the APKs, which keeps them from being evicted, and only what `main` saved is there for every
+  pull request, a fork's too. It is restored and saved in two steps: `actions/cache` saves the folder of a job that passed
+  whatever is in it, so one whose download failed would leave an empty folder under the key for good.
+- `linux-flutter` runs `scripts/ci-leg.sh flutter`: every case, in two containers side by side (`FLUTTER_SECOND` in
+  `ci-smoke.sh` names the second's; a new case goes to the first by itself). On the arm64 image it is a part of
+  `linux-arm64`'s `crawl` leg, the shortest (286 s against 307 to 440 on 22 December 2026): the engine's machine code, the loader's thread slots and
+  the APK's libraries are other ones there.
+
+*When*: on pull requests for `flutter` in `ci-changes.sh`: native code, the Java beside it, surfaces and GL, `Host`, text input,
+`nodes`, recordings, the fixture and what runs it (48 of `main`'s last 79 code changes on 22 December 2026 would have); on `main` for every code change. After
+`linux-smoke`, in the queue `advisory-flutter`, since neither job is required.
+
+*A download that fails* (Google's storage, pub.dev, a Maven repository) is tried again after 30 and 120 s. Then `ready` is false: a warning, no failure, and
+the checks that need the APKs are left out, on arm64 as well; the next run tries again. A pull request that changes the fixture fails instead,
+as nothing else checks it. A build that fails for any other reason, a wrong checksum or an archive that is not there (404)
+among them, fails at once. `ci-flutter-apk.sh --check` (a quick check) holds these against a stand-in build.
+
+*On failure* the artifact `smoke-flutter` has the launches' logs and the pictures, `smoke-arm64-crawl` on arm64.
+
+*Measured* on an M-series Mac at load 20, the arm64 image in a VM of 4 cores: 2:57 for all cases in one container, 86 s for the two, side by side.
+Release 0.102.0's image, which has no native EGL, fails both in 3 s. *Not checked before the first run*: `build.sh` on a real `ubuntu-24.04` runner. Its image
+(20261129) has platform 36, build tools 36.0.0, NDK 30.0.16248370 (the newest, which `build.sh` takes, as on the Mac), JDK 17 and `xz`. It has no CMake 3.22.1,
+which Flutter's Gradle plugin needs only when the project's NDK is not installed: the APKs were built on a Mac with an SDK folder without CMake. `build.sh`'s
+own steps and errors (no platform, NDK, build tools or JDK, a 404, no such host, a wrong checksum, the `.tar.xz`) were run in a Linux container with a stand-in for the SDK.
+Nor was the leg run on x86_64 with two containers side by side.
+
+*Making it required*: add `linux-flutter` and `flutter-apk` to the ruleset's required checks. A skipped job counts as passed there, so a change that
+cannot reach Flutter, or a download that failed, blocks nothing. A pull request that reaches Flutter then waits for the two after `linux-smoke`, three
+minutes or so with the APKs cached (an estimate), and for its turn in the queue: take `concurrency` off both jobs, and `linux-smoke` out of `flutter-apk`'s `needs:` and `if:`, to have them beside the other legs.
 
 ## Wear activity checks
 

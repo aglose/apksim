@@ -16,11 +16,11 @@ want "docs/linux-docker.md README.md website/mkdocs.yml" ""
 want "runtime/src/main/java/dev/apksim/serve/Serve.java" "code startup"
 want "docs/linux-docker.md runtime/src/main/java/dev/apksim/serve/Serve.java" "code startup"
 want "runtime/src/main/java/dev/apksim/dex/ClassTranslator.java" "code startup affected cpu"
-want "native/elfloader.c" "code startup arm64 loader"
+want "native/elfloader.c" "code startup arm64 loader flutter"
 want "scripts/native-tmpfile-check.c" "code loader"
-want "native/linux/bionic_linux.c" "code arm64"
-want "runtime/src/main/java/dev/apksim/Libc.java" "code startup arm64 loader"
-want "runtime/src/main/java/dev/apksim/OsMemory.java" "code startup loader"
+want "native/linux/bionic_linux.c" "code arm64 flutter"
+want "runtime/src/main/java/dev/apksim/Libc.java" "code startup arm64 loader flutter"
+want "runtime/src/main/java/dev/apksim/OsMemory.java" "code startup loader flutter"
 want "testapks/composeapp/app/src/main/kotlin/dev/apksim/composeapp/Settings.kt" "code app"
 # `affected` runs every device test, and instrument.py with all it imports.
 want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/CameraLeftOpenTest.kt" "code affected"
@@ -33,11 +33,18 @@ done
 want "scripts/share-check.py" "code"
 want "wear-tile-host/build.gradle.kts scripts/build-tile-host.sh" "code"
 want "build.gradle.kts" "code startup arm64 cpu"
+# The Flutter fixture, the script that builds its APKs, and what its check reaches: input and frames, surfaces, not a Mac's GPU code.
+want "testapks/flutter-fixture/lib/main.dart" "code flutter"
+want "testapks/flutter-fixture/build.sh" "code flutter"
+want "scripts/ci-flutter-apk.sh scripts/flutter-check.py" "code flutter"
+want "runtime/src/main/java/dev/apksim/Host.java" "code startup flutter"
+want "runtime/src/main/java/dev/apksim/video/ShadowSimSurface.java" "code startup loader flutter"
+want "native/gpushader.m" "code startup arm64 loader"
 # The release images: how they are made, not a script more in them (docker/scripts.list), which is no document either.
-want "docker/Dockerfile" "code arm64 cpu image"
+want "docker/Dockerfile" "code arm64 cpu flutter image"
 want "docker/scripts.list" "code"
 want "docker/playground/check.py" "code"
-want "scripts/ci-load-image.sh" "code arm64 image"
+want "scripts/ci-load-image.sh" "code arm64 flutter image"
 want ".github/actions/linux-build/action.yml" "code arm64 image"
 want ".github/workflows/release.yml" "code image package"
 want "scripts/crawl.py" "code package"
@@ -45,13 +52,15 @@ want "packaging/homebrew/apksim.rb" "code package"
 want "scripts/shipped-scripts-check.sh" "code package"
 # `apksim compat` reads the libraries of the machine's own architecture, and is all an arm64 image is needed for.
 want "scripts/compat-stubs.tsv" "code startup image=compat package"
-want "scripts/compat-stubs.tsv docker/Dockerfile" "code startup arm64 cpu image package"
+want "scripts/compat-stubs.tsv docker/Dockerfile" "code startup arm64 cpu flutter image package"
 want "scripts/compat.py runtime/src/main/java/dev/apksim/serve/Serve.java" "code startup image=compat package"
 # The workflows: the Mac's gate for its own, not for ci.yml.
-want ".github/workflows/ci.yml" "code loader affected"
+want ".github/workflows/ci.yml" "code loader affected flutter"
 want ".github/workflows/startup-gate.yml" "code startup"
 want ".github/workflows/main-commits.yml" "code"
 want "scripts/startup-gate.json" "code startup"
+exists testapks/flutter-fixture/lib/main.dart testapks/flutter-fixture/build.sh scripts/ci-flutter-apk.sh scripts/flutter-check.py native/gpushader.m \
+  runtime/src/main/java/dev/apksim/Host.java runtime/src/main/java/dev/apksim/video/ShadowSimSurface.java
 exists docker/Dockerfile docker/scripts.list docker/playground/check.py scripts/ci-load-image.sh scripts/compat-stubs.tsv native/elfloader.c \
   .github/workflows/startup-gate.yml .github/workflows/main-commits.yml scripts/shipped-scripts-check.sh .github/actions/linux-build/action.yml scripts/share-check.py scripts/startup-gate.json \
   testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/CameraLeftOpenTest.kt testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/GlesTest.kt

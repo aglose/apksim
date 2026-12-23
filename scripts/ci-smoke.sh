@@ -21,7 +21,8 @@ drive() { python3 "$ROOT/scripts/drive.py" "$PORT" "$@"; }
 # SMOKE_PARTS (space-separated; default all) runs only some parts, as CI's parallel legs do: app (one instance driven
 # over the control channel, the adb device, --activity, the camera, crashes and exits), timing (what compares times or counts
 # pictures: gestures, still frames, a decoder; run it with nothing beside it), minified (the test app's R8 build, where
-# :app:assembleMinified built it), wear (the Wear Compose app on a watch, where it was built), device (network, data slot, APK
+# :app:assembleMinified built it), wear (the Wear Compose app on a watch, where it was built), flutter (the Flutter fixture,
+# where it was built), device (network, data slot, APK
 # cache, standby pool and spawn race, memory pressure), replay (replay, journeys, scenes, coverage, Baseline Profiles,
 # a skin drawn around the screen), bisect (a recording's first bad build, and screenshot tests), crawl (the walk of the test app and what is compared with it), sweep
 # (the crawler's other checks), evidence (a bug's recording to pull request evidence), serve (with its standby at --max
@@ -1062,6 +1063,31 @@ else
   echo "wear-check: skipped (no $wear: ../composeapp/gradlew assembleDebug in testapks/wearapp builds it)"
 fi
 fi  # wear
+
+if part flutter; then
+# Flutter apps with the APK's own engine, drawn by Mesa (testapks/flutter-fixture, an app of its own): the cases of
+# flutter-check.py, one after another in each of two containers side by side, as each mostly waits for its app. What
+# FLUTTER_SECOND does not name runs in the first, so a new case runs without a word here.
+FLUTTER_SECOND=text,text_editing,text_recorded,text_replayed,text_pasted,semantics,semantics_screenreader,images,fonts,glyphs,shader,https_untrusted,https,shader_cache
+flutter_cases() {  # flutter_cases LANE CASE_OPTION...
+  local name="$NAME-flutter-$1" out="$OUT/flutter-$1"
+  mkdir -p "$out"
+  trap "docker rm -f $name >/dev/null 2>&1 || true" EXIT  # (the name now: it is gone with the function)
+  docker run --rm --init --name "$name" --platform "$PLATFORM" -v "$ROOT:/repo:ro" -v "$out:/work" --entrypoint python3 "$IMAGE" \
+    /repo/scripts/flutter-check.py "/repo/${FLUTTER_APK#"$ROOT/"}" --launcher /opt/apksim/apksim --out /work "${@:2}"
+}
+flutter_first() { flutter_cases first --skip "$FLUTTER_SECOND"; }
+flutter_second() { flutter_cases second --only "$FLUTTER_SECOND,engine_log"; }  # (engine_log reads its own run's logs)
+case "$PLATFORM" in */arm64) abi=arm64-v8a ;; *) abi=x86_64 ;; esac
+FLUTTER_APK="$ROOT/work/flutter-fixture/flutter-fixture-$abi-release.apk"
+if [[ -f "$FLUTTER_APK" ]]; then
+  run_lanes "flutter-first::flutter_first" "flutter-second::flutter_second"
+elif [[ "${SMOKE_FLUTTER:-}" == required ]]; then  # CI: a lost artifact path must not pass as "skipped"
+  echo "no $FLUTTER_APK: ci.yml's flutter-apk job builds it (scripts/ci-flutter-apk.sh)" >&2; exit 1
+else
+  echo "flutter-check: skipped (no $FLUTTER_APK: testapks/flutter-fixture/build.sh release builds it)"
+fi
+fi  # flutter
 
 if part timing; then
 # Timing-sensitive checks, with nothing beside them, so that VelocityTracker, still-frame timing, drag determinism

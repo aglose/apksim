@@ -17,6 +17,7 @@ CHECKS = [
     ("throughput.py check", [sys.executable, "scripts/throughput-check.py"]),
     ("Every image check has a CI leg", ["scripts/ci-leg.sh", "--check"]),
     ("What a change makes CI run", ["scripts/ci-changes-check.sh"]),
+    ("The Flutter fixture's build in CI", ["scripts/ci-flutter-apk.sh", "--check"]),
     ("Self-hosted runner hook check", [sys.executable, "scripts/runner-hook-check.py"]),
     ("Test suites file check", [sys.executable, "scripts/suites-check.py"]),
     ("network tap check", ["scripts/check-net-tap.sh"]),

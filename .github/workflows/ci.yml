@@ -14,6 +14,8 @@
 # next push there waits for the whole run.
 # `test-cpu-gate` compares the CPU-seconds of a slice of the suite with an anchor release's image (advisory:
 # docs/test-cpu-gate.md); `visual-diff` compares the test app's screens with main's (docs/visual-diff.md).
+# `linux-flutter` runs the Flutter fixture (scripts/flutter-check.py) when a change can reach it, on the APKs `flutter-apk`
+# takes from Actions' cache or builds; not required.
 # `build-arm64` + `linux-arm64` + `linux-smoke-arm64` build the arm64 image on an arm64 runner and run its smoke parts
 # and androidTest suite in parallel legs.
 # `mac-native` runs the native loader and canvas tests on a Mac runner when they can be affected (not required). The rest of the
@@ -52,6 +54,7 @@ jobs:
       cpu: ${{ steps.diff.outputs.cpu }}
       app: ${{ steps.diff.outputs.app }}
       affected: ${{ steps.diff.outputs.affected }}
+      flutter: ${{ steps.diff.outputs.flutter }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -587,6 +590,85 @@ jobs:
             cand/run/diff
           retention-days: 14
 
+  # The Flutter fixture's release APKs (testapks/flutter-fixture), for `linux-flutter` and an arm64 leg. From Actions' cache
+  # under a hash of the fixture's folder, its build script included, so almost always a matter of seconds; else built
+  # with the 1.5 GB Flutter SDK, which the cache does not keep. Every code change on `main` asks for them, which keeps
+  # what pull requests read from being evicted; a fork's pull request reads `main`'s too. Restored and saved apart:
+  # actions/cache would keep the folder of a build that did not finish, and every later run would take it for the APKs.
+  # A download that fails leaves `ready` false, and the checks out, rather than failing (scripts/ci-flutter-apk.sh).
+  flutter-apk:
+    needs: [changes, build, linux-smoke]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.changes.outputs.code != 'false' && needs.changes.outputs.flutter != 'false' && (github.event_name != 'pull_request' || needs.linux-smoke.result == 'success') }}
+    concurrency:
+      group: advisory-flutter-${{ github.event_name }}
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      ready: ${{ steps.cached.outputs.cache-hit == 'true' || steps.built.outputs.ready == 'true' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2  # whether this pull request changes the fixture
+      - name: The Flutter fixture, from the cache
+        id: cached
+        uses: actions/cache/restore@v4
+        with:
+          path: work/flutter-fixture
+          key: apksim-flutter-fixture-v1-${{ hashFiles('testapks/flutter-fixture/**') }}
+      # The runner's image has what build.sh asks for: platform 36, build tools, an NDK.
+      - name: Build the Flutter fixture
+        id: built
+        if: steps.cached.outputs.cache-hit != 'true'
+        env:
+          FLUTTER_SDK_ROOT: ${{ runner.temp }}/flutter-sdk
+        run: JAVA_HOME="$JAVA_HOME_17_X64" scripts/ci-flutter-apk.sh  # (the runner's own variable: no `env` context has it)
+      - uses: actions/cache/save@v4
+        if: steps.built.outputs.ready == 'true'
+        with:
+          path: work/flutter-fixture
+          key: ${{ steps.cached.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@v4
+        if: steps.cached.outputs.cache-hit == 'true' || steps.built.outputs.ready == 'true'
+        with:
+          name: flutter-fixture
+          path: work/flutter-fixture
+          if-no-files-found: error
+          retention-days: 1
+
+  # Flutter's own engine in the image, on Mesa: every case of scripts/flutter-check.py, in two instances side by side. A job
+  # of its own, as no other leg may wait for the APKs. Not a required check.
+  linux-flutter:
+    needs: [changes, build, flutter-apk]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.flutter-apk.result == 'success' && needs.flutter-apk.outputs.ready == 'true' }}
+    concurrency:
+      group: advisory-flutter-${{ github.event_name }}
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: flutter-fixture
+          path: work/flutter-fixture
+      - name: Load the image and the test app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci-load-image.sh --testapp --artifact image
+      - name: Checks (flutter)
+        run: |
+          scripts/ci-leg.sh flutter apksim:ci
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-flutter
+          if-no-files-found: ignore
+          path: |
+            smoke/*/*.log
+            smoke/flutter/flutter-*/*.log
+            smoke/flutter/flutter-*/*.png
+
   # The arm64 image (linux/arm64: the APK's arm64-v8a libraries, no Rosetta on Apple Silicon) built on an arm64 runner
   # once `linux-smoke` is done (it is not required, and a pull request waiting for its required checks needs the runners),
   # then checked in four parallel legs.
@@ -635,8 +717,9 @@ jobs:
           compression-level: 0
           retention-days: 1
 
+  # (The Flutter part, in the shortest leg, where `flutter-apk` had an APK: not wanted, or no download, leaves it out.)
   linux-arm64:
-    needs: [changes, build-arm64, minified]
+    needs: [changes, build-arm64, minified, flutter-apk]
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.arm64 != 'false' && needs.build-arm64.result == 'success' && needs.minified.result == 'success' }}
     concurrency:
       group: advisory-arm64-${{ github.event_name }}-${{ matrix.leg }}
@@ -663,15 +746,21 @@ jobs:
         with:
           name: wearapp
           path: testapks/wearapp/build/outputs/apk
+      - uses: actions/download-artifact@v4
+        if: matrix.leg == 'crawl' && needs.flutter-apk.outputs.ready == 'true'
+        with:
+          name: flutter-fixture
+          path: work/flutter-fixture
       - name: Load the image
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/ci-load-image.sh --artifact image-arm64
       - name: Smoke test (${{ matrix.leg }})
         env:
-          SMOKE_PARTS: ${{ fromJSON('{"app":"app minified wear timing","serve-tests":"serve share","device-replay":"device replay bisect","crawl":"crawl sweep evidence"}')[matrix.leg] }}
+          SMOKE_PARTS: ${{ fromJSON('{"app":"app minified wear timing","serve-tests":"serve share","device-replay":"device replay bisect","crawl":"crawl sweep evidence flutter"}')[matrix.leg] }}
           GAPS_CHECK: strict  # as the x86_64 app leg
           SMOKE_WEAR: required
+          SMOKE_FLUTTER: ${{ needs.flutter-apk.outputs.ready == 'true' && 'required' || '' }}
           SMOKE_WEBRTC: required
           SMOKE_MINIFIED: required
           SHIPPED_IMAGE: apksim:shipped
@@ -699,6 +788,8 @@ jobs:
             smoke/snapshots/*/results.json
             smoke/wear*/**
             smoke/health-services/*.log
+            smoke/flutter-*/*.log
+            smoke/flutter-*/*.png
             tests/junit.xml
 
   linux-smoke-arm64:
