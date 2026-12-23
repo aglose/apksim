@@ -378,11 +378,11 @@ class SurfaceProducerTest {
     assertTrue(texture.isReleased)
   }
 
-  /** Decodes frames of res/raw/clip.mp4 into [surface] until [done]; the video's size. [rendered]: their times, in ns. */
+  /** Decodes frames of res/raw/video1080.mp4 (H.264, as the Linux image has no decoder for clip.mp4's HEVC) into [surface] until [done]; the video's size. [rendered]: their times, in ns. */
   private fun decodeInto(surface: Surface, rendered: MutableList<Long> = ArrayList(), done: () -> Boolean): String {
     val context = InstrumentationRegistry.getInstrumentation().targetContext
     val extractor = MediaExtractor()
-    context.resources.openRawResourceFd(R.raw.clip).use { extractor.setDataSource(it.fileDescriptor, it.startOffset, it.length) }
+    context.resources.openRawResourceFd(R.raw.video1080).use { extractor.setDataSource(it.fileDescriptor, it.startOffset, it.length) }
     val track = (0 until extractor.trackCount).first { extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)!!.startsWith("video/") }
     extractor.selectTrack(track)
     val format = extractor.getTrackFormat(track)
