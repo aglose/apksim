@@ -5,7 +5,8 @@
 # --gles on where there is one), a VideoView playing a file to its end, an ActivityGroup, and a TabActivity with a tab that
 # is an activity; an app's own EGL code on a SurfaceView (EglActivity: what its config says, which swaps wait for the
 # display); what a SurfaceView's callbacks hear (SurfaceActivity: surfaceCreated once for a surface, surfaceChanged once
-# for a size, in the frame and before its draw); and whether views show what EGL drew into their surfaces, on a real GLES
+# for a size, in the frame and before its draw) and its holder's Surface (one object, never null, valid while there is a
+# surface); and whether views show what EGL drew into their surfaces, on a real GLES
 # (EglPictureActivity, issue 900). Each runs as the start activity and finishes by itself (exit 0). Then GLSurfaceView,
 # VideoView, TabActivity and a TextureView drawn into all the time in a test run (--instrument
 # replaced-class-fixture-test.apk). What VideoView would show is not checked: it has no picture here. scripts/stub-census.sh
@@ -70,6 +71,7 @@ removed and added again | early: nothing | late: nothing |
 resized | early: 500x300 | added twice: 500x300 | added in surfaceCreated: 500x300 | late: 500x300 |
 fixed size | early: 640x480 | added twice: 640x480 | added in surfaceCreated: 640x480 | late: 640x480 |
 left the window and came back | early: destroyed created 640x480 | added twice: destroyed created 640x480 | added in surfaceCreated: created 640x480 | late: destroyed created 640x480 | gone: nothing |
+its Surface | made invalid | attaching invalid | shown valid, the same true, shows a drawing true | out of the window invalid | back valid, the same true, shows a drawing true |
 hidden | early: nothing |
 shown again | early: created 640x480 |
 window hidden | early: nothing |
@@ -111,6 +113,6 @@ tab child holds Child"
 code=0 log="$OUT/replaced-test.log"
 if [[ -n "${APKSIM:-}" ]]; then $APKSIM --max-fps 60 --instrument replaced-class-fixture-test.apk replaced-class-fixture.apk > "$log" 2>&1 || code=$?
 else "$ROOT/apksim" --headless --max-fps 60 --instrument "$OUT/replaced-class-fixture-test.apk" "$OUT/replaced-class-fixture.apk" > "$log" 2>&1 || code=$?; fi
-if [[ "$code" == 0 ]] && grep -q "^OK (4 tests)" "$log"; then echo "ok   in a test run"
+if [[ "$code" == 0 ]] && grep -q "^OK (5 tests)" "$log"; then echo "ok   in a test run"
 else echo "FAIL in a test run (exit $code):"; grep -E "AssertionError|Exception|^Tests run" "$log" | head -8 || tail -5 "$log"; fail=1; fi
 exit $fail
