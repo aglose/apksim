@@ -512,6 +512,9 @@ def deep_links(serial):
             elif not re.search("no activity in |unable to resolve", out) or stack != f"{APP}.MainActivity=resumed":
                 fail(f"{way} of apksim-qa://{link}, which no filter takes, was not refused: {out[:300]!r}, stack {stack[:200]!r}")
     alone()
+    out = adb(serial, "shell", "am", "start", "-n", f"{APP}/.NoSuchActivity", check=False)
+    if f"Error: Activity class {{{APP}/{APP}.NoSuchActivity}} does not exist." not in out:
+        fail(f"am start -n of a class the app lacks was not refused as a device does: {out[:300]!r}")
 
 
 def dumpsys(serial):

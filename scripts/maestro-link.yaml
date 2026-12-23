@@ -1,0 +1,50 @@
+# A link, or Home and Back, after stopApp (issue 1240): `apksim maestro testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk
+# scripts/maestro-link.yaml`, by 2.2.0 and by 2.13.0. See docs/internals/adb.md "Maestro".
+appId: dev.apksim.composeapp
+---
+- launchApp:
+    clearState: true
+- tapOn: "Trips"
+- tapOn: "Italian vacation"
+- assertVisible: "Roman vacation"
+- stopApp
+# The home screen: no app on it, and nothing that Home or Back changes.
+- assertNotVisible: "Roman vacation"
+- pressKey: Home
+- back
+# A new process ("instances 1") whose first activity has the link in getIntent(), with what a shell line could break.
+- openLink: "apksim://injected?q=a b&it=it's&t=%20x;y"
+- assertVisible: ".*instances 1, intent=apksim://injected\\?q=a b&it=it's&t=%20x;y.*"
+# Nothing under it: Back leaves the app.
+- back
+- assertNotVisible: "injected.*"
+- assertNotVisible: "Trips"
+# The process is still there, as on a device: the next start of the activity is its second.
+- openLink: "apksim://injected"
+- assertVisible: ".*instances 2, intent=apksim://injected\\).*"
+- stopApp
+- openLink: "apksim://injected"
+- assertVisible: ".*instances 1, intent=apksim://injected\\).*"
+- killApp
+# A singleTask activity, once in its new process.
+- openLink: "apksim://signin"
+- assertVisible: "signin: .*instances 1, new intents 0.*"
+- back
+- assertNotVisible: "signin.*"
+- stopApp
+# An alias, which a link clicked in a browser would not reach.
+- openLink: "apksim-qa://home"
+- assertVisible: "Stack 1: 0 taps"
+- pressKey: Home
+- assertNotVisible: "Stack 1.*"
+# The app's data is what it was, and launchApp starts it at its launcher activity again.
+- launchApp
+- tapOn: "Trips"
+- assertVisible: "Roman vacation"
+- stopApp
+- openLink: "apksim://composeapp/trips"
+- assertVisible: "Roman vacation"
+- clearState
+- openLink: "apksim://composeapp/trips"
+- assertVisible: "Italian vacation"
+- assertNotVisible: "Roman vacation"

@@ -20,6 +20,10 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL = "127.0.0.1"
+STOPPED = "App stopped. Run launchApp or openLink first."
+# The driver's answer (a ViewHierarchyResponse) with no app on screen.
+EMPTY = b"""<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>\r\n<hierarchy rotation="0" />"""
+EMPTY = b"\n" + bytes([len(EMPTY)]) + EMPTY
 
 
 async def adb(*args):
@@ -36,6 +40,11 @@ async def adb(*args):
     return output.decode().strip()
 
 
+class Answer(bytes):
+    """What a finished shell line printed, and its exit status."""
+    status = 0
+
+
 class Device(grpc.GenericRpcHandler if grpc else object):
     """The CLI keeps one gRPC channel and one adb transport for the entire flow.
     Only their upstreams change when Android would replace the app process."""
@@ -46,24 +55,38 @@ class Device(grpc.GenericRpcHandler if grpc else object):
         self.proc = self.serial = self.channel = self.driver = None
         self.package = None
         self.permissions = {}
+        self.size = b""  # the driver's last DeviceInfo
+        # Why no app runs, for a call that needs one; None once the flow stopped it: the device then shows its home
+        # screen (here an empty one). A crash or a failed start is not that, or `assertNotVisible` would pass on it.
+        self.stopped = STOPPED
 
     async def reap(self):
         # An app can exit without a stop command. Discard its transport before the next launch.
         if self.proc and self.proc.returncode is not None:
+            left = self.proc.returncode == 0  # by Back from its last screen, or its own exit; a crash is 10
             await self.stop()
+            self.stopped = None if left else STOPPED
 
-    async def start(self):
+    async def start(self, line=None):
+        """A new process of the app: at its launcher activity, or (issue 1240) at the one that `line`, an `am start`,
+        starts, whose intent is then the first the app gets, as a device starts a stopped app. Returns line's Answer."""
+        self.stopped = STOPPED
         try:
-            await self._start()
+            answer = await self._start(line)
+            if answer is not None and answer.status:
+                await self.stop()  # nothing takes the intent: a device then leaves the app stopped
+                self.stopped = answer.decode(errors="replace").strip()  # CLI 2.2.0 ignores a shell line's status
+            return answer
         except BaseException:
             await self.stop()
             raise
 
-    async def _start(self):
+    async def _start(self, line):
         env = dict(os.environ, APKSIM_HOME=str(self.home), APKSIM_STANDBY="0", APKSIM_APK_AOT="0", APKSIM_NO_TRAIN="1")
         permissions = ",".join(op + name for name, op in self.permissions.items())
         self.proc = await asyncio.create_subprocess_exec(
             ROOT / "apksim", "--headless", "--adb", "auto", "--no-relaunch-on-exit",
+            *(["--no-activity"] if line else []),
             "--jvm", "-Dapksim.maestroPermissions=" + permissions, self.apk, env=env)
         port = self.home / "tmp" / str(self.proc.pid) / "adb.port"
         for _ in range(600):
@@ -82,6 +105,10 @@ class Device(grpc.GenericRpcHandler if grpc else object):
         if self.package and self.package != package:
             raise RuntimeError("APK changed during test")
         self.package = package
+        # Before the driver, which takes a second to install: the activity follows Application.onCreate at once.
+        answer = await self.shell(line) if line else None
+        if answer is not None and answer.status:
+            return answer
         print(f"Maestro: {package} started in PID {self.proc.pid}", flush=True)
         if self.driver:
             for name in ("maestro-app.apk", "maestro-server.apk"):
@@ -89,6 +116,38 @@ class Device(grpc.GenericRpcHandler if grpc else object):
                 if "Success" not in result:
                     raise RuntimeError(result)
             await self.instrument()
+        return answer
+
+    async def stream(self, service):
+        """A byte stream to this specific worker, from the host adb server."""
+        reader, writer = await asyncio.open_connection(LOCAL, 5037)
+        for request in ("host:transport:" + self.serial, service):
+            body = request.encode()
+            writer.write(f"{len(body):04x}".encode() + body)
+            if await reader.readexactly(4) != b"OKAY":
+                writer.close()
+                raise OSError(f"adb refused {request}")
+        return reader, writer
+
+    async def shell(self, line):
+        """Runs a shell line, as it is, to its end. Not `adb shell`, which says no exit status here."""
+        async def run():
+            output = b""
+            while True:
+                kind, size = struct.unpack("<BI", await reader.readexactly(5))
+                data = await reader.readexactly(size)
+                if kind == 3:
+                    answer = Answer(output)
+                    answer.status = data[0]
+                    return answer
+                output += data
+        reader, writer = await self.stream("shell,v2,raw:" + line)
+        try:
+            return await asyncio.wait_for(run(), 60)
+        except asyncio.IncompleteReadError:
+            raise RuntimeError("apksim exited during startup") from None
+        finally:
+            writer.close()
 
     async def instrument(self):
         # AdbServer maps the device port to a private loopback listener.
@@ -123,12 +182,19 @@ class Device(grpc.GenericRpcHandler if grpc else object):
         async def call(request, context):
             async with self.lock:
                 await self.reap()
+                method = details.method.rpartition("/")[2]
                 if not self.proc:
-                    if not details.method.endswith("/launchApp"):
-                        await context.abort(grpc.StatusCode.FAILED_PRECONDITION, "App stopped. Run launchApp first.")
+                    home = {"viewHierarchy": EMPTY, "deviceInfo": self.size, "isWindowUpdating": b""}
+                    if self.stopped is None and method in home:
+                        return home[method]
+                    if method != "launchApp":
+                        await context.abort(grpc.StatusCode.FAILED_PRECONDITION, self.stopped or STOPPED)
                     await self.start()
                 try:
-                    return await self.channel.unary_unary(details.method)(request, timeout=context.time_remaining())
+                    answer = await self.channel.unary_unary(details.method)(request, timeout=context.time_remaining())
+                    if method == "deviceInfo":
+                        self.size = answer
+                    return answer
                 except grpc.aio.AioRpcError as e:
                     await context.abort(e.code(), e.details())
         return grpc.unary_unary_rpc_method_handler(call)
@@ -152,6 +218,7 @@ class Device(grpc.GenericRpcHandler if grpc else object):
             await self.reap()
             if cmd in ("am force-stop " + self.package, "am kill " + self.package, "pm clear " + self.package):
                 await self.stop()
+                self.stopped = None
                 if cmd.startswith("pm clear"):
                     self.clear()
                     self.permissions.clear()
@@ -176,22 +243,20 @@ class Device(grpc.GenericRpcHandler if grpc else object):
                 if cmd in ("pm list packages --user 0 dev.mobile.maestro",
                            "pm list packages --user 0 dev.mobile.maestro.test"):
                     return b""
-                raise RuntimeError("App stopped. Run launchApp first.")
+                # Back and Home leave the home screen as it is.
+                if cmd in ("input keyevent 3", "input keyevent 4") and self.stopped is None:
+                    return b""
+                # openLink, or any other start of an activity.
+                if re.match(r"(am start(-activity)?|monkey)\s", cmd):
+                    return await self.start(cmd)
+                raise RuntimeError(STOPPED)
             if cmd.startswith("am instrument ") and "dev.mobile.maestro.test/" in cmd:
                 self.driver = int(re.search(r" -e port (\d+)", cmd)[1])
                 await self.instrument()
                 return None
-            # Ask the host adb server for a byte stream to this specific worker.
             if not service.startswith(("shell:", "shell,v2,raw:", "exec:")) and service != "sync:":
                 raise ValueError("unsupported adb service")
-            reader, writer = await asyncio.open_connection(LOCAL, 5037)
-            for request in ("host:transport:" + self.serial, service):
-                body = request.encode()
-                writer.write(f"{len(body):04x}".encode() + body)
-                if await reader.readexactly(4) != b"OKAY":
-                    writer.close()
-                    raise OSError(f"adb refused {request}")
-            return reader, writer
+            return await self.stream(service)
 
 
 # Device-side adb framing. Each OPEN gets an independent upstream stream, so replacing
@@ -233,7 +298,8 @@ async def transport(device, reader, writer):
                 await asyncio.Future()
             if isinstance(target, bytes):
                 if service.startswith("shell,v2"):
-                    target = (struct.pack("<BI", 1, len(target)) + target if target else b"") + b"\3\1\0\0\0\0"
+                    target = ((struct.pack("<BI", 1, len(target)) + target if target else b"")
+                              + struct.pack("<BIB", 3, 1, getattr(target, "status", 0)))
                 if target:
                     send(b"WRTE", remote, remote, target)
                     await ack.wait()

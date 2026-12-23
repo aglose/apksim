@@ -108,7 +108,7 @@ against the AVD (`scripts/avd-check.py`).
 
 Use `apksim maestro` for flows that stop the app, launch it cold or clear its data. Put `adb` and the Maestro CLI
 on PATH. This integration was tested on macOS and in the Linux image (arm64) with Maestro 2.2.0. It depends on that
-version's Android driver. Its typing (`inputText`, `eraseText`, `pressKey`), `stopApp` and `clearState` were also
+version's Android driver. Its typing (`inputText`, `eraseText`, `pressKey`), `stopApp`, `openLink` and `clearState` were also
 run with Maestro 2.13.0 on macOS; other versions have not been tried. Install grpcio in a virtual environment, then
 run the flow with the APK it targets. In a container, use [an image built on
 apksim's](linux-docker.md#maestro-in-docker).
@@ -128,6 +128,10 @@ The runner replays Maestro's runtime permission commands after restart. Grants m
 dialog do not carry over.
 
 - `stopApp` ends the app JVM. A subsequent `launchApp` runs a new process with the same files and databases.
+- `openLink` after `stopApp` also starts a new process. The link's activity is the first one, `getIntent()` has the
+  link, and `back` leaves the app. A link that no activity of the app takes fails the flow and leaves the app stopped.
+- After `stopApp` the screen is empty, as if the launcher had no icons: `pressKey: Home`, `back` and
+  `assertNotVisible` work there, and tapping the app's icon does not. After a crash these steps fail.
 - `clearState` or `launchApp` with `clearState: true` also clears the package's private data and its external
   data and media folders. Shared files and device settings survive within the run.
 - The runner supports one app. It starts the app once to set up the driver. A restart also starts a new copy of

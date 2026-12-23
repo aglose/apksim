@@ -1053,12 +1053,15 @@ final class AdbShell {
   /** Starts an activity of the app (bringing it back from home or lock first), as `am start` does. */
   private String start(Intent in) throws Exception {
     String pkg = pkg();
-    if (in.getComponent() != null && !in.getComponent().getPackageName().equals(pkg)) {
-      return "Error: Activity class {" + in.getComponent().flattenToShortString() + "} does not exist.";
-    }
+    // As a device says it, for a class the app lacks (below) too.
+    String missing = in.getComponent() == null ? null
+        : "Error type 3\nError: Activity class " + in.getComponent().toShortString() + " does not exist.";
+    if (missing != null && !in.getComponent().getPackageName().equals(pkg)) return missing;
     if (in.getComponent() == null && in.getPackage() == null) in.setPackage(pkg);
     ResolveInfo ri = onMain(() -> app().getPackageManager().resolveActivity(in, 0));
-    if (ri == null || ri.activityInfo == null) return "Error: Activity not started, unable to resolve " + describe(in);
+    if (ri == null || ri.activityInfo == null) {
+      return missing != null ? missing : "Error: Activity not started, unable to resolve " + describe(in);
+    }
     control("resume");
     String target = ri.activityInfo.packageName + "/" + ri.activityInfo.name;
     // (An alias counts as its targetActivity, as a device's ActivityRecord.mActivityComponent does.)

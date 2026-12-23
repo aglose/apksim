@@ -313,6 +313,20 @@ pm clear. Stop waits for exit before deleting anything. Clear removes only this 
 and public files. The package queries and sync RECV of the APK that Maestro issues before launching work while
 stopped. The next launch installs the driver's pair again from the CLI jar. InstallState applies the saved
 `pm grant` and `pm revoke` choices for requested runtime permissions before onCreate (`apksim.maestroPermissions`).
+**A link after `stopApp`** (issue 1240): with no worker, a shell line that is an `am start` or `monkey` starts one
+(`Device.start(line)`): `--no-activity`, then the line as the CLI sent it through the worker's own shell, before the
+driver is installed. So AdbShell parses and resolves it as for a running app, and the first activity of the new process
+is the one it names, with its intent. A launch option for a first intent was not needed: `--activity` takes no data,
+and `restart URL` keeps the process. When am refuses the line (status 1), the worker ends again and the CLI gets am's
+words and status; 2.2.0 ignores a shell line's status, so the driver's next call fails with the same words. The app's
+Application.onCreate did run then, where a device starts no process. Started this way the process stays after Back from
+its last activity, as on a device (`Host.run`). Once the flow stopped the app, or it ended with exit 0, `input keyevent` 3
+and 4 (Home, Back) do nothing, and `viewHierarchy`, `deviceInfo` and `isWindowUpdating` are answered for an empty screen,
+which stands for the launcher (no icon on it to tap). After a crash they are not: every call says "App stopped", so
+`assertNotVisible` cannot pass on a dead app. `scripts/maestro-link-check.py` (quick check, against a stand-in worker);
+the real thing by hand with `scripts/maestro-link.yaml`, run with 2.2.0 and 2.13.0 on a Mac. Not done: `launchApp` after a
+stop starts the launcher activity with the process and again with the driver's intent, which has the launch arguments,
+so two are on the stack; `am start -S` does not stop the app; a plain `--adb` device still ends with its app.
 **Typing** (issue 1129): `inputText` and `eraseText` inject a key press per character through UiAutomation, 2.2.0 by
 `UiDevice.pressKeyCode`, 2.13.0 by reflection on the three-argument `injectInputEvent`, whose answer it ignores. Upper
 case is the letter with META_SHIFT_ON, `!` and its like the key with META_SHIFT_LEFT_ON alone, `+` is NUMPAD_ADD.
