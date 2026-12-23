@@ -118,10 +118,10 @@ public final class Mac {
     return owes > 0 && owes < nanos;
   }
 
-  /** Whether what is typed into a WebView goes to a password field; `unknown` when its page has not answered all input yet. */
+  /** Whether what is typed into a WebView goes to a password field; `unknown` when its page has not answered all input yet, or cannot tell. */
   public static boolean passwordFocused(View webView, boolean unknown) {
     SimWebView v = of(webView);
-    return v != null && (v.passwordFocused() || v.owes() > 0 && unknown);
+    return v != null && v.passwordFocused(unknown);
   }
 
   static long next() {

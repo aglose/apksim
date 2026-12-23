@@ -62,6 +62,9 @@ final class Replay {
     /** Whether an event is to wait for a new activity's window, as it does live (Host.waitsForWindow). */
     boolean waitsForWindow(SimWindow.Event e);
 
+    /** Whether a WebView's page has yet to say which of its fields has the focus, as it does live (Host.pageUnanswered). */
+    boolean waitsForPage();
+
     void exit(int code, String why);
   }
 
@@ -418,7 +421,8 @@ final class Replay {
     if (base < 0) base = now;
     if (next < items.size()) {
       Item it = items.get(next);
-      if (now - base < it.t - cpUptime || it.event != null && host.waitsForWindow(it.event)) return null;
+      if (now - base < it.t - cpUptime || it.event != null && host.waitsForWindow(it.event)
+          || it.secret != null && host.waitsForPage()) return null;
       if (it.point && pointers == 0 && compareMode.equals("all")) compare(host, "before " + it.what, it.w - 20, it.t - cpUptime);
       if (it.point && pointers == 0 && journey != null) journey.point();
       next++;

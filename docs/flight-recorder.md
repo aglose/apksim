@@ -159,7 +159,7 @@ A bundle is meant to be sent to someone else, so by default it leaves out:
 - characters and printable keys typed while a password field has the focus (a View with a password input type or
   `PasswordTransformationMethod`, a focused, editable Compose node with password semantics, or any other view, such as
   Flutter's, whose text field told the input method a password input type, or a password field of a WebView's page), looked at for every
-  character. These are recorded as `{"redacted": true}`, and the manifest counts them (`counts.redactedInput`);
+  character. In a page, what is typed into a field that apksim cannot see (in a closed shadow root) is left out too. These are recorded as `{"redacted": true}`, and the manifest counts them (`counts.redactedInput`);
 - pasted text (Cmd+V, `paste`), wherever it goes: `{"pasted": true, "redacted": true}` per character;
 - that same text in the requests that carried it (a sign-in's body holds the password its field was typed into): the
   recorder keeps each stretch of left-out characters in memory (the last 64; Delete takes the last one back; a touch,

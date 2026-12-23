@@ -122,6 +122,7 @@ class WebViewActivity : Activity() {
         <button style="top:20px" onclick="taps++; say()">tap</button><input id="text" style="top:80px"><input id="secret" type="password" style="top:140px">
         <div id="list" style="top:200px;height:100px;overflow:auto;background:#ffcc00"><div style="height:600px">list</div></div>
         <input id="code" maxlength="4" style="top:320px" oninput="if (value.length === 4) { wait(300); of('pin').focus() }"><input id="pin" type="password" inputmode="text" style="top:380px">
+        <div id="closed" style="left:330px;top:80px;width:70px"></div><iframe sandbox="allow-scripts" style="left:330px;top:140px;width:70px;border:0" srcdoc="<body style='margin:0'><input type=password style='width:70px;height:40px;box-sizing:border-box'>"></iframe>
         <script>
           let taps = 0;
           const of = id => document.getElementById(id);
@@ -129,6 +130,7 @@ class WebViewActivity : Activity() {
             app.say(`taps ${'$'}{taps}, text ${'$'}{of('text').value}, secret ${'$'}{of('secret').value.length}, at ${'$'}{Math.round(scrollY)}, list ${'$'}{Math.round(of('list').scrollTop)}, code ${'$'}{of('code').value}, pin ${'$'}{of('pin').value.length}`);
           }
           function wait(ms) { for (const t = Date.now(); Date.now() < t + ms;); }  // a page that takes its time
+          of('closed').attachShadow({mode: 'closed'}).innerHTML = "<input type=password style='width:70px;height:40px;box-sizing:border-box'>";
           for (const type of ['input', 'scroll']) addEventListener(type, say, true);
           addEventListener('keydown', e => { if (e.key === 'Tab') wait(60) });
           say();

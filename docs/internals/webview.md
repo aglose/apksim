@@ -122,7 +122,15 @@ each side in the page (`apksimDelete`): the selection stays, and a count of any 
 there, as in Chromium. So `FlightRecorder.passwordFocused` asks the page's field (`Mac.passwordFocused`). While the page has not
 answered an input its focus may be moving (a code whose last digit goes on to the next field), and what is typed counts as
 a password. For that not to happen to plain text, each typed character waits for the answer to the one before, at most 100 ms
-(`Host.pageUnanswered`). A page answered in less than the 8 ms there are between two characters anyway.
+(`Host.pageUnanswered`). A page answered in less than the 8 ms there are between two characters anyway. A replay waits as long before it
+types a kept password, and types the placeholder if the page has not said by then that a password field has the focus.
+
+**Which field has the focus** is said by the frame that has it (`WATCH`'s `report`). The top frame asks the frames it can reach, and answers
+with each input. A frame of another origin, or one inside such a frame, says it itself (`apart`), at once as it gets the focus and so
+before that input is answered; the top frame then only says that the focus is `elsewhere`. Each forgets what it said (`last`) when the
+focus leaves it, or it would not say the same field again. Where nobody can tell (`PageField.unknown`: such a frame has said nothing, or
+the element is in a closed shadow root) there is no field for an input method, and the recorder leaves out what is typed. A custom element
+that takes the focus itself and has no open shadow root counts as one with a closed root.
 
 **Nothing reaches the Mac.** Each of these was seen to happen in a probe (macOS 26.1), and is kept back for pages only:
 - The clipboard: WebKit asks for the general pasteboard by name and gets one of apksim's own, empty but during a copy or paste. A

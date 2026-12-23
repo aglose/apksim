@@ -207,6 +207,16 @@ def input(out, port):
         auto = do("type et")
         chars = recorded(say, out / "input-pin.apkrec")
         check("nor of one the page goes on to by itself, whatever its inputmode", chars == ("wxyz", 8) and auto[5:] == ("wxyz", 8), (chars, auto))
+        # Neither is a field the page's own frame can see. Twice: what a frame said before must not count as said again.
+        say("rec clear")
+        say("rec on input")
+        for text, closed, framed in (("jk", "clos", "fram"), ("vw", "edse", "edse")):
+            do(f"tap {x} {field}", f"type {text}")
+            do(f"tap {365 * d} {field}", f"type {closed}")
+            do(f"tap {x} {field}")
+            do(f"tap {365 * d} {secret}", f"type {framed}")
+        chars = recorded(say, out / "input-frames.apkrec")
+        check("nor of one in a closed shadow root or a frame of another origin", chars == ("jkvw", 16), chars)
         clip, front, secure = mac()
         check("a password is typed over the one Tab selected, and turns on no secure keyboard entry for the Mac"
               + (" (not checked: another app has it on)" if secure_before else ""), got[2] == 3 and (secure_before or not secure), (got, secure))

@@ -3286,6 +3286,11 @@ public class Host {
       }
 
       @Override
+      public boolean waitsForPage() {
+        return pageUnanswered(focusOf(keyTarget(rootViews())));
+      }
+
+      @Override
       public void exit(int code, String why) {
         Host.exit(code, why);
       }

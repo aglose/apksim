@@ -335,7 +335,7 @@ final class PageScripts {
       (function(KEY) {
         const post = m => webkit.messageHandlers.apksim.postMessage(JSON.stringify(m));
         const ids = new WeakMap(), passwords = new WeakSet(), LIMIT = 10000, frame = Math.random();
-        let count = 0, last = '{"k":"field"}', said = '', sent = 0, chosen = null;
+        let count = 0, last = '', said = '', sent = 0, chosen = null;
         const id = e => { if (!ids.has(e)) ids.set(e, frame + ':' + ++count); return ids.get(e); };
         const TEXT = {text: 'text', search: 'search', password: 'password', url: 'url', email: 'email', tel: 'tel', number: 'number'};
 
@@ -344,6 +344,16 @@ final class PageScripts {
           while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement;
           return e;
         }
+        // The element that has the focus is in a shadow root the page has closed: `e`, its host, is all that is seen of it.
+        const closed = e => e && !e.shadowRoot && (e.localName.includes('-') ||
+          !e.hasAttribute('tabindex') && /^(article|aside|blockquote|div|footer|h[1-6]|header|main|nav|p|section|span)$/.test(e.localName));
+        // A frame no report of the top one's comes to, for one of another origin above it: it says itself what has the focus in it.
+        const apart = (() => {
+          try {
+            for (let w = window; w !== w.parent; w = w.parent) if (!w.frameElement) return true;
+          } catch (e) { return true; }
+          return false;
+        })();
         const writable = e => !e.disabled && !e.readOnly;
         function kind(e) {
           if (!e) return null;
@@ -358,7 +368,7 @@ final class PageScripts {
         }
         function field() {
           const e = active(), t = kind(e);
-          if (!t) return {k: 'field'};
+          if (!t) return closed(e) ? {k: 'field', unknown: true} : {k: 'field'};
           if (t === 'password') passwords.add(e);
           let text, start, end;
           if (t === 'editable') {
@@ -382,20 +392,29 @@ final class PageScripts {
         }
         // `tapped`: the page has just had a tap, which shows the keyboard for the field again. `edited`: an input method changed the
         // field, and its copy with it: what the page made of that counts, also when it is what there was before (maxlength).
+        // `last` is what Java has of this frame's: nothing once another frame has the focus.
         function report(tapped, edited) {
           const a = active();
+          let f = null;
           if (a && (a.localName === 'iframe' || a.localName === 'frame')) {
+            last = '';
             try { if (a.contentWindow.apksimReport) return a.contentWindow.apksimReport(tapped, edited); } catch (e) {}
+            f = {k: 'field', elsewhere: true};
           }
-          const f = field(), now = JSON.stringify(f);
+          if (!f) f = field();
+          if (apart) f.apart = true;
+          const now = JSON.stringify(f);
           if (now === last && !((tapped || edited) && f.t)) return;
           last = now;
           post({...f, tap: !!tapped, user: navigator.userActivation.hasBeenActive});
         }
         window.apksimReport = report;
         let waiting = false;
-        const later = () => { if (!waiting) { waiting = true; setTimeout(() => { waiting = false; if (document.hasFocus()) report(false); }, 0); } };
-        for (const type of ['focusin', 'focusout', 'input', 'selectionchange', 'change', 'focus']) addEventListener(type, later, true);
+        const later = () => { if (!waiting) { waiting = true; setTimeout(() => { waiting = false; now(); }, 0); } };
+        const now = () => { if (document.hasFocus()) report(false); else last = ''; };
+        for (const type of ['focusin', 'focusout', 'input', 'selectionchange', 'change', 'focus', 'blur']) addEventListener(type, later, true);
+        // Before the answer to the key or tap that moved the focus here, which no report of this frame's comes with.
+        if (apart) for (const type of ['focusin', 'focus']) addEventListener(type, now, true);
 
         // An input method's own edits, which name places in the text.
         window.apksimEdit = (op, a, b) => {

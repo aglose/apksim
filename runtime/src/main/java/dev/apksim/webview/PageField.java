@@ -28,6 +28,8 @@ final class PageField {
   private final WebView view;
   private JSONObject field;    // the focused field; null: none that takes text
   private JSONObject reported; // while input is on its way to the page: what counts once it has arrived
+  private boolean apart;       // `field` is what a frame of another origin said: the page's other frames cannot see it
+  private boolean unknown;     // something has the focus that is not seen: in such a frame, or in a closed shadow root
   private Connection connection;
 
   PageField(SimWebView page, WebView view) {
@@ -39,20 +41,28 @@ final class PageField {
     return field != null;
   }
 
-  /** Whether what is typed goes to a password field of the page's, whatever the input method is told of it (inputmode). */
-  boolean password() {
-    return field != null && field.optString("t").equals("password");
+  /**
+   * Whether what is typed goes to a password field of the page's, whatever the input method is told of it (inputmode).
+   * `unsure`: the answer when the page has not said.
+   */
+  boolean password(boolean unsure) {
+    return unknown ? unsure : field != null && field.optString("t").equals("password");
   }
 
   void reset() {
     if (field != null && view.hasFocus()) hide();  // else it is another view's keyboard by now
     field = reported = null;
     connection = null;
+    apart = unknown = false;
   }
 
   // ---------------------------------------------------------------- what the page says
 
   void report(JSONObject m, boolean settled) {
+    boolean elsewhere = m.optBoolean("elsewhere");
+    if (elsewhere && apart) return;  // that frame has said what has the focus in it
+    apart = m.optBoolean("apart") && !elsewhere;
+    unknown = elsewhere || m.optBoolean("unknown");
     JSONObject was = field, now = m.has("t") ? m : null;
     boolean other = was == null || now == null ? was != now : !same(was, now, "i", "t", "m", "a", "c");
     field = now;

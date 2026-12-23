@@ -291,6 +291,75 @@ class WebViewInputTest {
     assertEquals("40,30 frame", log())
   }
 
+  /** What an input method, and so the flight recorder, is told of the field that has the focus; 0: there is none. */
+  private fun inputType(): Int = EditorInfo().let { if (connection(it) == null) 0 else it.inputType }
+
+  /** Each frame of a page speaks for the fields it can see: what the app hears is always of the one that has the focus. */
+  private fun fieldsInFrames(frame: String) = page("<input class=box style='top:40px'>" + frame) {
+    val text = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
+    val password = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+    for (round in 1..3) {
+      tap(60f, 70f)
+      assertEquals("round $round: the page's field", text, inputType())
+      type("a")
+      tap(60f, 140f)
+      assertEquals("round $round: the frame's password", password, inputType())
+      type("b")
+    }
+    key(KeyEvent.KEYCODE_TAB, KeyEvent.META_SHIFT_ON)
+    assertEquals("back by a key", text, inputType())
+    for (round in 1..2) {
+      key(KeyEvent.KEYCODE_TAB)
+      assertEquals("round $round: the password by a key", password, inputType())
+      key(KeyEvent.KEYCODE_TAB, KeyEvent.META_SHIFT_ON)
+      assertEquals("round $round: back by a key", text, inputType())
+    }
+    tap(60f, 140f)
+    tap(60f, 240f)
+    assertEquals("the frame's text beside it", 0, inputType())
+    tap(60f, 140f)
+    assertEquals("the password again", password, inputType())
+    tap(60f, 400f)
+    assertEquals("the page beside the frame", 0, inputType())
+    assertFalse(onMain { web.onCheckIsTextEditor() })
+    assertFalse("and no keyboard", keyboard())
+    assertEquals("aaa", js("document.querySelector('input').value"))
+  }
+
+  private val inFrame = "<body style='margin:0'><input type=password style='position:absolute;left:0;top:0;width:200px;height:60px;box-sizing:border-box'>"
+
+  @Test fun fieldsInAFrame() = fieldsInFrames("<iframe style='position:absolute;left:20px;top:110px;width:200px;height:200px;border:0' srcdoc=\"$inFrame\"></iframe>")
+
+  @Test fun fieldsInAFrameOfAnotherOrigin() = fieldsInFrames("<iframe sandbox='allow-scripts' style='position:absolute;left:20px;top:110px;width:200px;height:200px;border:0' srcdoc=\"$inFrame\"></iframe>")
+
+  @Test fun fieldsInAFrameOfAnotherOriginsFrame() = fieldsInFrames("<iframe sandbox='allow-scripts' style='position:absolute;left:20px;top:110px;width:200px;height:200px;border:0' " +
+    "srcdoc=\"<body style='margin:0'><iframe style='width:200px;height:200px;border:0' srcdoc=&quot;$inFrame&quot;></iframe>\"></iframe>")
+
+  @Test fun theFingerThatLiftsLast() = page("<div style='height:3000px'></div>") {
+    drag(60f, 300f, 60f, 200f)
+    val at = scrollY()
+    val place = onMain { IntArray(2).also { web.getLocationOnScreen(it) } }
+    val t0 = SystemClock.uptimeMillis()
+    fun fingers(action: Int, after: Long, vararg to: Triple<Int, Float, Float>) {
+      val e = MotionEvent.obtain(t0, t0 + after, action, to.size,
+        Array(to.size) { MotionEvent.PointerProperties().apply { id = to[it].first; toolType = MotionEvent.TOOL_TYPE_FINGER } },
+        Array(to.size) { MotionEvent.PointerCoords().apply { x = place[0] + to[it].second * density; y = place[1] + to[it].third * density; pressure = 1f; size = 1f } },
+        0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+      inject(e)
+      e.recycle()
+    }
+    val second = 1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
+    fingers(MotionEvent.ACTION_DOWN, 0, Triple(0, 60f, 300f))
+    for (i in 1..5) { pace(16); fingers(MotionEvent.ACTION_MOVE, 16L * i, Triple(0, 60f, 300f - 10 * i)) }
+    settled()
+    fingers(MotionEvent.ACTION_POINTER_DOWN or second, 300, Triple(0, 60f, 250f), Triple(1, 200f, 100f))
+    fingers(MotionEvent.ACTION_POINTER_UP, 320, Triple(0, 60f, 250f), Triple(1, 200f, 100f))
+    fingers(MotionEvent.ACTION_UP, 340, Triple(1, 200f, 100f))
+    settled()
+    val went = (scrollY() - at) / density
+    assertTrue("the first finger went 50 px, not where the second was: $went", went in 30f..50.5f)
+  }
+
   @Test fun aLongPressIsTheAppsOrThePages() = page("<div class=box style='top:40px'></div>", "contextmenu click") {
     send(MotionEvent.ACTION_DOWN, 60f, 70f)
     pace(700)

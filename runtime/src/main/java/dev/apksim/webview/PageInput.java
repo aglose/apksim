@@ -171,8 +171,13 @@ final class PageInput {
   private void up(MotionEvent e) {
     Finger f = finger;
     f.velocity.addMovement(e);
-    f.x = e.getX();
-    f.y = e.getY();
+    int i = e.findPointerIndex(f.id);
+    if (i >= 0) {
+      f.x = e.getX(i);
+      f.y = e.getY(i);
+    } else {
+      f.flung = true;  // another finger's, put down later: this one lifted before, and has no speed any more
+    }
     end(f);
     boolean tap = f.tap && !f.taken;
     if (f.moved) {

@@ -789,8 +789,9 @@ final class SimWebView {
     return answers.isEmpty() ? 0 : System.nanoTime() - answers.values().iterator().next().at();
   }
 
-  boolean passwordFocused() {
-    return field.password();
+  /** `unknown`: the answer while the page has not answered all input, or cannot tell. */
+  boolean passwordFocused(boolean unknown) {
+    return answers.isEmpty() ? field.password(unknown) : unknown;
   }
 
   private long sent(java.util.function.Consumer<String> then) {
