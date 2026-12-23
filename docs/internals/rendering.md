@@ -211,6 +211,39 @@ ANGLE or Mesa draws and the view shows it (next section). For it:
 - Not done: `EGLContext.getGL()` is null, so an OpenGL ES 1 renderer that uses its `GL10` argument fails.
 `scripts/replaced-class-check.sh`.
 
+### The emulator's ANGLE
+
+`native/msaaresolve.c` (Apple Silicon Macs; issue 1141: Rive's views stayed blank) works around two bugs of the ANGLE that the Android
+SDK's emulator ships (2.1.1, git hash fbf66f49c7cc, in 37.1.11, 37.3.10 and the beta 37.4.5). Seen in the Metal passes it makes and in the pixels; its source at that hash is not public:
+- *After an invalidate* the next render pass does not store the attachments that were named: what is drawn is gone for a resolve, for a
+  draw that samples the texture and, for depth, for the depth test of a later pass, multisampled or not (`glReadPixels` still had the colour). So `glInvalidateFramebuffer`,
+  `glInvalidateSubFramebuffer` and `glDiscardFramebufferEXT` get no attachments. An invalidate is a hint, so an app sees no difference. A
+  call with a wrong attachment goes on as it is, for its error. Depth and stencil too: passed on, a framebuffer whose depth was invalidated, cleared and
+  drawn had lost it once another framebuffer had been drawn into. Leaving them out costs little: a 2000x2000 frame that invalidates them at its end took 110 to 122 µs, against 100 to 116 with them passed on, and at 4x 900 µs either way.
+- *Another framebuffer bound for drawing* loses a multisampled one's samples, depth and stencil: the pass is not stored, and the next one there
+  loads nothing, so drawing on starts from nothing. Every resolve does that, as its target is bound, but it needs no `glBlitFramebuffer`. So `glBindFramebuffer` makes a
+  `glFlush` before it leaves a multisampled framebuffer (then the pass is stored) and attaches the same renderbuffers again when it comes to one
+  (then the next pass loads them).
+- *Where*: `gles_function` (native code) and `Gl.handle` (Java) ask `msaaresolve_function` for what takes the place of the library's function, once per name; all other
+  names never reach it. Nothing is noted between calls: the wrapper asks the library what is bound and attached, so contexts, threads and
+  shared renderbuffers need no care.
+- *Only for that library*, by the hash in `GL_VERSION`. A test of the behaviour would need a context of its own and work for the GPU in each process that
+  resolves. If another build has the bugs, the two tests below fail with it. A newer ANGLE (Electron's, `APKSIM_GLES_DIR`) passes them without this.
+- *What it costs* (M4 Pro, a busy machine): an invalidate 80 ns (26 before), a `glBindFramebuffer` 0.2 µs (0.02 before), 0.5 µs of a multisampled one. The flush sends a
+  command buffer, and storing the samples is work for the GPU that the library left out: a 2000x2000 frame at 4x took 900 µs, 225 without this (and wrong), 630 with the newer ANGLE. With another library one branch.
+- *Tried and not enough*: toggling `glReadBuffer` or `glDrawBuffers` in the place of attaching again; skipping the
+  invalidates of multisampled framebuffers only (Rive's tessellation texture is invalidated too, and both views stayed nearly blank); a flush and attaching
+  again around `glBlitFramebuffer`, which misses a framebuffer that is left for another with no resolve, and one of two that share a renderbuffer.
+- *Checks*: `aMultisampledFramebufferKeepsWhatIsDrawn` in `NativeEglTest` (`eglfixture.c`) and `GlesTest`; without any one of the parts (the invalidates, those of depth
+  alone, the flush, attaching again, `Gl.handle`) one of them fails. `native-loader-check.sh` runs both, so CI's `mac-native` does, and prints which ANGLE that Mac has; the image's run of `GlesTest` is on Mesa. Rive 11.10.0's
+  sample, two views: as many pixels that are not 0 in every frame as with the newer ANGLE, also after home and resume, `recreate`, a rotation, lock and unlock.
+- *Not done*: a multisampled framebuffer still loses what it had when it stays bound while another context (or none) is made current on its thread, and a renderbuffer
+  when it is detached from it, or it is deleted, while it is bound. A multisampled default framebuffer (an EGL config with samples) loses it when another is
+  bound, as for a resolve: its attachments cannot be attached again. The first resolve is right. A renderbuffer deleted while it is attached to a framebuffer that is not bound is not
+  attached again, and if a new renderbuffer has got its name, that one is attached in its place.
+- With Electron's ANGLE, contexts of several threads whose calls alternate block for ever in Metal's `waitUntilCompleted` or draw nothing, also in a program without apksim:
+  `NativeEglTest.multisampledFramebuffersOnSeveralThreads` fails with it and `GlesTest.nativeCodeDrawsInTheContextJavaMadeCurrent` hangs.
+
 ### Window surfaces
 
 `video.EglWindow` (issue 900): an EGL window surface on a TextureView or SurfaceView (the view, its holder, its Surface or its

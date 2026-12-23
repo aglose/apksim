@@ -691,9 +691,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `mac-native` by head SHA and attempt (`MAC_STARTUP_GATE_<sha>_<run>_<attempt>` or
   `MAC_NATIVE_<sha>_<run>_<attempt>`, docs/startup-gate.md). This takes precedence over the usual runner.
   `mac-native` (by default on `macos-15`; after `build`, for its APKs; on pull requests only when `native/`,
-  the Java of the loader, `/proc`, file descriptors or `android.system.Os` (`loader_re` in scripts/ci-changes.sh lists the classes), the fixture libraries or their tests, MediaCodec's encoders or `XmlSaxTest`
+  the Java of the loader, `/proc`, file descriptors, `android.system.Os` or GLES (`gl/Gl`; `loader_re` in scripts/ci-changes.sh lists the classes), the fixture libraries or their tests, MediaCodec's encoders or `XmlSaxTest`
   change, always on `main`; not required): `setup.sh --no-train`
-  with no SDK in sight, as release.yml's `package` job builds, then `native-loader-check.sh`, `MediaCodecsTest` (media.md "Encoders") and `XmlSaxTest` (macOS's Expat). Its first runs here found
+  with no SDK in sight, as release.yml's `package` job builds, then `native-loader-check.sh` (with `NativeEglTest` and `GlesTest`'s multisample case on the runner's emulator's ANGLE, whose build it prints), `MediaCodecsTest` (media.md "Encoders") and `XmlSaxTest` (macOS's Expat). Its first runs here found
   the timerfd race native.md describes.
 
   `.github/workflows/issue-claims.yml` runs [issue claims](../../CONTRIBUTING.md#claim-an-issue)

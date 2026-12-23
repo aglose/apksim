@@ -725,7 +725,8 @@ native code (issues 899 and 1010), which makes its context and draws into a view
   only the last `eglTerminate` reaches the library, and it frees the contexts and window surfaces that are left (a thread that ends lets go of its context first, by a pthread key older than ANGLE's, `thread_ended`: ANGLE on a Mac hears nothing of it, and does not end a display with a context current;
   the destructors of an app's own keys come after, and their GL calls answer as with no context);
   `EGL_RECORDABLE_ANDROID` and `EGL_FRAMEBUFFER_TARGET_ANDROID` hold for every config; `EGL_NATIVE_VISUAL_ID` is the window format; a
-  context's priority is ignored.
+  context's priority is ignored. The emulator's ANGLE loses what is drawn after an invalidate, and a multisampled framebuffer's contents once another is bound: `msaaresolve.c`
+  takes the place of those calls, for Java's GLES too (rendering.md "The emulator's ANGLE").
 - *ANGLE's shaders* are kept between launches (`native/glcache.m`, `libglcache`, loaded with ANGLE). ANGLE writes each shader as Metal source and Metal compiles it as the program
   links, 15-60 ms each, one after another, under the GL lock: 130 for a Flutter engine, before its first frame (older engines) or beside it (the IO thread; the raster thread then waited
   for the lock, 160-560 ms in the first frames). macOS keeps what it compiled by its source, but ANGLE writes the structs in an order that follows its pointers, so 2 of 80
@@ -749,7 +750,7 @@ native code (issues 899 and 1010), which makes its context and draws into a view
   - *Not done*: the pipelines Metal builds from the libraries are left to macOS's cache.
 - *No Java call under the GL lock*, nor under nativegl.c's own (which is taken inside it): a collection may wait for a Java thread that holds or wants it.
 - *Checks*: `NativeEglTest` (`eglfixture.c`; in `native-loader-check.sh`, skipped with a line where there is no library): a pbuffer, a program, ten and eleven arguments,
-  window frames in a TextureView, an odd fixed size, alpha 0 in an opaque view, software buffers (RGBA and RGBX), a render thread, two users of the display, what the last one leaves, Java's window as native code ends it, a picture still being read, a pending exception of the app's, one window for one Surface (its size and format, two EGL surfaces on it, four threads), 200 surfaces destroyed during a swap. `scripts/native-gl-check.py` (by hand): the test app's
+  window frames in a TextureView, an odd fixed size, alpha 0 in an opaque view, software buffers (RGBA and RGBX), a render thread, two users of the display, what the last one leaves, Java's window as native code ends it, a picture still being read, a pending exception of the app's, one window for one Surface (its size and format, two EGL surfaces on it, four threads), 200 surfaces destroyed during a swap, multisampled and invalidated framebuffers (they failed before `msaaresolve.c`). `scripts/native-gl-check.py` (by hand): the test app's
   `apksim://nativegl` in a running instance, its pixels, 120 frames a second, a rotation, back and again. `native-stubs-check.py` has the stubs' side.
 - *Not done*: Linux (Mesa is there for Java only: the names stay missing imports). The frame is read back on the thread that swaps, and there is one lock for all contexts, so an engine's IO thread waits for its raster thread. Android's native fences, window colour spaces. A pbuffer's EGL_WIDTH is 0 until something is drawn into it
   (ANGLE's; a window's is right). Frames for an ImageReader's Surface, a lone SurfaceTexture's (media.md "Video") and an encoder's arrive, with `eglPresentationTimeANDROID`'s time (media.md "Encoders"; `MediaCodecsTest`). Java's EGL14 in a plain launch is still a stand-in beside a real native EGL

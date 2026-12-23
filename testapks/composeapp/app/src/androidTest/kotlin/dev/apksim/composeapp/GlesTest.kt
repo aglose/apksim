@@ -231,6 +231,80 @@ class GlesTest {
     assertEquals("released", GLES20.GL_NO_ERROR, MissingFixture.glError())
   }
 
+  /**
+   * A multisampled framebuffer invalidated, cleared, resolved, drawn on (behind what its depth buffer has) and resolved
+   * again (issue 1141). The Android emulator's ANGLE lost the picture at each step: native/msaaresolve.c. On a Mac in CI by
+   * native-loader-check.sh.
+   */
+  @Test
+  fun aMultisampledFramebufferKeepsWhatIsDrawn() = inEs3Context {
+    val side = 600  // a small one kept its samples by luck
+    val names = IntArray(6)
+    GLES20.glGenFramebuffers(3, names, 0)
+    GLES20.glGenRenderbuffers(3, names, 3)
+    val (ms, first, second) = names
+    fun target(framebuffer: Int, attachment: Int, renderbuffer: Int, format: Int, samples: Int) {
+      GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, framebuffer)
+      GLES20.glBindRenderbuffer(GLES20.GL_RENDERBUFFER, renderbuffer)
+      GLES30.glRenderbufferStorageMultisample(GLES20.GL_RENDERBUFFER, samples, format, side, side)
+      GLES20.glFramebufferRenderbuffer(GLES20.GL_FRAMEBUFFER, attachment, GLES20.GL_RENDERBUFFER, renderbuffer)
+    }
+    val depth = IntArray(1).also { GLES20.glGenRenderbuffers(1, it, 0) }[0]
+    target(first, GLES20.GL_COLOR_ATTACHMENT0, names[4], GLES30.GL_RGBA8, 0)
+    target(second, GLES20.GL_COLOR_ATTACHMENT0, names[5], GLES30.GL_RGBA8, 0)
+    target(ms, GLES20.GL_COLOR_ATTACHMENT0, names[3], GLES30.GL_RGBA8, 4)
+    target(ms, GLES30.GL_DEPTH_STENCIL_ATTACHMENT, depth, GLES30.GL_DEPTH24_STENCIL8, 4)
+    assertEquals(GLES20.GL_FRAMEBUFFER_COMPLETE, GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER))
+    fun resolve(to: Int) {
+      GLES20.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, to)
+      GLES30.glBlitFramebuffer(0, 0, side, side, 0, 0, side, side, GLES20.GL_COLOR_BUFFER_BIT, GLES20.GL_NEAREST)
+      val bound = IntArray(3)
+      GLES20.glGetIntegerv(GLES30.GL_READ_FRAMEBUFFER_BINDING, bound, 0)
+      GLES20.glGetIntegerv(GLES30.GL_DRAW_FRAMEBUFFER_BINDING, bound, 1)
+      GLES20.glGetIntegerv(GLES20.GL_RENDERBUFFER_BINDING, bound, 2)
+      assertEquals("what is bound after a resolve", listOf(ms, to, depth), bound.toList())
+      GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, ms)
+    }
+    fun colours(framebuffer: Int): Map<Int, Int> {
+      GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, framebuffer)
+      val pixels = ByteBuffer.allocateDirect(side * side * 4).order(ByteOrder.LITTLE_ENDIAN)
+      GLES20.glReadPixels(0, 0, side, side, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels)
+      GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, ms)
+      return pixels.asIntBuffer().let { b -> (0 until b.limit()).groupingBy { b[it] }.eachCount() }
+    }
+    val red = 0xff0000ff.toInt()
+    val green = 0xff00ff00.toInt()
+    GLES30.glInvalidateFramebuffer(GLES20.GL_FRAMEBUFFER, 1, intArrayOf(GLES20.GL_COLOR_ATTACHMENT0), 0)
+    GLES20.glClearColor(1f, 0f, 0f, 1f)
+    GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
+    GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
+    GLES20.glScissor(0, 0, side, side / 2)
+    GLES20.glClearDepthf(0.25f)  // the lower half is near
+    GLES20.glClear(GLES20.GL_DEPTH_BUFFER_BIT)
+    GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+    resolve(first)
+    assertEquals("invalidated, cleared and resolved", mapOf(red to side * side), colours(first))
+    GLES20.glViewport(0, 0, side, side)
+    GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+    GLES20.glUseProgram(greenProgram())
+    val corners = ByteBuffer.allocateDirect(24).order(ByteOrder.nativeOrder()).asFloatBuffer().put(floatArrayOf(-1f, -1f, 3f, -1f, -1f, 3f)).apply { rewind() }
+    GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, corners)
+    GLES20.glEnableVertexAttribArray(0)
+    GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 3)
+    resolve(second)
+    assertEquals("drawn on and resolved again", mapOf(red to side * side / 2, green to side * side / 2), colours(second))
+    assertEquals(GLES20.GL_NO_ERROR, GLES20.glGetError())
+  }
+
+  private fun greenProgram(): Int {
+    val program = GLES20.glCreateProgram()
+    GLES20.glAttachShader(program, shader(GLES20.GL_VERTEX_SHADER, "attribute vec2 position; void main() { gl_Position = vec4(position, 0.0, 1.0); }"))
+    GLES20.glAttachShader(program, shader(GLES20.GL_FRAGMENT_SHADER, "precision mediump float; void main() { gl_FragColor = vec4(0.0, 1.0, 0.0, 1.0); }"))
+    GLES20.glBindAttribLocation(program, 0, "position")
+    GLES20.glLinkProgram(program)
+    return program
+  }
+
   /** Native code draws in Java's context, on several threads at once with one of their own each. */
   @Test
   fun nativeCodeDrawsInTheContextJavaMadeCurrent() {

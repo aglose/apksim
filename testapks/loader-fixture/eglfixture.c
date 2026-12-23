@@ -190,7 +190,226 @@ static const char *offscreen_drawn(Egl *e, EGLSurface surface) {
   return "ok";
 }
 
-static const char *offscreen(void) {
+// Multisampled framebuffers and invalidated ones, as Rive draws with them (issue 1141). The emulator's ANGLE lost what
+// was drawn after an invalidate, and what a multisampled one had once another was bound, as for a resolve (native/msaaresolve.c).
+// It shows for certain on a target of this size: a small one's samples stayed in the GPU's memory by luck.
+enum { MS = 600 };
+typedef struct { GLuint framebuffer, colour, depth; } Target;
+
+static Target multisampled_target(GLenum depth) {
+  Target t;
+  glGenFramebuffers(1, &t.framebuffer);
+  glGenRenderbuffers(1, &t.colour);
+  glGenRenderbuffers(1, &t.depth);
+  glBindFramebuffer(GL_FRAMEBUFFER, t.framebuffer);
+  glBindRenderbuffer(GL_RENDERBUFFER, t.colour);
+  glRenderbufferStorageMultisample(GL_RENDERBUFFER, 4, GL_RGBA8, MS, MS);
+  glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, t.colour);
+  glBindRenderbuffer(GL_RENDERBUFFER, t.depth);
+  glRenderbufferStorageMultisample(GL_RENDERBUFFER, 4, depth, MS, MS);
+  glFramebufferRenderbuffer(GL_FRAMEBUFFER, depth == GL_DEPTH_COMPONENT24 ? GL_DEPTH_ATTACHMENT : GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, t.depth);
+  glBindRenderbuffer(GL_RENDERBUFFER, 0);
+  return t;
+}
+
+static void target_free(Target *t) {
+  glDeleteFramebuffers(1, &t->framebuffer);
+  glDeleteRenderbuffers(1, &t->colour);
+  glDeleteRenderbuffers(1, &t->depth);
+}
+
+// Green over the bottom half, or all of the target, at depth [z] (-1 to 1, the far end).
+static void draw_green(GLuint p, float z, int half) {
+  const GLfloat corners[] = {-1, -1, z, 3, -1, z, -1, 3, z};
+  glUseProgram(p);
+  glUniform4f(glGetUniformLocation(p, "colour"), 0, 1, 0, 1);
+  glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, corners);
+  glEnableVertexAttribArray(0);
+  if (half) glEnable(GL_SCISSOR_TEST);
+  glScissor(0, 0, MS, MS / 2);
+  glDrawArrays(GL_TRIANGLES, 0, 3);
+  glDisable(GL_SCISSOR_TEST);
+}
+
+// The state a resolve must leave alone: bindings, the read buffer, and what is attached to the framebuffer read.
+static void state(GLint v[10]) {
+  static const GLenum bound[] = {GL_DRAW_FRAMEBUFFER_BINDING, GL_READ_FRAMEBUFFER_BINDING, GL_RENDERBUFFER_BINDING, GL_TEXTURE_BINDING_2D, GL_READ_BUFFER};
+  static const GLenum attached[] = {GL_COLOR_ATTACHMENT0, GL_DEPTH_ATTACHMENT, GL_STENCIL_ATTACHMENT};
+  memset(v, 0, 10 * sizeof *v);
+  for (int i = 0; i < 5; i++) glGetIntegerv(bound[i], &v[i]);
+  for (int i = 0; i < 3; i++) glGetFramebufferAttachmentParameteriv(GL_READ_FRAMEBUFFER, attached[i], GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &v[5 + i]);
+  for (int i = 0; i < 2; i++) glGetFramebufferAttachmentParameteriv(GL_READ_FRAMEBUFFER, attached[i], v[5 + i] ? GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME : GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &v[8 + i]);
+}
+
+// [from] into [to], with [from] bound again after it. 0: it changed the state.
+static int resolve(GLuint from, GLuint to) {
+  GLint before[10], after[10];
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, from);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, to);
+  state(before);
+  glBlitFramebuffer(0, 0, MS, MS, 0, 0, MS, MS, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+  state(after);
+  glBindFramebuffer(GL_FRAMEBUFFER, from);
+  return !memcmp(before, after, sizeof before);
+}
+
+// NULL when [framebuffer] is red but for the green half.
+enum { NO_GREEN, GREEN_BELOW, GREEN_ABOVE };
+static const char *halves(GLuint framebuffer, int half, const char *what) {
+  uint8_t *px = calloc(MS * MS, 4);
+  if (!px) FAIL("no memory");
+  glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+  glReadPixels(0, 0, MS, MS, GL_RGBA, GL_UNSIGNED_BYTE, px);
+  int wrong = 0, first = -1;
+  for (int i = 0; i < MS * MS; i++) {
+    int green = half && (half == GREEN_BELOW) == (i < MS * (MS / 2));
+    if (!is(px + i * 4, green ? 0 : 255, green ? 255 : 0, 0) && !wrong++) first = i;
+  }
+  if (wrong) snprintf(err, sizeof err, "%s: %d of %d pixels are wrong, the first %d, %d is %d %d %d", what, wrong, MS * MS, first % MS, first / MS, px[first * 4], px[first * 4 + 1], px[first * 4 + 2]);
+  free(px);
+  if (wrong) return err;
+  GLenum error = glGetError();
+  if (error) FAIL("%s: error 0x%x", what, error);
+  return NULL;
+}
+
+static const char *multisampled_drawn(Egl *e, EGLSurface surface) {
+  (void)e, (void)surface;
+  static const GLenum attachments[] = {GL_COLOR_ATTACHMENT0, GL_DEPTH_ATTACHMENT, GL_STENCIL_ATTACHMENT};
+  const char *bad;
+  GLuint p = program("attribute vec3 position; void main() { gl_Position = vec4(position, 1.0); }",
+                     "precision mediump float; uniform vec4 colour; void main() { gl_FragColor = colour; }");
+  GLuint sampler = program("attribute vec2 position; varying vec2 at; void main() { gl_Position = vec4(position, 0.0, 1.0); at = position * 0.5 + 0.5; }",
+                           "precision mediump float; varying vec2 at; uniform sampler2D image; void main() { gl_FragColor = texture2D(image, at); }");
+  if (!p || !sampler) FAIL("the shaders did not compile or link");
+  GLuint textures[2], singles[2];
+  glGenTextures(2, textures);
+  glGenFramebuffers(2, singles);
+  for (int i = 0; i < 2; i++) {
+    glBindTexture(GL_TEXTURE_2D, textures[i]);
+    glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, MS, MS);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glBindFramebuffer(GL_FRAMEBUFFER, singles[i]);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, textures[i], 0);
+  }
+  glViewport(0, 0, MS, MS);
+  glClearColor(1, 0, 0, 1);
+
+  // Invalidated, cleared and resolved, by each function that invalidates.
+  typedef void (*Discard)(GLenum, GLsizei, const GLenum *);
+  Discard discard = strstr((const char *)glGetString(GL_EXTENSIONS), "GL_EXT_discard_framebuffer") ? (Discard)eglGetProcAddress("glDiscardFramebufferEXT") : NULL;
+  for (int i = 0; i < 4; i++) {
+    static const char *const what[] = {"invalidate colour, clear, resolve", "invalidate all, clear, resolve", "invalidate a part, clear, resolve", "discard, clear, resolve"};
+    if (i == 3 && !discard) continue;
+    Target t = multisampled_target(GL_DEPTH24_STENCIL8);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) FAIL("the multisampled framebuffer is incomplete");
+    if (i < 2) glInvalidateFramebuffer(GL_FRAMEBUFFER, i ? 3 : 1, attachments);
+    if (i == 2) glInvalidateSubFramebuffer(GL_FRAMEBUFFER, 1, attachments, 0, 0, MS, MS);
+    if (i == 3) discard(GL_FRAMEBUFFER, 1, attachments);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+    if (!resolve(t.framebuffer, singles[0])) FAIL("%s: glBlitFramebuffer changed the context's state", what[i]);
+    if ((bad = halves(singles[0], NO_GREEN, what[i]))) return bad;
+    target_free(&t);
+  }
+
+  // Drawn on after a resolve: plainly, with a depth test that all passes, and behind what is in the depth buffer from
+  // before the resolve (one of depth alone, then with a stencil).
+  for (int i = 0; i < 4; i++) {
+    static const char *const what[] = {"clear, resolve, draw half, resolve", "clear, resolve, draw half with a depth test, resolve",
+                                       "half of the depth buffer near, resolve, draw behind it, resolve", "the same with a stencil buffer"};
+    Target t = multisampled_target(i == 2 ? GL_DEPTH_COMPONENT24 : GL_DEPTH24_STENCIL8);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+    if (i) glEnable(GL_DEPTH_TEST);
+    if (i >= 2) {  // half of the depth is near, all of the colour red again
+      draw_green(p, -0.5f, 1);
+      glClear(GL_COLOR_BUFFER_BIT);
+    }
+    if (!resolve(t.framebuffer, singles[1])) FAIL("%s: glBlitFramebuffer changed the context's state", what[i]);
+    draw_green(p, 0, i < 2);
+    if (!resolve(t.framebuffer, singles[0])) FAIL("%s: glBlitFramebuffer changed the context's state", what[i]);
+    glDisable(GL_DEPTH_TEST);
+    if ((bad = halves(singles[0], i < 2 ? GREEN_BELOW : GREEN_ABOVE, what[i]))) return bad;
+    target_free(&t);
+  }
+
+  // Left for another framebuffer and drawn on, with no resolve in between.
+  Target left = multisampled_target(GL_DEPTH24_STENCIL8);
+  glClear(GL_COLOR_BUFFER_BIT);
+  glBindFramebuffer(GL_FRAMEBUFFER, singles[1]);
+  draw_green(p, 0, 0);
+  glBindFramebuffer(GL_FRAMEBUFFER, left.framebuffer);
+  draw_green(p, 0, 1);
+  if (!resolve(left.framebuffer, singles[0])) FAIL("glBlitFramebuffer changed the context's state");
+  if ((bad = halves(singles[0], GREEN_BELOW, "clear, draw elsewhere, draw half, resolve"))) return bad;
+
+  // The depth alone invalidated, then half of it near, and drawn behind that in a later pass: multisampled, and not.
+  for (int i = 0; i < 2; i++) {
+    static const char *const what[] = {"depth invalidated, half of it near, draw elsewhere, draw behind it", "the same, multisampled"};
+    if (!i) {
+      glBindFramebuffer(GL_FRAMEBUFFER, singles[0]);
+      glBindRenderbuffer(GL_RENDERBUFFER, left.depth);
+      glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, MS, MS);
+      glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, left.depth);
+      glBindRenderbuffer(GL_RENDERBUFFER, 0);
+    } else {
+      target_free(&left);
+      left = multisampled_target(GL_DEPTH24_STENCIL8);
+    }
+    GLuint near = i ? left.framebuffer : singles[0];
+    glInvalidateFramebuffer(GL_FRAMEBUFFER, 2, attachments + 1);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+    glEnable(GL_DEPTH_TEST);
+    draw_green(p, -0.5f, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glBindFramebuffer(GL_FRAMEBUFFER, singles[1]);
+    draw_green(p, 0, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, near);
+    draw_green(p, 0, 0);
+    glDisable(GL_DEPTH_TEST);
+    if (i && !resolve(near, singles[0])) FAIL("%s: glBlitFramebuffer changed the context's state", what[i]);
+    if ((bad = halves(singles[0], GREEN_ABOVE, what[i]))) return bad;
+    glBindFramebuffer(GL_FRAMEBUFFER, singles[0]);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, 0);
+  }
+  target_free(&left);
+
+  // An invalidated texture, drawn into and then sampled.
+  glBindFramebuffer(GL_FRAMEBUFFER, singles[1]);
+  glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, attachments);
+  glClear(GL_COLOR_BUFFER_BIT);
+  draw_green(p, 0, 1);
+  glBindFramebuffer(GL_FRAMEBUFFER, singles[0]);
+  glBindTexture(GL_TEXTURE_2D, textures[1]);
+  glUseProgram(sampler);
+  static const GLfloat corners[] = {-1, -1, 3, -1, -1, 3};
+  glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, corners);
+  glDrawArrays(GL_TRIANGLES, 0, 3);
+  if ((bad = halves(singles[0], GREEN_BELOW, "a texture invalidated, drawn into and sampled"))) return bad;
+
+  // The library's own errors, and the app's from before, are as they were.
+  Target t = multisampled_target(GL_DEPTH24_STENCIL8);
+  static const GLenum wrong[] = {GL_COLOR_ATTACHMENT0, GL_COLOR};
+  glInvalidateFramebuffer(GL_FRAMEBUFFER, 2, wrong);
+  GLenum error = glGetError();
+  if (error != GL_INVALID_ENUM) FAIL("glInvalidateFramebuffer of GL_COLOR of a framebuffer object: 0x%x", error);
+  glInvalidateFramebuffer(GL_TEXTURE_2D, 1, attachments);
+  if ((error = glGetError()) != GL_INVALID_ENUM) FAIL("glInvalidateFramebuffer of no framebuffer: 0x%x", error);
+  glEnable(0x7fff);
+  glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, attachments);
+  resolve(t.framebuffer, singles[0]);
+  if ((error = glGetError()) != GL_INVALID_ENUM) FAIL("an error from before a resolve is 0x%x after it", error);
+  target_free(&t);
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glDeleteFramebuffers(2, singles);
+  glDeleteTextures(2, textures);
+  glDeleteProgram(p);
+  glDeleteProgram(sampler);
+  if ((error = glGetError())) FAIL("a GL error was left: 0x%x", error);
+  return "ok";
+}
+
+// What [drawn] says of a context on a pbuffer of its own.
+static const char *offscreen(const char *(*drawn)(Egl *, EGLSurface)) {
   Egl e = {EGL_NO_DISPLAY, NULL, EGL_NO_CONTEXT, 0};
   const char *bad = egl_open(&e);
   if (bad) {
@@ -209,7 +428,7 @@ static const char *offscreen(void) {
     snprintf(err, sizeof err, "eglMakeCurrent failed: 0x%x", eglGetError());
     r = err;
   } else {
-    r = offscreen_drawn(&e, surface);
+    r = drawn(&e, surface);
   }
   egl_close(&e, surface);
   if (!strcmp(r, "ok") && eglGetCurrentContext() != EGL_NO_CONTEXT) return "a context is still current after it was released";
@@ -229,7 +448,12 @@ JNIEXPORT jboolean JNICALL Java_dev_apksim_composeapp_EglFixture_available(JNIEn
 
 JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_offscreen(JNIEnv *env, jobject self) {
   (void)self;
-  return (*env)->NewStringUTF(env, offscreen());
+  return (*env)->NewStringUTF(env, offscreen(offscreen_drawn));
+}
+
+JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_multisampled(JNIEnv *env, jobject self) {
+  (void)self;
+  return (*env)->NewStringUTF(env, offscreen(multisampled_drawn));
 }
 
 // Two users of the display, as two libraries of an app are: the first one's eglTerminate leaves the second's context and

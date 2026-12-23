@@ -177,7 +177,7 @@ void *gles_target(const char *name, GlesCall *call);
 int gles_enter(const GlesCall *call, uint64_t *x, const uint64_t *stack, uint64_t *out);
 void gles_lock(void);  // for native code: one call at a time goes into the library, Java's too. Never held over a call of JNI
 void gles_unlock(void);
-void *gles_library_function(const char *name);  // the library's own function; what a call goes to may be externaltex.c's
+void *gles_library_function(const char *name);  // the library's own function; what a call goes to may be externaltex.c's or msaaresolve.c's
 int gles_has(const char *name);  // whether the real GLES has this function: the one Java loaded, or the one nativegl.c would (NULL: whether there is one)
 typedef const unsigned char *(*GlesString)(unsigned);
 typedef void *(*GlesProc)(const char *);
@@ -214,6 +214,10 @@ static inline void *externaltex_context(void *egl, void *share) { (void)share; r
 static inline void *externaltex_display_end(void) { return NULL; }
 static inline void externaltex_images_free(void *all) { (void)all; }
 #endif
+// msaaresolve.c (macOS on arm64): what takes the place of the library's function of that name, or NULL. It works around what
+// the emulator's ANGLE does to multisampled and invalidated framebuffers. Any thread may ask, without gles_lock: it only
+// writes the same pointers each time. The function it gives is called with the lock held, as the library's is.
+void *msaaresolve_function(const char *name);
 // assets.c: libandroid's AAssetManager_*, AAsset_*, AAssetDir_*, through dev.apksim.NativeAssets. Init takes a JNIEnv *.
 void assets_init(void *env);
 void *assets_lookup(const char *name);

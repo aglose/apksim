@@ -3,8 +3,8 @@
 # NativeBitmapTest as they are, with DexLoadingTest (libraries of a class loader the app made), ProcFilesTest (/proc,
 # which on a Mac is all native/devicepaths.c's), CaFolderTest (the system's certificates as files), InotifyTest and
 # NativeLogTest (liblog's lines in logcat), the loader tests again with --move-shared-data, --skip-library and
-# -Dapksim.nativeFallthrough=true, which they need for the rest, two of them in French, three in beam's sandbox, NativeEglTest (which needs a
-# GLES library on this Mac), the cache of ANGLE's shaders (gl-cache-check.sh), and native code that overflows its stack
+# -Dapksim.nativeFallthrough=true, which they need for the rest, two of them in French, three in beam's sandbox, NativeEglTest and one of GlesTest (which
+# need a GLES library on this Mac), the cache of ANGLE's shaders (gl-cache-check.sh), and native code that overflows its stack
 # (native-overflow-check.sh); first the stubs (native-stubs-check.py). Between the runs every test must have run: one
 # that is skipped in all of them fails the check, but for NativeEglTest's with no GLES library. The Linux image runs
 # the same classes in ci.yml's `suites` leg, on Linux's shim; this is ci.yml's `mac-native` job.
@@ -51,9 +51,15 @@ run os "$OS.OsFilesTest,$OS.OsMemoryTest,$OS.OsDescriptorsTest"
 APKSIM_DEVICE_PATHS=0 run fstat "$OS.OsFilesTest#fstatTellsOfTheOpenFile"  # without devicepaths.c's /proc
 run statvfs "$OS.OsFilesTest#statvfsTellsOfTheFileSystem" -- --jvm -Dapksim.beamSandbox=true  # as StatFs hides the disk
 # Native EGL and windows, on ANGLE (dev.apksim.gl.Gl.libraryDir's folders).
-run egl "dev.apksim.composeapp.NativeEglTest"
+# With GlesTest's case for what msaaresolve.c works around in Java's calls: Linux's run of that class has another library.
 GLES="$("$ROOT/scripts/gles.sh" "$ROOT" dir || true)"
+run egl "dev.apksim.composeapp.NativeEglTest${GLES:+,dev.apksim.composeapp.GlesTest#aMultisampledFramebufferKeepsWhatIsDrawn}"
 echo "native EGL: ${GLES:-no GLES library on this Mac, so NativeEglTest was skipped}"
+if [[ -n "$GLES" ]]; then  # msaaresolve.c does its work for one build only, whose hash it has
+  build="$(LC_ALL=C grep -aoE '[0-9][0-9.]* git hash: [0-9a-f]+' "$GLES/libGLESv2.dylib" | sort -u || true)"
+  broken="$(sed -n 's/^#define BROKEN "\(.*\)"$/\1/p' "$ROOT/native/msaaresolve.c")"
+  echo "ANGLE ${build:-of an unknown build}: $([[ -n "$broken" && "$build" == *"$broken"* ]] && echo "the one msaaresolve.c is for" || echo "not the one msaaresolve.c is for, so its tests say nothing of it")"
+fi
 echo "== ANGLE's shaders kept between launches"
 "$ROOT/scripts/gl-cache-check.sh" || fail=1
 echo "== stack overflow"

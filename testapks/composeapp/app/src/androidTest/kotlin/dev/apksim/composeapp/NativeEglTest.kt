@@ -56,6 +56,15 @@ class NativeEglTest {
   // A context on a pbuffer, drawn into and read back; functions with arguments on the stack; eglGetProcAddress.
   @Test fun aNativeContextDrawsIntoAPbuffer() = assertEquals("ok", EglFixture.offscreen())
 
+  // What an engine that resolves its own multisampling does each frame (issue 1141: Rive's views stayed blank).
+  @Test fun aMultisampledFramebufferKeepsWhatIsDrawn() = assertEquals("ok", EglFixture.multisampled())
+
+  // The same in three contexts at once, each on a thread of its own.
+  @Test fun multisampledFramebuffersOnSeveralThreads() {
+    val threads = List(3) { FutureTask { EglFixture.multisampled() }.also { Thread(it).start() } }
+    assertEquals(List(3) { "ok" }, threads.map { it.get(40, TimeUnit.SECONDS) })
+  }
+
   // eglCreateWindowSurface on a TextureView's Surface: the view shows what the frame before eglSwapBuffers drew.
   @Test fun aWindowSurfacesFramesReachTheTextureView() = onTexture { view, surface ->
     val drawn = EglFixture.window(surface)

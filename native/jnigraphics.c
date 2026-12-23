@@ -372,7 +372,9 @@ JNIEXPORT jlong JNICALL Java_dev_apksim_gl_Gl_00024Native_replacement(JNIEnv *en
   const char *chars = (*env)->GetStringUTFChars(env, name, NULL);
   if (!chars) return 0;
   gles_library((GlesProc)(uintptr_t)proc);
-  fn = (jlong)(uintptr_t)externaltex_function(chars);
+  void *ours = externaltex_function(chars);
+  if (!ours) ours = msaaresolve_function(chars);
+  fn = (jlong)(uintptr_t)ours;
   (*env)->ReleaseStringUTFChars(env, name, chars);
 #endif
   return fn;
@@ -454,10 +456,12 @@ void *gles_library_function(const char *name) {
   return proc(name);
 }
 
-// What a call by that name goes to: an external texture's calls are ours on the Mac (externaltex.c).
+// What a call by that name goes to: on the Mac an external texture's calls are ours (externaltex.c), and a few framebuffer
+// functions (msaaresolve.c). No name is in both.
 static void *gles_function(const char *name) {
 #if defined(__APPLE__) && defined(__aarch64__)
   void *ours = externaltex_function(name);
+  if (!ours) ours = msaaresolve_function(name);
   if (ours) return ours;
 #endif
   return gles_library_function(name);

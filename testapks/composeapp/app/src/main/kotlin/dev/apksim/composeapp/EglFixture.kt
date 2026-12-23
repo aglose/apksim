@@ -24,6 +24,12 @@ object EglFixture {
   external fun offscreen(): String
 
   /**
+   * Multisampled framebuffers resolved, drawn on and resolved again (with a depth test and without), invalidated ones and
+   * an invalidated texture that is then sampled, with the context's bindings and errors as they were after each.
+   */
+  external fun multisampled(): String
+
+  /**
    * Two frames into a window surface on [surface] (ANativeWindow_fromSurface, eglCreateWindowSurface, eglSwapBuffers):
    * blue with the top left quarter red. "ok WIDTHxHEIGHT" with the window's size, or [width] x [height] when given
    * (ANativeWindow_setBuffersGeometry). [alpha] is what its pixels have in the alpha channel.

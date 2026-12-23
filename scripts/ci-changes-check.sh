@@ -24,6 +24,7 @@ want "runtime/src/main/java/dev/apksim/OsMemory.java" "code startup loader"
 want "testapks/composeapp/app/src/main/kotlin/dev/apksim/composeapp/Settings.kt" "code app"
 # `affected` runs every device test, and instrument.py with all it imports.
 want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/CameraLeftOpenTest.kt" "code affected"
+want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/GlesTest.kt" "code loader affected"  # native-loader-check.sh runs one of it
 for m in instrument subsystem-audit $(sed -n 's/^import \([a-z]*\)$/\1/p' scripts/instrument.py); do
   [[ -e "scripts/$m.py" ]] || continue  # Python's own
   got="$(GITHUB_OUTPUT=/dev/null scripts/ci-changes.sh --files <<<"scripts/$m.py")"
@@ -52,7 +53,7 @@ want ".github/workflows/main-commits.yml" "code"
 want "scripts/startup-gate.json" "code startup"
 exists docker/Dockerfile docker/scripts.list docker/playground/check.py scripts/ci-load-image.sh scripts/compat-stubs.tsv native/elfloader.c \
   .github/workflows/startup-gate.yml .github/workflows/main-commits.yml scripts/shipped-scripts-check.sh .github/actions/linux-build/action.yml scripts/share-check.py scripts/startup-gate.json \
-  testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/CameraLeftOpenTest.kt
+  testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/CameraLeftOpenTest.kt testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/GlesTest.kt
 # A diff that cannot be read, and a run by hand: everything.
 all="$(GITHUB_OUTPUT=/dev/null scripts/ci-changes.sh workflow_dispatch refs/heads/x "" "" | grep -vc '=true$' || true)"
 [[ "$all" == 0 ]] || { echo "FAIL a manual run leaves something out" >&2; failed=1; }

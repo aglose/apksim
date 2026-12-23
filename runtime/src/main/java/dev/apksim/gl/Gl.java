@@ -126,7 +126,7 @@ public final class Gl {
     /** Loads the library, whose pthread key must be older than ANGLE's (jnigraphics.c, thread_ended). */
     static void beforeAngle() {}
     static native void bind(long getString, long getProcAddress, int stubVersion);
-    /** The function native/externaltex.c has in the place of the library's [name], or 0. */
+    /** The function native/externaltex.c or native/msaaresolve.c has in the place of the library's [name], or 0. */
     static native long replacement(String name, long getProcAddress);
     static native void lock();
     static native void unlock();
