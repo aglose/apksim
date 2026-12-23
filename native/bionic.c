@@ -1127,9 +1127,10 @@ static int s_getschedparam(pthread_t t, int *policy, int *param) {
 }
 static int s_atfork(void (*a)(void), void (*b)(void), void (*c)(void), void *d) { return 0; }
 // As Process.myTid and /proc/self/task have it (devicepaths.c): the main thread's is the process's id.
-static long (*thread_number)(void);
+static long (*thread_number)(void), (*thread_number_of)(pthread_t);
 __attribute__((constructor)) static void find_thread_number(void) {
   thread_number = (long (*)(void))dlsym(RTLD_DEFAULT, "apksim_thread_id");  // that library is in the process from its start
+  thread_number_of = (long (*)(pthread_t))dlsym(RTLD_DEFAULT, "apksim_thread_id_of");
   name_thread = (int (*)(pthread_t, const char *))dlsym(RTLD_DEFAULT, "apksim_name_thread");
   thread_name = (int (*)(pthread_t, char *))dlsym(RTLD_DEFAULT, "apksim_thread_name");
 }
@@ -1138,6 +1139,11 @@ long bionic_gettid(void) {
   uint64_t id;
   pthread_threadid_np(NULL, &id);
   return (long)id;
+}
+long bionic_gettid_of(pthread_t t) {
+  if (thread_number_of) return thread_number_of(t);
+  uint64_t id;
+  return pthread_threadid_np(t, &id) ? -1 : (long)id;
 }
 
 // ---------------------------------------------------------------- files

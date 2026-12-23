@@ -465,6 +465,47 @@ JNIEXPORT void JNICALL Java_dev_apksim_ElfLoader_nativeAwaitLog(JNIEnv *env, jcl
   pthread_mutex_unlock(&log_lock);
 }
 
+// ---------------------------------------------------------------- the end of a thread
+// pthread_cleanup_push and pop are calls in bionic's <pthread.h> (glibc's and macOS's are code of their own, whose handlers
+// their pthread_exit runs). Android cannot cancel a thread, so a handler runs when pop says so, or when its thread ends by
+// pthread_exit with it still pushed.
+typedef struct Cleanup {  // __pthread_cleanup_t, in the caller's frame
+  struct Cleanup *previous;
+  void (*routine)(void *);
+  void *arg;
+} Cleanup;
+static __thread Cleanup *cleanups;
+
+static void s_cleanup_push(Cleanup *c, void (*routine)(void *), void *arg) {
+  *c = (Cleanup){cleanups, routine, arg};
+  cleanups = c;
+}
+static void s_cleanup_pop(Cleanup *c, int execute) {
+  cleanups = c->previous;
+  if (execute) c->routine(c->arg);
+}
+void bionic_pthread_exit(void *value) {
+  while (cleanups) {
+    Cleanup *c = cleanups;
+    cleanups = c->previous;
+    c->routine(c->arg);
+  }
+  pthread_exit(value);  // glibc's unwinds the stack, but libgcc finds no frames for a library of the app's and stops there
+}
+
+// The number of another thread, as gettid gives it there; -1 when there is none.
+static int s_pthread_gettid_np(pthread_t t) {
+  if (!t) return -1;
+#ifdef __APPLE__
+  return (int)bionic_gettid_of(t);
+#else
+  if (pthread_equal(t, pthread_self())) return (int)syscall(SYS_gettid);
+  // The kernel's clock of a thread has its number in it: ~number << 3, and the kind of clock.
+  clockid_t clock;
+  return pthread_getcpuclockid(t, &clock) ? -1 : (int)~(clock >> 3);
+#endif
+}
+
 typedef struct { const char *name; void *fn; } Entry;
 #define E(a, b) {a, (void *)b}
 void *common_lookup(const char *name) {
@@ -474,7 +515,8 @@ void *common_lookup(const char *name) {
       E("dlopen", s_dlopen), E("dlsym", s_dlsym), E("dlvsym", s_dlvsym), E("dlclose", s_dlclose), E("dlerror", s_dlerror),
       E("__android_log_is_loggable", s_log_is_loggable), E("__android_log_is_loggable_len", s_log_is_loggable_len),
       E("__android_log_set_minimum_priority", s_log_set_minimum), E("__android_log_get_minimum_priority", s_log_get_minimum),
-      E("getenv", s_getenv),
+      E("getenv", s_getenv), E("__pthread_cleanup_push", s_cleanup_push), E("__pthread_cleanup_pop", s_cleanup_pop),
+      E("pthread_exit", bionic_pthread_exit), E("pthread_gettid_np", s_pthread_gettid_np),
   };
   for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
     if (!strcmp(table[i].name, name)) return table[i].fn;

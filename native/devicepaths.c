@@ -404,6 +404,14 @@ __attribute__((visibility("default"))) long apksim_thread_id(void) {
   return syscall(SYS_gettid);
 #endif
 }
+#ifdef __APPLE__
+/** The same of thread [t]; -1 when there is none. */
+__attribute__((visibility("default"))) long apksim_thread_id_of(pthread_t t) {
+  uint64_t id = 0;
+  if (pthread_threadid_np(t, &id)) return -1;
+  return id == main_thread ? (long)getpid() : (long)id;
+}
+#endif
 
 // P_OWN_STAT: /proc/TID/stat, which has the thread's id, name and state with the process's times, as /proc/self/task/TID/stat has not.
 enum { P_NONE, P_STAT, P_OWN_STAT, P_STATUS, P_COMM, P_STATM, P_CMDLINE, P_MEMINFO, P_CPUINFO, P_LIMITS, P_IO };

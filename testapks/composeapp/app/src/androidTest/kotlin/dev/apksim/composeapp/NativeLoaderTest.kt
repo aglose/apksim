@@ -823,6 +823,11 @@ class NativeLoaderTest {
     }
   }
 
+  // pthread_cleanup_push and pop are functions in Android's libc, whose handlers its pthread_exit runs.
+  @Test fun aThreadRunsWhatItPushedAsItEnds() = assertEquals("ok", libc("threadEnd"))
+
+  @Test fun anotherThreadsNumberIsItsGettid() = assertEquals("ok", libc("threadNumber"))
+
   // Signal masks, and signals a thread blocks, sends to itself and takes (issue 1174): the shim's own, not the host's.
   // Before, a blocked signal ended the process.
   @Test fun signalMasksAreKeptByThread() = assertEquals("ok", libc("signalMasks"))

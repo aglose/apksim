@@ -624,6 +624,16 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   - Tests: `sharedfixture.c` / `NativeLoaderTest.sharedMemoryIsAndroids`, `sharedMemoryGoesBetweenJavaAndNativeCode`, both also in beam's sandbox
     (`native-loader-check.sh`). The rules are from
     AOSP's sources (android16-release's sharedmem.cpp, the kernel's ashmem.c), not compared with a device.
+- `bionic_common.c` (Mac and Linux), the end of a thread: `pthread_cleanup_push` and `pthread_cleanup_pop` compile to calls of
+  `__pthread_cleanup_push` and `__pthread_cleanup_pop` on Android, which neither host has, so a library that uses them had
+  missing imports. The handlers are kept by thread, and `pthread_exit`, a shim for that, runs those still pushed, the last first,
+  before the host's ends the thread and its keys' destructors run. Android cannot cancel a thread, so nothing else runs them.
+  glibc's unwinds the stack too, which would run C++ destructors, as Android's does not. It stops at the first frame of an app's library, as libgcc knows only the libraries that glibc loaded: a library whose frames are ever made known to it
+  (`__register_frame_info`) needs another way out. `thrd_exit` is a shim on Linux for the same handlers; the Mac has no `<threads.h>`, and it stays missing there.
+  Not done: `__cxa_thread_atexit_impl` is a stub on both hosts, so the destructors of an app's C++ `thread_local` objects never run, however the thread ends.
+  `pthread_gettid_np` was missing too: another thread's `gettid`, from its clock on Linux and by `apksim_thread_id_of`
+  (`devicepaths.c`) on the Mac, where the main thread's is the process's; -1 for none.
+  `threadendfixture.c` / `NativeLoaderTest.aThreadRunsWhatItPushedAsItEnds`, `anotherThreadsNumberIsItsGettid`.
 - `bionic_signals.c` (Mac and Linux), "Signals" (issue 1174): masks, pending signals, `sigqueue`, `pthread_sigqueue`, `sigtimedwait`,
   `sigwaitinfo`, `sigwait`, `sigpending` and `signalfd` (and their 64 forms). Before, a mask that was set read back as empty, a
   blocked signal ended the process and the rest were missing imports. All of it is kept beside the host's signals, which are HotSpot's: no

@@ -564,6 +564,8 @@ static int s_pthread_create(pthread_t *t, void *a, void *(*fn)(void *), void *ar
   if (r) free(s);
   return r;
 }
+// C11's, which would end the thread past what it has pushed.
+static void s_thrd_exit(int value) { bionic_pthread_exit((void *)(uintptr_t)value); }
 
 // pthread_cond_t is 48 bytes on both, but bionic's is only int-aligned while glibc uses 64-bit atomics on its
 // sequence counters: one at an address that is 4 mod 8 (after an int in a struct) faults with SIGBUS on arm64, and on
@@ -754,7 +756,7 @@ static const Entry table[] = {
     E("tcgetattr", s_no_terminal), E("tcsetattr", s_no_terminal),
     E("sysconf", s_sysconf), E("getaddrinfo", s_getaddrinfo), E("freeaddrinfo", s_freeaddrinfo), E("gai_strerror", s_gai_strerror),
     E("getnameinfo", s_getnameinfo),
-    E("newlocale", s_newlocale), E("setlocale", s_setlocale), E("gettid", s_gettid), E("syscall", s_syscall), E("pthread_create", s_pthread_create), E("ptrace", s_ptrace),
+    E("newlocale", s_newlocale), E("setlocale", s_setlocale), E("gettid", s_gettid), E("syscall", s_syscall), E("pthread_create", s_pthread_create), E("thrd_exit", s_thrd_exit), E("ptrace", s_ptrace),
     E("__gnu_strerror_r", s_gnu_strerror_r),
     E("__strlen_chk", s_strlen_chk), E("__strchr_chk", s_strchr_chk), E("__strrchr_chk", s_strrchr_chk),
     E("__strlcpy_chk", s_strlcpy_chk), E("__strlcat_chk", s_strlcat_chk), E("strlcpy", s_strlcpy), E("strlcat", s_strlcat),

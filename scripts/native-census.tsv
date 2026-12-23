@@ -553,8 +553,8 @@ __ppoll_chk	c	shim	host-same	arm64: declared nowhere; x86_64: declared nowhere	F
 __pread64_chk	c	shim	host-same	arm64: declared nowhere; x86_64: declared nowhere	FORTIFY's: glibc has the same arguments
 __pread_chk	c	shim	shim
 __progname	c	host-same	host-same	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	Mac: not declared, the same; Linux: undeclared on one side; the same arguments, structs and numbers
-__pthread_cleanup_pop	c	missing	missing
-__pthread_cleanup_push	c	missing	missing
+__pthread_cleanup_pop	c	shim	shim
+__pthread_cleanup_push	c	shim	shim
 __putlong	c	missing	missing
 __putshort	c	missing	missing
 __pwrite64_chk	c	shim	shim
@@ -2409,13 +2409,13 @@ pthread_condattr_setpshared	c	host-differs	host-same	mac: int (long*, int) again
 pthread_create	c	shim	shim
 pthread_detach	c	shim	host-same
 pthread_equal	c	host-same	host-same	mac: int (long, long) against int (_opaque_pthread_t*, _opaque_pthread_t*)	Mac: pthread_t is a pointer here, and opaque
-pthread_exit	c	host-same	host-same
+pthread_exit	c	shim	shim
 pthread_getattr_np	c	shim	shim/host-same	x86_64: pthread_attr_t.flags (4 bytes at 0 against __size, 56 at 0)	glibc's object is as large as bionic's, and only glibc's functions read it
 pthread_getcpuclockid	c	missing	host-same
 pthread_getname_np	c	shim	host-same
 pthread_getschedparam	c	shim	host-same
 pthread_getspecific	c	shim	host-same
-pthread_gettid_np	c	missing	missing
+pthread_gettid_np	c	shim	shim
 pthread_join	c	shim	host-same
 pthread_key_create	c	shim	host-same
 pthread_key_delete	c	shim	host-same
@@ -2818,7 +2818,7 @@ thrd_create	c	missing	host-same	arm64: declared nowhere; x86_64: declared nowher
 thrd_current	c	missing	host-same	arm64: declared nowhere; x86_64: declared nowhere	undeclared on one side; the same arguments, structs and numbers
 thrd_detach	c	missing	host-same	arm64: declared nowhere; x86_64: declared nowhere	undeclared on one side; the same arguments, structs and numbers
 thrd_equal	c	missing	host-same	arm64: declared nowhere; x86_64: declared nowhere	undeclared on one side; the same arguments, structs and numbers
-thrd_exit	c	missing	host-same	arm64: declared nowhere; x86_64: declared nowhere	undeclared on one side; the same arguments, structs and numbers
+thrd_exit	c	missing	shim	arm64: declared nowhere; x86_64: declared nowhere	undeclared on one side; the same arguments, structs and numbers
 thrd_join	c	missing	host-same	arm64: declared nowhere; x86_64: declared nowhere	undeclared on one side; the same arguments, structs and numbers
 thrd_sleep	c	missing	host-same	arm64: declared nowhere; x86_64: declared nowhere	undeclared on one side; the same arguments, structs and numbers
 thrd_yield	c	missing	host-same	arm64: declared nowhere; x86_64: declared nowhere	undeclared on one side; the same arguments, structs and numbers

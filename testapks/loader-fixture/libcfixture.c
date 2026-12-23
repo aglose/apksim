@@ -880,6 +880,8 @@ const char *check_signal_queue(void);
 const char *check_signalfd(void);
 const char *check_process_signals(void);
 const char *check_block_all(int block);
+const char *check_thread_end(void);
+const char *check_thread_number(void);
 
 JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_checkLibc(JNIEnv *env, jobject self, jstring jname, jstring jdir) {
   (void)self;
@@ -930,6 +932,8 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_checkLibc(JNI
                   : !strcmp(name, "piFutex")      ? check_pi_futex()
                   : !strcmp(name, "piFutexOwner") ? check_pi_futex_owner()
                   : !strcmp(name, "piFutexContended") ? check_pi_futex_contended()
+                  : !strcmp(name, "threadEnd")    ? check_thread_end()
+                  : !strcmp(name, "threadNumber") ? check_thread_number()
                   : !strcmp(name, "room")         ? check_room(dir)
                                                   : "no such check";
   (*env)->ReleaseStringUTFChars(env, jname, name);
