@@ -1949,7 +1949,7 @@ public class Host {
     }
     boolean singleTop = info.launchMode == android.content.pm.ActivityInfo.LAUNCH_SINGLE_TOP
         || (intent.getFlags() & Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0;
-    if (!(singleTop && onTop && target != null) && AppTasks.bringsToFront(intent, className, info.launchMode)) {
+    if (!(singleTop && onTop && target != null) && AppTasks.bringsToFront(intent, className, info)) {
       controls.taskToFront();
       return true;
     }

@@ -114,7 +114,9 @@ final class AppTasks {
       alive |= starting != null && starting == current;
       if (started && !alive) current++;
       if (!started || !alive) {
-        base = a.getIntent() == null ? null : new Intent(a.getIntent());
+        // The field, as an app's getIntent may be an override that needs its onCreate, which has not run.
+        Intent own = ReflectionHelpers.getField(a, "mIntent");
+        base = own == null ? null : new Intent(own);
         baseClass = a.getClass().getName();
       }
       started = true;
@@ -142,14 +144,18 @@ final class AppTasks {
   }
 
   /**
-   * Whether a start of a standard or singleTop activity ({@code launchMode}) only brings the task to the front, as the
+   * Whether a start of a standard or singleTop activity ({@code info}) only brings the task to the front, as the
    * launcher's intent does for a running app: NEW_TASK, and the intent the task was started with. No activity is made,
    * and none gets the intent, whose extras are lost (AOSP 16: ActivityStarter.complyActivityFlags and
    * Task.isSameIntentFilter, which compares neither extras nor flags). A different intent for the same activity makes a
    * new one on top; a singleTop one that is on top gets it, which the caller checks first.
    */
-  static synchronized boolean bringsToFront(Intent intent, String className, int launchMode) {
-    if (launchMode > ActivityInfo.LAUNCH_SINGLE_TOP) return false;
+  static synchronized boolean bringsToFront(Intent intent, String className, ActivityInfo info) {
+    if (info.launchMode > ActivityInfo.LAUNCH_SINGLE_TOP) return false;
+    // documentLaunchMode intoExisting and always add NEW_DOCUMENT (and MULTIPLE_TASK) to every start (AOSP 16,
+    // ActivityStarter.adjustLaunchFlagsToDocumentMode), so the launcher's makes a new activity or finds its document.
+    if (info.documentLaunchMode == ActivityInfo.DOCUMENT_LAUNCH_INTO_EXISTING
+        || info.documentLaunchMode == ActivityInfo.DOCUMENT_LAUNCH_ALWAYS) return false;
     int other = Intent.FLAG_ACTIVITY_MULTIPLE_TASK | Intent.FLAG_ACTIVITY_NEW_DOCUMENT | Intent.FLAG_ACTIVITY_CLEAR_TASK
         | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT;
     if ((intent.getFlags() & (Intent.FLAG_ACTIVITY_NEW_TASK | other)) != Intent.FLAG_ACTIVITY_NEW_TASK) return false;

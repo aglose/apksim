@@ -129,7 +129,10 @@ dialog do not carry over.
 
 - `stopApp` ends the app JVM. A subsequent `launchApp` runs a new process with the same files and databases.
 - `launchApp` leaves one launcher activity, whose `getIntent()` has the `arguments`, so `back` leaves the app. With
-  `stopApp: false` a running app comes to the front on the screen it was on, and gets no new arguments, as on a device.
+  `stopApp: false` a running app comes to the front on the screen it was on. As on a device, new arguments then reach
+  it in `onNewIntent` only if the launcher activity is `singleTask` or `singleInstance` (which also closes the screens
+  over it), or `singleTop` and on top. In other cases they are lost. If a link started the app, a new launcher activity
+  opens over the link's.
 - `openLink` after `stopApp` also starts a new process. The link's activity is the first one, `getIntent()` has the
   link, and `back` leaves the app. A link that no activity of the app takes fails the flow and leaves the app stopped.
 - After `stopApp` the screen is empty, as if the launcher had no icons: `pressKey: Home`, `back` and

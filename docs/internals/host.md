@@ -75,7 +75,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   moves the frame a relayout gives to that place, and `syncWindowPositions` each loop turn, so AttachInfo's window
   position (getLocationOnScreen, boundsInScreen, Compose's window position) is where the window is drawn. Before, a
   centred dialog's views thought they were at the top left, and `nodes`, `tap-text` and UiAutomator missed them.
-  The intent the task was started with, sent again with NEW_TASK, makes no activity and calls no onNewIntent: the task
+  The intent the task was started with, sent again with NEW_TASK, makes no activity and calls no onNewIntent when the
+  activity is `standard`, or `singleTop` and not on top (a `singleTop` one on top, and a `singleTask` one, get it; one with
+  `documentLaunchMode` `intoExisting` or `always` is started as before, since a device adds NEW_DOCUMENT): the task
   comes to the front as it is, also when that first activity has finished (`AppTasks.bringsToFront`, kept as
   `AppTasks.base`; AOSP 16's `ActivityStarter.complyActivityFlags` and `Task.isSameIntentFilter`, which compare action, data, type and
   categories, not extras). A task keeps that intent for its life: AOSP's `Task.setIntent` leaves the one it has (unless

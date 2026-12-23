@@ -1079,7 +1079,7 @@ final class AdbShell {
         || (in.getFlags() & Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0);
     boolean front = onMain(() -> {
       app().startActivity(in);
-      return !delivered && !TestActivities.testRun() && AppTasks.bringsToFront(in, cls, ri.activityInfo.launchMode);
+      return !delivered && !TestActivities.testRun() && AppTasks.bringsToFront(in, cls, ri.activityInfo);
     });
     if (!front) return target;
     // The task stays as it is, and the intent's extras are lost.

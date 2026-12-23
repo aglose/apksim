@@ -341,13 +341,13 @@ arguments are lost, as on a device. Two cases need maestro.py. The run starts on
 before the flow, for a flow with no `launchApp`; while the flow has done nothing in it (`Device.untouched`: the driver's
 reads and `addMedia`, whose file stays on /sdcard, do not count), a `launchApp` with arguments starts the app anew,
 since a device would start it there. And a start by the driver leaves the app behind the home screen when it makes a new
-activity or a `singleTask` one takes it, so maestro.py sends `apksim resume` first (`am start` does the same). Checks:
+activity, or a `singleTask` one or a `singleTop` one on top takes it, so maestro.py sends `apksim resume` first (`am start` does the same). Checks:
 `maestro-link-check.py`, `adb-check.py` (`activity_flags`), `crossapp-check.py` (Home and Back with no activity), and by
 hand `scripts/maestro-launch.yaml`, run with 2.2.0 on a Mac. Run one flow at a time: the CLI uses port 7001 of the Mac,
 and two started in the same second share a log folder, which the first to end deletes. An offline entry in `adb devices`
 (an instance that ended while connected) makes 2.2.0 say "Device localhost:PORT was requested, but it is not connected":
 `adb disconnect` it. The device's side is read from AOSP 16's source, not run on an emulator. Not done: on a plain
-`--adb` device `launchApp` after Home stays behind the home screen in those two cases; the first `openLink` of a flow
+`--adb` device `launchApp` after Home stays behind the home screen in those cases; the first `openLink` of a flow
 with no stop before it opens over the launcher activity; `setLocation` fails (2.2.0 grants the driver's package its
 location permission with `pm grant`, which knows only the app).
 **Typing** (issue 1129): `inputText` and `eraseText` inject a key press per character through UiAutomation, 2.2.0 by
