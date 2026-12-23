@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.os.Looper
 import android.os.Message
 import android.os.Parcel
+import android.os.ParcelFileDescriptor
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -830,6 +831,8 @@ class WebViewNetworkTest {
     heard.clear()
     onMain { web.goBack() }
     waitFor("the state") { heard.contains("title state 5") }
+    quiet(100)
+    assertEquals("what the script has just said", "state 5", onMain { web.title })
     onMain { web.goBack() }
     waitFor("the state") { heard.contains("title state null") }
     quiet(100)
@@ -889,14 +892,20 @@ class WebViewNetworkTest {
     load(web, page("<form method=post action=/posted><input name=a value=1></form>", "start"))
     goes("$WEB/posted") { web.evaluateJavascript("document.forms[0].submit()", null) }
     val answer = text(web)
-    evaluate(web, "history.pushState(1, '', '/pushed'); 0")
-    waitFor("the entry") { onMain { web.url } == "$WEB/pushed" }
+    evaluate(web, "history.pushState(1, '', '/ok'); 0")
+    waitFor("the entry") { onMain { web.url } == "$WEB/ok" }
     heard.clear()
     onMain { web.goBack() }
     waitFor("the answer") { onMain { web.url } == "$WEB/posted" }
     quiet(100)
     assertEquals(listOf("visited $WEB/posted"), heard.toList())
     assertEquals(answer, text(web))
+    onMain { web.goForward() }
+    waitFor("the entry") { onMain { web.url } == "$WEB/ok" }
+    val after = page("after", "after")
+    load(web, after)
+    assertEquals("an ordinary address from elsewhere", arrives("$WEB/ok", "ok"), goes("$WEB/ok") { web.goBack() })
+    goes("$WEB/posted") { web.goBack() }
     val state = Bundle()
     onMain { web.saveState(state) }
     val other = web()
@@ -906,6 +915,25 @@ class WebViewNetworkTest {
     assertEquals("what was sent is gone", miss, goes("$WEB/posted") { other.reload() })
     assertEquals(null, onMain { other.restoreState(Bundle().apply { putByteArray("WEBVIEW_CHROMIUM_STATE", byteArrayOf(0, 0, 0, 1, 0)) }) })
     assertEquals(null, onMain { WebView::class.java.getMethod("saveState", Bundle::class.java).invoke(web, null) })
+  }
+
+  /** The answer's address, asked for as a page that cannot be had: its entry is an ordinary one from then on. */
+  @Test fun aFailureInTheFormsPlaceIsNoForm() {
+    val web = web()
+    val posted = "$WEB/posted"
+    fun network(state: String) = instrumentation.uiAutomation.executeShellCommand("apksim network $state").use { ParcelFileDescriptor.AutoCloseInputStream(it).readBytes() }
+    load(web, page("<form method=post action=/posted><input name=a value=1></form>", "start"))
+    goes(posted) { web.evaluateJavascript("document.forms[0].submit()", null) }
+    network("offline")
+    try {
+      assertTrue(goes(posted) { web.loadUrl(posted) }.any { it.startsWith("error $posted") })
+    } finally {
+      network("online")
+    }
+    load(web, page("after", "after"))
+    assertEquals(arrives(posted, "posted"), goes(posted) { web.goBack() })
+    assertTrue(text(web), text(web).startsWith("GET "))
+    assertEquals("start [posted] after", list(web))
   }
 
   /** Each entry has the title it had, though the document's is another by now. */

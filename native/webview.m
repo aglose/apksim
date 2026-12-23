@@ -967,6 +967,8 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
   BOOL script = [scheme isEqualToString:@"javascript"], empty = !main && [scheme isEqualToString:@"about"];
   if (mine && action.navigationType == WKNavigationTypeBackForward && ![action.request.HTTPMethod ?: @"GET" isEqualToString:@"GET"]) {
     refusing(^{ decisionHandler(WKNavigationActionPolicyCancel, preferences); });  // nothing is posted again by going back
+    [self settled];  // nor is it tried again (`dropped`)
+    [self failed:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil] of:0 at:urlString(url) before:YES];
     return;
   }
   if (action.targetFrame && !action.shouldPerformDownload && (mine || inPage || script || empty)) {
@@ -1304,11 +1306,11 @@ static NSString *methodOf(id load) {
   }
   BOOL last = !held;
   [self settled];
+  if (toItem) itemPlace = at;
   if (!last) {  // stopped or replaced too late: the page has moved all the same
     if (!thereFromText && ofTheWeb(self.there)) emit(EV_PLACE, ident, -1, type, self.item, @[at]);
     return;
   }
-  if (toItem) itemPlace = address;
   emit(EV_PLACE, ident, loadToken, type, self.item, @[address]);
   forceFrame = YES;
   [self changed];

@@ -325,7 +325,8 @@ there is no page. A tap and a key do give a page that right, and the clipboard i
   `onPageFinished` too (WebKit's type 3, and for the latter a type 0 after it, which `itemPlace` drops).
 - **An answer to a form** is `net::ERR_CACHE_MISS`, a POST, as on a device for one that may not be cached; `reload()` then asks `onFormResubmission`. WebKit would post
   it again by itself, for the page's own `history.back()` as well: `policy` refuses that. What had been sent is not known after `restoreState` or a crash: then
-  it stays that error. A `pushState` or `#place` within such a page is reached without a load (`Entry.document`).
+  it stays that error. A `pushState` or `#place` within such a page is reached without a load (`Entry.document`),
+  and from another page it is an ordinary address (`Entry.moved`).
 - WebKit's page cache is off (`_setUsesPageCache:`): a page gone back to starts anew, as in a device's WebView, and WebKit scrolls it to where it was. A text, or an entry
   restored or failed, has no item and starts at the top.
 - `saveState` writes addresses, titles and texts, not what forms had sent. `restoreState` loads the current entry. 50 entries at most, Chromium's number.
@@ -391,7 +392,7 @@ An app has one set of cookies: what it gives `CookieManager` is in its pages' re
 ## Checks and costs
 `scripts/webview-check.py` (a Mac with somebody logged in; `skipped` elsewhere, so CI does not run it), over
 `WebViewPageTest` (27 tests, only with `-e webview true`), `WebViewInputTest` (44, the same), `WebViewNavigationTest` (25, the same),
-`WebViewNetworkTest` (45, with `-e webviewWeb PORT` and the servers of `scripts/webview-fixture.py`, on this machine) and the
+`WebViewNetworkTest` (46, with `-e webviewWeb PORT` and the servers of `scripts/webview-fixture.py`, on this machine) and the
 test app's screen `apksim://webview`. The lines the stand-in and the pages say: `known-gaps-check.py`.
 
 A page from memory is there at once, so 8 of `WebViewNavigationTest`'s cases need pages that take their time: with

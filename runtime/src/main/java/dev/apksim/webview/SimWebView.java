@@ -1409,6 +1409,7 @@ final class SimWebView {
     e.document = ++documents;
     e.text = text;
     e.form = form;
+    e.moved = false;
     return e;
   }
 
@@ -1416,8 +1417,11 @@ final class SimWebView {
   private boolean moved(boolean app, long place, String to) {
     PageHistory.Entry was = history.current(), e = history.arrived(app, app ? target : null, to, place >> 1, (place & 1) != 0);
     if (app) target = null;
-    if (e.url == null) e.title = title;
-    else if (e != was || gone != null) title = e.title;  // an entry keeps its own, whatever the document's is by now
+    if (e.url == null) {
+      e.title = title;
+      e.moved = true;
+    }
+    if (e != was || gone != null) title = e.title;  // an entry keeps its own, whatever the document's is by now
     if (!to.equals(e.url)) e.original = to;
     e.url = to;
     e.document = documents;
@@ -1463,7 +1467,10 @@ final class SimWebView {
 
   private void go(PageHistory.Entry to) {
     next = to;
-    if (to.form != 0 && (to.item == 0 || gone != null || to.document != documents)) {  // else a place in the page there
+    boolean here = to.item != 0 && gone == null && to.document == documents;  // in the page there
+    if (to.form != 0 && !here && to.moved) {
+      loadUrl(to.url);  // WebKit's item would post
+    } else if (to.form != 0 && !here) {
       // Sent again only by a reload() the app allows. A device shows the answer it has kept, and this where it may not keep it.
       ends(to.url, to.form < 0 ? () -> go(to) : sendsAgain(to.url, to.form), to.form);
       fail(to.url, WebViewClient.ERROR_UNKNOWN, "net::ERR_CACHE_MISS", true, "POST", false, false);

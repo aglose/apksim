@@ -31,6 +31,7 @@ final class PageHistory {
     long item;   // WebKit's, by webview.m's number for it; 0: none, or not any more
     Text text;   // it is one
     long document;  // the page it is a place in: others with its number are reached without a load
+    boolean moved;  // the page went there in itself: from anywhere else that is an ordinary address, whatever the page had come by
     long form;   // it is what a server answered to a form: the decision that let it go (SimWebView.pageForm); -1: what was sent is not there any more
   }
 
@@ -90,6 +91,8 @@ final class PageHistory {
     at.url = url;
     at.title = "";
     at.text = null;
+    at.moved = false;
+    if (at.form != 0) at.item = 0;  // which would post again, and the entry may be an ordinary one now
     if (at.original == null) at.original = url;
     return at;
   }
@@ -133,7 +136,7 @@ final class PageHistory {
         write(out, e.url);
         write(out, e.original);
         write(out, e.title);
-        out.writeBoolean(e.form != 0);
+        out.writeBoolean(e.form != 0 && !e.moved);
         out.writeBoolean(e.text != null);
         if (e.text == null) continue;
         write(out, e.text.data());
