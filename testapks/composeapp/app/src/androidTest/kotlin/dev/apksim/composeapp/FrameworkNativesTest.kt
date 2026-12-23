@@ -145,6 +145,18 @@ class FrameworkNativesTest {
         assertEquals(listOf(Cursor.FIELD_TYPE_BLOB, 0), listOf(copy.getType(6, 1), copy.getBlob(6, 1).size))
       }
     }
+    // Text alone, of more bytes than characters: the copy's size is reckoned from its length.
+    CursorWindow("text", 2L shl 20).use { window ->
+      val text = "Zoë 🙂 日本語 ".repeat(100)
+      assertTrue(window.setNumColumns(2))
+      for (row in 0 until 400) {
+        assertTrue(window.allocRow() && window.putLong(row.toLong(), row, 0) && window.putString("$row $text", row, 1))
+      }
+      sent(window).use { copy ->
+        assertEquals(400, copy.numRows)
+        for (row in 0 until 400) assertEquals("$row $text", copy.getString(row, 1))
+      }
+    }
     CursorWindow("empty").use { window -> sent(window).use { assertEquals(0, it.numRows) } }
   }
 
