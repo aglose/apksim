@@ -28,7 +28,7 @@ OSES = ("mac", "arm64", "x86_64")  # the Mac, and the Linux image's two architec
 STATUSES = {"shim", "host-same", "host-differs", "missing"}
 # Nothing here implements a function of these (elf_system_lib): one row each, whatever they export.
 WHOLE = {"libvulkan.so", "libaaudio.so", "libOpenSLES.so", "libOpenMAXAL.so", "libmediandk.so", "libcamera2ndk.so", "libicu.so",
-         "libneuralnetworks.so", "libnativewindow.so", "libbinder_ndk.so", "libamidi.so", "libsync.so", "libnativehelper.so"}
+         "libneuralnetworks.so", "libbinder_ndk.so", "libamidi.so", "libsync.so", "libnativehelper.so"}
 HEAD = """# What an app's native code gets for each symbol of the NDK (scripts/native-census.py; native.md "The native census").
 # linux is one status, or ARM64/X86_64 where the two differ. differs is written by --compare: what the NDK's headers and
 # the host's do not agree on, per host. A host-same row with something there, and every host-differs row, says why in note.

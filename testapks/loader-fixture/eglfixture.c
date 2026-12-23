@@ -810,6 +810,23 @@ static const char *namesake_drawn(void) {
   return NULL;
 }
 
+// A 5x3 buffer of native code's own, written by the CPU: one colour, its rows as long as the stride says. NULL: see err.
+static AHardwareBuffer *cpu_buffer(const uint8_t rgba[4]) {
+#define NONE(...) do { snprintf(err, sizeof err, __VA_ARGS__); return NULL; } while (0)
+  AHardwareBuffer_Desc d = {.width = 5, .height = 3, .layers = 1, .format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM,
+                            .usage = AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE};
+  AHardwareBuffer *own = NULL;
+  uint8_t *bits = NULL;
+  if (AHardwareBuffer_allocate(&d, &own) || !own) NONE("AHardwareBuffer_allocate failed");
+  AHardwareBuffer_describe(own, &d);
+  if (AHardwareBuffer_lock(own, AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN, -1, NULL, (void **)&bits) || !bits) NONE("AHardwareBuffer_lock failed");
+  for (uint32_t y = 0; y < d.height; y++) {
+    for (uint32_t x = 0; x < d.width; x++) memcpy(bits + (y * d.stride + x) * 4, rgba, 4);
+  }
+  if (AHardwareBuffer_unlock(own, NULL)) NONE("AHardwareBuffer_unlock failed");
+  return own;
+}
+
 static const char *external_drawn(JNIEnv *env, Egl *e, jobject java) {
   uint8_t px[E_N * E_N * 4];
   if (!has((const char *)glGetString(GL_EXTENSIONS), "GL_OES_EGL_image_external")) FAIL("no GL_OES_EGL_image_external");
@@ -896,18 +913,9 @@ static const char *external_drawn(JNIEnv *env, Egl *e, jobject java) {
   bad = quarters(px, "the external texture in a context that shares it");
   if (bad) return bad;
 
-  // A buffer of native code's own, written by the CPU: yellow, its rows as long as the stride says.
-  AHardwareBuffer_Desc mine = {.width = 5, .height = 3, .layers = 1, .format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM,
-                               .usage = AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE};
-  AHardwareBuffer *own = NULL;
-  uint8_t *bits = NULL;
-  if (AHardwareBuffer_allocate(&mine, &own) || !own) FAIL("AHardwareBuffer_allocate failed");
-  AHardwareBuffer_describe(own, &mine);
-  if (AHardwareBuffer_lock(own, AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN, -1, NULL, (void **)&bits) || !bits) FAIL("AHardwareBuffer_lock failed");
-  for (uint32_t y = 0; y < mine.height; y++) {
-    for (uint32_t x = 0; x < mine.width; x++) memcpy(bits + (y * mine.stride + x) * 4, (uint8_t[]){255, 255, 0, 255}, 4);
-  }
-  if (AHardwareBuffer_unlock(own, NULL)) FAIL("AHardwareBuffer_unlock failed");
+  // A buffer of native code's own: yellow.
+  AHardwareBuffer *own = cpu_buffer((uint8_t[]){255, 255, 0, 255});
+  if (!own) return err;
   jobject view = AHardwareBuffer_toHardwareBuffer(env, own);
   if (!view || AHardwareBuffer_fromHardwareBuffer(env, view) != own) FAIL("AHardwareBuffer_toHardwareBuffer is not the buffer");
   image = create(e->display, EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID, client(own), preserved);
@@ -917,12 +925,174 @@ static const char *external_drawn(JNIEnv *env, Egl *e, jobject java) {
   sample(external, TURNED, px);
   if (!is(PIXEL(px, 8, 8), 255, 255, 0)) FAIL("the buffer written by the CPU: %d %d %d", PIXEL(px, 8, 8)[0], PIXEL(px, 8, 8)[1], PIXEL(px, 8, 8)[2]);
 
+  // What cannot be done says so. A device has textures of YUV buffers; apksim, which has not, leaves the last contents.
+  image = create(e->display, EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID, NULL, preserved);
+  EGLint egl_error = eglGetError();
+  if (image != EGL_NO_IMAGE_KHR || egl_error != EGL_BAD_PARAMETER) FAIL("an EGLImage of no buffer: %p, error 0x%x", (void *)image, egl_error);
+  AHardwareBuffer_Desc yuv = {.width = 4, .height = 4, .layers = 1, .format = AHARDWAREBUFFER_FORMAT_Y8Cb8Cr8_420,
+                              .usage = AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE};
+  if (AHardwareBuffer_allocate(&yuv, &own) || !own) FAIL("AHardwareBuffer_allocate failed for YUV");
+  image = create(e->display, EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID, client(own), preserved);
+  if (image == EGL_NO_IMAGE_KHR) FAIL("eglCreateImageKHR of a YUV buffer failed: 0x%x", eglGetError());
+  target(GL_TEXTURE_EXTERNAL_OES, (GLeglImageOES)image);
+  destroy(e->display, image);
+  AHardwareBuffer_release(own);
+  GLenum refused = glGetError();
+  sample(external, TURNED, px);
+  if (refused ? refused != GL_INVALID_OPERATION : is(PIXEL(px, 8, 8), 255, 255, 0)) FAIL("a YUV buffer did not become the texture, error 0x%x", refused);
+
   glDeleteTextures(2, textures);
   glDeleteProgram(external);
   glDeleteProgram(plain);
   GLenum error = glGetError();
   if (error) FAIL("a GL error was left: 0x%x", error);
   return "ok";
+}
+
+// A program's sampler "tex" declared in the ways an app's shader has it: whether it is an external one is the compiler's
+// say. Unit 0 has a red 2D texture and a green external one, and the one it does not sample was bound last.
+#define ON "#extension GL_OES_EGL_image_external : enable\nprecision mediump float; varying vec2 at;\n"
+#define DRAWN "void main() { gl_FragColor = texture2D(tex, at); }"
+static const struct { const char *name, *fragment; int external; } declarations[] = {
+    {"after #ifdef with the word extension in a comment",
+     ON "#ifdef GL_OES_EGL_image_external // use the extension\nuniform samplerExternalOES tex;\n#endif\n" DRAWN, 1},
+    {"with a comment between", ON "uniform samplerExternalOES /* video */ tex;\n" DRAWN, 1},
+    {"of a macro", ON "#define SAMPLER samplerExternalOES\nuniform SAMPLER tex;\n" DRAWN, 1},
+    {"of a macro of two", ON "#if 1\n#define SAMPLER samplerExternalOES\n#else\n#define SAMPLER sampler2D\n#endif\nuniform lowp SAMPLER tex;\n" DRAWN, 1},
+    {"of the other macro of two", ON "#if 0\n#define SAMPLER samplerExternalOES\n#else\n#define SAMPLER sampler2D\n#endif\nuniform SAMPLER tex;\n" DRAWN, 0},
+    {"in the branch that is compiled", ON "#ifndef USE_2D\nuniform samplerExternalOES tex;\n#else\nuniform sampler2D tex;\n#endif\n" DRAWN, 1},
+    {"in the branch that is not", ON "#ifdef USE_OES\nuniform samplerExternalOES tex;\n#else\nuniform sampler2D tex;\n#endif\n" DRAWN, 0},
+    {"in a comment", ON "// uniform samplerExternalOES tex;\nuniform sampler2D tex; /* was\nuniform samplerExternalOES tex; */\n" DRAWN, 0},
+    {"in an array", ON "uniform samplerExternalOES tex[2];\nvoid main() { gl_FragColor = texture2D(tex[1], at) + texture2D(tex[0], at) * 0.0; }", 1},
+};
+
+static GLenum type_of(GLuint p, const char *want) {
+  GLint uniforms = 0, size;
+  GLenum type = 0;
+  glGetProgramiv(p, GL_ACTIVE_UNIFORMS, &uniforms);
+  for (GLint i = 0; i < uniforms; i++) {
+    char name[32];
+    glGetActiveUniform(p, (GLuint)i, sizeof name, NULL, &size, &type, name);
+    if (!strncmp(name, want, strlen(want))) return type;
+  }
+  return 0;
+}
+
+typedef void (*DrawArraysMany)(GLenum, GLint, GLsizei, GLsizei);
+typedef void (*DrawElementsMany)(GLenum, GLsizei, GLenum, const void *, GLsizei);
+typedef void (*MultiArrays)(GLenum, const GLint *, const GLsizei *, GLsizei);
+typedef void (*MultiArraysMany)(GLenum, const GLint *, const GLsizei *, const GLsizei *, GLsizei);
+typedef void (*MultiElements)(GLenum, const GLsizei *, GLenum, const void *const *, GLsizei);
+typedef void (*MultiElementsMany)(GLenum, const GLsizei *, GLenum, const void *const *, const GLsizei *, GLsizei);
+
+// The draws of extensions, those the library says it has (ANGLE's, on a device whose driver is ANGLE).
+static int draw_by(int way) {
+  static const char *const names[][2] = {
+      {"GL_ANGLE_instanced_arrays", "glDrawArraysInstancedANGLE"}, {"GL_ANGLE_instanced_arrays", "glDrawElementsInstancedANGLE"},
+      {"GL_ANGLE_multi_draw", "glMultiDrawArraysANGLE"}, {"GL_ANGLE_multi_draw", "glMultiDrawArraysInstancedANGLE"},
+      {"GL_ANGLE_multi_draw", "glMultiDrawElementsANGLE"}, {"GL_ANGLE_multi_draw", "glMultiDrawElementsInstancedANGLE"},
+  };
+  static const GLushort order[] = {0, 1, 2};
+  static const void *const orders[] = {order};
+  static const GLint first = 0;
+  static const GLsizei three = 3, one = 1;
+  void *fn = has((const char *)glGetString(GL_EXTENSIONS), names[way][0]) ? (void *)eglGetProcAddress(names[way][1]) : NULL;
+  if (!fn) return 0;
+  switch (way) {
+    case 0: ((DrawArraysMany)fn)(GL_TRIANGLES, 0, 3, 1); break;
+    case 1: ((DrawElementsMany)fn)(GL_TRIANGLES, 3, GL_UNSIGNED_SHORT, order, 1); break;
+    case 2: ((MultiArrays)fn)(GL_TRIANGLES, &first, &three, 1); break;
+    case 3: ((MultiArraysMany)fn)(GL_TRIANGLES, &first, &three, &one, 1); break;
+    case 4: ((MultiElements)fn)(GL_TRIANGLES, &three, GL_UNSIGNED_SHORT, orders, 1); break;
+    default: ((MultiElementsMany)fn)(GL_TRIANGLES, &three, GL_UNSIGNED_SHORT, orders, &one, 1);
+  }
+  return 1;
+}
+
+static const char *programs_drawn(JNIEnv *env, Egl *e, jobject java) {
+  (void)env;
+  (void)java;
+  static char all[1024];  // every one that is wrong
+  size_t at = 0;
+  all[0] = 0;
+#define WRONG(...) do { if (at < sizeof all) at += (size_t)snprintf(all + at, sizeof all - at, __VA_ARGS__); } while (0)
+  uint8_t px[E_N * E_N * 4];
+  const uint8_t *p = PIXEL(px, 8, 8);
+  static const uint8_t red[4] = {255, 0, 0, 255};
+  PFNEGLGETNATIVECLIENTBUFFERANDROIDPROC client = (PFNEGLGETNATIVECLIENTBUFFERANDROIDPROC)eglGetProcAddress("eglGetNativeClientBufferANDROID");
+  PFNEGLCREATEIMAGEKHRPROC create = (PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
+  PFNEGLDESTROYIMAGEKHRPROC destroy = (PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
+  PFNGLEGLIMAGETARGETTEXTURE2DOESPROC target = (PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)eglGetProcAddress("glEGLImageTargetTexture2DOES");
+  AHardwareBuffer *green = cpu_buffer((uint8_t[]){0, 255, 0, 255});
+  if (!green) return err;
+  GLuint textures[2];
+  glGenTextures(2, textures);
+  glBindTexture(GL_TEXTURE_EXTERNAL_OES, textures[1]);
+  EGLImageKHR image = create(e->display, EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID, client(green), NULL);
+  target(GL_TEXTURE_EXTERNAL_OES, (GLeglImageOES)image);
+  destroy(e->display, image);
+  AHardwareBuffer_release(green);
+  glBindTexture(GL_TEXTURE_2D, textures[0]);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, red);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+
+  for (size_t i = 0; i < sizeof declarations / sizeof declarations[0]; i++) {
+    const char *name = declarations[i].name;
+    int external = declarations[i].external;
+    GLuint drawn = program(TEXTURE_VERTEX, declarations[i].fragment);
+    if (!drawn) {
+      WRONG("a sampler %s: no program; ", name);
+      continue;
+    }
+    GLenum type = type_of(drawn, "tex");
+    if (type != (external ? GL_SAMPLER_EXTERNAL_OES : GL_SAMPLER_2D)) WRONG("a sampler %s: type 0x%x; ", name, type);
+    glUseProgram(drawn);
+    if (strstr(name, "array")) glUniform1i(glGetUniformLocation(drawn, "tex[0]"), 1);  // and [1] stays at unit 0
+    glBindTexture(external ? GL_TEXTURE_2D : GL_TEXTURE_EXTERNAL_OES, textures[!external]);
+    sample(drawn, UPRIGHT, px);
+    if (!is(p, external ? 0 : 255, external ? 255 : 0, 0)) WRONG("a sampler %s: %d %d %d; ", name, p[0], p[1], p[2]);
+    glDeleteProgram(drawn);
+  }
+
+  GLuint external = program(TEXTURE_VERTEX, declarations[1].fragment), plain = program(TEXTURE_VERTEX, declarations[7].fragment);
+  if (!external || !plain) FAIL("%sno program", all);
+  sample(external, UPRIGHT, px);  // for its matrix and corners
+  for (int way = 0; way < 6; way++) {
+    glClear(GL_COLOR_BUFFER_BIT);
+    glBindTexture(GL_TEXTURE_2D, textures[0]);
+    if (!draw_by(way)) continue;
+    glReadPixels(0, 0, E_N, E_N, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    if (!is(p, 0, 255, 0)) WRONG("draw %d: %d %d %d; ", way, p[0], p[1], p[2]);
+  }
+  void (*level)(GLenum, GLint, GLenum, GLfloat *) = has((const char *)glGetString(GL_EXTENSIONS), "GL_ANGLE_get_tex_level_parameter")
+      ? (void (*)(GLenum, GLint, GLenum, GLfloat *))eglGetProcAddress("glGetTexLevelParameterfvANGLE") : NULL;
+  if (level) {
+    GLfloat width = 0;
+    glBindTexture(GL_TEXTURE_EXTERNAL_OES, textures[1]);
+    level(GL_TEXTURE_2D, 0, 0x1000 /* GL_TEXTURE_WIDTH */, &width);
+    if (width != 1) WRONG("the 2D texture's width is %g; ", width);
+  }
+
+  // The number of an external program with a 2D one's binary in it.
+  GLint formats = 0, size = 0;
+  GLenum format = 0;
+  glGetIntegerv(GL_NUM_PROGRAM_BINARY_FORMATS, &formats);
+  glGetProgramiv(plain, GL_PROGRAM_BINARY_LENGTH, &size);
+  void *binary = formats > 0 && size > 0 ? malloc((size_t)size) : NULL;
+  if (binary) {
+    glGetProgramBinary(plain, size, NULL, &format, binary);
+    glProgramBinary(external, format, binary, size);
+    free(binary);
+    glBindTexture(GL_TEXTURE_EXTERNAL_OES, textures[1]);
+    sample(external, UPRIGHT, px);
+    if (!is(p, 255, 0, 0)) WRONG("a 2D program from its binary: %d %d %d; ", p[0], p[1], p[2]);
+  }
+  glDeleteProgram(external);
+  glDeleteProgram(plain);
+  glDeleteTextures(2, textures);
+  GLenum error = glGetError();
+  if (error) WRONG("a GL error was left: 0x%x", error);
+  return at ? all : "ok";
 }
 
 // A SurfaceTexture with a frame in its queue, attached to a texture of this context, as an engine's raster thread does.
@@ -977,6 +1147,11 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_external(JNIEnv 
   (void)self;
   const char *r = with_context(env, buffer, external_drawn);
   return (*env)->ExceptionCheck(env) ? NULL : (*env)->NewStringUTF(env, r);
+}
+
+JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_externalPrograms(JNIEnv *env, jobject self) {
+  (void)self;
+  return (*env)->NewStringUTF(env, with_context(env, NULL, programs_drawn));
 }
 
 JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_surfaceTexture(JNIEnv *env, jobject self, jobject texture) {

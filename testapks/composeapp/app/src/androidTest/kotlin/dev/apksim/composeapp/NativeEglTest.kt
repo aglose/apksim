@@ -21,6 +21,8 @@ import android.view.TextureView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
@@ -244,8 +246,82 @@ class NativeEglTest {
     }
   }
 
+  // The ways a shader declares its external sampler, the draws, and a program from a binary: each samples its own texture.
+  @Test fun aProgramSamplesTheTextureItDeclares() = assertEquals("ok", EglFixture.externalPrograms())
+
   // A SurfaceTexture no view shows, attached to a texture of a native context.
-  @Test fun aSurfaceTexturesFrameIsAnExternalTexture() {
+  @Test fun aSurfaceTexturesFrameIsAnExternalTexture() = onFrame { assertEquals("ok", EglFixture.surfaceTexture(it)) }
+
+  // The same through Java's EGL14 and GLES20, on a unit that has a 2D texture bound last.
+  @Test fun javasGlesSamplesAnExternalTexture() = onFrame { texture ->
+    val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+    val version = IntArray(2)
+    assertTrue(EGL14.eglInitialize(display, version, 0, version, 1))
+    try {
+      val configs = arrayOfNulls<EGLConfig>(1)
+      assertTrue(EGL14.eglChooseConfig(display, intArrayOf(EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT, EGL14.EGL_SURFACE_TYPE,
+        EGL14.EGL_PBUFFER_BIT, EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_NONE), 0, configs, 0, 1, IntArray(1), 0))
+      val context = EGL14.eglCreateContext(display, configs[0], EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE), 0)
+      val surface = EGL14.eglCreatePbufferSurface(display, configs[0], intArrayOf(EGL14.EGL_WIDTH, 16, EGL14.EGL_HEIGHT, 16, EGL14.EGL_NONE), 0)
+      assertTrue(EGL14.eglMakeCurrent(display, surface, surface, context))
+      try {
+        drawExternal(texture)
+      } finally {
+        EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+        EGL14.eglDestroySurface(display, surface)
+        EGL14.eglDestroyContext(display, context)
+      }
+    } finally {
+      EGL14.eglTerminate(display)
+    }
+  }
+
+  private fun drawExternal(texture: SurfaceTexture) {
+    val names = IntArray(2)
+    GLES20.glGenTextures(2, names, 0)
+    texture.attachToGLContext(names[0])
+    texture.updateTexImage()
+    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, names[1])
+    GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, 1, 1, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, bytes(0, -1, 0, -1))
+    val program = GLES20.glCreateProgram()
+    for ((type, source) in listOf(
+      GLES20.GL_VERTEX_SHADER to "attribute vec2 position; varying vec2 at; uniform mat4 matrix;\n" +
+        "void main() { gl_Position = vec4(position, 0.0, 1.0); at = (matrix * vec4(position * 0.5 + 0.5, 0.0, 1.0)).xy; }",
+      GLES20.GL_FRAGMENT_SHADER to "#extension GL_OES_EGL_image_external : require\n" +
+        "precision mediump float; varying vec2 at; uniform samplerExternalOES image; void main() { gl_FragColor = texture2D(image, at); }")) {
+      val shader = GLES20.glCreateShader(type)
+      GLES20.glShaderSource(shader, source)
+      GLES20.glCompileShader(shader)
+      GLES20.glAttachShader(program, shader)
+    }
+    GLES20.glBindAttribLocation(program, 0, "position")
+    GLES20.glLinkProgram(program)
+    val ok = IntArray(1)
+    GLES20.glGetProgramiv(program, GLES20.GL_LINK_STATUS, ok, 0)
+    assertEquals(GLES20.glGetProgramInfoLog(program), 1, ok[0])
+    GLES20.glUseProgram(program)
+    val matrix = FloatArray(16).also { texture.getTransformMatrix(it) }
+    GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "matrix"), 1, false, matrix, 0)
+    val corners = ByteBuffer.allocateDirect(24).order(ByteOrder.nativeOrder()).asFloatBuffer()
+    corners.put(floatArrayOf(-1f, -1f, 3f, -1f, -1f, 3f)).rewind()
+    GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, corners)
+    GLES20.glEnableVertexAttribArray(0)
+    GLES20.glViewport(0, 0, 16, 16)
+    GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 3)
+    val seen = listOf(3 to 12, 12 to 12, 3 to 3, 12 to 3).map { (x, y) ->  // OpenGL's first row is the last
+      val p = ByteBuffer.allocateDirect(4)
+      GLES20.glReadPixels(x, y, 1, 1, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, p)
+      Color.rgb(p[0].toInt() and 255, p[1].toInt() and 255, p[2].toInt() and 255)
+    }
+    assertTrue("the frame's quarters: ${seen.joinToString { "#%08x".format(it) }}", near(seen[0], Color.RED) && seen.drop(1).all { near(it, Color.BLUE) })
+    assertEquals(GLES20.GL_NO_ERROR, GLES20.glGetError())
+    texture.detachFromGLContext()
+  }
+
+  private fun bytes(vararg values: Byte): ByteBuffer = ByteBuffer.allocateDirect(values.size).put(values).apply { rewind() }
+
+  /** Runs [body] with a SurfaceTexture no view shows, whose queue has a frame of [quarters]. */
+  private fun onFrame(body: (SurfaceTexture) -> Unit) {
     val texture = SurfaceTexture(false)
     texture.setDefaultBufferSize(32, 24)
     val surface = Surface(texture)
@@ -253,7 +329,7 @@ class NativeEglTest {
     texture.setOnFrameAvailableListener({ came.countDown() }, Handler(Looper.getMainLooper()))
     quarters(surface)
     assertTrue("no frame", came.await(20, TimeUnit.SECONDS))
-    assertEquals("ok", EglFixture.surfaceTexture(texture))
+    body(texture)
     surface.release()
     texture.release()
   }

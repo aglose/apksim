@@ -677,6 +677,9 @@ static EGLBoolean fail(EGLint error) {
   return EGL_FALSE;
 }
 
+// The same for externaltex.c's EGL calls; 0 as each starts.
+void nativegl_error(int error) { pending = error; }
+
 // What each EGL call here starts with: the library is there, and an error of ours that nobody asked about is over.
 static int ready(void) {
   pending = 0;

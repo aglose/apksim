@@ -1071,7 +1071,7 @@ int elf_system_lib(const char *n) {
   if (!strcmp(n, "libaaudio.so") && aaudio_enabled()) return ELF_SYSTEM;
 #endif
   static const char *none[] = {"libvulkan.so", "libaaudio.so", "libOpenSLES.so", "libOpenMAXAL.so", "libmediandk.so", "libcamera2ndk.so",
-                               "libneuralnetworks.so", "libnativewindow.so", "libbinder_ndk.so", "libamidi.so", "libicu.so", "libsync.so"};
+                               "libneuralnetworks.so", "libbinder_ndk.so", "libamidi.so", "libicu.so", "libsync.so"};
   if (!is_system_lib(n)) return 0;
   for (size_t i = 0; i < sizeof none / sizeof none[0]; i++) {
     if (!strcmp(n, none[i])) return ELF_SYSTEM_UNIMPLEMENTED;

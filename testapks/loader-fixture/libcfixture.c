@@ -574,9 +574,10 @@ static const char *check_dlopen(const char *dir) {
   Dl_info info;
   void *pagesize = dlsym(libc, "getpagesize");
   if (pagesize && dladdr(pagesize, &info) && info.dli_fname && strstr(info.dli_fname, "loaderfixture")) FAIL("dlsym(libc.so, getpagesize) is this library's own");
-  static const char *system_libs[] = {"libm.so", "libdl.so", "liblog.so", "libandroid.so", "libz.so", "libEGL.so", "libGLESv2.so"};
+  static const char *system_libs[] = {"libm.so", "libdl.so", "liblog.so", "libandroid.so", "libz.so", "libEGL.so", "libGLESv2.so", "libnativewindow.so"};
   for (size_t i = 0; i < sizeof system_libs / sizeof system_libs[0]; i++)
     if (!dlopen(system_libs[i], RTLD_NOW)) FAIL("dlopen(%s): %s", system_libs[i], dlerror());
+  if (!dlsym(dlopen("libnativewindow.so", RTLD_NOW), "AHardwareBuffer_allocate")) FAIL("dlsym(libnativewindow.so, AHardwareBuffer_allocate): %s", dlerror());
   // The APK's own libraries, by name and through a folder that holds no such file.
   if (!dlopen("libloaderfixture.so", RTLD_NOW | RTLD_NOLOAD)) FAIL("dlopen(libloaderfixture.so, RTLD_NOLOAD): %s", dlerror());
   if (dlerror()) FAIL("dlerror after a dlopen that worked");

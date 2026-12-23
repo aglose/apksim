@@ -29,7 +29,7 @@ enum { MAGIC = 0x41484246, FORMAT_YCBCR_420_888 = 0x23 };
 struct HwBuffer {
   uint32_t magic;
   jobject frame;   // global reference to the GraphicFrame
-  jobject buffer;  // global reference to its ByteBuffer, so that its memory outlives a call in progress
+  jobject buffer;  // global reference to its ByteBuffer. It does not keep the memory: the frame's last release may free that
   uint8_t *pixels;
   size_t size;
   BufferDesc desc;

@@ -422,8 +422,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   library matching that file's `(dev, ino)` or load path; the APK's own; a handle for the NDK's public libraries (`is_system_lib`; by
   name, or under /system or /apex), whose `dlsym` finds the shim's and host's functions ahead of an app library's of the
   same name. `RTLD_NOLOAD` (4) loads nothing. Libraries nothing here implements a function of
-  (`elf_system_lib`: Vulkan, AAudio by default, OpenSL ES, OpenMAX AL, NNAPI, media, camera2, AMidi, binder, ICU, sync,
-  nativewindow) are NULL to dlopen, with a line on stderr, since an app that probes for one has another path, and still
+  (`elf_system_lib`: Vulkan, AAudio by default, OpenSL ES, OpenMAX AL, NNAPI, media, camera2, AMidi, binder, ICU, sync)
+  are NULL to dlopen, with a line on stderr, since an app that probes for one has another path, and still
   load as a DT_NEEDED, with stubs (the APK's own copy first). Before, every name gave a handle. EGL and GLES keep
   theirs (`dlsym` finds `glGetString` and `eglGetCurrentContext`, and the other `gl*` functions once Java has a real context: rendering.md "GLES"; with native EGL every function the library has). `libcfixture.c` `dlopen`,
   `unimplemented`.
@@ -762,21 +762,27 @@ GLES alike) has them on `GL_TEXTURE_2D`, and `native/hwbuffer.c` (Linux too) has
 - *Where*: `gles_function` (jnigraphics.c), `Gl.handle` and `nativegl.c`'s `override_lookup` ask it first (`externaltex_function`, `externaltex_egl`). A context that never
   names the target has its calls passed on, whatever they are.
 - *Shaders*: `glShaderSource` turns `samplerExternalOES` into `sampler2D` and leaves out the extension's directives, keeping the line numbers. `glGetActiveUniform`
-  still says SAMPLER_EXTERNAL_OES, `glGetString` and `glGetStringi` list the extensions.
+  still says SAMPLER_EXTERNAL_OES, `glGetString` and `glGetStringi` list the extensions. Which uniforms are external is read from the source without its comments (arrays, and a
+  type named by `#define NAME samplerExternalOES`, too). Where the source has an `#if`, the compiler says whether it comes to the declaration: a copy with an unknown type there
+  must fail to compile (`reached`). Before, an app with one source for both kinds of texture (`#ifdef USE_OES`) had the video's texture in its 2D program.
 - *Two bindings a unit*: on a device each unit has a 2D and an external texture bound at once, and Skia, which counts on it, does not bind again. Both are kept for a
-  unit that has had an external one: `aim` binds the one a texture call names, `settle` the one the program samples, before a draw. The notes are kept by context, whose
+  unit that has had an external one: `aim` binds the one a texture call names, `settle` the one the program samples, before a draw (a call that ANGLE adds under a name of its own needs a row in
+  the table too). The notes are kept by context, whose
   address the library may give to the next one, so they go with it: at `eglDestroyContext`, and for all of them at the last `eglTerminate`, which frees the EGLImages that are left too
   (`externaltex_display_end`). Those of shaders and programs are kept by the group of contexts that share (`externaltex_context`, at each `eglCreateContext`), and go with its last one:
   the same number is another program in a context that shares nothing.
 - *Contents are copied* when a device would bind the buffer: `glEGLImageTargetTexture2DOES` on an EGLImage of an AHardwareBuffer (`eglGetNativeClientBufferANDROID`,
   `eglCreateImageKHR` or `eglCreateImage`), and `SurfaceTexture.updateTexImage`. A blue-first frame is uploaded as it is (`GL_BGRA_EXT`) or turned.
+  An EGLImage keeps its buffer, whose memory may go with the last reference: `eglDestroyImage` waits for an upload from it on another thread (`images_lock`).
+- *Errors*: an EGLImage of no buffer is EGL_BAD_PARAMETER; a format with no texture here (YUV, depth) is GL_INVALID_OPERATION, with one line in the log, and the texture keeps its contents.
 - *Flutter*: `SurfaceProducer` (an ImageReader's hardware buffers), `SurfaceTexture`, `AndroidView` (its view drawn with `lockHardwareCanvas` into one of them) and hybrid
   composition (`FlutterImageView`: the engine's own frames through an ImageReader, `Bitmap.wrapHardwareBuffer`) draw and take taps. A minute of the fixture's texture screens, 30 frames a second, left the
   footprint where it was (378 and 455 MB).
-- *Checks*: `NativeEglTest` (`eglfixture.c`: `external`, `surfaceTexture`), whose steps each failed with the part of `externaltex.c` they are about switched off; `flutter-check.py`'s
+- *Checks*: `NativeEglTest` (`eglfixture.c`: `external`, `externalPrograms`, `surfaceTexture`, and a frame through Java's GLES), whose steps each failed with the part of `externaltex.c` they are about switched off; `flutter-check.py`'s
   `texture_surfacetexture`, `texture_producer`, `platformview` and `hybridview`, of which none passed before.
 - *Not done*: sharing memory with the GPU (an IOSurface): each frame is copied once or twice on the CPU. A texture does not follow a buffer that is written to after it was bound.
-  Rendering into a buffer through its EGLImage; YUV buffers; the external samplers of a program from `glProgramBinary`; `AHardwareBuffer_sendHandleToUnixSocket`;
+  Rendering into a buffer through its EGLImage; YUV buffers; the external samplers of a program from `glProgramBinary`, or of a type made by any other macro (both sample the unit's 2D texture), and their type from
+  `glGetActiveUniformsiv`; `AHardwareBuffer_sendHandleToUnixSocket`;
   `AndroidBitmap_getHardwareBuffer`. Linux: `AHardwareBuffer_*` is built into the image, unchecked there, and nothing makes a texture of one.
 
 ## Checking an APK before launch

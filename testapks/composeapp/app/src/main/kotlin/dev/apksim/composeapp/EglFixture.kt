@@ -85,6 +85,12 @@ object EglFixture {
    */
   external fun external(buffer: HardwareBuffer): String
 
+  /**
+   * Programs whose sampler is external or not by a macro, an array, a comment or a branch of the preprocessor; draws and
+   * queries by an extension's names; a program from a binary: "ok", or every one that sampled the wrong texture.
+   */
+  external fun externalPrograms(): String
+
   /** The frame in [texture]'s queue (the same picture) in a texture it is attached to, sampled through its matrix. */
   external fun surfaceTexture(texture: SurfaceTexture): String
 }

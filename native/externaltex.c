@@ -13,7 +13,8 @@
 //   program's external samplers.
 // - A 2D texture's default filter and wrap modes, which an external one cannot have, become an external one's.
 // Not done: a texture does not follow a buffer written to after it was bound, drawing into a buffer through its EGLImage,
-// YUV buffers, programs from glProgramBinary (the unit's last binding is what they sample).
+// YUV buffers. These sample the unit's 2D texture, for want of a note that they are external: a program from
+// glProgramBinary, a sampler whose type comes from a macro other than `#define NAME samplerExternalOES`.
 #include "elfloader.h"
 #if defined(__APPLE__) && defined(__aarch64__)
 #include <jni.h>
@@ -30,7 +31,8 @@ enum {
   EXTENSIONS = 0x1F03, VERSION = 0x1F02, MIN_FILTER = 0x2801, WRAP_S = 0x2802, WRAP_T = 0x2803, SWIZZLE_A = 0x8E45,
   LINEAR = 0x2601, NEAREST_MIPMAP_LINEAR = 0x2702, REPEAT = 0x2901, CLAMP_TO_EDGE = 0x812F, REQUIRED_UNITS = 0x8D68,
   UNPACK_ALIGNMENT = 0x0CF5, UNPACK_ROW_LENGTH = 0x0CF2, UNPACK_SKIP_ROWS = 0x0CF3, UNPACK_SKIP_PIXELS = 0x0CF4,
-  PIXEL_UNPACK_BUFFER = 0x88EC, PIXEL_UNPACK_BUFFER_BINDING = 0x88EF, INVALID_ENUM = 0x0500,
+  PIXEL_UNPACK_BUFFER = 0x88EC, PIXEL_UNPACK_BUFFER_BINDING = 0x88EF, INVALID_ENUM = 0x0500, INVALID_OPERATION = 0x0502,
+  SHADER_TYPE = 0x8B4F, COMPILE_STATUS = 0x8B81,
 };
 
 // ---------------------------------------------------------------- the library's own
@@ -48,12 +50,17 @@ static struct {
   void (*glTexParameteri)(GLenum, GLenum, GLint);
   void (*glGetTexParameteriv)(GLenum, GLenum, GLint *);
   void (*glShaderSource)(GLuint, GLsizei, const char *const *, const GLint *);
+  GLuint (*glCreateShader)(GLenum);
+  void (*glCompileShader)(GLuint);
+  void (*glGetShaderiv)(GLuint, GLenum, GLint *);
+  void (*glDeleteShader)(GLuint);
   void (*glLinkProgram)(GLuint);
   void (*glGetProgramiv)(GLuint, GLenum, GLint *);
   void (*glGetAttachedShaders)(GLuint, GLsizei, GLsizei *, GLuint *);
   GLint (*glGetUniformLocation)(GLuint, const char *);
   void (*glGetUniformiv)(GLuint, GLint, GLint *);
   void (*glGetActiveUniform)(GLuint, GLuint, GLsizei, GLsizei *, GLint *, GLenum *, char *);
+  GLenum (*glGetError)(void);
 } gl;
 
 static int load(void) {
@@ -64,6 +71,7 @@ static int load(void) {
   GET(glBindBuffer); GET(glDeleteTextures); GET(glPixelStorei); GET(glTexImage2D); GET(glTexSubImage2D);
   GET(glTexParameteri); GET(glGetTexParameteriv); GET(glShaderSource); GET(glLinkProgram); GET(glGetProgramiv);
   GET(glGetAttachedShaders); GET(glGetUniformLocation); GET(glGetUniformiv); GET(glGetActiveUniform);
+  GET(glCreateShader); GET(glCompileShader); GET(glGetShaderiv); GET(glDeleteShader); GET(glGetError);
 #undef GET
   atomic_store(&state, 1);
   return 1;
@@ -73,7 +81,7 @@ static int load(void) {
 // Entries are only added (and used again), so a call that went ahead without the lock (gles_lock) finds whole lists.
 static atomic_int used;  // something here has had to do with an external texture
 
-enum { UNITS = 32, SAMPLERS = 8 };
+enum { UNITS = 32, SAMPLERS = 16 };
 typedef struct { GLuint plain, external, bound; char known; } Unit;  // what the app bound, and what is
 typedef struct Context {
   struct Context *next;
@@ -81,12 +89,13 @@ typedef struct Context {
   int group;          // the same number: they share shaders and programs
   int version;        // of OpenGL ES, once it has been current
   int mixed;          // some unit is known
+  GLenum error;       // of a call that failed here and not in the library, for the next glGetError
   Unit units[UNITS];
 } Context;
 static _Atomic(Context *) contexts;
 
-// A shader's external samplers by name, and a program's with their locations, by the group of the context they were made
-// in: its number is another shader's in a context that shares nothing with it.
+// A shader's external samplers by name, and a program's with their locations (an array's elements one by one), by the
+// group of the context they were made in: its number is another shader's in a context that shares nothing with it.
 typedef struct Samplers {
   struct Samplers *next;
   _Atomic int group;  // 0: its contexts are gone, for the next one
@@ -129,6 +138,7 @@ static Context *context(void) {
 static void forget(Context *c) {
   memset(c->units, 0, sizeof c->units);
   c->mixed = c->version = 0;
+  c->error = 0;
   c->egl = NULL;
 }
 
@@ -188,6 +198,19 @@ static void add_sampler(Samplers *s, const char *name, size_t n, GLint location)
   free(s->name[s->count]);
   s->name[s->count] = copy;
   s->location[s->count++] = location;
+}
+
+static void failed(Context *c, GLenum error) {
+  atomic_store(&used, 1);
+  if (c && !c->error) c->error = error;
+}
+
+static GLenum x_glGetError(void) {
+  Context *c = atomic_load(&used) ? context() : NULL;
+  if (!c || !c->error) return gl.glGetError();
+  GLenum error = c->error;
+  c->error = 0;
+  return error;
 }
 
 // ---------------------------------------------------------------- bindings
@@ -286,6 +309,11 @@ TEXTURE_CALL(glTexParameterIiv, (GLenum target, GLenum name, const GLint *v), ta
 TEXTURE_CALL(glTexParameterIuiv, (GLenum target, GLenum name, const GLuint *v), target, name, v)
 TEXTURE_CALL(glGetTexParameterfv, (GLenum target, GLenum name, float *v), target, name, v)
 TEXTURE_CALL(glGetTexLevelParameteriv, (GLenum target, GLint level, GLenum name, GLint *v), target, level, name, v)
+TEXTURE_CALL(glGetTexLevelParameterfv, (GLenum target, GLint level, GLenum name, float *v), target, level, name, v)
+TEXTURE_CALL(glGetTexLevelParameterivANGLE, (GLenum target, GLint level, GLenum name, GLint *v), target, level, name, v)
+TEXTURE_CALL(glGetTexLevelParameterfvANGLE, (GLenum target, GLint level, GLenum name, float *v), target, level, name, v)
+TEXTURE_CALL(glGetTexParameterIiv, (GLenum target, GLenum name, GLint *v), target, name, v)
+TEXTURE_CALL(glGetTexParameterIuiv, (GLenum target, GLenum name, GLuint *v), target, name, v)
 TEXTURE_CALL(glTexImage2D, (GLenum target, GLint level, GLint internal, GLsizei w, GLsizei h, GLint border, GLenum format, GLenum type, const void *p),
              target, level, internal, w, h, border, format, type, p)
 TEXTURE_CALL(glTexSubImage2D, (GLenum target, GLint level, GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLenum type, const void *p),
@@ -307,13 +335,26 @@ DRAW_CALL(glDrawElements, (GLenum mode, GLsizei n, GLenum type, const void *i), 
 DRAW_CALL(glDrawRangeElements, (GLenum mode, GLuint from, GLuint to, GLsizei n, GLenum type, const void *i), mode, from, to, n, type, i)
 DRAW_CALL(glDrawArraysInstanced, (GLenum mode, GLint first, GLsizei n, GLsizei many), mode, first, n, many)
 DRAW_CALL(glDrawArraysInstancedEXT, (GLenum mode, GLint first, GLsizei n, GLsizei many), mode, first, n, many)
+DRAW_CALL(glDrawArraysInstancedANGLE, (GLenum mode, GLint first, GLsizei n, GLsizei many), mode, first, n, many)
 DRAW_CALL(glDrawElementsInstanced, (GLenum mode, GLsizei n, GLenum type, const void *i, GLsizei many), mode, n, type, i, many)
 DRAW_CALL(glDrawElementsInstancedEXT, (GLenum mode, GLsizei n, GLenum type, const void *i, GLsizei many), mode, n, type, i, many)
+DRAW_CALL(glDrawElementsInstancedANGLE, (GLenum mode, GLsizei n, GLenum type, const void *i, GLsizei many), mode, n, type, i, many)
 DRAW_CALL(glDrawElementsBaseVertex, (GLenum mode, GLsizei n, GLenum type, const void *i, GLint base), mode, n, type, i, base)
+DRAW_CALL(glDrawRangeElementsBaseVertex, (GLenum mode, GLuint from, GLuint to, GLsizei n, GLenum type, const void *i, GLint base),
+          mode, from, to, n, type, i, base)
 DRAW_CALL(glDrawElementsInstancedBaseVertex, (GLenum mode, GLsizei n, GLenum type, const void *i, GLsizei many, GLint base), mode, n, type, i, many, base)
 DRAW_CALL(glDrawArraysIndirect, (GLenum mode, const void *i), mode, i)
 DRAW_CALL(glDrawElementsIndirect, (GLenum mode, GLenum type, const void *i), mode, type, i)
+DRAW_CALL(glMultiDrawArraysANGLE, (GLenum mode, const GLint *first, const GLsizei *n, GLsizei draws), mode, first, n, draws)
+DRAW_CALL(glMultiDrawArraysInstancedANGLE, (GLenum mode, const GLint *first, const GLsizei *n, const GLsizei *many, GLsizei draws),
+          mode, first, n, many, draws)
+DRAW_CALL(glMultiDrawElementsANGLE, (GLenum mode, const GLsizei *n, GLenum type, const void *const *i, GLsizei draws), mode, n, type, i, draws)
+DRAW_CALL(glMultiDrawElementsInstancedANGLE, (GLenum mode, const GLsizei *n, GLenum type, const void *const *i, const GLsizei *many, GLsizei draws),
+          mode, n, type, i, many, draws)
+DRAW_CALL(glMultiDrawArraysIndirectEXT, (GLenum mode, const void *i, GLsizei draws, GLsizei stride), mode, i, draws, stride)
+DRAW_CALL(glMultiDrawElementsIndirectEXT, (GLenum mode, GLenum type, const void *i, GLsizei draws, GLsizei stride), mode, type, i, draws, stride)
 DRAW_CALL(glDispatchCompute, (GLuint x, GLuint y, GLuint z), x, y, z)
+DRAW_CALL(glDispatchComputeIndirect, (intptr_t at), at)
 
 static void x_glGetTexParameteriv(GLenum target, GLenum name, GLint *v) {
   if (target == EXTERNAL && name == REQUIRED_UNITS && v) *v = 1;
@@ -325,14 +366,41 @@ static const char SAMPLER[] = "samplerExternalOES", EXTENSION[] = "GL_OES_EGL_im
 
 static int word(char c) { return c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
 
-static char *replace(char *at, size_t n, const char *with) {
+static void replace(char *at, size_t n, const char *with) {
   size_t m = strlen(with);
   memcpy(at, with, m);
   memset(at + m, ' ', n - m);
-  return at + n;
 }
 
-// The names after `uniform [precision] samplerExternalOES`, from after the type to its semicolon.
+static const char *find_word(const char *p, const char *text, const char *name) {
+  size_t n = strlen(name);
+  for (; (p = strstr(p, name)); p += n) {
+    if ((p == text || !word(p[-1])) && !word(p[n])) return p;
+  }
+  return NULL;
+}
+
+// The word before [p], with only space between; "" when there is none.
+static const char *word_before(const char *p, const char *text) {
+  if (!*p) return p;
+  while (p > text && strchr(" \t\r\n", p[-1])) p--;
+  const char *end = p;
+  while (p > text && word(p[-1])) p--;
+  return p < end ? p : "";
+}
+
+static int is_word(const char *p, const char *name) {
+  size_t n = strlen(name);
+  return !strncmp(p, name, n) && !word(p[n]);
+}
+
+// `uniform [precision]` before a type.
+static int uniform(const char *type, const char *text) {
+  const char *before = word_before(type, text);
+  return is_word(before, "uniform") || is_word(word_before(before, text), "uniform");
+}
+
+// The names of a declaration, from after its type to its semicolon.
 static void declared(Samplers *s, const char *p) {
   while (*p && *p != ';' && *p != ')' && *p != '(') {
     while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r' || *p == ',') p++;
@@ -344,49 +412,83 @@ static void declared(Samplers *s, const char *p) {
   }
 }
 
-// In place, and no line moves: a compiler's messages name the app's lines.
-static void rewrite(char *source, Samplers *s) {
-  for (char *line = source; *line;) {
-    size_t n = strcspn(line, "\n");
-    char *p = line + strspn(line, " \t");
-    if (*p == '#') {
-      char end = line[n];
-      line[n] = 0;
-      char *name = strstr(p, EXTENSION);
-      if (name && strstr(p, "extension")) {
-        memset(line, ' ', strcspn(line, "\r"));
-      } else {
-        // #ifdef and defined(): as where there is the extension. GL_ES is always defined.
-        for (; name; name = strstr(name, EXTENSION)) {
-          size_t m = sizeof EXTENSION - 1;
-          while (word(name[m])) m++;
-          name = replace(name, m, "GL_ES");
-        }
-      }
-      line[n] = end;
-    }
-    line += n + (line[n] != 0);
-  }
-  for (char *p = strstr(source, SAMPLER); p; p = strstr(p, SAMPLER)) {
-    size_t n = sizeof SAMPLER - 1;
-    if ((p > source && word(p[-1])) || word(p[n])) {
-      p += n;
+// Comments become spaces, so that what they say is not taken for code. One of a line goes on after a backslash.
+static void blank_comments(char *p) {
+  while ((p = strchr(p, '/'))) {
+    char kind = p[1];
+    if (kind != '/' && kind != '*') {
+      p++;
       continue;
     }
-    char *after = p + n, *before = p;
-    replace(p, n, "sampler2D");
-    // `uniform`, perhaps with a precision between.
-    for (int words = 0; words < 2; words++) {
-      while (before > source && !word(before[-1]) && !strchr(";{}#(,", before[-1])) before--;
-      char *end = before;
-      while (before > source && word(before[-1])) before--;
-      if (end - before == 7 && !memcmp(before, "uniform", 7)) {
-        if (s) declared(s, after);
-        break;
+    char *end = kind == '*' ? strstr(p + 2, "*/") : p + 2;
+    if (!end) return;
+    if (kind == '*') end += 2;
+    else while (*end && (*end != '\n' || end[-1] == '\\')) end++;
+    for (; p < end; p++) if (*p != '\n' && *p != '\r') *p = ' ';
+  }
+}
+
+// Whether the compiler comes to the external sampler at [at] of [source], and not in a branch the preprocessor drops:
+// with a type nobody knows there it fails.
+static int reached(GLenum kind, char *source, char *at) {
+  static const char nobodys[] = "samplerNobodys";
+  char was[sizeof nobodys - 1];
+  memcpy(was, at, sizeof was);
+  memcpy(at, nobodys, sizeof was);
+  GLint compiles = 0;
+  GLuint trial = gl.glCreateShader(kind);
+  gl.glShaderSource(trial, 1, (const char *const *)&source, NULL);
+  gl.glCompileShader(trial);
+  gl.glGetShaderiv(trial, COMPILE_STATUS, &compiles);
+  gl.glDeleteShader(trial);
+  memcpy(at, was, sizeof was);
+  return !compiles;
+}
+
+// In place, and no line moves: a compiler's messages name the app's lines. Read from a copy without comments.
+static void rewrite(GLenum kind, char *source, Samplers *s) {
+  char *code = strdup(source);
+  if (!code) return;
+  blank_comments(code);
+  int branches = 0;
+  for (char *line = code; *line;) {
+    size_t n = strcspn(line, "\r\n");
+    char end = line[n];
+    line[n] = 0;
+    char *p = line + strspn(line, " \t");
+    if (*p == '#') {
+      p += 1 + strspn(p + 1, " \t");
+      branches |= !strncmp(p, "if", 2);
+      char *name = strstr(p, EXTENSION);
+      if (name && is_word(p, "extension")) {
+        for (size_t i = 0; i < n; i++) if (line[i] != ' ') source[line - code + (ptrdiff_t)i] = ' ';  // but a comment after it
+        name = NULL;
+      }
+      // #ifdef and defined(): as where there is the extension. GL_ES is always defined.
+      for (; name; name = strstr(name, EXTENSION)) {
+        size_t m = sizeof EXTENSION - 1;
+        while (word(name[m])) m++;
+        replace(source + (name - code), m, "GL_ES");
+        name += m;
       }
     }
-    p = after;
+    line[n] = end;
+    line += n + (end != 0);
   }
+  size_t n = sizeof SAMPLER - 1;
+  for (const char *p = code; (p = find_word(p, code, SAMPLER)); p += n) replace(source + (p - code), n, "sampler2D");
+  for (const char *p = code; s && (p = find_word(p, code, SAMPLER)); p += n) {
+    const char *before = word_before(p, code);
+    char macro[64];
+    int named = is_word(word_before(before, code), "define") && sscanf(before, "%63[A-Za-z0-9_]", macro) == 1;
+    if (!named && !uniform(p, code)) continue;
+    if (branches && !reached(kind, source, source + (p - code))) continue;
+    if (!named) declared(s, p + n);
+    for (const char *type = code; named && (type = find_word(type, code, macro)); type += strlen(macro)) {
+      if (uniform(type, code)) declared(s, type + strlen(macro));
+    }
+  }
+  free(code);
 }
 
 static void x_glShaderSource(GLuint shader, GLsizei count, const char *const *strings, const GLint *lengths) {
@@ -406,7 +508,9 @@ static void x_glShaderSource(GLuint shader, GLsizei count, const char *const *st
   if (atomic_load(&used)) {
     Samplers *s = samplers(&shaders, context(), shader, external);
     if (s) s->count = 0;
-    if (external) rewrite(source, s);
+    GLint kind = 0;  // none for a number that is no shader's
+    if (external) gl.glGetShaderiv(shader, SHADER_TYPE, &kind);
+    if (external) rewrite((GLenum)kind, source, kind ? s : NULL);
   }
   if (external) gl.glShaderSource(shader, 1, (const char *const *)&source, NULL);
   else gl.glShaderSource(shader, count, strings, lengths);
@@ -433,10 +537,23 @@ static void x_glLinkProgram(GLuint program) {
   for (GLsizei i = 0; linked && i < n; i++) {
     Samplers *s = samplers(&shaders, c, attached[i], 0);
     for (int j = 0; s && j < s->count; j++) {
+      char element[256];
       GLint location = gl.glGetUniformLocation(program, s->name[j]);
-      if (location >= 0) add_sampler(p, s->name[j], strlen(s->name[j]), location);
+      for (int k = 1; location >= 0; k++) {
+        add_sampler(p, s->name[j], strlen(s->name[j]), location);
+        snprintf(element, sizeof element, "%s[%d]", s->name[j], k);
+        location = gl.glGetUniformLocation(program, element);
+      }
     }
   }
+}
+
+// Nothing says which of a binary's samplers are external: none is, whatever the program was before.
+static void x_glProgramBinary(GLuint program, GLenum format, const void *binary, GLsizei length) {
+  REAL(glProgramBinary, (GLuint, GLenum, const void *, GLsizei));
+  real(program, format, binary, length);
+  Samplers *s = atomic_load(&used) ? samplers(&programs, context(), program, 0) : NULL;
+  if (s) s->count = 0;
 }
 
 static void x_glGetActiveUniform(GLuint program, GLuint index, GLsizei size, GLsizei *length, GLint *count, GLenum *type, char *name) {
@@ -518,8 +635,8 @@ static void x_glGetIntegerv(GLenum name, GLint *v) {
 }
 
 // ---------------------------------------------------------------- contents
-// The bound texture's new contents, leaving the context's state as it was.
-static void upload(Context *c, const HwPixels *p, int again) {
+// The bound texture's new contents, leaving the context's state as it was. 0: not of this format.
+static int upload(Context *c, const HwPixels *p, int again) {
   int es3 = c && c->version == 3, bytes = 4;
   GLint internal = 0x1908 /* RGBA */;
   GLenum format = 0x1908, type = 0x1401 /* UNSIGNED_BYTE */;
@@ -538,7 +655,7 @@ static void upload(Context *c, const HwPixels *p, int again) {
     static int said;
     if (!said) fprintf(stderr, "[apksim] a hardware buffer of format 0x%x is not a texture here\n", p->format);
     said = 1;
-    return;
+    return 0;
   }
   static const GLenum state[] = {UNPACK_ALIGNMENT, UNPACK_ROW_LENGTH, UNPACK_SKIP_ROWS, UNPACK_SKIP_PIXELS};
   GLint was[4] = {4, 0, 0, 0}, want[4] = {bytes >= 4 ? 4 : bytes == 2 ? 2 : 1, 0, 0, 0}, buffer = 0;
@@ -556,6 +673,7 @@ static void upload(Context *c, const HwPixels *p, int again) {
   for (int i = 0; i < n; i++) {
     if (was[i] != want[i]) gl.glPixelStorei(state[i], was[i]);
   }
+  return 1;
 }
 
 // SurfaceTexture.updateTexImage, on the thread that has the context (dev.apksim.video.GraphicFrame).
@@ -595,23 +713,17 @@ static Image *images;
 static pthread_mutex_t images_lock = PTHREAD_MUTEX_INITIALIZER;
 enum { NATIVE_BUFFER = 0x3140, BAD_PARAMETER = 0x300C };
 
-static HwBuffer *image_buffer(void *image, int take) {
-  pthread_mutex_lock(&images_lock);
+// Where the list has [image], under its lock; NULL: it is not ours.
+static Image **listed(void *image) {
   Image **i = &images;
   while (*i && *i != image) i = &(*i)->next;
-  Image *found = image ? *i : NULL;
-  HwBuffer *b = found ? found->buffer : NULL;
-  if (found && take) {
-    *i = found->next;
-    free(found);
-  }
-  pthread_mutex_unlock(&images_lock);
-  return b;
+  return *i ? i : NULL;
 }
 
 static void *create_image(HwBuffer *buffer) {
   HwPixels p;
-  if (!hwbuffer_pixels(buffer, &p)) return NULL;
+  nativegl_error(0);
+  if (!hwbuffer_pixels(buffer, &p)) return nativegl_error(BAD_PARAMETER), NULL;
   hwbuffer_pixels_done(buffer);
   Image *i = calloc(1, sizeof *i);
   if (!i) return NULL;
@@ -627,6 +739,7 @@ static void *create_image(HwBuffer *buffer) {
 #define LIBRARY(name, type) ((type)gles_library_function(name))
 static void *e_create_image_khr(void *display, void *context, GLenum target, void *buffer, const GLint *attributes) {
   if (target == NATIVE_BUFFER) return create_image(buffer);
+  nativegl_error(0);
   void *(*real)(void *, void *, GLenum, void *, const GLint *) = LIBRARY("eglCreateImageKHR", void *(*)(void *, void *, GLenum, void *, const GLint *));
   if (!real) return NULL;
   gles_lock();
@@ -637,6 +750,7 @@ static void *e_create_image_khr(void *display, void *context, GLenum target, voi
 
 static void *e_create_image(void *display, void *context, GLenum target, void *buffer, const intptr_t *attributes) {
   if (target == NATIVE_BUFFER) return create_image(buffer);
+  nativegl_error(0);
   void *(*real)(void *, void *, GLenum, void *, const intptr_t *) = LIBRARY("eglCreateImage", void *(*)(void *, void *, GLenum, void *, const intptr_t *));
   if (!real) return NULL;
   gles_lock();
@@ -646,9 +760,14 @@ static void *e_create_image(void *display, void *context, GLenum target, void *b
 }
 
 static unsigned e_destroy_image(void *display, void *image) {
-  HwBuffer *b = image_buffer(image, 1);
-  if (b) {
-    hwbuffer_release(b);
+  nativegl_error(0);
+  pthread_mutex_lock(&images_lock);
+  Image **i = listed(image), *ours = i ? *i : NULL;
+  if (ours) *i = ours->next;
+  pthread_mutex_unlock(&images_lock);
+  if (ours) {
+    hwbuffer_release(ours->buffer);
+    free(ours);
     return 1;
   }
   unsigned (*real)(void *, void *) = LIBRARY("eglDestroyImageKHR", unsigned (*)(void *, void *));
@@ -659,11 +778,15 @@ static unsigned e_destroy_image(void *display, void *image) {
   return r;
 }
 
-static void *e_native_client_buffer(HwBuffer *buffer) { return buffer; }
+static void *e_native_client_buffer(HwBuffer *buffer) {
+  nativegl_error(buffer ? 0 : BAD_PARAMETER);
+  return buffer;
+}
 
 static const char *e_query_string(void *display, GLint name) {
   static const char *const ours[] = {"EGL_KHR_image_base", "EGL_ANDROID_image_native_buffer", "EGL_ANDROID_get_native_client_buffer"};
   const char *(*real)(void *, GLint) = LIBRARY("eglQueryString", const char *(*)(void *, GLint));
+  nativegl_error(0);
   if (!real) return NULL;
   gles_lock();
   const char *s = real(display, name);
@@ -674,17 +797,25 @@ static const char *e_query_string(void *display, GLint name) {
 
 static void x_glEGLImageTargetTexture2DOES(GLenum target, void *image) {
   GLenum real_target = aim(target);
-  HwBuffer *b = image_buffer(image, 0);
-  HwPixels p;
-  if (!b) {
+  // Held for the upload: an eglDestroyImage on another thread lets go of the buffer, and maybe its memory, after it.
+  pthread_mutex_lock(&images_lock);
+  Image **i = listed(image);
+  if (!i) {
+    pthread_mutex_unlock(&images_lock);
     REAL(glEGLImageTargetTexture2DOES, (GLenum, void *));
     real(real_target, image);
     return;
   }
   Context *c = context();
-  if (!hwbuffer_pixels(b, &p)) return;
-  upload(c, &p, 0);
-  hwbuffer_pixels_done(b);
+  HwBuffer *b = (*i)->buffer;
+  HwPixels p;
+  if (target != T2D && target != EXTERNAL) {
+    failed(c, INVALID_ENUM);
+  } else if (hwbuffer_pixels(b, &p)) {
+    if (!upload(c, &p, 0)) failed(c, INVALID_OPERATION);
+    hwbuffer_pixels_done(b);
+  }
+  pthread_mutex_unlock(&images_lock);
 }
 
 static void *x_eglCreateContext(void *display, void *config, void *share, const GLint *attributes) {
@@ -721,15 +852,22 @@ void externaltex_images_free(void *all) {
 void *externaltex_function(const char *name) {
   static const struct { const char *name; void *fn; } table[] = {
 #define X(name) {#name, (void *)x_##name}
-      X(glBindTexture), X(glDeleteTextures), X(glTexParameterf), X(glTexParameterfv), X(glTexParameteri), X(glTexParameteriv),
-      X(glTexParameterIiv), X(glTexParameterIuiv), X(glGetTexParameterfv), X(glGetTexParameteriv), X(glGetTexLevelParameteriv),
-      X(glTexImage2D), X(glTexSubImage2D), X(glCompressedTexImage2D), X(glCompressedTexSubImage2D), X(glCopyTexImage2D),
-      X(glCopyTexSubImage2D), X(glTexStorage2D), X(glTexStorage2DEXT), X(glGenerateMipmap), X(glDrawArrays), X(glDrawElements),
-      X(glDrawRangeElements), X(glDrawArraysInstanced), X(glDrawArraysInstancedEXT), X(glDrawElementsInstanced),
-      X(glDrawElementsInstancedEXT), X(glDrawElementsBaseVertex), X(glDrawElementsInstancedBaseVertex), X(glDrawArraysIndirect),
-      X(glDrawElementsIndirect), X(glDispatchCompute), X(glShaderSource), X(glLinkProgram), X(glGetActiveUniform), X(glGetString),
-      X(glGetStringi), X(glGetIntegerv), X(glEGLImageTargetTexture2DOES), X(eglCreateContext),
-      X(eglDestroyContext),
+      X(glBindTexture), X(glDeleteTextures), X(glTexParameterf), X(glTexParameterfv), X(glTexParameteri),
+      X(glTexParameteriv), X(glTexParameterIiv), X(glTexParameterIuiv), X(glGetTexParameterfv), X(glGetTexParameteriv),
+      X(glGetTexLevelParameteriv), X(glGetTexLevelParameterfv), X(glGetTexLevelParameterivANGLE),
+      X(glGetTexLevelParameterfvANGLE), X(glGetTexParameterIiv), X(glGetTexParameterIuiv), X(glTexImage2D),
+      X(glTexSubImage2D), X(glCompressedTexImage2D), X(glCompressedTexSubImage2D), X(glCopyTexImage2D),
+      X(glCopyTexSubImage2D), X(glTexStorage2D), X(glTexStorage2DEXT), X(glGenerateMipmap), X(glDrawArrays),
+      X(glDrawElements), X(glDrawRangeElements), X(glDrawArraysInstanced), X(glDrawArraysInstancedEXT),
+      X(glDrawElementsInstanced), X(glDrawElementsInstancedEXT), X(glDrawElementsBaseVertex),
+      X(glDrawElementsInstancedBaseVertex), X(glDrawArraysIndirect), X(glDrawElementsIndirect),
+      X(glDrawArraysInstancedANGLE), X(glDrawElementsInstancedANGLE), X(glDrawRangeElementsBaseVertex),
+      X(glMultiDrawArraysANGLE), X(glMultiDrawArraysInstancedANGLE), X(glMultiDrawElementsANGLE),
+      X(glMultiDrawElementsInstancedANGLE), X(glMultiDrawArraysIndirectEXT), X(glMultiDrawElementsIndirectEXT),
+      X(glDispatchCompute), X(glDispatchComputeIndirect), X(glShaderSource), X(glLinkProgram), X(glProgramBinary),
+      X(glGetActiveUniform), X(glGetString), X(glGetStringi), X(glGetIntegerv), X(glEGLImageTargetTexture2DOES),
+      X(eglCreateContext), X(eglDestroyContext), X(glGetError),
+      {"glProgramBinaryOES", (void *)x_glProgramBinary},
 #undef X
   };
   for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {

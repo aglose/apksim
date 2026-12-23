@@ -12,7 +12,6 @@ symbol	library	mac	linux	differs	note
 *	icu	missing	missing		macOS and Robolectric have ICUs of other versions, with the version in their names
 *	mediandk	missing	missing		native codecs are not implemented (the Java MediaCodec is)
 *	nativehelper	missing	missing		JNI_GetCreatedJavaVMs would give HotSpot's own, without the JNI bridge
-*	nativewindow	missing	missing		AHardwareBuffer needs a graphics allocator; its ANativeWindow_* are libandroid's too, which a Mac has (nativegl.c)
 *	neuralnetworks	missing	missing		no accelerator here
 *	sync	missing	missing		no sync fences here
 *	vulkan	missing	missing		no Vulkan here; dlopen answers NULL
@@ -123,11 +122,13 @@ AHardwareBuffer_isSupported	android,nativewindow	shim	shim
 AHardwareBuffer_lock	android,nativewindow	shim	shim
 AHardwareBuffer_lockAndGetInfo	android,nativewindow	shim	shim
 AHardwareBuffer_lockPlanes	android,nativewindow	shim	shim
+AHardwareBuffer_readFromParcel	nativewindow	missing	missing
 AHardwareBuffer_recvHandleFromUnixSocket	android,nativewindow	missing	missing
 AHardwareBuffer_release	android,nativewindow	shim	shim
 AHardwareBuffer_sendHandleToUnixSocket	android,nativewindow	missing	missing
 AHardwareBuffer_toHardwareBuffer	android	shim	shim
 AHardwareBuffer_unlock	android,nativewindow	shim	shim
+AHardwareBuffer_writeToParcel	nativewindow	missing	missing
 AImageDecoderFrameInfo_create	jnigraphics	missing	missing
 AImageDecoderFrameInfo_delete	jnigraphics	missing	missing
 AImageDecoderFrameInfo_getBlendOp	jnigraphics	missing	missing
@@ -253,10 +254,12 @@ ANativeActivity_showSoftInput	android	missing	missing
 ANativeWindow_acquire	android,nativewindow	shim	host-differs	arm64: declared nowhere; x86_64: declared nowhere	Robolectric's copy: no Surface here has a buffer queue behind it (issue 899)
 ANativeWindow_fromSurface	android	shim	missing
 ANativeWindow_getBuffersDataSpace	nativewindow	shim	missing
+ANativeWindow_getBuffersDefaultDataSpace	nativewindow	missing	missing
 ANativeWindow_getFormat	android,nativewindow	shim	host-differs	arm64: declared nowhere; x86_64: declared nowhere	Robolectric's copy: no Surface here has a buffer queue behind it (issue 899)
 ANativeWindow_getHeight	android,nativewindow	shim	host-differs	arm64: declared nowhere; x86_64: declared nowhere	Robolectric's copy: no Surface here has a buffer queue behind it (issue 899)
 ANativeWindow_getWidth	android,nativewindow	shim	host-differs	arm64: declared nowhere; x86_64: declared nowhere	Robolectric's copy: no Surface here has a buffer queue behind it (issue 899)
 ANativeWindow_lock	android,nativewindow	shim	missing
+ANativeWindow_readFromParcel	nativewindow	missing	missing
 ANativeWindow_release	android,nativewindow	shim	host-differs	arm64: declared nowhere; x86_64: declared nowhere	Robolectric's copy: no Surface here has a buffer queue behind it (issue 899)
 ANativeWindow_setBuffersDataSpace	nativewindow	shim	missing
 ANativeWindow_setBuffersGeometry	android,nativewindow	shim	missing
@@ -266,6 +269,7 @@ ANativeWindow_setFrameRateWithChangeStrategy	nativewindow	shim	missing
 ANativeWindow_toSurface	android	shim	missing
 ANativeWindow_tryAllocateBuffers	nativewindow	shim	missing
 ANativeWindow_unlockAndPost	android,nativewindow	shim	missing
+ANativeWindow_writeToParcel	nativewindow	missing	missing
 AObbInfo_delete	android	missing	missing
 AObbInfo_getFlags	android	missing	missing
 AObbInfo_getPackageName	android	missing	missing
