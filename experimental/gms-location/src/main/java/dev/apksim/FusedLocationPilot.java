@@ -21,6 +21,9 @@ import android.os.RemoteException;
 import android.os.SystemClock;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Opt-in GMS Fused Location pilot for issue #1011, built into {@code work/experimental/gms-location.jar}
@@ -28,7 +31,8 @@ import java.util.List;
  * is passed.
  *
  * <p>Backed by {@link ExternalBinders} and {@link LocationSim}. Serves unmodified
- * {@code com.google.android.gms:play-services-location} clients for {@code getLastLocation()}
+ * {@code com.google.android.gms:play-services-location} clients for {@code getLastLocation()},
+ * {@code getCurrentLocation()} and {@code requestLocationUpdates()} with a listener or a callback,
  * with fine vs. coarse-only permission enforcement matching Android's {@code LocationFudger}
  * (~2 km coarsening when only {@code ACCESS_COARSE_LOCATION} is granted).
  */
@@ -49,7 +53,15 @@ public final class FusedLocationPilot {
   private static final String LOCATION_STATUS_CALLBACK_DESCRIPTOR =
       "com.google.android.gms.location.internal.ILocationStatusCallback";
 
+  private static final String LOCATION_CALLBACK_DESCRIPTOR =
+      "com.google.android.gms.location.ILocationCallback";
+  private static final String LOCATION_LISTENER_DESCRIPTOR =
+      "com.google.android.gms.location.ILocationListener";
+  private static final String PROVIDER_CALLBACK_DESCRIPTOR =
+      "com.google.android.gms.location.internal.IFusedLocationProviderCallback";
+
   private static final int TX_GMS_GET_SERVICE = 46;
+  private static final int TX_UPDATE_LOCATION_REQUEST = 59;
   private static final int TX_GET_LAST_LOCATION_LEGACY = 7;
   private static final int TX_GET_LAST_LOCATION_V2 = 80;
   private static final int TX_GET_LAST_LOCATION_V3 = 82;
@@ -82,6 +94,11 @@ public final class FusedLocationPilot {
           + "X3WfMBEmh/9iFBDAaTCK";
 
   private static volatile Location lastLocation;
+
+  /** One requestLocationUpdates(): a LocationCallback's binder or a LocationListener's, and how many fixes it still gets. */
+  private record Watcher(boolean callback, AtomicInteger left) {}
+
+  private static final Map<IBinder, Watcher> WATCHERS = new ConcurrentHashMap<>();
 
   private FusedLocationPilot() {}
 
@@ -136,12 +153,14 @@ public final class FusedLocationPilot {
         Location copy = new Location(loc);
         copy.setProvider("fused");
         lastLocation = copy;
+        WATCHERS.forEach((binder, watcher) -> tell(app, binder, watcher));
       }
     });
   }
 
   public static void reset() {
     lastLocation = null;
+    WATCHERS.clear();
     LocationSim.setObserver(null);
   }
 
@@ -220,6 +239,39 @@ public final class FusedLocationPilot {
     return coarsenLocation(l);
   }
 
+  /** Gives a watcher the current fix, if there is one and the app may know it. Its last one ends the request. */
+  private static void tell(Application app, IBinder binder, Watcher watcher) {
+    Location l = hasFinePermission(app) || hasCoarsePermission(app) ? locationForCaller(app) : null;
+    if (l == null) return;
+    int left = watcher.left.getAndDecrement();
+    if (left <= 1) WATCHERS.remove(binder, watcher);
+    if (left < 1) return;
+    Parcel p = Parcel.obtain();
+    try {
+      p.writeInterfaceToken(watcher.callback ? LOCATION_CALLBACK_DESCRIPTOR : LOCATION_LISTENER_DESCRIPTOR);
+      p.writeInt(1);
+      if (watcher.callback) {
+        // LocationResult { 1: List<Location> }, each one after its size.
+        int result = beginSafeParcel(p);
+        int list = beginField(p, 1);
+        p.writeInt(1);
+        int item = p.dataPosition();
+        p.writeInt(0);
+        l.writeToParcel(p, 0);
+        finishSafeParcel(p, item);
+        finishSafeParcel(p, list);
+        finishSafeParcel(p, result);
+      } else {
+        l.writeToParcel(p, 0);
+      }
+      binder.transact(IBinder.FIRST_CALL_TRANSACTION, p, null, IBinder.FLAG_ONEWAY);
+    } catch (RemoteException e) {
+      WATCHERS.remove(binder, watcher);
+    } finally {
+      p.recycle();
+    }
+  }
+
   private static final class LocationServiceBinder extends Binder {
     private final Application app;
 
@@ -283,10 +335,100 @@ public final class FusedLocationPilot {
           reply.writeNoException();
           return true;
         }
+        case TX_UPDATE_LOCATION_REQUEST -> {
+          updateLocationRequest(data);
+          reply.writeNoException();
+          return true;
+        }
         default -> {
           System.err.println("[apksim] gms-location pilot: unhandled tx=" + code);
           return super.onTransact(code, data, reply, flags);
         }
+      }
+    }
+
+    /**
+     * LocationRequestUpdateData { 1: 1 to add, 2 to remove; 2: LocationRequestInternal { 1: LocationRequest { 6: most
+     * updates } }; 3: listener; 4: PendingIntent; 5: callback; 6: who hears how it went }. A new watcher gets the fix there
+     * is at once, then each one LocationSim sends, whatever interval it asked for.
+     */
+    private void updateLocationRequest(Parcel data) {
+      int operation = 1;
+      int most = Integer.MAX_VALUE;
+      IBinder listener = null, callback = null, result = null;
+      boolean pendingIntent = false;
+      if (data.readInt() != 0) {
+        int end = enterSafeParcel(data);
+        while (data.dataPosition() < end) {
+          int header = data.readInt(), size = fieldSize(data, header), at = data.dataPosition();
+          switch (header & 0xFFFF) {
+            case 1 -> operation = data.readInt();
+            case 2 -> most = mostUpdates(data);
+            case 3 -> listener = data.readStrongBinder();
+            case 4 -> pendingIntent = size > 0;
+            case 5 -> callback = data.readStrongBinder();
+            case 6 -> result = data.readStrongBinder();
+            default -> {}
+          }
+          data.setDataPosition(at + size);
+        }
+      }
+      IBinder watcher = callback != null ? callback : listener;
+      if (operation != 1) {
+        if (watcher != null) WATCHERS.remove(watcher);
+        sendProviderResult(result, null);
+        return;
+      }
+      if (!hasFinePermission(app) && !hasCoarsePermission(app)) {
+        throw new SecurityException("Client must have ACCESS_COARSE_LOCATION or ACCESS_FINE_LOCATION permission");
+      }
+      if (watcher == null) {
+        String why = pendingIntent ? "location updates to a PendingIntent are not simulated" : "no listener or callback";
+        System.err.println("[apksim] gms-location pilot: " + why);
+        sendProviderResult(result, why);
+        return;
+      }
+      Watcher w = new Watcher(callback != null, new AtomicInteger(most));
+      WATCHERS.put(watcher, w);
+      sendProviderResult(result, null);
+      tell(app, watcher, w);
+    }
+
+    /** LocationRequest's field 6 (setMaxUpdates), inside a LocationRequestInternal's field 1. */
+    private static int mostUpdates(Parcel data) {
+      for (int wanted : new int[] {1, 6}) {
+        int end = enterSafeParcel(data);
+        boolean found = false;
+        while (!found && data.dataPosition() < end) {
+          int header = data.readInt(), size = fieldSize(data, header);
+          if ((header & 0xFFFF) == wanted) found = true;
+          else data.setDataPosition(data.dataPosition() + size);
+        }
+        if (!found) return Integer.MAX_VALUE;
+      }
+      return data.readInt();
+    }
+
+    /** FusedLocationProviderResult { 1: Status }: success, or {@code error}. */
+    private void sendProviderResult(IBinder cb, String error) {
+      if (cb == null) return;
+      Parcel p = Parcel.obtain();
+      try {
+        p.writeInterfaceToken(PROVIDER_CALLBACK_DESCRIPTOR);
+        p.writeInt(1);
+        int result = beginSafeParcel(p);
+        int field = beginField(p, 1);
+        int status = beginSafeParcel(p);
+        writeIntField(p, 1, error == null ? 0 : 10);
+        writeStringField(p, 2, error);
+        writeIntField(p, 1000, 1);
+        finishSafeParcel(p, status);
+        finishSafeParcel(p, field);
+        finishSafeParcel(p, result);
+        cb.transact(FIRST_CALL_TRANSACTION, p, null, FLAG_ONEWAY);
+      } catch (RemoteException ignored) {
+      } finally {
+        p.recycle();
       }
     }
 
@@ -325,6 +467,25 @@ public final class FusedLocationPilot {
     if ((hdr & 0xFFFF) != SAFE_PARCEL_MAGIC) return;
     int sz = (hdr >>> 16) == 0xFFFF ? data.readInt() : (hdr >>> 16);
     data.setDataPosition(data.dataPosition() + sz);
+  }
+
+  /** Reads a safe parcel's header: where its fields end. */
+  private static int enterSafeParcel(Parcel data) {
+    int header = data.readInt();
+    int size = fieldSize(data, header);
+    return (header & 0xFFFF) == SAFE_PARCEL_MAGIC ? data.dataPosition() + size : data.dataPosition();
+  }
+
+  private static int fieldSize(Parcel data, int header) {
+    return (header >>> 16) == 0xFFFF ? data.readInt() : (header >>> 16);
+  }
+
+  /** A field of a size known only at the end: {@link #finishSafeParcel} writes it. */
+  private static int beginField(Parcel p, int fieldId) {
+    p.writeInt(0xFFFF0000 | (fieldId & 0xFFFF));
+    int pos = p.dataPosition();
+    p.writeInt(0);
+    return pos;
   }
 
   private static int beginSafeParcel(Parcel p) {

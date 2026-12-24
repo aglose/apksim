@@ -39,11 +39,14 @@ installed reflectively from `ShadowSimInstrumentation.callApplicationOnCreate` b
 `InstallState.beforeApplicationOnCreate` so startup providers and `Application.onCreate` see GMS
 in both live launches and `--instrument` runs.
 
-- **Scope & limits:** implements `FusedLocationProviderClient.getLastLocation()` backed by
-  `LocationSim` (no `requestLocationUpdates` or geofences). With only `ACCESS_COARSE_LOCATION`,
+- **Scope & limits:** implements `FusedLocationProviderClient.getLastLocation()`, `getCurrentLocation()` and
+  `requestLocationUpdates()` with a `LocationCallback` or a `LocationListener`, backed by `LocationSim`. A request gets the
+  fix there is at once and then each one `LocationSim` sends, a second apart or as `location` sets it (`setMaxUpdates` counts
+  them), whatever interval, smallest distance or batching it asked for. No updates to a `PendingIntent` (the task
+  fails and a log line says so), `LocationAvailability`, settings check or geofences. With only `ACCESS_COARSE_LOCATION`,
   coordinates are coarsened to a ~2000 m grid (accuracy `>= 2000 m`, latitude clamped to
   `[-90, 90]`, longitude wrapped to `[-180, 180]`, fine-only fields stripped).
 - **Verification:** `scripts/fused-location-pilot-check.sh` is a manual source-checkout check
   (not wired into `ci-smoke.sh`, since the Docker image does not stage `work/experimental/`). It
   verifies out-of-JAR packaging, disabled zero-classload baseline, fine/coarse-only/date-line/
-  revoked/cleared/fresh-launch cases, and an `--instrument` journey (`FusedLocationInstrumentTest`).
+  revoked/cleared/fresh-launch cases, location updates, and an `--instrument` journey (`FusedLocationInstrumentTest`).

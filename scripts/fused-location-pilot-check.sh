@@ -12,7 +12,9 @@
 #   5. Revoke ACCESS_COARSE_LOCATION too: FUSED#6 ERR SecurityException.
 #   6. Re-grant permissions + `location none`: FUSED#7 OK null avail=0.
 #   7. Fresh enabled launch: FUSED#1 OK null avail=0 (no leaked fix across launches).
-#   8. Instrumentation journey (`--instrument --experimental-gms-location --location ...`):
+#   8. Location updates: a callback and a listener get the fix there is and each new one until they are removed, a request
+#      for two updates gets two, and none come without the permission.
+#   9. Instrumentation journey (`--instrument --experimental-gms-location --location ...`):
 #      FusedLocationInstrumentTest passes under apksim --instrument.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -171,13 +173,34 @@ echo "$OUT"
 grep -q 'FUSED#1 OK null avail=0' <<<"$OUT"
 stop_cur
 
-echo "=== 8. Instrumentation journey (--instrument --experimental-gms-location) ==="
+echo "=== 8. Location updates ==="
+CUR_PORT=17673
+"$ROOT/apksim" --headless --control "$CUR_PORT" --experimental-gms-location --permissions grant "$APK" >"$TMP/updates.log" 2>&1 &
+CUR_PID=$!
+wait_port "$CUR_PORT"
+updates() {  # updates LAST-LISTENER'S-COUNT LAT,LNG COMMAND...  (the other two get one a second, so their count is not fixed)
+  local want="UPDATES callback=[1-9][0-9]* listener=[1-9][0-9]* two=$1 at $2" out
+  shift 2
+  out="$(python3 "$ROOT/scripts/drive.py" "$CUR_PORT" "$@" 'wait 500' 'nodes')"
+  grep -q -- "$want" <<<"$out" || { echo "FAIL: no \"$want\" after $*: $out" >&2; exit 1; }
+  echo "OK: $want"
+}
+updates '[12]' '37.7749,-122.4194' 'wait 800' 'location 37.7749 -122.4194' 'tap-text FOLLOW'
+updates 2 '48.8584,2.2945' 'location 48.8584 2.2945'
+updates 2 '40.6892,-74.0445' 'location 40.6892 -74.0445'
+updates 2 '40.6892,-74.0445' 'permission revoke ACCESS_FINE_LOCATION' 'permission revoke ACCESS_COARSE_LOCATION' \
+  'location 51.5007 -0.1246' 'wait 1200'
+updates 2 '48.8584,2.2945' 'permission grant ACCESS_FINE_LOCATION' 'location 48.8584 2.2945'
+updates 2 '48.8584,2.2945' 'tap-text STOP' 'wait 300' 'location 37.7749 -122.4194' 'wait 1200'
+stop_cur
+
+echo "=== 9. Instrumentation journey (--instrument --experimental-gms-location) ==="
 "$ROOT/apksim" --instrument "$TEST_APK" \
   --experimental-gms-location \
   --location 37.7749,-122.4194 \
   --permissions grant \
   "$APK" >"$TMP/instrument.log" 2>&1
 cat "$TMP/instrument.log"
-grep -q 'OK (1 test)' "$TMP/instrument.log"
+grep -q 'OK (5 tests)' "$TMP/instrument.log"
 
 echo "fused-location-pilot-check: ALL PASSED"
