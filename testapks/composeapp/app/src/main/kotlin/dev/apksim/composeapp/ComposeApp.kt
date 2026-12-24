@@ -62,6 +62,9 @@ open class ComposeApp : Application() {
   @SuppressLint("HardwareIds", "MissingPermission")
   override fun onCreate() {
     super.onCreate()
+    // With `--jvm -Ddev.apksim.testapp.toast_on_create=TEXT` (ToastListenerTest; apksim only) onCreate shows a toast: one a
+    // listener of an earlier test's UiAutomation must not hear.
+    System.getProperty("dev.apksim.testapp.toast_on_create")?.let { android.widget.Toast.makeText(this, it, android.widget.Toast.LENGTH_SHORT).show() }
     networkAtStart = GreetingClient.connectivity(getSystemService(ConnectivityManager::class.java))
     androidIdAtCreate = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)
     // Another app of the device is installed before this one's first line, as on a device (apksim's --peer).

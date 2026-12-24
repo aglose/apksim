@@ -666,6 +666,15 @@ echo "Alarms: $soon -> $settled -> $later"
   || { echo "alarms set for a time of day did not fire once, in order, when the clock reached them" >&2; exit 1; }
 drive back 'wait 1000' >/dev/null
 
+# A shown toast is announced to accessibility listeners as a device's is (ShadowSimToast, which Maestro's assertVisible on a
+# toast's text relies on): with the screen reader on, its log has the toast and its text.
+drive 'screenreader on' 'screenreader log clear' 'open apksim://dialogs?toast=1' 'wait 1500' >/dev/null
+toast_log="$(drive 'screenreader log')"
+drive 'screenreader off' back 'wait 500' >/dev/null
+echo "Toast: $toast_log"
+grep -qF 'toast "Opening dialogs"' <<<"$toast_log" \
+  || { echo "a shown toast did not reach the screen reader's log" >&2; exit 1; }
+
 # Sensors (Sensors.java, the test app's apksim://sensors): the device lists an emulator's sensors, each registered
 # listener gets a first event at once (an app awaiting one must not hang), at rest the accelerometer reads gravity on the
 # axis the rotation gives, and `sensor ...` changes what the listeners hear: light and proximity (on-change), the pose.

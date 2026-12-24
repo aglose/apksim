@@ -99,11 +99,16 @@ public final class Uia {
   private static volatile UiAutomation automation;
   private static volatile List<AccessibilityEvent> collector;
 
-  /** At each test's setup: Robolectric's reset has turned accessibility off again. */
-  static void startTest() {
+  /** The last test's connection and its UiAutomation, which no event may reach any more (before the next test's application starts). */
+  static void forget() {
     connected = false;
     automation = null;
     collector = null;
+  }
+
+  /** At each test's setup: Robolectric's reset has turned accessibility off again. */
+  static void startTest() {
+    forget();
     if (UiaAdaptive.ON) UiaAdaptive.invalidate();
     UiaWorkers.reset();
   }
@@ -145,7 +150,20 @@ public final class Uia {
         c.add(e);
       }
     }
-    UiAutomation a = automation;
+    notifyListener(automation, e);
+  }
+
+  /**
+   * An event the app announces with no view of its own (a toast), for the listener of the newest UiAutomation of the
+   * test even with the engine off, which takes no other events: the system sends a toast's to every UiAutomation.
+   */
+  static void announce(AccessibilityEvent event) {
+    AccessibilityEvent e = new AccessibilityEvent(event);
+    if (e.getEventTime() == 0) e.setEventTime(SystemClock.uptimeMillis());
+    notifyListener(connected ? automation : ShadowSimUiAutomation.latestReal(), e);
+  }
+
+  private static void notifyListener(UiAutomation a, AccessibilityEvent e) {
     if (a == null) return;
     try {
       if (listenerField == null) {

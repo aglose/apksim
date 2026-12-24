@@ -434,6 +434,16 @@ asked of the new process; any other call (a tap, text, a swipe) fails with the d
 The restart count starts again at `am force-stop` and `pm clear`, and a loop (a fourth restart within 60 s) is said on stdout. `scripts/maestro-link-check.py` (quick check, against a stand-in worker); the real thing by hand with
 `scripts/maestro-link.yaml`, run with 2.2.0 and 2.13.0 on a Mac. Not done:
 `am start -S` does not stop the app; a plain `--adb` device still ends with its app.
+**A toast.** `ShadowSimToast` announces a shown toast as the system does, a `TYPE_NOTIFICATION_STATE_CHANGED` event of class
+`android.widget.Toast` with its text: to the screen reader's log and to the listener of the test's newest `UiAutomation`
+(`Uia.announce`), which is how Maestro's driver finds a toast for `assertVisible` (`scripts/maestro-toast.yaml`). That UiAutomation is forgotten at each
+test's setup (`SimRunner`, with or without `--uia engine`, and with the engine's connection, before the Application is made: its own
+toast does not reach the last test's listener) and when a live instrumentation ends or fails to start, if that UiAutomation is its own
+(`ShadowSimUiAutomation.forgetOwnedBy`; another package's newer one stays), so a listener an earlier test set hears
+nothing of a later test's toasts (`ToastListenerTest`, two ordered tests, the second's Application showing one; CI runs it in the whole suite and with the
+engine), and one of a stopped or failed server hears none (`adb-check.py`, `toast_listeners`). With the UiAutomator engine off
+(`--uia engine` is off by default) `executeAndWaitForEvent` still does not see it, and every toast is announced as `show()`
+is called, where a device shows them one after another.
 **One launcher activity after `launchApp`.** The driver calls `startActivity` with `getLaunchIntentForPackage` and the
 arguments as extras. The process used to start the launcher activity itself, so this made a second one, and Back showed
 the same screen again. Now the process `launchApp` starts has no activity (`--no-activity`), and the driver's is the

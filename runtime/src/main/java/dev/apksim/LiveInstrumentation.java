@@ -43,6 +43,7 @@ final class LiveInstrumentation {
   private final CompletableFuture<String> done = new CompletableFuture<>();  // the last lines `am instrument` prints
   private volatile boolean killed;
   private PackageContext context;
+  private volatile java.lang.ref.WeakReference<Instrumentation> instance;  // not strong: BY_INSTANCE keys it
 
   private LiveInstrumentation(Packages.Installed pkg, ComponentName component, boolean raw, OutputStream out) {
     this.pkg = pkg;
@@ -158,6 +159,7 @@ final class LiveInstrumentation {
     } catch (Throwable t) {
       if (maestro) MaestroDriver.stop(false);
       keepCrashHandling();
+      live.forgetUiAutomation();  // a listener its onCreate set before it threw
       BY_PACKAGE.remove(pkg.pkg(), live);
       BY_INSTANCE.values().remove(live);
       if (live.context != null) {
@@ -209,6 +211,7 @@ final class LiveInstrumentation {
     keepCrashHandling();
     Instrumentation instr = (Instrumentation) loader.loadClass(component.getClassName()).getDeclaredConstructor().newInstance();
     BY_INSTANCE.put(instr, this);
+    instance = new java.lang.ref.WeakReference<>(instr);
     System.err.println("[apksim] am instrument: starting " + component.flattenToShortString());
     AdbShell.onMain(() -> {
       if (loader.killed) return null;
@@ -272,11 +275,18 @@ final class LiveInstrumentation {
     if (AdbServer.TRACE) new Throwable("finish(" + code + ", " + results + ") called from").printStackTrace();
   }
 
+  /** Its UiAutomation, whose listener a toast must not reach any more (not another package's, if that is the newest). */
+  private void forgetUiAutomation() {
+    java.lang.ref.WeakReference<Instrumentation> r = instance;
+    ShadowSimUiAutomation.forgetOwnedBy(r == null ? null : r.get());
+  }
+
   /** Lets the package go, then `am instrument` prints LAST; false if it has ended already. */
   private synchronized boolean end(String last) {
     if (done.isDone()) return false;
     if (pkg.pkg().equals(Packages.MAESTRO_TEST)) MaestroDriver.stop(false);
     ShadowSimUiAutomation.releaseHeld(false);  // a touch it left half lifted
+    forgetUiAutomation();
     BY_PACKAGE.remove(pkg.pkg(), this);
     if (context != null) {
       PackageContext c = context;

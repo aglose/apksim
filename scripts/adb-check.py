@@ -245,6 +245,26 @@ def stopped_in_accept(serial):
             fail(f"am force-stop of a server that waits in accept ended the app ({how})")
 
 
+def toast_listeners(serial):
+    """A listener on a server's UiAutomation hears the app's toasts while the server runs, and not once it was stopped
+    (`am force-stop`) or if its onCreate failed after it set the listener."""
+    def toasts():
+        adb(serial, "shell", "logcat", "-c")
+        adb(serial, "shell", "am start -W -a android.intent.action.VIEW -d 'apksim://dialogs?toast=1'")
+        time.sleep(1.5)
+        return adb(serial, "shell", "logcat", "-d", "-s", SOCKET + ":I").count("heard: [Opening dialogs]")
+    start_server(serial, "listen")
+    if toasts() != 1:
+        fail("a server's UiAutomation listener did not hear the app's toast once")
+    adb(serial, "shell", "am", "force-stop", PKG)
+    if toasts():
+        fail("a toast reached the listener of a server that am force-stop ended")
+    adb(serial, "shell", "am instrument -w -e how listen-throw " + PKG + "/.UiServer", check=False)
+    if toasts():
+        fail("a toast reached the listener of a server whose onCreate failed")
+    adb(serial, "shell", "am", "force-stop", PKG)
+
+
 def stopped_in_status(serial):
     """One that is stopped while it waits for the client to take a status still ends as crashed."""
     proc = subprocess.Popen([ADB, "-s", serial, "shell", f"am instrument -w -e how status {PKG}/.UiServer"],
@@ -1643,6 +1663,7 @@ def main():
     stopped_in_accept(serial)
     stopped_in_poll(serial)
     stopped_in_status(serial)
+    toast_listeners(serial)
     start_server(serial)
 
     info = adb(serial, "shell", "am", "broadcast", "-a", f"{PKG}.GET_INFO")

@@ -74,7 +74,8 @@ import java.util.concurrent.Executors;
  *   <li>{@code crash-handler}: the process's default uncaught-exception handler;</li>
  *   <li>{@code finish}: {@code ok}, and the instrumentation finishes.</li>
  * </ul>
- * With {@code -e how HOW} it is one of the servers that do not end by themselves when it is stopped: {@code slow-start}
+ * With {@code -e how listen} (or {@code listen-throw}, which then throws in onCreate) it logs the toasts that its UiAutomation's
+ * listener hears. With {@code -e how HOW} it is one of the servers that do not end by themselves when it is stopped: {@code slow-start}
  * (status 100, then two seconds in onCreate, at whose end it sets a crash handler of its own), {@code accept} ({@link #acceptOnly}), {@code pool} (the same in a pool of one
  * thread, with a second task queued), {@code poll} ({@link #pollOnly}), {@code handler} ({@link #ownHandler}) or {@code status} (reports more than a client that does
  * not read lets through).
@@ -98,6 +99,12 @@ public class UiServer extends MonitoringInstrumentation {
     appHandler = Thread.getDefaultUncaughtExceptionHandler();
     super.onCreate(arguments);
     how = arguments.getString("how", "");
+    if (how.equals("listen") || how.equals("listen-throw")) {
+      // A listener on its UiAutomation that logs what it hears (toasts): none may reach it once this server has ended,
+      // or never started (listen-throw: onCreate fails after it set the listener).
+      getUiAutomation().setOnAccessibilityEventListener(e -> Log.i(SOCKET, "heard: " + e.getText()));
+      if (how.equals("listen-throw")) throw new IllegalStateException("onCreate failed after it set a listener");
+    }
     if (how.equals("slow-start")) {
       sendStatus(100, new Bundle());
       long end = System.nanoTime() + 2_000_000_000L;
