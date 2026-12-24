@@ -1,12 +1,15 @@
 package dev.apksim;
 
 import android.app.Activity;
+import android.app.ActivityThread;
 import android.app.Application;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.pm.ActivityInfo;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
@@ -28,16 +31,22 @@ import android.view.SurfaceView;
 import android.view.WindowManager;
 import com.android.internal.view.BaseSurfaceHolder;
 import com.google.android.wearable.compat.WearableActivityController;
+import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Consumer;
 import org.robolectric.Shadows;
+import org.robolectric.shadows.ShadowPackageManager;
 import org.robolectric.util.ReflectionHelpers;
 
 /**
@@ -51,7 +60,11 @@ import org.robolectric.util.ReflectionHelpers;
 final class WearWatchFaces {
   private static final String ACTION = WallpaperService.SERVICE_INTERFACE;
   private static final String CATEGORY = "com.google.android.wearable.watchface.category.WATCH_FACE";
-  private static final String FACE = "dev.apksim.watchFace";
+  /** Google's runtime for the Watch Face Format has services of this category, which take the package of the face to draw. */
+  private static final String RUNTIME_CATEGORY = "com.google.android.wearable.watchface.category.RUNTIME_WATCH_FACE_SERVICE";
+  private static final String FORMAT_VERSION = "com.google.wear.watchface.format.version";
+  /** The service to bind, and for a face in the Watch Face Format its APK. */
+  private static final String FACE = "dev.apksim.watchFace", FORMAT = "dev.apksim.watchFaceFormat";
   private static final int TAP_DOWN = 0, TAP_CANCEL = 1, TAP_UP = 2;  // IInteractiveWatchFace's
 
   /** How long a face has to report itself to its control service's client: as long as a complication has to answer. */
@@ -61,7 +74,7 @@ final class WearWatchFaces {
   /** The watch face shown, or null. */
   private static FaceActivity current;
   /** What the user chose for each face, which a watch remembers too: until `remove`. */
-  private static final Map<ComponentName, Chosen> CHOSEN = new HashMap<>();
+  private static final Map<String, Chosen> CHOSEN = new HashMap<>();
 
   /** Settings with their options, and slots with their sources: a null source is a slot that was emptied. */
   private record Chosen(Map<String, String> style, Map<String, Source> slots) {}
@@ -86,8 +99,23 @@ final class WearWatchFaces {
       case "show" -> {
         if (a.length != 3) return usage();
         ComponentName face;
+        String format = null, name;
         try {
-          face = find(app, a[2]);
+          if (a[2].endsWith(".apk")) {
+            face = runtime(app);
+            Path installed = copy(Storage.absolute(a[2]));
+            format = installed.toString();
+            try {
+              name = install(app, installed);
+            } catch (IllegalArgumentException e) {
+              installed.toFile().delete();
+              throw e;
+            }
+            dropOlder(installed);
+          } else {
+            face = find(app, a[2]);
+            name = face.flattenToShortString();
+          }
         } catch (IllegalArgumentException e) {
           return Answers.failed("error: " + e.getMessage());
         }
@@ -95,8 +123,8 @@ final class WearWatchFaces {
           return Answers.failed("error: no tile host at " + WearTiles.hostApk()
               + ": watch faces need a source checkout of apksim, where scripts/build-tile-host.sh builds it");
         }
-        start.accept(intent(app, face));
-        return "ok " + face.flattenToShortString();
+        start.accept(intent(app, face).putExtra(FORMAT, format));
+        return "ok " + name;
       }
       case "status" -> {
         return current == null ? "no watch face" : current.status();
@@ -107,7 +135,7 @@ final class WearWatchFaces {
           case "set" -> a.length < 3 || a.length > 5 ? usage() : current.choose(a[2], a.length > 3 ? a[3] : null, a.length > 4 ? a[4] : null);
           case "style" -> a.length > 3 ? usage() : current.style(a.length > 2 ? a[2] : null);
           default -> {
-            CHOSEN.remove(current.face);
+            CHOSEN.remove(current.name);
             FaceActivity gone = current;
             current = null;  // now, not as it is destroyed: a command until then has no choices to change
             gone.finish();
@@ -122,13 +150,17 @@ final class WearWatchFaces {
   }
 
   private static String usage() {
-    return Answers.failed("usage: watchface [status | list | show COMPONENT | set SLOT [SOURCE [TYPE]] | style [SETTING=OPTION] | remove]");
+    return Answers.failed("usage: watchface [status | list | show COMPONENT|FACE.apk | set SLOT [SOURCE [TYPE]] | style [SETTING=OPTION] | remove]");
   }
 
   private static List<ServiceInfo> faces(Application app) {
+    return services(app, CATEGORY);
+  }
+
+  private static List<ServiceInfo> services(Application app, String category) {
     List<ServiceInfo> out = new ArrayList<>();
     for (ResolveInfo r : app.getPackageManager().queryIntentServices(
-        new Intent(ACTION).addCategory(CATEGORY).setPackage(app.getPackageName()), PackageManager.GET_META_DATA)) {
+        new Intent(ACTION).addCategory(category).setPackage(app.getPackageName()), PackageManager.GET_META_DATA)) {
       out.add(r.serviceInfo);
     }
     return out;
@@ -155,6 +187,85 @@ final class WearWatchFaces {
         : "no watch face " + asked + (all.isEmpty() ? " (the app has none)" : "; the app has " + String.join(", ", all)));
   }
 
+  /** The service that draws a face in the Watch Face Format: the app itself has it, which is then Google's runtime. */
+  private static ComponentName runtime(Application app) {
+    List<ServiceInfo> all = services(app, RUNTIME_CATEGORY);
+    if (all.isEmpty()) {
+      throw new IllegalArgumentException("a face in the Watch Face Format is drawn by the watch's own runtime for it, and the app is not that:"
+          + " launch DeclarativeWatchFaceRuntimePrebuilt.apk of a Wear OS system image, and show the face there");
+    }
+    return name(all.get(0));
+  }
+
+  /** The face's APK as a device installs it, by a copy: one that was built again since has another name, and so its own resources. */
+  private static Path copy(Path apk) {
+    try {
+      Path dir = Files.createDirectories(SlotDevice.currentDir().resolve("watch-faces"));
+      String name = Integer.toHexString(apk.toString().hashCode());
+      Path to = dir.resolve(name + "-" + Files.size(apk) + "-" + Files.getLastModifiedTime(apk).toMillis() + ".apk");
+      if (!Files.exists(to)) {
+        Path part = dir.resolve(name + ".part");
+        Files.copy(apk, part, StandardCopyOption.REPLACE_EXISTING);
+        Files.move(part, to, StandardCopyOption.ATOMIC_MOVE);
+      }
+      return to;
+    } catch (NoSuchFileException e) {
+      throw new IllegalArgumentException("no file " + apk);
+    } catch (IOException e) {
+      throw new IllegalArgumentException(apk + ": " + e);
+    }
+  }
+
+  /** Deletes the copies of earlier builds of INSTALLED, which {@link #copy} made. */
+  private static void dropOlder(Path installed) {
+    String name = installed.getFileName().toString();
+    try (var all = Files.newDirectoryStream(installed.getParent(), name.substring(0, name.indexOf('-')) + "-*")) {
+      for (Path p : all) if (!p.equals(installed)) Files.delete(p);
+    } catch (IOException e) {
+      System.err.println("[apksim] an older copy of a watch face stays: " + e);
+    }
+  }
+
+  /** Makes the package manager know the face's APK, which has resources and no code: its package. */
+  private static String install(Application app, Path apk) {
+    PackageInfo info = null;
+    try {
+      info = app.getPackageManager().getPackageArchiveInfo(apk.toString(), PackageManager.GET_META_DATA);
+    } catch (RuntimeException e) {
+      System.err.println("[apksim] " + apk + ": " + e);
+    }
+    if (info == null) throw new IllegalArgumentException("not an APK that can be read: " + apk);
+    if (info.packageName.equals(app.getPackageName())) throw new IllegalArgumentException("that is the app itself, not a watch face for it to draw");
+    info.applicationInfo.sourceDir = info.applicationInfo.publicSourceDir = apk.toString();
+    info.applicationInfo.flags |= ApplicationInfo.FLAG_INSTALLED;
+    ShadowPackageManager packages = Shadows.shadowOf(app.getPackageManager());
+    PackageInfo before = null;
+    try {
+      before = app.getPackageManager().getPackageInfo(info.packageName, 0);
+      if (apk.toString().equals(before.applicationInfo.sourceDir)) return info.packageName;
+      before = packages.getInternalMutablePackageInfo(info.packageName);
+    } catch (PackageManager.NameNotFoundException e) {
+      // It is new.
+    }
+    packages.installPackage(info);
+    try {
+      app.getPackageManager().getProperty(FORMAT_VERSION, info.packageName);
+    } catch (PackageManager.NameNotFoundException e) {
+      if (before == null) packages.removePackage(info.packageName);
+      else packages.installPackage(before);
+      throw new IllegalArgumentException(info.packageName + " is not in the Watch Face Format: no <property> " + FORMAT_VERSION);
+    }
+    // createPackageContext has what it made of the APK that was there before, for as long as something uses it.
+    ActivityThread thread = ActivityThread.currentActivityThread();
+    for (String made : new String[] {"mPackages", "mResourcePackages"}) {
+      Map<String, ?> loaded = ReflectionHelpers.getField(thread, made);
+      synchronized (ReflectionHelpers.<Object>getField(thread, "mResourcesManager")) {
+        loaded.remove(info.packageName);
+      }
+    }
+    return info.packageName;
+  }
+
   private static Intent intent(Application app, ComponentName face) {
     ActivityInfo info = new ActivityInfo();
     info.applicationInfo = app.getApplicationInfo();
@@ -173,6 +284,10 @@ final class WearWatchFaces {
     private final IBinder token = new Binder();
     private WearableActivityController controller;
     private ComponentName face;
+    /** The APK and the package of a face in the Watch Face Format, or null. */
+    private String apk, format;
+    /** The face's name in the answers. */
+    private String name;
     private SurfaceView view;
     private Object client;
     private ServiceConnection connection;
@@ -219,7 +334,18 @@ final class WearWatchFaces {
       });
       controller.onCreate();
       controller.setAmbientEnabled();
+      // Made again, it has the intent it was first made with, and may have shown another face since.
+      if (state != null) {
+        setIntent(new Intent(getIntent()).putExtra(FACE, state.getParcelable(FACE, ComponentName.class)).putExtra(FORMAT, state.getString(FORMAT)));
+      }
       show();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+      super.onSaveInstanceState(state);
+      state.putParcelable(FACE, face);
+      state.putString(FORMAT, apk);
     }
 
     @Override
@@ -227,7 +353,8 @@ final class WearWatchFaces {
       super.onNewIntent(intent);
       setIntent(intent);
       // Shown again, it comes back as it was, with what the user chose.
-      if (error == null && face.equals(intent.getParcelableExtra(FACE, ComponentName.class))) return;
+      if (error == null && face.equals(intent.getParcelableExtra(FACE, ComponentName.class))
+          && Objects.equals(apk, intent.getStringExtra(FORMAT))) return;
       close();
       show();
     }
@@ -265,10 +392,21 @@ final class WearWatchFaces {
     private void show() {
       current = this;
       face = getIntent().getParcelableExtra(FACE, ComponentName.class);
+      apk = getIntent().getStringExtra(FORMAT);
+      format = null;
+      name = apk != null ? apk : face.flattenToShortString();
       view = new SurfaceView(this);
       view.getHolder().setFormat(PixelFormat.RGBA_8888);
       view.getHolder().addCallback(this);
       setContentView(view);
+      if (apk != null) {
+        try {
+          name = format = install(getApplication(), Path.of(apk));
+        } catch (IllegalArgumentException e) {
+          fail(e.getMessage());
+          return;
+        }
+      }
       // Taken down again by the next `show` while its messages are on their way.
       SurfaceView of = view;
       Runnable changed = () -> {
@@ -294,14 +432,14 @@ final class WearWatchFaces {
       burnIn = flags.contains("burnin");
       lowBit = flags.contains("lowbit");
       // The engine is made after the client has asked for it, which is how androidx makes the two one face.
-      Object bound = client("bind", face.getPackageName(), "apksim-" + nextInstance++, WearableActivityController.ambient(),
+      Object bound = client("bind", face.getPackageName(), format, "wfId-apksim-" + nextInstance++, WearableActivityController.ambient(),
           burnIn, lowBit, attach);
       if (Boolean.FALSE.equals(bound)) alone();
     }
 
     /** The app has no control service, or has one that does not know this face: it is a wallpaper and no more. */
     private void alone() {
-      System.err.println("[apksim] watch face " + face.flattenToShortString()
+      System.err.println("[apksim] watch face " + name
           + ": no WatchFaceControlService (androidx.wear.watchface) answers for it, so it only draws");
       client("close");
       client = null;
@@ -450,7 +588,7 @@ final class WearWatchFaces {
       ready = true;
       if (slotsFilled) return;
       slotsFilled = true;
-      Chosen chosen = CHOSEN.computeIfAbsent(face, f -> new Chosen(new LinkedHashMap<>(), new HashMap<>()));
+      Chosen chosen = CHOSEN.computeIfAbsent(name, f -> new Chosen(new LinkedHashMap<>(), new HashMap<>()));
       chosen.style().forEach((setting, option) -> client("choose", setting, option));
       for (int id : (int[]) client("slots")) {
         String slot = "" + id;
@@ -473,7 +611,7 @@ final class WearWatchFaces {
     /** What the user has `watchface set` do. */
     String choose(String slot, String source, String type) {
       String answer = set(slot, source, type);
-      if (answer.equals("ok")) CHOSEN.get(face).slots().put(slot, source == null ? null : new Source(source, type));
+      if (answer.equals("ok")) CHOSEN.get(name).slots().put(slot, source == null ? null : new Source(source, type));
       return answer;
     }
 
@@ -523,12 +661,12 @@ final class WearWatchFaces {
       if (equals < 1) return usage();
       String setting = choice.substring(0, equals), option = choice.substring(equals + 1);
       Object wrong = client("choose", setting, option);
-      if (wrong == null) CHOSEN.get(face).style().put(setting, option);
+      if (wrong == null) CHOSEN.get(name).style().put(setting, option);
       return wrong == null ? "ok" : Answers.failed("error: " + wrong);
     }
 
     String status() {
-      StringBuilder b = new StringBuilder(face.flattenToShortString()).append(' ');
+      StringBuilder b = new StringBuilder(name).append(' ');
       if (error != null) return b.append("error: ").append(error).toString();
       if (!ready) return b.append("loading").toString();
       b.append("shown");
@@ -545,7 +683,7 @@ final class WearWatchFaces {
 
     private void fail(String why) {
       error = why.replaceAll("\\R", " ");
-      System.err.println("[apksim] watch face " + face.flattenToShortString() + ": " + error);
+      System.err.println("[apksim] watch face " + name + ": " + error);
     }
 
     private void close() {

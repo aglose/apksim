@@ -49,6 +49,7 @@ shown() {
 rm -f "$out/control.log"
 expect 'the tiles in the manifest' 'dev.apksim.wearapp/.CounterTile "Counter"' 'tile list'
 expect 'before any tile' 'no tile' tile
+expect 'an app that draws no Watch Face Format' 'error: a face in the Watch Face Format is drawn by' 'watchface show face.apk'
 expect 'a tile the app lacks' 'error: no tile NoSuchTile' 'tile show NoSuchTile'
 # A tile host that does not work: the app's run goes on, and says why.
 expect 'a broken tile host' '-> ok' 'tile show CounterTile'

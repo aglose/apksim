@@ -15,3 +15,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "wearapp"
 include(":watchface")
+include(":formatface")
