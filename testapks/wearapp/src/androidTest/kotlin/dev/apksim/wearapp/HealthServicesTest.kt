@@ -3,6 +3,7 @@ package dev.apksim.wearapp
 import android.os.ParcelFileDescriptor
 import androidx.health.services.client.ExerciseUpdateCallback
 import androidx.health.services.client.HealthServices
+import androidx.health.services.client.HealthServicesException
 import androidx.health.services.client.MeasureCallback
 import androidx.health.services.client.PassiveListenerCallback
 import androidx.health.services.client.data.Availability
@@ -221,6 +222,25 @@ class HealthServicesTest {
     assertTrue("$types", types == listOf("BIKING", "BIKING_STATIONARY", "CALISTHENICS", "ELLIPTICAL", "GOLF",
       "HIGH_INTENSITY_INTERVAL_TRAINING", "HIKING", "PILATES", "ROWING", "ROWING_MACHINE", "RUNNING", "RUNNING_TREADMILL", "SKIING",
       "SNOWBOARDING", "STAIR_CLIMBING", "STRENGTH_TRAINING", "STRETCHING", "SWIMMING_OPEN_WATER", "SWIMMING_POOL", "WALKING", "WORKOUT", "YOGA"))
+  }
+
+  /** A watch without a heart rate sensor or fall detection: neither is a capability, and asking for the first fails. */
+  @Test
+  fun aWatchThatLacks() {
+    apksim("whs lacks heart-rate falls auto-pause")
+    val measure = client.measureClient.getCapabilitiesAsync()
+    val passive = client.passiveMonitoringClient.getCapabilitiesAsync()
+    val exercise = client.exerciseClient.getCapabilitiesAsync()
+    waitFor("capabilities") { measure.isDone && passive.isDone && exercise.isDone }
+    assertTrue(measure.get().supportedDataTypesMeasure.isEmpty())
+    assertTrue(DataType.HEART_RATE_BPM !in passive.get().supportedDataTypesPassiveMonitoring)
+    assertTrue(passive.get().supportedHealthEventTypes.isEmpty())
+    val running = exercise.get().getExerciseTypeCapabilities(ExerciseType.RUNNING)
+    assertTrue(DataType.HEART_RATE_BPM !in running.supportedDataTypes && !running.supportsAutoPauseAndResume)
+    val started = client.exerciseClient.startExerciseAsync(ExerciseConfig(ExerciseType.RUNNING, setOf(DataType.HEART_RATE_BPM),
+      isAutoPauseAndResumeEnabled = false, isGpsEnabled = false))
+    waitFor("the refusal") { started.isDone }
+    assertTrue(runCatching { started.get() }.exceptionOrNull()?.cause is HealthServicesException)
   }
 
   /** What another app does is the wearer's exercise too, and one app's exercise ends the other's. */

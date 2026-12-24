@@ -16,8 +16,10 @@ import dev.apksim.SimClock;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.Supplier;
 import org.robolectric.RuntimeEnvironment;
 
@@ -49,6 +51,7 @@ public final class HealthServices {
   /** `whs heart-rate` and `whs gps`: an availability the sensor itself does not give, 0 while it is the sensor's. */
   private static volatile int heartRateSet, gpsSet;
 
+  private static volatile Set<String> lacking = Set.of();  // `whs lacks`: words of LACKS
   private static volatile boolean asleep;  // `whs asleep`
   private static volatile Activity activity = new Activity(Activity.PASSIVE, null, 0);
 
@@ -243,6 +246,7 @@ public final class HealthServices {
    * whs speed M/S | cadence STEPS/MIN | elevation METRES | vo2max N, or off for each: what an exercise reads now; the
    * speed is a fix's own while a location moves.
    * whs auto-pause | auto-resume | end REASON | other-app NAME|off: the exercise, by the watch or by another app.
+   * whs lacks WORD... | nothing: a watch without a sensor, a feature or an exercise, from the app's next call on.
    * whs asleep | awake: the wearer. whs fall: they fell, just now.
    */
   public static String command(String[] a) {
@@ -255,8 +259,9 @@ public final class HealthServices {
           " | today steps=%d distance=%.1fm calories=%.1fkcal floors=%.1f", Math.round(today.total(HealthData.STEPS)),
           today.total(HealthData.DISTANCE), today.total(HealthData.CALORIES), today.total(HealthData.FLOORS))
           + describe("heart-rate", HEART_RATE_WORDS, heartRateSet) + describe("gps", GPS_WORDS, gpsSet)
-          + (asleep ? " | asleep" : "");
+          + (asleep ? " | asleep" : "") + (lacking.isEmpty() ? "" : " | lacks " + String.join(" ", lacking));
     }
+    if (a[1].equals("lacks")) return lacks(Arrays.copyOfRange(a, 2, a.length));
     if (EXERCISE_COMMANDS.contains(a[1])) {
       String reply = exercise().control(a);
       activityChanged();
@@ -316,7 +321,7 @@ public final class HealthServices {
   private static final String USAGE = "error: usage: whs [distance METRES | calories KCAL | floors N"
       + " | heart-rate off-body|unavailable|auto | gps unavailable|no-gnss|acquiring|tethered|auto | asleep | awake | fall"
       + " | auto-pause | auto-resume | end REASON | other-app NAME|off"
-      + " | speed M/S|off | cadence STEPS/MIN|off | elevation METRES|off | vo2max N|off]";
+      + " | speed M/S|off | cadence STEPS/MIN|off | elevation METRES|off | vo2max N|off | lacks WORD...|nothing]";
 
   private static final Map<String, Integer> HEART_RATE_WORDS = Map.of("auto", 0, "unavailable", HealthData.UNAVAILABLE,
       "off-body", HealthData.OFF_BODY);
@@ -343,6 +348,46 @@ public final class HealthServices {
     return "";
   }
 
+  /** `whs lacks`'s words, and the data types (without "Daily ") each takes away; exercises go by their own names. */
+  private static final Map<String, Set<HealthData.Type>> LACKS = Map.ofEntries(
+      Map.entry("heart-rate", Set.of(HealthData.HEART_RATE)), Map.entry("gps", Set.of(HealthData.LOCATION)),
+      Map.entry("steps", Set.of(HealthData.STEPS)), Map.entry("distance", Set.of(HealthData.DISTANCE)),
+      Map.entry("calories", Set.of(HealthData.CALORIES)), Map.entry("floors", Set.of(HealthData.FLOORS)),
+      Map.entry("speed", Set.of(HealthData.SPEED, HealthData.PACE)), Map.entry("cadence", Set.of(HealthData.STEPS_PER_MINUTE)),
+      Map.entry("elevation", Set.of(HealthData.ELEVATION, HealthData.ELEVATION_GAIN, HealthData.ELEVATION_LOSS)),
+      Map.entry("vo2max", Set.of(HealthData.VO2_MAX)), Map.entry("auto-pause", Set.of()), Map.entry("falls", Set.of()));
+
+  /** Whether the watch has a feature or an exercise, by `whs`'s word for it. */
+  static boolean has(String word) {
+    return !lacking.contains(word);
+  }
+
+  static boolean has(HealthData.Type type) {
+    return hasType(type.name());
+  }
+
+  static boolean hasType(String name) {
+    if (lacking.isEmpty()) return true;
+    String plain = name.startsWith("Daily ") ? name.substring(6) : name;
+    for (String word : lacking) for (HealthData.Type t : LACKS.getOrDefault(word, Set.of())) if (t.name().equals(plain)) return false;
+    return true;
+  }
+
+  private static String lacks(String[] words) {
+    if (words.length == 0) return Answers.failed(USAGE);
+    if (words.length == 1 && words[0].equals("nothing")) {
+      lacking = Set.of();
+      return "ok";
+    }
+    Set<String> now = new TreeSet<>(List.of(words));
+    for (String w : now) {
+      if (LACKS.containsKey(w) || ExerciseService.isExercise(w)) continue;
+      return Answers.failed("error: usage: whs lacks nothing|" + String.join("|", new TreeSet<>(LACKS.keySet())) + "|EXERCISE...");
+    }
+    lacking = now;
+    return "ok";
+  }
+
   /**
    * Between tests, with ExternalBinders.clear(): the next test's setup registers again. The services stay, emptied: the
    * client is a static of the app's, which the next test shares, and goes on with the Binder it has.
@@ -355,6 +400,7 @@ public final class HealthServices {
     today.clear();
     fix = null;
     heartRateSet = gpsSet = 0;
+    lacking = Set.of();
     asleep = false;
     Sensors.onBody(null);
     LocationSim.onFix(null);

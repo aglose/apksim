@@ -31,12 +31,14 @@ final class MeasureService extends HealthServices.Service {
         reply.writeNoException();
         reply.writeInt(1);
       }
-      case GET_CAPABILITIES -> answer(reply, new Proto.Writer()
-          .message(1, c -> c.message(1, HealthData.HEART_RATE::write)).toBytes());
+      case GET_CAPABILITIES -> answer(reply, new Proto.Writer().message(1, c -> {
+        if (HealthServices.has(HealthData.HEART_RATE)) c.message(1, HealthData.HEART_RATE::write);
+      }).toBytes());
       case REGISTER -> {
         String type = requested(message(data));
         IBinder callback = data.readStrongBinder(), status = data.readStrongBinder();
-        String error = !type.equals(HealthData.HEART_RATE.name()) ? type + " cannot be measured on this device"
+        String error = !type.equals(HealthData.HEART_RATE.name()) || !HealthServices.has(HealthData.HEART_RATE)
+            ? type + " cannot be measured on this device"
             : !Sensors.heartRatePermitted() ? HealthServices.missing(Sensors.heartRatePermission()) : null;
         reply.writeNoException();
         status(status, error);

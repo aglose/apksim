@@ -217,8 +217,12 @@ drive 'tap-text End'
 shows 'state ENDED 4' 'steps 110 of 110'
 drive 'sensor steps +9'
 never 'steps 119'
+drive 'whs lacks floors gps yoga' recreate
+shows 'can 22 types, goals 5, exercises 21'
 drive 'tap-text Start'
-shows 'state ACTIVE' 'steps 110 of 0'
+shows 'said Start HealthServicesException Location is not supported on this device'
+drive 'whs lacks nothing' 'tap-text Start'
+shows 'state ACTIVE' 'steps 0 of 0'
 drive 'permission revoke android.permission.ACTIVITY_RECOGNITION'
 shows 'state ENDED 1'
 stop

@@ -77,15 +77,15 @@ final class PassiveService extends HealthServices.Service {
       if (activity) needed.add(HealthData.STEPS.name());  // the same permission
       for (Goal g : goals) {
         needed.add(g.condition.type());
-        if (g.daily() == null) refused = "A goal for " + g.condition.type() + " is not supported on this device";
+        if (g.daily() == null || !HealthServices.has(g.daily().type)) refused = "A goal for " + g.condition.type() + " is not supported on this device";
       }
-      for (String t : types) if (!known.contains(t)) refused = t + " is not supported on this device";
+      for (String t : types) if (!known.contains(t) || !HealthServices.hasType(t)) refused = t + " is not supported on this device";
       if (refused == null) refused = missing();
     }
 
     private void events(long[] types) {
       for (long t : types) {
-        if (t == FALL) falls = true;
+        if (t == FALL && HealthServices.has("falls")) falls = true;
         else refused = "Health event " + t + " is not supported on this device";
       }
     }
@@ -300,9 +300,9 @@ final class PassiveService extends HealthServices.Service {
         reply.writeInt(API_VERSION);
       }
       case GET_CAPABILITIES -> answer(reply, new Proto.Writer().message(1, c -> {
-        c.message(1, HealthData.HEART_RATE::write);
-        for (Amount a : Amount.values()) c.message(1, a.type::write).message(1, a.daily::write).message(2, a.daily::write);
-        c.varint(4, FALL);
+        if (HealthServices.has(HealthData.HEART_RATE)) c.message(1, HealthData.HEART_RATE::write);
+        for (Amount a : Amount.values()) if (HealthServices.has(a.type)) c.message(1, a.type::write).message(1, a.daily::write).message(2, a.daily::write);
+        if (HealthServices.has("falls")) c.varint(4, FALL);
         for (int state = HealthServices.Activity.EXERCISE; state <= HealthServices.Activity.ASLEEP; state++) c.varint(5, state);
       }).toBytes());
       case REGISTER_CALLBACK -> {

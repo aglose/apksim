@@ -65,7 +65,8 @@ same names, with each phone's punch-hole camera reported to the app as its displ
     (`off`: no reading). `ExerciseClient` tracks a workout with steps from `sensor steps +N`, distance from `location run` or
     `whs distance METRES`, and calories from `whs calories KCAL`; `whs` prints it.
     `whs speed 2.5`, `whs cadence 160`, `whs elevation 47` and `whs vo2max 48` set what it reads. `whs auto-pause` and
-    `whs auto-resume` stop and continue it as the watch does, and `whs other-app running` is a workout in another app. `whs heart-rate off-body` is a watch that is
+    `whs auto-resume` stop and continue it as the watch does, and `whs other-app running` is a workout in another app. `whs lacks heart-rate gps` is
+    a watch without those sensors (`nothing` gives them back). `whs heart-rate off-body` is a watch that is
     not worn, and `whs gps no-gnss` one without a satellite fix (`auto` ends either).
     `PassiveMonitoringClient` tells a callback or a listener service the same values, floors (`whs floors N`), the day's
     totals and daily goals, and whether the wearer exercises, sleeps (`whs asleep`) or fell (`whs fall`).

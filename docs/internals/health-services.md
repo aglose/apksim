@@ -22,6 +22,9 @@ its capabilities first stays on a blank screen. On a watch device apksim provide
   (VO2 max is not in the table). A heart rate needs `BODY_SENSORS`, or `READ_HEART_RATE` for an app targeting 36 or
   later. Without it the registration fails with a `SecurityException`, which the client makes of any failure that
   starts with "Missing permissions".
+- **A watch that lacks** something: `whs lacks heart-rate falls golf` takes data types, auto-pause, falls or exercises out of
+  the capabilities, and what asks for one then fails, until `whs lacks nothing`. It counts from the app's next call: give it
+  before the app asks, in a test before the activity starts, or `recreate` the activity.
 - **Between tests** `SimRunner.resetState` drops the registrations but keeps the Binders: the client is a static of the
   app, so the next test goes on with the one it has. No event goes out while the device is not a watch.
 

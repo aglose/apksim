@@ -70,7 +70,15 @@ final class ExerciseService extends HealthServices.Service {
 
   /** Those the watch can tell a stop in: biking, hiking, running, treadmill and walking. */
   private static boolean pausesItself(int exercise) {
-    return exercise == 8 || exercise == 37 || exercise == 55 || exercise == 56 || exercise == 79;
+    return (exercise == 8 || exercise == 37 || exercise == 55 || exercise == 56 || exercise == 79) && HealthServices.has("auto-pause");
+  }
+
+  static boolean isExercise(String name) {
+    return EXERCISES.containsValue(name);
+  }
+
+  private static boolean has(int exercise) {
+    return EXERCISES.containsKey(exercise) && HealthServices.has(EXERCISES.get(exercise));
   }
 
   /** `whs end`'s reasons, each one the watch has of its own. */
@@ -147,11 +155,12 @@ final class ExerciseService extends HealthServices.Service {
 
     /** Why Health Services refuses it, or null. */
     String refused() {
-      if (!EXERCISES.containsKey(exercise)) return "Exercise type " + exercise + " is not supported on this device";
+      if (!has(exercise)) return "Exercise type " + exercise + " is not supported on this device";
       if (autoPause && !pausesItself(exercise)) return NO_AUTO_PAUSE;
       Set<String> types = new LinkedHashSet<>(points);
       types.addAll(aggregates);
-      for (String t : types) if (!TYPES.contains(t)) return t + " is not supported on this device";
+      if (gps) types.add(HealthData.LOCATION.name());
+      for (String t : types) if (!TYPES.contains(t) || !HealthServices.hasType(t)) return t + " is not supported on this device";
       for (Goal g : goals) if (!g.supported()) return "A goal for " + g.condition.type() + " is not supported on this device";
       return missing();
     }
@@ -198,7 +207,7 @@ final class ExerciseService extends HealthServices.Service {
     }
 
     boolean supported() {
-      return GOALS.stream().anyMatch(t -> t.name().equals(condition.type()))
+      return GOALS.stream().anyMatch(t -> t.name().equals(condition.type())) && HealthServices.hasType(condition.type())
           && (condition.comparison() == HealthData.GREATER_THAN || condition.comparison() == HealthData.GREATER_THAN_OR_EQUAL);
     }
 
@@ -441,12 +450,14 @@ final class ExerciseService extends HealthServices.Service {
   private static byte[] capabilities() {
     return new Proto.Writer().message(1, all -> {
       for (int exercise : EXERCISES.keySet()) {
+        if (!has(exercise)) continue;
         all.message(1, entry -> entry.varint(1, exercise).message(2, c -> {
-          c.message(1, HealthData.LOCATION::write);
-          for (HealthData.Type t : READINGS) c.message(1, t::write);
-          for (HealthData.Type t : TOTALS) c.message(1, t::write);
+          if (HealthServices.has(HealthData.LOCATION)) c.message(1, HealthData.LOCATION::write);
+          for (HealthData.Type t : READINGS) if (HealthServices.has(t)) c.message(1, t::write);
+          for (HealthData.Type t : TOTALS) if (HealthServices.has(t)) c.message(1, t::write);
           for (int field : new int[] {2, 3}) {  // goals, milestones
             for (HealthData.Type t : GOALS) {
+              if (!HealthServices.has(t)) continue;
               c.message(field, g -> g.message(1, t::write).varint(2, HealthData.GREATER_THAN)
                   .varint(2, HealthData.GREATER_THAN_OR_EQUAL));
             }
