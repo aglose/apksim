@@ -1358,6 +1358,15 @@ typedef struct {
 static pthread_mutex_t g_dual_mu = PTHREAD_MUTEX_INITIALIZER;
 static DualMap g_dual[64];
 
+static void warn_rwx_refused_once(const char *call, _Atomic unsigned char *flag, int err) {
+  if (!atomic_exchange(flag, 1)) {
+    fprintf(stderr,
+        "[apksim] %s(PROT_WRITE|PROT_EXEC) refused (%s): macOS Apple Silicon enforces W^X and "
+        "does not allow memory to be writable and executable at once\n",
+        call, strerror(err));
+  }
+}
+
 static void *map_file(void *addr, size_t len, int prot, int flags, int fd, off_t off) {
   int d = flags & 3;
   if (flags & 0x10) d |= MAP_FIXED;
@@ -1379,6 +1388,8 @@ static void *map_file(void *addr, size_t len, int prot, int flags, int fd, off_t
   if (p == MAP_FAILED && (flags & 0x20) && (prot & PROT_WRITE) && (prot & PROT_EXEC)) {
     // macOS refuses RWX anonymous mmap with EINVAL/ENOMEM; Linux/SELinux returns EACCES, which libffi checks before
     // falling back to dual-mapped (RX + RW) closures.
+    static _Atomic unsigned char warned_mmap;
+    warn_rwx_refused_once("mmap", &warned_mmap, EACCES);
     set_errno(EACCES);
     return MAP_FAILED;
   }
@@ -1421,7 +1432,14 @@ static void *s_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t o
 }
 static int s_mprotect(void *addr, size_t len, int prot) {
   int r = mprotect(addr, len, prot);
-  if (r) set_errno(errno);
+  if (r) {
+    int err = errno;
+    if ((prot & PROT_WRITE) && (prot & PROT_EXEC) && (err == EACCES || err == EINVAL || err == ENOTSUP)) {
+      static _Atomic unsigned char warned_mprotect;
+      warn_rwx_refused_once("mprotect", &warned_mprotect, err);
+    }
+    set_errno(err);
+  }
   return r;
 }
 static void *s_mremap(void *a, size_t o, size_t n, int f, ...) {
