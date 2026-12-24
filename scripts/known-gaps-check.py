@@ -30,7 +30,7 @@ DECLARED = ("2 components with android:process (:remote) run in the app's one pr
             "isolated, sharedUserId is ignored")
 USES = {"webview": "WebView pages do not load", "telephony-sms": "SMS are not sent",
         "microphone": "MediaRecorder records silence"}
-PAGES = {"webview-network": "WebView does not call shouldInterceptRequest yet",
+PAGES = {"webview-network": "WebView does not call shouldInterceptRequest for localhost, this Mac's own addresses",
          "webview-input": "WebView pages have no date, time, colour or file picker",
          "webview-dialogs": "WebView pages have no alert"}  # where pages load (dev.apksim.webview)
 failures = 0

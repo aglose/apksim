@@ -41,7 +41,7 @@ the app is back on its own connections.
 
 On a Mac a WebView's web pages go the same way as the app's own requests: recorded, replayed, shaped, taken offline, sent to
 a fixture server and shown in the inspector, for the page, what is in it, `fetch` and WebSockets. With `--no-network` a page
-reaches what the options map or replay (an address in digits too, unless it is this Mac's own), and `http://localhost`. Three things differ. This Mac's own addresses
+reaches what the options map or replay (an address in digits too, unless it is this Mac's own), and `http://localhost`. Four things differ. What the app answers itself (`shouldInterceptRequest`) never becomes an exchange. This Mac's own addresses
 (`http://127.0.0.1:PORT`, its LAN address) are reached directly, so a page from there is not recorded or shaped; give a
 local server a name with `--network-host` for that. Hosts that browsers know as https-only from a built-in list (`github.com`,
 every `.dev` name and many more) take only their own certificate, so their exchanges are not recorded. And a page's certificate is

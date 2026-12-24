@@ -109,11 +109,13 @@ On an Apple Silicon Mac with macOS 14 or later, a `WebView` shows web addresses 
 - `postUrl` works, and headers passed to `loadUrl` are sent, to that address and its site only.
 - A file, a PDF too, or an `<a download>` link calls the app's `DownloadListener`, also for `blob:` and `data:` addresses. The page stays.
 - Pages from the app load with their parts: `file:///android_asset/`, `file:///android_res/`, the app's files if `setAllowFileAccess` is on, and `content:` addresses.
+- `shouldInterceptRequest` is asked about a page, its parts, `fetch`, frames and workers, so pages an app answers itself (`WebViewAssetLoader`) load, without the `INTERNET` permission too.
 - Copy and paste in a page use the simulated device's clipboard.
 
 What does not work yet:
 
-- **`shouldInterceptRequest`** is not called, so pages that an app answers itself (`WebViewAssetLoader`) do not load.
+- **`shouldInterceptRequest` for some servers.** It is not called for `localhost`, `127.0.0.1` and this Mac's own addresses, nor for sites that browsers know as https-only from a built-in list (`github.com`, every `.dev` name and many more). The log says so once. `data:` addresses, WebSockets and a service worker's `ServiceWorkerClient` are not asked about either.
+- **`Set-Cookie` in an answer of the app's** is ignored: use `CookieManager`.
 - **Video and audio by a `file:` address** (`<video src="file:///android_asset/...">`) do not play, except in a page that is itself one of the app's files.
 - **CORS for pages from files.** A script of a page from assets can read any server's answer, and what is in its frames. A device refuses both; stderr says so for an answer without `Access-Control-Allow-Origin`.
 - **A page's first request, sometimes.** A page given as text gets its network when it, or a script the app runs in it, is seen to need one. A script that puts an address together out of parts is not: its first request fails, stderr says so, and the next ones work.

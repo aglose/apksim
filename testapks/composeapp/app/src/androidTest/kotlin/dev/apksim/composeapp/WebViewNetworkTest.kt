@@ -519,10 +519,7 @@ class WebViewNetworkTest {
 
   /** These two have the web by themselves only as the first of a launch: webview-check.py gives each its own. */
   @Test fun aTextMayNameWhatIsBesideIt() {
-    // Said in the log, as such an app misses something from here on.
-    val web = web(object : Client() {
-      override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? = null
-    })
+    val web = web(Asking())
     onMain { web.loadDataWithBaseURL("$WEB/base", "<title>text</title><img id=i src=pixel>", "text/html", "utf-8", null) }
     waitFor("the page") { heard.contains("finished $WEB/base") }
     assertEquals("1", evaluate(web, "document.getElementById('i').naturalWidth"))
@@ -1327,6 +1324,109 @@ class WebViewNetworkTest {
     load(web, "$WEB/file", "$WEB/asked?$WEB/file")
     assertEquals("$heard", emptyList<String>(), heard.filter { it.startsWith("error") })
     assertEquals(emptyList<String>(), wrong)
+  }
+
+  // ---------------------------------------------------------------- shouldInterceptRequest: what is left to the server (else WebViewInterceptTest)
+
+  private val asked = CopyOnWriteArrayList<String>()
+
+  private inner class Asking(val answer: (WebResourceRequest) -> WebResourceResponse? = { null }) : Client() {
+    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+      asked += "${request.method} ${request.url}"
+      return answer(request)
+    }
+  }
+
+  private fun later(web: WebView, promise: String): String {
+    evaluate(web, "window.said = undefined; ($promise).then(v => said = String(v), e => said = 'failed ' + e.name); 0")
+    waitFor("what comes of $promise") { evaluate(web, "said === undefined") == "false" }
+    return evaluate(web, "said")
+  }
+
+  @Test fun whatTheAppLeavesIsTheServers() {
+    val web = web(Asking { if (it.url.path == "/mine") WebResourceResponse("text/plain", "utf-8", "mine".byteInputStream()) else null })
+    for (at in listOf(WEB, PLAIN)) {
+      asked.clear()
+      assertEquals(listOf("resource $at/ok") + arrives("$at/ok", "ok"), load(web, "$at/ok"))
+      assertEquals("mine", later(web, "fetch('/mine').then(r => r.text())"))
+      val big = "POST ${"y".repeat(200_000)} "
+      assertEquals("true", later(web, "fetch('/posted?$at', {method: 'POST', body: 'y'.repeat(200000)}).then(r => r.text()).then(t => t.includes('$big'))"))
+      assertEquals(listOf("GET $at/ok", "GET $at/mine", "POST $at/posted?$at"), asked.toList())
+      assertEquals("$heard", 0, heard.count { it == "resource $at/mine" })
+    }
+    load(web, "$WEB/headers")
+    val sent = text(web)
+    assertTrue("a server is not told which view asks: $sent", !sent.contains("apksim-view") && sent.contains("accept-encoding"))
+    assertEquals(listOf("resource $WEB/gone", "http $WEB/gone 404 Not Found text/html") + arrives("$WEB/gone", "gone"), load(web, "$WEB/gone"))
+    assertEquals("half a page", load(web, "$WEB/broken").filter { it.startsWith("error") }, emptyList<String>())
+    assertEquals("HI", later(web, "new Promise(k => { const s = new WebSocket('wss://web.apksim.test/socket'); s.onopen = () => s.send('hi'); s.onmessage = e => k(e.data) })"))
+    assertTrue("a socket is not asked about: $asked", asked.none { it.contains("/socket") })
+    load(web, "$WEB/cookie")
+    load(web, "$WEB/sent")
+    assertEquals("sent visit=1", onMain { web.title })
+    assertEquals(emptyList<String>(), wrong)
+  }
+
+  /** Where a redirect leads is not asked about, but the same address is when the app or the page wants it. */
+  @Test fun aRedirectIsAskedAboutOnce() {
+    val web = web(Asking())
+    val last = "$OTHER/ok"
+    val first = "$WEB/redirect?to=${enc(last)}"
+    load(web, first, last)
+    assertEquals(listOf("GET $first"), asked.toList())
+    load(web, last)
+    assertEquals(listOf("GET $first", "GET $last"), asked.toList())
+    asked.clear()
+    // The app takes the redirect and loads its address itself.
+    override = { view, request -> request.isRedirect.also { if (it) view.loadUrl(request.url.toString()) } }
+    load(web, first, last)
+    assertEquals(listOf("GET $first", "GET $last"), asked.toList())
+  }
+
+  /** Before there was such a client WebKit kept connections nobody reads. */
+  @Test fun aSecondViewIsAskedAboutAServerTheFirstHas() {
+    val one = web()
+    val two = web(Asking { WebResourceResponse("text/plain", "utf-8", "mine".byteInputStream()) })
+    load(one, "$PLAIN/ok")
+    load(one, "$WEB/ok")
+    for (at in listOf(WEB, PLAIN)) {
+      load(two, "$at/ok")
+      assertEquals("mine", text(two))
+      load(one, "$at/ok")  // which has no such client
+      assertEquals("ok", text(one))
+    }
+  }
+
+  @Test fun whatFailsSaysWhyOnce() {
+    val web = web(Asking())
+    for ((url, error) in listOf("https://bad.apksim.test/" to "-11 net::ERR_CERT_AUTHORITY_INVALID", "https://refused.apksim.test/" to "-6 net::ERR_CONNECTION_REFUSED")) {
+      asked.clear()
+      load(web, url)
+      assertEquals(listOf("error $url $error"), heard.filter { it.startsWith("error") })
+      assertEquals(listOf("GET $url"), asked.toList())
+    }
+  }
+
+  /** WebKit goes to this machine's own addresses by itself: the log says once that the app is not asked. On a device it is. */
+  @Test fun aServerOfThisMachineIsNotAskedAbout() {
+    val web = web(Asking { WebResourceResponse("text/plain", "utf-8", "mine".byteInputStream()) })
+    val url = "http://127.0.0.1:$port/headers"
+    for (at in listOf(url, "$url?2")) {
+      assertEquals(listOf("resource $at") + arrives(at, "headers"), load(web, at))
+      assertTrue("a server is not told which view asks: ${text(web)}", !text(web).contains("apksim-view"))
+    }
+    assertEquals(emptyList<String>(), asked.toList())
+  }
+
+  /** What the app hears of a server's page is the same whether it may answer or not. */
+  @Test fun aPageThatIsAskedAboutIsTheSamePage() {
+    val html = page("<img src=/pixel><img src=/gone><script>fetch('/data')</script>")
+    val events = listOf(web(), web(Asking())).map { web ->
+      load(web, html)
+      waitFor("its parts") { heard.any { it.startsWith("http") } && heard.contains("resource $WEB/data") }
+      heard.sorted()
+    }
+    assertEquals(events[0], events[1])
   }
 
   /** Twice, as a test's pages leave nothing for the next: whichever runs second would find it. */

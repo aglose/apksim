@@ -179,7 +179,8 @@ static id proxy;                          // the store's (nw_proxy_config_t)
 static WKContentRuleList *ruleList;
 static NSString *rulesFolder;
 static BOOL webOpen;                      // pages reach the web, by PageProxy
-static BOOL noNetwork;                    // --no-network, set with it
+static BOOL noNetwork;                    // --no-network, set with it, or:
+static BOOL namesAlone;                   // the app has no INTERNET permission, and answers some requests itself: they go by PageProxy
 static NSSet<NSString *> *answered;       // the addresses in digits a page may ask for with it: what the options map or replay
 static NSData *proxyKey;                  // the public key of the certificates PageProxy answers with
 static NSArray<NSString *> *testSchemes;  // TestPages', or nil
@@ -287,6 +288,7 @@ static void closeNetwork(void) {
 // a proxy, for https with a look at the certificate that may fetch what the certificate names, from anywhere, in a process of
 // the Mac's. So with --no-network https is for names alone, which the proxy gets, and http for them and loopback. The proxy
 // also gets the addresses in digits that something here answers for (`answered`, none of them this machine's).
+// Without the permission nothing may go there, loopback neither: only the proxy asks the app.
 static NSString *closedAddresses(void) {
   NSMutableString *rules = [NSMutableString string];
   void (^block)(NSString *, NSString *) = ^(NSString *scheme, NSString *host) {
@@ -299,7 +301,7 @@ static NSString *closedAddresses(void) {
   for (NSString *s in @[@"https", @"wss", @"http", @"ws"]) {
     block(s, @"[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+[:/]");
     block(s, @"\\\\[");
-    if (s.length > 4 || [s isEqualToString:@"wss"]) {
+    if (namesAlone || s.length > 4 || [s isEqualToString:@"wss"]) {
       block(s, @"localhost[.]?[:/]");
     } else {
       let(s, @"127[.][0-9.]*");
@@ -369,7 +371,7 @@ static BOOL barred(NSURL *url) {
   if ([answered containsObject:host]) return NO;
   struct in_addr v4;
   BOOL four = inet_pton(AF_INET, host.UTF8String, &v4) == 1, literal = four || [host containsString:@":"];
-  if ([url.scheme.lowercaseString isEqualToString:@"http"]) return literal && !(four && [host hasPrefix:@"127."]) && ![host isEqualToString:@"::1"];
+  if (!namesAlone && [url.scheme.lowercaseString isEqualToString:@"http"]) return literal && !(four && [host hasPrefix:@"127."]) && ![host isEqualToString:@"::1"];
   return literal || [host isEqualToString:@"localhost"] || [host isEqualToString:@"localhost."];
 }
 
@@ -758,7 +760,7 @@ static void toTask(long long key, void (^what)(PageTask *t), dispatch_semaphore_
     tasks[@(key)] = t;
   }
   emit(EV_RESOURCE, view, 0, 0, 0, @[urlString(url)]);
-  emit(EV_TASK, view, key, 0, 0, @[urlString(url), [task.request valueForHTTPHeaderField:@"Range"] ?: @""]);
+  emit(EV_TASK, view, key, page, 0, @[urlString(url), [task.request valueForHTTPHeaderField:@"Range"] ?: @""]);
 }
 - (void)webView:(WKWebView *)w stopURLSchemeTask:(id<WKURLSchemeTask>)task {
   for (NSNumber *k in tasks.allKeys) if (tasks[k]->task == task) endTask(k.longLongValue);
@@ -842,6 +844,7 @@ typedef void (^Answer)(NSString *answer);
   NSURL *thereWith;            // the same of the page there: WebKit's reload sends them again, a page's own does not
   NSURL *again;                // where that was led elsewhere without them (`leaves:`): the app has heard of the request
   WKContentRuleList *rules;
+  NSString *mark;              // its requests carry (nativeMark), and the name of the rules that see to it; nil: they do not
   CFAbsoluteTime changedAt;
   uint64_t lastHash, lookTurn, frames;
   long long contentWidth, contentHeight;
@@ -1103,6 +1106,8 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
 - (void)webView:(WKWebView *)w decidePolicyForNavigationAction:(WKNavigationAction *)action preferences:(WKWebpagePreferences *)preferences
     decisionHandler:(void (^)(WKNavigationActionPolicy, WKWebpagePreferences *))decisionHandler {
   preferences.allowsContentJavaScript = javaScript;
+  SEL may = NSSelectorFromString(@"_setActiveContentRuleListActionPatterns:");  // else a rule may block, but put nothing on a request
+  if (mark && [preferences respondsToSelector:may]) ((void (*)(id, SEL, id))objc_msgSend)(preferences, may, @{mark: [NSSet setWithObject:@"*://*/*"]});
   NSURL *url = action.request.URL;
   NSString *scheme = url.scheme.lowercaseString ?: @"";
   BOOL main = !action.targetFrame || action.targetFrame.isMainFrame;
@@ -1319,6 +1324,7 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
 // The rule list blocked a load inside a page (an image, a fetch, a socket). WebKit's own name for this is private; without
 // it only the page notices.
 - (void)_webView:(WKWebView *)w contentRuleListWithIdentifier:(NSString *)identifier performedAction:(id)action forURL:(NSURL *)url {
+  if ([identifier isEqualToString:mark]) return;  // which only puts something on the request
   [self blocked:url];
 }
 
@@ -1929,7 +1935,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeOpening(JNIEnv *env, jc
 // The way to the web: PageProxy at this port, for whoever has the password, with certificates for `key`. `why`: there is none.
 // The rules let the web through last, once all else is in place.
 JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeOpen(JNIEnv *env, jclass c, jstring jwhy, jint port, jstring juser, jstring jpassword, jbyteArray jkey,
-                                                               jboolean onlyMapped, jobjectArray janswered) {
+                                                               jint reach, jobjectArray janswered) {
   NSString *why = str(env, jwhy), *user = str(env, juser), *password = str(env, jpassword);
   NSArray *addresses = strings(env, janswered);
   NSMutableData *key = nil;
@@ -1954,7 +1960,8 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeOpen(JNIEnv *env, jclas
     if (@available(macOS 14.0, *)) {
       if (!whyNot) {
         proxyKey = key;
-        noNetwork = onlyMapped;
+        noNetwork = reach != 0;  // Mac.WEB
+        namesAlone = reach == 2;  // Mac.ASKED
         answered = digits(addresses);
         proxy = nw_proxy_config_create_http_connect(nw_endpoint_create_host("127.0.0.1", @(port).stringValue.UTF8String), NULL);
         nw_proxy_config_set_username_and_password(proxy, user.UTF8String, password.UTF8String);
@@ -1973,6 +1980,41 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeOpen(JNIEnv *env, jclas
   onMain(^{
     openNow = open;
     if (opening) open();  // else pages still wait for closeNetwork, and nativeOpening's block with them
+  });
+}
+
+// Which view a request is of: a header the rules put on it. WebKit's own reading of the rules does it for a page's workers and frames too, not for
+// a WebSocket and the question before a request to another site, and no such question comes of the header. This Mac's own addresses do not
+// get it, as WebKit goes there by itself. One of the page itself says so.
+JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeMark(JNIEnv *env, jclass c, jlong ident, jstring jmark) {
+  NSString *mark = str(env, jmark);
+  onMain(^{
+    whenReady(^{
+      SimWebView *v = views[@(ident)];
+      if (!v || v->mark || !v->web) return;
+      if (![WKWebpagePreferences instancesRespondToSelector:NSSelectorFromString(@"_setActiveContentRuleListActionPatterns:")]) {
+        static BOOL said;
+        if (!said) fprintf(stderr, "[apksim] webview: this macOS's WebKit does not say which WebView a request is of: shouldInterceptRequest is not called for the web\n");
+        said = YES;
+        return;
+      }
+      v->mark = [@"apksim-mark-" stringByAppendingString:mark];
+      NSString *put = @"{\"trigger\":{\"url-filter\":\"^https?:\"%@},\"action\":{\"type\":\"modify-headers\",\"priority\":%d,\"request-headers\":"
+                      @"[{\"operation\":\"set\",\"header\":\"X-Apksim-View\",\"value\":\"%@.%d\"}]}}";  // PageReader.TAG
+      NSMutableString *rules = [NSMutableString stringWithFormat:@"[%@,", [NSString stringWithFormat:put, @"", 1, mark, 0]];
+      [rules appendFormat:put, @",\"resource-type\":[\"document\"],\"load-context\":[\"top-frame\"]", 2, mark, 1];
+      for (NSString *host in @[@"localhost[.]?[:/]", @"127[.][0-9.]*[:/]", @"\\\\[::1\\\\]"])
+        [rules appendFormat:@",{\"trigger\":{\"url-filter\":\"^https?://%@\"},\"action\":{\"type\":\"ignore-previous-rules\"}}", host];
+      [rules appendString:@"]"];
+      ready = NO;
+      WKContentRuleListStore *store = [WKContentRuleListStore storeWithURL:[NSURL fileURLWithPath:rulesFolder isDirectory:YES]];
+      [store compileContentRuleListForIdentifier:v->mark encodedContentRuleList:rules completionHandler:^(WKContentRuleList *list, NSError *error) {
+        if (list) [v->web.configuration.userContentController addContentRuleList:list];
+        else fprintf(stderr, "[apksim] webview: requests do not say which WebView they are of: %s\n", error.localizedDescription.UTF8String);
+        [store removeContentRuleListForIdentifier:v->mark completionHandler:^(NSError *e) {}];
+        pagesAreReady();
+      }];
+    });
   });
 }
 
@@ -2281,6 +2323,18 @@ JNIEXPORT jboolean JNICALL Java_dev_apksim_webview_Mac_nativeTaskResponse(JNIEnv
                                                         headerFields:@{@"Content-Type": type, @"Content-Length": @(length).stringValue, @"Content-Range": part, @"Accept-Ranges": @"bytes"}]
                             : [[NSURLResponse alloc] initWithURL:t->url MIMEType:type expectedContentLength:(NSInteger)length textEncodingName:nil];
     [t->task didReceiveResponse:r];
+  }, nil);
+  return taskOf(key) != nil;
+ }
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_apksim_webview_Mac_nativeTaskAnswer(JNIEnv *env, jclass c, jlong key, jint status, jobjectArray jheaders) {
+ @autoreleasepool {
+  NSArray<NSString *> *list = strings(env, jheaders);
+  NSMutableDictionary *headers = [NSMutableDictionary dictionary];
+  for (NSUInteger i = 0; i + 1 < list.count; i += 2) headers[list[i]] = list[i + 1];
+  toTask(key, ^(PageTask *t) {
+    [t->task didReceiveResponse:[[NSHTTPURLResponse alloc] initWithURL:t->url statusCode:status HTTPVersion:@"HTTP/1.1" headerFields:headers]];
   }, nil);
   return taskOf(key) != nil;
  }

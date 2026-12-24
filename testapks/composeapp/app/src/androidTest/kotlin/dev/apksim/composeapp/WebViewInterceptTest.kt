@@ -1,0 +1,374 @@
+package dev.apksim.composeapp
+
+import android.graphics.Bitmap
+import android.os.Looper
+import android.webkit.CookieManager
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.InputStream
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.Timeout
+import org.junit.runner.RunWith
+
+/**
+ * WebViewClient.shouldInterceptRequest (issue 916) for addresses no server has: all there is of these pages is what the app answers, so
+ * they need neither a network nor the INTERNET permission. Only with `-e webview true`. WebViewNetworkTest has what is left to a server.
+ */
+@RunWith(AndroidJUnit4::class)
+class WebViewInterceptTest {
+  private val instrumentation = InstrumentationRegistry.getInstrumentation()
+  private val context = instrumentation.targetContext
+  private val views = ArrayList<WebView>()
+  private val heard = CopyOnWriteArrayList<String>()
+  private val requests = CopyOnWriteArrayList<WebResourceRequest>()
+
+  @get:Rule val timeout: Timeout = Timeout.seconds(60)
+
+  @Before fun needsAWebView() = assumeTrue("no -e webview true", InstrumentationRegistry.getArguments().getString("webview") == "true")
+
+  @After fun destroy() = onMain { for (v in views) v.destroy() }
+
+  private fun <T> onMain(block: () -> T): T {
+    val result = AtomicReference<Result<T>>()
+    instrumentation.runOnMainSync { result.set(runCatching(block)) }
+    return result.get().getOrThrow()
+  }
+
+  private fun waitFor(what: String, condition: () -> Boolean) {
+    val deadline = System.nanoTime() + 15_000_000_000
+    while (!condition()) {
+      if (System.nanoTime() >= deadline) throw AssertionError("timed out waiting for $what; heard $heard")
+      Thread.sleep(5)
+    }
+  }
+
+  private open inner class Client(val answer: (WebResourceRequest) -> WebResourceResponse?) : WebViewClient() {
+    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+      requests += request
+      if (Looper.myLooper() == Looper.getMainLooper()) heard += "on the main thread"
+      return answer(request)
+    }
+    override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) { heard += "started $url" }
+    override fun onPageFinished(view: WebView, url: String) { heard += "finished $url" }
+    override fun onLoadResource(view: WebView, url: String) { heard += "resource $url" }
+    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+      heard += "error ${request.url} ${error.errorCode} ${error.description} ${if (request.isForMainFrame) "main" else "part"}"
+    }
+    override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+      heard += "http ${request.url} ${response.statusCode} ${if (request.isForMainFrame) "main" else "part"}"
+    }
+  }
+
+  private fun web(client: WebViewClient): WebView = onMain {
+    WebView(context).also { web ->
+      views += web
+      web.settings.javaScriptEnabled = true
+      web.webViewClient = client
+    }
+  }
+
+  private fun web(answer: (WebResourceRequest) -> WebResourceResponse?) = web(Client(answer))
+
+  private fun text(body: String, type: String = "text/html", status: Int = 200, reason: String = "OK", headers: Map<String, String> = emptyMap()) =
+    WebResourceResponse(type, "utf-8", status, reason, headers, body.byteInputStream())
+
+  private fun loads(web: WebView, url: String, ends: String = url, load: (WebView) -> Unit = { it.loadUrl(url) }) {
+    heard.clear()
+    requests.clear()
+    onMain { load(web) }
+    waitFor("the end of $ends") { heard.contains("finished $ends") }
+  }
+
+  private fun evaluate(web: WebView, script: String): String {
+    val value = AtomicReference<String>()
+    onMain { web.evaluateJavascript(script) { value.set(it ?: "null") } }
+    waitFor("the result of $script") { value.get() != null }
+    return value.get().trim('"')
+  }
+
+  /** The value a promise comes to. */
+  private fun later(web: WebView, promise: String): String {
+    evaluate(web, "window.said = undefined; ($promise).then(v => said = String(v), e => said = 'failed ' + e.name); 0")
+    waitFor("what comes of $promise") { evaluate(web, "said === undefined") == "false" }
+    return evaluate(web, "said")
+  }
+
+  private fun of(path: String) = requests.filter { it.url.path == path }
+
+  @Test fun aPageAndItsPartsAreTheApps() {
+    val web = web { request ->
+      when (request.url.path) {
+        "/index.html" -> text("<title>mine é</title><link rel=stylesheet href=page.css><p id=p>x</p><script src=/page.js></script><iframe src=/frame.html></iframe><img id=i src=/dot.gif>")
+        "/page.css" -> text("p{color:rgb(1,2,3)}", "text/css")
+        "/page.js" -> text("window.ran = 'ran'", "text/javascript")
+        "/frame.html" -> text("<script>parent.framed = location.href</script>")
+        "/dot.gif" -> WebResourceResponse("image/gif", null, ByteArrayInputStream(GIF))
+        "/data.json" -> text("{\"n\": 7}", "application/json", 201, "Made", mapOf("X-Mine" to "yes"))
+        else -> null
+      }
+    }
+    CookieManager.getInstance().setCookie(HOST, "secret=1")
+    loads(web, "$HOST/index.html?q=1#there")
+    assertEquals("mine é", evaluate(web, "document.title"))
+    assertEquals("rgb(1, 2, 3)", evaluate(web, "getComputedStyle(document.getElementById('p')).color"))
+    assertEquals("ran $HOST/frame.html 1", evaluate(web, "ran + ' ' + framed + ' ' + document.getElementById('i').naturalWidth"))
+    assertEquals("$HOST $HOST true", evaluate(web, "origin + ' ' + location.origin + ' ' + isSecureContext"))
+    assertEquals("201 yes 7", later(web, "fetch('data.json', {headers: {'X-Asks': 'it'}}).then(async r => r.status + ' ' + r.headers.get('X-Mine') + ' ' + (await r.json()).n)"))
+    assertEquals("$heard", listOf("started $HOST/index.html?q=1#there", "finished $HOST/index.html?q=1#there"), heard.toList())
+
+    val page = of("/index.html").single()
+    assertEquals("$HOST/index.html?q=1#there GET main", "${page.url} ${page.method} ${if (page.isForMainFrame) "main" else "part"}")
+    assertEquals(false, page.isRedirect || page.hasGesture())
+    val headers = page.requestHeaders.mapKeys { it.key.lowercase() }
+    assertEquals(onMain { web.settings.userAgentString }, headers["user-agent"])
+    assertTrue("$headers", headers["accept"]!!.contains("text/html") && headers["upgrade-insecure-requests"] == "1")
+    assertEquals("nothing a device does not say", emptySet<String>(), headers.keys.filter { it == "cookie" || it == "host" || it.startsWith("x-") || it.startsWith("sec-") }.toSet())
+    assertTrue("only the page is", requests.none { it.isForMainFrame && it !== page })
+    assertEquals("it", of("/data.json").single().requestHeaders.entries.single { it.key.equals("X-Asks", true) }.value)
+  }
+
+  @Test fun anAnswerWithNothingInItIsAnError() {
+    val web = web { request ->
+      when (request.url.path) {
+        "/" -> text("<title>page</title><img src=/gone.png><img src=/refused.png>")
+        "/gone.png" -> WebResourceResponse(null, null, null)
+        "/refused.png" -> text("no", "text/plain", 403, "Forbidden")
+        else -> WebResourceResponse(null, null, null)
+      }
+    }
+    loads(web, "$HOST/")
+    waitFor("both") { heard.any { it.startsWith("error") } && heard.any { it.startsWith("http $HOST/refused.png") } }
+    assertEquals(listOf("error $HOST/gone.png -1 net::ERR_FAILED part"), heard.filter { it.startsWith("error") })
+    assertTrue("$heard", heard.contains("http $HOST/refused.png 403 part"))
+    assertEquals("404", later(web, "fetch('/other').then(r => r.status)"))
+    loads(web, "$HOST/nothing")
+    assertTrue("$heard", heard.contains("error $HOST/nothing -1 net::ERR_FAILED main"))
+    assertEquals("", evaluate(web, "document.body ? document.body.textContent : ''"))
+  }
+
+  /** What it leaves alone goes to the server, which these have none of. */
+  @Test fun whatIsLeftAloneFailsOnce() {
+    val web = web { request -> if (request.url.path == "/") text("<title>page</title><p>page") else null }
+    loads(web, "$HOST/")
+    assertEquals("failed TypeError", later(web, "fetch('/left')"))
+    waitFor("the error") { heard.any { it.startsWith("error $HOST/left") } }
+    assertEquals("$heard", 1, heard.count { it == "resource $HOST/left" })
+    assertEquals("asked once", 1, of("/left").size)
+    loads(web, "$HOST/none")
+    assertEquals("$heard", 1, heard.count { it.startsWith("error $HOST/none") && it.endsWith("main") })
+    assertEquals("asked once", 1, of("/none").size)
+    assertTrue("$heard", heard.indexOf("resource $HOST/none") < heard.indexOf("started $HOST/none"))
+    loads(web, "$HOST/")
+    assertEquals("page", evaluate(web, "document.body.textContent"))
+  }
+
+  /** Requests wait each for its own answer, off the main thread, which the app may use meanwhile, as may the cookies. */
+  @Test fun oneSlowAnswerHoldsUpNoOther() {
+    val go = CountDownLatch(1)
+    val cookies = AtomicReference<String>()
+    val web = web { request ->
+      when (request.url.path) {
+        "/" -> text("<title>page</title><p>page")
+        "/slow" -> {
+          cookies.set(CookieManager.getInstance().getCookie(HOST) ?: "none")
+          text("slow ${go.await(10, TimeUnit.SECONDS)}", "text/plain")
+        }
+        else -> text("fast", "text/plain")
+      }
+    }
+    CookieManager.getInstance().setCookie(HOST, "c=1")
+    loads(web, "$HOST/")
+    evaluate(web, "window.slow = ''; fetch('/slow').then(r => r.text()).then(t => slow = t); 0")
+    waitFor("the slow one") { cookies.get() != null }
+    assertEquals("fast", later(web, "fetch('/fast').then(r => r.text())"))
+    assertEquals("c=1", cookies.get())
+    assertEquals("", evaluate(web, "slow"))
+    go.countDown()
+    waitFor("it") { evaluate(web, "slow") == "slow true" }
+  }
+
+  /** An answer reaches the page as it is made, and one the page gives up is closed. */
+  @Test fun anAnswerCanBeAStream() {
+    val more = CountDownLatch(1)
+    val closed = AtomicBoolean()
+    val endless = AtomicBoolean()
+    val web = web { request ->
+      when (request.url.path) {
+        "/" -> text("<title>page</title><p>page")
+        "/stream" -> WebResourceResponse("text/plain", "utf-8", object : InputStream() {
+          private var at = 0
+          override fun read() = throw AssertionError("one by one")
+          override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (at == 1) more.await(10, TimeUnit.SECONDS)
+            if (at == 2) return -1
+            b[off] = ('a' + at++).code.toByte()
+            return 1
+          }
+          override fun close() { closed.set(true) }
+        })
+        else -> WebResourceResponse("text/plain", "utf-8", object : InputStream() {
+          override fun read() = 'x'.code
+          override fun close() { endless.set(true) }
+        })
+      }
+    }
+    loads(web, "$HOST/")
+    evaluate(web, "window.got = ''; fetch('/stream').then(async r => { const s = r.body.getReader(); for (;;) { const {done, value} = await s.read(); if (done) break; got += new TextDecoder().decode(value) } got += '.' }); 0")
+    waitFor("the first piece") { evaluate(web, "got") == "a" }
+    assertEquals(false, closed.get())
+    more.countDown()
+    waitFor("the rest") { evaluate(web, "got") == "ab." && closed.get() }
+    evaluate(web, "var c = new AbortController(); fetch('/endless', {signal: c.signal}).catch(() => {}); setTimeout(() => c.abort(), 200); 0")
+    waitFor("its end") { endless.get() }
+  }
+
+  /** Two views with a page of the same address: each asks its own app code, also for what a frame and a worker want. */
+  @Test fun eachViewAsksItsOwnClient() {
+    fun client(name: String): (WebResourceRequest) -> WebResourceResponse? = { request ->
+      when (request.url.path) {
+        "/" -> text("<title>$name</title><iframe src='$OTHER/frame'></iframe>")
+        "/frame" -> text("<script>fetch('/who').then(r => r.text()).then(t => parent.postMessage(t, '*'))</script>")
+        "/worker.js" -> text("fetch('/who').then(r => r.text()).then(t => postMessage(t))", "text/javascript")
+        "/who" -> text(name, "text/plain", headers = mapOf("Access-Control-Allow-Origin" to "*", "Access-Control-Allow-Headers" to "x-ask"))
+        else -> null
+      }
+    }
+    val one = web(client("one"))
+    val two = web(client("two"))
+    onMain { one.loadUrl("$HOST/"); two.loadUrl("$HOST/") }
+    waitFor("both") { heard.count { it == "finished $HOST/" } == 2 }
+    for ((web, name) in listOf(one to "one", two to "two")) {
+      assertEquals(name, evaluate(web, "document.title"))
+      assertEquals(name, later(web, "fetch('/who').then(r => r.text())"))
+      assertEquals(name, later(web, "new Promise(k => { onmessage = e => k(e.data); document.querySelector('iframe').src += '?again' })"))
+      assertEquals(name, later(web, "new Promise(k => { const w = new Worker('/worker.js'); w.onmessage = e => k(e.data) })"))
+      assertEquals(name, later(web, "fetch('$OTHER/who', {headers: {'X-Ask': '1'}}).then(r => r.text())"))
+    }
+    assertTrue("a question before one to another site", requests.any { it.method == "OPTIONS" && it.url.toString() == "$OTHER/who" })
+  }
+
+  /** The page has the origin of its address, and what the app answers is as another site's is without the header that allows it. */
+  @Test fun anotherSitesAnswerNeedsItsWord() {
+    val web = web { request ->
+      when (request.url.path) {
+        "/" -> text("<title>page</title>")
+        "/open" -> text("open", "text/plain", headers = mapOf("Access-Control-Allow-Origin" to HOST))
+        "/closed" -> text("closed", "text/plain")
+        else -> null
+      }
+    }
+    loads(web, "$HOST/")
+    assertEquals("open", later(web, "fetch('$OTHER/open').then(r => r.text())"))
+    assertEquals("failed TypeError", later(web, "fetch('$OTHER/closed').then(r => r.text())"))
+  }
+
+  /** The body is not the app's to see, but it does not get in the way of what comes next. */
+  @Test fun whatIsPostedCanBeAnswered() {
+    val web = web { request -> text(if (request.url.path == "/") "<title>page</title>" else request.method, "text/html") }
+    loads(web, "$HOST/")
+    for (i in 1..3) assertEquals("POST", later(web, "fetch('/post$i', {method: 'POST', body: 'x'.repeat(300000)}).then(r => r.text())"))
+    assertEquals("PUT", later(web, "fetch('/put', {method: 'PUT', body: new Blob(['abc'])}).then(r => r.text())"))
+    loads(web, "$HOST/form") { it.postUrl("$HOST/form", "a=b".toByteArray()) }
+    assertEquals("POST", evaluate(web, "document.body.textContent"))
+    assertEquals("POST", of("/form").single().method)
+  }
+
+  @Test fun aVideoIsTheAppsToo() {
+    val clip = context.contentResolver.openInputStream(android.net.Uri.parse("content://${context.packageName}.shared/clip.mp4"))!!.use { it.readBytes() }
+    val web = web { request ->
+      if (request.url.path == "/clip.mp4") WebResourceResponse("video/mp4", null, java.io.BufferedInputStream(ByteArrayInputStream(clip))) else text("<title>page</title><video id=v muted src=/clip.mp4></video>")
+    }
+    loads(web, "$HOST/")
+    waitFor("the video") { evaluate(web, "var v = document.getElementById('v'); v.readyState > 0 || v.error != null") == "true" }
+    assertEquals("true", evaluate(web, "v.videoWidth > 0"))
+    assertEquals("true", later(web, "new Promise(k => { v.onseeked = () => k(v.currentTime > 0); v.currentTime = v.duration / 2 })"))
+    assertTrue("in parts", of("/clip.mp4").size > 1)
+  }
+
+  /** As in Chromium: the app gives all of it, whatever part the page wants. */
+  @Test fun aPartOfAnAnswer() {
+    val web = web { request -> if (request.url.path == "/ten") text("0123456789", "text/plain") else text("<title>page</title>") }
+    loads(web, "$HOST/")
+    assertEquals("200 345", later(web, "fetch('/ten', {headers: {Range: 'bytes=3-5'}}).then(async r => r.status + ' ' + await r.text())"))
+    assertEquals("200 89", later(web, "fetch('/ten', {headers: {Range: 'bytes=8-'}}).then(async r => r.status + ' ' + await r.text())"))
+    assertEquals("bytes=8-", of("/ten").last().requestHeaders.entries.single { it.key.equals("Range", true) }.value)
+  }
+
+  /** The older method, whose view the newer one calls by itself. */
+  @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+  @Test fun theOlderMethodIsAskedToo() {
+    val web = web(object : WebViewClient() {
+      override fun shouldInterceptRequest(view: WebView, url: String) = text("<title>$url</title>")
+      override fun onPageFinished(view: WebView, url: String) { heard += "finished $url" }
+    })
+    loads(web, "$HOST/old")
+    assertEquals("$HOST/old", evaluate(web, "document.title"))
+  }
+
+  /** The app sets its client once the page is there, and answers from then on. */
+  @Test fun aClientThatComesLaterIsAsked() {
+    val web = web(object : WebViewClient() {
+      override fun onPageFinished(view: WebView, url: String) { heard += "finished $url" }
+    })
+    loads(web, "$HOST/") { it.loadDataWithBaseURL("$HOST/", "<title>text</title>", "text/html", "utf-8", null) }
+    onMain { web.webViewClient = Client { text("late", "text/plain") } }
+    loads(web, "$HOST/later")
+    assertEquals("late", evaluate(web, "document.body.textContent"))
+    loads(web, "$HOST/") { it.loadDataWithBaseURL("$HOST/", "<title>text</title><script src=/part.js></script>", "text/html", "utf-8", "$HOST/") }
+    assertEquals(1, of("/part.js").size)
+  }
+
+  /** file: is asked about first, the app's own assets only where there is none. */
+  @Test fun filesAreAskedAbout() {
+    val there = File(context.filesDir, "asked.html").apply { writeText("<title>file</title>") }
+    val web = web { request ->
+      when {
+        request.url.path!!.endsWith("/mine.html") -> text("<title>mine</title><script src='file:///android_asset/web/gone.js'></script>")
+        request.url.path!!.endsWith("/gone.js") -> text("window.ran = 'ran'", "text/javascript")
+        else -> null
+      }
+    }
+    loads(web, "file:///nowhere/mine.html")  // whatever setAllowFileAccess says
+    assertEquals("mine ran", evaluate(web, "document.title + ' ' + ran"))
+    loads(web, "file:///android_asset/web/next.html")
+    assertEquals("$heard", listOf("resource file:///android_asset/web/next.html"), heard.filter { it.startsWith("resource") })
+    assertEquals("not about an asset that is there", emptyList<WebResourceRequest>(), requests.toList())
+    onMain { web.settings.allowFileAccess = true }
+    loads(web, "file://${there.path}")
+    assertEquals("file", evaluate(web, "document.title"))
+    assertEquals("$heard", 1, heard.count { it == "resource file://${there.path}" })
+    assertEquals(1, requests.size)
+  }
+
+  /** Only with `-e webviewThrows true`, in a run of its own, where it fails with that exception: on a device the app does not outlive it. */
+  @Test fun whatItThrowsIsTheAppsCrash() {
+    assumeTrue("no -e webviewThrows true", InstrumentationRegistry.getArguments().getString("webviewThrows") == "true")
+    val web = web { throw IllegalStateException("thrown by shouldInterceptRequest") }
+    onMain { web.loadUrl("$HOST/") }
+    Thread.sleep(10_000)
+  }
+
+  private companion object {
+    const val HOST = "https://appassets.androidplatform.net"
+    const val OTHER = "https://assets.invalid"
+    val GIF = android.util.Base64.decode("R0lGODlhAQABAPAAAP8AAAAAACwAAAAAAQABAAACAkQBADs=", 0)
+  }
+}

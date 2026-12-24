@@ -86,11 +86,14 @@ public final class Mac {
     return available = true;
   }
 
+  /** nativeOpen: what pages reach. Names alone without the INTERNET permission, and for those only what the app answers. */
+  private static final int WEB = 0, MAPPED = 1, ASKED = 2;
+
   /**
    * Before the first thing of an app's pages that may need the web: they have no network until then, and an app that never
    * gets here has neither the proxy's threads nor its keys. What is asked of pages after this waits until they have it.
    */
-  static synchronized void open() {
+  static synchronized void open(boolean internet) {
     boolean first = !opening;
     opening = true;
     if (first) nativeOpening();
@@ -98,15 +101,43 @@ public final class Mac {
     if (!first) return;
     daemon(() -> {
       try {
-        PageProxy p = PageProxy.start(NO_NETWORK, Mac::nativeOnlyItsOwn);
+        PageProxy p = PageProxy.start(NO_NETWORK, !internet, Mac::nativeOnlyItsOwn);
         byte[] key = p.leafKey().getEncoded();
-        proxy = p;
-        nativeOpen(null, p.port(), p.user(), p.password(), java.util.Arrays.copyOfRange(key, key.length - 65, key.length), NO_NETWORK,
-            NO_NETWORK ? PageProxy.answeredAddresses().toArray(String[]::new) : null);
+        synchronized (Mac.class) {
+          if (asking) p.ask(PageRequests::ask);
+          proxy = p;
+        }
+        nativeOpen(null, p.port(), p.user(), p.password(), java.util.Arrays.copyOfRange(key, key.length - 65, key.length), !internet ? ASKED : NO_NETWORK ? MAPPED : WEB,
+            NO_NETWORK && internet ? PageProxy.answeredAddresses().toArray(String[]::new) : null);
       } catch (Exception | LinkageError e) {
-        nativeOpen(String.valueOf(e), 0, "", "", new byte[0], true, null);
+        nativeOpen(String.valueOf(e), 0, "", "", new byte[0], ASKED, null);
       }
     }, "apksim-webview-open").start();
+  }
+
+  /** Some view's client has a shouldInterceptRequest: until the next reset pages' requests are read (PageProxy.ask). */
+  private static boolean asking;
+  /** Begins each view's mark on its requests (nativeMark), which only its own pages and PageProxy see. */
+  private static final String MARK = Long.toHexString(new java.security.SecureRandom().nextLong()) + "-";
+
+  static synchronized void ask(long id) {
+    nativeMark(id, MARK + id);
+    if (asking) return;
+    asking = true;
+    if (proxy != null) proxy.ask(PageRequests::ask);
+  }
+
+  /** The view a request is of by its mark, or null. After the last dot of one: 1 for the page itself. */
+  static SimWebView marked(String mark) {
+    if (mark == null || !mark.startsWith(MARK)) return null;
+    WeakReference<SimWebView> r = views.get(Long.parseLong(mark.substring(MARK.length(), mark.lastIndexOf('.'))));
+    return r == null ? null : r.get();
+  }
+
+  static List<SimWebView> views() {
+    List<SimWebView> all = new ArrayList<>();
+    for (WeakReference<SimWebView> r : views.values()) if (r.get() != null) all.add(r.get());
+    return all;
   }
 
   /** Before a page that may have cookies, which it can without a network too. */
@@ -260,6 +291,10 @@ public final class Mac {
       if (v != null) v.end();
     }
     evaluations.clear();
+    synchronized (Mac.class) {
+      asking = false;
+      if (proxy != null) proxy.ask(null);
+    }
     if (proxy != null) proxy.closeConnections();
     synchronized (Mac.class) {
       if (proxy == null && !left) return;
@@ -304,7 +339,7 @@ public final class Mac {
             Evaluation ev = evaluations.remove(key);
             if (ev != null && views.containsKey(id)) onMain(() -> ev.callback().onReceiveValue(s[0]));
           }
-          case EV_TASK -> PageFiles.start(v, key, s[0], s[1]);
+          case EV_TASK -> PageFiles.start(v, key, s[0], s[1], n[3] != 0);
           case EV_STILL -> {
             if (v != null) v.still();
           }
@@ -330,7 +365,10 @@ public final class Mac {
 
   private static native void nativeOpening();
 
-  private static native void nativeOpen(String why, int port, String user, String password, byte[] leafPoint, boolean noNetwork, String[] answered);
+  private static native void nativeOpen(String why, int port, String user, String password, byte[] leafPoint, int reach, String[] answered);
+
+  /** From the next load on each request of page `id` through the proxy has this in a header (PageReader.TAG), with ".1" after it for the page itself, else ".0". */
+  private static native void nativeMark(long id, String mark);
 
   private static native void nativeReset();
 
@@ -411,6 +449,9 @@ public final class Mac {
 
   /** `length`: -1 where nobody knows. `part`: which of the file it is, as Content-Range has it, or null for all. */
   static native boolean nativeTaskResponse(long key, String type, long length, String part);
+
+  /** The app's own answer. `headers`: names and values. */
+  static native boolean nativeTaskAnswer(long key, int status, String[] headers);
 
   static native boolean nativeTaskData(long key, byte[] data, int length);
 

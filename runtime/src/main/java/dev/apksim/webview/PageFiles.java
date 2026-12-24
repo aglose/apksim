@@ -5,6 +5,8 @@ import android.content.res.AssetFileDescriptor;
 import android.net.Uri;
 import android.util.TypedValue;
 import android.webkit.MimeTypeMap;
+import android.webkit.WebResourceResponse;
+import dev.apksim.net.PageProxy;
 import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -32,7 +34,7 @@ final class PageFiles {
   static final int DENIED = 1, NOT_FOUND = 2, BROKEN = 3;
 
   private static final AtomicInteger threads = new AtomicInteger();
-  private static final ExecutorService pool = Executors.newCachedThreadPool(r -> {
+  static final ExecutorService pool = Executors.newCachedThreadPool(r -> {
     Thread t = new Thread(r, "apksim-webview-io-" + threads.incrementAndGet());
     t.setDaemon(true);
     return t;
@@ -43,11 +45,22 @@ final class PageFiles {
   }
 
   /** `v` null: its WebView is gone. */
-  static void start(SimWebView v, long key, String url, String range) {
+  static void start(SimWebView v, long key, String url, String range, boolean main) {
     pool.execute(() -> {
       int failed = DENIED;
       try {
-        if (v != null) failed = answer(v, key, Uri.parse(url), range);
+        Uri uri = Uri.parse(url);
+        // As Chromium: about a file first, about the rest only where there is none.
+        boolean first = "file".equalsIgnoreCase(uri.getScheme()) && !ofTheApk(uri.getPath());
+        if (v == null || first && theApps(v, key, url, range, main, true)) failed = v == null ? DENIED : 0;
+        else {
+          try {
+            failed = answer(v, key, uri, range);
+          } catch (FileNotFoundException | SecurityException e) {
+            if (first || !theApps(v, key, url, range, main, false)) throw e;
+            failed = 0;
+          }
+        }
       } catch (FileNotFoundException e) {
         failed = NOT_FOUND;
       } catch (SecurityException e) {  // the provider's word
@@ -60,6 +73,25 @@ final class PageFiles {
       }
       Mac.nativeTaskEnd(key, failed);
     });
+  }
+
+  static boolean ofTheApk(String path) {
+    return path != null && (path.startsWith("/android_asset/") || path.startsWith("/android_res/"));
+  }
+
+  /** Whether the app has answered this itself (shouldInterceptRequest). */
+  private static boolean theApps(SimWebView v, long key, String url, String range, boolean main, boolean say) throws IOException {
+    WebResourceResponse r = v.intercept(url, "GET", range.isEmpty() ? new java.util.HashMap<>() : new java.util.HashMap<>(java.util.Map.of("Range", range)), main, say);
+    if (r == null) return false;
+    PageProxy.Answer a = PageRequests.answer(r);
+    java.util.List<String> headers = new java.util.ArrayList<>();
+    a.headers().forEach((name, value) -> headers.addAll(java.util.List.of(name, value)));
+    try (InputStream in = a.body()) {
+      if (!Mac.nativeTaskAnswer(key, a.status(), headers.toArray(new String[0])) || in == null) return true;
+      byte[] piece = new byte[65536];
+      for (int n; (n = in.read(piece)) >= 0; ) if (n > 0 && !Mac.nativeTaskData(key, piece, n)) return true;
+    }
+    return true;
   }
 
   private record Found(InputStream in, String type, long length) {}

@@ -11,14 +11,15 @@ tests    WebViewPageTest: a page from memory with its callbacks in order, its sc
          touch's rights (the Mac's clipboard). WebViewInputTest: touches, scrolling, the wheel, keys, an input method, the
          clipboard. WebViewNavigationTest: where a page goes and what the app is asked and hears of it, many loads in a row.
          WebViewFilesTest: pages from the app's assets, resources, files and providers.
+         WebViewInterceptTest: pages and their parts that the app answers itself (shouldInterceptRequest), of addresses no server has.
          WebViewProviderTest too: the WebView's package, which apps ask for
 offline  the same under --no-network
 closed   in an app without the INTERNET permission (the test app with another name for it) nothing a page tries reaches a TCP and a UDP
-         listener on this machine, and each address is an error, once
+         listener on this machine, and each address is an error, once; what the app answers itself loads
 clock    under --realtime-clock, a page that changes as its last picture but one is let go
 web      WebViewNetworkTest: pages of the servers in scripts/webview-fixture.py, which stand for *.apksim.test
          (--network-host, --network-trust): the callbacks of each way a load can end, the redirects, what is in a page, reload, the
-         user agent, cookies shared with CookieManager, which last for the app's next launch. What an app misses is said once; `settle` waits for a page that is seen, not for a server that never answers a
+         user agent, cookies shared with CookieManager, which last for the app's next launch. What shouldInterceptRequest leaves is the server's; where it is not called is said once; `settle` waits for a page that is seen, not for a server that never answers a
          hidden view; `network offline`; a page recorded and played back without its servers. With --no-network, of a page that
          tries what it can only the proxy hears (lsof of WebKit's network process), a server at this Mac's own address does not, however
          that is spelled, nor https at ::1 and localhost, nor the address its certificate names; without the option all do. A mapped or
@@ -27,7 +28,8 @@ slow     WebViewNavigationTest's cases with pages that take their time or never 
          stopped or replaced at once. `settle` waits for the page behind a tapped link, or behind one that goes on by itself, and not for one that hangs in a hidden
          view; no address is given to the Mac's Safe Browsing service; an app that throws from shouldOverrideUrlLoading crashes
          as such
-broken   a page that cannot be made (WebKit's rules have no folder to go to): an error, and every script gets an answer
+broken   a page that cannot be made (WebKit's rules have no folder to go to): an error, and every script gets an answer. And what an
+         app throws from shouldInterceptRequest is its main thread's exception
 screen   apksim://webview in a cold launch and in a warm one (with --no-network): the callbacks on screen, the page's colours in `shot`
          right after `settle`, the memory it adds to the process (budget 40 MB, against another screen of the app), that
          WebKit's processes end with the app; and a web address nobody serves, which is an error
@@ -51,6 +53,7 @@ PAGE_TEST = "dev.apksim.composeapp.WebViewPageTest"
 FILES_TEST = "dev.apksim.composeapp.WebViewFilesTest"
 INPUT_TEST = "dev.apksim.composeapp.WebViewInputTest"
 NAVIGATION_TEST = "dev.apksim.composeapp.WebViewNavigationTest"
+INTERCEPT_TEST = "dev.apksim.composeapp.WebViewInterceptTest"
 NETWORK_TEST = "dev.apksim.composeapp.WebViewNetworkTest"
 # The addresses the tests' pages name have nobody there, and no resolver is asked for them.
 UNREACHED = [a for h in ("example", "other", "bank", "no") for a in ("--network-host", f"{h}.invalid=127.0.0.1:1")]
@@ -93,14 +96,14 @@ def cost(out, port):
               and "Loaded library" in text and ("libwebview.dylib" in text) == want, f"exit {r.returncode}\n{r.stdout[-600:]}")
 
 
-def suite(out, name, *options, tests=f"{PAGE_TEST},{INPUT_TEST},{NAVIGATION_TEST},{FILES_TEST},dev.apksim.composeapp.WebViewProviderTest", least=94, skips=10, extras=(), app=APP):
+def suite(out, name, *options, tests=f"{PAGE_TEST},{INPUT_TEST},{NAVIGATION_TEST},{FILES_TEST},{INTERCEPT_TEST},dev.apksim.composeapp.WebViewProviderTest", least=107, skips=11, extras=(), app=APP):
     r = subprocess.run([str(ROOT / "apksim"), "--headless", *options, "--instrument", str(TEST), "-e", "class",
                         tests, "-e", "webview", "true", *extras, str(app)],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=900)
     (out / f"{name}.log").write_text(r.stdout)
     ran = re.search(r"^OK \((\d+) tests?\)$", r.stdout, re.M)
     codes = re.findall(r"^INSTRUMENTATION_STATUS_CODE: (-?\d+)$", r.stdout, re.M)
-    skipped = codes.count("-4")  # aPageThatCannotBeMadeAnswersAll, but in `broken`; noNetworkForAnyAddress, but in `closed`; the slow ones
+    skipped = codes.count("-4")  # aPageThatCannotBeMadeAnswersAll, but in `broken`; noNetworkForAnyAddress, but in `closed`; whatItThrowsIsTheAppsCrash; the slow ones
     check(f"{' '.join([name, *options])}: {codes.count('0')} passed", r.returncode == 0 and ran and skipped == skips
           and int(ran[1]) - skipped == codes.count("0") >= least,
           f"exit {r.returncode}\n" + ("\n".join(re.findall(r"^Error in .*\n.*", r.stdout, re.M)) or r.stdout[-800:]))
@@ -130,7 +133,7 @@ def closed(out, port):
                 data = data.replace((name + "T").encode("utf-16-le"), (name + "X").encode("utf-16-le"))
             new.writestr(item, data)
     log = suite(out, "closed", tests=",".join([PAGE_TEST + "#noNetworkForAnyAddress", NAVIGATION_TEST + "#aFrameIsAskedForOnlyWhereItIsNoWebAddress",
-                NAVIGATION_TEST + "#aPageThatIsRefusedAnAddressWhileItLoadsSettles", FILES_TEST, *(f"{PAGE_TEST}#{case}" for case in ("aTextSharesItsCookiesWithTheApp", "aTextLeavesNoCookies", "aTextLeavesNoCookiesEither"))]), least=15, skips=0, app=app)
+                NAVIGATION_TEST + "#aPageThatIsRefusedAnAddressWhileItLoadsSettles", FILES_TEST, INTERCEPT_TEST, *(f"{PAGE_TEST}#{case}" for case in ("aTextSharesItsCookiesWithTheApp", "aTextLeavesNoCookies", "aTextLeavesNoCookiesEither"))]), least=28, skips=1, app=app)
     check("the log says once that it is the permission", log.count("webview: the app has no INTERNET permission") == 1)
 
 
@@ -140,6 +143,11 @@ def clock(out, port):
 
 def broken(out, port):
     suite(out, "broken", tests=PAGE_TEST + "#aPageThatCannotBeMadeAnswersAll", least=1, skips=0, extras=("-e", "webviewBroken", "true"))
+    r = subprocess.run([str(ROOT / "apksim"), "--headless", "--instrument", str(TEST), "-e", "class", INTERCEPT_TEST + "#whatItThrowsIsTheAppsCrash", "-e", "webview", "true",
+                        "-e", "webviewThrows", "true", str(APP)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=300)
+    (out / "throws.log").write_text(r.stdout)
+    check("what an app throws from shouldInterceptRequest is its main thread's exception, which ends the test", "FAILURES!!!" in r.stdout
+          and "stack=java.lang.IllegalStateException: thrown by shouldInterceptRequest" in r.stdout and "NSInternalInconsistencyException" not in r.stdout, f"exit {r.returncode}\n{r.stdout[-1500:]}")
 
 
 def slow(out, port):
@@ -270,14 +278,14 @@ def web(out, port):
         return settled, " ".join(lines[:2])
 
     with servers(out) as (ports, options, asked):
-        log = suite(out, "web", *options, tests=NETWORK_TEST, least=52, skips=0, extras=("-e", "webviewWeb", str(ports["http"])))
-        said = log.count(". WebView does not call shouldInterceptRequest yet")  # of the first test that meets it
-        check(f"and that shouldInterceptRequest is not called ({said})", said == 1)
+        log = suite(out, "web", *options, tests=NETWORK_TEST, least=58, skips=0, extras=("-e", "webviewWeb", str(ports["http"])))
+        said = log.count("known gaps: the app called WebViewClient.shouldInterceptRequest. WebView does not call")
+        check(f"and the log says once that shouldInterceptRequest is not called for this machine's own servers ({said})", said == 1)
         check("and once that a page from a file has read what its server does not allow", log.count("which does not allow it (no Access-Control-Allow-Origin)") == 1)
         for case in ("aTextMayNameTheWeb", "aTextMayNameWhatIsBesideIt", "aScriptMayNameWhatIsBesideIt", "aTextMayHaveAFileToFetch"):  # each the first to need the web
             log = suite(out, f"web-{case}", *options, tests=f"{NETWORK_TEST}#{case}", least=1, skips=0, extras=("-e", "webviewWeb", str(ports["http"])))
             said = log.count("known gaps: the app called WebViewClient.shouldInterceptRequest. WebView does not call")
-            check(f"and the log says of a client with shouldInterceptRequest that it is not called ({said})", said == (case == "aTextMayNameWhatIsBesideIt"))
+            check(f"and the log does not say that shouldInterceptRequest is not called ({said})", said == 0)
         for launch in ("first", "second"):  # of one app with its data: a sign-in on a page lasts, with a date or without
             with app(out / f"kept-{launch}.log", port, *options, *(["--fresh"] if launch == "first" else [])) as (say, proc):
                 if launch == "first":

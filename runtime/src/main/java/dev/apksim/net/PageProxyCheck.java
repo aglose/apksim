@@ -49,12 +49,13 @@ import javax.net.ssl.X509TrustManager;
 /**
  * The page proxy without WebKit or Android (issue 916, scripts/check-page-proxy.sh): {@link PageProxy} driven by the
  * JDK's HTTP client and by plain sockets, as WebKit drives it, against servers on this machine. A client "of the page"
- * takes a certificate by its key alone, as WebKit's caller will. Four runs, each a process of its own as an app is:
+ * takes a certificate by its key alone, as WebKit's caller will. Six runs, each a process of its own as an app is:
  *
  * <ul>
  * <li>`live`: nothing on. `-Dapksim.netCheckLoopback=true` makes loopback count as remote, so NAME.localhost is a
  *     server's name that needs no DNS.
  * <li>`record DIR` and `replay DIR`: what the first run records answers the second, where no server runs.
+ * <li>`asked` and `answered`: with an app that answers requests itself, and one without the INTERNET permission too.
  * <li>`nonetwork`: as under --no-network, loopback being loopback.
  * </ul>
  */
@@ -122,6 +123,8 @@ final class PageProxyCheck {
       case "record" -> record(Path.of(args[1]));
       case "replay" -> replay(Path.of(args[1]));
       case "nonetwork" -> noNetwork();
+      case "asked" -> asked();
+      case "answered" -> answered();
       default -> throw new IllegalArgumentException(args[0]);
     }
     String said = log.toString(StandardCharsets.UTF_8);
@@ -134,8 +137,8 @@ final class PageProxyCheck {
 
   private static void live() throws Exception {
     Net.configure();
-    proxy = PageProxy.start(false, h -> h.equals("hsts.localhost"));
-    check(proxy == PageProxy.start(true, h -> true), "a second start is the same proxy");
+    proxy = PageProxy.start(false, false, h -> h.equals("hsts.localhost"));
+    check(proxy == PageProxy.start(true, false, h -> true), "a second start is the same proxy");
     int h1 = tls(servers, "h1.localhost", null, PageProxyCheck::http1), h2 = tls(servers, "h2.localhost", "h2", (s, in, out) -> H2RuleCheck.serve(s));
     int plain = serve(PageProxyCheck::http1);
     HttpClient page = page(proxy.leafKey());
@@ -449,7 +452,7 @@ final class PageProxyCheck {
     System.setProperty("apksim.networkHost", "shop.test=127.0.0.1:" + shop);
     System.setProperty("apksim.networkInspect", "true");
     Net.configure();
-    proxy = PageProxy.start(false, h -> h.equals("hsts.localhost"));
+    proxy = PageProxy.start(false, false, h -> h.equals("hsts.localhost"));
     HttpClient page = page(proxy.leafKey());
     String a = "https://h1.localhost:" + h1, b = "https://h2.localhost:" + h2;
     same("200 HTTP_1_1 /a", () -> get(page, a + "/a"), "http/1.1 while recording");
@@ -496,7 +499,7 @@ final class PageProxyCheck {
     String[] ports = Files.readString(dir.resolve("ports")).split(" ");
     System.setProperty("apksim.network", "replay:" + dir.resolve("pages.har"));
     Net.configure();
-    proxy = PageProxy.start(true, h -> true);
+    proxy = PageProxy.start(true, false, h -> true);
     HttpClient page = page(proxy.leafKey());
     String a = "https://h1.localhost:" + ports[0], b = "https://h2.localhost:" + ports[1];
     same("200 HTTP_1_1 /a", () -> get(page, a + "/a"), "the recording answers, no server there");
@@ -516,7 +519,7 @@ final class PageProxyCheck {
     System.setProperty("apksim.networkHost", "shop.test=127.0.0.1:" + shop + ",my_app.test=127.0.0.1:" + shop + "," + NO_LOOKUP + ".test=" + address + ",2001:db8::1=" + address + ",203.0.113.5=" + address + ",127.0.0.9=" + address);
     Net.configure();
     check(PageProxy.answeredAddresses().equals(java.util.List.of("2001:db8::1", "203.0.113.5")), "the mapped addresses in digits, not this Mac's: " + PageProxy.answeredAddresses());
-    proxy = PageProxy.start(true, h -> true);
+    proxy = PageProxy.start(true, false, h -> true);
     HttpClient page = page(proxy.leafKey());
     same("200 HTTP_1_1 /a", () -> get(page, "https://shop.test/a"), "a mapped host, never carried untouched");
     same("200 /b", () -> http(tunnel(NO_LOOKUP + ".test:80"), "/b"), "a mapped host is not looked up");
@@ -533,6 +536,226 @@ final class PageProxyCheck {
         "a name Java's TLS does not take gets no server's certificate here: " + proxy.failure("my_app.test", 443, 0));
     HttpClient strict = page(servers.leafPublicKey());
     for (int i = 0; i < 3; i++) check(!got(() -> get(strict, "https://shop.test/h")).startsWith("200"), "a page that refuses the proxy's certificate gets no other, try " + (i + 1));
+  }
+
+  private static final List<String> asks = Collections.synchronizedList(new ArrayList<>());
+  private static final AtomicInteger closed = new AtomicInteger();
+
+  /** As an app's: it has /mine..., and leaves the rest. */
+  private static PageProxy.Answer app(PageProxy.Ask a) {
+    String path = URI.create(a.url()).getPath();
+    asks.add(a.method() + " " + a.url() + (a.view() == null ? "" : " by " + a.view()));
+    if (!path.startsWith("/mine")) return null;
+    InputStream body = path.equals("/mine-nothing") ? null : new java.io.FilterInputStream(new java.io.ByteArrayInputStream(path.repeat(path.equals("/mine-long") ? 100_000 : 1).getBytes())) {
+      @Override
+      public int read(byte[] b, int off, int len) throws IOException {
+        int n = super.read(b, off, len);
+        if (n < 0 && path.equals("/mine-cut")) throw new IOException("the app's stream broke");
+        return n;
+      }
+
+      @Override
+      public void close() {
+        closed.incrementAndGet();
+      }
+    };
+    return new PageProxy.Answer(path.equals("/mine-nothing") ? 404 : 200, "Its\r\nX-Injected: 1", Map.of("X-Mine", "a\r\nX-Injected: 2", "Content-Length", "3", "Set-Cookie", "a=b"), body);
+  }
+
+  /** A server that hangs up on a connection it was asked on once, and says what it was asked. */
+  private static void moody(Socket s, InputStream in, OutputStream out) throws Exception {
+    for (int n = 1; ; n++) {
+      String first = Net.readLine(in);
+      if (first == null || !first.contains(" ")) return;
+      StringBuilder head = new StringBuilder(first);
+      int length = 0;
+      for (String l; !(l = Net.readLine(in)).isEmpty(); ) {
+        head.append('|').append(l);
+        if (l.toLowerCase().startsWith("content-length:")) length = Integer.parseInt(l.substring(15).strip());
+      }
+      String path = first.split(" ")[1];
+      if (path.equals("/early")) out.write("HTTP/1.1 103 Early Hints\r\nLink: </a>\r\n\r\nHTTP/1.1 100 Continue\r\n\r\n".getBytes());
+      byte[] body = (path.equals("/sum") ? sum(in.readNBytes(length)) : path.equals("/head") ? head.toString() : path + " " + n).getBytes();
+      switch (path) {
+        case "/none" -> out.write("HTTP/1.1 304 Not Modified\r\nContent-Length: 99\r\n\r\n".getBytes());
+        case "/chunks" -> out.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTrailer: X-T\r\n\r\n3;a=b\r\nabc\r\n2\r\nde\r\n0\r\nX-T: 1\r\n\r\n".getBytes());
+        case "/end" -> out.write("HTTP/1.1 200 OK\r\n\r\nto the end".getBytes());
+        case "/cut" -> out.write("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc".getBytes());
+        case "/silent" -> {}
+        case "/go" -> out.write("HTTP/1.1 302 Found\r\nLocation: there?a=b#c\r\nContent-Length: 0\r\n\r\n".getBytes());
+        default -> {
+          out.write(("HTTP/1.1 200 OK\r\nContent-Length: " + body.length + "\r\n\r\n").getBytes());
+          if (!first.startsWith("HEAD ")) out.write(body);
+        }
+      }
+      out.flush();
+      if (List.of("/end", "/cut", "/silent", "/once").contains(path)) return;
+    }
+  }
+
+  /** A request on a connection that may be kept, and all of its answer: "STATUS BODY". */
+  private static String one(Socket s, String method, String path, String more, byte[] body) throws IOException {
+    OutputStream out = s.getOutputStream();
+    out.write((method + " " + path + " HTTP/1.1\r\nHost: x\r\n" + more + (body.length > 0 ? "Content-Length: " + body.length + "\r\n" : "") + "\r\n").getBytes());
+    out.write(body);
+    out.flush();
+    InputStream in = s.getInputStream();
+    String first;
+    int length;
+    boolean chunked;
+    do {
+      first = Net.readLine(in);
+      if (first == null) throw new IOException("no answer");
+      length = -1;
+      chunked = false;
+      for (String l; !(l = Net.readLine(in)).isEmpty(); ) {
+        if (l.toLowerCase().startsWith("content-length:")) length = Integer.parseInt(l.substring(15).strip());
+        chunked |= l.equalsIgnoreCase("Transfer-Encoding: chunked");
+        if (l.startsWith("X-Injected") || l.startsWith("Set-Cookie")) throw new IOException("the app put a line in: " + l);
+      }
+    } while (first.contains(" 100 ") || first.contains(" 103 "));
+    String status = first.split(" ")[1];
+    if (method.equals("HEAD") || status.equals("304")) return status;
+    if (!chunked) return status + " " + new String(length < 0 ? in.readAllBytes() : in.readNBytes(length));
+    ByteArrayOutputStream all = new ByteArrayOutputStream();
+    while (true) {
+      String size = Net.readLine(in);
+      if (size == null) throw new IOException("cut");
+      int n = Integer.parseInt(size.split(";")[0], 16);
+      if (n == 0) break;
+      all.write(in.readNBytes(n));
+      Net.readLine(in);
+    }
+    while (!Net.readLine(in).isEmpty()) {}
+    return status + " " + all;
+  }
+
+  private static String one(Socket s, String path) throws IOException {
+    return one(s, "GET", path, "", new byte[0]);
+  }
+
+  private static void asked() throws Exception {
+    Net.configure();
+    proxy = PageProxy.start(false, false, h -> h.equals("hsts.localhost"));
+    int h1 = tls(servers, "h1.localhost", null, PageProxyCheck::http1), h2 = tls(servers, "h2.localhost", "h2", (s, in, out) -> H2RuleCheck.serve(s));
+    int plain = serve(PageProxyCheck::moody), hsts = tls(servers, "hsts.localhost", null, PageProxyCheck::http1);
+    HttpClient page = page(proxy.leafKey());
+
+    System.out.println("== connections from before");
+    Socket kept = tunnel("h1.localhost:" + plain), talks = tunnel("h1.localhost:" + plain);
+    same("200 /a 1", () -> one(kept, "/a"), "a page's connection");
+    CompletableFuture<String> events = new CompletableFuture<>();
+    Thread.ofVirtual().start(() -> events.complete(got(() -> page.send(request("https://h1.localhost:" + h1 + "/sse"), HttpResponse.BodyHandlers.ofString()).body())));
+    Thread.sleep(350);
+    same("200 /b 1", () -> one(talks, "/b"), "and another");
+    proxy.ask(PageProxyCheck::app);
+    for (Socket s : List.of(kept, talks)) check(!got(() -> one(s, "/mine")).startsWith("200") && asks.isEmpty(), "nothing new is asked on one, for WebKit to ask again on another");
+    same("data: 0\n\ndata: 1\n\ndata: 2\n\n", events::join, "one in the middle of an answer ends as it would have");
+
+    System.out.println("== the app is asked first");
+    String tag = PageReader.TAG + ": v-1.1\r\n";
+    try (Socket s = tunnel(NO_LOOKUP + ".test:80")) {
+      same("200 /mine", () -> one(s, "GET", "/mine", tag, new byte[0]), "about a host nobody has");
+      same("200 " + "/mine-long".repeat(100_000), () -> one(s, "/mine-long"), "a long answer, on the same connection");
+      same("404 ", () -> one(s, "/mine-nothing"), "nothing");
+      same("200", () -> one(s, "HEAD", "/mine", "", new byte[0]), "HEAD");
+      same("200 /mine", () -> one(s, "POST", "/mine", "", new byte[300_000]), "a POST whose body nobody wants");
+      same("200 /mine", () -> one(s, "/mine"), "and what comes after it");
+      check(!got(() -> one(s, "/mine-cut")).startsWith("200"), "a stream that breaks is no whole answer");
+    }
+    check(asks.contains("GET http://" + NO_LOOKUP + ".test/mine by v-1.1"), "by its address and view: " + asks.getFirst().replace(NO_LOOKUP, "x..."));
+    check(soon(() -> closed.get() == 6, 2000), "each stream is closed: " + closed);
+    same("200 HTTP_1_1 /mine", () -> get(page, "https://h2.localhost:" + h2 + "/mine"), "over TLS");
+    check(got(() -> get(page, "https://" + NO_LOOKUP.substring(1) + ".test/other")).contains("Exception"), "a host nobody has, nor the app");
+
+    System.out.println("== what it leaves is the server's");
+    try (Socket s = tunnel("h1.localhost:" + plain)) {
+      same("200 /a 1", () -> one(s, "/a"), "a request");
+      same("200 /b 2", () -> one(s, "/b"), "the next, on the same connection to the server");
+      String head = got(() -> one(s, "GET", "/head", tag + "X-Own: 1\r\n", new byte[0]));
+      check(head.equals("200 GET /head HTTP/1.1|Host: x|X-Own: 1"), "as it was, but for the view: " + head);
+      same("200 abcde", () -> one(s, "/chunks"), "in chunks, with a trailer");
+      same("304", () -> one(s, "/none"), "an answer without a body, whatever it says");
+      same("200", () -> one(s, "HEAD", "/a", "", new byte[0]), "HEAD");
+      byte[] big = new byte[500_000];
+      new java.util.Random(2).nextBytes(big);
+      same("200 " + sum(big), () -> one(s, "POST", "/sum", "", big), "a POST");
+      same("200 /early 8", () -> one(s, "/early"), "words before the answer");
+      same("200 /mine", () -> one(s, "/mine"), "the app's in between");
+      same("200 /once 9", () -> one(s, "/once"), "the server hangs up after this one");
+      Thread.sleep(100);
+      same("200 /a 1", () -> one(s, "/a"), "and is asked on another connection for the next");
+      same("302 ", () -> one(s, "/go"), "a redirect");
+      asks.clear();
+      same("200 /there?a=b 3", () -> one(s, "/there?a=b"), "where it leads");
+      check(asks.isEmpty(), "is not asked about: " + asks);
+      same("200 /there?a=b 4", () -> one(s, "/there?a=b"), "a second time");
+      check(asks.size() == 1, "it is: " + asks);
+      same("200 to the end", () -> one(s, "/end"), "an answer that ends with the connection");
+      check(s.getInputStream().read() < 0, "ends the page's too");
+    }
+    for (String path : List.of("/cut", "/silent")) {
+      same("reset", () -> {
+        try (Socket s = tunnel("h1.localhost:" + plain)) {
+          s.getOutputStream().write(("GET " + path + " HTTP/1.1\r\nHost: x\r\n\r\n").getBytes());
+          return "looks complete after " + s.getInputStream().readAllBytes().length + " bytes";
+        } catch (IOException e) {
+          return "reset";
+        }
+      }, path + " is no complete answer");
+    }
+    same("echo: hi", () -> socket(page, "wss://h1.localhost:" + h1 + "/ws"), "a WebSocket over TLS");
+    check(asks.stream().noneMatch(a -> a.contains("/ws")), "which is not asked about");
+    same("200 HTTP_1_1 /a", () -> get(page, "https://h1.localhost:" + h1 + "/a"), "https");
+    events(page, "https://h1.localhost:" + h1 + "/sse");
+    int strange = tls(stranger, "strange.localhost", null, PageProxyCheck::http1);
+    long since = System.nanoTime();
+    failing(page, "https://strange.localhost:" + strange, PageProxy.Reason.BAD_CERTIFICATE, since, "a server this machine cannot verify");
+    failing(page, "https://dead.localhost:" + freePort(), PageProxy.Reason.REFUSED, since, "a server that is not there");
+    same("the server's", () -> whose("hsts.localhost:" + hsts, "hsts.localhost"), "a page that takes only the server's certificate gets that");
+    check(!proxy.asks("hsts.localhost", true) && !proxy.asks("127.0.0.1", false) && !proxy.asks("LOCALHOST", true) && !proxy.asks("my_app.localhost", true)
+        && proxy.asks("my_app.localhost", false) && proxy.asks("h1.localhost", true) && proxy.asks("nowhere.test", false), "and says so");
+    same("the server's", () -> whose("my_app.localhost:" + h1, null), "so does one whose host has a name Java's TLS does not take");
+
+    System.out.println("== what stays");
+    // A page that gives up while the server thinks.
+    proxy.closeConnections();
+    check(soon(() -> proxy.connections() == 0, 2000), "nothing is left of what was before: " + proxy.connections());
+    int before = 0;
+    Socket gone = tunnel("h1.localhost:" + h1Slow());
+    gone.getOutputStream().write("GET /slow HTTP/1.1\r\nHost: x\r\n\r\n".getBytes());
+    check(soon(() -> proxy.connections() > before, 2000), "a request on its way");
+    gone.close();
+    check(soon(() -> proxy.connections() <= before, 500), "ends with its page: " + before + " before, " + proxy.connections() + " now");
+    proxy.ask(null);
+    proxy.closeConnections();
+    same("200 HTTP_2 /b", () -> get(page(proxy.leafKey()), "https://h2.localhost:" + h2 + "/b"), "with nobody to ask it is a pipe again");
+  }
+
+  /** A server that never answers. */
+  private static int h1Slow() throws IOException {
+    return serve((s, in, out) -> in.readAllBytes());
+  }
+
+  private static void answered() throws Exception {
+    int plain = serve(PageProxyCheck::moody), local = tls(servers, "a.localhost", null, PageProxyCheck::http1);
+    System.setProperty("apksim.networkHost", "shop.test=127.0.0.1:" + plain);
+    Net.configure();
+    proxy = PageProxy.start(false, true, h -> h.equals("hsts.test"));
+    proxy.ask(PageProxyCheck::app);
+    HttpClient page = page(proxy.leafKey());
+    same("200 HTTP_1_1 /mine", () -> get(page, "https://shop.test/mine"), "what the app answers");
+    same("200 HTTP_1_1 /mine", () -> get(page, "https://hsts.test/mine"), "never carried untouched");
+    for (String[] to : new String[][] {{"http://shop.test", "80"}, {"https://a.localhost:" + local, "" + local}, {"http://203.0.113.9", "80"}}) {
+      URI u = URI.create(to[0]);
+      long since = System.nanoTime();
+      check(!got(() -> one(tunnel(u.getHost() + ":" + to[1]), "/other")).startsWith("200"), "nothing else of " + to[0].replaceAll(":[0-9]+$", ""));
+      if (!to[0].startsWith("https")) check(proxy.failure(u.getHost(), 80, since).reason() == PageProxy.Reason.BLOCKED, "for want of the permission");
+    }
+    proxy.ask(null);
+    proxy.closeConnections();
+    same("HTTP/1.1 502 Bad Gateway BLOCKED", () -> refused("shop.test", 443), "nor with nobody to ask");
+    check(!Net.command(new String[] {"network", "failures"}).contains("DNS lookup"), "no name was looked up: " + Net.command(new String[] {"network", "failures"}));
   }
 
   // ------------------------------------------------------------------ the page's side
