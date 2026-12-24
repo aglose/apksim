@@ -95,8 +95,21 @@ public final class FusedLocationPilot {
 
   private static volatile Location lastLocation;
 
-  /** One requestLocationUpdates(): a LocationCallback's binder or a LocationListener's, and how many fixes it still gets. */
-  private record Watcher(boolean callback, AtomicInteger left) {}
+  /**
+   * One request: a LocationCallback's binder or a LocationListener's, how many fixes it still gets, and the
+   * {@link SystemClock#elapsedRealtime} its duration ends at.
+   */
+  private record Watcher(boolean callback, AtomicInteger left, long until) {}
+
+  /** What ends a request by itself: LocationRequest's setMaxUpdates() and setDurationMillis(). */
+  private record Limits(int updates, long millis) {
+    static final Limits NONE = new Limits(Integer.MAX_VALUE, Long.MAX_VALUE);
+  }
+
+  // The listener id, "name@hash", of the request the client's getCurrentLocation() makes when it falls back to updates.
+  private static final String CURRENT_LOCATION_ID = "GetCurrentLocation@";
+  // ILocationCallback's third method, without arguments: that request ends with null.
+  private static final int TX_NO_CURRENT_LOCATION = IBinder.FIRST_CALL_TRANSACTION + 2;
 
   private static final Map<IBinder, Watcher> WATCHERS = new ConcurrentHashMap<>();
 
@@ -241,6 +254,10 @@ public final class FusedLocationPilot {
 
   /** Gives a watcher the current fix, if there is one and the app may know it. Its last one ends the request. */
   private static void tell(Application app, IBinder binder, Watcher watcher) {
+    if (SystemClock.elapsedRealtime() >= watcher.until) {
+      WATCHERS.remove(binder, watcher);
+      return;
+    }
     Location l = hasFinePermission(app) || hasCoarsePermission(app) ? locationForCaller(app) : null;
     if (l == null) return;
     int left = watcher.left.getAndDecrement();
@@ -267,6 +284,18 @@ public final class FusedLocationPilot {
       binder.transact(IBinder.FIRST_CALL_TRANSACTION, p, null, IBinder.FLAG_ONEWAY);
     } catch (RemoteException e) {
       WATCHERS.remove(binder, watcher);
+    } finally {
+      p.recycle();
+    }
+  }
+
+  /** getCurrentLocation() without a fix: a device completes it with null. */
+  private static void tellNone(IBinder callback) {
+    Parcel p = Parcel.obtain();
+    try {
+      p.writeInterfaceToken(LOCATION_CALLBACK_DESCRIPTOR);
+      callback.transact(TX_NO_CURRENT_LOCATION, p, null, IBinder.FLAG_ONEWAY);
+    } catch (RemoteException ignored) {
     } finally {
       p.recycle();
     }
@@ -349,12 +378,15 @@ public final class FusedLocationPilot {
 
     /**
      * LocationRequestUpdateData { 1: 1 to add, 2 to remove; 2: LocationRequestInternal { 1: LocationRequest { 6: most
-     * updates } }; 3: listener; 4: PendingIntent; 5: callback; 6: who hears how it went }. A new watcher gets the fix there
-     * is at once, then each one LocationSim sends, whatever interval it asked for.
+     * updates; 10: duration in ms } }; 3: listener; 4: PendingIntent; 5: callback; 6: who hears how it went; 8: listener id }.
+     * A new watcher gets the fix there is at once, then each one LocationSim sends, whatever interval it asked for.
+     * getCurrentLocation()'s is answered once, with the fix or with null, and not kept: its client forgets the listener
+     * without saying so.
      */
     private void updateLocationRequest(Parcel data) {
       int operation = 1;
-      int most = Integer.MAX_VALUE;
+      Limits limits = Limits.NONE;
+      String id = null;
       IBinder listener = null, callback = null, result = null;
       boolean pendingIntent = false;
       if (data.readInt() != 0) {
@@ -363,11 +395,12 @@ public final class FusedLocationPilot {
           int header = data.readInt(), size = fieldSize(data, header), at = data.dataPosition();
           switch (header & 0xFFFF) {
             case 1 -> operation = data.readInt();
-            case 2 -> most = mostUpdates(data);
+            case 2 -> limits = limits(data);
             case 3 -> listener = data.readStrongBinder();
             case 4 -> pendingIntent = size > 0;
             case 5 -> callback = data.readStrongBinder();
             case 6 -> result = data.readStrongBinder();
+            case 8 -> id = data.readString();
             default -> {}
           }
           data.setDataPosition(at + size);
@@ -388,25 +421,36 @@ public final class FusedLocationPilot {
         sendProviderResult(result, why);
         return;
       }
-      Watcher w = new Watcher(callback != null, new AtomicInteger(most));
+      boolean current = callback != null && id != null && id.startsWith(CURRENT_LOCATION_ID);
+      long now = SystemClock.elapsedRealtime();
+      long until = limits.millis() < Long.MAX_VALUE - now ? now + limits.millis() : Long.MAX_VALUE;
+      Watcher w = new Watcher(callback != null, new AtomicInteger(current ? 1 : limits.updates()), until);
       WATCHERS.put(watcher, w);
       sendProviderResult(result, null);
       tell(app, watcher, w);
+      // Still there: there was no fix to give it.
+      if (current && WATCHERS.remove(watcher, w)) tellNone(watcher);
     }
 
-    /** LocationRequest's field 6 (setMaxUpdates), inside a LocationRequestInternal's field 1. */
-    private static int mostUpdates(Parcel data) {
-      for (int wanted : new int[] {1, 6}) {
-        int end = enterSafeParcel(data);
-        boolean found = false;
-        while (!found && data.dataPosition() < end) {
-          int header = data.readInt(), size = fieldSize(data, header);
-          if ((header & 0xFFFF) == wanted) found = true;
-          else data.setDataPosition(data.dataPosition() + size);
+    /** LocationRequest's fields 6 and 10, inside a LocationRequestInternal's field 1. */
+    private static Limits limits(Parcel data) {
+      int updates = Limits.NONE.updates();
+      long millis = Limits.NONE.millis();
+      int end = enterSafeParcel(data);
+      while (data.dataPosition() < end) {
+        int header = data.readInt(), size = fieldSize(data, header), at = data.dataPosition();
+        if ((header & 0xFFFF) == 1) {
+          int request = enterSafeParcel(data);
+          while (data.dataPosition() < request) {
+            int inner = data.readInt(), length = fieldSize(data, inner), from = data.dataPosition();
+            if ((inner & 0xFFFF) == 6) updates = data.readInt();
+            if ((inner & 0xFFFF) == 10) millis = data.readLong();
+            data.setDataPosition(from + length);
+          }
         }
-        if (!found) return Integer.MAX_VALUE;
+        data.setDataPosition(at + size);
       }
-      return data.readInt();
+      return new Limits(updates, millis);
     }
 
     /** FusedLocationProviderResult { 1: Status }: success, or {@code error}. */

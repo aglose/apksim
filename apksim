@@ -275,7 +275,8 @@ Common options (each is listed with its values in the README, "Devices and launc
   --header "NAME: VALUE", --netrc   HTTP headers or ~/.netrc credentials for URL launches (Artifactory, private releases)
   --skip-library NAME           the app's System.loadLibrary(NAME) throws UnsatisfiedLinkError (repeatable)
   --move-shared-data            macOS: load 4 KB-aligned libraries with data on a code page (experimental)
-  --experimental-gms-location   opt-in source-checkout GMS Fused Location pilot (getLastLocation() only; #1011)
+  --experimental-gms-location   opt-in source-checkout GMS Fused Location pilot (getLastLocation(), getCurrentLocation(),
+                                requestLocationUpdates() with a listener or callback; #1011)
 
 Full reference: https://github.com/aglose/apksim#devices-and-launch-options
 EOF

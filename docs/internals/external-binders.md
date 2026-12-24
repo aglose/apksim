@@ -42,11 +42,16 @@ in both live launches and `--instrument` runs.
 - **Scope & limits:** implements `FusedLocationProviderClient.getLastLocation()`, `getCurrentLocation()` and
   `requestLocationUpdates()` with a `LocationCallback` or a `LocationListener`, backed by `LocationSim`. A request gets the
   fix there is at once and then each one `LocationSim` sends, a second apart or as `location` sets it (`setMaxUpdates` counts
-  them), whatever interval, smallest distance or batching it asked for. No updates to a `PendingIntent` (the task
+  them), whatever interval, smallest distance or batching it asked for. `setDurationMillis` ends a request: at the first fix
+  after it, on the device clock. The client's `getCurrentLocation()` (without the newer service features it falls back to
+  an update request whose listener id starts `GetCurrentLocation@`, without `setMaxUpdates`, and forgets its listener
+  without telling the service) is answered once and not kept: with the fix there is, or else at once with null
+  (`ILocationCallback` transaction 3), without waiting out its duration as a device may. No updates to a `PendingIntent` (the task
   fails and a log line says so), `LocationAvailability`, settings check or geofences. With only `ACCESS_COARSE_LOCATION`,
   coordinates are coarsened to a ~2000 m grid (accuracy `>= 2000 m`, latitude clamped to
   `[-90, 90]`, longitude wrapped to `[-180, 180]`, fine-only fields stripped).
 - **Verification:** `scripts/fused-location-pilot-check.sh` is a manual source-checkout check
   (not wired into `ci-smoke.sh`, since the Docker image does not stage `work/experimental/`). It
   verifies out-of-JAR packaging, disabled zero-classload baseline, fine/coarse-only/date-line/
-  revoked/cleared/fresh-launch cases, location updates, and an `--instrument` journey (`FusedLocationInstrumentTest`).
+  revoked/cleared/fresh-launch cases, location updates, `getCurrentLocation()` with and without a fix (and, by a class
+  histogram, that none is kept), `setDurationMillis`, and an `--instrument` journey (`FusedLocationInstrumentTest`).

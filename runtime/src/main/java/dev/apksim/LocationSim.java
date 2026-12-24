@@ -20,7 +20,7 @@ import org.robolectric.shadows.ShadowLocationManager;
  * bicycle ride, freeway drive, or a GPX track), or none. Fixes go to the GPS, network and fused providers once a
  * second while moving. Apps that use Play Services' FusedLocationProviderClient are not covered by default (no Play
  * Services); an opt-in source-checkout pilot ({@code --experimental-gms-location}, #1011) observes fixes here for
- * {@code getLastLocation()}.
+ * {@code getLastLocation()}, {@code getCurrentLocation()} and {@code requestLocationUpdates()}.
  */
 final class LocationSim {
   /** Apple Park, as the Simulator's default custom location; routes loop around it. */

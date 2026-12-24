@@ -25,6 +25,7 @@ import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
@@ -127,6 +128,21 @@ public final class FusedLocationInstrumentTest {
     Location l = done(fused.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null));
     Assert.assertNotNull(l);
     Assert.assertEquals(37.7749, l.getLatitude(), 0.0001);
+  }
+
+  /**
+   * A device completes it with null; updates go on waiting for a fix. Only in a run without {@code --location}:
+   * fused-location-pilot-check.sh runs it by itself, as a test run cannot take the fix away.
+   */
+  @Test
+  public void withoutAFixGetCurrentLocationIsNullAndUpdatesWait() throws Exception {
+    Assume.assumeTrue("needs a run without --location", done(fused.getLastLocation()) == null);
+    Assert.assertNull(done(fused.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)));
+    Queue<Location> heard = new ConcurrentLinkedQueue<>();
+    LocationListener listener = heard::add;
+    done(fused.requestLocationUpdates(every(1000).build(), listener, Looper.getMainLooper()));
+    Assert.assertNull(poll(heard, 1500));
+    done(fused.removeLocationUpdates(listener));
   }
 
   @Test
