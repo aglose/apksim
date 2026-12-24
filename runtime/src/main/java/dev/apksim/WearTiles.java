@@ -30,8 +30,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 import org.robolectric.Shadows;
 
@@ -41,7 +43,7 @@ import org.robolectric.Shadows;
  * of ours in a class loader that sees nothing of the app, so the two exchange parcels as two processes do and an app
  * shrunk by R8, or built with another version of the tiles library, works like any other.
  *
- * <p>The tile is shown in an activity of this class, on the app's stack: input, screenshots, `nodes` and `settle` treat it
+ * <p>The tile is shown in an activity of this class, on the app's stack, or with --launcher beside the watch face ({@link WearHome}): input, screenshots, `nodes` and `settle` treat it
  * as they do any screen, an activity the tile opens goes above it, and Back returns. Nothing here is loaded before the
  * command is used. docs/internals/wear-tiles.md.
  */
@@ -59,11 +61,14 @@ final class WearTiles {
   private static int nextId = 1;
   private static Binder updates;
   /** The tile shown, or null. */
-  private static TileActivity current;
+  private static Shown current;
+  /** The tiles the user has taken away: the carousel leaves them out ({@link #carousel}). */
+  private static final Set<ComponentName> TAKEN = new HashSet<>();
 
   private WearTiles() {}
 
-  static String command(Application app, Consumer<Intent> start, String[] a) {
+  /** {@code start} puts a tile on the screen. */
+  static String command(Application app, Consumer<ComponentName> start, String[] a) {
     String sub = a.length > 1 ? a[1] : "status";
     switch (sub) {
       case "list" -> {
@@ -84,12 +89,9 @@ final class WearTiles {
         } catch (IllegalArgumentException e) {
           return Answers.failed("error: " + e.getMessage());
         }
-        Path host = hostApk();
-        if (!Files.isRegularFile(host)) {
-          return Answers.failed("error: no tile host at " + host + ": tiles need a source checkout of apksim, where scripts/build-tile-host.sh builds it");
-        }
-        answerUpdateRequests();
-        start.accept(intent(app, tile));
+        String missing = missing();
+        if (missing != null) return Answers.failed("error: " + missing);
+        start.accept(tile);
         return "ok " + tile.flattenToShortString();
       }
       case "refresh" -> {
@@ -110,6 +112,20 @@ final class WearTiles {
         return Answers.failed("usage: tile [status | list | show COMPONENT | refresh | remove]");
       }
     }
+  }
+
+  /** Why no tile can be drawn here, or null. */
+  static String missing() {
+    Path host = hostApk();
+    return Files.isRegularFile(host) ? null
+        : "no tile host at " + host + ": tiles need a source checkout of apksim, where scripts/build-tile-host.sh builds it";
+  }
+
+  /** The tiles beside the watch face, in the order of `tile list`: all of the app's, but those the user has taken away. */
+  static List<ComponentName> carousel(Application app) {
+    List<ComponentName> out = new ArrayList<>();
+    for (ServiceInfo s : tiles(app)) if (!TAKEN.contains(name(s))) out.add(name(s));
+    return out;
   }
 
   private static List<ServiceInfo> tiles(Application app) {
@@ -142,7 +158,7 @@ final class WearTiles {
         : "no tile " + asked + (all.length() == 0 ? " (the app has none)" : "; the app has " + all));
   }
 
-  private static Intent intent(Application app, ComponentName tile) {
+  static Intent intent(Application app, ComponentName tile) {
     ActivityInfo info = new ActivityInfo();
     info.applicationInfo = app.getApplicationInfo();
     info.packageName = app.getPackageName();
@@ -199,7 +215,7 @@ final class WearTiles {
     return apk;
   }
 
-  private static View makeTile(Activity activity, ComponentName tile, int id) throws ReflectiveOperationException, IOException {
+  private static View makeTile(Context activity, ComponentName tile, int id) throws ReflectiveOperationException, IOException {
     String apk = hostApk().toString();
     if (hostLoader == null) {
       hostAssets = new AssetManager.Builder().addApkAssets(ApkAssets.loadFromPath(apk)).build();
@@ -246,65 +262,60 @@ final class WearTiles {
     }
   }
 
-  /** The screen a tile is on. Made by Host's stack from {@link #intent}. */
-  public static final class TileActivity extends Activity {
-    private ComponentName tile;
+  /** One tile on the screen: in an activity of its own ({@link TileActivity}), or on the watch's own screens ({@link WearHome}). */
+  static final class Shown {
+    final ComponentName tile;
+    private final Context context;
+    private final Consumer<View> screen;
+    private final Runnable taken;
     private View view;
-    private boolean resumed;
     /** Why the tile host could not be used, or null. What goes wrong with a tile is the tile host's own to say. */
     private String error;
 
-    @Override
-    protected void onCreate(Bundle state) {
-      super.onCreate(state);
-      show();
+    /** {@code screen} puts a view on it, the tile or why there is none; {@code taken}: the user has taken the tile away. */
+    Shown(Context context, ComponentName tile, Consumer<View> screen, Runnable taken) {
+      this.context = context;
+      this.tile = tile;
+      this.screen = screen;
+      this.taken = taken;
     }
 
-    @Override
-    protected void onNewIntent(Intent intent) {
-      super.onNewIntent(intent);
-      setIntent(intent);
-      close();
-      show();
-    }
-
-    @Override
-    protected void onResume() {
-      super.onResume();
-      resumed = true;
-      host("enter");
-    }
-
-    @Override
-    protected void onPause() {
-      resumed = false;
-      host("leave");
-      super.onPause();
-    }
-
-    @Override
-    protected void onDestroy() {
-      close();
-      if (current == this) current = null;
-      super.onDestroy();
-    }
-
-    private void show() {
+    void open(boolean inFront) {
       current = this;
-      error = null;
-      tile = getIntent().getParcelableExtra(TILE, ComponentName.class);
+      TAKEN.remove(tile);
+      answerUpdateRequests();
+      if (missing() != null) {  // a swipe asks nobody first
+        failed(missing());
+        return;
+      }
       boolean first = !ADDED.containsKey(tile);
       try {
-        view = makeTile(this, tile, first ? nextId : ADDED.get(tile));
+        view = makeTile(context, tile, first ? nextId : ADDED.get(tile));
       } catch (ReflectiveOperationException | IOException | RuntimeException | LinkageError e) {
         broken(e instanceof InvocationTargetException && e.getCause() != null ? e.getCause() : e);
         return;
       }
-      setContentView(view);
+      screen.accept(view);
       host(first ? "add" : "bind");
       if (view == null) return;
       if (first) ADDED.put(tile, nextId++);
-      if (resumed) host("enter");
+      if (inFront) enter();
+    }
+
+    void enter() {
+      current = this;  // also when its activity comes back after a tile was shown elsewhere
+      host("enter");
+    }
+
+    void leave() {
+      host("leave");
+    }
+
+    /** It is not on the screen any more, though the user still has it. */
+    void close() {
+      host("close");
+      view = null;
+      if (current == this) current = null;
     }
 
     /**
@@ -312,21 +323,12 @@ final class WearTiles {
      * so its run goes on and the reason is on the screen. The next `tile show` loads the file again.
      */
     private void broken(Throwable why) {
-      error = ("the tile host does not work, build it again with scripts/build-tile-host.sh: " + why).replaceAll("\\R", " ");
-      System.err.println("[apksim] tile " + tile.flattenToShortString() + ": " + error);
-      why.printStackTrace();
       View old = view;
       view = null;
       hostLoader = null;
       hostAssets = null;
-      TextView message = new TextView(this);
-      message.setText("Tile error: " + error);
-      message.setTextColor(Color.WHITE);
-      message.setTextSize(10);
-      message.setGravity(Gravity.CENTER);
-      int inset = getResources().getDisplayMetrics().widthPixels / 7;
-      message.setPadding(inset, inset, inset, inset);
-      setContentView(message);
+      failed(("the tile host does not work, build it again with scripts/build-tile-host.sh: " + why).replaceAll("\\R", " "));
+      why.printStackTrace();
       if (old == null) return;
       try {
         old.getClass().getMethod("close").invoke(old);  // unbinds the service, if it can
@@ -335,14 +337,23 @@ final class WearTiles {
       }
     }
 
+    /** Puts the reason on the screen in the tile's place. */
+    private void failed(String what) {
+      error = what;
+      System.err.println("[apksim] tile " + tile.flattenToShortString() + ": " + error);
+      TextView message = new TextView(context);
+      message.setText("Tile error: " + error);
+      message.setTextColor(Color.WHITE);
+      message.setTextSize(10);
+      message.setGravity(Gravity.CENTER);
+      int inset = context.getResources().getDisplayMetrics().widthPixels / 7;
+      message.setPadding(inset, inset, inset, inset);
+      screen.accept(message);
+    }
+
     private String status() {
       Object status = error == null ? host("status") : null;
       return error != null ? "error: " + error : String.valueOf(status);
-    }
-
-    private void close() {
-      host("close");
-      view = null;
     }
 
     /** What the user does to a tile they no longer want: the app hears of it, and a later `tile show` adds a new one. */
@@ -350,8 +361,9 @@ final class WearTiles {
       host("remove");
       view = null;
       ADDED.remove(tile);
+      TAKEN.add(tile);
       current = null;
-      finish();
+      taken.run();
     }
 
     /** Calls a method of the tile host's TileView, if there is one: null after it failed. */
@@ -365,6 +377,51 @@ final class WearTiles {
         broken(e);
       }
       return null;
+    }
+  }
+
+  /** The screen a tile is on. Made by Host's stack from {@link #intent}. */
+  public static final class TileActivity extends Activity {
+    private Shown shown;
+    private boolean resumed;
+
+    @Override
+    protected void onCreate(Bundle state) {
+      super.onCreate(state);
+      open();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+      super.onNewIntent(intent);
+      setIntent(intent);
+      shown.close();
+      open();
+    }
+
+    private void open() {
+      shown = new Shown(this, getIntent().getParcelableExtra(TILE, ComponentName.class), this::setContentView, this::finish);
+      shown.open(resumed);
+    }
+
+    @Override
+    protected void onResume() {
+      super.onResume();
+      resumed = true;
+      shown.enter();
+    }
+
+    @Override
+    protected void onPause() {
+      resumed = false;
+      shown.leave();
+      super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+      shown.close();
+      super.onDestroy();
     }
   }
 }

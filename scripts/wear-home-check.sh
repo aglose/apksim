@@ -1,12 +1,20 @@
 #!/bin/bash
 # The watch's own screens behind the Wear fixture (--launcher, docs/internals/wear-home.md), against the local runtime or a
 # Linux image: wear-home-check.sh APK OUTPUT [IMAGE]
+# WEAR_TILES=1: the app's tiles beside the face instead. Needs scripts/build-tile-host.sh first, or WEAR_TILE_HOST=FILE.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 out="$(mkdir -p "$2" && cd "$2" && pwd)"
 port="${WEAR_PORT:-7551}"
 cp "$1" "$out/wear.apk"
 args=(--headless --device watch --launcher --activity .LifeActivity --clock 2030-03-04T09:41:00Z --timezone UTC --control "$port")
+if [[ -n "${WEAR_TILES:-}" ]]; then
+  cp "${WEAR_TILE_HOST:-$root/work/runtime/wear-tile-host.apk}" "$out/tile-host.apk"
+  if [[ -n "${3:-}" ]]; then host=/work/tile-host.apk; else host=$out/tile-host.apk; fi
+  args+=(--jvm "-Dapksim.tileHost=$host")
+else
+  args+=(--jvm -Dapksim.tileHost=/no-tile-host.apk)
+fi
 drive() { APKSIM_DRIVE_TRIES=900 python3 "$root/scripts/drive.py" "$port" "$@"; }
 if [[ -n "${3:-}" ]]; then
   name=apksim-wear-home-$$
@@ -44,6 +52,71 @@ shown() {
 }
 
 rm -f "$out/control.log"
+if [[ -n "${WEAR_TILES:-}" ]]; then
+  left='swipe 380 227 100 227' right='swipe 100 227 380 227'
+  tile() { expect "$1" '-> ok' "wait until textContains=$2 present 15000"; }
+  shown 'LifeActivity csr'
+  drive home 'settle 10000 300' "$left" >/dev/null
+  tile 'a swipe left from the face' Sooner
+  expect 'the first tile' '.BrokenTile shown' tile
+  expect 'the screen' 'launcher -> tiles' launcher
+  drive "$left" >/dev/null
+  tile 'a swipe on' 'Seconds '
+  drive "$left" >/dev/null
+  tile 'and on, on its buttons' 'Count 0 on round'
+  expect 'a screenshot' '-> ok' 'settle 10000 300' "shot $shots/tile.png"
+  expect 'the app, which sees nothing of it' 'LifeActivity=stopped' stack
+  expect 'a swipe over a button' 'ClockTile shown' 'swipe 227 210 400 210' 'wait 1500' tile
+  drive "$left" >/dev/null
+  tile 'back on the third' 'Count 0 on round'
+  expect 'its events' 'Events aele' nodes
+  # What a tap on it starts comes to the front, and Back from the app's last activity leads to the tile.
+  expect 'Add' '-> tapped' 'tap-text Add'
+  tile 'its state' 'Count 1 on round'
+  expect 'Open' '-> tapped' 'settle 10000 300' 'tap-text Open'
+  shown 'Round row 0'
+  expect 'the app in front' 'launcher -> app' launcher
+  expect 'no tile then' 'tile -> no tile' tile
+  expect 'Back to the app that was there' 'LifeActivity=resumed' back 'settle 10000 300' stack
+  expect 'Back out of the app' 'CounterTile shown' back 'wait 1500' tile
+  expect 'home, after that' 'launcher -> face' resume 'settle 10000 300' home 'settle 10000 300' launcher
+  # After home, or started anew, the app is not one that a tile has started: Back leads to the face.
+  for again in home restart; do
+    [[ $again == home ]] && then=(home resume 'settle 10000 300' back) || then=(restart)  # which leaves one activity
+    expect "a tile before $again" '-> ok' 'tile show .CounterTile'
+    tile "a tile before $again" 'Count '
+    expect "the app from it before $again" '-> tapped' 'settle 10000 300' 'tap-text Open'
+    shown 'Round row 0'
+    expect "Back after $again" 'launcher -> face' "${then[@]}" 'settle 10000 300' back 'settle 10000 300' launcher
+  done
+  # Nor does `restart` with a tile on the screen make it that tile's.
+  expect 'a tile again' '-> ok' 'tile show .CounterTile'
+  tile 'a tile again' 'Count '
+  expect 'Back after a restart there' 'launcher -> face' restart 'settle 10000 300' back 'settle 10000 300' launcher
+  # The last tile has none after it, and the face is before the first one.
+  expect 'tile show' '-> ok' 'tile show .EagerTile'
+  tile 'the last one' 'Eager '
+  expect 'nothing after it' 'EagerTile shown' "$left" 'wait 1000' tile
+  # All of this tile is a button, and a swipe over it is none of its clicks.
+  got="$(drive 'wait 1000' nodes | tee -a "$out/control.log")"
+  [[ "$got" == *'text="Eager '* && "$got" != *clicked* ]] || { echo "wear-home-check: a swipe was a click too: $got" >&2; exit 1; }
+  expect 'a tap there' '-> ok' 'tap 227 227'
+  tile 'its click' clicked
+  expect 'tile show' '-> ok' 'tile show .BrokenTile' 'wait 500'
+  expect 'the face before it' 'launcher -> face' "$right" 'settle 10000 300' launcher
+  # A tile the user takes away is gone from there, until it is asked for by name.
+  expect 'taking the first away' 'launcher -> face' 'tile show .BrokenTile' 'wait 500' 'tile remove' 'settle 10000 300' launcher
+  drive "$left" >/dev/null
+  tile 'the first one now' 'Seconds '
+  expect 'the crown' 'launcher -> face' 'key STEM_PRIMARY' 'settle 10000 300' launcher
+  expect 'the last one shown' '-> ok' 'launcher tiles'
+  tile 'the last one shown' 'Seconds '
+  expect 'Back' 'launcher -> face' 'wait 500' back 'settle 10000 300' launcher
+  drive quit >/dev/null
+  python3 "$root/scripts/wear-tile-pixels.py" "$out/tile.png"
+  echo "The app's tiles were beside the watch face, and led to the app and back"
+  exit 0
+fi
 shown 'LifeActivity csr'
 expect 'the app in front' 'launcher -> app' launcher
 # Home: the app is stopped and the face has the simulated time. The activity is not told of any screen in front of it.
@@ -104,6 +177,9 @@ expect 'the lock screen over it' 'launcher -> face' lock 'wait 2500' unlock 'set
 expect 'the app anew' '-> tapped' 'launcher apps' 'settle 10000 300' 'tap-text Life test'
 shown 'LifeActivity csr'
 expect 'a restart behind the face' 'launcher -> app' home 'settle 10000 300' restart 'settle 10000 300' launcher
+# Where the tile host was not built, a swipe to the tiles says so.
+expect 'the tiles without their host' 'Tile error: no tile host at /no-tile-host.apk' home 'settle 10000 300' 'swipe 380 227 100 227' 'wait 500' 'settle 10000 300' nodes
+expect 'Back from there' 'launcher -> face' back 'settle 10000 300' launcher
 # A phone has none of this: the app is in front again, and Home is the picture it is without the option.
 expect 'another device' 'launcher -> error: no launcher' home 'settle 10000 300' 'device phone' 'settle 10000 300' launcher
 expect 'the app on it' '=resumed' stack

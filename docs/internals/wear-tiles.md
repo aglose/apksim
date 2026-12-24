@@ -42,6 +42,7 @@ for one of the system's files, so an app that targets API 34 does not stop it fo
   activity is above it. A request already out is answered first and updates come a second apart (`TileView.update`), as an
   app may ask for one while it answers. How far apart a watch keeps them was not measured. For any other tile there is
   nothing to do, as `tile show` asks for it.
+- With `--launcher` a tile is on the watch's own screens instead, beside the watch face, and no activity (wear-home.md, "Tiles").
 - Showing another tile, or Back, sends leave and unbinds, no more: the user still has the tile, and an app may delete its
   settings when one is removed. It keeps its id, and the add event is sent the first time only. `tile remove` is the user
   taking it away.
@@ -69,7 +70,7 @@ every rounded button was square.
 ## Not done
 - The Mac app, the Linux image and the releases do not ship the tile host: it needs a source checkout and an Android SDK.
 - Health data for a tile's dynamic values (heart rate, steps), `onRecentInteractionEvents` in batches (the library makes
-  them of enter and leave), the ambient state, a carousel of tiles, tile previews, Wear widgets, complications.
+  them of enter and leave), the ambient state, tile previews, Wear widgets, complications.
 - There is one stack, and the tile's screen is on it, where a watch has it in another app's task. So an activity the tile
   opens that is `singleTask`, or started with `CLEAR_TOP` or `CLEAR_TASK`, and already runs below the tile closes the tile
   on its way to the top, as it does any activity above it (`Host.deliverToRunning`): Back does not return to the tile, and
