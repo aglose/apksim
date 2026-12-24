@@ -2643,6 +2643,9 @@ final class AdbShell {
       case "camera" -> {
         return Cameras.command(a);  // until the next test's setup
       }
+      case "mic" -> {
+        return Microphone.command(a);  // until the next test's setup
+      }
       case "permission" -> {
         // `pm grant|revoke PKG NAME` in a test run: Robolectric's granted set, which the next test's setup resets.
         if (a.length < 3 || !a[1].matches("grant|revoke")) return "error: permission grant|revoke NAME... in a test run";

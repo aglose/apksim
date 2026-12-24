@@ -683,6 +683,10 @@ final class DeviceControls {
         // camera [pattern|image PATH|off]: what the fake camera sees (--camera fake), or its state.
         return Cameras.command(a);
       }
+      case "mic" -> {
+        // mic [synthetic|file PATH|off]: what the simulated microphone hears (--mic), or its state.
+        return Microphone.command(a);
+      }
       case "sysfs" -> {
         // sysfs [PATH [VALUE...]|clear PATH|all]: files under /sys the app reads (SysFiles), e.g. a hardware state node.
         return SysFiles.command(a);

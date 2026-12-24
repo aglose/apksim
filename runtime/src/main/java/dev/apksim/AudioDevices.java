@@ -10,8 +10,8 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter;
 
 /**
  * The audio outputs the simulated device has, as AudioManager lists them: a built-in speaker, and on a phone an
- * earpiece, the one a call uses until the app asks for the speaker. No input: apksim has no microphone
- * (android.hardware.microphone is false), so listing one would be a promise it breaks. Like a device's built-in ports
+ * earpiece, the one a call uses until the app asks for the speaker. An input only with `--mic` ({@link Microphone}):
+ * without it android.hardware.microphone is false, and listing one would be a promise broken. Like a device's built-in ports
  * they have no address, no profiles of their own (empty sample rates and encodings: any), and the device's model as
  * their product name. Made at the first call that asks.
  */
@@ -21,9 +21,12 @@ final class AudioDevices {
   /** What SimAudio's CoreAudio output runs at, and the frames it asks for at a time (its default I/O buffer). */
   static final int SAMPLE_RATE = 48000;
   static final int FRAMES_PER_BUFFER = 512;
+  /** AudioSystem's, which is hidden. */
+  private static final int DEVICE_IN_BUILTIN_MIC = 0x80000004;
 
   private static AudioDeviceInfo earpiece;
   private static AudioDeviceInfo speaker;
+  private static AudioDeviceInfo microphone;
 
   static synchronized AudioDeviceInfo speaker() {
     if (speaker == null) speaker = make(2, AudioManager.DEVICE_OUT_SPEAKER, AudioFormat.CHANNEL_OUT_STEREO);
@@ -33,6 +36,11 @@ final class AudioDevices {
   private static synchronized AudioDeviceInfo earpiece() {
     if (earpiece == null) earpiece = make(1, AudioManager.DEVICE_OUT_EARPIECE, AudioFormat.CHANNEL_INVALID);
     return earpiece;
+  }
+
+  static synchronized AudioDeviceInfo microphone() {
+    if (microphone == null) microphone = make(3, DEVICE_IN_BUILTIN_MIC, AudioFormat.CHANNEL_INVALID);
+    return microphone;
   }
 
   /** The outputs of the device now (`device` may have switched it): also what a call can be sent to. */

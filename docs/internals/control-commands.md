@@ -203,6 +203,9 @@ reads. `HealthConnectTest` (18; all but three apksim-only ones pass on an API 36
 `camera [pattern|image PATH|off]` (`Cameras`, see "Camera": what the simulated cameras see; alone, their state: source,
 open and streaming devices, frames, images, drops, outputs, then `manager: idLists N availabilityCallbacks N (registered N) announced N opens N open [...]`: what the app asked CameraManager, also logged as `[apksim] camera: ...` lines on stderr outside test runs).
 
+`mic [synthetic|file PATH|off]` (`Microphone`, media.md "Microphone": what the simulated microphone hears; alone, its
+state). An error without `--mic`. In test runs too, until the next test's setup.
+
 `touch down X Y` starts a contact. While held, `touch second-down X Y` adds a stationary second finger in the same
 window. `touch move X Y` moves the first finger, `touch second-up X Y` lifts the second, and `touch up X Y`
 ends the gesture (lifting a still-held second finger first). `touch cancel X Y` cancels both. Run

@@ -54,6 +54,7 @@ final class DeviceIdentity {
       SystemFeatures.beforeApplicationOnCreate(app);
       Bluetooth.beforeApplicationOnCreate(app);
       Cameras.install(app);
+      Microphone.install();
     } catch (RuntimeException e) {
       System.err.println("[apksim] device identity: " + e);
     }

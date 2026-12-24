@@ -174,7 +174,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     Mac, where pages load, `webview-network`, `webview-input` and `webview-dialogs` instead: webview.md),
     `SmsManager.sendTextMessage`/`sendMultipartTextMessage`, `MediaRecorder.start` with audio (now writes silence, issue 940). Each was first seen to do nothing
     and say nothing on `testapks/gaps-fixture`. Left out, not tried there: `AudioRecord`
-    (Robolectric's shadow is final, so it needs another way in), `SpeechRecognizer`, classic Bluetooth sockets, the legacy
+    without `--mic`, `SpeechRecognizer`, classic Bluetooth sockets, the legacy
     camera, data and multimedia messages. A new entry needs a `missing` row (`partial` where only a part is) in `subsystem-audit.py`'s STATUS.
 
   The state is in system properties: `AppInfo` runs outside the sandbox, the shadows inside it, each with its own copy of

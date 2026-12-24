@@ -208,6 +208,12 @@ modes_device() {
     -e class dev.apksim.composeapp.CameraTest#theCameraFeaturesFollowTheOption,dev.apksim.composeapp.CameraTest#cameraManagerListsABackAndAFrontCameraOrNone \
     -- --camera off
   python3 scripts/ci-no-skips.py tests/junit-camera-off.xml 2
+  # Simulated microphone
+  python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
+    --xml tests/junit-mic.xml -e mic synthetic \
+    -e class dev.apksim.composeapp.MicrophoneTest,dev.apksim.composeapp.AudioRecordProbeTest#syntheticMicrophoneEndToEndAcceptance \
+    -- --mic synthetic
+  python3 scripts/ci-no-skips.py tests/junit-mic.xml 8
   # Device identity & settings
   python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
     --xml tests/junit-identity.xml -e class dev.apksim.composeapp.DeviceIdentityTest,dev.apksim.composeapp.SlotStateTest \

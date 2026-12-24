@@ -1588,26 +1588,26 @@ android.media.AudioRecord	native_getMetrics	()Landroid/os/PersistableBundle;	uns
 android.media.AudioRecord	native_getPortId	()I	unshadowed	internal
 android.media.AudioRecord	native_getRoutedDeviceIds	()[I	unshadowed	internal
 android.media.AudioRecord	native_get_active_microphones	(Ljava/util/ArrayList;)I	unshadowed	internal
-android.media.AudioRecord	native_get_buffer_size_in_frames	()I	unshadowed	internal
+android.media.AudioRecord	native_get_buffer_size_in_frames	()I	shadowed-by dev.apksim.ShadowSimAudioRecord	internal
 android.media.AudioRecord	native_get_marker_pos	()I	unshadowed	internal
-android.media.AudioRecord	native_get_min_buff_size	(III)I	shadowed-by org.robolectric.shadows.ShadowAudioRecord	internal
+android.media.AudioRecord	native_get_min_buff_size	(III)I	shadowed-by dev.apksim.ShadowSimAudioRecord	internal
 android.media.AudioRecord	native_get_pos_update_period	()I	unshadowed	internal
 android.media.AudioRecord	native_get_timestamp	(Landroid/media/AudioTimestamp;I)I	unshadowed	internal
-android.media.AudioRecord	native_read_in_byte_array	([BIIZ)I	shadowed-by org.robolectric.shadows.ShadowAudioRecord	internal
-android.media.AudioRecord	native_read_in_direct_buffer	(Ljava/lang/Object;IZ)I	shadowed-by org.robolectric.shadows.ShadowAudioRecord	internal
-android.media.AudioRecord	native_read_in_float_array	([FIIZ)I	shadowed-by org.robolectric.shadows.ShadowAudioRecord	internal
-android.media.AudioRecord	native_read_in_short_array	([SIIZ)I	shadowed-by org.robolectric.shadows.ShadowAudioRecord	internal
-android.media.AudioRecord	native_release	()V	unshadowed	public
-android.media.AudioRecord	native_setInputDevice	(I)Z	shadowed-by org.robolectric.shadows.ShadowAudioRecord	internal
+android.media.AudioRecord	native_read_in_byte_array	([BIIZ)I	shadowed-by dev.apksim.ShadowSimAudioRecord	internal
+android.media.AudioRecord	native_read_in_direct_buffer	(Ljava/lang/Object;IZ)I	shadowed-by dev.apksim.ShadowSimAudioRecord	internal
+android.media.AudioRecord	native_read_in_float_array	([FIIZ)I	shadowed-by dev.apksim.ShadowSimAudioRecord	internal
+android.media.AudioRecord	native_read_in_short_array	([SIIZ)I	shadowed-by dev.apksim.ShadowSimAudioRecord	internal
+android.media.AudioRecord	native_release	()V	shadowed-by dev.apksim.ShadowSimAudioRecord	public
+android.media.AudioRecord	native_setInputDevice	(I)Z	shadowed-by dev.apksim.ShadowSimAudioRecord	internal
 android.media.AudioRecord	native_setLogSessionId	(Ljava/lang/String;)V	unshadowed	internal
 android.media.AudioRecord	native_set_marker_pos	(I)I	unshadowed	internal
 android.media.AudioRecord	native_set_pos_update_period	(I)I	unshadowed	internal
 android.media.AudioRecord	native_set_preferred_microphone_direction	(I)I	unshadowed	internal
 android.media.AudioRecord	native_set_preferred_microphone_field_dimension	(F)I	unshadowed	internal
-android.media.AudioRecord	native_setup	(Ljava/lang/Object;Ljava/lang/Object;[ILjava/lang/Object;II[ILandroid/os/Parcel;JII)I	unshadowed	internal
+android.media.AudioRecord	native_setup	(Ljava/lang/Object;Ljava/lang/Object;[ILjava/lang/Object;II[ILandroid/os/Parcel;JII)I	shadowed-by dev.apksim.ShadowSimAudioRecord	internal
 android.media.AudioRecord	native_shareAudioHistory	(Ljava/lang/String;J)I	unshadowed	internal
-android.media.AudioRecord	native_start	(II)I	shadowed-by org.robolectric.shadows.ShadowAudioRecord	internal
-android.media.AudioRecord	native_stop	()V	unshadowed	internal
+android.media.AudioRecord	native_start	(II)I	shadowed-by dev.apksim.ShadowSimAudioRecord	internal
+android.media.AudioRecord	native_stop	()V	shadowed-by dev.apksim.ShadowSimAudioRecord	internal
 android.media.AudioSystem	addDevicesRoleForCapturePreset	(II[I[Ljava/lang/String;)I	unshadowed	internal
 android.media.AudioSystem	canBeSpatialized	(Landroid/media/AudioAttributes;Landroid/media/AudioFormat;[Landroid/media/AudioDeviceAttributes;)Z	unshadowed	public
 android.media.AudioSystem	checkAudioFlinger	()I	unshadowed	public

@@ -50,6 +50,7 @@ option	value	cli	serve	beam	mcp	note
 --location	value	yes	no: a device profile field; an app on serve or beam sets it with the `location` command	no: a device profile field; an app on serve or beam sets it with the `location` command	no: a device profile field; mcp has the `location` command	
 --experimental-gms-location	flag	yes	no: opt-in local pilot (#1011)	no: opt-in local pilot (#1011)	no: opt-in local pilot (#1011)	
 --max-fps	value	yes	yes	yes	yes	
+--mic	value	yes	no: reads a host file	no: reads a host file	no: reads a host file	
 --mock-maker	value	yes	no: test runs only	no: test runs only	no: test runs only	
 --move-shared-data	flag	yes	yes	yes	no: undecided	
 --nav-bar	value	yes	yes	yes	yes	

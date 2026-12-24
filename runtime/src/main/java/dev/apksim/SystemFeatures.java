@@ -114,6 +114,7 @@ final class SystemFeatures {
     for (String f : Sensors.ALL_FEATURES) want.put(f, false);
     for (String f : Sensors.features()) want.put(f, true);
     if (Cameras.fake()) for (String f : Cameras.FEATURES) want.put(f, true);  // --camera fake
+    if (Microphone.present()) want.put(Microphone.FEATURE, true);  // --mic
     want.putAll(launchOptions());
     Map<String, Boolean> list = list();
     for (Map.Entry<String, Boolean> e : want.entrySet()) {

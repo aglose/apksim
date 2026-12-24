@@ -284,6 +284,7 @@ is allowed in `serve` catalog lines and URL adds, and in beam.
 | `--serial VALUE` | `Build.getSerial()` and `Build.SERIAL`. By default 16 letters and digits, the same every launch of one data slot (and in test runs), not Robolectric's `unknown` |
 | `--feature NAME[=false]` | A system feature that `PackageManager.hasSystemFeature` reports; `=false` takes one away. Repeatable |
 | `--camera off\|fake\|fake=IMAGE` | Simulated cameras, a back and a front one (default off) |
+| `--mic off\|synthetic\|FILE.wav` | A simulated microphone for `AudioRecord` (default off) |
 | `--bluetooth on\|off` | The Bluetooth adapter at launch (default on, as an emulator boots) |
 | `--wifi on\|off`, `--cellular on\|off` | Wi-Fi (default on) and mobile data (default off) at launch; `network wifi\|cellular on\|off` while it runs |
 | `--wifi-signal DBM\|level:N` | Wi-Fi's signal at launch (-50 dBm by default); `network wifi signal -70` while it runs |
@@ -292,7 +293,7 @@ is allowed in `serve` catalog lines and URL adds, and in beam.
 **`--feature`** names a feature such as `android.hardware.camera.any`, which `pm list features` then lists too.
 `=false` also removes a default. By default the device has what an emulator of its kind lists for what apksim
 simulates: Bluetooth and BLE, Wi-Fi, location, multitouch, a fingerprint sensor and audio output (a TV has leanback
-and no touchscreen), and no camera.
+and no touchscreen), and no camera or microphone.
 
 **`--camera fake`** declares `android.hardware.camera`, `.any` and `.front`, and lists a back camera (id `0`) and
 a front one (`1`) in `CameraManager`.
@@ -303,6 +304,16 @@ a front one (`1`) in `CameraManager`.
     `ImageAnalysis`, `ImageCapture`) get 30 fps frames of a moving test pattern, or of the still `IMAGE`.
 - **While the app runs:** the `camera pattern|image PATH|off` command and Features > Camera switch the source.
     `off` gives black frames, as Android's camera privacy toggle does.
+
+**`--mic`** declares `android.hardware.microphone`, lists a built-in microphone in `AudioManager`, and gives `AudioRecord`
+its input. Your Mac's microphone is never used.
+
+- **Input:** a 16-bit PCM WAV file, heard once from each `startRecording()` and followed by silence, or `synthetic`, a
+    fixed pattern for tests. Reads take as long as the sound they return.
+- **Recording** needs the `RECORD_AUDIO` permission. 16-bit and float PCM work, at any rate. `MediaRecorder` still
+    writes silence.
+- **While the app runs:** the `mic synthetic|file PATH|off` command switches the input. `off` is silence, as with Android's
+    microphone privacy toggle.
 
 **`--build`** takes fields such as `VERSION.SECURITY_PATCH=2026-10-05`, but not `VERSION.SDK_INT`: the framework
 is API 37. In test runs leave `FINGERPRINT` alone: with a device's, Compose's test rule waits for draw passes that

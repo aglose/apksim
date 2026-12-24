@@ -393,7 +393,7 @@ final class SystemBroadcasts {
 
     // What the device has, where Robolectric has nothing until a test says so: a setter below marks its value as the
     // test's, and then Robolectric's answer stands, an empty list too.
-    private boolean minVolumeSet, outputsSet, callDevicesSet;
+    private boolean minVolumeSet, outputsSet, inputsSet, callDevicesSet;
 
     /** A call and an alarm cannot be silenced: 1, as AudioService.MIN_STREAM_VOLUME. */
     @Implementation
@@ -422,9 +422,12 @@ final class SystemBroadcasts {
     @Override
     public AudioDeviceInfo[] getDevices(int flags) {
       AudioDeviceInfo[] set = super.getDevices(flags);
-      if (outputsSet || (flags & AudioManager.GET_DEVICES_OUTPUTS) == 0) return set;
+      boolean outputs = !outputsSet && (flags & AudioManager.GET_DEVICES_OUTPUTS) != 0;
+      boolean mic = !inputsSet && (flags & AudioManager.GET_DEVICES_INPUTS) != 0 && Microphone.present();
+      if (!outputs && !mic) return set;
       java.util.List<AudioDeviceInfo> all = new java.util.ArrayList<>(java.util.Arrays.asList(set));
-      all.addAll(AudioDevices.outputs());
+      if (outputs) all.addAll(AudioDevices.outputs());
+      if (mic) all.add(AudioDevices.microphone());
       return all.toArray(new AudioDeviceInfo[0]);
     }
 
@@ -444,6 +447,24 @@ final class SystemBroadcasts {
     public void removeOutputDevice(AudioDeviceInfo device, boolean notify) {
       outputsSet = true;
       super.removeOutputDevice(device, notify);
+    }
+
+    @Override
+    public void setInputDevices(java.util.List<AudioDeviceInfo> devices) {
+      inputsSet = true;
+      super.setInputDevices(devices);
+    }
+
+    @Override
+    public void addInputDevice(AudioDeviceInfo device, boolean notify) {
+      inputsSet = true;
+      super.addInputDevice(device, notify);
+    }
+
+    @Override
+    public void removeInputDevice(AudioDeviceInfo device, boolean notify) {
+      inputsSet = true;
+      super.removeInputDevice(device, notify);
     }
 
     /** What plays these attributes: a call the communication device, the rest the speaker. */

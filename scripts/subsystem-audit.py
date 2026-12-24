@@ -38,7 +38,7 @@ STATUS = {
     'usb': ('missing', '', 'no USB host or accessory'),
     'camera': ('partial', '--camera fake, camera', 'Camera2 and CameraX see a test pattern or image, not a webcam; MediaRecorder records it, and an encoder\'s Surface takes it with --gles on; CameraX\'s VideoCapture does not work yet'),
     'camera-legacy': ('missing', '', 'android.hardware.Camera (the deprecated API) is not simulated'),
-    'microphone': ('missing', '', 'AudioRecord/MediaRecorder/SpeechRecognizer have no input device (audio output plays)'),
+    'microphone': ('partial', '--mic FILE.wav, mic', 'AudioRecord hears a WAV file or a test pattern; MediaRecorder records silence, SpeechRecognizer has no service'),
     'location-manager': ('simulated', 'location, --permissions', 'LocationManager fed by `location LAT LNG|run|bike|drive|gpx`'),
     'biometrics': ('simulated', 'biometrics, --biometrics', 'BiometricPrompt and FingerprintManager answered by `biometrics`'),
     'keystore': ('partial', '', 'test keystore: keys persist in the clear, no use restrictions enforced'),

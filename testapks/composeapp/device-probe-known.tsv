@@ -3,7 +3,7 @@
 # (a) can crash or mislead an app, (b) is cosmetic or by design; `linux:` or `mac:` before it: a difference of that OS only.
 # A `#NUMBER` at the end is the issue that tracks it.
 # A fix makes its line fail the check: delete the line, or the context it fixed, then.
-audio.inputDevices	all	0	(b) by design: apksim has no microphone (feature.hardware.microphone is false), so AudioManager lists no input
+audio.inputDevices	all	0	(b) no microphone unless `--mic`, so AudioManager lists no input
 battery.charging	all	false	(b) by design: the sticky battery broadcast says full, not charging; the emulator is on AC
 build.BOARD	all	robolectric	(b) by design: Robolectric's Build values, and FINGERPRINT stays `robolectric` in test runs (Compose keys on it); `--build FIELD=VALUE` changes the others
 build.BRAND	all	robolectric	(b) by design: Robolectric's Build values, and FINGERPRINT stays `robolectric` in test runs (Compose keys on it); `--build FIELD=VALUE` changes the others
@@ -25,7 +25,7 @@ codec.hevc.decoder	all	false	linux: (a) HEVC decoder is not simulated on Linux (
 codec.vp9.decoder	all	false	linux: (a) VP9 decoder is not simulated on Linux (macOS lists it via VideoToolbox) (#958)
 feature.hardware.camera	all	false	(b) not simulated unless `--camera fake` (camera); microphone is not simulated
 feature.hardware.camera.any	all	false	(b) not simulated unless `--camera fake` (camera); microphone is not simulated
-feature.hardware.microphone	all	false	(b) not simulated unless `--camera fake` (camera); microphone is not simulated
+feature.hardware.microphone	all	false	(b) not simulated unless `--mic`
 feature.hardware.telephony	all	false	(b) not simulated: no telephony feature (the emulator lists it); an app that hides calling features on a tablet shows the tablet UI
 feature.software.device_admin	all	false	(b) not simulated: the system feature is not listed (webview, device_admin, print, picture_in_picture)
 feature.software.picture_in_picture	all	false	(b) not simulated: the system feature is not listed (webview, device_admin, print, picture_in_picture)
@@ -36,7 +36,7 @@ obj.applicationInfo.className	app,activity	non-empty	(b) a manifest detail the p
 obj.applicationInfo.getNativeHeapZeroInitialized	all	<0	(b) a manifest detail the parser fills differently from a device (class name default, heap tagging, profileable, attribution tags)
 obj.applicationInfo.isProfileable	all	false	(b) a manifest detail the parser fills differently from a device (class name default, heap tagging, profileable, attribution tags)
 obj.applicationInfo.sharedLibraryFiles	test	null	(b) null: a device lists the test libraries the instrumentation uses
-obj.audioInput	all	EXCEPTION:NoSuchElementException	(b) by design: apksim has no microphone (feature.hardware.microphone is false), so AudioManager lists no input
+obj.audioInput	all	EXCEPTION:NoSuchElementException	(b) no microphone unless `--mic`, so AudioManager lists no input
 obj.battery.currentAverage	all	<0	(b) by design: the battery is discharging, so the current flows out of it; the emulator is on AC
 obj.battery.currentNow	all	<0	(b) by design: the battery is discharging, so the current flows out of it; the emulator is on AC
 obj.bluetoothAdapter.getDiscoverableTimeout	app,activity	null	(a) null where a device has a Duration
@@ -142,7 +142,7 @@ svc.app_search	all	null	(a) the platform's document index is not simulated, and 
 svc.appwidget.getInstalledProviders	all	empty	(b) no widgets and no launcher to pin them
 svc.appwidget.isRequestPinAppWidgetSupported	all	false	(b) no widgets and no launcher to pin them
 svc.audio.getAllowedCapturePolicy	all	0	(b) AudioManager default: 0 where a device says >0
-svc.audio.getMicrophones	all	empty	(b) by design: apksim has no microphone (feature.hardware.microphone is false), so AudioManager lists no input
+svc.audio.getMicrophones	all	empty	(b) no microphone unless `--mic`, so AudioManager lists no input
 svc.audio.isBluetoothScoAvailableOffCall	all	false	(b) AudioManager default: false where a device says true
 svc.autofill.getAutofillServiceComponentName	all	null	(b) no autofill service: apksim fills forms itself (Autofill); null is the documented answer
 svc.autofill.isAutofillSupported	all	false	(b) no autofill service: apksim fills forms itself (Autofill)

@@ -705,6 +705,7 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.os.Environment", "dev.apksim.ShadowSimEnvironment", "0"},
       {"android.os.storage.StorageManager", "dev.apksim.ShadowSimStorageManager", "0"},
       {"android.media.AudioTrack", "dev.apksim.video.ShadowSimAudioTrack", "0"},
+      {"android.media.AudioRecord", "dev.apksim.ShadowSimAudioRecord", "0"},
       {"android.net.LocalServerSocket", "dev.apksim.LocalSockets$ShadowSimLocalServerSocket", "0"},
       {"android.net.LocalSocket", "dev.apksim.LocalSockets$ShadowSimLocalSocket", "0"},
       {"libcore.io.IoUtils", "dev.apksim.Descriptors$ShadowSimIoUtils", "0"},

@@ -65,7 +65,6 @@ android.hardware.Camera	setPreviewSurface(Landroid/view/Surface;)V
 android.hardware.Camera	setPreviewTexture(Landroid/graphics/SurfaceTexture;)V
 android.hardware.Camera	startSmoothZoom(I)V
 android.hardware.Camera	stopSmoothZoom()V
-android.media.AudioRecord	native_release()V
 android.media.AudioSystem	canBeSpatialized(Landroid/media/AudioAttributes;Landroid/media/AudioFormat;[Landroid/media/AudioDeviceAttributes;)Z
 android.media.AudioSystem	checkAudioFlinger()I
 android.media.AudioSystem	clearDevicesRoleForCapturePreset(II)I

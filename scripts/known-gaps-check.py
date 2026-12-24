@@ -60,7 +60,7 @@ def static():
     check("KnownGaps.USES is what this script expects", table.keys() == USES.keys() | PAGES.keys()
           and all(table[k].startswith(v) for k, v in (USES | PAGES).items()), str(table))
     for key in USES:
-        status, want = compat.audit.STATUS.get(key, ("absent",))[0], "partial" if key == "webview" else "missing"
+        status, want = compat.audit.STATUS.get(key, ("absent",))[0], "partial" if key in ("webview", "microphone") else "missing"
         check(f"{key} is `{want}` in subsystem-audit.py's table", status == want, status)
     page = (ROOT / "website/pages/limitations.md").read_text()
     for anchor in ("## One process per app", "## WebView pages"):

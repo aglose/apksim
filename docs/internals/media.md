@@ -386,8 +386,8 @@ print or edit the owner's file, and never type the owner's password: if it is mi
 
 ## Audio devices
 `AudioDevices` and `SystemBroadcasts.ShadowSimAudioManager`, in test runs and running instances. `getDevices` lists a
-built-in speaker and, on a phone or foldable, an earpiece; no input, as there is no microphone (`android.hardware.microphone`
-is false). Output is 48000 Hz, 512 frames at a time (CoreAudio's default I/O buffer): PROPERTY_OUTPUT_SAMPLE_RATE and
+built-in speaker and, on a phone or foldable, an earpiece; an input only with `--mic` ("Microphone" below; without it
+`android.hardware.microphone` is false). Output is 48000 Hz, 512 frames at a time (CoreAudio's default I/O buffer): PROPERTY_OUTPUT_SAMPLE_RATE and
 PROPERTY_OUTPUT_FRAMES_PER_BUFFER, which were null, and `AudioTrack.getNativeOutputSampleRate`, which was 0. A call goes
 to the earpiece (the speaker without one) until the app chooses: `setCommunicationDevice(speaker)` and
 `setSpeakerphoneOn(true)` are one choice, as in AudioDeviceBroker, and OnCommunicationDeviceChangedListener hears it; `setSpeakerphoneOn(false)` ends the speaker's
@@ -398,15 +398,31 @@ to its handler (the main thread's without one), as a device; Robolectric called 
 `AudioTrack.getRoutedDevice`, devices coming and going (Bluetooth, a headset); those a test
 adds through Robolectric's shadow are still told from inside its call, not on the handler.
 
-Microphone probe (issue 1013): `AudioRecordProbeTest` in the test app records today's no-input baseline
+## Microphone
+`--mic off|synthetic|FILE.wav` (`Microphone`, `ShadowSimAudioRecord`; -Dapksim.mic, warm launches too) declares
+android.hardware.microphone and lists a built-in microphone in `getDevices`. AudioRecord then hears `synthetic`, a pattern
+of whole numbers a test computes for itself, or a 16-bit PCM WAV file: its channels mixed into one, resampled by linear
+interpolation to the recorder's rate, heard once and followed by silence. The host's microphone is never opened. `mic
+[synthetic|file PATH|off]` switches it while the app runs; `off` is silence, as Android's microphone privacy toggle gives. A
+serve or beam tab cannot send `mic`, and those servers do not take the option: both name a host file.
+
+RECORD_AUDIO is needed (denied: `native_setup` fails and the recorder stays uninitialized), PCM is 16-bit or float. Reads
+follow real time, counted from startRecording(), also in a test run, whose simulated clock does not move for them: a
+blocking read lasts as long as its sound and `stop()` ends it, a non-blocking one answers what there is. Nothing is lost
+when an app reads late, where a device's buffer runs over, so a slow machine hears the same samples. Each
+startRecording() begins the input again. Robolectric's `ShadowAudioRecord` is final, so `ShadowSimAudioRecord` stands in its
+place and asks it for its source: one set with `setSource` wins, and without `--mic` everything is as below.
+
+Checked: `AudioRecordProbeTest#syntheticMicrophoneEndToEndAcceptance` and `MicrophoneTest` (`-e mic synthetic -- --mic
+synthetic`; ci-tests.sh). Not done: `MediaRecorder` (its AAC track is still silence, getMaxAmplitude 0) and AAudio or
+OpenSL ES input, `SpeechRecognizer`, `getTimestamp`, marker and period callbacks, `getRoutedDevice`, `getMicrophones`, a
+permission revoked while recording.
+
+Without `--mic` (issue 1013): `AudioRecordProbeTest` in the test app records the no-input baseline
 (`FEATURE_MICROPHONE` is false, `GET_DEVICES_INPUTS` is empty, `AudioRecord` falls through to Robolectric's
 `ShadowAudioRecord` where `DEFAULT_SOURCE` returns the requested length without writing the buffer, and unshadowed
 `native_setup`/`native_get_buffer_size_in_frames` leave `bufferSizeInFrames == 0` and do not check `RECORD_AUDIO`)
-and holds an opt-in `-e mic synthetic` acceptance gate with a deterministic mono 16-bit PCM pattern. Smallest missing
-input hook: an opt-in flag declaring `FEATURE_MICROPHONE` and a `TYPE_BUILTIN_MIC` in `AudioDevices`, plus a
-`ShadowSimAudioRecord extends ShadowAudioRecord` that checks `RECORD_AUDIO` in `native_setup`, reports
-`native_get_buffer_size_in_frames`, and wires a synthetic `ShadowAudioRecord.AudioRecordSource` via
-`ShadowAudioRecord.setSourceProvider(...)`.
+and holds the acceptance test above.
 
 ## Camera
 `--camera fake` (`Cameras`, issue 219; `fake=IMAGE` for a still image, resolved like any path) declares
