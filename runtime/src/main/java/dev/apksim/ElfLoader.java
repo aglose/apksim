@@ -42,6 +42,15 @@ final class ElfLoader {
     }
   }
 
+  /** Asked by native/criticalnative.h as native code registers natives of the class: AppClasses.criticalNatives, or null. */
+  private static String criticalNatives(Class<?> c) {
+    try {
+      return AppClasses.criticalNatives(c);
+    } catch (Throwable e) {
+      return null;
+    }
+  }
+
   /** The folder the APK's libraries were extracted to, once per process. */
   private static Path filesDir;
 

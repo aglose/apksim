@@ -501,6 +501,28 @@ public final class DexFile {
     return fieldName;
   }
 
+  /**
+   * The methods class definition {@code def} declares with the annotation {@code type} ("a/b/C"), each as its name and
+   * descriptor: also one of build visibility, which the translator leaves out as reflection does not give it. A binary
+   * search of the file's types when none of its classes has it.
+   */
+  public java.util.List<MethodRef> methodsAnnotated(int def, String type) {
+    int wanted = findClassType(type);
+    int dir = wanted < 0 ? 0 : i32(classDefOffset(def) + 20);
+    if (dir == 0) return java.util.List.of();
+    java.util.List<MethodRef> out = new java.util.ArrayList<>();
+    int p = dir + 16 + i32(dir + 4) * 8;
+    for (int n = i32(dir + 8); n > 0; n--, p += 8) {
+      int set = i32(p + 4);
+      for (int i = i32(set); i > 0; i--) {
+        if (new Cursor(i32(set + i * 4) + 1).uleb() != wanted) continue;
+        out.add(method(i32(p)));
+        break;
+      }
+    }
+    return out;
+  }
+
   public int classAccess(int classDefIdx) {
     return i32(classDefOffset(classDefIdx) + 4);
   }

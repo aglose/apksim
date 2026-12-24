@@ -75,6 +75,7 @@ CHECKS = [
     ("Handoff restore check", ["scripts/check-handoff-restore.sh"]),
     ("serve pacing check", ["scripts/check-pacer.sh"]),
     ("App times of the window's touches", ["scripts/check-window-times.sh"]),
+    ("@CriticalNative calls on Linux", ["scripts/critical-thunk-check.sh"]),
     ("AChoreographer on displays of other rates", ["scripts/choreographer-check.sh"]),
     ("GitHub issue claims", ["node", "--test", "scripts/issue-claims-check.mjs"]),
     ("Browser frame playout under simulated jitter", ["node", "scripts/playout-check.cjs"]),

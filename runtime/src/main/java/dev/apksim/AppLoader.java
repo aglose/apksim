@@ -218,16 +218,25 @@ public final class AppLoader {
 
   /** The files on the app's path, in its order, as their classes for the app's loader: what an added class may name. */
   static List<AppClasses> addedClasses() {
+    return withAdded(List.of());
+  }
+
+  /** The same with the app's own files where they stand on its path: after those put in front, before those put behind. */
+  static List<AppClasses> withAdded(List<AppClasses> own) {
     Added now = added();
-    if (now == null) return List.of();
+    if (now == null) return own;
     List<AppClasses> out = new ArrayList<>();
-    for (List<DexLoading.Opened> files : List.of(now.first, now.last)) {
-      for (DexLoading.Opened o : files) {
-        AppClasses c = o.classes(SYSTEM);
-        if (c != null) out.add(c);
-      }
-    }
+    addClasses(now.first, out);
+    out.addAll(own);
+    addClasses(now.last, out);
     return out;
+  }
+
+  private static void addClasses(List<DexLoading.Opened> files, List<AppClasses> out) {
+    for (DexLoading.Opened o : files) {
+      AppClasses c = o.classes(SYSTEM);
+      if (c != null) out.add(c);
+    }
   }
 
   /** A library from a folder the app put on its own path, or null: not there, or the path is as it was made. */
