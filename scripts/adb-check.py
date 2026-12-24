@@ -940,13 +940,72 @@ def typed_keys(serial, port):
 
 
 def undelivered(port):
-    """Motion events that are no touch are answered false (log_check: each for its own reason), those of three fingers true."""
+    """Motion events that are no touch are answered false (log_check: each for its own reason)."""
     for action, fingers in ((7, 1), (8, 1), (11, 1), (5, 2)):  # hover, scroll, a mouse button, and last a second finger with no first
         if request(port, f"motion {action} {fingers}") != "false":
             fail(f"injecting motion action {action} with {fingers} finger(s) was not refused")
-    for action, fingers in ((0, 1), (5, 2), (5, 3), (2, 3), (6, 3), (6, 2), (3, 1)):  # cancelled at the end: nothing is tapped
-        if request(port, f"motion {action} {fingers}") != "true":
-            fail(f"injecting motion action {action} with {fingers} finger(s) was refused")
+
+
+def touches(serial, port, what, requests, then=None):
+    """What the app's touch pad (apksim://touches, a new one each time) received of those requests, an entry an event.
+    `then`: run after them, before the pad is read."""
+    adb(serial, "shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", "apksim://touches")
+    wait_texts(port, ["touch pad"])
+    for line, answer in requests:
+        if (said := request(port, line)) != answer:
+            fail(f"{what}: {line!r} answered {said!r}, not {answer!r}")
+    if then:
+        then()
+    deadline = time.time() + 5
+    while True:
+        text = next((t for t in request(port, "texts") if t.startswith("touches: ")), "touches: ")
+        received = text.removeprefix("touches: ").split("; ")
+        if received[-1].startswith(("UP ", "CANCEL ")) or time.time() > deadline:
+            break
+        time.sleep(0.2)
+    adb(serial, "shell", "input", "keyevent", "BACK")
+    time.sleep(0.5)
+    return received
+
+
+def several_fingers(serial, port):
+    """Injected events of several fingers, as the app receives them: how many, their ids, and that each is a finger
+    (tool type 1). motion's ACTION: 0 down, 1 up, 2 move, 3 cancel, 5 pointer down, 6 pointer up."""
+    def check(what, lines, want):
+        received = touches(serial, port, what, [(line, "true") for line in lines])
+        if received != want:
+            fail(f"{what}: the app received {received}, not {want}")
+
+    two, three = "0/1 1/1", "0/1 1/1 2/1"
+    check("three fingers, the first lifted last", ("motion 0 1", "motion 5 2", "motion 5 3", "motion 2 3", "motion 6 3", "motion 6 2", "motion 1 1"),
+          ["DOWN 0 0/1", f"POINTER_DOWN 1 {two}", f"POINTER_DOWN 2 {three}", f"MOVE 0 {three}", f"POINTER_UP 2 {three}", f"POINTER_UP 1 {two}", "UP 0 0/1"])
+    # The first finger lifts first, as UiAutomator's pinch does it: its lift is held until the other one has lifted.
+    down = ("motion 0 1", "motion 5 2", "motion 2 2", "motion 6 2 0")
+    began = ["DOWN 0 0/1", f"POINTER_DOWN 1 {two}", f"MOVE 0 {two}"]
+    check("the first finger lifted first", (*down, "motion 2 1 0 1", "motion 1 1 0 1"),
+          [*began, f"POINTER_UP 1 {two}", "UP 0 0/1"])
+    check("a cancel after the first finger lifted", (*down, "motion 3 1 0 1"), [*began, f"CANCEL 0 {two}"])
+    check("a new touch after the first finger lifted", (*down, "motion 0 1", "motion 1 1"),
+          [*began, f"CANCEL 0 {two}", "DOWN 0 0/1", "UP 0 0/1"])
+
+    # A new finger with the id of the held one: the app still has that id down, so the touch is cancelled.
+    received = touches(serial, port, "the first finger's id again", [*((line, "true") for line in down), ("motion 5 2 0", "false")])
+    if received != [*began, f"CANCEL 0 {two}"]:
+        fail(f"a further finger with the lifted first one's id: the app received {received}")
+
+    def restart():  # the port forward goes to the socket's name, which the new server takes
+        adb(serial, "shell", "am", "force-stop", PKG)
+        start_server(serial)
+
+    received = touches(serial, port, "the server ends", [(line, "true") for line in down], restart)
+    if received != [*began, f"CANCEL 0 {two}"]:
+        fail(f"a server ended after the first finger lifted: the app received {received}")
+
+    for direction in ("open", "close"):  # UiAutomator's own, through UiObject2
+        received = touches(serial, port, f"pinch {direction}", [(f"pinch {direction}", "ok")])
+        want = [*began, f"POINTER_UP 1 {two}", "UP 0 0/1"]
+        if received != want:
+            fail(f"UiObject2.pinch{direction.title()}: the app received {received}, not {want}")
 
 
 def log_check(path):
@@ -1621,6 +1680,7 @@ def main():
             fail(f"the hold had not lifted 5 s after input swipe returned (wanted {want!r}): {texts}")
         typed_keys(serial, port)
         undelivered(port)
+        several_fingers(serial, port)
         bluetooth(serial, port)
         dumpsys(serial)
         covered_windows(serial, port)

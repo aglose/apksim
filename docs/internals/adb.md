@@ -117,8 +117,15 @@ injects through the Host's input queue (`touch down|move|up X Y`, `key NAME`) wi
 `injectInputEvent`'s public overload and by the hidden one of three arguments (API 31), with a modifier told by either of
 its bits, and Num Lock and Caps Lock. An event that cannot be delivered (hover, scroll, a mouse button, a code without a name) answers
 false and is logged once a reason. Several fingers go as `touch second-down|second-up` and one `touch move` with all of them, so
-the app gets an event per injected one, with its pointers in order of id. The first finger has to lift last: if it lifts
-before the others, the touch is cancelled and the rest answers false. A key that types is
+the app gets an event per injected one, with its pointers in order of id. The Host's first contact cannot lift alone, so a
+first finger that lifts before the others (`UiObject2.pinchOpen` and `pinchClose`, whose gestures end together) is held where
+it lifted until the last other one lifts: the app gets that one's POINTER_UP, then the first one's UP, where a device would
+tell them in the order they were injected, and until then the pointer count still includes the first one. A held touch is
+cancelled by an injected ACTION_CANCEL, by a new ACTION_DOWN, when the instrumentation ends, and when a further finger takes
+the first one's pointer id (which answers false). A tool that does none of these and leaves the others down leaves the held
+one down with them. Test runs (`--instrument`) do not come this way: they give the events to the window as injected.
+`adb-check.py` reads what the app received (`apksim://touches`), also of UiObject2's two pinches, which the `uiserver` module
+makes. A key that types is
 logged by its length (control-commands.md). Nodes are read one at a time whatever prefetching the tool asks for: a window's
 direct connection (`DirectAccessibilityConnection`) never passes the prefetching flags on. With FLAG_PREFETCH_UNINTERRUPTIBLE the
 client then looked for the node in a list that nothing had filled, and every child was null: `ShadowSimInteractionClient` leaves

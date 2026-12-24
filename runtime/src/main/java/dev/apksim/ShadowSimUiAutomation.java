@@ -633,8 +633,8 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
 
   /**
    * In a running instance, injected events go through the Host's input queue, as the window's and `adb shell input`'s
-   * do, so they reach the window the Host would pick and pass its gesture tracking. Any number of fingers, of which the
-   * first goes down first and lifts last. Keys on their down.
+   * do, so they reach the window the Host would pick and pass its gesture tracking. Any number of fingers; the first
+   * one's lift waits for the others' ({@link #held}). Keys on their down.
    */
   @Implementation
   @Override
@@ -680,8 +680,11 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
     if (event instanceof android.view.MotionEvent m) {
       int masked = m.getActionMasked();
       if (m.getPointerCount() > 1) return fingers(m, sync);
-      if (masked == android.view.MotionEvent.ACTION_DOWN) firstFinger = m.getPointerId(0);
-      else if (firstFinger == LIFTED && masked != android.view.MotionEvent.ACTION_CANCEL) return dropped(event, FIRST_LIFTED);
+      if (masked == android.view.MotionEvent.ACTION_DOWN) {
+        releaseHeld(sync);  // a new touch: the one before it never ended
+        firstFinger = m.getPointerId(0);
+      } else if (firstFinger == LIFTED && masked != android.view.MotionEvent.ACTION_CANCEL) return dropped(event, ID_AGAIN);
+      else if (held != null) return lastFinger(m, sync);
       if (masked == android.view.MotionEvent.ACTION_UP || masked == android.view.MotionEvent.ACTION_CANCEL) firstFinger = NONE;
       String action = masked == android.view.MotionEvent.ACTION_DOWN ? "down"
           : masked == android.view.MotionEvent.ACTION_MOVE ? "move"
@@ -727,36 +730,82 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
   /** The pointer id of the first finger of the injected touch going on. NONE: there is none. LIFTED: it was cancelled. */
   private static volatile int firstFinger = -1;
   private static final int NONE = -1, LIFTED = -2;
-  private static final String FIRST_LIFTED = "the first finger lifted before the others: the touch was cancelled";
+  /**
+   * Where the first finger was when it lifted with others still down, as when UiObject2.pinchOpen's two lift together;
+   * null otherwise. The Host's first contact cannot lift alone, so its lift waits for the last other finger's: the app
+   * gets that one's POINTER_UP, then the first one's UP, as if they had lifted in that order.
+   */
+  private static volatile float[] held;
+  private static final String ID_AGAIN = "a further finger took the lifted first one's pointer id: the touch was cancelled";
+
+  /** Cancels a touch whose first finger's lift is held, so that nothing stays down when the rest of it never comes. */
+  static void releaseHeld(boolean sync) {
+    float[] at = held;
+    if (at == null) return;
+    held = null;
+    firstFinger = NONE;
+    live(sync, "touch", "cancel", String.valueOf(at[0]), String.valueOf(at[1]));
+  }
+
+  /** An event of one finger while the first one's lift is held: that of the only other finger still down. */
+  private static boolean lastFinger(android.view.MotionEvent m, boolean sync) {
+    int masked = m.getActionMasked();
+    if (m.getPointerId(0) == firstFinger) return idAgain(m, sync);
+    String x = String.valueOf(held[0]), y = String.valueOf(held[1]);
+    if (masked == android.view.MotionEvent.ACTION_MOVE) {
+      return live(sync, "touch", "move", x, y, further(m, 0), String.valueOf(m.getRawX()), String.valueOf(m.getRawY()));
+    }
+    if (masked == android.view.MotionEvent.ACTION_CANCEL) {
+      releaseHeld(sync);
+      return true;
+    }
+    if (masked != android.view.MotionEvent.ACTION_UP) return dropped(m, undelivered(masked));
+    boolean lifted = live(sync, "touch", "second-up", String.valueOf(m.getRawX()), String.valueOf(m.getRawY()), further(m, 0));
+    held = null;
+    firstFinger = NONE;
+    return live(sync, "touch", "up", x, y) && lifted;
+  }
+
+  /** The Host still has the lifted first finger down, so it cannot take another with its id. */
+  private static boolean idAgain(android.view.MotionEvent m, boolean sync) {
+    releaseHeld(sync);
+    firstFinger = LIFTED;
+    return dropped(m, ID_AGAIN);
+  }
 
   /** An event of several fingers, as the Host's `touch` command has it: the first finger is its 0, whatever id it came with. */
   private static boolean fingers(android.view.MotionEvent m, boolean sync) {
     int masked = m.getActionMasked(), first = m.findPointerIndex(firstFinger);
-    if (firstFinger == LIFTED) return dropped(m, FIRST_LIFTED);
-    if (firstFinger == NONE || first < 0) return dropped(m, "a further finger with no first one down");
-    String x = String.valueOf(m.getRawX(first)), y = String.valueOf(m.getRawY(first));
+    float[] at = held;
+    if (firstFinger == LIFTED) return dropped(m, ID_AGAIN);
+    if (at != null && first >= 0) return idAgain(m, sync);
+    if (at == null && (firstFinger == NONE || first < 0)) return dropped(m, "a further finger with no first one down");
+    String x = String.valueOf(at != null ? at[0] : m.getRawX(first)), y = String.valueOf(at != null ? at[1] : m.getRawY(first));
     if (masked == android.view.MotionEvent.ACTION_POINTER_DOWN || masked == android.view.MotionEvent.ACTION_POINTER_UP) {
       int i = m.getActionIndex();
-      if (i == first) {
-        live(sync, "touch", "cancel", x, y);
-        firstFinger = LIFTED;
-        return dropped(m, FIRST_LIFTED);
+      if (i == first) {  // its lift: the Host gets where the fingers are now, and the lift later
+        held = new float[] {m.getRawX(first), m.getRawY(first)};
+        return move(m, sync, first, x, y);
       }
       return live(sync, "touch", masked == android.view.MotionEvent.ACTION_POINTER_DOWN ? "second-down" : "second-up",
           String.valueOf(m.getRawX(i)), String.valueOf(m.getRawY(i)), further(m, i));
     }
-    if (masked == android.view.MotionEvent.ACTION_MOVE) {
-      List<String> c = new ArrayList<>(List.of("touch", "move", x, y));
-      for (int p = 0; p < m.getPointerCount(); p++) {
-        if (p != first) c.addAll(List.of(further(m, p), String.valueOf(m.getRawX(p)), String.valueOf(m.getRawY(p))));
-      }
-      return live(sync, c.toArray(new String[0]));
-    }
+    if (masked == android.view.MotionEvent.ACTION_MOVE) return move(m, sync, first, x, y);
     if (masked == android.view.MotionEvent.ACTION_CANCEL) {
+      held = null;
       firstFinger = NONE;
       return live(sync, "touch", "cancel", x, y);
     }
     return dropped(m, undelivered(masked));
+  }
+
+  /** All of an event's fingers as one `touch move`; {@code first}: the first one's index in it, -1 when it has lifted. */
+  private static boolean move(android.view.MotionEvent m, boolean sync, int first, String x, String y) {
+    List<String> c = new ArrayList<>(List.of("touch", "move", x, y));
+    for (int p = 0; p < m.getPointerCount(); p++) {
+      if (p != first) c.addAll(List.of(further(m, p), String.valueOf(m.getRawX(p)), String.valueOf(m.getRawY(p))));
+    }
+    return live(sync, c.toArray(new String[0]));
   }
 
   /** A further finger's id for the Host, whose first finger is 0: that id is swapped with the first one's. */

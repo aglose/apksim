@@ -276,6 +276,7 @@ final class LiveInstrumentation {
   private synchronized boolean end(String last) {
     if (done.isDone()) return false;
     if (pkg.pkg().equals(Packages.MAESTRO_TEST)) MaestroDriver.stop(false);
+    ShadowSimUiAutomation.releaseHeld(false);  // a touch it left half lifted
     BY_PACKAGE.remove(pkg.pkg(), this);
     if (context != null) {
       PackageContext c = context;

@@ -28,6 +28,10 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 import android.widget.TextView;
 import androidx.test.runner.MonitoringInstrumentation;
+import androidx.test.uiautomator.By;
+import androidx.test.uiautomator.UiDevice;
+import androidx.test.uiautomator.UiObject2;
+import androidx.test.uiautomator.Until;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.FileDescriptor;
@@ -58,8 +62,11 @@ import java.util.concurrent.Executors;
  *   <li>{@code tap X Y}: a tap at screen pixels X,Y through UiAutomation, then {@code ok};</li>
  *   <li>{@code key CODE META [3]}: a key press through UiAutomation, with 3 through its hidden overload of three
  *       arguments (Maestro 2.13), then {@code true} or {@code false}, what the injection answered;</li>
- *   <li>{@code motion ACTION FINGERS}: one motion event of that masked action through UiAutomation, for the finger with the
- *       last index, then {@code true} or {@code false};</li>
+ *   <li>{@code motion ACTION FINGERS [INDEX [ID]]}: one motion event of that masked action through UiAutomation, for the
+ *       finger at INDEX (the last one when left out), whose ids count up from ID (0), then {@code true} or
+ *       {@code false};</li>
+ *   <li>{@code pinch open|close}: UiAutomator's {@code UiObject2.pinchOpen} or {@code pinchClose} on what is described
+ *       "touch pad", then {@code ok}, or the exception that ended it;</li>
  *   <li>{@code descriptor}: {@code ok}, and the connection goes on over the socket's file descriptor: one line comes
  *       back upper-cased, read and written with Os.poll, recvfrom and sendto, and the connection closes;</li>
  *   <li>{@code sockets NAME}: {@code ok}, or what went wrong in that check of a connection within this process
@@ -250,7 +257,9 @@ public class UiServer extends MonitoringInstrumentation {
             out.println("ok");
           }
           case "key" -> out.println(key(Integer.parseInt(a[1]), Integer.parseInt(a[2]), a.length > 3));
-          case "motion" -> out.println(motion(Integer.parseInt(a[1]), Integer.parseInt(a[2])));
+          case "motion" -> out.println(motion(Integer.parseInt(a[1]), Integer.parseInt(a[2]),
+              a.length > 3 ? Integer.parseInt(a[3]) : Integer.parseInt(a[2]) - 1, a.length > 4 ? Integer.parseInt(a[4]) : 0));
+          case "pinch" -> out.println(pinch(a[1].equals("open")));
           case "descriptor" -> {
             out.println("ok");
             overDescriptor(client.getFileDescriptor());
@@ -578,19 +587,30 @@ public class UiServer extends MonitoringInstrumentation {
     ua.injectInputEvent(e, true);
   }
 
-  /** One event of ACTION with FINGERS pointers, 50 px apart. */
-  private boolean motion(int action, int fingers) {
+  private String pinch(boolean open) {
+    try {
+      UiObject2 pad = UiDevice.getInstance(this).wait(Until.findObject(By.desc("touch pad")), 5000);
+      if (open) pad.pinchOpen(0.5f);
+      else pad.pinchClose(0.5f);
+      return "ok";
+    } catch (RuntimeException e) {
+      return e.toString().replace('\n', ' ');
+    }
+  }
+
+  /** One event of ACTION with FINGERS pointers, 50 px apart, their ids from FIRST up. */
+  private boolean motion(int action, int fingers, int index, int first) {
     MotionEvent.PointerProperties[] ids = new MotionEvent.PointerProperties[fingers];
     MotionEvent.PointerCoords[] at = new MotionEvent.PointerCoords[fingers];
     for (int i = 0; i < fingers; i++) {
       ids[i] = new MotionEvent.PointerProperties();
-      ids[i].id = i;
+      ids[i].id = first + i;
       at[i] = new MotionEvent.PointerCoords();
-      at[i].x = 200 + 50 * i;
+      at[i].x = 200 + 50 * (first + i);
       at[i].y = 400;
     }
     long now = SystemClock.uptimeMillis();
-    int indexed = action | (fingers - 1) << MotionEvent.ACTION_POINTER_INDEX_SHIFT;
+    int indexed = action | index << MotionEvent.ACTION_POINTER_INDEX_SHIFT;
     MotionEvent e = MotionEvent.obtain(now, now, indexed, fingers, ids, at, 0, 0, 1, 1, 0, 0,
         fingers > 1 ? InputDevice.SOURCE_TOUCHSCREEN : InputDevice.SOURCE_MOUSE, 0);
     return getUiAutomation().injectInputEvent(e, true);

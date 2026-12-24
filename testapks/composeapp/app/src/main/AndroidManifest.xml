@@ -258,6 +258,15 @@
                 <data android:scheme="apksim" android:host="edittext" />
             </intent-filter>
         </activity>
+        <!-- apksim://touches: a pad that writes down the touches it receives, for injected multi-finger gestures. -->
+        <activity android:name=".TouchesActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="apksim" android:host="touches" />
+            </intent-filter>
+        </activity>
         <!-- apksim://frame-order: what runs first, a frame's drawing or a message posted in the frame (issue 1079). -->
         <activity android:name=".FrameOrderActivity" android:exported="true">
             <intent-filter>
