@@ -519,8 +519,8 @@ final class FlightRecorder {
     if ((a[0].equals("ambient") || a[0].equals("whs")) && a.length == 1) return;  // the status query
     if (a[0].equals("watch") && (a.length == 1 || a.length == 2 && a[1].equals("weather"))) return;  // the status query
     if ((a[0].equals("jobs") || a[0].equals("notifications")) && a.length == 1) return;  // listings
-    // The system shell's: hearing of changes and reading them change nothing the app sees.
-    if (a[0].equals("notifications") && (a[1].equals("watch") || a[1].equals("shell"))) return;
+    // Hearing of changes and reading them (the system shell, `actions`) change nothing the app sees.
+    if (a[0].equals("notifications") && (a[1].equals("watch") || a[1].equals("shell") || a[1].equals("actions"))) return;
     if (a[0].equals("skin") && a.length == 1) return;  // the status query
     if (a[0].equals("screenreader") && (a.length == 1 || a[1].equals("status") || a[1].equals("focus")
         || a[1].equals("traversal") || a[1].equals("log") || a[1].equals("outline"))) return;  // read-only / visual queries

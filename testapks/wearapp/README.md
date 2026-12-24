@@ -30,6 +30,8 @@ argument to test it instead of the local runtime.
 `LifeActivity` (its callbacks, as letters) and `OtherActivity` (a task of its own) are for the watch's own screens;
 `scripts/wear-home-check.sh "$apk" work/wear-home` drives them.
 
+`NotifyActivity` posts notifications that take a reply; `scripts/notification-reply-check.sh "$apk" work/notify` answers them.
+
 The app also has five tiles, drawn by apksim's tile host:
 
 ```sh
