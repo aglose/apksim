@@ -28,9 +28,13 @@ final class SimWindow {
   static final int CANCEL = 14;
   /** The crown turned (`rotary N`, or the wheel on a watch): value is AXIS_SCROLL, negative clockwise; x, y the window point. */
   static final int ROTARY = 15;
-  /** A separately timed second contact in the same window as an ongoing touch. */
+  /**
+   * Further fingers in the window of an ongoing touch: value is the pointer id, 0 for 1. A SECOND_MOVE only says where a
+   * finger is now: the app gets it with the MOVE of the first finger that follows, as one event.
+   */
   static final int SECOND_DOWN = 16;
   static final int SECOND_UP = 17;
+  static final int SECOND_MOVE = 18;
 
   /**
    * A CHAR event's y when the character comes from the clipboard (Cmd+V, `paste`), not the keyboard: the flight

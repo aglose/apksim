@@ -206,9 +206,11 @@ open and streaming devices, frames, images, drops, outputs, then `manager: idLis
 `mic [synthetic|file PATH|off]` (`Microphone`, media.md "Microphone": what the simulated microphone hears; alone, its
 state). An error without `--mic`. In test runs too, until the next test's setup.
 
-`touch down X Y` starts a contact. While held, `touch second-down X Y` adds a stationary second finger in the same
-window. `touch move X Y` moves the first finger, `touch second-up X Y` lifts the second, and `touch up X Y`
-ends the gesture (lifting a still-held second finger first). `touch cancel X Y` cancels both. Run
+`touch down X Y` starts a contact. While held, `touch second-down X Y [ID]` adds another finger in the same window (ID: its
+pointer id, 1 to 31, 1 when left out; one at a time). `touch move X Y [ID X Y]...` moves the first finger, and those named
+with it, in one event; the others stay where they are. `touch second-up X Y [ID]` lifts one, and `touch up X Y`
+ends the gesture (lifting the fingers still held first, the highest id first). `touch cancel X Y` cancels all. Every touch
+is a TOOL_TYPE_FINGER, as on a device: Compose cancels a gesture whose tool type changes. Run
 `scripts/second-touch-check.sh` to check the pointer IDs, action indices, coordinates and down times.
 An out-of-sequence second contact answers `ok` without changing the gesture. Serve tabs refuse these commands.
 

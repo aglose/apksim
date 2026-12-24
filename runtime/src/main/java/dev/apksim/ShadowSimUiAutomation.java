@@ -633,8 +633,8 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
 
   /**
    * In a running instance, injected events go through the Host's input queue, as the window's and `adb shell input`'s
-   * do, so they reach the window the Host would pick and pass its gesture tracking. One finger: the Host's second contact
-   * (`touch second-down`) stays where it went down, and two injected fingers move. Keys on their down.
+   * do, so they reach the window the Host would pick and pass its gesture tracking. Any number of fingers, of which the
+   * first goes down first and lifts last. Keys on their down.
    */
   @Implementation
   @Override
@@ -679,6 +679,10 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
     }
     if (event instanceof android.view.MotionEvent m) {
       int masked = m.getActionMasked();
+      if (m.getPointerCount() > 1) return fingers(m, sync);
+      if (masked == android.view.MotionEvent.ACTION_DOWN) firstFinger = m.getPointerId(0);
+      else if (firstFinger == LIFTED && masked != android.view.MotionEvent.ACTION_CANCEL) return dropped(event, FIRST_LIFTED);
+      if (masked == android.view.MotionEvent.ACTION_UP || masked == android.view.MotionEvent.ACTION_CANCEL) firstFinger = NONE;
       String action = masked == android.view.MotionEvent.ACTION_DOWN ? "down"
           : masked == android.view.MotionEvent.ACTION_MOVE ? "move"
           : masked == android.view.MotionEvent.ACTION_UP ? "up"
@@ -720,9 +724,50 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
     return injectInputEvent(event, sync);
   }
 
-  /** Why a motion event other than one finger's touch is not delivered. A reason each: dropped() says each once. */
+  /** The pointer id of the first finger of the injected touch going on. NONE: there is none. LIFTED: it was cancelled. */
+  private static volatile int firstFinger = -1;
+  private static final int NONE = -1, LIFTED = -2;
+  private static final String FIRST_LIFTED = "the first finger lifted before the others: the touch was cancelled";
+
+  /** An event of several fingers, as the Host's `touch` command has it: the first finger is its 0, whatever id it came with. */
+  private static boolean fingers(android.view.MotionEvent m, boolean sync) {
+    int masked = m.getActionMasked(), first = m.findPointerIndex(firstFinger);
+    if (firstFinger == LIFTED) return dropped(m, FIRST_LIFTED);
+    if (firstFinger == NONE || first < 0) return dropped(m, "a further finger with no first one down");
+    String x = String.valueOf(m.getRawX(first)), y = String.valueOf(m.getRawY(first));
+    if (masked == android.view.MotionEvent.ACTION_POINTER_DOWN || masked == android.view.MotionEvent.ACTION_POINTER_UP) {
+      int i = m.getActionIndex();
+      if (i == first) {
+        live(sync, "touch", "cancel", x, y);
+        firstFinger = LIFTED;
+        return dropped(m, FIRST_LIFTED);
+      }
+      return live(sync, "touch", masked == android.view.MotionEvent.ACTION_POINTER_DOWN ? "second-down" : "second-up",
+          String.valueOf(m.getRawX(i)), String.valueOf(m.getRawY(i)), further(m, i));
+    }
+    if (masked == android.view.MotionEvent.ACTION_MOVE) {
+      List<String> c = new ArrayList<>(List.of("touch", "move", x, y));
+      for (int p = 0; p < m.getPointerCount(); p++) {
+        if (p != first) c.addAll(List.of(further(m, p), String.valueOf(m.getRawX(p)), String.valueOf(m.getRawY(p))));
+      }
+      return live(sync, c.toArray(new String[0]));
+    }
+    if (masked == android.view.MotionEvent.ACTION_CANCEL) {
+      firstFinger = NONE;
+      return live(sync, "touch", "cancel", x, y);
+    }
+    return dropped(m, undelivered(masked));
+  }
+
+  /** A further finger's id for the Host, whose first finger is 0: that id is swapped with the first one's. */
+  private static String further(android.view.MotionEvent m, int index) {
+    int id = m.getPointerId(index);
+    return String.valueOf(id == 0 ? firstFinger : id);
+  }
+
+  /** Why a motion event that is no touch is not delivered. A reason each: dropped() says each once. */
   private static String undelivered(int action) {
-    if (action == android.view.MotionEvent.ACTION_POINTER_DOWN || action == android.view.MotionEvent.ACTION_POINTER_UP) return "a second finger: only the first is";
+    if (action == android.view.MotionEvent.ACTION_POINTER_DOWN || action == android.view.MotionEvent.ACTION_POINTER_UP) return "a further finger with no first one down";
     if (action == android.view.MotionEvent.ACTION_HOVER_ENTER || action == android.view.MotionEvent.ACTION_HOVER_MOVE
         || action == android.view.MotionEvent.ACTION_HOVER_EXIT) return "hover";
     if (action == android.view.MotionEvent.ACTION_SCROLL) return "scroll";

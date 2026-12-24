@@ -940,10 +940,13 @@ def typed_keys(serial, port):
 
 
 def undelivered(port):
-    """Motion events that are not one finger's touch are answered false (log_check: each for its own reason)."""
-    for action, fingers in ((7, 1), (8, 1), (11, 1), (5, 2)):  # hover, scroll, a mouse button, and last a second finger
+    """Motion events that are no touch are answered false (log_check: each for its own reason), those of three fingers true."""
+    for action, fingers in ((7, 1), (8, 1), (11, 1), (5, 2)):  # hover, scroll, a mouse button, and last a second finger with no first
         if request(port, f"motion {action} {fingers}") != "false":
             fail(f"injecting motion action {action} with {fingers} finger(s) was not refused")
+    for action, fingers in ((0, 1), (5, 2), (5, 3), (2, 3), (6, 3), (6, 2), (3, 1)):  # cancelled at the end: nothing is tapped
+        if request(port, f"motion {action} {fingers}") != "true":
+            fail(f"injecting motion action {action} with {fingers} finger(s) was refused")
 
 
 def log_check(path):
@@ -958,7 +961,7 @@ def log_check(path):
     told = [k for k in keys if re.match(r"key (\w|SPACE|MINUS|AT|NUMPAD_\w+|COMMA)\b(?!.*(ctrl|meta))", k)]
     if told:
         fail(f"--log {path}: typed keys can be read: {told}")
-    for why in ("a second finger", "hover", "scroll", "a mouse button"):
+    for why in ("a further finger with no first one down", "hover", "scroll", "a mouse button"):
         if len(re.findall(rf"injectInputEvent: not delivered \({why}", text)) != 1:
             fail(f"--log {path}: not told once as not delivered: {why}")
     print("adb check, the log: injected keys by their length, and why each undelivered event was dropped")

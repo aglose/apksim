@@ -296,6 +296,7 @@ final class FlightRecorder {
     EVENTS[SimWindow.ROTARY] = "rotary";
     EVENTS[SimWindow.SECOND_DOWN] = "second-down";
     EVENTS[SimWindow.SECOND_UP] = "second-up";
+    EVENTS[SimWindow.SECOND_MOVE] = "second-move";
     EVENTS[SimWindow.TOUCH2_CENTRE] = "touch2-centre";
     EVENTS[SimWindow.TOUCH2_DOWN] = "touch2-down";
     EVENTS[SimWindow.TOUCH2_MOVE] = "touch2-move";

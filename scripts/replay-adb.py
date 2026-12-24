@@ -150,10 +150,10 @@ class Plan:
                 multi = False
                 cancelled = False
                 ended = False
-                while i < len(events) and events[i].get("ev") in ("move", "up", "cancel", "second-down", "second-up", None) and "cmd" not in events[i]:
+                while i < len(events) and events[i].get("ev") in ("move", "up", "cancel", "second-down", "second-up", "second-move", None) and "cmd" not in events[i]:
                     f = events[i]
                     i += 1
-                    if f.get("ev") in ("second-down", "second-up"):
+                    if f.get("ev") in ("second-down", "second-up", "second-move"):
                         multi = True
                         continue
                     pts.append((f["t"] - t0, f.get("x", pts[-1][1]), f.get("y", pts[-1][2])))
@@ -182,7 +182,7 @@ class Plan:
                 self.skip(ev)
             elif ev and ev.startswith("touch2"):
                 self.skip("two-finger gesture (adb input has no multi-touch)")
-            elif ev in ("move", "up", "cancel", "second-down", "second-up"):
+            elif ev in ("move", "up", "cancel", "second-down", "second-up", "second-move"):
                 pass  # a stray one after a gesture the window closed
             else:
                 self.skip("input " + str(ev))
