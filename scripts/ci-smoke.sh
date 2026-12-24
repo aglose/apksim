@@ -1329,6 +1329,7 @@ if [[ -f "$wear" || "${SMOKE_WEAR:-}" == required ]]; then  # CI: a lost artifac
       format="${face/%watchface-debug.apk/formatface-debug.apk}"
       format="${format/watchface\/build/formatface/build}"
       WEAR_TILE_HOST="$tiles" "$ROOT/scripts/wear-watch-face-check.sh" "$face" "$format" "$OUT/wear-watch-face" "$IMAGE"
+      WEAR_HOME=1 WEAR_TILE_HOST="$tiles" "$ROOT/scripts/wear-watch-face-check.sh" "$face" "$format" "$OUT/wear-watch-face-home" "$IMAGE"
       WEAR_TILE_HOST="$tiles" "$ROOT/scripts/format-runtime-plugin-check.sh" "$wear" "$face" "$format" "$OUT/wear-format-runtime" "$IMAGE"
       WEAR_TILE_HOST="$tiles" "$ROOT/scripts/format-runtime-plugin-check.sh" "$format" "$face" "$format" "$OUT/wear-format-runtime-itself" "$IMAGE"
     fi

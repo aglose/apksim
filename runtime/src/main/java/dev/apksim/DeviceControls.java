@@ -214,7 +214,7 @@ final class DeviceControls {
   boolean leaveWearHome() {
     if (wearHome == null) return false;
     startedFrom = wearHome.tile();
-    wearHome.close();
+    wearHome.leave();
     wearHome = null;
     hiddenBy = null;
     AppProcesses.processStateChanged();
@@ -225,7 +225,7 @@ final class DeviceControls {
 
   private String launcherCommand(String[] a) {
     String to = a.length > 1 ? a[1] : "status";
-    if (a.length > 2 || !java.util.List.of("status", WearHome.FACE, WearHome.APPS, WearHome.NOTIFICATIONS, WearHome.TILES).contains(to)) return Answers.failed("usage: launcher [status|face|apps|notifications|tiles]");
+    if (a.length > 2 || !java.util.List.of("status", WearHome.FACE, WearHome.APPS, WearHome.NOTIFICATIONS, WearHome.TILES, WearHome.FACES).contains(to)) return Answers.failed("usage: launcher [status|face|apps|notifications|tiles|faces]");
     if (!launcher()) return Answers.failed("error: no launcher (start a watch with --launcher)");
     if (to.equals(WearHome.TILES)) {
       if (WearTiles.carousel(app).isEmpty()) return Answers.failed("error: no tiles: the app has none, or `tile remove` took them away (`tile show` brings one back)");
@@ -790,7 +790,7 @@ final class DeviceControls {
         return show();
       }
       case "launcher" -> {
-        // launcher [status|face|apps|notifications|tiles]: the watch's own screens (WearHome, --launcher); status answers app or one of them.
+        // launcher [status|face|apps|notifications|tiles|faces]: the watch's own screens (WearHome, --launcher); status answers app or one of them.
         return launcherCommand(a);
       }
       case "sysbars" -> {
@@ -974,8 +974,15 @@ final class DeviceControls {
       }
       case "watchface" -> {
         // watchface [status | list | show COMPONENT | set SLOT [SOURCE [TYPE]] | style [SETTING=OPTION] | remove]: a watch face of the
-        // app's, on a screen of its own (WearWatchFaces).
-        return WearWatchFaces.command(app, this::startScreen, a);
+        // app's, on a screen of its own (WearWatchFaces). With --launcher it is the watch's, as if picked on it.
+        return WearWatchFaces.command(app, face -> {
+          if (launcher() && (hiddenBy == null || wearHome != null)) {
+            if (hiddenBy == null) hide("home");
+            wearHome.choose(face);
+          } else {
+            startScreen(WearWatchFaces.intent(app, face));
+          }
+        }, a);
       }
       case "complication" -> {
         // complication [status | list | show COMPONENT [TYPE] | refresh | tap | remove]: a Wear OS complication of the app's, asked for its
@@ -1296,7 +1303,7 @@ final class DeviceControls {
     if (hiddenBy != null && (wearHome == null || wear)) return "already " + hiddenBy;
     ActivityController<? extends Activity> top = focusedStack().peek();
     if (top == null && !launcher()) return Answers.failed("no activity");
-    if (wearHome != null) wearHome.close();  // the lock screen, over the watch's own
+    if (wearHome != null) wearHome.leave();  // the lock screen, over the watch's own
     wearHome = null;
     Crashes.app(() -> {
       if (why.equals("home") && leaving && top != null) top.userLeaving();
@@ -1343,6 +1350,7 @@ final class DeviceControls {
 
   /** `restart`: the app no longer is one that a tile has started. */
   void startedAnew() {
+    if (launcher()) WearHome.restarted();
     startedFrom = null;
   }
 
@@ -1365,7 +1373,7 @@ final class DeviceControls {
       showWearHome();
       return "ok";
     }
-    if (wearHome != null) wearHome.close();
+    if (wearHome != null) wearHome.leave();
     wearHome = null;
     hiddenBy = null;
     AppProcesses.processStateChanged();
