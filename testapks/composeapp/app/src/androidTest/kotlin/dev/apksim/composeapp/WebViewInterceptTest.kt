@@ -318,17 +318,45 @@ class WebViewInterceptTest {
 
   /** Whatever the app says of the part: Capacitor's 206 has the whole file, and one that is cut already is too short. */
   @Test fun aPartTheAppSaysItself() {
-    fun ranged(all: ByteArray, request: WebResourceRequest, type: String, cut: Boolean): WebResourceResponse {
+    fun ranged(size: Int, request: WebResourceRequest, type: String, stream: (from: Int, to: Int) -> InputStream): WebResourceResponse {
       val (from, end) = Regex("bytes=(\\d+)-(\\d*)").find(request.requestHeaders.entries.single { it.key.equals("Range", true) }.value)!!.destructured
-      val to = end.toIntOrNull() ?: (all.size - 1)
-      return WebResourceResponse(type, null, 206, "Partial Content", mapOf("Accept-Ranges" to "bytes", "Content-Range" to "bytes $from-$to/${all.size}"),
-        ByteArrayInputStream(if (cut) all.copyOfRange(from.toInt(), to + 1) else all))
+      val to = end.toIntOrNull() ?: (size - 1)
+      return WebResourceResponse(type, null, 206, "Partial Content", mapOf("Accept-Ranges" to "bytes", "Content-Range" to "bytes $from-$to/$size"), stream(from.toInt(), to))
     }
     val clip = context.contentResolver.openInputStream(android.net.Uri.parse("content://${context.packageName}.shared/clip.mp4"))!!.use { it.readBytes() }
+    val ten = "0123456789".toByteArray()
+    // More than is read ahead to know a length: the clip and a box of nothing, from a stream that does not say how long it is.
+    val nothing = 70 shl 20
+    val box = java.nio.ByteBuffer.allocate(8).putInt(nothing).put("free".toByteArray()).array()
+    val zeros = object : InputStream() {
+      override fun read() = 0
+      override fun read(b: ByteArray, off: Int, len: Int) = len.also { b.fill(0, off, off + len) }
+    }
+    fun long() = java.io.SequenceInputStream(ByteArrayInputStream(clip + box), object : java.io.FilterInputStream(zeros) {
+      var left = nothing - 8
+      override fun read() = if (left > 0) 0.also { left-- } else -1
+      override fun read(b: ByteArray, off: Int, len: Int) = if (left == 0) -1 else super.read(b, off, minOf(len, left)).also { left -= it }
+    })
+    fun unsaid(bytes: ByteArray) = java.io.BufferedInputStream(ByteArrayInputStream(bytes))
+    fun pipe(bytes: ByteArray): InputStream {
+      val (read, write) = android.os.ParcelFileDescriptor.createPipe()
+      kotlin.concurrent.thread {
+        Thread.sleep(50)  // nothing is available at first
+        runCatching { android.os.ParcelFileDescriptor.AutoCloseOutputStream(write).use { it.write(bytes) } }
+      }
+      return android.os.ParcelFileDescriptor.AutoCloseInputStream(read)
+    }
     val web = web { request ->
       when (request.url.path) {
-        "/ten", "/cut" -> ranged("0123456789".toByteArray(), request, "text/plain", request.url.path == "/cut")
-        "/clip.mp4", "/cut.mp4" -> ranged(clip, request, "video/mp4", request.url.path == "/cut.mp4")
+        "/ten" -> ranged(10, request, "text/plain") { _, _ -> ByteArrayInputStream(ten) }
+        "/cut" -> ranged(10, request, "text/plain") { from, to -> ByteArrayInputStream(ten.copyOfRange(from, to + 1)) }
+        "/whole.mp4" -> ranged(clip.size, request, "video/mp4") { _, _ -> ByteArrayInputStream(clip) }
+        "/unsaid.mp4" -> ranged(clip.size, request, "video/mp4") { _, _ -> unsaid(clip) }
+        "/pipe.mp4" -> ranged(clip.size, request, "video/mp4") { _, _ -> pipe(clip) }
+        "/long.mp4" -> ranged(clip.size + nothing, request, "video/mp4") { _, _ -> long() }
+        "/cut.mp4" -> ranged(clip.size, request, "video/mp4") { from, to -> ByteArrayInputStream(clip.copyOfRange(from, to + 1)) }
+        "/cut-unsaid.mp4" -> ranged(clip.size, request, "video/mp4") { from, to -> unsaid(clip.copyOfRange(from, to + 1)) }
+        "/skipped.mp4" -> ranged(clip.size, request, "video/mp4") { from, _ -> ByteArrayInputStream(clip.copyOfRange(from, clip.size)) }
         else -> text("<title>page</title>")
       }
     }
@@ -338,9 +366,9 @@ class WebViewInterceptTest {
     assertEquals("206 bytes 8-9/10 89", part("/ten", "bytes=8-"))
     assertEquals("failed TypeError", part("/cut", "bytes=3-5"))
     assertEquals("206 bytes 0-3/10 0123", part("/cut", "bytes=0-3"))
-    for (path in listOf("/clip.mp4", "/cut.mp4")) {
-      val video = "const v = document.createElement('video'); v.muted = true; v.preload = 'auto'; v.onerror = () => k('error'); v.onseeked = () => k('there ' + v.videoWidth); " +
-        "v.onloadeddata = () => { v.currentTime = v.duration / 2 }; v.src = '$path'; document.body.append(v)"
+    for (path in listOf("/whole.mp4", "/unsaid.mp4", "/pipe.mp4", "/long.mp4", "/cut.mp4", "/cut-unsaid.mp4", "/skipped.mp4")) {
+      val video = "const v = document.createElement('video'); v.muted = true; v.preload = 'auto'; v.onerror = () => k('error'); v.onseeked = () => { const w = v.videoWidth; v.removeAttribute('src'); v.load(); v.remove(); k('there ' + w) }; " +
+        "v.onloadeddata = () => { v.currentTime = v.duration / 2 }; v.src = '$path'; document.body.append(v)"  // one at a time: a device's decoders run out
       assertEquals(path, "there 640", later(web, "new Promise(k => { $video })"))
     }
   }

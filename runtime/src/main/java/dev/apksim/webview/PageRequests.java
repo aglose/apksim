@@ -114,7 +114,7 @@ final class PageRequests {
    * The part of the app's answer that was asked for. As in Chromium the app gives all of it, whatever its status and headers say (Capacitor
    * answers 206 with the whole file), and the page has what is there from where the part begins; a stream with nothing from there is no answer.
    * But the Mac's player takes only a server's answer: 206, with how much it is a part of, and that much. So the stream is read to its end
-   * where it does not say how long it is. And it asks for more parts than a device's, so there one the app has cut itself is taken as it is.
+   * where it does not say how long it is. And it asks for more parts than a device's, so there one the app has skipped or cut itself is taken as it is.
    */
   private static PageProxy.Answer part(PageProxy.Ask a, PageProxy.Answer whole) throws IOException {
     String range = null;
@@ -138,25 +138,40 @@ final class PageRequests {
         rest.unread(first);
         return new PageProxy.Answer(whole.status(), whole.reason(), whole.headers(), rest);
       }
-      long size = in instanceof ByteArrayInputStream || in instanceof FileInputStream || in instanceof AssetManager.AssetInputStream ? in.available() : -1;
-      if (size < 0) {
-        byte[] all = in.readNBytes(MOST);
-        if (all.length == MOST) return new PageProxy.Answer(200, whole.reason(), whole.headers(), new SequenceInputStream(new ByteArrayInputStream(all), in));
-        in.close();
-        in = new ByteArrayInputStream(all);
-        size = all.length;
-      }
       Map<String, String> headers = new LinkedHashMap<>(whole.headers());
       String said = null;
       for (Map.Entry<String, String> h : whole.headers().entrySet()) if (h.getKey().equalsIgnoreCase("Content-Range")) said = h.getValue();
-      Matcher s = said == null ? null : SAID.matcher(said);
-      if (s != null && s.matches() && Long.parseLong(s.group(1)) == from && size == Long.parseLong(s.group(2)) - from + 1 && size != Long.parseLong(s.group(3)))
-        return new PageProxy.Answer(206, whole.reason(), headers, in);
-      to = Math.min(to, size - 1);
       headers.keySet().removeIf(n -> n.equalsIgnoreCase("Content-Range") || n.equalsIgnoreCase("Accept-Ranges"));
+      Matcher s = said == null ? null : SAID.matcher(said);
+      long end = -1, total = -1;  // as the app says them
+      if (s != null && s.matches() && Long.parseLong(s.group(1)) == from && Long.parseLong(s.group(2)) >= from && Long.parseLong(s.group(2)) < Long.parseLong(s.group(3))) {
+        end = Long.parseLong(s.group(2));
+        total = Long.parseLong(s.group(3));
+      }
+      long size = sized(in) ? in.available() : -1;
+      boolean there = total >= 0 && from == 0 && size < 0;  // the stream begins with the part, whether it is all of the file or not
+      if (size < 0 && !there) {
+        int most = total < 0 ? MOST : (int) Math.min(MOST, total - from + 1);  // one more than a stream the app has skipped can have
+        byte[] all = in.readNBytes(most);
+        if (all.length < most) {
+          in.close();
+          in = new ByteArrayInputStream(all);
+          size = all.length;
+        } else {
+          in = new SequenceInputStream(new ByteArrayInputStream(all), in);
+          if (total < 0) return new PageProxy.Answer(200, "OK", headers, in);
+          size = total;
+        }
+      }
+      there |= total >= 0 && size != total && (size == end - from + 1 || size == total - from);
+      if (there) {
+        size = total;
+        to = Math.min(to, end);
+      }
+      to = Math.min(to, size - 1);
       headers.put("Accept-Ranges", "bytes");
       headers.put("Content-Range", from < size ? "bytes " + from + "-" + to + "/" + size : "bytes */" + size);
-      if (from < size) skip(in, from);
+      if (from < size && !there) skip(in, from);
       return new PageProxy.Answer(from < size ? 206 : 416, from < size ? "Partial Content" : "Range Not Satisfiable", headers, new Part(in, from < size ? to - from + 1 : 0));
     } catch (IOException | RuntimeException e) {
       in.close();
@@ -165,6 +180,18 @@ final class PageRequests {
   }
 
   private static final Pattern SAID = Pattern.compile("bytes (\\d{1,18})-(\\d{1,18})/(\\d{1,18})");
+
+  /** Whether what is available of a stream is all there is of it: not so of a pipe, which has what was written until now. */
+  private static boolean sized(InputStream in) {
+    if (in instanceof ByteArrayInputStream || in instanceof AssetManager.AssetInputStream) return true;
+    if (!(in instanceof FileInputStream f)) return false;
+    try {
+      f.getChannel().position();
+      return true;
+    } catch (IOException | RuntimeException e) {
+      return false;
+    }
+  }
 
   /** To where a part begins, which has to be within the stream. */
   private static void skip(InputStream in, long from) throws IOException {
