@@ -350,6 +350,10 @@ class WebViewInterceptTest {
       when (request.url.path) {
         "/ten" -> ranged(10, request, "text/plain") { _, _ -> ByteArrayInputStream(ten) }
         "/cut" -> ranged(10, request, "text/plain") { from, to -> ByteArrayInputStream(ten.copyOfRange(from, to + 1)) }
+        "/ten-unsaid" -> ranged(10, request, "text/plain") { _, _ -> unsaid(ten) }
+        "/cut-unsaid" -> ranged(10, request, "text/plain") { from, to -> unsaid(ten.copyOfRange(from, to + 1)) }
+        "/skipped" -> ranged(10, request, "text/plain") { from, _ -> ByteArrayInputStream(ten.copyOfRange(from, 10)) }
+        "/skipped-unsaid" -> ranged(10, request, "text/plain") { from, _ -> unsaid(ten.copyOfRange(from, 10)) }
         "/whole.mp4" -> ranged(clip.size, request, "video/mp4") { _, _ -> ByteArrayInputStream(clip) }
         "/unsaid.mp4" -> ranged(clip.size, request, "video/mp4") { _, _ -> unsaid(clip) }
         "/pipe.mp4" -> ranged(clip.size, request, "video/mp4") { _, _ -> pipe(clip) }
@@ -366,6 +370,13 @@ class WebViewInterceptTest {
     assertEquals("206 bytes 8-9/10 89", part("/ten", "bytes=8-"))
     assertEquals("failed TypeError", part("/cut", "bytes=3-5"))
     assertEquals("206 bytes 0-3/10 0123", part("/cut", "bytes=0-3"))
+    // The Mac's player asks for later parts as well, and marks what it asks. A clip this short it may have in one.
+    if (android.os.Build.FINGERPRINT == "robolectric") for (path in listOf("/ten", "/ten-unsaid", "/cut", "/cut-unsaid", "/skipped", "/skipped-unsaid")) {
+      fun player(range: String) = later(web, "fetch('$path', {headers: {Range: '$range', 'X-Playback-Session-Id': '1'}}).then(async r => r.status + ' ' + r.headers.get('Content-Range') + ' ' + await r.text())")
+      assertEquals(path, "206 bytes 0-1/10 01", player("bytes=0-1"))
+      assertEquals(path, "206 bytes 3-5/10 345", player("bytes=3-5"))
+      assertEquals(path, "206 bytes 7-9/10 789", player("bytes=7-"))
+    }
     for (path in listOf("/whole.mp4", "/unsaid.mp4", "/pipe.mp4", "/long.mp4", "/cut.mp4", "/cut-unsaid.mp4", "/skipped.mp4")) {
       val video = "const v = document.createElement('video'); v.muted = true; v.preload = 'auto'; v.onerror = () => k('error'); v.onseeked = () => { const w = v.videoWidth; v.removeAttribute('src'); v.load(); v.remove(); k('there ' + w) }; " +
         "v.onloadeddata = () => { v.currentTime = v.duration / 2 }; v.src = '$path'; document.body.append(v)"  // one at a time: a device's decoders run out
