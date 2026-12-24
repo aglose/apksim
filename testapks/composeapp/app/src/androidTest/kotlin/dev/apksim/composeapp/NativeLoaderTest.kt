@@ -632,6 +632,9 @@ class NativeLoaderTest {
 
   @Test fun setjmpStaysInsideItsBuffer() = assertEquals("ok", LoaderFixture.check("setjmp"))
 
+  // Between two stacks of its own, as a coroutine library does, to the one at the lower address.
+  @Test fun longjmpReachesAnotherStack() = assertEquals("ok", LoaderFixture.check("setjmp-stacks"))
+
   // The library imports zlib from libz.so: on Linux the JVM keeps its zlib private, so the loader must find the host's (issue 148).
   @Test fun zlibRoundTripsThroughTheHostsLibz() = assertEquals("ok", LoaderFixture.check("zlib"))
 

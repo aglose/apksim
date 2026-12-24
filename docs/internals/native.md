@@ -330,6 +330,10 @@ through JNI, content and focus, a recreation with three saved bytes and the fina
   `JNI_OnLoad` that waits for a thread which itself calls `System.loadLibrary` never returns. It does not on a device
   either: libcore's `Runtime.load0` and `loadLibrary0` are `synchronized` on the one `Runtime` (read for Android 10 to
   16). `dlopen` on that other thread works on both: the ELF loader's own lock is let go before `JNI_OnLoad`.
+- **`longjmp` to another stack** (Linux): the app's `longjmp` is glibc's `_longjmp` by name (`unchecked_longjmp`,
+  `linux/bionic_linux.c`). Built with FORTIFY, as the image's gcc does by default, `<setjmp.h>` made it `__longjmp_chk`, which
+  ended the process ("longjmp causes uninitialized stack frame") when a coroutine library jumped to a stack at a lower address.
+  Bionic has no such check. ART's `work/art-elf.so` is built from the same file and had the fault too. `NativeLoaderTest.longjmpReachesAnotherStack`.
 - `dlsym(RTLD_NEXT, name)` (bionic's handle -1) finds the next definition after the calling library, never its own
   (issue 875): `s_dlsym` takes the caller from its return address and `elf_find_next` searches the libraries loaded
   after it (ahead of it in the newest-first `modules` list; the nearest wins), then its local group past it (its

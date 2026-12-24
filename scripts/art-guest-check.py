@@ -42,7 +42,7 @@ LOADER = {
         "threadLocalsArePerThreadAndKeepRegisters mutexesWorkAtFourModEight "
         "conditionVariablesWorkAtFourModEight threadAttributesReachTheThread "
         "barriersCanBeReusedAndDestroyedAtOnce semaphoresBlockUntilPostedAtFourModEight "
-        "setjmpStaysInsideItsBuffer zlibRoundTripsThroughTheHostsLibz timerfdCountsLikeLinux "
+        "setjmpStaysInsideItsBuffer longjmpReachesAnotherStack zlibRoundTripsThroughTheHostsLibz timerfdCountsLikeLinux "
         "setpriorityOnOwnThreadsSucceeds aLibrarysConstantsOutlastMadvise pipe2TakesLinuxFlags "
         "eventfdCountsLikeLinux epollLevelEdgeAndOneShot closeOfANegativeDescriptorWritesNothing "
         "systemPropertiesFindAndReadBack bionicOnlyLibcNamesWork ioctlCloexecIgnoresItsThirdArgument "
