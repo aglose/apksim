@@ -30,8 +30,11 @@ hardware or system behavior outside apksim's coverage.
 For GitHub Actions, start with the matching template under
 [docs/examples](https://github.com/aglose/apksim/tree/main/docs/examples). Use the files from the pinned tag.
 `device-tests.yml` runs one suite and optionally benchmarks it. `parallel-tests.yml` builds once for several suites
-on hosted Linux, hosted Mac or a dedicated Mac. Start alongside the current checks. Adapt the commands for
-other CI systems. Keep the CI token read-only and protect artifacts containing screenshots and logs.
+on hosted Linux, hosted Mac or a dedicated Mac. For framework-specific setup (Compose, Flutter, React Native) and
+other CI platforms (GitLab CI, CircleCI, Bitrise, Codemagic, Buildkite, Azure Pipelines), read the matching
+recipes under [docs/recipes](https://github.com/aglose/apksim/tree/main/docs/recipes). Start alongside the current
+checks. Adapt the commands for other CI systems. Keep the CI token read-only and protect artifacts containing
+screenshots and logs.
 
 Run these examples from a directory containing the APKs. Set `APKSIM_VERSION` to the pinned number without v.
 Use a green reference, preserving any existing isolation requirements. The recipes default to one process

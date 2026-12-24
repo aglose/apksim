@@ -35,12 +35,15 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   tests exits 1, and a signal ends the run with its processes; shipped beside `instrument.py` on Mac and in the Linux
   image; `throughput-check.py` in CI's quick checks runs it and the real
   `instrument.py` against a stand-in apksim, and `.github/workflows/throughput.yml` on GitHub's runners, by hand; docs/parallel.md "Measuring a machine").
-  `docs/ci-quickstart.md` links the app-side `docs/skills/apksim-ci/SKILL.md` and both example workflows. Its nav
+  `docs/ci-quickstart.md` links the app-side `docs/skills/apksim-ci/SKILL.md`, both example workflows, and the
+  framework/platform onboarding guides under `docs/recipes/` (`README.md`, `compose.md`, `flutter.md`,
+  `react-native.md`, `github-actions.md`, `gitlab-ci.md`, `circleci.md`, `other-ci.md`). Its nav
   entry puts it in the site's generated llms.txt when the release becomes latest. `docs/examples/device-tests.yml`
   starts with one process on Linux and optionally compares worker counts after the test gate. Its verify modes
   use `throughput.py --compare-xml` to check a fresh run and three runs with remembered timings against the
   reference by suite, class, method and outcome, including repeats. The docs job runs `ci-recipes-check.py`
-  on both workflows and the skill (YAML, Bash syntax and the runner options).
+  on both workflows, the skill, and every `docs/recipes/*.md` file (YAML, JSON, Bash syntax, relative links,
+  and the runner options).
   `docs/examples/parallel-tests.yml` shows a multi-suite job on a hosted Mac, a persistent Mac or a Linux runner
   (docs/parallel.md "Runner recipes"). The experiment and the remaining measurements are in docs/throughput-plan.md.
   Other scripts include `scene.py` (a scene: roles with their own APK, device and options driven step by step,

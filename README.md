@@ -47,6 +47,7 @@ Give your coding agent this prompt from the app repository:
 > to our CI. Benchmark our APKs, verify the same tests and outcomes, and keep the fastest reliable setup.
 
 [CI quick start](https://github.com/aglose/apksim/blob/main/docs/ci-quickstart.md) ·
+[Framework &amp; platform CI recipes](https://github.com/aglose/apksim/blob/main/docs/recipes/README.md) ·
 [Single suite on Linux](https://github.com/aglose/apksim/blob/main/docs/examples/device-tests.yml) ·
 [Multiple suites on Mac or Linux](https://github.com/aglose/apksim/blob/main/docs/examples/parallel-tests.yml)
 

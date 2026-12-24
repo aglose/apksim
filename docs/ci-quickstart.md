@@ -14,6 +14,19 @@ An agent can read the [standalone instructions](skills/apksim-ci/SKILL.md) direc
 `apksim-ci` folder into the app's `.agents/skills/` or `.claude/skills/` directory. For a pinned copy, replace
 `main` in the URL with your release tag, including the leading `v`.
 
+## Framework and CI platform recipes
+
+For agent-ready recipes covering **Jetpack Compose / KMP**, **Flutter**, and **React Native / Expo** across
+**GitHub Actions**, **GitLab CI**, **CircleCI**, **Bitrise**, **Codemagic**, **Buildkite**, and
+**Azure Pipelines**, point your agent at [docs/recipes/README.md](recipes/README.md):
+
+| Framework | Recipe | CI platforms | Recipe |
+|---|---|---|---|
+| Jetpack Compose, Android Views & KMP | [compose.md](recipes/compose.md) | GitHub Actions | [github-actions.md](recipes/github-actions.md) |
+| Flutter | [flutter.md](recipes/flutter.md) | GitLab CI | [gitlab-ci.md](recipes/gitlab-ci.md) |
+| React Native & Expo | [react-native.md](recipes/react-native.md) | CircleCI | [circleci.md](recipes/circleci.md) |
+| | | Bitrise, Codemagic, Buildkite, Azure & generic | [other-ci.md](recipes/other-ci.md) |
+
 ## Choose a GitHub Actions recipe
 
 | Workload | Copy into the app's `.github/workflows/` | What it does |

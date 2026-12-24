@@ -1,0 +1,266 @@
+# CI recipe: Jetpack Compose, Android Views & KMP apps
+
+Use this recipe to onboard a native Android (Jetpack Compose or Views) or Kotlin Multiplatform (`androidDeviceTest`)
+project onto apksim in CI.
+
+Pair this guide with your CI platform recipe:
+[GitHub Actions](github-actions.md) · [GitLab CI](gitlab-ci.md) · [CircleCI](circleci.md) ·
+[Bitrise / Codemagic / Buildkite / Azure](other-ci.md).
+
+## Agent onboarding checklist
+
+1. Inspect `build.gradle(.kts)`, `settings.gradle(.kts)`, and existing CI workflows for JDK version, product
+   flavors, Gradle test tasks, `testInstrumentationRunnerArguments`, AndroidX Test Orchestrator usage, and
+   existing JUnit XML reports.
+2. Pin a published apksim release (`APKSIM_VERSION`, `>= 0.105.0`, no leading `v`).
+3. Build the app and test APKs once (`./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`, plus any
+   library `:module:assembleDebugAndroidTest` tasks) and stage them into an `apks/` directory.
+4. Run `apksim compat apks/app.apk` on the target runner architecture to surface missing ABIs, Play Services
+   calls, or ignored manifest declarations before running tests.
+5. Start with a single-process reference run (`--shards 1`, or `--isolate -j auto` if the project already
+   requires AndroidX Test Orchestrator `clearPackageData`). Confirm test names, counts, skips, and outcomes
+   match the existing emulator job.
+6. Benchmark candidate worker schedules with `throughput.py`, verify XML equivalence across repeats with
+   `throughput.py --compare-xml`, then adopt the fastest verified schedule (`--workers auto`, `--workers N`,
+   or `--suites suites.txt`).
+7. Keep device checks that measure real hardware, ART startup time, or Google Play Services on an emulator.
+
+## 1. Build and stage the APKs
+
+```bash
+# App + app androidTest APK
+./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+
+# Optional: KMP or Android library device-test APK (instruments itself)
+./gradlew :shared:assembleDebugAndroidTest
+
+mkdir -p apks
+cp app/build/outputs/apk/debug/app-debug.apk apks/app.apk
+cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk apks/test.apk
+# Optional library test APK:
+cp shared/build/outputs/apk/androidTest/debug/shared-debug-androidTest.apk apks/shared-test.apk
+```
+
+- **Order matters:** `instrument.py` takes `APP.apk TEST.apk` (app first, test second). Note that the raw
+  `apksim --instrument TEST.apk APP.apk` flag takes the test APK right after `--instrument`.
+- **Self-instrumenting library / KMP `androidDeviceTest` APKs:** pass the same test APK twice
+  (`shared-test.apk shared-test.apk`).
+- **Large projects on cold CI runners:** if Gradle thrashes on a 4 GB heap, pass `-Dorg.gradle.jvmargs=-Xmx8g`
+  (or match the runner's RAM).
+
+## 2. Preflight compatibility check
+
+Run `apksim compat` on the staged APK before the first test run:
+
+```bash
+# Linux Docker
+docker run --rm -v "$PWD/apks:/work" "ghcr.io/aglose/apksim:$APKSIM_VERSION" compat app.apk
+
+# Apple Silicon Mac
+apksim compat apks/app.apk
+```
+
+Add `--json` to parse findings programmatically. Check for:
+- Missing `x86_64` libraries on x86_64 Linux runners (switch to an `arm64` runner or add `x86_64` to `abiFilters`).
+- 4 KB-aligned native libraries on macOS (rebuild with NDK r27+, or pass `-- --move-shared-data` / `-- --skip-library NAME`).
+- Google Play Services references (must be faked/guarded in tests).
+
+## 3. Run instrumented tests (`instrument.py`)
+
+### Step A — Reference run (establish baseline outcomes)
+
+```bash
+# Linux Docker (single container per job; --init reaps child processes)
+docker run --rm --init -v "$PWD/apks:/work" -e APKSIM_TIMINGS=off \
+  --entrypoint instrument.py "ghcr.io/aglose/apksim:$APKSIM_VERSION" \
+  app.apk test.apk --shards 1 --xml results/reference.xml --bundles results/bundles \
+  --test-timeout 600 --grant-permissions
+
+# Apple Silicon Mac
+binary="${APKSIM_BIN_PATH:-$(command -v apksim)}"
+scripts="$(python3 -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).resolve().parent / "scripts")' "$binary")"
+APKSIM_TIMINGS=off python3 "$scripts/instrument.py" \
+  apks/app.apk apks/test.apk --shards 1 --xml apks/results/reference.xml --bundles apks/results/bundles \
+  --test-timeout 600 --grant-permissions
+```
+
+### Step B — Benchmark and verify workers
+
+Compare one process, four workers, six workers, and automatic sizing on the actual target runner:
+
+```bash
+# Linux Docker
+docker run --rm --init -v "$PWD/apks:/work" \
+  --entrypoint throughput.py "ghcr.io/aglose/apksim:$APKSIM_VERSION" \
+  app.apk test.apk --arms 'one workers-4 workers-auto workers-6' --rounds 3 \
+  --json results/times.json --markdown results/times.md --logs results/rounds
+```
+
+After every `instrument.py` run, read the `what bounded this run:` block at the bottom of stderr (also stored
+as `apksim.run.limit`, `apksim.run.cores_busy`, `apksim.run.tail_seconds`, and `apksim.run.floor_seconds` in
+the JUnit XML):
+- `too few slots` (`slots`): cores sat idle — try the suggested `--workers N` (for example 6 on a 4-core
+  runner with I/O-heavy or waiting tests).
+- `CPU-bound` (`cpu`): cores were saturated — avoid adding workers, and prefer `--workers` over `--isolate`.
+- `waiting for the longest test` (`longest-test`): one slow test sets the wall-time floor — optimize or split
+  that test rather than adding machines.
+- `waiting for the longest shard` / `tail`: persist `APKSIM_TIMINGS` (or pass `--timings timings.xml` across
+  matrix jobs) so the longest classes start first.
+
+Verify that `--workers auto` (with persisted timings) produces identical test names, counts, skips, and
+outcomes across a fresh run and three timed repeats:
+
+```bash
+image="ghcr.io/aglose/apksim:$APKSIM_VERSION"
+for run in fresh repeat1 repeat2 junit; do
+  docker run --rm --init -v "$PWD/apks:/work" -e APKSIM_TIMINGS=/work/timings \
+    --entrypoint instrument.py "$image" \
+    app.apk test.apk --workers auto --xml "results/$run.xml" --bundles "results/bundles/$run" \
+    --test-timeout 600 --grant-permissions
+done
+docker run --rm -v "$PWD/apks:/work" --entrypoint throughput.py "$image" \
+  --compare-xml results/reference.xml results/fresh.xml results/repeat1.xml results/repeat2.xml results/junit.xml
+```
+
+### Step C — Production CI schedule
+
+Once verified, run the winning schedule with persisted timings:
+
+```bash
+docker run --rm --init -v "$PWD/apks:/work" -e APKSIM_TIMINGS=/work/timings \
+  --entrypoint instrument.py "ghcr.io/aglose/apksim:$APKSIM_VERSION" \
+  app.apk test.apk --workers auto --xml results/junit.xml --bundles results/bundles \
+  --test-timeout 600 --grant-permissions \
+  -- --timezone UTC --bundles-redact 'Bearer [A-Za-z0-9._-]+'
+```
+
+### Multi-module and KMP suites (`--suites`)
+
+When a repository has several test APKs (app UI tests, KMP `shared-androidTest.apk`, feature modules), run
+them under one shared CPU and memory budget with `--suites`:
+
+```text
+# apks/suites.txt
+app: app.apk test.apk --workers auto --grant-permissions
+shared: shared-test.apk shared-test.apk --workers auto
+# Keep order-sensitive or stateful suites isolated or single-process:
+e2e: app.apk e2e-test.apk --isolate -j auto --test-timeout 180
+```
+
+```bash
+docker run --rm --init -v "$PWD/apks:/work" -e APKSIM_TIMINGS=/work/timings \
+  --entrypoint instrument.py "ghcr.io/aglose/apksim:$APKSIM_VERSION" \
+  --suites suites.txt --xml results/all.xml --bundles results/bundles
+```
+
+Publish **only** `results/all.xml` to your CI JUnit reader (individual per-suite XMLs are placed under
+`results/all/` so globbing `results/*.xml` does not double-count them).
+
+### Isolation, sharding, coverage, and affected tests
+
+| Need | Exact `instrument.py` flags |
+|---|---|
+| Fastest default on one runner | `--workers auto` with persisted `APKSIM_TIMINGS` (and `--prepare on`, the default) |
+| Keep specific stateful classes isolated without paying blanket `--isolate` (~9× CPU) | `--workers auto --isolate-classes 'CheckoutTest\|AuthFlowTest' --retry-isolated 1` |
+| Long suites with growing statics/memory | `--workers auto --recycle-tests 200 --retry-isolated 1` |
+| Full AndroidX Test Orchestrator isolation (`clearPackageData`) | `--isolate -j auto` (pre-warms `2 × -j` processes automatically; on persistent Macs add `APKSIM_TEST_AOT=32` for 5–16% less CPU) |
+| Filter by package, class, or annotation | `-e package com.example.ui` · `-e notAnnotation androidx.test.filters.LargeTest` |
+| Multi-machine CI matrix (0-based shard index `I` of `N`) | `--workers auto --shards N --shard I --timings timings.xml` (pass identical `timings.xml` from `main`, filters, and `--group-size` to every matrix job for time-balanced shards) |
+| JaCoCo / LCOV / HTML coverage without rebuilding | `--coverage results/cov --source-prefix app/src/main/java/` (add `--mapping mapping.txt` for R8 builds) |
+| Highest PR throughput: run only tests affected by changed files | Record on `main` with `--record-deps deps.json.gz --xml timings.xml`, then on PRs pass `--affected-by deps.json.gz --diff origin/main...HEAD --ignore '*.md' --ignore '*/src/test/*' --timings timings.xml --workers auto` |
+| Record video of failing tests | `--record failed --record-dir results/bundles` |
+
+## 4. Compose-specific flags and gotchas
+
+- **Extra apksim flags go after `--`:** pass simulator options such as `-- --device tablet --timezone UTC --locale en-US`.
+- **Simulated vs. wall clock (`--realtime-clock`):** by default, test runs use Robolectric's simulated clock
+  (skipping idle time). If a Compose test or UiAutomator wait relies on wall-clock delays/timeouts, pass
+  `-- --realtime-clock` (and `--precise-waits auto` is on by default for noisy VM runners).
+- **Do not override `Build.FINGERPRINT` in Compose tests:** setting `--build FINGERPRINT=...` to a real
+  device fingerprint causes Compose's test rule to wait for hardware draw passes that never arrive.
+- **Mockito on Android:** `--mock-maker auto` (the default) automatically swaps ART mock makers
+  (`mockito-android` / `dexmaker`) for Mockito's JVM subclass maker.
+- **Offscreen GLES:** enabled by default in `--instrument` runs (ANGLE/Metal on macOS, Mesa on Linux).
+  In test runs, `TextureView` receives GLES frames; `SurfaceView` and `GLSurfaceView` get no surface under
+  `--instrument` (use a running launch with `--gles on` for `GLSurfaceView` visual checks).
+- **One process per app:** components declared with `android:process=":remote"` run in the main process, and
+  content providers declared in another process are not created.
+
+## 5. Golden screenshots (`snapshot.py`) and Maestro
+
+For visual regression testing of Compose screens across device sizes, dark mode, locales, and font scales,
+define `snapshots/spec.json` (see [docs/snapshots.md](../snapshots.md)) and run `snapshot.py` in the Linux
+Docker image so goldens stay deterministic across machines:
+
+```bash
+docker run --rm --init --network none -v "$PWD:/work" \
+  --entrypoint snapshot.py "ghcr.io/aglose/apksim:$APKSIM_VERSION" \
+  snapshots/spec.json --apk apks/app.apk -j 4 --out results/snapshots
+```
+
+`snapshot.py` automatically passes `--headless --snapshot --fresh --anim-scale 0` (CPU rasterization,
+non-blinking text carets, fixed `--clock` and `--timezone` from the spec). Raise `-j N` on runners with
+more than 8 cores (the default caps at 4).
+
+For YAML-based E2E flows with Maestro (`apksim maestro`), see [adb-device.md](../../website/docs/adb-device.md#maestro)
+and the derived Docker image in [github-actions.md](github-actions.md#maestro-in-ci).
+
+## Platform examples
+
+### GitHub Actions (Linux, single suite with workers & timings cache)
+
+```yaml
+name: Compose device tests
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  APKSIM_VERSION: '0.105.0'
+
+jobs:
+  android-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Build APKs
+        run: |
+          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+          mkdir -p apks
+          cp app/build/outputs/apk/debug/app-debug.apk apks/app.apk
+          cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk apks/test.apk
+      - uses: actions/cache@v4
+        with:
+          path: apks/timings
+          key: apksim-timings-${{ runner.os }}-${{ runner.arch }}-${{ env.APKSIM_VERSION }}-${{ github.run_id }}
+          restore-keys: |
+            apksim-timings-${{ runner.os }}-${{ runner.arch }}-${{ env.APKSIM_VERSION }}-
+      - name: Preflight and run tests on apksim
+        working-directory: apks
+        run: |
+          image="ghcr.io/aglose/apksim:$APKSIM_VERSION"
+          docker run --rm -v "$PWD:/work" "$image" compat app.apk
+          docker run --rm --init -v "$PWD:/work" -e APKSIM_TIMINGS=/work/timings \
+            --entrypoint instrument.py "$image" \
+            app.apk test.apk --workers auto --xml results/junit.xml --bundles results/bundles \
+            --test-timeout 600 --grant-permissions -- --timezone UTC
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: compose-test-results
+          path: apks/results/
+          retention-days: 7
+```
+
+For GitLab CI, CircleCI, Bitrise, Codemagic, Buildkite, Azure Pipelines, and macOS runners, see the
+platform recipes in [docs/recipes/README.md](README.md#by-ci-platform).
