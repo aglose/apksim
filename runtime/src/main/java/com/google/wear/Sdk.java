@@ -6,7 +6,7 @@ import com.google.wear.services.ambient.AmbientManager;
 import com.google.wear.services.complications.ComplicationsManager;
 import org.robolectric.RuntimeEnvironment;
 
-/** The parts of the optional wear-sdk library for an activity's ambient mode and for updating complications. */
+/** The parts of the optional wear-sdk library for ambient mode and for updating complications. */
 public final class Sdk {
   private Sdk() {}
 
@@ -23,6 +23,16 @@ public final class Sdk {
 
   public static final class VERSION_CODES {
     private VERSION_CODES() {}
+    // Read as arguments of isApiVersionAtLeast, which is false for each.
+    public static final WearApiVersion WEAR_TIRAMISU_1 = new WearApiVersion();
+    public static final WearApiVersion WEAR_TIRAMISU_2 = new WearApiVersion();
+    public static final WearApiVersion WEAR_TIRAMISU_3 = new WearApiVersion();
+    public static final WearApiVersion WEAR_TIRAMISU_4 = new WearApiVersion();
+    public static final WearApiVersion WEAR_UDC_1 = new WearApiVersion();
+    public static final WearApiVersion WEAR_VIC_1 = new WearApiVersion();
+    public static final WearApiVersion WEAR_BAKLAVA_0 = new WearApiVersion();
+    public static final WearApiVersion WEAR_BAKLAVA_1 = new WearApiVersion();
+    public static final WearApiVersion WEAR_CINNAMON_BUN_0 = new WearApiVersion();
 
     public static WearApiVersion lookup(String requiredVersion) {
       return null;

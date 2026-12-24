@@ -267,3 +267,4 @@ See the fixture README for commands.
 com.google.android.support:wearable, which `ButtonsActivity` uses, have classes of the same names. `CountComplication`, `ClockComplication` and
 `BrokenComplication` are its complications (wear-complications.md); `OldComplication`, of the older library, is in the first app.
 `PlainFace` is its watch face (wear-watch-faces.md): flat colours, one style setting and two complication slots.
+`FormatFace` draws the face of another package, as Google's runtime does for the Watch Face Format, and `testapks/wearapp/formatface` is such a face, with no code.

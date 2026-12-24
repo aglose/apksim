@@ -1,20 +1,22 @@
 #!/bin/bash
 # The Wear fixture's watch face, its style, taps, complications and ambient mode (docs/internals/wear-watch-faces.md), against the local runtime or a Linux image.
-# wear-watch-face-check.sh APK OUTPUT [IMAGE]   Needs scripts/build-tile-host.sh first, or WEAR_TILE_HOST=FILE.
+# And the face without code beside it, which the fixture's FormatFace draws as Google's runtime does those in the Watch Face Format.
+# wear-watch-face-check.sh APK FORMATFACE.apk OUTPUT [IMAGE]   Needs scripts/build-tile-host.sh first, or WEAR_TILE_HOST=FILE.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-out="$(mkdir -p "$2" && cd "$2" && pwd)"
+out="$(mkdir -p "$3" && cd "$3" && pwd)"
 port="${WEAR_PORT:-7551}"
 cp "$1" "$out/wear.apk"
+cp "$2" "$out/format.apk"
 good="${WEAR_TILE_HOST:-$root/work/runtime/wear-tile-host.apk}"
 [[ -f "$good" ]] || { echo "wear-watch-face-check: no tile host at $good" >&2; exit 1; }
 rm -f "$out/tile-host.apk"  # it comes later
 args=(--headless --device watch --no-activity --control "$port")
 drive() { APKSIM_DRIVE_TRIES=900 python3 "$root/scripts/drive.py" "$port" "$@"; }
-if [[ -n "${3:-}" ]]; then
+if [[ -n "${4:-}" ]]; then
   name=apksim-wear-watch-face-$$
-  platform="linux/$(docker image inspect -f '{{.Architecture}}' "$3")"
-  docker run -d --name "$name" --platform "$platform" -p "127.0.0.1:$port:$port" -v "$out:/work" "$3" \
+  platform="linux/$(docker image inspect -f '{{.Architecture}}' "$4")"
+  docker run -d --name "$name" --platform "$platform" -p "127.0.0.1:$port:$port" -v "$out:/work" "$4" \
     "${args[@]}" --control-bind 0.0.0.0 --jvm -Dapksim.tileHost=/work/tile-host.apk wear.apk >/dev/null
   trap 'docker logs "$name" >"$out/runtime.log" 2>&1 || true; docker rm -f "$name" >/dev/null || true' EXIT
   shots=/work
@@ -131,5 +133,18 @@ PY
 expect 'taking it away' 'watchface -> no watch face' 'wait 500' watchface
 expect 'a new one' '-> ok' 'watchface show .PlainFace'
 looks new 400000 400000 left
+# A face without code, in an APK of its own, and the app's again.
+expect 'no such file' 'error: no file' 'watchface show no-such.apk'
+expect 'an APK that is no such face' 'error: ' "watchface show $shots/tile-host.apk"
+expect 'the face that was there' '.PlainFace shown' watchface
+expect 'a face without code' '-> ok dev.apksim.formatface' "watchface show $shots/format.apk"
+looks format 000040 00FFFF
+expect 'its name' 'watchface -> dev.apksim.formatface shown' watchface
+expect 'ambient' '-> ok' 'ambient on'
+looks format-ambient 000000 00FFFF
+expect 'active' '-> ok' 'ambient off' recreate
+looks format-again 000040 00FFFF
+expect 'the other face' '-> ok' 'watchface show .PlainFace'
+looks last 400000 400000 left
 drive quit >/dev/null
-echo "The fixture's watch face drew, took a style, taps and complications, went ambient and came back"
+echo "The fixture's watch face drew, took a style, taps and complications, went ambient and came back; so did one without code"

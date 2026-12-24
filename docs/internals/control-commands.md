@@ -404,11 +404,11 @@ ambient screen (`EXTRA_BURN_IN_PROTECTION`, `EXTRA_LOWBIT_AMBIENT`, `Configurati
 off` first (an activity paused through that leaves ambient and enters again as it resumes). `wear-check.sh` drives both
 ways of asking on `testapks/wearapp`. apksim itself neither shifts the pixels nor drops colours. On watches, Wear Compose's
 `rememberAmbientModeManager()` obtains `AmbientManager` through `com.google.wear.Sdk` (`getWearManager`, `hasApiFeature`
-and `isApiVersionAtLeast` returning false, `VERSION_CODES.lookup` returning null, `VERSION.WEAR_SDK_INT`/`RELEASE` 0,
+and `isApiVersionAtLeast` returning false, `VERSION_CODES.lookup` returning null and each of its constants a version the watch has not, `VERSION.WEAR_SDK_INT`/`RELEASE` 0,
 `VERSION.isIncrementalRelease()` false). Its activity controller delegates to the shared library, including resume,
 pause, destroy and the minute update (`SimRunner.resetState` resets `WearableActivityController` between instrumentation
-tests). Only the activity API is implemented (not `Controller.setAmbientSupportLevel`/`getAmbientSupportLevel`/
-`isAmbientSupportEnabled`/`isAutoResumeEnabled`, `AmbientTransitionListener` transition types, `VERSION_CODES` constants,
+tests). A watch face's controller (`makeWatchFaceOptions`) works the same way. Only these two are implemented (not `Controller.setAmbientSupportLevel`/`getAmbientSupportLevel`/
+`isAmbientSupportEnabled`/`isAutoResumeEnabled`, `AmbientTransitionListener` transition types
 or other Wear SDK managers but `ComplicationsManager`, wear-complications.md). Transitions are immediate (`onEnterAmbient(..., true)`). The runtime jar precedes APK classes and `ClassCache.keyPart`
 already covers the SDK classes outside `dev/apksim`. `--device watch|watch-small|watch-large`: round
 (qualifier `round`), UI_MODE_TYPE_WATCH, `android.hardware.type.watch`, no bars; `FrameStream.roundMask` clears the corners of
@@ -428,9 +428,9 @@ the Watch Face Format's, such as `partly-cloudy`; a wrong one is answered with t
 `complication [status|list|show COMPONENT [TYPE]|refresh|tap|remove]` (`WearComplications`): a complication of the app's, asked for its data as a
 watch face's slot asks; see wear-complications.md. `show` answers at once too; `complication` then says `loading`, `error: WHY` or
 `shown requests=N answers=N` and the data in words: `text="..." title="..." description="..." value=N min=N max=N target=N icon small-image large-image tap`.
-`watchface [status|list|show COMPONENT|set SLOT [SOURCE [TYPE]]|style [SETTING=OPTION]|remove]` (`WearWatchFaces`): a watch face of the app's, drawn as a
+`watchface [status|list|show COMPONENT|FACE.apk|set SLOT [SOURCE [TYPE]]|style [SETTING=OPTION]|remove]` (`WearWatchFaces`): a watch face of the app's, drawn as a
 watch does; see wear-watch-faces.md. `show` answers at once; `watchface` then says `loading`, `error: WHY`, or `shown` and each slot with where it is, the
-types it takes and what `complication` says of its source. `set SLOT` alone empties the slot. `style` alone lists the settings, the chosen option starred.
+types it takes and what `complication` says of its source. `set SLOT` alone empties the slot. `show FACE.apk`, a face in the Watch Face Format, needs Google's runtime for those as the app. `style` alone lists the settings, the chosen option starred.
 `bars [status on|off|toggle] [nav gesture|buttons|off|toggle]` (`SystemBars`; `buttons`: three-button navigation, a
 48 dp bar as a Pixel's, which Robolectric's THREE_BUTTON_NAVIGATION would make 56 dp on any display taller than 600 dp,
 so apksim gives SystemUi a behaviour of its own (a proxy: bottom, or the side of a phone turned sideways), and

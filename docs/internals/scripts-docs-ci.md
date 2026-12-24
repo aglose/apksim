@@ -1104,7 +1104,7 @@ crown's button, the list, Back, the callbacks the app gets, and the last activit
 `WEAR_TILES=1` swipes through the app's tiles instead, with the tile host.
 
 `scripts/wear-complication-check.sh APK OUT [IMAGE]` asks the fixture's complications for their data (wear-complications.md), in part `wear`.
-`scripts/wear-watch-face-check.sh APK OUT [IMAGE]` shows its watch face (wear-watch-faces.md) after the tiles, with the same tile host;
+`scripts/wear-watch-face-check.sh APK FORMATFACE.apk OUT [IMAGE]` shows its watch face and one without code (wear-watch-faces.md) after the tiles, with the same tile host;
 `wear-watch-face-pixels.py` reads its screenshots.
 
 `scripts/build-tile-host.sh` builds the tile host APK (wear-tiles.md) and `scripts/wear-tile-check.sh APK OUT [IMAGE]` drives the

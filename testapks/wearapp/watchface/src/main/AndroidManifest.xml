@@ -44,6 +44,14 @@
             <meta-data android:name="android.service.wallpaper" android:resource="@xml/watch_face" />
             <meta-data android:name="com.google.android.wearable.watchface.preview" android:resource="@drawable/mark" />
         </service>
+        <service android:name=".FormatFace" android:exported="true" android:label="Format" android:directBootAware="true"
+            android:permission="android.permission.BIND_WALLPAPER">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+                <category android:name="com.google.android.wearable.watchface.category.RUNTIME_WATCH_FACE_SERVICE" />
+            </intent-filter>
+            <meta-data android:name="android.service.wallpaper" android:resource="@xml/watch_face" />
+        </service>
         <receiver android:name=".CountReceiver" android:exported="false" />
     </application>
 </manifest>
