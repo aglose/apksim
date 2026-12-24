@@ -287,9 +287,9 @@ final class InstallState {
     }
   }
 
-  /** Whether an activity is a stand-in's (the documents app's or the browser's): nothing that opens, only a yes to who asks. */
+  /** Whether an activity is a stand-in's (the documents app's, the browser's or the camera's): nothing that opens, only a yes to who asks. */
   static boolean isStandIn(android.content.ComponentName c) {
-    return DOCUMENTS.equals(c.getPackageName()) || BROWSER.equals(c.getPackageName());
+    return DOCUMENTS.equals(c.getPackageName()) || BROWSER.equals(c.getPackageName()) || Cameras.isCaptureActivity(c);
   }
 
   /** The stand-in WebView provider's package. */

@@ -115,7 +115,8 @@ Compose apps need a `recreate`), `a11y [show]` (unlabeled controls, touch target
 activity's setResult when it finishes (to the one that asked, also when either was recreated meanwhile: a request is kept by `ActivityController`, not by instance); OPEN_DOCUMENT/GET_CONTENT/PICK/PICK_IMAGES open the Mac file panel (sheet;
 headless: `pick`) and return `content://dev.apksim.files/N/NAME` (`PickedFiles`: name, size, stream); ACTION_OPEN_DOCUMENT_TREE (a folder)
 and ACTION_CREATE_DOCUMENT (saving a file) are chosen on the device's own storage, below; anything else
-leaving the app answers RESULT_CANCELED. They resolve to a stand-in for the system's documents app (`InstallState.standInPicker`), as
+leaving the app answers RESULT_CANCELED. With `--camera fake`, ACTION_IMAGE_CAPTURE waits for `pick` (the fake camera's current frame), `pick FILE`
+or `pick cancel`; the JPEG goes to EXTRA_OUTPUT, or a thumbnail comes back in `data` (`Cameras.standInCapture`). The pickers resolve to a stand-in for the system's documents app (`InstallState.standInPicker`), as
 libraries ask before they open one (Flutter's file_picker: "Can't find a valid activity to handle the request"; `PickerDiscoveryTest`). A pick from the images or videos resolves with a type or by MediaStore's collection alone (Robolectric's PackageManager does not ask the provider for its type). The stand-in is a system package named Files and comes last (priority -1; a
 device's has 100, and offers the others' pickers inside it): the app's own picker for the type opens before it, then another app's under `apksim os`, also
 one its PackageManager does not show (`Host.updateActivityStack`; `crossapp-check.py`), and only then the file panel. The launcher sandbox blocks ~/Documents and ~/Desktop, so pick from

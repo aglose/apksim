@@ -38,11 +38,18 @@ final class Cameras {
   static final String[] FEATURES = {
     "android.hardware.camera", "android.hardware.camera.any", "android.hardware.camera.front",
   };
+  private static final String CAPTURE_PACKAGE = "com.android.camera2";
+  private static final String CAPTURE_ACTIVITY = "com.android.camera.CameraActivity";
 
   /** The launch's choice: true for {@code fake} and {@code fake=IMAGE}. */
   static boolean fake() {
     String v = System.getProperty("apksim.camera");
     return v != null && (v.equals("fake") || v.startsWith("fake="));
+  }
+
+  /** Whether an activity is the stand-in camera capture activity: another camera app takes precedence. */
+  static boolean isCaptureActivity(android.content.ComponentName c) {
+    return c != null && CAPTURE_PACKAGE.equals(c.getPackageName());
   }
 
   /** Lists the fake camera in CameraManager (or no camera at all when off), as a reset leaves it, and sets its source. */
@@ -53,6 +60,7 @@ final class Cameras {
     ShadowCameraManager shadow = Shadows.shadowOf(cm);
     shadow.addCamera("0", characteristics(CameraMetadata.LENS_FACING_BACK, 90));
     shadow.addCamera("1", characteristics(CameraMetadata.LENS_FACING_FRONT, 270));
+    standInCapture(context);
     String v = System.getProperty("apksim.camera");
     if (v.startsWith("fake=")) {
       String path = Storage.absolute(v.substring(5)).toString();
@@ -65,6 +73,43 @@ final class Cameras {
       dev.apksim.camera.FakeCamera.pattern();
     }
     if (System.getProperty("apksim.instrument") == null) menuState();
+  }
+
+  /**
+   * Registers a low-priority stand-in activity for {@code MediaStore.ACTION_IMAGE_CAPTURE} only when a camera is
+   * configured ({@code --camera fake} or {@code fake=IMAGE}). Starts are answered by {@link ActivityResults}.
+   */
+  private static void standInCapture(Context context) {
+    try {
+      android.content.pm.PackageManager pm = context.getPackageManager();
+      try {
+        pm.getPackageInfo(CAPTURE_PACKAGE, 0);
+        return;
+      } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+        // not registered yet
+      }
+      android.content.pm.PackageInfo pi = new android.content.pm.PackageInfo();
+      pi.packageName = CAPTURE_PACKAGE;
+      pi.versionName = "17";
+      pi.signatures = new android.content.pm.Signature[0];
+      pi.applicationInfo = new android.content.pm.ApplicationInfo();
+      pi.applicationInfo.packageName = CAPTURE_PACKAGE;
+      pi.applicationInfo.nonLocalizedLabel = "Camera";
+      pi.applicationInfo.enabled = true;
+      pi.applicationInfo.flags =
+          android.content.pm.ApplicationInfo.FLAG_SYSTEM | android.content.pm.ApplicationInfo.FLAG_INSTALLED;
+      org.robolectric.shadows.ShadowPackageManager spm = Shadows.shadowOf(pm);
+      spm.addPackage(pi);
+      android.content.ComponentName cn = new android.content.ComponentName(CAPTURE_PACKAGE, CAPTURE_ACTIVITY);
+      spm.addActivityIfNotPresent(cn).exported = true;
+      android.content.IntentFilter capture =
+          new android.content.IntentFilter(android.provider.MediaStore.ACTION_IMAGE_CAPTURE);
+      capture.addCategory(android.content.Intent.CATEGORY_DEFAULT);
+      capture.setPriority(-1);
+      spm.addIntentFilterForActivity(cn, capture);
+    } catch (Exception | Error e) {
+      System.err.println("[apksim] stand-in camera app: " + e);
+    }
   }
 
   // Features > Camera (native/simwindow.m), as in DeviceControls.MENU.

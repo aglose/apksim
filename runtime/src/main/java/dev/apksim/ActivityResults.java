@@ -39,6 +39,10 @@ final class ActivityResults {
       return Intent.ACTION_OPEN_DOCUMENT_TREE.equals(intent.getAction());
     }
 
+    boolean isCapture() {
+      return android.provider.MediaStore.ACTION_IMAGE_CAPTURE.equals(intent.getAction());
+    }
+
     /** The type of the file to save. */
     String type() {
       return intent.getType() == null ? "*/*" : intent.getType();
@@ -128,7 +132,13 @@ final class ActivityResults {
     if (action.equals("android.content.pm.action.REQUEST_PERMISSIONS")) return;  // Permissions answers these
     boolean picker = action.equals(Intent.ACTION_OPEN_DOCUMENT) || action.equals(Intent.ACTION_GET_CONTENT)
         || action.equals(Intent.ACTION_PICK) || action.equals("android.provider.action.PICK_IMAGES");
+    boolean capture = Cameras.fake() && android.provider.MediaStore.ACTION_IMAGE_CAPTURE.equals(action);
     String mime = picker ? picks(intent) : null;
+    if (capture && picking == null) {
+      picking = r;
+      System.err.println("[apksim] camera capture waiting: answer with `pick`, `pick FILE`, or `pick cancel`");
+      return;
+    }
     if (r.wantsPlace() && picking == null) {
       picking = r;
       System.err.println("[apksim] " + (r.wantsFolder() ? "a folder is asked for: choose it in the app's window, or `pick /sdcard/FOLDER`"
@@ -242,12 +252,65 @@ final class ActivityResults {
    */
   String pick(String[] a) {
     if (picking == null) return Answers.failed("no picker is waiting");
+    if (picking.isCapture()) return pickCapture(String.join(" ", java.util.Arrays.copyOfRange(a, 1, a.length)));
     if (picking.wantsPlace()) return pickPlace(String.join(" ", java.util.Arrays.copyOfRange(a, 1, a.length)));
     List<String> files = new ArrayList<>();
     for (int i = 1; i < a.length; i++) if (!a[i].equals("cancel")) files.add(Storage.absolute(a[i]).toString());
     // No file is a request cancelled: what `pick cancel` asks for, and a `pick` with nothing after it does not.
     boolean asked = !files.isEmpty() || a.length > 1 && a[1].equals("cancel");
     return asked ? answerPick(files) : Answers.failed(answerPick(files));
+  }
+
+  /**
+   * Answers a waiting {@code MediaStore.ACTION_IMAGE_CAPTURE} request: {@code pick} uses the current fake camera frame
+   * (or still image), {@code pick FILE} uses that image, and {@code pick cancel} returns {@code RESULT_CANCELED}.
+   */
+  private String pickCapture(String arg) {
+    arg = arg.trim();
+    if (arg.equals("cancel")) return answerPick(List.of());
+    Request r = picking;
+    android.graphics.Bitmap frame;
+    if (arg.isEmpty()) {
+      frame = dev.apksim.camera.FakeCamera.captureFrame(640, 480);
+    } else {
+      Path file = Storage.absolute(arg);
+      if (!Files.isReadable(file)) {
+        return Answers.failed("error: cannot read " + file + " (still waiting, `pick cancel` cancels)");
+      }
+      frame = android.graphics.BitmapFactory.decodeFile(file.toString());
+      if (frame == null) {
+        return Answers.failed("error: cannot decode image " + file + " (still waiting, `pick cancel` cancels)");
+      }
+    }
+    closePicker();
+    picking = null;
+    Uri out = r.intent().getParcelableExtra(android.provider.MediaStore.EXTRA_OUTPUT, Uri.class);
+    if (out != null) {
+      try (java.io.OutputStream os = r.requester().getContentResolver().openOutputStream(out)) {
+        if (os == null || !frame.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, os)) {
+          deliver(r, Activity.RESULT_CANCELED, null);
+          return Answers.failed("error: could not write EXTRA_OUTPUT " + out);
+        }
+      } catch (java.io.IOException | SecurityException | IllegalArgumentException e) {
+        deliver(r, Activity.RESULT_CANCELED, null);
+        return Answers.failed("error: could not write EXTRA_OUTPUT " + out + ": " + e.getMessage());
+      } finally {
+        frame.recycle();
+      }
+      deliver(r, Activity.RESULT_OK, new Intent());
+      return "captured " + out;
+    }
+    int maxSide = 160;
+    float scale = Math.min(1f, (float) maxSide / Math.max(frame.getWidth(), frame.getHeight()));
+    int tw = Math.max(1, Math.round(frame.getWidth() * scale));
+    int th = Math.max(1, Math.round(frame.getHeight() * scale));
+    android.graphics.Bitmap thumb =
+        tw == frame.getWidth() && th == frame.getHeight()
+            ? frame
+            : android.graphics.Bitmap.createScaledBitmap(frame, tw, th, true);
+    if (thumb != frame) frame.recycle();
+    deliver(r, Activity.RESULT_OK, new Intent().putExtra("data", thumb));
+    return "captured thumbnail";
   }
 
   /**

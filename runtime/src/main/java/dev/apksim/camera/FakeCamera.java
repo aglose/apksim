@@ -158,6 +158,13 @@ public final class FakeCamera {
     return null;
   }
 
+  /** Renders one upright frame from the current fake camera source for ACTION_IMAGE_CAPTURE stand-ins. */
+  public static Bitmap captureFrame(int width, int height) {
+    Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+    new Scene().draw(new Canvas(bitmap), width, height, 0, false, frames.incrementAndGet(), System.currentTimeMillis());
+    return bitmap;
+  }
+
   public static Source source() {
     return source;
   }
