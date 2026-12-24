@@ -492,7 +492,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   images 1320×824. Use only the sample APK for screenshots. Capture Home and Trips with `shot --skin`
   (Galaxy S25, dark and light) and the expanded layout on Pixel 10 Pro Fold. The bounds comparison uses
   `app-light.png` (Home in dark mode despite the filename) and `win-layout-bounds.png`. The other panels show a
-  Chrome session with `serve --allow-share`, the output of `wm size` and `apksim tap-text Trips` in adb shell,
+  Chrome session with `serve --allow-share`, an MCP `tap` by text on Trips (three added labels from the response
+  beside the resulting `screenshot` with `max_size` 0),
   the M4 Pro timings from [Parallel runs](../parallel.md#measured) (4,134 tests, 152 s serially and 59 s with
   four suites at once and the longest in two shards) and a local trace viewer timeline from `--rec all`. Use
   `rec save 10` after opening Item 2. Retake the affected images when the sample, simulator window or web UI

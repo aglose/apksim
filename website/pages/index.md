@@ -66,7 +66,7 @@ Send a teammate a link to an interactive APK. Compare two builds side by side, s
 </div>
 <div markdown>
 
-[![An adb shell finds the screen dimensions and taps Trips by label, opening the trip list](site-assets/showcase/automation.webp){ loading=lazy width=660 height=412 }](automation.md)
+[![An agent uses the apksim MCP tap tool to open Trips. Three trip names appear in the response and on the phone.](site-assets/showcase/automation.webp){ loading=lazy width=660 height=412 }](automation.md)
 
 ### Automate a user journey
 

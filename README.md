@@ -69,7 +69,7 @@ Share an interactive build with <code>apksim serve</code>, compare two versions 
 </tr>
 <tr>
 <td valign="top">
-<a href="website/assets/showcase/automation.webp"><img src="website/assets/showcase/automation.webp" alt="An adb shell taps Trips by label and opens the trip list"></a>
+<a href="website/assets/showcase/automation.webp"><img src="website/assets/showcase/automation.webp" alt="An agent uses the apksim MCP tap tool to open Trips. Three trip names appear in the response and on the phone."></a>
 <h3>Scripts and agents</h3>
 Drive the app from a script, connect Android Studio with <code>apksim avd install</code> or give an agent control through <code>apksim mcp</code>.
 <p><a href="https://apksim.dev/latest/automation/">Control port</a> · <a href="https://apksim.dev/latest/adb-device/">adb device</a> · <a href="https://apksim.dev/latest/mcp/">MCP server</a></p>
