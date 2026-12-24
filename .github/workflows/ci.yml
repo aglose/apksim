@@ -190,7 +190,7 @@ jobs:
           name: minified
           path: testapks/composeapp/app/build/outputs/apk/minified
           retention-days: 1
-      # The Wear Compose fixture (scripts/wear-check.sh, wear-home-check.sh, health-services-check.sh, wear-tile-check.sh), a build of its own:
+      # The Wear Compose fixture (scripts/wear-check.sh, wear-home-check.sh, health-services-check.sh, wear-weather-check.sh, wear-tile-check.sh), a build of its own:
       # here, as only the leg that waits for this job reads it. Beside it, in its artifact, the tile host that draws its
       # tiles (wear-tile-host/), which the image does not ship. Whole from the cache, as the other test apps.
       - name: The Wear Compose fixture, from the cache

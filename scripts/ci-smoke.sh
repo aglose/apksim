@@ -1101,6 +1101,7 @@ if [[ -f "$wear" || "${SMOKE_WEAR:-}" == required ]]; then  # CI: a lost artifac
   fi
   "$ROOT/scripts/wear-home-check.sh" "$wear" "$OUT/wear-home" "$IMAGE"
   "$ROOT/scripts/health-services-check.sh" "$wear" "$OUT/health-services" "$IMAGE"
+  "$ROOT/scripts/wear-weather-check.sh" "$wear" "$OUT/wear-weather" "$IMAGE"
   # CI's minified job puts the tile host beside the fixture; in a checkout it is where build-tile-host.sh left it.
   tiles="$ROOT/testapks/wearapp/build/outputs/apk/wear-tile-host.apk"
   [[ -f "$tiles" ]] || tiles="$ROOT/work/runtime/wear-tile-host.apk"

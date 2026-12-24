@@ -252,5 +252,6 @@ See the fixture README for commands.
 `MeasureActivity` shows what Health Services' client is told (health-services.md).
 `ExerciseActivity` runs an exercise with that client, and `PassiveActivity` follows the day.
 `LifeActivity` shows the callbacks it got as letters, and `OtherActivity` has a task affinity of its own (wear-home.md).
+`WeatherActivity` shows a watch's weather (wear-weather.md).
 `CounterTile`, `ClockTile`, `BrokenTile` and `DeepTile` are its tiles (wear-tiles.md).
 `EagerTile` is one more, which asks for an update of itself in every request.

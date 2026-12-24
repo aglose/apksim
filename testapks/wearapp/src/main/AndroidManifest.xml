@@ -4,6 +4,10 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
+    <uses-permission android:name="com.google.wear.permission.RECEIVE_WEATHER" />
+    <queries>
+        <package android:name="com.google.android.wearable.dwf.weather" />
+    </queries>
     <application android:theme="@android:style/Theme.Material.NoActionBar" android:label="Crown test">
         <uses-library android:name="com.google.android.wearable" android:required="false" />
         <uses-library android:name="wear-sdk" android:required="false" />
@@ -14,6 +18,9 @@
         <service android:name=".PassiveService" android:exported="true"
             android:permission="com.google.android.wearable.healthservices.permission.PASSIVE_DATA_BINDING" />
         <activity android:name=".ButtonsActivity" android:exported="true" />
+        <activity android:name=".WeatherActivity" android:exported="true" />
+        <receiver android:name=".WeatherReceiver" android:exported="true"
+            android:permission="com.google.wear.permission.SEND_WEATHER" />
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

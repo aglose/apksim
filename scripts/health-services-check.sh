@@ -116,9 +116,9 @@ if [[ -f "$tests" ]]; then
   cp "$apk" "$out/app.apk" && cp "$tests" "$out/tests.apk"
   if [[ -n "$image" ]]; then
     docker run --rm --platform "linux/$(docker image inspect -f '{{.Architecture}}' "$image")" -v "$out:/work" "$image" \
-      --device watch --timeout 180 --instrument tests.apk app.apk >"$out/tests.log" 2>&1 || true
+      --device watch --timeout 180 --instrument tests.apk -e class dev.apksim.wearapp.HealthServicesTest app.apk >"$out/tests.log" 2>&1 || true
   else
-    "${APKSIM:-$root/apksim}" --device watch --timeout 180 --instrument "$out/tests.apk" "$out/app.apk" >"$out/tests.log" 2>&1 || true
+    "${APKSIM:-$root/apksim}" --device watch --timeout 180 --instrument "$out/tests.apk" -e class dev.apksim.wearapp.HealthServicesTest "$out/app.apk" >"$out/tests.log" 2>&1 || true
   fi
   grep '^OK (' "$out/tests.log" || { tail -60 "$out/tests.log" >&2; fail "HealthServicesTest failed"; }
 elif [[ -n "${CI:-}" ]]; then

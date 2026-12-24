@@ -65,16 +65,17 @@ final class SystemFeatures {
   static void beforeApplicationOnCreate(Application app) {
     robolectric.clear();
     apply(app, Device.peek());
-    healthServices(Device.peek());
+    watchServices(Device.peek());
   }
 
   private static boolean wasWatch;
 
-  /** Health Services is a watch's (dev.apksim.wear): no other device loads its classes. */
-  private static void healthServices(Device d) {
+  /** Health Services and the weather are a watch's (dev.apksim.wear): no other device loads their classes. */
+  private static void watchServices(Device d) {
     if (!d.watch() && !wasWatch) return;
     wasWatch = d.watch();
     dev.apksim.wear.HealthServices.install(d.watch());
+    dev.apksim.wear.Weather.install(d.watch());
   }
 
   /** The app lost a permission: Health Services on a watch ends what needed it. */
@@ -94,7 +95,7 @@ final class SystemFeatures {
     Bluetooth.featuresChanged(app);
     Sensors.deviceChanged(app, d);
     apply(app, d);  // again, for the new kind's sensor features
-    healthServices(d);
+    watchServices(d);
   }
 
   /** The device's sensors changed (`sensor NAME off|on`): their android.hardware.sensor.* features follow. */
