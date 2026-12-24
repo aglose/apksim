@@ -205,6 +205,15 @@ public final class FaceClient {
     return types;
   }
 
+  /** The watch's own source that SLOT asks for when it has none of {@link #defaults}, as SystemDataSources numbers them, and its type. */
+  public int[] systemDefault(int slot) {
+    for (IdAndComplicationStateWireFormat s : slots) {
+      ComplicationStateWireFormat state = s.getComplicationState();
+      if (s.getId() == slot) return new int[] {state.getFallbackSystemProvider(), state.getDefaultDataSourceType()};
+    }
+    return new int[2];
+  }
+
   /** Where SLOT is on the screen, or null for one that the style has switched off. */
   public Rect bounds(int slot) {
     for (IdAndComplicationStateWireFormat s : slots) {

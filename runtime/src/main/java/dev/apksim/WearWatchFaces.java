@@ -67,6 +67,8 @@ final class WearWatchFaces {
   private static final String FACE = "dev.apksim.watchFace", FORMAT = "dev.apksim.watchFaceFormat";
   private static final int TAP_DOWN = 0, TAP_CANCEL = 1, TAP_UP = 2;  // IInteractiveWatchFace's
 
+  private static final int EMPTY = 2;  // ComplicationData.TYPE_EMPTY: a slot that is to start without anything
+
   /** How long a face has to report itself to its control service's client: as long as a complication has to answer. */
   private static final long LOADING_MS = 20_000;
 
@@ -299,7 +301,7 @@ final class WearWatchFaces {
     private boolean ready;
     private String error;
     /** What the user, or the face's own defaults, put in each slot. */
-    private final Map<Integer, WearComplications.Active> slots = new LinkedHashMap<>();
+    private final Map<Integer, WearComplications.Filled> slots = new LinkedHashMap<>();
     private boolean slotsFilled;
     /** What the face was told that the display asks of an ambient screen. */
     private boolean burnIn, lowBit;
@@ -605,6 +607,12 @@ final class WearWatchFaces {
           String type = WearComplications.typeNames(new int[] {types[i]});
           if (!type.isEmpty() && set(slot, source.getClassName(), type).equals("ok") || set(slot, source.getClassName(), null).equals("ok")) break;
         }
+        if (slots.containsKey(id)) continue;
+        int[] system = (int[]) client("systemDefault", id);  // the watch's own, by its number, and its type
+        if (system == null) return;  // a tile host of before: the face says so
+        String source = WearSystemComplications.name(system[0]), type = WearComplications.typeNames(new int[] {system[1]});
+        if (source == null || system[1] == EMPTY) continue;
+        if (type.isEmpty() || !set(slot, source, type).equals("ok")) set(slot, source, null);
       }
     }
 
@@ -620,9 +628,9 @@ final class WearWatchFaces {
       int id = -1;
       for (int s : (int[]) client("slots")) if (slot.equals("" + s)) id = s;
       if (id == -1) return Answers.failed("error: the watch face has no slot " + slot);
-      WearComplications.Active made = null;
+      WearComplications.Filled made = null;
       if (source != null) {
-        WearComplications.Active[] self = new WearComplications.Active[1];
+        WearComplications.Filled[] self = new WearComplications.Filled[1];
         int to = id;
         try {
           made = self[0] = WearComplications.forSlot(getApplication(), source, type, (int[]) client("types", id), () -> give(to, self[0]));
@@ -630,14 +638,14 @@ final class WearWatchFaces {
           return Answers.failed("error: " + e.getMessage());
         }
       }
-      WearComplications.Active old = slots.remove(id);
+      WearComplications.Filled old = slots.remove(id);
       if (old != null) old.end();
       if (made != null) slots.put(id, made);
       give(id, null);
       return "ok";
     }
 
-    private void give(int slot, WearComplications.Active source) {
+    private void give(int slot, WearComplications.Filled source) {
       Parcel p = source == null ? null : source.parcel();
       client("data", slot, p);
       if (p == null) return;
@@ -675,7 +683,7 @@ final class WearWatchFaces {
         Rect r = (Rect) client("bounds", slot);
         b.append("; slot ").append(slot).append(r == null ? " off" : " " + r.toShortString()).append(' ')
             .append(WearComplications.typeNames((int[]) client("types", slot)));
-        WearComplications.Active a = slots.get(slot);
+        WearComplications.Filled a = slots.get(slot);
         if (a != null) b.append(": ").append(a.status());
       }
       return b.toString();
@@ -687,7 +695,7 @@ final class WearWatchFaces {
     }
 
     private void close() {
-      for (WearComplications.Active a : new ArrayList<>(slots.values())) a.end();
+      for (WearComplications.Filled a : new ArrayList<>(slots.values())) a.end();
       slots.clear();
       client("close");
       client = null;
