@@ -136,6 +136,7 @@ On an Apple Silicon Mac with macOS 14 or later, a `WebView` shows web addresses 
 - Pages from the app load with their parts: `file:///android_asset/`, `file:///android_res/`, the app's files if `setAllowFileAccess` is on, and `content:` addresses.
 - `shouldInterceptRequest` is asked about a page, its parts, `fetch`, frames and workers, so pages an app answers itself (`WebViewAssetLoader`) load, without the `INTERNET` permission too.
 - Copy and paste in a page use the simulated device's clipboard.
+- The page's elements are in `nodes`, `tap-text`, `ui tree`, `uiautomator dump` and UiAutomator, with their HTML ids as resource ids.
 
 What does not work yet:
 
@@ -150,7 +151,7 @@ What does not work yet:
 - **Certificates and passwords.** `onReceivedSslError` and `onReceivedHttpAuthRequest` are not called: a bad certificate is an `onReceivedError`.
 - **Pickers.** Date, time and colour fields take typed text instead of opening a picker, and a file field opens nothing.
 - **Pinch to zoom, and selecting text** with a long press. A double tap is two clicks.
-- **The page in `nodes`.** Text in a page cannot be found with `tap-text` or by UiAutomator: tap by coordinates.
+- **Frames from other sites** are empty in `nodes` and for UiAutomator: tap in them by coordinates.
 - **Very long pages.** A `WebView` as high as its page, in a `ScrollView` for example, is drawn for its first 16,384 pixels at most.
 - **Drawing a page that is in no window** (to make an image of it) works a moment after `onPageFinished`, not within it.
 - **`alert`, `confirm` and `prompt`** are dismissed at once.

@@ -872,6 +872,14 @@ public class Host {
   /** Something no message or vsync shows yet but whose picture is coming (a WebView's page, webview/Mac), or null. */
   public static volatile String drawingElsewhere;
 
+  /** A view has been asked what it shows and has not answered (a WebView's page): UiAutomator's waits give it real time. */
+  public static volatile boolean tellingElsewhere;
+
+  /** What a view says of itself has changed, with no frame to show for it (a WebView's page, webview/PageTree). */
+  public static void treeChanged() {
+    Inspect.bump();
+  }
+
   /** What keeps the UI from being quiet for a screenshot, or null. */
   private String busy(ShadowLooper looper, List<View> roots) {
     if (drawingElsewhere != null) return drawingElsewhere;

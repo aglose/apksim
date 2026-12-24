@@ -77,6 +77,7 @@ final class SimWebView {
   final Handler handler = new Handler(Looper.getMainLooper());
   private final PageInput input;
   private final PageField field;
+  private final PageTree tree;
 
   private volatile WebViewClient client;  // shouldInterceptRequest is on other threads
   private WebChromeClient chrome;
@@ -165,6 +166,7 @@ final class SimWebView {
     RoboWebSettings.setDefaultUserAgentOverride(WebViewShadows.userAgent(webView.getContext()));
     input = new PageInput(this, webView, view, density);
     field = new PageField(this, webView);
+    tree = new PageTree(this, webView, density);
   }
 
   // ---------------------------------------------------------------- the provider
@@ -285,6 +287,7 @@ final class SimWebView {
     forgetInput();
     input.reset();
     field.reset();
+    tree.reset();
   }
 
   /** What was sent to a page that is gone. */
@@ -1005,6 +1008,7 @@ final class SimWebView {
       case Mac.EV_COMMITTED -> {
         input.reset();
         field.reset();
+        tree.reset();
         view.super_scrollTo(0, 0);
         if (!started) return;  // the app has asked for another since, and hears of that one
         coming = null;
@@ -1150,6 +1154,7 @@ final class SimWebView {
         switch (m.optString("k")) {
           case "field" -> field.report(m, answers.isEmpty());
           case "scroll" -> input.scrolled(m);
+          case "tree" -> tree.changed();
           case "select" -> SelectDialog.show(webView.getContext(), m, i -> watch("window.apksimChoose?apksimChoose(" + i + "):''", r -> {}));
           default -> {}
         }
@@ -1450,6 +1455,11 @@ final class SimWebView {
     return answers.isEmpty() ? 0 : System.nanoTime() - answers.values().iterator().next().at();
   }
 
+  /** When the page was last sent an input (System.nanoTime). */
+  long sentAt() {
+    return sentAt;
+  }
+
   /** `unknown`: the answer while the page has not answered all input, or cannot tell. */
   boolean passwordFocused(boolean unknown) {
     return answers.isEmpty() ? field.password(unknown) : unknown;
@@ -1483,6 +1493,31 @@ final class SimWebView {
   /** In the world of PageScripts.WATCH. */
   void watch(String script, java.util.function.Consumer<String> then) {
     if (page != null) Mac.nativeCall(page.id(), sent(then), script, true, false);
+  }
+
+  /** In that world, as if the user had touched the page: what an accessibility action does there. */
+  void act(String script) {
+    if (page != null) Mac.nativeCall(page.id(), sent(r -> {}), script, true, true);
+  }
+
+  /** In that world, and no input: nothing waits for it. */
+  void look(String script, ValueCallback<String> then) {
+    if (page == null) return;
+    long id = page.id();
+    Mac.telling(id, true);
+    Mac.evaluate(id, script, true, r -> {
+      Mac.telling(id, false);
+      then.onReceiveValue(r);
+    });
+  }
+
+  boolean treeAwaited() {
+    return page != null && shown && tree.awaited();
+  }
+
+  /** What the page shows; without one, the view has its own node alone. */
+  public android.view.accessibility.AccessibilityNodeProvider getAccessibilityNodeProvider() {
+    return page == null ? null : tree;
   }
 
   /** The end of a touch that may be a tap: a click there unless the page took the touch. */

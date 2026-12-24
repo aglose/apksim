@@ -257,6 +257,7 @@ public final class Mac {
     views.remove(id);
     MARKED.remove(id);
     busy(id, null);
+    telling(id, false);
     evaluations.values().removeIf(e -> e.id() == id);  // unanswered, as on a device
     nativeDestroy(id);
   }
@@ -272,6 +273,13 @@ public final class Mac {
   static void busy(long id, String why) {
     if (java.util.Objects.equals(why == null ? busy.remove(id) : busy.put(id, why), why)) return;
     Host.drawingElsewhere = busy.values().stream().findAny().orElse(null);
+  }
+
+  private static final java.util.Set<Long> telling = ConcurrentHashMap.newKeySet();
+
+  /** Whether page `id` is making its tree ({@link PageTree}). */
+  static void telling(long id, boolean is) {
+    if (is ? telling.add(id) : telling.remove(id)) Host.tellingElsewhere = !telling.isEmpty();
   }
 
   private static SimWebView of(View webView) {
@@ -298,6 +306,12 @@ public final class Mac {
     return v != null && v.passwordFocused(unknown);
   }
 
+  /** Whether a query of the screen has to wait for what a WebView's page shows ({@link PageTree#awaited}). Main thread. */
+  public static boolean treeAwaited(View webView) {
+    SimWebView v = of(webView);
+    return v != null && v.treeAwaited();
+  }
+
   static long next() {
     return ids.getAndIncrement();
   }
@@ -306,9 +320,14 @@ public final class Mac {
   private record Evaluation(long id, ValueCallback<String> callback) {}
 
   static void evaluate(long id, String script, ValueCallback<String> callback) {
+    evaluate(id, script, false, callback);
+  }
+
+  /** `watch`: in PageScripts.WATCH's world, by a script that changes nothing the page shows. */
+  static void evaluate(long id, String script, boolean watch, ValueCallback<String> callback) {
     long key = 0;
     if (callback != null) evaluations.put(key = ids.getAndIncrement(), new Evaluation(id, callback));
-    nativeEvaluate(id, script, key);
+    nativeEvaluate(id, script, key, watch);
   }
 
   static void onMain(Runnable r) {
@@ -462,7 +481,7 @@ public final class Mac {
   /** WebKit holds a navigation of the page's until this answers its EV_POLICY. Once is enough: a second answer, or one for a page that is gone, does nothing. */
   static native void nativeDecide(long id, long decision, boolean allow);
 
-  private static native void nativeEvaluate(long id, String script, long callback);
+  private static native void nativeEvaluate(long id, String script, long callback, boolean watch);
 
   // Input. Each of these is done once the one before it has been, and answered with EV_INPUT and its token.
 

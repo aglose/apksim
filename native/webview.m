@@ -2657,11 +2657,11 @@ static void appendJson(NSMutableString *out, id v) {
   }
 }
 
-JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeEvaluate(JNIEnv *env, jclass c, jlong ident, jstring jscript, jlong callback) {
+JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeEvaluate(JNIEnv *env, jclass c, jlong ident, jstring jscript, jlong callback, jboolean watch) {
   NSString *script = str(env, jscript);
   with(ident, ^(SimWebView *v) {
-    evaluate(v->web, script, WKContentWorld.pageWorld, ^(id result, NSError *error) {
-      [views[@(ident)] changed];
+    evaluate(v->web, script, watch ? WKContentWorld.defaultClientWorld : WKContentWorld.pageWorld, ^(id result, NSError *error) {
+      if (!watch) [views[@(ident)] changed];
       if (!callback) return;
       NSMutableString *json = [NSMutableString string];
       appendJson(json, error ? nil : result);

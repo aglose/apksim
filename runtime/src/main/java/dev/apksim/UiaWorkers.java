@@ -72,8 +72,17 @@ final class UiaWorkers {
         || name.equals("RenderThread") || name.startsWith("hwuiTask");
   }
 
-  /** Whether any of the app's threads other than this one is running Java code right now. */
+  /** Whether a WebView's page is loading, drawing, taking an input or telling what it shows: in WebKit's process, on no thread of the app's. */
+  static boolean pageBusy() {
+    return Host.drawingElsewhere != null || Host.tellingElsewhere;
+  }
+
+  /** Whether any of the app's threads other than this one is running Java code right now, or a WebView's page is at work for it. */
   static boolean busy() {
+    if (pageBusy()) {
+      LAST_BUSY.clear();
+      return true;
+    }
     if (BEAN == null) return false;
     ThreadGroup root = Thread.currentThread().getThreadGroup();
     while (root.getParent() != null) root = root.getParent();

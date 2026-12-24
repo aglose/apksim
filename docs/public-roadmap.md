@@ -75,7 +75,7 @@ See the [graphics implementation plan](internals/rendering.md#visible-gles-and-n
 - **WebView pages.** On a Mac, pages given as text or as a web address load, run JavaScript, appear in headless screenshots,
   and take touches, scrolling and typing
   ([what works](https://apksim.dev/latest/limitations/#webview-pages)). They share
-  their cookies with `CookieManager`. The app can go back and forward, post, take downloads, load pages from its assets and files, and answer requests itself (`shouldInterceptRequest`). Next: dialogs, and a page's text in `nodes`. Target under
+  their cookies with `CookieManager`. The app can go back and forward, post, take downloads, load pages from its assets and files, and answer requests itself (`shouldInterceptRequest`). Its elements are in the accessibility tree. Next: dialogs. Target under
   40 MB of added in-process memory for one page and no startup cost for apps without a
   WebView. Track a Linux provider separately.
 

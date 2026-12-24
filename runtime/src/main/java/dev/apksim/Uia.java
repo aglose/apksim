@@ -402,6 +402,8 @@ public final class Uia {
    */
   public static void sleep(long ms, int kind) {
     if (ms <= 0 || !active()) {
+      // Without the engine too: a WebView's page is another process, which the clock's jumps would leave no time at all.
+      if (ms > 0 && kind == POLL && UiaWorkers.pageBusy() && Looper.myLooper() == Looper.getMainLooper()) realTime(ms, UiaWorkers::pageBusy);
       SystemClock.sleep(ms);
       return;
     }
@@ -480,11 +482,17 @@ public final class Uia {
    */
   private static void pollSleep(long ms) {
     Stats.pollSleeps++;
-    if (WORKERS && !RealTimeClock.requested() && TestActivities.canRunMainQueue()) {
+    if (WORKERS) realTime(ms, UiaWorkers::busy);
+    SystemClock.sleep(ms);
+  }
+
+  /** Real time for what is at work elsewhere, at most {@code ms}, with the main queue running; none with the clock on real time. */
+  private static void realTime(long ms, BooleanSupplier busy) {
+    if (!RealTimeClock.requested() && TestActivities.canRunMainQueue()) {
       long t = System.nanoTime();
       long end = t + ms * 1_000_000L;
       boolean waited = false;
-      while (System.nanoTime() - end < 0 && UiaWorkers.busy()) {
+      while (System.nanoTime() - end < 0 && busy.getAsBoolean()) {
         waited = true;
         long step = System.nanoTime();
         try {
@@ -500,7 +508,6 @@ public final class Uia {
         Stats.workerNanos += System.nanoTime() - t;
       }
     }
-    SystemClock.sleep(ms);
   }
 
   // --- What it did ---------------------------------------------------------------------------------------------------

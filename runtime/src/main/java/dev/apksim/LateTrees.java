@@ -26,6 +26,9 @@ import org.robolectric.shadows.ShadowAccessibilityManager;
  * <p>Nothing else turns it on: not a launch, nor what only watches (the flight recorder, a failure bundle, `settle`), which
  * would change what it watches. An app without such a view (the framework's, Compose's) is never told. Any class that
  * overrides getAccessibilityNodeProvider counts: a chart drawn on a canvas that answers null turns accessibility on too.
+ *
+ * <p>A WebView's page is waited for as well, each time and without turning accessibility on: another process tells its tree
+ * ({@link dev.apksim.webview.Mac#treeAwaited}).
  */
 final class LateTrees {
   private LateTrees() {}
@@ -74,7 +77,8 @@ final class LateTrees {
 
   private static boolean waking(View v) {
     if (v.getVisibility() != View.VISIBLE) return false;
-    boolean waiting = v.getWidth() > 0 && v.getHeight() > 0 && OWN_PROVIDER.get(v.getClass()) && first(v);
+    boolean waiting = v.getWidth() > 0 && v.getHeight() > 0
+        && (v instanceof android.webkit.WebView ? dev.apksim.webview.Mac.treeAwaited(v) : OWN_PROVIDER.get(v.getClass()) && first(v));
     if (v instanceof ViewGroup g) {
       for (int i = 0; i < g.getChildCount(); i++) waiting |= waking(g.getChildAt(i));
     }

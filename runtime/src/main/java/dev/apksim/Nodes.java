@@ -242,7 +242,7 @@ final class Nodes {
       b.append('[').append(r.left).append(',').append(r.top).append(',').append(r.right).append(',').append(r.bottom).append("] ");
       if (i.isEditable()) b.append(i.isPassword() ? "password-field " : "field ");
       if (i.isClickable()) b.append("clickable ");
-      if (!i.isVisibleToUser()) b.append("offscreen ");  // in the tree, not on screen (a list item scrolled away)
+      if (!i.isVisibleToUser() || i.getExtras().getBoolean("AccessibilityNodeInfo.offscreen")) b.append("offscreen ");  // in the tree, not on screen (a list item scrolled away)
       if (!n.text().isEmpty()) b.append("text=\"").append(i.isPassword() ? "•••" : quote(n.text())).append("\" ");
       if (!n.hint().isEmpty()) b.append("hint=\"").append(quote(n.hint())).append("\" ");
       if (!n.description().isEmpty()) b.append("desc=\"").append(quote(n.description())).append("\" ");

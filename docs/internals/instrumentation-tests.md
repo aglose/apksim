@@ -795,7 +795,7 @@ still moving has had 1000 ms; with `--realtime-clock` its own waits fast-forward
 clock moves to the next frame or message without the wall-clock wait, real time's base moved back by what was
 skipped), which covers idle waits, the frame wait after a swipe's step and the sleeps UiAutomator paces gestures with
 (the translator sends `SystemClock.sleep` in `androidx/test/uiautomator/` classes to `Uia.sleep` with its kind,
-gesture or poll; without the engine that is the sleep itself); from a test's first use of UiAutomation
+gesture or poll; without the engine that is the sleep itself, but for a poll while a WebView's page is at work: webview.md, "The tree"); from a test's first use of UiAutomation
 AccessibilityManager is enabled with no service listed, as on a device, and the events views send reach
 UiAutomation's listener and executeAndWaitForEvent's filter, the synthesized ones remaining as the fallback; and with
 the default clock a poll's sleep gives the app's other threads real time while they are at work (`UiaWorkers`), where

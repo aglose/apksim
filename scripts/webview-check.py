@@ -13,6 +13,7 @@ tests    WebViewPageTest: a page from memory with its callbacks in order, its sc
          WebViewFilesTest: pages from the app's assets, resources, files and providers.
          WebViewInterceptTest: pages and their parts that the app answers itself (shouldInterceptRequest), of addresses no server has.
          WebViewLocalhostTest: an app's own pages at https://localhost and http://localhost, and what they ask of servers.
+         WebViewTreeTest: the page in the accessibility tree, and what is done through it.
          WebViewProviderTest too: the WebView's package, which apps ask for
 offline  the same under --no-network
 closed   in an app without the INTERNET permission (the test app with another name for it) nothing a page tries reaches a TCP and a UDP
@@ -56,6 +57,7 @@ INPUT_TEST = "dev.apksim.composeapp.WebViewInputTest"
 NAVIGATION_TEST = "dev.apksim.composeapp.WebViewNavigationTest"
 INTERCEPT_TEST = "dev.apksim.composeapp.WebViewInterceptTest"
 LOCALHOST_TEST = "dev.apksim.composeapp.WebViewLocalhostTest"
+TREE_TEST = "dev.apksim.composeapp.WebViewTreeTest"
 NETWORK_TEST = "dev.apksim.composeapp.WebViewNetworkTest"
 # The addresses the tests' pages name have nobody there, and no resolver is asked for them.
 UNREACHED = [a for h in ("example", "other", "bank", "no") for a in ("--network-host", f"{h}.invalid=127.0.0.1:1")]
@@ -98,7 +100,7 @@ def cost(out, port):
               and "Loaded library" in text and ("libwebview.dylib" in text) == want, f"exit {r.returncode}\n{r.stdout[-600:]}")
 
 
-def suite(out, name, *options, tests=f"{PAGE_TEST},{INPUT_TEST},{NAVIGATION_TEST},{FILES_TEST},{INTERCEPT_TEST},dev.apksim.composeapp.WebViewProviderTest", least=110, skips=12, extras=(), app=APP):
+def suite(out, name, *options, tests=f"{PAGE_TEST},{INPUT_TEST},{NAVIGATION_TEST},{FILES_TEST},{INTERCEPT_TEST},{TREE_TEST},dev.apksim.composeapp.WebViewProviderTest", least=119, skips=12, extras=(), app=APP):
     r = subprocess.run([str(ROOT / "apksim"), "--headless", *options, "--instrument", str(TEST), "-e", "class",
                         tests, "-e", "webview", "true", *extras, str(app)],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=900)
@@ -481,6 +483,11 @@ def mac():
     return int(count), int(front), secure == "true"
 
 
+def page_top(nodes):
+    """Where the test app's page begins: under its last line of text. The page's own elements are in `nodes` too, after it."""
+    return max(int(b) for b in re.findall(r"\[\d+,\d+,\d+,(\d+)\] text=\"(?:page|title|bridge|evaluate):", nodes))
+
+
 def recorded(say, file):
     """The characters a recording has, and how many it says it left out."""
     file.unlink(missing_ok=True)
@@ -537,7 +544,7 @@ def input(out, port):
         do("open apksim://webview?input")
         slow.clear()
         w, h, before = shot("input-before")
-        top, d = max(int(b) for b in re.findall(r"\[\d+,\d+,\d+,(\d+)\]", say("nodes"))), int(re.search(r"(\d+)\] *\"", say("nodes"))[1])
+        top, d = page_top(say("nodes")), int(re.search(r"(\d+)\] *\"", say("nodes"))[1])
         x, button, field, secret, items = 170 * d, top + 40 * d, top + 100 * d, top + 160 * d, top + 250 * d  # WebViewActivity.INPUT
         check("tap: the page's button is clicked, with no keyboard", do(f"tap {x} {button}")[0] == 1 and say("keyboard").endswith("hidden"), say("keyboard"))
         do(f"tap {x} {field}")
@@ -706,7 +713,7 @@ def launch(out, port, start, tries=4):
             return
         pw, ph, density = map(int, size.groups())
         # The last line of text ends where the page begins, and its height is the page's.
-        top = max(int(b) for b, t in re.findall(r"\[\d+,\d+,\d+,(\d+)\][^;]*?text=\"([a-z]+):", say("nodes")))
+        top = page_top(say("nodes"))
         inset, bottom = 20 * density, top + ph * density
         points = {"top left": (inset, top + inset), "top right": (w - inset, top + inset), "bottom left": (inset, bottom - inset),
                   "bottom right": (w - inset, bottom - inset), "middle": (w // 2, (top + bottom) // 2)}

@@ -516,6 +516,273 @@ final class PageScripts {
       """.replace("@KEY@", KEY);
 
   /**
+   * What {@link PageTree} gives out: the page's elements as Chromium's nodes for Android, made when asked for. In WATCH's world.
+   * A node: i its number, r Chromium's role, k the Android class, t text, d description, h hint, n the element's id, u a link's address,
+   * w the role in words, y a field's type, s and e its selection, v a range (least, most, now), b left, top, right and bottom in CSS
+   * pixels of the view, f flags (PageTree), c the nodes in it.
+   */
+  static final String TREE = """
+      (function(first) {
+        if (window.apksimTree) return;
+        const LIMIT = 5000, ids = new WeakMap(), nodes = new Map(), seen = new WeakSet();
+        let next = first, left = 0, armed = false;
+        const id = n => {
+          if (!ids.has(n)) { ids.set(n, next); nodes.set(next++, new WeakRef(n)); }
+          return ids.get(n);
+        };
+
+        // ---- says once that something changed since the last tree
+        const note = () => { if (armed) { armed = false; watcher.disconnect(); setTimeout(() => webkit.messageHandlers.apksim.postMessage('{"k":"tree"}'), 30); } };
+        const watcher = new MutationObserver(note);
+        function observe(root) {
+          watcher.observe(root, {subtree: true, childList: true, characterData: true, attributes: true});
+          if (seen.has(root)) return;
+          seen.add(root);
+          for (const type of ['scroll', 'input', 'change', 'focusin', 'focusout', 'load', 'toggle', 'transitionend', 'animationend', 'selectionchange']) root.addEventListener(type, note, true);
+          if (root.defaultView) root.defaultView.addEventListener('resize', note);
+        }
+
+        const CLASS = {textField: 'EditText', searchBox: 'EditText', spinButton: 'EditText', slider: 'SeekBar', colorWell: 'Spinner', comboBoxSelect: 'Spinner', date: 'Spinner', inputTime: 'Spinner',
+          button: 'Button', popUpButton: 'Button', checkBox: 'CheckBox', radioButton: 'RadioButton', radioGroup: 'RadioGroup', switch: 'ToggleButton', toggleButton: 'ToggleButton', canvas: 'Image', image: 'Image',
+          meter: 'ProgressBar', progressIndicator: 'ProgressBar', tabList: 'TabWidget', grid: 'GridView', table: 'GridView', list: 'ListView', listBox: 'ListView', descriptionList: 'ListView', staticText: 'TextView'};
+        const ARIA = {alert: 'alert', alertdialog: 'alertDialog', article: 'article', banner: 'banner', button: 'button', cell: 'cell', checkbox: 'checkBox', columnheader: 'columnHeader', combobox: 'comboBoxSelect',
+          complementary: 'complementary', contentinfo: 'contentInfo', dialog: 'dialog', feed: 'feed', figure: 'figure', form: 'form', grid: 'grid', gridcell: 'cell', group: 'group', heading: 'heading', img: 'image',
+          image: 'image', link: 'link', list: 'list', listbox: 'listBox', listitem: 'listItem', log: 'log', main: 'main', menu: 'menu', menubar: 'menuBar', menuitem: 'menuItem', menuitemcheckbox: 'menuItemCheckBox',
+          menuitemradio: 'menuItemRadio', meter: 'meter', navigation: 'navigation', none: '', presentation: '', option: 'listBoxOption', progressbar: 'progressIndicator', radio: 'radioButton', radiogroup: 'radioGroup',
+          region: 'region', row: 'row', rowgroup: 'rowGroup', rowheader: 'rowHeader', search: 'search', searchbox: 'searchBox', separator: 'splitter', slider: 'slider', spinbutton: 'spinButton', status: 'status',
+          switch: 'switch', tab: 'tab', table: 'table', tablist: 'tabList', tabpanel: 'tabPanel', textbox: 'textField', timer: 'timer', toolbar: 'toolbar', tooltip: 'tooltip', tree: 'tree', treeitem: 'treeItem'};
+        const HTML = {article: 'article', aside: 'complementary', blockquote: 'blockquote', button: 'button', canvas: 'canvas', caption: 'caption', dd: 'definition', details: 'details', dialog: 'dialog', dl: 'descriptionList',
+          dt: 'term', fieldset: 'group', figcaption: 'figcaption', figure: 'figure', h1: 'heading', h2: 'heading', h3: 'heading', h4: 'heading', h5: 'heading', h6: 'heading', hr: 'splitter', iframe: 'iframe', img: 'image',
+          label: 'labelText', legend: 'legend', li: 'listItem', main: 'main', menu: 'list', meter: 'meter', nav: 'navigation', ol: 'list', option: 'listBoxOption', output: 'status', p: 'paragraph', pre: 'pre',
+          progress: 'progressIndicator', summary: 'disclosureTriangle', table: 'table', tbody: 'rowGroup', td: 'cell', textarea: 'textField', tfoot: 'rowGroup', th: 'columnHeader', thead: 'rowGroup', time: 'time',
+          tr: 'row', ul: 'list', video: 'video', audio: 'audio'};
+        const INPUT = {button: 'button', submit: 'button', reset: 'button', image: 'button', file: 'button', checkbox: 'checkBox', radio: 'radioButton', range: 'slider', number: 'spinButton', search: 'searchBox', color: 'colorWell',
+          date: 'date', month: 'date', week: 'date', 'datetime-local': 'date', time: 'inputTime'};
+        const CONTROL = /^(button|checkBox|colorWell|comboBoxSelect|date|inputTime|disclosureTriangle|listBox|menuItem|menuItemCheckBox|menuItemRadio|popUpButton|radioButton|searchBox|slider|spinButton|switch|tab|textField|toggleButton|treeItem|link)$/;
+        const CONTENT = /^(button|cell|checkBox|columnHeader|disclosureTriangle|heading|link|listBoxOption|menuItem|menuItemCheckBox|menuItemRadio|popUpButton|radioButton|rowHeader|switch|tab|toggleButton|tooltip|treeItem)$/;
+        const CLOSED = /^(button|toggleButton|date|inputTime|colorWell|comboBoxSelect|textField|searchBox|spinButton|image|canvas|slider|meter|progressIndicator|splitter|video|audio)$/;  // nothing in them is told
+        const FIELD = /^(textField|searchBox|spinButton)$/, PLAIN = /^(genericContainer|heading|paragraph)$/;
+        const squeeze = s => s.replace(/[ \\t\\n\\r\\f]+/g, ' ');
+
+        function role(e) {
+          for (const r of (e.getAttribute('role') || '').toLowerCase().split(/\\s+/)) if (r in ARIA) {
+            if (ARIA[r] === 'button' && e.hasAttribute('aria-pressed')) return 'toggleButton';
+            if (ARIA[r] === 'button' && e.ariaHasPopup && e.ariaHasPopup !== 'false') return 'popUpButton';
+            return ARIA[r];
+          }
+          const n = e.localName;
+          if (n === 'a' || n === 'area') return e.hasAttribute('href') ? 'link' : '';
+          if (n === 'input') return e.type === 'hidden' ? '' : INPUT[e.type] || 'textField';
+          if (n === 'select') return e.multiple || e.size > 1 ? 'listBox' : 'comboBoxSelect';
+          if (n === 'button') return e.hasAttribute('aria-pressed') ? 'toggleButton' : e.ariaHasPopup && e.ariaHasPopup !== 'false' ? 'popUpButton' : 'button';
+          if (n === 'img') return e.getAttribute('alt') === '' ? '' : 'image';
+          if (n === 'section' || n === 'form') return label(e) ? (n === 'form' ? 'form' : 'region') : '';
+          if ((n === 'header' || n === 'footer') && !e.parentElement?.closest('article,aside,main,nav,section')) return n === 'header' ? 'banner' : 'contentInfo';
+          if (e.isContentEditable && !e.parentElement?.isContentEditable) return 'textField';
+          return HTML[n] || '';
+        }
+        // What names an element whatever is in it.
+        function label(e) {
+          const by = e.getAttribute('aria-labelledby');
+          if (by) {
+            const t = by.split(/\\s+/).map(i => e.getRootNode().getElementById?.(i)).filter(Boolean).map(l => l.getAttribute('aria-label') || l.textContent).join(' ');
+            if (t.trim()) return squeeze(t).trim();
+          }
+          return squeeze(e.getAttribute('aria-label') || '').trim();
+        }
+        function named(e, r) {
+          const own = label(e), n = e.localName;
+          if (own) return own;
+          let t = '';
+          if (n === 'input' && /^(button|submit|reset)$/.test(e.type)) t = e.value || {submit: 'Submit', reset: 'Reset'}[e.type] || '';
+          else if (n === 'img' || n === 'area' || n === 'input' && e.type === 'image') t = e.alt || '';
+          else if (n === 'fieldset') t = e.querySelector('legend')?.textContent || '';
+          else if (n === 'table') t = e.caption?.textContent || '';
+          else if (n === 'svg') t = e.querySelector('title')?.textContent || '';
+          if (!t && n !== 'form' && e.labels?.length) t = [...e.labels].map(l => l.textContent).join(' ');
+          return squeeze(t).trim();
+        }
+
+        const cut = (b, c) => { const at = (v, lo, hi) => Math.min(Math.max(v, lo), hi); return [at(b[0], c[0], c[2]), at(b[1], c[1], c[3]), at(b[2], c[0], c[2]), at(b[3], c[1], c[3])]; };
+        const both = (a, c) => { const r = [Math.max(a[0], c[0]), Math.max(a[1], c[1]), Math.min(a[2], c[2]), Math.min(a[3], c[3])]; return [r[0], r[1], Math.max(r[0], r[2]), Math.max(r[1], r[3])]; };
+        const place = (r, o) => [r.left + o.x, r.top + o.y, r.right + o.x, r.bottom + o.y];
+        const words = kids => kids.map((k, i) => (i && (k.first || kids[i - 1].last) ? ' ' : '') + (k.t || k.d || words(k.c || []))).join('');
+
+        function text(n, o) {
+          const p = n.parentElement || n.getRootNode().host, s = p && getComputedStyle(p);
+          if (!s || s.visibility !== 'visible') return [];
+          let t = /^(pre|break-spaces)/.test(s.whiteSpace) ? n.data : squeeze(n.data);
+          if (!t.trim()) return [];
+          const range = n.ownerDocument.createRange();
+          range.selectNodeContents(n);
+          if (!range.getClientRects().length) return [];
+          if (s.textTransform === 'uppercase') t = t.toUpperCase();
+          else if (s.textTransform === 'lowercase') t = t.toLowerCase();
+          left--;
+          return [{i: id(n), r: 'staticText', k: 'android.widget.TextView', t, b: cut(place(range.getBoundingClientRect(), o), o.clip)}];
+        }
+        function inside(e, o) {
+          const from = e.shadowRoot || e, out = [];
+          if (e.shadowRoot) observe(e.shadowRoot);
+          const list = e.localName === 'slot' && e.assignedNodes().length ? e.assignedNodes() : from.childNodes;
+          for (const n of list) {
+            if (left <= 0) break;
+            if (n.nodeType === 3) out.push(...text(n, o));
+            else if (n.nodeType === 1) out.push(...element(n, o));
+          }
+          return out;
+        }
+        // A form's fields stand in the way of its own properties: with one named "title", form.title is that field.
+        function element(e, o) {
+          try {
+            return told(e, o);
+          } catch (x) {  // one element nobody can make sense of is not the end of the page
+            return inside(e, o);
+          }
+        }
+        function told(e, o) {
+          const n = e.localName;
+          if (/^(script|style|template|noscript|head|title|meta|link|source|track|datalist|optgroup)$/.test(n) || e.getAttribute('aria-hidden') === 'true' || e.inert) return [];
+          const s = getComputedStyle(e);
+          if (s.display === 'none' || s.display !== 'contents' && !e.checkVisibility()) return [];
+          const r = role(e), svg = n === 'svg', own = e.getAttribute('id');
+          if (svg && !r && !named(e)) return [];
+          const b = place(e.getBoundingClientRect(), o), seenHere = s.visibility === 'visible';
+          let inner = o;
+          if (s.position === 'fixed') inner = {...o, clip: o.view};
+          const shown = cut(b, inner.clip);
+          const doc = e.ownerDocument, page = e === doc.scrollingElement || e === doc.documentElement || e === doc.body && doc.body.scrollHeight <= doc.documentElement.scrollHeight;
+          if (!page && (s.overflowX !== 'visible' || s.overflowY !== 'visible')) inner = {...inner, clip: both(b, inner.clip)};
+          left--;
+
+          const kind = r || (svg ? 'image' : 'genericContainer'), field = FIELD.test(kind);
+          let kids = [];
+          if (n === 'iframe') {
+            let d = null;
+            try { d = e.contentDocument; } catch (x) {}
+            if (d?.documentElement && seenHere) {
+              observe(d);
+              const f = {x: b[0] + e.clientLeft, y: b[1] + e.clientTop}, box = both([f.x, f.y, f.x + e.clientWidth, f.y + e.clientHeight], inner.clip);
+              kids = inside(d.documentElement, {...f, clip: box, view: box});
+            }
+          } else if (!CLOSED.test(kind) || kind === 'button' || kind === 'toggleButton') kids = inside(e, inner);
+          if (!seenHere) return kids;
+
+          const off = n !== 'form' && e.disabled === true || e.getAttribute('aria-disabled') === 'true' || !!e.closest('fieldset:disabled') && 'disabled' in e;
+          const control = CONTROL.test(kind);
+          const focusable = !off && ((n === 'form' ? -1 : e.tabIndex) >= 0 || e.hasAttribute('tabindex') || e.isContentEditable && kind === 'textField');
+          const pointed = s.cursor === 'pointer' && (!e.parentElement || getComputedStyle(e.parentElement).cursor !== 'pointer');
+          const clickable = control || e.hasAttribute('onclick') || !page && pointed && n !== 'iframe';
+          const [up, down, back, on] = page ? [0, 0, 0, 0] : [
+            /auto|scroll/.test(s.overflowY) && e.scrollTop > 0, /auto|scroll/.test(s.overflowY) && e.scrollTop + e.clientHeight < e.scrollHeight - 1,
+            /auto|scroll/.test(s.overflowX) && e.scrollLeft > 0, /auto|scroll/.test(s.overflowX) && e.scrollLeft + e.clientWidth < e.scrollWidth - 1];
+          const block = !/^(inline|contents)/.test(s.display);
+          if (!r && !svg && !own && !focusable && !clickable && !up && !down && !back && !on || page && !field) {
+            if (block && kids.length) { kids[0].first = true; kids[kids.length - 1].last = true; }
+            return kids;
+          }
+
+          // ---- its name, value and hint
+          const plain = kids.length > 0 && kids.every(k => k.r === 'staticText');
+          let name = kind === 'genericContainer' || kind === 'paragraph' ? '' : named(e, kind), given = !!name, value = '', hint = '';
+          if (!name && CONTENT.test(kind)) name = words(kids).trim();
+          if (!name && kind !== 'genericContainer') name = squeeze(e.getAttribute('title') || '').trim();
+          if (field) value = e.isContentEditable ? e.innerText : e.type === 'password' ? '\\u2022'.repeat(e.value.length) : e.value ?? '';
+          else if (n === 'select' && kind === 'comboBoxSelect') value = e.selectedOptions[0]?.label || '';
+          else if (kind === 'comboBoxSelect') value = squeeze(e.innerText || e.value || '').trim();
+          else if (n === 'input' && /^(date|inputTime|colorWell|slider)$/.test(kind)) value = e.value;
+          else if (n === 'input' && e.type === 'file') name = [name, [...e.files].map(f => f.name).join(', ')].filter(Boolean).join(', ');
+          const range = /^(slider|spinButton|progressIndicator|meter)$/.test(kind) && [e.min ?? e.getAttribute('aria-valuemin') ?? 0, e.max ?? e.getAttribute('aria-valuemax') ?? (n === 'progress' ? 1 : 100),
+            e.getAttribute('aria-valuenow') ?? (n === 'progress' && e.position < 0 ? '' : e.value ?? '')].map((v, i) => v === '' && i < 2 ? [0, 100][i] : parseFloat(v));
+          if (range && !field && !value) value = e.getAttribute('aria-valuetext') || (isNaN(range[2]) ? '' : String(range[2]));
+          const about = (e.getAttribute('aria-describedby') || '').split(/\\s+/).map(i => i && e.getRootNode().getElementById?.(i)?.textContent || '').join(' ').trim();
+          const placeholder = e.placeholder || e.getAttribute('aria-placeholder') || '';
+          const valued = field || kind === 'comboBoxSelect' || /^(date|inputTime|colorWell)$/.test(kind);
+          hint = [valued ? name : '', placeholder !== name ? placeholder : '', squeeze(about)].filter(Boolean).join(' ');
+          let t = valued ? value : range ? [value, name].filter(Boolean).join(', ') : name;
+
+          // ---- whether what is in it is told apart from it
+          const deep = k => k.some(c => c.f & 3 || /^(table|cell|row)$/.test(c.r) || deep(c.c || []));
+          const whole = CLOSED.test(kind) || kind !== 'link' && kind !== 'tabPanel' && kind !== 'tabList' && kind !== 'iframe' &&
+            (plain && !(focusable && given) || (kind === 'heading' || focusable) && !!t && !(focusable && given) && !deep(kids) || control && !deep(kids));
+          if (whole) {
+            if (!t && !valued) t = words(kids);
+            kids = [];
+          }
+          if (!t && !kids.length && !control && !focusable && !clickable && !own && !/^(image|canvas|video|audio|iframe|progressIndicator|meter|splitter)$/.test(kind)) return [];
+          if (kind === 'image' && !t && e.src) t = decodeURI(e.src.split(/[?#]/)[0].split('/').pop() || '').slice(0, 100);
+
+          const checkable = /^(checkBox|radioButton|switch|toggleButton|menuItemCheckBox|menuItemRadio)$/.test(kind), open = e.getAttribute('aria-expanded') ?? (n === 'summary' && e.parentElement.localName === 'details' ? String(e.parentElement.open) : null);
+          const active = e.getRootNode().activeElement === e && n !== 'iframe' && !e.shadowRoot?.activeElement;
+          let f = 0;
+          const flag = (bit, yes) => { if (yes) f |= bit; };
+          flag(1, clickable); flag(2, focusable); flag(4, active); flag(8, checkable); flag(16, checkable && (e.checked ?? (e.getAttribute('aria-checked') || e.getAttribute('aria-pressed')) === 'true'));
+          flag(32, off || field && (e.readOnly || e.getAttribute('aria-readonly') === 'true')); flag(64, field); flag(128, e.type === 'password'); flag(256, kind === 'heading');
+          flag(512, e.getAttribute('aria-selected') === 'true' || n === 'option' && e.selected); flag(1024, up); flag(2048, down); flag(4096, back); flag(8192, on);
+          flag(16384, n === 'textarea' || e.isContentEditable && field); flag(32768, open === 'true'); flag(65536, open === 'false'); flag(131072, kind === 'popUpButton' || kind === 'comboBoxSelect');
+          flag(262144, e.getAttribute('aria-invalid') === 'true' || field && value !== '' && e.validity && !e.validity.valid);
+          const level = kind === 'heading' && (e.getAttribute('aria-level') || (/^h[1-6]$/.test(n) ? n[1] : '2'));
+          const node = {i: id(e), r: kind, k: PLAIN.test(kind) && plain ? 'android.widget.TextView' : kind === 'dialog' ? 'android.app.Dialog' : /^menuItem/.test(kind) ? 'android.view.MenuItem'
+            : CLASS[kind] ? 'android.widget.' + CLASS[kind] : 'android.view.View', b: shown, f};
+          if (kind === 'link') { if (t) node.d = t; node.u = String(e.href?.baseVal ?? e.href ?? ''); } else if (t || field) node.t = t;
+          if (hint) node.h = hint;
+          if (own) node.n = own;
+          const said = e.getAttribute('aria-roledescription') || (level ? 'heading ' + level : kind === 'link' ? 'link' : '');
+          if (said) node.w = said;
+          if (field) {
+            node.y = n === 'textarea' ? 'text' : e.type || 'text';
+            try { if (e.selectionStart != null) { node.s = e.selectionStart; node.e = e.selectionEnd; } } catch (x) {}
+          }
+          if (range && !isNaN(range[2])) node.v = range;
+          if (kids.length) node.c = kids;
+          if (block) node.first = node.last = true;
+          return [node];
+        }
+
+        window.apksimTree = () => {
+          const d = document.scrollingElement || document.documentElement, v = window.visualViewport;
+          const view = [0, 0, Math.max(v.width, innerWidth), Math.max(v.height, innerHeight)];
+          left = LIMIT;
+          armed = true;
+          observe(document);
+          const o = {x: 0, y: 0, clip: view, view}, modal = [...document.querySelectorAll('dialog:modal')].pop();
+          const c = !document.documentElement ? [] : modal ? element(modal, o) : inside(document.documentElement, o);
+          let f = 2;
+          if (scrollY > 0) f |= 1024;
+          if (d && scrollY + v.height < d.scrollHeight - 1) f |= 2048;
+          if (scrollX > 0) f |= 4096;
+          if (d && scrollX + v.width < d.scrollWidth - 1) f |= 8192;
+          return JSON.stringify({i: id(document), r: 'rootWebArea', k: 'android.webkit.WebView', t: document.title, b: view, f, c}, (k, x) => k === 'first' || k === 'last' ? undefined : typeof x === 'number' && !Number.isInteger(x) ? +x.toFixed(2) : x);
+        };
+
+        window.apksimAct = (i, what, w) => {
+          let e = nodes.get(i)?.deref();
+          if (!e?.isConnected) return '';
+          const page = e.nodeType === 9;
+          if (page) e = document.scrollingElement || document.documentElement;
+          if (e.nodeType === 3) e = e.parentElement || e.getRootNode().host;
+          if (what === 'show') e.scrollIntoView({block: 'nearest', inline: 'nearest', behavior: 'instant'});
+          else if (what === 'scroll') (page ? window : e).scrollBy({left: w[0] * (page ? innerWidth : e.clientWidth) * 0.8, top: w[1] * (page ? visualViewport.height : e.clientHeight) * 0.8, behavior: 'instant'});
+          else if (what === 'focus') e.focus();
+          else if (what === 'blur') e.blur();
+          else if (what === 'select') { e.focus(); e.setSelectionRange?.(w[0], w[1]); }
+          else if (what === 'click') {
+            if (e.tabIndex >= 0) e.focus();
+            if (e.localName === 'select' && !e.multiple && e.size < 2) e.dispatchEvent(new CustomEvent('@KEY@-select', {bubbles: true, composed: true}));
+            else e.click();
+          } else if (what === 'text') {
+            // As typed over all there was: the page hears beforeinput and input, and change as the field is left.
+            e.focus();
+            if (e.isContentEditable) e.ownerDocument.getSelection().selectAllChildren(e);
+            else e.select();
+            if (w) e.ownerDocument.execCommand('insertText', false, w);
+            else e.ownerDocument.execCommand('delete');
+          }
+          return '';
+        };
+      })""".replace("@KEY@", KEY);
+
+  /**
    * In a page from a file, for an app that allows no more: its scripts read no file and no content by fetch() or XMLHttpRequest. WebKit would let them (webview.m, `create`).
    * They hear what they hear of any request that fails: nothing answers that address.
    */
