@@ -176,9 +176,18 @@ class WebViewNetworkTest {
       onMain { web.loadUrl("$WEB/redirect?to=${enc(to)}") }
       waitFor("an end") { heard.any { it.startsWith("finished") } }
       quiet()
-      println("redirect to $to: $heard")
       assertTrue("$heard", heard.none { it == "visited $to" } && heard.any { it.startsWith("error") })
     }
+    // Nor by going back to a page whose server has thought better of it.
+    val once = "$WEB/once?to=${enc(content)}"
+    load(web, once)
+    load(web, "$WEB/ok")
+    heard.clear()
+    onMain { web.goBack() }
+    waitFor("an end") { heard.any { it.startsWith("finished") } }
+    quiet()
+    assertTrue("$heard", heard.contains("error $content -1 net::ERR_UNSAFE_REDIRECT") && heard.none { it == "visited $content" })
+    onMain { web.settings.javaScriptCanOpenWindowsAutomatically = true }  // or neither would come as far as the question whose it is
     val frame = page("<a id=a target=_top href='$content'>a</a><script>onmessage = e => { if (e.data == 'link') document.getElementById('a').click(); else open('file:///android_asset/web/next.html') }; parent.postMessage('there', '*')</script>")
     load(web, "file:///android_asset/web/next.html")
     for (how in listOf("link", "window")) {

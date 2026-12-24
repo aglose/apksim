@@ -96,6 +96,11 @@ class Page(http.server.BaseHTTPRequestHandler):
         time.sleep(int(q.get("ms", 0)) / 1000)
         if path == "/redirect":
             self.answer("", 302, Location=q["to"])
+        elif path == "/once":  # a page the first time, then a redirect
+            if n == 1:
+                self.answer("<title>once</title>once", Cache_Control="no-store")
+            else:
+                self.answer("", 302, Location=q["to"])
         elif path == "/gone":
             self.answer("<title>gone</title>no such page", 404, X_Fixture="yes")
         elif path == "/odd":
