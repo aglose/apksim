@@ -6,7 +6,8 @@ the system without Activity.requestPermissions, where apksim looked for requests
 the app waited for ever. On a running test app (scripts/ci-smoke.sh starts one) this opens apksim://permissions
 (PermissionsActivity) and checks what `permission` says is waiting and what each asker hears: a denied and an allowed
 request, two at once (one after the other, in order), and requests a `recreate`, a `process-death` and a `restart`
-interrupt: the first two reach the new instance, the last are gone; and one a `permission reset` meets is asked again. It ends on the app's start screen, permissions reset.
+interrupt: the first two reach the new instance, the last are gone; and one a `permission reset` meets is asked again.
+A permission allowed once is not asked for again. It ends on the app's start screen, permissions reset.
 
 Usage: permission-request-check.py PORT
 """
@@ -87,6 +88,13 @@ for command, instance in ("recreate", 2), ("process-death", 3):
     say("permission allow")
     heard(f"the new activity hears after {command}", "activity", f"RECORD_AUDIO granted (request 8, instance {instance})")
 
+# Allowed by an answer, not by command as above: the app has it from then on.
+say("recreate")
+heard("a new fragment has heard nothing", "fragment", "nothing yet")
+ask("Ask from fragment")
+heard("a permission allowed when asked for is kept", "fragment", "CAMERA granted (request 7, instance 4)")
+waiting("so nothing is asked", "none")
+
 say("permission reset")
 ask("Ask from both")
 waiting("asked before a reset", "CAMERA")
@@ -95,7 +103,7 @@ waiting("a reset asks the one waiting again", "CAMERA")
 say("permission allow")
 waiting("then the one behind it", "RECORD_AUDIO")
 say("permission deny")
-heard("the activity hears it was denied", "activity", "RECORD_AUDIO denied (request 8, instance 3)")
+heard("the activity hears it was denied", "activity", "RECORD_AUDIO denied (request 8, instance 4)")
 waiting("and no more", "none")
 
 say("permission reset")

@@ -91,6 +91,8 @@ device, where Play services has another uid (the log says so once).
 `PairedTest` is a watch run against a phone instance with `MainActivity` open: the test tells the phone what to call by messages to
 `/do/COMMAND` (`Commands`), and `again` is a second run against the same phone. Test bodies run on the main thread here, so
 they wait with `Waits`, which lets the main looper run. The script runs the unpaired calls and
-`PairedTest` with the fixture built for the 20.0.1 client too (`-PwearableClient=20.0.1`), which found the feature list missing.
+both classes with the fixture built for the 20.0.1 client too (`-PwearableClient=20.0.1`), which found the feature list missing.
+`messageWithPriority` is skipped with that client, which has no `MessageOptions`; any other skipped test fails the script. Its instances
+pick their own control ports.
 By hand too: Google's DataLayer sample (wear-os-samples) as a phone and a watch: its counts,
 the service's replies, the start message and the camera capability all cross.

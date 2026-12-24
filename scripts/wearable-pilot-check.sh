@@ -16,7 +16,7 @@
 #      - a conflicting listener targeting pair-a's live socket refuses to delete/overwrite it and pair-a still works
 #   5. Fresh unpaired launch: count=0 and INBOX empty (no leaked peers or messages).
 #   6. The same clients under --instrument.
-#   7. Data between a phone instance and a watch under --instrument, in two watch runs (PairedTest).
+#   7. Data between a phone instance and a watch under --instrument, in three watch runs (PairedTest), none of its tests skipped.
 #   8. Two connections with one node id: the second is turned away and its lines are dropped.
 # Sections 1, 2 and 6 also cover a client called from Application.onCreate.
 set -euo pipefail
@@ -57,45 +57,61 @@ fi
 echo "OK: WearablePilot lives in work/experimental/gms-wearable.jar, not work/apksim.jar"
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/apksim-wearpilot-check.XXXXXX")"
-PORTS=()
+NAMES=()
 PIDS=()
+# start NAME ARG...: a headless instance, its log in $TMP/NAME.log. It picks its own control port and prints it: a fixed
+# one may be another program's (a Kotlin daemon had one of these once).
+start() {
+  local name="$1"
+  shift
+  : >"$TMP/$name.log"  # no port of an instance before it with this name
+  "$ROOT/apksim" --headless --control 0 "$@" >"$TMP/$name.log" 2>&1 &
+  NAMES+=("$name"); PIDS+=($!)
+}
+port_of() { sed -n 's/^\[apksim\] control port \([0-9]*\)$/\1/p' "$TMP/$1.log" | head -1; }
+# drive NAME COMMAND...
+drive() {
+  local name="$1"
+  shift
+  python3 "$ROOT/scripts/drive.py" "$(port_of "$name")" "$@"
+}
+
+wait_up() {
+  local port
+  for _ in $(seq 1 60); do
+    port="$(port_of "$1")"
+    if [[ -n "$port" ]] && python3 "$ROOT/scripts/ctl.py" "@$port" ping >/dev/null 2>&1; then return 0; fi
+    sleep 0.25
+  done
+  cat "$TMP/$1.log" >&2
+  echo "FAIL: timed out waiting for $1" >&2
+  return 1
+}
+
+# stop NAME: asks it to quit and waits until it has; one that never said its port is killed.
+stop() {
+  local i
+  for i in "${!NAMES[@]}"; do
+    [[ "${NAMES[$i]}" == "$1" ]] || continue
+    if [[ -n "$(port_of "$1")" ]]; then drive "$1" quit >/dev/null 2>&1 || true; else kill "${PIDS[$i]}" 2>/dev/null || true; fi
+    wait "${PIDS[$i]}" 2>/dev/null || true
+    unset "NAMES[$i]" "PIDS[$i]"
+  done
+}
+stop_all() {
+  local name
+  for name in ${NAMES[@]+"${NAMES[@]}"}; do stop "$name"; done
+}
 cleanup() {
-  for p in ${PORTS[@]+"${PORTS[@]}"}; do
-    python3 "$ROOT/scripts/drive.py" "$p" quit >/dev/null 2>&1 || true
-  done
-  for pid in ${PIDS[@]+"${PIDS[@]}"}; do
-    wait "$pid" 2>/dev/null || true
-  done
+  stop_all
   rm -rf "$TMP"
 }
 trap cleanup EXIT
 
-wait_port() {
-  local port="$1"
-  for _ in $(seq 1 60); do
-    if python3 "$ROOT/scripts/ctl.py" "@$port" ping >/dev/null 2>&1; then return 0; fi
-    sleep 0.25
-  done
-  echo "FAIL: timed out waiting for port $port" >&2
-  return 1
-}
-
-stop_all() {
-  for p in ${PORTS[@]+"${PORTS[@]}"}; do
-    python3 "$ROOT/scripts/drive.py" "$p" quit >/dev/null 2>&1 || true
-  done
-  for pid in ${PIDS[@]+"${PIDS[@]}"}; do
-    wait "$pid" 2>/dev/null || true
-  done
-  PORTS=()
-  PIDS=()
-}
-
 echo "=== 1. Disabled (default) + zero classload check ==="
-"$ROOT/apksim" --headless --control 17690 --jvm "-Xlog:class+load" "$APK" >"$TMP/disabled.log" 2>&1 &
-PORTS=(17690); PIDS=($!)
-wait_port 17690
-OUT="$(python3 "$ROOT/scripts/drive.py" 17690 'wait 800' 'nodes')"
+start disabled --jvm "-Xlog:class+load" "$APK"
+wait_up disabled
+OUT="$(drive disabled 'wait 800' 'nodes')"
 echo "$OUT"
 grep -q 'NODES#1 ERR ApiException(17)' <<<"$OUT"
 grep -q 'START ERR ApiException(17)' <<<"$OUT"
@@ -109,14 +125,13 @@ echo "OK: disabled fails as expected and loads 0 WearablePilot classes"
 
 echo "=== 2. Enabled, unpaired: empty nodes + TARGET_NODE_NOT_CONNECTED, with both clients ==="
 for apk in "$APK" "$NEWER_APK"; do
-  "$ROOT/apksim" --headless --control 17691 --experimental-gms-wearable "$apk" >"$TMP/unpaired.log" 2>&1 &
-  PORTS=(17691); PIDS=($!)
-  wait_port 17691
-  OUT="$(python3 "$ROOT/scripts/drive.py" 17691 'wait 800' 'nodes')"
+  start unpaired --experimental-gms-wearable "$apk"
+  wait_up unpaired
+  OUT="$(drive unpaired 'wait 800' 'nodes')"
   echo "$OUT"
   grep -q 'NODES#1 OK count=0 \[\] avail=0' <<<"$OUT"
   grep -q 'START OK local=local-1' <<<"$OUT"
-  OUT="$(python3 "$ROOT/scripts/drive.py" 17691 'tap-text SEND' 'wait 500' 'nodes')"
+  OUT="$(drive unpaired 'tap-text SEND' 'wait 500' 'nodes')"
   echo "$OUT"
   grep -q 'SEND#1 ERR ApiException(4000)' <<<"$OUT"
   stop_all
@@ -124,93 +139,85 @@ done
 
 echo "=== 3. Targeted routing: phone-1 -> watch-1 must NOT reach watch-2 ==="
 SOCK="$TMP/wear-routing.sock"
-"$ROOT/apksim" --headless --control 17692 --experimental-gms-wearable \
+start phone --experimental-gms-wearable \
   --jvm "-Dapksim.experimental.wearablePeer=listen:$SOCK" \
-  --jvm "-Dapksim.experimental.wearableNodeId=phone-1" "$APK" >"$TMP/phone.log" 2>&1 &
-P1=$!
-PORTS=(17692); PIDS=($P1)
-wait_port 17692
+  --jvm "-Dapksim.experimental.wearableNodeId=phone-1" "$APK"
+wait_up phone
 
 # Connect watch-1 first so it is the first peer in phone-1's connectedPeers list
-"$ROOT/apksim" --headless --control 17693 --experimental-gms-wearable \
+start watch1 --experimental-gms-wearable \
   --jvm "-Dapksim.experimental.wearablePeer=connect:$SOCK" \
-  --jvm "-Dapksim.experimental.wearableNodeId=watch-1" "$APK" >"$TMP/watch1.log" 2>&1 &
-P2=$!
-PORTS+=(17693); PIDS+=($P2)
-wait_port 17693
+  --jvm "-Dapksim.experimental.wearableNodeId=watch-1" "$APK"
+wait_up watch1
 # Wait until phone-1 sees watch-1 before connecting watch-2
-python3 "$ROOT/scripts/drive.py" 17692 'wait 500' 'tap-text NODES' 'wait 300' 'nodes' >/dev/null
+drive phone 'wait 500' 'tap-text NODES' 'wait 300' 'nodes' >/dev/null
 
-"$ROOT/apksim" --headless --control 17694 --experimental-gms-wearable \
+start watch2 --experimental-gms-wearable \
   --jvm "-Dapksim.experimental.wearablePeer=connect:$SOCK" \
-  --jvm "-Dapksim.experimental.wearableNodeId=watch-2" "$APK" >"$TMP/watch2.log" 2>&1 &
-P3=$!
-PORTS+=(17694); PIDS+=($P3)
-wait_port 17694
+  --jvm "-Dapksim.experimental.wearableNodeId=watch-2" "$APK"
+wait_up watch2
 
-OUT_PHONE="$(python3 "$ROOT/scripts/drive.py" 17692 'wait 600' 'tap-text NODES' 'wait 400' 'nodes')"
+OUT_PHONE="$(drive phone 'wait 600' 'tap-text NODES' 'wait 400' 'nodes')"
 echo "PHONE: $OUT_PHONE"
 grep -q 'OK count=2 \[watch-1,watch-2\] avail=0' <<<"$OUT_PHONE"
 
-OUT_WATCH1="$(python3 "$ROOT/scripts/drive.py" 17693 'tap-text NODES' 'wait 400' 'nodes')"
+OUT_WATCH1="$(drive watch1 'tap-text NODES' 'wait 400' 'nodes')"
 echo "WATCH1: $OUT_WATCH1"
 grep -q 'phone-1' <<<"$OUT_WATCH1"
 
 # Phone -> watch-1 with space-containing path (/sync today): watch-1 receives exact path+payload, watch-2 stays empty
-OUT_SYNC_P="$(python3 "$ROOT/scripts/drive.py" 17692 'tap-text SYNC' 'wait 500' 'nodes')"
+OUT_SYNC_P="$(drive phone 'tap-text SYNC' 'wait 500' 'nodes')"
 echo "PHONE SYNC: $OUT_SYNC_P"
 grep -q 'SEND#1 OK req=1 to=watch-1' <<<"$OUT_SYNC_P"
 
-OUT_RECV_W1_SYNC="$(python3 "$ROOT/scripts/drive.py" 17693 'wait 300' 'nodes')"
+OUT_RECV_W1_SYNC="$(drive watch1 'wait 300' 'nodes')"
 echo "WATCH1 RECV SYNC: $OUT_RECV_W1_SYNC"
 grep -q 'INBOX /sync today=payload with spaces from=phone-1' <<<"$OUT_RECV_W1_SYNC"
 
-OUT_RECV_W2_SYNC="$(python3 "$ROOT/scripts/drive.py" 17694 'wait 300' 'nodes')"
+OUT_RECV_W2_SYNC="$(drive watch2 'wait 300' 'nodes')"
 grep -q 'INBOX empty' <<<"$OUT_RECV_W2_SYNC"
 
 # Follow-up message over the SAME connection (/ping=hello-wear): proves connection stayed open
-OUT_SEND_P="$(python3 "$ROOT/scripts/drive.py" 17692 'tap-text SEND' 'wait 500' 'nodes')"
+OUT_SEND_P="$(drive phone 'tap-text SEND' 'wait 500' 'nodes')"
 echo "PHONE SEND: $OUT_SEND_P"
 grep -q 'SEND#2 OK req=2 to=watch-1' <<<"$OUT_SEND_P"
 
-OUT_RECV_W1="$(python3 "$ROOT/scripts/drive.py" 17693 'wait 300' 'nodes')"
+OUT_RECV_W1="$(drive watch1 'wait 300' 'nodes')"
 echo "WATCH1 RECV: $OUT_RECV_W1"
 grep -q 'INBOX /ping=hello-wear from=phone-1' <<<"$OUT_RECV_W1"
 
-OUT_RECV_W2="$(python3 "$ROOT/scripts/drive.py" 17694 'wait 300' 'nodes')"
+OUT_RECV_W2="$(drive watch2 'wait 300' 'nodes')"
 echo "WATCH2 RECV: $OUT_RECV_W2"
 grep -q 'INBOX empty' <<<"$OUT_RECV_W2"
 
 # Watch-1 -> phone-1: phone-1 receives, watch-2 STILL stays empty
-OUT_SEND_W1="$(python3 "$ROOT/scripts/drive.py" 17693 'tap-text SEND' 'wait 500' 'nodes')"
+OUT_SEND_W1="$(drive watch1 'tap-text SEND' 'wait 500' 'nodes')"
 echo "WATCH1 SEND: $OUT_SEND_W1"
 grep -Eq 'SEND#1 OK req=[0-9]+ to=phone-1' <<<"$OUT_SEND_W1"
 
-OUT_RECV_P="$(python3 "$ROOT/scripts/drive.py" 17692 'wait 300' 'nodes')"
+OUT_RECV_P="$(drive phone 'wait 300' 'nodes')"
 echo "PHONE RECV: $OUT_RECV_P"
 grep -q 'INBOX /ping=hello-wear from=watch-1' <<<"$OUT_RECV_P"
 
-OUT_RECV_W2_AGAIN="$(python3 "$ROOT/scripts/drive.py" 17694 'wait 300' 'nodes')"
+OUT_RECV_W2_AGAIN="$(drive watch2 'wait 300' 'nodes')"
 grep -q 'INBOX empty' <<<"$OUT_RECV_W2_AGAIN"
 echo "OK: second peer (watch-2) never received messages intended for watch-1 or phone-1"
 
 # Broker quit: socket file must be unlinked via Standby.onHalt, watch-1 must clear stale peers,
 # and a new listener must be able to rebind the same socket path cleanly.
-python3 "$ROOT/scripts/drive.py" 17692 quit >/dev/null 2>&1 || true
-wait "$P1" 2>/dev/null || true
+stop phone
 [[ ! -e "$SOCK" ]] || { echo "FAIL: Unix socket $SOCK still exists after broker quit" >&2; exit 1; }
-OUT_WATCH1_AFTER="$(python3 "$ROOT/scripts/drive.py" 17693 'wait 400' 'tap-text NODES' 'wait 400' 'nodes')"
+OUT_WATCH1_AFTER="$(drive watch1 'wait 400' 'tap-text NODES' 'wait 400' 'nodes')"
 echo "WATCH1 AFTER BROKER QUIT: $OUT_WATCH1_AFTER"
 grep -q 'OK count=0 \[\] avail=0' <<<"$OUT_WATCH1_AFTER"
 echo "OK: broker quit unlinked socket and watch-1 cleared stale peers"
 stop_all
 
 # Rebind the exact same socket path after normal quit
-"$ROOT/apksim" --headless --control 17692 --experimental-gms-wearable \
+start rebind --experimental-gms-wearable \
   --jvm "-Dapksim.experimental.wearablePeer=listen:$SOCK" \
-  --jvm "-Dapksim.experimental.wearableNodeId=phone-rebind" "$APK" >"$TMP/rebind.log" 2>&1 &
-PORTS=(17692); PIDS=($!)
-wait_port 17692
+  --jvm "-Dapksim.experimental.wearableNodeId=phone-rebind" "$APK"
+wait_up rebind
 if grep -q 'socket already exists:' "$TMP/rebind.log"; then
   echo "FAIL: second listener could not rebind $SOCK after clean quit" >&2
   exit 1
@@ -223,70 +230,61 @@ echo "OK: second listener cleanly rebound and unlinked $SOCK"
 echo "=== 4. Parallel CI: two simultaneous pairs + existing-socket protection ==="
 SOCK_A="$TMP/pair-a.sock"
 SOCK_B="$TMP/pair-b.sock"
-"$ROOT/apksim" --headless --control 17695 --experimental-gms-wearable \
+start phone-a --experimental-gms-wearable \
   --jvm "-Dapksim.experimental.wearablePeer=listen:$SOCK_A" \
-  --jvm "-Dapksim.experimental.wearableNodeId=phone-a" "$APK" >"$TMP/phone-a.log" 2>&1 &
-PA1=$!
-"$ROOT/apksim" --headless --control 17696 --experimental-gms-wearable \
+  --jvm "-Dapksim.experimental.wearableNodeId=phone-a" "$APK"
+start watch-a --experimental-gms-wearable \
   --jvm "-Dapksim.experimental.wearablePeer=connect:$SOCK_A" \
-  --jvm "-Dapksim.experimental.wearableNodeId=watch-a" "$APK" >"$TMP/watch-a.log" 2>&1 &
-PA2=$!
-"$ROOT/apksim" --headless --control 17697 --experimental-gms-wearable \
+  --jvm "-Dapksim.experimental.wearableNodeId=watch-a" "$APK"
+start phone-b --experimental-gms-wearable \
   --jvm "-Dapksim.experimental.wearablePeer=listen:$SOCK_B" \
-  --jvm "-Dapksim.experimental.wearableNodeId=phone-b" "$APK" >"$TMP/phone-b.log" 2>&1 &
-PB1=$!
-"$ROOT/apksim" --headless --control 17698 --experimental-gms-wearable \
+  --jvm "-Dapksim.experimental.wearableNodeId=phone-b" "$APK"
+start watch-b --experimental-gms-wearable \
   --jvm "-Dapksim.experimental.wearablePeer=connect:$SOCK_B" \
-  --jvm "-Dapksim.experimental.wearableNodeId=watch-b" "$APK" >"$TMP/watch-b.log" 2>&1 &
-PB2=$!
-PORTS=(17695 17696 17697 17698); PIDS=($PA1 $PA2 $PB1 $PB2)
-wait_port 17695
-wait_port 17696
-wait_port 17697
-wait_port 17698
+  --jvm "-Dapksim.experimental.wearableNodeId=watch-b" "$APK"
+wait_up phone-a
+wait_up watch-a
+wait_up phone-b
+wait_up watch-b
 
 # Conflicting listener on already-existing SOCK_A must refuse to overwrite it and leave pair-a intact
-"$ROOT/apksim" --headless --control 17699 --experimental-gms-wearable \
+start conflict --experimental-gms-wearable \
   --jvm "-Dapksim.experimental.wearablePeer=listen:$SOCK_A" \
-  --jvm "-Dapksim.experimental.wearableNodeId=conflict-1" "$APK" >"$TMP/conflict.log" 2>&1 &
-PC=$!
-PORTS+=(17699); PIDS+=($PC)
-wait_port 17699
+  --jvm "-Dapksim.experimental.wearableNodeId=conflict-1" "$APK"
+wait_up conflict
 grep -q 'socket already exists:' "$TMP/conflict.log"
 # Stop conflicting instance: its shutdown must NOT delete SOCK_A
-python3 "$ROOT/scripts/drive.py" 17699 quit >/dev/null 2>&1 || true
-wait "$PC" 2>/dev/null || true
+stop conflict
 [[ -S "$SOCK_A" ]] || { echo "FAIL: conflicting listener deleted existing socket $SOCK_A" >&2; exit 1; }
 echo "OK: conflicting listener refused to overwrite or delete existing socket"
 
-OUT_PA="$(python3 "$ROOT/scripts/drive.py" 17695 'wait 600' 'tap-text NODES' 'wait 400' 'nodes')"
-OUT_PB="$(python3 "$ROOT/scripts/drive.py" 17697 'wait 200' 'tap-text NODES' 'wait 400' 'nodes')"
+OUT_PA="$(drive phone-a 'wait 600' 'tap-text NODES' 'wait 400' 'nodes')"
+OUT_PB="$(drive phone-b 'wait 200' 'tap-text NODES' 'wait 400' 'nodes')"
 echo "PAIR-A PHONE: $OUT_PA"
 echo "PAIR-B PHONE: $OUT_PB"
 grep -q 'OK count=1 \[watch-a\] avail=0' <<<"$OUT_PA"
 grep -q 'OK count=1 \[watch-b\] avail=0' <<<"$OUT_PB"
 
 # Send on pair-a ONLY: watch-a receives, watch-b stays empty
-python3 "$ROOT/scripts/drive.py" 17695 'tap-text SEND' 'wait 500' >/dev/null
-OUT_WA="$(python3 "$ROOT/scripts/drive.py" 17696 'wait 300' 'nodes')"
-OUT_WB="$(python3 "$ROOT/scripts/drive.py" 17698 'wait 300' 'nodes')"
+drive phone-a 'tap-text SEND' 'wait 500' >/dev/null
+OUT_WA="$(drive watch-a 'wait 300' 'nodes')"
+OUT_WB="$(drive watch-b 'wait 300' 'nodes')"
 grep -q 'INBOX /ping=hello-wear from=phone-a' <<<"$OUT_WA"
 grep -q 'INBOX empty' <<<"$OUT_WB"
 
 # Now send on pair-b: watch-b receives from phone-b, phone-a stays empty
-python3 "$ROOT/scripts/drive.py" 17697 'tap-text SEND' 'wait 500' >/dev/null
-OUT_WB2="$(python3 "$ROOT/scripts/drive.py" 17698 'wait 300' 'nodes')"
-OUT_PA2="$(python3 "$ROOT/scripts/drive.py" 17695 'wait 300' 'nodes')"
+drive phone-b 'tap-text SEND' 'wait 500' >/dev/null
+OUT_WB2="$(drive watch-b 'wait 300' 'nodes')"
+OUT_PA2="$(drive phone-a 'wait 300' 'nodes')"
 grep -q 'INBOX /ping=hello-wear from=phone-b' <<<"$OUT_WB2"
 grep -q 'INBOX empty' <<<"$OUT_PA2"
 echo "OK: two simultaneous pairs stayed completely isolated"
 stop_all
 
 echo "=== 5. Fresh launch: no leaked peers or messages ==="
-"$ROOT/apksim" --headless --control 17694 --experimental-gms-wearable "$APK" >"$TMP/fresh.log" 2>&1 &
-PORTS=(17694); PIDS=($!)
-wait_port 17694
-OUT="$(python3 "$ROOT/scripts/drive.py" 17694 'wait 800' 'nodes')"
+start fresh --experimental-gms-wearable "$APK"
+wait_up fresh
+OUT="$(drive fresh 'wait 800' 'nodes')"
 echo "$OUT"
 grep -q 'NODES#1 OK count=0 \[\] avail=0' <<<"$OUT"
 grep -q 'INBOX empty' <<<"$OUT"
@@ -297,13 +295,15 @@ echo "=== 6. Instrumentation (--instrument --experimental-gms-wearable), with bo
 # that needs a class the newer client no longer has.
 TESTS="$ROOT/testapks/wearable-fixture/src/androidTest/java/dev/apksim/wearablefixture"
 COUNT="$(cat "$TESTS/EndsAtOnceTest.java" "$TESTS/WearableInstrumentTest.java" | grep -c '^ *@Test')"
+# skipped LOG: "OK (N tests)" counts the skipped ones too.
+skipped() { grep -cE '^INSTRUMENTATION_STATUS_CODE: -[34]' "$1" || true; }
 # instrumented CLIENT APK TEST_APK SKIPPED
 instrumented() {
   "$ROOT/apksim" --instrument "$3" \
     -e class dev.apksim.wearablefixture.EndsAtOnceTest,dev.apksim.wearablefixture.WearableInstrumentTest \
     --experimental-gms-wearable "$2" >"$TMP/instrument.log" 2>&1 || true
   local skipped
-  skipped="$(grep -cE '^INSTRUMENTATION_STATUS_CODE: -[34]' "$TMP/instrument.log" || true)"
+  skipped="$(skipped "$TMP/instrument.log")"
   grep -qE "^OK \($COUNT tests\)" "$TMP/instrument.log" && [[ "$skipped" == "$4" ]] \
     || { cat "$TMP/instrument.log"; echo "FAIL: $1: expected $COUNT tests, $4 skipped; $skipped were" >&2; exit 1; }
   echo "OK: $1: $COUNT tests, $skipped skipped"
@@ -315,17 +315,17 @@ echo "=== 7. A phone and a watch exchange data, with both clients ==="
 # paired CLIENT APK TEST_APK: starts the phone, and leaves it running.
 paired() {
   SOCK_P="$TMP/paired-$1.sock"
-  "$ROOT/apksim" --headless --control 17692 --experimental-gms-wearable \
-    --jvm "-Dapksim.experimental.wearablePeer=listen:$SOCK_P" "$2" >"$TMP/paired-phone.log" 2>&1 &
-  PORTS=(17692); PIDS=($!)
-  wait_port 17692
+  start paired-phone --experimental-gms-wearable \
+    --jvm "-Dapksim.experimental.wearablePeer=listen:$SOCK_P" "$2"
+  wait_up paired-phone
   local run tests
   # Tests of one run share the service and its connection to the phone.
   for run in servicesAreWoken "channelsToThePeer dataItemsGoBothWays capabilitiesOfThePeer" again; do
     tests="$(printf ',dev.apksim.wearablefixture.PairedTest#%s' $run)"
     "$ROOT/apksim" --instrument "$3" -e class "${tests#,}" -e peer phone-1 \
       --experimental-gms-wearable --jvm "-Dapksim.experimental.wearablePeer=connect:$SOCK_P" "$2" >"$TMP/paired.log" 2>&1 || true
-    grep -qE "^OK \($(wc -w <<<"$run" | tr -d ' ') tests?\)" "$TMP/paired.log" || { cat "$TMP/paired.log" "$TMP/paired-phone.log"; exit 1; }
+    grep -qE "^OK \($(wc -w <<<"$run" | tr -d ' ') tests?\)" "$TMP/paired.log" && [[ "$(skipped "$TMP/paired.log")" == 0 ]] \
+      || { cat "$TMP/paired.log" "$TMP/paired-phone.log"; echo "FAIL: $1: $run" >&2; exit 1; }
     echo "OK: $1: $run"
   done
 }
