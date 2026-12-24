@@ -63,8 +63,9 @@ location update or Health Connect record behaves differently from Android, bring
 a runtime fix. Share optional device data through existing formats and build external tools against the
 control channel. A useful contribution can also be a public test APK source or a journey with no runtime edits.
 
-For a specific vendor SDK, propose a separately maintained, explicitly selected simulation. **There is no
-public plugin loader yet.** Before porting a library, bring one unmodified client, one method, a success
+For a specific vendor SDK, propose a separately maintained, explicitly selected simulation. The
+[experimental service plugin API](examples/service-plugin/) lets a local JAR register packages and
+bound services with `--plugin FILE.jar`. Before porting a library, bring one unmodified client, one method, a success
 case, an error case and a trace of where the call goes. Identify which shared capability is missing.
 If a second integration needs it too, we can design that narrow interface together.
 

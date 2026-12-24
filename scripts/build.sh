@@ -21,6 +21,9 @@ cp -R "$ROOT/runtime/src/main/resources/." "$ROOT/work/classes/"
 # Write beside it and rename, so instances already running keep reading the jar they started with.
 "$JDK/bin/jar" cf0 "$ROOT/work/apksim.jar.new" -C "$ROOT/work/classes" .
 mv -f "$ROOT/work/apksim.jar.new" "$ROOT/work/apksim.jar"
+# The standalone compile-time API contains no runtime implementation or Android classes.
+"$JDK/bin/jar" cf "$ROOT/work/plugin-api.jar.new" -C "$ROOT/work/classes" dev/apksim/plugin
+mv -f "$ROOT/work/plugin-api.jar.new" "$ROOT/work/plugin-api.jar"
 # Optional experimental pilot jars, kept outside work/apksim.jar and added to -cp only when opted in.
 if [[ -d "$ROOT/experimental" ]]; then
   mkdir -p "$ROOT/work/experimental"

@@ -49,6 +49,7 @@ option	value	cli	serve	beam	mcp	note
 --launcher	flag	yes	no: a session is one app, with no system beside it	no: a session is one app, with no system beside it	no: a session is one app, with no system beside it	a watch's face and list of apps behind the app (docs/internals/wear-home.md)
 --locale	value	yes	yes	yes	yes	as a session option on serve and beam
 --location	value	yes	no: a device profile field; an app on serve or beam sets it with the `location` command	no: a device profile field; an app on serve or beam sets it with the `location` command	no: a device profile field; mcp has the `location` command	
+--plugin	value	yes	no: trusted local code	no: trusted local code	no: trusted local code	local service JAR
 --experimental-gms-location	flag	yes	no: opt-in local pilot (#1011)	no: opt-in local pilot (#1011)	no: opt-in local pilot (#1011)	
 --max-fps	value	yes	yes	yes	yes	
 --mic	value	yes	no: reads a host file	no: reads a host file	no: reads a host file	

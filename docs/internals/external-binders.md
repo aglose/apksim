@@ -55,3 +55,19 @@ in both live launches and `--instrument` runs.
   verifies out-of-JAR packaging, disabled zero-classload baseline, fine/coarse-only/date-line/
   revoked/cleared/fresh-launch cases, location updates, `getCurrentLocation()` with and without a fix (and, by a class
   histogram, that none is kept), `setDurationMillis`, and an `--instrument` journey (`FusedLocationInstrumentTest`).
+
+## Local service plugins
+
+The [two client traces](external-service-trace-note.md) share package discovery and lazy service binding.
+`ServicePlugins` exposes those through `dev.apksim.plugin.PluginContext`. The two existing pilot flags
+still use their own implementations. Plugins use ordinary `ExternalBinders.register`, with no reconnection
+of unfinished binds across tests. A client keeping its service in a static across tests needs separate work.
+
+`Main` checks the selected JARs' descriptors before app code. `TestActivities` installs them at the same
+point as the pilots, skipping the runner probe. Each JAR gets its own loader with the platform loader as
+parent. Android and API types come from the runtime. `SimRunner.resetState` clears bindings, then closes
+plugins and their loaders in reverse order. `Standby.onHalt` covers the process exit paths that skip JVM
+shutdown hooks. Trusted plugins must stop their own work and avoid putting state in shared classes.
+
+`scripts/build.sh` writes the three API interfaces to `work/plugin-api.jar` for plugin authors. See the
+[example](../../examples/service-plugin/) for the format, build and `scripts/service-plugin-check.sh`.

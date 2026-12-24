@@ -1,0 +1,150 @@
+package dev.apksim;
+
+import android.app.Application;
+import android.content.ComponentName;
+import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.ResolveInfo;
+import dev.apksim.plugin.ApksimPlugin;
+import dev.apksim.plugin.BoundServiceHandler;
+import dev.apksim.plugin.PluginContext;
+import java.io.IOException;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Properties;
+import java.util.Set;
+import java.util.function.Predicate;
+import java.util.jar.JarFile;
+
+/** Explicit local service JARs. No class path changes, scanning or plugin code on an ordinary launch. */
+final class ServicePlugins {
+  private static final String DESCRIPTOR = "META-INF/apksim-plugin.properties";
+  private record Spec(String id, String entry, URL jar) {}
+  private static final List<Spec> specs = new ArrayList<>();
+  private static final List<AutoCloseable> active = new ArrayList<>();
+
+  private ServicePlugins() {}
+
+  /** Check the entire selection before installing any service or starting app code. */
+  static void configure() throws IOException {
+    if (BeamSandbox.ON) throw new IllegalArgumentException("--plugin is for local launches only");
+    Set<String> ids = new HashSet<>();
+    for (int i = 0; ; i++) {
+      String file = System.getProperty("apksim.plugin." + i);
+      if (file == null) break;
+      Path path = Path.of(file);
+      try (JarFile jar = new JarFile(path.toFile())) {
+        var descriptor = jar.getJarEntry(DESCRIPTOR);
+        if (descriptor == null) throw new IOException("missing " + DESCRIPTOR);
+        var manifest = jar.getManifest();
+        if (manifest != null && manifest.getMainAttributes().getValue("Class-Path") != null) {
+          throw new IOException("bundle dependencies in the JAR, manifest Class-Path is unsupported");
+        }
+        Properties p = new Properties();
+        try (var in = jar.getInputStream(descriptor)) {
+          p.load(in);
+        }
+        String id = p.getProperty("id", "");
+        String entry = p.getProperty("class", "");
+        if (!"1".equals(p.getProperty("api"))) throw new IOException("expected api=1");
+        if (!id.matches("[a-z][a-z0-9.-]*")) throw new IOException("invalid plugin id: " + id);
+        if (!ids.add(id)) throw new IOException("duplicate plugin id: " + id);
+        if (entry.isEmpty() || jar.getJarEntry(entry.replace('.', '/') + ".class") == null) {
+          throw new IOException("missing plugin class: " + entry);
+        }
+        specs.add(new Spec(id, entry, path.toUri().toURL()));
+      } catch (IOException | IllegalArgumentException e) {
+        throw new IOException("--plugin " + file + ": " + e.getMessage(), e);
+      }
+    }
+    Standby.onHalt(ServicePlugins::closeAll);
+  }
+
+  // Share Android and the API by identity. Resolve private dependencies inside this JAR, never from
+  // the app's DEX or a sibling. This is dependency isolation, not a security boundary.
+  private static final class Loader extends URLClassLoader {
+    Loader(URL jar) {
+      super(new URL[] {jar}, ClassLoader.getPlatformClassLoader());
+    }
+
+    @Override protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+      if (name.startsWith("android.") || name.startsWith("dev.apksim.plugin.")) {
+        return ApksimPlugin.class.getClassLoader().loadClass(name);
+      }
+      return super.loadClass(name, resolve);
+    }
+  }
+
+  static synchronized void install(Application app) {
+    if (!active.isEmpty()) throw new IllegalStateException("service plugins already installed");
+    Set<ComponentName> components = new HashSet<>();
+    for (Spec spec : specs) {
+      try {
+        Loader loader = new Loader(spec.jar);
+        active.add(loader);
+        Class<?> type = loader.loadClass(spec.entry);
+        if (type.getClassLoader() != loader) throw new IllegalArgumentException("reserved plugin class");
+        ApksimPlugin plugin = type.asSubclass(ApksimPlugin.class).getConstructor().newInstance();
+        active.add(plugin);
+        Context context = new Context(app, components);
+        try {
+          plugin.onInstall(context);
+        } finally {
+          context.installing = false;
+        }
+      } catch (Throwable e) {
+        closeAll();
+        throw new IllegalStateException("cannot install service plugin " + spec.id, e);
+      }
+    }
+  }
+
+  static synchronized void closeAll() {
+    while (!active.isEmpty()) {
+      try {
+        active.removeLast().close();
+      } catch (Throwable e) {
+        System.err.println("[apksim] service plugin cleanup failed: " + e);
+      }
+    }
+  }
+
+  private static final class Context implements PluginContext {
+    private final Application app;
+    private final Set<ComponentName> components;
+    private final Thread owner = Thread.currentThread();
+    private boolean installing = true;
+
+    Context(Application app, Set<ComponentName> components) {
+      this.app = app;
+      this.components = components;
+    }
+
+    @Override public Application application() { return app; }
+
+    private void checkInstall() {
+      if (Thread.currentThread() != owner || !installing) {
+        throw new IllegalStateException("register services only during onInstall");
+      }
+    }
+
+    @Override public void addPackage(PackageInfo info, List<ResolveInfo> services) {
+      checkInstall();
+      Objects.requireNonNull(info.packageName);
+      ExternalBinders.registerPackage(app, info, List.of(), services);
+    }
+
+    @Override public void addBoundService(ComponentName component, Predicate<Intent> matcher, BoundServiceHandler handler) {
+      checkInstall();
+      if (!components.add(Objects.requireNonNull(component))) {
+        throw new IllegalArgumentException("duplicate plugin service " + component);
+      }
+      ExternalBinders.register(component, matcher, handler::onBind);
+    }
+  }
+}

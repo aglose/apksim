@@ -116,7 +116,7 @@ current assignee and how to verify the result. There are no promised release dat
 | [Simulated eSIM](#simulated-esim) | Switch between two test profiles and check how the app handles a failed activation. |
 | AI and automation — agents that can explore several paths from one saved state | Drive a sample flow through [MCP](mcp.md), using [UI details](ui-inspection.md) after the screen changes. |
 | Distribution and collaboration — instant previews and shared debugging sessions | Try the [same recorded task on two builds](bug-to-pr.md). [Show the first visible difference (#1025)](https://github.com/aglose/apksim/issues/1025) a reviewer can use to verify a fix. |
-| Platform and ecosystem — a stable API for reusable integrations | [Trace two independent clients (#1026)](https://github.com/aglose/apksim/issues/1026) that need the same missing capability. Use both traces to [scope an integration](../CONTRIBUTING.md#where-should-an-integration-live) before proposing a plugin API. |
+| Platform and ecosystem — a stable API for reusable integrations | Try the [experimental service plugin](https://github.com/aglose/apksim/tree/main/examples/service-plugin) with an independent client. Report missing capabilities and the cost with the plugin off and on in [#1051](https://github.com/aglose/apksim/issues/1051). |
 
 ### Simulated eSIM
 

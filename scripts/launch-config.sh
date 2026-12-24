@@ -21,7 +21,7 @@ parse() {
   LINES=()
   while [[ $# -gt 0 ]]; do
     [[ "$1" == --* ]] || die "expected an --option, got '$1'"
-    case "$1" in --config|--no-defaults) die "$1 cannot be saved" ;; esac
+    case "$1" in --config|--no-defaults|--plugin) die "$1 cannot be saved" ;; esac
     [[ "$1" == --engine && ( -z "$NAME" || "$NAME" == defaults ) ]] && die "--engine goes under a name, not in the defaults (apksim config set NAME --engine droidsim)"
     if [[ $# -gt 1 && "$2" != --* ]]; then LINES+=("$1 $2"); shift 2; else LINES+=("$1"); shift; fi
   done

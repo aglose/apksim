@@ -10,6 +10,9 @@ import org.junit.runner.notification.Failure;
 public final class Main {
   private static volatile java.util.concurrent.CompletableFuture<org.junit.runner.Runner> prebuiltHostRunner;
 
+  // Capture the launcher's choice before any APK code, including attachBaseContext, can set properties.
+  static final boolean HAS_PLUGINS = System.getProperty("apksim.plugin.0") != null;
+
   private Main() {}
 
   /** What this launch was started with (the APK), for the launch a restarting app comes back in (Standby.relaunch). */
@@ -59,6 +62,7 @@ public final class Main {
   private static void launch(String[] args) throws Exception {
     if (System.getProperty("apksim.replay.secrets") != null) Secrets.readLauncher();
     Watchdog.startTimeout();  // --timeout
+    if (HAS_PLUGINS) ServicePlugins.configure();
     if (Boolean.getBoolean("apksim.profile")) Sampler.start();
     if (System.getProperty("apksim.trace") != null) dev.apksim.trace.PerfettoTracer.startFromProperties(Storage::absolute);
     java.util.Map<String, String> downloadHeaders = takeDownloadHeaders();

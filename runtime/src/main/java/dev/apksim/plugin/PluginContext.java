@@ -1,0 +1,20 @@
+package dev.apksim.plugin;
+
+import android.app.Application;
+import android.content.ComponentName;
+import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.ResolveInfo;
+import java.util.List;
+import java.util.function.Predicate;
+
+/** Registration is synchronous and available only during onInstall. */
+public interface PluginContext {
+  Application application();
+
+  /** Make a simulated package and its services visible to PackageManager. */
+  void addPackage(PackageInfo info, List<ResolveInfo> services);
+
+  /** The matcher also answers service discovery. Only a bind calls the handler. */
+  void addBoundService(ComponentName component, Predicate<Intent> matcher, BoundServiceHandler handler);
+}

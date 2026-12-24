@@ -1606,6 +1606,7 @@ public final class TestActivities {
       // a standby's warm-up, which has no APK.
       if (testRun() ? !RunnerApplication.probing : instance) {
         Timing.detail("device-identity");
+        if (Main.HAS_PLUGINS) ServicePlugins.install(app);
         if (Boolean.getBoolean("apksim.experimental.gmsLocation")) {
           SimRunner.installExperimentalPilot("dev.apksim.FusedLocationPilot", app);
         }

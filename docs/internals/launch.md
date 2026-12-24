@@ -4,6 +4,10 @@ Agent reference notes, moved out of AGENTS.md so they are read only when needed.
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
 ## The launcher
+- `--plugin FILE.jar` is a local option, repeated in order. The launcher gives each absolute path its own
+  `apksim.plugin.N` property, outside the standby hand-off list, and skips per-APK AOT. Never extend the JVM
+  class path for these JARs. `Main` captures the selection before APK code and only then loads
+  [ServicePlugins](external-binders.md#local-service-plugins) for a launch with plugins.
 - Mac launches default to `--window canvas` (mac-window.md). The launcher passes `-Dapksim.owner` on every
   hand-off, even for `--headless` (`ctl.py list`). A standby's environment belongs to an earlier caller.
   The same applies to `APKSIM_CANVAS_PREVIEW` (`apksim.canvasPreview`, default local, 1 permits sending previews to the host, 0 disables all previews for this run).

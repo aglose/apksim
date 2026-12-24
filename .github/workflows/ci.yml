@@ -891,6 +891,8 @@ jobs:
           path: testapks/composeapp
       - name: Hidden simulator windows and menu handoff
         run: python3 scripts/canvas-check.py testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk
+      - name: Local service plugins and per-test teardown
+        run: scripts/service-plugin-check.sh
       - name: Native loader check
         run: scripts/native-loader-check.sh
       - name: NativeActivity fixture
