@@ -906,6 +906,15 @@ for _ in $(seq 1 30); do
   sleep 1
 done
 [[ -n "$exact" ]] || { echo "a CameraX Preview requiring 1440x1080 did not bind or got no 1440x1080 pictures" >&2; cam nodes >&2; cam camera >&2; exit 1; }
+# The camera app's stand-in (issue 1332): the app asks for a photo, and `pick` answers with the fake camera's frame, written
+# to EXTRA_OUTPUT or as a thumbnail; `pick cancel` cancels.
+capture() {  # HOW ANSWER WANT
+  cam "open apksim://camera?capture=$1" 'wait 1000' "$2" "wait until textContains=capture: ${3%% *} present 10000" nodes | grep -Fq "text=\"capture: $3\"" \
+    || { echo "ACTION_IMAGE_CAPTURE ($1), answered with $2, was not \"$3\"" >&2; cam nodes >&2; exit 1; }
+}
+capture file pick 'file 640x480, a picture'
+capture thumbnail pick 'thumbnail 160x120, a picture'
+capture file 'pick cancel' cancelled
 cam quit >/dev/null 2>&1 || true
 docker logs "$CAM_NAME" > "$OUT/camera.log" 2>&1 || true
 docker rm -f "$CAM_NAME" >/dev/null 2>&1 || true

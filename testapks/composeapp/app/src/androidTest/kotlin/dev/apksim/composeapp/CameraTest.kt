@@ -28,6 +28,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.view.Surface
 import androidx.test.core.app.ActivityScenario
 import java.util.concurrent.ConcurrentHashMap
@@ -37,6 +38,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.fail
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -185,6 +187,14 @@ class CameraTest {
     assertEquals(want, pm.hasSystemFeature(PackageManager.FEATURE_CAMERA))
     assertEquals(want, pm.hasSystemFeature(PackageManager.FEATURE_CAMERA_FRONT))
     assertEquals(want, ComposeApp.cameraAnyAtCreate)
+  }
+
+  /** The camera app apksim stands in for: there with a camera, and for photos alone. Taking one is in scripts/ci-smoke.sh. */
+  @Test
+  fun aCameraAppIsThereOnlyWithACamera() {
+    val photo = Intent(MediaStore.ACTION_IMAGE_CAPTURE).resolveActivity(context.packageManager)
+    assertEquals(mode == "fake", photo != null)
+    assertNull(Intent(MediaStore.ACTION_VIDEO_CAPTURE).resolveActivity(context.packageManager))
   }
 
   @Test

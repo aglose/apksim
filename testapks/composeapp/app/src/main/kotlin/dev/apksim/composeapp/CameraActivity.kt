@@ -2,7 +2,10 @@ package dev.apksim.composeapp
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
 import android.widget.FrameLayout
@@ -18,6 +21,7 @@ import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
+import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
@@ -30,6 +34,9 @@ import java.util.concurrent.atomic.AtomicLong
  * `?analysis=1440x1080` does the same for the ImageAnalysis, beside a default Preview ("camera: 42 frames, 1440x1080
  * YUV, rotation 270"). Not both: on a display smaller than the size CameraX counts it as a RECORD stream, and no
  * LIMITED camera guarantees two of those. On apksim it needs `--camera fake`.
+ *
+ * `?capture=file` and `?capture=thumbnail` ask the camera app for a photo instead (ACTION_IMAGE_CAPTURE with EXTRA_OUTPUT,
+ * and without): "capture: file 640x480, a picture", "capture: thumbnail 160x120, a picture" or "capture: cancelled".
  */
 class CameraActivity : ComponentActivity() {
   private lateinit var status: TextView
@@ -39,6 +46,22 @@ class CameraActivity : ComponentActivity() {
 
   private val ask = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
     if (granted) bind() else status.text = "camera: permission denied"
+  }
+
+  private val takePhoto = registerForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+    captured("file", if (taken) BitmapFactory.decodeFile(File(cacheDir, "photo.jpg").path) else null)
+  }
+
+  private val takeThumbnail = registerForActivityResult(ActivityResultContracts.TakePicturePreview()) { captured("thumbnail", it) }
+
+  private fun captured(what: String, photo: Bitmap?) {
+    if (photo == null) {
+      status.text = "capture: cancelled"
+      return
+    }
+    val colours = HashSet<Int>()
+    for (y in 0 until photo.height step 7) for (x in 0 until photo.width step 7) colours.add(photo.getPixel(x, y))
+    status.text = "capture: $what ${photo.width}x${photo.height}, ${if (colours.size > 4) "a picture" else "blank"}"
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -59,6 +82,14 @@ class CameraActivity : ComponentActivity() {
     }
     root.addView(status, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
     setContentView(root)
+    val capture = intent?.data?.getQueryParameter("capture")
+    if (capture != null) {
+      status.text = "capture: waiting"
+      if (savedInstanceState != null) return  // the answer comes to the activity that was recreated
+      File(cacheDir, "photo.jpg").delete()
+      if (capture == "file") takePhoto.launch(Uri.parse("content://$packageName.shared/photo.jpg")) else takeThumbnail.launch(null)
+      return
+    }
     if (!packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
       status.text = "camera: this device has none"
     } else if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {

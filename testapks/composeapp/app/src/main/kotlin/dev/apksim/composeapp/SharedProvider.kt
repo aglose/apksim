@@ -19,6 +19,9 @@ class SharedProvider : ContentProvider() {
       context!!.resources.openRawResource(R.raw.clip).use { from -> clip.outputStream().use { from.copyTo(it) } }
       return ParcelFileDescriptor.open(clip, ParcelFileDescriptor.MODE_READ_ONLY)
     }
+    if (uri.lastPathSegment == "photo.jpg") {  // where apksim://camera?capture=file has the camera app write
+      return ParcelFileDescriptor.open(File(context!!.cacheDir, "photo.jpg"), ParcelFileDescriptor.parseMode(mode))
+    }
     val f = File(context!!.cacheDir, "shared-with-peer.txt").apply { writeText("shared by the test app") }
     return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
   }
