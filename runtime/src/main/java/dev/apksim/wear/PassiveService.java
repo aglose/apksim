@@ -8,7 +8,6 @@ import android.content.ServiceConnection;
 import android.os.IBinder;
 import android.os.Parcel;
 import android.os.SystemClock;
-import dev.apksim.Sensors;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -144,7 +143,7 @@ final class PassiveService extends HealthServices.Service {
     }
 
     private void heartRate(Proto.Writer points) {
-      float bpm = Sensors.heartRate();
+      float bpm = HealthServices.heartRate();
       if (!Float.isNaN(bpm) && config.types.contains(HealthData.HEART_RATE.name())) points.message(1, HealthData.heartRate(bpm));
     }
 

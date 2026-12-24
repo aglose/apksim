@@ -138,10 +138,14 @@ drive 'sensor heart-rate off'
 shows 'availability HeartRate ACQUIRING'
 drive 'sensor heart-rate 80'
 shows 'reading 2: 80.0'
+drive 'whs heart-rate off-body' 'sensor heart-rate 81'
+shows 'availability HeartRate UNAVAILABLE_DEVICE_OFF_BODY' 'reading 2: 80.0'
+drive 'whs heart-rate auto'
+shows 'availability HeartRate AVAILABLE' 'reading 3: 81.0'
 drive 'tap-text Stop'
 shows 'registered no'
 drive 'sensor heart-rate 90'
-never 'reading 3'
+never 'reading 4'
 stop
 
 # ExerciseClient: a walk
@@ -172,8 +176,12 @@ drive 'tap-text Pause'
 shows 'state USER_PAUSED'
 drive 'sensor steps +9' 'location 51.6 -0.12' 'tap-text Resume'
 shows 'state ACTIVE' 'steps 110 of 110' 'walked 1256 m'
+drive 'whs gps no-gnss' 'location 51.6005 -0.12'
+shows 'gps NO_GNSS' 'walked 1256 m'
+drive 'whs gps tethered' 'location 51.601 -0.12'  # 56 m on from where it has a place again
+shows 'gps ACQUIRED_TETHERED' 'walked 1311 m'
 drive 'whs distance 800'  # the second kilometre, counted from the first milestone
-shows 'walked 2056 m' 'Calories 50.0, milestone 1000.0 after 85'
+shows 'walked 2111 m' 'Calories 50.0, milestone 1000.0 after 91'
 drive 'settle 5000 300' | grep -q -- '-> settled in' || fail "an exercise in progress kept the screen from settling"
 drive 'tap-text End'
 shows 'state ENDED 4' 'steps 110 of 110'

@@ -213,6 +213,7 @@ final class ExerciseService extends HealthServices.Service {
   private final List<Consumer<Proto.Writer>> achieved = new ArrayList<>();  // the goals no update has told yet
   private long told;  // when the last update with those went out, since boot
   private Location fix;
+  private int gps = HealthData.LOCATION_ACQUIRING;  // the location's availability
   private Location from;  // where the distance was last measured from: the device's place at a start or resume, then each fix
   private boolean newFix;
   private IBinder listener;
@@ -532,7 +533,7 @@ final class ExerciseService extends HealthServices.Service {
 
   /** Counts the heart rate now towards the statistics: at each change and each second, so an average is over time. */
   private void beat() {
-    float bpm = Sensors.heartRate();
+    float bpm = HealthServices.heartRate();
     if (Float.isNaN(bpm)) return;
     exercise.heartRate(bpm);
     lap.heartRate(bpm);
@@ -574,11 +575,12 @@ final class ExerciseService extends HealthServices.Service {
     pending.merge(type.name(), amount, Double::sum);
   }
 
-  /** A fix, or null when the device lost its location. */
-  void located(Location l) {
+  /** A fix, or null while the device has no location, and the location's availability. */
+  void located(Location l, int availability) {
     double covered = 0;
     synchronized (this) {
-      boolean moved = (fix == null) != (l == null);
+      boolean moved = gps != availability;
+      gps = availability;
       fix = l;
       if (l == null) from = null;  // the ground covered meanwhile is not known
       if (state != PREPARING && !started() || !config.gps) return;
@@ -608,10 +610,10 @@ final class ExerciseService extends HealthServices.Service {
   /** Whether a sensor has a reading, if the app asked for it; else an empty message. */
   private byte[] availability(HealthData.Type type) {
     if (type == HealthData.LOCATION) {
-      return config.gps ? new Proto.Writer().message(3, HealthData.locationAvailability(fix != null)).toBytes() : new byte[0];
+      return config.gps ? new Proto.Writer().message(3, HealthData.locationAvailability(gps)).toBytes() : new byte[0];
     }
     if (!config.wants(HealthData.HEART_RATE)) return new byte[0];
-    int now = Float.isNaN(Sensors.heartRate()) ? HealthData.ACQUIRING : HealthData.AVAILABLE;
+    int now = HealthServices.heartRateAvailability();
     return new Proto.Writer().message(3, HealthData.availability(HealthData.HEART_RATE, now)).toBytes();
   }
 
@@ -621,7 +623,7 @@ final class ExerciseService extends HealthServices.Service {
     Proto.Writer u = new Proto.Writer().varint(1, state);
     if (state != PREPARING) u.varint(2, exercise.start);
     u.varint(3, active);
-    float bpm = Sensors.heartRate();
+    float bpm = HealthServices.heartRate();
     if (state != ENDED && !Float.isNaN(bpm)) point(u, HealthData.HEART_RATE, HealthData.heartRate(bpm));
     if (newFix && fix != null && state != ENDED) point(u, HealthData.LOCATION, HealthData.location(fix));
     long since = told;
@@ -676,6 +678,7 @@ final class ExerciseService extends HealthServices.Service {
     listener = null;
     endUntold = false;
     fix = from = null;
+    gps = HealthData.LOCATION_ACQUIRING;
     handler.removeCallbacks(tick);
   }
 }

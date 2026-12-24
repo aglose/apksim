@@ -12,9 +12,9 @@ final class HealthData {
   private static final int DOUBLE = 1, LONG = 2, DOUBLE_ARRAY = 3;
 
   // Availability.DataTypeAvailability
-  static final int AVAILABLE = 1, ACQUIRING = 2;
+  static final int AVAILABLE = 1, ACQUIRING = 2, UNAVAILABLE = 3, OFF_BODY = 4;
   // Availability.LocationAvailability
-  private static final int LOCATION_ACQUIRING = 3, LOCATION_ACQUIRED = 5;
+  static final int LOCATION_UNAVAILABLE = 1, LOCATION_NO_GNSS = 2, LOCATION_ACQUIRING = 3, LOCATION_TETHERED = 4, LOCATION_UNTETHERED = 5;
 
   // DataPointAccuracy.HrAccuracy.SensorStatus
   private static final int ACCURACY_HIGH = 5;
@@ -97,9 +97,8 @@ final class HealthData {
     return w -> w.message(1, type::write).message(2, a -> a.varint(1, availability));
   }
 
-  static Consumer<Proto.Writer> locationAvailability(boolean acquired) {
-    return w -> w.message(1, LOCATION::write)
-        .message(2, a -> a.varint(2, acquired ? LOCATION_ACQUIRED : LOCATION_ACQUIRING));
+  static Consumer<Proto.Writer> locationAvailability(int availability) {
+    return w -> w.message(1, LOCATION::write).message(2, a -> a.varint(2, availability));
   }
 
   /** A DataTypeCondition: a data type's value against a threshold. */

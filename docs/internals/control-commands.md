@@ -351,8 +351,9 @@ turns, so a command whose turns take over two minutes is refused.
 On a watch, `ShadowSimInputManagerGlobal` lists the encoder with an `AXIS_SCROLL` range. `Host.dispatchWheel`
 sets both the event ID and Robolectric's separate device reference. `apksim://rotary` checks both directions
 and the framework scroll factors across device switches in `ci-smoke.sh`.
-`whs [distance METRES|calories KCAL|floors N]` (a watch's Health Services, health-services.md: the exercise in progress, or an
-amount covered or burned now). `ambient [on [burnin] [lowbit]|off]` (Wear OS
+`whs [distance METRES|calories KCAL|floors N|heart-rate off-body|unavailable|auto|gps unavailable|no-gnss|acquiring|tethered|auto]`
+(a watch's Health Services, health-services.md: the exercise in progress, an amount covered or burned now, or why a sensor has
+no reading). `ambient [on [burnin] [lowbit]|off]` (Wear OS
 ambient mode through `com.google.android.wearable.compat.WearableActivityController`, apksim's stand-in for the watch's shared
 library, which androidx.wear.ambient finds; never entered unless asked). `burnin` and `lowbit` are what the display asks of an
 ambient screen (`EXTRA_BURN_IN_PROTECTION`, `EXTRA_LOWBIT_AMBIENT`, `ConfigurationDetails`; Wear Compose's

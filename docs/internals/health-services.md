@@ -13,6 +13,8 @@ its capabilities first stays on a blank screen. On a watch device apksim provide
   reach a `SensorManager` listener and Health Services alike) and fixes from `LocationSim` (`location run`). What no sensor
   gives, a command does: `whs distance METRES`, `whs calories KCAL` and `whs floors N` add to what there was. `whs` alone prints the exercise
   and the day's totals (`Today`), which start again at midnight by the app's clock (`clock`, `timezone`).
+  `whs heart-rate off-body|unavailable` and `whs gps unavailable|no-gnss|acquiring|tethered` say why there is no reading or
+  place, or that the place is the phone's, until `auto` gives the sensor back.
   A test run reaches both with `executeShellCommand("apksim whs distance 100")`.
 - **Permissions.** Steps, distance, calories and floors need `ACTIVITY_RECOGNITION`, a location or GPS `ACCESS_FINE_LOCATION`. A heart rate needs `BODY_SENSORS`, or `READ_HEART_RATE` for an app targeting 36 or later. Without it
   the registration fails with a `SecurityException`, which the client makes of any failure that starts with
@@ -23,7 +25,8 @@ its capabilities first stays on a blank screen. On a watch device apksim provide
 ## MeasureClient (`MeasureService`)
 
 The capability is `HEART_RATE_BPM` alone; another type fails to register. A callback is told `ACQUIRING` while there is
-no reading (`sensor heart-rate off`, how a launch starts) and `AVAILABLE` once there is one. It then gets the current
+no reading (`sensor heart-rate off`, how a launch starts), `UNAVAILABLE_DEVICE_OFF_BODY` or `UNAVAILABLE` when `whs heart-rate`
+says so, and `AVAILABLE` once there is one. It then gets the current
 reading, and one for each change. A watch also repeats an unchanged reading about once a second; apksim does not.
 
 ## ExerciseClient (`ExerciseService`)
@@ -43,6 +46,7 @@ the active duration. Anything else is refused, as Health Services rejects what i
   goal as the app made it, first threshold included; what a watch puts there was not checked.
 - **`device phone`:** what is bound hears nothing more, the update each second included, until the device is a watch again.
   `sensor reset` brings back the launch's `--sensor` values, and nobody walked those steps.
+- **Without a place** (`whs gps no-gnss`) there are no locations and no distance; the ground covered meanwhile is not counted later.
 - **No listener:** the amounts, the goals and an end wait for the next one. The exercise lives in the app's process, so it ends with it.
 - **Starting** while one is in progress ends that one as superseded.
 - `getApiVersion` answers 2, so the client itself refuses what came later (debounced goals, batching modes, type configs).
