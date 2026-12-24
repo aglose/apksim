@@ -225,7 +225,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (`throwException`, `subscriptionList`), and `ShadowTelecomManager` (`accounts`). Re-check those field names at every
   Robolectric upgrade (`PermissionGuardsTest`, `Target28Test`).
 - `org.robolectric.android.controller.ActivityController` (apksim's copy of Robolectric 4.18.1's, ahead of it on the
-  class path), four changes. First, a configuration change that recreates an activity no longer calls `System.gc()`.
+  class path), five changes. First, a configuration change that recreates an activity no longer calls `System.gc()`.
   Robolectric collects there after destroying the old activity (its activities share one base context, and
   it wants AppCompat's weak per-context caches flushed so tests do not depend on when a collection last ran): a full
   stop-the-world collection inside every rotation, appearance, locale or font-scale change, for each activity of the
@@ -247,7 +247,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   system's side of a finish, recreate or start now when none is in progress, else posts it once the outermost one
   ends: a main-thread park inside onStop ran apksim's posted finish between `ActivityScenario.close`'s stop and
   destroy (instrumentation-tests.md, `FinishLifecycleTest`). Fourth, `pause`, `stop` and `destroy` do nothing to an
-  activity that is destroyed already. At an upgrade: re-apply all four (the comment at the top of the file lists them).
+  activity that is destroyed already. Fifth,
+  `windowFocusChanged` leaves the focus with a dialog the activity showed in onCreate or onResume, before its own window
+  was added: that dialog is above the window (`Host.stackSubWindows`, `DialogFocusTest`). At an upgrade:
+  re-apply all five (the comment at the top of the file lists them).
 - `org.robolectric.res.android.CppAssetManager2` (apksim's copy of Robolectric 4.18.1's, ahead of it on the class
   path) and `ResourceHits`: two hook lines (`GetResource`, and `GetBag(int, List)` before its cache) record every
   resource id the framework resolves, for the `deps resources` command and `crawl.py --record-deps`. Off unless

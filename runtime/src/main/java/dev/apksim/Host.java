@@ -2334,13 +2334,32 @@ public class Host {
     };
   }
 
+  /** ActivityRecord.isFirstChildWindowGreaterThanSecond: of one activity's windows, the TYPE_BASE_APPLICATION one is the lowest. */
+  private static List<View> baseWindowsFirst(List<View> added) {
+    List<View> out = added;
+    for (int i = 1; i < out.size(); i++) {
+      if (!(out.get(i).getLayoutParams() instanceof WindowManager.LayoutParams base)
+          || base.type != WindowManager.LayoutParams.TYPE_BASE_APPLICATION || base.token == null) continue;
+      for (int j = 0; j < i; j++) {
+        if (!(out.get(j).getLayoutParams() instanceof WindowManager.LayoutParams p)
+            || p.type != WindowManager.LayoutParams.TYPE_APPLICATION || p.token != base.token) continue;
+        if (out == added) out = new ArrayList<>(added);
+        out.add(j, out.remove(i));
+        break;
+      }
+    }
+    return out;
+  }
+
   /**
    * Windows in the order they were added, except that the window manager stacks a sub-window (a PopupWindow, an
    * attached dialog) on its parent window: just above it (below it for the media types), under whatever was
    * added on top of the parent later, and by sublayer among its siblings (issue 613). The parent is the window
-   * whose token the sub-window carries. A list with no sub-window is returned as it is.
+   * whose token the sub-window carries. An activity's own window is below its dialogs whichever came first: one shown in
+   * onCreate or onResume is added before the activity's window is. A list in order already is returned as it is.
    */
   static List<View> stackSubWindows(List<View> added) {
+    added = baseWindowsFirst(added);
     int n = added.size();
     boolean any = false;
     for (int i = 0; i < n && !any; i++) any = sublayer(added.get(i)) != 0;

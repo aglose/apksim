@@ -1,6 +1,6 @@
 package org.robolectric.android.controller;
 
-// apksim's copy of Robolectric 4.18.1's ActivityController, ahead of it on the class path. Four changes:
+// apksim's copy of Robolectric 4.18.1's ActivityController, ahead of it on the class path. Five changes:
 // 1. In configurationChange: no System.gc() after the old activity is destroyed. It is a full stop-the-world collection
 //    inside every rotation, appearance, locale or font-scale change that recreates an activity (any in the stack, shown
 //    or not): ~60 ms on the test app's heap, 180-250 ms with 500 MB live, with every thread stopped, where a device
@@ -17,6 +17,7 @@ package org.robolectric.android.controller;
 //    stopped, then the controller destroyed it again: an NPE in FragmentManager ("this.mHost" is null) from
 //    ActivityScenario.close.
 // 4. pause, stop and destroy do nothing to an activity that is destroyed already: a device destroys an activity once.
+// 5. windowFocusChanged leaves the focus with a dialog the activity showed before its own window was there.
 
 import static android.os.Build.VERSION_CODES.N_MR1;
 import static android.os.Build.VERSION_CODES.O_MR1;
@@ -336,7 +337,10 @@ public class ActivityController<T extends Activity>
             callDispatchResized(root);
           }
 
-          ((ShadowViewRootImpl) extract(root)).callWindowFocusChanged(hasFocus);
+          // apksim, change 5: not the window under a dialog the activity showed before it was visible.
+          if (!hasFocus || !dev.apksim.ShadowSimWindowManagerImpl.underItsDialog(root.getView())) {
+            ((ShadowViewRootImpl) extract(root)).callWindowFocusChanged(hasFocus);
+          }
 
           shadowMainLooper.idleIfPaused();
         });

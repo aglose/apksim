@@ -824,4 +824,5 @@ The device-difference probe catches framework getters that answer null, a defaul
   a sub-window (PopupWindow, attached dialog; `Host.stackSubWindows`, issue 613) sits just above its parent window
   (below it for the media types, by sublayer) and under windows added on top of the parent later, as Host
   draws them and sends touches down; every window list (UiAutomation, dump, `nodes`, bundles) uses it. Sorting by
-  window type put a popup opened before a dialog above the dialog. Test app: `apksim://dialogs?open=popupfull|fullpopup`.
+  window type put a popup opened before a dialog above the dialog. One activity's own window is under its dialogs whichever
+  was added first (ActivityRecord's rule): a dialog shown in onCreate or onResume was hidden behind it, without the focus. Test app: `apksim://dialogs?open=popupfull|fullpopup`.

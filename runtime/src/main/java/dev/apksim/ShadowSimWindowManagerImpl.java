@@ -27,8 +27,22 @@ public class ShadowSimWindowManagerImpl extends ShadowWindowManagerImpl {
   @Override
   public void addView(View view, ViewGroup.LayoutParams params) {
     super.addView(view, params);
-    if (params instanceof WindowManager.LayoutParams lp && focusable(lp)) focus(view);
+    if (params instanceof WindowManager.LayoutParams lp && focusable(lp) && !underItsDialog(view)) focus(view);
     Host.windowAdded(view);
+  }
+
+  /**
+   * Whether an activity's window has a focusable dialog of the activity above it already: one shown in onCreate or
+   * onResume, before the window was added (Host.stackSubWindows). The dialog keeps the focus then.
+   */
+  public static boolean underItsDialog(View view) {
+    if (!(view.getLayoutParams() instanceof WindowManager.LayoutParams base)
+        || base.type != WindowManager.LayoutParams.TYPE_BASE_APPLICATION || base.token == null) return false;
+    for (View other : roots()) {
+      if (other != view && other.getLayoutParams() instanceof WindowManager.LayoutParams lp
+          && lp.type == WindowManager.LayoutParams.TYPE_APPLICATION && lp.token == base.token && canFocus(other)) return true;
+    }
+    return false;
   }
 
   @Implementation
@@ -139,7 +153,7 @@ public class ShadowSimWindowManagerImpl extends ShadowWindowManagerImpl {
 
   /** The focused window {@code gone} went: the topmost focusable window left gets the focus. */
   private static void refocus(View gone) {
-    List<View> roots = roots();
+    List<View> roots = dev.apksim.Host.rootViews();  // stack order, as focusTop
     for (int i = roots.size() - 1; i >= 0; i--) {
       View v = roots.get(i);
       if (v != gone && canFocus(v)) {
