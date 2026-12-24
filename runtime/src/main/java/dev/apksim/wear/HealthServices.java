@@ -8,6 +8,7 @@ import android.os.Binder;
 import android.os.IBinder;
 import android.os.Parcel;
 import android.os.RemoteException;
+import dev.apksim.Answers;
 import dev.apksim.ExternalBinders;
 import dev.apksim.LocationSim;
 import dev.apksim.Sensors;
@@ -145,8 +146,8 @@ public final class HealthServices {
     } catch (NumberFormatException e) {
       // answered below
     }
-    if (!(amount >= 0 && amount <= 1e9)) return "error: usage: whs [distance METRES | calories KCAL]";
-    return add(type, amount) ? "ok" : "error: no exercise is active";
+    if (!(amount >= 0 && amount <= 1e9)) return Answers.failed("error: usage: whs [distance METRES | calories KCAL]");
+    return add(type, amount) ? "ok" : Answers.failed("error: no exercise is active");
   }
 
   /**
