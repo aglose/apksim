@@ -765,6 +765,40 @@ final class PageProxyCheck {
     check(proxy.connections() == 0, "a cancelled request does not leave a connection behind");
   }
 
+  /** The first reply reaches the page before the request's flush returns. The next request belongs to the app. */
+  private static void fastReply() throws IOException {
+    CompletableFuture<Void> asked = new CompletableFuture<>(), answered = new CompletableFuture<>(), ended = new CompletableFuture<>();
+    ByteArrayOutputStream sent = new ByteArrayOutputStream() {
+      @Override public void flush() {
+        asked.complete(null);
+        answered.orTimeout(5, TimeUnit.SECONDS).join();
+      }
+    };
+    Socket page = new Socket() {
+      @Override public OutputStream getOutputStream() { return OutputStream.nullOutputStream(); }
+    };
+    Socket server = new Socket() {
+      @Override public OutputStream getOutputStream() { return sent; }
+      @Override public void close() { ended.complete(null); }
+      @Override public void shutdownOutput() { close(); }
+    };
+    PageProxy.Conn c = new PageProxy.Conn(page);
+    c.piped = true;
+    InputStream reply = new ByteArrayInputStream("reply".getBytes()) {
+      @Override public int read(byte[] b, int off, int len) {
+        if (available() > 0) asked.orTimeout(5, TimeUnit.SECONDS).join();
+        else {  // The proxy wrote the reply and is back for more. Let the first flush finish now.
+          c.retire();
+          answered.complete(null);
+          ended.orTimeout(5, TimeUnit.SECONDS).join();
+        }
+        return super.read(b, off, len);
+      }
+    };
+    PageProxy.pipe(c, page, server, "first".getBytes(), new ByteArrayInputStream("second".getBytes()), reply);
+    check(sent.toString().equals("first") && !c.closed(), "after a fast reply only the first request went to the server: " + sent);
+  }
+
   private static void asked() throws Exception {
     Net.configure();
     proxy = PageProxy.start(false, false, h -> h.equals("hsts.localhost"));
@@ -773,6 +807,7 @@ final class PageProxyCheck {
     HttpClient page = page(proxy.leafKey());
 
     System.out.println("== connections from before");
+    fastReply();
     Socket kept = tunnel("h1.localhost:" + plain), talks = tunnel("h1.localhost:" + plain);
     same("200 /a 1", () -> one(kept, "/a"), "a page's connection");
     CompletableFuture<String> events = new CompletableFuture<>();

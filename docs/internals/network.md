@@ -220,7 +220,8 @@ too, and looks no name up itself.
   - The header `X-Apksim-View` says which view asks, is handed to the `Asker` and taken out before anything goes on.
   - Where a redirect of the server's leads is not asked about, as on a device, once per redirect; nor is the second try WebKit makes by itself of a request that failed, unless the page itself had given it up (`Memory`).
     `anew(url)` says that the app itself wants that address again.
-  - A connection from before is read from the next request on it (`Conn.over`), with a server connection of its own. On an HTTP/2 one the page is told to begin nothing more (`Frames`: a GOAWAY for the
+  - A connection from before is read from the next request on it (`Conn.over`), with a server connection of its own. Each direction sets `pageLast` before writing, as a reply can arrive before the write returns.
+    On an HTTP/2 one the page is told to begin nothing more (`Frames`: a GOAWAY for the
     highest number there is, between two frames of the server's), so it opens another, and what is on its way there ends in peace.
   - Not read, so not asked about: relayed hosts, https to a name the JDK's TLS does not take, and what a WebSocket says (`asks(host, tls)` tells).
   - `noServer` (an app without the INTERNET permission) lets the app answer and connects to nothing.
