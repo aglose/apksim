@@ -485,7 +485,7 @@ before the hand-off and after the first frame (`jcmd` cannot attach inside the s
   `DexFile`/`ClassCache` idle trimming. Measured and not kept: `-XX:+UnlockExperimentalVMOptions
   -XX:+UseCompactObjectHeaders` (JEP 450 on JDK 24 grew `app.aot` from 101 to 105 MB and its RW dirty mapping from 31
   to 35 MB, raising standby footprint 111 → 114 MB).
-- Per-APK AOT cache (`ApkAot`, `apksim --build-apk-aot [--background] [--wait-pid PID] [--test TEST.apk] [--gles on|off] [--skip-library NAME] APK`, PR 830): a second JDK AOT
+- Per-APK AOT cache (`ApkAot`, `apksim --build-apk-aot [--background] [--wait-pid PID] [--test TEST.apk] [--gles on|off] [--skip-library NAME] [--move-shared-data] APK`, PR 830): a second JDK AOT
   cache per APK, in `STATE/cache/cds/KEY.{jar,aot,stamp}` (KEY: the APK's inode, size and mtime, digits only, or no
   cache: `apk_cds_info` calls `/usr/bin/stat` by its path on a Mac, as GNU coreutils' `stat -f` ahead of it in PATH
   gave file system text for a name and no cache was ever built, issue 1113; the stamp holds the
@@ -500,8 +500,9 @@ before the hand-off and after the first frame (`jcmd` cannot attach inside the s
   from clean shared file pages rather than private Metaspace (the launcher's comment: ~9 MB less idle, a faster cold
   first frame). Built in the background (`apksim-client detach`, `taskpolicy -c utility` / `nice`, log in
   `cache/cds/build.log`, one build at a time through `build.pid`, a `KEY.failed` marker stops retries until
-  the runtime changes, after a timeout only from the second one on, or until a launch with another `--gles` or
-  `--skip-library` than the failed build had: a launch hands these two on, as an app that needs one crashes in a recording without it; the 5 built last are kept) by the first eligible cold launch that finds none. Eligible: a cold launch (not a standby, so warm
+  the runtime changes, after a timeout only from the second one on, or until a launch with another `--gles`,
+  `--skip-library` or `--move-shared-data` than the failed build had: a launch hands these on, as an app that needs one crashes in a
+  recording without it. No `--gles` is a third state beside on and off, but in a test run the same as on; the 5 built last are kept) by the first eligible cold launch that finds none. Eligible: a cold launch (not a standby, so warm
   launches do not use it), not beam, `--jvm` (but for `-Dapksim.gapsAtExit`, which corpus-run.py adds; a test run: below), `--debug`, `--coverage`, `--ui-inspect`, `-Dapksim.deps`,
   `-Dapksim.classCache=false`, `APKSIM_AOT_RELOCATE=1` or `APKSIM_FLAT_FRAMEWORK=0`, with `app.aot` built for this
   folder. Asked for by name it must be there at the end (issue 1176): `--build-apk-aot` without `--background` exits 0

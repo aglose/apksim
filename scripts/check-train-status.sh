@@ -34,7 +34,11 @@ cat > "$T/java" <<'STUB'
 # As dev.apksim.ApkAot: APK CDS_DIR KEY ROOT STATE RT_STAT CP after the class; a failed build says why and exits 0.
 with=""
 while [[ "${1:-dev.apksim.ApkAot}" != dev.apksim.ApkAot ]]; do
-  case "$1" in -Dapksim.gles=true) with+=" gles" ;; -Dapksim.skipLibraries=*) with+=" skip ${1#*=}" ;; esac
+  case "$1" in
+    -Dapksim.gles=*) with+=" gles ${1#*=}" ;;
+    -Dapksim.skipLibraries=*) with+=" skip ${1#*=}" ;;
+    -Dapksim.moveSharedData=true) with+=" move" ;;
+  esac
   shift
 done
 [[ $# -gt 0 ]] || exit 0  # (a launch)
@@ -107,36 +111,51 @@ if [[ "$(builds)" == "$was" ]]; then ok "  and it built nothing"; else bad "  an
 kill "$OTHER" 2>/dev/null || true
 rm -rf "$CDS"
 
-# The build records with the --gles on and --skip-library of the launch it is for: an app that needs one crashes
+# The build records with the --gles, --skip-library and --move-shared-data of the launch it is for: an app that needs one crashes
 # without, and got no cache. The launch's half, with a stand-in client that notes what would run in the background...
 cat > "$S/runtime/apksim-client" <<STUB
 #!/bin/bash
 [[ "\$1" != detach ]] || echo "\$*" >> "$T/asked"
 STUB
 chmod +x "$S/runtime/apksim-client"
-asked() {  # WHAT WANT OPTIONS...: what a launch asks for: the two options as handed on, "plain", or "nothing"
+asked() {  # WHAT WANT OPTIONS...: what a launch asks for: the options as handed on, "plain", or "nothing"
   local what="$1" want="$2" got; shift 2
   : > "$T/asked"
   APKSIM_STANDBY=0 "$I/apksim" --no-defaults --headless "$@" "$T/app.apk" > "$T/out" 2>&1 < /dev/null || true
-  got="$(sed -n 's/.*--build-apk-aot --background --wait-pid [0-9]* *\(.*\)\/.*/\1/p' "$T/asked" | sed "s#$T##;s# *\$##")"
+  got="$(sed -nE 's/.*--build-apk-aot --background (--wait-pid [0-9]+|--test [^ ]+) *(.*)\/.*/\2/p' "$T/asked" | sed "s#$T##;s# *\$##")"
   if [[ ! -s "$T/asked" ]]; then got=nothing; elif [[ -z "$got" ]]; then got=plain; fi
   if [[ "$got" == "$want" ]]; then ok "$what: $got"; else bad "$what: $got, not $want: $(cat "$T/out")"; fi
 }
 asked "a launch asks for its cache" plain
 asked "a launch with --gles on" "--gles on" --gles on
-asked "a launch with --gles on, then off" plain --gles on --gles off
+asked "a launch with --gles on, then off" "--gles off" --gles on --gles off
 asked "a launch that skips two libraries" "--skip-library a,b" --skip-library a --skip-library b
-asked "a launch with both" "--gles on --skip-library a" --skip-library a --gles on
+asked "a launch that moves shared data" "--move-shared-data" --move-shared-data
+asked "a launch with all three" "--gles on --skip-library a --move-shared-data" --move-shared-data --skip-library a --gles on
 touch "$T/failing"
 run "a build that fails without --gles" 1 "record failed" build "$T/app.apk"
 asked "the next launch" nothing
 asked "the next launch with --gles on" "--gles on" --gles on
+asked "the next launch with --gles off" "--gles off" --gles off
 asked "the next launch that skips a library" "--skip-library a" --skip-library a
+asked "the next launch that moves shared data" "--move-shared-data" --move-shared-data
 run "a build that fails with --gles on" 1 "record failed" build --gles on "$T/app.apk"
 asked "the next launch with --gles on" nothing --gles on
-run "a build that fails with both" 1 "record failed" build --gles on --skip-library a --skip-library b "$T/app.apk"
-asked "the next launch with both" nothing --gles on --skip-library a,b
-asked "the next launch with one of the libraries" "--gles on --skip-library a" --gles on --skip-library a
+run "a build that fails with --gles off" 1 "record failed" build --gles off "$T/app.apk"
+asked "the next launch with --gles off" nothing --gles off
+asked "the next launch without --gles" plain
+run "a build that fails with all three" 1 "record failed" build --gles on --skip-library a --skip-library b --move-shared-data "$T/app.apk"
+asked "the next launch with all three" nothing --gles on --skip-library a,b --move-shared-data
+asked "the next launch with one of the libraries" "--gles on --skip-library a --move-shared-data" --gles on --skip-library a --move-shared-data
+# A test run has OpenGL ES without the option, so --gles on is no other run than one without; --gles off is.
+echo apk > "$T/test.apk"
+run "a pair's build that fails" 1 "record failed" build --test "$T/test.apk" "$T/app.apk"
+KEY="$(cd "$CDS" && ls ./*-*.failed)"; KEY="${KEY#./}"
+mkdir -p "$S/cache/test-classes/${KEY%.failed}"; echo x > "$S/cache/test-classes/${KEY%.failed}/list"
+export APKSIM_TEST_AOT=1
+asked "the next test run with --gles on" nothing --gles on --instrument "$T/test.apk"
+asked "the next test run with --gles off" "--gles off" --gles off --instrument "$T/test.apk"
+unset APKSIM_TEST_AOT
 rm "$T/failing"
 run "--gles with neither on nor off" 2 "on or off" build --gles maybe "$T/app.apk"
 # ... and ApkAot's own, with a stand-in launcher that notes its options and fails.
@@ -147,12 +166,13 @@ REAL="$JDK/bin/java"; [[ -x "$REAL" ]] || REAL="$(command -v java || true)"
 if [[ -n "$APK" && -x "$REAL" && -f work/apksim.jar ]]; then
   mkdir -p "$T/root" "$T/state"
   printf '#!/bin/bash\necho "$*" > "%s/recorded"; exit 1\n' "$T" > "$T/root/apksim"; chmod +x "$T/root/apksim"
-  for on in "" 1; do
-    "$REAL" ${on:+-Dapksim.gles=true -Dapksim.skipLibraries=a,b} -Dapksim.cacheRoot="$T/state/cache" -cp "work/apksim.jar:work/runtime/lib/*" dev.apksim.ApkAot \
+  for on in "" true false; do
+    want="--gles on"; [[ "$on" == true ]] || want="--gles off"
+    "$REAL" ${on:+-Dapksim.gles=$on -Dapksim.skipLibraries=a,b -Dapksim.moveSharedData=true} -Dapksim.cacheRoot="$T/state/cache" -cp "work/apksim.jar:work/runtime/lib/*" dev.apksim.ApkAot \
       "$APK" "$T/cds" key "$T/root" "$T/state" stat cp > "$T/out" 2>&1 || true
-    got="$(grep -o -- '--gles on --skip-library a,b' "$T/recorded" || true)|$(head -1 "$T/cds/key.failed" 2>/dev/null || true)"
-    if [[ "$got" == "${on:+--gles on --skip-library a,b}|stat${on:+ gles skip a,b}" ]]; then ok "ApkAot's launch${on:+ with both}: $got"
-    else bad "ApkAot's launch${on:+ with both}: $got: $(cat "$T/out")"; fi
+    got="$(grep -oE -- '--gles (on|off) --skip-library a,b --move-shared-data' "$T/recorded" || true)|$(head -1 "$T/cds/key.failed" 2>/dev/null || true)"
+    if [[ "$got" == "${on:+$want --skip-library a,b --move-shared-data}|stat${on:+ gles $on skip a,b move}" ]]; then ok "ApkAot's launch${on:+ with all three}: $got"
+    else bad "ApkAot's launch${on:+ with all three}: $got: $(cat "$T/out")"; fi
   done
 else echo "skip ApkAot's launch: no built apksim, test app or java here"; fi
 
