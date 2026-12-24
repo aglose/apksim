@@ -509,17 +509,7 @@ JNIEXPORT jlong JNICALL Java_dev_apksim_ElfLoader_nativeLoad(JNIEnv *env, jclass
 // asks bionic's dlsym for it, which finds that of a library it needs when it has none (issue 1135).
 JNIEXPORT void JNICALL Java_dev_apksim_ElfLoader_nativeOnLoad(JNIEnv *env, jclass c, jlong handle, jobject loader) {
   if (!jt_alt_ready) jt_alt_install();
-  Module *m = (Module *)handle;
-  if (!m->jni_onload_done) {
-    m->jni_onload_done = 1;
-    jint (*onload)(JavaVM *, void *) = elf_find_in_group(m, "JNI_OnLoad");
-    if (onload) {
-      jobject outer = onload_loader;
-      onload_loader = loader;
-      onload(vm, NULL);
-      onload_loader = outer;
-    }
-  }
+  run_onload(env, vm, (Module *)handle, loader);
 }
 
 // The module and its transitive DT_NEEDED dependencies, breadth first, for binding exported Java_* symbols.

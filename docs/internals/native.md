@@ -97,7 +97,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   unimplemented NDK libraries (`libvulkan.so`, `libaaudio.so`, etc.) still fail, though loading those libraries by their
   placeholder path returns a handle with no functions (`NativeLoaderTest.systemLibrariesAreFoundOnClassLoaderPathAndLoadAsSystem`).
 - `JNI_OnLoad` runs at a library's first `System.load`/`loadLibrary`, even when it is already in the process as another
-  library's DT_NEEDED (`Module.jni_onload_done`), as ART keeps its own list of libraries loaded from Java. Before it
+  library's DT_NEEDED (`Module.jni_onload`), as ART keeps its own list of libraries loaded from Java. Before it
   ran only for a library not loaded yet: libfbjni, which React Native's libreactnative needs and `HybridData` then loads,
   never registered its natives (`UnsatisfiedLinkError: NativeRunnable.run()` on the JS thread). `onloadfixture.c` /
   `NativeLoaderTest.jniOnLoadRunsForALibraryFirstLoadedAsADependency`; the parent library there has a `JNI_OnLoad` of its
@@ -113,8 +113,17 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   device, when a class loader was collected; nothing is unloaded here, so it never runs. HowdySkip 1.8.13 (Skip's public sample app) ended with
   SIGTRAP as it loaded; with this and `<fts.h>` (below) it runs on a Mac: its three tabs, editing an item, saving to a file and reading it back after `restart`. Its libraries still
   lack `AChoreographer_*`, `pthread_mutex_timedlock`, `sigsuspend`, `clone`, `execvpe` and `posix_spawnattr_setflags`, none of which was called. Not done: ART's list is by path
-  as it was given, apksim's by file, so two spellings of one path run it once here and twice there; and what
-  `JNI_OnLoad` returns is not read (ART throws UnsatisfiedLinkError for `JNI_ERR` or an unknown version).
+  as it was given, apksim's by file, so two spellings of one path run it once here and twice there.
+- **What `JNI_OnLoad` returns** (`run_onload`, `native/jniclasses.h`, for both hosts): `JNI_ERR`, or a version other than
+  1.2, 1.4 and 1.6, throws UnsatisfiedLinkError with ART's words, in place of an exception the function left, and every
+  later load of the library throws without running it again (ART's `JavaVMExt::LoadNativeLibrary` and `JVM_NativeLoad`).
+  Before, the load succeeded, so an app with a fallback for a library that says no called into one that never set itself
+  up. An exception left with a good version reaches the caller and the library counts as loaded, there as here.
+  `onloadresultfixture.c` / `NativeLoaderTest.aJniOnLoadThatFailsFailsTheLoad`. The words name the library, ART's its path.
+- **The lock around a load** is a device's: `ElfLoader.load` and `loadFile` hold one lock while `JNI_OnLoad` runs, so a
+  `JNI_OnLoad` that waits for a thread which itself calls `System.loadLibrary` never returns. It does not on a device
+  either: libcore's `Runtime.load0` and `loadLibrary0` are `synchronized` on the one `Runtime` (read for Android 10 to
+  16). `dlopen` on that other thread works on both: the ELF loader's own lock is let go before `JNI_OnLoad`.
 - `dlsym(RTLD_NEXT, name)` (bionic's handle -1) finds the next definition after the calling library, never its own
   (issue 875): `s_dlsym` takes the caller from its return address and `elf_find_next` searches the libraries loaded
   after it (ahead of it in the newest-first `modules` list; the nearest wins), then its local group past it (its

@@ -4,6 +4,7 @@
 // linux/jnibridge_linux.c) include this file. HotSpot's FromReflectedMethod and FromReflectedField still initialize.
 #pragma once
 #include <jni.h>
+#include <stdio.h>
 #include <string.h>
 
 // The loader of the library whose JNI_OnLoad this thread runs, NULL when it runs none (nativeOnLoad sets it).
@@ -31,6 +32,33 @@ static jobjectArray JNICALL s_new_object_array(JNIEnv *env, jsize length, jclass
   jobjectArray a = (*env)->CallStaticObjectMethod(env, jni_classes.array, jni_classes.new_array, of, length);
   for (jsize i = 0; a && initial && i < length; i++) (*env)->SetObjectArrayElement(env, a, i, initial);
   return a;
+}
+
+// Runs m's JNI_OnLoad (elf_find_in_group: whose) as ART does. JNI_ERR, or a version ART has none of, throws the
+// UnsatisfiedLinkError with ART's words in place of any exception it left, and so does every later load of the library:
+// it stays in the process, as its natives may be registered, but does not count as loaded. An exception left with a
+// good version is the app's to catch, and the library is loaded. While it runs, a load of the same library is one.
+static void run_onload(JNIEnv *env, JavaVM *vm, Module *m, jobject loader) {
+  char why[sizeof m->name + 100];
+  if (m->jni_onload == ONLOAD_FAILED) {
+    snprintf(why, sizeof why, "JNI_OnLoad failed on a previous attempt to load \"%s\"", m->name);
+  } else {
+    if (m->jni_onload == ONLOAD_RAN) return;
+    m->jni_onload = ONLOAD_RAN;
+    jint (*onload)(JavaVM *, void *) = elf_find_in_group(m, "JNI_OnLoad");
+    if (!onload) return;
+    jobject outer = onload_loader;
+    onload_loader = loader;
+    jint version = onload(vm, NULL);
+    onload_loader = outer;
+    if (version == JNI_VERSION_1_2 || version == JNI_VERSION_1_4 || version == JNI_VERSION_1_6) return;
+    m->jni_onload = ONLOAD_FAILED;
+    if (version == JNI_ERR) snprintf(why, sizeof why, "JNI_ERR returned from JNI_OnLoad in \"%s\"", m->name);
+    else snprintf(why, sizeof why, "Bad JNI version returned from JNI_OnLoad in \"%s\": %d", m->name, (int)version);
+    (*env)->ExceptionClear(env);
+  }
+  jclass error = (*env)->FindClass(env, "java/lang/UnsatisfiedLinkError");
+  if (error) (*env)->ThrowNew(env, error, why);
 }
 
 // Puts both into table, a copy of HotSpot's. False, and the table is as it was, if anything is missing.
