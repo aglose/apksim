@@ -180,6 +180,13 @@ drive 'tap-text Pause'
 shows 'state USER_PAUSED'
 drive 'sensor steps +9' 'location 51.6 -0.12' 'tap-text Resume'
 shows 'state ACTIVE' 'steps 110 of 110' 'walked 1256 m'
+drive 'whs auto-pause' | grep -q 'error: the app did not turn auto-pause on' || fail "auto-paused an exercise that does not ask for it"
+drive 'tap-text Auto'
+shows 'said Auto ok'
+drive 'whs auto-pause'
+shows 'state AUTO_PAUSED'
+drive 'sensor steps +9' 'whs auto-resume'
+shows 'state ACTIVE' 'steps 110 of 110'
 drive 'whs gps no-gnss' 'location 51.6005 -0.12'
 shows 'gps NO_GNSS' 'walked 1256 m'
 drive 'whs gps tethered' 'location 51.601 -0.12'  # 56 m on from where it has a place again
@@ -191,6 +198,10 @@ drive 'tap-text End'
 shows 'state ENDED 4' 'steps 110 of 110'
 drive 'sensor steps +9'
 never 'steps 119'
+drive 'tap-text Start'
+shows 'state ACTIVE' 'steps 110 of 0'
+drive 'permission revoke android.permission.ACTIVITY_RECOGNITION'
+shows 'state ENDED 1'
 stop
 
 # the launch's steps, back after a reset, are not walked

@@ -15,7 +15,7 @@ its capabilities first stays on a blank screen. On a watch device apksim provide
   and the day's totals (`Today`), which start again at midnight by the app's clock (`clock`, `timezone`).
   `whs heart-rate off-body|unavailable` and `whs gps unavailable|no-gnss|acquiring|tethered` say why there is no reading or
   place, or that the place is the phone's, until `auto` gives the sensor back.
-  `whs asleep`, `whs awake` and `whs fall` are the wearer.
+  `whs auto-pause`, `whs end` and `whs other-app` do to an exercise what the app does not (below). `whs asleep`, `whs awake` and `whs fall` are the wearer.
   A test run reaches both with `executeShellCommand("apksim whs distance 100")`.
 - **Permissions.** Steps, distance, calories and floors need `ACTIVITY_RECOGNITION`, a location or GPS `ACCESS_FINE_LOCATION`. A heart rate needs `BODY_SENSORS`, or `READ_HEART_RATE` for an app targeting 36 or later. Without it
   the registration fails with a `SecurityException`, which the client makes of any failure that starts with
@@ -50,6 +50,13 @@ the active duration. Anything else is refused, as Health Services rejects what i
 - **Without a place** (`whs gps no-gnss`) there are no locations and no distance; the ground covered meanwhile is not counted later.
 - **No listener:** the amounts, the goals and an end wait for the next one. The exercise lives in the app's process, so it ends with it.
 - **Starting** while one is in progress ends that one as superseded.
+- **Auto-pause** is `whs auto-pause` and `whs auto-resume`, for an app that turned it on; apksim does not watch for a stop
+  by itself. Every exercise but a workout can have it. An app's own pause and resume work on an auto-paused one.
+- **Ended by the watch:** `whs end pause-expired|missing-listener|prepare-expired|permission-lost`, with that reason. A
+  revoked permission ends by itself an exercise that needs it. A watch ends one five minutes after the last listener went;
+  here only the command does.
+- **Another app's exercise** is `whs other-app running` (`off` ends it): `getCurrentExerciseInfo` tells of it, it ends the
+  app's own as superseded, and the app's start ends it.
 - `getApiVersion` answers 2, so the client itself refuses what came later (debounced goals, batching modes, type configs).
 
 Google's ExerciseSample binds its workout service and starts it, so it needs the two to be one instance
@@ -87,5 +94,5 @@ at commit 32035271.
 ## Not done
 
 - Passive monitoring: a registration kept after the app's process ends.
-- Exercises: auto-pause, other apps' exercises, elevation, speed, pace, floors and the sport-specific types, ending one
-  after five minutes without a listener, keeping one over a process restart.
+- Exercises: elevation, speed, pace, floors and the sport-specific types, ending one
+  by itself after five minutes without a listener, keeping one over a process restart.

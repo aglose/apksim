@@ -69,6 +69,7 @@ class ExerciseActivity : Activity() {
       client.prepareExerciseAsync(WarmUpConfig(ExerciseType.WALKING, setOf(DataType.HEART_RATE_BPM, DataType.LOCATION)))
     }, "Start" to { client.startExerciseAsync(walk) }, "End" to client::endExerciseAsync))
     column.addView(row("Pause" to client::pauseExerciseAsync, "Resume" to client::resumeExerciseAsync, "Lap" to client::markLapAsync,
+      "Auto" to { client.overrideAutoPauseAndResumeForActiveExerciseAsync(true) },
       "Goal" to { client.addGoalToActiveExerciseAsync(ExerciseGoal.createOneTimeGoal(over(DataType.CALORIES_TOTAL, 50.0))) }))
     setContentView(column)
 

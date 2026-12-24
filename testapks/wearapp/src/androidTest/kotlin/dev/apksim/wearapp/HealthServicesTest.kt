@@ -174,6 +174,39 @@ class HealthServicesTest {
     hears("PASSIVE", "EXERCISE WALKING", "ASLEEP")
   }
 
+  /** What another app does is the wearer's exercise too, and one app's exercise ends the other's. */
+  @Test
+  fun anotherAppsExercise() {
+    apksim("whs other-app running")
+    tracked("1 RUNNING")
+    client.exerciseClient.setUpdateCallback(object : ExerciseUpdateCallback {
+      override fun onRegistered() {}
+      override fun onRegistrationFailed(throwable: Throwable) {}
+      override fun onAvailabilityChanged(dataType: DataType<*, *>, availability: Availability) {}
+      override fun onLapSummaryReceived(lapSummary: ExerciseLapSummary) {}
+      override fun onExerciseUpdateReceived(update: ExerciseUpdate) {
+        val told = update.exerciseStateInfo.run { "$state $endReason" }
+        if (heard.lastOrNull() != told) heard += told
+      }
+    })
+    client.exerciseClient.startExerciseAsync(ExerciseConfig(ExerciseType.WALKING, setOf(DataType.STEPS_TOTAL),
+      isAutoPauseAndResumeEnabled = true, isGpsEnabled = false))
+    hears("ACTIVE 0")
+    tracked("2 WALKING")
+    apksim("whs auto-pause")
+    apksim("whs auto-resume")
+    apksim("whs other-app biking")
+    hears("ACTIVE 0", "AUTO_PAUSED 0", "ACTIVE 0", "ENDED 5")
+    tracked("1 BIKING")
+    apksim("whs other-app off")
+    tracked("3 UNKNOWN")
+  }
+
+  private fun tracked(expected: String) {
+    val info = client.exerciseClient.getCurrentExerciseInfoAsync()
+    waitFor(expected) { info.isDone && info.get().run { "$exerciseTrackedStatus ${exerciseType.name}" } == expected }
+  }
+
   /** Never unregistered: the next test must not hear this one's either. */
   private fun measure() {
     client.measureClient.registerMeasureCallback(DataType.HEART_RATE_BPM, object : MeasureCallback {

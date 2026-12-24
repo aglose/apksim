@@ -200,12 +200,18 @@ public final class HealthServices {
   /** The app lost a permission (`permission revoke`, `permission reset`). */
   public static void permissionLost() {
     MeasureService m;
+    ExerciseService e;
     PassiveService p;
     synchronized (HealthServices.class) {
       m = measure;
+      e = exercise;
       p = passive;
     }
     if (m != null && !Sensors.heartRatePermitted()) m.close();
+    if (e != null) {
+      e.permissionLost();
+      activityChanged();
+    }
     if (p != null) p.permissionLost();
   }
 
@@ -233,6 +239,7 @@ public final class HealthServices {
    * now, on top of what there was (steps are `sensor steps +N`, and a moving `location` covers distance by itself).
    * whs heart-rate off-body|unavailable|auto and whs gps unavailable|no-gnss|acquiring|tethered|auto: why a watch has no
    * reading or place, or that its place is the phone's; auto is what `sensor heart-rate` and `location` give.
+   * whs auto-pause | auto-resume | end REASON | other-app NAME|off: the exercise, by the watch or by another app.
    * whs asleep | awake: the wearer. whs fall: they fell, just now.
    */
   public static String command(String[] a) {
@@ -246,6 +253,11 @@ public final class HealthServices {
           today.total(HealthData.DISTANCE), today.total(HealthData.CALORIES), today.total(HealthData.FLOORS))
           + describe("heart-rate", HEART_RATE_WORDS, heartRateSet) + describe("gps", GPS_WORDS, gpsSet)
           + (asleep ? " | asleep" : "");
+    }
+    if (EXERCISE_COMMANDS.contains(a[1])) {
+      String reply = ((ExerciseService) exercise()).control(a);
+      activityChanged();
+      return reply;
     }
     if (a.length == 2) {
       switch (a[1]) {
@@ -285,8 +297,11 @@ public final class HealthServices {
     return "ok";
   }
 
+  private static final Set<String> EXERCISE_COMMANDS = Set.of("auto-pause", "auto-resume", "end", "other-app");
+
   private static final String USAGE = "error: usage: whs [distance METRES | calories KCAL | floors N"
-      + " | heart-rate off-body|unavailable|auto | gps unavailable|no-gnss|acquiring|tethered|auto | asleep | awake | fall]";
+      + " | heart-rate off-body|unavailable|auto | gps unavailable|no-gnss|acquiring|tethered|auto | asleep | awake | fall"
+      + " | auto-pause | auto-resume | end REASON | other-app NAME|off]";
 
   private static final Map<String, Integer> HEART_RATE_WORDS = Map.of("auto", 0, "unavailable", HealthData.UNAVAILABLE,
       "off-body", HealthData.OFF_BODY);

@@ -6,6 +6,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.Parcel;
 import android.os.SystemClock;
+import dev.apksim.Answers;
 import dev.apksim.Sensors;
 import dev.apksim.SimClock;
 import java.util.ArrayList;
@@ -15,6 +16,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.Consumer;
 
 /**
@@ -31,11 +33,11 @@ final class ExerciseService extends HealthServices.Service {
   private static final int API_VERSION = 2;
 
   // ExerciseState
-  private static final int NONE = 0, ACTIVE = 2, PAUSED = 4, PREPARING = 15, ENDED = 18;
+  private static final int NONE = 0, ACTIVE = 2, PAUSED = 4, AUTO_PAUSED = 6, PREPARING = 15, ENDED = 18;
   // ExerciseEndReason
-  private static final int USER_END = 4, SUPERSEDED = 5;
+  private static final int PERMISSION_LOST = 1, PAUSE_EXPIRED = 2, MISSING_LISTENER = 3, USER_END = 4, SUPERSEDED = 5, PREPARE_EXPIRED = 6;
   // ExerciseTrackedStatus
-  private static final int OWNED_IN_PROGRESS = 2, NONE_IN_PROGRESS = 3;
+  private static final int OTHER_APP_IN_PROGRESS = 1, OWNED_IN_PROGRESS = 2, NONE_IN_PROGRESS = 3;
 
   /** ExerciseType's ids: biking, hiking, running, running on a treadmill, walking, workout. */
   private static final Map<Integer, String> EXERCISES = new LinkedHashMap<>();
@@ -49,6 +51,15 @@ final class ExerciseService extends HealthServices.Service {
     EXERCISES.put(82, "workout");
   }
 
+  /** Those the watch can tell a stop in: all but a workout, which may be any movement. */
+  private static boolean pausesItself(int exercise) {
+    return EXERCISES.containsKey(exercise) && exercise != 82;
+  }
+
+  /** `whs end`'s reasons, each one the watch has of its own. */
+  private static final Map<String, Integer> END_REASONS = Map.of("permission-lost", PERMISSION_LOST, "pause-expired", PAUSE_EXPIRED,
+      "missing-listener", MISSING_LISTENER, "prepare-expired", PREPARE_EXPIRED);
+
   private static final List<HealthData.Type> TOTALS = List.of(HealthData.STEPS, HealthData.DISTANCE, HealthData.CALORIES);
   private static final List<HealthData.Type> GOALS = List.of(HealthData.STEPS, HealthData.DISTANCE, HealthData.CALORIES,
       HealthData.ACTIVE_DURATION);
@@ -56,6 +67,7 @@ final class ExerciseService extends HealthServices.Service {
       HealthData.STEPS.name(), HealthData.DISTANCE.name(), HealthData.CALORIES.name());
 
   private static final String NO_EXERCISE = "No exercise is in progress";
+  private static final String NO_AUTO_PAUSE = "Auto-pause is not supported for this exercise on this device";
 
   /** Faster than this between two fixes, somebody put the device elsewhere (`location LAT LNG`): no distance covered. */
   private static final double MAX_SPEED = 100;
@@ -106,11 +118,18 @@ final class ExerciseService extends HealthServices.Service {
     /** Why Health Services refuses it, or null. */
     String refused() {
       if (!EXERCISES.containsKey(exercise)) return "Exercise type " + exercise + " is not supported on this device";
-      if (autoPause) return "Auto-pause is not supported on this device";
+      if (autoPause && !pausesItself(exercise)) return NO_AUTO_PAUSE;
       Set<String> types = new LinkedHashSet<>(points);
       types.addAll(aggregates);
       for (String t : types) if (!TYPES.contains(t)) return t + " is not supported on this device";
       for (Goal g : goals) if (!g.supported()) return "A goal for " + g.condition.type() + " is not supported on this device";
+      return missing();
+    }
+
+    /** The failure for a permission the app does not have (now), or null. */
+    String missing() {
+      Set<String> types = new LinkedHashSet<>(points);
+      types.addAll(aggregates);
       if (gps) types.add(HealthData.LOCATION.name());
       return HealthServices.missing(types);
     }
@@ -204,6 +223,7 @@ final class ExerciseService extends HealthServices.Service {
   // All guarded by this; what the client is told goes through the outbox.
   private int state = NONE;
   private int endReason;
+  private int otherApp;  // the exercise another app does (`whs other-app`), 0 for none
   private Config config = new Config();
   private Span exercise = new Span(), lap = new Span();
   private int laps;
@@ -313,10 +333,15 @@ final class ExerciseService extends HealthServices.Service {
         act(status, () -> changeGoal(goal, code == ADD_GOAL));
       }
       case OVERRIDE_AUTO_PAUSE -> {
-        message(data);
+        boolean on = autoPause(message(data));
         IBinder status = data.readStrongBinder();
         reply.writeNoException();
-        status(status, "Auto-pause is not supported on this device");
+        act(status, () -> {
+          if (!started()) return refuse(NO_EXERCISE);
+          if (on && !pausesItself(config.exercise)) return refuse(NO_AUTO_PAUSE);
+          config.autoPause = on;
+          return told();
+        });
       }
       default -> {
         return false;
@@ -364,6 +389,13 @@ final class ExerciseService extends HealthServices.Service {
     return new byte[0];
   }
 
+  /** An AutoPauseAndResumeConfigRequest's flag, field 2. */
+  private static boolean autoPause(byte[] request) {
+    Proto.Reader r = new Proto.Reader(request);
+    while (r.next()) if (r.field == 2) return r.number != 0;
+    return false;
+  }
+
   /** An ExerciseGoalRequest is no message: the package, then the goal as writeParcelable writes it. */
   private static byte[] goal(Parcel data) {
     if (data.readInt() == 0) return null;
@@ -383,7 +415,7 @@ final class ExerciseService extends HealthServices.Service {
                   .varint(2, HealthData.GREATER_THAN_OR_EQUAL));
             }
           }
-          c.varint(4, 0).varint(5, 1);  // no auto-pause; laps
+          c.varint(4, pausesItself(exercise) ? 1 : 0).varint(5, 1);  // auto-pause; laps
         }));
       }
     }).toBytes();
@@ -392,7 +424,7 @@ final class ExerciseService extends HealthServices.Service {
   // ---- the exercise ----
 
   private boolean started() {
-    return state == ACTIVE || state == PAUSED;
+    return state == ACTIVE || state == PAUSED || state == AUTO_PAUSED;
   }
 
   private Outcome prepare(Config c) {
@@ -407,6 +439,7 @@ final class ExerciseService extends HealthServices.Service {
     String refused = c.refused();
     if (refused != null) return refuse(refused);
     byte[] superseded = started() ? ended(SUPERSEDED) : new byte[0];
+    otherApp = 0;
     begin(c, ACTIVE);
     run();
     beat();
@@ -477,6 +510,64 @@ final class ExerciseService extends HealthServices.Service {
     endReason = reason;
     endUntold = listener == null;
     return update();
+  }
+
+  /** The watch's own doing: whs auto-pause | auto-resume | end REASON | other-app NAME|off. */
+  String control(String[] a) {
+    String reply;
+    synchronized (this) {
+      reply = switch (a[1]) {
+        case "auto-pause" -> {
+          if (state != ACTIVE) yield Answers.failed("error: no exercise is active");
+          if (!config.autoPause) yield Answers.failed("error: the app did not turn auto-pause on");
+          stop(AUTO_PAUSED);
+          tell(update());
+          yield "ok";
+        }
+        case "auto-resume" -> {
+          if (state != AUTO_PAUSED) yield Answers.failed("error: no exercise is auto-paused");
+          run();
+          tell(update());
+          yield "ok";
+        }
+        case "end" -> {
+          Integer reason = a.length == 3 ? END_REASONS.get(a[2]) : null;
+          if (reason == null) yield Answers.failed("error: usage: whs end " + String.join("|", new TreeSet<>(END_REASONS.keySet())));
+          boolean applies = switch (reason) {
+            case PREPARE_EXPIRED -> state == PREPARING;
+            case PAUSE_EXPIRED -> state == PAUSED || state == AUTO_PAUSED;
+            case PERMISSION_LOST -> state == PREPARING || started();
+            default -> started();
+          };
+          if (!applies) yield Answers.failed("error: " + (reason == PREPARE_EXPIRED ? "no exercise is being prepared"
+              : reason == PAUSE_EXPIRED ? "no exercise is paused" : "no exercise is in progress"));
+          tell(ended(reason));
+          yield "ok";
+        }
+        case "other-app" -> {
+          int exercise = 0;
+          for (var e : EXERCISES.entrySet()) if (a.length == 3 && e.getValue().equals(a[2])) exercise = e.getKey();
+          if (exercise == 0 && !(a.length == 3 && a[2].equals("off"))) {
+            yield Answers.failed("error: usage: whs other-app " + String.join("|", EXERCISES.values()) + "|off");
+          }
+          if (exercise != 0 && started()) tell(ended(SUPERSEDED));
+          otherApp = exercise;
+          yield "ok";
+        }
+        default -> throw new IllegalArgumentException(a[1]);
+      };
+    }
+    outbox.send();
+    return reply;
+  }
+
+  /** An exercise that needs a permission the app has no more ends. */
+  void permissionLost() {
+    synchronized (this) {
+      if (state != PREPARING && !started() || config.missing() == null) return;
+      tell(ended(PERMISSION_LOST));
+    }
+    outbox.send();
   }
 
   private Outcome changeGoal(Goal goal, boolean add) {
@@ -653,16 +744,19 @@ final class ExerciseService extends HealthServices.Service {
   }
 
   private synchronized byte[] info() {
-    return new Proto.Writer().bytes(1, info(state == PREPARING || started())).toBytes();
+    byte[] doing = doing();
+    if (doing == null) doing = state == PREPARING ? info(OWNED_IN_PROGRESS, config.exercise) : info(NONE_IN_PROGRESS, 0);
+    return new Proto.Writer().bytes(1, doing).toBytes();
   }
 
-  private byte[] info(boolean owned) {
-    return new Proto.Writer().varint(1, owned ? OWNED_IN_PROGRESS : NONE_IN_PROGRESS).varint(2, owned ? config.exercise : 0).toBytes();
+  private static byte[] info(int status, int exercise) {
+    return new Proto.Writer().varint(1, status).varint(2, exercise).toBytes();
   }
 
   /** The ExerciseInfo of the exercise the wearer is doing, or null: preparing one is not doing it. */
   synchronized byte[] doing() {
-    return started() ? info(true) : null;
+    if (started()) return info(OWNED_IN_PROGRESS, config.exercise);
+    return otherApp != 0 ? info(OTHER_APP_IN_PROGRESS, otherApp) : null;
   }
 
   /** The exercise for `whs`. */
@@ -671,18 +765,21 @@ final class ExerciseService extends HealthServices.Service {
       case PREPARING -> "preparing";
       case ACTIVE -> "active";
       case PAUSED -> "paused";
+      case AUTO_PAUSED -> "auto-paused";
       case ENDED -> "ended";
       default -> "none";
     };
-    if (state == NONE) return "exercise none";
+    String other = otherApp == 0 ? "" : " | other-app " + EXERCISES.get(otherApp);
+    if (state == NONE) return "exercise none" + other;
     return String.format(Locale.ROOT, "exercise %s %s active=%ds steps=%d distance=%.1fm calories=%.1fkcal laps=%d",
         name, EXERCISES.get(config.exercise), active() / 1000, Math.round(exercise.total(HealthData.STEPS)),
-        exercise.total(HealthData.DISTANCE), exercise.total(HealthData.CALORIES), laps);
+        exercise.total(HealthData.DISTANCE), exercise.total(HealthData.CALORIES), laps) + other;
   }
 
   /** Between tests. */
   synchronized void close() {
     state = NONE;
+    otherApp = 0;
     listener = null;
     endUntold = false;
     fix = from = null;
