@@ -212,6 +212,25 @@ static void *tls_thread(void *p) {
   return NULL;
 }
 
+// A constructor that waits for its thread, whose use of a thread-local variable is the library's first. Two seconds at most.
+static _Atomic long in_constructor;
+static long after_constructor;
+static void *first_tls(void *p) {
+  in_constructor = tls_shared;
+  return p;
+}
+__attribute__((constructor)) static void waits_for_tls(void) {
+  pthread_t t;
+  if (pthread_create(&t, NULL, first_tls, NULL)) return;
+  for (int i = 0; i < 2000 && !in_constructor; i++) usleep(1000);
+  after_constructor = in_constructor;
+  pthread_detach(t);
+}
+static const char *check_tls_in_constructor(void) {
+  if (after_constructor != 42) FAIL("the constructor's thread read %ld in its two seconds, want 42", after_constructor);
+  return "ok";
+}
+
 static const char *check_tls(void) {
   enum { N = 4 };
   pthread_barrier_t barrier;
@@ -1998,6 +2017,7 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_check(JNIEnv 
   const char *r = !strcmp(name, "stackGuard") ? check_stack_guard()
                   : !strcmp(name, "table")    ? check_table()
                   : !strcmp(name, "tls")      ? check_tls()
+                  : !strcmp(name, "tls-in-constructor") ? check_tls_in_constructor()
                   : !strcmp(name, "mutex")    ? check_mutex()
                   : !strcmp(name, "cond")     ? check_cond()
                   : !strcmp(name, "threadAttr") ? check_thread_attr()

@@ -353,7 +353,8 @@ through JNI, content and focus, a recreation with three saved bytes and the fina
   `mrs xN, tpidr_el0` becomes an `adrp` of that page, with a process-wide random stack guard at +0x28. The Mac used
   Darwin's TPIDRRO_EL0, whose slot read zero here and belongs to the host. Like arm64 Linux, the Mac now returns
   TLSDESC offsets relative to the module page and saves all SIMD registers in the resolver. TLS variables themselves
-  still use a pthread key per module. Other bionic slots and using the raw thread pointer as an identity are unsupported,
+  still use a pthread key per module, made at the first use under a lock of its own: under the loader's, a constructor
+  that waited for a thread using one never returned (`waits_for_tls` in `loaderfixture.c`). Other bionic slots and using the raw thread pointer as an identity are unsupported,
   but in a library that makes its own system calls (the section below).
   `NativeLoaderTest.stackGuardIsStableOnEveryThread` also checks for a zero guard. A failed check in an APK still
   aborts, with the calling library and offset on the Mac. `__memchr_chk` (both hosts, checked by `bionicExtras`)

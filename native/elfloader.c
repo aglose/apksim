@@ -1845,16 +1845,18 @@ void *tls_descriptor(Module *m, uint64_t offset) {
 }
 
 static char *tls_block(Module *m) {
-  if (!m->tls_key_ready) {
-    pthread_mutex_lock(&load_lock);
+  // Not load_lock: that is held while constructors run, and one may wait for a thread that comes here.
+  static pthread_mutex_t key_lock = PTHREAD_MUTEX_INITIALIZER;
+  if (!__atomic_load_n(&m->tls_key_ready, __ATOMIC_ACQUIRE)) {
+    pthread_mutex_lock(&key_lock);
     if (!m->tls_key_ready) {
       if (pthread_key_create(&m->tls_key, NULL)) {
         dprintf(bionic_log_fd(), "[apksim] no thread key is left for the thread-local variables of %s\n", m->name);
         abort();
       }
-      m->tls_key_ready = 1;
+      __atomic_store_n(&m->tls_key_ready, 1, __ATOMIC_RELEASE);
     }
-    pthread_mutex_unlock(&load_lock);
+    pthread_mutex_unlock(&key_lock);
   }
   char *b = pthread_getspecific(m->tls_key);
   if (!b) {
