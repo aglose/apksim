@@ -54,8 +54,11 @@ expect 'a source by its simple name' 'ok dev.apksim.watchface/.CountComplication
 # Activated before it is asked, and every field in one line.
 shown 'its data' 'SHORT_TEXT shown requests=1 answers=1 text="0" title="a" description="The \"count\"\nof taps" icon tap'
 expect 'a tap' '-> ok' 'complication tap' 'settle 10000 300'
+# The app asks for the update itself, through the Wear SDK: the library asks the source and hands over what it answers.
+for _ in $(seq 1 40); do drive complication | grep -q 'answers=2' && break; sleep 0.25; done
+shown 'the count its tap raised' 'SHORT_TEXT shown requests=1 answers=2 text="1" title="a" description="The \"count\"\nof taps" icon tap'
 expect 'a refresh' '-> ok' 'complication refresh'
-shown 'the count its tap raised' 'requests=2 answers=2 text="1" title="a"'
+shown 'the count again' 'requests=2 answers=3 text="1" title="a"'
 # Another type is another slot: the first is deactivated.
 expect 'another type' 'ok dev.apksim.watchface/.CountComplication RANGED_VALUE' 'complication show CountComplication ranged_value'
 shown 'a value in a range' 'requests=1 answers=1 text="1 of 10" title="ada" description="The \"count\"\nof taps" value=1.0 min=0.0 max=10.0'
@@ -69,6 +72,12 @@ drive 'clock 2027-01-01T11:05:30Z' >/dev/null
 shown 'an hour later' 'answers=1 text="in 25m" description="Meeting"'
 drive 'clock 2027-01-01T11:31:00Z' >/dev/null
 shown 'after the entry' 'answers=1 text="now" description="Meeting" tap'
+# Its tap asks for an update too, now of this one: a countdown and a timeline as the Wear SDK has them.
+expect 'its tap' '-> ok' 'complication tap'
+for _ in $(seq 1 40); do drive complication | grep -q 'answers=2' && break; sleep 0.25; done
+shown 'a countdown from the app' 'requests=1 answers=2 text="in 1h 30m" description="Meeting"'
+drive 'clock 2027-01-01T13:31:00Z' >/dev/null
+shown 'after that entry' 'answers=2 text="now" description="Meeting" tap'
 drive 'clock real' >/dev/null
 # No data, no change, no answer.
 expect 'a source without data' '-> ok' 'complication show BrokenComplication'

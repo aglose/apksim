@@ -15,8 +15,13 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.OutcomeReceiver;
 import android.os.Parcel;
 import android.os.Parcelable;
+import com.google.wear.services.complications.ActiveComplicationConfig;
+import com.google.wear.services.complications.ComplicationData;
+import com.google.wear.services.complications.ComplicationSlotConfig;
+import com.google.wear.services.complications.ComplicationsManager;
 import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -24,6 +29,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.Executor;
 
 /**
  * Wear OS complications: the `complication` control command. On a watch the system binds an app's
@@ -99,6 +105,7 @@ final class WearComplications {
         }
         if (current != null) current.end();
         current = new Active(app, source, type, nextId++);
+        answerUpdateRequests();
         current.bind();
         return "ok " + current.name.flattenToShortString() + " " + type;
       }
@@ -121,6 +128,50 @@ final class WearComplications {
         return usage();
       }
     }
+  }
+
+  /**
+   * The system's side of {@code ComplicationDataSourceUpdateRequester}: up to Android 15 a broadcast to the watch's own
+   * app, after that the Wear SDK, through which the library asks its source itself and hands over the data. From the first
+   * `show` on; before it an app is told that none of its complications is active.
+   */
+  private static void answerUpdateRequests() {
+    if (RemoteBroadcasts.systemApp != null) return;
+    Handler main = new Handler(Looper.getMainLooper());
+    RemoteBroadcasts.systemApp = i -> {
+      String action = i.getAction();
+      boolean all = (PACKAGE + "ACTION_REQUEST_UPDATE_ALL").equals(action);
+      if (!all && !(PACKAGE + "ACTION_REQUEST_UPDATE").equals(action)) return;
+      ComponentName source = i.getParcelableExtra(PACKAGE + "EXTRA_PROVIDER_COMPONENT");
+      int[] ids = i.getIntArrayExtra(PACKAGE + "EXTRA_COMPLICATION_IDS");
+      main.post(() -> {
+        if (current == null || !current.name.equals(source)) return;
+        if (all || ids != null && Arrays.stream(ids).anyMatch(id -> id == current.id)) current.updateRequested();
+      });
+    };
+    ComplicationsManager.setHost(new ComplicationsManager.Host() {
+      @Override
+      public void active(Executor executor, OutcomeReceiver<List<ActiveComplicationConfig>, Throwable> receiver) {
+        main.post(() -> {
+          Active a = current;
+          List<ActiveComplicationConfig> active = a == null ? List.of()
+              : List.of(new ActiveComplicationConfig(new ComplicationSlotConfig(a.id, a.name, TYPES.get(a.type))));
+          executor.execute(() -> receiver.onResult(active));
+        });
+      }
+
+      @Override
+      public void update(int id, ComplicationData data, Executor executor, OutcomeReceiver<Void, Throwable> receiver) {
+        main.post(() -> {
+          Active a = current;
+          Throwable refused = a == null || a.id != id ? ComplicationsManager.notActive(id) : a.updated(data);
+          executor.execute(() -> {
+            if (refused == null) receiver.onResult(null);
+            else receiver.onError(refused);
+          });
+        });
+      }
+    });
   }
 
   private static String usage() {
@@ -205,6 +256,8 @@ final class WearComplications {
     private boolean ended;
     private boolean activated;
     private boolean waiting;
+    /** An update the app asked for is on its way. */
+    private boolean updating;
     private int requests;
     private int answers;
     /** The last data. A source that answers null keeps it. */
@@ -284,6 +337,49 @@ final class WearComplications {
       if (provider != null) request();
       else if (error != null) return Answers.failed("error: " + error);
       return "ok";  // without a provider yet: asked for once it is bound
+    }
+
+    /** The app says its data has changed. As for a tile, a request that is out is answered first, and they come a second apart. */
+    void updateRequested() {
+      if (updating) return;
+      updating = true;
+      main.postDelayed(this::update, 1000);
+    }
+
+    private void update() {
+      if (waiting) {
+        main.postDelayed(this::update, 1000);
+        return;
+      }
+      updating = false;
+      request();
+    }
+
+    /** The app hands over new data, unasked. What is wrong with it, or null. */
+    Throwable updated(ComplicationData d) {
+      Data read;
+      try {
+        read = new Data(d.getType(), d.toWire(text -> {
+          Parcel p = Parcel.obtain();
+          try {
+            p.writeBundle(text);
+            p.setDataPosition(0);
+            return (Parcelable) ((Parcelable.Creator<?>) Class.forName(PACKAGE + "ComplicationText", true, app.getClassLoader())
+                .getField("CREATOR").get(null)).createFromParcel(p);
+          } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+          } finally {
+            p.recycle();
+          }
+        }));
+      } catch (RuntimeException | LinkageError e) {
+        fail("its data cannot be read: " + e);
+        return e;
+      }
+      answered();
+      answers++;
+      data = read;
+      return null;
     }
 
     private void request() {

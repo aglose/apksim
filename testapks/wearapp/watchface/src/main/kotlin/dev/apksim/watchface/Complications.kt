@@ -2,6 +2,7 @@ package dev.apksim.watchface
 
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
@@ -18,12 +19,13 @@ import androidx.wear.watchface.complications.data.TimeDifferenceComplicationText
 import androidx.wear.watchface.complications.data.TimeDifferenceStyle
 import androidx.wear.watchface.complications.datasource.ComplicationDataSourceService
 import androidx.wear.watchface.complications.datasource.ComplicationDataTimeline
+import androidx.wear.watchface.complications.datasource.ComplicationDataSourceUpdateRequester
 import androidx.wear.watchface.complications.datasource.ComplicationRequest
 import androidx.wear.watchface.complications.datasource.TimeInterval
 import androidx.wear.watchface.complications.datasource.TimelineEntry
 import java.time.Instant
 
-/** A count that its tap raises. The title has what the watch told the service, in order: a(ctivated), d(eactivated). */
+/** A count that its tap raises, which asks for an update. The title has what the watch told the service, in order: a(ctivated), d(eactivated). */
 class CountComplication : ComplicationDataSourceService() {
   override fun onComplicationActivated(complicationInstanceId: Int, type: ComplicationType) { events += "a" }
   override fun onComplicationDeactivated(complicationInstanceId: Int) { events += "d" }
@@ -50,7 +52,13 @@ class CountComplication : ComplicationDataSourceService() {
 }
 
 class CountReceiver : BroadcastReceiver() {
-  override fun onReceive(context: Context, intent: Intent) { CountComplication.count++ }
+  override fun onReceive(context: Context, intent: Intent) {
+    CountComplication.count++
+    // Both sources, and at most one of them is on the watch face.
+    for (source in listOf(CountComplication::class.java, ClockComplication::class.java)) {
+      ComplicationDataSourceUpdateRequester.create(context, ComponentName(context, source)).requestUpdateAll()
+    }
+  }
 }
 
 /** Answers once, for a meeting in 90 minutes: the watch counts down to it, and says it has begun when it has. */

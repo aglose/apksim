@@ -82,8 +82,11 @@ if [[ "${WEAR_BUTTONS:-0}" == 1 ]]; then
   # Its tap opens an activity, though the user had left the app.
   drive home 'complication tap'
   capture tapped 'pressed none'
+  # That activity asked for an update, as the one at launch did before the complication was shown.
+  for _ in $(seq 1 40); do drive complication | grep -q 'answers=2' && break; sleep 0.25; done
+  old 'requests=2 answers=2 title="in 1h 30m"'
   drive 'clock 2027-01-01T10:31:00Z'
-  old 'answers=1 not-valid-now'
+  old 'answers=2 not-valid-now'
   drive back 'clock real'
   # Another square size is not a turn, and a turn is kept through one.
   drive 'size 240x240'
