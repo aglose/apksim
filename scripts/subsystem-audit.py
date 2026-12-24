@@ -52,6 +52,7 @@ STATUS = {
     'background-work': ('simulated', 'jobs, services, alarms', 'WorkManager, JobScheduler, AlarmManager and services run on the simulated clock'),
     'native-gles': ('partial', '--gles', 'EGL, GLES and ANativeWindow called from native libraries work on an Apple Silicon Mac with ANGLE (the Android SDK emulator has it, or APKSIM_GLES_DIR) and in the Linux image (Mesa, on the CPU), stubs without either'),
     'native-audio': ('missing', '', 'OpenSL ES / AAudio missing by default (macOS APKSIM_AAUDIO=1 enables muted PCM callback output)'),
+    'app-widgets': ('partial', '', 'the system\'s widget service, for an AppWidgetHost of the app\'s own; no home screen (docs/internals/app-widgets.md)'),
     'native-activity': ('partial', '', 'NativeActivity lifecycle only: surface/input-queue callbacks, AConfiguration_*, the ANativeActivity_* helpers and Vulkan are missing'),
 }
 
@@ -63,6 +64,7 @@ RULES = {
     'sensors': [('t', r'^Landroid/hardware/(Sensor\w*|TriggerEvent\w*)$'), ('u', r'^android\.hardware\.sensor\.'),
                 ('p', r'^android\.permission\.(BODY_SENSORS|ACTIVITY_RECOGNITION|HIGH_SAMPLING_RATE_SENSORS)'),
                 ('t', r'^Lcom/google/android/gms/location/ActivityRecognition'), ('n', r'^ASensor\w*$')],
+    'app-widgets': [('t', r'^Landroid/appwidget/'), ('a', r'^android\.appwidget\.action\.')],
     'health-connect': [('t', r'^Landroid/health/connect/'), ('t', r'^Landroidx/health/connect/'),
                        ('s', r'^(androidx\.health\.|android\.health\.connect|com\.google\.android\.apps\.healthdata)'),
                        ('p', r'^android\.permission\.health\.|^androidx\.health\.'), ('a', r'^androidx\.health\.|^android\.health\.')],
