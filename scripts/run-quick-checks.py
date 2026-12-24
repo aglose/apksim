@@ -112,14 +112,16 @@ CHECKS = [
 def run_one(item):
     name, cmd = item
     t0 = time.monotonic()
-    env = dict(os.environ, APKSIM_STANDBY="0")
+    env = dict(os.environ, APKSIM_STANDBY="0", PYTHONUNBUFFERED="1")  # unbuffered: a traceback comes after what was printed before it
     r = subprocess.run(cmd, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     return name, r.returncode, time.monotonic() - t0, r.stdout
 
 
 TAIL = 4000  # characters of a failed check's output that are printed as they are
 BEFORE = 3  # lines printed before a failing one: often what the check's program logged about it
+AFTER = 20  # indented lines printed after it: what was seen instead, or a stack
 MOST = 40  # failing lines printed from the part before the tail
+LONGEST = 500  # characters of one of those lines
 FAILING = re.compile(r"\b(FAIL(S|ED|URE)?|WRONG|Traceback|AssertionError|Exception in thread)\b")
 PASSED = re.compile(r"\s*(ok|PASS)\b")  # such a line may name a failure it tested
 
@@ -131,15 +133,25 @@ def report(out):
     start = len(out) - TAIL
     # A line that the cut goes through counts as left out, so that it is printed whole if it failed.
     lines = out[:start].split("\n")
-    lines[-1] += out[start:].split("\n", 1)[0]
+    if lines[-1]:
+        lines[-1] += out[start:].split("\n", 1)[0]
+    else:
+        lines.pop()
     failing = [i for i, line in enumerate(lines) if FAILING.search(line) and not PASSED.match(line)]
-    text, shown = [], -1
+    keep = set()
     for i in failing[:MOST]:
-        first = max(shown + 1, i - BEFORE)
-        if first > shown + 1:
+        end = i + 1
+        while end < len(lines) and lines[end][:1] in (" ", "\t") and not PASSED.match(lines[end]):
+            end += 1
+        keep.update(range(max(0, i - BEFORE), min(end, i + 1 + AFTER)))
+        if "Traceback" in lines[i] and end < len(lines):
+            keep.add(end)  # the exception itself
+    text, last = [], -1
+    for i in sorted(keep):
+        if i > last + 1:
             text.append("...")
-        text += [line if len(line) <= 500 else line[:500] + "..." for line in lines[first:i + 1]]
-        shown = i
+        text.append(lines[i] if len(lines[i]) <= LONGEST else lines[i][:LONGEST] + "...")
+        last = i
     if len(failing) > MOST:
         text.append(f"... and {len(failing) - MOST} more failing lines")
     if not failing:
@@ -170,7 +182,17 @@ def self_test():
     check("FAIL cut " + "y" * 50 + "\n" in got, "a failing line that the cut goes through is printed whole")
     got = report("".join(f"FAIL {i}\n" for i in range(MOST + 5)) + passing)
     check(f"FAIL {MOST - 1}\n" in got and f"FAIL {MOST}\n" not in got and "and 5 more failing lines" in got, "many failures are counted, not printed")
-    for line in ("FAILED: x", "3 FAILED", "Traceback (most recent call last):", "WRONG x", 'Exception in thread "main" x'):
+    got = report("ok   a\nFAIL b\n     seen c\n  ok d\n" + passing)
+    check("FAIL b\n     seen c\n---" in got, "the indented lines after a failure, up to one that passed")
+    got = report("Traceback (most recent call last):\n" + '  File "x"\n' * 50 + "KeyError: 'the cause'\n" + passing)
+    check(got.count('File "x"') == AFTER and "...\nKeyError: 'the cause'\n---" in got, "a long traceback, with its exception")
+    got = report("FAIL " + "w" * 900 + "\n" + passing)
+    check("w" * (LONGEST - 5) + "...\n" in got and "w" * LONGEST not in got, "a long line is shortened")
+    whole = "FAIL first\n" + "z" * (TAIL - 12) + "\n"
+    check(len(whole) == TAIL and report(whole) == whole, f"an output of {TAIL} characters is printed as it is")
+    check(report("ok   a\n" + whole).count("FAIL first") == 1, "a failure right after the cut is printed once")
+    for line in ("FAIL: x", "FAILS x", "FAILURE x", "FAILED: x", "3 FAILED", "Traceback (most recent call last):", "AssertionError: x", "WRONG x",
+                 'Exception in thread "main" x'):
         check(line in report(line + "\n" + passing), f"failing: {line}")
     sys.exit(1 if bad else 0)
 

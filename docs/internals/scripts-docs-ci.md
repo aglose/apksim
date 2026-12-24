@@ -710,7 +710,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   image with the GHCR BuildKit cache `ghcr.io/aglose/apksim-candidate:buildcache-amd64`. `quick-checks`
   (`scripts/run-quick-checks.py -j 4`) runs after it: add an image-free check to `CHECKS` there, not as a step in
   `ci.yml`. Of a failed check it prints the last 4,000 characters, after the failing lines (`FAIL`, `WRONG`, a
-  traceback) from the part before them, each with the three lines above it (`--self-test`, a quick check itself). `instrument-check.py` and `capacity-check.py` have a runner to themselves (`instrument-checks`, after
+  traceback) from the part before them, each with the three lines above it and the indented ones below (`--self-test`, a quick check itself). `instrument-check.py` and `capacity-check.py` have a runner to themselves (`instrument-checks`, after
   `changes`): they check which processes run at once, which other checks beside them change. `minified`, beside `build`,
   makes the test app's R8 build and the Wear app, and `linux-minified` runs the checks that read them, then `share`. Then the `linux` legs, `app`,
   `timing`, `serve`, `replay`, `crawl`, `sweep`, `suites`, `options` and `tools`: what each runs is in
