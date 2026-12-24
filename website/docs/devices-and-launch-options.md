@@ -83,7 +83,11 @@ same names, with each phone's punch-hole camera reported to the app as its displ
     The face shows the time only: there are no notifications on it yet.
 - **Complications:** `complication list` names the app's data sources and the types each has. `complication show COMPONENT [TYPE]`
     asks one for its data as a watch face does, and `complication` prints it: `text="7:30" title="Alarm" tap`. `complication tap`
-    does what a tap on it does, `complication refresh` asks again, and so does the app's own request for an update. There is no watch face to draw it on yet. Start with `--no-activity` to test it alone.
+    does what a tap on it does, `complication refresh` asks again, and so does the app's own request for an update. Start with `--no-activity` to test it alone.
+- **Watch faces** written with `androidx.wear.watchface` (from a source checkout, after `scripts/build-tile-host.sh`): `watchface list` names the
+    app's faces and `watchface show COMPONENT` draws one. Taps, screenshots and `ambient on|off` work on it. `watchface` says whether it is
+    shown and what is in each complication slot, `watchface set SLOT SOURCE` puts one of the app's own complications there, and
+    `watchface style SETTING=OPTION` changes the style. `watchface remove` takes it away. Faces in the Watch Face Format, which have no code, are not drawn yet.
 - **Shape:** On round watches, `shot watch.png` and first-frame `--shot watch.png` save a PNG with transparent
     corners, using the same circle as `serve`. Use `shot --raw watch.png` to keep the full rectangular frame
     for existing screenshot baselines (`snapshot.py --raw`, or `"raw": true` in its spec, does so for

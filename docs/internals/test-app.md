@@ -266,3 +266,4 @@ See the fixture README for commands.
 `testapks/wearapp/watchface` is a second app of the same build, for what a watch face and its complications need: androidx.wear.watchface and
 com.google.android.support:wearable, which `ButtonsActivity` uses, have classes of the same names. `CountComplication`, `ClockComplication` and
 `BrokenComplication` are its complications (wear-complications.md); `OldComplication`, of the older library, is in the first app.
+`PlainFace` is its watch face (wear-watch-faces.md): flat colours, one style setting and two complication slots.

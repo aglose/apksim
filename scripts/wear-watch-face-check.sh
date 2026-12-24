@@ -1,0 +1,121 @@
+#!/bin/bash
+# The Wear fixture's watch face, its style, taps, complications and ambient mode (docs/internals/wear-watch-faces.md), against the local runtime or a Linux image.
+# wear-watch-face-check.sh APK OUTPUT [IMAGE]   Needs scripts/build-tile-host.sh first, or WEAR_TILE_HOST=FILE.
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+out="$(mkdir -p "$2" && cd "$2" && pwd)"
+port="${WEAR_PORT:-7551}"
+cp "$1" "$out/wear.apk"
+good="${WEAR_TILE_HOST:-$root/work/runtime/wear-tile-host.apk}"
+[[ -f "$good" ]] || { echo "wear-watch-face-check: no tile host at $good" >&2; exit 1; }
+rm -f "$out/tile-host.apk"  # it comes later
+args=(--headless --device watch --no-activity --control "$port")
+drive() { APKSIM_DRIVE_TRIES=900 python3 "$root/scripts/drive.py" "$port" "$@"; }
+if [[ -n "${3:-}" ]]; then
+  name=apksim-wear-watch-face-$$
+  platform="linux/$(docker image inspect -f '{{.Architecture}}' "$3")"
+  docker run -d --name "$name" --platform "$platform" -p "127.0.0.1:$port:$port" -v "$out:/work" "$3" \
+    "${args[@]}" --control-bind 0.0.0.0 --jvm -Dapksim.tileHost=/work/tile-host.apk wear.apk >/dev/null
+  trap 'docker logs "$name" >"$out/runtime.log" 2>&1 || true; docker rm -f "$name" >/dev/null || true' EXIT
+  shots=/work
+else
+  "${APKSIM:-$root/apksim}" "${args[@]}" --jvm "-Dapksim.tileHost=$out/tile-host.apk" "$out/wear.apk" >"$out/runtime.log" 2>&1 &
+  pid=$!
+  trap 'if kill -0 "$pid" 2>/dev/null; then kill "$pid" || true; fi' EXIT
+  shots=$out
+fi
+# Docker's port proxy accepts before the app listens, so wait for an answer rather than a connection.
+answered=
+for _ in $(seq 1 480); do
+  if APKSIM_DRIVE_TRIES=1 python3 "$root/scripts/drive.py" "$port" ping 2>/dev/null | grep -q pong; then answered=1; break; fi
+  sleep 0.25
+done
+[[ -n "$answered" ]] || { echo "Wear app never answered on the control channel" >&2; exit 1; }
+
+# expect WHAT TEXT CMD...: the commands' answers, which must hold TEXT.
+expect() {
+  local what=$1 text=$2 got
+  shift 2
+  got="$(drive "$@" | tee -a "$out/control.log")"
+  grep -Fq -- "$text" <<<"$got" || { printf 'wear-watch-face-check: %s: no "%s" in\n%s\n' "$what" "$text" "$got" >&2; exit 1; }
+}
+# until WHAT TEXT CMD: the same, asked again for up to 15 s. A face draws each second, so `settle` never ends on one.
+until_it() {
+  local what=$1 text=$2 got=
+  for _ in $(seq 1 60); do
+    got="$(drive "$3" | tee -a "$out/control.log")"
+    if grep -Fq -- "$text" <<<"$got"; then return; fi
+    sleep 0.25
+  done
+  printf 'wear-watch-face-check: %s: no "%s" in\n%s\n' "$what" "$text" "$got" >&2
+  exit 1
+}
+# looks WHAT ARG...: a screenshot with what wear-watch-face-pixels.py is told, taken again for up to 15 s.
+looks() {
+  local what=$1 got=
+  shift
+  for _ in $(seq 1 30); do
+    drive "shot $shots/$what.png" >>"$out/control.log"
+    if got="$(python3 "$root/scripts/wear-watch-face-pixels.py" "$out/$what.png" "$@" 2>&1)"; then echo "$got"; return; fi
+    sleep 0.5
+  done
+  printf 'wear-watch-face-check: %s: %s\n' "$what" "$got" >&2
+  exit 1
+}
+
+rm -f "$out/control.log"
+expect 'the faces in the manifest' 'dev.apksim.watchface/.PlainFace "' 'watchface list'
+expect 'before any face' 'no watch face' watchface
+expect 'a face the app lacks' 'error: no watch face NoSuchFace' 'watchface show NoSuchFace'
+expect 'no face to style' 'error: no watch face is shown' 'watchface style'
+expect 'no tile host' 'error: no tile host at ' 'watchface show PlainFace'
+echo "not an APK" >"$out/tile-host.apk"
+expect 'one that is no APK' '-> ok' 'watchface show PlainFace'
+until_it 'what is wrong with it' '.PlainFace error: the tile host does not work' watchface
+cp "$good" "$out/tile-host.apk"
+expect 'a face by its simple name' 'ok dev.apksim.watchface/.PlainFace' 'watchface show PlainFace'
+# Its first slot asks for a source of the app's own by default.
+until_it 'the default complication' '.CountComplication SHORT_TEXT shown requests=1' watchface
+expect 'an empty slot' 'slot 101 ' watchface
+looks first 400000 400000 left
+expect 'the style' 'color=red*|green' 'watchface style'
+expect 'a style it has not' 'error: ' 'watchface style color=blue'
+expect 'another style' '-> ok' 'watchface style color=green'
+looks green 004000 004000 left
+# A tap beside the complications is the face's.
+expect 'a tap' '-> ok' 'tap 227 60'
+looks bar 004000 00FF00 left
+expect 'a slot it has not' 'error: the watch face has no slot 7' 'watchface set 7 ClockComplication'
+expect 'a type the slot does not take' 'error: ' 'watchface set 100 ClockComplication LONG_TEXT'
+expect 'a source' '-> ok' 'watchface set 101 ClockComplication'
+until_it 'its data' '.ClockComplication LONG_TEXT shown requests=1' watchface
+looks both 004000 00FF00 left right
+# Two more taps leave the bar as it was. With each the face says that this source has news, by the older libraries' broadcast.
+expect 'two taps' '-> ok' 'tap 227 60' 'wait 200' 'tap 227 60'
+until_it 'asked again' '.ClockComplication LONG_TEXT shown requests=2' watchface
+# A tap on a complication is what its source asked for, here one more on its count, which it then tells the watch.
+expect 'a tap on it' '-> ok' 'tap 150 340'
+until_it 'one more' 'text="1"' watchface
+expect 'ambient' '-> ok' 'ambient on'
+looks ambient 000000 888888 left right
+# A touch wakes the watch, and is not the face's: the bar stays.
+expect 'a touch' 'ambient -> ambient off' 'tap 227 60' 'wait 300' ambient
+looks active 004000 00FF00 left right
+# Behind the home screen and shown again, it is as it was, but has been told that it was hidden: the bar is blue.
+expect 'home, then the face' '-> ok' home 'wait 500' 'watchface show PlainFace'
+looks again 004000 0000FF left right
+# A new screen, as after a change of language: the user's choices are still there. The bar is the face's own and is gone.
+expect 'made again' '-> ok' recreate
+looks recreated 004000 004000 left right
+# A display that asks for something else of an ambient screen: the face draws the bar in white for it.
+expect 'burn-in' '-> ok' 'ambient on burnin'
+looks burnin 000000 FFFFFF left right
+expect 'and back' '-> ok' 'ambient off'
+looks after 004000 004000 left right
+expect 'an emptied slot' '-> ok' 'watchface set 101'
+looks emptied 004000 004000 left
+expect 'taking it away' 'watchface -> no watch face' 'watchface remove' 'wait 500' watchface
+expect 'a new one' '-> ok' 'watchface show .PlainFace'
+looks new 400000 400000 left
+drive quit >/dev/null
+echo "The fixture's watch face drew, took a style, taps and complications, went ambient and came back"

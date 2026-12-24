@@ -56,6 +56,7 @@ final class WearTiles {
 
   private static ClassLoader hostLoader;
   private static AssetManager hostAssets;
+  private static ClassLoader faceLoader;
   /** The ids of the tiles the user "has": the first `tile show` of one adds it, `tile remove` takes it away. */
   private static final Map<ComponentName, Integer> ADDED = new HashMap<>();
   private static int nextId = 1;
@@ -207,7 +208,7 @@ final class WearTiles {
     }
   }
 
-  private static Path hostApk() {
+  static Path hostApk() {
     String set = System.getProperty(HOST_APK);
     Path apk = set != null ? Storage.absolute(set)
         : Path.of(System.getProperty("apksim.runtime"), "wear-tile-host.apk");
@@ -215,11 +216,21 @@ final class WearTiles {
     return apk;
   }
 
+  /** The host's APK did not work: the next {@link #hostClass} loads the file again. */
+  static void forgetHostClasses() {
+    faceLoader = null;
+  }
+
+  /** A class of the tile host's APK, which has a part for watch faces too ({@link WearWatchFaces}): no resources with it. */
+  static Class<?> hostClass(String name) throws ClassNotFoundException {
+    if (faceLoader == null) faceLoader = new dalvik.system.PathClassLoader(hostApk().toString(), SystemLoader.get());
+    return faceLoader.loadClass(name);
+  }
+
   private static View makeTile(Context activity, ComponentName tile, int id) throws ReflectiveOperationException, IOException {
-    String apk = hostApk().toString();
     if (hostLoader == null) {
-      hostAssets = new AssetManager.Builder().addApkAssets(ApkAssets.loadFromPath(apk)).build();
-      hostLoader = new dalvik.system.PathClassLoader(apk, SystemLoader.get());
+      hostAssets = new AssetManager.Builder().addApkAssets(ApkAssets.loadFromPath(hostApk().toString())).build();
+      hostLoader = new dalvik.system.PathClassLoader(hostApk().toString(), SystemLoader.get());
     }
     Resources app = activity.getResources();
     Context renderer = new HostContext(activity, new Resources(hostAssets, app.getDisplayMetrics(), app.getConfiguration()));
