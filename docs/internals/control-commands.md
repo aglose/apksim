@@ -388,7 +388,11 @@ system does for the window's behaviour: BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE (l
 the app for 2.25 s with the insets unchanged, anything else calls the window's `show` (a device's `IWindow.showInsets`),
 and the deprecated show-by-touch behaviour (legacy flags without IMMERSIVE) shows them on any touch. Test runs keep
 Robolectric's no bars unless `--status-bar`/`--nav-bar` ask for them, reset at each test's setup; a test's
-`executeShellCommand("apksim bars ...")` changes them for that test (`SystemBarsTest`). The test app's
+`executeShellCommand("apksim bars ...")` changes them for that test (`SystemBarsTest`). Behind three buttons an app that
+draws from edge to edge gets Android's contrast scrim, unless it turned `setNavigationBarContrastEnforced` off, and with
+gestures none: SystemUI marks the gesture bar's insets FLAG_SUPPRESS_SCRIM (`config_navBarNeedsScrim`, off in the gesture
+overlay) and DecorView draws none then; Robolectric's insets lack the flag, so `SystemBars.scrim` sets it on each window's
+insets state (`scripts/navbar-check.py`, its colours an API 36 emulator's). The test app's
 `apksim://systembars` screen shows its insets ("bars: status=48 nav=48") and has buttons that hide the bars each way.
 The Android Keystore (`SimKeyStore`, provider "AndroidKeyStore": KeyStore including `KeyStore.Entry` methods
 `getEntry`/`setEntry`/`entryInstanceOf` without entry passwords, AES/HMAC KeyGenerator, EC/RSA

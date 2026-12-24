@@ -145,6 +145,8 @@ so a failure on a newer runtime is either the platform's change (look it up in t
   committed. `scripts/known-gaps-check.py` (robolectric-overrides.md "Known gaps").
 - `testapks/focus-fixture`: a grid of three rows of three focusable Views that log which one is focused or clicked; only
   `cell12` handles a key itself, the up arrow. Built by its `build.sh`, the APK committed. `scripts/focus-check.py` (control-commands.md, `touchmode`).
+- `testapks/navbar-fixture`: one colour from edge to edge, target SDK 36; `navbarfixture://show?icons=light` and `?contrast=false`
+  change what it asks of the navigation bar. Built by its `build.sh`, the APK committed. `scripts/navbar-check.py` (control-commands.md, `bars`).
 - `testapks/fd-fixture`: a small native library (`libfdfixture.so`) that opens, reads, writes and closes raw descriptors
   and tells which inode one has open, for `DescriptorOwnershipTest`. Built by its `build.sh` (needs the NDK) into the
   test app's `jniLibs`, committed there.
