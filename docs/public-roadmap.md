@@ -54,23 +54,24 @@ a graphics context and present frames. On an Apple Silicon Mac with ANGLE and in
 | Keep frames visible under load | Compare a recorded animation with the live view and browser preview. Measure missed frames at 60 and 120 Hz on a Mac, input latency and memory after repeated surface recreation. Keep startup and UI test costs stable for apps that never use GLES. |
 
 **First app target.** On a Mac, a Flutter release build takes text and scrolls, and
-[LocalSend's offline Send task](../scripts/journeys/localsend/send.json) passes. Next, shorten the start
-(3 to 6 seconds to the first frame) and keep animations at the display's rate.
+[LocalSend's offline Send task](../scripts/journeys/localsend/send.json) passes. The first frame takes about a second on a
+cold start, and lists and animations keep close to 120 Hz. Next, compare both with a device.
 
 **What this opens up.** Check a rendered map in Organic Maps, video playback in mpv and a
 game scene after resume in Godot Dice or Luanti. Add pixel checks where the existing task
 only visits settings or finds a view. Track codec, audio and engine failures separately.
-Vulkan, 32-bit ARM execution and Flutter debug builds are separate projects.
+Vulkan and 32-bit ARM execution are separate projects.
 See the [graphics implementation plan](internals/rendering.md#visible-gles-and-native-egl-plan).
 
 ### Flutter and WebView checks
 
 - **Flutter release builds.** They draw with Impeller on GLES and find Android's fonts on a Mac.
   Check that frames follow the host clock through resize and rotation, and check thread stacks,
-  signal handling and crash reports. Evaluate debug builds and Dart JIT separately.
+  signal handling and crash reports. Debug builds run with `flutter run` and hot reload on a Mac, checked with one
+  Flutter version so far.
 - **Flutter regression test.** [flutter-check.py](../scripts/flutter-check.py) runs a small app with a
-  scrolling list, text fields and an animation, by hand on a Mac. Run it in CI, and set
-  a memory budget for the fixture. Measure scrolling at 120 Hz.
+  scrolling list, text fields and an animation, on a Mac by hand and in the Linux image in CI. Next, set
+  a memory budget for the fixture.
 - **WebView pages.** On a Mac, pages given as text or as a web address load, run JavaScript, appear in headless screenshots,
   and take touches, scrolling and typing
   ([what works](https://apksim.dev/latest/limitations/#webview-pages)). They share

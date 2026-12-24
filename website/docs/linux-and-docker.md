@@ -32,7 +32,7 @@ A library module's device-test APK (KMP `androidDeviceTest`) instruments itself:
 ## 2. Run the tests in a container
 
 ```bash
-docker run --rm -v "$PWD/out:/work" --entrypoint instrument.py ghcr.io/aglose/apksim:0.104.0 \
+docker run --rm -v "$PWD/out:/work" --entrypoint instrument.py ghcr.io/aglose/apksim:0.105.0 \
   app-debug.apk app-debug-androidTest.apk --shards 4 --xml junit.xml --bundles bundles
 ```
 
@@ -60,7 +60,7 @@ Two steps for a job on `ubuntu-24.04`, after the Gradle build of the APKs:
       - name: Device tests on apksim
         run: |
           mkdir -p out && cp app/build/outputs/apk/debug/*.apk app/build/outputs/apk/androidTest/debug/*.apk out/
-          docker run --rm -v "$PWD/out:/work" --entrypoint instrument.py ghcr.io/aglose/apksim:0.104.0 \
+          docker run --rm -v "$PWD/out:/work" --entrypoint instrument.py ghcr.io/aglose/apksim:0.105.0 \
             app-debug.apk app-debug-androidTest.apk --shards 4 --xml junit.xml --bundles bundles
       - uses: actions/upload-artifact@v4
         if: always()
