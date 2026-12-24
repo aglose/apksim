@@ -21,7 +21,7 @@ title: "Android device profiles and launch options"
 | `desktop` | 1440 × 900 | No system bars |
 | `tv` | 960 × 540 | 1080p; television UI mode, D-pad, no touchscreen |
 | `watch` (also `wear`), `watch-small`, `watch-large` | 227 × 227, 192 × 192, 240 × 240 | Wear OS: a round screen, watch UI mode, no system bars (below) |
-| `auto` | 1920 × 1080 at 160 dpi | Android Automotive's landscape head unit: car UI mode, the `android.hardware.type.automotive` feature, no phone system bars. It has no car services (no `CarService`, vehicle properties or car app library), so an app that needs them runs but gets none |
+| `auto` | 1920 × 1080 at 160 dpi | Android Automotive's landscape head unit: car UI mode, the `android.hardware.type.automotive` feature, no phone system bars. An app of the Car App Library shows its screens with [`car show`](automation.md). There are no car services (`CarService`, vehicle properties), so an app that needs them runs but gets none |
 | `WxH[@density]` | custom | For example `1024x768@1.5` |
 
 **Folding phones** (`pixel-10-pro-fold`, `galaxy-z-fold7`, `galaxy-z-flip7`, `galaxy-z-trifold`):

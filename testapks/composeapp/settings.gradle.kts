@@ -34,6 +34,7 @@ rootProject.name = "ComposeApp"
 
 include(":app")
 include(":uiserver")
+include(":car")
 include(":fixture")
 include(":peer")
 include(":plugin")

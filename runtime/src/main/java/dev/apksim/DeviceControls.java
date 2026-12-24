@@ -1047,6 +1047,10 @@ final class DeviceControls {
           if (hiddenBy != null) show();
         }, a);
       }
+      case "car" -> {
+        // car [status|info|list|show [SERVICE]|back|finish]: the app's CarAppService on a car's screen (CarScreen).
+        return CarScreen.command(app, this::startScreen, a);
+      }
       case "sensor" -> {
         // sensor [list|accel X Y Z|gyro X Y Z|tilt P R|shake|light LUX|proximity near|far|steps N|heart-rate BPM|worn yes|no|NAME off|on]: Sensors.
         // Events are posted to each listener's own looper, so a listener's exception is that looper's, not this command's.
@@ -1418,7 +1422,7 @@ final class DeviceControls {
     startedFrom = null;
   }
 
-  /** Starts a screen of apksim's own (a tile, a watch face) over the app's. */
+  /** Starts a screen of apksim's own (a tile, a watch face, a car's) over the app's. */
   private void startScreen(Intent intent) {
     if (hiddenBy != null) show();
     ActivityController<? extends Activity> top = stack.peek();

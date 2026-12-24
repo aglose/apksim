@@ -1681,6 +1681,11 @@ minutes or so with the APKs cached (an estimate), and for its turn in the queue:
 `scripts/phone-home-check.sh APK OUT [IMAGE]` starts the test app with `--launcher` and goes through the phone's home screen
 (phone-home.md): icons, the list of apps, shortcuts, and a turned screen. In `ci-smoke.sh`'s part `app`, and against a checkout without IMAGE.
 
+## Car apps
+
+`scripts/car-check.sh APK OUT [IMAGE]` goes through the templates of the car fixture (`testapks/composeapp/car`) with the
+`car` command (car-apps.md), in `ci-smoke.sh`'s part `app` on its `minified` build, and against a checkout without IMAGE.
+
 ## Wear activity checks
 
 `scripts/wear-check.sh APK OUT [IMAGE]` drives a round watch without plugins, checks the visible

@@ -2048,7 +2048,7 @@ public class Host {
   private record AfterInput(Control.Pending cmd, long since) {}
 
   /**
-   * Commands that start an activity or clear an editor, waiting for the input queued before them: Back, keys and text are answered once
+   * Commands that start an activity, leave a car's screen or clear an editor, waiting for the input queued before them: Back, keys and text are answered once
    * queued, and an `open` sent next covered the screen they were meant for before they were dispatched (issue 1178).
    * A clear would erase only a prefix. Reads can still run at once, a gesture going on or not.
    */
@@ -2064,6 +2064,7 @@ public class Host {
         || a.length > 1 && (a[0].equals("system") && (a[1].equals("deliver") || a[1].equals("activate"))
         || (a[0].equals("tile") || a[0].equals("watchface")) && a[1].equals("show") || a[0].equals("complication") && a[1].equals("tap")
         || a[0].equals("launcher") && (a[1].equals("open") || a[1].equals("shortcut"))
+        || a[0].equals("car") && List.of("show", "back", "finish").contains(a[1])  // leaving a screen is as `open`: the input is for it
         || a[0].equals("notifications") && (a[1].equals("open") || a[1].equals("action") || a[1].equals("reply")
             || a[1].equals("ongoing") && a.length > 2));
   }

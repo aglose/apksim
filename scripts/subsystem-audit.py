@@ -60,6 +60,7 @@ STATUS = {
     'native-audio': ('missing', '', 'OpenSL ES / AAudio missing by default (macOS APKSIM_AAUDIO=1 enables muted PCM callback output)'),
     'app-widgets': ('partial', '', 'the system\'s widget service, for an AppWidgetHost of the app\'s own; no home screen (docs/internals/app-widgets.md)'),
     'native-activity': ('partial', '', 'NativeActivity lifecycle, ANativeWindow surface callbacks and ANativeActivity_* helpers work: AInputQueue, AConfiguration_* and Vulkan are missing'),
+    'car-apps': ('partial', 'car show', 'a host for Car App Library templates and maps; no microphone, car hardware, CarConnection or android.car.Car (docs/internals/car-apps.md)'),
 }
 
 # Detection rules. Each rule: kind 't' (a type a class refers to: new-instance, const-class, check-cast, the owner
@@ -122,6 +123,7 @@ RULES = {
     'native-gles': [('n', r'^(gl[A-Z]\w+|egl[A-Z]\w+)$')],
     'native-audio': [('n', r'^(slCreateEngine|SL_IID_\w+|AAudio\w+)$')],
     'native-activity': [('t', r'^Landroid/app/NativeActivity$')],
+    'car-apps': [('t', r'^Landroidx/car/app/'), ('a', r'^androidx\.car\.app\.CarAppService$')],
 }
 RULES_C = {k: [(kind, re.compile(rx)) for kind, rx in v] for k, v in RULES.items()}
 CODE_KINDS = 'tmsn'   # what code, as opposed to the manifest, can refer to

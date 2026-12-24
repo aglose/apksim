@@ -414,7 +414,7 @@ boot read none. `--location LAT,LNG` is new for it: `-Dapksim.location` (whiteli
 (host.md "Rules"). Checked by `scripts/device-profile-json-check.py` (converter cases, then headless launches: a profile, the
 env and file defaults, the command line beating them, `wear` round, `auto` in car mode with the automotive feature; the
 last needs `adb`). Not done: Skin kinds and the serve device menu know `wear` and `auto` as device names only, not as a
-skin's `kind`; `auto` has no car services (no `CarService`, vehicle properties, car app library), its bars are not
+skin's `kind`; `auto` has no car services (no `CarService`, vehicle properties; a Car App Library app's host is `car show`, car-apps.md), its bars are not
 Automotive's, and it keeps a phone's sensors.
 
 Review notes for the above: serve's own instances get `APKSIM_DEVICE_PROFILE=` (empty) from `Serve.instanceEnvironment`, so

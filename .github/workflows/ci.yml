@@ -156,6 +156,7 @@ jobs:
             testapks/composeapp/peer/build/outputs/apk
             testapks/composeapp/probe/build/outputs/apk
             testapks/composeapp/webrtc/build/outputs/apk
+            testapks/composeapp/car/build/outputs/apk
           retention-days: 1
       - name: Build the image
         if: steps.diff.outputs.code != 'false'
