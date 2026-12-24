@@ -122,7 +122,7 @@ public final class LocationSim {
       case "gpx" -> {
         if (a.length < 3) return Answers.failed("usage: location gpx FILE");
         try {
-          return start(readGpx(Path.of(a[2])));
+          return start(readGpx(Storage.absolute(a[2])));
         } catch (java.io.IOException | RuntimeException e) {
           return Answers.failed("cannot read " + a[2] + ": " + e.getMessage());
         }

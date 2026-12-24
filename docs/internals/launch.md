@@ -135,8 +135,9 @@ moves to that directory, and becomes the instance, so its output reaches the ter
 client's. When the sandbox lets nobody read that directory (`~/Documents`, `~/Desktop`), `getcwd` and `stat(".")`
 fail there with EPERM and a Flutter app that asked in `main` drew nothing, so the standby goes on to `/`, an app's
 directory on a device; `user.dir` stays the launch's (`scripts/standby-folder-check.sh`). A cold launch from such a
-folder draws only by luck: HotSpot enters `hsperfdata_USER` to set up its perf data and cannot go back, as opening `.`
-is denied, so that folder becomes both the app's directory and its `user.dir`. If the client is killed
+folder does the same in the launcher (`CWD_DENIED`, with `-Duser.dir`). Left there it drew only by luck: HotSpot enters
+`hsperfdata_USER` to set up its perf data and cannot go back, as opening `.` is denied, so that folder became both the
+app's directory and its `user.dir`. If the client is killed
 (Ctrl-C, closed terminal, `kill`), the instance quits. Before waiting, a standby runs
 `StandbyWarmup` as a Robolectric test with no APK: the sandbox `Host` reuses, the native runtime, an application,
 then one round of a bare framework activity (no views and no HWUI frame since PR 830, which cut a waiting standby to

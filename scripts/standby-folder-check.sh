@@ -1,7 +1,8 @@
 #!/bin/bash
-# A warm launch from a folder the sandbox lets no app read (~/Documents, ~/Desktop): the app's directory is /, as on a
-# device, not one where getcwd answers EPERM (a Flutter app that asks for it in main() stayed blank there). From any
-# other folder it is the launch's, as before. macOS only: Linux has no sandbox-exec profile.
+# A launch, cold or warm, from a folder the sandbox lets no app read (~/Documents, ~/Desktop): the app's directory is /,
+# as on a device, not one where getcwd answers EPERM (a Flutter app that asks for it in main() stayed blank there). From
+# any other folder it is the launch's, as before. A command's relative path is always looked up in the launch's folder.
+# macOS only: Linux has no sandbox-exec profile.
 #   scripts/standby-folder-check.sh APK
 # A temporary HOME and state folder: the user's own folders and standbys are never touched. Launches there have no
 # startup cache, so they are slower, not wrong.
@@ -14,6 +15,7 @@ T="$(mktemp -d)"; T="$(cd -P "$T" && pwd)"
 export HOME="$T/home" APKSIM_HOME="$T/state" APKSIM_NO_PIN=1
 unset APKSIM_STANDBY APKSIM_STANDBYS APKSIM_STANDBY_REFILL APKSIM_SANDBOXED APKSIM_BEAM_SANDBOX APKSIM_NOCACHE
 mkdir -p "$HOME/Documents/project" "$HOME/project" "$APKSIM_HOME"
+echo '<gpx><trkpt lat="1" lon="2"></trkpt><trkpt lat="1.1" lon="2"></trkpt></gpx>' > "$HOME/project/track.gpx"
 PORT="" CLIENT=""
 cleanup() {
   [[ -z "$PORT" ]] || python3 "$ROOT/scripts/drive.py" "$PORT" quit >/dev/null 2>&1 || true
@@ -31,7 +33,8 @@ import socket, sys
 socket.socket(socket.AF_UNIX).connect(sys.argv[1])
 EOF
 }
-# launch NAME FOLDER: the app from FOLDER, until its first frame; its directory in CWD, its log in LOG.
+# launch NAME FOLDER: the app from FOLDER, until its first frame; its directory in CWD, its log in LOG, and in GPX what
+# it answers when told to play a track named by a relative path.
 launch() {
   LOG="$T/$1.log"
   (cd "$2" && exec "$APKSIM" --headless --control auto "$APK") > "$LOG" 2>&1 &
@@ -46,6 +49,7 @@ launch() {
   PORT="$(sed -n 's/.*control port \([0-9]*\).*/\1/p' "$LOG" | head -1)"
   pid="$(lsof -nP -tiTCP:"$PORT" -sTCP:LISTEN)"
   CWD="$(lsof -a -p "$pid" -d cwd -Fn | sed -n 's/^n//p')"
+  GPX="$(python3 "$ROOT/scripts/drive.py" "$PORT" 'location gpx track.gpx' 2>&1 || true)"
   # The standby this instance starts, ready, so that the next launch is warm.
   local ready=0
   for _ in $(seq 150); do
@@ -57,12 +61,23 @@ launch() {
   wait "$CLIENT" 2>/dev/null || true
   PORT="" CLIENT=""
 }
-check() {  # LABEL FOLDER WANTED
-  launch "$1" "$2"
-  grep -q handoff "$LOG" || { echo "standby-folder-check: $1: launched cold" >&2; exit 1; }
-  if [[ "$CWD" == "$3" ]]; then echo "ok   $1: $CWD"; else echo "FAIL $1: the app runs in $CWD, wanted $3"; fails=1; fi
+check() {  # LABEL cold|warm FOLDER WANTED
+  local how=cold
+  launch "$1" "$3"
+  if grep -q handoff "$LOG"; then how=warm; fi
+  [[ "$how" == "$2" ]] || { echo "standby-folder-check: $1: launched $how" >&2; exit 1; }
+  if [[ "$CWD" == "$4" ]]; then echo "ok   $1: $CWD"; else echo "FAIL $1: the app runs in $CWD, wanted $4"; fails=1; fi
+  # The sandbox refuses the track in ~/Documents: there the answer names the file it looked for.
+  case "$GPX" in
+    *"cannot read"*"$3/track.gpx"*) [[ "$4" == / ]] || { echo "FAIL $1: $GPX"; fails=1; } ;;
+    *"cannot read"*) echo "FAIL $1: a relative path is not looked up in $3: $GPX"; fails=1 ;;
+    *moving*) ;;
+    *) echo "FAIL $1: location gpx answered: $GPX"; fails=1 ;;
+  esac
 }
-launch first "$HOME/project"
-check readable "$HOME/project" "$HOME/project"
-check unreadable "$HOME/Documents/project" /
+check cold-unreadable cold "$HOME/Documents/project" /
+check warm-unreadable warm "$HOME/Documents/project" /
+check warm-readable warm "$HOME/project" "$HOME/project"
+export APKSIM_STANDBY=0
+check cold-readable cold "$HOME/project" "$HOME/project"
 exit $fails

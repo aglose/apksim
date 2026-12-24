@@ -1406,6 +1406,7 @@ mkdir -p "$STATE/tmp/$$"
 # An APK runs as ordinary code in this process, with no VM around it, so confine it: it can only
 # write under its state folder (work/, or the install's state folder) and temp, and cannot read credentials. Network stays on unless --no-network.
 SANDBOX=()
+CWD_DENIED=""
 # A standby started by a sandboxed instance is already inside the same sandbox (FLAGS are part of its name).
 # A beamed instance is inside one only when it is the beam sandbox (APKSIM_SANDBOXED=beam, set below): any other
 # value, or APKSIM_NOCACHE, in the agent's environment must not let a site's APK run without it.
@@ -1439,6 +1440,14 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
   RRQ="$(printf '%s' "$RR" | sed 's/[][\\.*^$()+?{}|]/\\&/g')"
   RTQ="$(printf '%s' "$RT" | sed 's/[][\\.*^$()+?{}|]/\\&/g')"
   X12="$(printf '[0-9a-f]%.0s' 1 2 3 4 5 6 7 8 9 10 11 12)"
+  # The folders no app may read. A launch from inside one starts in / (CWD_DENIED, at the end of this script).
+  # /bin/pwd, not the builtin, which keeps the case a folder was typed in (cd ~/documents) where the sandbox does not.
+  NO_READ="" LAUNCH_DIR="$(/bin/pwd -P)"
+  for P in .ssh .aws .gnupg .config Library/Keychains Library/Cookies Documents Desktop \
+      "Library/Application Support/Google" "Library/Application Support/Firefox"; do
+    NO_READ="$NO_READ (subpath \"$HOME/$P\")"
+    if [[ "$LAUNCH_DIR/" == "$HOME/$P/"* ]]; then CWD_DENIED=1; fi
+  done
   PROFILE="(version 1)(allow default)
 (deny file-write* (subpath \"$HOME\") (subpath \"$RH\") (subpath \"$RR\")${KEEP_OUT})
 (allow file-write* (subpath \"$STATE\"))${BUNDLES:+
@@ -1455,9 +1464,7 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
 (deny file-write* (regex #\"^$RTQ/apksim-(rt-)?$X12\$\") (regex #\"^$RSQ/(app\\.aot|testapp[-.]|train[-.]|cache/cds(/|\$))\")
   (regex #\"^$RRQ/work/(apksim\\.jar|lib|runtime|jre|jdk|site-venv|release|testapp|experimental)\")
   (subpath \"$RR/apksim\") (subpath \"$RR/scripts\"))
-(deny file-read* (subpath \"$HOME/.ssh\") (subpath \"$HOME/.aws\") (subpath \"$HOME/.gnupg\") (subpath \"$HOME/.config\")
-  (subpath \"$HOME/Library/Keychains\") (subpath \"$HOME/Library/Cookies\") (subpath \"$HOME/Documents\") (subpath \"$HOME/Desktop\")
-  (subpath \"$HOME/Library/Application Support/Google\") (subpath \"$HOME/Library/Application Support/Firefox\"))"
+(deny file-read*$NO_READ)"
   # The control token may be kept in one of those folders (~/.config): that one file is readable. A warm launch's
   # standby has the profile it was started with, so there such a file stops the launch with a line saying so.
   if [[ -n "${CONTROL_TOKEN_FILE:-}" && "$CONTROL_TOKEN_FILE" != *[\"\\]* ]]; then
@@ -1869,6 +1876,9 @@ fi
 # A WebView's pages load in processes outside this one's sandbox: what is let through to them is dev.apksim.webview.Mac's to know.
 # Not in EXTRA above, where it would make the launch cold: a standby with --no-network was started here with it.
 [[ -n "${NO_NET:-}" ]] && EXTRA+=("-Dapksim.noNetwork=true")
+# In a folder the sandbox denies, getcwd fails with EPERM and the JVM ends up in its own hsperfdata_USER: the app starts
+# in /, its directory on a device, as on a warm launch (nativeChdir, native/standby.c). user.dir stays the launch's.
+if [[ -n "$CWD_DENIED" ]]; then EXTRA+=("-Duser.dir=$LAUNCH_DIR"); cd /; fi
 exec "${SANDBOX[@]+"${SANDBOX[@]}"}" "${ENVP[@]+"${ENVP[@]}"}" "$JAVA" "${NOCORE[@]+"${NOCORE[@]}"}" "${CRASHREPORT[@]+"${CRASHREPORT[@]}"}" \
   -XX:+UnlockDiagnosticVMOptions -XX:+UseSerialGC -XX:+UseCompressedOops "${HEAP_FLAGS[@]}" -XX:-BytecodeVerificationRemote \
   --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.reflect=ALL-UNNAMED \
