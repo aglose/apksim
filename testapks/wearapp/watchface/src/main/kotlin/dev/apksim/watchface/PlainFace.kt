@@ -59,6 +59,7 @@ class PlainFace : WatchFaceService() {
   override fun createComplicationSlotsManager(currentUserStyleRepository: CurrentUserStyleRepository): ComplicationSlotsManager {
     val factory = CanvasComplicationFactory { _, _ -> TextComplication() }
     val none = DefaultComplicationDataSourcePolicy(SystemDataSources.NO_DATA_SOURCE, ComplicationType.SHORT_TEXT)
+    val unread = DefaultComplicationDataSourcePolicy(SystemDataSources.DATA_SOURCE_UNREAD_NOTIFICATION_COUNT)  // as older faces have it, with no type
     val own = DefaultComplicationDataSourcePolicy(
       ComponentName(this, CountComplication::class.java), ComplicationType.SHORT_TEXT,
       SystemDataSources.NO_DATA_SOURCE, ComplicationType.SHORT_TEXT)
@@ -67,6 +68,8 @@ class PlainFace : WatchFaceService() {
         ComplicationSlotBounds(RectF(0.2f, 0.65f, 0.45f, 0.85f))).build(),
       ComplicationSlot.createRoundRectComplicationSlotBuilder(101, factory, listOf(ComplicationType.LONG_TEXT, ComplicationType.SHORT_TEXT),
         none, ComplicationSlotBounds(RectF(0.55f, 0.65f, 0.8f, 0.85f))).build(),
+      ComplicationSlot.createRoundRectComplicationSlotBuilder(102, factory, listOf(ComplicationType.SHORT_TEXT), unread,
+        ComplicationSlotBounds(RectF(0.4f, 0.87f, 0.6f, 0.97f))).build(),
     ), currentUserStyleRepository)
   }
 
