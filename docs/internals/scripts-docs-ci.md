@@ -488,8 +488,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   The home page's heading and lead move into place when the page opens but are opaque from the first frame: a
   fade from nothing put off what a browser reports as the largest paint (the lead paragraph) by a few frames
   (headless Chrome on a local copy: about 75 ms without the fade, 105 to 160 ms with it). The README, home page
-  and Features share the 2× WebP images in `website/assets/showcase/`. The banner is 2304×896, the transparent phone pair 1200×1148, and the six feature
-  images 1320×824. Use only the sample APK for screenshots. Capture Home and Trips with `shot --skin`
+  and Features share the 2× WebP images in `website/assets/showcase/`. The README banner (2304×896) pairs the
+  sample phones with the [Compose](https://developer.android.com/static/images/spot-icons/jetpack-compose.svg),
+  [React Native](https://reactnative.dev/img/header_logo.svg) and [Flutter](https://flutter.dev/brand) icons.
+  The transparent phone pair is 1200×1148 and the six feature images 1320×824. Use only the sample APK for screenshots. Capture Home and Trips with `shot --skin`
   (Galaxy S25, dark and light) and the expanded layout on Pixel 10 Pro Fold. The bounds comparison uses
   `app-light.png` (Home in dark mode despite the filename) and `win-layout-bounds.png`. The other panels show a
   Chrome session with `serve --allow-share`, an MCP `tap` by text on Trips (three added labels from the response
