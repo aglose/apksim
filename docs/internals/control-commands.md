@@ -432,6 +432,9 @@ the Watch Face Format's, such as `partly-cloudy`; a wrong one is answered with t
 `complication [status|list|show COMPONENT [TYPE]|refresh|tap|remove]` (`WearComplications`): a complication of the app's, asked for its data as a
 watch face's slot asks; see wear-complications.md. `show` answers at once too; `complication` then says `loading`, `error: WHY` or
 `shown requests=N answers=N` and the data in words: `text="..." title="..." description="..." value=N min=N max=N target=N icon small-image large-image tap`.
+`watchface [status|list|show COMPONENT|set SLOT [SOURCE [TYPE]]|style [SETTING=OPTION]|remove]` (`WearWatchFaces`): a watch face of the app's, drawn as a
+watch does; see wear-watch-faces.md. `show` answers at once; `watchface` then says `loading`, `error: WHY`, or `shown` and each slot with where it is, the
+types it takes and what `complication` says of its source. `set SLOT` alone empties the slot. `style` alone lists the settings, the chosen option starred.
 `bars [status on|off|toggle] [nav gesture|buttons|off|toggle]` (`SystemBars`; `buttons`: three-button navigation, a
 48 dp bar as a Pixel's, which Robolectric's THREE_BUTTON_NAVIGATION would make 56 dp on any display taller than 600 dp,
 so apksim gives SystemUi a behaviour of its own (a proxy: bottom, or the side of a phone turned sideways), and

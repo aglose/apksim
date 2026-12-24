@@ -2,7 +2,7 @@
 
 A complication is a small value on a watch face (the next alarm, the steps so far) that another app supplies. The app has a
 `ComplicationDataSourceService`; the system binds it for a slot of the watch face, says which type of data the slot shows,
-asks, and gives the answer to the face. The face of `--launcher` (wear-home.md) shows the time and date only, so an app's complications could not be tried.
+asks, and gives the answer to the face. An app that has sources has seldom a face, so they are tried without one.
 
 ## Parts
 `WearComplications` (runtime): the `complication` command, which is the watch face with one slot. The answer is text and nothing
@@ -50,7 +50,7 @@ on the app's main thread, so it is an uncaught exception there, as on a device.
   Its tap asks for an update, by broadcast.
 
 ## Not done
-- A watch face with slots, so nothing draws a complication, and there is one slot at a time.
+- Drawing one without a watch face: `watchface` draws those of a face's own app (wear-watch-faces.md), `complication` none, one at a time.
 - Values and texts bound to a sensor or to the time by an expression (`DynamicFloat`, `DynamicString`): `value=dynamic`, and a text's fallback.
 - The rest of the Wear SDK's `ComplicationsManager`: only what androidx 1.3.0 calls is there, and `getTargetWatchFaceSafety` is always 0.
 - Preview data, a source's configuration activity before it is first used, the requests every second some system apps are allowed
