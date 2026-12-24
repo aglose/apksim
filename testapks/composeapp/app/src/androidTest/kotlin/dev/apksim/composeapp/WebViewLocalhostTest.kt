@@ -495,6 +495,28 @@ class WebViewLocalhostTest {
     assertTrue("$heard", heard.none { it.startsWith("error") })
   }
 
+  /** The first may be there already when the app asks for the next, which it has not heard of. */
+  @Test fun twoLoadsInOneTurnEndWithTheSecond() {
+    val web = web { request -> text("<title>${request.url.path}</title>") }
+    onMain {
+      web.loadUrl("https://localhost/one")
+      Thread.sleep(1000)
+      web.loadUrl("https://localhost/one#place")
+    }
+    waitFor("the second") { heard.contains("finished https://localhost/one#place") }
+    assertEquals("/one #place", evaluate(web, "document.title + ' ' + location.hash"))
+  }
+
+  @Test fun aClientAfterARefusedLoad() {
+    onMain {
+      val web = WebView(context).also { views += it }
+      web.loadUrl("https://localhost/first")
+      web.loadUrl("market://details?id=x")
+      web.webViewClient = Client { text("<title>${it.url.path}</title>") }
+    }
+    waitFor("the refusal") { heard.contains("finished market://details?id=x") }  // a device tells this client no error
+  }
+
   @Test fun whatIsTooMuchOrGivenUpIsSaid() {
     val asked = CopyOnWriteArrayList<Asked>()
     val server = server(asked) { _, _ -> reply("") }

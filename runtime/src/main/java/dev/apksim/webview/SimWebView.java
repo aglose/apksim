@@ -324,6 +324,7 @@ final class SimWebView {
 
   /** It came to nothing, or another load needs another: the page there stays, and so does its picture. */
   private void dropArriving() {
+    file = null;
     if (arriving == null) return;
     arriving.end().clean();
     arriving = null;
@@ -642,14 +643,12 @@ final class SimWebView {
     } else if (handles.equals(handled)) {
       dropArriving();
     } else {
-      if (arriving == null || !handles.equals(arrivingHandled)) {
-        dropArriving();
-        renew(handles);
-      }
       if (data == null) {  // reload(), of a page whose client has come after it
         load(call, shownUrl.getBytes(StandardCharsets.UTF_8), null, null, shownUrl, null, true, form, 0);
         return;
       }
+      dropArriving();  // not used again: its page may be there by now, and then a #place in it would be a move without a load
+      renew(handles);
     }
     target = next;
     next = null;
@@ -804,7 +803,7 @@ final class SimWebView {
       load("window.open", to.getBytes(StandardCharsets.UTF_8), null, null, to, null, true, method.equalsIgnoreCase("GET") ? 0 : decision);  // which answers this one
       return;
     }
-    if (main && !redirect && (goes & Mac.GOES_HISTORY) == 0 && method.equalsIgnoreCase("GET") && loads(scheme) && asks() && PageHandled.itself(to) && !handled.contains(scheme)
+    if (main && !redirect && (goes & Mac.GOES_HISTORY) == 0 && method.equalsIgnoreCase("GET") && loads(scheme) && !handles(false, true, to).equals(handled)
         && !(to.contains("#") && withoutPlace(to).equals(withoutPlace(pageAt)))) {  // the page's own way to the app's pages, which this WKWebView would not ask it for
       load("window.open", to.getBytes(StandardCharsets.UTF_8), null, null, to, null, true, 0);
       return;
@@ -1620,7 +1619,7 @@ final class SimWebView {
     this.client = client;
     if (page != null && asks()) openWeb();  // for the page there is, too
     // One set right after loadUrl is asked as well: nothing of that load has been said yet.
-    if (page != null && loading && !started && asks && form == 0 && again != null && !handles(false, false, coming).equals(arriving != null ? arrivingHandled : handled)) {
+    if (page != null && loading && coming != null && !started && asks && form == 0 && again != null && !handles(false, false, coming).equals(arriving != null ? arrivingHandled : handled)) {
       next = target;
       again.run();
       next = null;

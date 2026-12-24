@@ -164,7 +164,10 @@ public final class Mac {
 
   static List<SimWebView> views() {
     List<SimWebView> all = new ArrayList<>();
-    for (WeakReference<SimWebView> r : views.values()) if (r.get() != null) all.add(r.get());
+    for (WeakReference<SimWebView> r : views.values()) {
+      SimWebView v = r.get();
+      if (v != null && !all.contains(v)) all.add(v);  // it has two pages while one is arriving
+    }
     return all;
   }
 

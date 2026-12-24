@@ -117,7 +117,7 @@ def suite(out, name, *options, tests=f"{PAGE_TEST},{INPUT_TEST},{NAVIGATION_TEST
 
 def tests(out, port):
     suite(out, "tests", *UNREACHED, extras=REFUSED)
-    suite(out, "localhost", tests=LOCALHOST_TEST, least=16, skips=0)
+    suite(out, "localhost", tests=LOCALHOST_TEST, least=18, skips=0)
 
 
 def offline(out, port):
