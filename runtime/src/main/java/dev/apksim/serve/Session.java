@@ -3681,7 +3681,7 @@ final class Session {
     if (t.matches("camera (pattern|off)")) return t;
     // The simulated sensors' values (Sensors): numbers only, no sensor taken away.
     if (t.matches("sensor (shake( [0-9]{1,5})?|tilt " + NUM + " " + NUM + "|(accel|gyro) " + NUM + " " + NUM + " " + NUM
-        + "|(light|pressure|humidity|temperature) " + NUM + "|proximity (near|far|" + NUM + ")|steps \\+?" + NUM + "|heart-rate (" + NUM + "|off)|reset)")) return t;
+        + "|(light|pressure|humidity|temperature) " + NUM + "|proximity (near|far|" + NUM + ")|steps \\+?" + NUM + "|heart-rate (" + NUM + "|off)|worn (yes|no)|reset)")) return t;
     // A hardware state file under /sys (SysFiles, in the instance's own scratch folder): set or clear one, never read.
     if (t.startsWith("sysfs ")) {
       String u = t.replaceAll(" +", " ");  // the command splits on spaces: a run of them is one

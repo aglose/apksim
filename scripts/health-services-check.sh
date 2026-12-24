@@ -142,14 +142,27 @@ drive 'whs heart-rate off-body' 'sensor heart-rate 81'
 shows 'availability HeartRate UNAVAILABLE_DEVICE_OFF_BODY' 'reading 2: 80.0'
 drive 'whs heart-rate auto'
 shows 'availability HeartRate AVAILABLE' 'reading 3: 81.0'
+shows 'worn 1.0'
+drive 'sensor worn no'
+shows 'worn 0.0' 'availability HeartRate UNAVAILABLE_DEVICE_OFF_BODY' 'sensor 0.0 accuracy -1'
+drive 'sensor heart-rate 85'  # nobody to measure: heard once the watch is worn again
+never 85.0
+drive 'sensor worn yes'
+shows 'worn 1.0' 'availability HeartRate AVAILABLE' 'reading 4: 85.0' 'sensor 85.0 accuracy 3'
+drive 'sensor heart-rate off'
+shows 'availability HeartRate ACQUIRING'
+drive 'sensor worn no'  # with no reading to lose
+shows 'availability HeartRate UNAVAILABLE_DEVICE_OFF_BODY'
+drive 'sensor worn yes'
+shows 'availability HeartRate ACQUIRING'
 drive 'tap-text Stop'
 shows 'registered no'
 drive 'sensor heart-rate 90'
-never 'reading 4'
-drive 'tap-text Start'
-shows 'reading 4: 90.0'
-drive 'permission revoke android.permission.health.READ_HEART_RATE' 'sensor heart-rate 91'
 never 'reading 5'
+drive 'tap-text Start'
+shows 'reading 5: 90.0'
+drive 'permission revoke android.permission.health.READ_HEART_RATE' 'sensor heart-rate 91'
+never 'reading 6'
 stop
 
 # ExerciseClient: a walk
@@ -181,6 +194,10 @@ drive 'whs speed 2.5' 'whs cadence 160' 'whs elevation 40' 'whs elevation 52' 'w
 shows 'fast 2.5, 400000.0, 160, 47.0, 2.5' 'climbed 12 m, 5 down, 3 floors'
 drive 'whs speed 0'
 shows 'fast 0.0, null, 160, 47.0, 2.5'
+drive 'sensor worn no'
+shows 'heart UNAVAILABLE_DEVICE_OFF_BODY'
+drive 'sensor worn yes'
+shows 'heart AVAILABLE'
 drive 'tap-text Pause'
 shows 'state USER_PAUSED'
 drive 'sensor steps +9' 'location 51.6 -0.12' 'tap-text Resume'
@@ -237,6 +254,7 @@ shows 'steps 7 of 7'
 # while the device is a phone nothing counts, and as a watch again it does
 drive 'device phone' 'sensor steps +9' 'device watch' 'sensor steps +1'
 shows 'of 8'
+drive 'device phone' 'checked sensor worn no' | grep -q -- '-> failed error: only a watch is worn' || fail "a phone could be taken off the wrist"
 stop
 
 # PassiveMonitoringClient: a callback, and a service of the app with a goal for the day

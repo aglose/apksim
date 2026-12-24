@@ -31,9 +31,11 @@ its capabilities first stays on a blank screen. On a watch device apksim provide
 ## MeasureClient (`MeasureService`)
 
 The capability is `HEART_RATE_BPM` alone; another type fails to register. A callback is told `ACQUIRING` while there is
-no reading (`sensor heart-rate off`, how a launch starts), `UNAVAILABLE_DEVICE_OFF_BODY` or `UNAVAILABLE` when `whs heart-rate`
-says so, and `AVAILABLE` once there is one. It then gets the current
-reading, and one for each change. A watch also repeats an unchanged reading about once a second; apksim does not.
+no reading (`sensor heart-rate off`, how a launch starts), `UNAVAILABLE_DEVICE_OFF_BODY` while nobody wears the watch
+(`sensor worn no`), `UNAVAILABLE_DEVICE_OFF_BODY` or `UNAVAILABLE` when `whs heart-rate` says so, and `AVAILABLE` once there is
+one. It then gets the current reading, and one for each change; `ExerciseClient` is told the same. `sensor worn no` takes the
+whole watch off, with its off-body sensor and the platform's heart rate sensor; `whs heart-rate off-body` tells Health
+Services' clients alone, and wins when both are set. A watch also repeats an unchanged reading about once a second; apksim does not.
 
 ## ExerciseClient (`ExerciseService`)
 

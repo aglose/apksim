@@ -8,7 +8,8 @@ import java.util.Map;
 
 /**
  * MeasureClient's service: rapid readings while an app shows them. A watch measures the heart rate; it is ACQUIRING
- * while there is no reading, and each reading is a data point, the current one at registration and then each change.
+ * while there is no reading, and UNAVAILABLE_DEVICE_OFF_BODY while nobody wears it. Each reading is a data point, the
+ * current one at registration and then each change.
  */
 final class MeasureService extends HealthServices.Service {
   private static final int GET_API_VERSION = 1, REGISTER = 2, UNREGISTER = 3, GET_CAPABILITIES = 4;

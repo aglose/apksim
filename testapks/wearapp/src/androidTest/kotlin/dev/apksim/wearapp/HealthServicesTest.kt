@@ -290,6 +290,8 @@ class HealthServicesTest {
     hears("ACQUIRING")
     apksim("sensor heart-rate 72")
     hears("ACQUIRING", "AVAILABLE", "72.0")
+    apksim("sensor worn no")  // the next test's watch is worn again
+    hears("ACQUIRING", "AVAILABLE", "72.0", "UNAVAILABLE_DEVICE_OFF_BODY")
   }
 
   private fun hears(vararg events: String) = waitFor("${events.toList()}") { heard == events.toList() }

@@ -1,6 +1,10 @@
 package dev.apksim.wearapp
 
 import android.app.Activity
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.Bundle
 import android.view.Gravity
 import android.widget.Button
@@ -14,7 +18,10 @@ import androidx.health.services.client.data.DataType
 import androidx.health.services.client.data.DeltaDataType
 import androidx.health.services.client.data.HeartRateAccuracy
 
-/** Health Services' MeasureClient, as scripts/health-services-check.sh reads it: one line per thing the client said. */
+/**
+ * Health Services' MeasureClient beside the watch's own heart rate and off-body sensors, as scripts/health-services-check.sh
+ * reads them: one line per thing they said.
+ */
 class MeasureActivity : Activity() {
   private val client by lazy { HealthServices.getClient(this).measureClient }
   private val lines = mutableMapOf<String, TextView>()
@@ -34,6 +41,15 @@ class MeasureActivity : Activity() {
     }
   }
 
+  private val sensors = object : SensorEventListener {
+    override fun onSensorChanged(event: SensorEvent) {
+      if (event.sensor.type == Sensor.TYPE_HEART_RATE) show("sensor", "${event.values[0]} accuracy ${event.accuracy}")
+      else show("worn", "${event.values[0]}")
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) {}
+  }
+
   private val unsupported = object : MeasureCallback {
     override fun onRegistered() = show("vo2max", "registered")
     override fun onRegistrationFailed(throwable: Throwable) = show("vo2max", describe(throwable))
@@ -47,11 +63,14 @@ class MeasureActivity : Activity() {
       orientation = LinearLayout.VERTICAL
       gravity = Gravity.CENTER
     }
-    for (name in listOf("can measure", "registered", "availability", "reading", "vo2max")) {
+    for (name in listOf("can measure", "registered", "availability", "reading", "sensor", "worn", "vo2max")) {
       lines[name] = TextView(this).apply { textSize = 10f }.also(column::addView)
     }
     val buttons = LinearLayout(this).apply { gravity = Gravity.CENTER }
-    buttons.addView(button("Start") { client.registerMeasureCallback(DataType.HEART_RATE_BPM, heartRate) })
+    buttons.addView(button("Start") {
+      client.registerMeasureCallback(DataType.HEART_RATE_BPM, heartRate)
+      listen(Sensor.TYPE_HEART_RATE)  // null without the permission
+    })
     buttons.addView(button("Stop") {
       val done = client.unregisterMeasureCallbackAsync(DataType.HEART_RATE_BPM, heartRate)
       done.addListener({ show("registered", "no") }, mainExecutor)
@@ -65,6 +84,12 @@ class MeasureActivity : Activity() {
         .getOrElse(::describe))
     }, mainExecutor)
     client.registerMeasureCallback(DataType.VO2_MAX, unsupported)
+    listen(Sensor.TYPE_LOW_LATENCY_OFFBODY_DETECT)
+  }
+
+  private fun listen(type: Int) {
+    val manager = getSystemService(SensorManager::class.java)
+    manager.getDefaultSensor(type)?.let { manager.registerListener(sensors, it, SensorManager.SENSOR_DELAY_NORMAL) }
   }
 
   private fun button(label: String, onClick: () -> Unit) = Button(this).apply {

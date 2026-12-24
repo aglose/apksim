@@ -24,7 +24,7 @@ hardware buttons, presses each, and reads the crown through the older
 Each run saves PNGs and control replies at each step. Pass a Linux image as the third
 argument to test it instead of the local runtime.
 
-`MeasureActivity`, `ExerciseActivity` and `PassiveActivity` use Health Services' client; `scripts/health-services-check.sh "$apk" work/health` drives them.
+`MeasureActivity` (which also reads the heart rate and off-body sensors), `ExerciseActivity` and `PassiveActivity` use Health Services' client; `scripts/health-services-check.sh "$apk" work/health` drives them.
 
 `LifeActivity` (its callbacks, as letters) and `OtherActivity` (a task of its own) are for the watch's own screens;
 `scripts/wear-home-check.sh "$apk" work/wear-home` drives them.
