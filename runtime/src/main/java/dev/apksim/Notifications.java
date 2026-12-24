@@ -15,7 +15,9 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.ResolveInfo;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.SystemClock;
 import android.service.notification.StatusBarNotification;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -117,12 +119,7 @@ final class Notifications {
         List<Notification.Action> actions = actions(n.getNotification());
         int i = Integer.parseInt(a[3]) - 1;
         if (i < 0 || i >= actions.size() || actions.get(i).actionIntent == null) return Answers.failed("no such action");
-        try {
-          send(actions.get(i).actionIntent, null);
-        } catch (PendingIntent.CanceledException e) {
-          return Answers.failed("its intent was cancelled");
-        }
-        return "ok";
+        return press(actions.get(i));
       }
       case "actions" -> {
         // actions N|KEY|last: the buttons, numbered as `action` takes them, and what those that take a text offer.
@@ -140,6 +137,20 @@ final class Notifications {
         }
         return out.isEmpty() ? "none" : out.toString();
       }
+      case "ongoing" -> {
+        // ongoing [N]: a watch app's ongoing activities, newest first, with their status now; N: tapped, as on the watch face.
+        List<WearOngoing> list = ongoing();
+        if (a.length > 2) {
+          for (int i = 0; i < list.size(); i++) if (a[2].equals(String.valueOf(i + 1))) return touch(list.get(i));
+          return Answers.failed("no such ongoing activity");
+        }
+        StringBuilder out = new StringBuilder();
+        for (WearOngoing o : list) {
+          out.append(out.isEmpty() ? "" : " ; ").append(list.indexOf(o) + 1).append(": ").append(o.title).append(" — ")
+              .append(o.status(SystemClock.elapsedRealtime()));
+        }
+        return out.isEmpty() ? "none" : out.toString();
+      }
       case "reply" -> {
         // reply N|KEY|last TEXT: TEXT typed under the first action that takes one, and sent.
         StatusBarNotification n = a.length > 3 ? find(all, a[2]) : null;
@@ -154,17 +165,7 @@ final class Notifications {
         // dismiss KEY: swiped away in the shade (or "Clear all"): gone unless ongoing, and its deleteIntent sent.
         StatusBarNotification n = a.length > 2 ? at(all, a[2]) : null;
         if (n == null) return Answers.failed("no such notification");
-        Notification no = n.getNotification();
-        if ((no.flags & (Notification.FLAG_ONGOING_EVENT | Notification.FLAG_NO_CLEAR)) != 0) return Answers.failed("ongoing");
-        manager.cancel(n.getTag(), n.getId());
-        if (no.deleteIntent != null) {
-          try {
-            no.deleteIntent.send();
-          } catch (PendingIntent.CanceledException e) {
-            // nothing to tell
-          }
-        }
-        return "ok";
+        return dismiss(n);
       }
       case "clear" -> {
         manager.cancelAll();
@@ -181,7 +182,7 @@ final class Notifications {
         return out.toString();
       }
       default -> {
-        return Answers.failed("usage: notifications [list | open N|KEY|last | clear | watch | shell | actions N|KEY|last | action KEY N | reply N|KEY|last TEXT | dismiss KEY]");
+        return Answers.failed("usage: notifications [list | open N|KEY|last | clear | watch | shell | actions N|KEY|last | action KEY N | reply N|KEY|last TEXT | ongoing [N] | dismiss KEY]");
       }
     }
   }
@@ -192,12 +193,81 @@ final class Notifications {
     return shown().stream().max(Comparator.comparingLong(ShadowSimNotificationManager::order)).orElse(null);
   }
 
+  /** The ongoing activities (androidx.wear.ongoing) among those shown, newest first. */
+  List<WearOngoing> ongoing() {
+    return WearOngoing.of(shown(), app.getClassLoader());
+  }
+
+  String touch(WearOngoing o) {
+    if (o.touch == null) return Answers.failed("it has no touch intent");
+    try {
+      send(o.touch, null);
+    } catch (PendingIntent.CanceledException e) {
+      return Answers.failed("its intent was cancelled");
+    }
+    return "ok";
+  }
+
   /** What the device shows, as its shade has it: none without the permission, and not the summary of a group that has others. */
   List<StatusBarNotification> shown() {
     if (!allowed()) return List.of();
     List<StatusBarNotification> all = List.of(manager.getActiveNotifications());
     return all.stream().filter(s -> (s.getNotification().flags & Notification.FLAG_GROUP_SUMMARY) == 0 || all.stream().noneMatch(
         o -> o != s && s.getNotification().getGroup() != null && s.getNotification().getGroup().equals(o.getNotification().getGroup()))).toList();
+  }
+
+  /** The keys and post times of {@link #shown}, as one string: another one means something was posted, changed or taken back. {@code ongoing}: of ongoing activities alone. */
+  String shownKeys(boolean ongoing) {
+    StringBuilder keys = new StringBuilder();
+    for (StatusBarNotification s : shown()) {
+      if (ongoing && !WearOngoing.is(s.getNotification())) continue;
+      keys.append(s.getKey()).append('@').append(s.getPostTime()).append('/').append(System.identityHashCode(s.getNotification())).append(';');
+    }
+    return keys.toString();
+  }
+
+  static boolean clearable(StatusBarNotification sbn) {
+    return (sbn.getNotification().flags & (Notification.FLAG_ONGOING_EVENT | Notification.FLAG_NO_CLEAR)) == 0;
+  }
+
+  /** Swiped away in the shade: gone unless ongoing, and its deleteIntent sent. */
+  String dismiss(StatusBarNotification sbn) {
+    if (!clearable(sbn)) return Answers.failed("ongoing");
+    manager.cancel(sbn.getTag(), sbn.getId());
+    dropSummary(sbn);
+    PendingIntent told = sbn.getNotification().deleteIntent;
+    if (told != null) {
+      try {
+        told.send();
+      } catch (PendingIntent.CanceledException e) {
+        // nothing to tell
+      }
+    }
+    return "ok";
+  }
+
+  /** The user has taken away {@code gone}, the last of its group: the group's summary goes with it, as in a device's shade. */
+  private void dropSummary(StatusBarNotification gone) {
+    String group = gone.getNotification().getGroup();
+    if (group == null) return;
+    List<StatusBarNotification> left = java.util.Arrays.stream(manager.getActiveNotifications())
+        .filter(o -> group.equals(o.getNotification().getGroup()) && !o.getKey().equals(gone.getKey())).toList();
+    if (left.size() == 1 && (left.get(0).getNotification().flags & Notification.FLAG_GROUP_SUMMARY) != 0) dismiss(left.get(0));
+  }
+
+  String press(Notification.Action action) {
+    if (action.actionIntent == null) return Answers.failed("no such action");
+    try {
+      send(action.actionIntent, null);
+    } catch (PendingIntent.CanceledException e) {
+      return Answers.failed("its intent was cancelled");
+    }
+    return "ok";
+  }
+
+  /** An icon of the notification's, from the app's resources. */
+  android.graphics.drawable.Drawable load(android.graphics.drawable.Icon icon) {
+    return icon.loadDrawable(app);
   }
 
   /** The actions the device offers: a watch has a notification's own for watches (WearableExtender) in place of the others. */
@@ -215,16 +285,25 @@ final class Notifications {
     return inputs == null || inputs.length == 0 ? null : inputs[0];
   }
 
+  /** {@link #reply(Notification.Action, String, boolean)} for a text of which nobody says which it was: one of the choices is taken for that. */
+  String reply(Notification.Action action, String text) {
+    return reply(action, text, choices(action).contains(text));
+  }
+
+  private static List<String> choices(Notification.Action action) {
+    CharSequence[] choices = input(action).getChoices();
+    List<String> out = new ArrayList<>();
+    if (choices != null) for (CharSequence c : choices) out.add(c.toString());
+    return out;
+  }
+
   /**
-   * Sends {@code text} as the system UI does once it is typed, or picked from the choices. The notification stays as it is
+   * Sends {@code text} as the system UI does once it is typed, or picked from the choices ({@code choice}). The notification stays as it is
    * until the app posts it again.
    */
-  String reply(Notification.Action action, String text) {
+  String reply(Notification.Action action, String text, boolean choice) {
     RemoteInput input = input(action);
-    CharSequence[] choices = input.getChoices();
-    boolean choice = false;
-    if (choices != null) for (CharSequence c : choices) choice |= text.contentEquals(c);
-    if (!choice && !input.getAllowFreeFormInput()) return Answers.failed("error: it takes only " + String.join(", ", choices == null ? new CharSequence[0] : choices));
+    if (!choice && !input.getAllowFreeFormInput()) return Answers.failed("error: it takes only " + String.join(", ", choices(action)));
     if (action.actionIntent == null) return Answers.failed("no such action");
     Intent filled = new Intent().addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
     Bundle results = new Bundle();
@@ -245,10 +324,13 @@ final class Notifications {
     return lastShown == null ? Answers.failed("no notification") : open(lastShown);
   }
 
-  private String open(StatusBarNotification sbn) {
+  String open(StatusBarNotification sbn) {
     SimWindow.hideBanner();
     Notification n = sbn.getNotification();
-    if ((n.flags & Notification.FLAG_AUTO_CANCEL) != 0) manager.cancel(sbn.getTag(), sbn.getId());
+    if ((n.flags & Notification.FLAG_AUTO_CANCEL) != 0) {
+      manager.cancel(sbn.getTag(), sbn.getId());
+      dropSummary(sbn);
+    }
     PendingIntent intent = n.contentIntent;
     if (intent == null) return Answers.failed("the notification has no action: " + title(n));
     try {
@@ -362,16 +444,16 @@ final class Notifications {
     }
   }
 
-  private String label() {
+  String label() {
     return String.valueOf(app.getApplicationInfo().loadLabel(app.getPackageManager()));
   }
 
-  private static String title(Notification n) {
+  static String title(Notification n) {
     CharSequence t = n.extras.getCharSequence(Notification.EXTRA_TITLE);
     return t == null ? "" : t.toString();
   }
 
-  private static String text(Notification n) {
+  static String text(Notification n) {
     CharSequence t = n.extras.getCharSequence(Notification.EXTRA_TEXT);
     return t == null ? "" : t.toString();
   }

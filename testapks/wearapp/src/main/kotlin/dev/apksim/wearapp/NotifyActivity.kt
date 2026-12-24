@@ -17,7 +17,8 @@ import android.widget.TextView
 
 /**
  * Posts notifications to act on (scripts/notification-reply-check.sh): a message that takes a reply, one with other
- * actions on a watch than on a phone, one that is ongoing, and one whose reply opens this activity. [NotifyReceiver] posts again what it was told.
+ * actions on a watch than on a phone, one that is ongoing, and one whose reply opens
+ * this activity, in a group of two with a summary. [NotifyReceiver] posts again what it was told.
  */
 class NotifyActivity : Activity() {
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -46,15 +47,21 @@ class NotifyActivity : Activity() {
     // With an action: a reply's FLAG_RECEIVER_FOREGROUND is FLAG_ACTIVITY_NEW_TASK to an activity, and a start like the
     // task's first one only brings the task to the front.
     val answer = PendingIntent.getActivity(this, 4, Intent(this, NotifyActivity::class.java).setAction("answer"), PendingIntent.FLAG_MUTABLE)
-    manager().notify(4, builder(this).setContentTitle("Survey").setContentText("How was it?")
+    manager().notify(4, builder(this).setContentTitle("Survey").setContentText("How was it?").setGroup("team")
       .addAction(Notification.Action.Builder(null, "Answer", answer)
         .addRemoteInput(RemoteInput.Builder("text").setChoices(arrayOf("Good", "Bad")).setAllowFreeFormInput(false).build()).build())
       .build())
+    group(5, "Lunch at noon?", false)
+    group(6, "2 new messages", true)
     // Last, though not by its number: the newest.
-    manager().notify(3, builder(this).setContentTitle("Trip").setContentText("Day 3 of 14").setOngoing(true)
+    trip = builder(this).setContentTitle("Trip").setOngoing(true)
       .addAction(action("Note", PendingIntent.FLAG_IMMUTABLE).addRemoteInput(RemoteInput.Builder("text").build()).build())
-      .build())
+      .addAction(action("Next day", PendingIntent.FLAG_IMMUTABLE).build())
+    trip(this, 3)
   }
+
+  private fun group(id: Int, text: String, summary: Boolean) = manager().notify(id, builder(this).setContentTitle("Team")
+    .setContentText(text).setGroup("team").setGroupSummary(summary).build())
 
   private fun action(title: String, flag: Int) = action(this, title, flag)
 }
@@ -62,11 +69,17 @@ class NotifyActivity : Activity() {
 /** The message with the text a reply brought, and how it was given; "done" and other actions are named in it too. */
 class NotifyReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
+    if (intent.action == "Next day") return trip(context, 4)
     val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence("text")
     val how = if (RemoteInput.getResultsSource(intent) == RemoteInput.SOURCE_CHOICE) "chosen" else "typed"
     message(context, if (text != null) "$how: $text" else "pressed: ${intent.action}")
   }
 }
+
+/** Kept, as an app that shows progress does: its build() gives the same Notification each time. */
+private var trip: Notification.Builder? = null
+
+private fun trip(c: Context, day: Int) = trip?.let { c.manager().notify(3, it.setContentText("Day $day of 14").build()) } ?: Unit
 
 private const val CHANNEL = "test"
 

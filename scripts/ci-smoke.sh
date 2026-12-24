@@ -1267,6 +1267,8 @@ if [[ -f "$wear" || "${SMOKE_WEAR:-}" == required ]]; then  # CI: a lost artifac
     WEAR_MODERN=1 "$ROOT/scripts/wear-check.sh" "$wear" "$OUT/wear-modern" "$IMAGE"
   fi
   "$ROOT/scripts/wear-home-check.sh" "$wear" "$OUT/wear-home" "$IMAGE"
+  WEAR_NOTIFICATIONS=1 "$ROOT/scripts/wear-home-check.sh" "$wear" "$OUT/wear-notifications" "$IMAGE"
+  WEAR_ONGOING=1 "$ROOT/scripts/wear-home-check.sh" "$wear" "$OUT/wear-ongoing" "$IMAGE"
   "$ROOT/scripts/notification-reply-check.sh" "$wear" "$OUT/wear-notify" "$IMAGE"
   "$ROOT/scripts/health-services-check.sh" "$wear" "$OUT/health-services" "$IMAGE"
   "$ROOT/scripts/wear-weather-check.sh" "$wear" "$OUT/wear-weather" "$IMAGE"
