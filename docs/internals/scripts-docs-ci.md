@@ -1107,7 +1107,7 @@ crown's button, the list, Back, the callbacks the app gets, and the last activit
 phone. A broadcast's reply leaves the app behind the home screen, an activity's brings it back. It is in part `wear` too, for the fixture.
 
 `scripts/wear-complication-check.sh APK OUT [IMAGE]` asks the fixture's complications for their data (wear-complications.md), in part `wear`.
-`scripts/wear-watch-face-check.sh APK OUT [IMAGE]` shows its watch face (wear-watch-faces.md) after the tiles, with the same tile host;
+`scripts/wear-watch-face-check.sh APK FORMATFACE.apk OUT [IMAGE]` shows its watch face and one without code (wear-watch-faces.md) after the tiles, with the same tile host;
 `wear-watch-face-pixels.py` reads its screenshots.
 
 `scripts/build-tile-host.sh` builds the tile host APK (wear-tiles.md) and `scripts/wear-tile-check.sh APK OUT [IMAGE]` drives the

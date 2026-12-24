@@ -81,9 +81,10 @@ public final class FaceClient {
 
   /**
    * Asks the control service of PACKAGE for the face its next wallpaper engine makes. ATTACH is then run on the main thread
-   * and has to make that engine. False if the package has no such service.
+   * and has to make that engine. FORMAT is the package of a face in the Watch Face Format that the engine is to draw, or
+   * null. False if PACKAGE has no such service.
    */
-  public boolean bind(String pkg, String id, boolean ambient, boolean burnIn, boolean lowBit, Runnable attach) {
+  public boolean bind(String pkg, String format, String id, boolean ambient, boolean burnIn, boolean lowBit, Runnable attach) {
     this.id = id;
     this.ambient = ambient;
     connection = new ServiceConnection() {
@@ -97,7 +98,7 @@ public final class FaceClient {
         // What a preview shows: ten past ten.
         DeviceConfig device = new DeviceConfig(lowBit, burnIn, 36_600_000, 36_600_000);
         WallpaperInteractiveWatchFaceInstanceParams params = new WallpaperInteractiveWatchFaceInstanceParams(
-            id, device, new WatchUiState(ambient, FILTER_ALL), new UserStyleWireFormat(Map.of()), List.of(), null, null);
+            id, device, new WatchUiState(ambient, FILTER_ALL), new UserStyleWireFormat(Map.of()), List.of(), format, null);
         call(() -> {
           IInteractiveWatchFace there = control.getOrCreateInteractiveWatchFace(params, new IPendingInteractiveWatchFace.Stub() {
             @Override
@@ -289,9 +290,10 @@ public final class FaceClient {
     return s instanceof LongRangeUserStyleSettingWireFormat ? (Number) b.getLong() : (Number) b.getDouble();
   }
 
-  /** An option's id is its name, but for a boolean, one byte that is 0 or 1. */
+  /** An option's id is its name, but for a boolean, one byte that is 0 or 1, and for a value of the face's own such as a picture. */
   private static String name(byte[] option) {
     if (option.length == 1 && option[0] <= 1) return option[0] == 1 ? "true" : "false";
+    for (byte b : option) if (b >= 0 && b < ' ') return "(" + option.length + " bytes)";
     return new String(option, StandardCharsets.UTF_8);
   }
 

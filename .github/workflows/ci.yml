@@ -202,7 +202,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: testapks/wearapp/build/outputs/apk
-          key: apksim-wearapp-v1-${{ hashFiles('testapks/wearapp/**', '!testapks/wearapp/build/**', '!testapks/wearapp/watchface/build/**', '!testapks/wearapp/.gradle/**', 'testapks/composeapp/gradle/wrapper/**', 'wear-tile-host/**', '!wear-tile-host/build/**', '!wear-tile-host/.gradle/**', '!wear-tile-host/local.properties', 'scripts/build-tile-host.sh') }}
+          key: apksim-wearapp-v1-${{ hashFiles('testapks/wearapp/**', '!testapks/wearapp/build/**', '!testapks/wearapp/watchface/build/**', '!testapks/wearapp/formatface/build/**', '!testapks/wearapp/.gradle/**', 'testapks/composeapp/gradle/wrapper/**', 'wear-tile-host/**', '!wear-tile-host/build/**', '!wear-tile-host/.gradle/**', '!wear-tile-host/local.properties', 'scripts/build-tile-host.sh') }}
       - uses: gradle/actions/setup-gradle@v4
         if: steps.diff.outputs.code != 'false' && steps.wear.outputs.cache-hit != 'true'
       - name: Build the Wear Compose fixture and the tile host
@@ -215,7 +215,8 @@ jobs:
           log="$RUNNER_TEMP/wearapp.log"
           for wait in 20 60 0; do
             if { ../composeapp/gradlew -q assembleDebug assembleDebugAndroidTest --console=plain && ../../scripts/build-tile-host.sh \
-                && cp ../../work/runtime/wear-tile-host.apk watchface/build/outputs/apk/debug/watchface-debug.apk build/outputs/apk/; } > "$log" 2>&1; then cat "$log"; exit 0; fi
+                && cp ../../work/runtime/wear-tile-host.apk watchface/build/outputs/apk/debug/watchface-debug.apk \
+                    formatface/build/outputs/apk/debug/formatface-debug.apk build/outputs/apk/; } > "$log" 2>&1; then cat "$log"; exit 0; fi
             cat "$log"
             if [ "$wait" = 0 ] || ! grep -q 'status code 429' "$log"; then exit 1; fi
             echo "::warning::Maven Central refused a download (HTTP 429); trying again in $wait s"; sleep "$wait"

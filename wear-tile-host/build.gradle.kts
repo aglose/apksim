@@ -30,6 +30,7 @@ dependencies {
   implementation("androidx.wear.protolayout:protolayout-expression-pipeline:1.4.2")
   implementation("androidx.wear.protolayout:protolayout-proto:1.4.2")
   implementation("androidx.wear.protolayout:protolayout-renderer:1.4.2")
-  implementation("androidx.wear.watchface:watchface-data:1.2.1")
+  // 1.3 for the colour settings that faces in the Watch Face Format have; it has no stable release.
+  implementation("androidx.wear.watchface:watchface-data:1.3.0-alpha07")
   implementation("com.google.guava:guava:33.2.1-android")
 }

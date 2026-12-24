@@ -47,3 +47,9 @@ The app also has five tiles, drawn by apksim's tile host:
 scripts/build-tile-host.sh
 scripts/wear-tile-check.sh "$apk" work/wear-tile
 ```
+
+`watchface/` has a watch face too, and `formatface/` is one without code, which `watchface/`'s `FormatFace` draws:
+
+```sh
+scripts/wear-watch-face-check.sh "$face" testapks/wearapp/formatface/build/outputs/apk/debug/formatface-debug.apk work/wear-watch-face
+```
