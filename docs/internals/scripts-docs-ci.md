@@ -8,6 +8,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   channel masks, mute, pause, flush and restart. `scripts/aaudio-launch-check.sh` (Mac, built runtime, Android SDK 35,
   build-tools 36 and NDK r27) builds a small JNI APK and checks the SDK property, `dlopen` and `dlsym` on cold and
   warm launches with opposite `APKSIM_AAUDIO` settings in a private standby pool.
+- `scripts/mixed-egl-check.sh` builds a small JNI APK that passes a Java window to a native render thread. It checks
+  the pixels after a resize in a plain launch and with `--gles on`, and the stand-in with `--gles off`.
+  `native-loader-check.sh` runs it on Macs with ANGLE, Android SDK 35, build-tools 36.0.0 and NDK r27 or `ANDROID_NDK_HOME`.
 - `scripts/canvas-check.py APK` (Mac, `mac-native`, start with no other canvas open) starts three instances together.
   It first runs `canvas-preview-check.m` with offscreen windows on a private service. Checks portrait and landscape
   frames, skipping unchanged pictures, refusing direct requests by default, opt-in and disabled previews, malformed messages, service file recovery, Show, Hide,
