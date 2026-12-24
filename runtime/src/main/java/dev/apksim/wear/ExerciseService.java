@@ -438,6 +438,7 @@ final class ExerciseService extends HealthServices.Service {
 
   /** The device is a watch again: an active exercise goes on being told. */
   synchronized void tickAgain() {
+    from = null;  // the ground covered meanwhile does not count
     handler.removeCallbacks(tick);
     if (state == ACTIVE) handler.postDelayed(tick, 1000);
   }
