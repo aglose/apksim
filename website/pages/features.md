@@ -74,10 +74,11 @@ The <a href="#vs-emulator">comparison table</a> has the two side by side, and [L
 
 <div class="feature-guide" markdown>
 
-[![Four passing tests in the sample app’s HomeScreenTest class](site-assets/showcase/tests.webp){ width=660 height=412 loading=lazy }](instrumented-tests.md)
+[![M4 Pro benchmark of 4,134 tests. One suite at a time took 152 seconds. Four at once with the longest split in two took 59 seconds, 2.6× faster.](site-assets/showcase/tests.webp){ width=660 height=412 loading=lazy }](instrumented-tests.md)
 
 - [Run instrumented tests](instrumented-tests.md) with Compose UI, Espresso, ActivityScenario and UiAutomator. Export JUnit XML or isolate tests in separate processes.
 - Use the [headless Docker image](linux-and-docker.md) on arm64 or x86_64 Linux without KVM.
+- [Run suites in parallel](parallel.md#measured) and split long suites across simulators.
 - [Select affected tests](affected-tests.md) and balance shards using recorded durations.
 - Open [failure bundles](instrumented-tests.md#failure-bundles) for screenshots, accessibility trees, logcat, thread dumps and rerun scripts. The [flake hunter](flake-hunt.md) checks for timing and test-order problems.
 - [Compare screenshots](screenshot-tests.md) across devices, themes, locales and font scales. Collect [coverage](coverage.md) from an unmodified APK as JaCoCo XML, LCOV or HTML.

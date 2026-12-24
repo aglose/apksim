@@ -75,10 +75,10 @@ Drive the app from a script, connect Android Studio with <code>apksim avd instal
 <p><a href="https://apksim.dev/latest/automation/">Control port</a> · <a href="https://apksim.dev/latest/adb-device/">adb device</a> · <a href="https://apksim.dev/latest/mcp/">MCP server</a></p>
 </td>
 <td valign="top">
-<a href="website/assets/showcase/tests.webp"><img src="website/assets/showcase/tests.webp" alt="All four HomeScreenTest tests passed in the sample Compose app"></a>
-<h3>Device tests and CI</h3>
-Run Compose, Espresso and UiAutomator suites on macOS or headless Linux. Split tests across workers and export JUnit XML.
-<p><a href="https://apksim.dev/latest/instrumented-tests/">Test runner</a> · <a href="https://apksim.dev/latest/affected-tests/">Sharding</a> · <a href="https://apksim.dev/latest/coverage/">Coverage</a></p>
+<a href="website/assets/showcase/tests.webp"><img src="website/assets/showcase/tests.webp" alt="M4 Pro benchmark of 4,134 tests. One suite at a time took 152 seconds. Four at once with the longest split in two took 59 seconds, 2.6× faster."></a>
+<h3>Faster UI tests in CI</h3>
+Run Compose, Espresso and UiAutomator suites in parallel across simulators. On an M4 Pro, we cut the time for 4,134 tests from 2 minutes 32 seconds to 59 seconds.
+<p><a href="https://apksim.dev/latest/instrumented-tests/">Test runner</a> · <a href="https://apksim.dev/latest/parallel/#measured">Parallel runs</a> · <a href="https://apksim.dev/latest/coverage/">Coverage</a></p>
 </td>
 </tr>
 <tr>

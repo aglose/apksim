@@ -489,11 +489,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   fade from nothing put off what a browser reports as the largest paint (the lead paragraph) by a few frames
   (headless Chrome on a local copy: about 75 ms without the fade, 105 to 160 ms with it). The README, home page
   and Features share the 2× WebP images in `website/assets/showcase/`. The banner is 2304×896, the transparent phone pair 1200×1148, and the six feature
-  images 1320×824. They use the sample APK, never a personal build. Capture Home and Trips with `shot --skin`
+  images 1320×824. Use only the sample APK for screenshots. Capture Home and Trips with `shot --skin`
   (Galaxy S25, dark and light) and the expanded layout on Pixel 10 Pro Fold. The bounds comparison uses
   `app-light.png` (Home in dark mode despite the filename) and `win-layout-bounds.png`. The other panels show a
   Chrome session with `serve --allow-share`, the output of `wm size` and `apksim tap-text Trips` in adb shell,
-  a summary of the sample's `HomeScreenTest` run and a local trace viewer timeline from `--rec all`. Use
+  the M4 Pro timings from [Parallel runs](../parallel.md#measured) (4,134 tests, 152 s serially and 59 s with
+  four suites at once and the longest in two shards) and a local trace viewer timeline from `--rec all`. Use
   `rec save 10` after opening Item 2. Retake the affected images when the sample, simulator window or web UI
   changes. Keep the README's paths relative to the repo and the site's relative to `site-assets/`.
   **Playground.** The home page embeds `website/assets/playground/index.html?embed=1`. The same document
