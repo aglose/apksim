@@ -11,7 +11,7 @@ cp "$2" "$out/format.apk"
 good="${WEAR_TILE_HOST:-$root/work/runtime/wear-tile-host.apk}"
 [[ -f "$good" ]] || { echo "wear-watch-face-check: no tile host at $good" >&2; exit 1; }
 rm -f "$out/tile-host.apk"  # it comes later
-args=(--headless --device watch --no-activity --control "$port")
+args=(--headless --device watch --no-activity --permissions grant --control "$port")
 drive() { APKSIM_DRIVE_TRIES=900 python3 "$root/scripts/drive.py" "$port" "$@"; }
 if [[ -n "${4:-}" ]]; then
   name=apksim-wear-watch-face-$$
@@ -79,43 +79,60 @@ expect 'a face by its simple name' 'ok dev.apksim.watchface/.PlainFace' 'watchfa
 # Its first slot asks for a source of the app's own by default.
 until_it 'the default complication' '.CountComplication SHORT_TEXT shown requests=1' watchface
 expect 'an empty slot' 'slot 101 ' watchface
-looks first 400000 400000 left
+looks first 400000 400000 left bottom
 expect 'the style' 'color=red*|green' 'watchface style'
 expect 'a style it has not' 'error: ' 'watchface style color=blue'
 expect 'another style' '-> ok' 'watchface style color=green'
-looks green 004000 004000 left
+looks green 004000 004000 left bottom
 # A tap beside the complications is the face's.
 expect 'a tap' '-> ok' 'tap 227 60'
-looks bar 004000 00FF00 left
+looks bar 004000 00FF00 left bottom
 expect 'a slot it has not' 'error: the watch face has no slot 7' 'watchface set 7 ClockComplication'
 expect 'a type the slot does not take' 'error: ' 'watchface set 100 ClockComplication LONG_TEXT'
 expect 'a source' '-> ok' 'watchface set 101 ClockComplication'
 until_it 'its data' '.ClockComplication LONG_TEXT shown requests=1' watchface
-looks both 004000 00FF00 left right
 # Two more taps leave the bar as it was. With each the face says that this source has news, by the older libraries' broadcast.
 expect 'two taps' '-> ok' 'tap 227 60' 'wait 200' 'tap 227 60'
 until_it 'asked again' '.ClockComplication LONG_TEXT shown requests=2' watchface
-# A tap on a complication is what its source asked for, here one more on its count, which it then tells the watch.
-expect 'a tap on it' '-> ok' 'tap 150 340'
-until_it 'one more' 'text="1"' watchface
+# The watch's own: one is the last slot's default.
+until_it 'its unread notifications' 'notifications SHORT_TEXT shown text="0"' watchface
+expect 'a type it has not' 'battery has no SMALL_IMAGE; it has RANGED_VALUE' 'watchface set 102 battery SMALL_IMAGE'
+expect 'the battery' '-> ok' 'watchface set 102 battery'
+until_it 'its level' 'battery SHORT_TEXT shown text="100"' watchface
+expect 'the steps' '-> ok' 'watchface set 102 steps' 'sensor steps 1234'
+until_it 'their number' 'steps SHORT_TEXT shown text="1234" title="Steps"' watchface
+expect 'the heart rate' '-> ok' 'watchface set 102 heart-rate' 'sensor heart-rate off'
+until_it 'no reading' 'heart-rate SHORT_TEXT shown text="--"' watchface
+expect 'a reading' '-> ' 'sensor heart-rate 72'
+until_it 'its beats' 'heart-rate SHORT_TEXT shown text="72" title="BPM"' watchface
+for own in time date day-of-week day-and-date world-clock; do
+  expect "the $own" '-> ok' "watchface set 102 $own"
+  until_it "its text" "$own SHORT_TEXT shown text=" watchface
+done
+looks both 004000 00FF00 left right bottom
+# A tap on a complication is what its source asked for, here one more on its count, which it then tells the watch, and a notification.
+expect 'a tap on it' '-> ok' 'watchface set 102 notifications' 'tap 150 340'
+until_it 'one more' '.CountComplication SHORT_TEXT shown requests=1 answers=2 text="1"' watchface
+until_it 'its notification' 'notifications SHORT_TEXT shown text="1"' watchface
 expect 'ambient' '-> ok' 'ambient on'
-looks ambient 000000 888888 left right
+looks ambient 000000 888888 left right bottom
 # A touch wakes the watch, and is not the face's: the bar stays.
 expect 'a touch' 'ambient -> ambient off' 'tap 227 60' 'wait 300' ambient
-looks active 004000 00FF00 left right
+looks active 004000 00FF00 left right bottom
 # Behind the home screen and shown again, it is as it was, but has been told that it was hidden: the bar is blue.
-expect 'home, then the face' '-> ok' home 'wait 500' 'watchface show PlainFace'
-looks again 004000 0000FF left right
+expect 'home, with the battery in a slot' 'settle -> settled' 'watchface set 102 battery' home settle
+expect 'the face' '-> ok' 'watchface show PlainFace'
+looks again 004000 0000FF left right bottom
 # A new screen, as after a change of language: the user's choices are still there. The bar is the face's own and is gone.
 expect 'made again' '-> ok' recreate
-looks recreated 004000 004000 left right
+looks recreated 004000 004000 left right bottom
 # A display that asks for something else of an ambient screen: the face draws the bar in white for it.
 expect 'burn-in' '-> ok' 'ambient on burnin'
-looks burnin 000000 FFFFFF left right
+looks burnin 000000 FFFFFF left right bottom
 expect 'and back' '-> ok' 'ambient off'
-looks after 004000 004000 left right
+looks after 004000 004000 left right bottom
 expect 'an emptied slot' '-> ok' 'watchface set 101'
-looks emptied 004000 004000 left
+looks emptied 004000 004000 left bottom
 # A command that is handled in the same turn as `remove`, before the face's activity is destroyed: both wait behind the screenshots.
 # Seen with the first face that an instance takes away only. Should the style come first, on a busy machine, both are ok.
 got="$(python3 - "$port" "$shots/taken.png" <<'PY'
@@ -132,7 +149,7 @@ PY
 [[ "$got" == *$'\nok\nerror: no watch face is shown'* || "$got" == *$'\nok\nok' ]] || { printf 'wear-watch-face-check: a style right after remove:\n%s\n' "$got" >&2; exit 1; }
 expect 'taking it away' 'watchface -> no watch face' 'wait 500' watchface
 expect 'a new one' '-> ok' 'watchface show .PlainFace'
-looks new 400000 400000 left
+looks new 400000 400000 left bottom
 # A face without code, in an APK of its own, and the app's again.
 expect 'no such file' 'error: no file' 'watchface show no-such.apk'
 expect 'an APK that is no such face' 'error: ' "watchface show $shots/tile-host.apk"
@@ -145,6 +162,6 @@ looks format-ambient 000000 00FFFF
 expect 'active' '-> ok' 'ambient off' recreate
 looks format-again 000040 00FFFF
 expect 'the other face' '-> ok' 'watchface show .PlainFace'
-looks last 400000 400000 left
+looks last 400000 400000 left bottom
 drive quit >/dev/null
 echo "The fixture's watch face drew, took a style, taps and complications, went ambient and came back; so did one without code"

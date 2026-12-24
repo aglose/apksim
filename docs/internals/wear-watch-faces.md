@@ -24,7 +24,7 @@ The client's calls are made from a thread of its own: the face runs them on the 
   wakes the watch, and the face does not hear of it. A face learns as it is made whether the display asks for burn-in protection or low-bit drawing, so
   `ambient on burnin` makes it again.
 - Down, up and cancel of a touch. A tap on a complication sends the data's `PendingIntent`, which the face does itself.
-- Each slot's first default source that is in the app, with the type the face names for it. `set` puts another of the app's there, with a type both have. The data comes from
+- Each slot's first default source that is in the app, with the type the face names for it. Without one, the watch's own that it names (wear-complications.md "The watch's own"). `set` puts another of the app's, or one of the watch's, there, with a type both have. The data comes from
   `WearComplications` (wear-complications.md), so a face's complications are updated as that says.
 - The style: `style SETTING=OPTION`. The style and the slots are remembered for each face until `remove`, also when a
   change of the language or the font size makes the screen again; not over a restart.
@@ -66,15 +66,18 @@ python3 scripts/drive.py 7400 'watchface show FACE.apk' 'wait 5000' watchface 's
 - By hand: `kill-restore` brings the face back, with its default style and sources.
 - The Watch Face Format, in the same check: `FormatFace`, a stand-in for Google's runtime, draws `testapks/wearapp/formatface`, which has no code. By hand, with the runtime of
   the Wear OS 6.1 emulator image (334500020), Google's samples SimpleDigital, SimpleAnalog (15 frames a second, its hands and ring in ambient), Flavors (its three settings),
-  Weather (it says that there is no weather), PhotosMulti, and Complications, which without a complication shows nothing.
+  Weather (what `watch weather` sets, and a change to it while the face shows: wear-weather.md), PhotosMulti, and Complications with each of the watch's own sources, also after a change of the language.
 
 ## Not done
-- Complications of other apps and of the system (battery, date, steps): their slots stay empty. For a face in the Watch Face Format that is all of them.
-- A photo of the user's for a face that takes one, the heart rate and the weather a face in the Watch Face Format can show, and installing one from an app (Watch Face Push).
+- Complications of other apps, and those of the watch that wear-complications.md lists as not done: their slots stay empty.
+- A photo of the user's for a face that takes one, the heart rate a face in the Watch Face Format can show (not tried), and installing one from an app (Watch Face Push).
 - The Wear SDK's classes that only Google's runtime uses have no automatic check.
 - A value of a style that is no text is listed as its size, and cannot be chosen.
 - The editor and a face's configuration activity, headless instances (previews), and the accessibility labels a face gives.
 - Ambient, taps and styles for faces without the control service: the older library's own messages are not sent.
 - A face drawn with OpenGL (`GlesRenderer`) was not tried.
 - `settle` does not end on a face that draws each second: use `wait`.
+- Google's Complications sample (no clock, so it draws only for new data) shows a changed text one update late: `watchface` and the runtime's log have the new one, the
+  picture the old. The runtime records the new text at once, in a RenderNode layer inside another, and HWUI's picture of the outer layer has the old inner one; without
+  either layer it is right. A test with the same calls (matrices, clips, sibling layers, colour filters) draws right, so the cause is not known. A face with a clock hides it.
 - `watchface` in a test run (`--instrument`).

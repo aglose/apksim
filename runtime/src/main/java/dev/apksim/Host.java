@@ -975,7 +975,8 @@ public class Host {
    * null. Some that never draw are skipped: ViewRootImpl's MSG_TOUCH_BOOST_TIMEOUT (39) and
    * MSG_CHECK_INVALIDATION_IDLE (40), frame-rate bookkeeping that reposts itself for a few seconds after touches and
    * drawing, and AnimationHandler's pauser, which pauses the animators of windows no longer visible a second after one
-   * goes (every `restart`), and a focused EditText's caret blink (Editor$Blink, every 500 ms).
+   * goes (every `restart`), and a focused EditText's caret blink (Editor$Blink, every 500 ms),
+   * and what looks for a change that would post its own (WearSystemComplications).
    */
   private static String dueMessage(long until) {
     try {
@@ -988,6 +989,8 @@ public class Host {
         // A focused EditText's caret blink (every 500 ms): it redraws the caret alone, and counting it kept `settle` from
         // ever answering on a screen with a focused field (issue 479). Espresso counts the main looper idle despite it too.
         if (m.getCallback() != null && m.getCallback().getClass().getName().equals("android.widget.Editor$Blink")) continue;
+        // A watch face's battery or notifications, looked at each second. By its name: that class is only for watch faces.
+        if (m.getCallback() != null && m.getCallback().getClass().getName().equals("dev.apksim.WearSystemComplications$Look")) continue;
         // AndroidX ProfileInstaller posts a delayed (~5 s) background write at startup; it never draws anything.
         if (m.getCallback() != null && m.getCallback().getClass().getName().startsWith("androidx.profileinstaller.ProfileInstallerInitializer")) continue;
         if ((m.what == 39 || m.what == 40) && handler.equals("android.view.ViewRootImpl$ViewRootHandler")) continue;
