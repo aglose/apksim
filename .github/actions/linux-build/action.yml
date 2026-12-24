@@ -62,16 +62,45 @@ runs:
       run: |
         echo "libraries ready: $LIBS, test app ready: $APPS"
         { echo "libs=$LIBS"; echo "apps=$APPS"; [ "$LIBS$APPS" = truetrue ] || echo "needed=true"; } >> "$GITHUB_OUTPUT"
-    - uses: actions/setup-java@v4
-      if: steps.gradle.outputs.needed == 'true'
-      with:
-        distribution: temurin
-        java-version: 17
-    - uses: actions/setup-java@v4  # the last, so JAVA_HOME: it compiles the runtime, as on the Mac
-      if: inputs.runtime == 'true'
-      with:
-        distribution: temurin
-        java-version: 24
+    # The Adoptium lookup API can be down while the release assets are available.
+    # Prefer the runner's JDK 17 for Gradle. Use the same JDK 24 release as scripts/fetch-jdk.sh.
+    - name: Temurin for Gradle and the runtime
+      if: steps.gradle.outputs.needed == 'true' || inputs.runtime == 'true'
+      shell: bash
+      env:
+        GRADLE_NEEDED: ${{ steps.gradle.outputs.needed }}
+        RUNTIME: ${{ inputs.runtime }}
+      run: |
+        set -euo pipefail
+        case "$RUNNER_ARCH" in
+          X64) arch=x64
+            sum17=0b0ac5eab6db6abaec68c9913bcddb31321e5da411c45073d520d9c125e6f7b4
+            sum24=aea1cc55e51cf651c85f2f00ad021603fe269c4bb6493fa97a321ad770c9b096 ;;
+          ARM64) arch=aarch64
+            sum17=1d808f4b558e9de63d8ba3ead21ffc8b9de204894eff3c19d52c1480aa17cc58
+            sum24=6f8725d186d05c627176db9c46c732a6ef3ba41d9e9b3775c4727fc8ac642bb2 ;;
+          *) echo "Unsupported Linux runner: $RUNNER_ARCH" >&2; exit 1 ;;
+        esac
+        install_jdk() {
+          local major=$1 version=$2 sum=$3 var="JAVA_HOME_${1}_$RUNNER_ARCH" dir url file home
+          home=${!var:-}
+          if [[ "$major" != 17 || ! -x "$home/bin/javac" || -z "$home" ]]; then
+            dir=$(mktemp -d "$RUNNER_TEMP/temurin.XXXXXXXX")
+            url="https://github.com/adoptium/temurin${major}-binaries/releases/download/jdk-${version/+/%2B}"
+            file="OpenJDK${major}U-jdk_${arch}_linux_hotspot_${version/+/_}.tar.gz"
+            curl --retry 3 -fsSL "$url/$file" -o "$dir/jdk.tar.gz"
+            echo "$sum  $dir/jdk.tar.gz" | sha256sum -c -
+            tar xzf "$dir/jdk.tar.gz" -C "$dir" --strip-components=1
+            rm "$dir/jdk.tar.gz"
+            home=$dir
+          fi
+          "$home/bin/javac" -version
+          echo "$var=$home" >> "$GITHUB_ENV"
+          echo "JAVA_HOME=$home" >> "$GITHUB_ENV"
+          echo "$home/bin" >> "$GITHUB_PATH"
+        }
+        if [[ "$GRADLE_NEEDED" == true ]]; then install_jdk 17 17.0.21.1+2 "$sum17"; fi
+        if [[ "$RUNTIME" == true ]]; then install_jdk 24 24.0.2+12 "$sum24"; fi
     - uses: gradle/actions/setup-gradle@v4
       if: steps.gradle.outputs.needed == 'true'
       with:

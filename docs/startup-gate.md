@@ -209,25 +209,23 @@ Reject mismatches by stopping the worker as in `scripts/runner-job-started.sh`. 
 persistent setting and does not check an individual approval. Keep the host's files, credentials and clipboard
 out of the guest.
 
-### A reviewed fork retry
+### Reviewed fork jobs
 
-A fork starts on GitHub's Mac. To retry a single job on a disposable Mac, review the full PR head against
-`main`, including workflows, actions and build scripts. Check the run belongs to that open PR, its head
-repository and branch, and the reviewed commit. A rerun uses the workflow from the original run, so a run
-created before this routing was added needs a fresh PR event first.
+After reviewing the full head SHA against `main`, including workflows, actions and build scripts, record
+the decision on the Mac before releasing held CI runs. The Mac can also recognize the repository owner's
+current approving review of that exact commit. A push needs a new review. Permission to run workflows
+on GitHub, a familiar contributor and the `outside-approval` status alone do not authorize a Mac job.
 
-Use a separate just-in-time runner with a fresh, unique label. Install its trusted hook and one local
-approval outside the checkout before connecting. Require a `pull_request` merge ref for that PR into this
-repository's `main`, the exact fork and branch, full head SHA, workflow, job, run ID, next attempt (at least
-2) and an unexpired approval. Reject missing data or any mismatch by stopping the worker before checkout.
-Keep the persistent hook unchanged. Run one job at a time in a clean VM with no host mounts, credentials
-or clipboard, and discard it after use.
+The Mac watches for the three routing jobs below. On the first attempt and on retries it can reserve
+a separate runner for each job of a reviewed head. A routing job gives it a minute to respond, in
+parallel with the build or change detection. Without a matching reservation the job uses GitHub's
+Mac. Already queued jobs keep their runner selection. A rerun uses the workflow from the original run,
+so an older workflow needs a fresh PR event to pick up these changes.
 
-Once the runner is online, create a temporary repository label. Leave it unattached to any issue or PR.
-Use the prefix below followed by `<PR number>-<run ID>-<next attempt>`. Set its description to
-`<full lowercase head SHA>-reviewed-<32 random lowercase hex digits>`. The part starting with `reviewed-`
-is the runner's unique label. Forks can read this public information even when repository variables are
-unavailable.
+The reservation is a temporary, public repository label, unattached to any issue or PR. Its name is the
+prefix below followed by `<PR number>-<run ID>-<attempt>`. Its description is the full lowercase head
+SHA, a hyphen and a unique runner label (`reviewed-` and 32 random lowercase hex digits). The Mac
+keeps the decision separately. A label only routes the job.
 
 | Workflow | Rerun this job | Mac job | Label prefix |
 | --- | --- | --- | --- |
@@ -235,13 +233,18 @@ unavailable.
 | `release.yml` | `route-package` | `package` | `mac-package-` |
 | `ci.yml` | `route-mac-native` | `mac-native` | `mac-native-` |
 
-Rerun the routing job so GitHub reruns its dependent Mac job too. Rerunning just the Mac job ignores an
-old reservation. Delete the repository label as soon as the job starts or the reservation expires. The
-label only routes a job. The local hook enforces the approval. A push or another attempt needs a new
-decision. Without a matching reservation, fork retries stay on GitHub.
+A canceled Mac job that never acquired a GitHub runner retries through the routing job when it was
+the only failed non-gate job. To ask for a reservation by hand, rerun the routing job. Rerunning
+the Mac job alone ignores an old reservation.
 
-If the runner disappears after routing, removing the label alone leaves the job waiting. Cancel the run,
-then rerun failed jobs to use GitHub's Mac. The new attempt ignores the previous routing output.
+The Mac verifies the open PR, reviewed SHA, fork, branch, target, workflow, job, run and attempt
+before connecting a just-in-time runner. Install the trusted hook and expiring job approval outside
+the checkout. Reject missing data and mismatches by stopping the worker before any step. Run one
+job at a time, in a fresh non-admin guest without host mounts, credentials or clipboard. Discard
+the VM and remove its registration after the job. The persistent hook still refuses forks.
+
+If the Mac disappears after routing, deleting the label alone leaves a job waiting. Cancel the run
+and rerun failed jobs to use GitHub's Mac. The new attempt ignores the old output.
 
 ### Persistent runner
 

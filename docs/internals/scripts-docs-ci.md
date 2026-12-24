@@ -777,7 +777,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `.github/workflows/retry-hosted-runner.yml`: when a `ci`, `startup-gate` or `release` run of a push to `main` or of a pull request
   completes, if its commit is still `main`'s or an open pull request's head, `run_attempt < 3`, and every non-success/non-skipped
   non-gate job was cancelled with `"not acquired by Runner of type hosted"`, reruns the failed jobs (`gh run rerun --failed`);
-  never reruns real test/build failures. GitHub gives up on a job after about 25 minutes without a Mac, and a pull
+  when only a fork Mac job missed its runner, reruns its routing prerequisite and dependents so a fresh
+  reservation can take effect. Never reruns real test/build failures. GitHub gives up on a job after about 25 minutes without a Mac, and a pull
   request's `release-checks` was then red until somebody looked. It does the same for a release's two runs of
   release.yml: the tag's push (`notarize`; dropped three times for v0.103.0), while the tag is still on that commit
   and has no newer run, and the publishing (`tap`, `image-latest`), while that release is the latest; those two also
@@ -785,12 +786,16 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   that tag before they push an image or make a draft: it may have been made by hand while they waited. A `check` leg
   of the tag's that really failed leaves `notarize` to a rerun by hand. The file on `main` is what runs, for pull
   requests too.
+  The Linux build action uses the runner’s JDK 17 for Gradle when available. It gets Temurin 17.0.21.1+2 when
+  missing and 24.0.2+12 for the runtime directly from the releases on GitHub, checking the x64 or
+  arm64 SHA-256 before extraction. The Adoptium lookup API was offline while the archives were still available.
   For a reviewed same-repository PR, an operator can reserve a disposable Mac for either `startup-gate` or
   `mac-native` by head SHA and attempt (`MAC_STARTUP_GATE_<sha>_<run>_<attempt>` or
   `MAC_NATIVE_<sha>_<run>_<attempt>`, docs/startup-gate.md). This takes precedence over the usual runner.
-  Forks default to GitHub. A separate disposable runner can take a reviewed retry of either job or `release.yml`'s
+  On a reviewed fork head, a separate disposable runner can take the first run or a retry of either job or `release.yml`'s
   `package` when its `route-*` job finds a temporary repository label for that PR, head, job, run and attempt.
-  The guest hook checks the approval before checkout. The persistent hook still refuses all forks.
+  Without a match within a minute the job uses GitHub. `scripts/check-fork-routing.py` runs each lookup with a
+  stand-in for GitHub, including a late reservation and fallback. The guest hook checks the approval before checkout. The persistent hook still refuses all forks.
   `mac-native` (by default on `macos-15`; after `build`, for its APKs; on pull requests only when `native/`,
   the Java of the loader, `/proc`, file descriptors, `android.system.Os` or GLES (`gl/Gl`; `loader_re` in scripts/ci-changes.sh lists the classes), the fixture libraries or their tests, MediaCodec's encoders or `XmlSaxTest`
   change, always on `main`; not required): `setup.sh --no-train`

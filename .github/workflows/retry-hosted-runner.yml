@@ -102,5 +102,14 @@ jobs:
           if not current:
               print(f"{head_sha[:7]} is no longer {wanted}: skipping rerun of {run_id}")
               sys.exit(0)
+          # A rerun of just the failed job keeps the previous routing output. Rerun its
+          # successful prerequisite too so a reviewed fork can use a fresh reservation.
+          # Only the three fixed routing names qualify. Never execute PR code in this workflow.
+          if event == "pull_request" and len(bad) == 1 and bad[0]["name"] in ("startup-gate", "package", "mac-native"):
+              routes = [j for j in jobs if j["name"] == "route-" + bad[0]["name"] and j["conclusion"] == "success"]
+              if len(routes) == 1:
+                  subprocess.check_call(["gh", "api", "-X", "POST",
+                                         f"repos/{repo}/actions/jobs/{int(routes[0]['id'])}/rerun"])
+                  sys.exit(0)
           subprocess.check_call(["gh", "run", "rerun", run_id, "--failed", "-R", repo])
           EOF
