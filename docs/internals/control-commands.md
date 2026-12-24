@@ -257,8 +257,10 @@ Compose published them) and reply `#index [l,t,r,b] "utterance"`; `activate` per
 tap); `traversal` lists every stop (a missing label shows as "Unlabeled", a wrong order as the sequence). An utterance reads
 as TalkBack's: label (content description, else text, else a field's hint, else merged children), role, state, then "double tap
 to activate". `log [N]` returns what was said and announced, each `#seq kind "text"` with kind focus, activate, announcement,
-window (title change), toast or live (a live region changed: a view's event carries its text; a provider's node's (Compose's) does
-not, so the node is read once the call that sent the event is over), also echoed to stderr as `[apksim] screen reader: ...`. `outline` (on by default) draws a blue rectangle over the focus
+window (title change), toast or live (a live region changed: its event has no text, for a view as for a provider's node
+(Compose's), so the node is read once the call that sent the event is over; a view group with no label of its own says its
+views' labels, a provider's node only its own; a region hidden from accessibility says nothing, and one that says what it
+said last is not logged again; `ui-inspect-check.py` on `apksim://own-nodes?bars=live`), also echoed to stderr as `[apksim] screen reader: ...`. `outline` (on by default) draws a blue rectangle over the focus
 in a ViewOverlay of the window's root view, so it shows in `shot` (it does not follow later layout changes until focus moves or
 `outline on` is called again). No speech engine: utterances are text only. Simplified: no
 TalkBack sort of siblings by position, no gestures, headings/links navigation or reading controls. Test runs (`adb shell apksim`) do not
