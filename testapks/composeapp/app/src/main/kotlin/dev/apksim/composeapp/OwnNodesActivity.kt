@@ -19,6 +19,7 @@ import android.widget.LinearLayout
  * (scripts/ui-inspect-check.py). ?bars=none: the chart is empty. ?bars=broken: reading any of its nodes throws.
  * ?bars=late: the chart is shown after 1 s, and has nodes only while accessibility is on, as a Flutter screen another one
  * opens. ?bars=renamed: a tap renames the first bar 2 s later and tells accessibility, with no frame, as Flutter does.
+ * ?bars=live: a tap renames both bars and says so twice for each, without text; the first is a live region.
  * ?bars=churn: an empty chart of a class of its own, made again every 200 ms. ?bars=mixed: two charts of one class, the
  * second one empty.
  */
@@ -55,14 +56,27 @@ private class MixedChart(context: Context, which: String) : ChartView(context, w
 private open class ChartView(context: Context, private val which: String?) : View(context) {
   private val accessibility = context.getSystemService(AccessibilityManager::class.java)
   private var first = "bar 1"
+  private var second = "bar 2"
 
   init {
     if (which == "renamed") setOnClickListener { postDelayed(::rename, 2000) }
+    if (which == "live") setOnClickListener { renameLive() }
   }
 
   private fun rename() {
     first = "bar one"
     if (accessibility.isEnabled) sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+  }
+
+  private fun renameLive() {
+    first = "bar one"
+    second = "bar two"
+    if (!accessibility.isEnabled) return
+    for (bar in listOf(7, 7, -2, -2)) {
+      val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+      event.setSource(this, bar)
+      parent.requestSendAccessibilityEvent(this, event)
+    }
   }
 
   private val bars = if (which == "none") emptyList() else listOf(7, -2)
@@ -79,7 +93,9 @@ private open class ChartView(context: Context, private val which: String?) : Vie
       val i = bars.indexOf(virtualViewId)
       if (i < 0) return null
       return AccessibilityNodeInfo.obtain(this@ChartView, virtualViewId).apply {
-        text = if (i == 0) first else "bar ${i + 1}"
+        text = if (i == 0) first else second
+        isEnabled = true
+        if (which == "live" && i == 0) liveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
         setParent(this@ChartView)
         setBoundsInScreen(Rect(100 + 200 * i, 400, 200 + 200 * i, 800))
         isVisibleToUser = true

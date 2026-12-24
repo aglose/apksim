@@ -236,6 +236,22 @@ def renamed_bar():
     settle()
 
 
+def live_bar():
+    """A live region that is a provider's node (as Compose's are): its events have no text, and it is announced once."""
+    say("screenreader on")
+    say("open apksim://own-nodes?bars=live")
+    settle()
+    say("screenreader log clear")
+    say("tap 400 900")
+    time.sleep(0.5)
+    log = say("screenreader log")
+    check(log.count('live "bar one"') == 1, f"a node that is a live region is announced, once ({log[:120]})")
+    check("bar two" not in log, "a node that is none is not")
+    say("back")
+    say("screenreader off")
+    settle()
+
+
 def late_chart():
     """`wait until` for a node of a view that comes only after it is asked, and keeps its nodes to itself until accessibility is on."""
     say("open apksim://own-nodes?bars=late")
@@ -411,6 +427,7 @@ def main():
     charts_without_bars()
     taps_by_name()
     renamed_bar()
+    live_bar()
     empty_beside()
     check("accessibility=on" not in say("screenreader status"), "an app of views and Compose is not told that its tree is read")
     if args.late:
