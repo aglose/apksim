@@ -517,6 +517,7 @@ final class H2RuleCheck {
       }
       default -> {
         write(out, 1, 4, id, block(":status", "200"));
+        if (path.equals("/later")) Thread.sleep(1500);
         send(out, w, id, path.getBytes(), true);
       }
     }

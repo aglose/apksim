@@ -425,7 +425,7 @@ final class SimWebView {
     Mac.onMain(() -> {
       if (client == null) return;
       if (answer == null) client.onLoadResource(webView, whole);
-      else client.onReceivedError(webView, r, new Failure(WebViewClient.ERROR_UNKNOWN, "net::ERR_FAILED"));  // an answer with nothing in it: a 404 to the page
+      else client.onReceivedError(webView, r, new Failure(WebViewClient.ERROR_UNKNOWN, "There was a network error."));  // an answer with nothing in it: a 404 to the page
     });
     return answer;
   }
@@ -555,7 +555,7 @@ final class SimWebView {
       fail(base == null ? shownUrl : base, WebViewClient.ERROR_UNKNOWN, "net::ERR_FAILED", true, "GET", false, false);
       return;
     }
-    if (needsWeb) openWeb();
+    if (needsWeb || asks()) openWeb();  // where the app may answer, before the page is there: its requests say whose they are from then on
     if (Mac.proxy != null) {
       Mac.proxy.forgetFailures();
       Mac.proxy.anew(written(base == null ? shownUrl : base));
@@ -968,7 +968,7 @@ final class SimWebView {
       case Mac.EV_RESOURCE -> {
         if (n[2] == 0) {
           boolean asks = asks();
-          if (asks && PageRequests.asked(scheme(s[0]), s[0])) return;  // `intercept` says it, once the app has left it
+          if (asks && Mac.marks() && PageRequests.asked(scheme(s[0]), s[0])) return;  // `intercept` says it, once the app has left it
           if (asks && web(scheme(s[0]))) KnownGaps.used("webview-network", "WebViewClient.shouldInterceptRequest");
           if (client != null) client.onLoadResource(webView, s[0]);
         } else if (!settings.getAllowUniversalAccessFromFileURLs()) {
@@ -1470,7 +1470,7 @@ final class SimWebView {
 
   public void setWebViewClient(WebViewClient client) {
     this.client = client;
-    if (page != null && asks() && Mac.opened()) openWeb();
+    if (page != null && asks()) openWeb();  // for the page there is, too
   }
 
   public WebViewClient getWebViewClient() {

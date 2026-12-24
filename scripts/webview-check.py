@@ -96,14 +96,14 @@ def cost(out, port):
               and "Loaded library" in text and ("libwebview.dylib" in text) == want, f"exit {r.returncode}\n{r.stdout[-600:]}")
 
 
-def suite(out, name, *options, tests=f"{PAGE_TEST},{INPUT_TEST},{NAVIGATION_TEST},{FILES_TEST},{INTERCEPT_TEST},dev.apksim.composeapp.WebViewProviderTest", least=107, skips=11, extras=(), app=APP):
+def suite(out, name, *options, tests=f"{PAGE_TEST},{INPUT_TEST},{NAVIGATION_TEST},{FILES_TEST},{INTERCEPT_TEST},dev.apksim.composeapp.WebViewProviderTest", least=109, skips=12, extras=(), app=APP):
     r = subprocess.run([str(ROOT / "apksim"), "--headless", *options, "--instrument", str(TEST), "-e", "class",
                         tests, "-e", "webview", "true", *extras, str(app)],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=900)
     (out / f"{name}.log").write_text(r.stdout)
     ran = re.search(r"^OK \((\d+) tests?\)$", r.stdout, re.M)
     codes = re.findall(r"^INSTRUMENTATION_STATUS_CODE: (-?\d+)$", r.stdout, re.M)
-    skipped = codes.count("-4")  # aPageThatCannotBeMadeAnswersAll, but in `broken`; noNetworkForAnyAddress, but in `closed`; whatItThrowsIsTheAppsCrash; the slow ones
+    skipped = codes.count("-4")  # aPageThatCannotBeMadeAnswersAll, but in `broken`; noNetworkForAnyAddress and noNetworkWhereTheAppMayAnswer, but in `closed`; whatItThrowsIsTheAppsCrash; the slow ones
     check(f"{' '.join([name, *options])}: {codes.count('0')} passed", r.returncode == 0 and ran and skipped == skips
           and int(ran[1]) - skipped == codes.count("0") >= least,
           f"exit {r.returncode}\n" + ("\n".join(re.findall(r"^Error in .*\n.*", r.stdout, re.M)) or r.stdout[-800:]))
@@ -132,8 +132,8 @@ def closed(out, port):
                 assert (name + "T").encode("utf-16-le") in data
                 data = data.replace((name + "T").encode("utf-16-le"), (name + "X").encode("utf-16-le"))
             new.writestr(item, data)
-    log = suite(out, "closed", tests=",".join([PAGE_TEST + "#noNetworkForAnyAddress", NAVIGATION_TEST + "#aFrameIsAskedForOnlyWhereItIsNoWebAddress",
-                NAVIGATION_TEST + "#aPageThatIsRefusedAnAddressWhileItLoadsSettles", FILES_TEST, INTERCEPT_TEST, *(f"{PAGE_TEST}#{case}" for case in ("aTextSharesItsCookiesWithTheApp", "aTextLeavesNoCookies", "aTextLeavesNoCookiesEither"))]), least=28, skips=1, app=app)
+    log = suite(out, "closed", tests=",".join([PAGE_TEST + "#noNetworkForAnyAddress", PAGE_TEST + "#noNetworkWhereTheAppMayAnswer", NAVIGATION_TEST + "#aFrameIsAskedForOnlyWhereItIsNoWebAddress",
+                NAVIGATION_TEST + "#aPageThatIsRefusedAnAddressWhileItLoadsSettles", FILES_TEST, INTERCEPT_TEST, *(f"{PAGE_TEST}#{case}" for case in ("aTextSharesItsCookiesWithTheApp", "aTextLeavesNoCookies", "aTextLeavesNoCookiesEither"))]), least=31, skips=1, app=app)
     check("the log says once that it is the permission", log.count("webview: the app has no INTERNET permission") == 1)
 
 

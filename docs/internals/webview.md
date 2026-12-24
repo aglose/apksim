@@ -395,18 +395,22 @@ An app has one set of cookies: what it gives `CookieManager` is in its pages' re
 - **Whose request it is:** all pages share the one proxy, so each view's rule list has one more rule, which puts the header `X-Apksim-View` with the view's random number on every request
   (`modify-headers`, whose patterns `_setActiveContentRuleListActionPatterns:` allows; private). Workers, `srcdoc` frames and synchronous requests have it as well. The proxy takes it out again.
   Two kinds have none: a WebSocket, which is not asked about, and the `OPTIONS` before a request to another site, which goes to the only view there is, or one that asks and is at that `Origin`.
-  The compile costs 7 to 14 ms, once a view that asks. A relayed host gets the header, as nobody can take it out.
+  The compile costs 7 to 14 ms, once a view that asks. A client that comes when its page is there already gets the mark into that page (`_updateWebpagePreferences:`, private). So that no page is without one, a view
+  that asks opens the web with its first load, whatever that is.
+- **Who else sees the mark:** a host whose TLS is relayed because it is on WebKit's https-only list, as nobody can take it out there: a random number of this run and the view's. Not localhost, this Mac's own addresses,
+  IPv6 addresses and names with an underscore, for which a rule leaves it off.
 - **What the app sees:** address (with the '#' of a page's own load), method, main frame, gesture, and the headers but for `Host`, `Cookie`, `Accept-Encoding`, `Accept-Language`, `Priority` and `Sec-Fetch-*`, which
-  Chromium adds after it has asked. `Upgrade-Insecure-Requests` is put in for a page, as WebKit sends none for the app's loads. The body of a POST is not there, as on a device.
+  Chromium adds after it has asked. A device also gives `sec-ch-ua` and its like, which WebKit has not. `Upgrade-Insecure-Requests` is put in for a page, as WebKit sends none for the app's loads. The body of a POST is not there, as on a device.
 - **On threads of its own** (`PageFiles.pool`), one a request, so a slow answer holds up no other and may wait for the main thread. An exception is thrown again on the main thread: the app's crash.
 - **What it answers:** status, reason, headers, type and a stream, which is read as the page takes it and closed when the page goes. No stream is a 404 to the page and
-  `onReceivedError(-1, net::ERR_FAILED)`. A `Range` is cut out of the whole stream; the status stays the app's, 200, as in Chromium. Not so for the Mac's media player (told by its `X-Playback-Session-Id`), which plays only a
+  `onReceivedError(-1, "There was a network error.")`. Of a `Range` only the beginning counts: that much of the stream is skipped, and all the rest comes; the status stays the app's, 200. Not so for the Mac's media player (told by its `X-Playback-Session-Id`), which plays only a
   206 with `Content-Range`: there the length has to be known, so a stream that does not say it is read first, up to 64 MB.
 - **Null:** the server's, and `onLoadResource` comes then. For what the app has answered it does not come, as in Chromium's source.
-- `file:` is asked about first; `file:///android_asset/`, `android_res` and `content:` only where there is nothing or it is denied.
+- `file:` is asked about first, but not at all without `setAllowFileAccess(true)`; `file:///android_asset/`, `android_res` and `content:` only where there is nothing or it is denied.
 - While requests are read a page has HTTP/1.1 and six connections a host.
 
-None of it was compared with a device; what Chromium does is from its source.
+`WebViewInterceptTest` was run on an API 36 emulator as well (WebView 133, 2026-12-23), and what it says there is what is written above. What differs: a device asks about `data:` too, wants a `/favicon.ico` for each site,
+gives a page the first of a stream only once it has some of it (1 byte was not enough, 4,096 were), cannot seek in a video that the app answers, and says no `onPageFinished` of a page whose answer had no stream.
 
 ## Not done
 - `<video>` and `<audio>` from `file:///android_asset/` and `android_res` ("Files").
@@ -450,8 +454,8 @@ None of it was compared with a device; what Chromium does is from its source.
 
 ## Checks and costs
 `scripts/webview-check.py` (a Mac with somebody logged in; `skipped` elsewhere, so CI does not run it), over
-`WebViewPageTest` (27 tests, only with `-e webview true`), `WebViewInputTest` (44, the same), `WebViewNavigationTest` (25, the same),
-`WebViewInterceptTest` (14, the same), `WebViewNetworkTest` (58, with `-e webviewWeb PORT` and the servers of `scripts/webview-fixture.py`, on this machine) and the
+`WebViewPageTest` (28 tests, only with `-e webview true`), `WebViewInputTest` (44, the same), `WebViewNavigationTest` (25, the same),
+`WebViewInterceptTest` (16, the same), `WebViewNetworkTest` (58, with `-e webviewWeb PORT` and the servers of `scripts/webview-fixture.py`, on this machine) and the
 test app's screen `apksim://webview`. The lines the stand-in and the pages say: `known-gaps-check.py`.
 
 A page from memory is there at once, so 8 of `WebViewNavigationTest`'s cases need pages that take their time: with

@@ -121,10 +121,31 @@ public final class Mac {
   private static final String MARK = Long.toHexString(new java.security.SecureRandom().nextLong()) + "-";
 
   static synchronized void ask(long id) {
-    nativeMark(id, MARK + id);
+    nativeMark(id, MARK + id, ownAddresses());
     if (asking) return;
     asking = true;
     if (proxy != null) proxy.ask(PageRequests::ask);
+  }
+
+  /** Whether this WebKit puts marks on requests: else the app is not asked about the web's. */
+  static boolean marks() {
+    if (marks == null) marks = nativeMarks();
+    return marks;
+  }
+
+  private static Boolean marks;
+
+  /** This Mac's own, as they are in an address: WebKit goes there by itself, so nothing would take the mark away again. */
+  private static String[] ownAddresses() {
+    List<String> all = new ArrayList<>();
+    try {
+      for (java.net.NetworkInterface n : java.util.Collections.list(java.net.NetworkInterface.getNetworkInterfaces())) {
+        for (java.net.InetAddress a : java.util.Collections.list(n.getInetAddresses())) if (a instanceof java.net.Inet4Address) all.add(a.getHostAddress());
+      }
+    } catch (java.net.SocketException e) {
+      // then a server here sees the mark
+    }
+    return all.toArray(String[]::new);
   }
 
   /** The view a request is of by its mark, or null. After the last dot of one: 1 for the page itself. */
@@ -368,7 +389,9 @@ public final class Mac {
   private static native void nativeOpen(String why, int port, String user, String password, byte[] leafPoint, int reach, String[] answered);
 
   /** From the next load on each request of page `id` through the proxy has this in a header (PageReader.TAG), with ".1" after it for the page itself, else ".0". */
-  private static native void nativeMark(long id, String mark);
+  private static native void nativeMark(long id, String mark, String[] own);
+
+  private static native boolean nativeMarks();
 
   private static native void nativeReset();
 

@@ -143,7 +143,15 @@ final class PageReader {
   private record Head(String first, List<String> lines) {
     static Head read(InputStream in) throws IOException {
       String first = DeviceProxy.line(in, 256 * 1024);  // an address may hold a whole picture
-      return first == null ? null : new Head(first, DeviceProxy.headers(in));
+      if (first == null) return null;
+      List<String> lines = new ArrayList<>();
+      for (int left = 256 * 1024; ; ) {  // as much as Chromium takes
+        String l = DeviceProxy.line(in, left);
+        if (l == null) throw new EOFException("ended within the headers");
+        if (l.isEmpty()) return new Head(first, lines);
+        if ((left -= l.length()) <= 0) throw new IOException("headers too long");
+        lines.add(l);
+      }
     }
 
     String get(String name) {
@@ -349,7 +357,7 @@ final class PageReader {
       if (s.length < 2 || !s[0].startsWith("HTTP/1.") || !s[1].matches("[0-9]{3}")) throw new IOException("no HTTP answer");
     } catch (IOException e) {
       if (up != null) proxy.lost(c, way, e);  // else its own word, from `reach`
-      if (ask != null) proxy.memory.failed(ask);
+      if (ask != null && (!c.closed() || c.late)) proxy.memory.failed(ask);  // not of what the page gave up
       c.reset();
       throw e;
     }
@@ -384,7 +392,12 @@ final class PageReader {
 
   private static String resolved(String from, String to) {
     try {
-      return new URI(from).resolve(to).toString();
+      URI u = new URI(from).resolve(to);
+      if (u.getHost() == null) return u.toString();
+      // Written as `origin` is.
+      String scheme = u.getScheme().toLowerCase(Locale.ROOT), path = u.getRawPath();
+      return scheme + "://" + u.getHost().toLowerCase(Locale.ROOT) + (u.getPort() < 0 || u.getPort() == (scheme.equals("https") ? 443 : 80) ? "" : ":" + u.getPort())
+          + (path == null || path.isEmpty() ? "/" : path) + (u.getRawQuery() == null ? "" : "?" + u.getRawQuery());
     } catch (URISyntaxException | IllegalArgumentException e) {
       return to;
     }

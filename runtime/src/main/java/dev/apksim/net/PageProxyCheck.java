@@ -581,6 +581,9 @@ final class PageProxyCheck {
         case "/chunks" -> out.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTrailer: X-T\r\n\r\n3;a=b\r\nabc\r\n2\r\nde\r\n0\r\nX-T: 1\r\n\r\n".getBytes());
         case "/end" -> out.write("HTTP/1.1 200 OK\r\n\r\nto the end".getBytes());
         case "/cut" -> out.write("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc".getBytes());
+        case "/head-cut" -> out.write("HTTP/1.1 200 OK\r\nContent-Type: te".getBytes());
+        case "/wide" -> out.write(("HTTP/1.1 200 OK\r\nX-Policy: " + "p".repeat(40_000) + "\r\nContent-Length: 4\r\n\r\nwide").getBytes());
+        case "/upper" -> out.write("HTTP/1.1 302 Found\r\nLocation: HTTP://H1.LocalHost:%d/there?a=b\r\nContent-Length: 0\r\n\r\n".formatted(s.getLocalPort()).getBytes());
         case "/silent" -> {}
         case "/go" -> out.write("HTTP/1.1 302 Found\r\nLocation: there?a=b#c\r\nContent-Length: 0\r\n\r\n".getBytes());
         default -> {
@@ -589,7 +592,7 @@ final class PageProxyCheck {
         }
       }
       out.flush();
-      if (List.of("/end", "/cut", "/silent", "/once").contains(path)) return;
+      if (List.of("/end", "/cut", "/head-cut", "/silent", "/once").contains(path)) return;
     }
   }
 
@@ -648,8 +651,18 @@ final class PageProxyCheck {
     Thread.ofVirtual().start(() -> events.complete(got(() -> page.send(request("https://h1.localhost:" + h1 + "/sse"), HttpResponse.BodyHandlers.ofString()).body())));
     Thread.sleep(350);
     same("200 /b 1", () -> one(talks, "/b"), "and another");
+    CompletableFuture<String> late = new CompletableFuture<>();
+    same("200 HTTP_2 /b", () -> get(page, "https://h2.localhost:" + h2 + "/b"), "and one of HTTP/2");
+    Thread.ofVirtual().start(() -> late.complete(got(() -> get(page, "https://h2.localhost:" + h2 + "/later"))));
+    Thread.sleep(100);
     proxy.ask(PageProxyCheck::app);
-    for (Socket s : List.of(kept, talks)) check(!got(() -> one(s, "/mine")).startsWith("200") && asks.isEmpty(), "nothing new is asked on one, for WebKit to ask again on another");
+    check(asks.isEmpty(), "what was asked before is not the app's");
+    same("200 /mine", () -> one(kept, "/mine"), "the next request on one is");
+    byte[] posted = new byte[400_000];
+    same("200 " + sum(posted), () -> one(talks, "POST", "/sum", "", posted), "or, left to the server, reaches it: a POST");
+    check(asks.size() == 2, "both were asked about: " + asks);
+    same("200 HTTP_1_1 /mine", () -> get(page, "https://h2.localhost:" + h2 + "/mine"), "of HTTP/2 a page makes another connection");
+    same("200 HTTP_2 /later", late::join, "and what is on its way on the old one ends as it would have");
     same("data: 0\n\ndata: 1\n\ndata: 2\n\n", events::join, "one in the middle of an answer ends as it would have");
 
     System.out.println("== the app is asked first");
@@ -664,7 +677,7 @@ final class PageProxyCheck {
       check(!got(() -> one(s, "/mine-cut")).startsWith("200"), "a stream that breaks is no whole answer");
     }
     check(asks.contains("GET http://" + NO_LOOKUP + ".test/mine by v-1.1"), "by its address and view: " + asks.getFirst().replace(NO_LOOKUP, "x..."));
-    check(soon(() -> closed.get() == 6, 2000), "each stream is closed: " + closed);
+    check(soon(() -> closed.get() == 8, 2000), "each stream is closed: " + closed);
     same("200 HTTP_1_1 /mine", () -> get(page, "https://h2.localhost:" + h2 + "/mine"), "over TLS");
     check(got(() -> get(page, "https://" + NO_LOOKUP.substring(1) + ".test/other")).contains("Exception"), "a host nobody has, nor the app");
 
@@ -694,7 +707,14 @@ final class PageProxyCheck {
       same("200 to the end", () -> one(s, "/end"), "an answer that ends with the connection");
       check(s.getInputStream().read() < 0, "ends the page's too");
     }
-    for (String path : List.of("/cut", "/silent")) {
+    try (Socket s = tunnel("h1.localhost:" + plain)) {
+      same("200 wide", () -> one(s, "/wide"), "a server's long headers");
+      same("302 ", () -> one(s, "/upper"), "a redirect that writes its host large");
+      asks.clear();
+      same("200 /there?a=b 3", () -> one(s, "/there?a=b"), "where it leads");
+      check(asks.isEmpty(), "is known all the same: " + asks);
+    }
+    for (String path : List.of("/cut", "/head-cut", "/silent")) {
       same("reset", () -> {
         try (Socket s = tunnel("h1.localhost:" + plain)) {
           s.getOutputStream().write(("GET " + path + " HTTP/1.1\r\nHost: x\r\n\r\n").getBytes());
@@ -727,6 +747,16 @@ final class PageProxyCheck {
     check(soon(() -> proxy.connections() > before, 2000), "a request on its way");
     gone.close();
     check(soon(() -> proxy.connections() <= before, 500), "ends with its page: " + before + " before, " + proxy.connections() + " now");
+    int slow = h1Slow();
+    for (int i = 1; i <= 2; i++) {
+      asks.clear();
+      try (Socket s = tunnel("h1.localhost:" + slow)) {
+        s.getOutputStream().write("GET /slow HTTP/1.1\r\nHost: x\r\n\r\n".getBytes());
+        check(soon(() -> !asks.isEmpty(), 2000), "the app is asked" + (i == 1 ? "" : " again, as nothing had failed"));
+        Thread.sleep(50);
+      }
+      Thread.sleep(50);
+    }
     proxy.ask(null);
     proxy.closeConnections();
     same("200 HTTP_2 /b", () -> get(page(proxy.leafKey()), "https://h2.localhost:" + h2 + "/b"), "with nobody to ask it is a pipe again");

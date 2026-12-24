@@ -16,6 +16,7 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -688,6 +689,44 @@ class WebViewPageTest {
       Thread.sleep(1500)
       assertEquals("what reached this machine", emptyList<String>(), listener.connections)
       assertTrue("the page is still there", evaluate(web, "document.body.textContent").startsWith("\"text"))
+    } finally {
+      listener.close()
+    }
+  }
+
+  /** The same app, which answers some requests itself: its pages go through all that a web page does, but to no server. */
+  @Test fun noNetworkWhereTheAppMayAnswer() {
+    assumeTrue("has the INTERNET permission", context.checkSelfPermission(android.Manifest.permission.INTERNET) != PackageManager.PERMISSION_GRANTED)
+    val listener = Listener()
+    val asked = CopyOnWriteArrayList<String>()
+    try {
+      val port = listener.tcp.localPort
+      val web = web()
+      onMain {
+        web.webViewClient = object : WebViewClient() {
+          override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            asked += "${request.url}"
+            return if (request.url.path == "/mine") WebResourceResponse("text/html", "utf-8", "<title>mine</title><p>x".byteInputStream()) else null
+          }
+          override fun onPageFinished(view: WebView, url: String) { heard += "finished $url" }
+        }
+        web.loadUrl("http://app.invalid/mine")
+      }
+      waitFor("the app's page") { heard.contains("finished http://app.invalid/mine") }
+      for (to in listOf("http://127.0.0.1:$port", "http://localhost:$port", "http://x.localhost:$port", "https://x.localhost:$port", "https://127.0.0.1:$port", "http://[::ffff:127.0.0.1]:$port")) {
+        evaluate(web, "window.said = 0; for (const [tag, at] of [['img', 'src'], ['iframe', 'src'], ['script', 'src'], ['video', 'src']]) { const e = document.createElement(tag); e[at] = '$to/' + tag; document.body.append(e) } " +
+          "for (const rel of ['stylesheet', 'preconnect', 'dns-prefetch']) { const l = document.createElement('link'); l.rel = rel; l.href = '$to/' + rel; document.head.append(l) } " +
+          "navigator.sendBeacon('$to/beacon', 'x'); new WebSocket('$to/ws'.replace('http', 'ws')); fetch('$to/fetch').then(() => said = 'loaded', () => said = 'failed'); 0")
+        waitFor("the answer of $to") { evaluate(web, "said") != "0" }
+        assertEquals(to, "\"failed\"", evaluate(web, "said"))
+      }
+      assertTrue("$asked", asked.contains("http://x.localhost:$port/fetch"))
+      for (to in listOf("http://127.0.0.1:$port/page", "http://x.localhost:$port/page")) {
+        onMain { web.loadUrl(to) }
+        waitFor("the end of $to") { heard.contains("finished $to") }
+      }
+      Thread.sleep(1000)
+      assertEquals("what reached this machine", emptyList<String>(), listener.connections)
     } finally {
       listener.close()
     }

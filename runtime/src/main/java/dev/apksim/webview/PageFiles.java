@@ -50,9 +50,9 @@ final class PageFiles {
       int failed = DENIED;
       try {
         Uri uri = Uri.parse(url);
-        // As Chromium: about a file first, about the rest only where there is none.
+        // As a device: about a file first, unless the app may show none, and about the rest only where there is none.
         boolean first = "file".equalsIgnoreCase(uri.getScheme()) && !ofTheApk(uri.getPath());
-        if (v == null || first && theApps(v, key, url, range, main, true)) failed = v == null ? DENIED : 0;
+        if (v == null || first && v.getSettings().getAllowFileAccess() && theApps(v, key, url, range, main, true)) failed = v == null ? DENIED : 0;
         else {
           try {
             failed = answer(v, key, uri, range);

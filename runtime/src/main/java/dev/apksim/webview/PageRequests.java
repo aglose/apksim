@@ -125,7 +125,7 @@ final class PageRequests {
     if (to < from) return whole;
     InputStream in = whole.body();
     try {
-      if (!media) return new PageProxy.Answer(200, whole.reason(), whole.headers(), new Part(in, from, to - from + 1));
+      if (!media) return new PageProxy.Answer(200, whole.reason(), whole.headers(), new Part(in, from, Long.MAX_VALUE));  // nor does it stop at the end that was asked for
       long size = in instanceof ByteArrayInputStream || in instanceof FileInputStream || in instanceof AssetManager.AssetInputStream ? in.available() : -1;
       if (size < 0) {
         byte[] all = in.readNBytes(MOST);

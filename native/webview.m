@@ -1100,14 +1100,19 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
   }
 }
 
+// Else a rule may block, but put nothing on a request.
+- (void)putMark:(WKWebpagePreferences *)preferences {
+  SEL may = NSSelectorFromString(@"_setActiveContentRuleListActionPatterns:");
+  if (mark && [preferences respondsToSelector:may]) ((void (*)(id, SEL, id))objc_msgSend)(preferences, may, @{mark: [NSSet setWithObject:@"*://*/*"]});
+}
+
 // Where the page goes: Java is asked (SimWebView.policy), and WebKit holds the navigation until nativeDecide. Not asked:
 // the app's own loads but for a redirect of one, a place in the document it already is, and a frame's about:blank or srcdoc.
 // WebKit opens a connection as soon as it is allowed one, whatever the rules say of the load after it.
 - (void)webView:(WKWebView *)w decidePolicyForNavigationAction:(WKNavigationAction *)action preferences:(WKWebpagePreferences *)preferences
     decisionHandler:(void (^)(WKNavigationActionPolicy, WKWebpagePreferences *))decisionHandler {
   preferences.allowsContentJavaScript = javaScript;
-  SEL may = NSSelectorFromString(@"_setActiveContentRuleListActionPatterns:");  // else a rule may block, but put nothing on a request
-  if (mark && [preferences respondsToSelector:may]) ((void (*)(id, SEL, id))objc_msgSend)(preferences, may, @{mark: [NSSet setWithObject:@"*://*/*"]});
+  [self putMark:preferences];
   NSURL *url = action.request.URL;
   NSString *scheme = url.scheme.lowercaseString ?: @"";
   BOOL main = !action.targetFrame || action.targetFrame.isMainFrame;
@@ -1983,16 +1988,26 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeOpen(JNIEnv *env, jclas
   });
 }
 
+static BOOL mayMark(void) {
+  return [WKWebpagePreferences instancesRespondToSelector:NSSelectorFromString(@"_setActiveContentRuleListActionPatterns:")];
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_apksim_webview_Mac_nativeMarks(JNIEnv *env, jclass c) {
+  return mayMark();
+}
+
 // Which view a request is of: a header the rules put on it. WebKit's own reading of the rules does it for a page's workers and frames too, not for
-// a WebSocket and the question before a request to another site, and no such question comes of the header. This Mac's own addresses do not
-// get it, as WebKit goes there by itself. One of the page itself says so.
-JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeMark(JNIEnv *env, jclass c, jlong ident, jstring jmark) {
+// a WebSocket and the question before a request to another site, and no such question comes of the header. Where nothing would take it away
+// again it is not put: loopback and the addresses in `jown`, to which WebKit goes by itself, IPv6 ones, and https to a name with an underscore, which the proxy cannot read.
+// One of the page itself says so. The page there is gets it as well as the next ones.
+JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeMark(JNIEnv *env, jclass c, jlong ident, jstring jmark, jobjectArray jown) {
   NSString *mark = str(env, jmark);
+  NSArray<NSString *> *own = strings(env, jown);
   onMain(^{
     whenReady(^{
       SimWebView *v = views[@(ident)];
       if (!v || v->mark || !v->web) return;
-      if (![WKWebpagePreferences instancesRespondToSelector:NSSelectorFromString(@"_setActiveContentRuleListActionPatterns:")]) {
+      if (!mayMark()) {
         static BOOL said;
         if (!said) fprintf(stderr, "[apksim] webview: this macOS's WebKit does not say which WebView a request is of: shouldInterceptRequest is not called for the web\n");
         said = YES;
@@ -2003,13 +2018,25 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeMark(JNIEnv *env, jclas
                       @"[{\"operation\":\"set\",\"header\":\"X-Apksim-View\",\"value\":\"%@.%d\"}]}}";  // PageReader.TAG
       NSMutableString *rules = [NSMutableString stringWithFormat:@"[%@,", [NSString stringWithFormat:put, @"", 1, mark, 0]];
       [rules appendFormat:put, @",\"resource-type\":[\"document\"],\"load-context\":[\"top-frame\"]", 2, mark, 1];
-      for (NSString *host in @[@"localhost[.]?[:/]", @"127[.][0-9.]*[:/]", @"\\\\[::1\\\\]"])
+      for (NSString *host in @[@"localhost[.]?[:/]", @"127[.][0-9.]*[:/]", @"\\\\["])
         [rules appendFormat:@",{\"trigger\":{\"url-filter\":\"^https?://%@\"},\"action\":{\"type\":\"ignore-previous-rules\"}}", host];
+      for (NSString *address in own)
+        [rules appendFormat:@",{\"trigger\":{\"url-filter\":\"^https?://%@[:/]\"},\"action\":{\"type\":\"ignore-previous-rules\"}}", [address stringByReplacingOccurrencesOfString:@"." withString:@"[.]"]];
+      [rules appendString:@",{\"trigger\":{\"url-filter\":\"^https://[^/:]*_[^/]*/\"},\"action\":{\"type\":\"ignore-previous-rules\"}}"];
       [rules appendString:@"]"];
       ready = NO;
       WKContentRuleListStore *store = [WKContentRuleListStore storeWithURL:[NSURL fileURLWithPath:rulesFolder isDirectory:YES]];
       [store compileContentRuleListForIdentifier:v->mark encodedContentRuleList:rules completionHandler:^(WKContentRuleList *list, NSError *error) {
-        if (list) [v->web.configuration.userContentController addContentRuleList:list];
+        if (list) {
+          [v->web.configuration.userContentController addContentRuleList:list];
+          SEL update = NSSelectorFromString(@"_updateWebpagePreferences:");
+          if ([v->web respondsToSelector:update]) {
+            WKWebpagePreferences *now = [WKWebpagePreferences new];
+            now.allowsContentJavaScript = v->javaScript;
+            [v putMark:now];
+            ((void (*)(id, SEL, id))objc_msgSend)(v->web, update, now);
+          }
+        }
         else fprintf(stderr, "[apksim] webview: requests do not say which WebView they are of: %s\n", error.localizedDescription.UTF8String);
         [store removeContentRuleListForIdentifier:v->mark completionHandler:^(NSError *e) {}];
         pagesAreReady();

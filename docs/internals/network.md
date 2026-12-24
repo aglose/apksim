@@ -216,11 +216,12 @@ too, and looks no name up itself.
   It offers the page HTTP/1.1 only, reads one request after the other, and asks the `Asker` about each before the server hears of it. An answer
   goes to the page in chunks, without the headers that are the connection's business (`Content-Length`, `Transfer-Encoding`, `Content-Encoding`) and without `Set-Cookie`; null sends the request on, so the server is
   connected to only then. A kept server connection that turns out to be closed is tried anew for a request without a body that is not a POST. An answer of the server's that is
-  cut short is a reset for the page here too.
+  cut short, in its headers too, is a reset for the page here too. 256 KB of headers at most.
   - The header `X-Apksim-View` says which view asks, is handed to the `Asker` and taken out before anything goes on.
-  - Where a redirect of the server's leads is not asked about, as on a device, once per redirect; nor is the second try WebKit makes by itself of a request that failed (`Memory`).
+  - Where a redirect of the server's leads is not asked about, as on a device, once per redirect; nor is the second try WebKit makes by itself of a request that failed, unless the page itself had given it up (`Memory`).
     `anew(url)` says that the app itself wants that address again.
-  - Connections from before are nobody's to read. Each ends with the next request on it (`retired`), and WebKit makes that request again on another by itself.
+  - A connection from before is read from the next request on it (`Conn.over`), with a server connection of its own. On an HTTP/2 one the page is told to begin nothing more (`Frames`: a GOAWAY for the
+    highest number there is, between two frames of the server's), so it opens another, and what is on its way there ends in peace.
   - Not read, so not asked about: relayed hosts, https to a name the JDK's TLS does not take, and what a WebSocket says (`asks(host, tls)` tells).
   - `noServer` (an app without the INTERNET permission) lets the app answer and connects to nothing.
 - **Where a page may go:** loopback addresses and this Mac's own are refused (WebKit goes to them without any proxy). A

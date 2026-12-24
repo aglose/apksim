@@ -162,13 +162,14 @@ public final class PageProxy {
   }
 
   /**
-   * From now on `asker` hears of each request before its server does; null: no more. Nobody reads the connections pages have kept from
-   * before, so each ends with the next request on it, for which WebKit makes a new one by itself. What is on its way there is not cut.
+   * From now on `asker` hears of each request before its server does; null: no more. Nobody has read the connections pages have from
+   * before: an HTTP/1.1 one is read from its next request on, and of HTTP/2 the page is told to begin nothing more there. What is on
+   * its way on either is not cut.
    */
   public void ask(Asker asker) {
     boolean first = this.asker == null && asker != null;
     this.asker = asker;
-    if (first) for (Conn c : open) c.retired = true;
+    if (first) for (Conn c : open) c.retire();
   }
 
   Asker asker() {
@@ -262,13 +263,18 @@ public final class PageProxy {
     /** The page speaks HTTP/2 on it. */
     volatile boolean two;
     /** From before the app was asked about requests. */
-    volatile boolean retired;
+    private volatile boolean retired;
     /** The page's word was the last. */
     private volatile boolean pageLast;
+    /** A request on a retired connection, which is no pipe any more. */
+    private volatile byte[] over;
+    /** What an HTTP/2 server says to the page. */
+    private volatile Frames frames;
 
-    /** Whether the page begins a request with these bytes: a HEADERS frame, or what comes after an answer. */
-    boolean begins(byte[] b, int n) {
-      return two ? n > 3 && b[3] == 1 : !pageLast;
+    void retire() {
+      retired = true;
+      Frames f = frames;
+      if (f != null) f.goAway();
     }
 
     Conn(Socket client) {
@@ -438,7 +444,7 @@ public final class PageProxy {
     if (first == null) return;
     if (first.length == 0 || first[0] != 0x16) {
       succeeded(c, host, port);
-      pipe(c, c.client, raw, first);
+      piped(c, c.client, raw, first, way);
     } else if (nameable) {
       tls(c, raw, host, port, route, first);
     } else {
@@ -628,7 +634,77 @@ public final class PageProxy {
     if (page == null) return;
     succeeded(c, host, port);
     c.two = "h2".equals(agreed);
-    pipe(c, page, up, new byte[0]);
+    if (c.two) {
+      c.frames = new Frames(page);
+      if (c.retired) c.frames.goAway();
+    }
+    piped(c, page, up, new byte[0], new Way(host, port, true, route, literal(host)));
+  }
+
+  /** A pipe, until the app is to be asked about what comes next on it. */
+  private void piped(Conn c, Socket page, Socket up, byte[] first, Way way) throws IOException {
+    pipe(c, page, up, first);
+    if (c.over == null) return;
+    c.piped = false;
+    new PageReader(this, c, page, c.over, way).run();
+  }
+
+  /** An HTTP/2 server's frames on their way to the page, to put one of ours between two. */
+  static final class Frames {
+    private static final int GOAWAY = 7;
+    private final Socket page;
+    private final byte[] head = new byte[9];
+    private int have;  // of the next frame's head
+    private long left;  // of the frame that is on its way
+    private boolean wanted, said;
+
+    Frames(Socket page) {
+      this.page = page;
+    }
+
+    /** No new streams, for whatever number: those there are go on. The page opens another connection for the next. */
+    synchronized void goAway() {
+      wanted = true;
+      try {
+        between();
+      } catch (IOException e) {
+        // it has ended, which its own threads see
+      }
+    }
+
+    synchronized void write(byte[] b, int n) throws IOException {
+      OutputStream out = page.getOutputStream();
+      int from = 0;
+      for (int at = 0; at < n; ) {
+        if (left > 0) {
+          int m = (int) Math.min(left, n - at);
+          left -= m;
+          at += m;
+        } else {
+          head[have++] = b[at++];
+          if (have < head.length) continue;
+          have = 0;
+          left = (head[0] & 0xff) << 16 | (head[1] & 0xff) << 8 | head[2] & 0xff;
+          began = true;
+        }
+        if (wanted && !said && left == 0 && have == 0) {
+          out.write(b, from, at - from);
+          from = at;
+          between();
+        }
+      }
+      out.write(b, from, n - from);
+      out.flush();
+    }
+
+    private boolean began;  // the server's SETTINGS come first
+
+    private void between() throws IOException {
+      if (said || !began || left > 0 || have > 0) return;
+      said = true;
+      page.getOutputStream().write(new byte[] {0, 0, 8, GOAWAY, 0, 0, 0, 0, 0, 0x7f, -1, -1, -1, 0, 0, 0, 0});
+      page.getOutputStream().flush();
+    }
   }
 
   /** TLS with the server, which has shown who it is then. */
@@ -708,8 +784,9 @@ public final class PageProxy {
         System.arraycopy(first, 0, b, 0, first.length);
         for (int n = first.length > 0 ? first.length : fromPage.read(b); n >= 0; n = fromPage.read(b)) {
           if (c.piped && !c.socket) {
-            if (c.retired && c.begins(b, n)) {
-              c.close();
+            if (c.retired && !c.two && !c.pageLast) {  // what comes after an answer is a request
+              c.over = Arrays.copyOf(b, n);
+              quiet(up);
               return;
             }
             c.socket = !c.two && new String(b, 0, n, StandardCharsets.ISO_8859_1).toLowerCase(Locale.ROOT).contains("upgrade: websocket");
@@ -731,21 +808,26 @@ public final class PageProxy {
     try {
       byte[] b = new byte[1 << 14];
       for (int n; (n = fromServer.read(b)) >= 0; ) {
-        toPage.write(b, 0, n);
-        toPage.flush();
+        if (c.frames != null) {
+          c.frames.write(b, n);
+        } else {
+          toPage.write(b, 0, n);
+          toPage.flush();
+        }
         c.pageLast = false;
         if (c.asked) c.within(quietMs);
       }
+      if (c.over != null) return;
       page.shutdownOutput();
       // Closed at once, what the page has not read yet could be lost.
       asking.join(Duration.ofSeconds(2));
     } catch (IOException e) {
-      c.reset();
+      if (c.over == null) c.reset();
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
     } finally {
       // The tap hears of the end from this stream: stuck on the page, this thread was not reading it.
-      c.close();
+      if (c.over == null) c.close();
       quiet(fromServer);
     }
   }

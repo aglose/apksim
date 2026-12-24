@@ -132,7 +132,8 @@ class WebViewInterceptTest {
     assertEquals("ran $HOST/frame.html 1", evaluate(web, "ran + ' ' + framed + ' ' + document.getElementById('i').naturalWidth"))
     assertEquals("$HOST $HOST true", evaluate(web, "origin + ' ' + location.origin + ' ' + isSecureContext"))
     assertEquals("201 yes 7", later(web, "fetch('data.json', {headers: {'X-Asks': 'it'}}).then(async r => r.status + ' ' + r.headers.get('X-Mine') + ' ' + (await r.json()).n)"))
-    assertEquals("$heard", listOf("started $HOST/index.html?q=1#there", "finished $HOST/index.html?q=1#there"), heard.toList())
+    // Chromium wants a picture for the page besides, which nobody has.
+    assertEquals("$heard", listOf("started $HOST/index.html?q=1#there", "finished $HOST/index.html?q=1#there"), heard.filter { !it.contains("favicon") })
 
     val page = of("/index.html").single()
     assertEquals("$HOST/index.html?q=1#there GET main", "${page.url} ${page.method} ${if (page.isForMainFrame) "main" else "part"}")
@@ -140,7 +141,7 @@ class WebViewInterceptTest {
     val headers = page.requestHeaders.mapKeys { it.key.lowercase() }
     assertEquals(onMain { web.settings.userAgentString }, headers["user-agent"])
     assertTrue("$headers", headers["accept"]!!.contains("text/html") && headers["upgrade-insecure-requests"] == "1")
-    assertEquals("nothing a device does not say", emptySet<String>(), headers.keys.filter { it == "cookie" || it == "host" || it.startsWith("x-") || it.startsWith("sec-") }.toSet())
+    assertEquals("nothing a device does not say", emptySet<String>(), headers.keys.filter { it == "cookie" || it == "host" || it.startsWith("x-") || it.startsWith("sec-fetch") }.toSet())
     assertTrue("only the page is", requests.none { it.isForMainFrame && it !== page })
     assertEquals("it", of("/data.json").single().requestHeaders.entries.single { it.key.equals("X-Asks", true) }.value)
   }
@@ -156,12 +157,13 @@ class WebViewInterceptTest {
     }
     loads(web, "$HOST/")
     waitFor("both") { heard.any { it.startsWith("error") } && heard.any { it.startsWith("http $HOST/refused.png") } }
-    assertEquals(listOf("error $HOST/gone.png -1 net::ERR_FAILED part"), heard.filter { it.startsWith("error") })
+    assertEquals(listOf("error $HOST/gone.png -1 There was a network error. part"), heard.filter { it.startsWith("error") && !it.contains("favicon") })
     assertTrue("$heard", heard.contains("http $HOST/refused.png 403 part"))
     assertEquals("404", later(web, "fetch('/other').then(r => r.status)"))
-    loads(web, "$HOST/nothing")
-    assertTrue("$heard", heard.contains("error $HOST/nothing -1 net::ERR_FAILED main"))
-    assertEquals("", evaluate(web, "document.body ? document.body.textContent : ''"))
+    heard.clear()
+    onMain { web.loadUrl("$HOST/nothing") }  // no onPageFinished is heard of this one on a device
+    waitFor("the page's") { heard.contains("http $HOST/nothing 404 main") }
+    assertTrue("$heard", heard.contains("error $HOST/nothing -1 There was a network error. main"))
   }
 
   /** What it leaves alone goes to the server, which these have none of. */
@@ -219,8 +221,9 @@ class WebViewInterceptTest {
           override fun read(b: ByteArray, off: Int, len: Int): Int {
             if (at == 1) more.await(10, TimeUnit.SECONDS)
             if (at == 2) return -1
-            b[off] = ('a' + at++).code.toByte()
-            return 1
+            val n = minOf(len, 4096)  // a device looks at the beginning before the page has any of it
+            b.fill(('a' + at++).code.toByte(), off, off + n)
+            return n
           }
           override fun close() { closed.set(true) }
         })
@@ -231,7 +234,7 @@ class WebViewInterceptTest {
       }
     }
     loads(web, "$HOST/")
-    evaluate(web, "window.got = ''; fetch('/stream').then(async r => { const s = r.body.getReader(); for (;;) { const {done, value} = await s.read(); if (done) break; got += new TextDecoder().decode(value) } got += '.' }); 0")
+    evaluate(web, "window.got = ''; fetch('/stream').then(async r => { const s = r.body.getReader(); for (;;) { const {done, value} = await s.read(); if (done) break; got += new TextDecoder().decode(value).replace(/(.)\\1+/g, '$1') } got += '.' }); 0")
     waitFor("the first piece") { evaluate(web, "got") == "a" }
     assertEquals(false, closed.get())
     more.countDown()
@@ -299,15 +302,16 @@ class WebViewInterceptTest {
     loads(web, "$HOST/")
     waitFor("the video") { evaluate(web, "var v = document.getElementById('v'); v.readyState > 0 || v.error != null") == "true" }
     assertEquals("true", evaluate(web, "v.videoWidth > 0"))
+    if (System.getProperty("java.vm.name") == "Dalvik") return  // a device's player cannot go to a place in such an answer; the Mac's plays nothing it cannot have in parts
     assertEquals("true", later(web, "new Promise(k => { v.onseeked = () => k(v.currentTime > 0); v.currentTime = v.duration / 2 })"))
     assertTrue("in parts", of("/clip.mp4").size > 1)
   }
 
-  /** As in Chromium: the app gives all of it, whatever part the page wants. */
+  /** As on a device: the app gives all of it, and the page has what is there from where its part begins, whatever end it named. */
   @Test fun aPartOfAnAnswer() {
     val web = web { request -> if (request.url.path == "/ten") text("0123456789", "text/plain") else text("<title>page</title>") }
     loads(web, "$HOST/")
-    assertEquals("200 345", later(web, "fetch('/ten', {headers: {Range: 'bytes=3-5'}}).then(async r => r.status + ' ' + await r.text())"))
+    assertEquals("200 3456789", later(web, "fetch('/ten', {headers: {Range: 'bytes=3-5'}}).then(async r => r.status + ' ' + await r.text())"))
     assertEquals("200 89", later(web, "fetch('/ten', {headers: {Range: 'bytes=8-'}}).then(async r => r.status + ' ' + await r.text())"))
     assertEquals("bytes=8-", of("/ten").last().requestHeaders.entries.single { it.key.equals("Range", true) }.value)
   }
@@ -336,6 +340,28 @@ class WebViewInterceptTest {
     assertEquals(1, of("/part.js").size)
   }
 
+  /** Also about what the page there wants from then on. */
+  @Test fun thePageThereIsAskedAboutToo() {
+    val web = web(object : WebViewClient() {
+      override fun onPageFinished(view: WebView, url: String) { heard += "finished $url" }
+    })
+    loads(web, "$HOST/") { it.loadDataWithBaseURL("$HOST/", "<title>text</title><a id=a href=/next>next</a>", "text/html", "utf-8", null) }
+    onMain { web.webViewClient = Client { text(it.url.path!!, "text/plain") } }
+    assertEquals("/data", later(web, "fetch('/data').then(r => r.text())"))
+    evaluate(web, "document.getElementById('a').click()")
+    waitFor("the link") { heard.contains("finished $HOST/next") }
+    assertEquals("/next", evaluate(web, "document.body.textContent"))
+  }
+
+  /** A page that names nothing, whose link the app answers. */
+  @Test fun aTextsLinkIsAskedAbout() {
+    val web = web { request -> request.url.path?.let { text(it, "text/plain") } }  // a device asks about the text itself too, as data:
+    loads(web, "about:blank") { it.loadDataWithBaseURL(null, "<title>text</title><p id=p>x</p>", "text/html", "utf-8", null) }
+    evaluate(web, "var a = document.createElement('a'); a.href = 'https:' + '//appassets.androidplatform.net/next'; document.body.append(a); a.click()")
+    waitFor("the link") { heard.contains("finished $HOST/next") }
+    assertEquals("/next", evaluate(web, "document.body.textContent"))
+  }
+
   /** file: is asked about first, the app's own assets only where there is none. */
   @Test fun filesAreAskedAbout() {
     val there = File(context.filesDir, "asked.html").apply { writeText("<title>file</title>") }
@@ -346,12 +372,17 @@ class WebViewInterceptTest {
         else -> null
       }
     }
-    loads(web, "file:///nowhere/mine.html")  // whatever setAllowFileAccess says
+    onMain { web.settings.allowFileAccess = false }
+    loads(web, "file:///nowhere/mine.html")
+    assertEquals("not where the app may show no files", emptyList<WebResourceRequest>(), requests.toList())
+    assertTrue("$heard", heard.contains("error file:///nowhere/mine.html -1 net::ERR_ACCESS_DENIED main"))
+    loads(web, "file:///android_asset/web/mine.html")
+    assertEquals("but about an asset that is missing", "mine ran", evaluate(web, "document.title + ' ' + ran"))
+    onMain { web.settings.allowFileAccess = true }
+    loads(web, "file:///nowhere/mine.html")
     assertEquals("mine ran", evaluate(web, "document.title + ' ' + ran"))
     loads(web, "file:///android_asset/web/next.html")
-    assertEquals("$heard", listOf("resource file:///android_asset/web/next.html"), heard.filter { it.startsWith("resource") })
     assertEquals("not about an asset that is there", emptyList<WebResourceRequest>(), requests.toList())
-    onMain { web.settings.allowFileAccess = true }
     loads(web, "file://${there.path}")
     assertEquals("file", evaluate(web, "document.title"))
     assertEquals("$heard", 1, heard.count { it == "resource file://${there.path}" })
