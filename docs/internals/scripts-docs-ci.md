@@ -1019,7 +1019,7 @@ minutes or so with the APKs cached (an estimate), and for its turn in the queue:
 
 `scripts/wear-check.sh APK OUT [IMAGE]` drives a round watch without plugins, checks the visible
 rows after rotary input and compares the PNG before ambient with the restored frame, then enters ambient with each display
-flag, both and neither, and with other flags behind the home screen. It also runs the modern activity when the runtime includes AmbientManager, and `scripts/health-services-check.sh` (health-services.md). It is `ci-smoke.sh`'s
+flag, both and neither, and with other flags behind the home screen. It also runs the modern activity when the runtime includes AmbientManager, and `scripts/health-services-check.sh` (health-services.md) and `scripts/wear-weather-check.sh` (wear-weather.md). It is `ci-smoke.sh`'s
 part `wear`, beside `minified` in `linux-minified` and in the `linux-arm64` `app` leg, which require the app with
 `SMOKE_WEAR=required`. The CI `minified` job builds it (kept in Actions' cache under a hash of `testapks/wearapp`) and
 uploads it as `wearapp`: in `build` and the `app` leg, every other leg would wait for it. It is a Gradle project of its

@@ -401,6 +401,10 @@ streamed frames and default `shot` / first-frame `--shot` captures (unless `shot
 component as `--activity` does and answers at once; `tile` then says `loading`, `shown requests=N renders=N` or `error: WHY`.
 `launcher [status|face|apps]` (`WearHome`, on a watch started with `--launcher`): the watch face or the list of apps, in front of the
 stopped app; `launcher` answers `app`, `face` or `apps`. See wear-home.md.
+`watch weather [[hour 1-23|day 0-6] [CONDITION] [night CONDITION] [temp C] [high C] [low C] [precip PCT] [uv N] | unit c|f | on | off | reset]`
+(`dev.apksim.wear.Weather`): the weather a watch gives its watch faces, now or in so many hours or days; see wear-weather.md.
+`night`, `high` and `low` are a day's (`day 0` is today). Degrees are Celsius whatever `unit` the watch shows. Conditions are
+the Watch Face Format's, such as `partly-cloudy`; a wrong one is answered with the list. Alone it says what is set. An error on another device.
 `bars [status on|off|toggle] [nav gesture|buttons|off|toggle]` (`SystemBars`; `buttons`: three-button navigation, a
 48 dp bar as a Pixel's, which Robolectric's THREE_BUTTON_NAVIGATION would make 56 dp on any display taller than 600 dp,
 so apksim gives SystemUi a behaviour of its own (a proxy: bottom, or the side of a phone turned sideways), and

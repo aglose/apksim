@@ -25,6 +25,7 @@ Each run saves PNGs and control replies at each step. Pass a Linux image as the 
 argument to test it instead of the local runtime.
 
 `MeasureActivity` (which also reads the heart rate and off-body sensors), `ExerciseActivity` and `PassiveActivity` use Health Services' client; `scripts/health-services-check.sh "$apk" work/health` drives them.
+`WeatherActivity` reads the watch's weather provider; `scripts/wear-weather-check.sh "$apk" work/weather` drives it.
 
 `LifeActivity` (its callbacks, as letters) and `OtherActivity` (a task of its own) are for the watch's own screens;
 `scripts/wear-home-check.sh "$apk" work/wear-home` drives them.

@@ -845,6 +845,10 @@ final class DeviceControls {
         });
         return told[0] ? "ok" : "ok (no activity has ambient mode enabled)";
       }
+      case "watch" -> {
+        // watch weather [...]: the weather a watch gives its watch faces (dev.apksim.wear.Weather).
+        return dev.apksim.wear.Weather.command(a);
+      }
       case "tile" -> {
         // tile [status | list | show COMPONENT | refresh | remove]: a Wear OS tile of the app's, drawn as a watch draws it (WearTiles).
         return WearTiles.command(app, intent -> {

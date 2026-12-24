@@ -739,7 +739,7 @@ The tab sends commands in the control channel's own words, and serve passes on o
 | Home button / click on the home screen | `home` / `resume` |
 | Rotate buttons | `rotate left\|right` |
 | Dark mode toggle | `appearance dark\|light` |
-| Device menu | `device phone\|foldable\|tablet\|desktop\|tv\|watch\|watch-small\|watch-large` (or a named device: `pixel-10-pro-fold`, `galaxy-...`; the page's menu has the generic ones) (also `rotary N`, `ambient on [burnin] [lowbit]\|off`), a `--device-size` name or the app's own default size |
+| Device menu | `device phone\|foldable\|tablet\|desktop\|tv\|watch\|watch-small\|watch-large` (or a named device: `pixel-10-pro-fold`, `galaxy-...`; the page's menu has the generic ones) (also `rotary N`, `ambient on [burnin] [lowbit]\|off`, `watch weather rain temp 8`), a `--device-size` name or the app's own default size |
 | Open URL field | `open URL` (a URL without spaces); it and a page's `open=` parameter also open links whose filter lacks `BROWSABLE` (Security, below) |
 | A page's saved sign-in (see below) | `autofill fill FIELDS`, `autofill`, `autofill off` |
 | A page's script tapping an element by its text | `tap-text TEXT` (answered `tapped X,Y` or `not found: TEXT`) |

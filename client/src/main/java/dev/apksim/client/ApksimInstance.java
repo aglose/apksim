@@ -164,7 +164,7 @@ public final class ApksimInstance implements AutoCloseable {
   private static String name(String line) {
     if (line.indexOf('\n') >= 0 || line.indexOf('\r') >= 0) throw new IllegalArgumentException("a command is one line");
     String name = line.trim().split("\\s+")[0];
-    if (name.equals("stream") || name.endsWith("watch")) throw new IllegalArgumentException(name + " answers with a feed, not a line");
+    if (name.equals("stream") || name.endsWith("watch") && !name.equals("watch")) throw new IllegalArgumentException(name + " answers with a feed, not a line");
     return name;
   }
 

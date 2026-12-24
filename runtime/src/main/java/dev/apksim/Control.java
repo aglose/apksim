@@ -83,7 +83,7 @@ final class Control {
         boolean checked = args[0].equals("checked");
         if (checked) {
           args = java.util.Arrays.copyOfRange(args, 1, args.length);
-          if (args.length == 0 || args[0].equals("checked") || args[0].equals("stream") || args[0].endsWith("watch")) {
+          if (args.length == 0 || args[0].equals("checked") || args[0].equals("stream") || args[0].endsWith("watch") && !args[0].equals("watch")) {
             out.println("failed error: usage: checked COMMAND, one that answers with a line");
             continue;
           }
