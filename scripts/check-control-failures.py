@@ -18,6 +18,7 @@ KEPT = {
     ("Inspect.java", 'error = "error: the snapshot failed: '),
     ("WearTiles.java", 'return error != null ? "error: " + error : String.valueOf(status)'),  # part of what `tile status` says
     ("WearComplications.java", 'if (error != null) return b.append("error: '),  # and `complication status`
+    ("WearWatchFaces.java", 'if (error != null) return b.append("error: '),  # and `watchface status`
 }
 WORDING = re.compile(r'"(?:error|usage|unknown command|unknown key): ')
 TOKEN = re.compile(r"//[^\n]*|/\*.*?\*/|\"\"\".*?\"\"\"|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])+'", re.S)

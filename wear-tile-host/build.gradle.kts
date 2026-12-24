@@ -34,5 +34,6 @@ dependencies {
   implementation("androidx.compose.remote:remote-core:1.0.0-alpha26")
   implementation("androidx.compose.remote:remote-player-core:1.0.0-alpha26")
   implementation("androidx.compose.remote:remote-player-view:1.0.0-alpha26")
+  implementation("androidx.wear.watchface:watchface-data:1.2.1")
   implementation("com.google.guava:guava:33.2.1-android")
 }

@@ -968,12 +968,13 @@ final class DeviceControls {
             wearHome.show(tile, container);
             return;
           }
-          Intent intent = WearTiles.intent(app, tile, container);
-          if (hiddenBy != null) show();
-          ActivityController<? extends Activity> top = stack.peek();
-          if (top != null) top.get().startActivity(intent);
-          else app.startActivity(intent);
+          startScreen(WearTiles.intent(app, tile, container));
         }, a);
+      }
+      case "watchface" -> {
+        // watchface [status | list | show COMPONENT | set SLOT [SOURCE [TYPE]] | style [SETTING=OPTION] | remove]: a watch face of the
+        // app's, on a screen of its own (WearWatchFaces).
+        return WearWatchFaces.command(app, this::startScreen, a);
       }
       case "complication" -> {
         // complication [status | list | show COMPONENT [TYPE] | refresh | tap | remove]: a Wear OS complication of the app's, asked for its
@@ -1341,6 +1342,14 @@ final class DeviceControls {
   /** `restart`: the app no longer is one that a tile has started. */
   void startedAnew() {
     startedFrom = null;
+  }
+
+  /** Starts a screen of apksim's own (a tile, a watch face) over the app's. */
+  private void startScreen(Intent intent) {
+    if (hiddenBy != null) show();
+    ActivityController<? extends Activity> top = stack.peek();
+    if (top != null) top.get().startActivity(intent);
+    else app.startActivity(intent);
   }
 
   /** Brings the app back from the home or lock screen. */

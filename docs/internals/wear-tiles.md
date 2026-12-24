@@ -11,10 +11,10 @@ Remote Compose document, which the watch plays. The `tile` command shows both; "
 - `WearTiles` (runtime): the `tile` command, finding the app's tiles in its manifest, and `TileActivity`, the screen a
   tile is on. Nothing loads it before the command is used, and an instance without it pays nothing.
 - **The tile host** (`wear-tile-host/`, built by `scripts/build-tile-host.sh` into `work/runtime/wear-tile-host.apk`,
-  1.4 MB): an APK of ours with `TileView`, over androidx.wear.tiles and protolayout-renderer, and `WidgetView`, over
+  1.9 MB): an APK of ours with `TileView`, over androidx.wear.tiles and protolayout-renderer, and `WidgetView`, over
   glance.wear:wear-core and Remote Compose's player. Each binds the service, speaks its AIDL and draws; `ServiceView` is what
   they share (binding, the wait for an answer, the gap between updates, the failure text). `-Dapksim.tileHost=FILE` names
-  another file.
+  another file. It also has the client of a watch face (wear-watch-faces.md).
 
 ## Why an APK of its own
 The renderer needs the protolayout classes. An app has some of them, in the version it was built with, and a release build
