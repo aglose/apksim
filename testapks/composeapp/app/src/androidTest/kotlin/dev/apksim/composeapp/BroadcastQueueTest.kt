@@ -76,4 +76,34 @@ class BroadcastQueueTest {
   /** A plain broadcast queued ahead of an ordered one must not take the ordered one's result. */
   @Test fun aPlainBroadcastAheadOfAnOrderedOneLeavesItsResultAlone() =
     withResultReceiver("dev.apksim.testapp.QUEUE_MIXED", sticky = false, plainFirst = true)
+
+  /** An explicit broadcast is only its component's, whatever filters its action matches. An ordered one still ends. */
+  @Test fun anExplicitBroadcastReachesOnlyItsComponent() {
+    val action = "dev.apksim.testapp.QUEUE_EXPLICIT"
+    val got = java.util.Collections.synchronizedList(ArrayList<String>())
+    val main = Handler(Looper.getMainLooper())
+    val other = object : BroadcastReceiver() {
+      override fun onReceive(c: Context, i: Intent) { got += "other" }
+    }
+    val last = object : BroadcastReceiver() {
+      override fun onReceive(c: Context, i: Intent) { got += "end" }
+    }
+    context.registerReceiver(other, IntentFilter(action), null, main, Context.RECEIVER_EXPORTED)
+    try {
+      val explicit = Intent(action).setClass(context, UpdatedReceiver::class.java)
+      instrumentation.runOnMainSync {
+        context.sendBroadcast(explicit)
+        context.sendOrderedBroadcast(explicit, null, last, main, 0, null, null)
+      }
+      val deadline = System.currentTimeMillis() + 10_000
+      while (got.isEmpty() && System.currentTimeMillis() < deadline) {
+        instrumentation.waitForIdleSync()
+        Thread.sleep(20)
+      }
+      instrumentation.waitForIdleSync()
+      assertEquals(listOf("end"), got.toList())
+    } finally {
+      context.unregisterReceiver(other)
+    }
+  }
 }

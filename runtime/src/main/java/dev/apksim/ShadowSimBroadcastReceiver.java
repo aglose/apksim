@@ -3,13 +3,17 @@ package dev.apksim;
 import static org.robolectric.util.reflector.Reflector.reflector;
 
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import java.util.ArrayDeque;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.Shadows;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
+import org.robolectric.shadows.ShadowApplication;
 import org.robolectric.shadows.ShadowBroadcastReceiver;
 import org.robolectric.util.ReflectionHelpers;
 import org.robolectric.util.reflector.Direct;
@@ -25,6 +29,9 @@ import org.robolectric.util.reflector.ForType;
  * registration, around a direct call of the receiver; a delivery that finds the result it was just given takes none
  * from the queue. Sends from several threads at once may still pair results with the wrong delivery (set and post
  * are two steps in Robolectric); each is finished once all the same.
+ *
+ * <p>And an explicit broadcast is only its component's. Robolectric delivers one to that receiver and to every other
+ * whose filter matches the action too, so the update of one app widget, or an alarm for one receiver, reached them all.
  */
 @Implements(value = BroadcastReceiver.class, isInAndroidSdk = false)
 public class ShadowSimBroadcastReceiver extends ShadowBroadcastReceiver {
@@ -72,6 +79,22 @@ public class ShadowSimBroadcastReceiver extends ShadowBroadcastReceiver {
       }
       if (mine != null) reflector(Real.class, realReceiver).setPendingResult(mine);
     }
+    if (!isFor(intent)) {
+      // Not run, as if it had not been in the list. An ordered broadcast goes on to the next once this one's result is finished.
+      BroadcastReceiver.PendingResult result = realReceiver.getPendingResult();
+      if (result != null) result.finish();
+      return;
+    }
     super.onReceive(context, intent, abort);
+  }
+
+  /** False for a receiver that is in the broadcast's list for its filter alone. One that is not registered is the sender's own, for the result. */
+  private boolean isFor(Intent intent) {
+    ComponentName component = intent.getComponent();
+    if (component == null || component.getClassName().equals(realReceiver.getClass().getName())) return true;
+    for (ShadowApplication.Wrapper w : Shadows.shadowOf(RuntimeEnvironment.getApplication()).getRegisteredReceivers()) {
+      if (w.broadcastReceiver == realReceiver) return false;
+    }
+    return true;
   }
 }
