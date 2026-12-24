@@ -92,7 +92,9 @@ both off is offline as `network offline` is; the signal reaches WifiInfo, the ne
 RSSI_CHANGED_ACTION; Features > Network > Wi-Fi / Mobile Data, `svc wifi|data`, `cmd wifi set-wifi-enabled`, `cmd phone
 data`; mobile data is off by default, as apksim never showed a cellular network; docs/network.md "Wi-Fi and mobile
 data", `RadiosTest`),
-`biometrics [enroll|unenroll|match|nomatch|cancel]`, `bluetooth [on|off|toggle]` (`Bluetooth`: the adapter, on at
+`biometrics [enroll|unenroll|match|nomatch|cancel]` (enrolled, KeyguardManager's `isDeviceSecure` and `isKeyguardSecure` are
+true as well, `ShadowSimKeyguardManager`, `BiometricsTest`: a device takes a fingerprint only with a PIN, pattern or password
+set. Not done: the PIN screen, so `createConfirmDeviceCredentialIntent` stays null), `bluetooth [on|off|toggle]` (`Bluetooth`: the adapter, on at
 launch as an emulator boots, `--bluetooth off` otherwise; each switch, the app's own BluetoothAdapter.enable()/disable()
 included (`ShadowSimBluetoothAdapter`, allowed at any targetSdk as Robolectric allowed it), goes TURNING_ON then ON, or
 TURNING_OFF then OFF, with an ACTION_STATE_CHANGED broadcast for each and Settings.Global `bluetooth_on` following
