@@ -34,7 +34,7 @@ stages:
 
 build_apks:
   stage: build
-  image: eclipse-temurin:17-jdk
+  image: cimg/android:2025.01
   script:
     - ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
     - mkdir -p apks
@@ -126,8 +126,8 @@ apksim_e2e:
         --shot apks/results/first-frame.png --timeout 120 --anr-timeout 15 apks/app.apk
     - |
       journey.py tests/journeys/smoke.json --start launch --apk apks/app.apk \
-        --xml apks/results/journey.xml --timeout 20 --start-timeout 120 \
-        -- --permissions grant --timeout 180
+        --xml apks/results/journey.xml --timeout 20 \
+        -- --max-fps 30 --anim-scale 0 --audio off --permissions grant --timeout 180
   artifacts:
     when: always
     expire_in: 7 days
@@ -138,11 +138,11 @@ apksim_e2e:
 ```
 
 For Maestro on GitLab CI, publish the thin derived image (`FROM ghcr.io/aglose/apksim:$APKSIM_VERSION` with
-`adb`, `python3-grpcio`, and Maestro CLI 2.2.0 — see [github-actions.md](github-actions.md#maestro-in-ci))
+`adb`, `python3-grpcio`, and Maestro CLI 2.2.0 — see [github-actions.md](github-actions.md#4-maestro-in-ci))
 to your GitLab Container Registry, set `entrypoint: [""]`, and run:
 
 ```bash
-apksim maestro apks/app.apk .maestro/ --format junit --output apks/results/maestro.xml
+apksim maestro apks/app.apk .maestro/flows/ --format junit --output apks/results/maestro.xml
 ```
 
 ## 4. Apple Silicon macOS runner
@@ -162,19 +162,19 @@ apksim_macos:
     - curl -fsSL "https://raw.githubusercontent.com/aglose/apksim/v${APKSIM_VERSION}/install.sh" | bash
     - export PATH="$HOME/.local/bin:$PATH"
     - apksim gles status || apksim gles install --accept-licence
+    - mkdir -p apks/results
     - apksim compat apks/app-arm64.apk
     - |
-      binary="$(command -v apksim)"
-      scripts="$(python3 -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).resolve().parent / "scripts")' "$binary")"
-      python3 "$scripts/journey.py" tests/journeys/smoke.json --start launch --apk apks/app-arm64.apk \
-        --xml apks/results/journey.xml --timeout 20 -- --no-network --permissions grant
+      apksim --headless --no-network --fresh --exit-after-first-frame \
+        --shot apks/results/first-frame.png --timeout 120 --anr-timeout 15 apks/app-arm64.apk
+    - apksim maestro apks/app-arm64.apk .maestro/flows/ --format junit --output apks/results/maestro.xml
   artifacts:
     when: always
     expire_in: 7 days
     paths:
       - apks/results/
     reports:
-      junit: apks/results/journey.xml
+      junit: apks/results/maestro.xml
 ```
 
 ## Notes for GitLab CI

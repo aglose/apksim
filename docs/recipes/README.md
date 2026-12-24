@@ -95,9 +95,9 @@ To get the highest CI UI test throughput per runner dollar:
    cold-cache overhead from ~33% to ~4%. For parallel `journey.py` or multi-container `apksim maestro` runs,
    run `apksim --prepare app.apk` once first.
 3. **Group multiple test APKs under `--suites suites.txt`.**
-   One `instrument.py --suites` run schedules the longest suite first under one CPU/memory budget (up to 5×
-   faster than sequential suites on 4 cores). If your build tool invokes suites separately on one host, set
-   `APKSIM_JOBS=auto` on every invocation instead of oversubscribing cores.
+   One `instrument.py --suites` run schedules the longest suite first under one CPU/memory budget instead of
+   oversubscribing cores. If your build tool invokes suites separately on one host, set `APKSIM_JOBS=auto`
+   on every invocation so they share one process budget.
 4. **Benchmark and read the `what bounded this run:` summary.**
    Every `instrument.py` run prints its bottleneck (`limit`: `slots`, `cpu`, `memory`, `longest-test`, `tail`,
    or `budget`) and writes `apksim.run.*` properties to JUnit XML. On 4-core GitHub Linux runners (972 tests),
@@ -105,15 +105,17 @@ To get the highest CI UI test throughput per runner dollar:
    the least CPU within 10% (32 s / 36 s). Run `throughput.py` once on your target runner to pick the sweet spot.
 5. **Run affected tests only on PRs (`--record-deps` → `--affected-by`).**
    Record per-test class dependencies on `main`, then execute only the tests reachable from changed files on
-   pull requests — keeping full runs for `main` and nightly builds.
+   pull requests — keeping full runs for `main` and nightly builds. Inside the Linux Docker image (which has
+   no `git`), write the changed-file list on the host (`git diff --name-only origin/main...HEAD > changed.txt`)
+   and pass `--changed @changed.txt --repo /work`.
 6. **Parallelize Flutter & React Native UI flows and trim headless rendering cost.**
-   - **`journey.py`:** run `apksim --prepare app.apk` once, then run multiple journeys concurrently inside one
-     container (each gets its own `--data-slots journey` slot and ephemeral control port). Pass
-     `-- --anim-scale 0 --max-fps 30 --audio off` when flows do not assert animation timing or audio (cuts
-     animated-screen CPU by ~3×).
+   - **`journey.py` (Linux Docker image):** run `apksim --prepare app.apk` once, then run multiple journeys
+     concurrently inside one container (each gets its own `--data-slots journey` slot and ephemeral control
+     port). Pass `-- --anim-scale 0 --max-fps 30 --audio off` when flows do not assert animation timing or
+     audio (cuts animated-screen CPU by ~3×).
    - **`apksim maestro`:** because Maestro uses local `adb` port 5037, parallelize flows across **separate
-     containers** (or CI matrix shards) and mount a pre-prepared class cache read-only
-     (`-v "$PWD/classes:/opt/apksim/work/cache/classes:ro"`) so each container skips DEX translation.
+     containers** (or CI matrix shards), naming the flow files or flow folders explicitly so `config.yaml` and
+     subflows are not run standalone.
    - **`snapshot.py`:** pass `-j N` matched to available cores (the default caps at 4).
 
 ## Quick CLI reference
@@ -127,7 +129,7 @@ To get the highest CI UI test throughput per runner dollar:
 | Multi-suite manifest | `docker run --rm --init -v "$PWD:/work" -e APKSIM_TIMINGS=/work/timings --entrypoint instrument.py "$image" --suites suites.txt --xml results/all.xml --bundles results/bundles` | `APKSIM_TIMINGS="$PWD/timings" python3 "$scripts/instrument.py" --suites suites.txt --xml results/all.xml --bundles results/bundles` |
 | Benchmark worker counts | `docker run --rm --init -v "$PWD:/work" --entrypoint throughput.py "$image" app.apk test.apk --arms 'one workers-4 workers-auto' --rounds 3 --json results/times.json --markdown results/times.md --logs results/rounds` | `python3 "$scripts/throughput.py" app.apk test.apk --arms 'one workers-4 workers-auto' --rounds 3 --json results/times.json --markdown results/times.md --logs results/rounds` |
 | Verify XML equivalence | `docker run --rm -v "$PWD:/work" --entrypoint throughput.py "$image" --compare-xml results/ref.xml results/fresh.xml results/repeat1.xml results/repeat2.xml results/junit.xml` | `python3 "$scripts/throughput.py" --compare-xml results/ref.xml results/fresh.xml results/repeat1.xml results/repeat2.xml results/junit.xml` |
-| Scripted UI journey | `docker run --rm --init -v "$PWD:/work" --entrypoint journey.py "$image" flow.json --start launch --apk app.apk --xml results/journey.xml --timeout 15 -- --permissions grant` | `python3 "$scripts/journey.py" flow.json --start launch --apk app.apk --xml results/journey.xml --timeout 15 -- --permissions grant` |
+| Scripted UI journey | `docker run --rm --init -v "$PWD:/work" --entrypoint journey.py "$image" flow.json --start launch --apk app.apk --xml results/journey.xml --timeout 15 -- --permissions grant` | Linux image / source checkout only (`journey.py` is not in the Mac release; use `apksim maestro` or `drive.py` on Mac) |
 | Golden screenshots | `docker run --rm --init -v "$PWD:/work" --entrypoint snapshot.py "$image" spec.json --apk app.apk --out results/snapshots` | `python3 "$scripts/snapshot.py" spec.json --apk app.apk --out results/snapshots` |
 | Maestro flows | `docker run --rm --init -v "$PWD:/work" apksim-maestro maestro app.apk flows/ --format junit --output results/maestro.xml` *(derived image)* | `apksim maestro app.apk flows/ --format junit --output results/maestro.xml` |
 

@@ -161,13 +161,13 @@ Publish **only** `results/all.xml` to your CI JUnit reader (individual per-suite
 | Need | Exact `instrument.py` flags |
 |---|---|
 | Fastest default on one runner | `--workers auto` with persisted `APKSIM_TIMINGS` (and `--prepare on`, the default) |
-| Keep specific stateful classes isolated without paying blanket `--isolate` (~9× CPU) | `--workers auto --isolate-classes 'CheckoutTest\|AuthFlowTest' --retry-isolated 1` |
+| Keep specific stateful classes isolated without paying blanket `--isolate` (~9× CPU) | `--workers auto --isolate-classes CheckoutTest --isolate-classes AuthFlowTest --retry-isolated 1` |
 | Long suites with growing statics/memory | `--workers auto --recycle-tests 200 --retry-isolated 1` |
 | Full AndroidX Test Orchestrator isolation (`clearPackageData`) | `--isolate -j auto` (pre-warms `2 × -j` processes automatically; on persistent Macs add `APKSIM_TEST_AOT=32` for 5–16% less CPU) |
 | Filter by package, class, or annotation | `-e package com.example.ui` · `-e notAnnotation androidx.test.filters.LargeTest` |
 | Multi-machine CI matrix (0-based shard index `I` of `N`) | `--workers auto --shards N --shard I --timings timings.xml` (pass identical `timings.xml` from `main`, filters, and `--group-size` to every matrix job for time-balanced shards) |
 | JaCoCo / LCOV / HTML coverage without rebuilding | `--coverage results/cov --source-prefix app/src/main/java/` (add `--mapping mapping.txt` for R8 builds) |
-| Highest PR throughput: run only tests affected by changed files | Record on `main` with `--record-deps deps.json.gz --xml timings.xml`, then on PRs pass `--affected-by deps.json.gz --diff origin/main...HEAD --ignore '*.md' --ignore '*/src/test/*' --timings timings.xml --workers auto` |
+| Highest PR throughput: run only tests affected by changed files | On `main`: `--record-deps deps.json.gz --xml timings.xml`. On PRs: generate `git diff --name-only origin/main...HEAD > changed.txt` on the host, mount the repo root at `/work`, and pass `--affected-by apks/deps.json.gz --changed @changed.txt --repo /work --ignore '*.md' --ignore '*/src/test/*' --timings apks/timings.xml --workers auto` (on macOS with `git` installed, `--diff origin/main...HEAD` works directly) |
 | Record video of failing tests | `--record failed --record-dir results/bundles` |
 
 ## 4. Compose-specific flags and gotchas
@@ -203,7 +203,7 @@ non-blinking text carets, fixed `--clock` and `--timezone` from the spec). Raise
 more than 8 cores (the default caps at 4).
 
 For YAML-based E2E flows with Maestro (`apksim maestro`), see [adb-device.md](../../website/docs/adb-device.md#maestro)
-and the derived Docker image in [github-actions.md](github-actions.md#maestro-in-ci).
+and the derived Docker image in [github-actions.md](github-actions.md#4-maestro-in-ci).
 
 ## Platform examples
 

@@ -48,7 +48,6 @@ jobs:
       - image: ghcr.io/aglose/apksim:<< pipeline.parameters.apksim_version >>
         entrypoint: ["/bin/sh"]
     resource_class: medium+
-    parallelism: 2
     steps:
       - attach_workspace:
           at: .
@@ -60,23 +59,15 @@ jobs:
           command: |
             cd apks
             apksim compat app.apk
-            if [ "${CIRCLE_NODE_TOTAL:-1}" -gt 1 ]; then
-              APKSIM_TIMINGS=off instrument.py app.apk test.apk \
-                --workers auto --shards "$CIRCLE_NODE_TOTAL" --shard "$CIRCLE_NODE_INDEX" \
-                --shard-label "shard-$CIRCLE_NODE_INDEX" \
-                --xml "results/junit-$CIRCLE_NODE_INDEX.xml" --bundles results/bundles \
-                --test-timeout 600 --grant-permissions -- --timezone UTC
-            else
-              APKSIM_TIMINGS="$PWD/timings" instrument.py app.apk test.apk \
-                --workers auto --xml results/junit.xml --bundles results/bundles \
-                --test-timeout 600 --grant-permissions -- --timezone UTC
-            fi
+            APKSIM_TIMINGS="$PWD/timings" instrument.py app.apk test.apk \
+              --workers auto --xml results/junit/junit.xml --bundles results/bundles \
+              --test-timeout 600 --grant-permissions -- --timezone UTC
       - save_cache:
           key: apksim-timings-<< pipeline.parameters.apksim_version >>-{{ .BuildNum }}
           paths:
             - apks/timings
       - store_test_results:
-          path: apks/results
+          path: apks/results/junit
       - store_artifacts:
           path: apks/results
           destination: apksim-results
@@ -90,9 +81,40 @@ workflows:
             - build-apks
 ```
 
-- When running `--suites suites.txt` in a single job, pass `--xml results/junit/all.xml` and point
-  `store_test_results` at a directory holding **only** `all.xml` (so CircleCI does not also ingest per-suite
-  XMLs in the sibling folder).
+For multi-machine sharding (`parallelism: 4`), disable remembered timings (`APKSIM_TIMINGS=off`) and pass
+the same `timings.xml` (if available from `main`) to every parallel node:
+
+```yaml
+  apksim-sharded:
+    docker:
+      - image: ghcr.io/aglose/apksim:<< pipeline.parameters.apksim_version >>
+        entrypoint: ["/bin/sh"]
+    resource_class: medium+
+    parallelism: 4
+    steps:
+      - attach_workspace:
+          at: .
+      - run:
+          name: Run time-balanced shard
+          command: |
+            cd apks
+            timings_flag=()
+            if [ -f timings.xml ]; then timings_flag=(--timings timings.xml); fi
+            APKSIM_TIMINGS=off instrument.py app.apk test.apk \
+              --workers auto --shards "$CIRCLE_NODE_TOTAL" --shard "$CIRCLE_NODE_INDEX" \
+              "${timings_flag[@]}" --shard-label "shard-$CIRCLE_NODE_INDEX" \
+              --xml "results/junit/junit-$CIRCLE_NODE_INDEX.xml" --bundles results/bundles \
+              --test-timeout 600 --grant-permissions -- --timezone UTC
+      - store_test_results:
+          path: apks/results/junit
+      - store_artifacts:
+          path: apks/results
+```
+
+- When running `--suites suites.txt` in one job, `instrument.py --xml results/all.xml` writes per-suite XMLs
+  into a child `results/all/` folder. Because CircleCI's `store_test_results` scans directories recursively,
+  copy `apks/results/all.xml` into its own `apks/junit-upload/all.xml` folder and pass
+  `store_test_results: { path: apks/junit-upload }` so tests are not double-counted.
 - For `arm64-v8a`-only APKs on Linux, set `resource_class: arm.medium` or `arm.large` — the multi-arch
   `ghcr.io/aglose/apksim` tag pulls the arm64 image automatically.
 
@@ -115,15 +137,15 @@ Attach the workspace containing your `x86_64` (or `arm64-v8a` on `arm.*` resourc
       - run:
           name: Compat, first-frame smoke test, and journey
           command: |
-            mkdir -p apks/results
+            mkdir -p apks/results/junit
             apksim compat apks/app.apk
             apksim --headless --fresh --exit-after-first-frame \
               --shot apks/results/first-frame.png --timeout 120 --anr-timeout 15 apks/app.apk
             journey.py tests/journeys/smoke.json --start launch --apk apks/app.apk \
-              --xml apks/results/journey.xml --timeout 20 --start-timeout 120 \
-              -- --permissions grant --timeout 180
+              --xml apks/results/junit/journey.xml --timeout 20 \
+              -- --max-fps 30 --anim-scale 0 --audio off --permissions grant --timeout 180
       - store_test_results:
-          path: apks/results/journey.xml
+          path: apks/results/junit
       - store_artifacts:
           path: apks/results
 ```
@@ -151,19 +173,17 @@ Attach the workspace containing your `x86_64` (or `arm64-v8a` on `arm.*` resourc
       - run:
           name: Run tests on Apple Silicon
           command: |
-            mkdir -p apks/results
+            mkdir -p apks/results/junit
             apksim compat apks/app-arm64.apk
             apksim --headless --no-network --fresh --exit-after-first-frame \
               --shot apks/results/first-frame.png --timeout 120 --anr-timeout 15 apks/app-arm64.apk
-            binary="$(command -v apksim)"
-            scripts="$(python3 -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).resolve().parent / "scripts")' "$binary")"
-            python3 "$scripts/journey.py" tests/journeys/smoke.json --start launch --apk apks/app-arm64.apk \
-              --xml apks/results/journey.xml --timeout 20 -- --no-network --permissions grant
+            apksim maestro apks/app-arm64.apk .maestro/flows/ \
+              --format junit --output apks/results/junit/maestro.xml
       - store_test_results:
-          path: apks/results
+          path: apks/results/junit
       - store_artifacts:
           path: apks/results
 ```
 
-For Maestro flows on CircleCI Linux, publish the derived image from [github-actions.md](github-actions.md#maestro-in-ci)
-to your container registry and run `apksim maestro apks/app.apk .maestro/ --format junit --output apks/results/maestro.xml`.
+For Maestro flows on CircleCI Linux, publish the derived image from [github-actions.md](github-actions.md#4-maestro-in-ci)
+to your container registry and run `apksim maestro apks/app.apk .maestro/flows/ --format junit --output apks/results/junit/maestro.xml`.

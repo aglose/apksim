@@ -112,8 +112,10 @@ apksim --headless --no-network --fresh --exit-after-first-frame \
 - Exit `0` confirms the first frame rendered; `10` is a Java/Kotlin crash, `11` is an ANR, `124` is a timeout,
   and `134` is a native/Dart abort.
 - Use `--anr-timeout 15` (or higher on slow x86_64 VMs) if initial shader compilation on Mesa takes a few seconds.
-- Remove `--network none` / `--no-network` if the first screen requires a fixture server (or pass
-  `--network replay fixture.har` for hermetic offline network responses).
+- Remove `--network none` / `--no-network` if the first screen talks to a local fixture server. Note that
+  Dart's `dart:io` HTTP client uses native sockets in `libflutter.so`, which are not intercepted by apksim's
+  Java-level `--network record`/`replay` or `--network-host`; point your Flutter build at a local fixture URL
+  with `--dart-define` (and pass `--network-trust cert.pem` if using a custom TLS CA).
 
 ## 4. End-to-end UI tests
 
@@ -137,23 +139,17 @@ or visible text (`text`):
 }
 ```
 
-Run it headless (`journey.py --start launch` automatically sets `--headless --fresh --no-autofill --data-slots journey --control auto`):
+Run it headless in the Linux Docker image (`journey.py` ships in the Linux image and source checkouts, not
+in the macOS release; on Apple Silicon Mac releases use `apksim maestro` or `drive.py`). `journey.py --start launch`
+automatically sets `--headless --fresh --no-autofill --data-slots journey --control auto`:
 
 ```bash
 # Linux Docker
 docker run --rm --init --network none -v "$PWD:/work" \
   --entrypoint journey.py "ghcr.io/aglose/apksim:$APKSIM_VERSION" \
   tests/journeys/smoke.json --start launch --apk apks/app-x86_64.apk \
-  --xml apks/results/journey.xml --timeout 20 --start-timeout 120 \
+  --xml apks/results/journey.xml --timeout 20 \
   -- --permissions grant --timeout 180
-
-# Apple Silicon Mac
-binary="${APKSIM_BIN_PATH:-$(command -v apksim)}"
-scripts="$(python3 -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).resolve().parent / "scripts")' "$binary")"
-python3 "$scripts/journey.py" \
-  tests/journeys/smoke.json --start launch --apk apks/app-arm64.apk \
-  --xml apks/results/journey.xml --timeout 20 --start-timeout 120 \
-  -- --no-network --permissions grant --timeout 180
 ```
 
 `journey.py` writes JUnit XML at `--xml` plus the full app log at `<xml>.app.log`.
@@ -171,7 +167,7 @@ docker run --rm --init --network none -v "$PWD:/work" \
     find tests/journeys -name "*.json" | sort | xargs -I{} -P 4 bash -c '\''
       flow="$1"; name="$(basename "$flow" .json)"
       journey.py "$flow" --start launch --apk apks/app-x86_64.apk \
-        --xml "apks/results/journey-$name.xml" --timeout 20 --start-timeout 120 \
+        --xml "apks/results/journey-$name.xml" --timeout 20 \
         -- --max-fps 30 --anim-scale 0 --audio off --permissions grant --timeout 180
     '\'' _ {}
   '
@@ -183,27 +179,23 @@ Maestro drives Flutter widgets via semantics labels (`tapOn: "Send"`, `assertVis
 
 - **On Apple Silicon Mac:** install Maestro 2.2.0, `adb`, and `grpcio` in a venv, then run:
   ```bash
-  apksim maestro apks/app-arm64.apk .maestro/ --format junit --output apks/results/maestro.xml
+  apksim maestro apks/app-arm64.apk .maestro/flows/ --format junit --output apks/results/maestro.xml
   ```
 - **On Linux Docker:** build a thin derived image adding `adb`, `python3-grpcio`, and Maestro CLI 2.2.0 on top
-  of `ghcr.io/aglose/apksim:$APKSIM_VERSION` (see [github-actions.md](github-actions.md#maestro-in-ci)), then run:
+  of `ghcr.io/aglose/apksim:$APKSIM_VERSION` (see [github-actions.md](github-actions.md#4-maestro-in-ci)), then run:
   ```bash
   docker run --rm --init --network none -v "$PWD:/work" \
-    apksim-maestro maestro apks/app-x86_64.apk .maestro/ --format junit --output apks/results/maestro.xml
+    apksim-maestro maestro apks/app-x86_64.apk .maestro/flows/ --format junit --output apks/results/maestro.xml
   ```
-- **Maximum throughput for multiple Maestro flows:** Maestro binds local `adb` port 5037, so run only one
-  `apksim maestro` per container. To parallelize on one multi-core runner, run `apksim --prepare` once into a
-  shared `classes/` directory and mount it read-only (`-v "$PWD/apks/classes:/opt/apksim/work/cache/classes:ro"`)
-  into parallel `apksim-maestro` containers — each container gets its own loopback `adb` server while skipping
-  DEX translation:
+- **Parallelizing multiple Maestro flows:** Maestro binds local `adb` port 5037 and `apksim maestro` runs each
+  invocation in an isolated temporary state folder, so run one `apksim maestro` per container. To scale across
+  cores on one runner (or across CI matrix jobs), run separate `apksim-maestro` containers and list the
+  top-level flow files explicitly (excluding `config.yaml` and subflows):
   ```bash
-  mkdir -p apks/classes apks/results
-  docker run --rm -v "$PWD/apks:/work" -v "$PWD/apks/classes:/opt/apksim/work/cache/classes" \
-    "ghcr.io/aglose/apksim:$APKSIM_VERSION" --prepare app-x86_64.apk
-  find .maestro -name '*.yaml' | sort | xargs -I{} -P 3 bash -c '
+  mkdir -p apks/results
+  printf '%s\n' .maestro/flows/login.yaml .maestro/flows/settings.yaml | xargs -I{} -P 3 bash -c '
     flow="$1"; name="$(basename "$flow" .yaml)"
     docker run --rm --init --network none -v "$PWD:/work" \
-      -v "$PWD/apks/classes:/opt/apksim/work/cache/classes:ro" \
       apksim-maestro maestro apks/app-x86_64.apk "$flow" \
       --format junit --output "apks/results/maestro-$name.xml"
   ' _ {}
@@ -240,7 +232,7 @@ docker run --rm --init -v "$PWD/apks:/work" -e APKSIM_TIMINGS=/work/timings \
 - **`webview_flutter` / `flutter_inappwebview`:** WebView renders on Apple Silicon Macs (WebKit) but stays
   blank on Linux. Run WebView-heavy Flutter flows on `macos-15` / Apple Silicon runners.
 - **Google Play Services / Firebase plugins:** Play Services is not installed. Guard or mock Firebase/GMS
-  initialization in CI builds, or use local emulators/fakes via `--network-host`.
+  initialization in CI builds, or point your Flutter app's API base URL at a local fixture server via `--dart-define`.
 - **Deep links & initial routes:** `open scheme://host/path` in `snapshot.py` or `drive.py` delivers an
   `ACTION_VIEW` intent to `FlutterActivity`, which GoRouter / Flutter routing handles directly.
 
@@ -291,7 +283,7 @@ jobs:
           docker run --rm --init --network none -v "$PWD:/work" \
             --entrypoint journey.py "$image" \
             tests/journeys/smoke.json --start launch --apk apks/app.apk \
-            --xml apks/results/journey.xml --timeout 20 --start-timeout 120 \
+            --xml apks/results/journey.xml --timeout 20 \
             -- --permissions grant --timeout 180
       - uses: actions/upload-artifact@v4
         if: always()

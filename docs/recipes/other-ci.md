@@ -31,8 +31,8 @@ docker run --rm --init --network none -v "$PWD/apks:/work" "$image" \
 docker run --rm --init --network none -v "$PWD:/work" \
   --entrypoint journey.py "$image" \
   tests/journeys/smoke.json --start launch --apk apks/app.apk \
-  --xml apks/results/journey.xml --timeout 20 --start-timeout 120 \
-  -- --permissions grant --timeout 180
+  --xml apks/results/journey.xml --timeout 20 \
+  -- --max-fps 30 --anim-scale 0 --audio off --permissions grant --timeout 180
 ```
 
 ### Apple Silicon macOS runner
@@ -149,20 +149,17 @@ workflows:
           flutter build apk --release --no-pub --split-per-abi --target-platform android-arm64
           mkdir -p apks/results
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk apks/app.apk
-      - name: Run compat, smoke test, and journey on apksim
+      - name: Run compat, smoke test, and Maestro on apksim
         script: |
           set -euo pipefail
           export PATH="$HOME/.local/bin:$PATH"
-          binary="$(command -v apksim)"
-          scripts="$(python3 -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).resolve().parent / "scripts")' "$binary")"
           apksim compat apks/app.apk
           apksim --headless --no-network --fresh --exit-after-first-frame \
             --shot apks/results/first-frame.png --timeout 120 --anr-timeout 15 apks/app.apk
-          python3 "$scripts/journey.py" tests/journeys/smoke.json --start launch --apk apks/app.apk \
-            --xml apks/results/journey.xml --timeout 20 -- --no-network --permissions grant
+          apksim maestro apks/app.apk .maestro/flows/ --format junit --output apks/results/maestro.xml
     artifacts:
       - apks/results/**
-    test_report: apks/results/journey.xml
+    test_report: apks/results/maestro.xml
 ```
 
 ---
@@ -194,14 +191,14 @@ steps:
       set -euo pipefail
       buildkite-agent artifact download "apks/*.apk" .
       mkdir -p apks/results
-      image="ghcr.io/aglose/apksim:$APKSIM_VERSION"
-      docker run --rm -v "$PWD/apks:/work" "$image" compat app.apk
-      docker run --rm --init -v "$PWD/apks:/work" -e APKSIM_TIMINGS=off \
-        --entrypoint instrument.py "$image" \
+      image="ghcr.io/aglose/apksim:$$APKSIM_VERSION"
+      docker run --rm -v "$$PWD/apks:/work" "$$image" compat app.apk
+      docker run --rm --init -v "$$PWD/apks:/work" -e APKSIM_TIMINGS=off \
+        --entrypoint instrument.py "$$image" \
         app.apk test.apk --workers auto \
-        --shards "$BUILDKITE_PARALLEL_JOB_COUNT" --shard "$BUILDKITE_PARALLEL_JOB" \
-        --shard-label "shard-$BUILDKITE_PARALLEL_JOB" \
-        --xml "results/junit-$BUILDKITE_PARALLEL_JOB.xml" --bundles results/bundles \
+        --shards "$$BUILDKITE_PARALLEL_JOB_COUNT" --shard "$$BUILDKITE_PARALLEL_JOB" \
+        --shard-label "shard-$$BUILDKITE_PARALLEL_JOB" \
+        --xml "results/junit-$$BUILDKITE_PARALLEL_JOB.xml" --bundles results/bundles \
         --test-timeout 600 --grant-permissions -- --timezone UTC
     artifact_paths:
       - "apks/results/**/*"

@@ -200,7 +200,7 @@ Then run Maestro flows headless:
 
 ```bash
 docker run --rm --init --network none -v "$PWD:/work" \
-  apksim-maestro maestro apks/app.apk .maestro/ --format junit --output apks/results/maestro.xml
+  apksim-maestro maestro apks/app.apk .maestro/flows/ --format junit --output apks/results/maestro.xml
 ```
 
 ## Security & artifact hygiene

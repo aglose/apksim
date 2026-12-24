@@ -13,8 +13,8 @@ Pair this guide with your CI platform recipe:
 - **Hermes is the recommended JS engine** (the React Native default). JavaScriptCore (`libjsctooling`) has
   unimplemented native symbols in apksim; keep `hermesEnabled=true` in `android/gradle.properties`.
 - **Self-contained JS bundle in CI:** CI runs should not depend on a Metro dev server. Build a release APK
-  (`assembleRelease`, signed with a debug/CI key on PRs) or bundle JS into the debug APK
-  (`bundleInDebug: true` in `android/app/build.gradle`) so the APK boots standalone and offline.
+  (`assembleRelease`, signed with a debug/CI key on PRs) or bundle JS into the debug APK by setting
+  `react { debuggableVariants = [] }` in `android/app/build.gradle` so the APK boots standalone and offline.
 - **Timers and animations:** apksim aligns React Native's `setTimeout` and `requestAnimationFrame` deadlines
   with Android frame time when it can identify `JavaTimerManager.createTimer`. In R8-minified release builds,
   add a keep rule if timers drift:
@@ -62,8 +62,9 @@ mkdir -p apks/results
 cp android/app/build/outputs/apk/release/app-release.apk apks/app.apk
 ```
 
-If you prefer a debug build without Metro, enable JS bundling for debug builds (for example via
-`bundleInDebug: true` in `android/app/build.gradle`) and run:
+If you prefer a debug build without Metro, set `react { debuggableVariants = [] }` in
+`android/app/build.gradle` (so the React Gradle Plugin bundles JS into `debug` instead of expecting Metro)
+and run:
 
 ```bash
 cd android
@@ -76,7 +77,7 @@ cp android/app/build/outputs/apk/debug/app-debug.apk apks/app.apk
 
 ```bash
 npm ci
-npx expo prebuild --platform android --non-interactive
+CI=1 npx expo prebuild --platform android
 
 cd android
 ./gradlew :app:assembleRelease -PreactNativeArchitectures=x86_64
@@ -131,7 +132,7 @@ React Native's `testID` (exported as `resource-id`) and `accessibilityLabel` (ex
 work directly in Maestro flows. `apksim maestro` runs headless with isolated app data and supports
 `stopApp`, `launchApp`, `openLink`, and `clearState`.
 
-Example `.maestro/smoke.yaml`:
+Example `.maestro/flows/smoke.yaml`:
 
 ```yaml
 appId: com.example.myapp
@@ -147,40 +148,36 @@ appId: com.example.myapp
 Run on **Apple Silicon Mac** (requires `adb`, `grpcio` in Python, and Maestro CLI 2.2.0):
 
 ```bash
-apksim maestro apks/app.apk .maestro/ --format junit --output apks/results/maestro.xml
+apksim maestro apks/app.apk .maestro/flows/ --format junit --output apks/results/maestro.xml
 ```
 
 Run on **Linux Docker** (build the thin derived image once from `ghcr.io/aglose/apksim:$APKSIM_VERSION` with
-`adb`, `python3-grpcio`, and Maestro CLI 2.2.0 — see [github-actions.md](github-actions.md#maestro-in-ci)):
+`adb`, `python3-grpcio`, and Maestro CLI 2.2.0 — see [github-actions.md](github-actions.md#4-maestro-in-ci)):
 
 ```bash
 docker run --rm --init --network none -v "$PWD:/work" \
-  apksim-maestro maestro apks/app.apk .maestro/ --format junit --output apks/results/maestro.xml
+  apksim-maestro maestro apks/app.apk .maestro/flows/ --format junit --output apks/results/maestro.xml
 ```
 
 - Run one `apksim maestro` invocation per container/host at a time (Maestro uses the default local `adb`
-  server on port 5037).
-- **Maximum throughput for multiple Maestro flows:** pre-translate the APK once into a shared `classes/`
-  directory (`apksim --prepare app.apk`) and fan out flow files across parallel containers mounting
-  `/opt/apksim/work/cache/classes:ro` — each container gets its own isolated `adb` server without repeating
-  DEX translation:
+  server on port 5037 and `apksim maestro` runs in an isolated temporary state folder).
+- **Parallelizing multiple Maestro flows:** fan out explicit top-level flow files across parallel containers
+  (or CI matrix shards) so `config.yaml` and subflows are not run standalone:
   ```bash
-  mkdir -p apks/classes apks/results
-  docker run --rm -v "$PWD/apks:/work" -v "$PWD/apks/classes:/opt/apksim/work/cache/classes" \
-    "ghcr.io/aglose/apksim:$APKSIM_VERSION" --prepare app.apk
-  find .maestro -name '*.yaml' | sort | xargs -I{} -P 3 bash -c '
+  mkdir -p apks/results
+  printf '%s\n' .maestro/flows/smoke.yaml .maestro/flows/checkout.yaml | xargs -I{} -P 3 bash -c '
     flow="$1"; name="$(basename "$flow" .yaml)"
     docker run --rm --init --network none -v "$PWD:/work" \
-      -v "$PWD/apks/classes:/opt/apksim/work/cache/classes:ro" \
       apksim-maestro maestro apks/app.apk "$flow" \
       --format junit --output "apks/results/maestro-$name.xml"
   ' _ {}
   ```
 
-### Option B — `journey.py` (built in, zero extra installs, JUnit XML)
+### Option B — `journey.py` (Linux Docker image, zero extra installs, JUnit XML)
 
-If you want E2E tests without installing Maestro or `adb`, write a JSON journey using `text`, `desc`
-(`accessibilityLabel`), or `id` (`testID`):
+If you want E2E tests in Linux Docker without installing Maestro or `adb`, write a JSON journey using `text`,
+`desc` (`accessibilityLabel`), or `id` (`testID`) (`journey.py` ships in the Linux image and source checkouts;
+on Mac releases use `apksim maestro` or `drive.py`):
 
 ```json
 {
@@ -199,7 +196,7 @@ If you want E2E tests without installing Maestro or `adb`, write a JSON journey 
 docker run --rm --init --network none -v "$PWD:/work" \
   --entrypoint journey.py "ghcr.io/aglose/apksim:$APKSIM_VERSION" \
   e2e/smoke.json --start launch --apk apks/app.apk \
-  --xml apks/results/journey.xml --timeout 15 --start-timeout 120 \
+  --xml apks/results/journey.xml --timeout 15 \
   -- --max-fps 30 --anim-scale 0 --audio off --permissions grant --timeout 180
 
 # Multiple journeys in parallel inside one container (pre-translated once)
@@ -210,7 +207,7 @@ docker run --rm --init --network none -v "$PWD:/work" \
     find e2e -name "*.json" | sort | xargs -I{} -P 4 bash -c '\''
       flow="$1"; name="$(basename "$flow" .json)"
       journey.py "$flow" --start launch --apk apks/app.apk \
-        --xml "apks/results/journey-$name.xml" --timeout 15 --start-timeout 120 \
+        --xml "apks/results/journey-$name.xml" --timeout 15 \
         -- --max-fps 30 --anim-scale 0 --audio off --permissions grant --timeout 180
     '\'' _ {}
   '
@@ -299,7 +296,7 @@ jobs:
           EOF
           docker build -t apksim-maestro -f Dockerfile.maestro .
           docker run --rm --init --network none -v "$PWD:/work" \
-            apksim-maestro maestro apks/app.apk .maestro/ --format junit --output apks/results/maestro.xml
+            apksim-maestro maestro apks/app.apk .maestro/flows/ --format junit --output apks/results/maestro.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with:
