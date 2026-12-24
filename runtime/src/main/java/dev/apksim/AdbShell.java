@@ -1467,10 +1467,10 @@ final class AdbShell {
           // An intent (-a ACTION, -d URI, -c CATEGORY): what the package manager resolves for it, the stand-in browser
           // included (issue 236). A browser's filter needs BROWSABLE, which `am start` adds for a web link.
           Intent q = parsed.intent;
-          // A package restriction (-p PKG, or a trailing PKG) keeps its meaning: none but the app's own package can
-          // match, and the app's is searched alone.
+          // A package restriction (-p PKG, or a trailing PKG) keeps its meaning: none but the app's own package and the
+          // stand-in browser's can match, and that one is searched alone.
           String only = q.getPackage();
-          if (only != null && !only.equals(pkg)) {
+          if (only != null && !only.equals(pkg) && !only.equals(InstallState.BROWSER)) {
             print("No activity found\n");
             return 1;
           }
