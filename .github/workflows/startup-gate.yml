@@ -43,22 +43,52 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: scripts/ci-changes.sh "$GITHUB_EVENT_NAME" "$GITHUB_REF" "$BASE" "$HEAD_SHA"
 
+  # Forks cannot rely on repository variables. Rerun this job to pick up a one-use reservation
+  # and rerun its dependent Mac job. A rerun of the Mac job alone ignores the old output.
+  route-startup-gate:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      issues: read
+    outputs:
+      runner: ${{ steps.route.outputs.runner }}
+      attempt: ${{ steps.route.outputs.attempt }}
+    steps:
+      - id: route
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.number }}
+        run: |
+          if [[ "$GITHUB_RUN_ATTEMPT" == 1 ]]; then exit 0; fi
+          key="mac-startup-gate-$PR-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          value=$(gh api "repos/$GITHUB_REPOSITORY/labels/$key" --jq .description 2>/dev/null) || value=
+          if [[ "$value" =~ ^"$HEAD_SHA"-(reviewed-[0-9a-f]{32})$ ]]; then
+            echo "runner=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+            echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          else
+            echo "No matching reservation for $key. Using GitHub’s Mac."
+          fi
+
   # Launch times of this commit against the anchor release named in scripts/startup-gate.json, on the same runner,
   # interleaved: the gate judges only the ratio, since runners differ by tens of percent (docs/startup-gate.md). Both
   # sides are packaged releases trained the same way, and both launch the anchor's own test app. Then the same for the
   # idle footprint (instance and standby) against scripts/footprint-gate.json's anchor ("Memory" in that doc).
   startup-gate:
-    needs: gate-changes
+    needs: [gate-changes, route-startup-gate]
     if: ${{ !cancelled() && needs.gate-changes.outputs.startup != 'false' }}
     # Apple Silicon: warm launches (standbys) and the startup cache are Mac-only. GitHub's macos-15 by default; the
     # repository variable STARTUP_GATE_RUNNER (JSON: a label or a list of labels, e.g. ["self-hosted","macOS","ARM64"])
     # sends it to a self-hosted Mac instead, for pushes, manual runs and pull requests from this repository's own
-    # branches; a fork's pull request gets GitHub's runner. That is only routing: a fork can rewrite this file, so
-    # what keeps its code off the Mac is the runner's own job-started hook (scripts/runner-job-started.sh).
+    # branches; a fork gets GitHub's runner unless an operator reserves a retry. A fork can rewrite this file, so
+    # each runner enforces its own policy before checkout (docs/startup-gate.md).
     # Delete the variable when that Mac is off, or the job waits for it (docs/startup-gate.md, "A self-hosted Mac").
     # A one-job reservation takes precedence over the persistent runner setting.
     runs-on: >-
-      ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
+      ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork &&
+          needs.route-startup-gate.outputs.attempt == github.run_attempt && needs.route-startup-gate.outputs.runner ||
+          github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
           vars[format('MAC_STARTUP_GATE_{0}_{1}_{2}', github.event.pull_request.head.sha,
                       github.run_attempt == '1' && 'NEW' || github.run_id, github.run_attempt)] ||
           fromJSON((vars.STARTUP_GATE_RUNNER && (github.event_name != 'pull_request' ||

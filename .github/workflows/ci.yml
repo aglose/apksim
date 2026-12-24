@@ -806,26 +806,58 @@ jobs:
           echo "build-arm64: $BUILD, linux-arm64: $LEGS"
           test "$BUILD" = success && test "$LEGS" = success
 
+  # Forks cannot rely on repository variables. Rerun this job to pick up a one-use reservation
+  # and rerun its dependent Mac job. A rerun of the Mac job alone ignores the old output.
+  route-mac-native:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      issues: read
+    outputs:
+      runner: ${{ steps.route.outputs.runner }}
+      attempt: ${{ steps.route.outputs.attempt }}
+    steps:
+      - id: route
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.number }}
+        run: |
+          if [[ "$GITHUB_RUN_ATTEMPT" == 1 ]]; then exit 0; fi
+          key="mac-native-$PR-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          value=$(gh api "repos/$GITHUB_REPOSITORY/labels/$key" --jq .description 2>/dev/null) || value=
+          if [[ "$value" =~ ^"$HEAD_SHA"-(reviewed-[0-9a-f]{32})$ ]]; then
+            echo "runner=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+            echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          else
+            echo "No matching reservation for $key. Using GitHub’s Mac."
+          fi
+
   # The Mac's ELF loader and bionic shim (native/) on the fixture libraries of the test app: NativeLoaderTest and
   # NativeBitmapTest, which the `suites` leg runs on Linux's shim only, and a native stack overflow's report
   # (scripts/native-loader-check.sh). Separate from startup-gate so it cannot disturb the timings.
   # Built as release.yml's `package` job does: no Android SDK in sight,
   # so setup.sh builds no test app; the APKs are `build`'s. Not a required check.
   mac-native:
-    needs: [changes, build, linux-smoke]
+    needs: [changes, build, linux-smoke, route-mac-native]
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.loader != 'false' && needs.build.result == 'success' && (github.event_name != 'pull_request' || needs.linux-smoke.result == 'success') }}
     # A turn begins before there is a Mac: a job that a reservation (below) sends to a Mac that has gone would keep the
     # others waiting for up to a day, so one with a reservation takes no turn.
     concurrency:
       group: >-
-        advisory-mac-native-${{ vars[format('MAC_NATIVE_{0}_{1}_{2}', github.event.pull_request.head.sha,
-                                            github.run_attempt == '1' && 'NEW' || github.run_id, github.run_attempt)] &&
+        advisory-mac-native-${{ ((needs.route-mac-native.outputs.attempt == github.run_attempt &&
+                                  needs.route-mac-native.outputs.runner) ||
+                                 vars[format('MAC_NATIVE_{0}_{1}_{2}', github.event.pull_request.head.sha,
+                                            github.run_attempt == '1' && 'NEW' || github.run_id, github.run_attempt)]) &&
                                 github.run_id || github.event_name }}
       queue: max
     # An operator can reserve one job on a disposable Mac for a reviewed PR head and attempt.
     # The runner must check the approval independently, before checkout (docs/startup-gate.md).
     runs-on: >-
-      ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
+      ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork &&
+          needs.route-mac-native.outputs.attempt == github.run_attempt && needs.route-mac-native.outputs.runner ||
+          github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
           vars[format('MAC_NATIVE_{0}_{1}_{2}', github.event.pull_request.head.sha,
                       github.run_attempt == '1' && 'NEW' || github.run_id, github.run_attempt)] || 'macos-15' }}
     timeout-minutes: 40

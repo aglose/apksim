@@ -241,15 +241,46 @@ jobs:
             exit 1
           fi
 
+  # Forks cannot rely on repository variables. Rerun this job to pick up a one-use reservation
+  # and rerun its dependent Mac job. A rerun of the Mac job alone ignores the old output.
+  route-package:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      issues: read
+    outputs:
+      runner: ${{ steps.route.outputs.runner }}
+      attempt: ${{ steps.route.outputs.attempt }}
+    steps:
+      - id: route
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.number }}
+        run: |
+          if [[ "$GITHUB_RUN_ATTEMPT" == 1 ]]; then exit 0; fi
+          key="mac-package-$PR-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          value=$(gh api "repos/$GITHUB_REPOSITORY/labels/$key" --jq .description 2>/dev/null) || value=
+          if [[ "$value" =~ ^"$HEAD_SHA"-(reviewed-[0-9a-f]{32})$ ]]; then
+            echo "runner=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+            echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          else
+            echo "No matching reservation for $key. Using GitHub’s Mac."
+          fi
+
   package:
-    needs: apks
+    needs: [apks, route-package]
     if: ${{ !cancelled() && needs.apks.result == 'success' && needs.apks.outputs.package != 'false' }}
     # Apple Silicon. The repository variable PACKAGE_RUNNER (as STARTUP_GATE_RUNNER in startup-gate.yml) sends it to a
     # self-hosted Mac, for pull requests from this repository's own branches only: what main and a tag package is what
     # people download, so that is always made on GitHub's machine, where no other job ran before. Routing again: the
     # Mac's own job-started hook is what refuses the rest (docs/startup-gate.md, "A self-hosted Mac").
+    # A separate, disposable runner can take one reserved retry of a reviewed fork PR.
     runs-on: >-
-      ${{ fromJSON((vars.PACKAGE_RUNNER && github.event_name == 'pull_request' &&
+      ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork &&
+          needs.route-package.outputs.attempt == github.run_attempt && needs.route-package.outputs.runner ||
+          fromJSON((vars.PACKAGE_RUNNER && github.event_name == 'pull_request' &&
           github.event.pull_request.head.repo.full_name == github.repository) && vars.PACKAGE_RUNNER || '"macos-15"') }}
     timeout-minutes: 60
     permissions:
