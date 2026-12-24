@@ -4,6 +4,9 @@ Agent reference notes, moved out of AGENTS.md so they are read only when needed.
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
 ## The test app
+- `testapks/credentials-fixture`: asks Credential Manager for everything an app can, through the framework's class and androidx's, and logs what came back and on which
+  executor. Two APKs, without (`plain`) and with (`play`) `credentials-play-services-auth`, built by its `build.sh` (the test app's Gradle wrapper, R8) and
+  committed. `scripts/credentials-check.py` (storage-and-device.md, `EmptyServices`).
 - `testapks/composeapp`: the test app, and the sample app Greenroom ships (each release's `apksim-testapp-VERSION.apk`).
   Material 3 Expressive (material3 1.5.0's `MaterialExpressiveTheme`, expressive motion, its own colour roles in
   `ui/theme/Color.kt`, generated from seed #6A3DE8 with the 2025 colour spec's expressive variant; edge to edge). Home
@@ -145,9 +148,8 @@ so a failure on a newer runtime is either the platform's change (look it up in t
   committed. `scripts/known-gaps-check.py` (robolectric-overrides.md "Known gaps").
 - `testapks/focus-fixture`: a grid of three rows of three focusable Views that log which one is focused or clicked; only
   `cell12` handles a key itself, the up arrow. Built by its `build.sh`, the APK committed. `scripts/focus-check.py` (control-commands.md, `touchmode`).
-- `testapks/credentials-fixture`: asks Credential Manager for everything an app can, through the framework's class and androidx's, and logs what came back and on which
-  executor. Two APKs, without (`plain`) and with (`play`) `credentials-play-services-auth`, built by its `build.sh` (the test app's Gradle wrapper, R8) and
-  committed. `scripts/credentials-check.py` (storage-and-device.md, `EmptyServices`).
+- `testapks/navbar-fixture`: one colour from edge to edge, target SDK 36; `navbarfixture://show?icons=light` and `?contrast=false`
+  change what it asks of the navigation bar. Built by its `build.sh`, the APK committed. `scripts/navbar-check.py` (control-commands.md, `bars`).
 - `testapks/fd-fixture`: a small native library (`libfdfixture.so`) that opens, reads, writes and closes raw descriptors
   and tells which inode one has open, for `DescriptorOwnershipTest`. Built by its `build.sh` (needs the NDK) into the
   test app's `jniLibs`, committed there.
@@ -226,6 +228,6 @@ com.google.android.support:wearable reads the crown through (below 1 it reports 
 (`DeviceControls.naturalRotation`): Robolectric calls it turned, and the library then moves the buttons a quarter turn.
 See the fixture README for commands.
 `MeasureActivity` shows what Health Services' client is told (health-services.md).
-`ExerciseActivity` runs an exercise with that client.
+`ExerciseActivity` runs an exercise with that client, and `PassiveActivity` follows the day.
 `CounterTile`, `ClockTile`, `BrokenTile` and `DeepTile` are its tiles (wear-tiles.md).
 `EagerTile` is one more, which asks for an update of itself in every request.
