@@ -11,7 +11,8 @@ its capabilities first stays on a blank screen. On a watch device apksim provide
   health-services-client 1.0.0 and 1.1.0 and are the same in both.
 - **Values** are the device's own: the heart rate and steps from `Sensors` (`sensor heart-rate 72`, `sensor steps +60`
   reach a `SensorManager` listener and Health Services alike) and fixes from `LocationSim` (`location run`). What no sensor
-  gives, a command does: `whs distance METRES` and `whs calories KCAL` add to what there was. `whs` alone prints the exercise.
+  gives, a command does: `whs distance METRES` and `whs calories KCAL` add to what there was (an error while no exercise is
+  active). `whs` alone prints the exercise.
   A test run reaches both with `executeShellCommand("apksim whs distance 100")`.
 - **Permissions.** Steps, distance and calories need `ACTIVITY_RECOGNITION`, a location or GPS `ACCESS_FINE_LOCATION`. A heart rate needs `BODY_SENSORS`, or `READ_HEART_RATE` for an app targeting 36 or later. Without it
   the registration fails with a `SecurityException`, which the client makes of any failure that starts with
@@ -37,6 +38,11 @@ the active duration. Anything else is refused, as Health Services rejects what i
   is paused. A resumed exercise measures distance from where the device then is.
 - **Distance** is the ground between fixes when the app asked for GPS. A jump faster than 100 m/s is somebody moving the
   device (`location LAT LNG`) and does not count. Steps alone cover no distance: give it with `whs distance`.
+- **Goals:** a one-time goal is told in `latestAchievedGoals`, a milestone in `latestMilestoneMarkerSummaries`, with the
+  totals and the active time since the one before. A jump over several milestones gives one summary. The summary names the
+  goal as the app made it, first threshold included; what a watch puts there was not checked.
+- **`device phone`:** what is bound hears nothing more, the update each second included, until the device is a watch again.
+  `sensor reset` brings back the launch's `--sensor` values, and nobody walked those steps.
 - **No listener:** the amounts, the goals and an end wait for the next one. The exercise lives in the app's process, so it ends with it.
 - **Starting** while one is in progress ends that one as superseded.
 - `getApiVersion` answers 2, so the client itself refuses what came later (debounced goals, batching modes, type configs).

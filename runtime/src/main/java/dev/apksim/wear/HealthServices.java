@@ -41,9 +41,10 @@ public final class HealthServices {
 
   private HealthServices() {}
 
-  /** The device is a watch, or (the `device` command) no longer one. */
+  /** The device is a watch, or (the `device` command) no longer one: a client that is bound by then hears nothing more. */
   public static synchronized void install(boolean watch) {
     present = watch;
+    if (watch && exercise != null) exercise.tickAgain();
     if (!watch || registered) return;
     registered = true;
     register("hs.measureclient.BIND", "MeasureService", HealthServices::measure);
@@ -52,6 +53,11 @@ public final class HealthServices {
     steps = Sensors.steps();
     Sensors.onBody(HealthServices::bodyChanged);
     LocationSim.onFix(HealthServices::located);
+  }
+
+  /** Whether the device is a watch now. */
+  static boolean present() {
+    return present;
   }
 
   private static void register(String action, String service, Supplier<IBinder> binder) {
@@ -77,7 +83,7 @@ public final class HealthServices {
   }
 
   /** `sensor heart-rate`, `sensor steps` or `sensor reset`. */
-  private static void bodyChanged() {
+  private static void bodyChanged(boolean reset) {
     MeasureService m;
     ExerciseService e;
     float bpm = Sensors.heartRate(), before, walked;
@@ -86,7 +92,7 @@ public final class HealthServices {
       e = exercise;
       before = heartRate;
       heartRate = bpm;
-      walked = Sensors.steps() - steps;
+      walked = reset ? 0 : Sensors.steps() - steps;
       steps = Sensors.steps();
       if (!present) return;
     }
@@ -107,17 +113,18 @@ public final class HealthServices {
     if (e != null) e.located(l);
   }
 
-  private static void add(HealthData.Type type, double amount) {
+  /** False when no exercise is active, so nothing counts it. */
+  private static boolean add(HealthData.Type type, double amount) {
     ExerciseService e;
     synchronized (HealthServices.class) {
-      e = exercise;
+      e = present ? exercise : null;
     }
-    if (e != null) e.add(type, amount);
+    return e != null && e.add(type, amount);
   }
 
   /**
    * whs: the exercise in progress. whs distance METRES | whs calories KCAL: covered or burned now, on top of what there
-   * was (steps are `sensor steps +N`, and a moving `location` covers distance by itself).
+   * was, or an error while no exercise is active (steps are `sensor steps +N`, and a moving `location` covers distance by itself).
    */
   public static String command(String[] a) {
     if (a.length == 1) {
@@ -139,8 +146,7 @@ public final class HealthServices {
       // answered below
     }
     if (!(amount >= 0 && amount <= 1e9)) return "error: usage: whs [distance METRES | calories KCAL]";
-    add(type, amount);
-    return "ok";
+    return add(type, amount) ? "ok" : "error: no exercise is active";
   }
 
   /**

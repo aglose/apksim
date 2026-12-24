@@ -5,16 +5,20 @@ import androidx.health.services.client.ExerciseUpdateCallback
 import androidx.health.services.client.HealthServices
 import androidx.health.services.client.MeasureCallback
 import androidx.health.services.client.data.Availability
+import androidx.health.services.client.data.ComparisonType
 import androidx.health.services.client.data.DataPointContainer
 import androidx.health.services.client.data.DataType
+import androidx.health.services.client.data.DataTypeCondition
 import androidx.health.services.client.data.DeltaDataType
 import androidx.health.services.client.data.ExerciseConfig
+import androidx.health.services.client.data.ExerciseGoal
 import androidx.health.services.client.data.ExerciseLapSummary
 import androidx.health.services.client.data.ExerciseState
 import androidx.health.services.client.data.ExerciseType
 import androidx.health.services.client.data.ExerciseUpdate
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.google.common.util.concurrent.ListenableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertTrue
@@ -73,6 +77,37 @@ class HealthServicesTest {
     waitFor("the start") { started.isDone }
     apksim("sensor steps +30")
     hears("done", "ended")
+  }
+
+  /** A milestone passed while nobody listens waits for the next listener, over a pause too. */
+  @Test
+  fun milestoneWithoutAListener() {
+    val exercise = client.exerciseClient
+    val callback = listener { update ->
+      for (s in update.latestMilestoneMarkerSummaries) heard += "${s.achievedGoal.dataTypeCondition.threshold} in ${s.summaryMetrics.getData(DataType.DISTANCE_TOTAL)?.total}"
+    }
+    exercise.setUpdateCallback(callback)
+    done(exercise.startExerciseAsync(ExerciseConfig(ExerciseType.WALKING, setOf(DataType.DISTANCE_TOTAL),
+      isAutoPauseAndResumeEnabled = false, isGpsEnabled = false, exerciseGoals = listOf(ExerciseGoal.createMilestone(
+        DataTypeCondition(DataType.DISTANCE_TOTAL, 1000.0, ComparisonType.GREATER_THAN_OR_EQUAL), 1000.0)))))
+    done(exercise.clearUpdateCallbackAsync(callback))
+    apksim("whs distance 1100")
+    done(exercise.pauseExerciseAsync())
+    exercise.setUpdateCallback(callback)
+    hears("1000.0 in 1100.0")
+  }
+
+  private fun listener(told: (ExerciseUpdate) -> Unit) = object : ExerciseUpdateCallback {
+    override fun onRegistered() {}
+    override fun onRegistrationFailed(throwable: Throwable) {}
+    override fun onAvailabilityChanged(dataType: DataType<*, *>, availability: Availability) {}
+    override fun onLapSummaryReceived(lapSummary: ExerciseLapSummary) {}
+    override fun onExerciseUpdateReceived(update: ExerciseUpdate) = told(update)
+  }
+
+  private fun done(call: ListenableFuture<Void>) {
+    waitFor("answer") { call.isDone }
+    call.get()
   }
 
   /** Never ended, as the measuring below never stops. */

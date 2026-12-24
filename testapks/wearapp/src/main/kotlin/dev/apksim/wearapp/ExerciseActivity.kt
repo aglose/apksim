@@ -48,6 +48,10 @@ class ExerciseActivity : Activity() {
       m.getData(DataType.HEART_RATE_BPM_STATS)?.let { show("bpm", "%.0f to %.0f".format(it.min, it.max)) }
       m.getData(DataType.LOCATION).lastOrNull()?.let { show("at", "%.4f %.4f".format(it.value.latitude, it.value.longitude)) }
       for (g in update.latestAchievedGoals) reached += "${g.dataTypeCondition.dataType.name} ${g.dataTypeCondition.threshold}"
+      for (s in update.latestMilestoneMarkerSummaries) {
+        reached += "milestone ${s.achievedGoal.dataTypeCondition.threshold} after ${s.summaryMetrics.getData(DataType.DISTANCE_TOTAL)?.total} m " +
+          "and ${s.summaryMetrics.getData(DataType.STEPS_TOTAL)?.total} steps"
+      }
       if (reached.isNotEmpty()) show("reached", reached.joinToString())
     }
   }

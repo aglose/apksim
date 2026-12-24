@@ -125,6 +125,8 @@ final class ExerciseService extends HealthServices.Service {
     private int kind;
     private double period;
     private long reached;
+    private Span span = new Span();  // since the exercise began, the goal was added or the last milestone
+    private long activeBefore;  // the active time when the span began
 
     Goal(byte[] message) {
       this.message = message == null ? new byte[0] : message;
@@ -138,6 +140,12 @@ final class ExerciseService extends HealthServices.Service {
           }
         }
       }
+    }
+
+    /** Its next milestone is measured from here on. */
+    void begin(long active) {
+      span = new Span();
+      activeBefore = active;
     }
 
     boolean supported() {
@@ -159,7 +167,7 @@ final class ExerciseService extends HealthServices.Service {
     }
   }
 
-  /** What was measured over a span: the whole exercise, or a lap. */
+  /** What was measured over a span: the whole exercise, a lap, or up to a milestone. */
   private static final class Span {
     final long start = SimClock.currentTimeMillis();
     private final Map<String, Double> totals = new LinkedHashMap<>();
@@ -202,6 +210,7 @@ final class ExerciseService extends HealthServices.Service {
   private long activeBefore, activeSince;  // ms active until the last pause, and the uptime of the last start or resume
   private long lapActive;  // the active time when the lap began
   private final Map<String, Double> pending = new LinkedHashMap<>();  // the amounts no update has told yet
+  private final List<Consumer<Proto.Writer>> achieved = new ArrayList<>();  // the goals no update has told yet
   private long told;  // when the last update with those went out, since boot
   private Location fix;
   private Location from;  // where the distance was last measured from: the device's place at a start or resume, then each fix
@@ -218,7 +227,7 @@ final class ExerciseService extends HealthServices.Service {
     @Override
     public void run() {
       synchronized (ExerciseService.this) {
-        if (state != ACTIVE) return;
+        if (state != ACTIVE || !HealthServices.present()) return;
         handler.postDelayed(this, 1000);
         beat();
         tell(update());
@@ -411,6 +420,8 @@ final class ExerciseService extends HealthServices.Service {
     laps = 0;
     activeBefore = lapActive = 0;
     pending.clear();
+    achieved.clear();
+    c.goals.forEach(g -> g.begin(0));
     told = SystemClock.elapsedRealtime();
     newFix = fix != null;
     endUntold = false;
@@ -425,7 +436,14 @@ final class ExerciseService extends HealthServices.Service {
     handler.postDelayed(tick, 1000);
   }
 
+  /** The device is a watch again: an active exercise goes on being told. */
+  synchronized void tickAgain() {
+    handler.removeCallbacks(tick);
+    if (state == ACTIVE) handler.postDelayed(tick, 1000);
+  }
+
   private void stop(int now) {
+    if (state == ACTIVE) achieve();  // by the time that passed since the last update
     activeBefore = active();
     state = now;
     handler.removeCallbacks(tick);
@@ -465,6 +483,7 @@ final class ExerciseService extends HealthServices.Service {
       return told();
     }
     if (!goal.supported()) return refuse("A goal for " + goal.condition.type() + " is not supported on this device");
+    goal.begin(active());
     config.goals.add(goal);
     return told();
   }
@@ -479,8 +498,30 @@ final class ExerciseService extends HealthServices.Service {
     lapActive = active;
     return told(new Proto.Writer().message(2, r -> r.message(1, s -> {
       s.varint(1, laps).varint(2, done.start).varint(3, Math.max(done.start, now)).varint(4, inLap);
-      done.aggregates(config.aggregates).forEach((type, point) -> s.message(5, m -> m.message(1, type::write).message(2, point)));
+      metrics(s, done);
     })).toBytes());
+  }
+
+  /** The totals and statistics in a lap's or a milestone's summary. */
+  private void metrics(Proto.Writer summary, Span span) {
+    span.aggregates(config.aggregates).forEach((type, point) -> summary.message(5, m -> m.message(1, type::write).message(2, point)));
+  }
+
+  /** Notes the goals reached by now for the next update a listener hears: a one-time goal, or a milestone's summary. */
+  private void achieve() {
+    for (Goal g : config.goals) {
+      if (!g.reachedNow(value(g.condition.type()))) continue;
+      if (g.kind != Goal.MILESTONE) {
+        achieved.add(u -> u.message(5, a -> a.bytes(1, g.message)));
+        continue;
+      }
+      long active = active();
+      Proto.Writer s = new Proto.Writer().varint(1, g.span.start).varint(2, Math.max(g.span.start, SimClock.currentTimeMillis()))
+          .varint(3, active - g.activeBefore).message(4, a -> a.bytes(1, g.message));
+      metrics(s, g.span);
+      achieved.add(u -> u.bytes(6, s.toBytes()));
+      g.begin(active);
+    }
   }
 
   /** Milliseconds active so far. */
@@ -494,6 +535,7 @@ final class ExerciseService extends HealthServices.Service {
     if (Float.isNaN(bpm)) return;
     exercise.heartRate(bpm);
     lap.heartRate(bpm);
+    for (Goal g : config.goals) g.span.heartRate(bpm);
   }
 
   private double value(String type) {
@@ -514,19 +556,21 @@ final class ExerciseService extends HealthServices.Service {
     outbox.send();
   }
 
-  /** Steps, metres or calories: they count while the exercise is active. */
-  void add(HealthData.Type type, double amount) {
+  /** Steps, metres or calories: they count while the exercise is active, else this is false. */
+  boolean add(HealthData.Type type, double amount) {
     synchronized (this) {
-      if (state != ACTIVE) return;
+      if (state != ACTIVE) return false;
       count(type, amount);
       tell(update());
     }
     outbox.send();
+    return true;
   }
 
   private void count(HealthData.Type type, double amount) {
     exercise.add(type, amount);
     lap.add(type, amount);
+    for (Goal g : config.goals) g.span.add(type, amount);
     pending.merge(type.name(), amount, Double::sum);
   }
 
@@ -580,9 +624,8 @@ final class ExerciseService extends HealthServices.Service {
       Double amount = pending.get(t.name());
       if (amount != null) point(u, t, HealthData.interval(t, amount, since, Math.max(since, now)));
     }
-    if (state == ACTIVE && listener != null) {
-      for (Goal g : config.goals) if (g.reachedNow(value(g.condition.type()))) u.message(5, a -> a.bytes(1, g.message));
-    }
+    if (state == ACTIVE) achieve();
+    if (listener != null) achieved.forEach(goal -> goal.accept(u));
     if (config.message != null) u.bytes(7, config.message);
     if (state != PREPARING) exercise.aggregates(config.aggregates).values().forEach(a -> u.message(8, a));
     u.varint(9, now);
@@ -590,6 +633,7 @@ final class ExerciseService extends HealthServices.Service {
     if (endReason != 0) u.varint(11, endReason);
     if (listener != null) {  // else the next listener is told
       pending.clear();
+      achieved.clear();
       newFix = false;
       told = now;
     }
