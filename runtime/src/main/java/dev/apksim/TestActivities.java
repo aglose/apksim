@@ -1200,6 +1200,25 @@ public final class TestActivities {
       return testRun() ? recorded : BackgroundWork.stopService(service);
     }
 
+    // Android 14's forms, with the flags in a BindServiceFlags. Robolectric has only those with an int, so these ran
+    // the framework's code, which asks the activity manager: false, and the service was never made.
+    @Implementation(minSdk = 34)  // UPSIDE_DOWN_CAKE
+    protected boolean bindService(Intent intent, android.content.ServiceConnection connection, Context.BindServiceFlags flags) {
+      return bindService(intent, connection, (int) flags.getValue());
+    }
+
+    @Implementation(minSdk = 34)
+    protected boolean bindService(Intent intent, Context.BindServiceFlags flags, java.util.concurrent.Executor executor,
+        android.content.ServiceConnection connection) {
+      return bindService(intent, (int) flags.getValue(), executor, connection);
+    }
+
+    @Implementation(minSdk = 34)
+    protected boolean bindServiceAsUser(Intent intent, android.content.ServiceConnection connection, Context.BindServiceFlags flags,
+        android.os.UserHandle user) {
+      return bindServiceAsUser(intent, connection, (int) flags.getValue(), user);
+    }
+
     @org.robolectric.annotation.RealObject private Context self;
 
     /** The package's loader, as on a device: for the app's own, a PathClassLoader (AppLoader). */

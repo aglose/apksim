@@ -124,4 +124,22 @@ class BindServiceTest {
     assertTrue(bound)
     instrumentation.runOnMainSync { context.unbindService(connection) }
   }
+
+  /** Android 14's forms of bindService, with BindServiceFlags: on the main thread, and on an executor's. */
+  @Test
+  fun aServiceIsBoundWithBindServiceFlags() {
+    val flags = Context.BindServiceFlags.of(Context.BIND_AUTO_CREATE.toLong())
+    val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    val binds = listOf<(Intent, ServiceConnection) -> Boolean>(
+      { intent, connection -> context.bindService(intent, connection, flags) },
+      { intent, connection -> context.bindService(intent, flags, executor, connection) },
+      { intent, connection -> context.bindServiceAsUser(intent, connection, flags, android.os.Process.myUserHandle()) })
+    for (bind in binds) {
+      val connection = Recording()
+      instrumentation.runOnMainSync { assertTrue(bind(Intent(context, BinderService::class.java), connection)) }
+      waitFor { connection.calls == 1 }
+      instrumentation.runOnMainSync { context.unbindService(connection) }
+    }
+    executor.shutdown()
+  }
 }
