@@ -184,7 +184,7 @@ modes_uiautomator() {
     --xml tests/junit-start.xml -e startActivities true \
     -e class dev.apksim.composeapp.StartActivityTest,dev.apksim.composeapp.StackWindowsTest,dev.apksim.composeapp.LeftOpenActivityTest,dev.apksim.composeapp.ActivityMonitorWaitTest \
     -- --start-activities
-  python3 scripts/ci-no-skips.py tests/junit-start.xml 24
+  python3 scripts/ci-no-skips.py tests/junit-start.xml 25
   up=dev.apksim.composeapp.upgrade
   python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
     --xml tests/junit-upgrade-start.xml -e startActivities true \
