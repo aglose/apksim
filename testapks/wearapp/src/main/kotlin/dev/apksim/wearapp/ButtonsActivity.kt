@@ -1,6 +1,8 @@
 package dev.apksim.wearapp
 
+import android.content.ComponentName
 import android.os.Bundle
+import android.support.wearable.complications.ProviderUpdateRequester
 import android.support.wearable.input.RotaryEncoder
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -19,7 +21,7 @@ import androidx.wear.input.WearableButtons
 
 /**
  * The watch's hardware buttons as the Wear Input library describes them, the last one pressed, and the crown's last turn
- * as com.google.android.support:wearable's RotaryEncoder reads it.
+ * as com.google.android.support:wearable's RotaryEncoder reads it. Each one asks for an update of OldComplication.
  */
 class ButtonsActivity : ComponentActivity() {
   private var pressed by mutableStateOf("none")
@@ -27,6 +29,8 @@ class ButtonsActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    val update = ProviderUpdateRequester(this, ComponentName(this, OldComplication::class.java))
+    OldComplication.active?.let { update.requestUpdate(it) } ?: update.requestUpdateAll()
     val lines = listOf("rotation ${display.rotation * 90}", "count ${WearableButtons.getButtonCount(this)}") +
       listOf(KeyEvent.KEYCODE_STEM_PRIMARY, KeyEvent.KEYCODE_STEM_1, KeyEvent.KEYCODE_STEM_2).map(::describe) +
       "older label ${android.support.wearable.input.WearableButtons.getButtonLabel(this, KeyEvent.KEYCODE_STEM_1)}"

@@ -28,17 +28,29 @@ for this moment. `not-valid-now` is data outside its valid time range, which a f
 source that answers nothing in 20 s, the time the library documents, is an error, in the answer and on stderr; it keeps its data for `tap`, and an answer
 that comes later is taken.
 
+## When the app asks for an update
+`ComplicationDataSourceUpdateRequester` has two ways, and `WearComplications.answerUpdateRequests` answers both from the first `show` on.
+- **A broadcast** to the watch's own app (the older library, and androidx up to Android 15; androidx 1.2 on any): `RemoteBroadcasts.sent` hands
+  every broadcast the app sends to `systemApp`. The source is asked again when it is the one shown, and one of the ids is its own. As
+  for a tile, a request that is out is answered first and updates come a second apart, as an app may ask for one while it answers.
+- **The Wear SDK** (androidx 1.3 from Android 16): `Sdk.getWearManager(context, ComplicationsManager.class)`. The library asks which of the app's
+  complications are active, asks its own source, and hands over the data, so `answers` grows and `requests` does not. The data comes as the Wear
+  SDK's `ComplicationData`; `toWire` writes it with the names a complication's parcel has, and its texts become the app's own
+  `ComplicationText`, so all that follows is the same. Without these classes the request crashed the app (`NoClassDefFoundError`), so they are
+  there on every watch, and say that nothing is active until a `show`.
+
 ## Checked
 - `scripts/wear-complication-check.sh` on the fixture's `CountComplication`, `ClockComplication` and `BrokenComplication` (`testapks/wearapp/watchface`). And on `OldComplication` of `testapks/wearapp`, for the older library. In
   `ci-smoke.sh`'s part `wear`.
 - By hand, unmodified: Home Assistant's release APK for Wear OS (2026.12.3, R8), signed out: both sources answer, and a tap on the second opens
   its settings.
 - By hand: a debug build of Google's `Complications` sample, all nine sources, which cover the eight types and no data.
+  Its tap asks for an update, by broadcast.
 
 ## Not done
 - A watch face with slots, so nothing draws a complication, and there is one slot at a time.
-- An app's own request for an update (`ComplicationDataSourceUpdateRequester`): nobody answers it, `complication refresh` does it by hand.
 - Values and texts bound to a sensor or to the time by an expression (`DynamicFloat`, `DynamicString`): `value=dynamic`, and a text's fallback.
+- The rest of the Wear SDK's `ComplicationsManager`: only what androidx 1.3.0 calls is there, and `getTargetWatchFaceSafety` is always 0.
 - Preview data, a source's configuration activity before it is first used, the requests every second some system apps are allowed
   (`onStartImmediateComplicationRequests`), and which watch faces a source calls safe.
 - How long a real watch waits for an answer was not measured.

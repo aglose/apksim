@@ -83,7 +83,7 @@ same names, with each phone's punch-hole camera reported to the app as its displ
     The face shows the time only: there are no notifications on it yet.
 - **Complications:** `complication list` names the app's data sources and the types each has. `complication show COMPONENT [TYPE]`
     asks one for its data as a watch face does, and `complication` prints it: `text="7:30" title="Alarm" tap`. `complication tap`
-    does what a tap on it does, `complication refresh` asks again. There is no watch face to draw it on yet. Start with `--no-activity` to test it alone.
+    does what a tap on it does, `complication refresh` asks again, and so does the app's own request for an update. There is no watch face to draw it on yet. Start with `--no-activity` to test it alone.
 - **Shape:** On round watches, `shot watch.png` and first-frame `--shot watch.png` save a PNG with transparent
     corners, using the same circle as `serve`. Use `shot --raw watch.png` to keep the full rectangular frame
     for existing screenshot baselines (`snapshot.py --raw`, or `"raw": true` in its spec, does so for
