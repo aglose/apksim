@@ -729,6 +729,10 @@ def launch(out, port, start, tries=4):
         page = until(lambda: (lines() or [""])[0], lambda t: "finished" in t and "error" in t)
         why = "-2 net::ERR_INTERNET_DISCONNECTED" if options == ["--no-network"] else "-6 net::ERR_CONNECTION_REFUSED"
         check(f"{start}: a web address nobody serves is an error", page == f"page: started error {why} finished", page)
+        odd = '<button id="a&#9;b&#10;c&#30;d">odd id</button>'  # an id is the page's to choose, and `nodes tree` separates by these
+        say(f"open apksim://webview?url={urllib.parse.quote('data:text/html,' + urllib.parse.quote(odd), safe='')}")
+        found = until(lambda: [r.split("\t")[2:] for r in say("nodes tree").split("\x1e") if "\todd id" in r], bool)
+        check(f"{start}: an HTML id with a tab and line breaks stays one field", len(found) == 1 and found[0][0] == "a b c d", found)
         say("quit")
         proc.wait(timeout=30)
         text = log.read_text(errors="replace")

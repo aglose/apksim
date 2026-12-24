@@ -292,8 +292,8 @@ final class Nodes {
       if (!i.isEnabled()) f.append('d');
       if (i.isVisibleToUser()) f.append('v');
       if (cut != null && !n.text().isEmpty() && cut.cutOff(n)) f.append('t');
-      b.append(depth).append('\t').append(i.getClassName()).append('\t')
-          .append(i.getViewIdResourceName() == null ? "" : i.getViewIdResourceName()).append('\t').append(f).append('\t')
+      b.append(depth).append('\t').append(flat(String.valueOf(i.getClassName()))).append('\t')
+          .append(i.getViewIdResourceName() == null ? "" : flat(i.getViewIdResourceName())).append('\t').append(f).append('\t')
           .append(r.left).append(',').append(r.top).append(',').append(r.right).append(',').append(r.bottom).append('\t')
           .append(flat(i.isPassword() ? "" : n.text())).append('\t').append(flat(n.description())).append('\t')
           .append(flat(n.hint()));
