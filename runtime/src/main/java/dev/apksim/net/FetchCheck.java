@@ -1,5 +1,6 @@
 package dev.apksim.net;
 
+import java.util.Locale;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -71,7 +72,7 @@ public final class FetchCheck {
               boolean gzipOk = false;
               String auth = "", cookie = "";
               for (String h : head.split("\r\n")) {
-                String l = h.toLowerCase();
+                String l = h.toLowerCase(Locale.ROOT);
                 if (l.startsWith("content-length:")) len = Integer.parseInt(h.substring(15).trim());
                 if (l.startsWith("accept-encoding:") && l.contains("gzip")) gzipOk = true;
                 if (l.startsWith("authorization:")) auth = h.substring(14).trim();
