@@ -72,6 +72,7 @@ same names, with each phone's punch-hole camera reported to the app as its displ
     alone takes for not worn, and `whs gps no-gnss` one without a satellite fix (`auto` ends either).
     `PassiveMonitoringClient` tells a callback or a listener service the same values, floors (`whs floors N`), the day's
     totals and daily goals, and whether the wearer exercises, sleeps (`whs asleep`) or fell (`whs fall`).
+- **Steps and goal:** `watch` says whether the watch is worn, the heart rate, the steps and the step goal, and `watch step-goal 8000` sets the goal (10000 at launch).
 - **Weather:** a client of Wear OS's weather provider gets a fixed fair day. `watch weather rain temp 8` changes it, `watch weather hour 3 snow` and
     `watch weather day 1 cloudy high 12 low 5` set the forecast, and `watch weather off` answers that there is none. Nothing is fetched.
 - **Tiles** (from a source checkout, after `scripts/build-tile-host.sh`): `tile list` names the app's tiles and `tile show COMPONENT` draws one as a watch does. Taps, screenshots and `nodes` work on it, and an activity it opens goes above it. `tile` says whether it is shown or why not, `tile refresh` asks for it again, `tile remove` takes it away as the user can. Start with `--no-activity` to run the tile alone.

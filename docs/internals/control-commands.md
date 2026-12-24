@@ -401,6 +401,10 @@ streamed frames and default `shot` / first-frame `--shot` captures (unless `shot
 component as `--activity` does and answers at once; `tile` then says `loading`, `shown requests=N renders=N` or `error: WHY`.
 `launcher [status|face|apps]` (`WearHome`, on a watch started with `--launcher`): the watch face or the list of apps, in front of the
 stopped app; `launcher` answers `app`, `face` or `apps`. See wear-home.md.
+`watch [step-goal N]` (`dev.apksim.wear.WatchState`): on a watch, whether it is worn, the heart rate, the steps of the
+step goal, and ambient or interactive. `sensor` and `ambient` set those; the step goal, which nothing else has, is set here
+(10000 at launch and in each test). `WatchState` is for what the system draws from them, a watch face or a complication; the
+face of `--launcher` shows the time and date only, so nothing uses it or its `onChange`, which tells of a change, so far.
 `watch weather [[hour 1-23|day 0-6] [CONDITION] [night CONDITION] [temp C] [high C] [low C] [precip PCT] [uv N] | unit c|f | on | off | reset]`
 (`dev.apksim.wear.Weather`): the weather a watch gives its watch faces, now or in so many hours or days; see wear-weather.md.
 `night`, `high` and `low` are a day's (`day 0` is today). Degrees are Celsius whatever `unit` the watch shows. Conditions are

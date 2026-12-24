@@ -71,6 +71,11 @@ public final class Weather {
 
   private Weather() {}
 
+  /** Whether the device is a watch. */
+  static boolean present() {
+    return present;
+  }
+
   static State state() {
     return state;
   }
@@ -109,8 +114,6 @@ public final class Weather {
 
   /** `watch weather ...`: sets the weather, or with nothing more answers what it is. */
   public static String command(String[] a) {
-    if (a.length < 2 || !a[1].equals("weather")) return Answers.failed("error: " + USAGE);
-    if (!present) return Answers.failed("error: only a watch has this weather (--device watch)");
     if (a.length == 2) return describe(state);
     State before = state, after;
     try {
@@ -123,7 +126,10 @@ public final class Weather {
     synchronized (Weather.class) {
       s = service;
     }
-    if (s != null && !after.equals(before)) s.changed();
+    if (!after.equals(before)) {
+      if (s != null) s.changed();
+      WatchState.changed();
+    }
     return describe(after);
   }
 

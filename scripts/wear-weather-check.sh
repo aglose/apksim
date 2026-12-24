@@ -99,7 +99,14 @@ drive 'watch weather reset'
 shows 'now 1 Clear 21C precip 10 uv 3' 'updates 6'
 drive 'watch weather day 0 high 10' 'watch weather day 2 low 30'  # the other follows
 shows 'day 0 Clear, Clear at night, 10 to 10C' 'day 2 Clear, Clear at night, 30 to 30C' 'updates 8'
+says 'checked watch' 'ok watch worn, heart-rate none, steps 0 of 10000, interactive'
+drive 'sensor heart-rate 72' 'sensor steps 1200' 'watch step-goal 8000' 'ambient on'
+says watch 'watch worn, heart-rate 72, steps 1200 of 8000, ambient'
+drive 'ambient off' 'sensor worn no'
+says watch 'watch not worn, heart-rate none, steps 1200 of 8000, interactive'
+refused 'watch step-goal 0'
 drive 'device phone'
+refused watch
 refused 'watch weather'
 stop
 echo "wear-weather-check: passed"

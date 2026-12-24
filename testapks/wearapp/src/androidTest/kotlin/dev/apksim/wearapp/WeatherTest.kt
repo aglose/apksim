@@ -30,6 +30,8 @@ class WeatherTest {
     waitFor { done -> client.register { done(Unit) } }
     apksim("watch weather rain temp 8 precip 90")
     assertEquals(1, updates())
+    assertTrue(apksim("watch"), apksim("watch").contains("steps 0 of 10000"))
+    apksim("watch step-goal 500")
     assertEquals("6 Rain 8C precip 90 uv 3", now())
   }
 
@@ -52,9 +54,10 @@ class WeatherTest {
     return answer!!
   }
 
-  private fun apksim(command: String) {
+  private fun apksim(command: String): String {
     val out = instrumentation.uiAutomation.executeShellCommand("apksim $command")
     val answer = ParcelFileDescriptor.AutoCloseInputStream(out).use { it.readBytes().decodeToString() }
     assertTrue(answer, !answer.startsWith("error"))
+    return answer
   }
 }
