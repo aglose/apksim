@@ -3630,6 +3630,12 @@ final class MethodTranslator implements Opcodes {
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/AppProperties", "getProperty", m.descriptor(), false);
       return;
     }
+    if (opcode == INVOKESTATIC && "java/lang/System".equals(ownerName) && "getProperty".equals(m.name())
+        && !owner.startsWith("net/bytebuddy/") && !owner.startsWith("org/mockito/") && !owner.startsWith("org/objenesis/")) {
+      // java.runtime.name alone for all other code: libGDX tells Android by it, also under the names R8 gives it.
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/AppProperties", "getHostProperty", m.descriptor(), false);
+      return;
+    }
     if (opcode == INVOKEVIRTUAL && "java/lang/Class".equals(ownerName)
         && ("getDeclaredField".equals(m.name()) || "getDeclaredFields".equals(m.name()))) {
       // java.lang.reflect.Field's own accessFlags, which code written for ART clears FINAL in (ArtFields).

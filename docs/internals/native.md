@@ -605,7 +605,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   library from `System.getProperty`, so the translator sends app code's calls of it from `com.sun.jna.*` classes to
   `AppProperties` (`os.name` Linux, `os.arch` aarch64 or x86_64 for the APK's ABI, `java.vm.name` Dalvik, and others
   as a device reports them), and `Platform.isAndroid()` loads the APK's `libjnidispatch.so`; other app code
-  (Objenesis, Mockito) keeps the host's values. `ElfLoader`'s demangling finds an overload's `__` separator from the
+  (Objenesis, Mockito) keeps the host's values, but for `java.runtime.name`: that is `Android Runtime` for all app code
+  other than Byte Buddy, Mockito and Objenesis (`getHostProperty`). libGDX tells Android by it, and looked for the
+  desktop's `libgdxarm64.dylib` instead of the APK's `libgdx.so`; R8 renames its classes, so its package cannot be
+  listed. `os.name` stays the Mac's for them. `ElfLoader`'s demangling finds an overload's `__` separator from the
   right and skips `__0`/`__1`/`__2` (a method name starting with an escaped character:
   `Java_com_sun_jna_Native__1getPointer` is `Native._getPointer`). On the Mac, `bionic.c`'s `mmap` answers a refused
   RWX anonymous mapping with EACCES (macOS gives EINVAL/ENOMEM; libffi falls back to dual-mapped closures only on
