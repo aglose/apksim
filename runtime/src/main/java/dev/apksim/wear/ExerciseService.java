@@ -666,15 +666,17 @@ final class ExerciseService extends HealthServices.Service {
     return type == HealthData.HEART_RATE ? HealthServices.heartRate() : readings.getOrDefault(type.name(), Double.NaN);
   }
 
-  /** Counts the readings now towards the statistics: at each change and each second, so an average is over time. */
+  /** At the start and each second sample every reading. Between ticks sample only what changed:
+   * a stream of GPS fixes must not give extra weight to the heart rate at the time. */
   private void beat() {
-    for (HealthData.Type t : READINGS) {
-      double v = reading(t);
-      if (Double.isNaN(v)) continue;
-      exercise.reading(t, v);
-      lap.reading(t, v);
-      for (Goal g : config.goals) g.span.reading(t, v);
-    }
+    for (HealthData.Type t : READINGS) sample(t, reading(t));
+  }
+
+  private void sample(HealthData.Type type, double value) {
+    if (Double.isNaN(value)) return;
+    exercise.reading(type, value);
+    lap.reading(type, value);
+    for (Goal g : config.goals) g.span.reading(type, value);
   }
 
   private double value(String type) {
@@ -688,7 +690,7 @@ final class ExerciseService extends HealthServices.Service {
   void heartRateChanged(boolean availabilityMoved) {
     synchronized (this) {
       if (state != PREPARING && !started() || !config.wants(HealthData.HEART_RATE)) return;
-      if (state == ACTIVE) beat();
+      if (state == ACTIVE) sample(HealthData.HEART_RATE, HealthServices.heartRate());
       if (availabilityMoved) tell(availability(HealthData.HEART_RATE));
       tell(update());
     }
@@ -702,7 +704,6 @@ final class ExerciseService extends HealthServices.Service {
       if (type == HealthData.ELEVATION) elevationOfFix = false;
       set(type, value);
       if (state != PREPARING && !started()) return;
-      if (state == ACTIVE) beat();
       tell(update());
     }
     outbox.send();
@@ -710,7 +711,10 @@ final class ExerciseService extends HealthServices.Service {
 
   private void set(HealthData.Type type, double value) {
     if (Double.isNaN(value)) readings.remove(type.name());
-    else readings.put(type.name(), value);
+    else {
+      Double previous = readings.put(type.name(), value);
+      if (state == ACTIVE && (previous == null || previous != value)) sample(type, value);
+    }
     if (type == HealthData.SPEED) set(HealthData.PACE, value > 0 ? 1_000_000 / value : Double.NaN);  // standing has no pace
     if (type != HealthData.ELEVATION || state != ACTIVE) return;
     double climbed = value - climbedFrom;
@@ -766,7 +770,6 @@ final class ExerciseService extends HealthServices.Service {
         elevationOfFix = false;
         set(HealthData.ELEVATION, Double.NaN);
       }
-      if (state == ACTIVE) beat();
       if (state != PREPARING && !started() || !config.gps) return;
       if (moved) tell(availability(HealthData.LOCATION));
       if (l != null) {

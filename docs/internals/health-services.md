@@ -53,6 +53,7 @@ duration. Every exercise type has them all; a watch gives fewer to some (no GPS 
 - **Without a place** (`whs gps no-gnss`) there are no locations and no distance; the ground covered meanwhile is not counted later.
 - **No listener:** the amounts, the goals and an end wait for the next one. The exercise lives in the app's process, so it ends with it.
 - **Starting** while one is in progress ends that one as superseded.
+- **Averages** count each reading at the start, once a second and when that reading changes. GPS updates do not add heart rate samples.
 - **Speed and pace** are the last fix's speed (`location run`), or `whs speed M/S`; standing has no pace. The absolute elevation
   is a fix's altitude (a GPX track's `<ele>`; the built-in routes have none), or `whs elevation METRES`, and what it rises and falls while the exercise is active is gained and
   lost. `whs cadence N` and `whs vo2max N` are the other two; `off` takes a reading away.

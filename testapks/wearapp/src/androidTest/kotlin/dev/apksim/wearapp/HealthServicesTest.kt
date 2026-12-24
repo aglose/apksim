@@ -174,6 +174,26 @@ class HealthServicesTest {
     tracked("3 UNKNOWN")
   }
 
+  /** No simulated second passes here. GPS and speed updates must not count as extra heart beats. */
+  @Test
+  fun fixesDoNotWeightHeartRate() {
+    apksim("sensor heart-rate 60")
+    val exercise = client.exerciseClient
+    exercise.setUpdateCallback(listener { update ->
+      if (update.exerciseStateInfo.state == ExerciseState.USER_PAUSED) {
+        heard += "average " + update.latestMetrics.getData(DataType.HEART_RATE_BPM_STATS)?.average
+      }
+    })
+    done(exercise.startExerciseAsync(ExerciseConfig(ExerciseType.WALKING,
+      setOf(DataType.HEART_RATE_BPM, DataType.HEART_RATE_BPM_STATS), isAutoPauseAndResumeEnabled = false, isGpsEnabled = false)))
+    apksim("sensor heart-rate 120")
+    apksim("whs gps no-gnss")
+    apksim("whs gps tethered")
+    apksim("whs speed 2")
+    done(exercise.pauseExerciseAsync())
+    hears("average 90.0")
+  }
+
   /** An exercise is what the wearer is doing, awake or not. */
   @Test
   fun exerciseIsTheActivity() {
