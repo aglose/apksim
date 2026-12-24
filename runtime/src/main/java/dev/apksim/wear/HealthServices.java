@@ -99,7 +99,7 @@ public final class HealthServices {
     return measure;
   }
 
-  private static synchronized IBinder exercise() {
+  private static synchronized ExerciseService exercise() {
     if (exercise == null) {
       exercise = new ExerciseService();
       exercise.located(fix(), locationAvailability());
@@ -240,6 +240,8 @@ public final class HealthServices {
    * now, on top of what there was (steps are `sensor steps +N`, and a moving `location` covers distance by itself).
    * whs heart-rate off-body|unavailable|auto and whs gps unavailable|no-gnss|acquiring|tethered|auto: why a watch has no
    * reading or place, or that its place is the phone's; auto is what `sensor heart-rate` and `location` give.
+   * whs speed M/S | cadence STEPS/MIN | elevation METRES | vo2max N, or off for each: what an exercise reads now; the
+   * speed is a fix's own while a location moves.
    * whs auto-pause | auto-resume | end REASON | other-app NAME|off: the exercise, by the watch or by another app.
    * whs asleep | awake: the wearer. whs fall: they fell, just now.
    */
@@ -256,9 +258,15 @@ public final class HealthServices {
           + (asleep ? " | asleep" : "");
     }
     if (EXERCISE_COMMANDS.contains(a[1])) {
-      String reply = ((ExerciseService) exercise()).control(a);
+      String reply = exercise().control(a);
       activityChanged();
       return reply;
+    }
+    if (a.length == 3 && ExerciseService.READING_COMMANDS.containsKey(a[1])) {
+      Double value = a[2].equals("off") ? Double.valueOf(Double.NaN) : number(a[2], a[1].equals("elevation") ? -1e4 : 0);
+      if (value == null) return Answers.failed(USAGE);
+      exercise().read(ExerciseService.READING_COMMANDS.get(a[1]), value);
+      return "ok";
     }
     if (a.length == 2) {
       switch (a[1]) {
@@ -287,22 +295,28 @@ public final class HealthServices {
       case "floors" -> HealthData.FLOORS;
       default -> null;
     };
-    double amount = -1;
-    try {
-      if (type != null) amount = Double.parseDouble(a[2]);
-    } catch (NumberFormatException e) {
-      // answered below
-    }
-    if (!(amount >= 0 && amount <= 1e9)) return Answers.failed(USAGE);
+    Double amount = type == null ? null : number(a[2], 0);
+    if (amount == null) return Answers.failed(USAGE);
     add(type, amount);
     return "ok";
+  }
+
+  /** From least to a billion, else null. */
+  private static Double number(String s, double least) {
+    try {
+      double v = Double.parseDouble(s);
+      return v >= least && v <= 1e9 ? v : null;
+    } catch (NumberFormatException e) {
+      return null;
+    }
   }
 
   private static final Set<String> EXERCISE_COMMANDS = Set.of("auto-pause", "auto-resume", "end", "other-app");
 
   private static final String USAGE = "error: usage: whs [distance METRES | calories KCAL | floors N"
       + " | heart-rate off-body|unavailable|auto | gps unavailable|no-gnss|acquiring|tethered|auto | asleep | awake | fall"
-      + " | auto-pause | auto-resume | end REASON | other-app NAME|off]";
+      + " | auto-pause | auto-resume | end REASON | other-app NAME|off"
+      + " | speed M/S|off | cadence STEPS/MIN|off | elevation METRES|off | vo2max N|off]";
 
   private static final Map<String, Integer> HEART_RATE_WORDS = Map.of("auto", 0, "unavailable", HealthData.UNAVAILABLE,
       "off-body", HealthData.OFF_BODY);
@@ -466,14 +480,18 @@ public final class HealthServices {
     return "Missing permissions: " + permission;
   }
 
-  /** The failure for the first of these data types that the app may not have, or null. */
+  /**
+   * The failure for the first of these data types that the app may not have, or null: as
+   * developer.android.com/health-and-fitness/health-services/permissions lists them, which leaves out VO2 max.
+   */
   static String missing(Set<String> types) {
     for (String t : types) {
       if (t.equals(HealthData.HEART_RATE.name())) {
         if (!Sensors.heartRatePermitted()) return missing(Sensors.heartRatePermission());
         continue;
       }
-      String permission = t.equals(HealthData.LOCATION.name()) ? "android.permission.ACCESS_FINE_LOCATION"
+      String permission = t.equals(HealthData.LOCATION.name()) || t.equals(HealthData.ELEVATION.name())
+          ? "android.permission.ACCESS_FINE_LOCATION"
           : "android.permission.ACTIVITY_RECOGNITION";
       if (RuntimeEnvironment.getApplication().checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
         return missing(permission);

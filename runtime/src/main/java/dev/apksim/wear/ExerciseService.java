@@ -22,7 +22,8 @@ import java.util.function.Consumer;
 /**
  * ExerciseClient's service: one exercise at a time, prepared, started, paused, resumed and ended by the app, with an
  * update at each of those, at each new value and once a second while it is active. Its totals are what the device did
- * while it was active: steps (`sensor steps`), distance (location fixes, `whs distance`) and calories (`whs calories`).
+ * while it was active: steps (`sensor steps`), distance (location fixes, `whs distance`), calories, floors
+ * and the ground climbed (`whs`).
  */
 final class ExerciseService extends HealthServices.Service {
   private static final int GET_API_VERSION = 1, START = 2, PAUSE = 3, RESUME = 4, END = 5, MARK_LAP = 6, GET_CURRENT_INFO = 7,
@@ -39,7 +40,7 @@ final class ExerciseService extends HealthServices.Service {
   // ExerciseTrackedStatus
   private static final int OTHER_APP_IN_PROGRESS = 1, OWNED_IN_PROGRESS = 2, NONE_IN_PROGRESS = 3;
 
-  /** ExerciseType's ids: biking, hiking, running, running on a treadmill, walking, workout. */
+  /** ExerciseType's ids, with the names `whs` has for them. */
   private static final Map<Integer, String> EXERCISES = new LinkedHashMap<>();
 
   static {
@@ -49,22 +50,51 @@ final class ExerciseService extends HealthServices.Service {
     EXERCISES.put(56, "treadmill");
     EXERCISES.put(79, "walking");
     EXERCISES.put(82, "workout");
+    EXERCISES.put(9, "stationary-biking");
+    EXERCISES.put(13, "calisthenics");
+    EXERCISES.put(25, "elliptical");
+    EXERCISES.put(32, "golf");
+    EXERCISES.put(36, "hiit");
+    EXERCISES.put(48, "pilates");
+    EXERCISES.put(53, "rowing");
+    EXERCISES.put(54, "rowing-machine");
+    EXERCISES.put(61, "skiing");
+    EXERCISES.put(62, "snowboarding");
+    EXERCISES.put(68, "stair-climbing");
+    EXERCISES.put(70, "strength-training");
+    EXERCISES.put(71, "stretching");
+    EXERCISES.put(73, "open-water-swimming");
+    EXERCISES.put(74, "pool-swimming");
+    EXERCISES.put(83, "yoga");
   }
 
-  /** Those the watch can tell a stop in: all but a workout, which may be any movement. */
+  /** Those the watch can tell a stop in: biking, hiking, running, treadmill and walking. */
   private static boolean pausesItself(int exercise) {
-    return EXERCISES.containsKey(exercise) && exercise != 82;
+    return exercise == 8 || exercise == 37 || exercise == 55 || exercise == 56 || exercise == 79;
   }
 
   /** `whs end`'s reasons, each one the watch has of its own. */
   private static final Map<String, Integer> END_REASONS = Map.of("permission-lost", PERMISSION_LOST, "pause-expired", PAUSE_EXPIRED,
       "missing-listener", MISSING_LISTENER, "prepare-expired", PREPARE_EXPIRED);
 
-  private static final List<HealthData.Type> TOTALS = List.of(HealthData.STEPS, HealthData.DISTANCE, HealthData.CALORIES);
+  private static final List<HealthData.Type> TOTALS = List.of(HealthData.STEPS, HealthData.DISTANCE, HealthData.CALORIES,
+      HealthData.FLOORS, HealthData.ELEVATION_GAIN, HealthData.ELEVATION_LOSS);
+  /** What has a value at any time, and a least, a greatest and an average over the exercise. */
+  private static final List<HealthData.Type> READINGS = List.of(HealthData.HEART_RATE, HealthData.SPEED, HealthData.PACE,
+      HealthData.STEPS_PER_MINUTE, HealthData.ELEVATION, HealthData.VO2_MAX);
   private static final List<HealthData.Type> GOALS = List.of(HealthData.STEPS, HealthData.DISTANCE, HealthData.CALORIES,
-      HealthData.ACTIVE_DURATION);
-  private static final Set<String> TYPES = Set.of(HealthData.HEART_RATE.name(), HealthData.LOCATION.name(),
-      HealthData.STEPS.name(), HealthData.DISTANCE.name(), HealthData.CALORIES.name());
+      HealthData.FLOORS, HealthData.ELEVATION_GAIN, HealthData.ACTIVE_DURATION);
+  private static final Set<String> TYPES = new LinkedHashSet<>();
+
+  static {
+    TYPES.add(HealthData.LOCATION.name());
+    for (HealthData.Type t : TOTALS) TYPES.add(t.name());
+    for (HealthData.Type t : READINGS) TYPES.add(t.name());
+  }
+
+  /** `whs`'s names for the readings no sensor of apksim's gives. */
+  static final Map<String, HealthData.Type> READING_COMMANDS = Map.of("speed", HealthData.SPEED, "cadence",
+      HealthData.STEPS_PER_MINUTE, "elevation", HealthData.ELEVATION, "vo2max", HealthData.VO2_MAX);
 
   private static final String NO_EXERCISE = "No exercise is in progress";
   private static final String NO_AUTO_PAUSE = "Auto-pause is not supported for this exercise on this device";
@@ -190,8 +220,7 @@ final class ExerciseService extends HealthServices.Service {
   private static final class Span {
     final long start = SimClock.currentTimeMillis();
     private final Map<String, Double> totals = new LinkedHashMap<>();
-    private double min, max, sum;
-    private int beats;
+    private final Map<String, double[]> readings = new LinkedHashMap<>();  // least, greatest, sum, count
 
     void add(HealthData.Type type, double amount) {
       totals.merge(type.name(), amount, Double::sum);
@@ -201,20 +230,22 @@ final class ExerciseService extends HealthServices.Service {
       return totals.getOrDefault(type.name(), 0.0);
     }
 
-    void heartRate(double bpm) {
-      min = beats == 0 ? bpm : Math.min(min, bpm);
-      max = beats == 0 ? bpm : Math.max(max, bpm);
-      sum += bpm;
-      beats++;
+    void reading(HealthData.Type type, double v) {
+      double[] r = readings.computeIfAbsent(type.name(), t -> new double[] {v, v, 0, 0});
+      r[0] = Math.min(r[0], v);
+      r[1] = Math.max(r[1], v);
+      r[2] += v;
+      r[3]++;
     }
 
-    /** The AggregateDataPoints for the types asked for; an average heart rate needs a reading. */
+    /** The AggregateDataPoints for the types asked for; an average needs a reading. */
     Map<HealthData.Type, Consumer<Proto.Writer>> aggregates(Set<String> wanted) {
       long now = Math.max(start, SimClock.currentTimeMillis());
       Map<HealthData.Type, Consumer<Proto.Writer>> out = new LinkedHashMap<>();
       for (HealthData.Type t : TOTALS) if (wanted.contains(t.name())) out.put(t, HealthData.total(t, total(t), start, now));
-      if (beats > 0 && wanted.contains(HealthData.HEART_RATE.name())) {
-        out.put(HealthData.HEART_RATE, HealthData.statistics(HealthData.HEART_RATE, min, max, sum / beats, start, now));
+      for (HealthData.Type t : READINGS) {
+        double[] r = readings.get(t.name());
+        if (r != null && wanted.contains(t.name())) out.put(t, HealthData.statistics(t, r[0], r[1], r[2] / r[3], start, now));
       }
       return out;
     }
@@ -236,6 +267,10 @@ final class ExerciseService extends HealthServices.Service {
   private int gps = HealthData.LOCATION_ACQUIRING;  // the location's availability
   private Location from;  // where the distance was last measured from: the device's place at a start or resume, then each fix
   private boolean newFix;
+  private final Map<String, Double> readings = new LinkedHashMap<>();  // the values now, but for the heart rate
+  private boolean speedOfFix;  // the speed is the last fix's, not `whs speed`'s
+  private boolean elevationOfFix;  // and so for the elevation
+  private double climbedFrom = Double.NaN;  // the elevation last counted from while active
   private IBinder listener;
   private boolean endUntold;  // it ended while nobody listened: the next listener hears of it
   private final Outbox outbox = new Outbox();
@@ -407,7 +442,8 @@ final class ExerciseService extends HealthServices.Service {
     return new Proto.Writer().message(1, all -> {
       for (int exercise : EXERCISES.keySet()) {
         all.message(1, entry -> entry.varint(1, exercise).message(2, c -> {
-          c.message(1, HealthData.HEART_RATE::write).message(1, HealthData.LOCATION::write);
+          c.message(1, HealthData.LOCATION::write);
+          for (HealthData.Type t : READINGS) c.message(1, t::write);
           for (HealthData.Type t : TOTALS) c.message(1, t::write);
           for (int field : new int[] {2, 3}) {  // goals, milestones
             for (HealthData.Type t : GOALS) {
@@ -467,6 +503,7 @@ final class ExerciseService extends HealthServices.Service {
     state = ACTIVE;
     activeSince = SystemClock.elapsedRealtime();
     from = fix;
+    climbedFrom = reading(HealthData.ELEVATION);
     handler.removeCallbacks(tick);
     handler.postDelayed(tick, 1000);
   }
@@ -474,6 +511,7 @@ final class ExerciseService extends HealthServices.Service {
   /** The device is a watch again: an active exercise goes on being told. */
   synchronized void tickAgain() {
     from = null;  // the ground covered meanwhile does not count
+    if (elevationOfFix) climbedFrom = Double.NaN;
     handler.removeCallbacks(tick);
     if (state == ACTIVE) handler.postDelayed(tick, 1000);
   }
@@ -623,13 +661,20 @@ final class ExerciseService extends HealthServices.Service {
     return activeBefore + (state == ACTIVE ? SystemClock.elapsedRealtime() - activeSince : 0);
   }
 
-  /** Counts the heart rate now towards the statistics: at each change and each second, so an average is over time. */
+  /** The value now, NaN for none. */
+  private double reading(HealthData.Type type) {
+    return type == HealthData.HEART_RATE ? HealthServices.heartRate() : readings.getOrDefault(type.name(), Double.NaN);
+  }
+
+  /** Counts the readings now towards the statistics: at each change and each second, so an average is over time. */
   private void beat() {
-    float bpm = HealthServices.heartRate();
-    if (Float.isNaN(bpm)) return;
-    exercise.heartRate(bpm);
-    lap.heartRate(bpm);
-    for (Goal g : config.goals) g.span.heartRate(bpm);
+    for (HealthData.Type t : READINGS) {
+      double v = reading(t);
+      if (Double.isNaN(v)) continue;
+      exercise.reading(t, v);
+      lap.reading(t, v);
+      for (Goal g : config.goals) g.span.reading(t, v);
+    }
   }
 
   private double value(String type) {
@@ -650,7 +695,31 @@ final class ExerciseService extends HealthServices.Service {
     outbox.send();
   }
 
-  /** Steps, metres or calories: they count while the exercise is active. */
+  /** `whs speed`, `cadence`, `elevation` or `vo2max`; NaN for none. */
+  void read(HealthData.Type type, double value) {
+    synchronized (this) {
+      if (type == HealthData.SPEED) speedOfFix = false;
+      if (type == HealthData.ELEVATION) elevationOfFix = false;
+      set(type, value);
+      if (state != PREPARING && !started()) return;
+      if (state == ACTIVE) beat();
+      tell(update());
+    }
+    outbox.send();
+  }
+
+  private void set(HealthData.Type type, double value) {
+    if (Double.isNaN(value)) readings.remove(type.name());
+    else readings.put(type.name(), value);
+    if (type == HealthData.SPEED) set(HealthData.PACE, value > 0 ? 1_000_000 / value : Double.NaN);  // standing has no pace
+    if (type != HealthData.ELEVATION || state != ACTIVE) return;
+    double climbed = value - climbedFrom;
+    if (climbed > 0) count(HealthData.ELEVATION_GAIN, climbed);
+    if (climbed < 0) count(HealthData.ELEVATION_LOSS, -climbed);
+    climbedFrom = value;
+  }
+
+  /** Steps, metres, calories or floors: they count while the exercise is active. */
   void add(HealthData.Type type, double amount) {
     synchronized (this) {
       if (state != ACTIVE || !TOTALS.contains(type)) return;
@@ -667,14 +736,37 @@ final class ExerciseService extends HealthServices.Service {
     pending.merge(type.name(), amount, Double::sum);
   }
 
+  /** Whether somebody put the device elsewhere: nobody covers the ground between these fixes in their time. */
+  private static boolean jumped(Location a, Location b) {
+    double seconds = Math.max(1, (b.getElapsedRealtimeNanos() - a.getElapsedRealtimeNanos()) / 1e9);
+    return a.distanceTo(b) > MAX_SPEED * seconds;
+  }
+
   /** A fix, or null while the device has no location, and the location's availability. */
   void located(Location l, int availability) {
     double covered = 0;
     synchronized (this) {
       boolean moved = gps != availability;
       gps = availability;
+      boolean elsewhere = l != null && fix != null && jumped(fix, l);
       fix = l;
       if (l == null) from = null;  // the ground covered meanwhile is not known
+      if (l != null && l.hasSpeed()) {
+        speedOfFix = true;
+        set(HealthData.SPEED, l.getSpeed());
+      } else if (speedOfFix) {
+        speedOfFix = false;
+        set(HealthData.SPEED, Double.NaN);
+      }
+      if (l != null && l.hasAltitude()) {
+        if (elevationOfFix && elsewhere) climbedFrom = Double.NaN;  // as for the distance
+        elevationOfFix = true;
+        set(HealthData.ELEVATION, l.getAltitude());
+      } else if (elevationOfFix) {
+        elevationOfFix = false;
+        set(HealthData.ELEVATION, Double.NaN);
+      }
+      if (state == ACTIVE) beat();
       if (state != PREPARING && !started() || !config.gps) return;
       if (moved) tell(availability(HealthData.LOCATION));
       if (l != null) {
@@ -682,8 +774,7 @@ final class ExerciseService extends HealthServices.Service {
         if (state == ACTIVE) {
           if (from != null) {
             double metres = from.distanceTo(l);
-            double seconds = Math.max(1, (l.getElapsedRealtimeNanos() - from.getElapsedRealtimeNanos()) / 1e9);
-            if (metres > 0 && metres <= MAX_SPEED * seconds) {
+            if (metres > 0 && !jumped(from, l)) {
               covered = metres;
               count(HealthData.DISTANCE, metres);
             }
@@ -715,8 +806,10 @@ final class ExerciseService extends HealthServices.Service {
     Proto.Writer u = new Proto.Writer().varint(1, state);
     if (state != PREPARING) u.varint(2, exercise.start);
     u.varint(3, active);
-    float bpm = HealthServices.heartRate();
-    if (state != ENDED && !Float.isNaN(bpm)) point(u, HealthData.HEART_RATE, HealthData.heartRate(bpm));
+    for (HealthData.Type t : READINGS) {
+      double v = reading(t);
+      if (state != ENDED && !Double.isNaN(v)) point(u, t, HealthData.reading(t, v));
+    }
     if (newFix && fix != null && state != ENDED) point(u, HealthData.LOCATION, HealthData.location(fix));
     long since = told;
     for (HealthData.Type t : TOTALS) {
@@ -771,9 +864,10 @@ final class ExerciseService extends HealthServices.Service {
     };
     String other = otherApp == 0 ? "" : " | other-app " + EXERCISES.get(otherApp);
     if (state == NONE) return "exercise none" + other;
-    return String.format(Locale.ROOT, "exercise %s %s active=%ds steps=%d distance=%.1fm calories=%.1fkcal laps=%d",
+    return String.format(Locale.ROOT, "exercise %s %s active=%ds steps=%d distance=%.1fm calories=%.1fkcal laps=%d floors=%.1f climbed=%.1fm",
         name, EXERCISES.get(config.exercise), active() / 1000, Math.round(exercise.total(HealthData.STEPS)),
-        exercise.total(HealthData.DISTANCE), exercise.total(HealthData.CALORIES), laps) + other;
+        exercise.total(HealthData.DISTANCE), exercise.total(HealthData.CALORIES), laps,
+        exercise.total(HealthData.FLOORS), exercise.total(HealthData.ELEVATION_GAIN)) + other;
   }
 
   /** Between tests. */
@@ -783,6 +877,8 @@ final class ExerciseService extends HealthServices.Service {
     listener = null;
     endUntold = false;
     fix = from = null;
+    readings.clear();
+    speedOfFix = elevationOfFix = false;
     gps = HealthData.LOCATION_ACQUIRING;
     handler.removeCallbacks(tick);
   }

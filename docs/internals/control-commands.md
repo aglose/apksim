@@ -352,7 +352,8 @@ On a watch, `ShadowSimInputManagerGlobal` lists the encoder with an `AXIS_SCROLL
 sets both the event ID and Robolectric's separate device reference. `apksim://rotary` checks both directions
 and the framework scroll factors across device switches in `ci-smoke.sh`.
 `whs [distance METRES|calories KCAL|floors N|heart-rate off-body|unavailable|auto|gps unavailable|no-gnss|acquiring|tethered|auto|asleep|awake|fall|
-auto-pause|auto-resume|end REASON|other-app NAME|off]`
+auto-pause|auto-resume|end REASON|other-app NAME|off|
+speed M/S|off|cadence N|off|elevation METRES|off|vo2max N|off]`
 (a watch's Health Services, health-services.md: the exercise in progress, an amount covered or burned now, why a sensor has
 no reading, what the wearer does, or what
 the watch or another app does to the exercise). `ambient [on [burnin] [lowbit]|off]` (Wear OS

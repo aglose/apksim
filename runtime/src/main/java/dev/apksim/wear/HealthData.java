@@ -46,6 +46,13 @@ final class HealthData {
   static final Type DISTANCE = new Type("Distance", INTERVAL, DOUBLE);
   static final Type CALORIES = new Type("Calories", INTERVAL, DOUBLE);
   static final Type FLOORS = new Type("Floors", INTERVAL, DOUBLE);
+  static final Type ELEVATION_GAIN = new Type("Elevation Gain", INTERVAL, DOUBLE);
+  static final Type ELEVATION_LOSS = new Type("Elevation Loss", INTERVAL, DOUBLE);
+  static final Type SPEED = new Type("Speed", SAMPLE, DOUBLE);  // metres a second
+  static final Type PACE = new Type("Pace", SAMPLE, DOUBLE);  // milliseconds a kilometre
+  static final Type STEPS_PER_MINUTE = new Type("Step per minute", SAMPLE, LONG);
+  static final Type ELEVATION = new Type("Absolute Elevation", SAMPLE, DOUBLE);
+  static final Type VO2_MAX = new Type("VO2 Max", SAMPLE, DOUBLE);
   static final Type STEPS_DAILY = new Type("Daily Steps", INTERVAL, LONG);
   static final Type DISTANCE_DAILY = new Type("Daily Distance", INTERVAL, DOUBLE);
   static final Type CALORIES_DAILY = new Type("Daily Calories", INTERVAL, DOUBLE);
@@ -58,6 +65,11 @@ final class HealthData {
     Proto.Reader r = new Proto.Reader(message);
     while (r.next()) if (r.field == 1) return r.string();
     return "";
+  }
+
+  /** A reading that has no accuracy, now. */
+  static Consumer<Proto.Writer> reading(Type type, double value) {
+    return type == HEART_RATE ? heartRate(value) : sample(type, type.value(value), null);
   }
 
   /** A heart rate measured now. */
@@ -75,7 +87,10 @@ final class HealthData {
 
   private static Consumer<Proto.Writer> sample(Type type, Consumer<Proto.Writer> value, Consumer<Proto.Writer> accuracy) {
     long now = SystemClock.elapsedRealtime();
-    return w -> w.message(1, type::write).message(2, value).varint(3, now).varint(4, now).message(6, accuracy);
+    return w -> {
+      w.message(1, type::write).message(2, value).varint(3, now).varint(4, now);
+      if (accuracy != null) w.message(6, accuracy);
+    };
   }
 
   /** An amount between two times since boot. */

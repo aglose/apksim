@@ -154,7 +154,7 @@ stop
 
 # ExerciseClient: a walk
 launch exercise "$apk" --activity .ExerciseActivity
-shows 'can 9 types, goals 4'
+shows 'can 25 types, goals 6, exercises 22'
 drive 'tap-text End'
 shows 'said End HealthServicesException No exercise is in progress'
 drive 'tap-text Start'
@@ -176,6 +176,11 @@ drive 'tap-text Goal'
 shows 'said Goal ok'
 drive 'whs calories 55'
 shows '55 kcal' 'Steps 100, Calories 50.0'
+shows 'fast null, null, null, null, null' 'climbed 0 m, 0 down, 0 floors'
+drive 'whs speed 2.5' 'whs cadence 160' 'whs elevation 40' 'whs elevation 52' 'whs elevation 47' 'whs floors 3'
+shows 'fast 2.5, 400000.0, 160, 47.0, 2.5' 'climbed 12 m, 5 down, 3 floors'
+drive 'whs speed 0'
+shows 'fast 0.0, null, 160, 47.0, 2.5'
 drive 'tap-text Pause'
 shows 'state USER_PAUSED'
 drive 'sensor steps +9' 'location 51.6 -0.12' 'tap-text Resume'
@@ -194,6 +199,20 @@ shows 'gps ACQUIRED_TETHERED' 'walked 1311 m'
 drive 'whs distance 800'  # the second kilometre, counted from the first milestone
 shows 'walked 2111 m' 'Calories 50.0, milestone 1000.0 after 91'
 drive 'settle 5000 300' | grep -q -- '-> settled in' || fail "an exercise in progress kept the screen from settling"
+# A track's elevations: 100 m throughout.
+cat >"$out/flat.gpx" <<'GPX'
+<gpx><trk><trkseg><trkpt lat="51.7" lon="-0.12"><ele>100</ele><time>2027-03-01T10:00:00Z</time></trkpt>
+<trkpt lat="51.71" lon="-0.12"><ele>100.0</ele><time>2027-03-01T10:10:00Z</time></trkpt></trkseg></trk></gpx>
+GPX
+if [[ -n "$image" ]]; then drive 'location gpx /work/flat.gpx'; else drive "location gpx $out/flat.gpx"; fi
+shows ', 160, 100.0, 2.5' 'climbed 65 m, 5 down'
+# Without a place there is no elevation, and what was climbed meanwhile does not count, over a pause too.
+sed 's/>100[.0]*</>300</' "$out/flat.gpx" >"$out/high.gpx"
+drive 'whs gps no-gnss'
+shows ', 160, null, 2.5'
+if [[ -n "$image" ]]; then high=/work/high.gpx; else high="$out/high.gpx"; fi
+drive 'tap-text Pause' 'wait 300' 'tap-text Resume' "location gpx $high" 'whs gps tethered'
+shows ', 160, 300.0, 2.5' 'climbed 65 m, 5 down'
 drive 'tap-text End'
 shows 'state ENDED 4' 'steps 110 of 110'
 drive 'sensor steps +9'

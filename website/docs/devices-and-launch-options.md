@@ -63,7 +63,8 @@ same names, with each phone's punch-hole camera reported to the app as its displ
 - **Ambient mode:** `ambient on|off` (`ambient on burnin lowbit` for a display that asks for burn-in protection or low-bit drawing) enters it through a stand-in `com.google.android.wearable` library and Wear Compose's `rememberAmbientModeManager()`.
 - **Health Services:** `MeasureClient` works, and measures the heart rate that `sensor heart-rate 72` sets
     (`off`: no reading). `ExerciseClient` tracks a workout with steps from `sensor steps +N`, distance from `location run` or
-    `whs distance METRES`, and calories from `whs calories KCAL`; `whs` prints it. `whs auto-pause` and
+    `whs distance METRES`, and calories from `whs calories KCAL`; `whs` prints it.
+    `whs speed 2.5`, `whs cadence 160`, `whs elevation 47` and `whs vo2max 48` set what it reads. `whs auto-pause` and
     `whs auto-resume` stop and continue it as the watch does, and `whs other-app running` is a workout in another app. `whs heart-rate off-body` is a watch that is
     not worn, and `whs gps no-gnss` one without a satellite fix (`auto` ends either).
     `PassiveMonitoringClient` tells a callback or a listener service the same values, floors (`whs floors N`), the day's

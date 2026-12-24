@@ -192,6 +192,17 @@ class HealthServicesTest {
     hears("PASSIVE", "EXERCISE WALKING", "ASLEEP")
   }
 
+  /** Each exercise type is one the client knows, and `whs` calls it by a name. */
+  @Test
+  fun exerciseTypes() {
+    val capabilities = client.exerciseClient.getCapabilitiesAsync()
+    waitFor("capabilities") { capabilities.isDone }
+    val types = capabilities.get().supportedExerciseTypes.map { it.name }.sorted()
+    assertTrue("$types", types == listOf("BIKING", "BIKING_STATIONARY", "CALISTHENICS", "ELLIPTICAL", "GOLF",
+      "HIGH_INTENSITY_INTERVAL_TRAINING", "HIKING", "PILATES", "ROWING", "ROWING_MACHINE", "RUNNING", "RUNNING_TREADMILL", "SKIING",
+      "SNOWBOARDING", "STAIR_CLIMBING", "STRENGTH_TRAINING", "STRETCHING", "SWIMMING_OPEN_WATER", "SWIMMING_POOL", "WALKING", "WORKOUT", "YOGA"))
+  }
+
   /** What another app does is the wearer's exercise too, and one app's exercise ends the other's. */
   @Test
   fun anotherAppsExercise() {

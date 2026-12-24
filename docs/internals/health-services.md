@@ -10,16 +10,18 @@ its capabilities first stays on a blank screen. On a watch device apksim provide
   none of the app's message classes and works with a minified app. The transaction codes were read from
   health-services-client 1.0.0 and 1.1.0 and are the same in both.
 - **Values** are the device's own: the heart rate and steps from `Sensors` (`sensor heart-rate 72`, `sensor steps +60`
-  reach a `SensorManager` listener and Health Services alike) and fixes from `LocationSim` (`location run`). What no sensor
-  gives, a command does: `whs distance METRES`, `whs calories KCAL` and `whs floors N` add to what there was. `whs` alone prints the exercise
-  and the day's totals (`Today`), which start again at midnight by the app's clock (`clock`, `timezone`).
-  `whs heart-rate off-body|unavailable` and `whs gps unavailable|no-gnss|acquiring|tethered` say why there is no reading or
-  place, or that the place is the phone's, until `auto` gives the sensor back.
-  `whs auto-pause`, `whs end` and `whs other-app` do to an exercise what the app does not (below). `whs asleep`, `whs awake` and `whs fall` are the wearer.
-  A test run reaches both with `executeShellCommand("apksim whs distance 100")`.
-- **Permissions.** Steps, distance, calories and floors need `ACTIVITY_RECOGNITION`, a location or GPS `ACCESS_FINE_LOCATION`. A heart rate needs `BODY_SENSORS`, or `READ_HEART_RATE` for an app targeting 36 or later. Without it
-  the registration fails with a `SecurityException`, which the client makes of any failure that starts with
-  "Missing permissions".
+  reach a `SensorManager` listener and Health Services alike) and fixes from `LocationSim` (`location run`). What no
+  sensor gives, a command does: `whs distance METRES`, `whs calories KCAL` and `whs floors N` add to what there was.
+  `whs` alone prints the exercise and the day's totals (`Today`), which start again at midnight by the app's clock
+  (`clock`, `timezone`). `whs heart-rate off-body|unavailable` and `whs gps unavailable|no-gnss|acquiring|tethered`
+  say why there is no reading or place, or that the place is the phone's, until `auto` gives the sensor back. `whs
+  auto-pause`, `whs end` and `whs other-app` do to an exercise what the app does not (below). `whs asleep`, `whs
+  awake` and `whs fall` are the wearer. A test run reaches both with `executeShellCommand("apksim whs distance 100")`.
+- **Permissions.** As [Google's table](https://developer.android.com/health-and-fitness/health-services/permissions)
+  has them: a location, GPS and the absolute elevation need `ACCESS_FINE_LOCATION`, the rest `ACTIVITY_RECOGNITION`
+  (VO2 max is not in the table). A heart rate needs `BODY_SENSORS`, or `READ_HEART_RATE` for an app targeting 36 or
+  later. Without it the registration fails with a `SecurityException`, which the client makes of any failure that
+  starts with "Missing permissions".
 - **Between tests** `SimRunner.resetState` drops the registrations but keeps the Binders: the client is a static of the
   app, so the next test goes on with the one it has. No event goes out while the device is not a watch.
 
@@ -32,9 +34,10 @@ reading, and one for each change. A watch also repeats an unchanged reading abou
 
 ## ExerciseClient (`ExerciseService`)
 
-One exercise at a time: biking, hiking, running, treadmill, walking or workout. Data types are the heart rate, location,
-steps, distance and calories, with their totals and statistics; goals (one-time and milestones) are for the last three and
-the active duration. Anything else is refused, as Health Services rejects what its capabilities do not list.
+One exercise at a time, of the 22 types `whs other-app` lists. Data types are the location; the heart rate, speed, pace,
+cadence, absolute elevation and VO2 max, with their statistics; and steps, distance, calories, floors and elevation gained
+and lost, with their totals. Goals (one-time and milestones) are for the totals but the elevation lost, and for the active
+duration. Every exercise type has them all; a watch gives fewer to some (no GPS on a treadmill). Anything else is refused, as Health Services rejects what its capabilities do not list.
 
 - **Updates** go out at each change of state, at each new value, and once a second while the exercise is active, on the
   main looper. `settle` ignores that tick as it does a sensor's (`Sensors.Tick`).
@@ -50,8 +53,11 @@ the active duration. Anything else is refused, as Health Services rejects what i
 - **Without a place** (`whs gps no-gnss`) there are no locations and no distance; the ground covered meanwhile is not counted later.
 - **No listener:** the amounts, the goals and an end wait for the next one. The exercise lives in the app's process, so it ends with it.
 - **Starting** while one is in progress ends that one as superseded.
+- **Speed and pace** are the last fix's speed (`location run`), or `whs speed M/S`; standing has no pace. The absolute elevation
+  is a fix's altitude (a GPX track's `<ele>`; the built-in routes have none), or `whs elevation METRES`, and what it rises and falls while the exercise is active is gained and
+  lost. `whs cadence N` and `whs vo2max N` are the other two; `off` takes a reading away.
 - **Auto-pause** is `whs auto-pause` and `whs auto-resume`, for an app that turned it on; apksim does not watch for a stop
-  by itself. Every exercise but a workout can have it. An app's own pause and resume work on an auto-paused one.
+  by itself. Biking, hiking, running, treadmill and walking can have it. An app's own pause and resume work on an auto-paused one.
 - **Ended by the watch:** `whs end pause-expired|missing-listener|prepare-expired|permission-lost`, with that reason. A
   revoked permission ends by itself an exercise that needs it. A watch ends one five minutes after the last listener went;
   here only the command does.
@@ -94,5 +100,5 @@ at commit 32035271.
 ## Not done
 
 - Passive monitoring: a registration kept after the app's process ends.
-- Exercises: elevation, speed, pace, floors and the sport-specific types, ending one
+- Exercises: sport-specific data (strokes, laps swum, golf shots, repetitions), ending one
   by itself after five minutes without a listener, keeping one over a process restart.
