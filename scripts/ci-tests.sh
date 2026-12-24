@@ -213,7 +213,7 @@ modes_device() {
     --xml tests/junit-mic.xml -e mic synthetic \
     -e class dev.apksim.composeapp.MicrophoneTest,dev.apksim.composeapp.AudioRecordProbeTest#syntheticMicrophoneEndToEndAcceptance \
     -- --mic synthetic
-  python3 scripts/ci-no-skips.py tests/junit-mic.xml 8
+  python3 scripts/ci-no-skips.py tests/junit-mic.xml 10
   # Device identity & settings
   python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
     --xml tests/junit-identity.xml -e class dev.apksim.composeapp.DeviceIdentityTest,dev.apksim.composeapp.SlotStateTest \

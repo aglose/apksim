@@ -104,14 +104,18 @@ class MicrophoneTest {
   /** A blocking read lasts as long as its sound; one that does not block answers what there is. */
   @Test
   fun readsKeepTheMicrophonesPace() {
-    record(16_000, AudioFormat.CHANNEL_IN_MONO) { r ->
+    val r = recorder(16_000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+    try {
+      val from = System.nanoTime()  // before the recording: a slow machine only makes the reads later, never too early
+      fun heardBy() = (System.nanoTime() - from) * 16 / 1_000_000  // frames of 16 kHz sound since then
+      r.startRecording()
       val got = ShortArray(4_800)
       val early = r.read(got, 0, 4_800, AudioRecord.READ_NON_BLOCKING)
-      assertTrue("$early frames at once", early in 0 until 4_800)
-      val from = System.nanoTime()
+      assertTrue("$early frames after ${heardBy()}", early in 0..heardBy())
       assertEquals(4_800, r.read(got, 0, 4_800, AudioRecord.READ_BLOCKING))
-      val ms = (System.nanoTime() - from) / 1_000_000 + early / 16
-      assertTrue("0.3 s of sound took $ms ms", ms >= 290)
+      assertTrue("${early + 4_800} frames after ${heardBy()}", early + 4_800 <= heardBy())
+    } finally {
+      r.release()
     }
   }
 
@@ -134,6 +138,31 @@ class MicrophoneTest {
     } finally {
       r.release()
     }
+  }
+
+  /** A read of a recording that was stopped does not wait for the sound of the one started right after it. */
+  @Test
+  fun startRightAfterStopDoesNotKeepABlockedRead() {
+    val r = recorder(16_000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+    try {
+      repeat(20) { round ->
+        r.startRecording()
+        val reader = thread(name = "mic-read") { r.read(ShortArray(160_000), 0, 160_000) }
+        Thread.sleep(20)
+        r.stop()
+        r.startRecording()
+        reader.join(2_000)
+        assertFalse("round $round: read() waits for the next recording", reader.isAlive)
+        r.stop()
+      }
+    } finally {
+      r.release()
+    }
+  }
+
+  @Test
+  fun aBufferThatIsNotDirectGetsNothing() {
+    record(16_000, AudioFormat.CHANNEL_IN_MONO) { r -> assertEquals(0, r.read(ByteBuffer.allocate(256), 256)) }
   }
 
   /** `mic off` is Android's microphone privacy toggle: the app records, and hears nothing. */

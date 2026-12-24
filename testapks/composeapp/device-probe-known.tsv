@@ -23,8 +23,8 @@ build.serial	all	ok	(b) Build.getSerial() answers without the READ_PRIVILEGED_PH
 build.version.INCREMENTAL	all	unknown	(b) Build field is `unknown`: not set by Robolectric; `--build FIELD=VALUE`
 codec.hevc.decoder	all	false	linux: (a) HEVC decoder is not simulated on Linux (macOS lists it via VideoToolbox) (#958)
 codec.vp9.decoder	all	false	linux: (a) VP9 decoder is not simulated on Linux (macOS lists it via VideoToolbox) (#958)
-feature.hardware.camera	all	false	(b) not simulated unless `--camera fake` (camera); microphone is not simulated
-feature.hardware.camera.any	all	false	(b) not simulated unless `--camera fake` (camera); microphone is not simulated
+feature.hardware.camera	all	false	(b) not simulated unless `--camera fake`
+feature.hardware.camera.any	all	false	(b) not simulated unless `--camera fake`
 feature.hardware.microphone	all	false	(b) not simulated unless `--mic`
 feature.hardware.telephony	all	false	(b) not simulated: no telephony feature (the emulator lists it); an app that hides calling features on a tablet shows the tablet UI
 feature.software.device_admin	all	false	(b) not simulated: the system feature is not listed (webview, device_admin, print, picture_in_picture)

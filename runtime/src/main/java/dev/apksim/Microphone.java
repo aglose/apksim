@@ -53,7 +53,7 @@ final class Microphone {
 
   /** `mic [synthetic|file PATH|off]`: what the microphone hears, or (alone) its state. */
   static String command(String[] a) {
-    if (!present()) return "error: no microphone (launch with --mic synthetic or --mic FILE.wav)";
+    if (!present()) return Answers.failed("error: no microphone (launch with --mic synthetic or --mic FILE.wav)");
     switch (a.length > 1 ? a[1] : "") {
       case "" -> {
         return "mic: " + Now.name;
@@ -61,12 +61,12 @@ final class Microphone {
       case "synthetic" -> set(Now.SYNTHETIC, "synthetic");
       case "off" -> set(Now.SILENCE, "off");
       case "file" -> {
-        if (a.length < 3) return "usage: mic file PATH";
+        if (a.length < 3) return Answers.failed("usage: mic file PATH");
         String error = file(String.join(" ", java.util.Arrays.copyOfRange(a, 2, a.length)));
         if (error != null) return error;
       }
       default -> {
-        return "usage: mic [synthetic|file PATH|off]";
+        return Answers.failed("usage: mic [synthetic|file PATH|off]");
       }
     }
     return "mic: " + Now.name;
@@ -80,13 +80,13 @@ final class Microphone {
   private static String file(String path) {
     Path p = Storage.absolute(path);
     try {
-      if (!Files.isRegularFile(p)) return "error: no file " + p;
-      if (Files.size(p) > MAX_BYTES) return "error: " + p + " is larger than 256 MB";
+      if (!Files.isRegularFile(p) || !Files.isReadable(p)) return Answers.failed("error: " + p + " is missing, or the sandbox cannot read it");
+      if (Files.size(p) > MAX_BYTES) return Answers.failed("error: " + p + " is larger than 256 MB");
       Wav wav = Wav.parse(Files.readAllBytes(p));
       set(wav, "file " + p + " (" + wav.samples.length + " frames at " + wav.rate + " Hz)");
       return null;
     } catch (IOException e) {
-      return "error: " + p + ": " + e.getMessage();
+      return Answers.failed("error: " + p + ": " + e.getMessage());
     }
   }
 
@@ -157,6 +157,7 @@ final class Microphone {
     private final int channels;
     private final boolean floats;
     private boolean running;
+    private int recording;  // which startRecording() this is: a read is of the one it began in
     private long startedAt;
     private long stoppedAt;
     private long frames;  // read since startRecording()
@@ -172,6 +173,7 @@ final class Microphone {
     synchronized void start() {
       if (running) return;
       running = true;
+      recording++;
       startedAt = System.nanoTime();
       frames = heardFrom = 0;
       heard = null;
@@ -210,10 +212,11 @@ final class Microphone {
       return nanos / 1_000_000_000L * rate + nanos % 1_000_000_000L * rate / 1_000_000_000L - frames;
     }
 
-    /** How many of [want] frames there are, once all are when [blocking]. */
+    /** How many of [want] frames there are, once all are when [blocking]. None when another recording began meanwhile. */
     private int await(int want, boolean blocking) {
+      int mine = recording;
       boolean interrupted = false;
-      while (blocking && running && ready() < want) {
+      while (blocking && running && recording == mine && ready() < want) {
         try {
           wait(Math.max(1, (want - ready()) * 1000 / rate));
         } catch (InterruptedException e) {
@@ -221,7 +224,7 @@ final class Microphone {
         }
       }
       if (interrupted) Thread.currentThread().interrupt();
-      return (int) Math.max(0, Math.min(want, ready()));
+      return recording != mine ? 0 : (int) Math.max(0, Math.min(want, ready()));
     }
   }
 }

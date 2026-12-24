@@ -107,12 +107,13 @@ public class ShadowSimAudioRecord {
     return n;
   }
 
-  /** Written from the buffer's first byte whatever its position, which stays, as AudioRecord documents. */
+  /** As AudioRecord documents: written from the buffer's first byte whatever its position, which stays, and 0 for one that is not direct. */
   @Implementation
   protected int native_read_in_direct_buffer(Object out, int size, boolean blocking) {
     ByteBuffer b = ((ByteBuffer) out).duplicate();
     AudioRecordSource set = set();
     if (set != null) return set.readInDirectBuffer(b, size, blocking);
+    if (!b.isDirect()) return 0;
     b.clear();
     return hear(b, Math.min(size, b.capacity()), blocking);
   }

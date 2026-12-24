@@ -232,8 +232,8 @@ Recording and synchronisation (issue 940):
   The recorder's input Surface, its own or a persistent one (`setInputSurface`), is an `InputSurface` ("Encoders" above): it takes
   what OpenGL and a Canvas draw, Camera2 frames from `FakeCamera`, and pictures a decoder
   releases to it. `H264Encoder` encodes them, timed from `start`: a picture's time counts on `System.nanoTime`'s clock or `SystemClock`'s,
-  whichever it is nearer to, and one from before `start` is dropped with a line on stderr (MediaCodecSource's `skip-frames-before`). Pause time is taken out. The microphone is still absent, so
-  an audio track is AAC-LC silence (mono or stereo), generated at stop from the elapsed recording time.
+  whichever it is nearer to, and one from before `start` is dropped with a line on stderr (MediaCodecSource's `skip-frames-before`). Pause time is taken out. The
+  simulated microphone does not reach MediaRecorder ("Microphone" below), so an audio track is AAC-LC silence (mono or stereo), generated at stop from the elapsed recording time.
   An audio recording still says so through `KnownGaps`. No legacy Camera, file rollover or size
   and duration callbacks. `ShadowSimCamcorderProfile` gives both profile APIs the fake cameras' listed
   sizes up to 1080p, 30 fps, H.264 and AAC. No high-speed or time-lapse profiles.
@@ -402,13 +402,15 @@ adds through Robolectric's shadow are still told from inside its call, not on th
 `--mic off|synthetic|FILE.wav` (`Microphone`, `ShadowSimAudioRecord`; -Dapksim.mic, warm launches too) declares
 android.hardware.microphone and lists a built-in microphone in `getDevices`. AudioRecord then hears `synthetic`, a pattern
 of whole numbers a test computes for itself, or a 16-bit PCM WAV file: its channels mixed into one, resampled by linear
-interpolation to the recorder's rate, heard once and followed by silence. The host's microphone is never opened. `mic
+interpolation to the recorder's rate, heard once and followed by silence. The Mac sandbox keeps the runtime from reading
+`~/Desktop` and `~/Documents`, so a file there is refused. The host's microphone is never opened. `mic
 [synthetic|file PATH|off]` switches it while the app runs; `off` is silence, as Android's microphone privacy toggle gives. A
 serve or beam tab cannot send `mic`, and those servers do not take the option: both name a host file.
 
 RECORD_AUDIO is needed (denied: `native_setup` fails and the recorder stays uninitialized), PCM is 16-bit or float. Reads
 follow real time, counted from startRecording(), also in a test run, whose simulated clock does not move for them: a
-blocking read lasts as long as its sound and `stop()` ends it, a non-blocking one answers what there is. Nothing is lost
+blocking read lasts as long as its sound and `stop()` ends it (with 0 when the next startRecording() is there first), a
+non-blocking one answers what there is, and a ByteBuffer that is not direct gets 0. Nothing is lost
 when an app reads late, where a device's buffer runs over, so a slow machine hears the same samples. Each
 startRecording() begins the input again. Robolectric's `ShadowAudioRecord` is final, so `ShadowSimAudioRecord` stands in its
 place and asks it for its source: one set with `setSource` wins, and without `--mic` everything is as below.
