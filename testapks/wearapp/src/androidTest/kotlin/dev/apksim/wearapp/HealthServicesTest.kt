@@ -156,6 +156,24 @@ class HealthServicesTest {
     hears("60 today", "110 today", "goal")
   }
 
+  @Test
+  fun losingPermissionEndsListeningBeforeTheExercise() {
+    client.passiveMonitoringClient.setPassiveListenerCallback(PassiveListenerConfig(emptySet(), true, emptySet(), emptySet()),
+      object : PassiveListenerCallback {
+        override fun onUserActivityInfoReceived(info: UserActivityInfo) {
+          heard += info.userActivityState.name.removePrefix("USER_ACTIVITY_")
+        }
+        override fun onPermissionLost() { heard += "lost" }
+      })
+    hears("PASSIVE")
+    done(client.exerciseClient.startExerciseAsync(ExerciseConfig(ExerciseType.WALKING, setOf(DataType.STEPS_TOTAL),
+      isAutoPauseAndResumeEnabled = false, isGpsEnabled = false)))
+    hears("PASSIVE", "EXERCISE")
+    instrumentation.uiAutomation.revokeRuntimePermission("dev.apksim.wearapp", "android.permission.ACTIVITY_RECOGNITION")
+    hears("PASSIVE", "EXERCISE", "lost")
+    tracked("3 UNKNOWN")
+  }
+
   /** An exercise is what the wearer is doing, awake or not. */
   @Test
   fun exerciseIsTheActivity() {

@@ -208,11 +208,12 @@ public final class HealthServices {
       p = passive;
     }
     if (m != null && !Sensors.heartRatePermitted()) m.close();
+    // Ending the exercise changes the activity. Remove listeners that may no longer hear it first.
+    if (p != null) p.permissionLost();
     if (e != null) {
       e.permissionLost();
       activityChanged();
     }
-    if (p != null) p.permissionLost();
   }
 
   /** Steps, metres, calories or floors: for the exercise in progress, and for the day. */
