@@ -1,6 +1,6 @@
 package org.robolectric.android.controller;
 
-// apksim's copy of Robolectric 4.18.1's ActivityController, ahead of it on the class path. Six changes:
+// apksim's copy of Robolectric 4.18.1's ActivityController, ahead of it on the class path. Seven changes:
 // 1. In configurationChange: no System.gc() after the old activity is destroyed. It is a full stop-the-world collection
 //    inside every rotation, appearance, locale or font-scale change that recreates an activity (any in the stack, shown
 //    or not): ~60 ms on the test app's heap, 180-250 ms with 500 MB live, with every thread stopped, where a device
@@ -20,6 +20,7 @@ package org.robolectric.android.controller;
 // 5. windowFocusChanged leaves the focus with a dialog the activity showed before its own window was there.
 // 6. stop and configurationChange stop the window of an activity that draws it itself (dev.apksim.video.TakenSurface), as
 //    a device does before onStop: the app hears there that its surface goes. Any other window has none and is kept.
+// 7. A headset's activity that is made again is in the space of the one before (dev.apksim.xr.XrScene.madeAgain).
 
 import static android.os.Build.VERSION_CODES.N_MR1;
 import static android.os.Build.VERSION_CODES.O_MR1;
@@ -619,6 +620,7 @@ public class ActivityController<T extends Activity>
           instantiateActivity(
               (Class<T>) component.getClass(),
               component.getIntent() != null ? component.getIntent() : getIntent());
+      if (dev.apksim.Device.headset()) dev.apksim.xr.XrScene.madeAgain(component, recreatedActivity);
       final org.robolectric.shadows.ActivityReflector activityReflector =
           reflector(org.robolectric.shadows.ActivityReflector.class, recreatedActivity);
 
@@ -789,7 +791,9 @@ public class ActivityController<T extends Activity>
     Intent recreateIntent = component.getIntent() != null ? component.getIntent() : getIntent();
     destroy();
 
+    T was = component;
     component = instantiateActivity((Class<T>) component.getClass(), recreateIntent);
+    if (dev.apksim.Device.headset()) dev.apksim.xr.XrScene.madeAgain(was, component);
     activityReflector = reflector(org.robolectric.shadows.ActivityReflector.class, component);
     attached = false;
     attach(/* activityOptions= */ null, lastNonConfigurationInstances, overrideConfig);

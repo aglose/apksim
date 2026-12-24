@@ -55,6 +55,12 @@ final class SystemFeatures {
     "android.software.input_methods",
   };
 
+  /** An Android XR headset's, besides a tablet's: Jetpack XR looks for the first two. */
+  private static final String[] HEADSET = {
+    "android.software.xr.api.spatial", "android.software.xr.api.openxr", "android.hardware.xr.input.hand_tracking",
+    "android.hardware.xr.input.controller", "android.hardware.xr.input.eye_tracking",
+  };
+
   /**
    * The values Robolectric had for the keys apksim changed since the last reset (null: it had none), so a switch to
    * another device kind starts again from Robolectric's. Main thread only.
@@ -117,6 +123,7 @@ final class SystemFeatures {
       for (String f : HANDHELD) want.put(f, true);
       if (d.kind().equals("desktop")) want.put("android.hardware.type.pc", true);
       if (d.auto()) want.put("android.hardware.type.automotive", true);
+      if (d.xr()) for (String f : HEADSET) want.put(f, true);
     }
     for (String f : Sensors.ALL_FEATURES) want.put(f, false);
     for (String f : Sensors.features()) want.put(f, true);

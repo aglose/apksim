@@ -1724,6 +1724,12 @@ minutes or so with the APKs cached (an estimate), and for its turn in the queue:
 `scripts/car-check.sh APK OUT [IMAGE]` goes through the templates of the car fixture (`testapks/composeapp/car`) with the
 `car` command (car-apps.md), in `ci-smoke.sh`'s part `app` on its `minified` build, and against a checkout without IMAGE.
 
+## Headset checks
+
+`scripts/xr-check.sh APK OUT [IMAGE]` goes through the headset fixture (`testapks/composeapp/xr`) with the `xr` command
+(xr.md), in `ci-smoke.sh`'s part `app` on its `minified` build, and against a checkout without IMAGE. This check and the car's start
+apksim with `--no-sandbox` when they run without IMAGE: on a Mac the sandbox denies a screenshot under the home folder.
+
 ## Wear activity checks
 
 `scripts/wear-check.sh APK OUT [IMAGE]` drives a round watch without plugins, checks the visible

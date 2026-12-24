@@ -383,6 +383,9 @@ public final class ClassTranslator implements Opcodes {
       int code = cur.uleb();
       int access = rawAccess & 0xffff;
       DexFile.MethodRef m = dex.method(idx);
+      // Jetpack XR's natives, whose libraries need a headset: answered in Java.
+      boolean xr = (access & ACC_NATIVE) != 0 && xrNatives(name) && "ZIJFVL[".indexOf(m.ret().charAt(0)) >= 0;
+      if (xr) access &= ~ACC_NATIVE;
       boolean init = hiddenApis && m.name().equals("<clinit>");
       String hidden = hiddenApis ? HiddenApiShape.answer(m, (access & ACC_STATIC) != 0) : null;
       if (hidden != null) code = 0;
@@ -430,6 +433,7 @@ public final class ClassTranslator implements Opcodes {
           throw new IllegalStateException("translating " + name + "." + m.name() + m.descriptor(), e);
         }
       } else {
+        if (xr) xrNative(mv, m, (access & ACC_STATIC) != 0);
         if (hidden != null) HiddenApis.body(mv, m, hidden); else mv.visitEnd();
       }
       if (node != null) {
@@ -440,6 +444,70 @@ public final class ClassTranslator implements Opcodes {
         else node.accept(cw);
       }
     }
+  }
+
+  /** Jetpack XR's classes whose native methods XrNatives answers: here, as the class cache's key covers this package. */
+  private static final String[] XR_NATIVES = {
+    "androidx/xr/runtime/openxr/", "androidx/xr/arcore/openxr/", "androidx/xr/scenecore/spatial/rendering/impress/",
+    "com/google/androidxr/splitengine/", "com/google/ar/imp/view/", "com/google/imp/splitengine/extensions/"};
+
+  private static boolean xrNatives(String className) {
+    if (!className.startsWith("androidx/xr/") && !className.startsWith("com/google/")) return false;
+    for (String p : XR_NATIVES) {
+      if (className.startsWith(p)) return true;
+    }
+    return false;
+  }
+
+  /** The body {@code return XrNatives.callX(ThisClass.class, "name", new Object[] {arguments})}. */
+  private void xrNative(MethodVisitor mv, DexFile.MethodRef m, boolean isStatic) {
+    final String natives = "dev/apksim/xr/XrNatives";
+    mv.visitCode();
+    mv.visitLdcInsn(org.objectweb.asm.Type.getObjectType(name));
+    mv.visitLdcInsn(m.name());
+    String[] params = m.params();
+    mv.visitIntInsn(BIPUSH, params.length);
+    mv.visitTypeInsn(ANEWARRAY, "java/lang/Object");
+    int local = isStatic ? 0 : 1;
+    for (int i = 0; i < params.length; i++) {
+      org.objectweb.asm.Type t = org.objectweb.asm.Type.getType(params[i]);
+      mv.visitInsn(DUP);
+      mv.visitIntInsn(BIPUSH, i);
+      mv.visitVarInsn(t.getOpcode(ILOAD), local);
+      local += t.getSize();
+      String box = switch (params[i].charAt(0)) {
+        case 'Z' -> "java/lang/Boolean";
+        case 'B' -> "java/lang/Byte";
+        case 'S' -> "java/lang/Short";
+        case 'C' -> "java/lang/Character";
+        case 'I' -> "java/lang/Integer";
+        case 'J' -> "java/lang/Long";
+        case 'F' -> "java/lang/Float";
+        case 'D' -> "java/lang/Double";
+        case 'L', '[' -> null;
+        default -> throw new IllegalStateException(params[i]);
+      };
+      if (box != null) mv.visitMethodInsn(INVOKESTATIC, box, "valueOf", "(" + params[i] + ")L" + box + ";", false);
+      mv.visitInsn(AASTORE);
+    }
+    String ret = m.ret(), args = "(Ljava/lang/Class;Ljava/lang/String;[Ljava/lang/Object;)";
+    String method = switch (ret.charAt(0)) {
+      case 'Z' -> "callBoolean";
+      case 'I' -> "callInt";
+      case 'J' -> "callLong";
+      case 'F' -> "callFloat";
+      case 'V', 'L', '[' -> "call";
+      default -> throw new IllegalStateException(ret);
+    };
+    mv.visitMethodInsn(INVOKESTATIC, natives, method, args + (method.equals("call") ? "Ljava/lang/Object;" : ret), false);
+    org.objectweb.asm.Type r = org.objectweb.asm.Type.getType(ret);
+    if (ret.equals("V")) {
+      mv.visitInsn(POP);
+    } else if (method.equals("call")) {
+      mv.visitTypeInsn(CHECKCAST, r.getInternalName());
+    }
+    mv.visitInsn(r.getOpcode(IRETURN));
+    mv.visitMaxs(7, Math.max(1, local));
   }
 
   // ---------------------------------------------------------------- annotations

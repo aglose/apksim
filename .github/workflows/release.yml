@@ -521,6 +521,7 @@ jobs:
             testapks/composeapp/probe/build/outputs/apk
             testapks/composeapp/webrtc/build/outputs/apk
             testapks/composeapp/car/build/outputs/apk
+            testapks/composeapp/xr/build/outputs/apk
           retention-days: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release/')) && 7 || 2 }}
 
   # Each image, built on its own architecture. On main it is pushed as the candidate (ghcr.io/aglose/apksim-candidate:ARCH,

@@ -855,6 +855,7 @@ public class Host {
           }
           // Also behind an event this turn dispatched: what it posted runs below (Back on the root activity hides the app).
           if ((startsActivity(cmd.args) || editsText(cmd) || cmd.args[0].equals("tap-text") && awayInFront
+              || cmd.args[0].equals("xr") && cmd.args.length > 1 && !cmd.args[1].equals("info")  // it moves what the input is meant for
               || AppProcesses.on && AppProcesses.other() && AwayCommands.theirs(cmd.args)) && (!pendingScript.isEmpty() || drag != null || lastInput == start)) {
             afterInput.add(new AfterInput(cmd, System.nanoTime()));
             pendingScript.add(new SimWindow.Event(AFTER_INPUT, 0, 0, 0));
@@ -3274,7 +3275,10 @@ public class Host {
       if (!forResult && token == 0 && deliverToRunning(c.getClassName(), next)) continue;
       Activity under = stack.isEmpty() ? null : stack.peek().get();  // not always the requester: see Asked
       List<ActivityController<? extends Activity>> cleared = clearsTask(next) ? new ArrayList<>(stack) : List.of();
+      boolean full = start.options != null && Device.headset() && start.options.getBoolean(dev.apksim.xr.XrScene.START_FULL_SPACE);
+      if (full) dev.apksim.xr.XrScene.startFull(AppInfo.activityClass(c.getClassName()));
       start(c.getClassName(), next);
+      if (full) dev.apksim.xr.XrScene.started(stack.isEmpty() ? null : stack.peek().get());
       // The task's earlier activities finish (issue 892), and a no-history one (a splash, a sign-in screen) once an
       // opaque start covers it, as a device finishes it on stop: the loops below stop and destroy them.
       Activity top = stack.peek().get();
@@ -3691,6 +3695,10 @@ public class Host {
     } catch (IllegalAccessException e) {
       throw new IllegalStateException(e);
     }
+    if (Device.headset()) {
+      xrFront();
+      added = dev.apksim.xr.XrScene.withPanels(added);
+    }
     return stackSubWindows(added);
   }
 
@@ -3852,7 +3860,7 @@ public class Host {
         boolean down = e.type() == SimWindow.SECOND_DOWN;
         int id = fingerId(e);
         if (touchTarget != null && down != fingers.containsKey(id)) {
-          fingers.put(id, new float[] {e.x(), e.y()});
+          fingers.put(id, onTouchPanel(e.x(), e.y()));
           sendFingers(down ? MotionEvent.ACTION_POINTER_DOWN : MotionEvent.ACTION_POINTER_UP, id, now);
           if (!down) fingers.remove(id);
         }
@@ -3861,12 +3869,17 @@ public class Host {
         downTime = now;
         sendOutsideTouches(rootViews().stream().filter(r -> AwayActivities.is(TestActivities.activityOf(r), (int) e.value())).toList(), 0, e, now);
       }
-      case SimWindow.SECOND_MOVE -> fingers.computeIfPresent(fingerId(e), (id, was) -> new float[] {e.x(), e.y()});
+      case SimWindow.SECOND_MOVE -> fingers.computeIfPresent(fingerId(e), (id, was) -> onTouchPanel(e.x(), e.y()));
       case SimWindow.TOUCH2_CENTRE, SimWindow.TOUCH2_DOWN, SimWindow.TOUCH2_MOVE, SimWindow.TOUCH2_UP -> dispatchTouch2(e, now, missed);
       case SimWindow.WHEEL -> dispatchWheel(e, now, Device.current().watch());
       case SimWindow.ROTARY -> dispatchWheel(e, now, true);
       case SimWindow.BACK -> {
-        if (!dispatchPredictiveBack()) sendKey(KeyEvent.KEYCODE_BACK, 0, now);
+        View panel = Device.headset() ? keyTarget(rootViews()) : null;
+        if (!dispatchPredictiveBack()) {
+          // An embedded panel's window has no activity to finish: what its own callback does, in an app without them.
+          if (panel != null && dev.apksim.xr.XrScene.embedded(panel)) Crashes.app(stack.peek().get()::onBackPressed);
+          else sendKey(KeyEvent.KEYCODE_BACK, 0, now);
+        }
         if (gridHz() < 120) postInputFrames = 4;
         if (Boolean.getBoolean("apksim.fastTransitions")) fastTransitionMs = 220;
       }
@@ -4145,7 +4158,73 @@ public class Host {
   /** Where the last touch went down, in display pixels (`stats` lastDown): what a window click reached. */
   private String lastDown = "none";
 
+  /** The panel in Full Space that a gesture went down on, whose coordinates its events have. */
+  private dev.apksim.xr.XrScene.Placement touchPanel;
+
+  /** The event at its place on its panel, on a headset in Full Space; the nodes that listen for the pointer hear of it. */
+  private SimWindow.Event onPanel(SimWindow.Event e) {
+    int action = e.type() == SimWindow.DOWN ? MotionEvent.ACTION_DOWN : e.type() == SimWindow.UP ? MotionEvent.ACTION_UP
+        : e.type() == SimWindow.CANCEL ? MotionEvent.ACTION_CANCEL : MotionEvent.ACTION_MOVE;
+    if (e.type() == SimWindow.DOWN) touchPanel = dev.apksim.xr.XrScene.at(rootViews(), this::position, e.x(), e.y());
+    if (e.type() == SimWindow.DOWN && (touchPanel != null || !dev.apksim.xr.XrScene.spatial())) {
+      List<View> roots = rootViews();
+      xrFocus(touchPanel == null ? roots : dev.apksim.xr.XrScene.on(touchPanel, roots), roots);
+    }
+    dev.apksim.xr.XrScene.pointer(action, e.x(), e.y(), touchPanel);
+    if (touchPanel == null) return e;
+    float[] at = dev.apksim.xr.XrScene.onPanel(touchPanel, e.x(), e.y());
+    return new SimWindow.Event(e.type(), at[0], at[1], e.value());
+  }
+
+  /** {@link #rootViews}, for the headset's own classes. */
+  public static List<View> xrWindows() {
+    return rootViews();
+  }
+
+  /** The top window of a headset's panel has the focus, and no other: not one out of sight either, which would have it still when seen again. */
+  public static void xrFocus(List<View> panel, List<View> roots) {
+    View focus = focusableWindow(panel, 0);
+    if (focus != null) ShadowSimWindowManagerImpl.focus(focus, dev.apksim.xr.XrScene.withHidden(roots));
+  }
+
+  /** Tells the headset's scene which activity is in front. */
+  public static void xrFront() {
+    Host h = current;
+    dev.apksim.xr.XrScene.front(h == null || h.stack.isEmpty() ? null : h.stack.peek().get());
+  }
+
+  /** The headset's space looks otherwise: the loop, which may sleep, draws it. */
+  public static void xrChanged() {
+    wake();
+  }
+
+  /** {@link Device#headset}, for the headset's own classes. */
+  public static boolean headset() {
+    return Device.headset();
+  }
+
+  /** `setMainWindowSize` of a headset's front activity: its window's size, not the display's. */
+  public static void xrWindow(Activity activity, int width, int height) {
+    activity.getWindow().setLayout(width, height);
+  }
+
+  /** A file of the simulated device's, beside the app's data; null without a data slot. */
+  public static Path deviceFile(String name) {
+    Path dir = SlotDevice.currentDir();
+    return dir == null ? null : dir.resolve(name);
+  }
+
   private void dispatchTouch(SimWindow.Event e, long now, List<Due> missed) {
+    if (Device.headset()) {
+      missed = missed.stream().map(m -> new Due(onPanel(m.event()), m.at())).toList();
+      e = onPanel(e);
+      if (e.type() == SimWindow.DOWN && touchPanel == null && dev.apksim.xr.XrScene.spatial()) {
+        touchTarget = null;  // the room: no window's
+        return;
+      }
+    } else {
+      touchPanel = null;
+    }
     if (e.type() == SimWindow.DOWN) TouchMode.set(true);  // a touch on the screen enters touch mode, as on a device
     // Three-button navigation: the bar's window takes the touches that go down on it, as SystemUI's does.
     String button = SystemBars.buttonTouch(e.type(), e.x(), e.y(), w, h);
@@ -4169,6 +4248,7 @@ public class Host {
       lastDown = Math.round(e.x()) + "," + Math.round(e.y());
       List<View> roots = rootViews();
       touchTarget = null;
+      if (touchPanel != null) roots = dev.apksim.xr.XrScene.on(touchPanel, roots);
       for (int i = roots.size() - 1; i >= 0 && touchTarget == null; i--) {
         if (!isUntouchable(roots.get(i))) touchTarget = roots.get(i);  // the fallback: the topmost window that takes touches
       }
@@ -4331,7 +4411,7 @@ public class Host {
       dispatchTouch(new SimWindow.Event(SimWindow.DOWN, x1, y1, 0), now, List.of());
       if (touchTarget != null) {
         View target = touchTarget;
-        MotionEvent m = twoFingers(MotionEvent.ACTION_POINTER_DOWN, now, x1, y1, x2, y2);
+        MotionEvent m = twoFingersAt(MotionEvent.ACTION_POINTER_DOWN, now, x1, y1, x2, y2);
         try {
           withPkg(packageOfView(target), () -> target.dispatchTouchEvent(m));
         } finally {
@@ -4341,12 +4421,13 @@ public class Host {
     } else if (touchTarget != null && e.type() == SimWindow.TOUCH2_MOVE) {
       // The missed moves first, as its history (dispatchTouch).
       Due own = new Due(e, now), first = missed.isEmpty() ? own : missed.get(0);
-      MotionEvent m = twoFingers(MotionEvent.ACTION_MOVE, first.at(), first.event().x(), first.event().y(),
+      MotionEvent m = twoFingersAt(MotionEvent.ACTION_MOVE, first.at(), first.event().x(), first.event().y(),
           secondX(first.event().x()), secondY(first.event().y()));
       for (int i = 1; i <= missed.size(); i++) {
         Due s = i < missed.size() ? missed.get(i) : own;
-        float x = s.event().x() - touchDx, y = s.event().y() - touchDy;
-        m.addBatch(s.at(), pairCoords(x, y, secondX(s.event().x()) - touchDx, secondY(s.event().y()) - touchDy), 0);
+        float[] one = onTouchPanel(s.event().x(), s.event().y());
+        float[] two = onTouchPanel(secondX(s.event().x()), secondY(s.event().y()));
+        m.addBatch(s.at(), pairCoords(one[0] - touchDx, one[1] - touchDy, two[0] - touchDx, two[1] - touchDy), 0);
       }
       View target = touchTarget;
       try {
@@ -4356,7 +4437,7 @@ public class Host {
       }
     } else if (touchTarget != null) {
       View target = touchTarget;
-      MotionEvent m = twoFingers(MotionEvent.ACTION_POINTER_UP, now, x1, y1, x2, y2);
+      MotionEvent m = twoFingersAt(MotionEvent.ACTION_POINTER_UP, now, x1, y1, x2, y2);
       try {
         withPkg(packageOfView(target), () -> target.dispatchTouchEvent(m));
       } finally {
@@ -4364,6 +4445,16 @@ public class Host {
       }
       dispatchTouch(new SimWindow.Event(SimWindow.UP, x1, y1, 0), now, List.of());
     }
+  }
+
+  /** Two fingers at places on the screen, which on a headset are on the panel the first went down on. */
+  private MotionEvent twoFingersAt(int action, long now, float x1, float y1, float x2, float y2) {
+    float[] a = onTouchPanel(x1, y1), b = onTouchPanel(x2, y2);
+    return twoFingers(action, now, a[0], a[1], b[0], b[1]);
+  }
+
+  private float[] onTouchPanel(float x, float y) {
+    return touchPanel == null ? new float[] {x, y} : dev.apksim.xr.XrScene.onPanel(touchPanel, x, y);
   }
 
   /** Where the second finger is with the first at x: as far from it as it went down, or on the other side of the centre. */
@@ -4548,6 +4639,9 @@ public class Host {
    * focus is not used: in a snapshot run the activity's window keeps it while a dialog is on top. Null when none qualifies.
    */
   static View keyTarget(List<View> roots) {
+    if (Device.headset() && dev.apksim.xr.XrScene.spatial()) {  // panels are side by side: the one touched last (onPanel)
+      for (View r : roots) if (ShadowSimWindowManagerImpl.hasFocus(r)) return r;
+    }
     return focusableWindow(roots, 0);
   }
 
@@ -4770,6 +4864,7 @@ public class Host {
    * A window its traversal recorded ({@link #recordIfRunning}) still needs the frame that shows it, dirty or not.
    */
   private boolean needsFrame(List<View> roots) {
+    if (Device.headset() && dev.apksim.xr.XrScene.needsFrame()) return true;
     int n = 0;
     for (View r : roots) {
       if (!HwRenderer.drawn(r)) continue;
@@ -4831,6 +4926,7 @@ public class Host {
 
   /** Where a window of this size goes: its gravity and offsets on the display. */
   private int[] position(View root, int rw, int rh) {
+    if (Device.headset() && dev.apksim.xr.XrScene.panel(root)) return new int[2];
     int x = 0;
     int y = 0;
     if (root.getLayoutParams() instanceof WindowManager.LayoutParams appLp) {
@@ -4951,7 +5047,8 @@ public class Host {
   private boolean deferRaster() {
     return !firstFrame && Boolean.getBoolean("apksim.lazyRaster") && !MjpegRecorder.recording()
         && !SimWindow.displayAvailable() && !FrameStream.active() && !FlightRecorder.screen
-        && !SharedSurface.active() && !SharedFrames.active();
+        && !SharedSurface.active() && !SharedFrames.active()
+        && !(Device.headset() && (dev.apksim.xr.XrScene.spatial() || dev.apksim.xr.XrScene.needsFrame()));  // the room is drawn with the frame
   }
 
   /** The same for a producer of pictures on its own thread (EglWindow), which then need not read each one. False without a Host (a test run). */

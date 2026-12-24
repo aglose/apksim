@@ -51,7 +51,7 @@ final class Session {
   private static final int MIN_IN_FLIGHT = 2;
   /** Bytes sent and not yet acknowledged, past the first {@link #MIN_IN_FLIGHT} frames: a slow link sees current frames. */
   private static final long IN_FLIGHT_BYTES = 1 << 20;
-  static final List<String> DEVICES = List.of("phone", "foldable", "tablet", "desktop", "tv", "watch", "wear", "auto", "watch-small", "watch-large", "pixel-10-pro-fold",
+  static final List<String> DEVICES = List.of("phone", "foldable", "tablet", "desktop", "tv", "watch", "wear", "auto", "xr", "watch-small", "watch-large", "pixel-10-pro-fold",
       "galaxy-s25", "galaxy-s25-plus", "galaxy-s25-ultra", "galaxy-a56", "galaxy-z-fold7", "galaxy-z-flip7", "galaxy-z-trifold");
 
   final String id;
@@ -3622,7 +3622,7 @@ final class Session {
   /** What only a simulated device has (issue 626): refused in a device session, with a word on why. */
   static final java.util.Set<String> SIMULATOR_ONLY = java.util.Set.of("device", "viewport", "window", "camera", "sensor", "sysfs",
       "fold", "inspect", "rec", "keep", "appearance", "locale", "fontscale", "animscale", "permission", "audio", "video",
-      "rotary", "ambient", "detach", "attach", "handoff", "tile", "whs", "car", "watch", "complication", "watchface");
+      "rotary", "ambient", "detach", "attach", "handoff", "tile", "whs", "car", "xr", "watch", "complication", "watchface");
 
   /** The bridge's command line: this JVM's java and class path, which have DeviceBridge. */
   private List<String> deviceCommand(Path apk) throws IOException {

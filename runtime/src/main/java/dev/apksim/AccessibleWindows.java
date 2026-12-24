@@ -87,6 +87,14 @@ final class AccessibleWindows {
   /** Of root views in WindowManagerGlobal's order ({@link #stack}), the shown ones accessibility reports, bottom to top. */
   static List<View> reported(List<View> roots) {
     List<View> shown = shown(roots);
+    if (Device.headset()) {  // a window covers only what is on its own panel
+      java.util.Collection<List<View>> panels = dev.apksim.xr.XrScene.byPanel(shown);
+      if (panels != null) return panels.stream().flatMap(p -> matter(p).stream()).toList();
+    }
+    return matter(shown);
+  }
+
+  private static List<View> matter(List<View> shown) {
     List<WindowManager.LayoutParams> params = new ArrayList<>();
     for (View v : shown) params.add((WindowManager.LayoutParams) v.getLayoutParams());
     boolean[] keep = reported(shown, params);

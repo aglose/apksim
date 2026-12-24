@@ -116,6 +116,7 @@ public final class Nodes {
       this.host = host;
       this.virtualId = virtualId;
       this.info = info;
+      if (Device.headset()) dev.apksim.xr.XrScene.toScreen(host.getRootView(), info);  // a panel in the room
     }
 
     /**
@@ -136,6 +137,8 @@ public final class Nodes {
       android.graphics.Point display = AccessibleWindows.displaySize(host);
       Rect clip = virtualId != AccessibilityNodeProvider.HOST_VIEW_ID && host.isAttachedToWindow()
           ? hostClip(host) : null;
+      // The bounds are already where the panel is seen in the room: the clip has to be there too.
+      if (clip != null && Device.headset()) dev.apksim.xr.XrScene.toScreen(host.getRootView(), clip);
       return isBoundsOnScreen(r, display.x, display.y, clip);
     }
 

@@ -22,6 +22,7 @@ title: "Android device profiles and launch options"
 | `tv` | 960 × 540 | 1080p; television UI mode, D-pad, no touchscreen |
 | `watch` (also `wear`), `watch-small`, `watch-large` | 227 × 227, 192 × 192, 240 × 240 | Wear OS: a round screen, watch UI mode, no system bars (below) |
 | `auto` | 1920 × 1080 at 160 dpi | Android Automotive's landscape head unit: car UI mode, the `android.hardware.type.automotive` feature, no phone system bars. An app of the Car App Library shows its screens with [`car show`](automation.md). There are no car services (`CarService`, vehicle properties), so an app that needs them runs but gets none |
+| `xr` | 1024 × 640 at 320 dpi | An Android XR headset's Home Space. Apps built with Jetpack XR can go to Full Space, where their panels stand in a room; the [`xr` command](automation.md) turns the view, moves the head and the panels. No 3D models or environments, hands or eyes |
 | `WxH[@density]` | custom | For example `1024x768@1.5` |
 
 **Folding phones** (`pixel-10-pro-fold`, `galaxy-z-fold7`, `galaxy-z-flip7`, `galaxy-z-trifold`):

@@ -42,6 +42,17 @@ final class DeviceIdentity {
   /** Build.TIME, Android 17's (the API 37 emulator's image, 2026-10-12). Robolectric leaves it at the one of a device without the property, -1 s. */
   private static final long BUILD_TIME = 1_791_779_392_000L;
 
+  private static String fingerprint;
+
+  /** `device`: to a headset or from one, whose Build.FINGERPRINT Jetpack XR knows it by. */
+  static void deviceChanged(Device was, Device now) {
+    if (was.xr() == now.xr() || TestActivities.testRun()) return;
+    if (was.xr() && !TestActivities.HEADSET.equals(Build.FINGERPRINT)) return;  // --build's
+    if (now.xr()) fingerprint = Build.FINGERPRINT;
+    String to = now.xr() ? TestActivities.HEADSET : fingerprint == null ? "robolectric" : fingerprint;
+    ReflectionHelpers.setStaticField(Build.class, "FINGERPRINT", to);
+  }
+
   /**
    * Sets host-matching ABI fields/properties/VMRuntime ISA, Build.TIME, --build fields and
    * Build.SERIAL/Build.getSerial() (idempotent, safe before attachBaseContext).
@@ -64,6 +75,8 @@ final class DeviceIdentity {
     SysProps.publish();  // --prop and setprop win over the ABI properties above
     ShadowVMRuntime.setCurrentInstructionSet(HostOs.instructionSet());
     ReflectionHelpers.setStaticField(Build.class, "TIME", BUILD_TIME);  // before --build TIME=...
+    // Before --build FINGERPRINT=...; a test run's stays Robolectric's (TestActivities.xrFingerprint).
+    if (Device.headset() && !TestActivities.testRun()) ReflectionHelpers.setStaticField(Build.class, "FINGERPRINT", TestActivities.HEADSET);
     buildFields();
     SysProps.buildToNative();
     String serial = serial();

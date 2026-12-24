@@ -78,6 +78,7 @@ frame callback that posts itself again for as long as it lives, as performance S
   plugin. `DexContainer.kt` writes a DEX 041 container of two classes, as no build tool does by default. Building `:app:assembleDebugAndroidTest` builds both; neither is
   installed.
   Its `car` module (`dev.apksim.car`) is a Car App Library app with no launcher activity (car-apps.md); CI uses its R8 build, `./gradlew :car:assembleMinified`.
+  Its `xr` module (`dev.apksim.xrfixture`) is an app for a headset, with SceneCore and with Compose for XR (xr.md); CI uses its R8 build, `./gradlew :xr:assembleMinified`.
   Its `webrtc` module (`dev.apksim.webrtc`, stream-webrtc-android) is an app of its own because the test app must stay
   without org.webrtc (media.md "Video"): one peer connection sends another H.264 (`ClipEncoder`, a Java encoder that
   hands out the frames of `pattern.h264`, as libwebrtc has no software H.264), or `webrtc://whep?url=URL` plays a WHEP

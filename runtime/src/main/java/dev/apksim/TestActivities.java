@@ -60,6 +60,23 @@ public final class TestActivities {
     return testRun() ? "apksim/device" : android.os.Build.FINGERPRINT;
   }
 
+  /** Build.FINGERPRINT on a headset outside a test run: any but "robolectric", which Jetpack XR takes for no headset at all. */
+  static final String HEADSET = "apksim/headset";
+
+  /**
+   * Build.FINGERPRINT as Jetpack XR reads it (the translator calls this for a read in its packages). In a test run the
+   * field itself stays "robolectric", for Compose's test idling; an app whose copy of the library has other names then
+   * gets no session.
+   */
+  public static String xrFingerprint() {
+    return Device.headset() ? HEADSET : android.os.Build.FINGERPRINT;
+  }
+
+  /** What app code makes a WeakReference for (the translator calls this before the constructor): held for a while on a headset. */
+  public static Object weakly(Object o) {
+    return Device.headset() ? dev.apksim.xr.XrNatives.hold(o) : o;
+  }
+
   /** The activities that have a window, bottom to top. */
   static List<Activity> withWindows() {
     List<View> views = ReflectionHelpers.getField(android.view.WindowManagerGlobal.getInstance(), "mViews");

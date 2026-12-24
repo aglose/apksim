@@ -139,7 +139,7 @@ apksim serve [--port N] [--bind ADDR] [--token FILE] [--max N] [--idle SECONDS] 
 ### Sessions
 
 - One session is one browser tab and one apksim instance: the APK, the device (phone, foldable, tablet, desktop,
-  TV, watch, watch-small, watch-large, the named phones and foldables such as galaxy-z-flip7: a round watch's stream has its corners cleared, and the wheel turns the crown), appearance, locale and font scale the tab asked for, and optionally a deep link opened once the app is up.
+  TV, xr (a headset), watch, watch-small, watch-large, the named phones and foldables such as galaxy-z-flip7: a round watch's stream has its corners cleared, and the wheel turns the crown), appearance, locale and font scale the tab asked for, and optionally a deep link opened once the app is up.
 - The instance is a normal launch: `apksim --headless --fresh --no-autofill --data-slots serve --control auto
   [options] APK` (`--no-autofill`: never the owner's saved sign-ins from `work/autofill`, which would sign a visitor
   in as them; `--data-slots serve`: app data in `serve-0`, `serve-1`..., never the `default`/`instance-N` slots an
@@ -771,7 +771,7 @@ The tab sends commands in the control channel's own words, and serve passes on o
 | Home button / click on the home screen | `home` / `resume` |
 | Rotate buttons | `rotate left\|right` |
 | Dark mode toggle | `appearance dark\|light` |
-| Device menu | `device phone\|foldable\|tablet\|desktop\|tv\|watch\|watch-small\|watch-large` (or a named device: `pixel-10-pro-fold`, `galaxy-...`; the page's menu has the generic ones) (also `rotary N`, `ambient on [burnin] [lowbit]\|off`, `watch weather rain temp 8`, `watch step-goal N`), a `--device-size` name or the app's own default size |
+| Device menu | `device phone\|foldable\|tablet\|desktop\|tv\|xr\|watch\|watch-small\|watch-large` (or a named device: `pixel-10-pro-fold`, `galaxy-...`; the page's menu has the generic ones) (also `rotary N`, `ambient on [burnin] [lowbit]\|off`, `watch weather rain temp 8`, `watch step-goal N`), a `--device-size` name or the app's own default size |
 | Open URL field | `open URL` (a URL without spaces); it and a page's `open=` parameter also open links whose filter lacks `BROWSABLE` (Security, below) |
 | A page's saved sign-in (see below) | `autofill fill FIELDS`, `autofill`, `autofill off` |
 | A page's script tapping an element by its text | `tap-text TEXT` (answered `tapped X,Y` or `not found: TEXT`) |

@@ -70,6 +70,7 @@ command or issue number, `grep -rn NAME docs/internals docs`.
 - `app-widgets.md`: home screen widgets: the widget service.
 - `phone-home.md`: `--launcher` on a phone: the home screen with icons, the list of apps and shortcuts.
 - `car-apps.md`: Car App Library apps: the `car` command, the host it is, the library's wire format.
+- `xr.md`: headsets (`--device xr`): Android XR's system library, panels in Full Space, the room, the `xr` command.
 - `webview.md`: WebView pages on the Mac's WKWebView (`webview/`, `webview.m`): how they stay off the network, what is not done;
   "androidx.javascriptengine" (`JsSandbox`, `jsengine.c`).
 - `network.md`: "Network": the tap, record, replay, conditions, connectivity.

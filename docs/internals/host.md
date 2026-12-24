@@ -492,7 +492,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   dismissing it after a failed pixel copy used to crash text selection. Checked by `apksim://exit?kind=magnifier`.
 - `ShadowSimWindowlessWindowManager`: a view in a `SurfaceControlViewHost` is added as a window with no input channel, as
   Robolectric's session has none to give; adding it used to end the app ("Adding window failed"). The view is attached
-  and laid out, but gets no touches, and nothing composites its surface package into another surface.
+  and laid out, but gets no touches, and nothing composites its surface package into another surface. A headset's panels
+  are the exception: they get their touches and are drawn (xr.md).
   On ART, `SurfaceHosts` attaches a `Win` on the creating looper. It stays out of the window stack, so it cannot
   take focus or appear in screenshots. Since no display traversal reaches this root, an invalidation reaching it
   or a canceled pre-draw queues a traversal one frame later on that looper. `WindowsTest` checks coalescing,

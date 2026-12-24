@@ -406,16 +406,22 @@ final class HwRenderer {
     }
     ArrayList<Object> shows = new ArrayList<>();
     shows.add(covered);
+    // A headset's windows, whose places in the room XrScene knows: its room is drawn anew in each frame.
+    ArrayList<View> panels = Device.headset() ? new ArrayList<>() : null;
     for (View root : roots) {
       if (!drawn(root)) continue;
+      // Of a panel that is out of sight.
+      if (panels != null && dev.apksim.xr.XrScene.spatial() && dev.apksim.xr.XrScene.placement(root) == null) continue;
       int[] at = placer.position(root);
       java.util.Collections.addAll(shows, recording(root), at[0], at[1],
           root == dimmer ? ((WindowManager.LayoutParams) root.getLayoutParams()).dimAmount : -1f);
+      if (panels != null) panels.add(root);
     }
     // With new pictures and the windows as they were, the root is left as it is: HWUI then says whether anything else changed.
-    boolean onlyPictures = pictures && shows.equals(rootShows);
-    if (!onlyPictures) recordRoot(shows);
-    rootShows = shows;
+    boolean onlyPictures = pictures && panels == null && shows.equals(rootShows);
+    if (!onlyPictures) recordRoot(shows, panels);
+    // A headset's root holds its room, which no other device's windows are the same as.
+    rootShows = panels == null ? shows : null;
     RecordingCanvas m = mark.beginRecording(1, 1);
     m.drawColor(0);
     mark.endRecording();
@@ -468,17 +474,23 @@ final class HwRenderer {
     }
   }
 
-  private void recordRoot(ArrayList<Object> shows) {
+  private void recordRoot(ArrayList<Object> shows, ArrayList<View> panels) {
     RecordingCanvas c = rootNode.beginRecording(width, height);
+    boolean room = panels != null && dev.apksim.xr.XrScene.drawRoom(c, width, height);  // Full Space: panels in a room
     // For the default process, whose own windows are below (AwayActivity), what none covers is see-through.
-    if (!(Boolean) shows.get(0)) {
+    if (!room && !(Boolean) shows.get(0)) {
       if (AppProcesses.other()) c.drawColor(0, android.graphics.BlendMode.CLEAR);
       else c.drawColor(0xff000000);
     }
     for (int i = 1; i < shows.size(); i += 4) {
+      View root = room ? panels.get(i / 4) : null;
+      dev.apksim.xr.XrScene.Placement panel = room ? dev.apksim.xr.XrScene.placement(root) : null;
+      if (room && panel == null) continue;
       int save = c.save();
+      if (room) dev.apksim.xr.XrScene.onto(c, panel);
       float dim = (Float) shows.get(i + 3);
-      if (dim >= 0) c.drawColor((int) (dim * 255) << 24);
+      if (dim >= 0 && !room) c.drawColor((int) (dim * 255) << 24);
+      if (room) dev.apksim.xr.XrScene.clip(c, panel, root);
       c.translate((Integer) shows.get(i + 1), (Integer) shows.get(i + 2));
       c.drawRenderNode((RenderNode) shows.get(i));
       c.restoreToCount(save);
