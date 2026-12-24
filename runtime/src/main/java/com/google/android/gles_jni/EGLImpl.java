@@ -14,8 +14,7 @@ import javax.microedition.khronos.egl.EGLSurface;
  * nothing here implements, so touching EGL10 at all ended the app (issue 574: an older camera preview's GL thread).
  * This one is EGL10 over android.opengl.EGL14, which {@code dev.apksim.gl.ShadowSimEGL14} runs on a real EGL where
  * there is one (test runs, `--gles on`) and Robolectric's stand-ins elsewhere, so the class always loads and calls
- * never crash. Handles are EGL14's native pointers, as on a device. Not done: pixmap surfaces, eglCopyBuffers, GL
- * through `EGLContext.getGL()` (the GL10/GL11 interface).
+ * never crash. Handles are EGL14's native pointers, as on a device. Not done: pixmap surfaces, eglCopyBuffers.
  */
 public class EGLImpl implements EGL10 {
   private EGLContextImpl mContext = new EGLContextImpl(-1);

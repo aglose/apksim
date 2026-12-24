@@ -1,7 +1,7 @@
 #!/bin/bash
 # Checks that the framework's own subclasses of the classes apksim replaces the shadow of work in a running instance
 # (testapks/replaced-class-fixture; issue 898: each ended the app with ClassCastException): a GLSurfaceView (its renderer
-# called on its GL thread, at the display's rate, through a pause and a resume; twice, the second time on a real GLES with
+# called on its GL thread, at the display's rate, through a pause and a resume, drawing through its GL10; twice, the second time on a real GLES with
 # --gles on where there is one), a VideoView playing a file to its end, an ActivityGroup, and a TabActivity with a tab that
 # is an activity; an app's own EGL code on a SurfaceView (EglActivity: what its config says, which swaps wait for the
 # display); what a SurfaceView's callbacks hear (SurfaceActivity: surfaceCreated once for a surface, surfaceChanged once
@@ -39,11 +39,13 @@ check() {  # NAME ACTIVITY EXPECTED [OPTION...]
 }
 GL="GLSurfaceView made
 onSurfaceCreated on a GL thread
+its GL10 has GLES20's version true
 onSurfaceChanged to the view's size true
 60 frames paced by the display true
 shows what a real GL drew true
 paused
 onSurfaceCreated on a GL thread
+its GL10 has GLES20's version true
 onSurfaceChanged to the view's size true
 60 frames paced by the display true
 shows what a real GL drew true
