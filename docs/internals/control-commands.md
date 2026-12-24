@@ -94,7 +94,8 @@ data`; mobile data is off by default, as apksim never showed a cellular network;
 data", `RadiosTest`),
 `biometrics [enroll|unenroll|match|nomatch|cancel]` (enrolled, KeyguardManager's `isDeviceSecure` and `isKeyguardSecure` are
 true as well, `ShadowSimKeyguardManager`, `BiometricsTest`: a device takes a fingerprint only with a PIN, pattern or password
-set. Not done: the PIN screen, so `createConfirmDeviceCredentialIntent` stays null), `bluetooth [on|off|toggle]` (`Bluetooth`: the adapter, on at
+set. Not done: the PIN screen. `createConfirmDeviceCredentialIntent` is the framework's, an intent for Settings, as on any
+secure device, and a running instance answers a start of it for a result RESULT_CANCELED; a test run only records it), `bluetooth [on|off|toggle]` (`Bluetooth`: the adapter, on at
 launch as an emulator boots, `--bluetooth off` otherwise; each switch, the app's own BluetoothAdapter.enable()/disable()
 included (`ShadowSimBluetoothAdapter`, allowed at any targetSdk as Robolectric allowed it), goes TURNING_ON then ON, or
 TURNING_OFF then OFF, with an ACTION_STATE_CHANGED broadcast for each and Settings.Global `bluetooth_on` following
