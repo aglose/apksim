@@ -952,6 +952,13 @@ final class DeviceControls {
           else app.startActivity(intent);
         }, a);
       }
+      case "complication" -> {
+        // complication [status | list | show COMPONENT [TYPE] | refresh | tap | remove]: a Wear OS complication of the app's, asked for its
+        // data as a watch face's slot asks (WearComplications). The source runs from the main looper, so a crash there is that looper's.
+        return WearComplications.command(app, () -> {
+          if (hiddenBy != null) show();
+        }, a);
+      }
       case "sensor" -> {
         // sensor [list|accel X Y Z|gyro X Y Z|tilt P R|shake|light LUX|proximity near|far|steps N|heart-rate BPM|worn yes|no|NAME off|on]: Sensors.
         // Events are posted to each listener's own looper, so a listener's exception is that looper's, not this command's.

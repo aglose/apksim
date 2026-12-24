@@ -1103,6 +1103,8 @@ through com.google.android.support:wearable's `RotaryEncoder`, the buttons after
 crown's button, the list, Back, the callbacks the app gets, and the last activity finishing. It is in part `wear` too.
 `WEAR_TILES=1` swipes through the app's tiles instead, with the tile host.
 
+`scripts/wear-complication-check.sh APK OUT [IMAGE]` asks the fixture's complications for their data (wear-complications.md), in part `wear`.
+
 `scripts/build-tile-host.sh` builds the tile host APK (wear-tiles.md) and `scripts/wear-tile-check.sh APK OUT [IMAGE]` drives the
 fixture's tiles with it, the last check of part `wear`; `wear-tile-pixels.py` reads its screenshot. The `minified` job builds the
 APK with the fixture and puts it in the same cache entry and `wearapp` artifact, as the image does not ship it, and

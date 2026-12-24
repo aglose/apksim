@@ -1,0 +1,47 @@
+# Wear OS complications
+
+A complication is a small value on a watch face (the next alarm, the steps so far) that another app supplies. The app has a
+`ComplicationDataSourceService`; the system binds it for a slot of the watch face, says which type of data the slot shows,
+asks, and gives the answer to the face. The face of `--launcher` (wear-home.md) shows the time and date only, so an app's complications could not be tried.
+
+## Parts
+`WearComplications` (runtime): the `complication` command, which is the watch face with one slot. The answer is text and nothing
+is drawn, so unlike a tile it needs no APK of ours and works wherever apksim does. Nothing loads it before the command is used.
+
+- **The AIDL is spoken in parcels** (`IComplicationProvider`, `IComplicationManager`): R8 renames an app's copy of the interfaces, so
+  calling them by reflection fails for the APKs people ship.
+- **The data is read from the parcel too**, a type and a Bundle. Its keys are the same in androidx and in the older
+  `com.google.android.support:wearable` (`ComplicationProviderService`), whose classes have other methods, and which R8 may strip of them.
+- **A text is asked of the app's own `ComplicationText`**: `getTextAt`, which androidx's rules keep, or the older `getText`. So countdowns
+  and times come out as the app's version of the library writes them. Without either, a plain text is read from its parcel, and a
+  time says that it cannot be.
+
+## What a source gets
+- Bind, `onComplicationActivated`, then a request. `refresh` is another request. Another `show`, or `remove`, is
+  `onComplicationDeactivated` and an unbind. Each `show` is a new slot, with a new id.
+- A type it declares in `SUPPORTED_TYPES`, its first unless one is named. A watch offers the user no other.
+- A request again every `UPDATE_PERIOD_SECONDS`, five minutes at the least, the shortest that Android's documentation says a watch keeps to.
+- `tap` sends the data's `PendingIntent`.
+
+`complication` answers with what a face would draw now: the texts on the app's clock (`clock`), and of a timeline the entry
+for this moment. `not-valid-now` is data outside its valid time range, which a face does not draw or tap. `no-data` is the source's own answer. An answer of null means nothing has changed, and keeps the data. A
+source that answers nothing in 20 s, the time the library documents, is an error, in the answer and on stderr; it keeps its data for `tap`, and an answer
+that comes later is taken.
+
+## Checked
+- `scripts/wear-complication-check.sh` on the fixture's `CountComplication`, `ClockComplication` and `BrokenComplication` (`testapks/wearapp/watchface`). And on `OldComplication` of `testapks/wearapp`, for the older library. In
+  `ci-smoke.sh`'s part `wear`.
+- By hand, unmodified: Home Assistant's release APK for Wear OS (2026.12.3, R8), signed out: both sources answer, and a tap on the second opens
+  its settings.
+- By hand: a debug build of Google's `Complications` sample, all nine sources, which cover the eight types and no data.
+
+## Not done
+- A watch face with slots, so nothing draws a complication, and there is one slot at a time.
+- An app's own request for an update (`ComplicationDataSourceUpdateRequester`): nobody answers it, `complication refresh` does it by hand.
+- Values and texts bound to a sensor or to the time by an expression (`DynamicFloat`, `DynamicString`): `value=dynamic`, and a text's fallback.
+- Preview data, a source's configuration activity before it is first used, the requests every second some system apps are allowed
+  (`onStartImmediateComplicationRequests`), and which watch faces a source calls safe.
+- How long a real watch waits for an answer was not measured.
+- An app of the older library that R8 has shrunk: how its texts are then read is written from the library's rules, and not run.
+- `kill-restore` and a replay from a checkpoint: the new process has no active complication.
+- `complication` in a test run (`--instrument`), which has no control channel of its own.
