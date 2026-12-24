@@ -6,7 +6,7 @@
   <a href="https://apksim.dev/latest/"><img src="https://img.shields.io/badge/docs-apksim.dev-6750a4" alt="Documentation"></a>
 </p>
 
-**Run Android apps built with Jetpack Compose, React Native or Flutter on your Apple Silicon Mac.** Test the same APK in Linux CI or share a live browser preview with a teammate.
+**Run Android apps built with Jetpack Compose, React Native or Flutter on your Apple Silicon Mac.** Test your app in Linux CI or share a live browser preview with a teammate.
 
 apksim is an open-source Android simulator (Apache 2.0). It runs unmodified APKs in one process, with no emulator, VM or install step. On a warm launch, your app appears in a resizable Mac window in ~0.2–0.5 s and renders at up to 120 fps.
 
@@ -32,7 +32,7 @@ On a Mac, click the **stack icon** in the menu bar to see running simulators. On
 
 To check an APK before launching it, run `apksim compat app-debug.apk` (requires Python 3). Add `--json` for per-library results and missing imports.
 
-Drive the app by hand, from scripts or with `adb`. Run Compose, Espresso and UiAutomator tests against the same build on macOS or headless in Docker on Linux (x86_64 and arm64, no KVM).
+Drive the app by hand, from scripts or with `adb`. Run Compose, Espresso and UiAutomator tests on macOS or headless in Docker on Linux without KVM. If your APK contains native libraries, choose a [Linux runner](https://apksim.dev/latest/linux-and-docker/) that matches their architecture (arm64 or x86_64).
 
 ```bash
 apksim --instrument app-debug-androidTest.apk app-debug.apk
