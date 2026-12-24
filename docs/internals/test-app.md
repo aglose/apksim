@@ -264,3 +264,6 @@ See the fixture README for commands.
 `NotifyActivity` posts notifications with a reply and with actions of their own for a watch, and `OngoingTestActivity` two ongoing activities.
 `CounterTile`, `ClockTile`, `BrokenTile` and `DeepTile` are its tiles (wear-tiles.md).
 `EagerTile` is one more, which asks for an update of itself in every request. All of it is one button.
+`testapks/wearapp/watchface` is a second app of the same build, for what a watch face and its complications need: androidx.wear.watchface and
+com.google.android.support:wearable, which `ButtonsActivity` uses, have classes of the same names. `CountComplication`, `ClockComplication` and
+`BrokenComplication` are its complications (wear-complications.md); `OldComplication`, of the older library, is in the first app.

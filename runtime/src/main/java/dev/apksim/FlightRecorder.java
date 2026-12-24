@@ -506,7 +506,7 @@ final class FlightRecorder {
       "rotate", "animscale", "memory", "home", "resume", "lock", "unlock", "open", "push", "permission", "location",
       "biometrics", "recreate", "process-death", "keyboard", "clock", "timezone", "bluetooth", "notifications", "jobs",
       "pick", "clipboard", "paste", "bars", "thermal", "restart", "network", "ambient", "camera", "mic", "sensor", "health", "screenreader",
-      "tile", "whs", "launcher", "watch");
+      "tile", "whs", "launcher", "watch", "complication");
 
   /** Where a command has a text that a recording keeps as its length: the clipboard's, or a reply to a notification. 0: none. */
   private static int textAt(String[] a) {
@@ -539,6 +539,7 @@ final class FlightRecorder {
         || a[1].equals("failures"))) return;
     if (a[0].equals("sensor") && (a.length == 1 || a[1].equals("list"))) return;  // the status query
     if (a[0].equals("launcher") && (a.length == 1 || a[1].equals("status"))) return;  // a query
+    if (a[0].equals("complication") && (a.length == 1 || a[1].equals("status") || a[1].equals("list"))) return;  // queries
     if (a[0].equals("tile") && (a.length == 1 || a[1].equals("status") || a[1].equals("list"))) return;  // queries
     if ((a[0].equals("ambient") || a[0].equals("whs")) && a.length == 1) return;  // the status query
     if (a[0].equals("watch") && (a.length == 1 || a.length == 2 && a[1].equals("weather"))) return;  // the status query

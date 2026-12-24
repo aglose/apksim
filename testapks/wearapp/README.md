@@ -34,6 +34,13 @@ argument to test it instead of the local runtime.
 `WEAR_NOTIFICATIONS=1 scripts/wear-home-check.sh "$apk" work/wear-notifications` does so on the watch's own screen.
 `OngoingTestActivity` starts two ongoing activities, which `WEAR_ONGOING=1 scripts/wear-home-check.sh "$apk" work/wear-ongoing` follows there.
 
+`watchface/` is a second app, built with the first. Its complications are asked for their data:
+
+```sh
+face=testapks/wearapp/watchface/build/outputs/apk/debug/watchface-debug.apk
+scripts/wear-complication-check.sh "$face" work/wear-complication
+```
+
 The app also has five tiles, drawn by apksim's tile host:
 
 ```sh

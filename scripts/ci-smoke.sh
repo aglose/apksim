@@ -1272,6 +1272,14 @@ if [[ -f "$wear" || "${SMOKE_WEAR:-}" == required ]]; then  # CI: a lost artifac
   "$ROOT/scripts/notification-reply-check.sh" "$wear" "$OUT/wear-notify" "$IMAGE"
   "$ROOT/scripts/health-services-check.sh" "$wear" "$OUT/health-services" "$IMAGE"
   "$ROOT/scripts/wear-weather-check.sh" "$wear" "$OUT/wear-weather" "$IMAGE"
+  # CI's minified job puts this one beside the fixture too; in a checkout it is where Gradle left it.
+  face="$ROOT/testapks/wearapp/build/outputs/apk/watchface-debug.apk"
+  [[ -f "$face" ]] || face="$ROOT/testapks/wearapp/watchface/build/outputs/apk/debug/watchface-debug.apk"
+  if [[ -f "$face" || "${SMOKE_WEAR:-}" == required ]]; then
+    "$ROOT/scripts/wear-complication-check.sh" "$face" "$OUT/wear-complication" "$IMAGE"
+  else
+    echo "wear-complication-check: skipped (no $face: ../composeapp/gradlew assembleDebug in testapks/wearapp builds it)"
+  fi
   # CI's minified job puts the tile host beside the fixture; in a checkout it is where build-tile-host.sh left it.
   tiles="$ROOT/testapks/wearapp/build/outputs/apk/wear-tile-host.apk"
   [[ -f "$tiles" ]] || tiles="$ROOT/work/runtime/wear-tile-host.apk"
