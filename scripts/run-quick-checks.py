@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Runs CI's fast, image-free checks in parallel across CPU cores.
 
-Usage: run-quick-checks.py [-j N]
+Usage: run-quick-checks.py [-j N] | --self-test
 Each check is self-contained (ephemeral ports, temp dirs). Prints one timing line per check
-in list order, prints full output for any failure, and exits 1 if any check fails.
+in list order, then the end of each failed check's output, after the failing lines from the part
+before it, and exits 1 if any check fails.
 """
-import argparse, concurrent.futures, os, subprocess, sys, time
+import argparse, concurrent.futures, os, re, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEBUG_APK = "testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk"
@@ -103,6 +104,7 @@ CHECKS = [
     ("Device profile converter", [sys.executable, "scripts/device-profile-json-check.py", "--converter-only"]),
     ("Release promotion", [sys.executable, "scripts/promote-release-check.py"]),
     ("serve-audio-check self-test", [sys.executable, "scripts/serve-audio-check.py", "--self-test"]),
+    ("What a failed quick check prints", [sys.executable, "scripts/run-quick-checks.py", "--self-test"]),
     ("Approval of outside pull requests", [sys.executable, "scripts/outside-approval.py", "--self-test"]),
 ]
 
@@ -115,10 +117,71 @@ def run_one(item):
     return name, r.returncode, time.monotonic() - t0, r.stdout
 
 
+TAIL = 4000  # characters of a failed check's output that are printed as they are
+BEFORE = 3  # lines printed before a failing one: often what the check's program logged about it
+MOST = 40  # failing lines printed from the part before the tail
+FAILING = re.compile(r"\b(FAIL(S|ED|URE)?|WRONG|Traceback|AssertionError|Exception in thread)\b")
+PASSED = re.compile(r"\s*(ok|PASS)\b")  # such a line may name a failure it tested
+
+
+def report(out):
+    """What to print of a failed check's output: its end, and the failing lines from the part that leaves out."""
+    if len(out) <= TAIL:
+        return out
+    start = len(out) - TAIL
+    # A line that the cut goes through counts as left out, so that it is printed whole if it failed.
+    lines = out[:start].split("\n")
+    lines[-1] += out[start:].split("\n", 1)[0]
+    failing = [i for i, line in enumerate(lines) if FAILING.search(line) and not PASSED.match(line)]
+    text, shown = [], -1
+    for i in failing[:MOST]:
+        first = max(shown + 1, i - BEFORE)
+        if first > shown + 1:
+            text.append("...")
+        text += [line if len(line) <= 500 else line[:500] + "..." for line in lines[first:i + 1]]
+        shown = i
+    if len(failing) > MOST:
+        text.append(f"... and {len(failing) - MOST} more failing lines")
+    if not failing:
+        text.append("(none)")
+    return "\n".join([f"--- failing lines before the last {TAIL} characters:", *text, f"--- the last {TAIL} characters:", out[start:]])
+
+
+def self_test():
+    bad = []
+
+    def check(ok, what):
+        print(("ok   " if ok else "FAIL ") + what)
+        if not ok:
+            bad.append(what)
+
+    passing = "".join(f"ok   step {i}\n" for i in range(1000))
+    check(report("FAIL a\nok   b\n") == "FAIL a\nok   b\n", "a short output is printed as it is")
+    got = report("one\ntwo\nthree\nfour\nFAIL early: 502\n" + passing + "FAIL late\n")
+    head, tail = got.split(f"--- the last {TAIL} characters:\n")
+    check(head.split("\n")[1:-1] == ["...", "two", "three", "four", "FAIL early: 502"], "an early failure, with the lines before it")
+    check(len(tail) == TAIL and tail.endswith("ok   step 999\nFAIL late\n"), "the end follows, as it was")
+    check(got.count("FAIL late") == 1, "a failure in the end is printed once")
+    got = report("FAIL a\nFAIL b\n" + passing).split("\n")
+    check(got[1:3] == ["FAIL a", "FAIL b"] and got[3].startswith("---"), "neighbours' lines are not repeated")
+    got = report("ok   a server that FAILED is retried\n" + passing)
+    check("(none)" in got and "retried" not in got, "a line that passed is not a failing one")
+    got = report("x\n" * 100 + "FAIL cut " + "y" * 50 + "\n" + "z" * (TAIL - 21) + "\n")
+    check("FAIL cut " + "y" * 50 + "\n" in got, "a failing line that the cut goes through is printed whole")
+    got = report("".join(f"FAIL {i}\n" for i in range(MOST + 5)) + passing)
+    check(f"FAIL {MOST - 1}\n" in got and f"FAIL {MOST}\n" not in got and "and 5 more failing lines" in got, "many failures are counted, not printed")
+    for line in ("FAILED: x", "3 FAILED", "Traceback (most recent call last):", "WRONG x", 'Exception in thread "main" x'):
+        check(line in report(line + "\n" + passing), f"failing: {line}")
+    sys.exit(1 if bad else 0)
+
+
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--self-test", action="store_true", help="check what is printed of a failed check, and run none")
     ap.add_argument("-j", type=int, default=min(4, os.cpu_count() or 4))
     a = ap.parse_args()
+    if a.self_test:
+        self_test()
     t_start = time.monotonic()
     failed = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, a.j)) as ex:
@@ -130,7 +193,7 @@ def main():
     total = time.monotonic() - t_start
     print(f"\n{len(CHECKS) - len(failed)}/{len(CHECKS)} quick checks passed in {total:.1f}s ({a.j} workers)", flush=True)
     for name, rc, out in failed:
-        print(f"\n=== FAIL: {name} (exit {rc}) ===\n{out[-4000:]}", file=sys.stderr)
+        print(f"\n=== FAIL: {name} (exit {rc}) ===\n{report(out)}", file=sys.stderr)
     sys.exit(1 if failed else 0)
 
 
