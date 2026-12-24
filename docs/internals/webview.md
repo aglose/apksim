@@ -154,7 +154,7 @@ which connects as the app's own sockets do (network.md "The page proxy"). If a p
 `onReceivedError` (`closeNetwork`, `nativeOpen`, `featureLeftOn`, `namesAreKept`).
 
 **Until then** (an app that only shows its own texts stays here, and pays for nothing below):
-- A content rule list blocks every address but `data:`, `blob:` and `about:`, for documents, images, styles, `fetch`, workers
+- A content rule list blocks every address but `data:`, `blob:`, `about:`, and `file:` and `content:`, which the app answers ("Files"), for documents, images, styles, `fetch`, workers
   and WebSockets.
 - WebRTC, which sends UDP whatever the rules say, link and DNS prefetching, preconnects, WebTransport, media devices,
   speech, notifications, shared workers and `navigator.share` are switched off by name (`_features`), and each this WebKit
@@ -167,7 +167,7 @@ which connects as the app's own sockets do (network.md "The page proxy"). If a p
   `_canPrefetchDNSForTesting:` says no. No answer within 20 s refuses pages too, with a message of its own. WebKit's network
   process gives the answer, and if it ends first WebKit answers NO by itself (seen on 27.2, also for a store without a
   proxy). So a store without a proxy is asked right after, and only its YES makes the NO before it count.
-- Of a page's own navigations only those to `data:`, `blob:` and `about:` are ever allowed; one to a web address is cancelled
+- Of a page's own navigations only those to the same are ever allowed; one to a web address is cancelled
   in `decidePolicyForNavigationAction`: once allowed, WebKit opened a TCP connection before the rules stopped the load. The app's own loads are told from them by the `WKNavigation` each was given
   (`isAppLoad`), as an app may load twice in a row or while the page is leaving. One flag for "the next is the app's"
   refused the second load and let the page's own through.
@@ -303,7 +303,7 @@ there is no page. A tap and a key do give a page that right, and the clipboard i
 - `history.pushState` and `replaceState`: `doUpdateVisitedHistory`, and `getUrl` follows. A move to a `#place`: `onPageFinished` too. For
   pages from the web and from files only; of a text's own moves nothing is heard. All of it is read from `_committedURL`: WKWebView's `URL` is that of a link on its way.
 - After a failed load the page before is gone to the app, though WebKit still has it (`gone`): an address in it with a `#place` is loaded, not moved to.
-- `file:` and `content:`: as a web address, without `shouldOverrideUrlLoading` for a redirect ("Files" below).
+- `file:` and `content:`: as a web address ("Files" below). A redirect to `content:` is `net::ERR_UNSAFE_REDIRECT`, after `shouldOverrideUrlLoading`; one to `file:` WebKit refuses itself, `net::ERR_FAILED` of the address asked for.
 - Any other address: started, `onReceivedError`, finished (`ERROR_UNSUPPORTED_SCHEME`). The page stays; if it was still loading
   its own `onPageFinished` is not heard after that, as a device has its error page in that place. None of the codes was compared with a device.
 - The user agent is an Android WebView's of the version the stand-in package has (`Mac.CHROMIUM`), with this device's Android version, model and build, "Mobile"
@@ -370,7 +370,7 @@ An app has one set of cookies: what it gives `CookieManager` is in its pages' re
   With no listener a line on stderr says so, once for each address.
 
 ## Files
-- **Who reads them.** WebKit gives `file:` and `content:` to a handler of ours, `PageTasks`, and never reads the Mac's disk for a page. It takes none for a
+- **Who reads them.** WebKit gives `file:` and `content:` to a handler of ours, `PageTasks`, and does not read the Mac's disk for them (but for the video of an allowed file, below). It takes none for a
   scheme it loads itself, and asks its own class which those are: that says no for `file:` (`filesAreTheApps`). Each request is an `EV_TASK`, answered by `PageFiles`
   on threads of its own (`apksim-webview-io-N`), as a provider may take its time. At most 8 pieces of 64 KB of one file are on their way to WebKit.
 - `file:///android_asset/` and `file:///android_res/TYPE/NAME` are always there. Other files need `setAllowFileAccess`, off by default for an app that targets
@@ -379,7 +379,7 @@ An app has one set of cookies: what it gives `CookieManager` is in its pages' re
 - None there is `ERROR_UNKNOWN` with `net::ERR_FILE_NOT_FOUND`, not allowed `net::ERR_ACCESS_DENIED`. For a part of a page `onReceivedError` too, not for the main frame.
 - The type goes by the name, else by how the file begins. A page that does not say its encoding has the settings' (`setDefaultTextEncodingName`, UTF-8), one from the web too.
 - **Whose they are.** A page from a file, or a text with such a base, may show them; a page of the web's or a text without may not, and its link to one does nothing, without a word.
-  WebKit does so for `file:`. For `content:`, an address like any to it, `policy` and `PageTasks` do.
+  WebKit does so for `file:`. For `content:`, an address like any to it, `policy` and `PageTasks` do, by the frame that asks.
 - **What a page's scripts may read.** On a Mac WebKit lets a page from a file show only what is on the same disk volume, by `stat` in the page's own process, and `/android_asset` is on none: no picture,
   script or link worked. Only universal access is looked at before that, so each view has it (`create`), and `PageScripts.NO_READING` takes from the page what a device does not give: `fetch` and
   `XMLHttpRequest` of a file or content fail, unless the app calls `setAllowFileAccessFromFileURLs` or `setAllowUniversalAccessFromFileURLs`. A server's answer that a device would

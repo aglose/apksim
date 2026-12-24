@@ -532,7 +532,7 @@ final class SimWebView {
     asks = data != null && base == null && form == 0 && !call.equals("window.open");  // that one is the page's doing
     sent = asks ? headers.get(written(shownUrl)) : null;
     comingAs = 0;
-    served = base == null && (fetched(scheme(shownUrl)) || testPage(scheme(shownUrl)));
+    served = base == null && (web(scheme(shownUrl)) || testPage(scheme(shownUrl)));
     busy();
     Mac.nativeLoad(page.id(), loads, data, mime, base, settings.getUserAgentString(), script(), settings.getJavaScriptEnabled(), dark(), form, item, gone != null, sent,
         settings.getDefaultTextEncodingName());
@@ -608,7 +608,7 @@ final class SimWebView {
    * Where the page goes by itself (EV_POLICY). As Chromium's ShouldOverrideUrlLoading asks: for what is got, in the page
    * or, where it is neither a web address nor about:blank, in a frame of it; not for back and forward, but for a redirect.
    */
-  private void policy(long decision, int goes, String to, String method) {
+  private void policy(long decision, int goes, String to, String method, String from) {
     boolean main = (goes & Mac.GOES_MAIN) != 0, redirect = (goes & Mac.GOES_REDIRECT) != 0, gesture = (goes & Mac.GOES_GESTURE) != 0;
     String scheme = scheme(to);
     if ((goes & Mac.GOES_FILE) != 0) {  // <a download> while the web was closed: the app is not asked about it
@@ -617,8 +617,8 @@ final class SimWebView {
       return;
     }
     deciding = decision;
-    // Files and content are for a page that is one, or has the address of one: WebKit says so of file: by itself.
-    boolean closed = PageFiles.local(scheme) && (goes & Mac.GOES_HISTORY) == 0 && (redirect || !PageFiles.local(scheme(pageAt == null ? "" : pageAt)));
+    // Files and content are for a page or frame that is one, or has the address of one. WebKit says so of file:, but not in a new window.
+    boolean closed = PageFiles.local(scheme) && (redirect || (goes & Mac.GOES_HISTORY) == 0 && !PageFiles.local(from));
     if (closed && !redirect) {
       decide(false);
       return;
@@ -659,7 +659,7 @@ final class SimWebView {
     if (goesOn && main) {
       loading = undrawn = started = true;  // `settle` waits from here on
       coming = to;
-      served = fetched(scheme) || testPage(scheme);
+      served = web(scheme) || testPage(scheme);
       form = method.equalsIgnoreCase("GET") ? 0 : redirect && form != 0 ? form : decision;
       since = System.nanoTime() - 1_000_000_000L;  // WebKit may have asked the proxy for a connection to it by now
       if (!redirect) {
@@ -912,7 +912,7 @@ final class SimWebView {
         }
         busy();
       }
-      case Mac.EV_POLICY -> policy(n[2], (int) n[3], s[0], s[1]);
+      case Mac.EV_POLICY -> policy(n[2], (int) n[3], s[0], s[1], s[2]);
       case Mac.EV_BLOCKED -> {
         String scheme = scheme(s[0]);
         boolean socket = scheme.equals("ws") || scheme.equals("wss");  // whose failure is the page's alone to hear, as on a device

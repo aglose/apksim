@@ -165,6 +165,32 @@ class WebViewNetworkTest {
     waitFor("the way back") { evaluate(web, "document.title") == "Next" }
   }
 
+  /** Not by a redirect, and not by a frame of the app's own page: the frame is the web's. */
+  @Test fun theWebIsNotLedToTheAppsFiles() {
+    val web = web()
+    val content = "content://${context.packageName}.shared/some"
+    onMain { web.settings.allowFileAccess = true }
+    for (to in listOf("file:///android_asset/web/next.html", content)) {
+      load(web, "$WEB/ok")
+      heard.clear()
+      onMain { web.loadUrl("$WEB/redirect?to=${enc(to)}") }
+      waitFor("an end") { heard.any { it.startsWith("finished") } }
+      quiet()
+      println("redirect to $to: $heard")
+      assertTrue("$heard", heard.none { it == "visited $to" } && heard.any { it.startsWith("error") })
+    }
+    val frame = page("<a id=a target=_top href='$content'>a</a><script>onmessage = e => { if (e.data == 'link') document.getElementById('a').click(); else open('file:///android_asset/web/next.html') }; parent.postMessage('there', '*')</script>")
+    load(web, "file:///android_asset/web/next.html")
+    for (how in listOf("link", "window")) {
+      evaluate(web, "var there = false; onmessage = () => there = true; var f = document.createElement('iframe'); f.src = '$frame'; document.body.append(f); 0")
+      waitFor("the frame") { evaluate(web, "there") == "true" }
+      heard.clear()
+      evaluate(web, "f.contentWindow.postMessage('$how', '*'); 0")
+      quiet()
+      assertEquals("$how in a frame", emptyList<String>(), heard.filter { !it.startsWith("resource") })
+    }
+  }
+
   @Test fun theAppIsAskedOnEveryHop() {
     val web = web()
     val last = "$PLAIN/ok"

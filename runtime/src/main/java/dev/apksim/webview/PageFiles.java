@@ -84,7 +84,8 @@ final class PageFiles {
       String type = found.type() != null ? found.type() : type(path, in);
       long from = 0, to = found.length() - 1;
       Matcher part = RANGE.matcher(range);  // a video's: the Mac's media system plays nothing it cannot have in parts
-      boolean some = found.length() > 0 && part.matches() && Long.parseLong(part.group(1)) <= to;
+      boolean some = found.length() > 0 && part.matches() && Long.parseLong(part.group(1)) <= to
+          && (part.group(2).isEmpty() || Long.parseLong(part.group(2)) >= Long.parseLong(part.group(1)));
       if (some) {
         from = Long.parseLong(part.group(1));
         if (!part.group(2).isEmpty()) to = Math.min(to, Long.parseLong(part.group(2)));
@@ -108,9 +109,10 @@ final class PageFiles {
   }
 
   private static Found content(Context context, Uri uri) throws IOException {
+    String type = context.getContentResolver().getType(uri);
     AssetFileDescriptor file = context.getContentResolver().openAssetFileDescriptor(uri, "r");
     if (file == null) throw new FileNotFoundException(uri.toString());
-    return new Found(file.createInputStream(), context.getContentResolver().getType(uri), file.getLength());
+    return new Found(file.createInputStream(), type, file.getLength());
   }
 
   /** android_res/TYPE/NAME.anything: the file a resource is. */

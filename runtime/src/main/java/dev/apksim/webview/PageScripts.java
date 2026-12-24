@@ -516,7 +516,7 @@ final class PageScripts {
       """.replace("@KEY@", KEY);
 
   /**
-   * In a page from a file, for an app that allows no more: its scripts read no file and no content. WebKit would let them (webview.m, `create`).
+   * In a page from a file, for an app that allows no more: its scripts read no file and no content by fetch() or XMLHttpRequest. WebKit would let them (webview.m, `create`).
    * They hear what they hear of any request that fails: nothing answers that address.
    */
   static final String NO_READING = """

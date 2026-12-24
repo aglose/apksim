@@ -36,7 +36,7 @@ enum {                 // the same numbers in Mac.java
   EV_COMMITTED = 3,    // 1: a load of the app's, 0, `item` | url
   EV_FINISHED = 4,     // content width, height (CSS px) | url, title
   EV_ERROR = 5,        // code, of:, 1: before its page was there | url, domain, description
-  EV_POLICY = 6,       // decision, GOES_ flags | url, method: answered by nativeDecide
+  EV_POLICY = 6,       // decision, GOES_ flags | url, method, scheme of the page or frame it was asked in: answered by nativeDecide
   EV_BRIDGE = 7,       // call | json
   EV_EVAL = 8,         // callback | json
   EV_FRAME = 9,        // width, height, EV_INPUT's count when it was taken (pixels: BGRA premultiplied, freed by nativeFree)
@@ -1152,7 +1152,7 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
       if (barred(url)) [v blocked:url];
       else [v fetches:request];
     };
-    emit(EV_POLICY, ident, decision, GOES_FILE, 0, @[urlString(url), @"GET"]);
+    emit(EV_POLICY, ident, decision, GOES_FILE, 0, @[urlString(url), @"GET", @""]);
     return;
   }
   SEL s = NSSelectorFromString(@"_mainFrameNavigation");
@@ -1187,7 +1187,7 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
   }
   int flags = (main ? GOES_MAIN : 0) | (redirect ? GOES_REDIRECT : 0) | (gesture ? GOES_GESTURE : 0)
       | (action.navigationType == WKNavigationTypeBackForward ? GOES_HISTORY : 0) | (action.targetFrame ? 0 : GOES_NEW_WINDOW);
-  emit(EV_POLICY, ident, decision, flags, 0, @[urlString(url), method]);
+  emit(EV_POLICY, ident, decision, flags, 0, @[urlString(url), method, action.sourceFrame.securityOrigin.protocol ?: @""]);
 }
 
 - (void)posts:(NSURLRequest *)request by:(long long)form {
@@ -1203,7 +1203,7 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
     windowFeatures:(WKWindowFeatures *)features {
   NSURL *url = action.request.URL;
   if (urlString(url).length && ![url.scheme.lowercaseString isEqualToString:@"about"])
-    emit(EV_POLICY, ident, nextCall++, GOES_MAIN | GOES_NEW_WINDOW | (flag(action, @"_isUserInitiated") ? GOES_GESTURE : 0), 0, @[urlString(url), @"GET"]);
+    emit(EV_POLICY, ident, nextCall++, GOES_MAIN | GOES_NEW_WINDOW | (flag(action, @"_isUserInitiated") ? GOES_GESTURE : 0), 0, @[urlString(url), @"GET", action.sourceFrame.securityOrigin.protocol ?: @""]);
   return nil;
 }
 
@@ -1934,7 +1934,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeOpen(JNIEnv *env, jclas
   NSArray *addresses = strings(env, janswered);
   NSMutableData *key = nil;
   if (jkey) {
-    key = [NSMutableData dataWithLength:(*env)->GetArrayLength(env, jkey)];
+    key = [[NSMutableData alloc] initWithLength:(*env)->GetArrayLength(env, jkey)];
     (*env)->GetByteArrayRegion(env, jkey, 0, (jsize)key.length, key.mutableBytes);
   }
   dispatch_block_t done = ^{
@@ -2202,7 +2202,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeTransparent(JNIEnv *env
 // `item`: goes to that one of WebKit's list, if it is there still. `form`: what the page posted there is sent (Java's decision on it). `anew`: to the app the page there has gone, so nothing is a move in it.
 JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeLoad(JNIEnv *env, jclass c, jlong ident, jlong token, jbyteArray jdata, jstring jmime, jstring jbase,
                                                                jstring juserAgent, jstring jscript, jboolean javaScript, jboolean dark, jlong form, jlong item, jboolean anew, jobjectArray jheaders, jstring jencoding) {
-  NSMutableData *data = jdata ? [NSMutableData dataWithLength:(*env)->GetArrayLength(env, jdata)] : nil;
+  NSMutableData *data = jdata ? [[NSMutableData alloc] initWithLength:(*env)->GetArrayLength(env, jdata)] : nil;
   if (data) (*env)->GetByteArrayRegion(env, jdata, 0, (jsize)data.length, data.mutableBytes);
   NSString *mime = str(env, jmime), *base = str(env, jbase), *userAgent = str(env, juserAgent), *script = str(env, jscript);
   NSArray<NSString *> *headers = strings(env, jheaders);
@@ -2274,6 +2274,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeLoad(JNIEnv *env, jclas
 }
 
 JNIEXPORT jboolean JNICALL Java_dev_apksim_webview_Mac_nativeTaskResponse(JNIEnv *env, jclass c, jlong key, jstring jtype, jlong length, jstring jpart) {
+ @autoreleasepool {  // Java's threads have none of their own
   NSString *type = str(env, jtype), *part = str(env, jpart);
   toTask(key, ^(PageTask *t) {
     NSURLResponse *r = part ? [[NSHTTPURLResponse alloc] initWithURL:t->url statusCode:206 HTTPVersion:@"HTTP/1.1"
@@ -2282,20 +2283,24 @@ JNIEXPORT jboolean JNICALL Java_dev_apksim_webview_Mac_nativeTaskResponse(JNIEnv
     [t->task didReceiveResponse:r];
   }, nil);
   return taskOf(key) != nil;
+ }
 }
 
 JNIEXPORT jboolean JNICALL Java_dev_apksim_webview_Mac_nativeTaskData(JNIEnv *env, jclass c, jlong key, jbyteArray jdata, jint length) {
+ @autoreleasepool {
   PageTask *t = taskOf(key);
   if (!t) return JNI_FALSE;
-  NSMutableData *data = [NSMutableData dataWithLength:(NSUInteger)length];
+  NSMutableData *data = [[NSMutableData alloc] initWithLength:(NSUInteger)length];
   (*env)->GetByteArrayRegion(env, jdata, 0, length, data.mutableBytes);
   dispatch_semaphore_t room = t->room;
   dispatch_semaphore_wait(room, DISPATCH_TIME_FOREVER);  // each block of `toTask` makes some, wanted or not
   toTask(key, ^(PageTask *t) { [t->task didReceiveData:data]; }, room);
   return JNI_TRUE;
+ }
 }
 
 JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeTaskEnd(JNIEnv *env, jclass c, jlong key, jint failed) {
+ @autoreleasepool {
   toTask(key, ^(PageTask *t) {
     endTask(key);
     if (!failed) {
@@ -2306,10 +2311,11 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeTaskEnd(JNIEnv *env, jc
     if (!t->page) emit(EV_FAILED_PART, t->view, failed, 0, 0, @[urlString(t->url), @"GET", domain]);
     [t->task didFailWithError:[NSError errorWithDomain:domain code:failed userInfo:@{NSURLErrorFailingURLErrorKey: t->url}]];
   }, nil);
+ }
 }
 
 JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativePost(JNIEnv *env, jclass c, jlong ident, jlong form, jbyteArray jurl, jbyteArray jbody) {
-  NSMutableData *url = [NSMutableData dataWithLength:(*env)->GetArrayLength(env, jurl)], *body = [NSMutableData dataWithLength:(*env)->GetArrayLength(env, jbody)];
+  NSMutableData *url = [[NSMutableData alloc] initWithLength:(*env)->GetArrayLength(env, jurl)], *body = [[NSMutableData alloc] initWithLength:(*env)->GetArrayLength(env, jbody)];
   (*env)->GetByteArrayRegion(env, jurl, 0, (jsize)url.length, url.mutableBytes);
   (*env)->GetByteArrayRegion(env, jbody, 0, (jsize)body.length, body.mutableBytes);
   with(ident, ^(SimWebView *v) {

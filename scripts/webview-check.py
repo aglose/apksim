@@ -93,7 +93,7 @@ def cost(out, port):
               and "Loaded library" in text and ("libwebview.dylib" in text) == want, f"exit {r.returncode}\n{r.stdout[-600:]}")
 
 
-def suite(out, name, *options, tests=f"{PAGE_TEST},{INPUT_TEST},{NAVIGATION_TEST},{FILES_TEST},dev.apksim.composeapp.WebViewProviderTest", least=93, skips=10, extras=(), app=APP):
+def suite(out, name, *options, tests=f"{PAGE_TEST},{INPUT_TEST},{NAVIGATION_TEST},{FILES_TEST},dev.apksim.composeapp.WebViewProviderTest", least=94, skips=10, extras=(), app=APP):
     r = subprocess.run([str(ROOT / "apksim"), "--headless", *options, "--instrument", str(TEST), "-e", "class",
                         tests, "-e", "webview", "true", *extras, str(app)],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=900)
@@ -130,7 +130,7 @@ def closed(out, port):
                 data = data.replace((name + "T").encode("utf-16-le"), (name + "X").encode("utf-16-le"))
             new.writestr(item, data)
     log = suite(out, "closed", tests=",".join([PAGE_TEST + "#noNetworkForAnyAddress", NAVIGATION_TEST + "#aFrameIsAskedForOnlyWhereItIsNoWebAddress",
-                NAVIGATION_TEST + "#aPageThatIsRefusedAnAddressWhileItLoadsSettles", FILES_TEST, *(f"{PAGE_TEST}#{case}" for case in ("aTextSharesItsCookiesWithTheApp", "aTextLeavesNoCookies", "aTextLeavesNoCookiesEither"))]), least=14, skips=0, app=app)
+                NAVIGATION_TEST + "#aPageThatIsRefusedAnAddressWhileItLoadsSettles", FILES_TEST, *(f"{PAGE_TEST}#{case}" for case in ("aTextSharesItsCookiesWithTheApp", "aTextLeavesNoCookies", "aTextLeavesNoCookiesEither"))]), least=15, skips=0, app=app)
     check("the log says once that it is the permission", log.count("webview: the app has no INTERNET permission") == 1)
 
 
@@ -270,7 +270,7 @@ def web(out, port):
         return settled, " ".join(lines[:2])
 
     with servers(out) as (ports, options, asked):
-        log = suite(out, "web", *options, tests=NETWORK_TEST, least=51, skips=0, extras=("-e", "webviewWeb", str(ports["http"])))
+        log = suite(out, "web", *options, tests=NETWORK_TEST, least=52, skips=0, extras=("-e", "webviewWeb", str(ports["http"])))
         said = log.count(". WebView does not call shouldInterceptRequest yet")  # of the first test that meets it
         check(f"and that shouldInterceptRequest is not called ({said})", said == 1)
         check("and once that a page from a file has read what its server does not allow", log.count("which does not allow it (no Access-Control-Allow-Origin)") == 1)

@@ -185,6 +185,29 @@ class WebViewFilesTest {
     assertEquals("true", evaluate(web, "v.videoWidth > 0"))
   }
 
+  @Test fun aLargeFileArrivesWholeAndIsLetGo() {
+    val web = web()
+    val large = File(context.filesDir, "large.txt")
+    large.writeText("0123456789abcdef".repeat(1 shl 20))  // 16 MB
+    onMain { web.settings.allowFileAccess = true; web.settings.allowFileAccessFromFileURLs = true }
+    val page = file("reads.html", "reads")
+    loads(web, "file://${page.path}")
+    fun read(times: Int) {
+      evaluate(web, "var sizes = []; (async () => { for (var i = 0; i < $times; i++) sizes.push((await (await fetch('large.txt')).arrayBuffer()).byteLength) })(); 0")
+      waitFor("$times times the file") { evaluate(web, "sizes.length") == "$times" }
+      assertEquals("true", evaluate(web, "sizes.every(s => s == ${16 shl 20})"))
+    }
+    read(2)
+    val before = resident()
+    read(12)
+    val more = resident() - before
+    println("192 MB read, $more MB more resident than $before")
+    assertTrue("192 MB read, $more MB more resident", more < 100)
+  }
+
+  /** MB of this process. */
+  private fun resident(): Long = File("/proc/self/status").readLines().first { it.startsWith("VmRSS:") }.filter { it.isDigit() }.toLong() / 1024
+
   /** A page of the web's, or a text without the address of a file, has nothing of the app's. */
   @Test fun otherPagesHaveNoFiles() {
     val web = web()
