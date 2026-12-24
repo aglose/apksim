@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Push fixture (scripts/push-check.py), built by build.sh beside it: what a push finds, and what a tap starts. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.apksim.pushfixture" android:versionCode="1" android:versionName="1">
+  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36"/>
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+  <application android:label="Push fixture">
+    <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+    <activity android:name=".OpenedActivity"/>
+    <receiver android:name=".PushReceiver" android:exported="true">
+      <intent-filter>
+        <action android:name="com.google.android.c2dm.intent.RECEIVE"/>
+      </intent-filter>
+    </receiver>
+    <receiver android:name=".TapReceiver"/>
+    <service android:name=".TapService"/>
+  </application>
+</manifest>

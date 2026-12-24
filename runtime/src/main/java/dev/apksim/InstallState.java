@@ -46,12 +46,8 @@ final class InstallState {
   private static void nameRunningProcess(Application app) {
     String process = app.getApplicationInfo().processName;
     if (process == null || process.equals(app.getPackageName())) return;
-    java.util.List<android.app.ActivityManager.RunningAppProcessInfo> running =
-        app.getSystemService(android.app.ActivityManager.class).getRunningAppProcesses();
-    if (running == null) return;
-    for (android.app.ActivityManager.RunningAppProcessInfo p : running) {
-      if (p.pid == android.os.Process.myPid()) p.processName = process;
-    }
+    app.getSystemService(android.app.ActivityManager.class);  // its shadow makes the entry
+    ShadowSimActivityManager.nameProcess(process);
   }
 
   /**

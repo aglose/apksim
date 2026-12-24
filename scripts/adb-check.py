@@ -833,6 +833,7 @@ def dumpsys(serial):
     formats tools grep: ActivityRecord and Window lines, Package [..] with versionName, Alarm and JOB and
     NotificationRecord entries from what the app scheduled and posted."""
     pkg = "dev.apksim.composeapp"
+    adb(serial, "shell", "pm", "grant", pkg, "android.permission.POST_NOTIFICATIONS")  # dropped without it, as on a device
     adb(serial, "shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", "apksim://notify?kind=ongoing")
     adb(serial, "shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", "apksim://bluetooth")
     time.sleep(1)

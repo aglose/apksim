@@ -258,6 +258,12 @@ it; both also pass on an API 37 emulator (but for the shadow-only tests, skipped
   216 MB, never `lowMemory`), on every `--device`, not the host's memory: an app on a 64 GB Mac would size its caches for it. The
   `memory` command sends trim callbacks and does not change these figures. `getDeviceConfigurationInfo`: touch screen, keyboard and navigation from
   the system's Configuration (`Device.configuration`; a TV's follow), GLES 3.0, the newest a context here has (`ShadowSimGLES30`; nothing of GLES loads for the question).
+  In a running instance `getRunningAppProcesses` and `getMyMemoryState` follow the app (`Host.processState`, issue 1358;
+  Robolectric says FOREGROUND for good): 100 (TOP) in front, 325 (TOP_SLEEPING) behind the lock screen, 400
+  (CACHED_ACTIVITY) behind the home screen, 400 (CACHED_EMPTY) while there is no activity yet (`--no-activity`, after
+  `am force-stop`). Firebase Messaging asks this from its own thread and, behind home, shows a notification message itself instead of
+  calling the app's service. Not done: a running service or receiver does not raise it (125, 300 on a device), and
+  `getUidImportance`, `getPackageImportance` and the importance listeners stay Robolectric's. `scripts/push-check.py`.
 - `AppTasks`: the app's one task, whose id `Activity.getTaskId()`, `getAppTasks()` and `dumpsys activity` give (`Host` keeps one stack). Its info is read from
   the activities alive at the call, the one whose onCreate is running included (`appTasks[0].setExcludeFromRecents(true)` is called there).
   `AppTask.finishAndRemoveTask` takes the task out of `getAppTasks()` in the call and finishes the activities it had then on the main thread

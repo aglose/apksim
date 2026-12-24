@@ -44,7 +44,7 @@ final class DeviceControls {
   interface Resizer {
     void resize(int w, int h, boolean actualSize);
   }
-  private String hiddenBy;
+  private volatile String hiddenBy;  // read from any thread (Host.processState)
   /** The watch's own screens while they are in front of the app (--launcher), else null. */
   private WearHome wearHome;
   /** The affinity of the task each activity is in, as far as the list of apps has asked ({@link #startFromLauncher}). */
@@ -319,7 +319,7 @@ final class DeviceControls {
   }
 
   private Notifications notifications() {
-    if (notifications == null) notifications = new Notifications(app);
+    if (notifications == null) notifications = new Notifications(app, this::show);
     return notifications;
   }
 

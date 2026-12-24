@@ -3,6 +3,7 @@ package dev.apksim;
 import static org.robolectric.Shadows.shadowOf;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.Application;
 import android.content.ComponentName;
 import android.content.Intent;
@@ -238,8 +239,7 @@ public class Host {
 
     // Installed after `am force-stop` (Updates.stopAsked): the app is there and not running, until something starts it.
     // An app restarting itself later in such a build, one without a launcher activity, comes back the same way.
-    boolean background = AppInfo.noActivity() || Restarts.stopped()
-        || Restarts.updateId() != null && System.getProperty("apksim.startActivity") == null;
+    boolean background = startsWithoutActivity();
     // apksim replay BUNDLE (docs/replay.md): the checkpoint's stack instead of the start activity.
     Replay replay = Replay.load();
     if (replay != null) cursor = true;
@@ -2247,6 +2247,25 @@ public class Host {
   }
 
   // ---------------------------------------------------------------- input
+
+  private static boolean startsWithoutActivity() {
+    return AppInfo.noActivity() || Restarts.stopped()
+        || Restarts.updateId() != null && System.getProperty("apksim.startActivity") == null;
+  }
+
+  /**
+   * The state a device's activity manager has this process in: TOP in front (being started for an activity, too),
+   * TOP_SLEEPING behind the lock screen, CACHED_ACTIVITY behind the home screen and CACHED_EMPTY while it has no
+   * activity yet (--no-activity, after `am force-stop`). Any thread. Running services do not count (a foreground
+   * service's process is FOREGROUND_SERVICE on a device).
+   */
+  static int processState() {
+    String by = hiddenBy();
+    if (by != null) return by.equals("lock") ? ActivityManager.PROCESS_STATE_TOP_SLEEPING : ActivityManager.PROCESS_STATE_CACHED_ACTIVITY;
+    Host h = current;
+    return (h == null || h.stack.isEmpty()) && startsWithoutActivity()
+        ? ActivityManager.PROCESS_STATE_CACHED_EMPTY : ActivityManager.PROCESS_STATE_TOP;
+  }
 
   /**
    * A window was added. One of a stopped activity (a dialog shown by a late callback) stays hidden with its activity, as
