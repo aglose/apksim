@@ -59,6 +59,22 @@ import org.robolectric.util.ReflectionHelpers;
 @Implements(UiAutomation.class)
 public class ShadowSimUiAutomation extends ShadowUiAutomation {
   @org.robolectric.annotation.RealObject private UiAutomation real;
+  /** The shadow of the UiAutomation made last in this test: Maestro's driver gets one, and listens on it for toasts ({@link Uia#announce}). */
+  private static volatile ShadowSimUiAutomation latest;
+
+  public ShadowSimUiAutomation() {
+    latest = this;
+  }
+
+  /** At each test's setup, and when a live instrumentation ends: that UiAutomation and its listener are gone. */
+  static void forgetLatest() {
+    latest = null;
+  }
+
+  static UiAutomation latestReal() {
+    ShadowSimUiAutomation s = latest;
+    return s == null ? null : s.real;
+  }
   private AccessibilityServiceInfo serviceInfo = new AccessibilityServiceInfo();
   /** Window ids for the roots, stable for as long as the root lives (UiAutomator compares them). */
   private static final java.util.Map<ViewRootImpl, Integer> WINDOW_IDS = new java.util.WeakHashMap<>();

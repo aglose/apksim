@@ -1,0 +1,10 @@
+# A Toast reaches Maestro: its driver reads toasts from TYPE_NOTIFICATION_STATE_CHANGED events (android.widget.Toast).
+# apksim://dialogs?toast=1 shows one right after the screen opens. `python3 scripts/maestro-toast-check.py APK` runs it.
+appId: dev.apksim.composeapp
+---
+- launchApp:
+    clearState: true
+- openLink: apksim://dialogs?toast=1
+- extendedWaitUntil:
+    visible: "Opening dialogs"
+    timeout: 5000
