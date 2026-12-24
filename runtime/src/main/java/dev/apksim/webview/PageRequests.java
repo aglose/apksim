@@ -6,10 +6,12 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebViewClient;
 import dev.apksim.net.PageProxy;
 import java.io.ByteArrayInputStream;
+import java.io.EOFException;
 import java.io.FileInputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.PushbackInputStream;
 import java.io.SequenceInputStream;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -109,8 +111,10 @@ final class PageRequests {
   private static final int MOST = 64 << 20;
 
   /**
-   * The part of the app's answer that was asked for. As in Chromium the app gives all of it and its status stays; but a video plays here only with
-   * a server's answer, which says of how much it is a part. So the stream is read to its end where it does not say how long it is.
+   * The part of the app's answer that was asked for. As in Chromium the app gives all of it, whatever its status and headers say (Capacitor
+   * answers 206 with the whole file), and the page has what is there from where the part begins; a stream with nothing from there is no answer.
+   * But the Mac's player takes only a server's answer: 206, with how much it is a part of, and that much. So the stream is read to its end
+   * where it does not say how long it is. And it asks for more parts than a device's, so there one the app has cut itself is taken as it is.
    */
   private static PageProxy.Answer part(PageProxy.Ask a, PageProxy.Answer whole) throws IOException {
     String range = null;
@@ -120,12 +124,20 @@ final class PageRequests {
       media |= h.getKey().equalsIgnoreCase(MEDIA);
     }
     Matcher m = range == null ? null : RANGE.matcher(range);
-    if (m == null || !m.matches() || whole.body() == null || whole.status() != 200 || whole.headers().keySet().stream().anyMatch("Content-Range"::equalsIgnoreCase)) return whole;
+    if (m == null || !m.matches() || whole.body() == null || whole.status() != 200 && whole.status() != 206) return whole;
     long from = Long.parseLong(m.group(1)), to = m.group(2).isEmpty() ? Long.MAX_VALUE - 1 : Long.parseLong(m.group(2));
     if (to < from) return whole;
     InputStream in = whole.body();
     try {
-      if (!media) return new PageProxy.Answer(200, whole.reason(), whole.headers(), new Part(in, from, Long.MAX_VALUE));  // nor does it stop at the end that was asked for
+      if (!media) {
+        if (from == 0) return whole;
+        skip(in, from);
+        PushbackInputStream rest = new PushbackInputStream(in);
+        int first = rest.read();
+        if (first < 0) throw new EOFException("the app's answer ends where the part that was asked for begins");
+        rest.unread(first);
+        return new PageProxy.Answer(whole.status(), whole.reason(), whole.headers(), rest);
+      }
       long size = in instanceof ByteArrayInputStream || in instanceof FileInputStream || in instanceof AssetManager.AssetInputStream ? in.available() : -1;
       if (size < 0) {
         byte[] all = in.readNBytes(MOST);
@@ -134,29 +146,44 @@ final class PageRequests {
         in = new ByteArrayInputStream(all);
         size = all.length;
       }
-      to = Math.min(to, size - 1);
       Map<String, String> headers = new LinkedHashMap<>(whole.headers());
+      String said = null;
+      for (Map.Entry<String, String> h : whole.headers().entrySet()) if (h.getKey().equalsIgnoreCase("Content-Range")) said = h.getValue();
+      Matcher s = said == null ? null : SAID.matcher(said);
+      if (s != null && s.matches() && Long.parseLong(s.group(1)) == from && size == Long.parseLong(s.group(2)) - from + 1 && size != Long.parseLong(s.group(3)))
+        return new PageProxy.Answer(206, whole.reason(), headers, in);
+      to = Math.min(to, size - 1);
+      headers.keySet().removeIf(n -> n.equalsIgnoreCase("Content-Range") || n.equalsIgnoreCase("Accept-Ranges"));
       headers.put("Accept-Ranges", "bytes");
       headers.put("Content-Range", from < size ? "bytes " + from + "-" + to + "/" + size : "bytes */" + size);
-      return new PageProxy.Answer(from < size ? 206 : 416, from < size ? "Partial Content" : "Range Not Satisfiable", headers, new Part(in, from, to - from + 1));
+      if (from < size) skip(in, from);
+      return new PageProxy.Answer(from < size ? 206 : 416, from < size ? "Partial Content" : "Range Not Satisfiable", headers, new Part(in, from < size ? to - from + 1 : 0));
     } catch (IOException | RuntimeException e) {
-      whole.body().close();
+      in.close();
       throw e;
+    }
+  }
+
+  private static final Pattern SAID = Pattern.compile("bytes (\\d{1,18})-(\\d{1,18})/(\\d{1,18})");
+
+  /** To where a part begins, which has to be within the stream. */
+  private static void skip(InputStream in, long from) throws IOException {
+    for (long left = from; left > 0; ) {
+      long n = in.skip(left);
+      if (n <= 0) {
+        if (in.read() < 0) throw new EOFException("the app's answer ends before the part that was asked for");
+        n = 1;
+      }
+      left -= n;
     }
   }
 
   private static final class Part extends FilterInputStream {
     private long left;
 
-    Part(InputStream in, long from, long length) throws IOException {
+    Part(InputStream in, long length) {
       super(in);
-      long skipped = 0;
-      for (long n; skipped < from; skipped += n) {
-        n = in.skip(from - skipped);
-        if (n <= 0 && in.read() < 0) break;
-        if (n <= 0) n = 1;
-      }
-      left = skipped < from ? 0 : length;
+      left = length;
     }
 
     @Override public int read() throws IOException {

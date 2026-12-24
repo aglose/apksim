@@ -403,8 +403,9 @@ An app has one set of cookies: what it gives `CookieManager` is in its pages' re
   Chromium adds after it has asked. A device also gives `sec-ch-ua` and its like, which WebKit has not. `Upgrade-Insecure-Requests` is put in for a page, as WebKit sends none for the app's loads. The body of a POST is not there, as on a device.
 - **On threads of its own** (`PageFiles.pool`), one a request, so a slow answer holds up no other and may wait for the main thread. An exception is thrown again on the main thread: the app's crash.
 - **What it answers:** status, reason, headers, type and a stream, which is read as the page takes it and closed when the page goes. No stream is a 404 to the page and
-  `onReceivedError(-1, "There was a network error.")`. Of a `Range` only the beginning counts: that much of the stream is skipped, and all the rest comes; the status stays the app's, 200. Not so for the Mac's media player (told by its `X-Playback-Session-Id`), which plays only a
-  206 with `Content-Range`: there the length has to be known, so a stream that does not say it is read first, up to 64 MB.
+  `onReceivedError(-1, "There was a network error.")`. Of a `Range` only the beginning counts: that much of the stream is skipped, and all the rest comes; the status and headers stay the app's, 200 or 206 with a `Content-Range` (Capacitor's, over the whole file).
+  A stream with nothing from there is an error, so on a device an app that cuts the part itself mostly has none but the first. Not so for the Mac's media player (told by its `X-Playback-Session-Id`), which plays only a
+  206 with `Content-Range`: there the length has to be known, so a stream that does not say it is read first, up to 64 MB. That player also asks for more parts than a device's (`bytes=0-1` first), so a stream already cut to the part its `Content-Range` names is taken as it is there.
 - **Null:** the server's, and `onLoadResource` comes then. For what the app has answered it does not come, as in Chromium's source.
 - `file:` is asked about first, but not at all without `setAllowFileAccess(true)`; `file:///android_asset/`, `android_res` and `content:` only where there is nothing or it is denied.
 - While requests are read a page has HTTP/1.1 and six connections a host.
@@ -455,7 +456,7 @@ gives a page the first of a stream only once it has some of it (1 byte was not e
 ## Checks and costs
 `scripts/webview-check.py` (a Mac with somebody logged in; `skipped` elsewhere, so CI does not run it), over
 `WebViewPageTest` (28 tests, only with `-e webview true`), `WebViewInputTest` (44, the same), `WebViewNavigationTest` (25, the same),
-`WebViewInterceptTest` (16, the same), `WebViewNetworkTest` (58, with `-e webviewWeb PORT` and the servers of `scripts/webview-fixture.py`, on this machine) and the
+`WebViewInterceptTest` (17, the same), `WebViewNetworkTest` (58, with `-e webviewWeb PORT` and the servers of `scripts/webview-fixture.py`, on this machine) and the
 test app's screen `apksim://webview`. The lines the stand-in and the pages say: `known-gaps-check.py`.
 
 A page from memory is there at once, so 8 of `WebViewNavigationTest`'s cases need pages that take their time: with

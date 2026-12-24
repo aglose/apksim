@@ -316,6 +316,35 @@ class WebViewInterceptTest {
     assertEquals("bytes=8-", of("/ten").last().requestHeaders.entries.single { it.key.equals("Range", true) }.value)
   }
 
+  /** Whatever the app says of the part: Capacitor's 206 has the whole file, and one that is cut already is too short. */
+  @Test fun aPartTheAppSaysItself() {
+    fun ranged(all: ByteArray, request: WebResourceRequest, type: String, cut: Boolean): WebResourceResponse {
+      val (from, end) = Regex("bytes=(\\d+)-(\\d*)").find(request.requestHeaders.entries.single { it.key.equals("Range", true) }.value)!!.destructured
+      val to = end.toIntOrNull() ?: (all.size - 1)
+      return WebResourceResponse(type, null, 206, "Partial Content", mapOf("Accept-Ranges" to "bytes", "Content-Range" to "bytes $from-$to/${all.size}"),
+        ByteArrayInputStream(if (cut) all.copyOfRange(from.toInt(), to + 1) else all))
+    }
+    val clip = context.contentResolver.openInputStream(android.net.Uri.parse("content://${context.packageName}.shared/clip.mp4"))!!.use { it.readBytes() }
+    val web = web { request ->
+      when (request.url.path) {
+        "/ten", "/cut" -> ranged("0123456789".toByteArray(), request, "text/plain", request.url.path == "/cut")
+        "/clip.mp4", "/cut.mp4" -> ranged(clip, request, "video/mp4", request.url.path == "/cut.mp4")
+        else -> text("<title>page</title>")
+      }
+    }
+    loads(web, "$HOST/")
+    fun part(path: String, range: String) = later(web, "fetch('$path', {headers: {Range: '$range'}}).then(async r => r.status + ' ' + r.headers.get('Content-Range') + ' ' + await r.text())")
+    assertEquals("206 bytes 3-5/10 3456789", part("/ten", "bytes=3-5"))
+    assertEquals("206 bytes 8-9/10 89", part("/ten", "bytes=8-"))
+    assertEquals("failed TypeError", part("/cut", "bytes=3-5"))
+    assertEquals("206 bytes 0-3/10 0123", part("/cut", "bytes=0-3"))
+    for (path in listOf("/clip.mp4", "/cut.mp4")) {
+      val video = "const v = document.createElement('video'); v.muted = true; v.preload = 'auto'; v.onerror = () => k('error'); v.onseeked = () => k('there ' + v.videoWidth); " +
+        "v.onloadeddata = () => { v.currentTime = v.duration / 2 }; v.src = '$path'; document.body.append(v)"
+      assertEquals(path, "there 640", later(web, "new Promise(k => { $video })"))
+    }
+  }
+
   /** The older method, whose view the newer one calls by itself. */
   @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
   @Test fun theOlderMethodIsAskedToo() {
