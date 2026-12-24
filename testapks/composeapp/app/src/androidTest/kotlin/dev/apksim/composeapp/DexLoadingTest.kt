@@ -492,6 +492,18 @@ class DexLoadingTest {
   }
 
   @Test
+  fun anAppClassHasTheContextsLoader() {
+    assertSame(appLoader, MainActivity::class.java.classLoader)
+    assertSame("its library path is what SoLoader reads", appLoader,
+      MainActivity::class.java.classLoader as dalvik.system.BaseDexClassLoader)
+    assertNotSame("the framework's classes have another", appLoader, android.app.Activity::class.java.classLoader)
+    // An interface that is not public, through the loader its own class names.
+    val hidden = Class.forName("dev.apksim.composeapp.HiddenInterface")
+    val proxy = java.lang.reflect.Proxy.newProxyInstance(hidden.classLoader, arrayOf(hidden)) { _, _, _ -> "proxied" }
+    assertTrue(hidden.isInstance(proxy))
+  }
+
+  @Test
   fun resourcesOfSharedLibrariesAreListed() {
     // A loader with shared libraries (<uses-library>) lists theirs, its own and those of the libraries after it. Only
     // hidden constructors take them, and a device refuses those to an app.

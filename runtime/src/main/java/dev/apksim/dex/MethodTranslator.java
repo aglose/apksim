@@ -3611,6 +3611,16 @@ final class MethodTranslator implements Opcodes {
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/Natives", m.name(), m.descriptor(), false);
       return;
     }
+    if (opcode == INVOKEVIRTUAL && "java/lang/Class".equals(ownerName) && "getClassLoader".equals(m.name())
+        && !owner.startsWith("net/bytebuddy/") && !owner.startsWith("org/mockito/")) {
+      // An app's class has its Context's loader, a PathClassLoader, on a device; here the JVM's defines it (AppLoader).
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/AppLoader", "of", "(Ljava/lang/Class;)Ljava/lang/ClassLoader;", false);
+      return;
+    }
+    if (opcode == INVOKESTATIC && "java/lang/reflect/Proxy".equals(ownerName) && "newProxyInstance".equals(m.name())) {
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/AppLoader", "newProxyInstance", m.descriptor(), false);
+      return;
+    }
     if (opcode == INVOKESTATIC && "java/lang/ClassLoader".equals(ownerName) && "getSystemClassLoader".equals(m.name())
         && !owner.startsWith("net/bytebuddy/") && !owner.startsWith("org/mockito/")) {
       // Android's has the platform's classes only, the JVM's the app's too (SystemLoader). Byte Buddy and Mockito run as

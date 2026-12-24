@@ -635,6 +635,11 @@ but `dalvik.system.DexFile`'s natives, where ART opens the files and defines a c
   Making it takes about 2 ms of a launch, less in a warm one (`AppLoader.warm` in a standby's warm-up). Its two natives
   about oat files (`isBackedByOatFile`, `verifyInBackgroundNative`), which every `PathClassLoader` calls, are answered:
   none, and nothing to verify.
+  `Class.getClassLoader()` in the APK's code answers it too for the app's own classes (`AppLoader.of`, a rewritten call),
+  as a device's does: SoLoader's `SysUtil.getClassLoaderLdLoadLibrary` threw for the JVM's, which ended a React Native app
+  in `Application.onCreate`. `Proxy.newProxyInstance` is rewritten with it, since the JVM takes an interface that is not
+  public only with the loader that defines it. Byte Buddy and Mockito are left the JVM's. Not done: reflection on
+  `getClassLoader` itself, and a class asked before anything asked the Context for its loader.
 - **Hot fixes at the next launch** (`ReplacedClasses`): load-ahead and the per-APK AOT cache give the JVM the classes
   an app used last time before the app's code runs, so a fix installed in `attachBaseContext` would come too late from
   the second launch on. The names a file ahead of the APK replaces are written to
