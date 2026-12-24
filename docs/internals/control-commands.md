@@ -419,12 +419,12 @@ already covers the SDK classes outside `dev/apksim`. `--device watch|watch-small
 streamed frames and default `shot` / first-frame `--shot` captures (unless `shot --raw`). Not done: a round mask in the Mac window.
 `tile [status|list|show COMPONENT|refresh|remove]` (`WearTiles`): a Wear OS tile of the app's, bound and drawn as a watch does; see wear-tiles.md. `show` takes a
 component as `--activity` does and answers at once; `tile` then says `loading`, `shown requests=N renders=N` or `error: WHY`.
-`launcher [status|face|apps|notifications|tiles]` (`WearHome`, on a watch started with `--launcher`): the watch face, the list of apps, the notifications or the tiles, in front of the
+`launcher [status|face|apps|notifications|tiles|faces]` (`WearHome`, on a watch started with `--launcher`): the watch face, the list of apps, the notifications, the tiles or the choice of watch faces, in front of the
 stopped app; `launcher` answers `app` or one of them. See wear-home.md.
 `watch [step-goal N]` (`dev.apksim.wear.WatchState`): on a watch, whether it is worn, the heart rate, the steps of the
 step goal, and ambient or interactive. `sensor` and `ambient` set those; the step goal, which nothing else has, is set here
 (10000 at launch and in each test). `WatchState` is for what the system draws from them, a watch face or a complication; the
-face of `--launcher` shows the time and date only, and nothing uses its `onChange`, which tells of a change, so far.
+clock of `--launcher` shows the time and date only, and nothing uses its `onChange`, which tells of a change, so far.
 `watch weather [[hour 1-23|day 0-6] [CONDITION] [night CONDITION] [temp C] [high C] [low C] [precip PCT] [uv N] | unit c|f | on | off | reset]`
 (`dev.apksim.wear.Weather`): the weather a watch gives its watch faces, now or in so many hours or days; see wear-weather.md.
 `night`, `high` and `low` are a day's (`day 0` is today). Degrees are Celsius whatever `unit` the watch shows. Conditions are
@@ -434,7 +434,7 @@ watch face's slot asks; see wear-complications.md. `show` answers at once too; `
 `shown requests=N answers=N` and the data in words: `text="..." title="..." description="..." value=N min=N max=N target=N icon small-image large-image tap`.
 `watchface [status|list|show COMPONENT|FACE.apk|set SLOT [SOURCE [TYPE]]|style [SETTING=OPTION]|remove]` (`WearWatchFaces`): a watch face of the app's, drawn as a
 watch does; see wear-watch-faces.md. `show` answers at once; `watchface` then says `loading`, `error: WHY`, or `shown` and each slot with where it is, the
-types it takes and what `complication` says of its source. SOURCE is one of the app's or `battery`, `date`, `time`, `day-of-week`, `day-and-date`, `world-clock`, `notifications`, `steps`, `heart-rate`. `set SLOT` alone empties the slot. `show FACE.apk`, a face in the Watch Face Format, needs a runtime for those as the app (wear-watch-faces.md). `style` alone lists the settings, the chosen option starred.
+types it takes and what `complication` says of its source. SOURCE is one of the app's or `battery`, `date`, `time`, `day-of-week`, `day-and-date`, `world-clock`, `notifications`, `steps`, `heart-rate`. `set SLOT` alone empties the slot. `show FACE.apk`, a face in the Watch Face Format, needs a runtime for those as the app (wear-watch-faces.md). `style` alone lists the settings, the chosen option starred. With `--launcher`, `show` picks the face for the watch itself (wear-home.md).
 `bars [status on|off|toggle] [nav gesture|buttons|off|toggle]` (`SystemBars`; `buttons`: three-button navigation, a
 48 dp bar as a Pixel's, which Robolectric's THREE_BUTTON_NAVIGATION would make 56 dp on any display taller than 600 dp,
 so apksim gives SystemUi a behaviour of its own (a proxy: bottom, or the side of a phone turned sideways), and

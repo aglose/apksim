@@ -59,6 +59,7 @@ class CountComplication : ComplicationDataSourceService() {
   }
 }
 
+/** Counts, and says so in a notification, which a watch shows with a dot over its face. */
 class CountReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     CountComplication.count++

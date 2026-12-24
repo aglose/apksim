@@ -1108,7 +1108,7 @@ phone. A broadcast's reply leaves the app behind the home screen, an activity's 
 
 `scripts/wear-complication-check.sh APK OUT [IMAGE]` asks the fixture's complications for their data (wear-complications.md), in part `wear`.
 `scripts/wear-watch-face-check.sh APK FORMATFACE.apk OUT [IMAGE]` shows its watch face and one without code (wear-watch-faces.md) after the tiles, with the same tile host;
-`wear-watch-face-pixels.py` reads its screenshots.
+`wear-watch-face-pixels.py` reads its screenshots. `WEAR_HOME=1` picks it on the watch itself (wear-home.md) instead.
 
 `scripts/build-tile-host.sh` builds the tile host APK (wear-tiles.md) and `scripts/wear-tile-check.sh APK OUT [IMAGE]` drives the
 fixture's tiles with it, after the complications; `wear-tile-pixels.py` reads its screenshot. The `minified` job builds the

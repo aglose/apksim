@@ -2,6 +2,7 @@
 # The Wear fixture's watch face, its style, taps, complications and ambient mode (docs/internals/wear-watch-faces.md), against the local runtime or a Linux image.
 # And the face without code beside it, which the fixture's FormatFace draws as Google's runtime does those in the Watch Face Format.
 # wear-watch-face-check.sh APK FORMATFACE.apk OUTPUT [IMAGE]   Needs scripts/build-tile-host.sh first, or WEAR_TILE_HOST=FILE.
+# WEAR_HOME=1: the face as the watch's own instead (--launcher, docs/internals/wear-home.md): picked, covered, held and taken away.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 out="$(mkdir -p "$3" && cd "$3" && pwd)"
@@ -10,8 +11,14 @@ cp "$1" "$out/wear.apk"
 cp "$2" "$out/format.apk"
 good="${WEAR_TILE_HOST:-$root/work/runtime/wear-tile-host.apk}"
 [[ -f "$good" ]] || { echo "wear-watch-face-check: no tile host at $good" >&2; exit 1; }
-rm -f "$out/tile-host.apk"  # it comes later
-args=(--headless --device watch --no-activity --permissions grant --control "$port")
+args=(--headless --device watch --permissions grant --control "$port")
+if [[ -n "${WEAR_HOME:-}" ]]; then
+  args+=(--launcher)
+  cp "$good" "$out/tile-host.apk"
+else
+  args+=(--no-activity)
+  rm -f "$out/tile-host.apk"  # it comes later
+fi
 drive() { APKSIM_DRIVE_TRIES=900 python3 "$root/scripts/drive.py" "$port" "$@"; }
 if [[ -n "${4:-}" ]]; then
   name=apksim-wear-watch-face-$$
@@ -66,6 +73,86 @@ looks() {
 }
 
 rm -f "$out/control.log"
+if [[ -n "${WEAR_HOME:-}" ]]; then
+  hold='drag 227 60 227 61 900'
+  expect 'the clock' 'watchface -> no watch face' 'launcher face' 'wait 500' watchface
+  expect 'a finger that stays' 'launcher -> faces' "$hold" 'wait 500' launcher
+  expect 'picking the face' '-> tapped' 'tap-text Plain'
+  until_it 'its complication' '.CountComplication SHORT_TEXT shown requests=1' watchface
+  expect 'the screen' 'launcher -> face' launcher
+  looks picked 400000 400000 left bottom
+  # A finger that stays is not a tap for the face, and one that goes up is no end of the wait.
+  expect 'held again' 'launcher -> faces' "$hold" 'wait 500' launcher
+  expect 'Back' 'launcher -> face' back 'wait 500' launcher
+  looks held 400000 400000 left bottom
+  # Its bar is blue, as it has been told that it was hidden behind the list.
+  expect 'a tap' 'launcher -> face' 'tap 227 60' 'wait 1000' launcher
+  looks bar 400000 0000FF left bottom
+  # A swipe that leads nowhere is no tap for the face either.
+  expect 'a swipe to the right' '-> ok' 'swipe 80 60 380 60 200' 'wait 500'
+  looks swiped 400000 0000FF left bottom
+  # Covered by the watch's other screens, it stays as it is.
+  expect 'a swipe up' 'launcher -> notifications' 'swipe 227 250 227 80 200' 'wait 500' launcher
+  expect 'and back' 'launcher -> face' back 'wait 500' launcher
+  looks covered 400000 0000FF left bottom
+  expect 'a tap on its complication' '-> ok' 'tap 150 340'
+  until_it 'one more' 'text="1"' watchface
+  expect 'the dot of what that posted, over the face' 'desc="1 notification"' 'wait 800' nodes
+  looks dot 400000 0000FF left bottom
+  expect 'ambient' '-> ok' 'ambient on'
+  looks ambient 000000 888888 left bottom
+  expect 'a touch' 'ambient -> ambient off' 'tap 227 60' 'wait 300' ambient
+  expect 'a style' '-> ok' 'watchface style color=green'
+  looks green 004000 0000FF left bottom
+  # Another font size makes it again: the bar is the face's own and is gone, the style is the user's.
+  expect 'a font size' '-> ok' 'fontscale 1.3'
+  looks again 004000 004000 left bottom
+  expect 'no activity of ours' 'stack -> ' stack
+  if drive stack | grep -q FaceActivity; then echo "wear-watch-face-check: the face is in the app's stack" >&2; exit 1; fi
+  # The app in front of it, and the app's process new behind it: it stays the watch's.
+  expect 'the bar again' '-> ok' 'tap 227 60'
+  looks bar-again 004000 00FF00 left bottom
+  expect 'the app' 'launcher -> app' 'launcher apps' 'wait 500' 'tap-text Front' 'wait 1000' launcher
+  expect 'the face behind it' '.PlainFace shown' watchface
+  expect 'home' '-> ok' home
+  looks behind 004000 0000FF left bottom
+  expect 'the lock screen' '-> ok' 'lock' 'unlock' 'wait 500' home
+  looks unlocked 004000 0000FF left bottom
+  expect 'the app again' 'launcher -> app' 'launcher apps' 'wait 500' 'tap-text Front' 'wait 1000' launcher
+  expect 'a restart' 'watchface -> dev.apksim.watchface/.PlainFace not loaded' restart 'wait 1000' watchface
+  expect 'home again' '-> ok' home
+  looks restarted 004000 004000 left bottom
+  expect 'taking it away' 'watchface -> no watch face' 'watchface remove' 'wait 500' watchface
+  # The clock's black, where the face had its color.
+  looks clock 000000 000000
+  expect 'the clock again' 'text="Watch faces"' "$hold" 'wait 500' nodes
+  expect 'the command' 'launcher -> face' 'watchface show PlainFace' 'wait 500' launcher
+  looks shown 400000 400000 left bottom
+  # A display that asks for something else makes the face again where it is, and when it is covered.
+  expect 'burn-in' '-> ok' 'ambient on burnin'
+  looks burnin 000000 FFFFFF left bottom
+  expect 'the bar' '-> ok' 'ambient off' 'wait 500' 'tap 227 60'
+  looks burnin-bar 400000 FF0000 left bottom
+  # One that was not made again would still have its bar.
+  expect 'burn-in no more' '-> ok' 'launcher apps' 'ambient on' 'launcher face'
+  looks burnin-covered 000000 000000 left bottom
+  expect 'and back' '-> ok' 'ambient off'
+  looks after 400000 400000 left bottom
+  # Taken away on another screen than the one it was picked on.
+  expect 'the app list' 'launcher -> apps' 'lock' 'unlock' 'launcher apps' launcher
+  expect 'taking it away there' 'launcher -> apps' 'watchface remove' 'wait 500' launcher
+  expect 'the clock there too' 'launcher -> face' back 'wait 500' launcher
+  looks clock-again 000000 000000
+  expect 'and no face' 'watchface -> no watch face' watchface
+  # One without code, which the list of faces does not have: it stays the watch's behind the app list.
+  expect 'a face without code' '-> ok dev.apksim.formatface' "watchface show $shots/format.apk"
+  looks format 000040 00FFFF
+  expect 'its name' 'watchface -> dev.apksim.formatface shown' 'launcher apps' 'wait 300' 'launcher face' watchface
+  looks format-again 000040 00FFFF
+  drive quit >/dev/null
+  echo "The fixture's watch face was picked on the watch, covered, and taken away"
+  exit 0
+fi
 expect 'the faces in the manifest' 'dev.apksim.watchface/.PlainFace "' 'watchface list'
 expect 'before any face' 'no watch face' watchface
 expect 'a face the app lacks' 'error: no watch face NoSuchFace' 'watchface show NoSuchFace'

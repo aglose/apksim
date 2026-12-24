@@ -78,10 +78,11 @@ same names, with each phone's punch-hole camera reported to the app as its displ
 - **Tiles** (from a source checkout, after `scripts/build-tile-host.sh`): `tile list` names the app's tiles and `tile show COMPONENT` draws one as a watch does. Taps, screenshots and `nodes` work on it, and an activity it opens goes above it. `tile` says whether it is shown or why not, `tile refresh` asks for it again, `tile remove` takes it away as the user can. Start with `--no-activity` to run the tile alone.
 - **Watch face and apps:** with `--launcher`, `home`, Back on the last screen and the crown's button lead to a watch face and a list of
     the app's launcher activities, which can be tapped, scrolled and read as any screen. `key STEM_PRIMARY` then goes to the
-    system rather than the app. `launcher` says what is in front (`app`, `face`, `apps`, `notifications`, `tiles`) and `launcher face|apps|notifications|tiles` goes there.
+    system rather than the app. `launcher` says what is in front (`app`, `face`, `apps`, `notifications`, `tiles`, `faces`) and `launcher face|apps|notifications|tiles|faces` goes there.
     A swipe up on the face shows the app's notifications, which can be opened, answered and dismissed.
     A workout, timer or call that is an ongoing activity (`androidx.wear.ongoing`) is on the face and above the apps, with its status.
     A swipe to the left on the face leads to the app's tiles, where a source checkout has built what draws them (`scripts/build-tile-host.sh`).
+    A finger that stays on the face leads to the app's own watch faces, and a tap on one puts it there. It needs what draws them too.
 - **Complications:** `complication list` names the app's data sources and the types each has. `complication show COMPONENT [TYPE]`
     asks one for its data as a watch face does, and `complication` prints it: `text="7:30" title="Alarm" tap`. `complication tap`
     does what a tap on it does, `complication refresh` asks again, and so does the app's own request for an update. Start with `--no-activity` to test it alone.

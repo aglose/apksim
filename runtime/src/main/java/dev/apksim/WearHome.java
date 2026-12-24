@@ -6,6 +6,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.content.pm.ServiceInfo;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.Drawable;
@@ -17,7 +19,10 @@ import android.view.ContextThemeWrapper;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.SurfaceView;
 import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -33,7 +38,8 @@ import java.util.function.Supplier;
 
 /**
  * What a watch shows when no app is in front ({@code --launcher}): a watch face with the time, the list of the app's
- * launcher activities, its notifications ({@link WearNotifications}) and its tiles ({@link WearTiles}). Nothing here is loaded without the option, or before the app is left.
+ * launcher activities, its notifications ({@link WearNotifications}), its tiles ({@link WearTiles}) and
+ * the choice of its watch faces ({@link WearWatchFaces}), one of which can take the place of the time. Nothing here is loaded without the option, or before the app is left.
  *
  * <p>It is a window, not an activity: the app's activities are stopped below it, as they are for `home` without the option,
  * and the app's lifecycle callbacks see nothing of it. Host draws it and sends it input as it does any window, so `tap`,
@@ -44,8 +50,22 @@ final class WearHome {
   static final String APPS = "apps";
   static final String NOTIFICATIONS = "notifications";
   static final String TILES = "tiles";
+  static final String FACES = "faces";
 
   private static final int CHIP = 0xFF2A2B2E;
+
+  /**
+   * The app's watch face that the user has picked, or null for the clock here. It outlives the screens, as a watch's
+   * wallpaper stays bound while an app is in front.
+   */
+  private static WearWatchFaces.Face picked;
+  private static WearWatchFaces.Shown live;
+  /** What {@link #live} was made for: with another language or size there is a new one. */
+  private static Configuration madeFor;
+  /** Where {@link #live} is drawn: on the last screen with it, which another one may cover. */
+  private static FrameLayout place;
+  /** The one of these that has a window, or null while the app is in front. */
+  private static WearHome shown;
 
   private final Application app;
   private final Consumer<Intent> start;
@@ -60,6 +80,8 @@ final class WearHome {
   private ComponentName lastTile;
   /** What was posted when the screen was drawn ({@link #tick}). */
   private String posted = "";
+  /** What is over the app's watch face, or null while no such face is on the screen. */
+  private LinearLayout over;
   /** The statuses of ongoing activities on the screen, with what each is of. */
   private final Map<TextView, WearOngoing> counting = new HashMap<>();
 
@@ -119,6 +141,40 @@ final class WearHome {
     }
   }
 
+  /** The user picks one of the app's watch faces, or null for the clock. */
+  void choose(WearWatchFaces.Face face) {
+    if (live != null && !(live.face.equals(face) && !live.failed())) dropFace();
+    picked = face;
+    show(FACE);
+  }
+
+  /** The user's face, also when it is not loaded, or null for the clock. */
+  static WearWatchFaces.Face picked() {
+    return picked;
+  }
+
+  static WearWatchFaces.Shown live() {
+    return live;
+  }
+
+  /** The user has taken the face away, on whatever screen that was. */
+  static void takeAway() {
+    dropFace();
+    picked = null;
+    if (shown != null && (shown.screen.equals(FACE) || shown.screen.equals(FACES))) shown.show(shown.screen);
+  }
+
+  /** The app's process is another one: the watch still has the face, and binds it again. */
+  static void restarted() {
+    dropFace();
+  }
+
+  private static void dropFace() {
+    WearWatchFaces.Shown old = live;
+    live = null;
+    if (old != null) old.close();
+  }
+
   void show(String which) {
     if (tile != null) tile.close();
     tile = null;
@@ -126,24 +182,31 @@ final class WearHome {
     // `tile show` brings one back that was taken away.
     if (which.equals(TILES) && lastTile == null) lastTile = tiles.isEmpty() ? null : tiles.get(0);
     if (which.equals(TILES) && lastTile == null) which = FACE;
+    boolean own = which.equals(FACE) && picked != null;
+    if (own && live != null && app.getResources().getConfiguration().diff(madeFor) != 0) dropFace();
+    if (!own && live != null) live.stop();
     if (!which.equals(NOTIFICATIONS)) stream = null;
     else if (stream == null) stream = new WearNotifications(this, notifications.get());
     screen = which;
+    over = null;
     posted = posted();
     counting.clear();
     View next = new Root(context, switch (which) {
       case APPS -> apps();
       case NOTIFICATIONS -> stream.view();
       case TILES -> new FrameLayout(context);
+      case FACES -> faces();
       default -> face();
     });
     WindowManager.LayoutParams lp = new WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT,
         WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
         WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED, PixelFormat.OPAQUE);
-    lp.setTitle(which.equals(APPS) ? "Apps" : which.equals(NOTIFICATIONS) ? "Notifications" : which.equals(TILES) ? "Tile" : "Watch face");
+    lp.setTitle(which.equals(APPS) ? "Apps" : which.equals(NOTIFICATIONS) ? "Notifications" : which.equals(TILES) ? "Tile" : which.equals(FACES) ? "Watch faces" : "Watch face");
     app.getSystemService(WindowManager.class).addView(next, lp);
     close();
     window = next;
+    shown = this;
+    if (over != null) live.front();
     if (!which.equals(TILES)) return;
     FrameLayout place = (FrameLayout) ((Root) next).getChildAt(0);
     tile = new WearTiles.Shown(context, lastTile, v -> {
@@ -164,7 +227,16 @@ final class WearHome {
   /** A few times a second: the face, the list's ongoing activities and the notifications follow what the app posts and takes back, not under a finger. */
   void tick() {
     count();
+    if (screen.equals(FACE) && live != null && live.failed() && live.view().isAttachedToWindow()) show(FACE);
     if (screen.equals(TILES) || ((Root) window).touched || posted().equals(posted) || stream != null && !stream.changed()) return;
+    if (over != null && !live.failed()) {
+      // The face stays as it is: moved to another window it would lose its surface each time.
+      posted = posted();
+      counting.clear();
+      over.removeAllViews();
+      waiting(over);
+      return;
+    }
     View before = ((Root) window).getChildAt(0);
     int down = before.getScrollY();
     show(screen);
@@ -178,7 +250,14 @@ final class WearHome {
     });
   }
 
-  void close() {
+  /** The app is in front again. */
+  void leave() {
+    if (live != null) live.stop();
+    close();
+    if (shown == this) shown = null;
+  }
+
+  private void close() {
     if (tile != null) tile.close();
     tile = null;
     if (window != null) app.getSystemService(WindowManager.class).removeViewImmediate(window);
@@ -191,6 +270,40 @@ final class WearHome {
   }
 
   private View face() {
+    if (picked == null) return clock();
+    place = new FrameLayout(context) {
+      @Override
+      public boolean onTouchEvent(MotionEvent event) {
+        if (live != null) live.touch(event);
+        return true;
+      }
+    };
+    place.setContentDescription("Watch face");
+    if (live == null) {
+      madeFor = new Configuration(app.getResources().getConfiguration());
+      live = new WearWatchFaces.Shown(app, context, picked, WearHome::draw, WearHome::takeAway);
+      live.open();
+    } else if (!live.failed()) {
+      draw(live.view());
+    }
+    if (live.failed()) return clock();  // the log and `watchface` say why
+    // Over the face, as the system draws them on a watch.
+    over = column();
+    over.setPadding(0, 0, 0, dp(10));
+    waiting(over);
+    place.addView(over, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+        Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+    return place;
+  }
+
+  /** The face's view, below what is over it. It is another one when the face has been made again. */
+  private static void draw(View face) {
+    if (face.getParent() instanceof ViewGroup old) old.removeView(face);
+    if (place.getChildAt(0) instanceof SurfaceView) place.removeViewAt(0);
+    place.addView(face, 0);
+  }
+
+  private View clock() {
     LinearLayout face = column();
     face.setGravity(Gravity.CENTER);
     face.setContentDescription("Watch face");
@@ -204,6 +317,12 @@ final class WearHome {
     date.setFormat24Hour(day);
     text(date, 14, Color.LTGRAY);
     face.addView(date);
+    waiting(face);
+    return face;
+  }
+
+  /** What waits for the user and what goes on, at the bottom of a face. */
+  private void waiting(LinearLayout face) {
     int waiting = posted().isEmpty() ? 0 : notifications.get().shown().size();
     if (waiting > 0) {
       TextView dot = new TextView(context);
@@ -234,7 +353,18 @@ final class WearHome {
       lp.gravity = Gravity.CENTER_HORIZONTAL;
       face.addView(chip, lp);
     }
-    return face;
+  }
+
+  /** The watch faces to pick from: the clock and the app's own, with the pictures its manifest has for this. */
+  private View faces() {
+    LinearLayout list = list("Watch faces");
+    list.addView(row("Clock", null, picked == null, v -> choose(null)));
+    PackageManager pm = app.getPackageManager();
+    for (ServiceInfo s : WearWatchFaces.faces(app)) {
+      WearWatchFaces.Face face = WearWatchFaces.Face.of(WearWatchFaces.name(s));
+      list.addView(row(s.loadLabel(pm), WearWatchFaces.preview(app, s), face.equals(picked), v -> choose(face)));
+    }
+    return scroll(list);
   }
 
   private View apps() {
@@ -345,26 +475,34 @@ final class WearHome {
   }
 
   private View row(PackageManager pm, ResolveInfo r) {
+    Drawable icon = null;
+    try {
+      icon = r.loadIcon(pm);
+    } catch (RuntimeException e) {
+      // An icon the framework cannot load here: the name is enough.
+    }
+    ComponentName name = new ComponentName(r.activityInfo.packageName, r.activityInfo.name);
+    return row(r.loadLabel(pm), icon, false, v -> start.accept(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        .setComponent(name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)));
+  }
+
+  private View row(CharSequence words, Drawable picture, boolean selected, View.OnClickListener tapped) {
     LinearLayout row = new LinearLayout(context);
     row.setGravity(Gravity.CENTER_VERTICAL);
     row.setMinimumHeight(dp(52));
     row.setPadding(dp(8), 0, dp(8), 0);
+    if (selected) row.setBackground(round(CHIP, dp(26)));
+    row.setSelected(selected);
     ImageView icon = new ImageView(context);
-    try {
-      icon.setImageDrawable(r.loadIcon(pm));
-    } catch (RuntimeException e) {
-      // An icon the framework cannot load here: the name is enough.
-    }
+    icon.setImageDrawable(picture);
     row.addView(icon, new LinearLayout.LayoutParams(dp(32), dp(32)));
     TextView label = new TextView(context);
-    label.setText(r.loadLabel(pm));
+    label.setText(words);
     text(label, 15, Color.WHITE);
     label.setGravity(Gravity.START);
     label.setPadding(dp(10), 0, 0, 0);
     row.addView(label);
-    ComponentName name = new ComponentName(r.activityInfo.packageName, r.activityInfo.name);
-    row.setOnClickListener(v -> start.accept(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        .setComponent(name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)));
+    row.setOnClickListener(tapped);
     return row;
   }
 
@@ -391,6 +529,16 @@ final class WearHome {
     boolean touched;
     private float downX;
     private float downY;
+    /** The finger has moved too far to be tapping the app's watch face, which has been told that the touch is over. */
+    private boolean moved;
+    /** A finger that stays on the face leads to the others, as on a watch: what it is on hears that the touch is over. */
+    private final Runnable held = () -> {
+      if (window != this) return;
+      MotionEvent none = MotionEvent.obtain(SystemClock.uptimeMillis(), SystemClock.uptimeMillis(), MotionEvent.ACTION_CANCEL, downX, downY, 0);
+      super.dispatchTouchEvent(none);
+      none.recycle();
+      WearHome.this.show(FACES);
+    };
 
     Root(Context c, View content) {
       super(c);
@@ -415,15 +563,29 @@ final class WearHome {
       if (what == MotionEvent.ACTION_DOWN) {
         downX = e.getX();
         downY = e.getY();
-      } else if (what == MotionEvent.ACTION_UP && swiped(e.getX() - downX, e.getY() - downY)) {
+        moved = false;
+        if (screen.equals(FACE)) postDelayed(held, ViewConfiguration.getLongPressTimeout());
+      } else if (what != MotionEvent.ACTION_MOVE || Math.hypot(e.getX() - downX, e.getY() - downY) > ViewConfiguration.get(context).getScaledTouchSlop()) {
+        removeCallbacks(held);
+        if (what == MotionEvent.ACTION_MOVE && over != null && !moved) {
+          moved = true;
+          cancel(e);
+        }
+      }
+      if (what == MotionEvent.ACTION_UP && swiped(e.getX() - downX, e.getY() - downY)) {
         // Seen here, so also when it starts on something to tap, which must not take it for a tap.
-        MotionEvent none = MotionEvent.obtain(e);
-        none.setAction(MotionEvent.ACTION_CANCEL);
-        super.dispatchTouchEvent(none);
-        none.recycle();
+        cancel(e);
         return true;
       }
-      return super.dispatchTouchEvent(e);
+      return moved || super.dispatchTouchEvent(e);
+    }
+
+    /** What is under the finger hears that the touch is over, and that it was no tap. */
+    private void cancel(MotionEvent e) {
+      MotionEvent none = MotionEvent.obtain(e);
+      none.setAction(MotionEvent.ACTION_CANCEL);
+      super.dispatchTouchEvent(none);
+      none.recycle();
     }
 
     /** As on a Pixel Watch: the notifications are below the face, and the tiles to its right. */

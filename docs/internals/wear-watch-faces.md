@@ -7,6 +7,7 @@ style and the data of its complications. apksim has no system UI, so an app's wa
 ## Parts
 - `WearWatchFaces` (runtime): the `watchface` command, and `FaceActivity`, the screen the face is on. It is an activity on the app's stack with a
   `SurfaceView`, so input, screenshots and the home screen work as for any other. Nothing loads it before the command is used.
+  With `--launcher` the face is the watch's own instead, and no activity (wear-home.md, "Watch faces"). `Shown` is the face in both.
 - `FaceClient`, in the tile host's APK (wear-tiles.md "Why an APK of its own"): the control service's client, over
   androidx.wear.watchface:watchface-data. Every call crosses as a parcel, so a face that R8 has shrunk works.
 

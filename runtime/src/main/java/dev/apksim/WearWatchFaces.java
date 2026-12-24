@@ -15,6 +15,7 @@ import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
+import android.graphics.drawable.Drawable;
 import android.os.Binder;
 import android.os.Bundle;
 import android.os.Handler;
@@ -28,6 +29,7 @@ import android.view.Display;
 import android.view.MotionEvent;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
+import android.view.View;
 import android.view.WindowManager;
 import com.android.internal.view.BaseSurfaceHolder;
 import com.google.android.wearable.compat.WearableActivityController;
@@ -57,8 +59,8 @@ import org.robolectric.util.ReflectionHelpers;
 /**
  * Wear OS watch faces: the `watchface` control command. A watch face is a wallpaper: the system binds the app's service, gives
  * its engine a surface and tells it when the watch is ambient, where it is tapped and what its complications show. Here the
- * surface is a SurfaceView's in an activity of this class, on the app's stack: input, screenshots and `settle` treat it as they
- * do any screen. The rest goes through androidx's control service, to which the tile host's APK has the client
+ * surface is a SurfaceView's, in an activity of this class on the app's stack or, with {@code --launcher}, on the watch's own
+ * screens ({@link WearHome}): input, screenshots and `settle` treat it as they do any screen. The rest goes through androidx's control service, to which the tile host's APK has the client
  * ({@code dev.apksim.tilehost.FaceClient}), so an app shrunk by R8 works. Nothing here is loaded before the command is used.
  * docs/internals/wear-watch-faces.md.
  */
@@ -69,7 +71,7 @@ final class WearWatchFaces {
   private static final String RUNTIME_CATEGORY = "com.google.android.wearable.watchface.category.RUNTIME_WATCH_FACE_SERVICE";
   private static final String FORMAT_VERSION = "com.google.wear.watchface.format.version";
   /** The service to bind, and for a face in the Watch Face Format its APK. */
-  private static final String FACE = "dev.apksim.watchFace", FORMAT = "dev.apksim.watchFaceFormat";
+  private static final String FACE = "dev.apksim.watchFace", FORMAT = "dev.apksim.watchFaceFormat", NAME = "dev.apksim.watchFaceName";
   private static final int TAP_DOWN = 0, TAP_CANCEL = 1, TAP_UP = 2;  // IInteractiveWatchFace's
 
   private static final int EMPTY = 2;  // ComplicationData.TYPE_EMPTY: a slot that is to start without anything
@@ -77,9 +79,28 @@ final class WearWatchFaces {
   /** How long a face has to report itself to its control service's client: as long as a complication has to answer. */
   private static final long LOADING_MS = 20_000;
 
+  /** A face to show: the service to bind, for one in the Watch Face Format the APK it is in (else null), and its name in the answers. */
+  record Face(ComponentName service, String apk, String name) {
+    Bundle extras() {
+      Bundle b = new Bundle();
+      b.putParcelable(FACE, service);
+      b.putString(FORMAT, apk);
+      b.putString(NAME, name);
+      return b;
+    }
+
+    static Face of(Bundle b) {
+      return new Face(b.getParcelable(FACE, ComponentName.class), b.getString(FORMAT), b.getString(NAME));
+    }
+
+    static Face of(ComponentName service) {
+      return new Face(service, null, service.flattenToShortString());
+    }
+  }
+
   private static int nextInstance = 1;
   /** The watch face shown, or null. */
-  private static FaceActivity current;
+  private static Shown current;
   /** What the user chose for each face, which a watch remembers too: until `remove`. */
   private static final Map<String, Chosen> CHOSEN = new HashMap<>();
 
@@ -90,8 +111,9 @@ final class WearWatchFaces {
 
   private WearWatchFaces() {}
 
-  static String command(Application app, Consumer<Intent> start, String[] a) {
+  static String command(Application app, Consumer<Face> start, String[] a) {
     String sub = a.length > 1 ? a[1] : "status";
+    if (current == null) current = WearHome.live();  // one shown elsewhere has gone
     switch (sub) {
       case "list" -> {
         List<ServiceInfo> faces = faces(app);
@@ -130,22 +152,28 @@ final class WearWatchFaces {
           return Answers.failed("error: no tile host at " + WearTiles.hostApk()
               + ": watch faces need a source checkout of apksim, where scripts/build-tile-host.sh builds it");
         }
-        start.accept(intent(app, face).putExtra(FORMAT, format));
-        return "ok " + name;
+          start.accept(new Face(face, format, name));
+          return "ok " + name;
       }
       case "status" -> {
-        return current == null ? "no watch face" : current.status();
+        Face picked = WearHome.picked();
+        return current != null ? current.status() : picked == null ? "no watch face" : picked.name() + " not loaded (launcher face)";
       }
       case "set", "style", "remove" -> {
+        if (current == null && sub.equals("remove") && WearHome.picked() != null) {
+          CHOSEN.remove(WearHome.picked().name());
+          WearHome.takeAway();
+          return "ok";
+        }
         if (current == null) return Answers.failed("error: no watch face is shown (watchface show COMPONENT)");
         return switch (sub) {
           case "set" -> a.length < 3 || a.length > 5 ? usage() : current.choose(a[2], a.length > 3 ? a[3] : null, a.length > 4 ? a[4] : null);
           case "style" -> a.length > 3 ? usage() : current.style(a.length > 2 ? a[2] : null);
           default -> {
             CHOSEN.remove(current.name);
-            FaceActivity gone = current;
+            Shown gone = current;
             current = null;  // now, not as it is destroyed: a command until then has no choices to change
-            gone.finish();
+            gone.taken.run();
             yield "ok";
           }
         };
@@ -160,7 +188,7 @@ final class WearWatchFaces {
     return Answers.failed("usage: watchface [status | list | show COMPONENT|FACE.apk | set SLOT [SOURCE [TYPE]] | style [SETTING=OPTION] | remove]");
   }
 
-  private static List<ServiceInfo> faces(Application app) {
+  static List<ServiceInfo> faces(Application app) {
     return services(app, CATEGORY);
   }
 
@@ -173,8 +201,21 @@ final class WearWatchFaces {
     return out;
   }
 
-  private static ComponentName name(ServiceInfo s) {
+  static ComponentName name(ServiceInfo s) {
     return new ComponentName(s.packageName, s.name);
+  }
+
+  /** The picture that a face's manifest has for a watch's list of faces, or null. */
+  static Drawable preview(Application app, ServiceInfo face) {
+    if (face.metaData == null) return null;
+    int id = 0;
+    if (app.getResources().getConfiguration().isScreenRound()) id = face.metaData.getInt("com.google.android.wearable.watchface.preview_circular");
+    if (id == 0) id = face.metaData.getInt("com.google.android.wearable.watchface.preview");
+    try {
+      return id == 0 ? null : app.getDrawable(id);
+    } catch (RuntimeException e) {
+      return null;  // one the framework cannot load here: the name is enough
+    }
   }
 
   /** COMPONENT as `tile show` takes one: PKG/.Face, .Face, a full class name, or a simple name only one face has. */
@@ -289,7 +330,7 @@ final class WearWatchFaces {
     return info.packageName;
   }
 
-  private static Intent intent(Application app, ComponentName face) {
+  static Intent intent(Application app, Face face) {
     ActivityInfo info = new ActivityInfo();
     info.applicationInfo = app.getApplicationInfo();
     info.packageName = app.getPackageName();
@@ -298,17 +339,21 @@ final class WearWatchFaces {
     info.launchMode = ActivityInfo.LAUNCH_SINGLE_TASK;
     info.flags = ActivityInfo.FLAG_HARDWARE_ACCELERATED;
     Shadows.shadowOf(app.getPackageManager()).addOrUpdateActivity(info);
-    return new Intent().setClassName(info.packageName, info.name).putExtra(FACE, face).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    return new Intent().setClassName(info.packageName, info.name).putExtras(face.extras()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
   }
 
-  /** The screen a watch face is on. Made by Host's stack from {@link #intent}. */
-  public static final class FaceActivity extends Activity implements SurfaceHolder.Callback {
+  /** One watch face on the screen: in an activity of its own ({@link FaceActivity}), or on the watch's own screens. */
+  static final class Shown implements SurfaceHolder.Callback {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final IBinder token = new Binder();
-    private WearableActivityController controller;
-    private ComponentName face;
-    /** The APK and the package of a face in the Watch Face Format, or null. */
-    private String apk, format;
+    private final Application app;
+    private final Context context;
+    final Face face;
+    private final Consumer<View> screen;
+    private final Runnable taken;
+    private final WearableActivityController controller;
+    /** The package of a face in the Watch Face Format, or null. */
+    private String format;
     /** The face's name in the answers. */
     private String name;
     private SurfaceView view;
@@ -329,16 +374,20 @@ final class WearWatchFaces {
     /** The touch that woke the watch, which the face does not hear of. */
     private boolean waking;
 
-    @Override
-    protected void onCreate(Bundle state) {
-      super.onCreate(state);
-      controller = new WearableActivityController("watchface", this, new WearableActivityController.AmbientCallback() {
+    /** {@code screen} puts a view on it; {@code taken}: the user has taken the face away. */
+    Shown(Application app, Context context, Face face, Consumer<View> screen, Runnable taken) {
+      this.app = app;
+      this.context = context;
+      this.face = face;
+      this.screen = screen;
+      this.taken = taken;
+      controller = new WearableActivityController("watchface", null, new WearableActivityController.AmbientCallback() {
         @Override
         public void onEnterAmbient(Bundle details) {
           // A face is told what the display asks for as it is made. No watch's display changes, but `ambient on burnin` does that.
           if (client != null && (burnIn != details.getBoolean(WearableActivityController.EXTRA_BURN_IN_PROTECTION)
               || lowBit != details.getBoolean(WearableActivityController.EXTRA_LOWBIT_AMBIENT))) {
-            close();
+            down();
             show();
           } else {
             client("ambient", true);
@@ -355,76 +404,59 @@ final class WearWatchFaces {
           client("ambient", false);
         }
       });
+    }
+
+    void open() {
       controller.onCreate();
       controller.setAmbientEnabled();
-      // Made again, it has the intent it was first made with, and may have shown another face since.
-      if (state != null) {
-        setIntent(new Intent(getIntent()).putExtra(FACE, state.getParcelable(FACE, ComponentName.class)).putExtra(FORMAT, state.getString(FORMAT)));
-      }
       show();
     }
 
-    @Override
-    protected void onSaveInstanceState(Bundle state) {
-      super.onSaveInstanceState(state);
-      state.putParcelable(FACE, face);
-      state.putString(FORMAT, apk);
-    }
-
-    @Override
-    protected void onNewIntent(Intent intent) {
-      super.onNewIntent(intent);
-      setIntent(intent);
-      // Shown again, it comes back as it was, with what the user chose.
-      if (error == null && face.equals(intent.getParcelableExtra(FACE, ComponentName.class))
-          && Objects.equals(apk, intent.getStringExtra(FORMAT))) return;
-      close();
-      show();
-    }
-
-    @Override
-    protected void onResume() {
-      super.onResume();
+    /** It is in front: visible, and told of ambient mode. */
+    void front() {
+      current = this;  // also after one was shown elsewhere, over the lock screen
       controller.onResume();
       started = true;
       if (engine != null && surface) visible(true);
     }
 
-    @Override
-    protected void onPause() {
+    void pause() {
       controller.onPause();
-      super.onPause();
     }
 
-    @Override
-    protected void onStop() {
+    /** Another screen covers it. */
+    void stop() {
       controller.onStop();
       started = false;
       if (engine != null && surface) visible(false);
-      super.onStop();
     }
 
-    @Override
-    protected void onDestroy() {
+    void close() {
       controller.onDestroy();
-      close();
+      down();
       if (current == this) current = null;
-      super.onDestroy();
+    }
+
+    boolean failed() {
+      return error != null;
+    }
+
+    /** What the face is drawn on, or null. */
+    View view() {
+      return view;
     }
 
     private void show() {
       current = this;
-      face = getIntent().getParcelableExtra(FACE, ComponentName.class);
-      apk = getIntent().getStringExtra(FORMAT);
       format = null;
-      name = apk != null ? apk : face.flattenToShortString();
-      view = new SurfaceView(this);
+      name = face.name();
+      view = new SurfaceView(context);
       view.getHolder().setFormat(PixelFormat.RGBA_8888);
       view.getHolder().addCallback(this);
-      setContentView(view);
-      if (apk != null) {
+      screen.accept(view);
+      if (face.apk() != null) {
         try {
-          name = format = install(getApplication(), Path.of(apk));
+          name = format = install(app, Path.of(face.apk()));
         } catch (IllegalArgumentException e) {
           fail(e.getMessage());
           return;
@@ -440,7 +472,7 @@ final class WearWatchFaces {
       };
       try {
         client = WearTiles.hostClass("dev.apksim.tilehost.FaceClient")
-            .getConstructor(Context.class, Runnable.class, Consumer.class).newInstance(getApplicationContext(), changed, failed);
+            .getConstructor(Context.class, Runnable.class, Consumer.class).newInstance(app, changed, failed);
       } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
         brokenHost(e);
         return;
@@ -455,7 +487,7 @@ final class WearWatchFaces {
       burnIn = flags.contains("burnin");
       lowBit = flags.contains("lowbit");
       // The engine is made after the client has asked for it, which is how androidx makes the two one face.
-      Object bound = client("bind", face.getPackageName(), format, "wfId-apksim-" + nextInstance++, WearableActivityController.ambient(),
+      Object bound = client("bind", face.service().getPackageName(), format, "wfId-apksim-" + nextInstance++, WearableActivityController.ambient(),
           burnIn, lowBit, attach);
       if (Boolean.FALSE.equals(bound)) alone();
     }
@@ -484,7 +516,7 @@ final class WearWatchFaces {
           if (connection != this || service != null) return;
           service = IWallpaperService.Stub.asInterface(binder);
           Rect none = new Rect();
-          int w = getResources().getDisplayMetrics().widthPixels, h = getResources().getDisplayMetrics().heightPixels;
+          int w = context.getResources().getDisplayMetrics().widthPixels, h = context.getResources().getDisplayMetrics().heightPixels;
           try {
             service.attach(told(this), token, WindowManager.LayoutParams.TYPE_WALLPAPER, false, w, h, none,
                 Display.DEFAULT_DISPLAY, 1 /* WallpaperManager.FLAG_SYSTEM */, null, null);
@@ -501,8 +533,8 @@ final class WearWatchFaces {
           fail("its onBind returned null");
         }
       };
-      Intent intent = new Intent(ACTION).setComponent(face);
-      if (!getApplicationContext().bindService(intent, connection, Context.BIND_AUTO_CREATE)) fail("it could not be bound");
+      Intent intent = new Intent(ACTION).setComponent(face.service());
+      if (!app.bindService(intent, connection, Context.BIND_AUTO_CREATE)) fail("it could not be bound");
     }
 
     /** What the wallpaper service tells the system. A proxy: javac cannot extend the Stub, which Robolectric has instrumented. */
@@ -595,15 +627,13 @@ final class WearWatchFaces {
       surfaceGiven = false;
     }
 
-    @Override
-    public boolean onTouchEvent(MotionEvent event) {
+    void touch(MotionEvent event) {
       int action = event.getActionMasked();
       int type = action == MotionEvent.ACTION_DOWN ? TAP_DOWN : action == MotionEvent.ACTION_UP ? TAP_UP
           : action == MotionEvent.ACTION_CANCEL ? TAP_CANCEL : -1;
       if (type == TAP_DOWN) waking = controller.isAmbient();
       if (waking && type == TAP_DOWN) WearableActivityController.setAmbient(false);
       if (type != -1 && !waking) client("touch", (int) event.getX(), (int) event.getY(), type);
-      return true;
     }
 
     /** The face is there, or has other slots than before. Once, it gets what the user chose, and in the other slots its default sources. */
@@ -624,7 +654,7 @@ final class WearWatchFaces {
         int[] types = (int[]) client("defaultTypes", id);
         for (int i = 0; i < sources.size(); i++) {
           ComponentName source = (ComponentName) sources.get(i);
-          if (!source.getPackageName().equals(getPackageName())) continue;
+          if (!source.getPackageName().equals(app.getPackageName())) continue;
           String type = WearComplications.typeNames(new int[] {types[i]});
           if (!type.isEmpty() && set(slot, source.getClassName(), type).equals("ok") || set(slot, source.getClassName(), null).equals("ok")) break;
         }
@@ -654,7 +684,7 @@ final class WearWatchFaces {
         WearComplications.Filled[] self = new WearComplications.Filled[1];
         int to = id;
         try {
-          made = self[0] = WearComplications.forSlot(getApplication(), source, type, (int[]) client("types", id), () -> give(to, self[0]));
+          made = self[0] = WearComplications.forSlot(app, source, type, (int[]) client("types", id), () -> give(to, self[0]));
         } catch (IllegalArgumentException e) {
           return Answers.failed("error: " + e.getMessage());
         }
@@ -715,7 +745,7 @@ final class WearWatchFaces {
       System.err.println("[apksim] watch face " + name + ": " + error);
     }
 
-    private void close() {
+    private void down() {
       for (WearComplications.Filled a : new ArrayList<>(slots.values())) a.end();
       slots.clear();
       client("close");
@@ -728,7 +758,7 @@ final class WearWatchFaces {
           // It is in this process.
         }
       }
-      if (connection != null) getApplicationContext().unbindService(connection);
+      if (connection != null) app.unbindService(connection);
       service = null;
       connection = null;
       engine = null;
@@ -752,6 +782,70 @@ final class WearWatchFaces {
         brokenHost(e);
       }
       return null;
+    }
+  }
+
+  /** The screen a watch face is on without {@code --launcher}. Made by Host's stack from {@link #intent}. */
+  public static final class FaceActivity extends Activity {
+    private Shown shown;
+
+    @Override
+    protected void onCreate(Bundle state) {
+      super.onCreate(state);
+      // Made again, it has the intent it was first made with, and may have shown another face since.
+      open(Face.of(state != null ? state : getIntent().getExtras()));
+    }
+
+    private void open(Face face) {
+      shown = new Shown(getApplication(), this, face, this::setContentView, this::finish);
+      shown.open();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+      super.onSaveInstanceState(state);
+      state.putAll(shown.face.extras());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+      super.onNewIntent(intent);
+      setIntent(intent);
+      // Shown again, it comes back as it was, with what the user chose.
+      Face face = Face.of(intent.getExtras());
+      if (!shown.failed() && shown.face.equals(face)) return;
+      shown.close();
+      open(face);
+    }
+
+    @Override
+    protected void onResume() {
+      super.onResume();
+      shown.front();
+    }
+
+    @Override
+    protected void onPause() {
+      shown.pause();
+      super.onPause();
+    }
+
+    @Override
+    protected void onStop() {
+      shown.stop();
+      super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+      shown.close();
+      super.onDestroy();
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent event) {
+      shown.touch(event);
+      return true;
     }
   }
 }

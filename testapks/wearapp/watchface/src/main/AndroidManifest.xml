@@ -5,6 +5,12 @@
     <application android:name=".WatchApp" android:label="Watch face test">
         <uses-library android:name="com.google.android.wearable" android:required="false" />
         <uses-library android:name="wear-sdk" android:required="false" />
+        <activity android:name=".FrontActivity" android:exported="true" android:label="Front" android:theme="@android:style/Theme.DeviceDefault">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
         <service android:name=".CountComplication" android:exported="true" android:label="Count"
             android:permission="com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER">
             <intent-filter>

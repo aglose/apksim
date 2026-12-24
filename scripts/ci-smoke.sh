@@ -1289,7 +1289,9 @@ if [[ -f "$wear" || "${SMOKE_WEAR:-}" == required ]]; then  # CI: a lost artifac
     # Without the face's APK, the complication check above has said so.
     if [[ -f "$face" || "${SMOKE_WEAR:-}" == required ]]; then
       format="${face/%watchface-debug.apk/formatface-debug.apk}"
-      WEAR_TILE_HOST="$tiles" "$ROOT/scripts/wear-watch-face-check.sh" "$face" "${format/watchface\/build/formatface/build}" "$OUT/wear-watch-face" "$IMAGE"
+      format="${format/watchface\/build/formatface/build}"
+      WEAR_TILE_HOST="$tiles" "$ROOT/scripts/wear-watch-face-check.sh" "$face" "$format" "$OUT/wear-watch-face" "$IMAGE"
+      WEAR_HOME=1 WEAR_TILE_HOST="$tiles" "$ROOT/scripts/wear-watch-face-check.sh" "$face" "$format" "$OUT/wear-watch-face-home" "$IMAGE"
     fi
   else
     echo "wear-tile-check, wear-watch-face-check: skipped (no $tiles: scripts/build-tile-host.sh builds it)"
