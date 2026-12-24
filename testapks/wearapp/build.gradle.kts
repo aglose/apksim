@@ -20,6 +20,7 @@ dependencies {
   // The library before androidx.wear, for its RotaryEncoder alone: @aar leaves out the support libraries it names.
   implementation("com.google.android.support:wearable:2.9.0@aar")
   implementation("androidx.wear.compose:compose-foundation:1.7.2")
+  implementation("androidx.wear:wear-ongoing:1.1.1")
   implementation("androidx.health:health-services-client:1.1.0")
   androidTestImplementation("androidx.test:runner:1.7.0")
   androidTestImplementation("androidx.test.ext:junit:1.3.0")

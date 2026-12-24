@@ -1458,7 +1458,7 @@ through com.google.android.support:wearable's `RotaryEncoder`, the buttons after
 
 `scripts/wear-home-check.sh APK OUT [IMAGE]` starts the fixture with `--launcher` and goes through the watch's own screens (wear-home.md): the
 crown's button, the list, Back, the callbacks the app gets, and the last activity finishing. It is in part `wear` too.
-`WEAR_TILES=1` swipes through the app's tiles and widgets instead, with the tile host.
+`WEAR_NOTIFICATIONS=1` reads and answers the app's notifications there instead, `WEAR_ONGOING=1` follows its ongoing activities, and `WEAR_TILES=1` swipes through its tiles and widgets, with the tile host.
 
 `scripts/wear-complication-check.sh APK OUT [IMAGE]` asks the fixture's complications for their data (wear-complications.md), in part `wear`.
 

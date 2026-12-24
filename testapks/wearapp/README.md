@@ -37,7 +37,9 @@ face=testapks/wearapp/watchface/build/outputs/apk/debug/watchface-debug.apk
 scripts/wear-complication-check.sh "$face" work/wear-complication
 ```
 
-`NotifyActivity` posts notifications that take a reply; `scripts/notification-reply-check.sh "$apk" work/notify` answers them.
+`NotifyActivity` posts notifications that take a reply; `scripts/notification-reply-check.sh "$apk" work/notify` answers them, and
+`WEAR_NOTIFICATIONS=1 scripts/wear-home-check.sh "$apk" work/wear-notifications` does so on the watch's own screen.
+`OngoingTestActivity` starts two ongoing activities, which `WEAR_ONGOING=1 scripts/wear-home-check.sh "$apk" work/wear-ongoing` follows there.
 
 The app also has five tiles and three Wear widgets, drawn by apksim's tile host:
 

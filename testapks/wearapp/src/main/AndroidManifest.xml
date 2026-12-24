@@ -24,6 +24,8 @@
             android:permission="com.google.wear.permission.SEND_WEATHER" />
         <activity android:name=".NotifyActivity" android:exported="true" />
         <receiver android:name=".NotifyReceiver" android:exported="false" />
+        <activity android:name=".OngoingTestActivity" android:exported="true" android:launchMode="singleTop" />
+        <receiver android:name=".OngoingReceiver" android:exported="false" />
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
