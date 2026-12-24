@@ -560,6 +560,7 @@ public final class ReplayPlan {
         o.add(String.valueOf(f));
       }
     }
+    if (Boolean.TRUE.equals(d.get("launcher"))) o.add("--launcher");
     if (d.get("animScale") != null && num(d.get("animScale"), 1f) != 1f) {
       o.add("--anim-scale");
       o.add(trim(num(d.get("animScale"), 1f)));

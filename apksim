@@ -248,6 +248,7 @@ Common options (each is listed with its values in the README, "Devices and launc
   --skin NAME                   a stored device skin drawn around the screen, and its device (docs/skins.md)
   --activity PKG/.Act           start this activity instead of the launcher one
   --no-activity                 start the app with no activity: its process alone, as for a bind (docs/multi-app.md)
+  --launcher                    on a watch: leaving the app shows a watch face and a list of its apps (a phone: no effect)
   --peer OTHER.apk              another app on the device, known from the app's first line (repeatable)
   --appearance dark|light, --locale xx-YY, --timezone ZONE, --font-scale N
   --engine apksim|droidsim      droidsim: run the app with your own Android CLI's preview simulator instead, for an app
@@ -666,6 +667,8 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     # The app's process with no activity, as a device starts one for a bind, a content provider or a broadcast: what
     # an app with no launcher activity (services alone) runs as. It stays until it is told to quit (AppInfo, Host).
     --no-activity) EXTRA+=("-Dapksim.noActivity=true"); NO_ACTIVITY=1; shift ;;
+    # A watch's own screens, its face and the list of apps, where `home` and Back lead (WearHome).
+    --launcher) EXTRA+=("-Dapksim.wearHome=true"); shift ;;
     # Another app of the device this one is on (repeatable): in its PackageManager, as its <queries> allow, before
     # Application.onCreate, where `system peer` reaches it only once it runs (SystemLink, InstallState). An absolute
     # path, since a warm launch's process started elsewhere.
@@ -1239,7 +1242,7 @@ if [[ -n "$STANDBY_ON" && -x "$CLIENT" && -z "${APKSIM_NOCACHE:-}" && -z "${APKS
   [[ "${APKSIM_DEVICE_PATHS:-1}" == 0 ]] && { WARM_OK=""; COLD_OPT="APKSIM_DEVICE_PATHS=0"; }
   for e in "${EXTRA[@]+"${EXTRA[@]}"}"; do
     case "$e" in
-      -Dapksim.activity=*|-Dapksim.noActivity=*|-Dapksim.peer.*|-Dapksim.screenshot=*|-Dapksim.exitAfterFirstFrame=*|-Dapksim.control=*|-Dapksim.controlBind=*|-Dapksim.controlTokenFile=*|-Dapksim.adb=*|-Dapksim.adbServerPort=*|-Dapksim.consoleTokenFile=*|-Dapksim.avdName=*|-Dapksim.avdPath=*|-Dapksim.avdWipe=*) ;;
+      -Dapksim.activity=*|-Dapksim.noActivity=*|-Dapksim.wearHome=*|-Dapksim.peer.*|-Dapksim.screenshot=*|-Dapksim.exitAfterFirstFrame=*|-Dapksim.control=*|-Dapksim.controlBind=*|-Dapksim.controlTokenFile=*|-Dapksim.adb=*|-Dapksim.adbServerPort=*|-Dapksim.consoleTokenFile=*|-Dapksim.avdName=*|-Dapksim.avdPath=*|-Dapksim.avdWipe=*) ;;
       -Dapksim.device=*|-Dapksim.fold=*|-Dapksim.deviceKind=*|-Dapksim.skinShape=*|-Dapksim.skin=*|-Dapksim.skinsDir=*|-Dapksim.skinsShared=*|-Dapksim.appearance=*|-Dapksim.locale=*|-Dapksim.timezone=*|-Dapksim.fontScale=*|-Dapksim.permissions=*|-Dapksim.clock=*) ;;
       -Dapksim.serial=*|-Dapksim.features=*|-Dapksim.skipLibraries=*|-Dapksim.moveSharedData=*|-Dapksim.aaudio=*|-Dapksim.gles.dir=*|-Dapksim.gles.sdk=*|-Dapksim.gles.installed=*|-Dapksim.nativeFallthrough=*|-Dapksim.build.*|-Dapksim.bluetooth=*|-Dapksim.wifi=*|-Dapksim.cellular=*|-Dapksim.wifiSignal=*|-Dapksim.sensors=*|-Dapksim.location=*|-Dapksim.sysfs.*|-Dapksim.ble.*|-Dapksim.health.*|-Dapksim.camera=*|-Dapksim.cameraSizes=*|-Dapksim.mic=*|-Dapksim.setting.*) ;;
       # Seeds and broadcasts travel twice in the hand-off's argv (macOS limits it): large ones launch cold.

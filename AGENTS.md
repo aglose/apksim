@@ -70,6 +70,7 @@ command or issue number, `grep -rn NAME docs/internals docs`.
 - `adb.md`: "adb device". `serve-and-beam.md`: "apksim serve", `apksim beam`, "MCP server".
 - `recording.md`: the flight recorder, `apksim replay`, journeys, `--coverage`, `--record-profile`.
 - `health-services.md`: Wear OS Health Services. `wear-tiles.md`: the `tile` command, the tile host APK.
+  `wear-home.md`: `--launcher`, the watch face and list of apps behind an app.
 - `fold-and-skins.md`: folding devices, skins. `external-binders.md`: `ExternalBinders`.
 - `external-service-trace-note.md`: the Google Play services pilots (`WearablePilot`, `FusedLocationPilot`).
 - `wearable.md`: the Wearable Data Layer that `--experimental-gms-wearable` answers.

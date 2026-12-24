@@ -28,6 +28,7 @@ public class ShadowSimWindowManagerImpl extends ShadowWindowManagerImpl {
   public void addView(View view, ViewGroup.LayoutParams params) {
     super.addView(view, params);
     if (params instanceof WindowManager.LayoutParams lp && focusable(lp)) focus(view);
+    Host.windowAdded(view);
   }
 
   @Implementation

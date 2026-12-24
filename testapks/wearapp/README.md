@@ -26,6 +26,9 @@ argument to test it instead of the local runtime.
 
 `MeasureActivity`, `ExerciseActivity` and `PassiveActivity` use Health Services' client; `scripts/health-services-check.sh "$apk" work/health` drives them.
 
+`LifeActivity` (its callbacks, as letters) and `OtherActivity` (a task of its own) are for the watch's own screens;
+`scripts/wear-home-check.sh "$apk" work/wear-home` drives them.
+
 The app also has five tiles, drawn by apksim's tile host:
 
 ```sh
