@@ -120,8 +120,10 @@ public final class Mac {
   /** Begins each view's mark on its requests (nativeMark), which only its own pages and PageProxy see. */
   private static final String MARK = Long.toHexString(new java.security.SecureRandom().nextLong()) + "-";
 
+  private static final java.util.Set<Long> MARKED = java.util.concurrent.ConcurrentHashMap.newKeySet();  // views whose page has its mark
+
   static synchronized void ask(long id) {
-    nativeMark(id, MARK + id, ownAddresses());
+    if (MARKED.add(id)) nativeMark(id, MARK + id, ownAddresses());
     if (asking) return;
     asking = true;
     if (proxy != null) proxy.ask(PageRequests::ask);
@@ -243,6 +245,7 @@ public final class Mac {
 
   private static void end(long id) {
     views.remove(id);
+    MARKED.remove(id);
     busy(id, null);
     evaluations.values().removeIf(e -> e.id() == id);  // unanswered, as on a device
     nativeDestroy(id);

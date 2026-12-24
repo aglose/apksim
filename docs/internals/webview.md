@@ -419,7 +419,7 @@ gives a page the first of a stream only once it has some of it (1 byte was not e
   `shouldOverrideUrlLoading` and `onPageFinished`, no error; what a device does was not compared.
 - Without a `WebViewClient` a page's own navigation starts no other app, as it would on a device.
 - `isReload` is false for a page that reloads itself (`location.reload()`).
-- `shouldInterceptRequest` for localhost, this Mac's own addresses and HSTS-preloaded hosts: known gap `webview-network`, at the first such request of a client that has such a method. `X-Requested-With` is not sent.
+- `shouldInterceptRequest` for localhost, this Mac's own addresses, IPv6 literals, https names with an underscore and HSTS-preloaded hosts: known gap `webview-network`, at the first such request of a client that has such a method. `X-Requested-With` is not sent.
 - `ServiceWorkerController`'s client is never asked: a service worker's requests are asked of the page's view.
 - Back and forward: an answer to a form is never shown from a cache, and a page's own `history.back()` to one does nothing. A page's `history.back()` goes by
   WebKit's list, so it passes over texts and failed pages; `history.length` counts none of them either. Entries a page made without a touch are not

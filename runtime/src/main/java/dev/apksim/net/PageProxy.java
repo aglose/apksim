@@ -186,7 +186,7 @@ public final class PageProxy {
     String h = name(host);
     InetAddress a = literal(h);
     try {
-      return asker != null && !h.equals("localhost") && !(a != null && thisMac(a)) && !relays(h, Net.route(h)) && !(tls && a == null && !nameable(h));
+      return asker != null && !h.equals("localhost") && !(a instanceof java.net.Inet6Address) && !(a != null && thisMac(a)) && !relays(h, Net.route(h)) && !(tls && a == null && !nameable(h));
     } catch (IOException e) {
       return true;
     }
@@ -274,7 +274,7 @@ public final class PageProxy {
     void retire() {
       retired = true;
       Frames f = frames;
-      if (f != null) f.goAway();
+      if (f != null) Thread.ofVirtual().name("apksim-webview-conn").start(f::goAway);  // the page may take nothing just now, and this is the app's main thread
     }
 
     Conn(Socket client) {
@@ -644,9 +644,11 @@ public final class PageProxy {
   /** A pipe, until the app is to be asked about what comes next on it. */
   private void piped(Conn c, Socket page, Socket up, byte[] first, Way way) throws IOException {
     pipe(c, page, up, first);
-    if (c.over == null) return;
+    byte[] over = c.over;
+    if (over == null) return;
+    c.over = null;  // a WebSocket's may be a pipe again
     c.piped = false;
-    new PageReader(this, c, page, c.over, way).run();
+    new PageReader(this, c, page, over, way).run();
   }
 
   /** An HTTP/2 server's frames on their way to the page, to put one of ours between two. */
@@ -657,6 +659,7 @@ public final class PageProxy {
     private int have;  // of the next frame's head
     private long left;  // of the frame that is on its way
     private boolean wanted, said;
+    private boolean more;  // headers go on in the next frame, before which there may be no other
 
     Frames(Socket page) {
       this.page = page;
@@ -686,8 +689,9 @@ public final class PageProxy {
           have = 0;
           left = (head[0] & 0xff) << 16 | (head[1] & 0xff) << 8 | head[2] & 0xff;
           began = true;
+          if (head[3] == 1 || head[3] == 5 || head[3] == 9) more = (head[4] & 4) == 0;  // HEADERS, PUSH_PROMISE, CONTINUATION; END_HEADERS
         }
-        if (wanted && !said && left == 0 && have == 0) {
+        if (wanted && !said && !more && left == 0 && have == 0) {
           out.write(b, from, at - from);
           from = at;
           between();
@@ -700,7 +704,7 @@ public final class PageProxy {
     private boolean began;  // the server's SETTINGS come first
 
     private void between() throws IOException {
-      if (said || !began || left > 0 || have > 0) return;
+      if (said || !began || more || left > 0 || have > 0) return;
       said = true;
       page.getOutputStream().write(new byte[] {0, 0, 8, GOAWAY, 0, 0, 0, 0, 0, 0x7f, -1, -1, -1, 0, 0, 0, 0});
       page.getOutputStream().flush();

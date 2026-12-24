@@ -1,5 +1,6 @@
 package dev.apksim.net;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -665,6 +666,23 @@ final class PageProxyCheck {
     same("200 HTTP_2 /later", late::join, "and what is on its way on the old one ends as it would have");
     same("data: 0\n\ndata: 1\n\ndata: 2\n\n", events::join, "one in the middle of an answer ends as it would have");
 
+    // SETTINGS, HEADERS without END_HEADERS, CONTINUATION with it, DATA: byte by byte, told after the HEADERS.
+    ByteArrayOutputStream said = new ByteArrayOutputStream();
+    PageProxy.Frames f = new PageProxy.Frames(new Socket() {
+      @Override public OutputStream getOutputStream() {
+        return said;
+      }
+    });
+    byte[][] frames = {{0, 0, 0, 4, 0, 0, 0, 0, 0}, {0, 0, 1, 1, 0, 0, 0, 0, 1, 7}, {0, 0, 1, 9, 4, 0, 0, 0, 1, 8}, {0, 0, 1, 0, 1, 0, 0, 0, 1, 9}};
+    StringBuilder order = new StringBuilder();
+    for (int i = 0; i < frames.length; i++) {
+      for (byte b : frames[i]) f.write(new byte[] {b}, 1);
+      if (i == 1) f.goAway();
+    }
+    ByteArrayInputStream all = new ByteArrayInputStream(said.toByteArray());
+    for (byte[] h; (h = all.readNBytes(9)).length == 9; all.skip(h[2])) order.append(h[3]).append(' ');
+    check(order.toString().equals("4 1 9 7 0 "), "the page is told between two frames, but not within a head: " + order);
+
     System.out.println("== the app is asked first");
     String tag = PageReader.TAG + ": v-1.1\r\n";
     try (Socket s = tunnel(NO_LOOKUP + ".test:80")) {
@@ -733,7 +751,7 @@ final class PageProxyCheck {
     failing(page, "https://strange.localhost:" + strange, PageProxy.Reason.BAD_CERTIFICATE, since, "a server this machine cannot verify");
     failing(page, "https://dead.localhost:" + freePort(), PageProxy.Reason.REFUSED, since, "a server that is not there");
     same("the server's", () -> whose("hsts.localhost:" + hsts, "hsts.localhost"), "a page that takes only the server's certificate gets that");
-    check(!proxy.asks("hsts.localhost", true) && !proxy.asks("127.0.0.1", false) && !proxy.asks("LOCALHOST", true) && !proxy.asks("my_app.localhost", true)
+    check(!proxy.asks("hsts.localhost", true) && !proxy.asks("127.0.0.1", false) && !proxy.asks("[2001:db8::1]", false) && !proxy.asks("LOCALHOST", true) && !proxy.asks("my_app.localhost", true)
         && proxy.asks("my_app.localhost", false) && proxy.asks("h1.localhost", true) && proxy.asks("nowhere.test", false), "and says so");
     same("the server's", () -> whose("my_app.localhost:" + h1, null), "so does one whose host has a name Java's TLS does not take");
 
