@@ -151,6 +151,10 @@ final class SimWebView {
     this.webView = webView;
     this.view = view;
     this.density = webView.getResources().getDisplayMetrics().density;
+    int target = webView.getContext().getApplicationInfo().targetSdkVersion;  // these are Robolectric's else, which allows all
+    settings.setAllowFileAccess(target < 30);
+    settings.setAllowFileAccessFromFileURLs(target < 16);
+    settings.setAllowUniversalAccessFromFileURLs(target < 16);
     RoboWebSettings.setDefaultUserAgentOverride(WebViewShadows.userAgent(webView.getContext()));
     input = new PageInput(this, webView, view, density);
     field = new PageField(this, webView);
@@ -350,15 +354,22 @@ final class SimWebView {
       blank(to);
     } else if (scheme.equals("data") || scheme.equals("about") || testPage(scheme)) {
       load("loadUrl", asciiUrl(to), null, null, to, null, false, 0);
+    } else if (PageFiles.local(scheme)) {
+      load("loadUrl", asciiUrl(to.trim()), null, null, to.trim(), null, true, 0);
     } else if (web(scheme) && internet()) {
       load("loadUrl", to.trim().getBytes(StandardCharsets.UTF_8), null, null, to.trim(), null, true, 0);
     } else {
-      refuse(to, "WebView.loadUrl", "GET", () -> open(to));
+      refuse(to, "GET", () -> open(to));
     }
   }
 
   private static boolean web(String scheme) {
     return scheme.equals("http") || scheme.equals("https");
+  }
+
+  /** Asked for by its address, of a server or of the app, and not from memory. */
+  private static boolean fetched(String scheme) {
+    return web(scheme) || PageFiles.local(scheme);
   }
 
   /** The manifest's permission is all it takes, on a device too. */
@@ -372,11 +383,8 @@ final class SimWebView {
 
   /** The page's way to the web, before what may need it. */
   private void openWeb() {
-    if (!internet()) {
-      Mac.shareCookies();
-      return;
-    }
-    Mac.open();
+    if (internet()) Mac.open();
+    else Mac.shareCookies();
     if (client == null) return;
     for (Class<?> last : new Class<?>[] {WebResourceRequest.class, String.class}) {
       try {
@@ -393,13 +401,13 @@ final class SimWebView {
 
   /** A text or script that names something on the web, or the cookies of its address there. One that puts an address together finds its page without a network, once. */
   private static boolean needsWeb(String text, String base) {
-    return ADDRESS.matcher(text).find() || web(scheme(base)) && RELATIVE.matcher(text).find();
+    return ADDRESS.matcher(text).find() || fetched(scheme(base)) && RELATIVE.matcher(text).find();
   }
 
   /** A load of the app's that cannot be: it ends the one before all the same (EV_STOPPED), whose page stays. */
-  private void refuse(String to, String who, String method, Runnable anew) {
+  private void refuse(String to, String method, Runnable anew) {
     ends(to, anew, 0);
-    refuse(to, who, true, method, false, false);
+    refuse(to, true, method, false, false);
   }
 
   private void ends(String to, Runnable anew, long form) {
@@ -446,7 +454,7 @@ final class SimWebView {
       return;
     }
     if (!internet()) {
-      refuse(to, "WebView.postUrl", "POST", () -> postUrl(to, body));
+      refuse(to, "POST", () -> postUrl(to, body));
       return;
     }
     byte[] url = to.trim().getBytes(StandardCharsets.UTF_8);
@@ -524,13 +532,21 @@ final class SimWebView {
     asks = data != null && base == null && form == 0 && !call.equals("window.open");  // that one is the page's doing
     sent = asks ? headers.get(written(shownUrl)) : null;
     comingAs = 0;
-    served = base == null && (web(scheme(shownUrl)) || testPage(scheme(shownUrl)));
+    served = base == null && (fetched(scheme(shownUrl)) || testPage(scheme(shownUrl)));
     busy();
-    Mac.nativeLoad(page.id(), loads, data, mime, base, settings.getUserAgentString(), bridge.script(), settings.getJavaScriptEnabled(), dark(), form, item, gone != null, sent);
+    Mac.nativeLoad(page.id(), loads, data, mime, base, settings.getUserAgentString(), script(), settings.getJavaScriptEnabled(), dark(), form, item, gone != null, sent,
+        settings.getDefaultTextEncodingName());
+  }
+
+  /** What runs in each document before its own scripts. */
+  private String script() {
+    String objects = bridge.script();
+    if (settings.getAllowFileAccessFromFileURLs() || settings.getAllowUniversalAccessFromFileURLs()) return objects;
+    return objects == null ? PageScripts.NO_READING : objects + ";" + PageScripts.NO_READING;
   }
 
   public void reload() {
-    if (page == null || !committed || pageUrl == null || pageDataUrl != null || !web(scheme(pageUrl))) {
+    if (page == null || !committed || pageUrl == null || pageDataUrl != null || !fetched(scheme(pageUrl))) {
       next = coming != null ? target : history.current();  // or, of a load on its way, that again
       if (again != null) again.run();
       next = null;
@@ -581,7 +597,7 @@ final class SimWebView {
 
   /** What a page goes to loads, or is refused. */
   private boolean loads(String scheme) {
-    return web(scheme) && internet() || scheme.equals("data") || scheme.equals("about") || scheme.equals("blob") || testPage(scheme);
+    return web(scheme) && internet() || PageFiles.local(scheme) || scheme.equals("data") || scheme.equals("about") || scheme.equals("blob") || testPage(scheme);
   }
 
   private static boolean testPage(String scheme) {
@@ -601,6 +617,12 @@ final class SimWebView {
       return;
     }
     deciding = decision;
+    // Files and content are for a page that is one, or has the address of one: WebKit says so of file: by itself.
+    boolean closed = PageFiles.local(scheme) && (goes & Mac.GOES_HISTORY) == 0 && (redirect || !PageFiles.local(scheme(pageAt == null ? "" : pageAt)));
+    if (closed && !redirect) {
+      decide(false);
+      return;
+    }
     if (loading && !started) {  // the page the app's load is about to replace
       decide(false);
       return;
@@ -632,12 +654,12 @@ final class SimWebView {
       load("window.open", to.getBytes(StandardCharsets.UTF_8), null, null, to, null, true, method.equalsIgnoreCase("GET") ? 0 : decision);  // which answers this one
       return;
     }
-    boolean goesOn = loads(scheme);
-    if (goesOn && web(scheme)) openWeb();
+    boolean goesOn = loads(scheme) && !closed;
+    if (goesOn && fetched(scheme)) openWeb();
     if (goesOn && main) {
       loading = undrawn = started = true;  // `settle` waits from here on
       coming = to;
-      served = web(scheme) || testPage(scheme);
+      served = fetched(scheme) || testPage(scheme);
       form = method.equalsIgnoreCase("GET") ? 0 : redirect && form != 0 ? form : decision;
       since = System.nanoTime() - 1_000_000_000L;  // WebKit may have asked the proxy for a connection to it by now
       if (!redirect) {
@@ -653,7 +675,7 @@ final class SimWebView {
       busy();
     }
     decide(goesOn);
-    if (!goesOn) refuse(to, "a page's own navigation", main, method, redirect, gesture);
+    if (!goesOn) refuse(to, main, method, redirect, gesture);
   }
 
   public void evaluateJavaScript(String script, ValueCallback<String> callback) {
@@ -733,7 +755,7 @@ final class SimWebView {
   }
 
   /** An address pages do not have: the error a device gives offline, or for a scheme it does not know. */
-  private void refuse(String to, String who, boolean main, String method, boolean redirect, boolean gesture) {
+  private void refuse(String to, boolean main, String method, boolean redirect, boolean gesture) {
     int code = WebViewClient.ERROR_HOST_LOOKUP;
     String text = "net::ERR_INTERNET_DISCONNECTED";
     switch (scheme(to)) {
@@ -741,9 +763,8 @@ final class SimWebView {
         if (!internet()) once("the app has no INTERNET permission, so its pages have no network");
       }
       case "file", "content" -> {
-        KnownGaps.used("webview-network", who);
         code = WebViewClient.ERROR_UNKNOWN;
-        text = "net::ERR_ACCESS_DENIED";
+        text = "net::ERR_UNSAFE_REDIRECT";
       }
       default -> {
         code = WebViewClient.ERROR_UNSUPPORTED_SCHEME;
@@ -804,7 +825,7 @@ final class SimWebView {
         coming = null;
         bridge.committed();
         if (n[2] == 0) dataUrl = null;  // the page went there itself
-        boolean server = web(scheme(s[0])) && dataUrl == null;
+        boolean server = fetched(scheme(s[0])) && dataUrl == null;
         boolean reloaded = n[2] != 0 && server && asked.equals(pageUrl) && (target == null ? form == 0 : target == history.current());
         url = pageUrl = dataUrl == null ? s[0] : dataUrl;
         pageDataUrl = dataUrl;
@@ -899,13 +920,17 @@ final class SimWebView {
           once("a page asked for " + s[0] + " before it had a network, and nothing in its text had said that it would: that request failed, the next ones do not for this reason");
           openWeb();
         }
-        if (!socket) refuse(s[0], "a page's own request", false, "GET", false, false);
+        if (!socket) refuse(s[0], false, "GET", false, false);
       }
       case Mac.EV_RESOURCE -> {
-        if (client != null) client.onLoadResource(webView, s[0]);
+        if (n[2] == 0) {
+          if (client != null) client.onLoadResource(webView, s[0]);
+        } else if (!settings.getAllowUniversalAccessFromFileURLs()) {
+          once("a script of a page from a file has read " + s[0] + ", which does not allow it (no Access-Control-Allow-Origin): a device refuses that without setAllowUniversalAccessFromFileURLs(true)");
+        }
       }
       case Mac.EV_FAILED_PART -> {
-        if (client == null || !web(scheme(s[0]))) return;
+        if (client == null || !fetched(scheme(s[0]))) return;
         PageErrors e = PageErrors.of(s[2], n[2], s[0], since);
         client.onReceivedError(webView, new Request(Uri.parse(s[0]), false, s[1], false, false), new Failure(e.code(), e.text()));
       }
@@ -1413,6 +1438,10 @@ final class SimWebView {
     return chrome;
   }
 
+  android.content.Context context() {
+    return webView.getContext();
+  }
+
   /** For the next page loaded, as on a device. */
   public void addJavascriptInterface(Object object, String name) {
     addNamed(name, object);
@@ -1548,7 +1577,7 @@ final class SimWebView {
       PageHistory.Text t = to.text;
       load("loadDataWithBaseURL", t.data(), t.mime(), t.base(), t.history(), t.history(), t.needsWeb(), 0);
     } else if (to.item != 0 && (here || !headers.containsKey(written(to.url)))) {  // WebKit would go to its item without them
-      load("goBackOrForward", asciiUrl(to.url), null, null, to.url, null, web(scheme(to.url)), 0, to.item);
+      load("goBackOrForward", asciiUrl(to.url), null, null, to.url, null, fetched(scheme(to.url)), 0, to.item);
     } else {
       open(to.url);
     }

@@ -72,7 +72,7 @@ The `minified` build type (`:app:assembleMinified`, `app/minified-rules.pro`) is
 debug signing key: the only build here whose Compose classes are renamed (`scripts/ui-inspect-check.py --minified`).
 
 ## The WebView tests
-`WebViewPageTest`, `WebViewInputTest`, `WebViewNavigationTest` and `WebViewNetworkTest` in `src/androidTest` skip themselves without the `-e` arguments
+`WebViewPageTest`, `WebViewFilesTest`, `WebViewInputTest`, `WebViewNavigationTest` and `WebViewNetworkTest` in `src/androidTest` skip themselves without the `-e` arguments
 `scripts/webview-check.py` gives them: they need a Mac's WebKit, and the last the servers of `scripts/webview-fixture.py`. `noNetworkForAnyAddress` needs an app
 without the INTERNET permission; the check makes one of the test app by changing that name in its binary manifest.
 

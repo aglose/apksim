@@ -514,4 +514,36 @@ final class PageScripts {
         addEventListener('load', scrolled);
       })('@KEY@');
       """.replace("@KEY@", KEY);
+
+  /**
+   * In a page from a file, for an app that allows no more: its scripts read no file and no content. WebKit would let them (webview.m, `create`).
+   * They hear what they hear of any request that fails: nothing answers that address.
+   */
+  static final String NO_READING = """
+      (function () {
+        if (self.origin !== 'file://') return;
+        var refused = 'file:///apksim-refused', X = XMLHttpRequest.prototype, open = X.open, send = X.send, ask = self.fetch;
+        var waits = new WeakSet();  // whose send() returns with the answer: WebKit does not throw where there is none
+        function to(url) {
+          try {
+            return /^(file|content):$/.test(new URL(url, document.baseURI).protocol) ? refused : url;
+          } catch (e) {
+            return url;
+          }
+        }
+        X.open = {open(method, url) {
+          var all = Array.from(arguments);
+          if (all.length > 1) all[1] = to(String(url));
+          waits.delete(this);
+          if (all[1] === refused && all.length > 2 && !all[2]) waits.add(this);
+          return open.apply(this, all);
+        }}.open;
+        X.send = {send(body) {
+          if (waits.has(this)) throw new DOMException("Failed to execute 'send' on 'XMLHttpRequest': Failed to load.", 'NetworkError');
+          return send.apply(this, arguments);
+        }}.send;
+        self.fetch = {fetch(what) {
+          return to(what instanceof Request ? what.url : String(what)) === refused ? ask.call(self, refused) : ask.apply(self, arguments);
+        }}.fetch;
+      })()""";
 }

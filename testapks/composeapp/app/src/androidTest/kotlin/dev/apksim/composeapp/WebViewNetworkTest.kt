@@ -152,6 +152,19 @@ class WebViewNetworkTest {
     assertEquals(emptyList<String>(), wrong)
   }
 
+  /** The app's own page, whose parts are of the web: the log says that a device would not give its script the answer. */
+  @Test fun aPageFromAssetsUsesTheWeb() {
+    val web = web()
+    load(web, "file:///android_asset/web/next.html")
+    evaluate(web, "var said = '-'; fetch('$WEB/ok').then(r => r.text()).then(t => said = 'read', () => said = 'refused'); 0")
+    waitFor("the answer") { evaluate(web, "said") != "-" }
+    assertEquals("read", evaluate(web, "said"))
+    assertTrue("$heard", heard.contains("resource $WEB/ok"))
+    load(web, "$WEB/ok")
+    onMain { web.goBack() }
+    waitFor("the way back") { evaluate(web, "document.title") == "Next" }
+  }
+
   @Test fun theAppIsAskedOnEveryHop() {
     val web = web()
     val last = "$PLAIN/ok"

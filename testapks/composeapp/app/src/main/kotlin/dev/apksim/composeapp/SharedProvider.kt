@@ -14,12 +14,17 @@ class SharedProvider : ContentProvider() {
   override fun onCreate() = true
 
   override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+    if (uri.lastPathSegment == "clip.mp4") {  // WebViewFilesTest
+      val clip = File(context!!.cacheDir, "shared-clip.mp4")
+      context!!.resources.openRawResource(R.raw.clip).use { from -> clip.outputStream().use { from.copyTo(it) } }
+      return ParcelFileDescriptor.open(clip, ParcelFileDescriptor.MODE_READ_ONLY)
+    }
     val f = File(context!!.cacheDir, "shared-with-peer.txt").apply { writeText("shared by the test app") }
     return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
   }
 
   override fun query(uri: Uri, p: Array<out String>?, s: String?, a: Array<out String>?, o: String?) = null
-  override fun getType(uri: Uri) = "text/plain"
+  override fun getType(uri: Uri) = if (uri.lastPathSegment == "clip.mp4") "video/mp4" else "text/plain"
   override fun insert(uri: Uri, values: ContentValues?): Uri? = null
   override fun delete(uri: Uri, s: String?, a: Array<out String>?) = 0
   override fun update(uri: Uri, v: ContentValues?, s: String?, a: Array<out String>?) = 0

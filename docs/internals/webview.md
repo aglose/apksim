@@ -8,7 +8,7 @@ WebView work; issue 916 has the wider design). Before, `android.webkit.WebView` 
 what it was given and loaded nothing. Linux, `apksim beam` and `--jvm -Dapksim.webview=false` still have that stand-in
 (`ShadowKnownGaps$ShadowAnnouncedWebView`), which says so once.
 
-**Pages have no files or dialogs yet,** and each of these says so when an app meets it.
+**Pages have no dialogs yet, and `shouldInterceptRequest` is not called.** Each of these says so when an app meets it.
 Message ports are missing without a word ("Not done" below).
 
 ## The parts
@@ -301,10 +301,10 @@ there is no page. A tap and a key do give a page that right, and the clipboard i
 - What a page's own requests come to is told by `_WKResourceLoadDelegate`, which is private; without it only what is said of the page itself is heard:
   `onLoadResource` for each, `onReceivedError` and `onReceivedHttpError` not for the main frame. A socket's failure is the page's alone.
 - `history.pushState` and `replaceState`: `doUpdateVisitedHistory`, and `getUrl` follows. A move to a `#place`: `onPageFinished` too. For
-  pages from the web only; of a text's own moves nothing is heard. All of it is read from `_committedURL`: WKWebView's `URL` is that of a link on its way.
+  pages from the web and from files only; of a text's own moves nothing is heard. All of it is read from `_committedURL`: WKWebView's `URL` is that of a link on its way.
 - After a failed load the page before is gone to the app, though WebKit still has it (`gone`): an address in it with a `#place` is loaded, not moved to.
-- Any other address: started, `onReceivedError`, finished, and the known gap `webview-network` once for `file:` and `content:` (`ERROR_UNKNOWN`
-  with `net::ERR_ACCESS_DENIED`); `ERROR_UNSUPPORTED_SCHEME` for the rest. The page stays; if it was still loading
+- `file:` and `content:`: as a web address, without `shouldOverrideUrlLoading` for a redirect ("Files" below).
+- Any other address: started, `onReceivedError`, finished (`ERROR_UNSUPPORTED_SCHEME`). The page stays; if it was still loading
   its own `onPageFinished` is not heard after that, as a device has its error page in that place. None of the codes was compared with a device.
 - The user agent is an Android WebView's of the version the stand-in package has (`Mac.CHROMIUM`), with this device's Android version, model and build, "Mobile"
   on a phone, unless the app sets one. `WebSettings.getDefaultUserAgent` says the same.
@@ -369,13 +369,34 @@ An app has one set of cookies: what it gives `CookieManager` is in its pages' re
   listener is called once the page is back in its place, so `getUrl` is the page's. The size is the server's `Content-Length`, -1 without. A server's error to `<a download>` is not heard.
   With no listener a line on stderr says so, once for each address.
 
+## Files
+- **Who reads them.** WebKit gives `file:` and `content:` to a handler of ours, `PageTasks`, and never reads the Mac's disk for a page. It takes none for a
+  scheme it loads itself, and asks its own class which those are: that says no for `file:` (`filesAreTheApps`). Each request is an `EV_TASK`, answered by `PageFiles`
+  on threads of its own (`apksim-webview-io-N`), as a provider may take its time. At most 8 pieces of 64 KB of one file are on their way to WebKit.
+- `file:///android_asset/` and `file:///android_res/TYPE/NAME` are always there. Other files need `setAllowFileAccess`, off by default for an app that targets
+  Android 11 or later, and `content:` `setAllowContentAccess`, on by default. The app's own file calls read them, so `/sdcard` is the device's. Robolectric's settings
+  allow all of it, so `SimWebView` sets those defaults.
+- None there is `ERROR_UNKNOWN` with `net::ERR_FILE_NOT_FOUND`, not allowed `net::ERR_ACCESS_DENIED`. For a part of a page `onReceivedError` too, not for the main frame.
+- The type goes by the name, else by how the file begins. A page that does not say its encoding has the settings' (`setDefaultTextEncodingName`, UTF-8), one from the web too.
+- **Whose they are.** A page from a file, or a text with such a base, may show them; a page of the web's or a text without may not, and its link to one does nothing, without a word.
+  WebKit does so for `file:`. For `content:`, an address like any to it, `policy` and `PageTasks` do.
+- **What a page's scripts may read.** On a Mac WebKit lets a page from a file show only what is on the same disk volume, by `stat` in the page's own process, and `/android_asset` is on none: no picture,
+  script or link worked. Only universal access is looked at before that, so each view has it (`create`), and `PageScripts.NO_READING` takes from the page what a device does not give: `fetch` and
+  `XMLHttpRequest` of a file or content fail, unless the app calls `setAllowFileAccessFromFileURLs` or `setAllowUniversalAccessFromFileURLs`. A server's answer that a device would
+  keep from the script (no `Access-Control-Allow-Origin`) is read all the same, and a line on stderr says so.
+- Video and audio: a request with `Range` gets its part, which the Mac's media system wants, so `content:` plays. A `file:` address it opens itself: it asks
+  for the first piece, takes the answer for an error (4), and a page from assets has no video. Seen to work: a page that is itself an allowed file, whose
+  video WebKit reads from the disk without asking us (nothing is heard of it), and a `blob:` that a script made of the file.
+- The first page from a file opens the web, as its parts may be there.
+
 ## Not done
+- `<video>` and `<audio>` from `file:///android_asset/` and `android_res` ("Files").
+- A page from a file may do more than on a device: `import` a module from a file, start a `Worker` from one, reach into its frames, and send another site any request without asking it first.
 - A page cannot go to a `data:` address in its main frame: WebKit itself refuses it after the decision. The app hears
   `shouldOverrideUrlLoading` and `onPageFinished`, no error; what a device does was not compared.
 - Without a `WebViewClient` a page's own navigation starts no other app, as it would on a device.
 - `isReload` is false for a page that reloads itself (`location.reload()`).
-- `file:`, `content:`, `file:///android_asset/`, `shouldInterceptRequest`: known gap
-  `webview-network`, for the last at the first page that opens the web in a client that has such a method. `X-Requested-With` is not sent.
+- `shouldInterceptRequest`: known gap `webview-network`, at the first page that opens the web in a client that has such a method. `X-Requested-With` is not sent.
 - Back and forward: an answer to a form is never shown from a cache, and a page's own `history.back()` to one does nothing. A page's `history.back()` goes by
   WebKit's list, so it passes over texts and failed pages; `history.length` counts none of them either. Entries a page made without a touch are not
   skipped, as Chromium may do. Moves within a text, and of a frame, are not entries. WebKit's list is in the order pages came: after a restored entry was gone back to,

@@ -17,6 +17,10 @@ record PageErrors(int code, String text) {
   /** `since`: System.nanoTime() of when the load may have begun, so that the proxy's reason is not another's. */
   static PageErrors of(String domain, long code, String url, long since) {
     if (domain.equals("WebKitErrorDomain") && code == 104) return OFFLINE;  // by the rules (webview.m, useRules and barred)
+    if (domain.equals(PageFiles.DOMAIN)) {
+      return code == PageFiles.DENIED ? of("net::ERR_ACCESS_DENIED", WebViewClient.ERROR_UNKNOWN)
+          : code == PageFiles.NOT_FOUND ? of("net::ERR_FILE_NOT_FOUND", WebViewClient.ERROR_UNKNOWN) : FAILED;
+    }
     if (!domain.equals("NSURLErrorDomain")) return FAILED;
     switch ((int) code) {
       case -1000, -1002 -> { return of("net::ERR_INVALID_URL", WebViewClient.ERROR_BAD_URL); }

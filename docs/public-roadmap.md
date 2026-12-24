@@ -32,7 +32,7 @@ project forward. The linked issues track current work and discussion.
 
 | Area | Milestone | A first test |
 |---|---|---|
-| WebView | An embedded page renders, accepts input, runs JavaScript and shares cookies with the app. | Pages from text and from web addresses work on a Mac, take touches and typing, share cookies with the app, go back and forward, and hand downloads to the app. Next are files ([#916](https://github.com/aglose/apksim/issues/916)). |
+| WebView | An embedded page renders, accepts input, runs JavaScript and shares cookies with the app. | Pages from text and from web addresses work on a Mac, take touches and typing, share cookies with the app, go back and forward, load from the app's assets and files, and hand downloads to the app. Next is `shouldInterceptRequest` ([#916](https://github.com/aglose/apksim/issues/916)). |
 | Flutter | A [LocalSend](https://apksim.dev/compatibility/#localsend) user can open Send and see its offline choices. | Release builds start on a Mac with ANGLE and in the Linux image and take typed text, and the [Send tab](../scripts/journeys/localsend/send.json) can be read and tapped by its labels ([what is missing](internals/native.md)). Next, scroll and compare its frames with a device. |
 | Native graphics | Show [Java and native GLES frames](#visible-gles-and-native-egl) in the app and in headless captures. | [Post a known pattern to a SurfaceView](https://github.com/aglose/apksim/issues/899) and check the pixels. |
 | Android framework | Apps can trust file operations, permissions and text entry. | [Compare notification permissions on API 32 and 33 (#1016)](https://github.com/aglose/apksim/issues/1016) on Android and apksim. |
@@ -74,7 +74,7 @@ See the [graphics implementation plan](internals/rendering.md#visible-gles-and-n
 - **WebView pages.** On a Mac, pages given as text or as a web address load, run JavaScript, appear in headless screenshots,
   and take touches, scrolling and typing
   ([what works](https://apksim.dev/latest/limitations/#webview-pages)). They share
-  their cookies with `CookieManager`. The app can go back and forward, post, and take downloads. Next: files and dialogs, and a page's text in `nodes`. Target under
+  their cookies with `CookieManager`. The app can go back and forward, post, take downloads, and load pages from its assets and files. Next: `shouldInterceptRequest` and dialogs, and a page's text in `nodes`. Target under
   40 MB of added in-process memory for one page and no startup cost for apps without a
   WebView. Track a Linux provider separately.
 

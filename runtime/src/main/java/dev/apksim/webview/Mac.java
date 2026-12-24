@@ -37,7 +37,7 @@ public final class Mac {
   static final int EV_STATE = 1, EV_STARTED = 2, EV_COMMITTED = 3, EV_FINISHED = 4, EV_ERROR = 5, EV_POLICY = 6, EV_BRIDGE = 7, EV_EVAL = 8,
       EV_FRAME = 9, EV_SIZE = 10, EV_DIALOG = 11, EV_CRASHED = 12, EV_BLOCKED = 13, EV_STOPPED = 14, EV_INPUT = 15,
       EV_PAGE = 16, EV_COPIED = 17, EV_SAME = 18, EV_TAKE_FOCUS = 19, EV_STILL = 20, EV_PLACE = 21, EV_RESOURCE = 22,
-      EV_HTTP_ERROR = 23, EV_FAILED_PART = 24, EV_DOWNLOAD = 25;
+      EV_HTTP_ERROR = 23, EV_FAILED_PART = 24, EV_DOWNLOAD = 25, EV_TASK = 26;
 
   static final int GOES_MAIN = 1, GOES_REDIRECT = 2, GOES_GESTURE = 4, GOES_HISTORY = 8, GOES_NEW_WINDOW = 16, GOES_FILE = 32;
 
@@ -304,6 +304,7 @@ public final class Mac {
             Evaluation ev = evaluations.remove(key);
             if (ev != null && views.containsKey(id)) onMain(() -> ev.callback().onReceiveValue(s[0]));
           }
+          case EV_TASK -> PageFiles.start(v, key, s[0], s[1]);
           case EV_STILL -> {
             if (v != null) v.still();
           }
@@ -367,9 +368,10 @@ public final class Mac {
    * move in the page there. `form`: what is sent to the address is what the page posted, by the decision on that; 0: nothing.
    * `item`: one of WebKit's list to go to, by the number EV_COMMITTED and EV_PLACE gave it; `data` is loaded where it is there no more.
    * `anew`: the app takes the page there for gone, so this is no move in it. `headers`: names and values to ask for the address with, or null.
+   * `encoding`: of a page that does not say its own.
    */
   static native void nativeLoad(long id, long token, byte[] data, String mime, String base, String userAgent, String script, boolean javaScript, boolean dark,
-      long form, long item, boolean anew, String[] headers);
+      long form, long item, boolean anew, String[] headers, String encoding);
 
   /** What the app posts to `url` (UTF-8), kept as a page's form is, by a number of Java's: nativeLoad's `form`. */
   static native void nativePost(long id, long form, byte[] url, byte[] body);
@@ -404,4 +406,14 @@ public final class Mac {
   static native void nativeFocus(long id, boolean focused);
 
   private static native void nativeAnswer(long call, String result);
+
+  // What answers EV_TASK (PageFiles), in this order. False: the page does not want it any more. Data waits until WebKit has taken most of what came before.
+
+  /** `length`: -1 where nobody knows. `part`: which of the file it is, as Content-Range has it, or null for all. */
+  static native boolean nativeTaskResponse(long key, String type, long length, String part);
+
+  static native boolean nativeTaskData(long key, byte[] data, int length);
+
+  /** `failed`: 0, or one of PageFiles' reasons. */
+  static native void nativeTaskEnd(long key, int failed);
 }
