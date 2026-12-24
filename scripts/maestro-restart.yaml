@@ -1,0 +1,11 @@
+# An app that restarts its own process under `apksim maestro`: the process exits, the flow goes on against the new one.
+# ExitActivity's `alarm` kind does what many apps do: AlarmManager.set(RTC, now + 100, PendingIntent.getActivity(launch))
+# and then exits. `python3 scripts/maestro-restart-check.py APK` runs it.
+appId: dev.apksim.composeapp
+---
+- launchApp:
+    clearState: true
+- openLink: apksim://exit?kind=alarm
+- extendedWaitUntil:
+    visible: "Where to next?"
+    timeout: 20000

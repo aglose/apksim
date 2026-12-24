@@ -305,7 +305,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   reaches a warm launch's client (the standby's shutdown hook sent 0 for every exit, and a halt sent nothing: 134).
   `Process.killProcess(myPid())` and `sendSignal(myPid, SIGNAL_KILL)` end a running instance with 137, as a device
   kills the process (Robolectric only recorded the pid and the app ran on; test runs keep that). The test app's
-  `apksim://exit?kind=finish|affinity|handoff|exit|halt|kill|restart|restart-kill` does each (`ci-smoke.sh`). An exit or kill within 1 s of a start of one of the app's activities that has not landed yet (no resume since) is the app restarting its process (`Restarts`, issue 658: ProcessPhoenix and the like): `[apksim] restart: the app started .Act (NEW_TASK|CLEAR_TASK) N ms before CALL, restarting its process; ...` comes first, and the app is launched again as a new process (docs/restart.md; "An app's restart" below). Running instances only. `-Dapksim.traceExit=true`
+  `apksim://exit?kind=finish|affinity|handoff|exit|halt|kill|restart|restart-kill` does each (`ci-smoke.sh`). An exit or kill within 1 s of a start of one of the app's activities that has not landed yet (no resume since), or with an AlarmManager alarm for one of them due within 5 s after it (or at most 1 s before it; `Restarts.alarmLine`, on `SimClock` time), is the app restarting its process (`Restarts`, issue 658: ProcessPhoenix and the like): `[apksim] restart: the app started .Act (NEW_TASK|CLEAR_TASK) N ms before CALL, restarting its process; ...` comes first, and the app is launched again as a new process (docs/restart.md; "An app's restart" below). Running instances only. `-Dapksim.traceExit=true`
   still prints every thread's stack at a JVM shutdown.
 - `ShadowSimProcess` (test runs too; `Exits.ShadowKillableProcess` extends it): `Process.myPid()`, the running process's
   entry and `Os.getpid()` are this process's pid, as native getpid() says (they were 0), and the four start times are
@@ -344,7 +344,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   delays delivery past one second. The smoke test uses a marker file to check that the launcher came back.
 - **An app's restart** (`Restarts`, issue 658, docs/restart.md): `Restarts.started` (every `execStartActivity` of one
   of the app's activities) and `resumed` keep the last start that has not landed; `Exits.appExit`/`killed` call
-  `Restarts.exiting(CALL)` before the exit line. Within 1 s of such a start it prints the restart line and, by
+  `Restarts.exiting(CALL)` before the exit line. Within 1 s of such a start (or with such an alarm, `Restarts.alarmLine`) it prints the restart line and, by
   `-Dapksim.relaunch`: nothing more for `off` (`--no-relaunch-on-exit`) and `session` (serve and beam set
   `APKSIM_RELAUNCH=session`; `Session.restart` launches the next instance, serve-and-beam.md), else `Standby.relaunch`:
   an adopted standby sends the client `R` + the state and halts (launch.md "Warm launches"), a cold JVM `execv`s the same

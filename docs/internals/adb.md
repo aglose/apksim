@@ -398,9 +398,12 @@ app, or its last activity finished, `input keyevent` 3 and 4 (Home, Back) do not
 and `isWindowUpdating` are answered for an empty screen, which stands for the launcher (no icon on it to tap). After any
 other end they are not: every call says "App stopped", so `assertNotVisible` cannot pass on a dead app. Exit status 0
 does not tell the two apart: a crash handler of the app's own, or a restart (which `--no-relaunch-on-exit` does not
-carry out), can end in `System.exit(0)`. So maestro.py passes the worker's stderr on through a pipe and looks for Exits'
+carry out: maestro.py starts the app again at its launcher activity when the worker said so, at most 3 times in 60 s;
+`scripts/maestro-restart-check.py`), can end in `System.exit(0)`. So maestro.py passes the worker's stderr on through a pipe and looks for Exits'
 line, `[apksim] exit 0: the last activity, ...`. An app's "quit" button that calls `System.exit(0)` therefore counts as
-stopped, not left. `scripts/maestro-link-check.py` (quick check, against a stand-in worker); the real thing by hand with
+stopped, not left. After a restart a read (`viewHierarchy`, `deviceInfo`, `isWindowUpdating`, `screenshot`) that found the process gone is
+asked of the new process; any other call (a tap, text, a swipe) fails with the driver's status, as whether it was done is not known.
+The restart count starts again at `am force-stop` and `pm clear`, and a loop (a fourth restart within 60 s) is said on stdout. `scripts/maestro-link-check.py` (quick check, against a stand-in worker); the real thing by hand with
 `scripts/maestro-link.yaml`, run with 2.2.0 and 2.13.0 on a Mac. Not done:
 `am start -S` does not stop the app; a plain `--adb` device still ends with its app.
 **One launcher activity after `launchApp`.** The driver calls `startActivity` with `getLaunchIntentForPackage` and the

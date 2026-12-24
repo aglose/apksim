@@ -187,8 +187,12 @@ takes the network offline, and disable ends airplane mode and gives back the con
 - After `stopApp` the screen is empty, as if the launcher had no icons: `pressKey: Home`, `back` and
   `assertNotVisible` work there, and tapping the app's icon does not. The same holds once the app's last activity has
   finished, but a process that `launchApp` or `openLink` started stays until the next stop, as on a device. After a
-  crash, or when the app ends its own process (`System.exit`, a restart), these steps fail until the next `launchApp` or
-  `openLink`.
+  crash, or when the app ends its own process with `System.exit`, these steps fail until the next `launchApp` or
+  `openLink`. An app that [restarts its own process](restart.md) (an alarm for its launcher activity, or a start of it, then
+  an exit) is started again at its launcher activity, without the flow's launch arguments, as a device does. A read
+  (`assertVisible`, a screenshot) that finds the process gone in the restart is asked once of the new one; a tap, text input or
+  other input whose call is lost fails, as whether it was done is not known. Three restarts within 60 s are a loop: the run says so and
+  the app stays stopped until the next `launchApp` or `openLink`. `stopApp` and `clearState` start the count again.
 - `clearState` or `launchApp` with `clearState: true` also clears the package's private data and its external
   data and media folders. Shared files and device settings survive within the run.
 - `setAirplaneMode` turns the network off or on as `network offline` does; turning it off gives back the network conditions it replaced.

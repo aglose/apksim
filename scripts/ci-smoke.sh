@@ -1191,6 +1191,19 @@ exit_run restart-once 7 'the app called System.exit(7) on thread' --fresh
 grep -qF 'ms before Runtime.exit(0), restarting its process; launching it again' "$OUT/exit-restart-once.log" \
   && [[ "$(grep -c '^\[apksim\] exit ' "$OUT/exit-restart-once.log")" == 1 ]] \
   || { echo "ExitActivity restart-once: the app was not launched again" >&2; tail -40 "$OUT/exit-restart-once.log" >&2; exit 1; }
+# The commonest restart sets an alarm for the launcher activity and exits (AlarmManager.set + Runtime.exit): the alarm is
+# named like a start just before the exit, and the app is launched again.
+exit_run alarm-once 7 'the app called System.exit(7) on thread' --fresh
+grep -qF 'restarting its process; launching it again' "$OUT/exit-alarm-once.log" \
+  || { echo "ExitActivity alarm-once: the app was not launched again" >&2; tail -40 "$OUT/exit-alarm-once.log" >&2; exit 1; }
+# The alarm's time is the app's: with the wall clock set (--clock) it is still a restart.
+exit_run alarm-once 7 'the app called System.exit(7) on thread' --fresh --clock 2030-06-01T12:00:00Z
+grep -qF 'restarting its process; launching it again' "$OUT/exit-alarm-once.log" \
+  || { echo "ExitActivity alarm-once with --clock: the app was not launched again" >&2; tail -40 "$OUT/exit-alarm-once.log" >&2; exit 1; }
+# An alarm that went off ten minutes ago is no restart: Robolectric keeps it in its list, but the exit stands.
+exit_run alarm-old 8 'the app called System.exit(8) on thread'
+! grep -qF '[apksim] restart:' "$OUT/exit-alarm-old.log" \
+  || { echo "ExitActivity alarm-old: a long-past alarm was taken for a restart" >&2; tail -40 "$OUT/exit-alarm-old.log" >&2; exit 1; }
 # The helper can arrive after the original start timed out. Its own pending launcher must still win.
 exit_run phoenix 7 'the app called System.exit(7) on thread' --fresh
 grep -qF '[apksim] restart: the app started .MainActivity ' "$OUT/exit-phoenix.log" \

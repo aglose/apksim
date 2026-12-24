@@ -35,6 +35,10 @@ import androidx.compose.ui.unit.dp
  * - `restart-once`: as `restart`, after writing a marker file; the process apksim launches again finds it in
  *   MainActivity ([backFromRestart]), says so and exits 7: a check with no control channel (ci-smoke.sh) sees the
  *   app come back in a new process with the data it wrote.
+ * - `alarm`: AlarmManager.set(RTC, now + 100 ms, PendingIntent.getActivity(launch intent)), then Runtime.exit(0): the
+ *   common restart that sets an alarm instead of starting the activity. `alarm-once` is `restart-once`'s check for it.
+ * - `alarm-old`: the same alarm set for ten minutes ago, then System.exit(8): an alarm that went off long before the
+ *   exit is no restart, so the exit stands (exit 8, no restart line).
  */
 class ExitActivity : androidx.activity.ComponentActivity() {
   override fun onCreate(savedInstanceState: android.os.Bundle?) {
@@ -80,6 +84,16 @@ class ExitActivity : androidx.activity.ComponentActivity() {
           Log.i(TAG, "gson: " + com.google.gson.Gson().toJson(listOf(java.util.TimeZone.getDefault(), java.time.ZoneId.of("UTC"))))
           System.exit(5)
         }
+        "alarm", "alarm-once", "alarm-old" -> {
+          // The common restart: an alarm for the launch intent a moment from now, then the process ends. alarm-once is
+          // restart-once's check: the launch after it finds the file and exits 7.
+          if (kind == "alarm-once") java.io.File(filesDir, MARKER).writeText("pid " + android.os.Process.myPid() + " starts " + STARTS)
+          val launch = packageManager.getLaunchIntentForPackage(packageName) ?: Intent(this, MainActivity::class.java)
+          val pending = android.app.PendingIntent.getActivity(this, 0, launch, android.app.PendingIntent.FLAG_IMMUTABLE)
+          val at = System.currentTimeMillis() + if (kind == "alarm-old") -600_000 else 100
+          getSystemService(android.app.AlarmManager::class.java).set(android.app.AlarmManager.RTC, at, pending)
+          if (kind == "alarm-old") System.exit(8) else Runtime.getRuntime().exit(0)
+        }
         "exit" -> System.exit(3)
         "halt" -> Runtime.getRuntime().halt(4)
         "kill" -> android.os.Process.killProcess(android.os.Process.myPid())
@@ -112,11 +126,11 @@ class ExitActivity : androidx.activity.ComponentActivity() {
     /** Activities this process has created: 1 in a process that has only just started. */
     @JvmStatic var STARTS = 0
 
-    /** From MainActivity.onCreate: the launch after `restart-once` says what it found and exits 7. */
+    /** From MainActivity.onCreate: the launch after `restart-once` and `alarm-once` says what it found and exits 7. */
     fun backFromRestart(activity: android.app.Activity) {
       STARTS++
       val kind = System.getProperty("dev.apksim.testapp.exit_kind")
-      if (kind != "restart-once" && kind != "phoenix") return
+      if (kind != "restart-once" && kind != "phoenix" && kind != "alarm-once") return
       val marker = java.io.File(activity.filesDir, MARKER)
       if (!marker.exists()) return
       Log.i(TAG, "restart-once: back in a new process (starts $STARTS), the marker says: " + marker.readText())
