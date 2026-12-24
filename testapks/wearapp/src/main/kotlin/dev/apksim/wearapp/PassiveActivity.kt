@@ -15,8 +15,10 @@ import androidx.health.services.client.data.ComparisonType
 import androidx.health.services.client.data.DataPointContainer
 import androidx.health.services.client.data.DataType
 import androidx.health.services.client.data.DataTypeCondition
+import androidx.health.services.client.data.HealthEvent
 import androidx.health.services.client.data.PassiveGoal
 import androidx.health.services.client.data.PassiveListenerConfig
+import androidx.health.services.client.data.UserActivityInfo
 import com.google.common.util.concurrent.ListenableFuture
 
 /** Bound by Health Services when it has something to tell; what it hears goes to the screen. */
@@ -35,6 +37,10 @@ class PassiveService : PassiveListenerService() {
     PassiveActivity.shown?.show("goal", "$goals: ${goal.dataTypeCondition.dataType.name} ${goal.dataTypeCondition.threshold}")
   }
 
+  override fun onPermissionLost() {
+    PassiveActivity.shown?.show("service", "permission lost")
+  }
+
   companion object {
     private var goals = 0
     /** For HealthServicesTest. */
@@ -47,9 +53,16 @@ class PassiveActivity : Activity() {
   private val client by lazy { HealthServices.getClient(this).passiveMonitoringClient }
   private val lines = mutableMapOf<String, TextView>()
 
+  private var falls = 0
+
   private val callback = object : PassiveListenerCallback {
     override fun onRegistered() = show("callback", "registered")
     override fun onRegistrationFailed(throwable: Throwable) = show("callback", describe(throwable))
+    override fun onUserActivityInfoReceived(info: UserActivityInfo) = show("doing", info.userActivityState.name)
+    override fun onHealthEventReceived(event: HealthEvent) {
+      if (event.type == HealthEvent.Type.FALL_DETECTED) show("falls", "${++falls}")
+    }
+    override fun onPermissionLost() = show("callback", "permission lost")
     override fun onNewDataPointsReceived(dataPoints: DataPointContainer) {
       dataPoints.getData(DataType.HEART_RATE_BPM).lastOrNull()?.let { show("heart", "%.0f".format(it.value)) }
       dataPoints.getData(DataType.STEPS).lastOrNull()?.let { show("steps", "+${it.value}") }
@@ -64,12 +77,12 @@ class PassiveActivity : Activity() {
       orientation = LinearLayout.VERTICAL
       gravity = Gravity.CENTER
     }
-    for (name in listOf("can", "said", "callback", "heart", "steps", "walked", "service", "goal")) {
+    for (name in listOf("can", "said", "callback", "doing", "falls", "heart", "steps", "walked", "service", "goal")) {
       lines[name] = TextView(this).apply { textSize = 8f }.also(column::addView)
     }
     column.addView(row("Listen" to {
       client.setPassiveListenerCallback(PassiveListenerConfig(setOf(DataType.HEART_RATE_BPM, DataType.STEPS, DataType.DISTANCE_DAILY),
-        false, emptySet(), emptySet()), callback)
+        true, emptySet(), setOf(HealthEvent.Type.FALL_DETECTED)), callback)
       null
     }, "Unknown" to {
       client.setPassiveListenerCallback(PassiveListenerConfig(setOf(DataType.VO2_MAX), false, emptySet(), emptySet()), callback)
@@ -84,7 +97,9 @@ class PassiveActivity : Activity() {
     val capabilities = client.getCapabilitiesAsync()
     capabilities.addListener({
       show("can", runCatching {
-        "${capabilities.get().supportedDataTypesPassiveMonitoring.size} types, goals ${capabilities.get().supportedDataTypesPassiveGoals.size}"
+        val can = capabilities.get()
+        "${can.supportedDataTypesPassiveMonitoring.size} types, goals ${can.supportedDataTypesPassiveGoals.size}, " +
+          "events ${can.supportedHealthEventTypes.size}, states ${can.supportedUserActivityStates.size}"
       }.getOrElse(::describe))
     }, mainExecutor)
   }

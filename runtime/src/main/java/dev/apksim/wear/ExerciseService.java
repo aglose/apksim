@@ -348,6 +348,7 @@ final class ExerciseService extends HealthServices.Service {
     }
     if (busy) status(status, o.error());  // the app may be waiting for it in the event it is hearing
     outbox.send();
+    HealthServices.activityChanged();
   }
 
   /** With the lock held, and outbox.send() after it. */
@@ -652,9 +653,16 @@ final class ExerciseService extends HealthServices.Service {
   }
 
   private synchronized byte[] info() {
-    boolean owned = state == PREPARING || started();
-    return new Proto.Writer().message(1, i -> i.varint(1, owned ? OWNED_IN_PROGRESS : NONE_IN_PROGRESS)
-        .varint(2, owned ? config.exercise : 0)).toBytes();
+    return new Proto.Writer().bytes(1, info(state == PREPARING || started())).toBytes();
+  }
+
+  private byte[] info(boolean owned) {
+    return new Proto.Writer().varint(1, owned ? OWNED_IN_PROGRESS : NONE_IN_PROGRESS).varint(2, owned ? config.exercise : 0).toBytes();
+  }
+
+  /** The ExerciseInfo of the exercise the wearer is doing, or null: preparing one is not doing it. */
+  synchronized byte[] doing() {
+    return started() ? info(true) : null;
   }
 
   /** The exercise for `whs`. */

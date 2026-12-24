@@ -15,6 +15,7 @@ its capabilities first stays on a blank screen. On a watch device apksim provide
   and the day's totals (`Today`), which start again at midnight by the app's clock (`clock`, `timezone`).
   `whs heart-rate off-body|unavailable` and `whs gps unavailable|no-gnss|acquiring|tethered` say why there is no reading or
   place, or that the place is the phone's, until `auto` gives the sensor back.
+  `whs asleep`, `whs awake` and `whs fall` are the wearer.
   A test run reaches both with `executeShellCommand("apksim whs distance 100")`.
 - **Permissions.** Steps, distance, calories and floors need `ACTIVITY_RECOGNITION`, a location or GPS `ACCESS_FINE_LOCATION`. A heart rate needs `BODY_SENSORS`, or `READ_HEART_RATE` for an app targeting 36 or later. Without it
   the registration fails with a `SecurityException`, which the client makes of any failure that starts with
@@ -57,7 +58,7 @@ Google's ExerciseSample binds its workout service and starts it, so it needs the
 ## PassiveMonitoringClient (`PassiveService`)
 
 Data types are the heart rate, and steps, distance, calories and floors, each as an amount and as the day's total; goals
-are for the day's totals. User activity and health events are not in the capabilities, and asking for one fails.
+are for the day's totals. The one health event is a fall (`whs fall`), the only one the client has a name for.
 
 - **Two registrations**, a callback and a `PassiveListenerService` of the app, each with its own config. Setting one
   again replaces it. The service is bound at its first event and stays bound until the registration ends. It is called on
@@ -66,6 +67,11 @@ are for the day's totals. User activity and health events are not in the capabil
   send. A new registration first hears the current heart rate, the day's totals that are not zero and goals already reached.
 - **Goals** are reached once a day each, and again the next day. Registering again starts over: a goal the day has already
   reached is told once more. What a watch does then was not checked.
+- **User activity** is an exercise while one is active or paused (with its type), else asleep after `whs asleep`, else
+  passive. It is told at registration and at each change, and needs `ACTIVITY_RECOGNITION`. That a fall needs no
+  permission is an assumption.
+- **A lost permission** (`permission revoke`, `pm revoke`, `UiAutomation.revokeRuntimePermission`) ends each registration that
+  needs it, with `onPermissionLost` as the last it hears. A measure callback ends too, and is told nothing. A device also ends the app's process, which apksim does not, so there only the service would hear it.
 - **Distance** between location fixes counts for the day only while an exercise measures it; otherwise give it with
   `whs distance`.
 - `getApiVersion` answers 4, the least the client registers a listener with.
@@ -80,7 +86,6 @@ at commit 32035271.
 
 ## Not done
 
-- Passive monitoring: user activity (asleep, exercising), health events, a registration kept after the app's process ends,
-  `onPermissionLost`.
+- Passive monitoring: a registration kept after the app's process ends.
 - Exercises: auto-pause, other apps' exercises, elevation, speed, pace, floors and the sport-specific types, ending one
   after five minutes without a listener, keeping one over a process restart.

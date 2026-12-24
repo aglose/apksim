@@ -146,6 +146,10 @@ drive 'tap-text Stop'
 shows 'registered no'
 drive 'sensor heart-rate 90'
 never 'reading 4'
+drive 'tap-text Start'
+shows 'reading 4: 90.0'
+drive 'permission revoke android.permission.health.READ_HEART_RATE' 'sensor heart-rate 91'
+never 'reading 5'
 stop
 
 # ExerciseClient: a walk
@@ -203,14 +207,18 @@ stop
 
 # PassiveMonitoringClient: a callback, and a service of the app with a goal for the day
 launch passive "$apk" --activity .PassiveActivity
-shows 'can 9 types, goals 4'
+shows 'can 9 types, goals 4, events 1, states 3'
 drive 'tap-text Listen'
 shows 'callback SecurityException Missing permissions: android.permission.health.READ_HEART_RATE'
 for p in health.READ_HEART_RATE ACTIVITY_RECOGNITION; do drive "permission grant android.permission.$p"; done
 drive 'tap-text Unknown'
 shows 'callback HealthServicesException VO2 Max is not supported on this device'
 drive 'clock 2027-03-01T10:00:00Z' 'sensor heart-rate 71' 'tap-text Listen'
-shows 'callback registered' 'heart 71'
+shows 'callback registered' 'heart 71' 'doing USER_ACTIVITY_PASSIVE'
+drive 'whs asleep' 'whs fall'
+shows 'doing USER_ACTIVITY_ASLEEP' 'falls 1'
+drive 'whs awake'
+shows 'doing USER_ACTIVITY_PASSIVE'
 drive 'sensor steps +300' 'whs distance 250' 'sensor heart-rate 74'
 shows 'steps +300' 'walked 250 m today' 'heart 74'
 drive 'tap-text Serve'
@@ -235,5 +243,11 @@ drive 'tap-text Quiet'
 shows 'said Quiet ok'
 drive 'sensor steps +6'
 never 'steps +6'
+drive 'tap-text Listen' 'tap-text Serve'
+shows 'callback registered' 'service 1111 steps today'
+drive 'permission revoke android.permission.ACTIVITY_RECOGNITION'
+shows 'callback permission lost' 'service permission lost'
+drive 'permission grant android.permission.ACTIVITY_RECOGNITION' 'sensor steps +7'
+never 'steps +7'
 stop
 echo "health-services-check: passed"

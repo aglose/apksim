@@ -588,6 +588,7 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
   @Implementation
   protected void revokeRuntimePermission(String packageName, String permission) {
     org.robolectric.Shadows.shadowOf(RuntimeEnvironment.getApplication()).denyPermissions(permission);
+    SystemFeatures.permissionLost();
   }
 
   private static ParcelFileDescriptor output(byte[] bytes) {

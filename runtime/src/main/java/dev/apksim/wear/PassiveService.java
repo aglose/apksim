@@ -8,6 +8,7 @@ import android.content.ServiceConnection;
 import android.os.IBinder;
 import android.os.Parcel;
 import android.os.SystemClock;
+import dev.apksim.SimClock;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -24,6 +25,9 @@ import org.robolectric.RuntimeEnvironment;
 final class PassiveService extends HealthServices.Service {
   private static final int GET_API_VERSION = 1, GET_CAPABILITIES = 6, FLUSH = 7, REGISTER_SERVICE = 11, REGISTER_CALLBACK = 12,
       UNREGISTER_SERVICE = 13, UNREGISTER_CALLBACK = 14;
+
+  /** HealthEvent.Type.FALL_DETECTED, the one the client has a name for. */
+  private static final int FALL = 3;
 
   /** The client refuses to register with less. */
   private static final int API_VERSION = 4;
@@ -47,6 +51,8 @@ final class PassiveService extends HealthServices.Service {
   private static final class Config {
     final Set<String> types = new LinkedHashSet<>();
     final List<Goal> goals = new ArrayList<>();
+    boolean activity, falls;
+    private final Set<String> needed = new LinkedHashSet<>();  // the types whose permissions it takes
     String refused;
 
     Config(byte[] message) {
@@ -60,22 +66,33 @@ final class PassiveService extends HealthServices.Service {
       while (r.next()) {
         switch (r.field) {
           case 1 -> types.add(HealthData.typeName(r.bytes));
-          case 2 -> {
-            if (r.number != 0) refused = "User activity is not supported on this device";
-          }
+          case 2 -> activity = r.number != 0;
           case 3 -> goals.add(new Goal(r.bytes));
-          case 4 -> refused = "Health events are not supported on this device";
+          case 4 -> events(r.bytes == null ? new long[] {r.number} : r.packed());
           default -> {
           }
         }
       }
-      Set<String> needed = new LinkedHashSet<>(types);
+      needed.addAll(types);
+      if (activity) needed.add(HealthData.STEPS.name());  // the same permission
       for (Goal g : goals) {
         needed.add(g.condition.type());
         if (g.daily() == null) refused = "A goal for " + g.condition.type() + " is not supported on this device";
       }
       for (String t : types) if (!known.contains(t)) refused = t + " is not supported on this device";
-      if (refused == null) refused = HealthServices.missing(needed);
+      if (refused == null) refused = missing();
+    }
+
+    private void events(long[] types) {
+      for (long t : types) {
+        if (t == FALL) falls = true;
+        else refused = "Health event " + t + " is not supported on this device";
+      }
+    }
+
+    /** The failure for a permission the app does not have (now), or null. */
+    String missing() {
+      return HealthServices.missing(needed);
     }
   }
 
@@ -117,13 +134,34 @@ final class PassiveService extends HealthServices.Service {
 
     void close() {}
 
-    /** At registration: the heart rate if there is one, the day's totals that have begun, and goals already reached. */
+    /** The last it hears. */
+    void lost() {
+      send(new Proto.Writer().message(4, e -> {}).toBytes());
+    }
+
+    /** At registration: what the wearer is doing, the heart rate if there is one, the day's totals that have begun, and goals already reached. */
     final void begin() {
       Proto.Writer points = new Proto.Writer();
       heartRate(points);
       for (Amount a : Amount.values()) if (today.total(a.type) > 0) daily(points, a);
       update(points);
+      activity();
       goals();
+    }
+
+    final void activity() {
+      if (!config.activity) return;
+      HealthServices.Activity a = HealthServices.activity();
+      send(new Proto.Writer().message(1, r -> r.message(1, u -> u.message(2, i -> {
+        i.varint(1, a.state());
+        if (a.exercise() != null) i.bytes(2, a.exercise());
+        i.varint(3, a.since());
+      }))).toBytes());
+    }
+
+    final void fell() {
+      if (!config.falls) return;
+      send(new Proto.Writer().message(3, r -> r.message(1, e -> e.varint(1, FALL).varint(2, SimClock.currentTimeMillis()))).toBytes());
     }
 
     final void heartRate() {
@@ -183,7 +221,7 @@ final class PassiveService extends HealthServices.Service {
     private final Intent intent;
     private final Application app = RuntimeEnvironment.getApplication();
     private final List<byte[]> waiting = new ArrayList<>();
-    private boolean bound, closed;
+    private boolean bound, closed, last;
     private IBinder binder;
 
     Bound(Config config, ComponentName service) {
@@ -207,6 +245,7 @@ final class PassiveService extends HealthServices.Service {
         binder = service;
         waiting.forEach(this::deliver);
         waiting.clear();
+        if (last) close();
       }
     }
 
@@ -215,6 +254,13 @@ final class PassiveService extends HealthServices.Service {
       synchronized (PassiveService.this) {
         binder = null;
       }
+    }
+
+    @Override
+    void lost() {
+      super.lost();
+      last = true;
+      if (binder != null) close();
     }
 
     private void deliver(byte[] event) {
@@ -256,6 +302,8 @@ final class PassiveService extends HealthServices.Service {
       case GET_CAPABILITIES -> answer(reply, new Proto.Writer().message(1, c -> {
         c.message(1, HealthData.HEART_RATE::write);
         for (Amount a : Amount.values()) c.message(1, a.type::write).message(1, a.daily::write).message(2, a.daily::write);
+        c.varint(4, FALL);
+        for (int state = HealthServices.Activity.EXERCISE; state <= HealthServices.Activity.ASLEEP; state++) c.varint(5, state);
       }).toBytes());
       case REGISTER_CALLBACK -> {
         Config config = new Config(field(message(data), 2));
@@ -332,6 +380,35 @@ final class PassiveService extends HealthServices.Service {
   void did(HealthData.Type type, double amount) {
     synchronized (this) {
       for (Amount a : Amount.values()) if (a.type == type) for (Listener l : listeners()) l.did(a, amount);
+    }
+    outbox.send();
+  }
+
+  void activityChanged() {
+    synchronized (this) {
+      for (Listener l : listeners()) l.activity();
+    }
+    outbox.send();
+  }
+
+  void fell() {
+    synchronized (this) {
+      for (Listener l : listeners()) l.fell();
+    }
+    outbox.send();
+  }
+
+  /** A registration that lacks a permission now hears so and is gone: the app registers again once it has it. */
+  void permissionLost() {
+    synchronized (this) {
+      if (callback != null && callback.config.missing() != null) {
+        callback.lost();
+        callback = null;
+      }
+      if (service != null && service.config.missing() != null) {
+        service.lost();
+        service = null;
+      }
     }
     outbox.send();
   }

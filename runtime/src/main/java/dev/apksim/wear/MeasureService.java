@@ -87,7 +87,7 @@ final class MeasureService extends HealthServices.Service {
     outbox.send();
   }
 
-  /** Between tests. */
+  /** Between tests, and when the permission is gone: a measure callback has no event for that. */
   synchronized void close() {
     callbacks.clear();
   }

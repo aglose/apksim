@@ -12,7 +12,9 @@ import dev.apksim.Answers;
 import dev.apksim.ExternalBinders;
 import dev.apksim.LocationSim;
 import dev.apksim.Sensors;
+import dev.apksim.SimClock;
 import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -47,6 +49,18 @@ public final class HealthServices {
   /** `whs heart-rate` and `whs gps`: an availability the sensor itself does not give, 0 while it is the sensor's. */
   private static volatile int heartRateSet, gpsSet;
 
+  private static volatile boolean asleep;  // `whs asleep`
+  private static volatile Activity activity = new Activity(Activity.PASSIVE, null, 0);
+
+  /** What the wearer is doing (UserActivityState), the ExerciseInfo while it is an exercise, and since when. */
+  record Activity(int state, byte[] exercise, long since) {
+    static final int EXERCISE = 1, PASSIVE = 2, ASLEEP = 3;
+
+    boolean same(Activity a) {
+      return state == a.state && Arrays.equals(exercise, a.exercise);
+    }
+  }
+
   private HealthServices() {}
 
   /** The device is a watch, or (the `device` command) no longer one: a client that is bound by then hears nothing more. */
@@ -58,6 +72,7 @@ public final class HealthServices {
     register("hs.measureclient.BIND", "MeasureService", HealthServices::measure);
     register("hs.exerciseclient.BIND", "ExerciseService", HealthServices::exercise);
     register("hs.passiveclient.BIND", "PassiveMonitoringService", HealthServices::passive);
+    activity = new Activity(Activity.PASSIVE, null, SimClock.currentTimeMillis());
     heartRate = heartRate();
     heartRateAvailability = heartRateAvailability();
     steps = Sensors.steps();
@@ -164,6 +179,36 @@ public final class HealthServices {
     return fix == null ? HealthData.LOCATION_ACQUIRING : gpsSet != 0 ? gpsSet : HealthData.LOCATION_UNTETHERED;
   }
 
+  static Activity activity() {
+    return activity;
+  }
+
+  /** An exercise began or ended, or the wearer fell asleep or woke. No service's lock is held. */
+  static void activityChanged() {
+    PassiveService p;
+    synchronized (HealthServices.class) {
+      byte[] doing = exercise == null ? null : exercise.doing();
+      Activity now = new Activity(doing != null ? Activity.EXERCISE : asleep ? Activity.ASLEEP : Activity.PASSIVE, doing,
+          SimClock.currentTimeMillis());
+      if (now.same(activity)) return;
+      activity = now;
+      p = present ? passive : null;
+    }
+    if (p != null) p.activityChanged();
+  }
+
+  /** The app lost a permission (`permission revoke`, `permission reset`). */
+  public static void permissionLost() {
+    MeasureService m;
+    PassiveService p;
+    synchronized (HealthServices.class) {
+      m = measure;
+      p = passive;
+    }
+    if (m != null && !Sensors.heartRatePermitted()) m.close();
+    if (p != null) p.permissionLost();
+  }
+
   /** Steps, metres, calories or floors: for the exercise in progress, and for the day. */
   private static void add(HealthData.Type type, double amount) {
     ExerciseService e;
@@ -188,6 +233,7 @@ public final class HealthServices {
    * now, on top of what there was (steps are `sensor steps +N`, and a moving `location` covers distance by itself).
    * whs heart-rate off-body|unavailable|auto and whs gps unavailable|no-gnss|acquiring|tethered|auto: why a watch has no
    * reading or place, or that its place is the phone's; auto is what `sensor heart-rate` and `location` give.
+   * whs asleep | awake: the wearer. whs fall: they fell, just now.
    */
   public static String command(String[] a) {
     if (a.length == 1) {
@@ -198,7 +244,28 @@ public final class HealthServices {
       return (e == null ? "exercise none" : e.describe()) + String.format(Locale.ROOT,
           " | today steps=%d distance=%.1fm calories=%.1fkcal floors=%.1f", Math.round(today.total(HealthData.STEPS)),
           today.total(HealthData.DISTANCE), today.total(HealthData.CALORIES), today.total(HealthData.FLOORS))
-          + describe("heart-rate", HEART_RATE_WORDS, heartRateSet) + describe("gps", GPS_WORDS, gpsSet);
+          + describe("heart-rate", HEART_RATE_WORDS, heartRateSet) + describe("gps", GPS_WORDS, gpsSet)
+          + (asleep ? " | asleep" : "");
+    }
+    if (a.length == 2) {
+      switch (a[1]) {
+        case "asleep", "awake" -> {
+          asleep = a[1].equals("asleep");
+          activityChanged();
+          return "ok";
+        }
+        case "fall" -> {
+          PassiveService p;
+          synchronized (HealthServices.class) {
+            p = passive;
+          }
+          if (p != null) p.fell();
+          return "ok";
+        }
+        default -> {
+          return Answers.failed(USAGE);
+        }
+      }
     }
     if (a.length == 3 && (a[1].equals("heart-rate") || a[1].equals("gps"))) return availability(a[1].equals("gps"), a[2]);
     HealthData.Type type = a.length != 3 ? null : switch (a[1]) {
@@ -219,7 +286,7 @@ public final class HealthServices {
   }
 
   private static final String USAGE = "error: usage: whs [distance METRES | calories KCAL | floors N"
-      + " | heart-rate off-body|unavailable|auto | gps unavailable|no-gnss|acquiring|tethered|auto]";
+      + " | heart-rate off-body|unavailable|auto | gps unavailable|no-gnss|acquiring|tethered|auto | asleep | awake | fall]";
 
   private static final Map<String, Integer> HEART_RATE_WORDS = Map.of("auto", 0, "unavailable", HealthData.UNAVAILABLE,
       "off-body", HealthData.OFF_BODY);
@@ -258,6 +325,7 @@ public final class HealthServices {
     today.clear();
     fix = null;
     heartRateSet = gpsSet = 0;
+    asleep = false;
     Sensors.onBody(null);
     LocationSim.onFix(null);
   }

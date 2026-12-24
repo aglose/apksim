@@ -4,6 +4,7 @@ import android.os.ParcelFileDescriptor
 import androidx.health.services.client.ExerciseUpdateCallback
 import androidx.health.services.client.HealthServices
 import androidx.health.services.client.MeasureCallback
+import androidx.health.services.client.PassiveListenerCallback
 import androidx.health.services.client.data.Availability
 import androidx.health.services.client.data.ComparisonType
 import androidx.health.services.client.data.DataPointContainer
@@ -18,6 +19,7 @@ import androidx.health.services.client.data.ExerciseType
 import androidx.health.services.client.data.ExerciseUpdate
 import androidx.health.services.client.data.PassiveGoal
 import androidx.health.services.client.data.PassiveListenerConfig
+import androidx.health.services.client.data.UserActivityInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.common.util.concurrent.ListenableFuture
@@ -152,6 +154,24 @@ class HealthServicesTest {
     hears("60 today")
     apksim("sensor steps +50")
     hears("60 today", "110 today", "goal")
+  }
+
+  /** An exercise is what the wearer is doing, awake or not. */
+  @Test
+  fun exerciseIsTheActivity() {
+    client.passiveMonitoringClient.setPassiveListenerCallback(PassiveListenerConfig(emptySet(), true, emptySet(), emptySet()),
+      object : PassiveListenerCallback {
+        override fun onUserActivityInfoReceived(info: UserActivityInfo) {
+          heard += info.userActivityState.name.removePrefix("USER_ACTIVITY_") + (info.exerciseInfo?.let { " ${it.exerciseType.name}" } ?: "")
+        }
+      })
+    hears("PASSIVE")
+    val config = ExerciseConfig(ExerciseType.WALKING, setOf(DataType.STEPS_TOTAL), isAutoPauseAndResumeEnabled = false, isGpsEnabled = false)
+    client.exerciseClient.startExerciseAsync(config)
+    hears("PASSIVE", "EXERCISE WALKING")
+    apksim("whs asleep")
+    client.exerciseClient.endExerciseAsync()
+    hears("PASSIVE", "EXERCISE WALKING", "ASLEEP")
   }
 
   /** Never unregistered: the next test must not hear this one's either. */
