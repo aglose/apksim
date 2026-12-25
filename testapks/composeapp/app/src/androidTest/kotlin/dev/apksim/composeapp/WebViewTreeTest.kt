@@ -179,9 +179,9 @@ class WebViewTreeTest {
 
   /** `form.title` is the field of that name: it threw, and the page had no tree at all (a search form of a large site). */
   @Test fun aFormsFieldsMayHaveTheNamesOfItsProperties() = page(
-    "<form id=search aria-label=Search>" + listOf("title", "id", "tabIndex", "labels", "disabled", "value").joinToString("") { "<input name=$it id=f-$it>" } + "</form><svg width=20 height=20><a href='/x' id=drawn><title>Drawn</title><rect width=20 height=20 /></a></svg>",
+    "<form id=search aria-label=Search>" + listOf("title", "id", "tabIndex", "labels", "disabled", "value", "childNodes", "shadowRoot").joinToString("") { "<input name=$it id=f-$it>" } + "</form><svg width=20 height=20><a href='/x' id=drawn><title>Drawn</title><rect width=20 height=20 /></a></svg>",
   ) {
-    assertEquals(6, all().count { it.isEditable })
+    assertEquals(8, all().count { it.isEditable })
     assertEquals("Search", node("search").text)
   }
 

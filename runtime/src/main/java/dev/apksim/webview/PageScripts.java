@@ -623,10 +623,13 @@ final class PageScripts {
           left--;
           return [{i: id(n), r: 'staticText', k: 'android.widget.TextView', t, b: cut(place(range.getBoundingClientRect(), o), o.clip)}];
         }
+        // Even the fallback for a form that threw must get past controls named childNodes or shadowRoot.
+        const childrenOf = Object.getOwnPropertyDescriptor(Node.prototype, 'childNodes').get;
+        const shadowOf = Object.getOwnPropertyDescriptor(Element.prototype, 'shadowRoot').get;
         function inside(e, o) {
-          const from = e.shadowRoot || e, out = [];
-          if (e.shadowRoot) observe(e.shadowRoot);
-          const list = e.localName === 'slot' && e.assignedNodes().length ? e.assignedNodes() : from.childNodes;
+          const shadow = shadowOf.call(e), out = [];
+          if (shadow) observe(shadow);
+          const list = e.localName === 'slot' && e.assignedNodes().length ? e.assignedNodes() : childrenOf.call(shadow || e);
           for (const n of list) {
             if (left <= 0) break;
             if (n.nodeType === 3) out.push(...text(n, o));

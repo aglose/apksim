@@ -464,7 +464,7 @@ elements without knowing of pages. It was one empty view before.
   again by a later page, so a node kept from the page before does nothing. A click gives the page user activation, even after a swipe.
   Only a finger's end needs `own()`, which lives in the page's world and knows nothing of accessibility clicks in the client world.
 - One element that throws is left out and its children stay: a form's fields hide the form's own properties (a field named `title` is `form.title`), which took the tree of a
-  whole site.
+  whole site. `inside` uses the DOM getters directly so fields named `childNodes` or `shadowRoot` cannot break that fallback.
 - An `input` of type `password` is always a text field with bullets, even with `contenteditable` or an ARIA role that would
   expose its value as text or a number. `WebViewTreeTest` (11 tests, only with `-e webview true`), in part `tests` of `webview-check.py`.
 - Autofill skips the WebView before asking for its provider. `autofill fill` still waits for Flutter, but never for a page.
