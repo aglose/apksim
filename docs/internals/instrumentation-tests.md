@@ -46,7 +46,9 @@ a comma inside a name and `\\` a backslash, for Parameterized's `test[0: x, y]`:
 one failed test saying so, first in the run or the listing (`Instrument.Unmatched`), and `instrument.py` fails it once in
 every mode (`listed_tests`, `unmatched_once`); a test that `notClass`, a shard, `package` or `notPackage` leaves out is
 not missing, nor is a method of a class that has only its `initializationError`. Under `--suites` each suite leaves the
-names it did not match to the run of them all (`left_to_suites`, `suites.nowhere`), which fails those no suite matched.
+names it did not match to the run of them all (`left_to_suites`, `suites.nowhere`), which fails those no suite matched and counts each
+once in the merged XML. A name `instrument.py` made for a unit or a rerun is never left to them. An `@Ignore`d class is one
+test without a method, so `Class#method` of it, whatever the method, reports that skip.
 Every `-e` reaches
 `InstrumentationRegistry.getArguments()`; `--device tablet` is 2560x1600 at density 2, the emulator's Nexus 10.
 Each test gets a fresh Application and data folder (the app's persistent data is not used; the classes of a

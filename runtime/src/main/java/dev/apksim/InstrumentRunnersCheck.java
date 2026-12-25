@@ -267,6 +267,27 @@ public final class InstrumentRunnersCheck {
     Result[] failedRun = new Result[1];
     String said = kept == null ? "" : runWithRaw(kept.getRunner(), failedRun);
     check(said.contains("test=initializationError\n"), "and its own error still runs beside unmatched names");
+
+    // An @Ignore'd class is one test without a method: naming one of its methods is that class's skip, not a miss.
+    String skipped = IgnoredPlainClassTest.class.getName() + "#wouldFail";
+    Runner ignored = Instrument.runners(List.of(IgnoredPlainClassTest.class)).get(0);
+    gone = Instrument.unmatched(skipped, Instrument.leaves(ignored.getDescription(), new java.util.ArrayList<>()));
+    check(gone.isEmpty(), "a method of an @Ignore'd class: not unmatched (got " + gone + ")");
+    List<Runner> pair = Instrument.runners(List.of(PlainNonIgnoredClassTest.class, IgnoredPlainClassTest.class));
+    Runner both = new org.junit.runners.Suite((Class<?>) null, pair) {};
+    Request selected = Instrument.narrowed(both,
+        Instrument.methodFilter(PlainNonIgnoredClassTest.class.getName() + "," + skipped, null), false);
+    List<Description> left = Instrument.leaves(selected.getRunner().getDescription(), new java.util.ArrayList<>());
+    check(left.size() == 2 && left.stream().anyMatch(d -> d.getClassName().equals(IgnoredPlainClassTest.class.getName())),
+        "and the filter keeps the class's skip (got " + left + ")");
+    Filter dropped = Instrument.methodFilter(skipped, IgnoredPlainClassTest.class.getName());
+    check(!dropped.shouldRun(ignored.getDescription()), "which notClass still drops");
+
+    // Any other test without a method (a suite of no classes) has no skip to report.
+    Description empty = Description.createSuiteDescription(PlainNonIgnoredClassTest.class);
+    String typo = PlainNonIgnoredClassTest.class.getName() + "#typo";
+    check(Instrument.unmatched(typo, List.of(empty)).equals(List.of(typo)), "a method of an empty suite is unmatched");
+    check(!Instrument.methodFilter(typo, null).shouldRun(empty), "and does not select it");
   }
 
   private static void checkIgnoredRunner(Class<?> cls, String label) throws Exception {

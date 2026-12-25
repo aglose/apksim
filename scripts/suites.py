@@ -277,12 +277,12 @@ def tests_text(n):
 
 
 def nowhere(core, suites, done):
-    """The names of -e class that every one of [suites] that was given them matched no test of. One that --only left out
-    has not said, so a name it was given is not judged."""
+    """{name: its failure's first line} for the names of -e class that every one of [suites] that was given them matched no
+    test of. One that --only left out has not said, so a name it was given is not judged."""
     reported = {s.name: report["unmatched"] for s, _, report in done if report}
     given = {s.name: core.class_names(s.a.e) for s in suites}
-    return [n for n in dict.fromkeys(n for names in given.values() for n in names)
-            if all(n in reported.get(name, ()) for name, names in given.items() if n in names)]
+    return {n: core.UNMATCHED + n for n in dict.fromkeys(n for names in given.values() for n in names)
+            if all(n in reported.get(name, ()) for name, names in given.items() if n in names)}
 
 
 def merge_xml(path, done, seconds, missing):
@@ -316,6 +316,15 @@ def merge_xml(path, done, seconds, missing):
             body = re.sub(r'(<property name="apksim\.(?:bundle|recording)" value=")', r"\g<1>" + moved, body)
             body = re.sub(r"<system-out>.*?</system-out>",
                           lambda m: m[0].replace("[[ATTACHMENT|", f"[[ATTACHMENT|{html.escape(to, quote=False)}/"), body, flags=re.S)
+        # A suite that matched none of its names kept their failures: those no suite matched are counted once, below.
+        for line in missing.values():
+            body, n = re.subn(r"  <testcase (?:(?!</testcase>).)*?<failure message=" + re.escape(quoteattr(line))
+                              + r">(?:(?!</testcase>).)*</testcase>\n", "", body, flags=re.S)
+            if n:
+                totals["tests"] -= n
+                totals["failures"] -= n
+                body = re.sub(r' tests="(\d+)" failures="(\d+)"',
+                              lambda m: f' tests="{int(m[1]) - n}" failures="{int(m[2]) - n}"', body, count=1)
         bodies.append(body)
     if missing:
         totals["tests"] += len(missing)

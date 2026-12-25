@@ -206,6 +206,8 @@ def fake_run(args, e, sc, state, worker=False):
         universe = [("q.C000", m) for _, m in universe[:3]]
     if sc.startswith(("init-error-only", "init-error-incomplete")):  # nothing but p.Empty's initializationError
         universe = []
+    if sc == "renamed" and e.get("log") != "true":  # (suites-check.py: p.C000#m1's name is another in a test's process)
+        universe = [(c, "m1x" if (c, m) == ("p.C000", "m1") else m) for c, m in universe]
     keep, drop = selectors(e.get("class", "")), selectors(e.get("notClass", ""))
     # init-error-*: p.Empty, a Parameterized class with no parameters, lists as one initializationError and runs nothing.
     empty = ("p.Empty", "initializationError")

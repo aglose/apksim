@@ -223,12 +223,13 @@ final class Instrument {
     List<String> out = new ArrayList<>(new java.util.LinkedHashSet<>(selectors(only)));
     if (out.isEmpty()) return out;
     java.util.Set<String> selecting = new java.util.HashSet<>();  // every name that would select one of them
-    java.util.Set<String> broken = new java.util.HashSet<>();  // classes that list an error of their own, not their methods
+    // Classes that list no methods: an error of their own, or (a test without a method) @Ignore'd as a whole.
+    java.util.Set<String> unlisted = new java.util.HashSet<>();
     for (Description d : all) {
       selecting.addAll(namesOf(d));
-      if ("initializationError".equals(d.getMethodName())) broken.add(d.getClassName());
+      if (isIgnored(d) && d.getMethodName() == null || "initializationError".equals(d.getMethodName())) unlisted.add(d.getClassName());
     }
-    out.removeIf(name -> selecting.contains(name) || broken.contains(name.split("#")[0]));
+    out.removeIf(name -> selecting.contains(name) || unlisted.contains(name.split("#")[0]));
     return out;
   }
 
@@ -500,7 +501,10 @@ final class Instrument {
       public boolean shouldRun(Description d) {
         if (!d.isTest()) return true;  // a suite: run it if any of its tests run
         List<String> names = namesOf(d);
-        return names.stream().noneMatch(drop::contains) && (keep.isEmpty() || names.stream().anyMatch(keep::contains));
+        if (names.stream().anyMatch(drop::contains)) return false;
+        if (keep.isEmpty() || names.stream().anyMatch(keep::contains)) return true;
+        // An @Ignore'd class is one test without a method: naming one of its methods reports that class's skip.
+        return d.getMethodName() == null && isIgnored(d) && keep.stream().anyMatch(k -> k.startsWith(d.getClassName() + "#"));
       }
 
       @Override

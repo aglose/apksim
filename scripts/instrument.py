@@ -1375,11 +1375,16 @@ def class_names(e):
 
 def left_to_suites(e, results):
     """For a suite of --suites: ([results], the names of -e class it matched no test of). Another suite may match those, so
-    their failures are left to the run of them all (suites.nowhere), unless this one matched none of its names."""
-    names = [r[3][len(UNMATCHED):].splitlines()[0] for r in results if (r[3] or "").startswith(UNMATCHED)]
-    if set(class_names(e)) - set(names):
-        results = [r for r in results if not (r[3] or "").startswith(UNMATCHED)]
-    return results, names
+    their failures are left to the run of them all (suites.nowhere), unless this one matched none of its names. A name
+    instrument.py made itself (a unit's, a rerun's) is no other suite's: its failure stays, the test did not run."""
+    given, names, rest = class_names(e), [], []
+    for r in results:
+        name = r[3][len(UNMATCHED):].splitlines()[0] if (r[3] or "").startswith(UNMATCHED) else None
+        if name in given:
+            names.append(name)
+        else:
+            rest.append(r)
+    return (rest if set(given) - set(names) else results), names
 
 
 def list_suite(a, passthrough):
