@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <util.h>
 
 #define CHECK(expr) do { if (!(expr)) { fprintf(stderr, "failed: %s (guest errno %d)\n", #expr, *guest); return 1; } } while (0)
 
@@ -34,5 +35,13 @@ int main(int argc, char **argv) {
   CHECK(control(-1, 0x5411, &pending) == -1 && *guest == 9);
   close(client);
   close(server);
-  puts("ok: Android TIOCOUTQ on TCP");
+  // A terminal takes the ENOTSOCK fallback. Use a fresh pair so the output queue is empty.
+  int master, slave;
+  CHECK(openpty(&master, &slave, NULL, NULL, NULL) == 0);
+  pending = -1;
+  CHECK(control(slave, 0x5411, &pending) == 0 && pending == 0);
+  CHECK(control(slave, 0x5411, (void *)1) == -1 && *guest == 14);
+  close(slave);
+  close(master);
+  puts("ok: Android TIOCOUTQ on TCP and a pseudo-terminal");
 }
