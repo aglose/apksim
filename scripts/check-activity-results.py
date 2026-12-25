@@ -24,10 +24,12 @@ def main():
     for page, state in enumerate(("started", "started", "paused", "paused"), start=1):
         expected.extend([f"result {page} {state} data=true", f"resume {page}", f"destroy {page}", f"focus {page} true"])
     expected.extend(["nested 106 true", "destroy 6", "result 5 started data=true",
-                     "resume 5", "destroy 5", "focus 5 true", "done"])
+                     "resume 5", "destroy 5", "focus 5 true",
+                     "dialogFocus true", "result 7 started data=true",
+                     "resume 7", "destroy 7", "focus 7 true", "done"])
     if actual != expected:
         raise SystemExit("\n".join(difflib.unified_diff(expected, actual, "expected", "actual", lineterm="")))
-    print("Activity results: finish-time data and callback order passed in five cases including focus and nested finish.")
+    print("Activity results: finish-time data and callback order passed in six cases including dialog focus and nested finish.")
 
 
 if __name__ == "__main__":

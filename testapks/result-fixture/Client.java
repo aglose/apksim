@@ -1,9 +1,11 @@
 package dev.apksim.resultfixture;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.os.Bundle;
 import android.util.Log;
+import android.view.View;
 
 /** A running app, so the host drives its stack and delivers the child activity's result. */
 public class Client extends Activity {
@@ -39,13 +41,13 @@ public class Client extends Activity {
 
   private void next() {
     note("focus " + page + " " + hasWindowFocus());
-    if (page == 5) {
+    if (page == 7) {
       note("done");
       finish();
       return;
     }
     waiting = true;
-    page++;
+    page = page == 5 ? 7 : page + 1;
     startActivityForResult(new Intent(this, page == 3 ? DialogPage.class : Page.class)
         .putExtra("page", page), 100 + page);
   }
@@ -70,7 +72,23 @@ public class Client extends Activity {
       if (page == 4) answer();
       else if (page == 5) getWindow().getDecorView().postDelayed(() ->
           startActivityForResult(new Intent(this, Page.class).putExtra("page", 6), 106), 500);
-      else getWindow().getDecorView().postDelayed(this::answer, 1000);
+      else if (page == 7) {
+        getWindow().getDecorView().postDelayed(() -> {
+          AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Alert").setMessage("Focus").show();
+          View decor = dialog.getWindow().getDecorView();
+          Runnable finishWhenFocused = new Runnable() {
+            @Override public void run() {
+              if (decor.hasWindowFocus()) {
+                note("dialogFocus true");
+                answer();
+              } else {
+                decor.postDelayed(this, 50);
+              }
+            }
+          };
+          decor.post(finishWhenFocused);
+        }, 250);
+      } else getWindow().getDecorView().postDelayed(this::answer, 1000);
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {

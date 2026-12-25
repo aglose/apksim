@@ -97,8 +97,9 @@ so a failure on a newer runtime is either the platform's change (look it up in t
   bars, and fail with `--status-bar on --nav-bar gesture`.
 
 ## Test APKs
-- `testapks/result-fixture` runs the host activity stack through an opaque return, cancellation, a dialog and a
-  finish in onCreate, then a nested return where the caller finishes in its callback. It changes the result and its extras after finish. Run `scripts/check-activity-results.py`
+- `testapks/result-fixture` runs the host activity stack through an opaque return, cancellation, a dialog, a
+  finish in onCreate, a nested return where the caller finishes in its callback, and a child that finishes while
+  an `AlertDialog` still holds window focus. It changes the result and its extras after finish. Run `scripts/check-activity-results.py`
   with Android SDK 36 to check the data and the order of delivery, resume and child destruction.
   The child waits 1 s (except for the finish in onCreate) and launches are spaced 750 ms after resume.
   The original four cases logged the same 14 events here and on an Android 13 phone. The additional

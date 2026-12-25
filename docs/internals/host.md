@@ -115,7 +115,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   android:noHistory) finishes once an opaque start covers it (a see-through one leaves it paused). Not done: one
   stopped later (`home`, or an opaque start over the see-through one), which a device also finishes; `ci-smoke.sh` checks it on `apksim://signin`; an activity that finishes in onCreate, a redirect trampoline, is not arranged in `Host.start`, so the one below stays paused until the pending start's onNewIntent, issue 435: `apksim://signin?strict=1` cancels on a resume with no callback).
   On a foreground return directly to the activity that requested a result, Host pauses the child, restarts the
-  caller if stopped, delivers onActivityResult and resumes the caller before stopping and destroying the child.
+  caller if stopped, delivers onActivityResult and resumes the caller before stopping and destroying the child,
+  then calls `ShadowSimWindowManagerImpl.focusTop()` if the caller is not finishing so removing any leftover child
+  dialog window through `WindowManagerGlobal` restores focus to the caller.
   A dialog leaves the caller paused. The old order delivered to a stopped caller after child teardown. A device
   trace of two successive returns showed onStart, result, onResume, child onDestroy. ShadowSimActivity takes a
   Parcel copy of result data at finish(), so a later change to nested extras cannot leak into the callback.

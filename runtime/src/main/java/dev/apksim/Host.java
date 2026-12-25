@@ -2243,6 +2243,7 @@ public class Host {
         } finally {
           moveTo(done, 0);
           destroyActivity(done);
+          if (!below.get().isFinishing()) ShadowSimWindowManagerImpl.focusTop();
         }
       } else {
         moveTo(done, 0);  // a clear-task start's old activities may be paused or stopped already
