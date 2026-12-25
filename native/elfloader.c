@@ -565,6 +565,17 @@ static void patch_thread_pointer(Module *m, uint8_t *start, size_t size) {
 #endif
 
 #ifdef __aarch64__
+// Number of bytes in this code range served by the thunk bank before the image.
+static size_t prefix_bytes(uint64_t from, uint64_t to, uint64_t split) {
+  return from >= split ? 0 : (to < split ? to : split) - from;
+}
+
+static int protect_thunks(uintptr_t start, size_t bytes) {
+  if (!bytes) return 0;
+  __builtin___clear_cache((char *)start, (char *)(start + bytes));
+  return mprotect((void *)start, bytes, PROT_READ | PROT_EXEC);
+}
+
 // The file's code, range by range: every executable section when it has section headers (however many: a library built
 // with one section per function has thousands), else every executable segment, which can hold read-only data too.
 // *i starts at 0; 0 at the end.
@@ -1262,39 +1273,49 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
   }
   if (plan) total = (move_hi + move_by + page - 1) & ~(page - 1);
 #endif
+  size_t prefix = 0;
 #ifdef __aarch64__
-  // A library that makes system calls itself (Go's runtime): room for rawsyscalls.c's thunks after everything else.
+  // Small images use the usual trailing bank. On large ones keep each site near
+  // its end of the image. Use the same split for counting and patching, even
+  // when a single executable section spans both halves.
   size_t thunks_at = total;
-  int calls = 0, reads = 0, cache_types = 0;
+  size_t split = total >= (128UL << 20) ? (total / 2) & ~(size_t)3 : 0;
+  int calls = 0, reads = 0, early_calls = 0, early_reads = 0, cache_types = 0;
   {
     uint64_t from, to;
     for (int i = 0; next_code(file, st.st_size, ph, phnum, &i, &from, &to);) {
       const uint8_t *code = in_file(file, st.st_size, ph, phnum, from, to);
-      if (code) raw_count(code, to - from, &calls, &reads, &cache_types);
+      if (!code) continue;
+      size_t cut = prefix_bytes(from, to, split);
+      if (cut) raw_count(code, cut, &early_calls, &early_reads, &cache_types);
+      raw_count(code + cut, to - from - cut, &calls, &reads, &cache_types);
     }
   }
-  if (calls) {
+  if (early_calls || calls) {
     if (!raw_ready()) {
       close(fd);
       munmap(file, st.st_size);
       snprintf(err, errlen, APK_ENTRY " makes its own system calls (svc), as Go code does, and this system's threads have no place for its thread data", base_name);
       goto done;
     }
+    prefix = (raw_thunks_size(early_calls, early_reads) + page - 1) & ~(page - 1);
     total += (raw_thunks_size(calls, reads) + page - 1) & ~(page - 1);
   }
 #endif
-  uintptr_t base = arena_next;
-  if (elf_arena_hi - base < page || total > elf_arena_hi - base - page) {
+  uintptr_t reservation = arena_next;
+  size_t available = elf_arena_hi - reservation;
+  if (available < page || prefix > available - page || total > available - page - prefix) {
     close(fd);
     munmap(file, st.st_size);
     snprintf(err, errlen, APK_ENTRY ": no address space left for native libraries", base_name);
     goto done;
   }
+  uintptr_t base = reservation + prefix;
   arena_next = base + total + page;
-  if (mprotect((void *)base, total, PROT_READ | PROT_WRITE)) {
+  if (mprotect((void *)reservation, prefix + total, PROT_READ | PROT_WRITE)) {
     close(fd);
     munmap(file, st.st_size);
-    release_range(base, total, page);
+    release_range(reservation, prefix + total, page);
     snprintf(err, errlen, APK_ENTRY ": mprotect failed", base_name);
     goto done;
   }
@@ -1331,7 +1352,7 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
     if (patched < 0) {
       munmap(file, st.st_size);
       free_module(m);
-      release_range(base, total, page);
+      release_range(reservation, prefix + total, page);
       snprintf(err, errlen,
                APK_ENTRY " is 4 KB aligned with writable data on a 16 KB page with code, which macOS cannot map; moving"
                " the data left the instruction at 0x%llx out of reach of it. Rebuild it for 16 KB pages (NDK r27 or"
@@ -1342,7 +1363,7 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
     if (move_eh_frame(m, file, st.st_size, ph, phnum, &bad_at) < 0) {
       munmap(file, st.st_size);
       free_module(m);
-      release_range(base, total, page);
+      release_range(reservation, prefix + total, page);
       snprintf(err, errlen,
                APK_ENTRY " is 4 KB aligned with writable data on a 16 KB page with code, which macOS cannot map; moving"
                " the data would leave its unwind information at 0x%llx pointing at the old place. Rebuild it for 16 KB"
@@ -1357,11 +1378,11 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
 #endif
 #ifdef __aarch64__
   m->tp = base + total;  // after any moved data, before relocations (TLSDESC)
-  m->raw = calls > 0;
+  m->raw = early_calls || calls;
   if (map_tp_page(m, page)) {
     munmap(file, st.st_size);
     free_module(m);
-    release_range(base, total, page);
+    release_range(reservation, prefix + total, page);
     snprintf(err, errlen, APK_ENTRY ": cannot set up the stack guard", base_name);
     goto done;
   }
@@ -1471,7 +1492,7 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
     loading = m->next;
     munmap(file, st.st_size);
     free_module(m);
-    release_range(base, total, page);
+    release_range(reservation, prefix + total, page);
     goto done;
   }
   loading = m->next;
@@ -1540,21 +1561,25 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
 
 #ifdef __aarch64__
   if (m->raw) {
+    uint32_t *early = (uint32_t *)reservation;
     uint32_t *thunks = (uint32_t *)(base + thunks_at);
     uint64_t from, to;
     int failed = 0;
     for (int i = 0; !failed && next_code(file, st.st_size, ph, phnum, &i, &from, &to);) {
-      if (in_file(file, st.st_size, ph, phnum, from, to)) failed = raw_patch((uint8_t *)(base + from), to - from, &thunks);
+      if (!in_file(file, st.st_size, ph, phnum, from, to)) continue;
+      size_t cut = prefix_bytes(from, to, split);
+      uint8_t *code = (uint8_t *)(base + from);
+      if (cut) failed = raw_patch(code, cut, &early, (uint32_t *)base);
+      if (!failed) failed = raw_patch(code + cut, to - from - cut, &thunks, (uint32_t *)(base + total));
     }
-    __builtin___clear_cache((char *)(base + thunks_at), (char *)(base + total));
-    if (failed || mprotect((void *)(base + thunks_at), total - thunks_at, PROT_READ | PROT_EXEC)) {
+    if (failed || protect_thunks(reservation, prefix) || protect_thunks(base + thunks_at, total - thunks_at)) {
       snprintf(err, errlen, APK_ENTRY " makes its own system calls (svc), as Go code does, which cannot be redirected: %s", base_name,
-               failed ? "it is larger than 128 MB" : strerror(errno));
+               failed ? "a thunk is out of branch range" : strerror(errno));
       munmap(file, st.st_size);
       if (modules == m) {
         modules = m->next;
         free_module(m);
-        release_range(base, total, page);
+        release_range(reservation, prefix + total, page);
       }
       goto done;
     }
@@ -1593,7 +1618,7 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
         if (modules == m) {
           modules = m->next;
           free_module(m);
-          release_range(base, total, page);
+          release_range(reservation, prefix + total, page);
         }
         goto done;
       }

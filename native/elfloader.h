@@ -111,7 +111,7 @@ int raw_ready(void);
 void raw_count(const uint8_t *code, size_t size, int *calls, int *reads, int *cache_types);
 void raw_patch_cache_type(uint8_t *code, size_t size);  // macOS
 size_t raw_thunks_size(int calls, int reads);
-int raw_patch(uint8_t *code, size_t size, uint32_t **thunks);
+int raw_patch(uint8_t *code, size_t size, uint32_t **thunks, uint32_t *limit);
 #endif
 
 // Whether a device has this library for every app: 0 no, else whether the shim has any of its functions.

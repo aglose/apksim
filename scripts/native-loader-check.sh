@@ -30,6 +30,7 @@ APKSIM_TMPFILE_DIR="$OUT" DYLD_INSERT_LIBRARIES="$ROOT/work/runtime/libdevicepat
 echo "== stubs and the census"
 python3 "$ROOT/scripts/native-stubs-check.py" > "$OUT/stubs.txt" || { grep -v '^ok: ' "$OUT/stubs.txt" || true; fail=1; }
 run default "$LOADER,dev.apksim.composeapp.NativeBitmapTest,dev.apksim.composeapp.DexLoadingTest,dev.apksim.composeapp.ProcFilesTest,dev.apksim.composeapp.CaFolderTest,dev.apksim.composeapp.TimeZoneFileTest,dev.apksim.composeapp.InotifyTest,dev.apksim.composeapp.NativeLogTest"
+"$ROOT/scripts/native-far-check.sh" || fail=1
 run moved "$LOADER" -- --move-shared-data
 # In the sandbox of `apksim beam`, where a region's file can be made in the scratch folder alone. What the test app's
 # listener writes goes to a folder named as a beamed app's data slot, which may be written too.

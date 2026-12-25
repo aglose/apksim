@@ -246,13 +246,15 @@ static uint32_t *emit_first_use(uint32_t *t, const uint32_t *retry, const uint32
 }
 
 // Rewrites the code's sites; thunks is the next free thunk and comes back advanced. -1 when one is out of a branch's reach.
-int raw_patch(uint8_t *start, size_t size, uint32_t **thunks) {
+int raw_patch(uint8_t *start, size_t size, uint32_t **thunks, uint32_t *limit) {
   uint32_t *code = (uint32_t *)start;
   for (size_t i = 0; i < size / 4; i++) {
     int svc = is_svc(code[i]);
     if (!svc && !is_mrs(code[i])) continue;
+    if (limit - *thunks < THUNK) return -1;
     uint32_t *t = *thunks, *end = t + THUNK, *next = &code[i + 1];
-    if (end - &code[i] >= 1 << 25) return -1;
+    // Both the branch to the thunk and the return to the next instruction must fit.
+    if (end - &code[i] >= (1 << 25) || next - t >= (1 << 25)) return -1;
     uint64_t first = (uint64_t)&raw_first_use;
     if (!svc) {
       int n = code[i] & 0x1f;

@@ -712,8 +712,10 @@ What was traced (wireguard and syncup of the corpus, at 94dcb265). WireGuard did
   and ended the process (syncup).
 
 How it works:
-- Each site becomes a branch to a thunk of its own (20 instructions) on pages after the image, so nothing is written
-  once it is executable. `mrs` gives this thread's block, made at its first use (`raw_first_use`), with the stack guard in
+- Each site becomes a branch to a thunk of its own (20 instructions). Small images keep these after the image.
+  From 128 MiB the first half uses space before the image and the second half uses space after it. Both
+  branches must still fit. Counting and patching use the same split inside a section. Nothing is written once
+  executable. `scripts/native-far-check.sh` calls sites more than 128 MiB apart. `mrs` gives this thread's block, made at its first use (`raw_first_use`), with the stack guard in
   its slot; the module's TLSDESC offsets count from it. The block is found through a pthread key on the Mac (its value is at
   the thread pointer; asked at start, not assumed) and through `librawslot.so` on Linux (`native/linux/rawslot.c`: one
   initial-exec pointer; in `libelfloader.so`, with its 9 KB of thread buffers, it kept that library from loading in some
