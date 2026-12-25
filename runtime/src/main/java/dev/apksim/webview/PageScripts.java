@@ -565,12 +565,14 @@ final class PageScripts {
         const squeeze = s => s.replace(/[ \\t\\n\\r\\f]+/g, ' ');
 
         function role(e) {
+          const n = e.localName;
+          // A role such as slider would expose the password as a range value.
+          if (n === 'input' && e.type === 'password') return 'textField';
           for (const r of (e.getAttribute('role') || '').toLowerCase().split(/\\s+/)) if (r in ARIA) {
             if (ARIA[r] === 'button' && e.hasAttribute('aria-pressed')) return 'toggleButton';
             if (ARIA[r] === 'button' && e.ariaHasPopup && e.ariaHasPopup !== 'false') return 'popUpButton';
             return ARIA[r];
           }
-          const n = e.localName;
           if (n === 'a' || n === 'area') return e.hasAttribute('href') ? 'link' : '';
           if (n === 'input') return e.type === 'hidden' ? '' : INPUT[e.type] || 'textField';
           if (n === 'select') return e.multiple || e.size > 1 ? 'listBox' : 'comboBoxSelect';
@@ -687,7 +689,7 @@ final class PageScripts {
           let name = kind === 'genericContainer' || kind === 'paragraph' ? '' : named(e, kind), given = !!name, value = '', hint = '';
           if (!name && CONTENT.test(kind)) name = words(kids).trim();
           if (!name && kind !== 'genericContainer') name = squeeze(e.getAttribute('title') || '').trim();
-          if (field) value = e.isContentEditable ? e.innerText : e.type === 'password' ? '\\u2022'.repeat(e.value.length) : e.value ?? '';
+          if (field) value = e.type === 'password' ? '\\u2022'.repeat(e.value.length) : e.isContentEditable ? e.innerText : e.value ?? '';
           else if (n === 'select' && kind === 'comboBoxSelect') value = e.selectedOptions[0]?.label || '';
           else if (kind === 'comboBoxSelect') value = squeeze(e.innerText || e.value || '').trim();
           else if (n === 'input' && /^(date|inputTime|colorWell|slider)$/.test(kind)) value = e.value;

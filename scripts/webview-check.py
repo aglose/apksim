@@ -34,7 +34,7 @@ broken   a page that cannot be made (WebKit's rules have no folder to go to): an
          app throws from shouldInterceptRequest is its main thread's exception
 screen   apksim://webview in a cold launch and in a warm one (with --no-network): the callbacks on screen, the page's colours in `shot`
          right after `settle`, the memory it adds to the process (budget 40 MB, against another screen of the app), that
-         WebKit's processes end with the app; and a web address nobody serves, which is an error
+         WebKit's processes end with the app; a web address nobody serves, which is an error; and Autofill ignores the page
 input    apksim://webview?input by control commands: tap, type, key, swipe and wheel, each in the page and in `shot` once `settle`
          answers; the keyboard comes and goes with the page's field; and the Mac's own
          clipboard, secure keyboard entry and front app are as they were
@@ -655,7 +655,7 @@ def launch(out, port, start, tries=4):
     log = out / f"{start}.log"
     others = webkit()
     with open(log, "w") as f:
-        proc = subprocess.Popen([str(ROOT / "apksim"), "--headless", *options, "--control", str(port), str(APP)], stdout=f, stderr=subprocess.STDOUT, env=env)
+        proc = subprocess.Popen([str(ROOT / "apksim"), "--headless", "--no-autofill", *options, "--control", str(port), str(APP)], stdout=f, stderr=subprocess.STDOUT, env=env)
 
     def say(line, timeout=60):
         with socket.create_connection(("127.0.0.1", port), timeout=timeout) as c:
@@ -733,6 +733,14 @@ def launch(out, port, start, tries=4):
         say(f"open apksim://webview?url={urllib.parse.quote('data:text/html,' + urllib.parse.quote(odd), safe='')}")
         found = until(lambda: [r.split("\t")[2:] for r in say("nodes tree").split("\x1e") if "\todd id" in r], bool)
         check(f"{start}: an HTML id with a tab and line breaks stays one field", len(found) == 1 and found[0][0] == "a b c d", found)
+        # The page comes first in the tree and offers the same field and button as the app.
+        say("open apksim://webview?login")
+        before = until(lambda: say("nodes"), lambda t: "Page untouched" in t)
+        say("autofill fill Username=tester&submit=Sign+in")
+        state = until(lambda: say("autofill"), lambda t: t not in ("waiting", "filling"))
+        after = say("nodes")
+        check(f"{start}: only the native form is filled and submitted", "Page untouched" in before and
+              "Page untouched" in after and "app signed in as tester" in after.lower(), (state, after))
         say("quit")
         proc.wait(timeout=30)
         text = log.read_text(errors="replace")

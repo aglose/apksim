@@ -14,6 +14,8 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -22,7 +24,8 @@ import android.widget.TextView
  * of it: the clients' calls, the title and progress, what the page's script got from a @JavascriptInterface while it
  * waited, and evaluateJavascript's answer. The page is green with a colour in each corner. ?url=URL loads that instead,
  * ?input a long page with a button, four fields and a list that scrolls, which says in the "bridge" line what it was given,
- * ?link=URL a green page that is a link there. With &hidden the view is not shown, with &throws the app throws when asked
+ * ?link=URL a green page that is a link there, ?login a page and a native form with the same labels.
+ * With &hidden the view is not shown, with &throws the app throws when asked
  * about the link.
  * Drives scripts/webview-check.py; WebViewPageTest gives [WebViewActivity] pages of its own (the extra "blank").
  */
@@ -80,17 +83,31 @@ class WebViewActivity : Activity() {
         title.text = "title: ${view.title}, progress $progress"
       }
     }
+    val login = intent.data?.getQueryParameter("login") != null
     setContentView(LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
       fitsSystemWindows = true
       for (v in listOf(page, title, bridge, answer)) addView(v, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
       addView(web, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+      if (login) {
+        val user = EditText(context).apply { hint = "Username" }
+        addView(user)
+        addView(Button(context).apply {
+          text = "Sign in"
+          setOnClickListener { text = "App signed in as ${user.text}" }
+        })
+      }
     })
     if (intent.getBooleanExtra("blank", false)) return
     val url = intent.data?.getQueryParameter("url")
     if (intent.data?.getQueryParameter("hidden") != null) web.visibility = View.INVISIBLE
     val link = intent.data?.getQueryParameter("link")
-    val html = if (intent.data?.getQueryParameter("input") != null) INPUT else if (link != null) LINK.format(link) else PAGE
+    val html = when {
+      login -> LOGIN
+      intent.data?.getQueryParameter("input") != null -> INPUT
+      link != null -> LINK.format(link)
+      else -> PAGE
+    }
     if (url != null) web.loadUrl(url) else web.loadDataWithBaseURL(BASE, html, "text/html", "utf-8", null)
   }
 
@@ -120,6 +137,9 @@ class WebViewActivity : Activity() {
     """.trimIndent()
 
     const val LINK = "<!doctype html><body style='background:#00cc00'><a href='%s' style='position:fixed;inset:0'></a>"
+
+    const val LOGIN = """<!doctype html><input aria-label="Username" oninput="statusLine.textContent='Page filled'">
+      <button onclick="statusLine.textContent='Page submitted'">Sign in</button><p id="statusLine">Page untouched</p>"""
 
     /** Places in CSS pixels: the button at y 20 to 60, the field to 120, the password to 180, the list 200 to 300, a code of
      * four letters that goes on to a PIN by itself to 360, the PIN to 420; 2000 high. */

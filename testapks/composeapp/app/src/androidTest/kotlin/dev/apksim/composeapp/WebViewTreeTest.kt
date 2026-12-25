@@ -134,6 +134,22 @@ class WebViewTreeTest {
     assertEquals("https://tree.apksim.test/terms", of("terms").extras.getCharSequence("AccessibilityNodeInfo.targetUrl"))
   }
 
+  @Test fun aPasswordStaysMaskedWhateverItsRole() = page(
+    """
+    <input id=combo type=password role=combobox value=1234>
+    <input id=slider type=password role=slider value=1234>
+    <input id=spin type=password role=spinbutton value=1234>
+    <input id=editable type=password contenteditable=true value=1234>
+    """,
+  ) {
+    for (id in listOf("combo", "slider", "spin", "editable")) {
+      val field = node(id)
+      assertEquals(id, "••••", field.text)
+      assertTrue(id, field.isEditable && field.isPassword)
+      assertNull(id, field.rangeInfo)
+    }
+  }
+
   @Test fun whatIsHiddenIsNotTold() = page(
     """
     <div style='display:none'>none</div><div style='visibility:hidden'>hidden <b style='visibility:visible'>but this</b></div><div aria-hidden=true>aria</div>

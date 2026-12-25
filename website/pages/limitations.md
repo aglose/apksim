@@ -137,6 +137,7 @@ On an Apple Silicon Mac with macOS 14 or later, a `WebView` shows web addresses 
 - `shouldInterceptRequest` is asked about a page, its parts, `fetch`, frames and workers, so pages an app answers itself (`WebViewAssetLoader`) load, without the `INTERNET` permission too.
 - Copy and paste in a page use the simulated device's clipboard.
 - The page's elements are in `nodes`, `tap-text`, `ui tree`, `uiautomator dump` and UiAutomator, with their HTML ids as resource ids.
+  Password fields show bullets even when the page gives them another ARIA role. The app's sign-in (`autofill`) ignores the page.
 
 What does not work yet:
 
