@@ -768,7 +768,7 @@ def launch(out, port, start, tries=4):
         check(f"{start}: the screen reader leaves out a paragraph below the fold",
               "Distant paragraph" in nodes and "Visible paragraph" in spoken and "Distant paragraph" not in spoken, spoken)
         # The crawler drops a whole subtree at the first record without the visible flag.
-        wrappers = ('<div id="root"><div id="contents" style="display:contents">'
+        wrappers = ('<div id="root"><div id="contents" style="display:contents;overflow:hidden">'
                     '<button id="fixed" style="position:fixed;top:20px;left:20px">Fixed</button>'
                     '<button id="other" style="position:absolute;top:100px;left:140px">Other</button>'
                     '<div id="empty"><p id="far" style="position:absolute;top:3000px">Far</p></div></div></div>')
