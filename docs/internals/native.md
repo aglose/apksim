@@ -984,7 +984,7 @@ adds which ABIs the APK has the library for, and what to use instead. It opens t
 takes no lock: `refusal` asks on the crashing thread while another may hold the class's in a JNI_OnLoad.
 - Said when it happens, once a run (`KnownGaps.note`, so the lines after the exit and a native crash's summary have it too), as the app may catch the error.
 - On the exit line (`refusal`) when the crash names such a library, even one the app never asked for (SoLoader finds no file and throws), or is HotSpot's
-  error for a native method without a body after such a failure. Any other crash, another library that does not load too, is not blamed on it.
+  error for a native method of the app's (not the framework's) without a body after such a failure. A library refused for another reason keeps its own (`refused` and `absent` are apart). Any other crash, another library that does not load too, is not blamed on it.
 - `EngineHint` is silent, by the message (`OTHER_ABI`): Main and Host have a copy of the classes each. Not checked: whether droidsim translates ARM code on x86_64.
 - Checked by `check-exit-statuses.sh` 9 (Mac), `split-fixture-check.sh` and ci-smoke's `crash-abi` (an arm64-only APK in the amd64 image).
   Not done: a library that native code itself `dlopen`s, whose `dlerror` is the plain one.

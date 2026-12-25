@@ -383,12 +383,20 @@ final class ElfLoader {
   /** For {@link #otherAbiOnly}: every library the APK (its splits, those left out for their ABI too) has, by its file name, with its ABIs. */
   private static volatile java.util.Map<String, java.util.Set<String>> packaged;
 
+  /** Why the last library was missing that the APK has for other CPUs only. Not in {@link #refused}: an optional one would replace what matters. */
+  private static volatile String absent;
+
+  /** HotSpot's words for a native method without a body, 'void a.B.c()', but not the framework's: that one is apksim's to have. */
+  private static final java.util.regex.Pattern UNBOUND =
+      java.util.regex.Pattern.compile("'\\S+ (?!(?:android|com\\.android|dalvik|libcore|java|javax|jdk|sun)\\.).*");
+
   private static UnsatisfiedLinkError absent(String soName) {
     String why = otherAbiOnly(soName);
     if (why == null) return new UnsatisfiedLinkError(ABI_DIR + soName + " is not in the APK");
     // Said now too, once a run: a library helper often catches this error and the app dies of something else later.
     KnownGaps.note("native-abi", why);
-    return refused(soName, new UnsatisfiedLinkError(why));
+    absent = why;
+    return new UnsatisfiedLinkError(why);
   }
 
   /**
@@ -448,7 +456,7 @@ final class ElfLoader {
    * [armeabi-v7a]" stood last in the log of an app that only lacked a GLES library. For that one, and for a library the APK
    * has for other CPUs only, the reason is said again whatever {@code t} says, as it is what to do about it. The second is
    * also looked for in the APK when no load was refused: SoLoader (React Native) finds no file and never asks for one. And
-   * it is said for a native method without a body, which a library whose failed load was ignored would have had.
+   * it is said for a native method of the app's without a body, which a library whose failed load was ignored would have had.
    */
   static String refusal(Throwable t) {
     String[] last = refused;
@@ -459,16 +467,16 @@ final class ElfLoader {
     for (Throwable x = t; x != null && depth++ < 20; x = x.getCause()) {
       String m = x.getMessage();
       if (m == null) continue;
-      unbound |= x instanceof UnsatisfiedLinkError && m.startsWith("'");  // HotSpot's 'void a.B.c()'
+      unbound |= x instanceof UnsatisfiedLinkError && UNBOUND.matcher(m).matches();
       if (last != null) {
-        if (m.contains(why) && !why.contains(GLES) && !why.contains(OTHER_ABI)) return null;
+        if (m.contains(why) && !why.contains(GLES)) return null;
         about |= m.contains(name);
       }
       java.util.regex.Matcher named = LIBRARY_NAME.matcher(m);
       while (other == null && named.find()) other = otherAbiOnly(named.group());
     }
     if (about) return why.contains(name) ? why : name + ": " + why;
-    return other != null || !unbound || last == null || !why.contains(OTHER_ABI) ? other : why;
+    return other != null || !unbound ? other : absent;
   }
 
   /** native/elfloader.c's words where a library needs the OpenGL ES library that this Mac lacks or cannot load. */
