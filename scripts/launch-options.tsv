@@ -126,5 +126,7 @@ option	value	cli	serve	beam	mcp	note
 # Cells: yes | server-only | no: REASON (`no: undecided` only for the cells in launch-options-undecided.txt). See scripts/check-launch-options.py.
 --record-profile	value	yes	no: writes files	no: writes files	no: writes files	
 --record-startup-profile	value	yes	no: writes files	no: writes files	no: writes files	
+--process	value	yes	no: names a host file	no: names a host file	no: names a host file	apksim's own: how an app's default process starts another (docs/internals/app-processes.md)
+--processes	value	yes	no: a session is one process, which its limits count	no: a session is one process, in its own sandbox	no: experimental, one run at a time from the command line	docs/internals/app-processes.md
 --profile-hot	value	yes	no: only with --record-profile (writes files)	no: only with --record-profile (writes files)	no: only with --record-profile (writes files)	
 --experimental-gms-wearable	flag	yes	no: experimental opt-in pilot	no: experimental opt-in pilot	no: experimental opt-in pilot	issue 1026 / 1054 GMS Wearable pilot

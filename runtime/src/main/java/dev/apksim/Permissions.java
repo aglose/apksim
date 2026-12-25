@@ -180,6 +180,7 @@ final class Permissions {
     }
     System.err.println("[apksim] permission " + (allow ? "allowed" : "denied") + ": " + String.join(", ", shortNames(Arrays.asList(perms))));
     pending = null;
+    AppProcesses.permissionsChanged();
     r.deliver(results);
   }
 
@@ -206,12 +207,14 @@ final class Permissions {
           }
         }
         if (op.equals("revoke")) SystemFeatures.permissionLost();
+        AppProcesses.permissionsChanged();
         return "ok";
       }
       case "reset" -> {
         shadowOf(app).denyPermissions(granted.toArray(new String[0]));
         granted.clear();
         SystemFeatures.permissionLost();
+        AppProcesses.permissionsChanged();
         // One waiting is asked again: what it holds may have changed.
         if (pending != null) ASKED.addFirst(pending);
         pending = null;

@@ -89,11 +89,11 @@ public final class KnownGaps {
     /** The findings in words, or "" when the manifest declares none. */
     String text() {
       List<String> l = new ArrayList<>();
-      if (components > 0) {
+      if (components > 0 && !AppProcesses.on) {
         l.add(count(components, "component") + " with android:process (" + names(processes) + ") "
             + (components == 1 ? "runs" : "run") + " in the app's one process");
       }
-      if (providers > 0) {
+      if (providers > 0 && !AppProcesses.on) {
         l.add(count(providers, "content provider") + " with android:process (" + names(providerProcesses) + ") "
             + (providers == 1 ? "is" : "are") + " not created");
       }

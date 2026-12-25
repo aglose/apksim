@@ -191,7 +191,7 @@ instance startService runs the instance that is bound (`BoundServices.start`): i
 stopSelf or stopService it lives until the last BIND_AUTO_CREATE one goes (`apksim://started-service`). Starts and stops
 are posted to the main looper as binds are, so all four take effect in the order the app called them. Not done: `stopSelf(id)`
 stops whatever the id, and the messaging service `push` binds is an instance of its own. An
-`android:process` service gets its local binder, not a proxy.
+`android:process` service gets its local binder, not a proxy, unless `--processes declared` (app-processes.md).
 `push key=value...` or `push {"data":{..},"notification":{..}}` delivers an FCM message as Play Services would: the
 c2dm RECEIVE broadcast to the app's FCM receiver, with the messaging service pre-bound (Robolectric connects a binding
 only to a registered binder). Checked with the owner's app: its messaging service posts the alert.

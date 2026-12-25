@@ -101,6 +101,10 @@ public final class Main {
         }
       })));
     }
+    if (!AppProcesses.launch()) {  // --processes, and another process of an app: before anything of the app's is read
+      Standby.halt(2);
+      return;
+    }
     dev.apksim.net.TabRelay.load();
     dev.apksim.net.ForwardLink.load();
     dev.apksim.net.Net.configure();  // --network options: before any app code makes a connection

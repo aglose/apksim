@@ -175,6 +175,10 @@ final class Storage {
    * served session's --fresh never empties the owner's own data.
    */
   static Path dataDir(Path root, String pkg) throws IOException {
+    if (AppProcesses.data() != null) {  // the app's default process holds the slot, for as long as this one runs
+      heldSlot = AppProcesses.slot();
+      return AppProcesses.data();
+    }
     String name = System.getProperty("apksim.dataSlots");
     if (name != null && !name.matches("[a-z][a-z0-9]{0,15}")) throw new IOException("bad --data-slots name: " + name);
     // An app that restarted its process comes back in the slot it left (Restarts), and in no other: the instance that

@@ -103,6 +103,28 @@ final class RemoteProviders {
     }
   }
 
+  /** A provider of this app that another of its processes has (AppProcesses): that process is asked for it on first use. */
+  static void ownElsewhere(Application app, ProviderInfo info) {
+    List<String> authorities = List.of(info.authority.split(";"));
+    Remote r = new Remote(app.getPackageName(), new SystemLink.PeerProvider(info.name, authorities, info.exported,
+        info.grantUriPermissions, info.readPermission, info.writePermission), true);
+    r.process = info.processName;
+    r.attachInfo(app, info);
+    for (String a : authorities) ShadowContentResolver.registerProviderInternal(a, r);
+  }
+
+  /** Whether the call being served is from another process of this app (AppProcesses). */
+  private static boolean ownCaller() {
+    return AppProcesses.on && Binder.getCallingUid() == android.os.Process.myUid();
+  }
+
+  /** This process's provider for AUTHORITY, for another of the app's processes: null when it has none. */
+  static IBinder own(Application app, String authority) {
+    ProviderInfo info = app.getPackageManager().resolveContentProvider(authority, 0);
+    ContentProvider cp = info == null ? null : ShadowContentResolver.getProvider(Uri.parse("content://" + authority));
+    return cp == null || cp instanceof Remote ? null : stubs.computeIfAbsent(authority, a -> new Stub(cp, info));
+  }
+
   /** URIs other apps granted this one (kept here only to reach an app this one cannot otherwise see). */
   private static final List<Grant> received = new CopyOnWriteArrayList<>();
 
@@ -120,6 +142,8 @@ final class RemoteProviders {
     final SystemLink.PeerProvider decl;
     final boolean visible;
     private IBinder binder;
+    /** The process that has it, when it is this app's own provider in another process (AppProcesses); else null. */
+    String process;
 
     Remote(String pkg, SystemLink.PeerProvider decl, boolean visible) {
       this.pkg = pkg;
@@ -146,6 +170,12 @@ final class RemoteProviders {
 
     /** The provider's binder, asked for on first use and again after its app ended; null if the app does not answer. */
     private IBinder binder(Uri uri) {
+      if (process != null) {
+        synchronized (this) {
+          if (binder == null || !binder.isBinderAlive()) binder = AppProcesses.provider(process, decl.authorities().get(0));
+          return binder;
+        }
+      }
       // As acquireProvider: an app this one cannot see has no providers for it, unless it granted one of their URIs
       // (a grant makes the granter visible), and one that is not exported is reached only by a holder of a grant of it.
       // Which URIs a grant covers is for the provider's app to check, call by call.
@@ -397,7 +427,8 @@ final class RemoteProviders {
       }
       data.enforceInterface(DESCRIPTOR);
       Uri uri = Uri.parse(data.readString());
-      String caller = RemoteBinders.packageOf(Binder.getCallingUid());
+      String caller = ownCaller() ? info.packageName
+          : RemoteBinders.packageOf(Binder.getCallingUid());
       Object before = callingAs(provider, caller);
       try {
         switch (code) {
@@ -494,7 +525,7 @@ final class RemoteProviders {
      * holds a grant of it, as acquireProvider would have refused any other.
      */
     private void reachable(String caller, Uri uri) {
-      if (info.exported) return;
+      if (info.exported || ownCaller()) return;
       if (caller != null && grantedAny(grants, caller, java.util.Arrays.asList(info.authority.split(";")))) return;
       throw new SecurityException("Permission Denial: opening provider " + info.name + " from " + (caller == null ? "uid " + Binder.getCallingUid() : caller)
           + " that is not exported");
@@ -502,6 +533,7 @@ final class RemoteProviders {
 
     /** ContentProvider.Transport's checks for a call from another app's package. */
     private void check(String caller, Uri uri, boolean write) {
+      if (ownCaller()) return;
       int mode = write ? Intent.FLAG_GRANT_WRITE_URI_PERMISSION : Intent.FLAG_GRANT_READ_URI_PERMISSION;
       String permission = write ? info.writePermission : info.readPermission;
       if (caller != null) {

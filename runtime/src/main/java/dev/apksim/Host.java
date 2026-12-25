@@ -1824,6 +1824,7 @@ public class Host {
     Path wiped = avdWipeMarker(pkg, data);
     if (avdWipeDue(wiped)) fresh = true;
     String wipe = System.getProperty("apksim.avdWipe");
+    if (AppProcesses.other()) fresh = false;  // the app's default process is running on it
     if (fresh) Storage.clearDataDir(data);
     // The slot's /sdcard and Settings values (SlotDevice), before onCreate reads them, as a device has them at app start.
     SlotDevice.take(data, fresh, app);
@@ -2243,7 +2244,9 @@ public class Host {
   private void updateActivityStack() throws Exception {
     ShadowActivity.IntentForResult start;
     ActivityResults results = controls.results();
-    while ((start = nextStart()) != null) {
+    boolean forwards = AppProcesses.other();  // whose activities the app's default process starts
+    if (forwards) AppProcesses.forwardActivities();
+    while (!forwards && (start = nextStart()) != null) {
       Intent next = start.intent;
       ActivityController<? extends Activity> asking = stack.isEmpty() ? null : stack.peek();
       Activity requester = asking == null ? null : asking.get();

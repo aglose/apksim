@@ -57,6 +57,7 @@ final class RemoteBroadcasts {
 
   /** A broadcast this app sent: handed to the system for the other apps, if they may have it. */
   static void sent(Context context, Intent intent, String receiverPermission) {
+    if (AppProcesses.on && intent != null) AppProcesses.broadcast(intent, receiverPermission, LOCAL.get() != null);
     if (!SystemLink.linked() || intent == null || LOCAL.get() != null) return;
     String action = intent.getAction();
     if (action != null && action.startsWith("android.")) return;
@@ -135,7 +136,7 @@ final class RemoteBroadcasts {
     return "ok " + n;
   }
 
-  private static void deliver(ShadowApplication.Wrapper w, Intent intent, int uid, String pkg) {
+  static void deliver(ShadowApplication.Wrapper w, Intent intent, int uid, String pkg) {
     Handler h = w.scheduler != null ? w.scheduler : new Handler(Looper.getMainLooper());
     h.post(() -> Crashes.app(() -> {
       BroadcastReceiver r = w.broadcastReceiver;
@@ -149,7 +150,7 @@ final class RemoteBroadcasts {
   private static Map<String, Boolean> manifest;
 
   /** This app's manifest receivers (Robolectric registers them as receivers of the Application). */
-  private static synchronized Map<String, Boolean> manifestReceivers(Application app) {
+  static synchronized Map<String, Boolean> manifestReceivers(Application app) {
     if (manifest != null) return manifest;
     Map<String, Boolean> names = new HashMap<>();
     try {

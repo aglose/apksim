@@ -70,9 +70,59 @@ final class SimKeyStore {
   }
 
   private static synchronized void ensureLoaded() {
-    if (file != null) return;
+    if (file != null) {
+      Object now = shared ? stamp() : loaded;
+      // (No file: keys made in attachBaseContext went into a folder that the data slot has replaced since.)
+      if (shared && !now.equals(loaded) && !now.equals("none")) reload();
+      return;
+    }
     file = org.robolectric.RuntimeEnvironment.getApplication().getDataDir().toPath().resolve("apksim-keystore.properties");
+    if (shared) loaded = stamp();
     load();
+  }
+
+  /** Whether other processes of the app have the file too (AppProcesses, before any code of the app's). */
+  static volatile boolean shared;
+  /** Then, the file as this one last read or wrote it, for another's changes. */
+  private static Object loaded;
+
+  private static Object stamp() {
+    try {
+      var a = Files.readAttributes(file, java.nio.file.attribute.BasicFileAttributes.class);
+      return java.util.List.of(String.valueOf(a.fileKey()), a.lastModifiedTime(), a.size());  // (each save is a new file)
+    } catch (IOException e) {
+      return "none";
+    }
+  }
+
+  private static void reload() {
+    loaded = stamp();
+    KEYS.clear();
+    CERTS.clear();
+    load();
+  }
+
+  /** Makes a change and saves it, when shared on what the others have saved, one at a time. */
+  private static synchronized void change(Runnable r) {
+    ensureLoaded();
+    if (!shared) {
+      r.run();
+      save();
+      return;
+    }
+    boolean interrupted = Thread.interrupted();  // a FileChannel does not lock for an interrupted thread
+    try (var lock = java.nio.channels.FileChannel.open(file.resolveSibling(file.getFileName() + ".lock"),
+        java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE); var held = lock.lock()) {
+      ensureLoaded();
+      r.run();
+      save();
+      loaded = stamp();
+    } catch (IOException e) {
+      System.err.println("[apksim] cannot save the keystore: " + e);
+      r.run();
+    } finally {
+      if (interrupted) Thread.currentThread().interrupt();
+    }
   }
 
   /** Replaces the backing file and clears cached state; for unit checks on a plain JVM. */
@@ -165,11 +215,11 @@ final class SimKeyStore {
 
   /** {@code chain} is null for a secret key. */
   private static synchronized void put(String alias, Key key, Certificate[] chain) {
-    ensureLoaded();
-    KEYS.put(alias, key);
-    if (chain != null) CERTS.put(alias, chain);
-    else CERTS.remove(alias);
-    save();
+    change(() -> {
+      KEYS.put(alias, key);
+      if (chain != null) CERTS.put(alias, chain);
+      else CERTS.remove(alias);
+    });
   }
 
   private static Certificate x509(byte[] der) throws CertificateException {
@@ -191,10 +241,10 @@ final class SimKeyStore {
   /** In place of whatever {@code alias} holds, a key too. */
   private static synchronized void putCertificate(String alias, Certificate cert) throws KeyStoreException {
     Certificate[] own = readBack(cert);
-    ensureLoaded();
-    KEYS.remove(alias);
-    CERTS.put(alias, own);
-    save();
+    change(() -> {
+      KEYS.remove(alias);
+      CERTS.put(alias, own);
+    });
   }
 
   // ---------------------------------------------------------------- JCA
@@ -318,12 +368,10 @@ final class SimKeyStore {
 
     @Override
     public void engineDeleteEntry(String alias) {
-      synchronized (SimKeyStore.class) {
-        ensureLoaded();
+      change(() -> {
         KEYS.remove(alias);
         CERTS.remove(alias);
-        save();
-      }
+      });
     }
 
     @Override
@@ -386,7 +434,7 @@ final class SimKeyStore {
 
     @Override
     public void engineStore(OutputStream stream, char[] password) {
-      save();
+      change(() -> {});
     }
 
     @Override

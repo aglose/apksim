@@ -1365,6 +1365,10 @@ device_net_cache_crossapp() {
   # The app's network recorded against a fixture server, replayed without it, offline and slow (docs/network.md).
   NETCHECK_PORT=7470 "$ROOT/scripts/network-check.sh" "$APK" "$OUT/network" "$IMAGE"
   APKCACHECHECK_PORT=7490 "$ROOT/scripts/apk-cache-check.sh" "$APK" "$OUT/apk-cache" "$IMAGE"
+  # An app's own processes (android:process, docs/internals/app-processes.md).
+  cp "$ROOT/testapks/process-fixture/process-fixture.apk" "$OUT/process-fixture.apk"
+  docker run --rm --init --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:/checks:ro" --entrypoint bash -e APKSIM=apksim "$IMAGE" \
+    /checks/app-processes-check.sh process-fixture.apk
   # Cross-app activities and services (docs/multi-app.md phases 3 and 4): the test app and the peer fixture, each in an
   # instance of its own, with crossapp-check.py as their system process: package visibility, a result across apps, a
   # refused activity, a pending result across a task switch that must arrive once; the peer's AIDL service bound and
