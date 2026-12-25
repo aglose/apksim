@@ -229,7 +229,10 @@ final class PageTree extends AccessibilityNodeProvider {
     if (n.is(EDITABLE)) {
       i.setInputType(inputType(n));
       int at = n.at.optInt("s", -1);
-      if (at >= 0) i.setTextSelection(at, n.at.optInt("e", at));
+      if (at >= 0) {
+        int length = n.text("t").length();  // the page may have sent only the start of a long value
+        i.setTextSelection(Math.min(at, length), Math.min(n.at.optInt("e", at), length));
+      }
     }
     JSONArray range = n.at.optJSONArray("v");
     if (range != null) {

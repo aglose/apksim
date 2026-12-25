@@ -449,6 +449,9 @@ elements without knowing of pages. It was one empty view before.
 - *Who makes it*: `PageScripts.TREE`, a walk over the document in the world of our own scripts (`Mac.evaluate(..., watch)`), which a page cannot see or
   change, at most 5000 elements. Same-origin frames and open shadow roots are in it. WebKit's own accessibility tree was not used: it is asked across processes, element
   by element, and its roles are the Mac's.
+- Before the tree crosses to Java, the page limits its strings to 65,536 UTF-16 code units each and 1,048,576 in all,
+  apart from the fixed class and role names. A cut leaves a surrogate pair whole. An id or URL that does not fit is omitted.
+  These limits bound the text transferred, not the size of the DOM or the work of computing a label.
 - *The rules are Chromium's for Android*, as a device with a screen reader has them: the class by role, an element that only groups is left out unless it has an id,
   a name or something to do; the HTML id is the resource name; a password's text is bullets; a text field's label is its hint, a link's its description. What is scrolled out
   of view is there with no area (`AccessibilityNodeInfo.offscreen` in its extras). Read from Chromium's sources, and one page was compared with a recording from a device.
@@ -466,7 +469,7 @@ elements without knowing of pages. It was one empty view before.
 - One element that throws is left out and its children stay: a form's fields hide the form's own properties (a field named `title` is `form.title`), which took the tree of a
   whole site. `inside` uses the DOM getters directly so fields named `childNodes` or `shadowRoot` cannot break that fallback.
 - An `input` of type `password` is always a text field with bullets, even with `contenteditable` or an ARIA role that would
-  expose its value as text or a number. `WebViewTreeTest` (11 tests, only with `-e webview true`), in part `tests` of `webview-check.py`.
+  expose its value as text or a number. `WebViewTreeTest` (12 tests, only with `-e webview true`), in part `tests` of `webview-check.py`.
 - Autofill skips the WebView before asking for its provider. `autofill fill` still waits for Flutter, but never for a page.
   Part `cost` checks that the first `PageTree$Node` comes only with a later `nodes` command. Part `screen` checks that
   only the app's form is filled and submitted when the page above it uses the same labels (`apksim://webview?login`).
@@ -516,7 +519,7 @@ elements without knowing of pages. It was one empty view before.
 ## Checks and costs
 `scripts/webview-check.py` (a Mac with somebody logged in; `skipped` elsewhere, so CI does not run it), over
 `WebViewPageTest` (28 tests, only with `-e webview true`), `WebViewInputTest` (44, the same), `WebViewNavigationTest` (25, the same),
-`WebViewInterceptTest` (17, the same), `WebViewLocalhostTest` (18, the same), `WebViewTreeTest` (11, the same), `WebViewNetworkTest` (58, with `-e webviewWeb PORT` and the servers of `scripts/webview-fixture.py`, on this machine) and the
+`WebViewInterceptTest` (17, the same), `WebViewLocalhostTest` (18, the same), `WebViewTreeTest` (12, the same), `WebViewNetworkTest` (58, with `-e webviewWeb PORT` and the servers of `scripts/webview-fixture.py`, on this machine) and the
 test app's screen `apksim://webview`. The lines the stand-in and the pages say: `known-gaps-check.py`.
 
 A page from memory is there at once, so 8 of `WebViewNavigationTest`'s cases need pages that take their time: with

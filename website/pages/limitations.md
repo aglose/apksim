@@ -138,6 +138,8 @@ On an Apple Silicon Mac with macOS 14 or later, a `WebView` shows web addresses 
 - Copy and paste in a page use the simulated device's clipboard.
 - The page's elements are in `nodes`, `tap-text`, `ui tree`, `uiautomator dump` and UiAutomator, with their HTML ids as resource ids.
   Password fields show bullets even when the page gives them another ARIA role. The app's sign-in (`autofill`) ignores the page.
+  The accessibility tree carries up to 65,536 UTF-16 code units per string and 1,048,576 across the page. Longer text is cut short.
+  An HTML id or link address that does not fit is left out.
 
 What does not work yet:
 

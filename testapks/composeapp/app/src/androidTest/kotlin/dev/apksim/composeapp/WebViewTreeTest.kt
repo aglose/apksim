@@ -185,6 +185,17 @@ class WebViewTreeTest {
     assertEquals("Search", node("search").text)
   }
 
+  @Test fun aLargePageHasABoundedTree() = page(
+    """<input id=long><script>document.getElementById('long').value = 'x'.repeat(65535) + '😀end'</script>""",
+  ) {
+    assertEquals(65535, node("long").text.length)  // the cut would split the emoji
+    instrumentation.runOnMainSync {
+      web.evaluateJavascript("for (let i = 0; i < 20; i++) document.body.appendChild(document.getElementById('long').cloneNode(true))", null)
+    }
+    val fields = until("the copies") { all().filter { it.isEditable }.takeIf { it.size == 21 } }
+    assertTrue(fields.sumOf { it.text?.length ?: 0 } in 1_000_000..1_048_576)
+  }
+
   @Test fun theTreeFollowsThePage() = page("<p id=a>one</p><p id=b>stays</p><div id=c></div>") {
     fun js(script: String) = instrumentation.runOnMainSync { web.evaluateJavascript(script, null) }
     js("a.textContent = 'two'")

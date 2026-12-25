@@ -757,7 +757,20 @@ final class PageScripts {
           if (d && scrollY + v.height < d.scrollHeight - 1) f |= 2048;
           if (scrollX > 0) f |= 4096;
           if (d && scrollX + v.width < d.scrollWidth - 1) f |= 8192;
-          return JSON.stringify({i: id(document), r: 'rootWebArea', k: 'android.webkit.WebView', t: document.title, b: view, f, c}, (k, x) => k === 'first' || k === 'last' ? undefined : typeof x === 'number' && !Number.isInteger(x) ? +x.toFixed(2) : x);
+          // Count the strings actually sent to Java, after labels and their children have been merged.
+          let remaining = 1024 * 1024;
+          return JSON.stringify({i: id(document), r: 'rootWebArea', k: 'android.webkit.WebView', t: document.title, b: view, f, c}, (k, x) => {
+            if (k === 'first' || k === 'last') return undefined;
+            if (typeof x !== 'string' || k === 'k' || k === 'r') return typeof x === 'number' && !Number.isInteger(x) ? +x.toFixed(2) : x;
+            let end = Math.min(x.length, 65536, remaining);
+            if (end < x.length) {
+              if (k === 'n' || k === 'u') return undefined;  // a prefix is another id or address
+              const last = x.charCodeAt(end - 1);
+              if (last >= 0xd800 && last <= 0xdbff) end--;
+            }
+            remaining -= end;
+            return x.slice(0, end);
+          });
         };
 
         window.apksimAct = (i, what, w) => {
