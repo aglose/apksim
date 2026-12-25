@@ -38,7 +38,8 @@ public class Client extends Activity {
   }
 
   private void next() {
-    if (page == 4) {
+    note("focus " + page + " " + hasWindowFocus());
+    if (page == 5) {
       note("done");
       finish();
       return;
@@ -67,7 +68,15 @@ public class Client extends Activity {
       super.onCreate(saved);
       page = getIntent().getIntExtra("page", 0);
       if (page == 4) answer();
+      else if (page == 5) getWindow().getDecorView().postDelayed(() ->
+          startActivityForResult(new Intent(this, Page.class).putExtra("page", 6), 106), 500);
       else getWindow().getDecorView().postDelayed(this::answer, 1000);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+      super.onActivityResult(request, result, data);
+      note("nested " + request + " " + (result == RESULT_OK));
+      answer();
     }
 
     private void answer() {

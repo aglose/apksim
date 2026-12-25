@@ -98,10 +98,11 @@ so a failure on a newer runtime is either the platform's change (look it up in t
 
 ## Test APKs
 - `testapks/result-fixture` runs the host activity stack through an opaque return, cancellation, a dialog and a
-  finish in onCreate. It changes the result and its extras after finish. Run `scripts/check-activity-results.py`
+  finish in onCreate, then a nested return where the caller finishes in its callback. It changes the result and its extras after finish. Run `scripts/check-activity-results.py`
   with Android SDK 36 to check the data and the order of delivery, resume and child destruction.
   The child waits 1 s (except for the finish in onCreate) and launches are spaced 750 ms after resume.
-  With these gaps the same signed APK logged the same 14 events here and on an Android 13 phone.
+  The original four cases logged the same 14 events here and on an Android 13 phone. The additional
+  focus checks and nested return have run on the Mac only.
   With 150 ms and 100 ms respectively, the phone still had the caller paused for both opaque returns
   and destroyed several children together. The fixture checks settled transitions, not animation timing.
 

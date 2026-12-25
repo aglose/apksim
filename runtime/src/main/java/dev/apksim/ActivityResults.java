@@ -25,7 +25,11 @@ import org.robolectric.shadows.ShadowActivity;
  */
 final class ActivityResults {
   /** {@code record}: the activity that asks, which may be recreated before the answer: then the new instance gets it. */
-  private record Request(ActivityController<? extends Activity> record, Intent intent) {
+  record Request(ActivityController<? extends Activity> record, Intent intent, int code, String target) {
+    Request(ActivityController<? extends Activity> record, ShadowActivity.IntentForResult start) {
+      this(record, start.intent, start.requestCode, org.robolectric.shadows.ApksimResults.target(start.intent));
+    }
+
     Activity requester() {
       return record.get();
     }
@@ -64,14 +68,14 @@ final class ActivityResults {
   private DocumentChooser chooser;
 
   /** An in-app activity started for a result: its result goes to the requester when it finishes. */
-  void started(ActivityController<? extends Activity> c, ActivityController<? extends Activity> requester, Intent intent) {
-    inApp.put(c, new Request(requester, intent));
+  void started(ActivityController<? extends Activity> c, Request request) {
+    inApp.put(c, request);
   }
 
   /** A for-result intent the system starts in another app: the id its result comes back under. */
-  int elsewhere(ActivityController<? extends Activity> requester, Intent intent) {
+  int elsewhere(Request request) {
     int id = nextId++;
-    elsewhere.put(id, new Request(requester, intent));
+    elsewhere.put(id, request);
     return id;
   }
 
@@ -128,8 +132,9 @@ final class ActivityResults {
   }
 
   /** A for-result intent no activity here handles: a picker, something the Mac opens, or cancelled. */
-  void outside(ActivityController<? extends Activity> requester, Intent intent) {
-    Request r = new Request(requester, intent);
+  void outside(Request request) {
+    Request r = request;
+    Intent intent = r.intent();
     String action = String.valueOf(intent.getAction());
     if (action.equals("android.content.pm.action.REQUEST_PERMISSIONS")) return;  // Permissions answers these
     boolean picker = action.equals(Intent.ACTION_OPEN_DOCUMENT) || action.equals(Intent.ACTION_GET_CONTENT)
@@ -354,6 +359,7 @@ final class ActivityResults {
 
   private static void deliver(Request r, int code, Intent data) {
     if (r.requester().isDestroyed()) return;
-    shadowOf(r.requester()).receiveResult(r.intent(), code, data);
+    // receiveResult looks up the code by Intent.FilterComparison, which ignores extras.
+    shadowOf(r.requester()).internalCallDispatchActivityResult(r.target(), r.code(), code, data);
   }
 }

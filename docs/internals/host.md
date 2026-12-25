@@ -119,6 +119,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   A dialog leaves the caller paused. The old order delivered to a stopped caller after child teardown. A device
   trace of two successive returns showed onStart, result, onResume, child onDestroy. ShadowSimActivity takes a
   Parcel copy of result data at finish(), so a later change to nested extras cannot leak into the callback.
+  A caller finishing inside its callback leaves the next resume to the next return. Keep the queued request
+  code and capture the fragment target at start (ApksimResults): Robolectric's receiveResult looks up the
+  last filter-equal intent, so a nested start of the same page changed the outer request code from 105 to 106.
   The ordering change is limited to a direct return in a running app. Task clearing, cross-app delivery and
   instrumentation retain their separate paths. See scripts/check-activity-results.py.
   A device may defer the stop until a window transition ends. Host stops the caller once covered, so a

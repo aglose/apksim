@@ -2164,6 +2164,7 @@ public class Host {
       ActivityController<? extends Activity> asking = stack.isEmpty() ? null : stack.peek();
       Activity requester = asking == null ? null : asking.get();
       boolean forResult = requester != null && start.requestCode >= 0;
+      ActivityResults.Request request = forResult ? new ActivityResults.Request(asking, start) : null;
       ComponentName c = next.getComponent();
       // Delivered by the system for another app (SystemLink): the token its result goes back under.
       int token = next.getIntExtra(SystemLink.TOKEN_EXTRA, 0);
@@ -2177,7 +2178,7 @@ public class Host {
         }
         if (c == null) {
           if (forResult) {
-            results.outside(asking, next);  // a picker, or cancelled
+            results.outside(request);  // a picker, or cancelled
           } else if (android.provider.Settings.ACTION_SETTINGS.equals(next.getAction()) && next.getPackage() == null) {
             // Apps expect a system Settings activity. Give the user a way back when there is none.
             System.err.println("[apksim] Android Settings is unavailable. Use locale fr-FR or launch with --locale fr-FR.");
@@ -2199,9 +2200,9 @@ public class Host {
       if (!c.getPackageName().equals(System.getProperty("apksim.package"))) {
         if (SystemLink.startable(c)) {
           // Another app the system runs: it opens there, and a result comes back with `system result`.
-          SystemLink.start(forResult ? results.elsewhere(asking, next) : 0, next, c);
+          SystemLink.start(forResult ? results.elsewhere(request) : 0, next, c);
         } else if (forResult) {
-          results.outside(asking, next);
+          results.outside(request);
         } else if (!DeviceControls.openOnHost(next)) {
           System.err.println("[apksim] intent leaves the app, ignored: " + next);
         }
@@ -2220,7 +2221,7 @@ public class Host {
         if (covered && !requester.isFinishing()) requester.finish();
         return null;
       });
-      if (forResult) results.started(stack.peek(), asking, next);
+      if (forResult) results.started(stack.peek(), request);
       if (token != 0) results.startedFor(stack.peek(), token);
     }
     while (!stack.isEmpty() && stack.peek().get().isFinishing()) {
@@ -2235,7 +2236,9 @@ public class Host {
             if (done.get().isResumed()) done.pause();
             if (isStopped(below.get())) below.restart();
             results.finished(done);
-            arrange(new ArrayList<>(stack), false);
+            // The caller can finish inside its callback. Let the next iteration deliver its
+            // own result before resuming the activity underneath it.
+            if (!below.get().isFinishing()) arrange(new ArrayList<>(stack), false);
           });
         } finally {
           moveTo(done, 0);

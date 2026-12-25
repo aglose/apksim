@@ -19,14 +19,15 @@ def main():
     if result.returncode:
         raise SystemExit(result.stdout[-4000:])
     actual = re.findall(r"^I/ResultCheck: (.+)$", result.stdout, re.MULTILINE)
-    expected = ["resume 0"]
+    expected = ["resume 0", "focus 0 true"]
     # An opaque activity stops its caller. A dialog and an immediate finish only pause it.
     for page, state in enumerate(("started", "started", "paused", "paused"), start=1):
-        expected.extend([f"result {page} {state} data=true", f"resume {page}", f"destroy {page}"])
-    expected.append("done")
+        expected.extend([f"result {page} {state} data=true", f"resume {page}", f"destroy {page}", f"focus {page} true"])
+    expected.extend(["nested 106 true", "destroy 6", "result 5 started data=true",
+                     "resume 5", "destroy 5", "focus 5 true", "done"])
     if actual != expected:
         raise SystemExit("\n".join(difflib.unified_diff(expected, actual, "expected", "actual", lineterm="")))
-    print("Activity results: finish-time data and callback order passed in four cases.")
+    print("Activity results: finish-time data and callback order passed in five cases including focus and nested finish.")
 
 
 if __name__ == "__main__":
