@@ -23,8 +23,8 @@ Pair this guide with your CI platform recipe:
       void createTimer(int, int, double, boolean);
   }
   ```
-- **`react-native-webview`:** works on Apple Silicon Macs (WebKit) and stays blank on Linux. Run flows that
-  interact with WebView content on a Mac runner or an emulator.
+- **`react-native-webview`:** works on Apple Silicon Macs (WKWebView) and in the Linux image (WebKitGTK); stays
+  blank only in `apksim beam` or images built with `--build-arg ENABLE_WEBVIEW=0`.
 - **Native modules & ABI matching:** React Native bundles native `.so` libraries (`libreactnative.so`,
   `libhermes.so`, `libfbjni.so`, Reanimated, Gesture Handler, Screens, etc.). Ensure the APK contains
   `x86_64` for x86_64 Linux runners or `arm64-v8a` for arm64 Linux and Apple Silicon Mac runners.

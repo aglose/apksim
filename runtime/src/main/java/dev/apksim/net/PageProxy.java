@@ -192,20 +192,91 @@ public final class PageProxy {
     return memory.ledTo(ask);
   }
 
-  private static final Map<Long, byte[]> POSTS = java.util.Collections.synchronizedMap(
+  private record PostEntry(String url, byte[] body) {}
+
+  private static final Map<Long, PostEntry> POSTS = java.util.Collections.synchronizedMap(
       new LinkedHashMap<>(32, 0.75f, true) {
-        @Override protected boolean removeEldestEntry(Map.Entry<Long, byte[]> eldest) {
+        @Override protected boolean removeEldestEntry(Map.Entry<Long, PostEntry> eldest) {
           return size() > 64;
         }
       });
 
-  /** Registers a WebView.postUrl body so PageReader can rewrite the Linux GET request into a real POST. */
-  public static void registerPost(long formId, byte[] body) {
-    POSTS.put(formId, body == null ? new byte[0] : body);
+  /** Active SOCKS5 connections (Linux WebKitGTK), retired when a POST body is armed so piped sockets switch to PageReader. */
+  private static final Set<Conn> SOCKS_OPEN = ConcurrentHashMap.newKeySet();
+
+  /** Arms a WebView.postUrl or form-resubmission body for one request to `url` on Linux, retiring open SOCKS5 pipes. */
+  public static void registerPost(long formId, String url, byte[] body) {
+    if (url == null) return;
+    POSTS.put(formId, new PostEntry(normalizePostUrl(url), body == null ? new byte[0] : body.clone()));
+    for (Conn c : SOCKS_OPEN) c.retire();
   }
 
-  static byte[] postBody(long formId) {
-    return POSTS.get(formId);
+  /** Drops any pending armed POST bodies, e.g. on Mac.reset() between tests. */
+  public static void clearPosts() {
+    POSTS.clear();
+  }
+
+  static boolean hasPosts() {
+    return !POSTS.isEmpty();
+  }
+
+  /** Consumes an armed POST body once if `header` proves knowledge of `expectedPassword` and `requestUrl` matches. */
+  static byte[] takePost(String header, String expectedPassword, String requestUrl) {
+    if (header == null || expectedPassword == null || requestUrl == null) return null;
+    int colon = header.indexOf(':');
+    if (colon <= 0) return null;
+    String pass = header.substring(0, colon);
+    if (!MessageDigest.isEqual(pass.getBytes(StandardCharsets.ISO_8859_1), expectedPassword.getBytes(StandardCharsets.ISO_8859_1))) {
+      return null;
+    }
+    long formId;
+    try {
+      formId = Long.parseLong(header.substring(colon + 1));
+    } catch (NumberFormatException e) {
+      return null;
+    }
+    PostEntry entry = POSTS.get(formId);
+    if (entry == null || !entry.url().equals(normalizePostUrl(requestUrl))) return null;
+    return POSTS.remove(formId, entry) ? entry.body() : null;
+  }
+
+  private static String normalizePostUrl(String url) {
+    int hash = url.indexOf('#');
+    String s = hash < 0 ? url : url.substring(0, hash);
+    int sep = s.indexOf("://");
+    if (sep < 0) return s;
+    String scheme = s.substring(0, sep).toLowerCase(Locale.ROOT);
+    int rest = sep + 3;
+    int slash = s.indexOf('/', rest);
+    int q = s.indexOf('?', rest);
+    int authEnd = slash >= 0 && (q < 0 || slash < q) ? slash : (q >= 0 ? q : s.length());
+    String auth = s.substring(rest, authEnd);
+    String tail = authEnd < s.length() ? s.substring(authEnd) : "/";
+    if (tail.startsWith("?")) tail = "/" + tail;
+    int at = auth.lastIndexOf('@');
+    String hostPort = at >= 0 ? auth.substring(at + 1) : auth;
+    String host = hostPort;
+    String port = "";
+    if (hostPort.startsWith("[")) {
+      int close = hostPort.indexOf(']');
+      if (close > 0) {
+        host = hostPort.substring(0, close + 1).toLowerCase(Locale.ROOT);
+        if (close + 1 < hostPort.length() && hostPort.charAt(close + 1) == ':') port = hostPort.substring(close + 2);
+      }
+    } else {
+      int c = hostPort.lastIndexOf(':');
+      if (c > 0 && hostPort.substring(c + 1).matches("[0-9]+")) {
+        host = hostPort.substring(0, c);
+        port = hostPort.substring(c + 1);
+      }
+      host = host.toLowerCase(Locale.ROOT);
+      try {
+        host = java.net.IDN.toASCII(host).toLowerCase(Locale.ROOT);
+      } catch (IllegalArgumentException ignored) {
+      }
+    }
+    if ((scheme.equals("http") && port.equals("80")) || (scheme.equals("https") && port.equals("443"))) port = "";
+    return scheme + "://" + host + (port.isEmpty() ? "" : ":" + port) + tail;
   }
 
   /** Whether requests to `host` are asked about: not where WebKit goes by itself, or where a page's TLS is not ours. */
@@ -213,15 +284,14 @@ public final class PageProxy {
     String h = name(host);
     InetAddress a = literal(h);
     try {
-      boolean bypass = dev.apksim.HostOs.MAC && h.equals("localhost");
-      return asker != null && !bypass && !(a instanceof java.net.Inet6Address) && !(a != null && thisMac(a)) && !relays(h, Net.route(h)) && !(tls && a == null && !nameable(h));
+      return asker != null && !h.equals("localhost") && !(a instanceof java.net.Inet6Address) && !(a != null && thisMac(a)) && !relays(false, h, Net.route(h)) && !(tls && a == null && !nameable(h));
     } catch (IOException e) {
       return true;
     }
   }
 
-  private boolean relays(String host, Net.Route route) {
-    return mayRelay(route) && (refusing.containsKey(host) || untouched.test(host));
+  private boolean relays(boolean socks, String host, Net.Route route) {
+    return mayRelay(socks, route) && (refusing.containsKey(host) || untouched.test(host));
   }
 
   /** The key of every certificate this proxy answers with. No other server has it. */
@@ -400,6 +470,7 @@ public final class PageProxy {
     } catch (RuntimeException e) {
       Net.log("page proxy: " + e);
     } finally {
+      if (c.socks) SOCKS_OPEN.remove(c);
       open.remove(c);
       c.close();
     }
@@ -491,6 +562,7 @@ public final class PageProxy {
     if (pb2.length != 2) return null;
     int port = ((pb2[0] & 0xff) << 8) | (pb2[1] & 0xff);
     c.socks = true;
+    SOCKS_OPEN.add(c);
     return host + ":" + port;
   }
 
@@ -542,13 +614,14 @@ public final class PageProxy {
     Net.Route route = Net.route(host);
     InetAddress literal = literal(host);
     Way way = new Way(host, port, false, route, literal);
-    boolean nameable = literal != null || nameable(host), only = relays(host, route), relays = only || !nameable && mayRelay(route);
-    boolean intercept = asker != null && !(literal != null && thisMac(literal));
-    if (!dev.apksim.HostOs.MAC && noNetwork && !intercept) {
+    boolean nameable = literal != null || nameable(host), only = relays(c.socks, host, route), relays = only || !nameable && mayRelay(c.socks, route);
+    boolean intercept = asker != null && (c.socks || !(literal != null && thisMac(literal)));
+    if (c.socks && noNetwork && !intercept) {
       boolean answered = Net.hostMap.containsKey(host) || Net.mode == Net.Mode.REPLAY && Net.fetched == null;
       boolean loopback = host.equals("localhost") || literal != null && literal.isLoopbackAddress();
       if (!answered && loopback) {
-        // Under --no-network on Linux, plain HTTP to loopback is allowed while TLS to loopback is blocked before connecting.
+        // Under --no-network on Linux (SOCKS5), plain HTTP to loopback goes through PageReader (so X-Apksim-*
+        // headers are stripped and postUrl works), while TLS to loopback is blocked before connecting.
         established(c);
         c.due = 0;
         byte[] peek = new byte[1 << 14];
@@ -560,20 +633,11 @@ public final class PageProxy {
           c.reset();
           return;
         }
-        Socket raw;
-        try {
-          raw = connected(c, way);
-        } catch (IOException e) {
-          c.reset();
-          return;
-        }
-        c.piped = !relays;
-        succeeded(c, host, port);
-        piped(c, c.client, raw, peek, way);
+        new PageReader(this, c, c.client, peek, way).run();
         return;
       }
     }
-    if ((intercept || !dev.apksim.HostOs.MAC) && !only) {
+    if ((intercept || (c.socks && hasPosts())) && !only) {
       read(c, way, nameable);
       return;
     }
@@ -619,17 +683,17 @@ public final class PageProxy {
     // A recording that is still being filled (--network-unmatched fetch:) asks real servers, after a lookup.
     boolean answered = Net.hostMap.containsKey(host) || Net.mode == Net.Mode.REPLAY && (!noNetwork || Net.fetched == null);
     String no;
-    if (dev.apksim.HostOs.MAC) {
-      no = !c.here && way.literal != null && thisMac(way.literal) ? host + " is this Mac, which a page reaches without a proxy"
-          : noServer ? "the app has no INTERNET permission"
-          : noNetwork && !local && !answered ? "no network (--no-network): " + host + " is neither a --network-host nor in a recording" : null;
-    } else {
+    if (c.socks) {
       boolean plainLoopback = !way.tls && (host.equals("localhost") || way.literal != null && way.literal.isLoopbackAddress());
       boolean subLocal = host.endsWith(".localhost");
       no = noServer ? "the app has no INTERNET permission"
           : noNetwork && !answered && !plainLoopback && !subLocal
               ? "no network (--no-network): " + host + " is neither a --network-host nor in a recording"
           : null;
+    } else {
+      no = !c.here && way.literal != null && thisMac(way.literal) ? host + " is this Mac, which a page reaches without a proxy"
+          : noServer ? "the app has no INTERNET permission"
+          : noNetwork && !local && !answered ? "no network (--no-network): " + host + " is neither a --network-host nor in a recording" : null;
     }
     if (no != null) {
       failed(host, port, way.route, Reason.BLOCKED, no);
@@ -670,7 +734,7 @@ public final class PageProxy {
       new PageReader(this, c, c.client, first, way).run();
       return;
     }
-    if (!nameable && mayRelay(way.route)) {
+    if (!nameable && mayRelay(c.socks, way.route)) {
       Socket raw;
       try {
         raw = connected(c, way);
@@ -791,9 +855,9 @@ public final class PageProxy {
     throw why;
   }
 
-  /** Whether a connection may be carried without anything here reading it. */
-  private boolean mayRelay(Net.Route route) {
-    return !noNetwork && !noServer && route != Net.Route.MITM;
+  /** Whether a connection may be carried without anything here reading it. Never on Linux SOCKS5, where WebKit ignores TLS errors and relies on this proxy to verify certificates. */
+  private boolean mayRelay(boolean socks, Net.Route route) {
+    return !socks && !noNetwork && !noServer && route != Net.Route.MITM;
   }
 
   /** The page's TLS ends here, once the server has shown who it is and which protocol it takes of those the page offers. */
@@ -955,7 +1019,7 @@ public final class PageProxy {
    */
   private void leafRefused(Conn c, String host, int port, Net.Route route, String why) {
     long now = System.nanoTime();
-    boolean alert = why.contains("Received fatal alert"), relay = mayRelay(route);
+    boolean alert = why.contains("Received fatal alert"), relay = mayRelay(c.socks, route);
     Long before = alert ? null : hungUp.put(host, now);
     boolean refused = alert || before != null && c.began - before >= 0 && now - before < AT_ONCE;
     if (refused && (relay ? refusing.putIfAbsent(host, alert) == null : said.add("refused by " + host))) {

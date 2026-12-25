@@ -362,3 +362,10 @@ The rest of the command is on [the adb device page](https://apksim.dev/latest/ad
 
 `apksim use`, `gles`, `finder`, `avd`, `emulator`, `os`, `beam install` and `beam uninstall` refuse in the image, with exit code 2.
 A beamed instance does not start there either, because its sandbox is macOS's.
+
+## WebView sandboxing in the container
+
+When an app uses `WebView` in the Linux image, WebKitGTK runs with `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1` because
+WebKit's inner bubblewrap sandbox requires user-namespace privileges that unprivileged containers do not grant. Web
+content therefore runs unsandboxed inside the container; treat the container itself as the isolation boundary (and pass
+`docker run --network none` when you want network isolation).

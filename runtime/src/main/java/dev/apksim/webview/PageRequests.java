@@ -232,6 +232,8 @@ final class PageRequests {
     Uri uri = Uri.parse(url);
     if (scheme.equals("file")) return !PageFiles.ofTheApk(uri.getPath());
     PageProxy proxy = Mac.proxy;
-    return List.of("http", "https").contains(scheme) && proxy != null && uri.getHost() != null && proxy.asks(uri.getHost(), scheme.equals("https"));
+    String host = uri.getHost();
+    return List.of("http", "https").contains(scheme) && proxy != null && host != null
+        && (proxy.asks(host, scheme.equals("https")) || (!dev.apksim.HostOs.MAC && host.equalsIgnoreCase("localhost")));
   }
 }

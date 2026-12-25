@@ -33,7 +33,7 @@ Pair this guide with your CI platform recipe:
 3. Build a split-per-ABI **release** APK matching the CI runner CPU (`android-x64` for x86_64 Linux,
    `android-arm64` for arm64 Linux and Apple Silicon Mac).
 4. Run `apksim compat` on the built APK to confirm ABI match and check for unsupported plugins (for example
-   Play Services or `webview_flutter` on Linux).
+   Play Services).
 5. On Apple Silicon Macs without the Android emulator SDK, install ANGLE (`apksim gles install --accept-licence`).
 6. Wire the right test layer:
    - Always start with a fast first-frame smoke test (`--headless --exit-after-first-frame --shot ... --timeout 120 --anr-timeout 10`).
@@ -229,8 +229,8 @@ docker run --rm --init -v "$PWD/apks:/work" -e APKSIM_TIMINGS=/work/timings \
 
 ## 5. Flutter caveats to check before migrating
 
-- **`webview_flutter` / `flutter_inappwebview`:** WebView renders on Apple Silicon Macs (WebKit) but stays
-  blank on Linux. Run WebView-heavy Flutter flows on `macos-15` / Apple Silicon runners.
+- **`webview_flutter` / `flutter_inappwebview`:** WebView renders on Apple Silicon Macs (WKWebView) and in the
+  Linux image (WebKitGTK); it stays blank only in `apksim beam` or images built with `--build-arg ENABLE_WEBVIEW=0`.
 - **Google Play Services / Firebase plugins:** Play Services is not installed. Guard or mock Firebase/GMS
   initialization in CI builds, or point your Flutter app's API base URL at a local fixture server via `--dart-define`.
 - **Deep links & initial routes:** `open scheme://host/path` in `snapshot.py` or `drive.py` delivers an

@@ -63,6 +63,19 @@ public final class Mac {
   private static final AtomicLong ids = new AtomicLong(1);
   /** Pages on their way to the screen, for `settle` ({@link Host#drawingElsewhere}). */
   private static final Map<Long, String> busy = new ConcurrentHashMap<>();
+  /** Linux form/postUrl bodies kept per view until armed for an actual resubmission or postUrl load. */
+  private record SavedPost(long viewId, String url, byte[] body) {}
+  private static final Map<Long, SavedPost> savedPosts = new ConcurrentHashMap<>();
+
+  static void savePost(long viewId, long formId, String url, byte[] body) {
+    if (url == null) return;
+    savedPosts.put(formId, new SavedPost(viewId, url, body == null ? new byte[0] : body.clone()));
+  }
+
+  static void armPost(long viewId, long formId) {
+    SavedPost sp = savedPosts.get(formId);
+    if (sp != null && sp.viewId() == viewId) PageProxy.registerPost(formId, sp.url(), sp.body());
+  }
 
   /** Loads the library and starts its threads, once. False where no page can be shown. */
   static synchronized boolean start() {
@@ -71,8 +84,13 @@ public final class Mac {
     try {
       System.load(HostOs.runtimeLib("libwebview").toString());
       String scratch = System.getenv("APKSIM_SCRATCH");
-      if (scratch == null || scratch.isEmpty()) scratch = System.getProperty("java.io.tmpdir");
-      Path rules = Files.createDirectories(Path.of(scratch, "webview-rules"));
+      Path rules;
+      if (scratch == null || scratch.isEmpty()) {
+        rules = Files.createTempDirectory(Path.of(System.getProperty("java.io.tmpdir")), "apksim-webview-rules-");
+        rules.toFile().deleteOnExit();
+      } else {
+        rules = Files.createDirectories(Path.of(scratch, "webview-rules-" + ProcessHandle.current().pid()));
+      }
       if (!nativeInit(BRIDGE, rules.toString(), PageScripts.KEY, PageScripts.PAGE, PageScripts.WATCH, TEST_PAGES)) {
         System.err.println(HostOs.MAC
             ? "[apksim] webview: no page can be shown without a login session on this Mac"
@@ -261,6 +279,7 @@ public final class Mac {
     busy(id, null);
     telling(id, false);
     evaluations.values().removeIf(e -> e.id() == id);  // unanswered, as on a device
+    savedPosts.values().removeIf(sp -> sp.viewId() == id);
     nativeDestroy(id);
   }
 
@@ -346,6 +365,8 @@ public final class Mac {
       if (v != null) v.end();
     }
     evaluations.clear();
+    savedPosts.clear();
+    PageProxy.clearPosts();
     synchronized (Mac.class) {
       asking = false;
       if (proxy != null) proxy.ask(null);
@@ -411,7 +432,7 @@ public final class Mac {
           });
           case EV_POLICY -> {
             if (!dev.apksim.HostOs.MAC && s.length > 3) {
-              dev.apksim.net.PageProxy.registerPost(n[2], s[3].isEmpty() ? new byte[0] : java.util.Base64.getDecoder().decode(s[3]));
+              savePost(id, n[2], s[0], s[3].isEmpty() ? new byte[0] : java.util.Base64.getDecoder().decode(s[3]));
             }
             if (v != null) onMain(() -> v.event(type, n, s));
           }

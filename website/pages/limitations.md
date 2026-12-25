@@ -219,4 +219,4 @@ AGSL shaders and layer effects run on Metal compute (with scaled bitmaps cached 
 
 An APK executes native and translated bytecode inside the apksim process. On macOS, `sandbox-exec` confines writes inside your home directory to apksim's state folder, denies them to apksim's own install, Homebrew's prefix, `/usr/local` and `/Applications`, and blocks reads of `~/.ssh`, `~/Documents`, `~/Desktop`, keychains, and browser profiles.
 
-Treat the sandbox as a guardrail for your own builds — not a security boundary for untrusted or hostile APKs. In Linux Docker containers there is no `sandbox-exec`, so pass `docker run --network none` when you want network isolation.
+Treat the sandbox as a guardrail for your own builds — not a security boundary for untrusted or hostile APKs. In Linux Docker containers there is no `sandbox-exec`, and WebKitGTK runs web content with its inner bubblewrap sandbox disabled (`WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1`), so rely on container isolation and pass `docker run --network none` when you want network isolation.

@@ -599,7 +599,7 @@ final class SimWebView {
     long form = 0;
     if (page("postUrl") != null) {
       form = ++posts;
-      if (!dev.apksim.HostOs.MAC) dev.apksim.net.PageProxy.registerPost(form, copy);
+      if (!dev.apksim.HostOs.MAC) Mac.savePost(page.id(), form, to.trim(), copy);
       Mac.nativePost(page.id(), form, url, copy);
     }
     load("postUrl", url, null, null, to.trim(), null, true, form);  // from here on it is a page's form
@@ -693,6 +693,7 @@ final class SimWebView {
     comingAs = 0;
     served = base == null && (web(scheme(shownUrl)) || testPage(scheme(shownUrl)));
     busy();
+    if (!dev.apksim.HostOs.MAC && form != 0) Mac.armPost(loader().id(), form);
     Mac.nativeLoad(loader().id(), loads, data, mime, base, settings.getUserAgentString(), script(), settings.getJavaScriptEnabled(), dark(), form, item, gone != null, sent,
         settings.getDefaultTextEncodingName());
   }

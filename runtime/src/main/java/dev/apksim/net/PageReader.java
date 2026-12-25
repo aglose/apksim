@@ -213,19 +213,13 @@ final class PageReader {
     head.lines.removeIf(l -> Head.is(l, TAG));
     String postTag = head.get(POST_TAG);
     head.lines.removeIf(l -> Head.is(l, POST_TAG));
-    byte[] postBody = null;
-    if (postTag != null) {
-      try {
-        postBody = PageProxy.postBody(Long.parseLong(postTag));
-      } catch (NumberFormatException ignored) {
-      }
-      if (postBody != null) {
-        p[0] = "POST";
-        head.lines.removeIf(l -> Head.is(l, "Content-Type") || Head.is(l, "Content-Length") || Head.is(l, "Cache-Control"));
-        head.lines.add("Content-Type: application/x-www-form-urlencoded");
-        head.lines.add("Content-Length: " + postBody.length);
-        head = new Head("POST " + p[1] + " " + p[2], head.lines);
-      }
+    byte[] postBody = c.socks && postTag != null ? PageProxy.takePost(postTag, proxy.password(), origin + p[1]) : null;
+    if (postBody != null) {
+      p[0] = "POST";
+      head.lines.removeIf(l -> Head.is(l, "Content-Type") || Head.is(l, "Content-Length") || Head.is(l, "Cache-Control"));
+      head.lines.add("Content-Type: application/x-www-form-urlencoded");
+      head.lines.add("Content-Length: " + postBody.length);
+      head = new Head("POST " + p[1] + " " + p[2], head.lines);
     }
     boolean socket = head.says("Upgrade", "websocket");  // which a device does not ask about
     long body = postBody != null ? 0 : head.length();
@@ -233,7 +227,8 @@ final class PageReader {
     PageProxy.Ask ask = null;
     if (!socket) {
       ask = new PageProxy.Ask(p[0], origin + p[1], view, headers(head));
-      PageProxy.Asker asker = proxy.asks(way.host(), way.tls()) ? proxy.asker() : null;
+      boolean askHere = proxy.asks(way.host(), way.tls()) || (c.socks && way.host().equals("localhost"));
+      PageProxy.Asker asker = askHere ? proxy.asker() : null;
       boolean again = proxy.memory.justLeft(ask);  // WebKit's own second try
       if (asker != null && !again && !proxy.memory.ledTo(ask)) {
         PageProxy.Answer a = asker.ask(ask);
@@ -277,7 +272,7 @@ final class PageReader {
       if (name == null || e.getValue() == null || !name.matches("[!#$%&'*+.^_`|~0-9A-Za-z-]+") || NOT_THE_APPS.contains(name.toLowerCase(Locale.ROOT))) continue;
       h.append(name).append(": ").append(oneLine(e.getValue())).append("\r\n");
     }
-    boolean closeAfter = !dev.apksim.HostOs.MAC && way.host().equals("localhost");
+    boolean closeAfter = c.socks && way.host().equals("localhost");
     if (closeAfter) h.append("Connection: close\r\n");
     if (!none) h.append("Transfer-Encoding: chunked\r\n");
     say(a.status() + " " + oneLine(a.reason()), h.toString());

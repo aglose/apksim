@@ -123,7 +123,6 @@ static gboolean is_underscore_https(const char *uri) {
 
 static gboolean on_send_request(WebKitWebPage *page, WebKitURIRequest *request,
                                 WebKitURIResponse *redirected_response, gpointer user_data) {
-  (void)redirected_response;
   (void)user_data;
   const char *uri = webkit_uri_request_get_uri(request);
   if (!uri) return FALSE;
@@ -137,11 +136,18 @@ static gboolean on_send_request(WebKitWebPage *page, WebKitURIRequest *request,
     return FALSE;
   }
 
+  SoupMessageHeaders *hdrs = webkit_uri_request_get_http_headers(request);
+  if (hdrs) {
+    const char *dest = soup_message_headers_get_one(hdrs, "Sec-Fetch-Dest");
+    if (redirected_response != NULL || (dest && g_ascii_strcasecmp(dest, "document") != 0)) {
+      soup_message_headers_remove(hdrs, "X-Apksim-Post");
+    }
+  }
+
   const char *mark = get_page_mark(page, st);
   if (mark && mark[0] && (g_ascii_strncasecmp(uri, "http://", 7) == 0 || g_ascii_strncasecmp(uri, "https://", 8) == 0)) {
     const char *host = strstr(uri, "://");
     if (host && host[3] != '[' && !is_underscore_https(uri)) {
-      SoupMessageHeaders *hdrs = webkit_uri_request_get_http_headers(request);
       if (hdrs) {
         const char *dest = soup_message_headers_get_one(hdrs, "Sec-Fetch-Dest");
         gboolean is_main = dest && g_ascii_strcasecmp(dest, "document") == 0;
@@ -159,7 +165,7 @@ static gboolean on_send_request(WebKitWebPage *page, WebKitURIRequest *request,
 }
 
 static const char *SUBFRAME_CHECK_JS =
-    "(function(u) {"
+    "(function(u, isForm) {"
     "  function strip(s) { var i = s.indexOf('#'); return i < 0 ? s : s.slice(0, i); }"
     "  var uBase = strip(u), hasHash = u.indexOf('#') >= 0;"
     "  if (!window.__apksimSeenBlank) window.__apksimSeenBlank = new WeakSet();"
@@ -185,19 +191,35 @@ static const char *SUBFRAME_CHECK_JS =
     "  }"
     "  var r = check(document);"
     "  if (r !== 'main') return r;"
-    "  var forms = document.querySelectorAll('form');"
-    "  for (var k = 0; k < forms.length; k++) {"
-    "    if ((forms[k].method || '').toLowerCase() === 'post' && (forms[k].action === u || forms[k].getAttribute('action') === u)) {"
-    "      var pairs = [], els = forms[k].elements || [];"
-    "      for (var ei = 0; ei < els.length; ei++) {"
-    "        var el = els[ei];"
-    "        if (!el.name || el.disabled) continue;"
-    "        var t = (el.type || '').toLowerCase();"
-    "        if ((t === 'checkbox' || t === 'radio') && !el.checked) continue;"
-    "        if (t === 'submit' || t === 'button' || t === 'reset' || t === 'file') continue;"
-    "        pairs.push(encodeURIComponent(el.name).replace(/%20/g, '+') + '=' + encodeURIComponent(el.value || '').replace(/%20/g, '+'));"
+    "  if (isForm) {"
+    "    var getAttr = Element.prototype.getAttribute;"
+    "    var forms = document.querySelectorAll('form');"
+    "    for (var k = 0; k < forms.length; k++) {"
+    "      var fm = forms[k];"
+    "      var m = (getAttr.call(fm, 'method') || '').toLowerCase();"
+    "      if (m !== 'post') continue;"
+    "      var rawAct = getAttr.call(fm, 'action');"
+    "      var resolved = '';"
+    "      try { resolved = new URL(rawAct || '', document.baseURI).href; } catch (e) { resolved = rawAct || ''; }"
+    "      if (resolved === u || (rawAct !== null && rawAct === u)) {"
+    "        var tgt = (getAttr.call(fm, 'target') || '').trim();"
+    "        if (tgt && !/^_(self|top|parent|blank)$/i.test(tgt)) {"
+    "          var frames = document.querySelectorAll('iframe[name], frame[name]');"
+    "          for (var fi = 0; fi < frames.length; fi++) {"
+    "            if (getAttr.call(frames[fi], 'name') === tgt) return 'sub';"
+    "          }"
+    "        }"
+    "        var pairs = [], els = fm.elements || [];"
+    "        for (var ei = 0; ei < els.length; ei++) {"
+    "          var el = els[ei];"
+    "          if (!el.name || el.disabled) continue;"
+    "          var t = (el.type || '').toLowerCase();"
+    "          if ((t === 'checkbox' || t === 'radio') && !el.checked) continue;"
+    "          if (t === 'submit' || t === 'button' || t === 'reset' || t === 'file') continue;"
+    "          pairs.push(encodeURIComponent(el.name).replace(/%20/g, '+') + '=' + encodeURIComponent(el.value || '').replace(/%20/g, '+'));"
+    "        }"
+    "        return 'post\\n' + pairs.join('&');"
     "      }"
-    "      return 'post\\n' + pairs.join('&');"
     "    }"
     "  }"
     "  if (/^(file|content):/i.test(u) && /^(file|content):/i.test(location.href)) {"
@@ -233,7 +255,14 @@ static gboolean on_user_message(WebKitWebPage *page, WebKitUserMessage *message,
   if (g_strcmp0(name, "is-subframe") == 0) {
     GVariant *params = webkit_user_message_get_parameters(message);
     const char *url = "";
-    if (params) g_variant_get(params, "(&s)", &url);
+    gboolean is_form = FALSE;
+    if (params) {
+      if (g_variant_is_of_type(params, G_VARIANT_TYPE("(sb)"))) {
+        g_variant_get(params, "(&sb)", &url, &is_form);
+      } else {
+        g_variant_get(params, "(&s)", &url);
+      }
+    }
     char *ans = NULL;
     WebKitFrame *frame = webkit_web_page_get_main_frame(page);
     if (frame && g_watch_world) {
@@ -241,11 +270,13 @@ static gboolean on_user_message(WebKitWebPage *page, WebKitUserMessage *message,
       if (ctx) {
         JSCValue *fn = jsc_context_evaluate(ctx, SUBFRAME_CHECK_JS, -1);
         if (fn && jsc_value_is_function(fn)) {
-          JSCValue *arg = jsc_value_new_string(ctx, url);
-          JSCValue *res = jsc_value_function_call(fn, JSC_TYPE_VALUE, arg, G_TYPE_NONE);
+          JSCValue *arg0 = jsc_value_new_string(ctx, url);
+          JSCValue *arg1 = jsc_value_new_boolean(ctx, is_form);
+          JSCValue *res = jsc_value_function_call(fn, JSC_TYPE_VALUE, arg0, JSC_TYPE_VALUE, arg1, G_TYPE_NONE);
           if (res && jsc_value_is_string(res)) ans = jsc_value_to_string(res);
           if (res) g_object_unref(res);
-          g_object_unref(arg);
+          g_object_unref(arg0);
+          g_object_unref(arg1);
         }
         if (fn) g_object_unref(fn);
         if (jsc_context_get_exception(ctx)) jsc_context_clear_exception(ctx);

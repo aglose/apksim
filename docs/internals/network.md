@@ -206,48 +206,56 @@ for WebKit pages (webview.md).
 ## The page proxy
 `net/PageProxy` is the way a WebView's pages reach the network (issue 916), started by the first one that needs it: webview.md "The network" has
 what WebKit is told, and what of it goes round the proxy. WebKit loads pages in processes of its own, outside this JVM and its
-sandbox, and can be told to use a proxy: it then sends `CONNECT host:port` for every connection, plain http and WebSockets
-too, and looks no name up itself.
+sandbox, and can be told to use a proxy: on macOS it sends `CONNECT host:port` for every connection (plain http and WebSockets
+too), and on Linux (`native/linux/webview_linux.c`, WebKitGTK 4.1) it connects via RFC 1928/1929 authenticated SOCKS5 (`Conn.socks`),
+looking no name up itself in either case.
 
 - **Upstream is the app's own way out:** `Net.connect`, `Net.createSocket`, `Net.inputStream`/`outputStream`, as the
   translator makes an app call them. So `Net.route` decides per connection, and the tap, record, replay, rules, conditions,
   offline and mapped hosts needed no code here. `DeviceProxy` was not used: it turns the inspector on for every host, and
   carries a server nobody could verify to the client.
-- **A byte pipe.** The first byte after the 200 tells TLS from plain http. A page's TLS ends here: the server is reached
+- **A byte pipe.** The first byte after the 200 (or SOCKS5 reply) tells TLS from plain http. A page's TLS ends here: the server is reached
   first, offered the page's ALPN list and verified (the JDK's roots and `--network-trust`, `NetEngine.upstreamTls`), then the
-  page is answered with a leaf and the protocol the server chose. h2 stays h2 while recording. If the server cannot be
+  page is answered with a leaf and the protocol the server chose. h2 stays h2 while recording, on both macOS and Linux. If the server cannot be
   verified the page gets no certificate at all. Where a recording or a rule answers in place of a server that is not there,
   the page gets a leaf, as the app does.
 - **The CA** (`DeviceCa.inMemory`) lives in memory for the run. Every leaf has the same key, `leafKey()`: the caller trusts a
   certificate for that key alone, so no trust setting of the Mac is touched. Leaves name no address to fetch anything from.
-- **Relayed untouched:** hosts for which the `untouched` function given to `start` says yes (WebKit accepts no certificate
+- **Relayed untouched:** on macOS (`!Conn.socks`), hosts for which the `untouched` function given to `start` says yes (WebKit accepts no certificate
   but the real one for HSTS-preloaded hosts, and only native code can ask it which those are), and a host whose page refused
   the leaf, from then on. A refusal is a TLS alert, or a page that hangs up in the handshake, comes back within 5 s and
   hangs up again (one page closed with all its connections is not, nor are two loads the app dropped, as each calls
-  `forgetFailures()`). The second kind is a guess, which `closeConnections()` ends. A host with a name the JDK's TLS does not
+  `forgetFailures()`). The second kind is a guess, which `closeConnections()` ends. On macOS a host with a name the JDK's TLS does not
   take, such as `my_app.example.com`, is relayed too: the JDK refuses a page's hello that names it and sends no such name to a
-  server. The log says once that such a host is not recorded. Never with `noNetwork` or on a `MITM` route, where something
-  here must answer: the page's load then fails.
-- **Read, once somebody asks** (`ask(Asker)`, for `shouldInterceptRequest`): from then on `net/PageReader` has each new connection, in place of the pipe.
+  server. The log says once that such a host is not recorded. Never with `noNetwork`, on a `MITM` route, or on a Linux SOCKS5
+  connection (`Conn.socks`), where WebKitGTK sets `WEBKIT_TLS_ERRORS_POLICY_IGNORE` and relies on `PageProxy` to verify every
+  upstream certificate: the page's load then fails with `Reason.TLS`.
+- **Read, once somebody asks** (`ask(Asker)`, for `shouldInterceptRequest`) or when Linux has an armed `WebView.postUrl` /
+  form-resubmission body (`hasPosts()`): from then on `net/PageReader` has each new connection, in place of the pipe (and open
+  SOCKS5 pipes are retired via `SOCKS_OPEN` so keep-alive connections hand off to `PageReader`).
   It offers the page HTTP/1.1 only, reads one request after the other, and asks the `Asker` about each before the server hears of it. An answer
   goes to the page in chunks, without the headers that are the connection's business (`Content-Length`, `Transfer-Encoding`, `Content-Encoding`) and without `Set-Cookie`; null sends the request on, so the server is
   connected to only then. A kept server connection that turns out to be closed is tried anew for a request without a body that is not a POST. An answer of the server's that is
   cut short, in its headers too, is a reset for the page here too. 256 KB of headers at most.
   - The header `X-Apksim-View` says which view asks, is handed to the `Asker` and taken out before anything goes on.
+  - On Linux SOCKS5 connections, `X-Apksim-Post` carries `<proxy_password>:<form_id>` for `postUrl` and form resubmissions
+    (since WebKitGTK's `webkit_web_view_load_request` sends GET): `PageReader` always strips the header, validates the
+    128-bit proxy password and normalized URL, consumes the armed body once (`takePost`), and rewrites the request to `POST`;
+    `webview_ext_linux.c` also strips `X-Apksim-Post` on redirects and non-document requests, and `Mac.reset()` clears armed posts.
   - Where a redirect of the server's leads is not asked about, as on a device, once per redirect; nor is the second try WebKit makes by itself of a request that failed, unless the page itself had given it up (`Memory`).
     `anew(url)` says that the app itself wants that address again.
   - A connection from before is read from the next request on it (`Conn.over`), with a server connection of its own. Each direction sets `pageLast` before writing, as a reply can arrive before the write returns.
     On an HTTP/2 one the page is told to begin nothing more (`Frames`: a GOAWAY for the
     highest number there is, between two frames of the server's), so it opens another, and what is on its way there ends in peace.
-  - Not read, so not asked about: relayed hosts, https to a name the JDK's TLS does not take, and what a WebSocket says (`asks(host, tls)` tells).
+  - Not read, so not asked about: relayed hosts, https to a name the JDK's TLS does not take, and what a WebSocket says (`asks(host, tls)` tells; on Linux SOCKS5, `localhost` is also asked in `PageReader` because SOCKS5 proxies it directly instead of `PageHandled`, and `PageReader.answer` sends `Connection: close` for Linux `localhost` answers).
   - `noServer` (an app without the INTERNET permission) lets the app answer and connects to nothing.
 - **Fetched here** (`PageFetch`): what WebKit hands over instead of connecting (webview.md "An app's own pages at localhost"). One request and one connection each, HTTP/1.1, gzip undone, by the same
   routes, recordings, rules and conditions, with its failures in the same place; `close` from any thread ends both. It may go to loopback (`localhost` at 127.0.0.1, then ::1) and to this Mac's own addresses, which are never recorded or
   shaped. An https server there needs a certificate the JDK trusts (`--network-trust`). The Mac's keychain is not asked.
   A server may refuse an upload before it has all the bytes. After a failed write, a reply already on the way still counts.
   A redirect keeps the fragment for WebKit. Only the address without it matters to the proxy's memory.
-- **Where a page may go:** loopback addresses and this Mac's own are refused (WebKit goes to them without any proxy). A
-  name that a lookup finds there is not: the app may use it too.
+- **Where a page may go:** over HTTP CONNECT (`!Conn.socks`), loopback addresses and this Mac's own are refused (macOS WebKit goes to them without any proxy). A
+  name that a lookup finds there is not: the app may use it too. Over Linux SOCKS5 (`Conn.socks`), WebKit routes loopback and `localhost` through the proxy too; under `--no-network`, plain HTTP to loopback is routed through `PageReader` (so `X-Apksim-*` headers are stripped and `postUrl` works) while TLS to loopback is blocked before connecting.
   `*.localhost` is 127.0.0.1 without a lookup, always. With `noNetwork` only that, mapped hosts and a replayed recording are
   let through, and everything else is refused before any lookup. A recording still being filled (`--network-unmatched
   fetch:`) does not count, as the engine would look its hosts up.

@@ -68,8 +68,8 @@ See also: [CI quick start](../ci-quickstart.md) · [standalone `apksim-ci` skill
    - Flutter / native OpenGL ES: the Linux image ships Mesa out of the box; Apple Silicon Macs without the
      Android SDK emulator need `apksim gles install --accept-licence` once per runner (after reading ANGLE's
      and the Android SDK's licences).
-   - WebView: works on Apple Silicon Macs (WebKit); stays blank on Linux. Keep WebView-dependent tests on a
-     Mac runner or an emulator.
+   - WebView: works on Apple Silicon Macs (WKWebView) and in the Linux image (WebKitGTK); stays blank only in
+     `apksim beam` or a Linux image built with `--build-arg ENABLE_WEBVIEW=0`.
    - Golden screenshots (`snapshot.py`): record and compare goldens in the **same Linux Docker image and CPU
      architecture** used in CI.
 6. **Cache only timings (and Mac startup cache for `--isolate`).**

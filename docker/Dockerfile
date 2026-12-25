@@ -90,10 +90,11 @@ RUN mkdir -p /opt/apksim/work/runtime/icu && \
         -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" $(pkg-config --cflags webkit2gtk-4.1) \
         -o /opt/apksim/work/runtime/libwebview.so native/linux/webview_linux.c \
         $(pkg-config --libs webkit2gtk-4.1) -lX11 -lXtst -ldl -lm -lpthread && \
-      gcc -O2 -Wall -shared -fPIC $(pkg-config --cflags webkit2gtk-4.1) \
+      gcc -O2 -Wall -shared -fPIC -fvisibility=hidden $(pkg-config --cflags webkit2gtk-4.1) \
         -o /opt/apksim/work/runtime/webview-ext/libwebview_ext.so native/linux/webview_ext_linux.c \
         $(pkg-config --libs webkit2gtk-4.1) && \
       ! nm -D --defined-only /opt/apksim/work/runtime/libwebview.so | awk '{print $3}' | grep -vE '^(Java_dev_apksim_webview_Mac_|_init$|_fini$|_edata$|_end$|__bss_start$)' && \
+      ! nm -D --defined-only /opt/apksim/work/runtime/webview-ext/libwebview_ext.so | awk '{print $3}' | grep -vE '^(webkit_web_extension_initialize_with_user_data$|_init$|_fini$|_edata$|_end$|__bss_start$)' && \
       ! nm -u /opt/apksim/work/runtime/libwebview.so | grep -qw setlocale; \
     fi
 # The H.264 encoder, checked with native/linux/h264enc_bench.c (its code compiled in, frames decoded with the FFmpeg

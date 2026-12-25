@@ -563,6 +563,18 @@ class WebViewInputTest {
     assertFalse(onMain { web.canScrollVertically(1) })
   }
 
+  /** A tap inside a wrap_content WebView still produces a real click even though the layout viewport is 1 CSS px tall. */
+  @Test fun aViewWithThePagesHeightTakesTaps() = page(
+      "<button id=b style='position:absolute;left:20px;top:120px;width:160px;height:60px'>go</button><div style='height:400px'></div>",
+      setUp = {
+        (it.web.parent as ViewGroup).removeView(it.web)
+        it.setContentView(FrameLayout(it).apply { addView(it.web, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)) })
+      }) {
+    js("document.getElementById('b').addEventListener('click', e => say('clicked:' + e.isTrusted))")
+    tap(100f, 150f)
+    assertEquals("clicked:true", log())
+  }
+
   /** A page that shows a dialog of its own keeps what is behind it still; an app may move it all the same. */
   @Test fun aPageThatLocksItsScrolling() = page("<div style='width:2000px;height:3000px'></div>") {
     for (lock in listOf("body.style.overflow = 'hidden'", "document.documentElement.style.overflow = 'hidden'", "body.style.overflow = 'clip'")) {

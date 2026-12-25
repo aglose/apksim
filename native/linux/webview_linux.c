@@ -253,6 +253,7 @@ static WebKitUserContentFilter *active_net_filter = NULL;
 static gboolean web_open = FALSE;
 static gboolean no_network = FALSE;
 static gboolean names_alone = FALSE;
+static char *proxy_pass = NULL;
 static gboolean ready = FALSE;
 static gboolean opening = FALSE;
 static WorkItem *ready_head = NULL, *ready_tail = NULL;
@@ -511,6 +512,8 @@ struct SimView {
   char *loading_uri;
   void *pending_tap;
   guint pending_tap_timer;
+  guint pending_tap_click_id;
+  gboolean tap_resized;
 
   // Snapshot / picture polling
   gboolean snapshotting;
@@ -533,6 +536,7 @@ static void view_changed(SimView *v);
 static void view_schedule(SimView *v);
 static void view_measure(SimView *v);
 static void view_next_input(SimView *v);
+static void free_pending_tap(SimView *v);
 static void view_load_file_main(SimView *v, const char *url, int64_t token);
 
 // ---------------------------------------------------------------- error mapping (WebKitGTK/GLib/libsoup -> PageErrors domains)
@@ -983,8 +987,13 @@ static PageTask *lookup_task_locked(int64_t key) {
 
 static PageTask *take_task(int64_t key) {
   pthread_mutex_lock(&tasks_mu);
-  PageTask *t = g_hash_table_lookup(tasks, &key);
-  if (t) g_hash_table_steal(tasks, &key);
+  gpointer orig_key = NULL, val = NULL;
+  PageTask *t = NULL;
+  if (g_hash_table_lookup_extended(tasks, &key, &orig_key, &val)) {
+    g_hash_table_steal(tasks, &key);
+    free(orig_key);
+    t = (PageTask *)val;
+  }
   pthread_mutex_unlock(&tasks_mu);
   return t;
 }
@@ -1026,10 +1035,33 @@ static void on_local_scheme(WebKitURISchemeRequest *req, gpointer user_data) {
     return;
   }
   const char *range = "";
+  const char *referer = NULL;
   SoupMessageHeaders *hdrs = webkit_uri_scheme_request_get_http_headers(req);
   if (hdrs) {
     const char *r = soup_message_headers_get_one(hdrs, "Range");
     if (r) range = r;
+    referer = soup_message_headers_get_one(hdrs, "Referer");
+  }
+  // Mirror webview.m / Android WebView: non-local pages (http:, https:, data:, about:) and web iframes
+  // must not read content:// or file:// subresources.
+  gboolean is_main_content = FALSE;
+  if (strcmp(scheme, "content") == 0 && v->starting && v->address && starts_ci(v->address, "content://")) {
+    char *ua = without_fragment(url), *ub = without_fragment(v->address);
+    is_main_content = urls_same_ignoring_slash(ua, ub);
+    free(ua);
+    free(ub);
+  }
+  if (!is_main_content) {
+    const char *doc_url = (v->there_url && v->there_url[0]) ? v->there_url : v->address;
+    gboolean doc_local = doc_url && (starts_ci(doc_url, "file://") || starts_ci(doc_url, "apksim-file://") || starts_ci(doc_url, "content://"));
+    gboolean ref_web = referer && referer[0] && !(starts_ci(referer, "file://") || starts_ci(referer, "apksim-file://") || starts_ci(referer, "content://"));
+    if (!doc_local || ref_web) {
+      GError *err = g_error_new_literal(G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "Refused");
+      webkit_uri_scheme_request_finish_error(req, err);
+      g_error_free(err);
+      g_free(url);
+      return;
+    }
   }
   PageTask *t = calloc(1, sizeof(PageTask));
   t->view_id = v->ident;
@@ -1317,9 +1349,11 @@ static void on_uri_notify(GObject *obj, GParamSpec *pspec, gpointer data) {
   if (!v || v->destroyed || v->to_item_move) return;
   WebKitBackForwardList *bfl = webkit_web_view_get_back_forward_list(WEBKIT_WEB_VIEW(obj));
   WebKitBackForwardListItem *cur = webkit_back_forward_list_get_current_item(bfl);
-  // Only handle in-place URI updates (history.replaceState) on the current BFL item; item switches go via on_bfl_changed.
-  if (!cur || cur != v->last_bfl_item) return;
-  const char *raw = webkit_back_forward_list_item_get_uri(cur);
+  // Handle in-place URI updates (history.replaceState) and pushState on load_bytes pages (no BFL item);
+  // BFL item switches go via on_bfl_changed.
+  if (cur && cur != v->last_bfl_item) return;
+  if (!cur && v->load_active) return;
+  const char *raw = cur ? webkit_back_forward_list_item_get_uri(cur) : webkit_web_view_get_uri(WEBKIT_WEB_VIEW(obj));
   if (!raw || !raw[0]) return;
   char *uri = normalize_file_url(raw);
   handle_same_doc_move(v, cur, uri, FALSE);
@@ -1862,6 +1896,9 @@ static gboolean on_decide_policy(WebKitWebView *wv, WebKitPolicyDecision *decisi
     }
 
     // Ask the WebProcess whether this navigation targets an <iframe>/<frame> in the document.
+    gboolean is_form = (nav_type == WEBKIT_NAVIGATION_TYPE_FORM_SUBMITTED ||
+                        nav_type == WEBKIT_NAVIGATION_TYPE_FORM_RESUBMITTED ||
+                        g_ascii_strcasecmp(method, "POST") == 0);
     SubframePolicyCtx *ctx = calloc(1, sizeof(SubframePolicyCtx));
     ctx->view_id = v->ident;
     ctx->decision = g_object_ref(decision);
@@ -1872,7 +1909,7 @@ static gboolean on_decide_policy(WebKitWebView *wv, WebKitPolicyDecision *decisi
     ctx->is_gesture = is_gesture;
     ctx->is_history = is_history;
     ctx->is_new_win = is_new_win;
-    WebKitUserMessage *msg = webkit_user_message_new("is-subframe", g_variant_new("(s)", ctx->url));
+    WebKitUserMessage *msg = webkit_user_message_new("is-subframe", g_variant_new("(sb)", ctx->url, is_form));
     webkit_web_view_send_message_to_page(v->web, msg, NULL, on_subframe_check_done, ctx);
     g_free(url);
     return TRUE;
@@ -1889,6 +1926,10 @@ static GtkWidget *on_create_window(WebKitWebView *wv, WebKitNavigationAction *ac
   const char *raw_url = req ? webkit_uri_request_get_uri(req) : "";
   const char *method = req ? webkit_uri_request_get_http_method(req) : "GET";
   if (!method) method = "GET";
+  WebKitNavigationType nav_type = webkit_navigation_action_get_navigation_type(action);
+  gboolean is_form = (nav_type == WEBKIT_NAVIGATION_TYPE_FORM_SUBMITTED ||
+                      nav_type == WEBKIT_NAVIGATION_TYPE_FORM_RESUBMITTED ||
+                      g_ascii_strcasecmp(method, "POST") == 0);
   char *url = normalize_file_url(raw_url);
   if (url && url[0] && !starts_ci(url, "about:")) {
     gboolean is_gesture = webkit_navigation_action_is_user_gesture(action);
@@ -1903,7 +1944,7 @@ static GtkWidget *on_create_window(WebKitWebView *wv, WebKitNavigationAction *ac
     ctx->is_gesture = is_gesture;
     ctx->is_history = FALSE;
     ctx->is_new_win = TRUE;
-    WebKitUserMessage *msg = webkit_user_message_new("is-subframe", g_variant_new("(s)", ctx->url));
+    WebKitUserMessage *msg = webkit_user_message_new("is-subframe", g_variant_new("(sb)", ctx->url, is_form));
     webkit_web_view_send_message_to_page(v->web, msg, NULL, on_subframe_check_done, ctx);
   }
   g_free(url);
@@ -2357,6 +2398,8 @@ static void run_open(void *arg) {
   }
   no_network = a->reach != 0;
   names_alone = a->reach == 2;
+  free(proxy_pass);
+  proxy_pass = a->password ? strdup(a->password) : NULL;
 
   char *u_enc = g_uri_escape_string(a->user ? a->user : "", NULL, FALSE);
   char *p_enc = g_uri_escape_string(a->password ? a->password : "", NULL, FALSE);
@@ -2958,17 +3001,17 @@ static void do_destroy_ready(void *arg) {
   v->held_fn = NULL; v->held_arg = NULL; v->held_free = NULL;
   write_page_file(v, "mark", NULL);
   write_page_file(v, "file", NULL);
+  g_signal_handlers_disconnect_by_data(v->web, v);
+  g_signal_handlers_disconnect_by_data(webkit_web_view_get_back_forward_list(v->web), v);
+  g_signal_handlers_disconnect_by_data(v->ucm, v);
+  g_signal_handlers_disconnect_by_data(v->window, v);
   webkit_web_view_stop_loading(v->web);
   gtk_widget_destroy(v->window);
   if (v->net_filter) webkit_user_content_filter_unref(v->net_filter);
   if (v->mark_filter) webkit_user_content_filter_unref(v->mark_filter);
   g_object_unref(v->ucm);
   g_free(v->mark_id);
-  if (v->pending_tap_timer) {
-    g_source_remove(v->pending_tap_timer);
-    v->pending_tap_timer = 0;
-  }
-  v->pending_tap = NULL;
+  free_pending_tap(v);
   if (v->cleared_items) g_hash_table_destroy(v->cleared_items);
   free(v->mark_val);
   free(v->bridge_js);
@@ -3398,11 +3441,11 @@ static void run_load_now(void *arg) {
         v->begun = FALSE;
         WebKitURIRequest *req = webkit_uri_request_new(pf->url);
         SoupMessageHeaders *h = webkit_uri_request_get_http_headers(req);
-        if (h) {
-          char fid[32];
-          snprintf(fid, sizeof fid, "%" G_GINT64_FORMAT, (gint64)a->form);
+        if (h && proxy_pass) {
+          char *fid = g_strdup_printf("%s:%" G_GINT64_FORMAT, proxy_pass, (gint64)a->form);
           soup_message_headers_replace(h, "X-Apksim-Post", fid);
           soup_message_headers_replace(h, "Cache-Control", "no-cache");
+          g_free(fid);
         }
         webkit_web_view_load_request(v->web, req);
         g_object_unref(req);
@@ -4170,7 +4213,30 @@ typedef struct TapClickCtx {
   int64_t view_id;
   InputItem *item;
   char *answer;
+  int px, py;
+  int waits;
 } TapClickCtx;
+
+static void free_pending_tap(SimView *v) {
+  if (v->pending_tap_click_id) {
+    g_source_remove(v->pending_tap_click_id);
+    v->pending_tap_click_id = 0;
+  }
+  if (v->pending_tap_timer) {
+    g_source_remove(v->pending_tap_timer);
+    v->pending_tap_timer = 0;
+  }
+  if (v->pending_tap) {
+    TapClickCtx *tc = (TapClickCtx *)v->pending_tap;
+    v->pending_tap = NULL;
+    if (tc->item) {
+      cleanup_tap_data(tc->item);
+      free(tc->item);
+    }
+    free(tc->answer);
+    free(tc);
+  }
+}
 
 static gboolean finish_tap_click_cb(gpointer data) {
   TapClickCtx *c = (TapClickCtx *)data;
@@ -4179,6 +4245,14 @@ static gboolean finish_tap_click_cb(gpointer data) {
     if (v->pending_tap == c) {
       v->pending_tap = NULL;
       v->pending_tap_timer = 0;
+      if (v->pending_tap_click_id) {
+        g_source_remove(v->pending_tap_click_id);
+        v->pending_tap_click_id = 0;
+      }
+    }
+    if (v->tap_resized) {
+      v->tap_resized = FALSE;
+      apply_size(v);
     }
     after_page(v, "true", c->item, c->answer, NULL);
   } else {
@@ -4202,6 +4276,44 @@ static gboolean on_web_button_release(GtkWidget *w, GdkEventButton *ev, gpointer
   }
   g_idle_add(finish_tap_click_cb, tc);
   return FALSE;
+}
+
+static void dispatch_xtest_click(SimView *v, int px, int py) {
+  gtk_window_present(GTK_WINDOW(v->window));
+  gdk_display_sync(gdk_display_get_default());
+  Display *dpy = GDK_DISPLAY_XDISPLAY(gdk_display_get_default());
+  XTestFakeMotionEvent(dpy, 0, px, py, CurrentTime);
+  XTestFakeButtonEvent(dpy, 1, True, CurrentTime);
+  XTestFakeButtonEvent(dpy, 1, False, CurrentTime);
+  XSync(dpy, False);
+}
+
+static void on_tap_resize_ready(GObject *obj, GAsyncResult *res, gpointer data) {
+  TapClickCtx *tc = (TapClickCtx *)data;
+  GError *err = NULL;
+  WebKitUserMessage *reply = webkit_web_view_send_message_to_page_finish(WEBKIT_WEB_VIEW(obj), res, &err);
+  if (err) g_error_free(err);
+  if (reply) g_object_unref(reply);
+  SimView *v = view_find(tc->view_id);
+  if (v && !v->destroyed && v->pending_tap == tc) {
+    dispatch_xtest_click(v, tc->px, tc->py);
+  }
+}
+
+static gboolean send_resized_tap_cb(gpointer data) {
+  TapClickCtx *tc = (TapClickCtx *)data;
+  SimView *v = view_find(tc->view_id);
+  if (!v || v->destroyed || v->pending_tap != tc) return G_SOURCE_REMOVE;
+  int alloc_h = gtk_widget_get_allocated_height(GTK_WIDGET(v->web));
+  if (alloc_h <= tc->py && tc->waits < 12) {
+    tc->waits++;
+    return G_SOURCE_CONTINUE;
+  }
+  v->pending_tap_click_id = 0;
+  WebKitUserMessage *msg = webkit_user_message_new(
+      "eval", g_variant_new("(ssb)", "", "document.body&&document.body.offsetHeight;''", FALSE));
+  webkit_web_view_send_message_to_page(v->web, msg, NULL, on_tap_resize_ready, tc);
+  return G_SOURCE_REMOVE;
 }
 
 static void on_tap_msg_done(GObject *obj, GAsyncResult *res, gpointer data) {
@@ -4229,25 +4341,39 @@ static void on_tap_msg_done(GObject *obj, GAsyncResult *res, gpointer data) {
     return;
   }
   TapData *d = (TapData *)ctx->item->data;
-  TapClickCtx *tc = malloc(sizeof(TapClickCtx));
+  int px = (int)llround(d->x * v->density);
+  int py = (int)llround(d->y * v->density);
+
+  TapClickCtx *tc = calloc(1, sizeof(TapClickCtx));
   tc->view_id = v->ident;
   tc->item = ctx->item;
   tc->answer = strdup(ans);
+  tc->px = px;
+  tc->py = py;
   g_free(ans);
   free(ctx);
 
   v->pending_tap = tc;
-  v->pending_tap_timer = g_timeout_add(250, finish_tap_click_cb, tc);
+  v->pending_tap_timer = g_timeout_add(350, finish_tap_click_cb, tc);
 
-  gtk_window_present(GTK_WINDOW(v->window));
-  gdk_display_sync(gdk_display_get_default());
-  Display *dpy = GDK_DISPLAY_XDISPLAY(gdk_display_get_default());
-  int px = (int)llround(d->x * v->density);
-  int py = (int)llround(d->y * v->density);
-  XTestFakeMotionEvent(dpy, 0, px, py, CurrentTime);
-  XTestFakeButtonEvent(dpy, 1, True, CurrentTime);
-  XTestFakeButtonEvent(dpy, 1, False, CurrentTime);
-  XSync(dpy, False);
+  // wrap_content views keep v->window at 1 CSS px tall so 100vh never grows in a feedback loop;
+  // temporarily grow v->window to cover the tap point, wait for GTK allocation + WebProcess layout, then send XTest.
+  int alloc_h = gtk_widget_get_allocated_height(GTK_WIDGET(v->web));
+  if (v->open_height && py >= alloc_h) {
+    int cur_w = 0, cur_h = 0;
+    gtk_window_get_size(GTK_WINDOW(v->window), &cur_w, &cur_h);
+    int tap_w = cur_w > 0 ? cur_w : (v->width_px > 0 ? v->width_px : 1);
+    int tap_h = v->height_px > py + 4 ? v->height_px : py + 4;
+    if (tap_w > 4096) tap_w = 4096;
+    if (tap_h > 4096) tap_h = 4096;
+    v->tap_resized = TRUE;
+    gtk_widget_set_size_request(v->window, tap_w, tap_h);
+    gtk_window_resize(GTK_WINDOW(v->window), tap_w, tap_h);
+    gdk_display_sync(gdk_display_get_default());
+    v->pending_tap_click_id = g_timeout_add(10, send_resized_tap_cb, tc);
+    return;
+  }
+  dispatch_xtest_click(v, px, py);
 }
 
 static void run_tap_input(SimView *v, InputItem *item) {
@@ -4450,8 +4576,17 @@ static void cleanup_cmd_data(InputItem *item) {
 }
 
 static void cmd_after_cb(SimView *v, InputItem *item) {
+  int64_t vid = v->ident;
   CmdData *d = (CmdData *)item->data;
-  if (strcmp(d->name, "Copy") == 0 || strcmp(d->name, "Cut") == 0) collect_clipboard(v->ident);
+  if (strcmp(d->name, "Copy") == 0 || strcmp(d->name, "Cut") == 0) {
+    collect_clipboard(vid);
+    v = view_find(vid);
+    if (!v || v->destroyed) {
+      cleanup_cmd_data(item);
+      free(item);
+      return;
+    }
+  }
   if (d->clip) gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), "", 0);
   finish_input(v, item, "");
 }
@@ -4603,10 +4738,19 @@ static void cleanup_key_data(InputItem *item) {
 }
 
 static void key_after_cb(SimView *v, InputItem *item) {
+  int64_t vid = v->ident;
   KeyData *d = (KeyData *)item->data;
   if (d->down && d->command && d->command[0] == '!' && d->command[1]) {
     const char *cname = d->command + 1;
-    if (strcmp(cname, "Copy") == 0 || strcmp(cname, "Cut") == 0) collect_clipboard(v->ident);
+    if (strcmp(cname, "Copy") == 0 || strcmp(cname, "Cut") == 0) {
+      collect_clipboard(vid);
+      v = view_find(vid);
+      if (!v || v->destroyed) {
+        cleanup_key_data(item);
+        free(item);
+        return;
+      }
+    }
     if (d->clip) {
       free(paste_text);
       paste_text = NULL;
