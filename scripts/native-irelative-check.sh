@@ -20,8 +20,13 @@ for mode in indirect packed; do
 done
 
 # On a 16 KB Mac, a GOT slot in the code page must be refused before any resolver runs.
-"$bin/aarch64-linux-android29-clang" -O2 -nostdlib -fPIC -shared -DSHARED_PAGE \
+# NDK 29 at -O2 folds the constant IFUNC call to "return 23", leaving no relocation to reject.
+"$bin/aarch64-linux-android29-clang" -O0 -nostdlib -fPIC -shared -DSHARED_PAGE \
   -Wl,-z,max-page-size=4096 -o "$out/shared.so" "$src/irelativefixture.c"
+"$bin/llvm-readelf" -r "$out/shared.so" | grep -q R_AARCH64_IRELATIVE || {
+  echo "shared-page fixture has no IRELATIVE relocation" >&2
+  exit 1
+}
 if "$out/check" work/runtime/libelfloader.dylib "$out/shared.so" 2>"$out/error"; then
   echo "expected the shared-page fixture to be refused" >&2
   exit 1
