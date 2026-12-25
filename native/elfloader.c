@@ -416,10 +416,15 @@ static uint64_t call_irelative(uintptr_t address) {
 #endif
 }
 
-static void apply_rela(Module *m, const Rela *r, int indirect) {
+// Only the second pass needs to filter by type. Keep this check out of the ordinary relocation loop.
+static void resolve_irelative(Module *m, const Rela *r) {
+  if ((uint32_t)r->info != R_IRELATIVE) return;
+  uint64_t *where = (uint64_t *)at(m, m->base + r->offset);
+  *where = call_irelative(m->base + r->addend);
+}
+
+static void apply_rela(Module *m, const Rela *r) {
   uint32_t type = (uint32_t)r->info;
-  // Resolvers are guest code. The first pass still has writable, non-executable text.
-  if (indirect && type != R_IRELATIVE) return;
   uint32_t symi = (uint32_t)(r->info >> 32);
   uint64_t *where = (uint64_t *)at(m, m->base + r->offset);
   const Sym *sym = symi ? &((const Sym *)m->symtab)[symi] : NULL;
@@ -453,10 +458,6 @@ static void apply_rela(Module *m, const Rela *r, int indirect) {
       break;
     }
     case R_IRELATIVE:
-      if (indirect) {
-        *where = call_irelative(m->base + r->addend);
-        break;
-      }
 #ifdef __APPLE__
       // A 4 KB library can put the GOT in RELRO on the last 16 KB code page. Ordinary
       // relocations write it now, but a resolver needs executable text before its store.
@@ -482,8 +483,11 @@ static void apply_rela(Module *m, const Rela *r, int indirect) {
   }
 }
 
+typedef void (*Relocate)(Module *, const Rela *);
+
 // Android's compact "APS2" relocation encoding.
-static void apply_android_rela(Module *m, const uint8_t *p, size_t size, int indirect) {
+static inline __attribute__((always_inline)) void apply_android_rela(
+    Module *m, const uint8_t *p, size_t size, Relocate visit) {
   if (size < 4 || memcmp(p, "APS2", 4)) {
     dprintf(bionic_log_fd(), "[apksim] %s: bad packed relocations\n", m->name);
     return;
@@ -507,18 +511,19 @@ static void apply_android_rela(Module *m, const uint8_t *p, size_t size, int ind
       if (!(flags & 1)) info = sleb(&p);
       if ((flags & 8) && !(flags & 4)) addend += sleb(&p);
       Rela r = {offset, info, addend};
-      apply_rela(m, &r, indirect);
+      visit(m, &r);
     }
     done += group;
   }
 }
 
-static void apply_relas(Module *m, uint64_t arela, size_t arelasz, uint64_t rela, size_t relasz,
-                        uint64_t jmprel, size_t pltsz, int indirect) {
+// Specialize the two passes so ordinary ELF entries still call apply_rela directly.
+static inline __attribute__((always_inline)) void apply_relas(
+    Module *m, uint64_t arela, size_t arelasz, uint64_t rela, size_t relasz, uint64_t jmprel, size_t pltsz, Relocate visit) {
   uintptr_t base = m->base;
-  if (arela) apply_android_rela(m, (const uint8_t *)at(m, base + arela), arelasz, indirect);
-  for (size_t i = 0; i < relasz / sizeof(Rela); i++) apply_rela(m, (const Rela *)at(m, base + rela) + i, indirect);
-  for (size_t i = 0; i < pltsz / sizeof(Rela); i++) apply_rela(m, (const Rela *)at(m, base + jmprel) + i, indirect);
+  if (arela) apply_android_rela(m, (const uint8_t *)at(m, base + arela), arelasz, visit);
+  for (size_t i = 0; i < relasz / sizeof(Rela); i++) visit(m, (const Rela *)at(m, base + rela) + i);
+  for (size_t i = 0; i < pltsz / sizeof(Rela); i++) visit(m, (const Rela *)at(m, base + jmprel) + i);
 }
 
 static void relr_word(Module *m, uintptr_t a) {
@@ -1534,7 +1539,7 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
   import_scope(m);
   note_calls(m, (const Rela *)at(m, base + jmprel), pltsz / sizeof(Rela));
   if (relr) apply_relr(m, (const uint64_t *)at(m, base + relr), relrsz);
-  apply_relas(m, arela, arelasz, rela, relasz, jmprel, pltsz, 0);
+  apply_relas(m, arela, arelasz, rela, relasz, jmprel, pltsz, apply_rela);
   free(m->scope);
   free(m->called);
   m->scope = NULL, m->scope_count = 0, m->called = NULL, m->called_count = 0;
@@ -1648,7 +1653,7 @@ protection_failed:
   loading = NULL;
   // Replay only IRELATIVE entries after patching and RX protection, before any constructor.
   if (m->pending_irelative) {
-    apply_relas(m, arela, arelasz, rela, relasz, jmprel, pltsz, 1);
+    apply_relas(m, arela, arelasz, rela, relasz, jmprel, pltsz, resolve_irelative);
     m->pending_irelative = 0;
   }
   if (init) ((void (*)(int, char **, char **))(base + init))(0, NULL, NULL);

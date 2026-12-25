@@ -15,8 +15,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   a library missing from a marked folder is extracted again, once a process. `System.mapLibraryName` in app code is
   `Natives.mapLibraryName`, `libNAME.so` as on Android (the JDK's gives `libNAME.dylib`; SoLoader looked for that).
 - The first relocation pass records whether the library has IRELATIVE entries. Their resolvers run after
-  executable pages have been patched and protected, before constructors. Replaying the tables skips all other
-  relocations. On a Mac an IRELATIVE slot sharing a 16 KB page with code cannot be written at that point.
+  executable pages have been patched and protected, before constructors. Only this second pass filters by type.
+  The first still calls `apply_rela` directly for packed, regular and PLT entries (checked in the Mac build).
+  On a Mac an IRELATIVE slot sharing a 16 KB page with code cannot be written at that point.
   The loader refuses that layout. `scripts/native-irelative-check.sh` tests two resolvers, a packed build
   and the refusal. Named IFUNC imports are outside this path.
 - **Where an import is looked up** (`import_scope`, `resolve` in `elfloader.c`): as bionic does it, in the global group (the libraries
