@@ -4,7 +4,7 @@
 # layout) is repacked with a bundletool table of contents of several variants, as an .xapk (APKPure's: the APKs at the top with a manifest.json), an .apkm (APKMirror's:
 # base.apk and split_*.apk with an info.json) and a folder of APKs, and each is launched headless, --locale de-DE on
 # the phone (xhdpi), to its first frame: a split not seen fails the fixture (exit 10). The base APK alone must fail,
-# so the check cannot pass without the splits. With adb on the PATH (not in the image), `adb install-multiple` of the
+# so the check cannot pass without the splits, and a set with another CPU's ABI split only must say so. With adb on the PATH (not in the image), `adb install-multiple` of the
 # running set succeeds and another build of it replaces it. docs/internals/translator-and-caches.md "Split APKs".
 #   scripts/split-fixture-check.sh                     the Mac (a built checkout)
 #   APKSIM="docker run ... -v DIR:/work IMAGE" OUTDIR=DIR scripts/split-fixture-check.sh   the Linux image
@@ -100,6 +100,16 @@ elif ! grep -q -E "UnsatisfiedLinkError|splitfixture:" "$OUT/base-only.log"; the
   echo "FAIL the base APK alone failed (exit $code) for another reason than its missing splits:"; tail -5 "$OUT/base-only.log"; fail=1
 else
   echo "ok   the base APK alone fails (exit $code), as it must without its splits"
+fi
+# The set as a store made it for another CPU: the only ABI split is one left out here, and the crash says so.
+other="$(sed -n 's/.*left out for another ABI: config\.\([a-z0-9_]*\).*/\1/p' "$OUT/split-fixture.apks.log" | head -1)"
+mkdir -p "$OUT/split-other"
+cp "$OUT/split-unpacked/"{base-master,base-de,base-xhdpi,"base-$other",feature-master}.apk "$OUT/split-other/"
+code=0; launch split-other split-other || code=$?
+if [[ "$code" == 10 ]] && grep -q "^\[apksim\] exit 10: .*libsplitfixture.so is not in the APK, which has it for ${other/arm64_v8a/arm64-v8a} only: this computer runs " "$OUT/split-other.log"; then
+  echo "ok   a set for another CPU only ($other) fails and says so"
+else
+  echo "FAIL a set for another CPU only ($other) does not say so (exit $code):"; tail -5 "$OUT/split-other.log"; fail=1
 fi
 if [[ -z "${APKSIM:-}" ]] && command -v adb > /dev/null; then
   port=$((7700 + RANDOM % 200)); ctl=$((port + 200))

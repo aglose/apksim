@@ -61,6 +61,11 @@ final class EngineHint {
   static boolean enginesOwn(Throwable t) {
     int depth = 0;
     for (Throwable x = t; x != null && depth++ < 20; x = x.getCause()) {
+      // The APK has its libraries for another CPU only: no engine here has them.
+      if (x.getMessage() != null && x.getMessage().contains(ElfLoader.OTHER_ABI)) return false;
+    }
+    depth = 0;
+    for (Throwable x = t; x != null && depth++ < 20; x = x.getCause()) {
       if (x instanceof ClassNotFoundException) return true;
       if (!(x instanceof LinkageError) || x instanceof ExceptionInInitializerError) continue;
       // "Could not initialize class X": X is there, and its initializer threw. Its cause says what.

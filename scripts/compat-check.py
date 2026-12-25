@@ -15,9 +15,18 @@ ROOT = Path(__file__).resolve().parents[1]
 compat = runpy.run_path(str(ROOT / "scripts/compat.py"))
 
 
+def check_verdict(report):
+    """The verdict is the worst finding's status, and every likely blocker, and nothing else, says what to try."""
+    statuses = [f["status"] for f in report["findings"]]
+    assert report["schema"] == 1 and report["verdict"] == max(statuses, key=compat["LEVELS"].index), report
+    for f in report["findings"]:
+        assert bool(f.get("fallbacks")) == (f["status"] == "likely blocker"), f
+
+
 def check_app(report):
     assert report["package"] == "dev.apksim.composeapp" and report["targetSdk"] == 36
     assert report["dexFiles"] and report["hostAbi"] in report["abis"]
+    check_verdict(report)
     findings = {f["check"]: f for f in report["findings"]}
     for key in ("camera", "biometrics", "ble"):
         assert findings[key]["status"] == "partial", key
@@ -336,6 +345,7 @@ def check_inputs(apk, tmp, launcher):
         soname_user = z.read(f"lib/{abi}/libsonameuser.so")
         soname_dep = z.read(f"lib/{abi}/libsonamedep.so")
         egl = z.read(f"lib/{abi}/libeglfixture.so")
+        app_manifest = z.read("AndroidManifest.xml")
     # The dependency is packaged, but only for a different ABI.
     with zipfile.ZipFile(path, "w") as z:
         z.writestr("AndroidManifest.xml", manifest)
@@ -383,6 +393,21 @@ def check_inputs(apk, tmp, launcher):
         else:
             assert not report["libraries"] and any(f["check"] == "abi" and f["status"] == "likely blocker"
                                                    for f in report["findings"]), report
+    # Libraries for the other CPU apksim runs on: the finding names it and that computer, for a program too, and --check fails.
+    other, host = ("x86_64", "x86_64-linux-host") if abi == "arm64-v8a" else ("arm64-v8a", "arm64-host")
+    for target, status, code in ((other, "likely blocker", 1), (abi, "supported", 0)):
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("AndroidManifest.xml", app_manifest)
+            z.writestr(f"lib/{target}/libbitmapfixture.so", data)
+        result = run("--check", "--json", path)
+        report = json.loads(result.stdout)
+        check_verdict(report)
+        found = [f for f in report["findings"] if f["check"] == "abi"]
+        assert result.returncode == code and found[0]["status"] == status, result
+        if code:
+            assert f"only {other}." in found[0]["message"], found
+            assert report["verdict"] == status and found[0]["fallbacks"] == ["matching-abi-build", host], report
+            assert run(path).returncode == 0, "without --check a likely blocker exits 0"
     # Vulkan is said in words, not counted as unresolved imports.
     vulkan = b"vkDestroyShaderModule"
     assert len(old) == len(vulkan)
@@ -413,8 +438,6 @@ def check_inputs(apk, tmp, launcher):
             assert [f["status"] for f in found] == [status] and said in found[0]["message"], (name, env, found)
             assert report["glesLibrary"] == (env["APKSIM_GLES_DIR"] or None), report
     # minSdk 37 is supported on Android 17 (API 37); minSdk 38 is a likely blocker.
-    with zipfile.ZipFile(apk) as z:
-        app_manifest = z.read("AndroidManifest.xml")
     min26 = struct.pack("<HBBi", 8, 0, 0x10, 26)
     pos = app_manifest.find(min26)
     assert pos >= 0 and app_manifest.find(min26, pos + 1) < 0, "expected unique minSdk=26 in test app manifest"

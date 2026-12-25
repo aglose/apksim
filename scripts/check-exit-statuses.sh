@@ -91,5 +91,39 @@ lib library-unrelated
 line="$(grep '^\[apksim\] exit ' "$OUT/library-unrelated.log")"
 [[ "$code" == 10 && "$line" == *"(FATAL EXCEPTION above)" ]] || bad "a crash about something else blames the library: $line" library-unrelated.log
 
+# 9. An APK with libraries for another CPU only: the exit line says which it has and what to do, for a helper's guess, a native
+#    method left without its library and a loader that found no file; the other engine, on the same CPU, is not suggested. A
+#    crash about something else is not blamed on it, but the log has said it. The four launches run at once.
+python3 -I - "$APK" "$OUT/other-abi.apk" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as a, zipfile.ZipFile(sys.argv[2], "w") as b:
+    for i in a.infolist():
+        if not i.filename.startswith("lib/") or i.filename.startswith("lib/x86_64/"):
+            b.writestr(i, a.read(i), compress_type=i.compress_type)
+PY
+reason="libloaderfixture.so is not in the APK, which has it for x86_64 only: this computer runs arm64-v8a native code. Use a build of the app with arm64-v8a libraries, or an x86_64 Linux computer"
+kinds="library library-native library-unasked library-unrelated"
+for kind in $kinds; do
+  { code=0
+    "$ROOT/apksim" --headless --activity .CrashActivity --jvm "-Ddev.apksim.testapp.crash_kind=$kind" "$OUT/other-abi.apk" \
+      > "$OUT/abi-$kind.log" 2>&1 || code=$?
+    echo "$code" > "$OUT/abi-$kind.code"; } &
+  abi_pids="${abi_pids:-} $!"
+done
+wait $abi_pids
+for kind in $kinds; do
+  log="abi-$kind.log"
+  line="$(grep '^\[apksim\] exit ' "$OUT/$log")"
+  echo "libraries for another CPU only, $kind: ${line:0:150}..."
+  [[ "$(cat "$OUT/abi-$kind.code")" == 10 ]] || bad "$kind did not end with 10" "$log"
+  grep -q 'another engine may run this app' "$OUT/$log" && bad "$kind suggests an engine of the same CPU" "$log"
+  if [[ "$kind" == library-unrelated ]]; then
+    [[ "$line" == *"(FATAL EXCEPTION above)" ]] || bad "a crash about something else blames the ABI" "$log"
+  else
+    [[ "$line" == *"FATAL EXCEPTION above); earlier, lib/arm64-v8a/$reason" ]] || bad "the exit line does not name the ABI" "$log"
+  fi
+  [[ "$kind" == library-unasked ]] || grep -q "^\[apksim\] known gaps: lib/arm64-v8a/$reason" "$OUT/$log" || bad "$kind: not said when it happened" "$log"
+done
+
 [[ "$fail" == 0 ]] && echo "exit statuses OK"
 exit "$fail"

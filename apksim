@@ -238,7 +238,7 @@ Usage: apksim [options] APP.apk      (or a set of splits: APP.apks, APP.xapk, AP
        apksim use [X.Y.Z|latest|default]   switch this Mac to a release, older or newer (a web app's pinned version)
        apksim gles [status|install|remove]   the OpenGL ES library Flutter apps draw with on a Mac (ANGLE, from Google)
        apksim maestro APP.apk FLOW.yaml   run Maestro headless with cold restarts and clearState
-       apksim compat [--json] APP.apk    check compatibility without launching the app
+       apksim compat [--json] [--check] APP.apk   check compatibility without launching the app (--check: exit 1 on a likely blocker)
        apksim inspect [optional|on|off]    allow a web app's network inspector, and restart the beam agent
 
 Common options (each is listed with its values in the README, "Devices and launch options"):

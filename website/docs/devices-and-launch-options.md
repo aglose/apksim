@@ -96,6 +96,7 @@ If you pinned a release with `apksim use`, that release must include the scanner
 ```bash
 apksim compat app.apk
 apksim compat --json app.apk
+apksim compat --check app.apk   # exit 1 when there is a likely blocker
 ```
 
 The report lists the package, SDK levels, available native ABIs and the host ABI inferred from Python.
@@ -119,6 +120,13 @@ Read each finding as a prediction for the path that uses that feature.
   writable data shares a 16 KB page with code, rebuild for 16 KB pages. The experimental
   `--move-shared-data` option may help. Linux does not enforce this Mac restriction.
 
+For a program that decides where an app runs, JSON has a `verdict`, the worst status found (`supported`, `partial` or
+`likely blocker`), and each likely blocker has `fallbacks`, what to try, in order: `matching-abi-build`, `arm64-host` or
+`x86_64-linux-host` (the APK has libraries for that computer), `complete-splits`, `other-build`, `16kb-build`,
+`move-shared-data`, `linux-host`, `install-gles` and `newer-android`. New codes and fields can be added; `schema` (now 1)
+is raised when one changes meaning. The verdict is a prediction from the file, not a run: an app that treats the
+library in question as optional can still run, and one with no blocker can still fail.
+
 JSON includes `findings` with `status`, `check` and `message`, the exact framework method signatures in
 `frameworkDefaults` and a `libraries` row for each matching native library. Check `aligned16k` and
 `sharedCodeData16k` separately. The loader can accept a 4 KB library when only read-only data will share
@@ -128,8 +136,8 @@ and the loader's system library list. `missingImports` lists unresolved strong i
 
 The scanner reads manifest declarations and DEX references, including unused dependencies. It can miss
 renamed classes, reflection, dynamically loaded code and imports resolved at run time. It assumes the APK's
-matching libraries are loaded together. A successful scan exits 0 even with likely blockers. Invalid input
-or usage exits 2. The separate `compat` control command reports compatibility gates hit by a running app.
+matching libraries are loaded together. A successful scan exits 0 even with likely blockers, unless
+you pass `--check`, which makes them exit 1. Invalid input or usage exits 2. The separate `compat` control command reports compatibility gates hit by a running app.
 
 ## Launch options
 

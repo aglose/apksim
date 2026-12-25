@@ -406,7 +406,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   - *Without a GLES library* `elf_load` refuses `libflutter.so`, if it has a DT_NEEDED on `libEGL.so`, before its constructors run (issue
     845), as Impeller goes on with a NULL config after EGL failed (SIGSEGV). One line says what is missing (`nativegl_problem`: none on this Mac and `apksim gles install`, `--gles off`, or the folder and dyld's
     reason, without its list of paths) and is the UnsatisfiedLinkError's text too: Flutter's ReLinker catches that and blames the ABI ("Could not find
-    'libflutter.so'. Looked for: [armeabi-v7a]"), an uncaught exception, exit 10. The exit line, the log's last, says the real reason again (`ElfLoader.refusal`, for any library an uncaught exception names that did not load earlier), and the other engine is not suggested then (`ElfLoader.lacksGles`). Any other library that lacks it gets the same
+    'libflutter.so'. Looked for: [armeabi-v7a]"), an uncaught exception, exit 10. The exit line, the log's last, says the real reason again (`ElfLoader.refusal`, for any library an uncaught exception names that did not load earlier), and the other engine is not suggested then (`ElfLoader.notApksims`). Any other library that lacks it gets the same
     line as it loads, before its missing imports, and again at its end if it crashes or aborts after a call that failed for it (host.md "Fatal signals"). One that imports none and asks `dlsym` (SDL) gets NULL, and the line then (`gles_symbol`). `scripts/gles-check.py --launch` has the cases.
   - *Start-up* ("ANGLE's shaders" below; an M4 Pro under a load of about 10 from other work and, for the warm ones, 7; medians of 5 interleaved headless launches, 3 for the warm
     ones, in ms from the command to the first frame native code posted, `native-frame` in the log; "before" is `-Dapksim.shaderCache=false`; a build without the change
@@ -976,7 +976,24 @@ GLES alike) has them on `GL_TEXTURE_2D`, on both hosts, and `native/hwbuffer.c` 
   `glGetActiveUniformsiv`; `AHardwareBuffer_sendHandleToUnixSocket`;
   `AndroidBitmap_getHardwareBuffer`.
 
+## An APK for another CPU
+
+An arm64-only APK on x86_64 Linux (or the reverse) starts, and fails at its first `System.loadLibrary`. That error used to say only that
+the library "is not in the APK", helpers hid it, and the last line suggested droidsim, which runs on the same CPU. `ElfLoader.otherAbiOnly` now
+adds which ABIs the APK has the library for, and what to use instead. It opens the APK (its splits, and the ABI splits `Splits` left out) at the first missing library, never at launch, and
+takes no lock: `refusal` asks on the crashing thread while another may hold the class's in a JNI_OnLoad.
+- Said when it happens, once a run (`KnownGaps.note`, so the lines after the exit and a native crash's summary have it too), as the app may catch the error.
+- On the exit line (`refusal`) when the crash names such a library, even one the app never asked for (SoLoader finds no file and throws), or is an
+  `UnsatisfiedLinkError` of any kind after such a failure (a native method left without its library). A crash about something else is not blamed on it.
+- `EngineHint` is silent, by the message (`OTHER_ABI`): Main and Host have a copy of the classes each.
+- Checked by `check-exit-statuses.sh` 9 (Mac), `split-fixture-check.sh` and ci-smoke's `crash-abi` (an arm64-only APK in the amd64 image).
+  Not done: a library that native code itself `dlopen`s, whose `dlerror` is the plain one.
+
 ## Checking an APK before launch
+
+`--json` has `schema`, a `verdict` (the worst finding's status) and `fallbacks` codes on each likely blocker (`compat.py` `FALLBACKS`: a new
+level-2 check needs a row); `--check` exits 1 on one. The verdict is no more than the findings: the test app is a "likely blocker" on a Mac
+for one fixture library it never needs to start.
 
 On a Mac `scripts/compat.py` asks `gles.sh` for the OpenGL ES library a launch would use and says so for Flutter and any library that imports `egl*` (`glesLibrary` in `--json`);
 `vk*` imports are a finding of their own. It estimates HostOs.apkAbi from Python's machine architecture (a translated Python may

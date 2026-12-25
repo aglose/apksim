@@ -16,6 +16,18 @@ HERE = Path(__file__).resolve().parent
 ABI = "x86_64" if os.uname().machine in ("amd64", "x86_64") else "arm64-v8a"
 PAGE = 16384
 LEVELS = ("supported", "partial", "likely blocker")
+SCHEMA = 1  # of --json: raised when a field changes meaning or goes, not when one is added
+# What to try for a likely blocker, by its check, for a program that picks where an app runs (`fallbacks`). native() adds the host for "abi".
+FALLBACKS = {
+    "abi": ["matching-abi-build"],
+    "dependencies": ["complete-splits"],
+    "elf": ["other-build"],
+    "gles": ["install-gles"],
+    "pages": ["16kb-build", "move-shared-data", "linux-host"],
+    "sdk": ["newer-android"],
+    "splits": ["complete-splits"],
+}
+ABI_HOSTS = {"arm64-v8a": "arm64-host", "x86_64": "x86_64-linux-host"}
 
 
 def sibling(name):
@@ -201,7 +213,9 @@ def native(z, entries, abi, add, gles=None):
     selected = [e for e in entries if e.filename.split("/")[1] == abi]
     if not selected:
         if entries:
-            add(2, "abi", f"No {abi} libraries. Use a universal APK or include the matching ABI split.")
+            has = sorted({e.filename.split("/")[1] for e in entries})
+            add(2, "abi", f"No {abi} libraries, only {', '.join(has)}. Use a universal APK or include the matching ABI split.",
+                [ABI_HOSTS[a] for a in has if a in ABI_HOSTS])
         else:
             add(0, "abi", "No packaged native libraries.")
         return []
@@ -363,8 +377,11 @@ def native_activities(tags, superclasses, package):
 def scan(path, abi=ABI):
     findings = []
 
-    def add(level, key, message):
-        findings.append(dict(status=LEVELS[level], check=key, message=message))
+    def add(level, key, message, more=()):
+        found = dict(status=LEVELS[level], check=key, message=message)
+        if level == 2:
+            found["fallbacks"] = FALLBACKS[key] + list(more)
+        findings.append(found)
 
     if Path(path).is_dir():
         raise ValueError("compat scans one APK, not a folder of splits")
@@ -443,7 +460,7 @@ def scan(path, abi=ABI):
         if defaults:
             add(1, "framework", f"{len(defaults)} framework native references return defaults, including {sorted(defaults)[0]}.")
         findings.sort(key=lambda f: (-LEVELS.index(f["status"]), f["check"]))
-        return dict(package=info["package"], minSdk=minimum, targetSdk=info["targetSdk"], dexFiles=len(dex),
+        return dict(schema=SCHEMA, verdict=findings[0]["status"], package=info["package"], minSdk=minimum, targetSdk=info["targetSdk"], dexFiles=len(dex),
                     hostOS=sys.platform, hostAbi=abi, glesLibrary=gles, abis=abis, libraries=rows, frameworkDefaults=sorted(defaults), findings=findings)
 
 
@@ -455,6 +472,7 @@ def printable(value):
 def main():
     p = argparse.ArgumentParser(prog="apksim compat", description=__doc__)
     p.add_argument("--json", action="store_true", help="include per-library results and all missing symbols")
+    p.add_argument("--check", action="store_true", help="exit 1 when a likely blocker is found (0 without this)")
     p.add_argument("apk")
     args = p.parse_args()
     try:
@@ -470,7 +488,7 @@ def main():
         for f in result["findings"]:
             print(f"  {f['status']:14} {f['check']}: {printable(f['message'])}")
         print("Static references include unused dependencies. Run the app to verify.")
-    return 0
+    return int(args.check and result["verdict"] == LEVELS[2])
 
 
 if __name__ == "__main__":

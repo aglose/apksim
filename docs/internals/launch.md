@@ -117,7 +117,7 @@ docs/droidsim-engine.md is the user's page. `--engine droidsim` hands the whole 
 - `EngineHint`: the one-line suggestion when apksim itself could not start an app. Java ends (`Crashes` exit 10, `Main`
   exit 1) give it for a `LinkageError`, `ClassNotFoundException` or their kin in the causes; native ends (the launcher's
   `--crash-summary`, `crashnotes.c` for an abort) when native code had called a missing import. Neither suggests it when what was
-  missing is OpenGL ES: they say `apksim gles install` (native.md "Flutter", host.md "Fatal signals"). `Host` creates
+  missing is OpenGL ES: they say `apksim gles install` (native.md "Flutter", host.md "Fatal signals"), nor when the APK has the library for another CPU only (native.md "An APK for another CPU"). `Host` creates
   `first-frame` in the scratch folder at the first frame, and none speaks once it exists (`Main` creates it at once for `--instrument`, which the engine does not take). The text is in three places
   (Java, C, the launcher); `droidsim-engine-check.py --offline` fails when they differ. `serve/Crash` and
   `pr-evidence.py` skip the line, so it is never a run's reason. Never switch engines by itself: the exit status, the

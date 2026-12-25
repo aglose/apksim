@@ -988,7 +988,7 @@ trap 'docker rm -f "$CRASH_NAME" >/dev/null 2>&1 || true' EXIT
 crash_run() {  # crash_run LOG APKSIM_ARGS...: the exit status in $code
   local log="$1"; shift
   code=0
-  limit 300 docker run --rm --name "$CRASH_NAME" --platform "$PLATFORM" -v "$OUT:/work" "$IMAGE" --headless "$@" app.apk \
+  limit 300 docker run --rm --name "$CRASH_NAME" --platform "$PLATFORM" -v "$OUT:/work" "$IMAGE" --headless "$@" "${CRASH_APK:-app.apk}" \
     > "$OUT/$log" 2>&1 || code=$?
   docker rm -f "$CRASH_NAME" >/dev/null 2>&1 || true
 }
@@ -1009,6 +1009,21 @@ crash_run crash-library.log --activity .CrashActivity --skip-library loaderfixtu
 echo "Crash over a library that did not load: exit $code, $(grep '^\[apksim\] exit ' "$OUT/crash-library.log" || true)"
 [[ "$code" == 10 ]] && grep -q '^\[apksim\] exit 10: .*); earlier, lib/.*/libloaderfixture.so is skipped (--skip-library)$' "$OUT/crash-library.log" \
   || { echo "the exit line does not say why the library did not load" >&2; tail -40 "$OUT/crash-library.log" >&2; exit 1; }
+# The same crash of an APK whose libraries are for the other CPU only (an arm64-only build on x86_64): the exit line names the
+# ABI, and no other engine is suggested, as it runs on the same CPU.
+case "$PLATFORM" in *amd64*) OWN_ABI=x86_64 OTHER_ABI=arm64-v8a;; *) OWN_ABI=arm64-v8a OTHER_ABI=x86_64;; esac
+python3 -I - "$APK" "$OUT/other-abi.apk" "$OTHER_ABI" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as a, zipfile.ZipFile(sys.argv[2], "w") as b:
+    for i in a.infolist():
+        if not i.filename.startswith("lib/") or i.filename.startswith(f"lib/{sys.argv[3]}/"):
+            b.writestr(i, a.read(i), compress_type=i.compress_type)
+PY
+CRASH_APK=other-abi.apk crash_run crash-abi.log --activity .CrashActivity --jvm -Ddev.apksim.testapp.crash_kind=library
+echo "Crash of an APK for $OTHER_ABI only: exit $code, $(grep '^\[apksim\] exit ' "$OUT/crash-abi.log" || true)"
+[[ "$code" == 10 ]] && grep -q "^\[apksim\] exit 10: .*lib/$OWN_ABI/libloaderfixture.so is not in the APK, which has it for $OTHER_ABI only: this computer runs $OWN_ABI " "$OUT/crash-abi.log" \
+  && ! grep -q 'another engine may run this app' "$OUT/crash-abi.log" \
+  || { echo "the exit line does not say that the APK is for another CPU" >&2; tail -40 "$OUT/crash-abi.log" >&2; exit 1; }
 # With the heap full while the handler runs: a class it needs may not load, and the process ends all the same. That takes
 # up to 20 s, a collection at each step.
 crash_run crash-memory.log --activity .CrashActivity --timeout 120 --jvm -Xmx256m --jvm -Ddev.apksim.testapp.crash_kind=memory
