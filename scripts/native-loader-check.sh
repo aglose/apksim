@@ -24,6 +24,9 @@ run() {  # NAME CLASSES [instrument.py options] -- [apksim options]
   echo "== $name"
   python3 "$ROOT/scripts/instrument.py" "$APP" "$TEST" --xml "$OUT/$name.xml" -e class "$classes" "$@" || fail=1
 }
+echo "== receive source addresses"
+clang -O2 "$ROOT/testapks/loader-fixture/recvaddr.c" -o "$OUT/recvaddr"
+"$OUT/recvaddr" "$ROOT/work/runtime/libelfloader.dylib" || fail=1
 echo "== tmpfile and thread signal masks"
 clang -O2 "$ROOT/scripts/native-tmpfile-check.c" -o "$OUT/tmpfile-check"
 APKSIM_TMPFILE_DIR="$OUT" DYLD_INSERT_LIBRARIES="$ROOT/work/runtime/libdevicepaths.dylib" "$OUT/tmpfile-check" || fail=1

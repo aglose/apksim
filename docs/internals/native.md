@@ -551,6 +551,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     every operation, so Cronet took EINPROGRESS for connected and EAGAIN for end of stream. Not done: the host's `listen`,
     `shutdown` and `select`, and `inet_pton`, `inet_ntop`, `getifaddrs` and `getaddrinfo`, which set
     errno for some failures.
+- A Mac stream receive can leave the source address untouched and give a length of zero. In that case
+  `received_address` returns length zero without reading the family from a previous datagram. `recvaddr.c` checks
+  both `recvfrom` and `recvmsg` after UDP, plus a datagram with space for one address byte.
 - Small imports the Expo report of issue 1058 named (`bionic_net.c`, `bionic_common.c`, `bionic_sys.c`), each a stub before:
   - `recvmmsg` and `sendmmsg` (QUIC: react-native-quick-crypto; Mac only), as the kernel's over the shim's `recvmsg` and
     `sendmsg`, so addresses, flags, timestamps and `network offline` are theirs, message by message. The answer is how many were done; an error

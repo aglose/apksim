@@ -403,13 +403,20 @@ static ssize_t net_recv(int fd, void *b, size_t n, int flags) {
   return recv(fd, b, n, msg_flags_a2m(flags));
 }
 
+// A stream read can return no sender, leaving the host buffer untouched. Only receive calls
+// use zero for this. getifaddrs asks addr_m2a to infer the size from a known family.
+static void received_address(const struct sockaddr_storage *m, socklen_t len, void *a, socklen_t *alen) {
+  if (len) addr_m2a(m, len, a, alen);
+  else if (alen) *alen = 0;
+}
+
 static ssize_t net_recvfrom(int fd, void *b, size_t n, int flags, void *a, socklen_t *alen) {
   int s = nl_slot(fd);
   if (s >= 0) return nl_recv(s, b, n);
   struct sockaddr_storage m;
   socklen_t mlen = sizeof m;
   ssize_t r = recvfrom(fd, b, n, msg_flags_a2m(flags), a ? (struct sockaddr *)&m : NULL, a ? &mlen : NULL);
-  if (r >= 0 && a) addr_m2a(&m, mlen, a, alen);
+  if (r >= 0 && a) received_address(&m, mlen, a, alen);
   return r;
 }
 
@@ -441,7 +448,7 @@ static ssize_t net_recvmsg(int fd, AMsgHdr *a, int flags) {
                      a->control ? control : NULL, a->control ? sizeof control : 0, 0};
   ssize_t r = recvmsg(fd, &h, msg_flags_a2m(flags));
   if (r < 0) return r;
-  if (a->name) addr_m2a(&m, h.msg_namelen, a->name, &a->namelen);
+  if (a->name) received_address(&m, h.msg_namelen, a->name, &a->namelen);
   // Only receive timestamps are passed on; libwebrtc goes without any other ancillary data.
   size_t used = 0;
   if (a->control) {
