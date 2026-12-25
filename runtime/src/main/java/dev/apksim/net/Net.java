@@ -585,6 +585,11 @@ public final class Net {
     return "network: " + conditionsDescribed();
   }
 
+  /** The conditions chosen, as `network` and --network-profile take them. */
+  public static String conditionsName() {
+    return chosen.name();
+  }
+
   /** Called when the conditions' bandwidth changes while online (ConnectivityManager's estimates). */
   public static void onRateChange(Runnable l) {
     rateListeners.add(l);

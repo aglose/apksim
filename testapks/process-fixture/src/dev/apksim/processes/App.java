@@ -10,7 +10,7 @@ import android.os.Bundle;
 import android.os.Process;
 
 public class App extends Application {
-  static String notificationsAtStart;
+  static String notificationsAtStart, deviceAtStart;
   /** What each process has of its own: set by the default process's checks. */
   static volatile String mark = "unset";
   static volatile int created;
@@ -27,10 +27,52 @@ public class App extends Application {
   @Override
   public void onCreate() {
     notificationsAtStart = RemoteService.notifications(this);
+    deviceAtStart = device(this);
     super.onCreate();
     created++;
     // The other process's provider answers before this process has started: that process starts for it.
     if (getProcessName().equals(getPackageName())) remoteAtStart = ask(this, "remote", "process");
+  }
+
+  private static String night(android.content.res.Configuration c) {
+    return (c.uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES ? "dark" : "light";
+  }
+
+  /** What scripts/app-processes-check.sh changes about the device. */
+  static String device(Context c) {
+    var config = c.getResources().getConfiguration();
+    var cr = c.getContentResolver();
+    var network = c.getSystemService(android.net.ConnectivityManager.class).getActiveNetworkInfo();
+    return night(config) + " " + config.getLocales().get(0).toLanguageTag() + " font=" + config.fontScale
+        + " zone=" + java.util.TimeZone.getDefault().getID()
+        + " anim=" + android.provider.Settings.Global.getFloat(cr, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+        + " setting=" + android.provider.Settings.Global.getString(cr, "process_check")
+        + " network=" + (network != null && network.isConnected() ? "on" : "off")
+        + " year=" + java.time.Year.now();
+  }
+
+  /** Counts what it hears of content://dev.apksim.processes.changes/TEXT and keeps the last. */
+  static final class Observer extends android.database.ContentObserver {
+    volatile String heard = "none";
+    final java.util.concurrent.atomic.AtomicInteger times = new java.util.concurrent.atomic.AtomicInteger();
+
+    private final Context context;
+
+    Observer(Context c) {
+      super(null);
+      context = c;
+      c.getContentResolver().registerContentObserver(Uri.parse("content://dev.apksim.processes.changes"), true, this);
+    }
+
+    @Override public void onChange(boolean self, Uri uri) {
+      times.incrementAndGet();
+      heard = uri.getLastPathSegment();
+      if (heard.equals("here") && !getProcessName().equals(context.getPackageName())) notifyChange(context, "nested");
+    }
+  }
+
+  static void notifyChange(Context c, String what) {
+    c.getContentResolver().notifyChange(Uri.parse("content://dev.apksim.processes.changes/" + what), null);
   }
 
   /** Posts or cancels notification 20: which of the two is last depends on the processes' order. */

@@ -44,6 +44,10 @@ public final class SimClock {
     offsetMs = at - System.currentTimeMillis();
   }
 
+  static void setOffset(long ms) {
+    offsetMs = ms;
+  }
+
   static long offset() {
     return offsetMs;
   }
