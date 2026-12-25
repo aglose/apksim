@@ -166,6 +166,7 @@ final class InstallState {
    */
   private static boolean seesBrowser(Application app, android.content.IntentFilter web) throws Exception {
     if (app.getApplicationInfo().targetSdkVersion < 30) return true;
+    if (Boolean.FALSE.equals(AppInfo.manifestHasQueriesOrAll(app.getApplicationInfo().sourceDir))) return false;
     android.content.res.AssetManager assets = app.getAssets();
     int cookie = assets.findCookieForPath(app.getApplicationInfo().sourceDir);
     if (cookie == 0) return true;  // no APK of its own to ask
