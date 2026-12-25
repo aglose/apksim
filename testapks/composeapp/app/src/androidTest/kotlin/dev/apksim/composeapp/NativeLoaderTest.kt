@@ -73,6 +73,8 @@ class NativeLoaderTest {
     assertEquals(1, DepJavaFixture.shadowedValue())
     assertEquals(30, DepJavaFixture.dlsymHandleDep())
     assertTrue(DepJavaFixture.childOnLoadRan)
+    // A failed JNI request must leave the exception for the caller and allow the next load.
+    assertThrows(UnsatisfiedLinkError::class.java) { DepJavaFixture.reload("missing_depjava_fixture", false) }
     DepJavaFixture.reload("depjavaparent", false)
     val dir = InstrumentationRegistry.getInstrumentation().targetContext.applicationInfo.nativeLibraryDir
     val so = File(dir, "libdepjavaparent.so")
