@@ -15,6 +15,12 @@ import androidx.test.runner.AndroidJUnitRunner
 class HarnessRunner : AndroidJUnitRunner() {
   override fun onCreate(arguments: Bundle) {
     onCreateTargetPackage = targetContext?.packageName  // set up before onCreate, as on a device
+    onCreateRuns++
+    if (arguments.getString("runnerState") != null) {
+      onCreateApplication = targetContext.applicationContext
+      targetContext.getSharedPreferences("harness_runner", Context.MODE_PRIVATE).edit().putString("set", "in onCreate").commit()
+      targetContext.openFileOutput("harness_runner.txt", Context.MODE_PRIVATE).use { it.write("in onCreate".toByteArray()) }
+    }
     val listeners = arguments.getString("listener")
     arguments.putString(
       "listener", listOfNotNull(listeners, RecordingListener::class.java.name).joinToString(","))
@@ -28,6 +34,10 @@ class HarnessRunner : AndroidJUnitRunner() {
 
 /** What HarnessRunner.onCreate saw (RunnerListenersTest). */
 @Volatile var onCreateTargetPackage: String? = null
+
+/** How often it ran, and with -e runnerState the application it kept (ClassFixtureArgumentsTest). */
+@Volatile var onCreateRuns = 0
+@Volatile var onCreateApplication: Context? = null
 
 /** The test Application HarnessRunner asks for: the app's own, with a test's additions. */
 class HarnessTestApplication : ComposeApp() {
@@ -58,6 +68,7 @@ class HarnessTestApplication : ComposeApp() {
   override fun onCreate() {
     super.onCreate()
     created = true
+    check(!java.lang.Boolean.getBoolean("harness.failOnCreate")) { "the harness's onCreate fails" }  // exit-check.py
     registerActivityLifecycleCallbacks(EveryCreate)
     // A per-Application ComponentCallbacks, new with each Application (AppCallbacksConformanceTest).
     perApplication += PerApplicationMemory().also { registerComponentCallbacks(it) }

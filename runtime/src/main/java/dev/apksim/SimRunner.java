@@ -134,11 +134,79 @@ public class SimRunner extends RobolectricTestRunner {
       SimForeignRunner.runHere(this, notifier);
       return;
     }
-    // (Its fixtures do not run either when every test is ignored.)
-    if (!getDescription().getChildren().stream().allMatch(Instrument::isIgnored)) {
-      TestRunnerSetup.beforeClass(getTestClass().getJavaClass());
+    setUpAhead = TestRunnerSetup.wantedByFixtures(getTestClass().getJavaClass());
+    try {
+      super.run(notifier);
+    } finally {
+      setUpAhead = false;  // (every test is ignored: neither they nor the fixtures ran)
+      if (ahead != null) tearDownAhead();
     }
-    super.run(notifier);
+  }
+
+  /** Whether the first test's environment is to be set up before the class's fixtures ({@link TestRunnerSetup#wantedByFixtures}). */
+  private boolean setUpAhead;
+  /** The test whose environment is set up ahead of the class's fixtures, until it starts. */
+  private FrameworkMethod ahead;
+  private org.robolectric.internal.bytecode.Sandbox aheadSandbox;
+  /** What that setup threw: the test's failure. */
+  private Throwable aheadFailure;
+
+  /**
+   * The environment of [method], the first test that runs, ahead of the class's @ClassRule and @BeforeClass: the same
+   * one the test then gets, so what the runner's onCreate sets up there reaches both.
+   */
+  private void setUpAhead(org.robolectric.internal.bytecode.Sandbox sandbox, FrameworkMethod method) {
+    setUpAhead = false;
+    sandbox.runOnMainThreadWithClassLoader(() -> {
+      try {
+        super.beforeTest(sandbox, method, getBootstrappedMethod(sandbox, method));
+      } catch (Throwable t) {
+        // Here too, not only as the test's failure: the fixtures run next, and one that fails for it is all JUnit reports.
+        logAhead("setting up the first test ahead of its class's fixtures failed: ", t);
+        aheadFailure = t;
+      }
+    });
+    ahead = method;
+    aheadSandbox = sandbox;
+  }
+
+  @Override
+  protected void beforeTest(org.robolectric.internal.bytecode.Sandbox sandbox, FrameworkMethod method, Method bootstrappedMethod)
+      throws Throwable {
+    if (method != ahead) {
+      super.beforeTest(sandbox, method, bootstrappedMethod);
+      return;
+    }
+    Throwable failure = aheadFailure;
+    ahead = null;
+    aheadSandbox = null;
+    aheadFailure = null;
+    if (failure != null) throw failure;
+    TestRunnerSetup.LISTENERS.environmentReady();  // this test's start, which its setup came before
+  }
+
+  /** The class's fixtures failed, so the test whose environment they had never started: it ends as after a test. */
+  private void tearDownAhead() {
+    FrameworkMethod method = ahead;
+    aheadSandbox.runOnMainThreadWithClassLoader(() -> {
+      try {
+        try {
+          afterTest(method, getBootstrappedMethod(aheadSandbox, method));
+        } finally {
+          finallyAfterTest(method);
+        }
+      } catch (Throwable t) {
+        logAhead("the teardown after a class's failed fixtures failed: ", t);
+      }
+    });
+    ahead = null;
+    aheadSandbox = null;
+    aheadFailure = null;
+  }
+
+  private static void logAhead(String what, Throwable t) {
+    System.err.println("[apksim] " + what + t);
+    t.printStackTrace();
   }
 
   /** The class whose tests this runs. */
@@ -582,6 +650,7 @@ public class SimRunner extends RobolectricTestRunner {
 
   @Override
   protected void configureSandbox(org.robolectric.internal.bytecode.Sandbox sandbox, FrameworkMethod method) {
+    if (method == ahead) return;  // done for this very test, whose environment is up
     org.robolectric.internal.bytecode.ShadowMap.Builder builder =
         INJECTOR.getInstance(ShadowProviders.class).getBaseShadowMap().newBuilder();
     addLazyShadows(builder);
@@ -593,6 +662,7 @@ public class SimRunner extends RobolectricTestRunner {
     // Before a class's @ClassRule and @BeforeClass, which run ahead of its first test's environment (issue 1311). Not
     // sooner: Bundle is a framework class, which must initialize inside the configured sandbox.
     if (TestActivities.testRun()) TestRunnerSetup.registerArguments();
+    if (setUpAhead) setUpAhead(sandbox, method);  // (the class's first test that is not ignored)
   }
 
   /**
