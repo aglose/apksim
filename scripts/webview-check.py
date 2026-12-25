@@ -744,7 +744,8 @@ def launch(out, port, start, tries=4):
         page = until(lambda: (lines() or [""])[0], lambda t: "finished" in t and "error" in t)
         why = "-2 net::ERR_INTERNET_DISCONNECTED" if options == ["--no-network"] else "-6 net::ERR_CONNECTION_REFUSED"
         check(f"{start}: a web address nobody serves is an error", page == f"page: started error {why} finished", page)
-        odd = '<button id="a&#9;b&#10;c&#30;d">odd id</button>'  # an id is the page's to choose, and `nodes tree` separates by these
+        odd = '<title>Tree</title><button id="a&#9;b&#10;c&#30;d">odd id</button>'  # an id is the page's to choose, and `nodes tree` separates by these
+        odd += '<div tabindex="0"><p>Visible paragraph</p><p style="position:absolute;top:3000px">Distant paragraph</p></div>'
         odd += '<div style="height:3000px"></div><a id="below" href="#top" aria-label="Below fold">link</a>'
         say(f"open apksim://webview?url={urllib.parse.quote('data:text/html,' + urllib.parse.quote(odd), safe='')}")
         found = until(lambda: [r.split("\t")[2:] for r in say("nodes tree").split("\x1e") if "\todd id" in r], bool)
@@ -756,6 +757,13 @@ def launch(out, port, start, tries=4):
         check(f"{start}: a link below the fold is in the tree but not visible or audited",
               len(below) == 1 and below[0].get("offscreen") and not visible and len(flags) == 1 and "v" not in flags[0]
               and "Below fold" not in audit and "odd id" in audit, (below, visible, flags, audit))
+        # Both paragraphs belong to one focusable group. Only the one in view should be read with it.
+        say("screenreader on")
+        nodes = say("nodes")
+        spoken = say("screenreader traversal")
+        say("screenreader off")
+        check(f"{start}: the screen reader leaves out a paragraph below the fold",
+              "Distant paragraph" in nodes and "Visible paragraph" in spoken and "Distant paragraph" not in spoken, spoken)
         # The page comes first in the tree and offers the same field and button as the app.
         say("open apksim://webview?login")
         before = until(lambda: say("nodes"), lambda t: "Page untouched" in t)

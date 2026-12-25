@@ -456,7 +456,8 @@ elements without knowing of pages. It was one empty view before.
   a name or something to do; the HTML id is the resource name; a password's text is bullets; a text field's label is its hint, a link's its description. What is scrolled out
   of view is there with no area (`AccessibilityNodeInfo.offscreen` in its extras). Read from Chromium's sources, and one page was compared with a recording from a device.
   `Nodes.Node.onScreen` checks that extra as well as `isVisibleToUser` for selectors, audits, journeys, screen reader labels and both forms of `nodes`.
-  Part `screen` checks a link below the fold. UiAutomation still receives the node so it can scroll it into view.
+  Part `screen` checks a link below the fold and that a paragraph there is not read with its visible group.
+  UiAutomation still receives the node so it can scroll it into view.
 - *When*: nothing runs in a page until somebody reads the screen. After that the page says once that it has changed (a `MutationObserver`), and is walked again at the next reading.
   A control command waits (`LateTrees.waking`) for the page to have taken the input before it, then for a tree not older than 100 ms, 1 s at most. A test's reading does not
   wait, as on a device: it gets the last tree and asks for the next.
