@@ -110,7 +110,7 @@ An Espresso test in `src/androidTest` runs here from the APKs Gradle already bui
 
     `-e class` also takes `Class#method` for one test and a comma-separated list. The [quick start](#quick-start) has the whole-APK run and the CI runner.
 
-3. Read the result. The run prints what `am instrument -w -r` prints on a device, an `INSTRUMENTATION_STATUS` block per test, and exits 1 on any failure. For JUnit XML, run the same APKs through `scripts/instrument.py` with `--xml` (app APK first there). To watch the test, add [`--window`](#watching-a-run).
+3. Read the result. Like `am instrument -w -r`, the run prints `INSTRUMENTATION_STATUS` blocks for each test's start and end, and exits 1 on any failure. A call to `Instrumentation.sendStatus` prints its own block with the bundle's keys and values and an `INSTRUMENTATION_STATUS_CODE` line. Use `--instrument` directly to collect these measurements. For JUnit XML, `scripts/instrument.py` with `--xml` requests just the runner's results (app APK first there). To watch the test, add [`--window`](#watching-a-run).
 
 **Use Espresso 3.7.0 or newer.** apksim runs Android 17, which no longer has `InputManager.getInstance()`. Older versions of `espresso-core` call it and fail with a `NoSuchMethodException`, so set `androidx.test.espresso:espresso-core:3.7.0` in the app's `androidTest` dependencies.
 

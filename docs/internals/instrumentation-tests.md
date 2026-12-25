@@ -32,6 +32,14 @@ and listeners are not set up. Robolectric resets its providers before JUnit repo
 (`SimTestStorage`: test_outputfiles, test_runfiles, internal_use and testargs, files under `--test-outputs DIR`,
 default `cache/test-outputs` in the state folder) is registered again before each listener call. The test app's
 `HarnessRunner` adds `RecordingListener` (`RunnerListenersTest`).
+
+`Instrumentation.sendStatus` (issue 1271) writes the test's own blocks to the same stream, with the same formatting as
+an adb server's `am instrument -r` (`LiveInstrumentation.rawStatus`). The framework drops them without a watcher.
+`TestRunnerSetup.watcher` supplies one both to the runner's `init` and to the instrumentation Robolectric makes for
+each test. `RawListener` keeps a report from another thread out of the middle of a test's block. Only the JUnit run
+has a reporter. `instrument.py` asks for just the runner's blocks (`-Dapksim.runnerStatusOnly=true`), since a measurement
+can use the very same keys and status code as a result. `exit-check.py` checks a multiline report from `RunnerListenersTest`.
+
 `-e class a.B#m,a.C`, `notClass`, `package`, `notPackage`, `log true` (list only) work (`Class#method` also selects every parameter of a Parameterized `method[...]`, as androidx's MethodFilter strips the suffix; `Class#method[A]` stays exact; in `class`/`notClass`, `\,` is
 a comma inside a name and `\\` a backslash, for Parameterized's `test[0: x, y]`: an apksim extension, which
 `instrument.py` writes when it names tests; any other backslash is literal), and every `-e` reaches

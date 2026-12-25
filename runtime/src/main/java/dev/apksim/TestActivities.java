@@ -1529,7 +1529,13 @@ public final class TestActivities {
         // The device's configuration, about to be given to the new process: a device says 0 (no bold text), Robolectric's
         // qualifiers leave FONT_WEIGHT_ADJUSTMENT_UNDEFINED (Integer.MAX_VALUE). Later ones leave it, so it stays 0.
         org.robolectric.android.Bootstrap.getConfiguration().fontWeightAdjustment = 0;
-        if (testRun()) oneLifecycleMonitor(self);
+        if (testRun()) {
+          oneLifecycleMonitor(self);
+          // Robolectric initialized this test's instrumentation without the watcher that am instrument supplies.
+          if (TestRunnerSetup.reporter != null) {
+            ReflectionHelpers.setField(Instrumentation.class, self, "mWatcher", TestRunnerSetup.watcher());
+          }
+        }
       }
       org.robolectric.util.reflector.Reflector.reflector(InstrumentationReflector.class, self).onCreate(arguments);
     }

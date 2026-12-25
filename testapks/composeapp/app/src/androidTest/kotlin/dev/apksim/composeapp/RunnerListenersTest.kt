@@ -14,6 +14,13 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 class RunnerListenersTest {
+  /** exit-check.py reads this block from --instrument. Its zero is a measurement, not another test result. */
+  @Test
+  fun aTestReportsItsOwnStatus() {
+    val instrumentation = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+    instrumentation.sendStatus(0, android.os.Bundle().apply { putString("stream", "\nmeasurement from the test\n") })
+  }
+
   @Test
   fun theRunnersListenerHearsTheTest() {
     val me = "theRunnersListenerHearsTheTest(${RunnerListenersTest::class.java.name})"

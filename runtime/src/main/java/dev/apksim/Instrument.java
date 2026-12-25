@@ -142,7 +142,13 @@ final class Instrument {
     // The runner's listeners (its "listener" argument, -e listener), joined at the first test (TestRunnerSetup).
     System.setProperty("apksim.runner", instrumentation);
     core.addListener(TestRunnerSetup.LISTENERS);
-    Result r = core.run(runner);
+    Result r;
+    if (!Boolean.getBoolean("apksim.runnerStatusOnly")) TestRunnerSetup.reporter = raw;
+    try {
+      r = core.run(runner);
+    } finally {
+      TestRunnerSetup.reporter = null;
+    }
     SystemLimits.runEnded();
     if (dev.apksim.dex.Coverage.ON && System.getProperty("apksim.coverage.dir") != null) {
       CoverageDump.write(Path.of(System.getProperty("apksim.coverage.dir")), app, tests);
@@ -618,7 +624,12 @@ final class Instrument {
       status(d, code, stream, code == FAILURE || code == ASSUMPTION ? trace(failure) : null);
     }
 
-    private void status(Description d, int statusCode, String stream, String stack) {
+    /** A test can send a status from another thread. Keep each block together through its status code. */
+    synchronized void report(String block) {
+      if (TestRunnerSetup.reporter == this) out.print(block);  // the run can end while formatting a Bundle
+    }
+
+    private synchronized void status(Description d, int statusCode, String stream, String stack) {
       // Where this test's failure bundle is (--bundles): an extra key, which am instrument parsers keep or ignore.
       String bundle = statusCode == START ? null : Bundles.bundleOf(d);
       if (bundle != null) out.println("INSTRUMENTATION_STATUS: apksim_bundle=" + bundle);
@@ -641,7 +652,7 @@ final class Instrument {
       return w.toString();
     }
 
-    void finish(Result r, long ms) {
+    synchronized void finish(Result r, long ms) {
       StringBuilder s = new StringBuilder("\n\nTime: ").append(ms / 1000.0).append("\n");
       List<Failure> failures = new ArrayList<>(r.getFailures());
       failures.addAll(networkFailures);

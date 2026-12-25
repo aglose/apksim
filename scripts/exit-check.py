@@ -55,6 +55,8 @@ def main():
     units = unit(1, PKG + "FailureBundleTest#a_passes") + unit(2, PKG + "EspressoTest#targetContextIsTheApp")
     # name, apksim's options, the tests, stdin, the environment, the exit status, the exit's line, what else must be printed
     runs = [("a passing test", [], PASSES, b"", {}, 0, QUICK, "OK (1 test)"),
+            ("a test's sendStatus", [], ["-e", "class", PKG + "RunnerListenersTest#aTestReportsItsOwnStatus"], b"", {}, 0, QUICK,
+             "INSTRUMENTATION_STATUS: stream=\nmeasurement from the test\n\nINSTRUMENTATION_STATUS_CODE: 0\n"),
             ("a failing test", [], FAILS, b"", {}, 1, QUICK, None),
             ("a worker after two units", ["--test-worker"], [], units, {}, 0, QUICK, "APKSIM_UNIT: exitcheck 2 "),
             ("a worker given no unit", ["--test-worker"], [], b"", {}, 0, QUICK, None),

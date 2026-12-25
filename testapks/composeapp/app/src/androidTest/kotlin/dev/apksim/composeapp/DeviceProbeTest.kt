@@ -27,7 +27,7 @@ class DeviceProbeTest {
     for (part in lines.chunked(500)) {
       instrumentation.sendStatus(0, Bundle().apply { part.forEach { putString(it.substringBefore('='), it.substringAfter('=')) } })
     }
-    // A test run on apksim has no watcher for the status bundle: the lines are printed as well (Target28Test#probe does too).
+    // device-probe-check.py also reads the plain lines, as it does for the probe app.
     lines.forEach(::println)
   }
 }

@@ -1,6 +1,7 @@
 package dev.apksim;
 
 import android.app.ActivityThread;
+import android.app.IInstrumentationWatcher;
 import android.app.Instrumentation;
 import android.content.ComponentName;
 import android.content.Context;
@@ -35,6 +36,20 @@ public final class TestRunnerSetup {
 
   /** Registered with JUnitCore by Instrument before the run; the runner's listeners join it at the first test. */
   static final Deferred LISTENERS = new Deferred();
+
+  /** Only during the JUnit run, never while probing the runner or warming up a worker. */
+  static volatile Instrument.RawListener reporter;
+
+  static IInstrumentationWatcher watcher() {
+    if (reporter == null) return null;
+    return new IInstrumentationWatcher.Default() {
+      @Override
+      public void instrumentationStatus(ComponentName name, int code, Bundle results) {
+        Instrument.RawListener raw = reporter;
+        if (raw != null) raw.report(LiveInstrumentation.rawStatus(code, results));
+      }
+    };
+  }
 
   private static final ThreadLocal<Bundle[]> CAPTURE = new ThreadLocal<>();
   private static boolean done;
@@ -132,7 +147,7 @@ public final class TestRunnerSetup {
         ComponentName.class, Class.forName("android.app.IInstrumentationWatcher"),
         Class.forName("android.app.IUiAutomationConnection"));
     init.setAccessible(true);
-    init.invoke(instance, RuntimeEnvironment.getActivityThread(), own, target, new ComponentName(pkg, runner), null, null);
+    init.invoke(instance, RuntimeEnvironment.getActivityThread(), own, target, new ComponentName(pkg, runner), watcher(), null);
   }
 
   /** Forwards the run to listeners that join late, replaying the run's start and the current test's start to them. */

@@ -246,15 +246,15 @@ final class LiveInstrumentation {
 
   void status(int code, Bundle results) {
     if (killed || done.isDone()) return;
-    StringBuilder b = new StringBuilder();
     String pretty = !raw && results != null ? results.getString(Instrumentation.REPORT_KEY_STREAMRESULT) : null;
-    if (pretty != null) {
-      b.append(pretty);
-    } else {
-      if (results != null) for (String k : results.keySet()) b.append("INSTRUMENTATION_STATUS: ").append(k).append('=').append(results.get(k)).append('\n');
-      b.append("INSTRUMENTATION_STATUS_CODE: ").append(code).append('\n');
-    }
-    print(b.toString());
+    print(pretty != null ? pretty : rawStatus(code, results));
+  }
+
+  /** The same block for an adb server's am instrument -r and a test's sendStatus under --instrument. */
+  static String rawStatus(int code, Bundle results) {
+    StringBuilder b = new StringBuilder();
+    if (results != null) for (String k : results.keySet()) b.append("INSTRUMENTATION_STATUS: ").append(k).append('=').append(results.get(k)).append('\n');
+    return b.append("INSTRUMENTATION_STATUS_CODE: ").append(code).append('\n').toString();
   }
 
   void finished(int code, Bundle results) {

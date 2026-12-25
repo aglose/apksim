@@ -262,7 +262,8 @@ def spawn(app, test, extra_args, apksim_opts, pooled=False, booted=None):
         cidfile = os.path.join(cid_dir, "cid")
         # (-i: a pooled process's stdin, where its test comes, must reach the container)
         launcher = launcher[:run + 1] + ["--cidfile", cidfile] + (["-i"] if pooled else []) + launcher[run + 1:]
-    cmd = launcher + ["--instrument", test]
+    # Only the runner's blocks describe tests. A test's sendStatus can use the very same keys and codes.
+    cmd = launcher + ["--instrument", test, "--jvm", "-Dapksim.runnerStatusOnly=true"]
     for k, v in extra_args:
         cmd += ["-e", k, v]
     if REAP_EARLY or EXIT_MARKS:  # the process reports its exit status ahead of its teardown, and what the teardown cost
