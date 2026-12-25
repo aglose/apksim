@@ -3516,9 +3516,15 @@ final class MethodTranslator implements Opcodes {
       return;
     }
     if (opcode == INVOKESTATIC && "java/lang/Thread".equals(ownerName) && "sleep".equals(m.name())
-        && ("(J)V".equals(m.descriptor()) || "(JI)V".equals(m.descriptor()))) {
+        && ("(J)V".equals(m.descriptor()) || "(JI)V".equals(m.descriptor()) || "(Ljava/time/Duration;)V".equals(m.descriptor()))) {
       // A test sleeping on the main thread lets the main queue run meanwhile, as a device's own main thread would.
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/TestActivities", "sleep", m.descriptor(), false);
+      return;
+    }
+    if (opcode == INVOKEVIRTUAL && "java/util/concurrent/TimeUnit".equals(ownerName) && "sleep".equals(m.name())
+        && "(J)V".equals(m.descriptor())) {
+      // The same sleep by a unit: its Thread.sleep is inside the JDK, which is not translated, so the call to it is sent on.
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/TestActivities", "sleep", "(Ljava/util/concurrent/TimeUnit;J)V", false);
       return;
     }
     if ((opcode == INVOKEVIRTUAL || opcode == INVOKESPECIAL) && "java/lang/Thread".equals(ownerName)

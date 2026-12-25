@@ -377,8 +377,9 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
 - The Compose rule's idling resource is noted where the translator sees `RobolectricIdlingStrategy`'s constructor, so
   Espresso's waits also wait for Compose (`TestActivities.composeIdling`). ui-test 1.12 gave that constructor a third
   argument; until both shapes were matched, `ComposeEspressoIdleTest` failed on Compose 1.12.
-- `Thread.sleep` in app and test code is translated to `TestActivities.sleep`: in a test run, on the main thread and
-  outside a message dispatch, it runs the main queue's due messages while sleeping (the clock does not move), as a
+- `Thread.sleep` (by `long`s or a `Duration`) and `TimeUnit.sleep` in app and test code are translated to
+  `TestActivities.sleep`: in a test run, on the main thread and outside a message dispatch, it runs the main queue's
+  due messages while sleeping (the clock does not move), as a
   device's main thread would run beside the test thread. A journey polling its fake server for a request that a
   Dispatchers.Main coroutine had not sent yet otherwise waited out its timeout (`MainThreadSleepTest`). Work Compose's
   test library hands to `runOnUiThread` (its clock's frames, runOnIdle) counts as a dispatch, as it is a main-thread

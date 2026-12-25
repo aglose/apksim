@@ -13,6 +13,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.view.View;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -123,6 +124,25 @@ public final class TestActivities {
     }
     long total = TimeUnit.MILLISECONDS.toNanos(millis);
     pumpFor(total > Long.MAX_VALUE - nanos ? Long.MAX_VALUE : total + nanos);
+  }
+
+  /** Thread.sleep(Duration) in app and test code, as above. */
+  public static void sleep(Duration duration) throws InterruptedException {
+    long nanos = TimeUnit.NANOSECONDS.convert(duration);  // saturates
+    if (nanos <= 0 || !pumpsWhileSleeping()) {
+      Thread.sleep(duration);
+      return;
+    }
+    pumpFor(nanos);
+  }
+
+  /** TimeUnit.sleep in app and test code, as above; the unit's own sleep where nothing is to be run meanwhile. */
+  public static void sleep(TimeUnit unit, long duration) throws InterruptedException {
+    if (duration <= 0 || !pumpsWhileSleeping()) {
+      unit.sleep(duration);
+      return;
+    }
+    pumpFor(unit.toNanos(duration));
   }
 
   /**
