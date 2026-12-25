@@ -1990,3 +1990,23 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_check(JNIEnv 
   (*env)->ReleaseStringUTFChars(env, jname, name);
   return (*env)->NewStringUTF(env, r);
 }
+
+static uint8_t jni_raw_buffer[16] = {11, 22, 33, 44, 55, 66, 77, 88};
+
+JNIEXPORT jobject JNICALL Java_dev_apksim_composeapp_LoaderFixture_newJniDirectBuffer(JNIEnv *env, jobject self) {
+  (void)self;
+  return (*env)->NewDirectByteBuffer(env, jni_raw_buffer, sizeof jni_raw_buffer);
+}
+
+JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_LoaderFixture_readArrayLe32(JNIEnv *env, jobject self, jbyteArray arr, jint off) {
+  (void)self;
+  jbyte *ptr = (*env)->GetByteArrayElements(env, arr, NULL);
+  jsize len = (*env)->GetArrayLength(env, arr);
+  jint res = -1;
+  if (ptr && off >= 0 && off + 4 <= len) {
+    const uint8_t *u = (const uint8_t *)ptr + off;
+    res = (jint)((uint32_t)u[0] | ((uint32_t)u[1] << 8) | ((uint32_t)u[2] << 16) | ((uint32_t)u[3] << 24));
+  }
+  if (ptr) (*env)->ReleaseByteArrayElements(env, arr, ptr, JNI_ABORT);
+  return res;
+}

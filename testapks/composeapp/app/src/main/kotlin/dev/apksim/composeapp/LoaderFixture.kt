@@ -70,4 +70,10 @@ object LoaderFixture {
 
   /** The app's assets under loader-fixture/ read through libandroid's AAssetManager_* and AAsset_*. */
   external fun assets(am: AssetManager): String
+
+  /** A JNI NewDirectByteBuffer over static native memory (has no backing byte[] on Android). */
+  external fun newJniDirectBuffer(): java.nio.ByteBuffer
+
+  /** Reads a 32-bit little-endian integer from [arr] at [off] via GetByteArrayElements. */
+  external fun readArrayLe32(arr: ByteArray, off: Int): Int
 }

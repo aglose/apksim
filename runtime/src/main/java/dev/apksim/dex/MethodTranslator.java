@@ -3361,6 +3361,50 @@ final class MethodTranslator implements Opcodes {
   private static final Set<String> THREAD_POOLS = Set.of("java/util/concurrent/ThreadPoolExecutor",
       "java/util/concurrent/ScheduledThreadPoolExecutor");
 
+  private static final Set<String> ART_DIRECT_BUFFER_READS = Set.of(
+      "get()B", "get(I)B", "get([B)Ljava/nio/ByteBuffer;", "get([BII)Ljava/nio/ByteBuffer;",
+      "get(I[B)Ljava/nio/ByteBuffer;", "get(I[BII)Ljava/nio/ByteBuffer;",
+      "getShort()S", "getShort(I)S", "getChar()C", "getChar(I)C",
+      "getInt()I", "getInt(I)I", "getLong()J", "getLong(I)J",
+      "getFloat()F", "getFloat(I)F", "getDouble()D", "getDouble(I)D",
+      "put(Ljava/nio/ByteBuffer;)Ljava/nio/ByteBuffer;",
+      "put(ILjava/nio/ByteBuffer;II)Ljava/nio/ByteBuffer;",
+      "slice()Ljava/nio/ByteBuffer;", "slice(II)Ljava/nio/ByteBuffer;",
+      "duplicate()Ljava/nio/ByteBuffer;", "asReadOnlyBuffer()Ljava/nio/ByteBuffer;");
+
+  /**
+   * Routes Buffer/ByteBuffer/MappedByteBuffer backing-array queries and direct-buffer reads to
+   * {@code dev.apksim.ArtDirectBuffers} so {@code ByteBuffer.allocateDirect} matches Android's backing {@code byte[]}.
+   */
+  private boolean artDirectBuffer(int opcode, String ownerName, DexFile.MethodRef m, boolean itf) {
+    if (opcode != INVOKEVIRTUAL || itf) return false;
+    if (!"java/nio/ByteBuffer".equals(ownerName) && !"java/nio/MappedByteBuffer".equals(ownerName)
+        && !"java/nio/Buffer".equals(ownerName)) return false;
+    String mn = m.name(), md = m.descriptor();
+    boolean isBB = !"java/nio/Buffer".equals(ownerName);
+    if ("hasArray".equals(mn) && "()Z".equals(md)) {
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/ArtDirectBuffers", "hasArray", "(Ljava/nio/Buffer;)Z", false);
+      return true;
+    }
+    if ("arrayOffset".equals(mn) && "()I".equals(md)) {
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/ArtDirectBuffers", "arrayOffset", "(Ljava/nio/Buffer;)I", false);
+      return true;
+    }
+    if ("array".equals(mn) && "()[B".equals(md) && isBB) {
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/ArtDirectBuffers", "array", "(Ljava/nio/ByteBuffer;)[B", false);
+      return true;
+    }
+    if ("array".equals(mn) && "()Ljava/lang/Object;".equals(md)) {
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/ArtDirectBuffers", "bufferArray", "(Ljava/nio/Buffer;)Ljava/lang/Object;", false);
+      return true;
+    }
+    if (isBB && ART_DIRECT_BUFFER_READS.contains(mn + md)) {
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/ArtDirectBuffers", mn, "(Ljava/nio/ByteBuffer;" + md.substring(1), false);
+      return true;
+    }
+    return false;
+  }
+
   /**
    * ThreadPoolExecutor.setCorePoolSize, on a pool or on an app's subclass of one (Picasso's), or a super call of it: a
    * size above the pool's maximum, which ART takes and the JDK refuses, is set by {@code dev.apksim.ThreadPools}. Any
@@ -3541,6 +3585,7 @@ final class MethodTranslator implements Opcodes {
       return;
     }
     if (clock(opcode, ownerName, m)) return;
+    if (artDirectBuffer(opcode, ownerName, m, itf)) return;
     if (opcode == INVOKESPECIAL && "<init>".equals(m.name()) && "(Z)V".equals(m.descriptor())
         && "androidx/compose/foundation/text/input/internal/CursorAnimationState".equals(ownerName)) {
       // Compose's caret blinks unless made with animate=false; --snapshot holds it (dev.apksim.Snapshot).

@@ -1152,4 +1152,36 @@ class NativeLoaderTest {
     val others = UnwindFixture.others()
     assertTrue(others, others == "arm64" || others == "left 0, caught 42")
   }
+
+  // ByteBuffer.allocateDirect on Android exposes a backing byte[] (hasArray/array/arrayOffset), while JNI's
+  // NewDirectByteBuffer and read-only views do not.
+  @Test fun directByteBuffersMatchArtBackingArraySemantics() {
+    val db = java.nio.ByteBuffer.allocateDirect(32).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+    db.putInt(0x13572468).putInt(0x24681357).putInt(0x55aa33cc).flip()
+    assertTrue(db.hasArray())
+    val off = db.arrayOffset()
+    val arr = db.array()
+    assertEquals(0x13572468, LoaderFixture.readArrayLe32(arr, off))
+    val dup = db.duplicate()
+    dup.position(8).limit(12)
+    val sl = dup.slice()
+    assertTrue(sl.hasArray())
+    assertTrue(sl.array() === arr)
+    assertEquals(8, sl.arrayOffset() - off)
+    assertEquals(0x55aa33cc, LoaderFixture.readArrayLe32(sl.array(), sl.arrayOffset()))
+    arr[off + 4] = 0x5a
+    assertEquals(0x5a, db.get(4).toInt() and 0xff)
+    val ro = db.asReadOnlyBuffer()
+    assertTrue(!ro.hasArray())
+    assertThrows(java.nio.ReadOnlyBufferException::class.java) { ro.array() }
+    assertThrows(java.nio.ReadOnlyBufferException::class.java) { ro.arrayOffset() }
+    val jb = LoaderFixture.newJniDirectBuffer()
+    assertTrue(!jb.hasArray())
+    assertThrows(UnsupportedOperationException::class.java) { jb.array() }
+    assertThrows(UnsupportedOperationException::class.java) { jb.arrayOffset() }
+    val jbs = jb.slice()
+    assertTrue(!jbs.hasArray())
+    assertThrows(UnsupportedOperationException::class.java) { jbs.array() }
+    assertThrows(UnsupportedOperationException::class.java) { jbs.arrayOffset() }
+  }
 }

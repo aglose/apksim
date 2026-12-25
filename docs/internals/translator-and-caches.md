@@ -21,6 +21,17 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `ACC_PUBLIC` or `ACC_PROTECTED` in `dalvik.annotation.InnerClass`; `ClassTranslator` promotes top-level `ACC_PUBLIC`
   from `innerAccess` (leaving package-private and `private` nested classes non-public) so OpenJDK's `ProxyBuilder` and
   cross-package callers can access them. Checked by `inner-public.dex` (`scripts/check-translator.sh`).
+- **ART `DirectByteBuffer` backing arrays** (`ArtDirectBuffers`, `MethodTranslator`): Android's
+  `ByteBuffer.allocateDirect` allocates a backing `byte[]`, so `hasArray()` is `true` and `array()` / `arrayOffset()`
+  work on writable `allocateDirect` buffers and their `slice()`/`duplicate()` views, while read-only views throw
+  `ReadOnlyBufferException` and `FileChannel.map` / JNI `NewDirectByteBuffer` buffers have `hasArray() == false` and
+  throw `UnsupportedOperationException`. `MethodTranslator` routes `Buffer` / `ByteBuffer` / `MappedByteBuffer`
+  `hasArray`, `arrayOffset`, `array`, `get*`, `put(ByteBuffer)`, `slice`, `duplicate`, and `asReadOnlyBuffer` calls in
+  app bytecode to `ArtDirectBuffers`, creating a lazy weak identity mirror only for buffers whose `array()` is called.
+  Checked by `art-buffers.dex` (`scripts/check-translator.sh`) and
+  `NativeLoaderTest.directByteBuffersMatchArtBackingArraySemantics`. Not done: writes to a mirrored `byte[]` are not
+  automatically flushed before raw JNI `GetDirectBufferAddress` reads or `FileChannel.write` unless a routed read or
+  `array()` runs first.
 - `AppClasses`: adds an `apksim:` URL to the JVM app class path. Class bytes are translated from DEX on demand.
   The JDK percent-encodes the name it asks that URL for, so its handler decodes it (`MappedClassPath.decodePercent`, as
   the runtime's own class path does). Without that, a class or Java resource with a space or a non-ASCII letter in its

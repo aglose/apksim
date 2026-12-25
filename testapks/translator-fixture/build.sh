@@ -339,3 +339,10 @@ java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --debug --min-api 26 --lib "$A
 java "$HERE/inner-public/StripPublic.java" "$OUT/innerpub/dex/classes.dex" \
   'Lfixture/other/Outer$InnerAnnot;' 'Lfixture/other/Outer$PublicNested;' 'Lfixture/other/Outer$ProtectedNested;'
 cp "$OUT/innerpub/dex/classes.dex" "$HERE/inner-public.dex"
+
+# ByteBuffer.allocateDirect backing byte[] semantics (ArtDirectBuffers).
+mkdir -p "$OUT/artbuf/classes" "$OUT/artbuf/dex"
+javac --release 13 -nowarn -d "$OUT/artbuf/classes" "$HERE/art-buffers/Checks.java"
+java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --debug --min-api 26 --lib "$ANDROID_JAR" \
+  --output "$OUT/artbuf/dex" $(find "$OUT/artbuf/classes" -name "*.class")
+cp "$OUT/artbuf/dex/classes.dex" "$HERE/art-buffers.dex"
