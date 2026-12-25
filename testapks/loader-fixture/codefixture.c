@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 static char err[300];
@@ -54,6 +55,29 @@ static const char *rewritten_code(void) {
   return "ok";
 }
 
+// On a 16 KB page of its own, so that it can make its caller's writable and then executable again, which works: nothing
+// runs there in between.
+__attribute__((noinline, aligned(16384))) static int unlocks_and_locks(void *page, size_t len) {
+  if (mprotect(page, len, PROT_READ | PROT_WRITE)) return errno;
+  volatile char *c = page;
+  *c = *c;
+  return mprotect(page, len, PROT_READ | PROT_EXEC) ? errno : 0;
+}
+
+// A library that takes execute permission from the page it is running on (issue 1289): refused, as the return would be a
+// SIGBUS. By the function, and by syscall().
+__attribute__((noinline, aligned(16384))) static const char *mprotect_self_code(void) {
+  size_t page = (size_t)sysconf(_SC_PAGESIZE);
+  void *self = (void *)((uintptr_t)&mprotect_self_code & ~(page - 1));
+  errno = 0;
+  if (mprotect(self, page, PROT_READ | PROT_WRITE) != -1 || errno != EACCES) FAIL("mprotect of the running page: errno %d", errno);
+  errno = 0;
+  if (syscall(SYS_mprotect, self, page, PROT_READ | PROT_WRITE) != -1 || errno != EACCES) FAIL("syscall(SYS_mprotect) of it: errno %d", errno);
+  int e = unlocks_and_locks(self, page);
+  if (e) FAIL("a helper that makes it executable again: errno %d", e);
+  return "ok";
+}
+
 static void *log_there(void *tag) {
   __android_log_write(ANDROID_LOG_WARN, tag, "from a thread the VM does not know");
   return NULL;
@@ -76,6 +100,7 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_CodeFixture_check(JNIEnv *e
   const char *name = (*env)->GetStringUTFChars(env, jname, NULL), *arg = (*env)->GetStringUTFChars(env, jarg, NULL);
   const char *r = !strcmp(name, "cacheType")       ? cache_type()
                   : !strcmp(name, "rewrittenCode") ? rewritten_code()
+                  : !strcmp(name, "mprotectSelf")  ? mprotect_self_code()
                   : !strcmp(name, "logLines")      ? log_lines(arg)
                                                    : "no such check";
   (*env)->ReleaseStringUTFChars(env, jname, name);

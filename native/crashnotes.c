@@ -126,6 +126,168 @@ void crash_note_engine_install(void) {
   if (!scratch(drawn_path, sizeof drawn_path, "first-frame")) drawn_path[0] = 0;
 }
 
+#ifdef __APPLE__
+// W^X / mprotect code-page diagnostics (issue 1289): written to APKSIM_SCRATCH/elf-wx only when RWX mmap/mprotect is
+// refused or mprotect strips execute permission from an ELF module's code pages, so --crash-summary can link a
+// subsequent SIGBUS/SIGSEGV back to the library and memory call.
+enum { WX_RWX = 1, WX_SELF = 2, WX_STRIP = 3, WX_MAX = 16 };
+typedef struct {
+  int kind;
+  char lib[160];
+  char caller[192];
+  char call[16];
+  uintptr_t start, end;
+  uintptr_t start_off, end_off;
+  int prot;
+} WxNote;
+static WxNote wx_notes[WX_MAX];
+static int wx_count;
+static pthread_mutex_t wx_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void wx_entry(const Module *m, char *out, size_t n) {
+  if (!m) { strlcpy(out, "-", n); return; }
+  const char *slash = strrchr(m->name, '/');
+  snprintf(out, n, ENTRY "%s", slash ? slash + 1 : m->name);
+}
+static void wx_caller(const void *caller, char *out, size_t n) {
+  const Module *m = caller ? elf_module_for(caller) : NULL;
+  if (!m) { strlcpy(out, "-", n); return; }
+  const char *slash = strrchr(m->name, '/');
+  snprintf(out, n, ENTRY "%s+0x%lx", slash ? slash + 1 : m->name, (unsigned long)((uintptr_t)caller - m->base));
+}
+static void wx_flush_locked(void) {
+  char path[1100], tmp[1120];
+  if (!scratch(path, sizeof path, "elf-wx")) return;
+  if (!wx_count) {
+    unlink(path);
+    return;
+  }
+  snprintf(tmp, sizeof tmp, "%s.tmp", path);
+  int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  if (fd < 0) return;
+  char buf[4096];
+  size_t at = 0;
+  for (int i = 0; i < wx_count && at + 320 < sizeof buf; i++) {
+    const WxNote *w = &wx_notes[i];
+    int n = 0;
+    if (w->kind == WX_RWX) {
+      n = snprintf(buf + at, sizeof buf - at, "rwx %s %s\n", w->call, w->caller);
+    } else if (w->kind == WX_SELF) {
+      n = snprintf(buf + at, sizeof buf - at, "self %s 0x%lx 0x%lx 0x%lx 0x%lx %s\n",
+                   w->lib, (unsigned long)w->start, (unsigned long)w->end,
+                   (unsigned long)w->start_off, (unsigned long)w->end_off, w->caller);
+    } else if (w->kind == WX_STRIP) {
+      n = snprintf(buf + at, sizeof buf - at, "strip %s 0x%lx 0x%lx 0x%lx 0x%lx 0x%x %s\n",
+                   w->lib, (unsigned long)w->start, (unsigned long)w->end,
+                   (unsigned long)w->start_off, (unsigned long)w->end_off, w->prot, w->caller);
+    }
+    if (n > 0 && at + (size_t)n < sizeof buf) at += (size_t)n;
+  }
+  (void)!write(fd, buf, at);
+  close(fd);
+  rename(tmp, path);
+}
+static void wx_add_locked(const WxNote *w) {
+  if (wx_count >= WX_MAX) {
+    memmove(wx_notes, wx_notes + 1, (size_t)(WX_MAX - 1) * sizeof wx_notes[0]);
+    wx_count = WX_MAX - 1;
+  }
+  wx_notes[wx_count++] = *w;
+  wx_flush_locked();
+}
+
+void crash_note_wx_rwx(const char *call, const void *caller) {
+  int saved = errno;
+  WxNote w = {.kind = WX_RWX};
+  strlcpy(w.call, call ? call : "mmap", sizeof w.call);
+  wx_caller(caller, w.caller, sizeof w.caller);
+  pthread_mutex_lock(&wx_lock);
+  for (int i = 0; i < wx_count; i++) {
+    if (wx_notes[i].kind == WX_RWX && !strcmp(wx_notes[i].call, w.call) && !strcmp(wx_notes[i].caller, w.caller)) {
+      pthread_mutex_unlock(&wx_lock);
+      errno = saved;
+      return;
+    }
+  }
+  wx_add_locked(&w);
+  pthread_mutex_unlock(&wx_lock);
+  errno = saved;
+}
+
+void crash_note_wx_self(const Module *m, uintptr_t start, uintptr_t end, uintptr_t pc) {
+  int saved = errno;
+  WxNote w = {.kind = WX_SELF, .start = start, .end = end,
+              .start_off = m && start >= m->base ? start - m->base : 0,
+              .end_off = m && end >= m->base ? end - m->base : end - start};
+  wx_entry(m, w.lib, sizeof w.lib);
+  wx_caller((const void *)pc, w.caller, sizeof w.caller);
+  pthread_mutex_lock(&wx_lock);
+  for (int i = 0; i < wx_count; i++) {
+    if (wx_notes[i].kind == WX_SELF && !strcmp(wx_notes[i].lib, w.lib) &&
+        wx_notes[i].start == w.start && wx_notes[i].end == w.end && !strcmp(wx_notes[i].caller, w.caller)) {
+      pthread_mutex_unlock(&wx_lock);
+      errno = saved;
+      return;
+    }
+  }
+  wx_add_locked(&w);
+  pthread_mutex_unlock(&wx_lock);
+  errno = saved;
+}
+
+void crash_note_wx_strip(const Module *m, uintptr_t start, uintptr_t end, int prot, const void *caller) {
+  int saved = errno;
+  WxNote w = {.kind = WX_STRIP, .start = start, .end = end, .prot = prot,
+              .start_off = m && start >= m->base ? start - m->base : 0,
+              .end_off = m && end >= m->base ? end - m->base : end - start};
+  wx_entry(m, w.lib, sizeof w.lib);
+  wx_caller(caller, w.caller, sizeof w.caller);
+  pthread_mutex_lock(&wx_lock);
+  for (int i = 0; i < wx_count; i++) {
+    if (wx_notes[i].kind == WX_STRIP && wx_notes[i].start == w.start && wx_notes[i].end == w.end) {
+      wx_notes[i] = w;
+      wx_flush_locked();
+      pthread_mutex_unlock(&wx_lock);
+      errno = saved;
+      return;
+    }
+  }
+  wx_add_locked(&w);
+  pthread_mutex_unlock(&wx_lock);
+  errno = saved;
+}
+
+void crash_note_wx_restore(const Module *m, uintptr_t start, uintptr_t end) {
+  int saved = errno;
+  pthread_mutex_lock(&wx_lock);
+  int changed = 0;
+  for (int i = 0; i < wx_count; ) {
+    WxNote *w = &wx_notes[i];
+    if (w->kind == WX_STRIP && start < w->end && end > w->start) {
+      if (start <= w->start && end >= w->end) {
+        memmove(w, w + 1, (size_t)(wx_count - i - 1) * sizeof wx_notes[0]);
+        wx_count--;
+        changed = 1;
+        continue;
+      }
+      if (start <= w->start) {
+        w->start = end;
+        w->start_off = m && w->start >= m->base ? w->start - m->base : 0;
+        changed = 1;
+      } else if (end >= w->end) {
+        w->end = start;
+        w->end_off = m && w->end >= m->base ? w->end - m->base : w->end - w->start;
+        changed = 1;
+      }
+    }
+    i++;
+  }
+  if (changed) wx_flush_locked();
+  pthread_mutex_unlock(&wx_lock);
+  errno = saved;
+}
+#endif
+
 // Only async-signal-safe calls. The text is EngineHint.java's; droidsim runs on macOS arm64 and Linux x86_64.
 void crash_note_engine(void) {
   int n = atomic_load(&gles_length);

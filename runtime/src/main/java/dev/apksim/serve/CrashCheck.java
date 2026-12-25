@@ -152,6 +152,28 @@ public final class CrashCheck {
     List<String> jvm = run(launcher, dir.resolve("hs_err_pid7.log"));
     check("launcher: a crash with no APK library in it has the known gaps alone", has(jvm, "[apksim] known gaps in this run: manifest: sharedUserId is ignored")
         && jvm.stream().noneMatch(l -> l.contains("OpenGL ES") || l.contains("missing functions") || l.contains("--engine") || l.contains("nothing here implements")));
+    // W^X / mprotect code-page diagnostics (issue 1289): linked to the crashing APK library, omitted for JVM/other libs.
+    Files.delete(dir.resolve("elf-gles"));
+    Files.writeString(dir.resolve("elf-wx"),
+        "rwx mmap lib/arm64-v8a/libfoo.so+0x1200\n"
+            + "self lib/arm64-v8a/libfoo.so 0x7000004000 0x700000c000 0x4000 0xc000 lib/arm64-v8a/libfoo.so+0x46f8\n"
+            + "strip lib/arm64-v8a/libfoo.so 0x7000004000 0x700000c000 0x4000 0xc000 0x3 lib/arm64-v8a/libfoo.so+0x1400\n"
+            + "rwx mmap lib/arm64-v8a/libother.so+0x200\n");
+    String wxBus = bare.replace("0x0000007000004608", "0x00000070000046f8")
+        .replace("SIGSEGV (0xb)", "SIGBUS (0xa)")
+        .replace("11 (SIGSEGV), si_addr: 0x0", "10 (SIGBUS), si_code: 1 (BUS_ADRALN), si_addr: 0x00000070000046f8");
+    Files.writeString(dir.resolve("hs_err_pid7.log"), wxBus);
+    List<String> wxOut = run(launcher, dir.resolve("hs_err_pid7.log"));
+    check("launcher: wx rwx note for crashing library",
+        has(wxOut, "[apksim]   mmap(PROT_WRITE|PROT_EXEC) was refused earlier in lib/arm64-v8a/libfoo.so+0x1200 (macOS Apple Silicon enforces W^X)"));
+    check("launcher: wx self-mprotect note for crashing library",
+        has(wxOut, "[apksim]   mprotect refused to remove execute permission from active code page of lib/arm64-v8a/libfoo.so (0x4000-0xc000, caller lib/arm64-v8a/libfoo.so+0x46f8); macOS Apple Silicon enforces W^X and 16 KB pages"));
+    check("launcher: wx strip note for fault in stripped code range",
+        has(wxOut, "[apksim]   mprotect changed code pages of lib/arm64-v8a/libfoo.so (0x4000-0xc000) to non-executable (prot=0x3, caller lib/arm64-v8a/libfoo.so+0x1400) before this fault; macOS Apple Silicon enforces W^X and 16 KB pages"));
+    check("launcher: no wx note for unrelated library", wxOut.stream().noneMatch(l -> l.contains("libother")));
+    Files.writeString(dir.resolve("hs_err_pid7.log"), vm);
+    List<String> jvmWx = run(launcher, dir.resolve("hs_err_pid7.log"));
+    check("launcher: no wx note for JVM crash", jvmWx.stream().noneMatch(l -> l.contains("W^X")));
     // A missing report: a line saying so, never a failure.
     List<String> none = run(launcher, dir.resolve("nothing-here.log"));
     check("launcher: a missing report (" + none + ")", none.size() == 1 && none.get(0).startsWith("[apksim] exit 134: native crash (no report"));

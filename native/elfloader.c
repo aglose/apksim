@@ -287,6 +287,20 @@ Module *elf_module_for(const void *addr) {
   return NULL;
 }
 
+int elf_is_code_range(const Module *m, uintptr_t start, uintptr_t end) {
+  if (!m || start >= end) return 0;
+  const Phdr *ph = (const Phdr *)m->phdr;
+  if (!ph) return 0;
+  size_t page = (size_t)getpagesize();
+  for (int i = 0; i < m->phnum; i++) {
+    if (ph[i].type != PT_LOAD || !(ph[i].flags & 1)) continue;
+    uintptr_t lo = (m->base + (uintptr_t)ph[i].vaddr) & ~(page - 1);
+    uintptr_t hi = (m->base + (uintptr_t)ph[i].vaddr + (uintptr_t)ph[i].memsz + page - 1) & ~(page - 1);
+    if (start < hi && end > lo) return 1;
+  }
+  return 0;
+}
+
 void *elf_find_visible(Module *from, const char *name) {
   if (from && from->space) {
     void *p = elf_find_in_group(from, name);

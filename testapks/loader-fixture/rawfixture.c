@@ -360,6 +360,16 @@ static const char *output(void) {
   return "ok";
 }
 
+// Its own `svc` that takes execute permission from the page it is on (issue 1289): refused on a Mac, whose way back from
+// the call would be a SIGBUS.
+static const char *mprotect_self(void) {
+#ifdef __aarch64__
+  long page = sysconf(_SC_PAGESIZE), r = raw(226, (long)&raw & ~(page - 1), page, 3, 0, 0, 0);
+  if (r != -EACCES) FAIL("mprotect gave %ld", r);
+#endif
+  return "ok";
+}
+
 JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_RawFixture_check(JNIEnv *env, jobject self, jstring jname, jstring jdir) {
   (void)self;
   const char *name = (*env)->GetStringUTFChars(env, jname, NULL), *dir = (*env)->GetStringUTFChars(env, jdir, NULL);
@@ -373,6 +383,7 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_RawFixture_check(JNIEnv *en
   if (!strcmp(name, "fault")) r = fault(0);
   if (!strcmp(name, "rawFault")) r = fault(1);
   if (!strcmp(name, "events")) r = events();
+  if (!strcmp(name, "mprotectSelf")) r = mprotect_self();
   if (!strcmp(name, "output")) r = output();
   (*env)->ReleaseStringUTFChars(env, jname, name);
   (*env)->ReleaseStringUTFChars(env, jdir, dir);

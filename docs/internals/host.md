@@ -414,7 +414,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   names the address `lib/arm64-v8a/NAME.so+0xOFFSET` (checked by a library whose JNI function writes through NULL).
   With an APK library in the crash it also prints the last missing functions native code called (three at most, the
   last one first) and the imports nothing implements of the crashing library and of the one that imports the last one called, from
-  `elf-called` (mapped memory, so a call costs no file write) and `elf-missing` (`native/crashnotes.c`, beside `elf-modules`); and on any crash this run's known gaps
+  `elf-called` (mapped memory, so a call costs no file write) and `elf-missing` (`native/crashnotes.c`, beside `elf-modules`), plus on macOS any W^X `mmap`/`mprotect` refusal or active `mprotect` that stripped execute permission from that library's code pages (`elf-wx`, issue 1289; `CrashCheck`); and on any crash this run's known gaps
   (`known-gaps`, written by `KnownGaps`). A call before the crash is a lead, not proof: another thread may have made it.
   If the app had not drawn yet (no `first-frame` file), such a crash also suggests `--engine droidsim` (launch.md "Other engines").
   Where native code had wanted OpenGL ES that this Mac has no library for, or one that does not load, the line names that instead (`apksim gles install`, or the folder and the reason), drawn or not:

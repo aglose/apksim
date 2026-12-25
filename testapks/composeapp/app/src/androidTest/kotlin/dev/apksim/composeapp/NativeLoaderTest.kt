@@ -1189,6 +1189,14 @@ class NativeLoaderTest {
 
   @Test fun codeWrittenAgainRunsAsLastWritten() = assertEquals("ok", CodeFixture.check("rewrittenCode"))
 
+  // A library that rounds to 16 KB pages and takes execute permission from the one it runs on is told EACCES on a Mac
+  // (issue 1289): the return from mprotect was a SIGBUS. A helper that gives it back before it returns goes on working.
+  @Test fun mprotectDoesNotStripExecuteFromActiveCodePages() {
+    assumeTrue(mac)
+    assertEquals("ok", CodeFixture.check("mprotectSelf"))
+    raw("mprotectSelf")
+  }
+
   // librawfixture.so: what Go's runtime does without the C library (WireGuard, gomobile). Before, its first write to the
   // thread block faulted (one read-only page stood for every thread's), and its own `svc` ended the process with SIGSYS.
   private fun raw(name: String) =

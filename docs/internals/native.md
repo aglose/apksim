@@ -729,7 +729,21 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `codeWrittenAgainRunsAsLastWritten` (a function written over 2,000 times and run each time); both end the
   process without it. Not done: the instruction in code a library writes at run time.
 - `crashnotes.c` (Mac and Linux): what a native crash's summary says besides the signal: a library's unimplemented
-  imports, the last of them called, and on macOS the line for a library's own system call (host.md "Fatal signals").
+  imports, the last of them called, on macOS W^X / `mprotect` code-page events (`elf-wx`, issue 1289), and on macOS the line for a library's own system call (host.md "Fatal signals").
+- Active code-page `mprotect` guard on macOS (`bionic.c` `s_mprotect`, `resumes_in`; issue 1289): on Apple
+  Silicon's 16 KB pages, a library that rounds a target address to `sysconf(_SC_PAGESIZE)` and calls
+  `mprotect(..., PROT_READ | PROT_WRITE)` (without `PROT_EXEC`) can sweep in the calling thread's own executing code
+  page, causing an immediate `SIGBUS` on return from `mprotect`. `s_mprotect` checks the one address the
+  call returns to: its direct caller, or the library code that made a `syscall()` or raw `svc` (`elf_caller`). Callers
+  further up the stack are not checked: a helper may unlock its caller's page, write to it and lock it again. If that
+  address falls in the page-aligned range and `PROT_EXEC` is being cleared, it refuses with `EACCES` (keeping the page
+  executable), logs a one-time diagnostic naming the library and range, and records it in `elf-wx` (`crash_note_wx_self`).
+  Legitimate W↔X toggling on non-active pages (`codefixture.c` `rewritten_code`, Dart JIT, V8) still succeeds; if
+  `mprotect` removes `PROT_EXEC` from another executable `PT_LOAD` range (`elf_is_code_range`) of a loaded module,
+  `crash_note_wx_strip` tracks it (and `crash_note_wx_restore` clears it when `PROT_EXEC` is restored), and RWX
+  refusals (`warn_rwx_refused_once`) name the calling library and record `crash_note_wx_rwx` so `--crash-summary` links
+  both to any subsequent crash. `codefixture.c` `mprotect_self_code` / `NativeLoaderTest.mprotectDoesNotStripExecuteFromActiveCodePages`
+  and `CrashCheck` (`scripts/check-crash.sh`).
 - `jnigraphics.c` (Mac and Linux): libjnigraphics' `AndroidBitmap_*` for ELF code, through `NativeBitmaps` (see "Video").
 - `atrace.c` (Mac and Linux): libandroid's `<android/trace.h>` (`ATrace_isEnabled`, `ATrace_beginSection`, `ATrace_endSection`, `ATrace_beginAsyncSection`, `ATrace_endAsyncSection`, `ATrace_setCounter`), through `NativeTrace` into `PerfettoTracer`; `ATrace_isEnabled` is a single atomic load when tracing is off.
 - `sharedmem.c` (Mac and Linux), "Shared memory" (issue 1173): the NDK's `ASharedMemory_create`, `getSize`, `setProt` and

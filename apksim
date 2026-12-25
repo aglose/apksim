@@ -344,6 +344,8 @@ EOF
         if ((getline l < (dir "known-gaps")) > 0) gaps = l
         # Native code wanted OpenGL ES, which this Mac has no library for: what to run, and not another engine.
         if ((getline l < (dir "elf-gles")) > 0) gles = l
+        # W^X / mprotect code-page diagnostics recorded by bionic.c (issue 1289).
+        nwx = 0; while ((getline l < (dir "elf-wx")) > 0) { nwx++; wx[nwx] = l }
       }
       # A library'"'"'s unimplemented imports, twelve at most, once.
       function missing(e,   n, f, i, s) {
@@ -352,7 +354,10 @@ EOF
         for (i = 1; i <= n && i <= 12; i++) s = s (i > 1 ? ", " : "") f[i]
         printf "[apksim]   %s imports %d function%s nothing here implements: %s%s\n", e, n, (n == 1 ? "" : "s"), s, (n > 12 ? ", ..." : "")
       }
-      /^# +SIG[A-Z0-9]+ \(0x/ && !sig { sig = $0; sub(/^# +/, "", sig); sub(/ .*/, "", sig) }
+      /^# +SIG[A-Z0-9]+ \(0x/ && !sig {
+        sig = $0; sub(/^# +/, "", sig); sub(/ .*/, "", sig)
+        if (match($0, /at pc=0x[[:xdigit:]]+/)) { t = substr($0, RSTART, RLENGTH); sub(/^at pc=/, "", t); pcval = hex(t) }
+      }
       # The crashing thread: its stack bounds and stack pointer, which with the fault address tell a stack overflow.
       /^Stack: \[0x[[:xdigit:]]+,0x[[:xdigit:]]+\], +sp=0x[[:xdigit:]]+/ && !stk {
         stk = $0; t = stk; sub(/^Stack: \[/, "", t); split(t, b, /[],]/); lo = hex(b[1])
@@ -405,6 +410,21 @@ EOF
           }
           missing(applib)
           if (ncalled) for (e in lacks) if (index(" " lacks[e] " ", " " called[1] " ")) missing(e)
+          for (i = 1; i <= nwx; i++) {
+            split(wx[i], wf, " ")
+            if (wf[1] == "rwx") {
+              wlib = wf[3]; sub(/\+0x[0-9a-fA-F]+$/, "", wlib)
+              if (wlib == applib)
+                printf "[apksim]   %s(PROT_WRITE|PROT_EXEC) was refused earlier in %s (macOS Apple Silicon enforces W^X)\n", wf[2], wf[3]
+            } else if (wf[1] == "self") {
+              if (wf[2] == applib)
+                printf "[apksim]   mprotect refused to remove execute permission from active code page of %s (%s-%s, caller %s); macOS Apple Silicon enforces W^X and 16 KB pages\n", wf[2], wf[5], wf[6], wf[7]
+            } else if (wf[1] == "strip") {
+              ws = hex(wf[3]); we = hex(wf[4])
+              if (wf[2] == applib || (fault != "" && fault >= ws && fault < we) || (pcval != "" && pcval >= ws && pcval < we))
+                printf "[apksim]   mprotect changed code pages of %s (%s-%s) to non-executable (prot=%s, caller %s) before this fault; macOS Apple Silicon enforces W^X and 16 KB pages\n", wf[2], wf[5], wf[6], wf[7], wf[8]
+            }
+          }
         }
         if (gaps != "") print gaps
         if (applib != "" && gles != "") print gles
