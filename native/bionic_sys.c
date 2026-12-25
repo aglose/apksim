@@ -231,6 +231,19 @@ static int s_prlimit(int pid, int resource, const ARlimit *set, ARlimit *old) {
 }
 
 // ---------------------------------------------------------------- files
+// Keep the Android errno in sync for plain path calls as for their *at counterparts.
+// Call the original entry points so the Mac's device-path interposers still see them.
+static int s_mkdir(const char *p, unsigned mode) { return result(mkdir(p, (mode_t)mode)); }
+static int s_rmdir(const char *p) { return result(rmdir(p)); }
+static int s_unlink(const char *p) { return result(unlink(p)); }
+static int s_rename(const char *p, const char *q) { return result(rename(p, q)); }
+static int s_link(const char *p, const char *q) { return result(link(p, q)); }
+static int s_symlink(const char *target, const char *p) { return result(symlink(target, p)); }
+static ssize_t s_readlink(const char *p, char *b, size_t n) {
+  ssize_t r = readlink(p, b, n);
+  if (r < 0) bionic_set_errno(errno);
+  return r;
+}
 static int at_fd(int fd) { return fd == -100 ? AT_FDCWD : fd; }
 static int at_flags(int a) {
   return (a & 0x100 ? AT_SYMLINK_NOFOLLOW : 0) | (a & 0x400 ? AT_SYMLINK_FOLLOW : 0);
@@ -429,6 +442,8 @@ void *sys_lookup(const char *name) {
       E("gettimeofday", s_gettimeofday), E("getrusage", s_getrusage),
       E("getrlimit", s_getrlimit), E("getrlimit64", s_getrlimit), E("setrlimit", s_setrlimit), E("setrlimit64", s_setrlimit),
       E("prlimit", s_prlimit), E("prlimit64", s_prlimit),
+      E("mkdir", s_mkdir), E("rmdir", s_rmdir), E("unlink", s_unlink), E("rename", s_rename),
+      E("link", s_link), E("symlink", s_symlink), E("readlink", s_readlink),
       E("unlinkat", s_unlinkat), E("mkdirat", s_mkdirat), E("faccessat", s_faccessat), E("fchmodat", s_fchmodat),
       E("fchownat", s_fchownat), E("linkat", s_linkat), E("symlinkat", s_symlinkat), E("renameat", s_renameat),
       E("readlinkat", s_readlinkat), E("utimensat", s_utimensat), E("futimens", s_futimens), E("msync", s_msync),

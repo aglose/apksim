@@ -2113,7 +2113,7 @@ lgammaf_r	m	host-same	host-same
 lgammal	m	host-differs	host-same/host-differs	mac: long double is 16 bytes, IEEE quad, against 8; x86_64: __float128 (__float128) against long double (long double) noexcept	Mac: Android's long double is IEEE quad; macOS's is a double; x86_64 Linux: Android's long double is IEEE quad; glibc's is the x87's
 lgammal_r	m	host-differs	host-same/host-differs	mac: long double is 16 bytes, IEEE quad, against 8; x86_64: __float128 (__float128, int*) against long double (long double, int*) noexcept	Mac: Android's long double is IEEE quad; macOS's is a double; x86_64 Linux: Android's long double is IEEE quad; glibc's is the x87's
 lgetxattr	c	shim	host-same
-link	c	host-same	host-same	mac: AT_EACCESS 512/16, AT_FDCWD -100/-2, AT_REMOVEDIR 512/128, AT_SYMLINK_FOLLOW 1024/64 and 3 more	Mac: takes none of the AT_* constants
+link	c	shim	host-same	mac: AT_EACCESS 512/16, AT_FDCWD -100/-2, AT_REMOVEDIR 512/128, AT_SYMLINK_FOLLOW 1024/64 and 3 more	Mac: takes none of the AT_* constants
 linkat	c	shim	host-same
 listen	c	host-same	host-same
 listxattr	c	shim	host-same	mac: long (char const*, char*, unsigned long) against long (char const*, char*, unsigned long, int)	Mac: macOS has more arguments (a position, options)
@@ -2194,7 +2194,7 @@ memrchr	c	shim	host-same	arm64: declared nowhere; x86_64: declared nowhere	the h
 memset	c	host-same	host-same
 memset_explicit	c	missing	missing
 mincore	c	shim	host-same
-mkdir	c	host-same	host-same	mac: int (char const*, unsigned int) against int (char const*, unsigned short), AT_EACCESS 512/16, AT_FDCWD -100/-2, AT_REMOVEDIR 512/128, AT_SYMLINK_FOLLOW 1024/64 and 3 more	Mac: mode_t is 16 bits here; the permission bits are the same
+mkdir	c	shim	host-same	mac: int (char const*, unsigned int) against int (char const*, unsigned short), AT_EACCESS 512/16, AT_FDCWD -100/-2, AT_REMOVEDIR 512/128, AT_SYMLINK_FOLLOW 1024/64 and 3 more	Mac: mode_t is 16 bits here; the permission bits are the same
 mkdirat	c	shim	host-same
 mkdtemp	c	host-same	host-same
 mkfifo	c	host-same	host-same	mac: int (char const*, unsigned int) against int (char const*, unsigned short), AT_EACCESS 512/16, AT_FDCWD -100/-2, AT_REMOVEDIR 512/128, AT_SYMLINK_FOLLOW 1024/64 and 3 more	Mac: mode_t is 16 bits here; the permission bits are the same
@@ -2500,7 +2500,7 @@ readdir	c	shim	host-same
 readdir64	c	missing	host-same
 readdir64_r	c	missing	host-same
 readdir_r	c	host-differs	host-same	mac: dirent is 280 bytes against 1048	Mac: dirent is another struct (readdir is a shim)
-readlink	c	host-same	host-same	mac: AT_EACCESS 512/16, AT_FDCWD -100/-2, AT_REMOVEDIR 512/128, AT_SYMLINK_FOLLOW 1024/64 and 3 more	Mac: takes none of the AT_* constants
+readlink	c	shim	host-same	mac: AT_EACCESS 512/16, AT_FDCWD -100/-2, AT_REMOVEDIR 512/128, AT_SYMLINK_FOLLOW 1024/64 and 3 more	Mac: takes none of the AT_* constants
 readlinkat	c	shim	host-same
 readv	c	shim	host-same
 realloc	c	host-same	host-same
@@ -2524,7 +2524,7 @@ remque	c	host-same	host-same
 remquo	m	host-same	host-same
 remquof	m	host-same	host-same
 remquol	m	host-differs	host-same/host-differs	mac: long double is 16 bytes, IEEE quad, against 8; x86_64: __float128 (__float128, __float128, int*) against long double (long double, long double, int*) noexcept	Mac: Android's long double is IEEE quad; macOS's is a double; x86_64 Linux: Android's long double is IEEE quad; glibc's is the x87's
-rename	c	host-same	host-same	mac: AT_EACCESS 512/16, AT_FDCWD -100/-2, AT_REMOVEDIR 512/128, AT_SYMLINK_FOLLOW 1024/64 and 3 more	Mac: takes none of the AT_* constants
+rename	c	shim	host-same	mac: AT_EACCESS 512/16, AT_FDCWD -100/-2, AT_REMOVEDIR 512/128, AT_SYMLINK_FOLLOW 1024/64 and 3 more	Mac: takes none of the AT_* constants
 renameat	c	shim	host-same
 renameat2	c	missing	host-same
 res_init	c	host-same	missing
@@ -2536,7 +2536,7 @@ rewinddir	c	host-same	host-same
 rint	m	host-same	host-same
 rintf	m	host-same	host-same
 rintl	m	host-differs	host-same/host-differs	mac: long double is 16 bytes, IEEE quad, against 8; x86_64: __float128 (__float128) against long double (long double) noexcept	Mac: Android's long double is IEEE quad; macOS's is a double; x86_64 Linux: Android's long double is IEEE quad; glibc's is the x87's
-rmdir	c	host-same	host-same
+rmdir	c	shim	host-same
 round	m	host-same	host-same
 roundf	m	host-same	host-same
 roundl	m	host-differs	host-same/host-differs	mac: long double is 16 bytes, IEEE quad, against 8; x86_64: __float128 (__float128) against long double (long double) noexcept	Mac: Android's long double is IEEE quad; macOS's is a double; x86_64 Linux: Android's long double is IEEE quad; glibc's is the x87's
@@ -2775,7 +2775,7 @@ swapoff	c	missing	host-same
 swapon	c	host-differs	host-same	mac: int (char const*, int) against int (char const*)	Mac: another call under the same name
 swprintf	c	shim	host-same
 swscanf	c	shim	shim
-symlink	c	host-same	host-same	mac: AT_EACCESS 512/16, AT_FDCWD -100/-2, AT_REMOVEDIR 512/128, AT_SYMLINK_FOLLOW 1024/64 and 3 more	Mac: takes none of the AT_* constants
+symlink	c	shim	host-same	mac: AT_EACCESS 512/16, AT_FDCWD -100/-2, AT_REMOVEDIR 512/128, AT_SYMLINK_FOLLOW 1024/64 and 3 more	Mac: takes none of the AT_* constants
 symlinkat	c	shim	host-same
 sync	c	host-same	host-same
 sync_file_range	c	missing	host-same
@@ -2876,7 +2876,7 @@ uncompress	z	host-same	host-same
 uncompress2	z	host-same	host-same
 ungetc	c	shim	shim
 ungetwc	c	shim	shim
-unlink	c	host-same	host-same	mac: AT_EACCESS 512/16, AT_FDCWD -100/-2, AT_REMOVEDIR 512/128, AT_SYMLINK_FOLLOW 1024/64 and 3 more	Mac: takes none of the AT_* constants
+unlink	c	shim	host-same	mac: AT_EACCESS 512/16, AT_FDCWD -100/-2, AT_REMOVEDIR 512/128, AT_SYMLINK_FOLLOW 1024/64 and 3 more	Mac: takes none of the AT_* constants
 unlinkat	c	shim	host-same
 unlockpt	c	host-same	host-same
 unsetenv	c	host-same	host-same

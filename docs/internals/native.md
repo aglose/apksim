@@ -659,7 +659,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     (`mach_vm_protect`), on Linux a map of a region that lost PROT_WRITE is made from a descriptor open for reading only.
   - The Mac's `mprotect` and `access` got shims for their errno alone: code built against bionic may ask `__errno` for its
     address before a call and read there after it (as "socketErrno" checks), which a host's own function does not write to.
-    That holds for the other `host-same` functions as well; these two have a test that saw it.
+    The same goes for `mkdir`, `rmdir`, `unlink`, `rename`, `link`, `symlink` and `readlink`. Their plain names now
+    report errors as their `*at` counterparts do. `patherrno.c` keeps one pointer across all seven and checks
+    ENOTEMPTY (66 on the Mac, 39 on Android). Other `host-same` calls can still leave that pointer stale.
   - Errors: size 0 is -22 (not -1 with an errno), `getSize` of anything else is 0, `dupFromJava` of NULL, another class or a closed
     one is -1. `setProt` of a descriptor that is no region is -1 with ENOTTY, where a device ends the process.
   - Not done: a PROT_EXEC map of a region on the Mac is separate memory (macOS refuses to run a shared file's pages; the
