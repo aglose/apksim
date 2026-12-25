@@ -1,0 +1,17 @@
+# The hierarchy a Maestro flow reads has the layouts that are not important for accessibility, as a device's does:
+# Settings > "Containers" opens ContainersActivity, which puts a label in such a layout.
+# `python3 scripts/maestro-containers-check.py APK` runs it.
+appId: dev.apksim.composeapp
+---
+- launchApp:
+    clearState: true
+- tapOn: "Settings"
+- scrollUntilVisible:
+    element: "Containers"
+- tapOn: "Containers"
+- extendedWaitUntil:
+    visible:
+      id: "containers_label"
+    timeout: 10000
+- assertVisible:
+    id: "containers_layout"

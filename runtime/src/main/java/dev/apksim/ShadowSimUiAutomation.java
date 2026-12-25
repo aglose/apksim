@@ -138,7 +138,20 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
     // equal to every other's (the same root item id, window id undefined), and UiDevice, which collects the roots in a
     // set, kept only the active window's.
     giveWindowId(w.root);
-    AccessibilityNodeInfo info = w.view.createAccessibilityNodeInfo();
+    // The root's child list is made here, not by the controller that answers every later read with the service's flags:
+    // without them its children are only the views that are important for accessibility, and every plain layout between
+    // the root and them is left out of the tree (a device's UiAutomation includes them).
+    Object attach = ReflectionHelpers.getField(w.root, "mAttachInfo");
+    int fetchFlags = ReflectionHelpers.getField(attach, "mAccessibilityFetchFlags");
+    ReflectionHelpers.setField(attach, "mAccessibilityFetchFlags", fetchFlags
+        | AccessibilityNodeInfo.FLAG_SERVICE_REQUESTS_INCLUDE_NOT_IMPORTANT_VIEWS
+        | AccessibilityNodeInfo.FLAG_SERVICE_REQUESTS_REPORT_VIEW_IDS);
+    AccessibilityNodeInfo info;
+    try {
+      info = w.view.createAccessibilityNodeInfo();
+    } finally {
+      ReflectionHelpers.setField(attach, "mAccessibilityFetchFlags", fetchFlags);
+    }
     if (info == null) return null;
     info.setQueryFromAppProcessEnabled(w.view, true);
     return info;

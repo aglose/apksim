@@ -4,4 +4,7 @@
     <item name="stack_label" type="id" />
     <item name="stack_tap" type="id" />
     <item name="stack_deeper" type="id" />
+    <!-- ContainersActivity's views. -->
+    <item name="containers_layout" type="id" />
+    <item name="containers_label" type="id" />
 </resources>
