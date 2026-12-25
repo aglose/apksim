@@ -598,3 +598,12 @@ first call on the manager then crashed. The answers below were compared with an 
   nothing through `onCheckIsTextEditor` (as Flutter's view), a dialog's field and a view that goes.
   *Not as a device*: `showSoftInput` answers true, and counts the keyboard as asked for, for a view that is not served; View's
   `onInputConnectionOpenedInternal`, which a bound input method leads to, is not called (EditText uses it for pictures an input method inserts).
+
+### Watches with missing parents
+
+ShadowSimFileObserver retries Robolectric's registration without a directory that raised a
+FileSystemException. A missing /data otherwise ended a secondary process in attachBaseContext.
+ShadowFileObserver 4.18.1 keys watchedDirectories by path string and registers the directories
+before starting the watcher thread. Check both assumptions on upgrades. FileObserverTest checks
+a valid sibling still delivers CREATE and a later start retries a missing parent. This does not add event
+kinds or shorten the host's polling interval.

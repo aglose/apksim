@@ -765,6 +765,7 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.media.session.MediaSessionManager", "dev.apksim.VolumeKeys$ShadowSimMediaSessionManager", "0"},
       {"android.net.wifi.WifiManager", "dev.apksim.SimWifi$ShadowSimWifiManager", "0"},
       {"android.app.JobSchedulerImpl", "dev.apksim.ShadowSimJobScheduler", "0"},
+      {"android.os.FileObserver", "dev.apksim.ShadowSimFileObserver", "0"},
       {"android.os.Process", "dev.apksim.ShadowSimProcess", "0"},
       {"android.app.NotificationManager", "dev.apksim.ShadowSimNotificationManager", "0"},
       {"android.app.AlarmManager", "dev.apksim.TimeZones$ShadowSimAlarmManager", "0"},
