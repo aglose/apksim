@@ -42,8 +42,19 @@ static void post(int type, float x, float y, float v) {
       return;
     }
   }
+  // Host polls one event per input turn. Keep a drag current when rendering falls behind,
+  // and leave room for the release. Never coalesce across a key, a new contact or a lift.
+  int crowded = (qTail + QUEUE_SIZE - qHead) % QUEUE_SIZE >= QUEUE_SIZE - 2;
+  int prev = (qTail + QUEUE_SIZE - 1) % QUEUE_SIZE;
   int next = (qTail + 1) % QUEUE_SIZE;
-  if (next != qHead) {
+  if (crowded && (type == EV_MOVE || type == EV_TOUCH2_MOVE) && qHead != qTail && queue[prev].type == type) {
+    queue[prev] = (Event){type, x, y, v, clock_gettime_nsec_np(CLOCK_UPTIME_RAW)};
+  } else if (crowded && type == EV_WHEEL && qHead != qTail && queue[prev].type == EV_WHEEL &&
+             queue[prev].x == x && queue[prev].y == y && (queue[prev].v > 0) == (v > 0)) {
+    // A trackpad can outrun Host and leave the next press behind a whole scroll. Wheel
+    // events carry deltas. Sum only queued ticks at the same point in the same direction.
+    queue[prev].v += v;
+  } else if (next != qHead) {
     queue[qTail] = (Event){type, x, y, v, clock_gettime_nsec_np(CLOCK_UPTIME_RAW)};
     qTail = next;
   }

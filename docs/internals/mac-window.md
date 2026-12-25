@@ -4,6 +4,11 @@ Agent reference notes, moved out of AGENTS.md so they are read only when needed.
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
 ## Simulator features (Mac window)
+With one usable slot left in the Mac input queue, a move can replace the preceding move of the same kind.
+That leaves room for the lift after a long drag. At the same threshold wheel deltas at the same point in
+the same direction add up. Other events still use separate slots. `scripts/mac-input-queue-check.sh`
+checks a wrap, a drag of 5,000 moves, two-finger input, and wheel direction and position without a window.
+
 `--window canvas` (default) stays an accessory app with its window ordered out. The first instance hosts one
 NSStatusItem (stack icon and count) and a transient NSPopover in `native/canvas.m`. Each CanvasRow is one
 button, with a CanvasClose beside it (a button inside a button is hidden from VoiceOver). Show brings that instance forward with its native menus and parks the others. Hide parks just that one,
