@@ -211,8 +211,18 @@ class WebViewTreeTest {
   @Test fun whatIsScrolledAwayHasNoArea() = page(
     "<div id=list style='height:100px;overflow:auto'><p id=top style='margin:0;height:40px'>top</p><div style='height:600px'></div><p id=end>end</p></div><div style='height:3000px'></div><button id=below onclick=\"this.textContent = 'clicked'\">below</button>",
   ) {
+    // A replay may expect only the labels in view, even though UiAutomation can find both.
+    fun journeySees(shown: String, hidden: String) {
+      if (!onApksim) return
+      val texts = Class.forName("dev.apksim.Journey", false, WebView::class.java.classLoader).getDeclaredMethod("texts").apply { isAccessible = true }
+      lateinit var labels: List<*>
+      instrumentation.runOnMainSync { labels = texts.invoke(null) as List<*> }
+      assertTrue("$shown in $labels", shown in labels)
+      assertFalse("$hidden in $labels", hidden in labels)
+    }
     assertTrue(node("end").let { bounds(it).isEmpty && it.extras.getBoolean("AccessibilityNodeInfo.offscreen") })
     assertFalse(bounds(node("top")).isEmpty)
+    journeySees("top", "end")
     node("list").act(AccessibilityAction.ACTION_SCROLL_FORWARD)
     node("top") { bounds(it).isEmpty }
     assertTrue(node("list").actionList.contains(AccessibilityAction.ACTION_SCROLL_BACKWARD))
@@ -221,6 +231,7 @@ class WebViewTreeTest {
     node("below") { it.text == "clicked" }
     node("below").act(AccessibilityAction.ACTION_SHOW_ON_SCREEN)
     node("below") { !bounds(it).isEmpty }
+    journeySees("clicked", "top")
     until<Unit>("the view's own scroll") { if (web.scrollY > 0) Unit else null }
   }
 
