@@ -658,7 +658,7 @@ final class PageScripts {
           if (s.position === 'fixed') inner = {...o, clip: o.view};
           let shown = cut(b, inner.clip);
           const doc = e.ownerDocument, page = e === doc.scrollingElement || e === doc.documentElement || e === doc.body && doc.body.scrollHeight <= doc.documentElement.scrollHeight;
-          if (!page && (s.overflowX !== 'visible' || s.overflowY !== 'visible')) inner = {...inner, clip: both(b, inner.clip)};
+          if (!page && s.display !== 'contents' && (s.overflowX !== 'visible' || s.overflowY !== 'visible')) inner = {...inner, clip: both(b, inner.clip)};
           left--;
 
           const kind = r || (svg ? 'image' : 'genericContainer'), field = FIELD.test(kind);

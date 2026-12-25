@@ -456,6 +456,7 @@ elements without knowing of pages. It was one empty view before.
   a name or something to do; the HTML id is the resource name; a password's text is bullets; a text field's label is its hint, a link's its description. What is scrolled out
   of view is there with no area (`AccessibilityNodeInfo.offscreen` in its extras). Read from Chromium's sources, and one page was compared with a recording from a device.
   `Nodes.Node.onScreen` checks that extra as well as `isVisibleToUser` for selectors, audits, journeys, screen reader labels and both forms of `nodes`.
+  A `display: contents` wrapper has no box to clip its children, even with `overflow: hidden`.
   A wrapper with no area takes the union of its visible children's clipped boxes. Otherwise the crawler would skip the
   whole subtree. Part `screen` checks nested wrappers, a link below the fold and that a paragraph there is not read with its visible group.
   UiAutomation still receives the node so it can scroll it into view.
