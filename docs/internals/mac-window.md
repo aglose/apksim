@@ -5,8 +5,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 
 ## Simulator features (Mac window)
 With one usable slot left in the Mac input queue, a move can replace the preceding move of the same kind.
-That leaves room for the lift after a long drag. At the same threshold wheel deltas at the same point in
-the same direction add up. Other events still use separate slots. `scripts/mac-input-queue-check.sh`
+That leaves room for the lift after a long drag. With three slots left (two-finger centre, press and lift), wheel deltas at the same point in
+the same direction add up. Each active input kind reserves a lift slot even after its press has been polled. `scripts/mac-input-queue-check.sh`
 checks a wrap, a drag of 5,000 moves, two-finger input, and wheel direction and position without a window.
 
 `--window canvas` (default) stays an accessory app with its window ordered out. The first instance hosts one

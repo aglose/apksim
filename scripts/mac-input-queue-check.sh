@@ -50,10 +50,25 @@ int main(void) {
   }
   // Wheel ticks from a trackpad can outrun the consumer. A subsequent drag must start
   // without replaying every tick, and neither a reversal nor a different target can merge.
+  for (int pair = 0; pair <= 1; pair++) {
+    qHead = qTail = QUEUE_SIZE - 1;
+    for (int i = 0; i < 5000; i++) post(EV_WHEEL, 10, -10, -0.125f);
+    if (pair) post(EV_TOUCH2_CENTRE, 3, -3, 0);
+    post(pair ? EV_TOUCH2_DOWN : EV_DOWN, 1, -1, 0);
+    post(EV_KEY, 4, -4, 0);
+    post(EV_WHEEL, 2, -2, 1);
+    post(pair ? EV_TOUCH2_UP : EV_UP, 2, -2, 0);
+    for (int i = 0; i < QUEUE_SIZE - 4; i++) expectEvent(EV_WHEEL, 10);
+    if (pair) expectEvent(EV_TOUCH2_CENTRE, 3);
+    expectEvent(pair ? EV_TOUCH2_DOWN : EV_DOWN, 1);
+    if (!pair) expectEvent(EV_KEY, 4);
+    expectEvent(pair ? EV_TOUCH2_UP : EV_UP, 2);
+    assert(!pending());
+  }
   qHead = qTail = QUEUE_SIZE - 1;
   long before = qSeq;
   for (int i = 0; i < 5000; i++) post(EV_WHEEL, 10, -10, -0.125f);
-  if (pending() != QUEUE_SIZE - 2 || qSeq - before != 5000) return 2;
+  if (pending() != QUEUE_SIZE - 4 || qSeq - before != 5000) return 2;
   float total = 0;
   while (pending()) {
     total += queue[qHead].v;
@@ -81,11 +96,24 @@ int main(void) {
   // At the coalescing threshold a reversal, a different target or a key still has its own slot.
   for (int kind = 0; kind < 3; kind++) {
     qHead = qTail = 0;
-    for (int i = 0; i < QUEUE_SIZE - 2; i++) post(EV_WHEEL, 1, -1, 1);
+    for (int i = 0; i < QUEUE_SIZE - 4; i++) post(EV_WHEEL, 1, -1, 1);
     int last = qTail;
     post(kind == 2 ? EV_KEY : EV_WHEEL, kind == 1 ? 2 : 1, -1, kind == 0 ? -1 : 1);
     assert(qTail == last + 1 && queue[last - 1].v == 1);
   }
+  // A consumer may already have taken both downs. Each still needs its own lift.
+  qHead = qTail = 0;
+  post(EV_DOWN, 1, -1, 0);
+  post(EV_TOUCH2_DOWN, 2, -2, 0);
+  expectEvent(EV_DOWN, 1);
+  expectEvent(EV_TOUCH2_DOWN, 2);
+  for (int i = 0; i < 5000; i++) post(EV_KEY, 4, -4, 0);
+  post(EV_TOUCH2_UP, 2, -2, 0);
+  post(EV_UP, 1, -1, 0);
+  for (int i = 0; i < QUEUE_SIZE - 3; i++) expectEvent(EV_KEY, 4);
+  expectEvent(EV_TOUCH2_UP, 2);
+  expectEvent(EV_UP, 1);
+  assert(!pending());
   puts("PASS: window moves, wheel backlog, wraparound, release and ordering");
 }
 PROBE

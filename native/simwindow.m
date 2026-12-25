@@ -20,6 +20,7 @@ typedef struct { int type; float x, y, v; uint64_t nanos; } Event;  // nanos: wh
 #define QUEUE_SIZE 4096
 static Event queue[QUEUE_SIZE];
 static int qHead, qTail;
+static int mouseDown, pairDown;  // releases owed, including presses already polled
 static pthread_mutex_t qLock = PTHREAD_MUTEX_INITIALIZER;
 // Counts events posted, so a Java thread can sleep until the next one (nativeWaitInput) and wake Host's idle loop.
 static pthread_cond_t qPosted = PTHREAD_COND_INITIALIZER;
@@ -44,17 +45,25 @@ static void post(int type, float x, float y, float v) {
   }
   // Host polls one event per input turn. Keep a drag current when rendering falls behind,
   // and leave room for the release. Never coalesce across a key, a new contact or a lift.
-  int crowded = (qTail + QUEUE_SIZE - qHead) % QUEUE_SIZE >= QUEUE_SIZE - 2;
+  // A matching scroll burst leaves three slots for CENTRE, DOWN and UP. Even a key
+  // or a direction change cannot spend a slot reserved for an accepted press.
+  int room = QUEUE_SIZE - 1 - (qTail + QUEUE_SIZE - qHead) % QUEUE_SIZE;
+  int owed = mouseDown + pairDown;
+  int press = type == EV_DOWN || type == EV_TOUCH2_DOWN;
+  int release = (type == EV_UP && mouseDown) || (type == EV_TOUCH2_UP && pairDown);
+  int crowded = room <= owed;
   int prev = (qTail + QUEUE_SIZE - 1) % QUEUE_SIZE;
   int next = (qTail + 1) % QUEUE_SIZE;
   if (crowded && (type == EV_MOVE || type == EV_TOUCH2_MOVE) && qHead != qTail && queue[prev].type == type) {
     queue[prev] = (Event){type, x, y, v, clock_gettime_nsec_np(CLOCK_UPTIME_RAW)};
-  } else if (crowded && type == EV_WHEEL && qHead != qTail && queue[prev].type == EV_WHEEL &&
+  } else if (room <= 3 && type == EV_WHEEL && qHead != qTail && queue[prev].type == EV_WHEEL &&
              queue[prev].x == x && queue[prev].y == y && (queue[prev].v > 0) == (v > 0)) {
     // A trackpad can outrun Host and leave the next press behind a whole scroll. Wheel
     // events carry deltas. Sum only queued ticks at the same point in the same direction.
     queue[prev].v += v;
-  } else if (next != qHead) {
+  } else if (release || room > owed + press) {
+    if (type == EV_DOWN || type == EV_UP) mouseDown = type == EV_DOWN;
+    if (type == EV_TOUCH2_DOWN || type == EV_TOUCH2_UP) pairDown = type == EV_TOUCH2_DOWN;
     queue[qTail] = (Event){type, x, y, v, clock_gettime_nsec_np(CLOCK_UPTIME_RAW)};
     qTail = next;
   }
