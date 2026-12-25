@@ -36,6 +36,11 @@ int main(int argc, char **argv) {
     CHECK(both(0, 7, NULL, &copy) == 0 && copy.cur == edge->cur && copy.max == edge->max);
     CHECK(set(15, second) == 0);  // readable input, a limit without a host equivalent
     CHECK(both(0, 15, edge, edge) == 0 && edge->cur == UINT64_MAX && edge->max == UINT64_MAX);
+    copy = (Limits){24, 23};
+    CHECK(both(0, 15, &copy, &copy) == -1 && *guest == 22);
+    CHECK(copy.cur == 24 && copy.max == 23);
+    CHECK(both(0, 15, &copy, second) == -1 && *guest == 22);
+    CHECK(set(15, &copy) == -1 && *guest == 22);
     CHECK(get(16, NULL) == -1 && *guest == 22);
     FAULT(get(7, second));
     FAULT(get(7, across));

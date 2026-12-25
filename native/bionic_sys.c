@@ -201,15 +201,22 @@ typedef struct { uint64_t cur, max; } ARlimit;
 #define A_INFINITY (~0ULL)
 static uint64_t limit_d2a(rlim_t v) { return v == RLIM_INFINITY ? A_INFINITY : v; }
 static rlim_t limit_a2d(uint64_t v) { return v >= RLIM_INFINITY ? RLIM_INFINITY : v; }
-static int s_getrlimit(int resource, ARlimit *a) {
+static int read_limit(int resource, ARlimit *a) {
   if (resource < 0 || resource > 15) return fail(EINVAL);
   int r = resource_a2d(resource);
   struct rlimit h = {RLIM_INFINITY, RLIM_INFINITY};  // Linux's others (locks, signals, priorities): no limit
   if (r >= 0 && getrlimit(r, &h)) return result(-1);
+  *a = (ARlimit){limit_d2a(h.rlim_cur), limit_d2a(h.rlim_max)};
+  return 0;
+}
+static int copy_limit(ARlimit *a, ARlimit out) {
   // Copy through the kernel. A bad guest pointer must not fault the JVM.
-  ARlimit out = {limit_d2a(h.rlim_cur), limit_d2a(h.rlim_max)};
   if (mach_vm_write(mach_task_self(), (mach_vm_address_t)a, (vm_offset_t)&out, sizeof out)) return fail(EFAULT);
   return 0;
+}
+static int s_getrlimit(int resource, ARlimit *a) {
+  ARlimit out;
+  return read_limit(resource, &out) ? -1 : copy_limit(a, out);
 }
 static int apply_limit(int resource, const ARlimit *a) {
   int r = resource_a2d(resource);
@@ -233,8 +240,12 @@ static int s_prlimit(int pid, int resource, const ARlimit *set, ARlimit *old) {
   mach_vm_size_t got;
   if (set && (mach_vm_read_overwrite(mach_task_self(), (mach_vm_address_t)set, sizeof in,
                                       (mach_vm_address_t)&in, &got) || got != sizeof in)) return fail(EFAULT);
-  if (old && s_getrlimit(resource, old)) return -1;
-  return set ? apply_limit(resource, &in) : 0;
+  if (set && in.cur > in.max) return fail(EINVAL);
+  // Linux copies out the saved pair only after a successful update, even for aliasing pointers.
+  ARlimit out;
+  if (old && read_limit(resource, &out)) return -1;
+  if (set && apply_limit(resource, &in)) return -1;
+  return old ? copy_limit(old, out) : 0;
 }
 static int s_setrlimit(int resource, const ARlimit *a) {
   if (resource < 0 || resource > 15) return fail(EINVAL);

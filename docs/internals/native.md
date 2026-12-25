@@ -498,7 +498,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `tcsetattr` (ENOTTY, as for any descriptor of an app; Linux too); `getrlimit`, `setrlimit`, `prlimit` (resource
   numbers, RLIM_INFINITY). The Mac copies limit pairs through the kernel so an inaccessible input or a read-only
   output returns EFAULT instead of crashing the process. `limits.c` covers the plain and 64-bit entry points, including
-  buffers straddling a protected page. Also supported are `msync` (MS_SYNC is macOS's MS_KILLPAGES); the `*at` calls (AT_FDCWD, AT_REMOVEDIR and the
+  buffers straddling a protected page. An invalid soft limit leaves even an aliased output untouched. Also supported are
+  `msync` (MS_SYNC is macOS's MS_KILLPAGES); the `*at` calls (AT_FDCWD, AT_REMOVEDIR and the
   other flags, UTIME_NOW and UTIME_OMIT); `sysconf`'s `_SC_PAGE_SIZE`, `_SC_OPEN_MAX`, `_SC_CHILD_MAX`. The multibyte functions (`mbrtowc` and the rest, also `<uchar.h>`) are apksim's own
   on both hosts, always UTF-8: macOS's mbstate_t is 128 bytes against 8, and both hosts convert by the process's locale.
   `kill`, `raise` and `pthread_kill` translate signal numbers (SIGUSR1 was SIGBUS); one the app has a handler for is

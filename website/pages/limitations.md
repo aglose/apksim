@@ -178,7 +178,7 @@ Libraries must match the host CPU (`arm64-v8a` on Apple Silicon & arm64 Linux; `
 
 **Resource limits**
 
-On Mac, native `getrlimit`, `setrlimit` and `prlimit` calls report EFAULT for inaccessible limit buffers. Limits without a Mac equivalent still read as unlimited.
+On Mac, native `getrlimit`, `setrlimit` and `prlimit` calls report EFAULT for inaccessible limit buffers. An invalid soft limit above the hard limit returns EINVAL before writing the old pair. Limits without a Mac equivalent still read as unlimited.
 
 **Partial bionic &amp; native stubs**
 
