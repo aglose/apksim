@@ -1,0 +1,85 @@
+# What apksim's packages redistribute: the one list behind THIRD-PARTY-NOTICES.md's tables (scripts/notices.py --write).
+# Tab-separated: group, component, home page, where it is, licence, ships (mac, linux or no), licence texts (files of
+# this folder; /usr/share/doc: the image's packages carry their own), and what scripts/notices.py --artifacts knows it by:
+# jar:GLOB a jar of work/runtime/lib, ext:PATH and crate:NAME a source path inside a native library, pkg:PATH a Java package.
+runtime	Robolectric 4.18.1	https://github.com/robolectric/robolectric	Its jars, and the copies of a few of its files in `apksim.jar`: the Android framework on the JVM	MIT; files from Android: Apache-2.0	mac linux	robolectric.txt Apache-2.0.txt	jar:annotations-4* jar:junit-4.18* jar:nativeruntime-4* jar:nativeruntime-dist-compat-* jar:pluginapi-* jar:plugins-maven-dependency-resolver-* jar:resources-4* jar:robolectric-4* jar:sandbox-* jar:shadowapi-* jar:shadows-framework-* jar:utils-4* jar:utils-reflector-* pkg:org/robolectric
+runtime	Android 17 framework (AOSP)	https://source.android.com/	`android-all-instrumented`, `android-all-flat.jar`, `libandroid_runtime`, `librobolectric-nativeruntime`, Minikin, `hyphen-data`	Apache-2.0	mac linux	Apache-2.0.txt android-NOTICE.txt	jar:android-all-instrumented-* pkg:org/apache/harmony pkg:org/apache/http pkg:org/apache/commons/logging pkg:org/json ext:frameworks
+runtime	ASM 9	https://asm.ow2.io/	Class inspection and rewriting	BSD-3-Clause	mac linux	asm.txt	jar:asm-9* jar:asm-commons-* jar:asm-tree-*
+runtime	Bouncy Castle	https://www.bouncycastle.org/	`bcprov`: the `BKS` keystore and crypto providers	MIT	mac linux	bouncycastle.txt	jar:bcprov-*
+runtime	Conscrypt	https://github.com/google/conscrypt	The TLS provider apps expect; the framework jar has a copy	Apache-2.0	mac linux	Apache-2.0.txt conscrypt-NOTICE.txt	jar:conscrypt-* pkg:com/android/org/conscrypt
+runtime	BoringSSL	https://boringssl.googlesource.com/boringssl/	In Conscrypt's native library	Apache-2.0; parts MIT and BSD	mac linux	boringssl.txt	
+runtime	ICU4J	https://github.com/unicode-org/icu	ICU for the runtime	Unicode-3.0 and others	mac linux	icu.txt	jar:icu4j-*
+runtime	Guava, `failureaccess`, `listenablefuture`	https://github.com/google/guava	Robolectric dependencies	Apache-2.0	mac linux	Apache-2.0.txt	jar:guava-* jar:failureaccess-* jar:listenablefuture-*
+runtime	Error Prone annotations	https://github.com/google/error-prone	Annotations; also in the framework jar	Apache-2.0	mac linux	Apache-2.0.txt	jar:error_prone_annotations-* pkg:com/google/errorprone
+runtime	J2ObjC annotations, AutoValue annotations, TestParameterInjector	https://github.com/google	Robolectric dependencies	Apache-2.0	mac linux	Apache-2.0.txt	jar:j2objc-annotations-* jar:auto-value-annotations-* jar:test-parameter-injector-*
+runtime	JSpecify	https://jspecify.dev/	Annotations	Apache-2.0	mac linux	Apache-2.0.txt	jar:jspecify-* pkg:org/jspecify
+runtime	javax.inject	https://github.com/javax-inject/javax-inject	Robolectric dependency	Apache-2.0	mac linux	Apache-2.0.txt	jar:javax.inject-*
+runtime	javax.annotation-api	https://github.com/javaee/javax.annotation	Robolectric dependency	CDDL-1.1 or GPL-2.0 with Classpath Exception	mac linux	javax-annotation.txt	jar:javax.annotation-api-*
+runtime	JUnit 4	https://junit.org/junit4/	Test runner; `apksim.jar` has changed copies of a few classes	EPL-1.0	mac linux	junit4.txt	jar:junit-4.13* pkg:org/junit
+runtime	Hamcrest 1.3	https://github.com/hamcrest/JavaHamcrest	Test runner	BSD-3-Clause	mac linux	hamcrest.txt	jar:hamcrest-core-*
+runtime	AndroidX Test	https://developer.android.com/jetpack/androidx/releases/test	`monitor`, `espresso-idling-resource`: instrumentation tests	Apache-2.0	mac linux	Apache-2.0.txt	jar:monitor-* jar:espresso-idling-resource-*
+runtime	SnakeYAML	https://bitbucket.org/snakeyaml/snakeyaml	Robolectric dependency	Apache-2.0	mac linux	Apache-2.0.txt	jar:snakeyaml-*
+runtime	sqlite4java	https://bitbucket.org/almworks/sqlite4java	The jar, and its natives in `shadows-framework`	Apache-2.0	mac linux	Apache-2.0.txt	jar:sqlite4java-*
+runtime	Eclipse Temurin JDK 24	https://adoptium.net/	The Java runtime: `work/jre` in a release's tarball, `/opt/java/openjdk` in the image. Its own notices are in its `legal` folder; its source is at https://github.com/adoptium/jdk24u	GPL-2.0 with Classpath Exception	mac linux	GPL-2.0-classpath.txt	
+runtime	OpenBSD `fts`	https://android.googlesource.com/platform/bionic/	`native/bionic_fts.c`, part of `libelfloader`: changed from Android's copy	BSD-3-Clause	mac linux	openbsd-fts.txt	
+runtime	Android's ExpatParser	https://android.googlesource.com/platform/libcore/	`native/expatparser.c` (`libexpatparser`): a C port of `org_apache_harmony_xml_ExpatParser.cpp`, Copyright 2008 The Android Open Source Project	Apache-2.0	mac linux	Apache-2.0.txt	
+runtime	Atkinson Hyperlegible Next	https://github.com/googlefonts/atkinson-hyperlegible-next	`scripts/appmap.woff2` (its Latin part) and every map `apksim map` writes; the documentation site	OFL-1.1	mac linux	../scripts/appmap-font-OFL.txt	
+native	Skia	https://android.googlesource.com/platform/external/skia/	`libandroid_runtime`, `librobolectric-nativeruntime`	BSD-3-Clause	mac linux	skia.txt	ext:external/skia
+native	skcms	https://android.googlesource.com/platform/external/skia/+/refs/heads/main/modules/skcms/	`libandroid_runtime`, `librobolectric-nativeruntime`	BSD-3-Clause	mac linux	skia.txt	
+native	FreeType	https://android.googlesource.com/platform/external/freetype/	`libandroid_runtime`, `librobolectric-nativeruntime`. Portions of this software are copyright © The FreeType Project (https://freetype.org). All rights reserved.	FTL (chosen over GPL-2.0)	mac linux	freetype.txt	ext:external/freetype
+native	HarfBuzz	https://android.googlesource.com/platform/external/harfbuzz_ng/	`libandroid_runtime`, `librobolectric-nativeruntime`	MIT (old style)	mac linux	harfbuzz.txt	ext:external/harfbuzz_ng
+native	ICU 78, ICU 68 and their data	https://android.googlesource.com/platform/external/icu/	`libandroid_runtime`, `librobolectric-nativeruntime`, `work/runtime/icu`; `android.icu` in the framework jar	Unicode-3.0, ICU and others	mac linux	icu.txt icu-68.txt	ext:external/icu pkg:com/ibm/icu
+native	SQLite	https://android.googlesource.com/platform/external/sqlite/	`libandroid_runtime`, `librobolectric-nativeruntime`, sqlite4java	Public domain	mac linux	sqlite.txt	ext:external/sqlite
+native	libpng	https://android.googlesource.com/platform/external/libpng/	`libandroid_runtime`, `librobolectric-nativeruntime`	libpng-2.0	mac linux	libpng.txt	ext:external/libpng
+native	libjpeg-turbo	https://android.googlesource.com/platform/external/libjpeg-turbo/	`libandroid_runtime`, `librobolectric-nativeruntime`. This software is based in part on the work of the Independent JPEG Group.	IJG and BSD-3-Clause	mac linux	libjpeg-turbo.txt	ext:external/libjpeg-turbo
+native	libwebp	https://android.googlesource.com/platform/external/webp/	`libandroid_runtime`, `librobolectric-nativeruntime`	BSD-3-Clause	mac linux	libwebp.txt	ext:external/webp
+native	zlib	https://android.googlesource.com/platform/external/zlib/	`libandroid_runtime`, `librobolectric-nativeruntime`	Zlib	mac linux	zlib.txt	ext:external/zlib
+native	Expat	https://android.googlesource.com/platform/external/expat/	`libandroid_runtime`. The image's `libexpat1` (for `libexpatparser.so`) is Ubuntu's	MIT	mac linux	expat.txt	ext:external/expat
+native	Adobe DNG SDK	https://android.googlesource.com/platform/external/dng_sdk/	`libandroid_runtime`, `librobolectric-nativeruntime`. This product includes DNG technology under license by Adobe Systems Incorporated.	Adobe DNG SDK License	mac linux	dng-sdk.txt	ext:external/dng_sdk
+native	Adobe XMP Toolkit SDK	https://android.googlesource.com/platform/external/XMP-Toolkit-SDK/	`libandroid_runtime`	BSD-3-Clause	mac linux	xmp-toolkit.txt	ext:external/XMP-Toolkit-SDK
+native	PIEX	https://android.googlesource.com/platform/external/piex/	`libandroid_runtime`, `librobolectric-nativeruntime`	Apache-2.0	mac linux	Apache-2.0.txt	ext:external/piex
+native	libultrahdr, image_io	https://android.googlesource.com/platform/external/libultrahdr/	`libandroid_runtime`. This product includes Gain Map technology under license by Adobe.	Apache-2.0	mac linux	Apache-2.0.txt libultrahdr-NOTICE.txt	ext:external/libultrahdr ext:external/image_io
+native	libjxl	https://android.googlesource.com/platform/external/libjxl/	`libandroid_runtime`	BSD-3-Clause	mac linux	libjxl.txt	ext:external/libjxl
+native	Highway	https://android.googlesource.com/platform/external/google-highway/	`libandroid_runtime`	BSD-3-Clause (or Apache-2.0)	mac linux	highway.txt	ext:external/google-highway
+native	Brotli	https://android.googlesource.com/platform/external/brotli/	`libandroid_runtime`; `org.brotli` in the framework jar	MIT	mac linux	brotli.txt	ext:external/brotli pkg:org/brotli
+native	Wuffs	https://android.googlesource.com/platform/external/wuffs-mirror-release-c/	`libandroid_runtime`	Apache-2.0	mac linux	Apache-2.0.txt	ext:external/wuffs-mirror-release-c
+native	{fmt}	https://android.googlesource.com/platform/external/fmtlib/	`libandroid_runtime`	MIT	mac linux	fmt.txt	ext:external/fmtlib
+native	TinyXML-2	https://android.googlesource.com/platform/external/tinyxml2/	`libandroid_runtime`	Zlib	mac linux	tinyxml2.txt	ext:external/tinyxml2
+native	TensorFlow Lite	https://android.googlesource.com/platform/external/tensorflow/	`libandroid_runtime` for Linux	Apache-2.0	mac linux	tensorflow.txt	ext:external/tensorflow
+native	ruy, gemmlowp	https://android.googlesource.com/platform/external/ruy/	`libandroid_runtime` for Linux	Apache-2.0	mac linux	Apache-2.0.txt	ext:external/ruy ext:external/gemmlowp
+native	Fontations: `skrifa`, `read-fonts`, `font-types`	https://android.googlesource.com/platform/external/rust/android-crates-io/	`libandroid_runtime`	Apache-2.0 (or MIT)	mac linux	Apache-2.0.txt	crate:skrifa crate:read-fonts crate:font-types
+native	Rust crates: `cxx`, `env_logger`, `log`, `libc`, `ryu`, `itoa`, `serde`, `serde_core`, `serde_json`	https://android.googlesource.com/platform/external/rust/android-crates-io/	`libandroid_runtime`	Apache-2.0 (or MIT)	mac linux	Apache-2.0.txt	ext:external/rust/cxx crate:env_logger crate:log crate:libc crate:ryu crate:itoa crate:serde crate:serde_core crate:serde_json
+native	Rust crate `memchr`	https://android.googlesource.com/platform/external/rust/android-crates-io/	`libandroid_runtime`	MIT (or Unlicense)	mac linux	memchr.txt	crate:memchr
+native	Rust's standard library, with `gimli`, `addr2line`, `object`, `rustc-demangle`, `compiler_builtins`	https://github.com/rust-lang/rust	`libandroid_runtime`	Apache-2.0 (or MIT); `compiler_builtins`: MIT and Apache-2.0 with LLVM exception	mac linux	rust-std.txt Apache-2.0.txt rust-compiler-builtins.txt	
+native	LLVM: libc++, libc++abi, libunwind, compiler-rt	https://llvm.org/	`libandroid_runtime`, `librobolectric-nativeruntime`	Apache-2.0 with LLVM exception; older parts NCSA or MIT	mac linux	llvm.txt	
+java	Bouncy Castle	https://android.googlesource.com/platform/external/bouncycastle/	`com.android.internal.org.bouncycastle`	MIT	mac linux	bouncycastle-android.txt	pkg:org/bouncycastle
+java	OkHttp 2, Okio	https://android.googlesource.com/platform/external/okhttp/	`com.android.okhttp`	Apache-2.0	mac linux	Apache-2.0.txt	pkg:com/android/okhttp
+java	AndroidX Media3	https://github.com/androidx/media	`android.media.internal`	Apache-2.0	mac linux	Apache-2.0.txt	pkg:androidx/media3
+java	Cronet (Chromium)	https://chromium.googlesource.com/chromium/src/+/main/components/cronet/	`android.net.http.internal`	BSD-3-Clause	mac linux	chromium.txt	pkg:org/chromium
+java	Protocol Buffers	https://android.googlesource.com/platform/external/protobuf/	Several repackaged copies	BSD-3-Clause	mac linux	protobuf.txt	pkg:com/google/protobuf pkg:protobuf
+java	Kotlin standard library	https://github.com/JetBrains/kotlin	`com.android.server.permission.jarjar.kotlin`	Apache-2.0	mac linux	Apache-2.0.txt	pkg:kotlin
+java	Apache Commons Math	https://android.googlesource.com/platform/external/apache-commons-math/	`org.apache.commons.math`	Apache-2.0; parts BSD	mac linux	Apache-2.0.txt commons-math-NOTICE.txt	pkg:org/apache/commons/math
+java	Apache Commons Compress	https://android.googlesource.com/platform/external/apache-commons-compress/	`org.apache.commons.compress`	Apache-2.0	mac linux	Apache-2.0.txt commons-compress-NOTICE.txt	pkg:org/apache/commons/compress
+java	XZ for Java	https://android.googlesource.com/platform/external/xz-java/	`org.tukaani.xz`	Public domain	mac linux	xz-java.txt	pkg:org/tukaani
+java	zstd-jni	https://github.com/luben/zstd-jni	`com.github.luben.zstd`	BSD-2-Clause	mac linux	zstd-jni.txt	pkg:com/github/luben
+java	libphonenumber	https://android.googlesource.com/platform/external/libphonenumber/	`com.android.i18n.phonenumbers`	Apache-2.0	mac linux	Apache-2.0.txt	pkg:com/android/i18n/phonenumbers
+java	cbor-java	https://android.googlesource.com/platform/external/cbor-java/	`co.nstant.in.cbor`	Apache-2.0	mac linux	Apache-2.0.txt cbor-java-NOTICE.txt	pkg:co/nstant
+java	Checker Framework annotations	https://checkerframework.org/	`org.checkerframework`	MIT	mac linux	checker-qual.txt	pkg:org/checkerframework
+java	JSR 305 annotations	https://android.googlesource.com/platform/external/jsr305/	`javax.annotation`, and repackaged copies	BSD-3-Clause	mac linux	jsr305.txt	pkg:javax/annotation
+java	TagSoup	https://android.googlesource.com/platform/external/tagsoup/	`org.ccil.cowan.tagsoup`	Apache-2.0	mac linux	Apache-2.0.txt	pkg:org/ccil
+java	kXML, XmlPull	https://github.com/kobjects/kxml2	`com.android.org.kxml2`, `org.xmlpull`	BSD-style; XmlPull: public domain	mac linux	android-NOTICE.txt	pkg:com/android/org/kxml2 pkg:org/xmlpull
+java	W3C DOM, SAX	https://www.w3.org/DOM/	`org.w3c.dom`, `org.xml.sax`	W3C; SAX: public domain	mac linux	android-NOTICE.txt	pkg:org/w3c pkg:org/xml
+java	OpenJDK (libcore)	https://android.googlesource.com/platform/libcore/	A few `java.*` classes	GPL-2.0 with Classpath Exception	mac linux	GPL-2.0-classpath.txt	
+data	Android's fonts: Noto, Roboto, Droid Sans and others	https://android.googlesource.com/platform/external/noto-fonts/	`work/runtime/fonts`; each font names its copyright and licence, listed in `licenses/fonts.txt`	OFL-1.1, Apache-2.0	mac linux	fonts.txt OFL-1.1.txt Apache-2.0.txt	
+data	Hyphenation patterns, 53 files	https://android.googlesource.com/platform/external/hyphenation-patterns/	`work/runtime/hyphen-data`; each language is listed in `licenses/hyphenation.txt`	MIT, BSD, Unicode and others; Armenian, Latvian and Russian LGPL-2.1, Hungarian LGPL-2.1 (or MPL-1.1), Swedish MPL-2.0	mac linux	hyphenation.txt LGPL-2.1.txt MPL-2.0.txt	
+linux	FFmpeg 7.1.5	https://ffmpeg.org/	libavcodec's H.264, AAC and MP3 decoders and AAC encoder, libswscale and libavutil, linked statically into `libvtdecoder.so` and `libsimaudio.so`. Built without GPL parts or external libraries from the release tarball at https://ffmpeg.org/releases/ that `docker/Dockerfile` names, with its hash; rebuilding the image relinks both libraries with a changed FFmpeg	LGPL-2.1 or later	linux	ffmpeg.txt LGPL-2.1.txt	
+linux	Ubuntu 24.04 and its packages	https://ubuntu.com/	The image's base; each package's terms are its `/usr/share/doc/PACKAGE/copyright`, and `apt-get source` has its source	GPL, LGPL, MIT, BSD and others	linux	/usr/share/doc	
+linux	OpenH264	https://github.com/cisco/openh264	H.264 encoding, loaded at run time from the package	BSD-2-Clause	linux	/usr/share/doc	
+linux	libvpx	https://chromium.googlesource.com/webm/libvpx/	VP9 encoding, loaded at run time from the package	BSD-3-Clause	linux	/usr/share/doc	
+linux	Opus	https://opus-codec.org/	Opus encoding and decoding, loaded at run time from the package	BSD-3-Clause	linux	/usr/share/doc	
+linux	WebKitGTK 4.1, GTK 3, Xvfb	https://webkitgtk.org/	`android.webkit.WebView`, loaded at run time from the packages; not with `--build-arg ENABLE_WEBVIEW=0`	LGPL-2.1 or later and BSD-2-Clause; GTK: LGPL-2.0 or later; Xvfb: MIT	linux	/usr/share/doc	
+linux	Mesa	https://mesa3d.org/	Software GLES and EGL	MIT and others	linux	/usr/share/doc	
+not shipped	ANGLE	https://chromium.googlesource.com/angle/angle	OpenGL ES on a Mac: fetched from Google by `apksim gles install`, once its user has accepted the licences, or taken from the Android SDK's emulator	BSD-3-Clause	no	-	
+not shipped	x264	https://www.videolan.org/developers/x264.html	Only in an image you build with `--build-arg ENABLE_X264=1`, which then holds a GPL library	GPL-2.0 or later	no	-	
+not shipped	JetBrains Mono	https://github.com/JetBrains/JetBrainsMono	`website/assets/fonts`, with its licence: the documentation site	OFL-1.1	no	-	
+java	Material Color Utilities	https://github.com/material-foundation/material-color-utilities	`com.google.ux.material`	Apache-2.0	mac linux	Apache-2.0.txt	pkg:com/google/ux/material

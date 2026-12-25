@@ -34,6 +34,7 @@ mkdir -p "$D/scripts" "$D/work"
 # candidate, and a tag after it promotes the one before, with the tag's README.md): ship nothing else from docs/,
 # website/ or .claude/ without taking it out of INERT and release.yml's paths-ignore.
 cp "$ROOT/apksim" "$ROOT/LICENSE" "$ROOT/NOTICE" "$ROOT/THIRD-PARTY-NOTICES.md" "$ROOT/README.md" "$D/"
+cp -R "$ROOT/licenses" "$D/licenses"
 # train.sh builds the startup cache; ctl.py and drive.py drive running instances; instrument.py (with affected.py and accounting.py) runs
 # test suites; snapshot.py screenshot tests; crawl.py reads an APK's package with subsystem-audit.py's manifest reader.
 # pr-evidence.py (docs/bug-to-pr.md) runs crawl.py and crawl-select.py beside it; appmap.py (`apksim map`, and crawl.py's report) fills
@@ -108,6 +109,7 @@ MODULES="$("$JDK/bin/java" --list-modules | sed 's/@.*//' | grep -vx 'jdk.jlink\
 MP=(); [[ -d "$JDK/jmods" ]] && MP=(--module-path "$JDK/jmods")
 "$JDK/bin/jlink" "${MP[@]+"${MP[@]}"}" --add-modules "$MODULES" --strip-debug --no-man-pages --no-header-files \
   --output "$D/work/jre"
+python3 -I "$ROOT/scripts/notices.py" --package "$D" mac || fail "the package lacks a licence notice"
 # The launcher reads the JDK from work/jdk.path, relative to its folder.
 printf 'work/jre\n' > "$D/work/jdk.path"
 # Marks an installed release: state goes to ~/Library/Application Support/apksim. Also what --version prints.

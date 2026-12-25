@@ -1288,6 +1288,19 @@ device_net_cache_crossapp() {
     echo "ci-smoke: no peer fixture at $PEER_APK (testapks/composeapp: ./gradlew :peer:assembleDebug); cross-app check skipped" >&2
   fi
 }
+device_notices() {
+  # Whoever copies apksim out of the image must find every notice in it: its own list's texts, and the licences that the
+  # Java runtime and each Ubuntu package bring (a slimmed base or a `path-exclude` of dpkg's would drop them unseen).
+  docker run --rm --init --platform "$PLATFORM" -v "$ROOT/scripts:/checks:ro" --entrypoint bash "$IMAGE" -c '
+    set -euo pipefail
+    python3 -I /checks/notices.py --package /opt/apksim linux
+    [[ -s "$JAVA_HOME/legal/java.base/LICENSE" ]] || { echo "the Java runtime has no legal folder" >&2; exit 1; }
+    packages="$(dpkg-query -W -f "\${Package}\n" | sort -u)" missing=""
+    [[ "$(wc -l <<<"$packages")" -ge 50 ]] || { echo "dpkg names too few packages" >&2; exit 1; }
+    for p in $packages; do [[ -s "/usr/share/doc/$p/copyright" ]] || missing+=" $p"; done
+    [[ -z "$missing" ]] || { echo "no /usr/share/doc/PACKAGE/copyright for:$missing" >&2; exit 1; }
+    echo "notices: $(wc -l <<<"$packages") Ubuntu packages and the Java runtime carry their licences"'
+}
 device_standby_and_pressure() {
   # A pool of standbys: several apps launched together all launch warm, each in a JVM of its own (APKSIM_STANDBYS).
   # --init: a JVM a standby became is not the script's child, and only PID 1 can reap it.
@@ -1304,7 +1317,7 @@ device_standby_and_pressure() {
   docker run --rm --init --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:/checks:ro" --entrypoint bash "$IMAGE" \
     /checks/check-memory-pressure.sh app.apk apksim
 }
-run_lanes "slot::device_slot" "net-cache-crossapp::device_net_cache_crossapp" "standby-pressure::device_standby_and_pressure"
+run_lanes "slot::device_slot" "net-cache-crossapp::device_net_cache_crossapp" "standby-pressure::device_standby_and_pressure" "notices::device_notices"
 fi  # device
 
 if part replay; then

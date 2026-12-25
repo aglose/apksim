@@ -58,6 +58,10 @@ want "scripts/ci-load-image.sh" "code arm64 flutter image"
 want ".github/actions/linux-build/action.yml" "code arm64 flutter image"
 want ".github/workflows/release.yml" "code image package"
 want "scripts/crawl.py" "code package"
+# The licence texts are documents (the `changes` job compares them with their list); the list is what the quick checks
+# compare with the jars.
+want "licenses/skia.txt THIRD-PARTY-NOTICES.md" ""
+want "licenses/components.tsv" "code"
 want "scripts/appmap.py scripts/appmap.html" "code package"
 want "packaging/homebrew/apksim.rb" "code package"
 want "scripts/shipped-scripts-check.sh" "code package"

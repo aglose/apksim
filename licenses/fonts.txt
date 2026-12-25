@@ -1,0 +1,296 @@
+The fonts of Android's framework (work/runtime/fonts), by licence and by the copyright each font names in its own
+`name` table. The texts: OFL-1.1.txt and Apache-2.0.txt. Written by scripts/notices.py --fonts.
+
+==============================================================================
+OFL-1.1
+==============================================================================
+
+Copyright (c) 2010 Anton Koovit.
+  Arvo-Regular.ttf
+
+Copyright (c) 2010 by Anton Koovit.
+  Arvo-Bold.ttf
+
+Copyright (c) 2011 by Pablo Impallari. www.impallari.com Igino Marini. www.ikern.com. All rights reserved.
+  DancingScript-Bold.ttf
+
+Copyright (c) 2011 by Pablo Impallari. www.impallari.com. All rights reserved.
+  DancingScript-Regular.ttf
+
+Copyright (c) 2011 by Ralph du Carrois, with Reserved Font Name 'Carrois'
+  CarroisGothicSC-Regular.ttf
+
+Copyright (c) 2011-2015 by tyPoland Lukasz Dziedzic (http://www.typoland.com/) with Reserved Font Name "Lato". Licensed under the SIL Open Font License, Version 1.1 (http://scripts.sil.org/OFL).
+  Lato-Bold.ttf
+  Lato-BoldItalic.ttf
+  Lato-Italic.ttf
+  Lato-Medium.ttf
+  Lato-MediumItalic.ttf
+  Lato-Regular.ttf
+
+Copyright (c) 2012 by Sorkin Type Co.. All rights reserved.
+  ArbutusSlab-Regular.ttf
+
+Copyright (c) 2012, vernon adams (vern@newtypography.co.uk), with Reserved Font Names 'Cutive'.
+  CutiveMono.ttf
+
+Copyright 2010 Anton Koovit, Yassin Baggar.
+  Arvo-BoldItalic.ttf
+  Arvo-Italic.ttf
+
+Copyright 2010, 2012, 2014 Adobe Systems Incorporated (http://www.adobe.com/), with Reserved Font Name ‘Source’.
+  SourceSansPro-Bold.ttf
+  SourceSansPro-BoldItalic.ttf
+  SourceSansPro-Italic.ttf
+  SourceSansPro-Regular.ttf
+  SourceSansPro-SemiBold.ttf
+  SourceSansPro-SemiBoldItalic.ttf
+
+Copyright 2011 Google Inc. All Rights Reserved.
+  NotoSansImperialAramaic-Regular.ttf
+  NotoSansOldSouthArabian-Regular.ttf
+  NotoSansShavian-Regular.ttf
+  NotoSansThai-Bold.ttf
+  NotoSansThai-Regular.ttf
+
+Copyright 2012 Google Inc. All Rights Reserved.
+  NotoSansCarian-Regular.ttf
+  NotoSansCham-Bold.ttf
+  NotoSansCham-Regular.ttf
+  NotoSansCypriot-Regular.ttf
+  NotoSansDevanagari-Bold.ttf
+  NotoSansDevanagari-Regular.ttf
+  NotoSansDevanagariUI-Bold.ttf
+  NotoSansDevanagariUI-Regular.ttf
+  NotoSansEthiopic-Bold.ttf
+  NotoSansEthiopic-Regular.ttf
+  NotoSansGeorgian-Bold.ttf
+  NotoSansGeorgian-Regular.ttf
+  NotoSansGlagolitic-Regular.ttf
+  NotoSansGothic-Regular.ttf
+  NotoSansHebrew-Bold.ttf
+  NotoSansHebrew-Regular.ttf
+  NotoSansInscriptionalPahlavi-Regular.ttf
+  NotoSansInscriptionalParthian-Regular.ttf
+  NotoSansKhmerUI-Bold.ttf
+  NotoSansKhmerUI-Regular.ttf
+  NotoSansLao-Bold.ttf
+  NotoSansLao-Regular.ttf
+  NotoSansLaoUI-Bold.ttf
+  NotoSansLaoUI-Regular.ttf
+  NotoSansLisu-Regular.ttf
+  NotoSansLycian-Regular.ttf
+  NotoSansLydian-Regular.ttf
+  NotoSansOgham-Regular.ttf
+  NotoSansOldItalic-Regular.ttf
+  NotoSansOldPersian-Regular.ttf
+  NotoSansOsmanya-Regular.ttf
+  NotoSansPhoenician-Regular.ttf
+  NotoSansRunic-Regular.ttf
+  NotoSansTaiLe-Regular.ttf
+  NotoSansTamil-Bold.ttf
+  NotoSansTamil-Regular.ttf
+  NotoSansTamilUI-Bold.ttf
+  NotoSansTamilUI-Regular.ttf
+  NotoSansThaiUI-Bold.ttf
+  NotoSansThaiUI-Regular.ttf
+  NotoSerif-Bold.ttf
+  NotoSerif-BoldItalic.ttf
+  NotoSerif-Italic.ttf
+  NotoSerif-Regular.ttf
+  NotoSerifGeorgian-Bold.ttf
+  NotoSerifGeorgian-Regular.ttf
+  NotoSerifLao-Bold.ttf
+  NotoSerifLao-Regular.ttf
+  NotoSerifThai-Bold.ttf
+  NotoSerifThai-Regular.ttf
+
+Copyright 2013 Google Inc.
+  NotoColorEmoji.ttf
+
+Copyright 2013 Google Inc. All Rights Reserved.
+  NotoNaskhArabicUI-Bold.ttf
+  NotoNaskhArabicUI-Regular.ttf
+  NotoSansAvestan-Regular.ttf
+  NotoSansBalinese-Regular.ttf
+  NotoSansBamum-Regular.ttf
+  NotoSansBatak-Regular.ttf
+  NotoSansBengali-Bold.ttf
+  NotoSansBengali-Regular.ttf
+  NotoSansBengaliUI-Bold.ttf
+  NotoSansBengaliUI-Regular.ttf
+  NotoSansBrahmi-Regular.ttf
+  NotoSansBuginese-Regular.ttf
+  NotoSansBuhid-Regular.ttf
+  NotoSansCanadianAboriginal-Regular.ttf
+  NotoSansCoptic-Regular.ttf
+  NotoSansCuneiform-Regular.ttf
+  NotoSansDeseret-Regular.ttf
+  NotoSansEgyptianHieroglyphs-Regular.ttf
+  NotoSansGujarati-Bold.ttf
+  NotoSansGujarati-Regular.ttf
+  NotoSansGujaratiUI-Bold.ttf
+  NotoSansGujaratiUI-Regular.ttf
+  NotoSansGurmukhi-Bold.ttf
+  NotoSansGurmukhi-Regular.ttf
+  NotoSansGurmukhiUI-Bold.ttf
+  NotoSansGurmukhiUI-Regular.ttf
+  NotoSansHanunoo-Regular.ttf
+  NotoSansJavanese-Regular.ttf
+  NotoSansKaithi-Regular.ttf
+  NotoSansKannada-Bold.ttf
+  NotoSansKannada-Regular.ttf
+  NotoSansKannadaUI-Bold.ttf
+  NotoSansKannadaUI-Regular.ttf
+  NotoSansKayahLi-Regular.ttf
+  NotoSansKharoshthi-Regular.ttf
+  NotoSansLepcha-Regular.ttf
+  NotoSansLimbu-Regular.ttf
+  NotoSansLinearB-Regular.ttf
+  NotoSansMalayalam-Bold.ttf
+  NotoSansMalayalam-Regular.ttf
+  NotoSansMalayalamUI-Bold.ttf
+  NotoSansMalayalamUI-Regular.ttf
+  NotoSansMandaic-Regular.ttf
+  NotoSansMeeteiMayek-Regular.ttf
+  NotoSansMongolian-Regular.ttf
+  NotoSansMyanmar-Bold.ttf
+  NotoSansMyanmar-Regular.ttf
+  NotoSansMyanmarUI-Bold.ttf
+  NotoSansMyanmarUI-Regular.ttf
+  NotoSansNKo-Regular.ttf
+  NotoSansNewTaiLue-Regular.ttf
+  NotoSansOlChiki-Regular.ttf
+  NotoSansOldTurkic-Regular.ttf
+  NotoSansPhagsPa-Regular.ttf
+  NotoSansRejang-Regular.ttf
+  NotoSansSamaritan-Regular.ttf
+  NotoSansSaurashtra-Regular.ttf
+  NotoSansSundanese-Regular.ttf
+  NotoSansSylotiNagri-Regular.ttf
+  NotoSansSymbols-Regular-Subsetted.ttf
+  NotoSansSymbols-Regular-Subsetted2.ttf
+  NotoSansTagalog-Regular.ttf
+  NotoSansTagbanwa-Regular.ttf
+  NotoSansTaiTham-Regular.ttf
+  NotoSansTaiViet-Regular.ttf
+  NotoSansTelugu-Bold.ttf
+  NotoSansTelugu-Regular.ttf
+  NotoSansTeluguUI-Bold.ttf
+  NotoSansTeluguUI-Regular.ttf
+  NotoSansTifinagh-Regular.ttf
+  NotoSansUgaritic-Regular.ttf
+  NotoSansVai-Regular.ttf
+  NotoSansYi-Regular.ttf
+
+Copyright 2014 Google Inc. All Rights Reserved.
+  NotoNaskhArabic-Bold.ttf
+  NotoNaskhArabic-Regular.ttf
+  NotoSansSinhala-Bold.ttf
+  NotoSansSinhala-Regular.ttf
+  NotoSansSyriacEastern-Regular.ttf
+  NotoSansSyriacEstrangela-Regular.ttf
+  NotoSansSyriacWestern-Regular.ttf
+  NotoSansThaana-Bold.ttf
+  NotoSansThaana-Regular.ttf
+
+Copyright 2015 Google Inc. All Rights Reserved.
+  NotoSansMyanmar-Bold-ZawDecode.ttf
+  NotoSansMyanmar-Regular-ZawDecode.ttf
+  NotoSansMyanmarUI-Bold-ZawDecode.ttf
+  NotoSansMyanmarUI-Regular-ZawDecode.ttf
+  NotoSansOriya-Bold.ttf
+  NotoSansOriya-Regular.ttf
+  NotoSansOriyaUI-Bold.ttf
+  NotoSansOriyaUI-Regular.ttf
+  NotoSansTibetan-Bold.ttf
+  NotoSansTibetan-Regular.ttf
+
+Copyright 2015 The Rubik Project Authors
+  Rubik-Bold.ttf
+  Rubik-BoldItalic.ttf
+  Rubik-Italic.ttf
+  Rubik-Medium.ttf
+  Rubik-MediumItalic.ttf
+  Rubik-Regular.ttf
+
+Copyright 2016 Google Inc. All Rights Reserved.
+  NotoSansArmenian-Bold.ttf
+  NotoSansArmenian-Regular.ttf
+  NotoSansCherokee-Regular.ttf
+  NotoSansKhmer-VF.ttf
+  NotoSerifArmenian-Bold.ttf
+  NotoSerifArmenian-Regular.ttf
+  NotoSerifBengali-Bold.ttf
+  NotoSerifBengali-Regular.ttf
+  NotoSerifDevanagari-Bold.ttf
+  NotoSerifDevanagari-Regular.ttf
+  NotoSerifGujarati-Bold.ttf
+  NotoSerifGujarati-Regular.ttf
+  NotoSerifHebrew-Bold.ttf
+  NotoSerifHebrew-Regular.ttf
+  NotoSerifKannada-Bold.ttf
+  NotoSerifKannada-Regular.ttf
+  NotoSerifMalayalam-Bold.ttf
+  NotoSerifMalayalam-Regular.ttf
+  NotoSerifTamil-Bold.ttf
+  NotoSerifTamil-Regular.ttf
+  NotoSerifTelugu-Bold.ttf
+  NotoSerifTelugu-Regular.ttf
+
+Copyright 2017 Google Inc. All Rights Reserved.
+  NotoSansAdlam-Regular.ttf
+  NotoSansChakma-Regular.ttf
+  NotoSansOsage-Regular.ttf
+
+Copyright © 2011 NHN Corporation. All rights reserved. Font designed by Sandoll Communications Inc. with Reserved Font Name Nanum, Naver Nanum, NanumGothic, Naver NanumGothic (https://android.googlesource.com/platform/external/naver-fonts/+/refs/heads/main/NOTICE)
+  NanumGothic.ttf
+
+Copyright © 2014, 2015 Adobe Systems Incorporated (http://www.adobe.com/).
+  NotoSansCJK-Black.ttc
+  NotoSansCJK-Bold.ttc
+  NotoSansCJK-DemiLight.ttc
+  NotoSansCJK-Light.ttc
+  NotoSansCJK-Medium.ttc
+  NotoSansCJK-Regular.ttc
+  NotoSansCJK-Thin.ttc
+
+==============================================================================
+Apache-2.0
+==============================================================================
+
+Copyright (c) 2010 by Open Window. All rights reserved.
+  ComingSoon.ttf
+
+Copyright 2011 Google Inc. All Rights Reserved.
+  DroidSans-Bold.ttf
+  DroidSans.ttf
+  Roboto-Black.ttf
+  Roboto-BlackItalic.ttf
+  Roboto-Bold.ttf
+  Roboto-BoldItalic.ttf
+  Roboto-Italic.ttf
+  Roboto-Light.ttf
+  Roboto-LightItalic.ttf
+  Roboto-Medium.ttf
+  Roboto-MediumItalic.ttf
+  Roboto-Regular.ttf
+  Roboto-Thin.ttf
+  Roboto-ThinItalic.ttf
+  RobotoCondensed-Bold.ttf
+  RobotoCondensed-BoldItalic.ttf
+  RobotoCondensed-Italic.ttf
+  RobotoCondensed-Light.ttf
+  RobotoCondensed-LightItalic.ttf
+  RobotoCondensed-Medium.ttf
+  RobotoCondensed-MediumItalic.ttf
+  RobotoCondensed-Regular.ttf
+
+Digitized data copyright Google Corporation © 2006
+  DroidSansFallback.ttf
+
+Digitized data copyright © 2007, Google Corporation.
+  DroidSansMono.ttf
+
+Font data copyright Google 2012
+  AndroidClock.ttf

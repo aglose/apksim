@@ -256,6 +256,7 @@ ENV APKSIM_HOME=/opt/apksim/work
 COPY --from=build /opt/apksim /opt/apksim
 COPY apksim /opt/apksim/apksim
 COPY LICENSE NOTICE THIRD-PARTY-NOTICES.md /opt/apksim/
+COPY licenses/ /opt/apksim/licenses/
 # docker/scripts.list lists them.
 COPY scripts/ /opt/apksim/scripts/
 COPY apksim.jar /opt/apksim/work/apksim.jar

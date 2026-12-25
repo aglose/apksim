@@ -268,6 +268,27 @@ started at the merge, let alone its legs, can be much faster; a build started *b
 - **Not done:** the images still compile FFmpeg on every build (~64 s on amd64, in the candidate's critical path);
   the untagged candidate and dry-run images stay in their ghcr packages (nothing deletes old versions).
 
+## Notices
+`licenses/components.tsv` lists what the Mac package and the Linux image redistribute, `licenses/*.txt` holds the texts,
+and `THIRD-PARTY-NOTICES.md`'s tables are written from the list (`scripts/notices.py --write`). Both packages ship all
+three, so a tool that bundles apksim copies one folder. Before this the file named the jars but not what is inside them:
+Android's `libandroid_runtime` alone has Skia, FreeType, HarfBuzz, ICU, Adobe's DNG and XMP SDKs, libjxl, TensorFlow Lite
+and some twenty Rust crates, and the framework jar has Bouncy Castle, Media3, Cronet and Kotlin under Android's names.
+
+- **Checks.** `--check` (the `changes` job, so also for a change of texts alone): list, texts and tables agree.
+  `--artifacts work/runtime` (a quick check, about 1 s): every jar, repackaged Java library, source path left in a native library
+  (`external/PROJECT`, `crates/NAME`), font licence and hyphenation file is on the list. `--package DIR mac|linux`:
+  `package-release.sh` before it packs, and `ci-smoke.sh`'s `device` part in the image, which also looks for the licence
+  of each Ubuntu package and of the Java runtime.
+- **What it cannot see.** A C library that leaves no path in a binary (FreeType, HarfBuzz and SQLite do not). They were
+  found by their symbols: `llvm-nm` of the Mac's `libandroid_runtime.dylib` and of Linux's
+  `librobolectric-nativeruntime.so`, which are not stripped. Do the same after a Robolectric upgrade.
+- **Where the texts are from.** AOSP's `external/PROJECT` at `android-17.0.0_r1`; for what is not AOSP's, the project's
+  own repository or the jar itself. `fonts.txt` is `--fonts work/runtime/fonts`; `hyphenation.txt` joins the `NOTICE` of
+  each language in `external/hyphenation-patterns`.
+- **Not done.** No archive of the GPL, LGPL and MPL sources is published beside a release: the notices say where each
+  source is.
+
 ## Linux / Docker
 `docker/Dockerfile` builds a headless image for linux/amd64 (`scripts/docker-build.sh`; Colima with Rosetta on this
 Mac) or linux/arm64 (`scripts/docker-build.sh TAG --platform linux/arm64`: native in Colima here, no Rosetta).

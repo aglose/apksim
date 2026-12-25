@@ -1,136 +1,145 @@
 # Third-party notices
 
-apksim itself is Apache License 2.0 (see [LICENSE](LICENSE) and [NOTICE](NOTICE)). It builds on, downloads, or (in
-release tarballs and the Linux image) redistributes the components below, each under its own license. Versions are
-those `scripts/setup.sh` fetches at the time of writing. Not every jar carries its own license text (Robolectric's do
-not), so notices whose license requires them to travel with copies are reproduced below the table. This list is a
-good-faith summary, not legal advice.
+apksim itself is Apache License 2.0 (see [LICENSE](LICENSE) and [NOTICE](NOTICE)). Its releases for the Mac and its
+Linux image also redistribute the components below, each under its own license. The full texts are in
+[`licenses/`](licenses), which every package carries beside this file. This is a good-faith inventory, not legal advice.
 
-| Component | Used for | License |
-|---|---|---|
-| [Robolectric](https://github.com/robolectric/robolectric) (`robolectric`, `shadows-framework`, `sandbox`, `nativeruntime`, `annotations`, ...) | Android framework runtime on the JVM | MIT (some files copied from Android: Apache 2.0); notice below |
-| Android framework (`android-all-instrumented`, Robolectric's build of AOSP) and `libandroid_runtime`, fonts in `work/runtime` | The framework apps run on | Apache 2.0 (fonts: see the font files' own licenses, SIL OFL / Apache 2.0) |
-| [ASM](https://asm.ow2.io/) | Class inspection and rewriting | BSD 3-Clause |
-| [Bouncy Castle](https://www.bouncycastle.org/) (`bcprov`) | `BKS` keystore and crypto providers | MIT (Bouncy Castle License) |
-| [Conscrypt](https://github.com/google/conscrypt) | TLS provider apps expect | Apache 2.0 |
-| [ICU4J](https://github.com/unicode-org/icu) and ICU's data (`work/runtime/icu/icudt.dat`) | `android.icu`, the framework's ICU | Unicode License |
-| [Guava](https://github.com/google/guava), `failureaccess`, `listenablefuture`, `j2objc-annotations`, `error_prone_annotations` | Robolectric dependencies | Apache 2.0 |
-| [JUnit 4](https://junit.org/junit4/), [Hamcrest 1.3](https://github.com/hamcrest/JavaHamcrest) | Test runner | EPL 1.0 / BSD 3-Clause |
-| [AndroidX Test](https://developer.android.com/jetpack/androidx/releases/test) (`monitor`, `espresso-idling-resource`) | Instrumentation tests | Apache 2.0 |
-| [SnakeYAML](https://bitbucket.org/snakeyaml/snakeyaml), `sqlite4java`, `javax.inject`, `javax.annotation-api`, `jspecify`, `auto-value-annotations`, `test-parameter-injector` | Robolectric dependencies | Apache 2.0 (`javax.annotation-api`: CDDL 1.1 + GPLv2 with Classpath Exception) |
-| [Eclipse Temurin](https://adoptium.net/) JDK 24 (jlinked into release tarballs as `work/jre`) | Java runtime | GPLv2 with Classpath Exception |
-| [ANGLE](https://chromium.googlesource.com/angle/angle) (not shipped: fetched from Google by `apksim gles install`, once its user has accepted the licences, or taken from the Android SDK's emulator) | OpenGL ES on a Mac: Flutter apps, native code, test runs | BSD 3-Clause |
-| [OpenH264](https://github.com/cisco/openh264) (Linux image, loaded at run time from the distribution's package) | H.264 encoding for `apksim serve` and MediaCodec's encoder | BSD 2-Clause (Cisco's binary distribution has its own terms) |
-| [libvpx](https://chromium.googlesource.com/webm/libvpx/) (Linux image, loaded at run time from the distribution's package) | VP9 encoding for `apksim serve` | BSD 3-Clause |
-| [Opus](https://opus-codec.org/) `libopus` (Linux image, loaded at run time from the distribution's package; macOS uses AudioToolbox's own) | Opus encoding of the app's sound for `apksim serve` tabs that ask for it, and MediaCodec's Opus decoder | BSD 3-Clause |
-| [x264](https://www.videolan.org/developers/x264.html) (Linux image built with `--build-arg ENABLE_X264=1` only; not in the published image; loaded at run time) | Optional High Profile H.264 encoding for `apksim serve` | GPL-2.0 or later |
-| [FFmpeg](https://ffmpeg.org/) 7.1.5 (Linux image: libavcodec's H.264, AAC and MP3 decoders and AAC encoder, libswscale and libavutil only; the HEVC decoder too in an image built with `VIDEO_DECODERS=h264,hevc`; built from the release tarball at https://ffmpeg.org/releases/ and linked statically into `libvtdecoder.so` and `libsimaudio.so`) | H.264, AAC and MP3 decoding and AAC encoding for MediaCodec, and H.264 for libwebrtc, on Linux | LGPL 2.1 or later (no GPL parts, no external libraries; its source is the tarball named in `docker/Dockerfile`, and the object files can be relinked with a modified FFmpeg by rebuilding the image) |
-| [Expat](https://libexpat.github.io/) (Linux image, `libexpat1` from the distribution's package, linked dynamically by `libexpatparser.so`; macOS uses the system's own) | `android.util.Xml.parse` with a SAX handler | MIT; notice below |
-| [WebKitGTK](https://webkitgtk.org/) 4.1, [GTK](https://www.gtk.org/) 3 and [Xvfb](https://www.x.org/) (Linux image, loaded at run time from Ubuntu packages; omitted with `--build-arg ENABLE_WEBVIEW=0`) | `android.webkit.WebView` rendering on Linux | LGPL 2.1+ / BSD 2-Clause (WebKitGTK), LGPL 2.0+ (GTK), MIT (X.Org / Xvfb) |
-| Mesa (Linux image) | Software GLES/EGL | MIT and others |
-| [Atkinson Hyperlegible Next](https://github.com/googlefonts/atkinson-hyperlegible-next) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) (`website/assets/fonts`: the documentation site; `scripts/appmap.woff2`, Atkinson Hyperlegible Next's Latin part, also in releases, the image and every app map `apksim map` writes) | The site's text and code fonts, and the app map's text | SIL Open Font License 1.1 (the license files are beside the fonts: `website/assets/fonts`, `scripts/appmap-font-OFL.txt`; a map names it in its source) |
+**If you redistribute apksim**, inside another product or an image of your own, keep `LICENSE`, `NOTICE`,
+`THIRD-PARTY-NOTICES.md` and `licenses/` with it, and the Java runtime's `legal` folder. From the Linux image, keep
+`/usr/share/doc/*/copyright` for the Ubuntu packages you take. The components under the GPL, LGPL and MPL (the Java
+runtime, FFmpeg, WebKitGTK, GTK, some Ubuntu packages, five hyphenation files) also ask you to make their source
+available: the tables and `licenses/` say where it is.
 
-The Compose test app in `testapks/composeapp` depends on AndroidX, Compose, Kotlin, ExoPlayer/Media3, OkHttp and
-other libraries (Apache 2.0) that Gradle resolves when it is built; its `webrtc` module on
-`io.getstream:stream-webrtc-android` (Apache 2.0, with libwebrtc, BSD 3-Clause). Neither ships in a release or the image.
+The tables are written from [`licenses/components.tsv`](licenses/components.tsv) by `scripts/notices.py --write`, and a
+check in CI compares that list with the jars, native libraries, fonts and hyphenation files that ship.
 
-Running an APK does not change the APK's own license, and apksim's license does not apply to it.
+<!-- notices.py: begin -->
 
-`native/expatparser.c` (`libexpatparser`) is a C port of Android's `org_apache_harmony_xml_ExpatParser.cpp` (Copyright 2008
-The Android Open Source Project, Apache 2.0, the same text as [LICENSE](LICENSE)). Its header says what was changed.
+### apksim's runtime
 
-`native/bionic_fts.c` (part of `libelfloader`) is adapted from Android's `libc/bionic/fts.c` and `fts.h`, which are OpenBSD's
-(Copyright 1989, 1990, 1993, 1994 The Regents of the University of California, BSD 3-Clause). Its header has the license, and
-says what was changed; the notice is below for copies without the source.
+| Component | Where | License | Text |
+|---|---|---|---|
+| [Robolectric 4.18.1](https://github.com/robolectric/robolectric) | Its jars, and the copies of a few of its files in `apksim.jar`: the Android framework on the JVM | MIT; files from Android: Apache-2.0 | [robolectric.txt](licenses/robolectric.txt), [Apache-2.0.txt](licenses/Apache-2.0.txt) |
+| [Android 17 framework (AOSP)](https://source.android.com/) | `android-all-instrumented`, `android-all-flat.jar`, `libandroid_runtime`, `librobolectric-nativeruntime`, Minikin, `hyphen-data` | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt), [android-NOTICE.txt](licenses/android-NOTICE.txt) |
+| [ASM 9](https://asm.ow2.io/) | Class inspection and rewriting | BSD-3-Clause | [asm.txt](licenses/asm.txt) |
+| [Bouncy Castle](https://www.bouncycastle.org/) | `bcprov`: the `BKS` keystore and crypto providers | MIT | [bouncycastle.txt](licenses/bouncycastle.txt) |
+| [Conscrypt](https://github.com/google/conscrypt) | The TLS provider apps expect; the framework jar has a copy | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt), [conscrypt-NOTICE.txt](licenses/conscrypt-NOTICE.txt) |
+| [BoringSSL](https://boringssl.googlesource.com/boringssl/) | In Conscrypt's native library | Apache-2.0; parts MIT and BSD | [boringssl.txt](licenses/boringssl.txt) |
+| [ICU4J](https://github.com/unicode-org/icu) | ICU for the runtime | Unicode-3.0 and others | [icu.txt](licenses/icu.txt) |
+| [Guava, `failureaccess`, `listenablefuture`](https://github.com/google/guava) | Robolectric dependencies | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
+| [Error Prone annotations](https://github.com/google/error-prone) | Annotations; also in the framework jar | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
+| [J2ObjC annotations, AutoValue annotations, TestParameterInjector](https://github.com/google) | Robolectric dependencies | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
+| [JSpecify](https://jspecify.dev/) | Annotations | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
+| [javax.inject](https://github.com/javax-inject/javax-inject) | Robolectric dependency | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
+| [javax.annotation-api](https://github.com/javaee/javax.annotation) | Robolectric dependency | CDDL-1.1 or GPL-2.0 with Classpath Exception | [javax-annotation.txt](licenses/javax-annotation.txt) |
+| [JUnit 4](https://junit.org/junit4/) | Test runner; `apksim.jar` has changed copies of a few classes | EPL-1.0 | [junit4.txt](licenses/junit4.txt) |
+| [Hamcrest 1.3](https://github.com/hamcrest/JavaHamcrest) | Test runner | BSD-3-Clause | [hamcrest.txt](licenses/hamcrest.txt) |
+| [AndroidX Test](https://developer.android.com/jetpack/androidx/releases/test) | `monitor`, `espresso-idling-resource`: instrumentation tests | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
+| [SnakeYAML](https://bitbucket.org/snakeyaml/snakeyaml) | Robolectric dependency | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
+| [sqlite4java](https://bitbucket.org/almworks/sqlite4java) | The jar, and its natives in `shadows-framework` | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
+| [Eclipse Temurin JDK 24](https://adoptium.net/) | The Java runtime: `work/jre` in a release's tarball, `/opt/java/openjdk` in the image. Its own notices are in its `legal` folder; its source is at https://github.com/adoptium/jdk24u | GPL-2.0 with Classpath Exception | [GPL-2.0-classpath.txt](licenses/GPL-2.0-classpath.txt) |
+| [OpenBSD `fts`](https://android.googlesource.com/platform/bionic/) | `native/bionic_fts.c`, part of `libelfloader`: changed from Android's copy | BSD-3-Clause | [openbsd-fts.txt](licenses/openbsd-fts.txt) |
+| [Android's ExpatParser](https://android.googlesource.com/platform/libcore/) | `native/expatparser.c` (`libexpatparser`): a C port of `org_apache_harmony_xml_ExpatParser.cpp`, Copyright 2008 The Android Open Source Project | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
+| [Atkinson Hyperlegible Next](https://github.com/googlefonts/atkinson-hyperlegible-next) | `scripts/appmap.woff2` (its Latin part) and every map `apksim map` writes; the documentation site | OFL-1.1 | [appmap-font-OFL.txt](scripts/appmap-font-OFL.txt) |
 
-## Expat
+### Inside the native libraries of Android's framework
 
-```
-Copyright (c) 1998-2000 Thai Open Source Software Center Ltd and Clark Cooper
-Copyright (c) 2001-2025 Expat maintainers
+| Component | Where | License | Text |
+|---|---|---|---|
+| [Skia](https://android.googlesource.com/platform/external/skia/) | `libandroid_runtime`, `librobolectric-nativeruntime` | BSD-3-Clause | [skia.txt](licenses/skia.txt) |
+| [skcms](https://android.googlesource.com/platform/external/skia/+/refs/heads/main/modules/skcms/) | `libandroid_runtime`, `librobolectric-nativeruntime` | BSD-3-Clause | [skia.txt](licenses/skia.txt) |
+| [FreeType](https://android.googlesource.com/platform/external/freetype/) | `libandroid_runtime`, `librobolectric-nativeruntime`. Portions of this software are copyright © The FreeType Project (https://freetype.org). All rights reserved. | FTL (chosen over GPL-2.0) | [freetype.txt](licenses/freetype.txt) |
+| [HarfBuzz](https://android.googlesource.com/platform/external/harfbuzz_ng/) | `libandroid_runtime`, `librobolectric-nativeruntime` | MIT (old style) | [harfbuzz.txt](licenses/harfbuzz.txt) |
+| [ICU 78, ICU 68 and their data](https://android.googlesource.com/platform/external/icu/) | `libandroid_runtime`, `librobolectric-nativeruntime`, `work/runtime/icu`; `android.icu` in the framework jar | Unicode-3.0, ICU and others | [icu.txt](licenses/icu.txt), [icu-68.txt](licenses/icu-68.txt) |
+| [SQLite](https://android.googlesource.com/platform/external/sqlite/) | `libandroid_runtime`, `librobolectric-nativeruntime`, sqlite4java | Public domain | [sqlite.txt](licenses/sqlite.txt) |
+| [libpng](https://android.googlesource.com/platform/external/libpng/) | `libandroid_runtime`, `librobolectric-nativeruntime` | libpng-2.0 | [libpng.txt](licenses/libpng.txt) |
+| [libjpeg-turbo](https://android.googlesource.com/platform/external/libjpeg-turbo/) | `libandroid_runtime`, `librobolectric-nativeruntime`. This software is based in part on the work of the Independent JPEG Group. | IJG and BSD-3-Clause | [libjpeg-turbo.txt](licenses/libjpeg-turbo.txt) |
+| [libwebp](https://android.googlesource.com/platform/external/webp/) | `libandroid_runtime`, `librobolectric-nativeruntime` | BSD-3-Clause | [libwebp.txt](licenses/libwebp.txt) |
+| [zlib](https://android.googlesource.com/platform/external/zlib/) | `libandroid_runtime`, `librobolectric-nativeruntime` | Zlib | [zlib.txt](licenses/zlib.txt) |
+| [Expat](https://android.googlesource.com/platform/external/expat/) | `libandroid_runtime`. The image's `libexpat1` (for `libexpatparser.so`) is Ubuntu's | MIT | [expat.txt](licenses/expat.txt) |
+| [Adobe DNG SDK](https://android.googlesource.com/platform/external/dng_sdk/) | `libandroid_runtime`, `librobolectric-nativeruntime`. This product includes DNG technology under license by Adobe Systems Incorporated. | Adobe DNG SDK License | [dng-sdk.txt](licenses/dng-sdk.txt) |
+| [Adobe XMP Toolkit SDK](https://android.googlesource.com/platform/external/XMP-Toolkit-SDK/) | `libandroid_runtime` | BSD-3-Clause | [xmp-toolkit.txt](licenses/xmp-toolkit.txt) |
+| [PIEX](https://android.googlesource.com/platform/external/piex/) | `libandroid_runtime`, `librobolectric-nativeruntime` | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
+| [libultrahdr, image_io](https://android.googlesource.com/platform/external/libultrahdr/) | `libandroid_runtime`. This product includes Gain Map technology under license by Adobe. | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt), [libultrahdr-NOTICE.txt](licenses/libultrahdr-NOTICE.txt) |
+| [libjxl](https://android.googlesource.com/platform/external/libjxl/) | `libandroid_runtime` | BSD-3-Clause | [libjxl.txt](licenses/libjxl.txt) |
+| [Highway](https://android.googlesource.com/platform/external/google-highway/) | `libandroid_runtime` | BSD-3-Clause (or Apache-2.0) | [highway.txt](licenses/highway.txt) |
+| [Brotli](https://android.googlesource.com/platform/external/brotli/) | `libandroid_runtime`; `org.brotli` in the framework jar | MIT | [brotli.txt](licenses/brotli.txt) |
+| [Wuffs](https://android.googlesource.com/platform/external/wuffs-mirror-release-c/) | `libandroid_runtime` | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
+| [{fmt}](https://android.googlesource.com/platform/external/fmtlib/) | `libandroid_runtime` | MIT | [fmt.txt](licenses/fmt.txt) |
+| [TinyXML-2](https://android.googlesource.com/platform/external/tinyxml2/) | `libandroid_runtime` | Zlib | [tinyxml2.txt](licenses/tinyxml2.txt) |
+| [TensorFlow Lite](https://android.googlesource.com/platform/external/tensorflow/) | `libandroid_runtime` for Linux | Apache-2.0 | [tensorflow.txt](licenses/tensorflow.txt) |
+| [ruy, gemmlowp](https://android.googlesource.com/platform/external/ruy/) | `libandroid_runtime` for Linux | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
+| [Fontations: `skrifa`, `read-fonts`, `font-types`](https://android.googlesource.com/platform/external/rust/android-crates-io/) | `libandroid_runtime` | Apache-2.0 (or MIT) | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
+| [Rust crates: `cxx`, `env_logger`, `log`, `libc`, `ryu`, `itoa`, `serde`, `serde_core`, `serde_json`](https://android.googlesource.com/platform/external/rust/android-crates-io/) | `libandroid_runtime` | Apache-2.0 (or MIT) | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
+| [Rust crate `memchr`](https://android.googlesource.com/platform/external/rust/android-crates-io/) | `libandroid_runtime` | MIT (or Unlicense) | [memchr.txt](licenses/memchr.txt) |
+| [Rust's standard library, with `gimli`, `addr2line`, `object`, `rustc-demangle`, `compiler_builtins`](https://github.com/rust-lang/rust) | `libandroid_runtime` | Apache-2.0 (or MIT); `compiler_builtins`: MIT and Apache-2.0 with LLVM exception | [rust-std.txt](licenses/rust-std.txt), [Apache-2.0.txt](licenses/Apache-2.0.txt), [rust-compiler-builtins.txt](licenses/rust-compiler-builtins.txt) |
+| [LLVM: libc++, libc++abi, libunwind, compiler-rt](https://llvm.org/) | `libandroid_runtime`, `librobolectric-nativeruntime` | Apache-2.0 with LLVM exception; older parts NCSA or MIT | [llvm.txt](licenses/llvm.txt) |
 
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files (the
-"Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
+### Inside the framework jar
 
-The above copyright notice and this permission notice shall be included
-in all copies or substantial portions of the Software.
+| Component | Where | License | Text |
+|---|---|---|---|
+| [Bouncy Castle](https://android.googlesource.com/platform/external/bouncycastle/) | `com.android.internal.org.bouncycastle` | MIT | [bouncycastle-android.txt](licenses/bouncycastle-android.txt) |
+| [OkHttp 2, Okio](https://android.googlesource.com/platform/external/okhttp/) | `com.android.okhttp` | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
+| [AndroidX Media3](https://github.com/androidx/media) | `android.media.internal` | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
+| [Cronet (Chromium)](https://chromium.googlesource.com/chromium/src/+/main/components/cronet/) | `android.net.http.internal` | BSD-3-Clause | [chromium.txt](licenses/chromium.txt) |
+| [Protocol Buffers](https://android.googlesource.com/platform/external/protobuf/) | Several repackaged copies | BSD-3-Clause | [protobuf.txt](licenses/protobuf.txt) |
+| [Kotlin standard library](https://github.com/JetBrains/kotlin) | `com.android.server.permission.jarjar.kotlin` | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
+| [Apache Commons Math](https://android.googlesource.com/platform/external/apache-commons-math/) | `org.apache.commons.math` | Apache-2.0; parts BSD | [Apache-2.0.txt](licenses/Apache-2.0.txt), [commons-math-NOTICE.txt](licenses/commons-math-NOTICE.txt) |
+| [Apache Commons Compress](https://android.googlesource.com/platform/external/apache-commons-compress/) | `org.apache.commons.compress` | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt), [commons-compress-NOTICE.txt](licenses/commons-compress-NOTICE.txt) |
+| [XZ for Java](https://android.googlesource.com/platform/external/xz-java/) | `org.tukaani.xz` | Public domain | [xz-java.txt](licenses/xz-java.txt) |
+| [zstd-jni](https://github.com/luben/zstd-jni) | `com.github.luben.zstd` | BSD-2-Clause | [zstd-jni.txt](licenses/zstd-jni.txt) |
+| [libphonenumber](https://android.googlesource.com/platform/external/libphonenumber/) | `com.android.i18n.phonenumbers` | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
+| [cbor-java](https://android.googlesource.com/platform/external/cbor-java/) | `co.nstant.in.cbor` | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt), [cbor-java-NOTICE.txt](licenses/cbor-java-NOTICE.txt) |
+| [Checker Framework annotations](https://checkerframework.org/) | `org.checkerframework` | MIT | [checker-qual.txt](licenses/checker-qual.txt) |
+| [JSR 305 annotations](https://android.googlesource.com/platform/external/jsr305/) | `javax.annotation`, and repackaged copies | BSD-3-Clause | [jsr305.txt](licenses/jsr305.txt) |
+| [TagSoup](https://android.googlesource.com/platform/external/tagsoup/) | `org.ccil.cowan.tagsoup` | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
+| [kXML, XmlPull](https://github.com/kobjects/kxml2) | `com.android.org.kxml2`, `org.xmlpull` | BSD-style; XmlPull: public domain | [android-NOTICE.txt](licenses/android-NOTICE.txt) |
+| [W3C DOM, SAX](https://www.w3.org/DOM/) | `org.w3c.dom`, `org.xml.sax` | W3C; SAX: public domain | [android-NOTICE.txt](licenses/android-NOTICE.txt) |
+| [OpenJDK (libcore)](https://android.googlesource.com/platform/libcore/) | A few `java.*` classes | GPL-2.0 with Classpath Exception | [GPL-2.0-classpath.txt](licenses/GPL-2.0-classpath.txt) |
+| [Material Color Utilities](https://github.com/material-foundation/material-color-utilities) | `com.google.ux.material` | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
-IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
-TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
-SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-```
+### Fonts and hyphenation
 
-## fts (OpenBSD, through Android's C library)
+| Component | Where | License | Text |
+|---|---|---|---|
+| [Android's fonts: Noto, Roboto, Droid Sans and others](https://android.googlesource.com/platform/external/noto-fonts/) | `work/runtime/fonts`; each font names its copyright and licence, listed in `licenses/fonts.txt` | OFL-1.1, Apache-2.0 | [fonts.txt](licenses/fonts.txt), [OFL-1.1.txt](licenses/OFL-1.1.txt), [Apache-2.0.txt](licenses/Apache-2.0.txt) |
+| [Hyphenation patterns, 53 files](https://android.googlesource.com/platform/external/hyphenation-patterns/) | `work/runtime/hyphen-data`; each language is listed in `licenses/hyphenation.txt` | MIT, BSD, Unicode and others; Armenian, Latvian and Russian LGPL-2.1, Hungarian LGPL-2.1 (or MPL-1.1), Swedish MPL-2.0 | [hyphenation.txt](licenses/hyphenation.txt), [LGPL-2.1.txt](licenses/LGPL-2.1.txt), [MPL-2.0.txt](licenses/MPL-2.0.txt) |
 
-```
-Copyright (c) 1989, 1990, 1993, 1994
-	The Regents of the University of California.  All rights reserved.
+### Only in the Linux image
 
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions
-are met:
-1. Redistributions of source code must retain the above copyright
-   notice, this list of conditions and the following disclaimer.
-2. Redistributions in binary form must reproduce the above copyright
-   notice, this list of conditions and the following disclaimer in the
-   documentation and/or other materials provided with the distribution.
-3. Neither the name of the University nor the names of its contributors
-   may be used to endorse or promote products derived from this software
-   without specific prior written permission.
+| Component | Where | License | Text |
+|---|---|---|---|
+| [FFmpeg 7.1.5](https://ffmpeg.org/) | libavcodec's H.264, AAC and MP3 decoders and AAC encoder, libswscale and libavutil, linked statically into `libvtdecoder.so` and `libsimaudio.so`. Built without GPL parts or external libraries from the release tarball at https://ffmpeg.org/releases/ that `docker/Dockerfile` names, with its hash; rebuilding the image relinks both libraries with a changed FFmpeg | LGPL-2.1 or later | [ffmpeg.txt](licenses/ffmpeg.txt), [LGPL-2.1.txt](licenses/LGPL-2.1.txt) |
+| [Ubuntu 24.04 and its packages](https://ubuntu.com/) | The image's base; each package's terms are its `/usr/share/doc/PACKAGE/copyright`, and `apt-get source` has its source | GPL, LGPL, MIT, BSD and others | in the package |
+| [OpenH264](https://github.com/cisco/openh264) | H.264 encoding, loaded at run time from the package | BSD-2-Clause | in the package |
+| [libvpx](https://chromium.googlesource.com/webm/libvpx/) | VP9 encoding, loaded at run time from the package | BSD-3-Clause | in the package |
+| [Opus](https://opus-codec.org/) | Opus encoding and decoding, loaded at run time from the package | BSD-3-Clause | in the package |
+| [WebKitGTK 4.1, GTK 3, Xvfb](https://webkitgtk.org/) | `android.webkit.WebView`, loaded at run time from the packages; not with `--build-arg ENABLE_WEBVIEW=0` | LGPL-2.1 or later and BSD-2-Clause; GTK: LGPL-2.0 or later; Xvfb: MIT | in the package |
+| [Mesa](https://mesa3d.org/) | Software GLES and EGL | MIT and others | in the package |
 
-THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND
-ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
-ARE DISCLAIMED.  IN NO EVENT SHALL THE REGENTS OR CONTRIBUTORS BE LIABLE
-FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
-OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
-HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
-LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
-OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
-SUCH DAMAGE.
-```
+### Used, but in no package
 
-## Robolectric
+| Component | Where | License | Text |
+|---|---|---|---|
+| [ANGLE](https://chromium.googlesource.com/angle/angle) | OpenGL ES on a Mac: fetched from Google by `apksim gles install`, once its user has accepted the licences, or taken from the Android SDK's emulator | BSD-3-Clause |  |
+| [x264](https://www.videolan.org/developers/x264.html) | Only in an image you build with `--build-arg ENABLE_X264=1`, which then holds a GPL library | GPL-2.0 or later |  |
+| [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) | `website/assets/fonts`, with its licence: the documentation site | OFL-1.1 |  |
 
-```
-The MIT License
+<!-- notices.py: end -->
 
-Copyright (c) 2010 Xtreme Labs, Pivotal Labs and Google Inc.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-```
-
-A subset of Robolectric's files, mostly copied from Android's sources, are under the Apache License 2.0 instead (the
-same text as [LICENSE](LICENSE)) and say so in their headers.
+## Notes
 
 `apksim.jar` carries modified copies of Robolectric 4.18.1 files, placed ahead of Robolectric's on the class path
 (`runtime/src/main/java/org/robolectric/`): `InvokeDynamicSupport`, `ShadowInvalidator` and
-`ShadowContextWrapper` (MIT, as above), and
-`CppApkAssets` and `ResourceString` (transliterated from Android's sources; Apache 2.0). Each says in its header what
-was changed.
+`ShadowContextWrapper` (MIT), and `CppApkAssets` and `ResourceString` (transliterated from Android's sources; Apache
+2.0). Each says in its header what was changed.
+
+`native/expatparser.c` and `native/bionic_fts.c` say in their headers what was changed from Android's files.
+
+The Compose test app in `testapks/composeapp` depends on AndroidX, Compose, Material Components, Kotlin, Media3, OkHttp,
+gRPC, Joda-Time and other libraries (Apache 2.0) that Gradle resolves when it is built. It is a file of its own beside each
+release (`apksim-testapp-VERSION.apk`), in no package. Its `webrtc` module depends on `io.getstream:stream-webrtc-android`
+(Apache 2.0, with libwebrtc, BSD 3-Clause), and ships nowhere.
+
+Running an APK does not change the APK's own license, and apksim's license does not apply to it.

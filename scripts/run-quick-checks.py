@@ -99,6 +99,7 @@ CHECKS = [
     ("droidsim engine, without the Android CLI", [sys.executable, "scripts/droidsim-engine-check.py", "--offline", DEBUG_APK]),
     ("Claude Code hooks", [sys.executable, "scripts/check-claude-hooks.py"]),
     ("Scripts the image and the release ship", [sys.executable, "scripts/check-shipped-scripts.py"]),
+    ("Licence notices", ["bash", "-c", f"{sys.executable} scripts/notices.py --self-test && {sys.executable} scripts/notices.py --artifacts work/runtime"]),
     ("Launch options", [sys.executable, "scripts/check-launch-options.py"]),
     ("multiapp nodes parsers", ["scripts/multiapp-check.sh", "--parse-check"]),
     ("Native census", [sys.executable, "scripts/native-census.py"]),
