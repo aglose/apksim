@@ -32,6 +32,11 @@ final class Nodes {
       this.info = info;
     }
 
+    /** A WebView keeps scrolled-away elements visible to accessibility and marks them offscreen separately. */
+    boolean onScreen() {
+      return info.isVisibleToUser() && !info.getExtras().getBoolean("AccessibilityNodeInfo.offscreen");
+    }
+
     String text() {
       return info.getText() == null ? "" : info.getText().toString();
     }
@@ -252,7 +257,7 @@ final class Nodes {
       b.append('[').append(r.left).append(',').append(r.top).append(',').append(r.right).append(',').append(r.bottom).append("] ");
       if (i.isEditable()) b.append(i.isPassword() ? "password-field " : "field ");
       if (i.isClickable()) b.append("clickable ");
-      if (!i.isVisibleToUser() || i.getExtras().getBoolean("AccessibilityNodeInfo.offscreen")) b.append("offscreen ");  // in the tree, not on screen (a list item scrolled away)
+      if (!n.onScreen()) b.append("offscreen ");  // in the tree, not on screen (a list item scrolled away)
       if (!n.text().isEmpty()) b.append("text=\"").append(i.isPassword() ? "•••" : quote(n.text())).append("\" ");
       if (!n.hint().isEmpty()) b.append("hint=\"").append(quote(n.hint())).append("\" ");
       if (!n.description().isEmpty()) b.append("desc=\"").append(quote(n.description())).append("\" ");
@@ -300,7 +305,7 @@ final class Nodes {
       if (i.isFocusable()) f.append('f');
       if (i.isPassword()) f.append('p');
       if (!i.isEnabled()) f.append('d');
-      if (i.isVisibleToUser()) f.append('v');
+      if (n.onScreen()) f.append('v');
       if (cut != null && !n.text().isEmpty() && cut.cutOff(n)) f.append('t');
       b.append(depth).append('\t').append(flat(String.valueOf(i.getClassName()))).append('\t')
           .append(i.getViewIdResourceName() == null ? "" : flat(i.getViewIdResourceName())).append('\t').append(f).append('\t')

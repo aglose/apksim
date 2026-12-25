@@ -745,9 +745,17 @@ def launch(out, port, start, tries=4):
         why = "-2 net::ERR_INTERNET_DISCONNECTED" if options == ["--no-network"] else "-6 net::ERR_CONNECTION_REFUSED"
         check(f"{start}: a web address nobody serves is an error", page == f"page: started error {why} finished", page)
         odd = '<button id="a&#9;b&#10;c&#30;d">odd id</button>'  # an id is the page's to choose, and `nodes tree` separates by these
+        odd += '<div style="height:3000px"></div><a id="below" href="#top" aria-label="Below fold">link</a>'
         say(f"open apksim://webview?url={urllib.parse.quote('data:text/html,' + urllib.parse.quote(odd), safe='')}")
         found = until(lambda: [r.split("\t")[2:] for r in say("nodes tree").split("\x1e") if "\todd id" in r], bool)
         check(f"{start}: an HTML id with a tab and line breaks stays one field", len(found) == 1 and found[0][0] == "a b c d", found)
+        below = json.loads(say("ui find resId=below"))["nodes"]
+        visible = json.loads(say("ui find resId=below visible=true"))["count"]
+        flags = [r.split("\t")[3] for r in say("nodes tree").split("\x1e") if "\tbelow\t" in r]
+        audit = say("a11y")
+        check(f"{start}: a link below the fold is in the tree but not visible or audited",
+              len(below) == 1 and below[0].get("offscreen") and not visible and len(flags) == 1 and "v" not in flags[0]
+              and "Below fold" not in audit and "odd id" in audit, (below, visible, flags, audit))
         # The page comes first in the tree and offers the same field and button as the app.
         say("open apksim://webview?login")
         before = until(lambda: say("nodes"), lambda t: "Page untouched" in t)

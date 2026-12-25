@@ -256,8 +256,9 @@ final class ScreenReader {
             AccessibilityNodeProvider p = host.getAccessibilityNodeProvider();
             info = p == null ? null : p.createAccessibilityNodeInfo(virtual);
           }
-          String said = info == null || info.getLiveRegion() == View.ACCESSIBILITY_LIVE_REGION_NONE || !info.isVisibleToUser()
-              || hidden(host) ? null : liveText(new Nodes.Node(host, virtual, info));
+          Nodes.Node node = info == null ? null : new Nodes.Node(host, virtual, info);
+          String said = node == null || info.getLiveRegion() == View.ACCESSIBILITY_LIVE_REGION_NONE || !node.onScreen()
+              || hidden(host) ? null : liveText(node);
           if (said == null) {
             Map<Integer, String> of = SAID.get(host);
             if (of != null) of.remove(virtual);  // gone: said again when it comes back
@@ -277,7 +278,7 @@ final class ScreenReader {
     List<String> inner = new ArrayList<>();
     if (label(n).isEmpty() && n.virtualId == AccessibilityNodeProvider.HOST_VIEW_ID && n.host instanceof ViewGroup) {
       Nodes.walkDepth(List.of(n.host), (c, depth) -> {
-        String t = depth > 0 && c.info.isVisibleToUser() && !hidden(c.host) ? label(c) : "";
+        String t = depth > 0 && c.onScreen() && !hidden(c.host) ? label(c) : "";
         if (!t.isEmpty()) inner.add(t);
       });
     }

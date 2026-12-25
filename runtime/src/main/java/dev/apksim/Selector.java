@@ -76,7 +76,7 @@ final class Selector {
         }
         case "role" -> n.role().equalsIgnoreCase(v);
         case "clickable" -> n.info.isClickable() == v.equals("true");
-        case "visible" -> n.info.isVisibleToUser() == v.equals("true");
+        case "visible" -> n.onScreen() == v.equals("true");
         case "enabled" -> n.info.isEnabled() == v.equals("true");
         default -> n.info.isEditable() == v.equals("true");  // field
       };
@@ -126,7 +126,7 @@ final class Selector {
     j.kv("role", n.role()).key("actions").arr();
     for (String a : n.actions()) j.str(a);
     j.endArr().kv("clickable", n.info.isClickable()).kv("enabled", n.info.isEnabled()).kv("field", n.info.isEditable());
-    if (!n.info.isVisibleToUser()) j.kv("offscreen", true);
+    if (!n.onScreen()) j.kv("offscreen", true);
     j.endObj();
   }
 

@@ -48,7 +48,7 @@ final class ScreenReaderTree {
       // The system leaves out views that are not important, and hands on every node of a provider: one that marks none
       // (ExploreByTouchHelper's links) has them all.
       boolean important = virtual(n) ? n.info.isImportantForAccessibility() || !marked.contains(n.host) : n.host.isImportantForAccessibility();
-      if (important && n.info.isVisibleToUser() && !ScreenReader.hidden(n.host)) {
+      if (important && n.onScreen() && !ScreenReader.hidden(n.host)) {
         if (parent >= 0) children.get(parent).add(nodes.size());
         parents.add(parent);
         parent = nodes.size();
