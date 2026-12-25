@@ -26,6 +26,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <sys/uio.h>
 #include <time.h>
 #include <unistd.h>
 #include <xlocale.h>
@@ -1776,6 +1777,14 @@ static ssize_t told(ssize_t r) {
   if (r < 0) set_errno(errno);
   return r;
 }
+// Vector and positional I/O must update the Android errno even when the caller cached __errno().
+static ssize_t s_readv(int fd, const struct iovec *iov, int count) { return told(readv(fd, iov, count)); }
+static ssize_t s_writev(int fd, const struct iovec *iov, int count) { return told(writev(fd, iov, count)); }
+static ssize_t s_pread(int fd, void *buf, size_t n, off_t off) { return told(pread(fd, buf, n, off)); }
+static ssize_t s_pwrite(int fd, const void *buf, size_t n, off_t off) { return told(pwrite(fd, buf, n, off)); }
+static ssize_t s_preadv(int fd, const struct iovec *iov, int count, off_t off) { return told(preadv(fd, iov, count, off)); }
+static ssize_t s_pwritev(int fd, const struct iovec *iov, int count, off_t off) { return told(pwritev(fd, iov, count, off)); }
+
 static ssize_t s_pread_chk(int fd, void *b, size_t n, off_t off, size_t c) {
   if (n > c) fortify_fatal("pread", n, c);
   return told(pread(fd, b, n, off));
@@ -1957,6 +1966,9 @@ static const Entry table[] = {
     E("pthread_atfork", s_atfork), E("__register_atfork", s_atfork), E("gettid", bionic_gettid),
     E("stat", s_stat), E("lstat", s_lstat), E("fstat", s_fstat), E("fstatat", s_fstatat), E("fstatat64", s_fstatat), E("stat64", s_stat), E("lstat64", s_lstat), E("fstat64", s_fstat),
     E("access", s_access), E("open", s_open), E("__open_2", s_open_2), E("open64", s_open), E("openat", s_openat), E("openat64", s_openat), E("__openat_2", s_openat_2), E("lseek64", s_lseek64), E("lseek", s_lseek64), E("mkostemp", s_mkostemp), E("mkostemp64", s_mkostemp), E("mkostemps", s_mkostemps), E("mkostemps64", s_mkostemps), E("malloc_usable_size", s_malloc_usable_size), E("fcntl", s_fcntl), E("ioctl", s_ioctl),
+    E("readv", s_readv), E("writev", s_writev),
+    E("pread", s_pread), E("pread64", s_pread), E("pwrite", s_pwrite), E("pwrite64", s_pwrite),
+    E("preadv", s_preadv), E("preadv64", s_preadv), E("pwritev", s_pwritev), E("pwritev64", s_pwritev),
     E("readdir", s_readdir), E("fwrite", s_fwrite), E("__fwrite_chk", s_fwrite_chk), E("fputs", s_fputs), E("fputc", s_fputc), E("fflush", s_fflush),
     E("mmap", s_mmap), E("mmap64", s_mmap), E("mprotect", s_mprotect), E("mremap", s_mremap), E("madvise", s_madvise), E("mincore", s_mincore), E("sysconf", s_sysconf), E("getauxval", s_getauxval),
     E("clock_gettime", s_clock_gettime), E("clock_getres", s_clock_getres), E("syscall", s_syscall), E("prctl", s_prctl),

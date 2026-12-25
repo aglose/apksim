@@ -24,6 +24,7 @@ This page is about apksim, the open-source project at [github.com/aglose/apksim]
 | Area | How apksim handles it |
 |---|---|
 | **Android framework & UI** | Real AOSP Android 17 (API 37), Skia, HWUI, and SQLite. In running apps, hardware-accelerated windows on the main thread receive one-shot `registerFrameCommitCallback` callbacks after the renderer submits the frame, even if the image reader returns no new image. Instrumentation-only draws do not deliver them. On macOS, do not set `APKSIM_DEVICE_PATHS=0` because concurrent database queries can then freeze the app. |
+| **Native I/O** | On a Mac vector and positional file I/O update the Android errno value on failure. Other calls bound directly to host functions may leave a cached errno stale. |
 | **Thread stack traces** | Direct calls to `Thread.getStackTrace()` on the current thread include Android's native `VMStack` frame, so logging libraries can locate their callers at the expected stack depth. |
 | **Text selection** | You can select and edit text. The floating magnifying lens stays hidden. |
 | **Google Play Services** | Not present. Apps that require Play Services at launch must guard or mock those calls. A source checkout has two experimental stand-ins, off by default and not in releases: `--experimental-gms-location` answers `getLastLocation()`, `getCurrentLocation()` and location updates, and `--experimental-gms-wearable` answers connected nodes, messages, requests, data items, capabilities and channels, also between two running instances, and wakes the app's `WearableListenerService`. |

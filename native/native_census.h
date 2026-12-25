@@ -128,7 +128,7 @@ static const char census_names[] =
     "\1posix_spawn_file_actions_adddup2\0" "\1posix_spawn_file_actions_addfchdir_np\0"
     "\1posix_spawn_file_actions_destroy\0" "\1posix_spawn_file_actions_init\0" "\1posix_spawnattr_destroy\0"
     "\1posix_spawnattr_getpgroup\0" "\1posix_spawnattr_init\0" "\1posix_spawnattr_setpgroup\0" "\1posix_spawnp\0"
-    "\7pow\0" "\7powf\0" "\2powl\0" "\6ppoll\0" "\6prctl\0" "\7pread\0" "\6pread64\0" "\7preadv\0" "\6preadv2\0"
+    "\7pow\0" "\7powf\0" "\2powl\0" "\6ppoll\0" "\6prctl\0" "\6pread\0" "\6pread64\0" "\6preadv\0" "\6preadv2\0"
     "\6preadv64\0" "\6preadv64v2\0" "\6printf\0" "\6prlimit\0" "\6prlimit64\0" "\6process_madvise\0"
     "\6process_vm_readv\0" "\6process_vm_writev\0" "\6pselect\0" "\6psiginfo\0" "\6psignal\0" "\4pthread_attr_destroy\0"
     "\4pthread_attr_getdetachstate\0" "\4pthread_attr_getguardsize\0" "\4pthread_attr_getschedparam\0"
@@ -154,10 +154,10 @@ static const char census_names[] =
     "\7pthread_self\0" "\6pthread_setname_np\0" "\6pthread_setschedparam\0" "\6pthread_setschedprio\0"
     "\6pthread_setspecific\0" "\6pthread_spin_destroy\0" "\6pthread_spin_init\0" "\6pthread_spin_lock\0"
     "\6pthread_spin_trylock\0" "\6pthread_spin_unlock\0" "\7ptsname\0" "\6ptsname_r\0" "\7putchar\0"
-    "\7putchar_unlocked\0" "\7putenv\0" "\7puts\0" "\2pututline\0" "\7putwchar\0" "\7pwrite\0" "\6pwrite64\0"
-    "\7pwritev\0" "\6pwritev2\0" "\6pwritev64\0" "\6pwritev64v2\0" "\7qsort\0" "\7quick_exit\0" "\6quotactl\0"
+    "\7putchar_unlocked\0" "\7putenv\0" "\7puts\0" "\2pututline\0" "\7putwchar\0" "\6pwrite\0" "\6pwrite64\0"
+    "\6pwritev\0" "\6pwritev2\0" "\6pwritev64\0" "\6pwritev64v2\0" "\7qsort\0" "\7quick_exit\0" "\6quotactl\0"
     "\7rand\0" "\7rand_r\0" "\7random\0" "\6read\0" "\6readahead\0" "\6readdir\0" "\6readdir64\0" "\6readdir64_r\0"
-    "\6readdir_r\0" "\7readlink\0" "\6readlinkat\0" "\7readv\0" "\7realloc\0" "\6reallocarray\0" "\7realpath\0"
+    "\6readdir_r\0" "\7readlink\0" "\6readlinkat\0" "\6readv\0" "\7realloc\0" "\6reallocarray\0" "\7realpath\0"
     "\6reboot\0" "\6recv\0" "\6recvfrom\0" "\6recvmmsg\0" "\6recvmsg\0" "\1regcomp\0" "\1regerror\0" "\1regexec\0"
     "\1regfree\0" "\7remainder\0" "\7remainderf\0" "\2remainderl\0" "\7remove\0" "\6removexattr\0" "\7remque\0"
     "\7remquo\0" "\7remquof\0" "\2remquol\0" "\7rename\0" "\6renameat\0" "\6renameat2\0" "\1res_init\0"
@@ -201,7 +201,7 @@ static const char census_names[] =
     "\7wcscspn\0" "\7wcsdup\0" "\7wcslcat\0" "\7wcslcpy\0" "\7wcslen\0" "\7wcsncat\0" "\7wcsncmp\0" "\7wcsncpy\0"
     "\7wcsnlen\0" "\7wcspbrk\0" "\7wcsrchr\0" "\7wcsspn\0" "\7wcsstr\0" "\7wcstod\0" "\7wcstof\0" "\7wcstoimax\0"
     "\7wcstok\0" "\7wcstol\0" "\2wcstold\0" "\7wcstoll\0" "\7wcstoul\0" "\7wcstoull\0" "\7wcstoumax\0" "\7wmemchr\0"
-    "\7wmemcmp\0" "\7wmemcpy\0" "\7wmemmove\0" "\6wmempcpy\0" "\7wmemset\0" "\6wprintf\0" "\6write\0" "\7writev\0"
+    "\7wmemcmp\0" "\7wmemcpy\0" "\7wmemmove\0" "\6wmempcpy\0" "\7wmemset\0" "\6wprintf\0" "\6write\0" "\6writev\0"
     "\7y0\0" "\6y0f\0" "\7y1\0" "\6y1f\0" "\7yn\0" "\6ynf\0" "\7zError\0" "\7zlibCompileFlags\0" "\7zlibVersion\0";
 
 static const uint16_t census_offsets[] = {

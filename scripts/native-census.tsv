@@ -2349,9 +2349,9 @@ powl	m	host-differs	host-same/host-differs	mac: long double is 16 bytes, IEEE qu
 ppoll	c	shim	host-same	arm64: int (pollfd*, unsigned int, timespec const*, sigset_t const*) against int (pollfd*, unsigned long, timespec const*, __sigset_t const*); x86_64: int (pollfd*, unsigned int, timespec const*, unsigned long const*) against int (pollfd*, unsigned long, timespec const*, __sigset_t const*)	glibc hands the kernel 8 bytes of its sigset_t, the size of bionic's
 ppoll64	c	shim	shim
 prctl	c	shim	host-same
-pread	c	host-same	host-same
+pread	c	shim	host-same
 pread64	c	shim	host-same
-preadv	c	host-same	host-same
+preadv	c	shim	host-same
 preadv2	c	missing	host-same
 preadv64	c	shim	host-same
 preadv64v2	c	missing	host-same
@@ -2481,9 +2481,9 @@ puts	c	host-same	host-same
 pututline	c	missing	host-same/host-differs	x86_64: utmp is 400 bytes against 384	x86_64 Linux: utmp is 400 bytes there, 384 in glibc
 putwc	c	shim	shim
 putwchar	c	host-same	host-same
-pwrite	c	host-same	host-same
+pwrite	c	shim	host-same
 pwrite64	c	shim	host-same
-pwritev	c	host-same	host-same
+pwritev	c	shim	host-same
 pwritev2	c	missing	host-same
 pwritev64	c	shim	host-same
 pwritev64v2	c	missing	host-same
@@ -2502,7 +2502,7 @@ readdir64_r	c	missing	host-same
 readdir_r	c	host-differs	host-same	mac: dirent is 280 bytes against 1048	Mac: dirent is another struct (readdir is a shim)
 readlink	c	host-same	host-same	mac: AT_EACCESS 512/16, AT_FDCWD -100/-2, AT_REMOVEDIR 512/128, AT_SYMLINK_FOLLOW 1024/64 and 3 more	Mac: takes none of the AT_* constants
 readlinkat	c	shim	host-same
-readv	c	host-same	host-same
+readv	c	shim	host-same
 realloc	c	host-same	host-same
 reallocarray	c	shim	host-same
 realpath	c	host-same	host-same
@@ -2982,7 +2982,7 @@ wmempcpy	c	missing	host-same
 wmemset	c	host-same	host-same
 wprintf	c	shim	host-same
 write	c	shim	host-same
-writev	c	host-same	host-same
+writev	c	shim	host-same
 wscanf	c	shim	shim
 y0	m	host-same	host-same
 y0f	m	missing	host-same
