@@ -14,5 +14,10 @@ int main(int argc, char **argv) {
   if (!m) { fprintf(stderr, "%s\n", err); return 1; }
   long (*early)(void) = find(m, "early"), (*late)(void) = find(m, "late");
   if (!early || !late || (uintptr_t)late - (uintptr_t)early < (128UL << 20)) return 2;
+  long (*install)(void *) = find(m, "install");
+  if (!install || install(early) || m->on_segv != (void *)early || install(NULL) || m->on_segv) {
+    fprintf(stderr, "early signal registration or reset failed\n");
+    return 1;
+  }
   return early() != getpid() || late() != getpid();
 }

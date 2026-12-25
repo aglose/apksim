@@ -282,7 +282,7 @@ void *elf_find_next(const void *caller, const char *name) {
 Module *elf_module_for(const void *addr) {
   uintptr_t a = (uintptr_t)addr;
   for (Module *m = modules; m; m = m->next) {
-    if (a >= m->base && a < m->base + m->size) return m;
+    if (a >= m->base - m->thunk_prefix && a < m->base + m->size) return m;
   }
   return NULL;
 }
@@ -1334,6 +1334,7 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
   m->file_dev = (uint64_t)st.st_dev;
   m->file_ino = (uint64_t)st.st_ino;
   m->base = base;
+  m->thunk_prefix = prefix;
   m->size = total;
 #ifdef __APPLE__
   if (move_by) {

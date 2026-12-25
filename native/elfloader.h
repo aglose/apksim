@@ -36,6 +36,7 @@ typedef struct Module {
   char *path;  // the path it was loaded from (alongside dev/ino, guards against concurrent cache re-extraction)
   uint64_t file_dev, file_ino;
   uintptr_t base;
+  size_t thunk_prefix;  // bytes owned before base, excluded from ELF-relative addresses
   size_t size;
   const void *symtab;
   const char *strtab;
