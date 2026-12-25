@@ -3,6 +3,7 @@ package dev.apksim;
 import android.app.ActivityManager;
 import android.app.Application;
 import android.app.PendingIntent;
+import android.app.job.JobInfo;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
@@ -39,11 +40,15 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Implementation;
@@ -619,6 +624,7 @@ final class AppProcesses {
    */
   static void sendPending() {
     if (!other()) return;
+    BackgroundWork.tellFinished();
     forwardActivities();
     List<ExecutorService> all;
     synchronized (CALLS) {
@@ -734,6 +740,117 @@ final class AppProcesses {
       return false;  // it ended meanwhile, and its services with it
     }
   }
+
+  /** One job that runs in another process: over when that says so ({@link JobEnds}), or ends. DONE is told once, on the main thread. */
+  private static final class JobRun implements IBinder.DeathRecipient {
+    final int number;
+    private final Consumer<Boolean> done;
+    private IBinder process;
+
+    JobRun(int number, Consumer<Boolean> done) {
+      this.number = number;
+      this.done = done;
+    }
+
+    void end(boolean finished) {
+      synchronized (this) {
+        if (JOB_RUNS.remove(number) == null) return;
+        if (process != null) process.unlinkToDeath(this, 0);
+      }
+      new Handler(Looper.getMainLooper()).post(() -> done.accept(finished));
+    }
+
+    synchronized void runsIn(IBinder process) throws RemoteException {
+      process.linkToDeath(this, 0);
+      this.process = process;
+    }
+
+    @Override public void binderDied() { end(false); }
+  }
+
+  private static final Map<Integer, JobRun> JOB_RUNS = new ConcurrentHashMap<>();
+  private static final AtomicInteger JOB_NUMBER = new AtomicInteger();
+
+  /** What a job's process calls with the run's number. One for all: a binder another process was given is kept for good. */
+  private static final class JobEnds extends Binder {
+    static final JobEnds ONE = new JobEnds();
+
+    @Override
+    protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
+      if (code != ENDED) return super.onTransact(code, data, reply, flags);
+      data.enforceInterface(DESCRIPTOR);
+      JobRun run = JOB_RUNS.get(data.readInt());
+      if (run != null) run.end(true);
+      reply.writeNoException();
+      return true;
+    }
+  }
+
+  /**
+   * Runs JOB, which is due here, in the process its service declares: false when that is this one. DONE hears on the main
+   * thread that it has finished, or false that its process ended first or did not start.
+   */
+  static boolean runJob(JobInfo job, Consumer<Boolean> done) {
+    Away a = away(new Intent().setComponent(job.getService()));
+    if (a == null) return false;
+    JobRun run = new JobRun(JOB_NUMBER.incrementAndGet(), done);
+    JOB_RUNS.put(run.number, run);
+    calls(a.process).execute(() -> {
+      try {
+        IBinder node = node(a.process, true);
+        if (node == null) throw new RemoteException("process " + a.process + " does not run");
+        run.runsIn(node);
+        Parcel data = request();
+        data.writeTypedObject(job, 0);
+        data.writeStrongBinder(JobEnds.ONE);
+        data.writeInt(run.number);
+        call(node, JOB, data).recycle();
+      } catch (RemoteException | RuntimeException e) {
+        System.err.println("[apksim] job " + job.getId() + " did not run: " + e);
+        run.end(false);
+      }
+    });
+    return true;
+  }
+
+  private static final int WORK_MS = 2_000;
+
+  /** Another process's answer: {@link Answers} marks a failure for one thread only. */
+  record Answer(String text, boolean failed) {}
+
+  /**
+   * What the `jobs`, `services` or `alarms` command A answers in each other process that runs, or in the one named ONLY, by
+   * the name to show for it. One whose main thread is busy for two seconds answers that. In the default process.
+   */
+  static Map<String, Answer> work(String[] a, String only) {
+    Map<String, Answer> l = new LinkedHashMap<>();
+    if (other()) return l;
+    Map<String, Future<Answer>> asked = new LinkedHashMap<>();
+    for (var e : running(null).entrySet()) {
+      if (only != null && !only.equals(shortName(app(), e.getKey()))) continue;
+      asked.put(e.getKey(), ASKING.submit(() -> {
+        Parcel data = request();
+        data.writeStringArray(a);
+        Parcel reply = call(e.getValue(), WORK, data);
+        try {
+          boolean failed = reply.readInt() != 0;
+          return new Answer(reply.readString(), failed);
+        } finally {
+          reply.recycle();
+        }
+      }));
+    }
+    for (var e : asked.entrySet()) {
+      try {
+        l.put(shortName(app(), e.getKey()), e.getValue().get(2 * WORK_MS, TimeUnit.MILLISECONDS));
+      } catch (Exception x) {
+        System.err.println("[apksim] process " + e.getKey() + " did not say its " + a[0] + ": " + x);
+      }
+    }
+    return l;
+  }
+
+  private static final ExecutorService ASKING = Executors.newCachedThreadPool(r -> daemon(r, "apksim-asks-processes"));
 
   /**
    * One bindService to a service of another process: the binder that process calls back on. As LoadedApk's
@@ -1215,11 +1332,13 @@ final class AppProcesses {
 
   private static final String DESCRIPTOR = "dev.apksim.IAppProcess";
   private static final int BIND = 1, UNBIND = 2, START = 3, STOP = 4, PROVIDER = 5, BROADCAST = 6, RUNNING = 7, PERMISSIONS = 8,
-      NOTIFICATIONS = 9, DEVICE = 10, OBSERVERS = 11;
+      NOTIFICATIONS = 9, DEVICE = 10, OBSERVERS = 11, JOB = 12, WORK = 13;
   /** The default process's alone. */
   private static final int ATTACH = 20, PROCESS = 21, ROUTE = 22, ACTIVITY = 23, KILL = 24;
   /** To a {@link Bound}. */
   private static final int CONNECTED = 40, DISCONNECTED = 41, DIED = 42;
+  /** To a {@link JobEnds}. */
+  private static final int ENDED = 50;
 
   private static Node node;
 
@@ -1310,6 +1429,29 @@ final class AppProcesses {
             TOLD.remove();
           }
           if (!other()) observers(uri, notifyFlags, from);
+        }
+        case JOB -> {
+          JobInfo job = data.readTypedObject(JobInfo.CREATOR);
+          IBinder ends = data.readStrongBinder();
+          int number = data.readInt();
+          main.post(() -> BackgroundWork.runForAnother(job, () -> later(defaultName(), () -> {
+            Parcel run = request();
+            run.writeInt(number);
+            call(ends, ENDED, run).recycle();
+          })));
+          reply.writeNoException();
+        }
+        case WORK -> {
+          String[] command = data.createStringArray();
+          var answer = new CompletableFuture<Answer>();
+          main.post(() -> {
+            String r = BackgroundWork.of(app).runHere(command);
+            answer.complete(new Answer(r, Answers.isFailed(r)));
+          });
+          Answer r = answer.completeOnTimeout(new Answer("busy", true), WORK_MS, TimeUnit.MILLISECONDS).join();
+          reply.writeNoException();
+          reply.writeInt(r.failed ? 1 : 0);
+          reply.writeString(r.text);
         }
         case ATTACH -> {
           var notifications = attach(data.readString(), data.readInt(), data.readStrongBinder());

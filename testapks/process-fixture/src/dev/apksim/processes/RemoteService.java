@@ -101,6 +101,12 @@ public class RemoteService extends Service {
           case "notifications at start": return App.notificationsAtStart;
           case "notifications": return notifications(RemoteService.this);
           case "heard": return heard;
+          case "job": return RemoteJob.ran;
+          case "schedule":
+            // Far off, for scripts/app-processes-check.sh to see.
+            getSystemService(android.app.job.JobScheduler.class).schedule(new android.app.job.JobInfo.Builder(77,
+                new android.content.ComponentName(RemoteService.this, RemoteJob.class)).setMinimumLatency(3_600_000).build());
+            return "done";
           case "observed": return observer.heard + " " + observer.times;
           case "change": App.notifyChange(RemoteService.this, "there"); return "done";
           case "device": return App.device(RemoteService.this);

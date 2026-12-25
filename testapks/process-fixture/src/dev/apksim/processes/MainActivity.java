@@ -214,6 +214,15 @@ public class MainActivity extends Activity {
       remote.ask("change");
       becomes("notifyChange there, observed here", "there 3", () -> observer.heard + " " + observer.times);
       same("and once there", "there 3", () -> remote.ask("observed"));
+      var jobs = getSystemService(android.app.job.JobScheduler.class);
+      job("scheduled");
+      becomes("a job runs in the process its service declares", pkg + ":remote scheduled 1", () -> remote.ask("job"));
+      becomes("and is over here", "[]", () -> jobs.getAllPendingJobs().toString());
+      job("slow");
+      becomes("a slow one", pkg + ":remote slow 2", () -> remote.ask("job"));
+      job("instead");
+      becomes("the one scheduled in its place meanwhile runs after it", pkg + ":remote instead 3", () -> remote.ask("job"));
+      becomes("once", "[]", () -> jobs.getAllPendingJobs().toString());
       same("stopService", true, () -> stopService(new Intent(this, RemoteService.class)));
       startService(new Intent(this, RemoteService.class).putExtra("text", "short"));
       same("stopService right after startService", true, () -> stopService(new Intent(this, RemoteService.class)));
@@ -270,6 +279,20 @@ public class MainActivity extends Activity {
       unbindService(link);
       Process.killProcess(newPid);
       becomes("killProcess ends another process of the app", false, () -> names().contains(pkg + ":remote"));
+      job("ends after");
+      becomes("a job that ends its process once it has finished", "[]", () -> jobs.getAllPendingJobs().toString());
+      job("ends its process");
+      Thread.sleep(5000);
+      same("one that ends it before is still to be done", 1, () -> jobs.getAllPendingJobs().size());
+      becomes("and is after its backoff", "[]", () -> jobs.getAllPendingJobs().toString());
+      var extras = new android.os.PersistableBundle();
+      extras.putString("text", "ends its process");
+      jobs.schedule(new android.app.job.JobInfo.Builder(6, new ComponentName(this, RemoteJob.class)).setExtras(extras)
+          .setPeriodic(24 * 3_600_000).setBackoffCriteria(10_000, android.app.job.JobInfo.BACKOFF_POLICY_LINEAR).build());
+      becomes("a daily job ends its process", true, () -> getFileStreamPath("ended").exists());
+      Thread.sleep(5000);
+      becomes("and runs again after its backoff, not a day later", false, () -> getFileStreamPath("ended").exists());
+      jobs.cancel(6);
     } catch (Throwable e) {
       total++;
       Log.i(TAG, "FAIL the checks ended", e);
@@ -288,6 +311,7 @@ public class MainActivity extends Activity {
       while (true) {
         IRemote remote = IRemote.Stub.asInterface((IBinder) link.next());
         try {
+          remote.ask("schedule");
           Log.i(TAG, "DEVICE at start " + remote.ask("device at start"));
           for (String camera = "", device = ""; ; Thread.sleep(50)) {
             String now = "CAMERA in :remote " + remote.ask("camera"), there = "DEVICE in :remote " + remote.ask("device");
@@ -303,6 +327,14 @@ public class MainActivity extends Activity {
     } catch (android.os.RemoteException | InterruptedException e) {
       Log.i(TAG, "FAIL watching :remote", e);
     }
+  }
+
+  /** Job 5, of another process's service, now. */
+  private void job(String text) {
+    var extras = new android.os.PersistableBundle();
+    extras.putString("text", text);
+    getSystemService(android.app.job.JobScheduler.class).schedule(new android.app.job.JobInfo.Builder(5, new ComponentName(this, RemoteJob.class))
+        .setExtras(extras).setMinimumLatency(1).setBackoffCriteria(10_000, android.app.job.JobInfo.BACKOFF_POLICY_LINEAR).build());
   }
 
   private List<String> names() {
