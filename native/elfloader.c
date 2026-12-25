@@ -404,8 +404,22 @@ static uint64_t sleb(const uint8_t **pp) {
   return r;
 }
 
-static void apply_rela(Module *m, const Rela *r) {
+static uint64_t call_irelative(uintptr_t address) {
+#ifdef __aarch64__
+  // Android's sys/ifunc.h, API 30+: report the same capabilities as the guest's getauxval.
+  unsigned long (*aux)(unsigned long) = bionic_lookup("getauxval");
+  struct IfuncArgs { unsigned long size, hwcap, hwcap2; };
+  struct IfuncArgs args = {sizeof args, aux ? aux(16) : 0, aux ? aux(26) : 0};
+  return ((uint64_t (*)(uint64_t, const struct IfuncArgs *))address)(args.hwcap | (1ULL << 62), &args);
+#else
+  return ((uint64_t (*)(void))address)();
+#endif
+}
+
+static void apply_rela(Module *m, const Rela *r, int indirect) {
   uint32_t type = (uint32_t)r->info;
+  // Resolvers are guest code. The first pass still has writable, non-executable text.
+  if (indirect && type != R_IRELATIVE) return;
   uint32_t symi = (uint32_t)(r->info >> 32);
   uint64_t *where = (uint64_t *)at(m, m->base + r->offset);
   const Sym *sym = symi ? &((const Sym *)m->symtab)[symi] : NULL;
@@ -439,8 +453,25 @@ static void apply_rela(Module *m, const Rela *r) {
       break;
     }
     case R_IRELATIVE:
-      m->pending_irelative = 1;
-      *where = ((uint64_t (*)(void))(m->base + r->addend))();
+      if (indirect) {
+        *where = call_irelative(m->base + r->addend);
+        break;
+      }
+#ifdef __APPLE__
+      // A 4 KB library can put the GOT in RELRO on the last 16 KB code page. Ordinary
+      // relocations write it now, but a resolver needs executable text before its store.
+      const Phdr *ph = m->phdr;
+      for (int i = 0; i < m->phnum; i++) {
+        if (ph[i].type != PT_LOAD || !(ph[i].flags & 1)) continue;
+        uintptr_t lo = (m->base + ph[i].vaddr) & ~(uintptr_t)16383;
+        uintptr_t hi = (m->base + ph[i].vaddr + ph[i].memsz + 16383) & ~(uintptr_t)16383;
+        if ((uintptr_t)where < hi && (uintptr_t)where + sizeof *where > lo) {
+          m->pending_irelative = -1;
+          return;
+        }
+      }
+#endif
+      if (!m->pending_irelative) m->pending_irelative = 1;
       break;
     case R_TLS_TPREL:
       dprintf(bionic_log_fd(), "[apksim] %s: static TLS relocation not supported\n", m->name);
@@ -452,7 +483,7 @@ static void apply_rela(Module *m, const Rela *r) {
 }
 
 // Android's compact "APS2" relocation encoding.
-static void apply_android_rela(Module *m, const uint8_t *p, size_t size) {
+static void apply_android_rela(Module *m, const uint8_t *p, size_t size, int indirect) {
   if (size < 4 || memcmp(p, "APS2", 4)) {
     dprintf(bionic_log_fd(), "[apksim] %s: bad packed relocations\n", m->name);
     return;
@@ -476,10 +507,18 @@ static void apply_android_rela(Module *m, const uint8_t *p, size_t size) {
       if (!(flags & 1)) info = sleb(&p);
       if ((flags & 8) && !(flags & 4)) addend += sleb(&p);
       Rela r = {offset, info, addend};
-      apply_rela(m, &r);
+      apply_rela(m, &r, indirect);
     }
     done += group;
   }
+}
+
+static void apply_relas(Module *m, uint64_t arela, size_t arelasz, uint64_t rela, size_t relasz,
+                        uint64_t jmprel, size_t pltsz, int indirect) {
+  uintptr_t base = m->base;
+  if (arela) apply_android_rela(m, (const uint8_t *)at(m, base + arela), arelasz, indirect);
+  for (size_t i = 0; i < relasz / sizeof(Rela); i++) apply_rela(m, (const Rela *)at(m, base + rela) + i, indirect);
+  for (size_t i = 0; i < pltsz / sizeof(Rela); i++) apply_rela(m, (const Rela *)at(m, base + jmprel) + i, indirect);
 }
 
 static void relr_word(Module *m, uintptr_t a) {
@@ -1495,12 +1534,14 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
   import_scope(m);
   note_calls(m, (const Rela *)at(m, base + jmprel), pltsz / sizeof(Rela));
   if (relr) apply_relr(m, (const uint64_t *)at(m, base + relr), relrsz);
-  if (arela) apply_android_rela(m, (const uint8_t *)at(m, base + arela), arelasz);
-  for (size_t i = 0; i < relasz / sizeof(Rela); i++) apply_rela(m, (const Rela *)at(m, base + rela) + i);
-  for (size_t i = 0; i < pltsz / sizeof(Rela); i++) apply_rela(m, (const Rela *)at(m, base + jmprel) + i);
+  apply_relas(m, arela, arelasz, rela, relasz, jmprel, pltsz, 0);
   free(m->scope);
   free(m->called);
   m->scope = NULL, m->scope_count = 0, m->called = NULL, m->called_count = 0;
+  if (m->pending_irelative < 0) {
+    snprintf(err, errlen, APK_ENTRY ": IRELATIVE target shares a code page, rebuild for 16 KB pages", base_name);
+    goto protection_failed;
+  }
   // One line per library: a call to one of these says which function, but a library that only dies later in its own
   // code (a function it expected, a NULL it dereferences) is explained by this line (issue 523).
   if (m->missing_count) {
@@ -1588,6 +1629,7 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
 #endif
       if (mprotect((void *)from, to - from, prot) && (make_anonymous(from, to - from) || mprotect((void *)from, to - from, prot))) {
         snprintf(err, errlen, "cannot make " APK_ENTRY " executable", base_name);
+protection_failed:
         munmap(file, st.st_size);
         // Not loaded after all: out of the list (it is the newest unless a relocation loaded more) and the range back.
         if (modules == m) {
@@ -1604,6 +1646,11 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
   // What these open (dlopen) is a load of its own, not a part of the one that brought this library.
   Module *outer = loading;
   loading = NULL;
+  // Replay only IRELATIVE entries after patching and RX protection, before any constructor.
+  if (m->pending_irelative) {
+    apply_relas(m, arela, arelasz, rela, relasz, jmprel, pltsz, 1);
+    m->pending_irelative = 0;
+  }
   if (init) ((void (*)(int, char **, char **))(base + init))(0, NULL, NULL);
   if (inita) {
     void (**fn)(int, char **, char **) = (void *)at(m, base + inita);
