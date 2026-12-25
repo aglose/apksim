@@ -69,6 +69,7 @@ final class ClassCache {
    */
   private static final class Pack {
     static final int HEAD = 16;
+    static final long TOUCH_SKIP_MS = 300_000L;
     static final Pack NONE = new Pack(null, 0, 0, false, null);
     private final ByteBuffer b;
     final int count;
@@ -93,7 +94,7 @@ final class ClassCache {
       long mtime = 0;
       try {
         var a = Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes.class);
-        file = a.fileKey() + "/" + a.size();
+        file = identity(a);
         mtime = a.lastModifiedTime().toMillis();
       } catch (IOException ignored) {
       }
@@ -102,10 +103,11 @@ final class ClassCache {
         if (b.getInt(0) != MAGIC) return new Pack(null, 0, 0, false, file);
         int count = b.getInt(4), table = b.getInt(8);
         if (count < 0 || table < HEAD || (long) table + 8L * count != ch.size()) throw new IOException("not whole");
-        // Touching the file marks it as in use for sweep(). Skip when already touched within the last hour so
-        // warm launches do not issue a filesystem write per DEX pack. Not a beamed instance's (seed is read only).
+        // Touching the file marks it as in use for sweep(). Skip when already touched within TOUCH_SKIP_MS so warm
+        // launches do not issue a filesystem write per DEX pack; capPacks() widens its 1 h guard by TOUCH_SKIP_MS.
+        // Not a beamed instance's (seed is read only).
         long now = System.currentTimeMillis();
-        if (!BeamSandbox.ON && (mtime == 0 || now - mtime > 3_600_000L)) {
+        if (!BeamSandbox.ON && (mtime == 0 || now - mtime > TOUCH_SKIP_MS)) {
           try {
             Files.setLastModifiedTime(path, FileTime.fromMillis(now));
           } catch (IOException e) {
@@ -119,10 +121,13 @@ final class ClassCache {
       }
     }
 
+    private static Object identity(java.nio.file.attribute.BasicFileAttributes a) {
+      return a.fileKey() + "/" + a.size();
+    }
+
     private static Object identity(Path path) {
       try {
-        var a = Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes.class);
-        return a.fileKey() + "/" + a.size();
+        return identity(Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes.class));
       } catch (IOException e) {
         return null;
       }
@@ -1134,7 +1139,7 @@ final class ClassCache {
     if (total <= cap) return;
     all.sort((x, y) -> Long.compare(x.at, y.at));
     for (Used u : all) {
-      if (total <= cap || now - u.at < 3600_000) return;
+      if (total <= cap || now - u.at < 3600_000L + Pack.TOUCH_SKIP_MS) return;
       try {
         Files.deleteIfExists(u.file);
         total -= u.bytes;

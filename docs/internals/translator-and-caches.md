@@ -65,7 +65,16 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   the app asks for its first class. `--jvm -Dapksim.classCache=false` turns it off.
   *A pack* ("AXC2", `ClassCache.Pack`) is mapped, not read: its classes one after another, then a table of name hashes
   and offsets sorted by hash, in which a class is found when it is asked for. The old format was read whole into a map
-  as the pack was opened, which a pack holding every class of its DEX file made dear for each test process.
+  as the pack was opened, which a pack holding every class of its DEX file made dear for each test process. `get()`
+  reads already-open packs without taking `ClassCache`'s monitor (`Pack.read` is a `ConcurrentHashMap`, `loaded[]` uses
+  release/acquire `VarHandle` accesses, `hits` is an `AtomicInteger`, and `loaded()` skips synchronizing for names
+  already in the immutable `previousSet`), so the `answer` callback must be thread-safe. Before that, `apksim-load-*`
+  workers contended on the single `ClassCache` monitor while holding `BuiltinClassLoader` locks and blocked the main
+  thread for 26–38 ms during warm startup (alongside `InstallState.seesBrowser()` re-parsing `AndroidManifest.xml`,
+  which now checks `AppInfo.manifestHasQueriesOrAll` first): fixing both brought warm first frame on the test app from
+  +23% down to +7.6% against v0.90.0 (blocked time 0 ms). `Pack.open` skips `setLastModifiedTime` when a pack was
+  touched within 5 minutes (`Pack.TOUCH_SKIP_MS`), and `capPacks` widens its 1-hour guard by that margin so a pack used
+  within the hour is never dropped.
   *Saves merge*: a save takes `save.lock` in the folder, reads the pack that is there then and adds its classes to it
   (raw copies of the entries), and renames the new file over it. Before, a process wrote what it had read at its start plus its own, so
   of the test processes that ended at the same moments the last to save lost the others' classes (the test app's packs
