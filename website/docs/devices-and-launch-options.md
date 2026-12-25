@@ -314,9 +314,12 @@ a front one (`1`) in `CameraManager`.
     and 640x480. `--camera-sizes WxH[,WxH...]` lists exactly the sizes named instead.
 - **Frames:** opening a camera needs the `CAMERA` permission. Camera2 sessions and CameraX (`Preview`,
     `ImageAnalysis`, `ImageCapture`) get 30 fps frames of a moving test pattern, or of the still `IMAGE`.
-- **Taking a photo with another app:** `ACTION_IMAGE_CAPTURE` (`ActivityResultContracts.TakePicture`) waits for the
-    `pick` command: `pick` takes the camera's current frame, `pick FILE` uses an image and `pick cancel` cancels.
-    Recording a video this way is not supported.
+- **Taking a photo with another app:** `ACTION_IMAGE_CAPTURE` (`ActivityResultContracts.TakePicture`) shows a
+    "Take photo / Cancel" dialog over the app and also accepts the `pick` command: `pick` uses the still image at its
+    own size (or the camera's largest size turned to the display), `pick FILE` uses an image and `pick cancel` cancels.
+    Apps that declare `CAMERA` in their manifest without holding it get a `SecurityException`. EXIF orientation is not
+    applied to `pick FILE`, a capture wrapped in `Intent.createChooser` is still cancelled, and recording a video this
+    way is not supported.
 - **While the app runs:** the `camera pattern|image PATH|off` command and Features > Camera switch the source.
     `off` gives black frames, as Android's camera privacy toggle does.
 

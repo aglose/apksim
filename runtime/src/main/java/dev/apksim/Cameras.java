@@ -52,6 +52,40 @@ final class Cameras {
     return c != null && CAPTURE_PACKAGE.equals(c.getPackageName());
   }
 
+  /**
+   * Per MediaStore.ACTION_IMAGE_CAPTURE, an app that declares CAMERA in its manifest without holding the permission
+   * gets a SecurityException when starting the camera app; an app that does not declare CAMERA may still start it.
+   */
+  static void checkCapturePermission(Context who, android.content.Intent intent) {
+    if (!fake() || intent == null || !android.provider.MediaStore.ACTION_IMAGE_CAPTURE.equals(intent.getAction())) {
+      return;
+    }
+    if (intent.getComponent() != null && !isCaptureActivity(intent.getComponent())) return;
+    Context app = who != null ? who : org.robolectric.RuntimeEnvironment.getApplication();
+    if (app == null) return;
+    try {
+      android.content.pm.PackageManager pm = app.getPackageManager();
+      android.content.pm.ResolveInfo resolved = pm.resolveActivity(intent, 0);
+      if (resolved == null || resolved.activityInfo == null
+          || !CAPTURE_PACKAGE.equals(resolved.activityInfo.packageName)) return;
+      String[] req = pm.getPackageInfo(app.getPackageName(), android.content.pm.PackageManager.GET_PERMISSIONS)
+          .requestedPermissions;
+      if (req == null) return;
+      for (String p : req) {
+        if (android.Manifest.permission.CAMERA.equals(p)) {
+          if (app.checkPermission(android.Manifest.permission.CAMERA, android.os.Process.myPid(),
+              android.os.Process.myUid()) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            throw new SecurityException("Permission Denial: starting " + intent
+                + " requires " + android.Manifest.permission.CAMERA + " when declared in manifest");
+          }
+          return;
+        }
+      }
+    } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {
+      // package info unavailable: leave start alone
+    }
+  }
+
   /** Lists the fake camera in CameraManager (or no camera at all when off), as a reset leaves it, and sets its source. */
   static void install(Context context) {
     if (!fake()) return;

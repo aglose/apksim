@@ -66,6 +66,8 @@ final class ActivityResults {
   private int pickTicket = -1;
   private boolean pickingMultiple;
   private DocumentChooser chooser;
+  private android.app.AlertDialog captureDialog;
+  private Activity captureOver;
 
   /** An in-app activity started for a result: its result goes to the requester when it finishes. */
   void started(ActivityController<? extends Activity> c, ActivityController<? extends Activity> requester, Intent intent) {
@@ -136,7 +138,8 @@ final class ActivityResults {
     String mime = picker ? picks(intent) : null;
     if (capture && picking == null) {
       picking = r;
-      System.err.println("[apksim] camera capture waiting: answer with `pick`, `pick FILE`, or `pick cancel`");
+      System.err.println("[apksim] camera capture waiting: choose in the app's window, or answer with `pick`, `pick FILE`, or `pick cancel`");
+      showCapture(r.requester(), r);
       return;
     }
     if (r.wantsPlace() && picking == null) {
@@ -216,11 +219,42 @@ final class ActivityResults {
     picking = null;
   }
 
+  private void showCapture(Activity over, Request r) {
+    try {
+      android.app.AlertDialog d = DocumentChooser.builder(over)
+          .setTitle("Camera")
+          .setMessage("Take a photo with the simulated camera?")
+          .setPositiveButton("Take photo", (dlg, which) -> {
+            if (picking == r) pickCapture("");
+          })
+          .setNegativeButton("Cancel", (dlg, which) -> {
+            if (picking == r) answerPick(List.of());
+          })
+          .setOnCancelListener(dlg -> {
+            if (picking == r) answerPick(List.of());
+          })
+          .create();
+      DocumentChooser.open(d);
+      captureDialog = d;
+      captureOver = over;
+    } catch (RuntimeException e) {
+      System.err.println("[apksim] the camera dialog could not be shown, cancelled: " + e);
+      if (picking == r) answerPick(List.of());
+    }
+  }
+
+  private void closeCapture() {
+    DocumentChooser.close(captureDialog);
+    captureDialog = null;
+    captureOver = null;
+  }
+
   private void closePicker() {
     if (pickTicket >= 0) SimWindow.dismissPick();
     pickTicket = -1;
     if (chooser != null) chooser.dismiss();
     chooser = null;
+    closeCapture();
   }
 
   /** Polled each loop turn: the Mac panel's answer. */
@@ -239,6 +273,10 @@ final class ActivityResults {
       return;
     }
     if (chooser != null && chooser.over() != asks) show(() -> chooser.movedTo(asks));
+    if (captureDialog != null && captureOver != asks) {
+      closeCapture();
+      showCapture(asks, picking);
+    }
     if (pickTicket < 0) return;
     String paths = SimWindow.pickResult(pickTicket);
     if (paths == null) return;
@@ -271,7 +309,7 @@ final class ActivityResults {
     Request r = picking;
     android.graphics.Bitmap frame;
     if (arg.isEmpty()) {
-      frame = dev.apksim.camera.FakeCamera.captureFrame(640, 480);
+      frame = dev.apksim.camera.FakeCamera.captureFrame();
     } else {
       Path file = Storage.absolute(arg);
       if (!Files.isReadable(file)) {
@@ -284,14 +322,21 @@ final class ActivityResults {
     }
     closePicker();
     picking = null;
-    Uri out = r.intent().getParcelableExtra(android.provider.MediaStore.EXTRA_OUTPUT, Uri.class);
+    Uri out;
+    try {
+      out = r.intent().getParcelableExtra(android.provider.MediaStore.EXTRA_OUTPUT, Uri.class);
+    } catch (RuntimeException e) {
+      frame.recycle();
+      deliver(r, Activity.RESULT_CANCELED, null);
+      return Answers.failed("error: could not read EXTRA_OUTPUT: " + e.getMessage());
+    }
     if (out != null) {
       try (java.io.OutputStream os = r.requester().getContentResolver().openOutputStream(out)) {
         if (os == null || !frame.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, os)) {
           deliver(r, Activity.RESULT_CANCELED, null);
           return Answers.failed("error: could not write EXTRA_OUTPUT " + out);
         }
-      } catch (java.io.IOException | SecurityException | IllegalArgumentException e) {
+      } catch (java.io.IOException | RuntimeException e) {
         deliver(r, Activity.RESULT_CANCELED, null);
         return Answers.failed("error: could not write EXTRA_OUTPUT " + out + ": " + e.getMessage());
       } finally {

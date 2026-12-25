@@ -158,8 +158,22 @@ public final class FakeCamera {
     return null;
   }
 
-  /** Renders one upright frame from the current fake camera source for ACTION_IMAGE_CAPTURE stand-ins. */
-  public static Bitmap captureFrame(int width, int height) {
+  /**
+   * Renders one upright frame for ACTION_IMAGE_CAPTURE stand-ins: a copy of the still image at its own size when a
+   * still image is configured, else the camera's largest configured size turned to the display.
+   */
+  public static Bitmap captureFrame() {
+    Source s = source;
+    Bitmap still = s.image();
+    if (still != null) {
+      Bitmap copy = Bitmap.createBitmap(still.getWidth(), still.getHeight(), Bitmap.Config.ARGB_8888);
+      new Canvas(copy).drawBitmap(still, 0, 0, null);
+      return copy;
+    }
+    int[] base = sizes()[0];
+    boolean sideways = displayRotation() % 180 != 0;
+    int width = sideways ? base[0] : base[1];
+    int height = sideways ? base[1] : base[0];
     Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
     new Scene().draw(new Canvas(bitmap), width, height, 0, false, frames.incrementAndGet(), System.currentTimeMillis());
     return bitmap;

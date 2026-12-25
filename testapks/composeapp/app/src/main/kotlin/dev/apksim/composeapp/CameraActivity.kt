@@ -36,7 +36,8 @@ import java.util.concurrent.atomic.AtomicLong
  * LIMITED camera guarantees two of those. On apksim it needs `--camera fake`.
  *
  * `?capture=file` and `?capture=thumbnail` ask the camera app for a photo instead (ACTION_IMAGE_CAPTURE with EXTRA_OUTPUT,
- * and without): "capture: file 640x480, a picture", "capture: thumbnail 160x120, a picture" or "capture: cancelled".
+ * and without): "capture: file 1080x1920, a picture", "capture: thumbnail 90x160, a picture", "capture: cancelled" or
+ * "capture: SecurityException".
  */
 class CameraActivity : ComponentActivity() {
   private lateinit var status: TextView
@@ -87,7 +88,11 @@ class CameraActivity : ComponentActivity() {
       status.text = "capture: waiting"
       if (savedInstanceState != null) return  // the answer comes to the activity that was recreated
       File(cacheDir, "photo.jpg").delete()
-      if (capture == "file") takePhoto.launch(Uri.parse("content://$packageName.shared/photo.jpg")) else takeThumbnail.launch(null)
+      try {
+        if (capture == "file") takePhoto.launch(Uri.parse("content://$packageName.shared/photo.jpg")) else takeThumbnail.launch(null)
+      } catch (_: SecurityException) {
+        status.text = "capture: SecurityException"
+      }
       return
     }
     if (!packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {

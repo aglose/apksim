@@ -55,7 +55,7 @@ final class DocumentChooser {
     this.over = over;
     this.type = type;
     this.answer = answer;
-    AlertDialog.Builder b = builder().setTitle(type == null ? "Choose a folder" : "Save a file");
+    AlertDialog.Builder b = builder(over).setTitle(type == null ? "Choose a folder" : "Save a file");
     Context c = b.getContext();
     LinearLayout view = column(c);
     name = type == null ? null : field(c, "File name", suggested);
@@ -100,7 +100,7 @@ final class DocumentChooser {
     close(dialog);
   }
 
-  private static void close(AlertDialog d) {
+  static void close(AlertDialog d) {
     try {
       if (d != null) d.dismiss();
     } catch (IllegalArgumentException e) {
@@ -115,7 +115,7 @@ final class DocumentChooser {
       return;
     }
     if (as != null && !replace && DeviceDocuments.target(folder, type, as).isFile()) {
-      asking = builder().setTitle("Replace " + DeviceDocuments.target(folder, type, as).getName() + "?")
+      asking = builder(over).setTitle("Replace " + DeviceDocuments.target(folder, type, as).getName() + "?")
           .setMessage("There is a file with this name in the folder.")
           .setPositiveButton("Replace", (d, w) -> choose(true))
           .setNegativeButton("Keep it", null)
@@ -127,7 +127,7 @@ final class DocumentChooser {
   }
 
   private void newFolder() {
-    AlertDialog.Builder b = builder().setTitle("New folder");
+    AlertDialog.Builder b = builder(over).setTitle("New folder");
     EditText called = field(b.getContext(), "Folder name", "");
     LinearLayout view = column(b.getContext());
     view.addView(called);
@@ -178,13 +178,13 @@ final class DocumentChooser {
     return folder.contains("/") ? folder.substring(0, folder.lastIndexOf('/')) : "";
   }
 
-  private AlertDialog.Builder builder() {
+  static AlertDialog.Builder builder(Activity over) {
     boolean night = (over.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
     return new AlertDialog.Builder(over, night ? android.R.style.Theme_Material_Dialog_Alert : android.R.style.Theme_Material_Light_Dialog_Alert);
   }
 
   /** No keyboard until a field is tapped, no animation in a screenshot, and a tap beside it is no answer. */
-  private static void open(AlertDialog d) {
+  static void open(AlertDialog d) {
     d.setCanceledOnTouchOutside(false);
     d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
     d.getWindow().setWindowAnimations(0);
