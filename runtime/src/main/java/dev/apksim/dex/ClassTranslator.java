@@ -184,7 +184,10 @@ public final class ClassTranslator implements Opcodes {
       interfaces = all.toArray(new String[0]);
     }
     int classAccess = access & ~(ACC_PRIVATE | ACC_PROTECTED | ACC_STATIC);
-    if ((access & ACC_PROTECTED) != 0) classAccess |= ACC_PUBLIC;
+    // D8/R8 can drop ACC_PUBLIC from a nested type's or nested @interface's DEX class_def while keeping ACC_PUBLIC or
+    // ACC_PROTECTED in dalvik.annotation.InnerClass; OpenJDK's ProxyBuilder and cross-package callers check top-level
+    // ACC_PUBLIC (JVMS 4.1/4.7.6).
+    if (((access | (innerAccess == -1 ? 0 : innerAccess)) & (ACC_PUBLIC | ACC_PROTECTED)) != 0) classAccess |= ACC_PUBLIC;
     if ((access & ACC_INTERFACE) == 0) classAccess |= ACC_SUPER;
     cw.visit(V1_8, classAccess, name, signature, sup, interfaces);
     probe = Probes.ON && Probes.probed(name);

@@ -330,3 +330,12 @@ java -cp "$HERE/../../work/lib/*" "$HERE/elided-init/Strip.java" "$OUT/elided/cl
 java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --debug --min-api 26 --lib "$ANDROID_JAR" \
   --output "$OUT/elided/dex" "$OUT/elided/classes"/fixture/*.class
 cp "$OUT/elided/dex/classes.dex" "$HERE/elided-init.dex"
+
+# Nested public/protected types and @interfaces whose DEX class_def lacks ACC_PUBLIC while dalvik.annotation.InnerClass keeps it.
+mkdir -p "$OUT/innerpub/classes" "$OUT/innerpub/dex"
+javac --release 11 -nowarn -d "$OUT/innerpub/classes" "$HERE/inner-public/Outer.java" "$HERE/inner-public/Checks.java"
+java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --debug --min-api 26 --lib "$ANDROID_JAR" \
+  --output "$OUT/innerpub/dex" $(find "$OUT/innerpub/classes" -name "*.class")
+java "$HERE/inner-public/StripPublic.java" "$OUT/innerpub/dex/classes.dex" \
+  'Lfixture/other/Outer$InnerAnnot;' 'Lfixture/other/Outer$PublicNested;' 'Lfixture/other/Outer$ProtectedNested;'
+cp "$OUT/innerpub/dex/classes.dex" "$HERE/inner-public.dex"

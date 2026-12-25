@@ -17,6 +17,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   caller. The translator applies the adjustment after the call so it preserves virtual dispatch and adds no
   apksim frame to the capture. `stack-trace.dex` checks the caller positions and that a terminated thread
   still returns an empty stack.
+- Older D8/R8 builds can omit `ACC_PUBLIC` from a nested type's or nested `@interface`'s DEX `class_def` while keeping
+  `ACC_PUBLIC` or `ACC_PROTECTED` in `dalvik.annotation.InnerClass`; `ClassTranslator` promotes top-level `ACC_PUBLIC`
+  from `innerAccess` (leaving package-private and `private` nested classes non-public) so OpenJDK's `ProxyBuilder` and
+  cross-package callers can access them. Checked by `inner-public.dex` (`scripts/check-translator.sh`).
 - `AppClasses`: adds an `apksim:` URL to the JVM app class path. Class bytes are translated from DEX on demand.
   The JDK percent-encodes the name it asks that URL for, so its handler decodes it (`MappedClassPath.decodePercent`, as
   the runtime's own class path does). Without that, a class or Java resource with a space or a non-ASCII letter in its
