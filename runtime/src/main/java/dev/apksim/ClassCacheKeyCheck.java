@@ -33,6 +33,8 @@ import java.util.zip.ZipFile;
 public final class ClassCacheKeyCheck {
   /** apksim's own classes in other projects' packages, left out of the key, and why no translation depends on them. */
   private static final Map<String, String> OWN = Map.of(
+      "org/robolectric/shadows/ApksimResults.class",
+      "package-private fragment target lookup for Host at run time: no app or test APK names it",
       "org/robolectric/shadows/ApksimClock.class",
       "apksim's clock, in Robolectric's package for its package-private members: no app or test APK names it",
       "org/robolectric/shadows/ShadowSimDisplayManagerGlobal.class",

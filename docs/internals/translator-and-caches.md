@@ -118,8 +118,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   property the translator reads that `ClassCache.open` adds no suffix for, and on a class or resource the translator
   loads by name. It runs `ClassCacheKeyCheck` first, with apksim's class path, for what a reference scan cannot see:
   each class outside `dev/apksim/` the key leaves out must be a copy of a class of another jar on the class path, of
-  the same kind (interface or class), or one of apksim's own two it lists with the reason no app names them
-  (`ApksimClock`, a thread of the `FailOnTimeout` copy); every `KEYED_CLASSES` name must be a class of the jar; and the
+  the same kind (interface or class), or one of apksim's own classes listed with the reason no app names them
+  (for example `ApksimClock`, `ApksimResults` and a thread of the `FailOnTimeout` copy); every `KEYED_CLASSES` name must be a class of the jar; and the
   key must change with the `android-all*.jar` names and the JDK's release. Narrowing the key to the translator alone,
   or dropping one of those inputs, fails it (each tried). Failure
   bundles' `runtime:` line names the whole jar (`ClassCache.jarHash`) and this key. `scripts/build.sh` renames a new
