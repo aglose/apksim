@@ -746,7 +746,7 @@ final class PageScripts {
           const said = e.getAttribute('aria-roledescription') || (level ? 'heading ' + level : kind === 'link' ? 'link' : '');
           if (said) node.w = said;
           if (field) {
-            node.y = n === 'textarea' ? 'text' : e.type || 'text';
+            node.y = n === 'input' ? e.type : 'text';
             try { if (e.selectionStart != null) { node.s = e.selectionStart; node.e = e.selectionEnd; } } catch (x) {}
           }
           if (range && !isNaN(range[2])) node.v = range;
@@ -772,7 +772,7 @@ final class PageScripts {
           let remaining = 1024 * 1024;
           return JSON.stringify({i: id(document), r: 'rootWebArea', k: 'android.webkit.WebView', t: document.title, b: view, f, c}, (k, x) => {
             if (k === 'first' || k === 'last') return undefined;
-            if (typeof x !== 'string' || k === 'k' || k === 'r') return typeof x === 'number' && !Number.isInteger(x) ? +x.toFixed(2) : x;
+            if (typeof x !== 'string' || k === 'k' || k === 'r' || k === 'y') return typeof x === 'number' && !Number.isInteger(x) ? +x.toFixed(2) : x;
             let end = Math.min(x.length, 65536, remaining);
             if (end < x.length) {
               if (k === 'n' || k === 'u') return undefined;  // a prefix is another id or address

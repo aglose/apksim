@@ -450,7 +450,7 @@ elements without knowing of pages. It was one empty view before.
   change, at most 5000 elements. Same-origin frames and open shadow roots are in it. WebKit's own accessibility tree was not used: it is asked across processes, element
   by element, and its roles are the Mac's.
 - Before the tree crosses to Java, the page limits its strings to 65,536 UTF-16 code units each and 1,048,576 in all,
-  apart from the fixed class and role names. A cut leaves a surrogate pair whole. An id or URL that does not fit is omitted.
+  apart from the fixed class, role and input type names. A cut leaves a surrogate pair whole. An id or URL that does not fit is omitted.
   These limits bound the text transferred, not the size of the DOM or the work of computing a label.
 - *The rules are Chromium's for Android*, as a device with a screen reader has them: the class by role, an element that only groups is left out unless it has an id,
   a name or something to do; the HTML id is the resource name; a password's text is bullets; a text field's label is its hint, a link's its description. What is scrolled out

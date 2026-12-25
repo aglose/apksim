@@ -6,6 +6,7 @@ import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.text.InputType
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import android.webkit.WebView
@@ -190,10 +191,15 @@ class WebViewTreeTest {
   ) {
     assertEquals(65535, node("long").text.length)  // the cut would split the emoji
     instrumentation.runOnMainSync {
-      web.evaluateJavascript("for (let i = 0; i < 20; i++) document.body.appendChild(document.getElementById('long').cloneNode(true))", null)
+      web.evaluateJavascript("""
+        for (let i = 0; i < 20; i++) document.body.appendChild(document.getElementById('long').cloneNode(true));
+        document.body.insertAdjacentHTML('beforeend', '<input type=password value=1234>');
+      """, null)
     }
-    val fields = until("the copies") { all().filter { it.isEditable }.takeIf { it.size == 21 } }
+    val fields = until("the copies and password") { all().filter { it.isEditable }.takeIf { it.size == 22 } }
     assertTrue(fields.sumOf { it.text?.length ?: 0 } in 1_000_000..1_048_576)
+    assertTrue(fields.last().isPassword)
+    assertEquals(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD, fields.last().inputType)
   }
 
   @Test fun theTreeFollowsThePage() = page("<p id=a>one</p><p id=b>stays</p><div id=c></div>") {
