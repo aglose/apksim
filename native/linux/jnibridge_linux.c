@@ -19,121 +19,192 @@ static jvmtiEnv *jvmti;
 static char search[1024];
 const char *elf_search_dir(void) { return search; }
 
-// Methods currently registered to ELF code. When an ELF native ends in a tail call to JNI on Linux,
-// its return address belongs to the JVM wrapper rather than the ELF module, so jni_guest_frame checks
-// whether the topmost Java frame is one of these methods.
-#define ELF_METHOD_TOMBSTONE ((jmethodID)(uintptr_t)1)
-static pthread_mutex_t elf_methods_lock = PTHREAD_MUTEX_INITIALIZER;
-static jmethodID *elf_methods;
-static size_t elf_methods_cap, elf_methods_len, elf_methods_used;
+// Methods currently registered to ELF code, recorded by weak class reference plus name and
+// descriptor so RegisterNatives stays O(1) per entry and works on fresh, unprepared classes
+// without touching JVMTI or triggering class initialization. On the rare load/map fallback when
+// an ELF native tail-calls JNI (leaving the JVM wrapper's return address), jni_guest_frame
+// resolves the topmost Java frame against this table.
+typedef struct ElfNativeEntry {
+  jweak cls;
+  char *name;
+  char *sig;
+  uint64_t hash;
+  struct ElfNativeEntry *next;
+} ElfNativeEntry;
 
-static size_t elf_method_hash(jmethodID m) {
-  uint64_t x = (uint64_t)(uintptr_t)m;
-  x ^= x >> 33;
-  x *= 0xff51afd7ed558ccdULL;
-  x ^= x >> 33;
-  return (size_t)x;
+static pthread_mutex_t elf_natives_lock = PTHREAD_MUTEX_INITIALIZER;
+static ElfNativeEntry **elf_natives;
+static size_t elf_natives_cap, elf_natives_len;
+
+static uint64_t elf_native_hash(const char *name, const char *sig) {
+  uint64_t h = 14695981039346656037ULL;
+  for (const unsigned char *p = (const unsigned char *)name; *p; p++) h = (h ^ *p) * 1099511628211ULL;
+  h = (h ^ 0xffU) * 1099511628211ULL;
+  for (const unsigned char *p = (const unsigned char *)sig; *p; p++) h = (h ^ *p) * 1099511628211ULL;
+  return h;
 }
 
-static int elf_methods_rehash(size_t next_cap) {
-  jmethodID *next = calloc(next_cap, sizeof *next);
+static void elf_native_free(JNIEnv *env, ElfNativeEntry *e) {
+  if (e->cls) (*env)->DeleteWeakGlobalRef(env, e->cls);
+  free(e->name);
+  free(e->sig);
+  free(e);
+}
+
+static int elf_natives_rehash(size_t next_cap) {
+  ElfNativeEntry **next = calloc(next_cap, sizeof *next);
   if (!next) return 0;
-  for (size_t i = 0; i < elf_methods_cap; i++) {
-    jmethodID m = elf_methods[i];
-    if (!m || m == ELF_METHOD_TOMBSTONE) continue;
-    size_t idx = elf_method_hash(m) & (next_cap - 1);
-    while (next[idx]) idx = (idx + 1) & (next_cap - 1);
-    next[idx] = m;
+  for (size_t i = 0; i < elf_natives_cap; i++) {
+    ElfNativeEntry *e = elf_natives[i];
+    while (e) {
+      ElfNativeEntry *after = e->next;
+      size_t idx = (size_t)(e->hash & (next_cap - 1));
+      e->next = next[idx];
+      next[idx] = e;
+      e = after;
+    }
   }
-  free(elf_methods);
-  elf_methods = next;
-  elf_methods_cap = next_cap;
-  elf_methods_used = elf_methods_len;
+  free(elf_natives);
+  elf_natives = next;
+  elf_natives_cap = next_cap;
   return 1;
 }
 
-static void elf_methods_set(jmethodID m, int is_elf) {
-  if (!m || m == ELF_METHOD_TOMBSTONE) return;
-  pthread_mutex_lock(&elf_methods_lock);
-  if (is_elf) {
-    if (!elf_methods_cap || (elf_methods_used + 1) * 10 >= elf_methods_cap * 7) {
-      size_t next_cap = !elf_methods_cap ? 64 : (elf_methods_len * 2 >= elf_methods_cap ? elf_methods_cap * 2 : elf_methods_cap);
-      if (!elf_methods_rehash(next_cap)) {
-        pthread_mutex_unlock(&elf_methods_lock);
-        return;
-      }
-    }
-    size_t idx = elf_method_hash(m) & (elf_methods_cap - 1);
-    size_t tomb = elf_methods_cap;
-    for (;;) {
-      jmethodID cur = elf_methods[idx];
-      if (cur == m) {
-        pthread_mutex_unlock(&elf_methods_lock);
-        return;
-      }
-      if (!cur) {
-        if (tomb < elf_methods_cap) {
-          elf_methods[tomb] = m;
-        } else {
-          elf_methods[idx] = m;
-          elf_methods_used++;
-        }
-        elf_methods_len++;
-        pthread_mutex_unlock(&elf_methods_lock);
-        return;
-      }
-      if (cur == ELF_METHOD_TOMBSTONE && tomb == elf_methods_cap) tomb = idx;
-      idx = (idx + 1) & (elf_methods_cap - 1);
-    }
-  } else if (elf_methods_cap && elf_methods_len) {
-    size_t idx = elf_method_hash(m) & (elf_methods_cap - 1);
-    for (;;) {
-      jmethodID cur = elf_methods[idx];
-      if (!cur) break;
-      if (cur == m) {
-        elf_methods[idx] = ELF_METHOD_TOMBSTONE;
-        elf_methods_len--;
-        break;
-      }
-      idx = (idx + 1) & (elf_methods_cap - 1);
-    }
-  }
-  pthread_mutex_unlock(&elf_methods_lock);
-}
-
-static int elf_methods_has(jmethodID m) {
-  if (!m || m == ELF_METHOD_TOMBSTONE) return 0;
-  pthread_mutex_lock(&elf_methods_lock);
-  int found = 0;
-  if (elf_methods_cap && elf_methods_len) {
-    size_t idx = elf_method_hash(m) & (elf_methods_cap - 1);
-    for (;;) {
-      jmethodID cur = elf_methods[idx];
-      if (!cur) break;
-      if (cur == m) {
-        found = 1;
-        break;
-      }
-      idx = (idx + 1) & (elf_methods_cap - 1);
-    }
-  }
-  pthread_mutex_unlock(&elf_methods_lock);
-  return found;
-}
-
-static int elf_methods_empty(void) {
-  pthread_mutex_lock(&elf_methods_lock);
-  int empty = elf_methods_len == 0;
-  pthread_mutex_unlock(&elf_methods_lock);
+static int elf_natives_empty(void) {
+  pthread_mutex_lock(&elf_natives_lock);
+  int empty = elf_natives_len == 0;
+  pthread_mutex_unlock(&elf_natives_lock);
   return empty;
 }
 
-static int jni_guest_frame(void) {
-  if (!jvmti || elf_methods_empty()) return 0;
+static void elf_natives_set(JNIEnv *env, jclass cls, const char *name, const char *sig, int is_elf) {
+  uint64_t h = elf_native_hash(name, sig);
+  pthread_mutex_lock(&elf_natives_lock);
+  if (is_elf) {
+    if (!elf_natives_cap || (elf_natives_len + 1) * 4 >= elf_natives_cap * 3) {
+      size_t next_cap = elf_natives_cap ? elf_natives_cap * 2 : 64;
+      if (!elf_natives_rehash(next_cap)) {
+        pthread_mutex_unlock(&elf_natives_lock);
+        return;
+      }
+    }
+    ElfNativeEntry **pp = &elf_natives[(size_t)(h & (elf_natives_cap - 1))];
+    while (*pp) {
+      ElfNativeEntry *e = *pp;
+      if ((*env)->IsSameObject(env, e->cls, NULL)) {
+        *pp = e->next;
+        elf_natives_len--;
+        elf_native_free(env, e);
+        continue;
+      }
+      if (e->hash == h && !strcmp(e->name, name) && !strcmp(e->sig, sig) && (*env)->IsSameObject(env, e->cls, cls)) {
+        pthread_mutex_unlock(&elf_natives_lock);
+        return;
+      }
+      pp = &e->next;
+    }
+    ElfNativeEntry *e = malloc(sizeof *e);
+    jweak weak = e ? (*env)->NewWeakGlobalRef(env, cls) : NULL;
+    char *ncopy = weak ? strdup(name) : NULL;
+    char *scopy = ncopy ? strdup(sig) : NULL;
+    if (!scopy) {
+      free(ncopy);
+      if (weak) (*env)->DeleteWeakGlobalRef(env, weak);
+      free(e);
+      pthread_mutex_unlock(&elf_natives_lock);
+      return;
+    }
+    e->cls = weak;
+    e->name = ncopy;
+    e->sig = scopy;
+    e->hash = h;
+    size_t idx = (size_t)(h & (elf_natives_cap - 1));
+    e->next = elf_natives[idx];
+    elf_natives[idx] = e;
+    elf_natives_len++;
+  } else if (elf_natives_cap && elf_natives_len) {
+    ElfNativeEntry **pp = &elf_natives[(size_t)(h & (elf_natives_cap - 1))];
+    while (*pp) {
+      ElfNativeEntry *e = *pp;
+      if ((*env)->IsSameObject(env, e->cls, NULL)) {
+        *pp = e->next;
+        elf_natives_len--;
+        elf_native_free(env, e);
+        continue;
+      }
+      if (e->hash == h && !strcmp(e->name, name) && !strcmp(e->sig, sig) && (*env)->IsSameObject(env, e->cls, cls)) {
+        *pp = e->next;
+        elf_natives_len--;
+        elf_native_free(env, e);
+        break;
+      }
+      pp = &e->next;
+    }
+  }
+  pthread_mutex_unlock(&elf_natives_lock);
+}
+
+static void elf_natives_clear_class(JNIEnv *env, jclass cls) {
+  pthread_mutex_lock(&elf_natives_lock);
+  if (elf_natives_cap && elf_natives_len) {
+    for (size_t i = 0; i < elf_natives_cap; i++) {
+      ElfNativeEntry **pp = &elf_natives[i];
+      while (*pp) {
+        ElfNativeEntry *e = *pp;
+        if ((*env)->IsSameObject(env, e->cls, NULL) || (*env)->IsSameObject(env, e->cls, cls)) {
+          *pp = e->next;
+          elf_natives_len--;
+          elf_native_free(env, e);
+        } else {
+          pp = &e->next;
+        }
+      }
+    }
+  }
+  pthread_mutex_unlock(&elf_natives_lock);
+}
+
+static int elf_natives_has(JNIEnv *env, jclass cls, const char *name, const char *sig) {
+  uint64_t h = elf_native_hash(name, sig);
+  int found = 0;
+  pthread_mutex_lock(&elf_natives_lock);
+  if (elf_natives_cap && elf_natives_len) {
+    ElfNativeEntry **pp = &elf_natives[(size_t)(h & (elf_natives_cap - 1))];
+    while (*pp) {
+      ElfNativeEntry *e = *pp;
+      if ((*env)->IsSameObject(env, e->cls, NULL)) {
+        *pp = e->next;
+        elf_natives_len--;
+        elf_native_free(env, e);
+        continue;
+      }
+      if (e->hash == h && !strcmp(e->name, name) && !strcmp(e->sig, sig) && (*env)->IsSameObject(env, e->cls, cls)) {
+        found = 1;
+        break;
+      }
+      pp = &e->next;
+    }
+  }
+  pthread_mutex_unlock(&elf_natives_lock);
+  return found;
+}
+
+static int jni_guest_frame(JNIEnv *env) {
+  if (!jvmti || elf_natives_empty()) return 0;
   jvmtiFrameInfo frame;
   jint count = 0;
   if ((*jvmti)->GetStackTrace(jvmti, NULL, 0, 1, &frame, &count) != JVMTI_ERROR_NONE || count < 1) return 0;
-  return elf_methods_has(frame.method);
+  jclass declaring = NULL;
+  if ((*jvmti)->GetMethodDeclaringClass(jvmti, frame.method, &declaring) != JVMTI_ERROR_NONE || !declaring) return 0;
+  char *mname = NULL, *msig = NULL;
+  int found = 0;
+  if ((*jvmti)->GetMethodName(jvmti, frame.method, &mname, &msig, NULL) == JVMTI_ERROR_NONE && mname && msig) {
+    found = elf_natives_has(env, declaring, mname, msig);
+  }
+  if (mname) (*jvmti)->Deallocate(jvmti, (unsigned char *)mname);
+  if (msig) (*jvmti)->Deallocate(jvmti, (unsigned char *)msig);
+  (*env)->DeleteLocalRef(env, declaring);
+  return found;
 }
 
 JNIEXPORT void JNICALL Java_dev_apksim_ElfLoader_nativeSetFallthrough(JNIEnv *env, jclass c, jboolean on) {
@@ -201,7 +272,7 @@ static jobject JNICALL s_call_nonvirtual_object_method(JNIEnv *env, jobject o, j
 static void (JNICALL *call_static_void_v)(JNIEnv *, jclass, jmethodID, va_list);
 
 static void static_void(JNIEnv *env, jclass cls, jmethodID method, va_list args, const void *caller) {
-  if ((method == jni_load.system_load || method == jni_load.system_library) && jni_guest_call(caller)) {
+  if ((method == jni_load.system_load || method == jni_load.system_library) && jni_guest_call(env, caller)) {
     jni_redirect_load(&cls, &method);
   }
   call_static_void_v(env, cls, method, args);
@@ -221,7 +292,7 @@ static void JNICALL s_call_static_void(JNIEnv *env, jclass cls, jmethodID method
 static jobject (JNICALL *original_StaticObject)(JNIEnv *env, jclass cls, jmethodID method, va_list args);
 
 static jobject guest_StaticObject(JNIEnv *env, jclass cls, jmethodID method, va_list args, const void *caller) {
-  if (method == jni_load.system_map && jni_guest_call(caller))
+  if (method == jni_load.system_map && jni_guest_call(env, caller))
     return original_StaticObject(env, jni_load.natives, jni_load.map, args);
   return original_StaticObject(env, cls, method, args);
 }
@@ -242,7 +313,7 @@ static void (JNICALL *original_Void)(JNIEnv *env, jobject obj, jmethodID method,
 
 static void guest_Void(JNIEnv *env, jobject obj, jmethodID method, va_list args, const void *caller) {
   jmethodID target = runtime_load_target(method);
-  if (target && jni_guest_call(caller)) {
+  if (target && jni_guest_call(env, caller)) {
     call_static_void_v(env, jni_load.natives, target, args);
     return;
   }
@@ -264,7 +335,7 @@ static void (JNICALL *original_NonvirtualVoid)(JNIEnv *env, jobject obj, jclass 
 
 static void guest_NonvirtualVoid(JNIEnv *env, jobject obj, jclass cls, jmethodID method, va_list args, const void *caller) {
   jmethodID target = runtime_load_target(method);
-  if (target && jni_guest_call(caller)) {
+  if (target && jni_guest_call(env, caller)) {
     call_static_void_v(env, jni_load.natives, target, args);
     return;
   }
@@ -287,44 +358,19 @@ static jint (JNICALL *orig_unregister_natives)(JNIEnv *, jclass);
 
 static jint JNICALL s_register_natives(JNIEnv *env, jclass cls, const JNINativeMethod *methods, jint n) {
   jint r = orig_register_natives(env, cls, methods, n);
-  if (r != JNI_OK || n <= 0 || !methods || !jvmti) return r;
-  int any_elf = 0;
+  if (r != JNI_OK || n <= 0 || !methods) return r;
   for (jint i = 0; i < n; i++) {
-    if (elf_module_for(methods[i].fnPtr) != NULL) {
-      any_elf = 1;
-      break;
-    }
+    if (!methods[i].name || !methods[i].signature) continue;
+    int is_elf = elf_module_for(methods[i].fnPtr) != NULL;
+    if (!is_elf && elf_natives_empty()) continue;
+    elf_natives_set(env, cls, methods[i].name, methods[i].signature, is_elf);
   }
-  if (!any_elf && elf_methods_empty()) return r;
-  jint mcount = 0;
-  jmethodID *mids = NULL;
-  if ((*jvmti)->GetClassMethods(jvmti, cls, &mcount, &mids) != JVMTI_ERROR_NONE || !mids) return r;
-  for (jint j = 0; j < mcount; j++) {
-    jint mods = 0;
-    if ((*jvmti)->GetMethodModifiers(jvmti, mids[j], &mods) != JVMTI_ERROR_NONE || !(mods & 0x0100)) continue;
-    char *mname = NULL, *msig = NULL;
-    if ((*jvmti)->GetMethodName(jvmti, mids[j], &mname, &msig, NULL) != JVMTI_ERROR_NONE) continue;
-    for (jint i = n - 1; i >= 0; i--) {
-      if (methods[i].name && methods[i].signature && !strcmp(mname, methods[i].name) && !strcmp(msig, methods[i].signature)) {
-        elf_methods_set(mids[j], elf_module_for(methods[i].fnPtr) != NULL);
-        break;
-      }
-    }
-    (*jvmti)->Deallocate(jvmti, (unsigned char *)mname);
-    (*jvmti)->Deallocate(jvmti, (unsigned char *)msig);
-  }
-  (*jvmti)->Deallocate(jvmti, (unsigned char *)mids);
   return r;
 }
 
 static jint JNICALL s_unregister_natives(JNIEnv *env, jclass cls) {
   jint r = orig_unregister_natives(env, cls);
-  if (r != JNI_OK || !jvmti || elf_methods_empty()) return r;
-  jint mcount = 0;
-  jmethodID *mids = NULL;
-  if ((*jvmti)->GetClassMethods(jvmti, cls, &mcount, &mids) != JVMTI_ERROR_NONE || !mids) return r;
-  for (jint j = 0; j < mcount; j++) elf_methods_set(mids[j], 0);
-  (*jvmti)->Deallocate(jvmti, (unsigned char *)mids);
+  if (r == JNI_OK) elf_natives_clear_class(env, cls);
   return r;
 }
 

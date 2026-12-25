@@ -73,11 +73,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   the extracted ones; anything else is looked up in the APK by its file name, as all paths were before.
 - A native library calling `load` or `loadLibrary` on System or Runtime, or `System.mapLibraryName`, through JNI uses the same `Natives` entry
   points as translated Java. `jniload.h` and both JNI bridges cover the variadic, V and A forms, including tail calls
-  (on macOS via the entry trampoline return address `jt_return`, on Linux by tracking ELF-registered native methods and
-  checking the topmost Java frame via JVMTI `GetStackTrace` when the return address is outside ELF code). Calls from
-  the host keep the original JNI functions. `NativeLoaderTest.javaSymbolsInDtNeededDependenciesAreBound`
-  checks the Android .so name and repeats the parent's load by name (including tail-called System and Runtime loads),
-  and by path when the file is extracted.
+  (on macOS via the entry trampoline return address `jt_return`, on Linux by recording ELF-registered `(weak class, name,
+  signature)` entries in `RegisterNatives`/`UnregisterNatives` without preparing or initializing the class and resolving
+  the topmost Java frame via JVMTI `GetStackTrace` only on the load/map fallback). Calls from the host keep the original
+  JNI functions. `NativeLoaderTest.javaSymbolsInDtNeededDependenciesAreBound` and `rebindingDependencyDoesNotOverwriteRegisterNatives`
+  check the Android .so name and repeat loads by name and extracted path, including tail calls from both exported `Java_*`
+  natives and a fresh class registered in `JNI_OnLoad`.
 - `JNI_OnLoad` runs at a library's first `System.load`/`loadLibrary`, even when it is already in the process as another
   library's DT_NEEDED (`Module.jni_onload_done`), as ART keeps its own list of libraries loaded from Java. Before it
   ran only for a library not loaded yet: libfbjni, which React Native's libreactnative needs and `HybridData` then loads,

@@ -23,19 +23,20 @@ static int jni_redirect_load(jclass *cls, jmethodID *method) {
 
 // A tail call by an ELF native has the entry trampoline's return address on Mac. On Linux,
 // registered ELF natives run directly without a trampoline, so a tail call leaves the JVM
-// caller's return address and is identified by the topmost Java frame's registered method.
+// caller's return address and is identified by resolving the topmost Java frame on this fallback.
 #ifndef __APPLE__
-static int jni_guest_frame(void);
+static int jni_guest_frame(JNIEnv *env);
 #endif
 
-static int jni_guest_call(const void *caller) {
+static int jni_guest_call(JNIEnv *env, const void *caller) {
 #ifdef __APPLE__
+  (void)env;
   extern char jt_return[];
   if (caller == jt_return) return 1;
 #endif
   if (elf_module_for(caller) != NULL) return 1;
 #ifndef __APPLE__
-  return jni_guest_frame();
+  return jni_guest_frame(env);
 #else
   return 0;
 #endif
@@ -48,27 +49,27 @@ static jmethodID runtime_load_target(jmethodID method) {
 }
 
 static jobject JNICALL s_call_static_object_a(JNIEnv *env, jclass cls, jmethodID method, const jvalue *args) {
-  if (method == jni_load.system_map && jni_guest_call(__builtin_return_address(0)))
+  if (method == jni_load.system_map && jni_guest_call(env, __builtin_return_address(0)))
     return jni_load.object_a(env, jni_load.natives, jni_load.map, args);
   return jni_load.object_a(env, cls, method, args);
 }
 
 static void JNICALL s_call_void_a(JNIEnv *env, jobject obj, jmethodID method, const jvalue *args) {
   jmethodID target = runtime_load_target(method);
-  if (target && jni_guest_call(__builtin_return_address(0)))
+  if (target && jni_guest_call(env, __builtin_return_address(0)))
     jni_load.original_a(env, jni_load.natives, target, args);
   else jni_load.void_a(env, obj, method, args);
 }
 
 static void JNICALL s_call_nonvirtual_void_a(JNIEnv *env, jobject obj, jclass cls, jmethodID method, const jvalue *args) {
   jmethodID target = runtime_load_target(method);
-  if (target && jni_guest_call(__builtin_return_address(0)))
+  if (target && jni_guest_call(env, __builtin_return_address(0)))
     jni_load.original_a(env, jni_load.natives, target, args);
   else jni_load.nonvirtual_a(env, obj, cls, method, args);
 }
 
 static void JNICALL s_call_static_void_a(JNIEnv *env, jclass cls, jmethodID method, const jvalue *args) {
-  if ((method == jni_load.system_load || method == jni_load.system_library) && jni_guest_call(__builtin_return_address(0))) {
+  if ((method == jni_load.system_load || method == jni_load.system_library) && jni_guest_call(env, __builtin_return_address(0))) {
     jni_redirect_load(&cls, &method);
   }
   jni_load.original_a(env, cls, method, args);

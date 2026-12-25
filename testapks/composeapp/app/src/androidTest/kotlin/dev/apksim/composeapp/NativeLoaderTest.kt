@@ -92,8 +92,16 @@ class NativeLoaderTest {
   // Loading a dependent library afterwards must not re-bind an already-loaded dependency's Java_* export over a
   // function registered via RegisterNatives in that dependency's JNI_OnLoad. The dependent library has its own JNI_OnLoad:
   // else the dependency's would run again and register the function anew.
+  // libdepjavareg.so also registers a tail-calling native on DepJavaFreshTail from JNI_OnLoad without initializing it.
   @Test fun rebindingDependencyDoesNotOverwriteRegisterNatives() {
     DepJavaFixture.loadReg()
+    assertFalse("RegisterNatives initialized DepJavaFreshTail", DepJavaFixture.freshTailInitialized)
+    assertThrows(UnsatisfiedLinkError::class.java) { DepJavaFreshTail.tailLoad("missing_depjava_fixture", false) }
+    assertTrue(DepJavaFixture.freshTailInitialized)
+    DepJavaFreshTail.tailLoad("depjavareg", false)
+    val dir = InstrumentationRegistry.getInstrumentation().targetContext.applicationInfo.nativeLibraryDir
+    val so = File(dir, System.mapLibraryName("depjavareg"))
+    if (so.isFile) DepJavaFreshTail.tailLoad(so.absolutePath, true)
     assertEquals(200, DepJavaFixture.registeredOverride())
     DepJavaFixture.loadRegUser()
     assertEquals(200, DepJavaFixture.registeredOverride())

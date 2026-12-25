@@ -58,6 +58,15 @@ static jint registered_impl(JNIEnv *env, jclass c) {
   return 200;
 }
 
+// Registered on a fresh class in JNI_OnLoad and ending in a tail call to System.load/loadLibrary.
+static void registered_tail_load(JNIEnv *env, jclass c, jstring name, jboolean path) {
+  jclass cls = (*env)->FindClass(env, "java/lang/System");
+  if (!cls) return;
+  jmethodID m = (*env)->GetStaticMethodID(env, cls, path ? "load" : "loadLibrary", "(Ljava/lang/String;)V");
+  if (!m) return;
+  (*env)->CallStaticVoidMethod(env, cls, m, name);
+}
+
 JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
   JNIEnv *env;
   if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
@@ -65,6 +74,10 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
   if (!c) return JNI_ERR;
   static const JNINativeMethod m = { "registeredOverride", "()I", (void *)registered_impl };
   if ((*env)->RegisterNatives(env, c, &m, 1) != 0) return JNI_ERR;
+  jclass fresh = (*env)->FindClass(env, "dev/apksim/composeapp/DepJavaFreshTail");
+  if (!fresh) return JNI_ERR;
+  static const JNINativeMethod tail = { "tailLoad", "(Ljava/lang/String;Z)V", (void *)registered_tail_load };
+  if ((*env)->RegisterNatives(env, fresh, &tail, 1) != 0) return JNI_ERR;
   return JNI_VERSION_1_6;
 }
 #elif defined(REGUSER)
