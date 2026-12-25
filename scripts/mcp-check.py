@@ -148,6 +148,9 @@ t, res = c.tool("steps", steps=[
 check(res.get("isError") and "1. tap" in t and "2. tap failed" in t and "ran, do not repeat" in t
       and "timed out" in t and "screen:" in t and "3. tap" not in t, "trace stops at failed wait: " + t)
 check("FAB clicks: 5" in c.ok("nodes"), "neither repeated the failed action nor ran the next")
+t = c.ok("tap", ref=fab[0], count=2, until="text=FAB clicks: 7", read="resId=fab")
+check('"FAB clicks: 5" -> "FAB clicks: 7"' in t and t.count("waited ") == 1 and "#fab" in t,
+      "a double tap waits and reads once, with one diff for both taps")
 t = c.ok("steps", steps=[dict(action="tap", text="Trips", until="text=Italian vacation", read="desc=Rename")])
 check("waited " in t and "#rename-0" in t, "steps returns selected nodes")
 c.ok("tap", text="Home")
@@ -263,8 +266,16 @@ FAKE = textwrap.dedent("""\
     print("[apksim] control port %d" % srv.getsockname()[1], file=sys.stderr, flush=True)
     def serve(c):
         f = c.makefile("rw")
+        commands = []
         for line in f:
             w = line.split()[0]
+            if mode == "burst":
+                if w in ("tap", "settle"):
+                    commands.append(line.strip() if w == "tap" else w)
+                if w == "activity":
+                    f.write("|".join(commands) + "\\n"); f.flush(); continue
+                if w == "nodes" and commands[-1:] == ["tap 7 9"]:
+                    f.write('[10,20,20,30] text="Next" ; \\n'); f.flush(); continue
             if mode == "silent" or (mode == "hangtap" and w == "tap") or (mode == "hangwait" and w == "wait"):
                 time.sleep(3600)
             if mode == "visible" and w in ("wait", "ui"):
@@ -318,6 +329,28 @@ t0 = time.monotonic()
 t, res = qc.tool("steps", steps=[dict(action="back", until="text=Missing", timeout_ms=60000)] * 3)
 check(res.get("isError") and "1. back failed" in t and "ran, do not repeat" in t and "2. back" not in t
       and time.monotonic() - t0 < 6, "one call deadline bounds even a stalled wait")
+q.stdin.close(); q.wait(30)
+# --- tap bursts: the stand-in's activity lists taps and settles, including the launch settle
+q, qc = stuck("burst", 1)
+qc.ok("launch", apk=apk)
+point = dict(x=7, y=9)
+for bad in (dict(count=0), dict(count=11), dict(count=True), dict(count=2, ref="e1"), dict(delay_ms=-1), dict(delay_ms=1001)):
+    check(qc.tool("tap", **point, **bad)[1].get("isError"), "refused before tapping: %s" % bad)
+for bad in (dict(sequence=[]), dict(sequence=[point] * 51), dict(sequence=[point], count=2), dict(sequence=[point], ref="e1"),
+            dict(sequence=[point, dict(x=3)]), dict(sequence=[point, dict(text=4)]), dict(sequence=[point, dict(ref="bad")])):
+    check(qc.tool("tap", **bad)[1].get("isError"), "invalid tap sequence refused: %s" % str(bad)[:80])
+check(qc.ok("activity") == "settle", "validated the whole sequence before sending any input")
+t, res = qc.tool("tap", sequence=[dict(ref="e1"), point, dict(text="Next")], delay_ms=0)
+check(not res.get("isError") and qc.ok("activity") == "settle|tap 5 5|tap 7 9|tap 15 25|settle",
+      "a sequence can tap a newly revealed node before it settles")
+qc.ok("tap", ref="e1", count=10, delay_ms=0)
+check(qc.ok("activity").endswith("|settle" + "|tap 5 5" * 10 + "|settle"), "ten taps at one point, one settle")
+t, res = qc.tool("tap", sequence=[point, dict(ref="e999"), point])
+check(res.get("isError") and "2 of 3" in t and "e999" in t and qc.ok("activity").endswith("|settle|tap 7 9"),
+      "a stale ref stops the sequence and reports progress")
+t, res = qc.tool("steps", steps=[dict(action="tap", x=1, y=2, count=10, delay_ms=1000), dict(action="tap", **point)])
+check(res.get("isError") and "timed out" in t and "1 confirmed" in t and qc.ok("activity").endswith("|tap 7 9|tap 1 2"),
+      "a delay beyond the call deadline stops both the burst and the remaining steps")
 q.stdin.close(); q.wait(30)
 # --- an instance's `error:` answer is the tool's error; a targeted swipe names one node; a fractional density passes
 q, qc = stuck("err", 5)
