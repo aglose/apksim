@@ -797,15 +797,18 @@ class NativeLoaderTest {
   // The same region in Java and in native code, whichever takes its protection away.
   @Test fun sharedMemoryGoesBetweenJavaAndNativeCode() {
     val (read, write) = OsConstants.PROT_READ to OsConstants.PROT_WRITE
+    val memfd = !java.io.File("/dev/ashmem").exists()
     SharedMemory.create("java", 5000).use { memory ->
       val before = memory.mapReadWrite()
       before.put(0, 7)
       val fd = LoaderFixture.sharedFromJava(memory)
       assertTrue("dupFromJava is $fd", fd >= 0 && fd != LoaderFixture.sharedFromJava(memory).also { FdFixture.close(it) })
       assertEquals(5000, LoaderFixture.sharedSize(fd))
+      if (memfd) assertEquals(0x06, LoaderFixture.sharedSeals(fd))
       assertEquals("the byte Java wrote", 7, LoaderFixture.sharedByte(fd, 8))
       assertEquals("the byte native code wrote", 8.toByte(), before[0])
       assertTrue(memory.setProtect(read))
+      if (memfd) assertEquals(0x16, LoaderFixture.sharedSeals(fd))
       assertEquals("a native map to write", -OsConstants.EPERM, LoaderFixture.sharedByte(fd, 9))
       before.put(0, 10)
       assertEquals(10, LoaderFixture.sharedByte(fd, 0))
@@ -816,6 +819,7 @@ class NativeLoaderTest {
     val memory = SharedMemory.create("native", 1)
     val fd = LoaderFixture.sharedFromJava(memory)
     assertEquals(0, LoaderFixture.sharedProtect(fd, read))
+    if (memfd) assertEquals(0x16, LoaderFixture.sharedSeals(fd))
     val refused = assertThrows(ErrnoException::class.java) { memory.mapReadWrite() }
     assertEquals(OsConstants.EPERM, refused.errno)
     assertFalse("protection given back", memory.setProtect(read or write))
@@ -835,14 +839,20 @@ class NativeLoaderTest {
   @Test fun aNativeRegionIsASharedMemory() {
     val fd = LoaderFixture.sharedCreate(5000)
     assertEquals(0, LoaderFixture.sharedByte(fd, 7))
+    val memfd = !java.io.File("/dev/ashmem").exists()
     SharedMemory.fromFileDescriptor(ParcelFileDescriptor.adoptFd(fd)).use { memory ->
       assertEquals(5000, memory.size)
+      val dup = SharedMemory::class.java.getMethod("getFdDup").invoke(memory) as ParcelFileDescriptor
+      dup.use {
+        if (memfd) assertEquals(0x06, android.system.Os.fcntlInt(it.fileDescriptor, 1034 /* F_GET_SEALS */, 0))
+      }
       val map = memory.mapReadWrite()
       assertEquals(7.toByte(), map[0])
       SharedMemory.unmap(map)
       assertTrue(memory.setProtect(OsConstants.PROT_READ))
       assertEquals(OsConstants.EPERM, assertThrows(ErrnoException::class.java) { memory.mapReadWrite() }.errno)
       val copy = LoaderFixture.sharedFromJava(memory)
+      if (memfd) assertEquals(0x16, LoaderFixture.sharedSeals(copy))
       assertEquals("a native map to write", -OsConstants.EPERM, LoaderFixture.sharedByte(copy, 9))
       FdFixture.close(copy)
     }

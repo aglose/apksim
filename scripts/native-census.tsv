@@ -1054,7 +1054,7 @@ fchmodat	c	shim	host-same
 fchown	c	host-same	host-same	mac: AT_EACCESS 512/16, AT_FDCWD -100/-2, AT_REMOVEDIR 512/128, AT_SYMLINK_FOLLOW 1024/64 and 3 more	Mac: takes none of the AT_* constants
 fchownat	c	shim	host-same
 fclose	c	shim	shim
-fcntl	c	shim	host-same
+fcntl	c	shim	shim
 fdatasync	c	host-same	host-same	mac: not in the host's headers	Mac: not declared: as fsync
 fdim	m	host-same	host-same
 fdimf	m	host-same	host-same

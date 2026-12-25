@@ -230,6 +230,10 @@ final class OsFiles {
     number("fcntl", fd);
     synchronized (fd) {
       int n = number("fcntl", fd);
+      if (command == 1034 /* F_GET_SEALS */) {
+        int seals = ShadowSimSharedMemory.seals(fd);
+        if (seals >= 0) return seals;
+      }
       if (command == OsConstants.F_GETFL) return Libc.androidOpenFlags(Libc.call("fcntl", n, command, 0));
       if (command == OsConstants.F_SETFL) return Libc.call("fcntl", n, command, Libc.openFlags(arg));
       if (command == OsConstants.F_DUPFD) return Descriptors.tell(Libc.call("fcntl", n, command, arg));

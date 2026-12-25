@@ -70,6 +70,12 @@ public class ShadowSimSharedMemory extends ShadowSharedMemory {
         | ((s.st_mode & 1) != 0 ? OsConstants.PROT_EXEC : 0);
   }
 
+  /** F_GET_SEALS (1034) of a memory: F_SEAL_SHRINK | F_SEAL_GROW, and F_SEAL_FUTURE_WRITE once PROT_WRITE is gone; -1 for another file. */
+  static int seals(FileDescriptor fd) {
+    if (region(fd) == null) return -1;
+    return 0x02 | 0x04 | ((allowed(fd) & OsConstants.PROT_WRITE) != 0 ? 0 : 0x10);
+  }
+
   /** What mmap of [fd] answers when it is a memory's and [prot] or [count] is more than it has, as native code's does (sharedmem_limit). */
   static void checkMap(FileDescriptor fd, long count, int prot) throws ErrnoException {
     StructStat s = region(fd);
@@ -114,7 +120,7 @@ public class ShadowSimSharedMemory extends ShadowSharedMemory {
     }
   }
 
-  /** The framework asks the descriptor for ashmem's mask or a memfd's seals; here it is a file and has neither. */
+  /** The framework asks the descriptor for ashmem's mask or a memfd's seals; here it is a file whose protection lives in its mode (seals() exposes the matching F_GET_SEALS mask). */
   @Implementation
   protected boolean isRegionReadOnly() {
     memory.getSize();

@@ -682,6 +682,14 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   - `mmap` asks `sharedmem_limit` for every map of a descriptor (one `fstat`; none for anonymous memory). On Linux `mmap`
     was the host's own and is a shim now. What a later `mprotect` may do: on the Mac the map's maximum protection
     (`mach_vm_protect`), on Linux a map of a region that lost PROT_WRITE is made from a descriptor open for reading only.
+  - `fcntl(F_GET_SEALS)` (1034; `sharedmem_seals`, `s_fcntl` on both hosts, `linux_syscall` on the Mac and `s_syscall` on
+    Linux, and Java's `OsFiles.fcntl` through `ShadowSimSharedMemory.seals`) answers `F_SEAL_SHRINK | F_SEAL_GROW` (0x06)
+    for a region and adds `F_SEAL_FUTURE_WRITE` (0x16) once PROT_WRITE is gone, as Android's memfd-backed regions do
+    (Chromium's `PlatformSharedMemoryRegion` checks the seals of every handle it creates or receives). On Linux `fcntl` was
+    `host-same` and is a shim now so regular-file regions answer before glibc's `fcntl` reaches the kernel (which still
+    answers for real memfds and fails with EINVAL/EBADF for other files); on the Mac another open descriptor fails with
+    EINVAL and a closed one with EBADF. Not done: `F_ADD_SEALS` on a region (callers use `ASharedMemory_setProt` or
+    `SharedMemory.setProtect`), and a raw `fcntl` system call (`svc`) on Linux.
   - The Mac's `mprotect` and `access` got shims for their errno alone: code built against bionic may ask `__errno` for its
     address before a call and read there after it (as "socketErrno" checks), which a host's own function does not write to.
     The same goes for `mkdir`, `rmdir`, `unlink`, `rename`, `link`, `symlink` and `readlink`. Their plain names now

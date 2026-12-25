@@ -254,10 +254,20 @@ static void s_fd_clr_chk(int fd, fd_set *s, size_t c) { FD_CLR(fd, s); }
 static int s_fd_isset_chk(int fd, const fd_set *s, size_t c) { return FD_ISSET(fd, s); }
 static void *s_memcpy_chk(void *d, const void *s, size_t n, size_t c) { return memcpy(d, s, n); }
 static long s_gettid(void) { return syscall(SYS_gettid); }
-// The kernel's, but for signals and masks (../bionic_signals.c). A library's own system calls do not come here.
+// The kernel's, or the seals of a region of shared memory (../sharedmem.c).
+static int s_fcntl(int fd, int cmd, long arg) {
+  if (cmd == 1034 /* F_GET_SEALS */) {
+    int saved = errno, seals = sharedmem_seals(fd);
+    if (seals >= 0) return errno = saved, seals;
+    errno = saved;
+  }
+  return fcntl(fd, cmd, arg);
+}
+// The kernel's, but for signals and masks (../bionic_signals.c) and F_GET_SEALS. A library's own system calls do not come here.
 static long s_syscall(long n, long a, long b, long c, long d, long e, long f) {
   long r;
   if (signal_syscall(n, a, b, c, d, &r)) return r < 0 ? -1 : r;
+  if (n == SYS_fcntl && b == 1034 /* F_GET_SEALS */) return s_fcntl((int)a, (int)b, c);
   return syscall(n, a, b, c, d, e, f);
 }
 
@@ -1008,7 +1018,7 @@ static const Entry table[] = {
     E("tcgetattr", s_no_terminal), E("tcsetattr", s_no_terminal),
     E("sysconf", s_sysconf), E("getaddrinfo", s_getaddrinfo), E("freeaddrinfo", s_freeaddrinfo), E("gai_strerror", s_gai_strerror),
     E("getnameinfo", s_getnameinfo),
-    E("newlocale", s_newlocale), E("setlocale", s_setlocale), E("gettid", s_gettid), E("syscall", s_syscall), E("pthread_create", s_pthread_create), E("thrd_create", s_thrd_create), E("thrd_exit", s_thrd_exit), E("ptrace", s_ptrace),
+    E("newlocale", s_newlocale), E("setlocale", s_setlocale), E("gettid", s_gettid), E("fcntl", s_fcntl), E("syscall", s_syscall), E("pthread_create", s_pthread_create), E("thrd_create", s_thrd_create), E("thrd_exit", s_thrd_exit), E("ptrace", s_ptrace),
     E("__gnu_strerror_r", s_gnu_strerror_r),
     E("__strlen_chk", s_strlen_chk), E("__strchr_chk", s_strchr_chk), E("__strrchr_chk", s_strrchr_chk),
     E("__strlcpy_chk", s_strlcpy_chk), E("__strlcat_chk", s_strlcat_chk), E("strlcpy", s_strlcpy), E("strlcat", s_strlcat),

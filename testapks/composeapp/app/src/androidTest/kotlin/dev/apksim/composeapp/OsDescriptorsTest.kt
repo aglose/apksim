@@ -280,8 +280,20 @@ class OsDescriptorsTest {
       }
     }
     errno("an unknown command", OsConstants.EINVAL) { Os.fcntlInt(fd, 9999, 0) }
+    errno("seals of a plain file", OsConstants.EINVAL) { Os.fcntlInt(fd, 1034 /* F_GET_SEALS */, 0) }
+    if (!File("/dev/ashmem").exists()) {
+      SharedMemory.create("seals", 4096).use { memory ->
+        val dup = SharedMemory::class.java.getMethod("getFdDup").invoke(memory) as ParcelFileDescriptor
+        dup.use { pfd ->
+          assertEquals(0x06, Os.fcntlInt(pfd.fileDescriptor, 1034, 0))
+          assertTrue(memory.setProtect(OsConstants.PROT_READ))
+          assertEquals(0x16, Os.fcntlInt(pfd.fileDescriptor, 1034, 0))
+        }
+      }
+    }
     Os.close(fd)
     errno("a closed descriptor", OsConstants.EBADF) { Os.fcntlInt(fd, OsConstants.F_GETFL, 0) }
+    errno("seals of a closed descriptor", OsConstants.EBADF) { Os.fcntlInt(fd, 1034, 0) }
   }
 
   @Test(timeout = 10_000)

@@ -36,6 +36,9 @@ object LoaderFixture {
   /** ASharedMemory_setProt: 0 or the errno. */
   external fun sharedProtect(fd: Int, prot: Int): Int
 
+  /** fcntl(F_GET_SEALS): the seals, or minus the errno. */
+  external fun sharedSeals(fd: Int): Int
+
   /** The first byte of a new map of the region, which is then set to [value] unless that is 0; or minus mmap's errno. */
   external fun sharedByte(fd: Int, value: Int): Int
 

@@ -12,6 +12,19 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
+#ifndef F_GET_SEALS
+#define F_GET_SEALS 1034
+#endif
+#ifndef F_SEAL_SHRINK
+#define F_SEAL_SHRINK 0x02
+#endif
+#ifndef F_SEAL_GROW
+#define F_SEAL_GROW 0x04
+#endif
+#ifndef F_SEAL_FUTURE_WRITE
+#define F_SEAL_FUTURE_WRITE 0x10
+#endif
+
 static char err[300];
 #define FAIL(...) do { snprintf(err, sizeof err, __VA_ARGS__); return err; } while (0)
 
@@ -51,9 +64,19 @@ const char *check_shared_memory(void) {
   if (mmap(NULL, 1 << 20, PROT_READ, MAP_SHARED, fd, 0) != MAP_FAILED || errno != EINVAL) FAIL("a map larger than the region: errno %d", errno);
 
   // Protection only goes away, for the region: every descriptor of it, and maps made from then on.
+  int memfd = access("/dev/ashmem", F_OK) != 0, fixed = F_SEAL_SHRINK | F_SEAL_GROW, sealed = fixed | F_SEAL_FUTURE_WRITE;
   int copy = dup(fd);
+  if (memfd && (fcntl(fd, F_GET_SEALS) != fixed || syscall(SYS_fcntl, fd, F_GET_SEALS, 0) != fixed)) {
+    FAIL("seals of a writable region: %d, errno %d", fcntl(fd, F_GET_SEALS), errno);
+  }
   if (ASharedMemory_setProt(fd, PROT_READ | PROT_WRITE)) FAIL("setProt(read, write): errno %d", errno);
+  if (memfd && fcntl(copy, F_GET_SEALS) != fixed) FAIL("seals after setProt(read, write): %d", fcntl(copy, F_GET_SEALS));
   if (ASharedMemory_setProt(copy, PROT_READ)) FAIL("setProt(read): errno %d", errno);
+  errno = ENOENT;
+  if (memfd && (fcntl(fd, F_GET_SEALS) != sealed || fcntl(copy, F_GET_SEALS) != sealed || errno != ENOENT
+                || syscall(SYS_fcntl, copy, F_GET_SEALS, 0) != sealed)) {
+    FAIL("seals after setProt(read): %d and %d, errno %d", fcntl(fd, F_GET_SEALS), fcntl(copy, F_GET_SEALS), errno);
+  }
   if ((bad = read_only(fd, "a region")) || (bad = read_only(copy, "a duplicate"))) return bad;
   errno = 0;
   if (ASharedMemory_setProt(fd, PROT_READ | PROT_WRITE) != -1 || errno != EINVAL) FAIL("protection given back: errno %d", errno);
@@ -62,6 +85,7 @@ const char *check_shared_memory(void) {
   close(fd);
   if (ASharedMemory_getSize(copy) != SIZE) FAIL("the size through the duplicate is %zu", ASharedMemory_getSize(copy));
   if (ASharedMemory_setProt(copy, PROT_NONE) || map(copy, PROT_READ, MAP_SHARED) != MAP_FAILED || errno != EPERM) FAIL("setProt(PROT_NONE): errno %d", errno);
+  if (memfd && fcntl(copy, F_GET_SEALS) != sealed) FAIL("seals after setProt(PROT_NONE): %d", fcntl(copy, F_GET_SEALS));
   close(copy);
   // The next region may have the closed one's number, and its file's place on the disk.
   fd = ASharedMemory_create("next", SIZE);
@@ -72,9 +96,18 @@ const char *check_shared_memory(void) {
 
   int p[2];
   if (pipe(p)) FAIL("pipe");
-  size_t pipe_size = ASharedMemory_getSize(p[0]), closed = ASharedMemory_getSize(fd);
+  int closed_fd = dup(p[0]);
+  if (closed_fd < 0) FAIL("dup");
+  close(closed_fd);
+  size_t pipe_size = ASharedMemory_getSize(p[0]), closed = ASharedMemory_getSize(closed_fd);
+  errno = 0;
+  int pipe_seals = fcntl(p[0], F_GET_SEALS), pipe_err = errno;
+  errno = 0;
+  int closed_seals = fcntl(closed_fd, F_GET_SEALS), closed_err = errno;
   close(p[0]), close(p[1]);
   if (pipe_size || closed) FAIL("the size of a pipe is %zu, of a closed descriptor %zu", pipe_size, closed);
+  if (pipe_seals != -1 || pipe_err != EINVAL) FAIL("seals of a pipe: %d, errno %d", pipe_seals, pipe_err);
+  if (closed_seals != -1 || closed_err != EBADF) FAIL("seals of a closed descriptor: %d, errno %d", closed_seals, closed_err);
   return "ok";
 }
 
@@ -87,6 +120,10 @@ JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_LoaderFixture_sharedCreate(JNI
 JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_LoaderFixture_sharedSize(JNIEnv *env, jobject self, jint fd) { return (jint)ASharedMemory_getSize(fd); }
 JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_LoaderFixture_sharedProtect(JNIEnv *env, jobject self, jint fd, jint prot) {
   return ASharedMemory_setProt(fd, prot) ? errno : 0;
+}
+JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_LoaderFixture_sharedSeals(JNIEnv *env, jobject self, jint fd) {
+  int s = fcntl(fd, F_GET_SEALS);
+  return s < 0 ? -errno : s;
 }
 // Maps it to read, or with a value to write there too: the first byte as it was, or minus the errno.
 JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_LoaderFixture_sharedByte(JNIEnv *env, jobject self, jint fd, jint value) {

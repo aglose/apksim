@@ -45,6 +45,16 @@ int sharedmem_limit(int fd, size_t length, int prot) {
   return prot & ALL & ~may ? -EPERM : may;
 }
 
+// F_GET_SEALS of a region: F_SEAL_SHRINK | F_SEAL_GROW, and F_SEAL_FUTURE_WRITE once PROT_WRITE is gone; -1 with errno
+// (EBADF, or EINVAL for another file) otherwise.
+int sharedmem_seals(int fd) {
+  size_t size;
+  int saved = errno, may = region(fd, &size);
+  if (may >= 0) return errno = saved, 0x02 | 0x04 | (may & PROT_WRITE ? 0 : 0x10);
+  if (errno == ENOTTY) errno = EINVAL;
+  return -1;
+}
+
 static char folder[PATH_MAX] = "/tmp";
 
 JNIEXPORT void JNICALL Java_dev_apksim_ElfLoader_nativeSetScratch(JNIEnv *env, jclass c, jstring scratch) {

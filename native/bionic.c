@@ -1296,6 +1296,11 @@ static int s_fcntl(int fd, int cmd, long arg) {
       return r;
     }
     case 1030: return events_duplicated(fd, fcntl(fd, F_DUPFD_CLOEXEC, (int)arg));
+    case 1034: {
+      int r = sharedmem_seals(fd);
+      if (r < 0) set_errno(errno);
+      return r;
+    }
     default:
       errno = EINVAL;
       return -1;
