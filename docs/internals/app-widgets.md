@@ -21,13 +21,16 @@ service in; the third class gets the plain ViewGroup shadow in place of Robolect
 - **Settings**: a widget with a configure activity waits for it, and the framework sends no rows until then. It is over when
   the activity finishes with RESULT_OK (`TestActivities.finish`), and the widget gets a second UPDATE.
 - Binding needs no permission: the user's "always allow" is taken as given.
-- Test runs have the service too (`AppWidgetTest`), and it is empty again before each test (`reset`).
+- Test runs have the service too, and it is empty again before each test (`reset`, `LeftWidgetTest`).
 
 ## What was checked
 `AppWidgetTest`: a host of the test's own, the manifest's providers, update, click, options, delete, news missed while the
-host does not listen, the settings, a list from a `RemoteViewsService` and its change. Test app: `CounterWidget` and `ListWidget` (`Widgets.kt`).
+host does not listen, the settings, a list from a `RemoteViewsService` and its change, the bitmap limit, a provider disabled and
+enabled, `updateAppWidgetProviderInfo`, previews. `LeftWidgetTest`: a widget one test leaves is gone in the next. Test app:
+`CounterWidget` and `ListWidget` (`Widgets.kt`). By hand in a live launch, with an activity that hosts both: they are drawn,
+the settings open from the host and answer it, the button counts.
 
 ## Not done
 A home screen to place widgets on, so an app cannot ask for one to be pinned. Widgets are gone when the process ends. An
 app's `setWidgetPreview` is kept and given back, and nothing draws it. No bind dialog (`ACTION_APPWIDGET_BIND`). A provider the
-app disables keeps the widgets bound to it.
+app disables keeps the widgets bound to it. No test waits for a periodic update. Nothing was compared with an emulator.

@@ -773,6 +773,8 @@
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_list" />
+            <!-- What updateAppWidgetProviderInfo can change to. -->
+            <meta-data android:name="dev.apksim.composeapp.WIDER" android:resource="@xml/widget_counter" />
         </receiver>
         <service android:name=".ListWidgetRows" android:exported="false" android:permission="android.permission.BIND_REMOTEVIEWS" />
         <activity android:name=".CounterWidgetSettings" android:exported="true">

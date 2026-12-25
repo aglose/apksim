@@ -7,6 +7,8 @@ import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
@@ -21,6 +23,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -189,5 +192,58 @@ class AppWidgetTest {
     } finally {
       ListWidgetRows.ROWS = before
     }
+  }
+
+  @Test fun bitmapsOverTheLimitAreRefused() {
+    val id = bind(counter)
+    val screen = context.resources.displayMetrics
+    // The limit is six bytes for each of the screen's pixels, and one of these bitmap's pixels is four.
+    fun update(screens: Int) = manager.updateAppWidget(id, RemoteViews(context.packageName, R.layout.widget_counter).apply {
+      setImageViewBitmap(R.id.widget_count, Bitmap.createBitmap(screen.widthPixels, screens * screen.heightPixels, Bitmap.Config.ARGB_8888))
+    })
+    update(1)
+    assertThrows(IllegalArgumentException::class.java) { update(2) }
+  }
+
+  @Test fun aDisabledProviderIsNotInstalledUntilItIsEnabled() {
+    fun installed() = manager.installedProviders.any { it.provider == list }
+    fun set(state: Int) = context.packageManager.setComponentEnabledSetting(list, state, PackageManager.DONT_KILL_APP)
+    assertTrue(installed())
+    try {
+      set(PackageManager.COMPONENT_ENABLED_STATE_DISABLED)
+      until("still installed") { !installed() }
+      set(PackageManager.COMPONENT_ENABLED_STATE_ENABLED)
+      until("not installed again") { installed() }
+    } finally {
+      set(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+    }
+  }
+
+  @Test fun aProviderChangesItsInfoWhileItRuns() {
+    val id = bind(list)
+    val density = context.resources.displayMetrics.density
+    fun width() = manager.getAppWidgetInfo(id).minWidth
+    assertEquals((110 * density).toInt(), width())
+    try {
+      manager.updateAppWidgetProviderInfo(list, "dev.apksim.composeapp.WIDER")
+      until("the bound widget kept its info") { width() == (140 * density).toInt() }
+      assertEquals(width(), manager.installedProviders.first { it.provider == list }.minWidth)
+    } finally {
+      manager.updateAppWidgetProviderInfo(list, null)
+    }
+    until("the manifest's info is not back") { width() == (110 * density).toInt() }
+  }
+
+  @Test fun aPreviewIsKeptUntilItIsRemoved() {
+    val home = AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN
+    val keyguard = AppWidgetProviderInfo.WIDGET_CATEGORY_KEYGUARD
+    fun preview(category: Int) = manager.getWidgetPreview(counter, null, category)
+    assertNull(preview(home))
+    assertTrue(manager.setWidgetPreview(counter, home, RemoteViews(context.packageName, R.layout.widget_counter)))
+    assertEquals(R.layout.widget_counter, preview(home)?.layoutId)
+    assertNull(preview(keyguard))
+    assertEquals(home, manager.installedProviders.first { it.provider == counter }.generatedPreviewCategories)
+    manager.removeWidgetPreview(counter, home)
+    assertNull(preview(home))
   }
 }

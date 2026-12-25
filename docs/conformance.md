@@ -499,7 +499,7 @@ A running instance is hardly better than a test run; most of the test-only diffe
 
 (b) Cosmetic or by design: remaining permission checks apksim does not make (location, Settings, SMS, privileged identifiers); telephony, telecom, Bluetooth adapter getters, biometric `canAuthenticate`, password complexity, contact keys and advanced protection follow the grant (issue 955, `PermissionGuardsTest`); the `Build` fields (`robolectric`, `unknown`; `--build`); features not simulated (camera without `--camera fake`, microphone, telephony,
 webview, print, picture_in_picture); Wi-Fi, vibrator and Bluetooth capabilities at their default; a battery that is full and discharging, with nothing plugged in, where the emulator is on AC; no hardware keyboard; no translation service; accessibility,
-spell checking, widgets, accounts and bubbles, of which there are none; sensor ids; `Debug`'s heap statistics.
+spell checking, accounts and bubbles, of which there are none; widgets, of which the probe app has none and no home screen can pin one; sensor ids; `Debug`'s heap statistics.
 
 Not covered: getters with arguments beyond the hand-written ones, services reached through Google Play services or AndroidX, what a getter's value is beyond its class, setters and callbacks.
 

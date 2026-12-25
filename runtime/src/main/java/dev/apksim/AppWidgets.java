@@ -121,6 +121,7 @@ final class AppWidgets extends IAppWidgetService.Default {
     synchronized (SERVICE) {
       SERVICE.widgets.clear();
       SERVICE.hosts.clear();
+      for (Changed c : SERVICE.changed.values()) c.tick = null;
       SERVICE.changed.clear();
       SERVICE.lastId = 0;
     }

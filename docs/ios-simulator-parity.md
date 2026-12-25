@@ -22,7 +22,7 @@ screencap).
 Everything except the window-only parts also works in the Linux image.
 
 Not yet: device bezels, external display, other API levels, sharing files from Linux, audio, the Mac's webcam as a camera, binding to app services in general (only FCM's
-is wired), widgets, installing other apps and `jdwp` on the adb device, a view inspector beyond `nodes`/`a11y`.
+is wired), a home screen for widgets, installing other apps and `jdwp` on the adb device, a view inspector beyond `nodes`/`a11y`.
 
 ## Shared groundwork (do these first)
 
@@ -108,7 +108,7 @@ Most rows below depend on four pieces. Building them once makes the rest mostly 
 | Document and photo pickers | Files and Photos apps | None | `ACTION_OPEN_DOCUMENT`/`GET_CONTENT`/`PickVisualMedia` → `NSOpenPanel`, returning a `content://` URI served by a small `ContentProvider` over the chosen file; `OPEN_DOCUMENT_TREE` and `CREATE_DOCUMENT` → a chooser over the app, on the device's own storage | M |
 | Notifications | Notification Center; `simctl push` | Ignored | Read posted notifications from `ShadowNotificationManager` and show them as macOS notifications (`UNUserNotificationCenter`); clicking sends the `contentIntent`. Permission prompt for `POST_NOTIFICATIONS` | M |
 | Push notifications | `simctl push`, drop an `.apns` file | None | Needs groundwork 4. `push <json>` builds the FCM `com.google.firebase.MESSAGING_EVENT` intent and delivers it to the app's `FirebaseMessagingService`, bypassing Play Services | M |
-| Widgets / Live Activities | Yes | None | App widgets: host `AppWidgetProvider` `RemoteViews` in a second small window, updating via broadcasts. Low priority | L |
+| Widgets / Live Activities | Yes | The system's widget service, so an app that hosts widgets, or a test, can show the app's own (docs/internals/app-widgets.md); no home screen for them | A home screen to place the app's widgets on, with a control command | M |
 | Install / uninstall / list apps | `simctl install/uninstall/listapps` | Run an APK; data under `work/cache/data/<pkg>` | `apksim apps` lists cached packages; `apksim uninstall <pkg>` removes cache + data | S |
 | Erase content and settings | Yes | Delete `work/cache/data` by hand | `apksim erase <pkg>` / menu item: clears app data, keystore and granted permissions | S |
 | App container access | `simctl get_app_container` | Paths are known | `apksim container <pkg>` prints the data dir; open it in Finder from the menu | S |
