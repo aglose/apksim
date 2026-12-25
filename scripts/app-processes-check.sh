@@ -16,7 +16,7 @@ echo "--fresh" > "$CONFIG/defaults.conf"  # emptied again as another process sta
 APKSIM_CONFIG_DIR="$CONFIG" APKSIM_LOGCAT=1 "$LAUNCHER" --headless --processes declared --permissions grant --clock 2024-02-03T04:05:06Z --control auto --data-slots processcheck \
   --broadcast "dev.apksim.processes.SHELL;es:text=sent" "$APK" > "$LOG" 2>&1 &
 PID=$!
-for _ in $(seq 1 480); do
+for _ in $(seq 1 720); do
   grep -q "Processes: DONE" "$LOG" && break
   kill -0 "$PID" 2>/dev/null || break
   sleep 0.25
@@ -72,6 +72,12 @@ if [ "$(grep -c "remote\] .*control .*biometrics enroll$" "$LOG")" = 2 ] && [ "$
   echo "PASS and not an automatic match that an unenroll ended"
 else FAILED=1; echo "FAIL biometrics: $(grep "biometrics" "$LOG" | tail -8)"; fi
 reaches "a later change" "network online" " network=on " "$DEVICE"
+answers() {  # NAME, COMMAND, what the answer must have
+  LAST="$(python3 "$HERE/drive.py" "$PORT" "$2" 2>&1)"
+  if [[ "$LAST" == *"$3"* ]]; then echo "PASS $1"; else FAILED=1; echo "FAIL $1: $LAST"; fi
+}
+answers "the other process's jobs are listed" "jobs" "[:remote] 77: .RemoteJob"
+answers "one of its jobs runs when asked" "jobs run 77" "[:remote] ran job 77"
 # The end of airplane mode gives the conditions from before it back, and does nothing where it is not on: a process that
 # starts after either must find conditions, not `airplane-off`, which are none.
 AIRPLANE_OFF="tabshell full $(printf 'cmd connectivity airplane-mode disable' | base64)"

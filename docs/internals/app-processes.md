@@ -46,6 +46,9 @@ Processes then call each other directly.
   attached. A new command that changes the device goes in `forOthers`.
 - `ContentResolver.notifyChange` reaches the observers in every process (`ShadowSimContentResolver`), through the default one.
   Not for `content://settings`: each process keeps settings of its own and tells its observers itself.
+- Jobs: the process that schedules one keeps it, and when it is due it runs in the process its service declares, started for it
+  (`BackgroundWork.run`, `AppProcesses.runJob`). One whose process ends first runs again after its backoff. `jobs`, `services` and
+  `alarms` answer for every running process, each other one's after its name (`[:remote] 77: ...`), and `jobs run ID` finds the job.
 - A PendingIntent in a Parcel takes its intents, kind, code and flags along, and the process that reads it makes it again
   (`ShadowSimPendingIntent`). Robolectric writes only its number in a list of the writing process's.
 - What a process asked of the others before it ends itself goes out first (`sendPending`).
@@ -66,7 +69,8 @@ with the first are counted in both.
 **Not done.**
 - An activity declared in another process runs in the default one, and so does any that a service there starts. Its screen
   would have to come from that process, as `apksim os` shows an app's.
-- Alarms and jobs belong to the process that makes them: the default one does not show or run them. Cancelling a PendingIntent, or
+- Alarms and jobs belong to the process that makes them: they end with it, another process's JobScheduler does not list or
+  cancel them, and two processes that schedule the same id have a job each. Cancelling a PendingIntent, or
   changing its extras, does not reach the copies other processes were given, and an old copy sent back brings the old extras.
 - A notification detached from its foreground service (`STOP_FOREGROUND_DETACH`) still goes when the service's process ends. One
   over 8 MB as a Parcel stays in its process, with a line in the log.
@@ -77,7 +81,6 @@ with the first are counted in both.
   resources have the new configuration. The launch's theme, locale and font scale come after `Application.onCreate`, also in
   the default process.
 - Ordered broadcasts (they arrive as plain ones).
-- A JobService another process declares runs in the process that scheduled the job.
 - A provider of another process that is asked for in `attachBaseContext`, before any is registered, is made in the asking one.
 - Cookies and Health Connect records a process other than the default one writes are lost when it ends.
 - `--network replay` works in each, but answers repeated requests in order per process. `--network record` and
