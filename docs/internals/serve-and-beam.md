@@ -638,6 +638,9 @@ instance id reports exit 10 from the child process after it ends.
 `Server.finish_action` (#838) sends `wait until` in place of the final settle when asked, then updates refs and
 runs an optional `ui find` for `read`. `t_steps` calls only the five input tools, keeps the same instance and
 deadline and stops on the first error. The check counts taps across a timeout and stalls a fake instance in a wait.
+`t_tap` (#1419 A4) resolves a repeated point once, or validates a whole `sequence` and resolves each target
+just before its tap. It checks `left()` before each delay and calls `finish_action` once, so intermediate lookups
+leave the reference tree intact for the final diff. A failed tap stops the loop and reports how many were confirmed.
 
 ## Code notes
 - **An app's restart in a session** (issue 658, docs/restart.md "In a browser tab"; the instance's side is host.md
