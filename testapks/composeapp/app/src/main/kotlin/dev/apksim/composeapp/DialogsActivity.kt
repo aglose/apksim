@@ -102,7 +102,8 @@ class DialogsActivity : Activity() {
     val bounds = android.graphics.Rect()
     val status = TextView(context)
     addView(status)
-    addView(android.widget.EditText(context).apply { requestFocus() })
+    val field = android.widget.EditText(context).apply { requestFocus() }
+    addView(field)
     if (open != null) addView(button("Open editor", open))
     else addView(button("Add overlay") {
       val popup = android.widget.PopupWindow(TextView(context).apply { text = "Editor overlay" },
@@ -118,6 +119,14 @@ class DialogsActivity : Activity() {
       android.app.AlertDialog.Builder(context).setMessage("Confirm action")
         .setPositiveButton("Confirm", null).show()
     })
+    if (open != null) {
+      val manager = getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+      addView(button("Show input") { field.requestFocus(); manager.showSoftInput(field, 0) })
+      addView(button("Hide input") { manager.hideSoftInputFromWindow(field.windowToken, 0) })
+      addView(button("Show insets") { field.requestFocus(); field.windowInsetsController?.show(android.view.WindowInsets.Type.ime()) })
+      addView(button("Hide insets") { field.windowInsetsController?.hide(android.view.WindowInsets.Type.ime()) })
+      addView(button("Clear focus") { field.clearFocus() })
+    }
     viewTreeObserver.addOnGlobalLayoutListener {
       getWindowVisibleDisplayFrame(bounds)
       val value = "$label bottom ${bounds.bottom}"

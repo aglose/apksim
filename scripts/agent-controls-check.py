@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Two control clients on the headless test app. Usage: agent-controls-check.py PORT"""
+"""Two control clients on the phone test app, headless or in a window. Usage: agent-controls-check.py PORT"""
 import json
+import re
 import socket
 import sys
 import time
@@ -84,6 +85,29 @@ assert a("events off") == "ok" and b("events").startswith("error:")
 a("open apksim://dialogs?ime=1")
 until(b, "nodes", "Activity bottom 1734")
 a("keyboard soft on")
+# Either API can dismiss what the other showed. Losing the editor hides the keyboard too (issue 1269).
+for show, hide in (("Show input", "Hide input"), ("Show input", "Hide insets"),
+                   ("Show insets", "Hide input"), ("Show insets", "Hide insets"), ("Show input", "Clear focus")):
+    a("tap-text " + show)
+    until(b, "nodes", "Activity bottom 1140")
+    a("tap-text " + hide)
+    until(b, "nodes", "Activity bottom 1734")
+    until(b, "keyboard", "hidden")
+a("tap-text Show input")
+until(b, "nodes", "Activity bottom 1140")
+a("bars nav buttons")
+assert a("settle 10000 300").startswith("settled")
+assert "Activity bottom 1140" in b("nodes")
+win = a("window")
+if win.startswith("visible"):
+    # Click Back in the window. A keyboard that covers the bar would eat this click.
+    scale = float(re.search(r"([\d.]+) px/pt", win)[1])
+    assert a(f"window click {246 / scale:.2f} {1734 / scale:.2f}") == "ok"
+else:
+    a("keyboard hide")
+until(b, "nodes", "Activity bottom 1686")
+a("bars nav gesture")
+until(b, "nodes", "Activity bottom 1734")
 a("keyboard show")
 until(b, "nodes", "Activity bottom 1140")
 a("rotate landscape")
