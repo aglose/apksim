@@ -77,7 +77,9 @@ public final class PictureFrames {
   static void arrived(TextureView view, Bitmap picture) {
     Kept k = KEPT.get(view);
     Bitmap b = k == null ? null : k.bitmap;
-    if (b == null || picture == null || !plain(picture) || picture.hasAlpha() != b.hasAlpha()
+    // A view that is not shown takes the usual way too: invalidate() does nothing for one that is not visible, and
+    // damaging the parent would draw a frame of the window for each picture.
+    if (b == null || !view.isShown() || picture == null || !plain(picture) || picture.hasAlpha() != b.hasAlpha()
         || !view.getTransform(null).isIdentity() || picture.getWidth() != b.getWidth() || picture.getHeight() != b.getHeight()) {
       view.invalidate();
       return;

@@ -117,16 +117,17 @@ vtables, each found by the function it points to. `-Dapksim.hwui=stock` leaves t
   is drawn again before the next whole frame. When it does show it, or the picture went through an effect, a group's alpha
   or any other surface, the view is drawn as before for 30 pictures, then this is tried again. So is one that is scaled or
   has a transform, always: the GPU may scale it, into a copy (GpuBitmaps). `shaders` ends with
-  `frames of a picture alone: N`. An antialiased edge of something over the picture that crosses its border can differ from
+  `frames of a picture alone: N`. The pictures of a view that is not shown take the usual way: `invalidate()` does
+  nothing for a view that is not visible, where damaging its parent drew a frame of the window for each. An antialiased edge of something over the picture that crosses its border can differ from
   a whole redraw by rounding (up to 10 of 255 in about 70 pixels, seen on one screen), as Skia cuts the shape at the clip.
 
 The root of a window is recorded again only when it was invalidated (`HwRenderer.displayList`), as `ThreadedRenderer` does;
 it was in every frame, which damaged the whole window.
 
 `scripts/shadow-check.py` (testapks/shadow-fixture) compares both with stock HWUI: the same pixels, no blur computed on a
-still screen, no layer drawn again. `scripts/picture-check.py` (testapks/picture-fixture) takes 110 steps with stock HWUI
-and without (scrolling, blurs, layers, effects, windows, the keyboard, dark mode, rotation): the same pixels after each, and
-the picture repainted alone where it may be. The fields the blur reads (the filter's sigma, style and matrix flag at 12, 16 and 20,
+still screen, no layer drawn again. `scripts/picture-check.py` (testapks/picture-fixture) takes 115 steps with stock HWUI
+and without (scrolling, blurs, layers, effects, windows, the keyboard, dark mode, rotation): the same pixels after each,
+the picture repainted alone where it may be, and no frame for the pictures of a view that is not visible. The fields the blur reads (the filter's sigma, style and matrix flag at 12, 16 and 20,
 `SkMask`'s) were read in the shipped library's `filterMask`, so only that build is patched, known by its `LC_UUID`. With
 another, HWUI stays as shipped and a line says `HWUI is not patched as expected`; `scripts/hwui-patch-check.py` (a quick
 check) fails when Robolectric brings one. More than 128 different path shadows on one screen push each other out, and

@@ -194,6 +194,8 @@ public class MainActivity extends Activity {
       case "again" -> holder.addView(picture, new FrameLayout.LayoutParams(-1, -1));
       case "hide" -> holder.setVisibility(View.INVISIBLE);
       case "show" -> holder.setVisibility(View.VISIBLE);
+      case "hide-self" -> picture.setVisibility(View.INVISIBLE);
+      case "show-self" -> picture.setVisibility(View.VISIBLE);
       case "dialog" -> {
         dialog = new Dialog(this);
         TextView text = new TextView(this);

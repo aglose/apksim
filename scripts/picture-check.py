@@ -17,8 +17,12 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 APK = ROOT / "testapks/picture-fixture/picture-fixture.apk"
 OUT = ROOT / "work/picture-check"
+# For pictures of a view that is not shown: no frame is drawn; or one, when it is a parent that is not visible, as the first
+# invalidate() of the view goes up to the window, as on a device.
+STILL, ONCE = "still", "once"
 AGAIN = 32  # pictures: after one was shown elsewhere too, the next 30 are drawn the usual way (PictureFrames.WAIT)
-# A step of the fixture (or a control command, with a space), and for one with new pictures whether they are repainted alone.
+# A step of the fixture (or a control command, with a space), and for one with new pictures whether they are repainted alone,
+# or STILL or ONCE.
 STEPS = [
     ("tick&n=3", None), ("tick", True), ("tick&n=5", True), ("tick-label", False), ("tick", True),
     ("scroll", None), ("tick", True), ("scroll&n=4", None), ("tick&n=2", True), ("top", None), ("tick", True),
@@ -42,7 +46,8 @@ STEPS = [
     # Two of them, one gone, one back.
     ("second", None), ("ticks&n=3", None), ("ticks&n=2", True), ("tick", True), ("scroll", None), ("ticks", True),
     ("no-second", None), ("tick", True), ("away", None), ("again", None), ("tick&n=3", None), ("tick", True),
-    ("hide", None), ("tick", None), ("show", None), ("tick&n=2", None), ("tick", True),
+    ("hide", None), ("tick&n=4", ONCE), ("show", None), ("tick&n=2", None), ("tick", True),
+    ("hide-self", None), ("tick&n=4", STILL), ("show-self", None), ("tick&n=2", None), ("tick", True),
     # Windows over it, and the screen's own changes.
     ("dialog", None), ("tick&n=2", True), ("no-dialog", None), ("tick", True),
     ("keyboard", None), ("tick&n=2", True), ("no-keyboard", None), ("tick&n=2", True),
@@ -79,8 +84,8 @@ class Instance:
                               capture_output=True, text=True).stdout
 
     def take(self, step, number):
-        """Takes the step; the pictures repainted alone in it, and the screen after it."""
-        alone, before = self.alone(), self.text().count(": shown ")
+        """Takes the step; the pictures repainted alone in it, the frames drawn in it and the screen after it."""
+        alone, before, frames = self.alone(), self.text().count(": shown "), self.frames()
         if " " in step or step == "rotate":
             self.ask(*step.split())
             time.sleep(1)
@@ -89,9 +94,13 @@ class Instance:
             self.wait(lambda text: text.count(": shown ") > before, 30)
         if "keyboard" in step:
             time.sleep(0.7)
+        frames = self.frames() - frames
         shot = self.shots / f"{number:02}-{re.sub('[^a-z0-9]+', '-', step)}.png"
         self.ask("shot", str(shot))  # waits for the frame, so the count has it
-        return self.alone() - alone, pixels(shot)
+        return self.alone() - alone, frames, pixels(shot)
+
+    def frames(self):
+        return int(re.search(r"frames=(\d+)", self.ask("stats"))[1])
 
     def alone(self):
         got = re.search(r"frames of a picture alone: (\d+)", self.ask("shaders"))
@@ -123,15 +132,17 @@ with concurrent.futures.ThreadPoolExecutor(2) as both:
         last = None
         for number, (step, alone) in enumerate(STEPS):
             a, b = both.submit(stock.take, step, number), both.submit(ours.take, step, number)
-            (_, want), (got, have) = a.result(), b.result()
+            (_, _, want), (got, frames, have) = a.result(), b.result()
             pictures = int(step.partition("&n=")[2] or 1)
             wrong = []
             if want != have or len(want) < 1 << 20:
                 wrong.append("the screen is not what a whole redraw shows")
-            if alone and want == last:
+            if alone is True and want == last:
                 wrong.append("the picture did not change")
-            if alone and got < max(1, pictures - 1) or alone is False and got:  # two pictures may meet in one frame
+            if alone is True and got < max(1, pictures - 1) or alone is False and got:  # two pictures may meet in one frame
                 wrong.append(f"{got} of {pictures} frames repainted the picture alone")
+            if alone in (STILL, ONCE) and frames > (alone == ONCE):
+                wrong.append(f"{frames} frames drawn for {pictures} pictures of a view that is not shown")
             failed += bool(wrong)
             last = want
             print(("FAIL " if wrong else "ok   ") + f"{number:02} {step}: " + ("; ".join(wrong) or f"the same screen, {got} partial frames"), flush=True)
