@@ -96,10 +96,25 @@ stop() {
   else for _ in $(seq 1 40); do APKSIM_DRIVE_TRIES=1 drive ping >/dev/null 2>&1 || break; sleep 0.25; done; fi
 }
 
+pkg_time() {
+  local field="$1"
+  "$ADB" connect "localhost:$ADB_PORT" >/dev/null
+  local val="$("$ADB" -s "localhost:$ADB_PORT" shell dumpsys package dev.apksim.composeapp | sed -n "s/.*${field}=//p" | head -1 | tr -d '\r')"
+  "$ADB" disconnect "localhost:$ADB_PORT" >/dev/null 2>&1 || true
+  echo "$val"
+}
+
 echo "== a fresh slot, seeded"
 start fresh.log --fresh --setting global:apksim_slot_seed=seeded --setting system:font_scale=1.15 \
   --setting system:font_scale=1.3
 expect "onCreate saw" "$(text 'at app start:')" '^at app start: setting=null seed=seeded sdcard=missing$'
+expect "attachBaseContext saw fresh slot and identity" "$(text 'at attach:')" '^at attach: id=set saved=missing updated=no createFile=ok$'
+fresh_install_time=""
+fresh_update_time=""
+if [[ ${#ADB_ARGS[@]} -gt 0 ]]; then
+  fresh_install_time="$(pkg_time firstInstallTime)"
+  fresh_update_time="$(pkg_time lastUpdateTime)"
+fi
 expect "external storage" "$(text 'storage:')" '^storage: mounted, Download inside /sdcard, app folder mounted emulated, manager false$'
 # The app is told a device's path (DevicePaths, native/devicepaths.c), not the host folder of the slot that backs it.
 expect "external storage path" "$(text 'paths:')" '^paths: /storage/emulated/0 /storage/emulated/0/Android/data/dev\.apksim\.composeapp$'
@@ -121,8 +136,18 @@ expect "saved through MediaStore" "$(text 'media:')" '^media: apksim-slot-saved.
 stop fresh
 
 echo "== the same slot again"
+# Touching the APK without changing its content must keep the same content key and lastUpdateTime.
+touch "$OUT/app.apk"
 start again.log
 expect "onCreate saw" "$(text 'at app start:')" '^at app start: setting=written seed=seeded sdcard=written$'
+expect "attachBaseContext saw persisted file and same identity" "$(text 'at attach:')" '^at attach: id=set saved=same updated=no createFile=ok$'
+if [[ -n "$fresh_update_time" ]]; then
+  again_update_time="$(pkg_time lastUpdateTime)"
+  if [[ "$again_update_time" != "$fresh_update_time" ]]; then
+    echo "FAILED: touching unchanged APK moved lastUpdateTime: $fresh_update_time -> $again_update_time" >&2; exit 1
+  fi
+  echo "ok: unchanged APK kept lastUpdateTime: $again_update_time"
+fi
 expect "font scale" "$(text 'font scale:')" '^font scale: 1.0$'
 # MediaStore's list is the slot's, as a device's outlives the app's process.
 expect "the download is still listed" "$(text 'media:')" '^media: apksim-slot-saved.txt=saved$'
@@ -142,6 +167,41 @@ if [[ ${#ADB_ARGS[@]} -gt 0 ]]; then
   expect "adb settings get" "$(tr -d '\r' <<<"$shown")" '^42 1234567890123 1.25$'
 fi
 stop again
+
+# Replacing/rebuilding the APK in the same slot (changing its content key) keeps firstInstallTime and advances
+# lastUpdateTime, and a subsequent launch of the same changed build keeps the exact same lastUpdateTime.
+echo "== changed APK in the same slot"
+sleep 2
+python3 -c 'import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "a") as z:
+    z.writestr("assets/apksim-slot-bump.txt", "1")' "$OUT/app.apk"
+start updated.log
+expect "changed APK advanced lastUpdateTime, kept firstInstallTime" "$(text 'at attach:')" '^at attach: id=set saved=same updated=yes createFile=ok$'
+updated_first_time=""
+updated_update_time=""
+if [[ -n "$fresh_update_time" ]]; then
+  updated_first_time="$(pkg_time firstInstallTime)"
+  updated_update_time="$(pkg_time lastUpdateTime)"
+  if [[ "$updated_first_time" != "$fresh_install_time" ]]; then
+    echo "FAILED: changed APK moved firstInstallTime: $fresh_install_time -> $updated_first_time" >&2; exit 1
+  fi
+  if [[ "$updated_update_time" == "$fresh_update_time" ]]; then
+    echo "FAILED: changed APK did not advance lastUpdateTime: $updated_update_time" >&2; exit 1
+  fi
+  echo "ok: changed APK advanced lastUpdateTime: $fresh_update_time -> $updated_update_time"
+fi
+stop updated
+sleep 2
+start updated-again.log
+expect "subsequent launch kept updated lastUpdateTime" "$(text 'at attach:')" '^at attach: id=set saved=same updated=yes createFile=ok$'
+if [[ -n "$updated_update_time" ]]; then
+  kept_update_time="$(pkg_time lastUpdateTime)"
+  if [[ "$kept_update_time" != "$updated_update_time" ]]; then
+    echo "FAILED: subsequent launch changed lastUpdateTime: $updated_update_time -> $kept_update_time" >&2; exit 1
+  fi
+  echo "ok: subsequent launch kept exact lastUpdateTime: $kept_update_time"
+fi
+stop updated-again
 
 # --sdcard-file (SdcardSeeds): a file in /sdcard before onCreate, over what the slot had.
 echo "== --sdcard-file over the slot's file"
@@ -206,6 +266,16 @@ expect "onCreate saw" "$(text 'at app start:')" '^at app start: setting=null see
 expect "MediaStore is empty again" "$(text 'media:')" '^media: none$'
 expect "typed values gone" "$(text 'typed:')" '^typed: int=-1 long=-1 float=-1.0 text=null$'
 expect "own data gone" "$(text 'own data at app start:')" '^own data at app start: pref=null file=missing$'
+expect "attachBaseContext after --fresh" "$(text 'at attach:')" '^at attach: id=set saved=missing updated=no createFile=ok$'
+if [[ -n "$fresh_install_time" ]]; then
+  "$ADB" connect "localhost:$ADB_PORT" >/dev/null
+  erased_install_time="$("$ADB" -s "localhost:$ADB_PORT" shell dumpsys package dev.apksim.composeapp | sed -n 's/.*firstInstallTime=//p' | head -1 | tr -d '\r')"
+  "$ADB" disconnect "localhost:$ADB_PORT" >/dev/null 2>&1 || true
+  if [[ "$erased_install_time" == "$fresh_install_time" ]]; then
+    echo "FAILED: --fresh kept old firstInstallTime $erased_install_time" >&2; exit 1
+  fi
+  echo "ok: --fresh reset firstInstallTime: $fresh_install_time -> $erased_install_time"
+fi
 stop erased
 
 # Application.onCreate is told the device the launch asks for (Device.configuration), and of the app's setNightMode and

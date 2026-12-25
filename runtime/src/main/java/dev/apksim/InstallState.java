@@ -19,13 +19,9 @@ final class InstallState {
     // in both, as one the slot kept does.
     if (TestActivities.testRun()) SlotDevice.applySeeds(app, false);
     seedAndroidId(app);
-    // The install time apps show (PackageInfo.firstInstallTime/lastUpdateTime): the launch (the app's clock, so --clock moves it), as apksim installs at launch.
-    try {
-      dev.apksim.health.ShadowSimPackageManager.stampInstallTime(app, SimClock.currentTimeMillis());
-      dev.apksim.health.ShadowSimPackageManager.shareStorage(app);
-    } catch (Exception | Error e) {
-      System.err.println("[apksim] install time: " + e);
-    }
+    // The install time apps show (PackageInfo.firstInstallTime/lastUpdateTime): persistent for the data slot unless
+    // --clock overrides the clock.
+    stampInstallTimeAndStorage(app);
     grantInstallPermissions(app);
     nameRunningProcess(app);
     launchPeers(app);
@@ -509,9 +505,33 @@ final class InstallState {
    * its data slot, as its serial does (DeviceIdentity): the same each launch of a slot, another for another slot, so
    * two instances side by side are two devices to a backend.
    */
-  private static void seedAndroidId(Application app) {
+  private static String apkIdentity() {
+    String cache = System.getProperty("apksim.cache");
+    if (cache == null || cache.isEmpty()) return null;
+    String entry = java.nio.file.Path.of(cache).getFileName().toString();
+    int dash = entry.lastIndexOf('-');
+    return dash >= 0 && entry.length() - dash - 1 == 16 ? entry.substring(dash + 1) : entry;
+  }
+
+  static void stampInstallTimeAndStorage(android.content.Context app) {
+    try {
+      long now = SimClock.currentTimeMillis();
+      long firstMillis = now, updateMillis = now;
+      if (Host.dataDir() != null && System.getProperty("apksim.clock") == null) {
+        long[] times = SlotDevice.installTimes(now, apkIdentity(), Updates.justInstalled());
+        firstMillis = times[0];
+        updateMillis = times[1];
+      }
+      dev.apksim.health.ShadowSimPackageManager.stampInstallTime(app, firstMillis, updateMillis);
+      dev.apksim.health.ShadowSimPackageManager.shareStorage(app);
+    } catch (Exception | Error e) {
+      System.err.println("[apksim] install time: " + e);
+    }
+  }
+
+  static void seedAndroidId(android.content.Context app) {
     android.content.ContentResolver cr = app.getContentResolver();
-    if (Settings.Secure.getString(cr, Settings.Secure.ANDROID_ID) == null) {
+    if (cr != null && Settings.Secure.getString(cr, Settings.Secure.ANDROID_ID) == null) {
       Settings.Secure.putString(cr, Settings.Secure.ANDROID_ID, TestActivities.testRun() ? "a75e5101d0c0ffee" : slotAndroidId());
     }
   }

@@ -1779,11 +1779,18 @@ public class Host {
 
   /**
    * Swaps the temp "pkg-dataDir" Robolectric made for a link to a directory that outlives the process. Once: the
-   * first call is from just before Application.onCreate (ShadowSimInstrumentation.callApplicationOnCreate), so the
-   * slot's serial (DeviceIdentity) is known and what onCreate writes lands in the slot; run's is then a no-op.
+   * first call is before Application.attachBaseContext (ShadowSimApplication.callAttach), so files and directories made
+   * during attachBaseContext or onCreate land in the slot and the slot's serial is known; later calls finish the
+   * post-attach setup (AppOps, font scale) once the Application has its base context.
    */
-  static synchronized void usePersistentDataDir(android.app.Application app) throws Exception {
-    if (dataDir != null) return;
+  static synchronized void usePersistentDataDir(android.content.Context app) throws Exception {
+    if (dataDir != null) {
+      if (app instanceof android.app.Application a && a.getBaseContext() != null) {
+        SlotDevice.configureAppOps(a);
+        SlotDevice.applyFontScale();
+      }
+      return;
+    }
     String pkg = System.getProperty("apksim.package");
     Path data = Storage.dataDir(Path.of(System.getProperty("apksim.cacheRoot")), pkg);
     // --fresh: start as a just-installed app (as `ctl.py erase` would, but for the slot this instance holds).

@@ -37,6 +37,25 @@ open class ComposeApp : Application() {
     densityAtAttach = base.resources.displayMetrics.densityDpi
     brightnessAtAttach = try { Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS) } catch (e: Settings.SettingNotFoundException) { null }
     statAtAttach = readProc("stat")
+    val attachProbe = java.io.File(base.filesDir, "apksim-attach-probe.txt")
+    try { attachProbe.writeText("written-in-attach") } catch (_: Exception) {}
+    val serial = Build.SERIAL
+    val androidId = Settings.Secure.getString(base.contentResolver, Settings.Secure.ANDROID_ID)
+    val pkgInfo = try { base.packageManager.getPackageInfo(base.packageName, 0) } catch (_: Exception) { null }
+    val installTime = pkgInfo?.firstInstallTime ?: 0L
+    val updateTime = pkgInfo?.lastUpdateTime ?: 0L
+    val curId = "$serial $androidId $installTime"
+    val saved = java.io.File(base.filesDir, "apksim-attach-id.txt").takeIf { it.exists() }?.readText()
+    val savedState = when {
+      saved == null -> "missing"
+      saved == curId -> "same"
+      else -> "changed"
+    }
+    val idOk = !serial.isNullOrEmpty() && serial != "unknown"
+        && androidId != null && androidId.matches(Regex("[0-9a-f]{16}"))
+        && installTime > 0 && updateTime >= installTime
+    attachIdSnapshot = curId
+    attachAtStart = "id=${if (idOk) "set" else "unset"} saved=$savedState updated=${if (updateTime > installTime) "yes" else "no"}"
     if (System.getProperty(CRASH_IN_ATTACH).toBoolean()) throw IllegalStateException("thrown in attachBaseContext")
   }
 
@@ -67,6 +86,9 @@ open class ComposeApp : Application() {
     Log.i("ComposeApp", "ui: $uiAtCreate")
     slotAtCreate = SlotStateActivity.describe(this)
     dataAtCreate = SlotStateActivity.describeData(this)
+    val attachProbe = java.io.File(filesDir, "apksim-attach-probe.txt")
+    attachFileAtCreate = if (attachProbe.takeIf { it.exists() }?.readText() == "written-in-attach") "ok" else "missing"
+    attachProbe.delete()
     if (packageManager.hasSystemFeature(LAUNCH_OVERLAY)) addLaunchOverlay()
     if (packageManager.hasSystemFeature(FRAME_MONITOR)) monitorFrames()
     listenForTheNetwork()
@@ -234,6 +256,10 @@ open class ComposeApp : Application() {
     @Volatile var slotAtCreate: String? = null
     /** The preference and file of the app's own that onCreate found (apksim's --data-file; SlotStateActivity). */
     @Volatile var dataAtCreate: String? = null
+    /** What attachBaseContext saw of the persistent slot and device identity, and whether onCreate still saw the file it wrote. */
+    @Volatile var attachIdSnapshot: String? = null
+    @Volatile var attachAtStart: String? = null
+    @Volatile var attachFileAtCreate: String? = null
     /** BluetoothAdapter.isEnabled() in onCreate (null: no adapter, or the device refused: "unknown"). */
     @Volatile var bluetoothOnAtCreate: Boolean? = null
   }

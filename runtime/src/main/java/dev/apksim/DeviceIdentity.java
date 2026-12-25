@@ -39,13 +39,18 @@ final class DeviceIdentity {
   /** Build.TIME, Android 17's (the API 37 emulator's image, 2026-10-12). Robolectric leaves it at the one of a device without the property, -1 s. */
   private static final long BUILD_TIME = 1_791_779_392_000L;
 
+  /** Sets Build.TIME, --build fields and Build.SERIAL/Build.getSerial() (idempotent, safe before attachBaseContext). */
+  static void seedBuildAndSerial() {
+    ReflectionHelpers.setStaticField(Build.class, "TIME", BUILD_TIME);  // before --build TIME=...
+    buildFields();
+    String serial = serial();
+    ShadowBuild.setSerial(serial);
+    ReflectionHelpers.setStaticField(Build.class, "SERIAL", serial);
+  }
+
   static void beforeApplicationOnCreate(Application app) {
     try {
-      ReflectionHelpers.setStaticField(Build.class, "TIME", BUILD_TIME);  // before --build TIME=...
-      buildFields();
-      String serial = serial();
-      ShadowBuild.setSerial(serial);
-      ReflectionHelpers.setStaticField(Build.class, "SERIAL", serial);
+      seedBuildAndSerial();
       try {
         Sensors.beforeApplicationOnCreate(app);  // before SystemFeatures, which lists its features; a failure here skips only the sensors
       } catch (RuntimeException e) {

@@ -254,6 +254,29 @@ final class AppCallbacks {
     @RealObject private Application self;
 
     /**
+     * Links the persistent data slot and seeds Build/SERIAL, ANDROID_ID and PackageInfo.firstInstallTime before
+     * Application.attachBaseContext runs, as an Android device has them fixed before the process attaches. Otherwise
+     * files and directories created during attachBaseContext land in Robolectric's temp dataDir and are wiped before
+     * Application.onCreate.
+     */
+    private static void prepareBeforeAttach(Context context) {
+      if (TestActivities.testRun() || System.getProperty("apksim.package") == null) return;
+      if (Boolean.getBoolean("apksim.logcat")) org.robolectric.shadows.ShadowLog.stream = System.err;
+      try {
+        Host.usePersistentDataDir(context);
+      } catch (Exception e) {
+        throw new IllegalStateException("app data slot", e);
+      }
+      try {
+        DeviceIdentity.seedBuildAndSerial();
+      } catch (RuntimeException e) {
+        System.err.println("[apksim] device identity: " + e);
+      }
+      InstallState.seedAndroidId(context);
+      InstallState.stampInstallTimeAndStorage(context);
+    }
+
+    /**
      * The process is the one the application names ({@code <application android:process>}) and by default the package:
      * Robolectric always binds the package's name, which Application.getProcessName() then answers, and leaves
      * Process.myProcessName() empty.
@@ -264,6 +287,7 @@ final class AppCallbacks {
       if (process != null && !"android".equals(context.getPackageName())) {
         ShadowApplication.setProcessName(process);
         org.robolectric.shadows.ShadowProcess.setProcessName(process);
+        prepareBeforeAttach(context);
         DevicePaths.processIs(process, context.getApplicationInfo());
       } else if ("android".equals(context.getPackageName())) {
         DevicePaths.foldersAreMade();

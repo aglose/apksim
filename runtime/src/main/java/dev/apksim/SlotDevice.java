@@ -40,6 +40,7 @@ import org.robolectric.util.ReflectionHelpers;
  */
 final class SlotDevice {
   private static final String SETTINGS = "settings.properties";
+  private static final String INSTALL_TIME = "install-time";
   /** Keys that the device controls own. */
   private static final Set<String> NOT_KEPT =
       Set.of("global/animator_duration_scale", "system/font_scale", "global/bluetooth_on");
@@ -66,8 +67,10 @@ final class SlotDevice {
     return slot.resolveSibling(slot.getFileName() + ".device");
   }
 
-  /** Before Application.onCreate (Host.usePersistentDataDir): external storage and settings from the slot. */
-  static synchronized void take(Path slot, boolean fresh, android.app.Application app) throws IOException {
+  /** Before Application.attachBaseContext / onCreate (Host.usePersistentDataDir): external storage and settings from the slot. */
+  static synchronized void take(Path slot, boolean fresh, android.content.Context app) throws IOException {
+    processInstallDir = null;
+    processInstallTimes = null;
     Path d = dirFor(slot);
     if (fresh && Files.isDirectory(d)) Storage.clearDataDir(d);
     Path sd = d.resolve("sdcard");
@@ -108,7 +111,7 @@ final class SlotDevice {
    * each test's setup (MediaStoreProvider.install), where what the test sets afterwards replaces it. The File overloads
    * and the volumes: {@link ShadowSimEnvironment}, {@link ShadowSimStorageManager}.
    */
-  static void mount(Path shown, android.app.Application app) {
+  static void mount(Path shown, android.content.Context app) {
     // The framework's own list of external storage folders (Environment.UserEnvironment.getExternalDirs, Robolectric's
     // a list only tests add to): /sdcard first, as on a device. Empty, Environment.isExternalStorageManager() threw
     // ArrayIndexOutOfBoundsException reading its first entry (an app checking all-files access ended at its first
@@ -118,12 +121,9 @@ final class SlotDevice {
     dirs.add(0, shown.toFile());
     // All-files access is an app op that starts at its default, which isExternalStorageManager() then decides by the
     // MANAGE_EXTERNAL_STORAGE permission (not granted at install): false, as on a device. Robolectric answers
-    // MODE_ALLOWED for an op nobody set, which made every app a storage manager.
-    if (app != null) {
-      org.robolectric.Shadows.shadowOf(app.getSystemService(android.app.AppOpsManager.class)).setMode(
-          android.app.AppOpsManager.OPSTR_MANAGE_EXTERNAL_STORAGE, app.getApplicationInfo().uid, app.getPackageName(),
-          android.app.AppOpsManager.MODE_DEFAULT);
-    }
+    // MODE_ALLOWED for an op nobody set, which made every app a storage manager. AppOpsManager.<clinit> calls
+    // ActivityThread.currentApplication().getPackageManager(), so defer until Application.mBase is attached.
+    if (app instanceof android.app.Application a && a.getBaseContext() != null) configureAppOps(a);
     ShadowEnvironment.setExternalStorageState(Environment.MEDIA_MOUNTED);
     ShadowEnvironment.setIsExternalStorageEmulated(true);
     // Emulated and removable cover only the folder named, so the app's own external folder is named too.
@@ -132,6 +132,68 @@ final class SlotDevice {
       ShadowEnvironment.setExternalStorageEmulated(p.toFile(), true);
       ShadowEnvironment.setExternalStorageRemovable(p.toFile(), false);
     }
+  }
+
+  private static java.lang.ref.WeakReference<android.app.Application> appOpsFor;
+
+  static void configureAppOps(android.app.Application app) {
+    if (app == null || app.getBaseContext() == null) return;
+    if (appOpsFor != null && appOpsFor.get() == app) return;
+    appOpsFor = new java.lang.ref.WeakReference<>(app);
+    org.robolectric.Shadows.shadowOf(app.getSystemService(android.app.AppOpsManager.class)).setMode(
+        android.app.AppOpsManager.OPSTR_MANAGE_EXTERNAL_STORAGE, app.getApplicationInfo().uid, app.getPackageName(),
+        android.app.AppOpsManager.MODE_DEFAULT);
+  }
+
+  private static Path processInstallDir;
+  private static long[] processInstallTimes;
+
+  /**
+   * The slot's {@code firstInstallTime} and {@code lastUpdateTime}, computed once per process and kept atomically in
+   * {@code <slot>.device/install-time} together with the APK's content key so restarts of the same build see one pair
+   * of times across Mac and Linux (even when {@code stampInstallTimeAndStorage} runs twice during startup after
+   * {@code adb install}), changing the APK's content advances {@code lastUpdateTime} without moving
+   * {@code firstInstallTime}, and {@code --fresh} starts anew.
+   */
+  static synchronized long[] installTimes(long now, String apkIdentity, boolean forceUpdate) {
+    Path d = dir;
+    if (d == null) return new long[] {now, now};
+    if (processInstallTimes != null && d.equals(processInstallDir)) return processInstallTimes;
+    Path f = d.resolve(INSTALL_TIME);
+    long first = 0, update = 0;
+    String savedApk = null;
+    if (Files.isRegularFile(f)) {
+      Properties p = new Properties();
+      try (Reader r = Files.newBufferedReader(f, StandardCharsets.UTF_8)) {
+        p.load(r);
+        first = Long.parseLong(p.getProperty("first", "0").trim());
+        update = Long.parseLong(p.getProperty("update", "0").trim());
+        savedApk = p.getProperty("apk");
+      } catch (Exception ignored) {
+      }
+    }
+    boolean changed = false;
+    if (first <= 0) {
+      first = now;
+      update = now;
+      changed = true;
+    } else if (update <= 0 || forceUpdate || (apkIdentity != null && !apkIdentity.equals(savedApk))) {
+      update = Math.max(now, first);
+      changed = true;
+    }
+    if (changed) {
+      try {
+        Path tmp = d.resolve(INSTALL_TIME + Storage.tmpTag());
+        String body = "first=" + first + "\nupdate=" + update
+            + (apkIdentity == null ? "" : "\napk=" + apkIdentity) + "\n";
+        Files.writeString(tmp, body, StandardCharsets.UTF_8);
+        Files.move(tmp, f, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+      } catch (Exception e) {
+        System.err.println("[apksim] install-time: " + e);
+      }
+    }
+    processInstallDir = d;
+    return processInstallTimes = new long[] {first, update};
   }
 
   /**
@@ -224,7 +286,7 @@ final class SlotDevice {
    * settings put} before its first launch would. In a running instance they are kept with the slot's other settings;
    * in a test run each test's setup applies them again (InstallState). {@code liveOnly}: those of DeviceSettings.LIVE keys.
    */
-  static void applySeeds(android.app.Application app, boolean liveOnly) {
+  static void applySeeds(android.content.Context app, boolean liveOnly) {
     for (int i = 0; ; i++) {
       String s = System.getProperty("apksim.setting." + i);
       if (s == null) return;
@@ -253,7 +315,7 @@ final class SlotDevice {
    * setting the value alone would leave ValueAnimator's scale or the configuration's font scale as they were. Not kept
    * in the file; given again at the next launch, it applies again.
    */
-  private static void deviceControl(android.app.Application app, String seed, String key, String value) {
+  private static void deviceControl(android.content.Context app, String seed, String key, String value) {
     float f = number(seed, key, value);
     if (key.equals("global/animator_duration_scale")) {
       // = `animscale F`; the last seed wins, and --anim-scale (applied after it in a launch, before it in a test's
@@ -298,7 +360,8 @@ final class SlotDevice {
   static void applyFontScale() {
     Float f = launchFontScale();
     if (f == null) return;
-    RuntimeEnvironment.setFontScale(f);
+    android.app.Application app = RuntimeEnvironment.getApplication();
+    if (app != null && app.getBaseContext() != null) RuntimeEnvironment.setFontScale(f);
     putFontScaleSetting(f);
   }
 

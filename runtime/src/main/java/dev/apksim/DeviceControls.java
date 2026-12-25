@@ -589,7 +589,7 @@ final class DeviceControls {
   }
 
   /** The animator duration scale, as the system sets it: ValueAnimator's for Views, the global setting for Compose. */
-  static void setAnimatorScale(Application app, float scale) {
+  static void setAnimatorScale(android.content.Context app, float scale) {
     ValueAnimator.setDurationScale(scale);
     Settings.Global.putFloat(app.getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, scale);
     app.getContentResolver().notifyChange(Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), null);

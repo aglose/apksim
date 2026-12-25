@@ -250,13 +250,17 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
    * 0 (Robolectric builds it from the manifest with both 0, so an About screen showed 12/31/69; issue 505). Set once, in
    * InstallState, so getInstalledPackages and the other copies of the internal PackageInfo see it too.
    */
-  public static void stampInstallTime(android.app.Application app, long millis) {
+  public static void stampInstallTime(android.content.Context app, long millis) {
+    stampInstallTime(app, millis, millis);
+  }
+
+  public static void stampInstallTime(android.content.Context app, long firstMillis, long updateMillis) {
     PackageInfo info = ((ShadowSimPackageManager) org.robolectric.shadow.api.Shadow.extract(app.getPackageManager()))
         .getInternalMutablePackageInfo(app.getPackageName());
     if (info == null) return;
     // An app updated by `adb install` keeps the time it was first installed (Updates).
-    if (info.firstInstallTime == 0) info.firstInstallTime = Long.getLong("apksim.firstInstallTime", millis);
-    if (info.lastUpdateTime == 0) info.lastUpdateTime = millis;
+    if (info.firstInstallTime == 0) info.firstInstallTime = Long.getLong("apksim.firstInstallTime", firstMillis);
+    if (info.lastUpdateTime == 0) info.lastUpdateTime = updateMillis;
   }
 
   /**
@@ -264,7 +268,7 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
    * application with {@code <meta-data>}) gets a device's own paths from ApplicationInfo.initForUser, and Robolectric
    * puts only dataDir right: its deviceProtectedDataDir was /data/user_de/0/PACKAGE, which is nowhere on the host.
    */
-  public static void shareStorage(android.app.Application app) {
+  public static void shareStorage(android.content.Context app) {
     PackageInfo info = ((ShadowSimPackageManager) org.robolectric.shadow.api.Shadow.extract(app.getPackageManager()))
         .getInternalMutablePackageInfo(app.getPackageName());
     android.content.pm.ApplicationInfo own = app.getApplicationInfo();
