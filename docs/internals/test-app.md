@@ -76,7 +76,7 @@ debug signing key: the only build here whose Compose classes are renamed (`scrip
 
 ## The WebView tests
 `WebViewPageTest`, `WebViewFilesTest`, `WebViewInputTest`, `WebViewInterceptTest`, `WebViewLocalhostTest`, `WebViewNavigationTest`, `WebViewTreeTest` and `WebViewNetworkTest` in `src/androidTest` skip themselves without the `-e` arguments
-`scripts/webview-check.py` (or CI's Linux WebView run in `scripts/ci-tests.sh`) gives them: they need a Mac's WebKit or the Linux image's WebKitGTK, and the last the servers of `scripts/webview-fixture.py`. `noNetworkForAnyAddress` and `noNetworkWhereTheAppMayAnswer` need an app
+`scripts/webview-check.py` gives them (CI's Linux WebView run in `scripts/ci-tests.sh` gives them for all but `WebViewNetworkTest` and four video and part tests): they need a Mac's WebKit or the Linux image's WebKitGTK, and the last the servers of `scripts/webview-fixture.py`. `noNetworkForAnyAddress` and `noNetworkWhereTheAppMayAnswer` need an app
 without the INTERNET permission; the check makes one of the test app by changing that name in its binary manifest.
 
 ## The Android upgrade suite
