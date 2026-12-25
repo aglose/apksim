@@ -26,7 +26,8 @@ is drawn, so unlike a tile it needs no APK of ours and works wherever apksim doe
 `complication` answers with what a face would draw now: the texts on the app's clock (`clock`), and of a timeline the entry
 for this moment. `not-valid-now` is data outside its valid time range, which a face does not draw or tap. `no-data` is the source's own answer. An answer of null means nothing has changed, and keeps the data. A
 source that answers nothing in 20 s, the time the library documents, is an error, in the answer and on stderr; it keeps its data for `tap`, and an answer
-that comes later is taken.
+that comes later is taken. One whose `onBind` returns null is an error too. One that throws in `onComplicationRequest` ends the app: androidx runs that
+on the app's main thread, so it is an uncaught exception there, as on a device.
 
 ## When the app asks for an update
 `ComplicationDataSourceUpdateRequester` has two ways, and `WearComplications.answerUpdateRequests` answers both from the first `show` on.
@@ -41,7 +42,8 @@ that comes later is taken.
 
 ## Checked
 - `scripts/wear-complication-check.sh` on the fixture's `CountComplication`, `ClockComplication` and `BrokenComplication` (`testapks/wearapp/watchface`). And on `OldComplication` of `testapks/wearapp`, for the older library. In
-  `ci-smoke.sh`'s part `wear`.
+  `ci-smoke.sh`'s part `wear`. The app asks for updates while nothing is shown (as it starts, and as its source is taken away), and the older one twice at once.
+- By hand: a source that declares 60 s in `UPDATE_PERIOD_SECONDS` is asked again after five minutes, and one that throws ends the app with exit 10.
 - By hand, unmodified: Home Assistant's release APK for Wear OS (2026.12.3, R8), signed out: both sources answer, and a tap on the second opens
   its settings.
 - By hand: a debug build of Google's `Complications` sample, all nine sources, which cover the eight types and no data.
