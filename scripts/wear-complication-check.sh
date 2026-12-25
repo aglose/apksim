@@ -86,8 +86,16 @@ expect 'ask again' '-> ok' 'complication refresh'
 shown 'nothing new keeps what was there' 'answers=2 no-data'
 expect 'ask once more' '-> ok' 'complication refresh'
 shown 'a source that does not answer' 'SHORT_TEXT error: no answer in 20 s'
-expect 'remove' '-> ok' 'complication remove'
+expect 'the data from before is kept for a tap' 'error: its data has no tap action' 'complication tap'
+for _ in $(seq 1 60); do drive complication | grep -q 'answers=3' && break; sleep 0.25; done
+shown 'an answer that comes late is taken' 'requests=3 answers=3 text="late" description="Late"'
+# As it is taken away it asks for an update, and the app did as it started. Nothing is active then, which is no error for the app.
+expect 'remove' '-> ok' 'complication remove' 'wait 500'
 expect 'nothing is left' 'no complication' complication
+expect 'a source without a binder' '-> ok' 'complication show UnboundComplication'
+shown 'its error' 'SHORT_TEXT error: its onBind returned null'
+expect 'no refresh of it' 'error: its onBind returned null' 'complication refresh'
+expect 'remove that' '-> ok' 'complication remove'
 expect 'no refresh without one' 'error: no complication is active' 'complication refresh'
 drive quit >/dev/null
 echo "wear-complication-check: passed"

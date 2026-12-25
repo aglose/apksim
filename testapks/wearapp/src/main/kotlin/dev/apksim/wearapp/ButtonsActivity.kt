@@ -30,7 +30,8 @@ class ButtonsActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     val update = ProviderUpdateRequester(this, ComponentName(this, OldComplication::class.java))
-    OldComplication.active?.let { update.requestUpdate(it) } ?: update.requestUpdateAll()
+    // Twice at once, which is one update.
+    repeat(2) { OldComplication.active?.let { update.requestUpdate(it) } ?: update.requestUpdateAll() }
     val lines = listOf("rotation ${display.rotation * 90}", "count ${WearableButtons.getButtonCount(this)}") +
       listOf(KeyEvent.KEYCODE_STEM_PRIMARY, KeyEvent.KEYCODE_STEM_1, KeyEvent.KEYCODE_STEM_2).map(::describe) +
       "older label ${android.support.wearable.input.WearableButtons.getButtonLabel(this, KeyEvent.KEYCODE_STEM_1)}"

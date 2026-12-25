@@ -1,11 +1,16 @@
 package dev.apksim.watchface
 
+import android.app.Application
 import android.app.PendingIntent
+import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
 import androidx.wear.watchface.complications.data.ComplicationData
 import androidx.wear.watchface.complications.data.ComplicationType
 import androidx.wear.watchface.complications.data.CountDownTimeReference
@@ -56,7 +61,7 @@ class CountReceiver : BroadcastReceiver() {
     CountComplication.count++
     // Both sources, and at most one of them is on the watch face.
     for (source in listOf(CountComplication::class.java, ClockComplication::class.java)) {
-      ComplicationDataSourceUpdateRequester.create(context, ComponentName(context, source)).requestUpdateAll()
+      requestUpdate(context, source)
     }
   }
 }
@@ -77,12 +82,17 @@ class ClockComplication : ComplicationDataSourceService() {
   override fun getPreviewData(type: ComplicationType): ComplicationData? = null
 }
 
-/** Has no data at first, then says nothing has changed, and after that does not answer. */
+/** Has no data at first, then says nothing has changed, and after that answers too late. As it is taken away it asks for an update. */
 class BrokenComplication : ComplicationDataSourceService() {
+  override fun onComplicationDeactivated(complicationInstanceId: Int) = requestUpdate(this, BrokenComplication::class.java)
+
   override fun onComplicationRequest(request: ComplicationRequest, listener: ComplicationRequestListener) {
     when (requests++) {
       0 -> listener.onComplicationData(NoDataComplicationData())
       1 -> listener.onComplicationData(null)
+      else -> Handler(Looper.getMainLooper()).postDelayed({
+        listener.onComplicationData(ShortTextComplicationData.Builder(plain("late"), plain("Late")).build())
+      }, 25_000)
     }
   }
 
@@ -92,6 +102,22 @@ class BrokenComplication : ComplicationDataSourceService() {
     var requests = 0
   }
 }
+
+/** A service that says it is a source and has no binder. */
+class UnboundComplication : Service() {
+  override fun onBind(intent: Intent): IBinder? = null
+}
+
+/** Asks for an update as the app starts, when none of its complications is on the watch face. */
+class WatchApp : Application() {
+  override fun onCreate() {
+    super.onCreate()
+    requestUpdate(this, CountComplication::class.java)
+  }
+}
+
+private fun requestUpdate(context: Context, source: Class<*>) =
+  ComplicationDataSourceUpdateRequester.create(context, ComponentName(context, source)).requestUpdateAll()
 
 private fun countTap(context: Context) =
   PendingIntent.getBroadcast(context, 0, Intent(context, CountReceiver::class.java), PendingIntent.FLAG_IMMUTABLE)
