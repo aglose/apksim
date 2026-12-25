@@ -137,6 +137,11 @@ static NSString *urlString(NSURL *u) {
 
 // ---------------------------------------------------------------- the network
 
+// macOS 15.7.7 calls the switch DNSPrefetchingEnabled. Both names need the same readback.
+static BOOL dnsPrefetchFeature(NSString *key) {
+  return [key isEqualToString:@"LinkDNSPrefetchEnabled"] || [key isEqualToString:@"DNSPrefetchingEnabled"];
+}
+
 // What WebKit can reach something with that a content rule list or a proxy does not cover, or uses a service of the Mac's: turned
 // off by name. A page then finds no RTCPeerConnection (which sends UDP whatever the rules say), no speech recognition
 // (a server of Apple's, and the microphone), no speech, no notifications. The rules do hold for a SharedWorker (seen on
@@ -145,7 +150,7 @@ static NSString *urlString(NSURL *u) {
 // The second half is what a page may do with a touch, on the Mac's screen: ask for its clipboard with a menu, open a date,
 // time or colour picker (such a field takes text instead) or a <datalist>'s list, show a video over other windows.
 static NSArray<NSString *> *offFeatures(void) {
-  return @[@"PeerConnectionEnabled", @"WebTransportEnabled", @"MediaDevicesEnabled", @"LinkDNSPrefetchEnabled", @"LinkPreconnect",
+  return @[@"PeerConnectionEnabled", @"WebTransportEnabled", @"MediaDevicesEnabled", @"LinkPreconnect",
            @"LinkPreconnectEarlyHintsEnabled", @"SpeechRecognitionEnabled", @"SpeechSynthesisAPIEnabled", @"NotificationsEnabled",
            @"SharedWorkerEnabled", @"WebShareEnabled", @"PrivateClickMeasurementEnabled",
            @"DOMPasteAccessRequestsEnabled", @"InputTypeDateEnabled", @"InputTypeTimeEnabled", @"InputTypeDateTimeLocalEnabled", @"InputTypeMonthEnabled",
@@ -183,7 +188,7 @@ static NSString *featureLeftOn(WKPreferences *p) {
   if (@available(macOS 26.0, *)) [left addObject:@"WebTransportEnabled"];
   for (id f in webkitFeatures()) {
     NSString *key = [f valueForKey:@"key"];
-    if (![offFeatures() containsObject:key]) continue;
+    if (!dnsPrefetchFeature(key) && ![offFeatures() containsObject:key]) continue;
     ((void (*)(id, SEL, BOOL, id))objc_msgSend)(p, set, NO, f);
     if (((BOOL (*)(id, SEL, id))objc_msgSend)(p, get, f)) return key;
     [left removeObject:key];
@@ -232,7 +237,7 @@ static void pagesAreReady(void) {
 // after, of the same process: its YES says that the NO before it was an answer.
 static void namesAreKept(dispatch_block_t then) {
   for (id f in webkitFeatures()) {
-    if ([[f valueForKey:@"key"] isEqual:@"LinkDNSPrefetchEnabled"]) {
+    if (dnsPrefetchFeature([f valueForKey:@"key"])) {
       then();
       return;
     }

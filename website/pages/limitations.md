@@ -137,6 +137,8 @@ What does not work yet:
 - **Drawing a page that is in no window** (to make an image of it) works a moment after `onPageFinished`, not within it.
 - **`alert`, `confirm` and `prompt`** are dismissed at once.
 
+Pages require a WebKit version on which apksim can turn off DNS prefetching or verify that the proxy prevents it. This includes macOS 15.7.7.
+
 Pages are drawn by the Mac's WebKit, not by Chromium, so they can look slightly different from a device. On Linux and in `apksim beam` no page loads: the view stays blank and `WebViewClient` is never called. Test those cases on an emulator or a device ([#916](https://github.com/aglose/apksim/issues/916)).
 
 ## What apksim says about it

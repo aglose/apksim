@@ -160,6 +160,10 @@ which connects as the app's own sockets do (network.md "The page proxy"). If a p
   speech, notifications, shared workers and `navigator.share` are switched off by name (`_features`), and each this WebKit
   has is read back. It must have those for WebRTC and preconnects, and from macOS 26 WebTransport; one of the others that is
   missing is taken for not being there.
+- On macOS 15.7.7 (WebKit 20621.3.11.11.3) the switch is `DNSPrefetchingEnabled`. Its feature readback and
+  `_dnsPrefetchingEnabled` both followed changes in both directions. `dnsPrefetchFeature` recognizes that name and
+  `LinkDNSPrefetchEnabled` both when configuring each page and when deciding whether the store needs a separate
+  check. Without the older name even `WebViewPageTest.callbacksComeInOrder` got a load error for about:blank.
 - DNS prefetching has no such switch on macOS 27.2: `LinkDNSPrefetchEnabled` is gone, and `_setDNSPrefetchingEnabled:` does
   nothing. By WebKit's own count (`_prefetchedDNSHostnameCountForTesting:`) a page with two `<link rel=dns-prefetch>` had 2
   names looked up in a plain WKWebView, also with a content security policy and with preconnects off, but 0 with the rules
@@ -477,7 +481,7 @@ gives a page the first of a stream only once it has some of it (1 byte was not e
 - WebKit is not Chromium: what a page can use and how it measures text differ. The viewport `meta` tag is ignored. The page's
   language (`Accept-Language` too), time zone and clock are the Mac's, not the simulated device's.
 - Linux and `beam`: the stand-in.
-- Not checked: beside an emulator (so neither what `wrap_content` does to `100vh`, which is from what is known of Chromium), in a visible window, in `apksim os`, on an Intel Mac, on macOS 14 or 15, in a signed release.
+- Not checked: beside an emulator (so neither what `wrap_content` does to `100vh`, which is from what is known of Chromium), in a visible window, in `apksim os`, on an Intel Mac, on macOS 14, in a signed release.
 
 ## Checks and costs
 `scripts/webview-check.py` (a Mac with somebody logged in; `skipped` elsewhere, so CI does not run it), over
