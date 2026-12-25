@@ -126,6 +126,7 @@ On an Apple Silicon Mac with macOS 14 or later, a `WebView` shows web addresses 
 
 - The page's JavaScript runs, `evaluateJavascript` answers, and methods added with `addJavascriptInterface` return their values.
 - `WebViewClient` and `WebChromeClient` hear the page start, finish, its title and its progress, are asked about links and redirects (`shouldOverrideUrlLoading`), and hear of errors with Android's codes.
+- If a page leaves an allowed link for another before the first page arrives, the first link's `onPageFinished` comes before the second page's `onPageStarted`.
 - Pages use the network as the app does: `--network record`, `replay`, conditions, `--network-host` and `--network-trust` hold for them, and `--no-network` too. The app needs the `INTERNET` permission.
 - Going back and forward works, over the pages' own `history` too: `canGoBack`, `goBack`, `copyBackForwardList`, `clearHistory`, `saveState` and `restoreState`.
 - Cookies are the app's: pages have those set with `CookieManager`, and `getCookie` has those of pages, `HttpOnly` ones too. They last for the next launch.

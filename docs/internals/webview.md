@@ -254,7 +254,7 @@ time `stopLoading()` has its turn is there, so the app hears of it as if it had 
 WebKit never say that the first has ended, the held one runs once WebKit has no load any more, after 20 s at most
 (`release:of:`); no run of the tests came to that.
 
-**A load WebKit drops without a word.** Two cases, both of a load that never starts:
+**A load WebKit drops without a word.** Three cases of a load that never starts:
 - The app's, when a script of the page before goes elsewhere in the milliseconds between WebKit's decision and the start,
   even if that is refused. A page that does so every few milliseconds lost the app's load in most runs. WebKit lets go of the
   `WKNavigation` then, which `Dropped` tells of, and it is loaded again. After 100 times in a row in which
@@ -264,6 +264,13 @@ WebKit never say that the first has ended, the held one runs once WebKit has no 
 - The page's own, let go and then stopped by `window.stop()`, or followed by a move the app takes. WebKit keeps the
   `WKNavigation` of that one. So `expect:to:` looks after 0.25 s, asks the page's process for an answer, and after another
   0.25 s without a start takes it for ended: `onPageFinished`, and `settle` goes on.
+- A link the app allowed, left for another link before WebKit started it (issue 1303). `waitingLinks` keeps each
+  `PageLink` by decision, even if two have the same address. When WebKit reports a later link, `reports:` ends any
+  it skipped with the usual provisional cancellation. One that started gets WebKit's own failure instead. A page
+  that went elsewhere while the app was still answering (`lastLink` changed) gets no extra end for that first
+  question (`aPageThatChangesItsMindSettles`). A late start of the first can also reach Java after it allowed the
+  second. Both sides keep waiting for the newer decision.
+  `WebViewNavigationTest#slowLinkIsLeftForAnother` checks the order and `settle` even with no delay between the links.
 
 **A load of the app's whose address differs from the page's only behind the '#'.** To WebKit that is a move in the page, also for a
 base URL: the second of two `loadDataWithBaseURL("https://a/#x", ...)` was not loaded, nothing was heard of it and `settle` waited for good. A
