@@ -22,7 +22,7 @@ version: 2.1
 parameters:
   apksim_version:
     type: string
-    default: "0.105.0"
+    default: "0.106.0"
 
 jobs:
   build-apks:
@@ -158,7 +158,7 @@ Attach the workspace containing your `x86_64` (or `arm64-v8a` on `arm.*` resourc
       xcode: "16.2.0"
     resource_class: m4pro.medium
     environment:
-      APKSIM_VERSION: "0.105.0"
+      APKSIM_VERSION: "0.106.0"
     steps:
       - checkout
       - attach_workspace:

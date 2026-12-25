@@ -220,7 +220,7 @@ permissions:
   contents: read
 
 env:
-  APKSIM_VERSION: '0.105.0'
+  APKSIM_VERSION: '0.106.0'
 
 jobs:
   android-tests:
