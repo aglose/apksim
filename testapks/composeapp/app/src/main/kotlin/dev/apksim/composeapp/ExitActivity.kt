@@ -28,6 +28,8 @@ import androidx.compose.ui.unit.dp
  * - `restart`: starts the launcher activity with Intent.makeRestartActivityTask, then Runtime.exit(0), as ProcessPhoenix
  *   and other restart helpers do (issue 658): apksim adds `[apksim] restart: ...` before the exit line.
  * - `restart-kill`: the same start, then Process.killProcess(myPid()).
+ * - `gson`: Gson serializes a TimeZone and a ZoneId (private fields of `sun.util.calendar` and `java.time` classes), which
+ *   needs both packages open to the app: exit 5, or exit 10 with JsonIOException when the launcher does not open them.
  * - `magnifier`: exercise text selection's popup on an attached view, then exit 3 after queued callbacks.
  * - `phoenix`: restart through ProcessPhoenix's helper activity, which kills the old process first.
  * - `restart-once`: as `restart`, after writing a marker file; the process apksim launches again finds it in
@@ -72,6 +74,11 @@ class ExitActivity : androidx.activity.ComponentActivity() {
           com.jakewharton.processphoenix.ProcessPhoenix.triggerRebirth(app)
           // Delay dispatch beyond the ordinary one-second start/exit window, as on a busy launch.
           Thread.sleep(1200)
+        }
+        "gson" -> {
+          // Gson on JDK classes reads their private fields: on a JVM that needs the package open to the app.
+          Log.i(TAG, "gson: " + com.google.gson.Gson().toJson(listOf(java.util.TimeZone.getDefault(), java.time.ZoneId.of("UTC"))))
+          System.exit(5)
         }
         "exit" -> System.exit(3)
         "halt" -> Runtime.getRuntime().halt(4)

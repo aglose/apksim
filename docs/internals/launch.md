@@ -483,6 +483,12 @@ before the hand-off and after the first frame (`jcmd` cannot attach inside the s
   `SimRunner$FlatLoader` also delegates `getResource`/`getResources`/`getResourceAsStream` to the system class loader
   and closes its inherited `URLClassLoader` so context-classloader resource lookups never reopen a second copy of the
   36 jars.
+- `--add-opens` for the app: the launcher opens the `java.base` packages whose private fields app code reads by reflection.
+  Gson on a `TimeZone` (`sun.util.calendar.ZoneInfo#rawOffset`) or on any `java.time` class
+  (`Instant#seconds`, `LocalDate#year`, `ZoneRegion#id`, ...) fails with `JsonIOException: Failed making field ... accessible`
+  without `sun.util.calendar` and `java.time`; an app that catches it gets its fallback value and no error. `ci-smoke.sh`'s
+  `gson` kind (`ExitActivity`) serializes a `TimeZone` and a `ZoneId` and exits 5. Packages not opened (for example
+  `java.util.concurrent.atomic` or `java.util.regex`) fail the same way.
 - Track A4 footprint results (2026-12-13, packaged release against `v0.88.0` on `apksim-testapp-0.88.0.apk`, 8
   interleaved rounds of `footprint-gate.json` + 10 rounds of `startup-gate.json`, 0 memory pressure events): standby
   147 → 100 MB (-32.0%), idle instance 207 → 130 MB (-37.2%), **with standby 354 → 230 MB (-35.0%, 16 MB under the
