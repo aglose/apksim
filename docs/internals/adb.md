@@ -112,7 +112,10 @@ app is refused with the reason; with `-g`, on `pm install`, `install-multiple` o
 permissions are granted, as `pm grant` would), `am instrument [-w] [-r] [-e K V] PKG/CLASS [&]` runs an instrumentation that
 targets its own package live in this process (`LiveInstrumentation`: its classes in a loader of their own, since such
 servers bring their own Kotlin and AndroidX Test; its own package name and assets; sendStatus/finish print as `am
-instrument` does; it outlives the adb stream that started it, and its receivers go when it finishes; `am force-stop` of its package
+instrument` does; `ShadowSimInstrumentation.waitForIdleSync`/`waitForIdle` post to the main looper instead of adding
+an `IdleHandler`, because on a device the instrumentation has its own empty main looper and here an app's continuous
+animation such as an indeterminate `ProgressBar` keeps a traversal sync barrier at the head of the shared queue so
+`IdleHandler`s never fire, issue 1272; it outlives the adb stream that started it, and its receivers go when it finishes; `am force-stop` of its package
 or another `am instrument` ends it with its local sockets and their connections, as the end of its process does, `LiveInstrumentation.kill`;
 a server that listens on TCP keeps its port, a socket or thread that a
 callback on the main looper starts after `onCreate` stays, since it has the app's class loader, and for Maestro's driver `am force-stop` does nothing and prints nothing), `am broadcast`

@@ -1884,6 +1884,12 @@ public final class TestActivities {
 
       @org.robolectric.util.reflector.Direct
       void callActivityOnPause(Activity activity);
+
+      @org.robolectric.util.reflector.Direct
+      void waitForIdleSync();
+
+      @org.robolectric.util.reflector.Direct
+      void waitForIdle(Runnable recipient);
     }
 
     private static boolean jniConstantsAttempted;
@@ -2022,6 +2028,32 @@ public final class TestActivities {
       LiveInstrumentation live = LiveInstrumentation.of(self);
       if (live != null) live.finished(resultCode, results);
       else original("finish", resultCode, results);
+    }
+
+    /**
+     * An instrumentation started over adb (LiveInstrumentation) runs in its own process on a device, with an empty
+     * main looper of its own; here it shares the app's main looper, where a continuous animation (such as an
+     * indeterminate ProgressBar: issue 1272) keeps a traversal sync barrier at the head of the queue so IdleHandlers
+     * never fire. Running a posted Runnable on the main thread drains onCreate's posts without waiting for the app's
+     * frame loop to go quiet.
+     */
+    @Implementation
+    protected void waitForIdleSync() {
+      if (LiveInstrumentation.of(self) != null) {
+        self.runOnMainSync(() -> {});
+      } else {
+        org.robolectric.util.reflector.Reflector.reflector(InstrumentationReflector.class, self).waitForIdleSync();
+      }
+    }
+
+    /** As {@link #waitForIdleSync}, for the asynchronous form. */
+    @Implementation
+    protected void waitForIdle(Runnable recipient) {
+      if (LiveInstrumentation.of(self) != null) {
+        if (recipient != null) new android.os.Handler(Looper.getMainLooper()).post(recipient);
+      } else {
+        org.robolectric.util.reflector.Reflector.reflector(InstrumentationReflector.class, self).waitForIdle(recipient);
+      }
     }
 
     /**

@@ -122,12 +122,12 @@ def socket_pair(port):
         fail("a local socket with a descriptor: " + "; ".join(wrong))
 
 
-def start_server(serial, how="", status=200):
+def start_server(serial, how="", status=200, timeout=60):
     """Started as the Android CLI starts its server: in the background, read until it reports it is listening."""
     proc = subprocess.Popen([ADB, "-s", serial, "shell", f"am instrument -w {how and f'-e how {how} '}{PKG}/.UiServer &"],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     # readline() blocks, so a server that never reports (or never prints a whole line) is ended by a timer.
-    timer = threading.Timer(60, proc.kill)
+    timer = threading.Timer(timeout, proc.kill)
     timer.start()
     seen = ""
     while True:
@@ -144,6 +144,24 @@ def start_server(serial, how="", status=200):
     proc.stdout.close()
     if f"INSTRUMENTATION_STATUS_CODE: {status}" not in seen:
         fail(f"am instrument never reported status {status}: {seen.strip()}")
+
+
+def started_over_spinner(serial):
+    """Issue 1272: starting a LiveInstrumentation (UiServer extends MonitoringInstrumentation, whose onStart calls
+    waitForIdleSync) while the app displays an indeterminate ProgressBar must not hang on the app's frame loop."""
+    adb(serial, "shell", "am", "force-stop", PKG)
+    adb(serial, "shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", "apksim://idle-zoo?on=progress")
+    time.sleep(0.5)  # let the spinner get frames going before the instrumentation starts
+    start_server(serial, timeout=15)
+    port = int(adb(serial, "forward", "tcp:0", f"localabstract:{SOCKET}").strip())
+    try:
+        texts = request(port, "texts")
+        if not any(t.startswith("progress: on,") for t in texts):
+            fail(f"server started over spinner did not read IdleZooActivity with progress on: {texts}")
+    finally:
+        adb(serial, "forward", "--remove", f"tcp:{port}", check=False)
+    adb(serial, "shell", "input", "keyevent", "4")  # Back from IdleZooActivity to MainActivity
+    time.sleep(0.5)
 
 
 def stopped_server(serial):
@@ -1667,6 +1685,7 @@ def main():
     stopped_in_poll(serial)
     stopped_in_status(serial)
     toast_listeners(serial)
+    started_over_spinner(serial)
     start_server(serial)
 
     info = adb(serial, "shell", "am", "broadcast", "-a", f"{PKG}.GET_INFO")
