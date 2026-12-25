@@ -40,7 +40,12 @@ public final class HwuiPatch {
   static synchronized String report() {
     if (!loaded) return "";
     long[] n = nativeBlurs();
-    return " | blurred masks: " + n[0] + " kept, " + n[1] + " computed, " + n[2] / 1024 + " KB | frames of a picture alone: " + nativePictureFrames();
+    String blurs = " | blurred masks: " + n[0] + " kept, " + n[1] + " computed, " + n[2] / 1024 + " KB";
+    try {
+      return blurs + " | frames of a picture alone: " + nativePictureFrames();
+    } catch (UnsatisfiedLinkError e) {
+      return blurs;  // a runtime folder built before picture frames
+    }
   }
 
   /** Whether a frame can repaint only the part of the screen that shows a new picture. */

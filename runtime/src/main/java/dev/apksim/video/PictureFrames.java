@@ -69,7 +69,11 @@ public final class PictureFrames {
   }
 
   private static void drop(Kept k) {
-    if (k.bitmap != null) HwuiPatch.forget(k.bitmap);
+    if (k.bitmap != null) {
+      HwuiPatch.forget(k.bitmap);
+      // Its pixels stay for as long as a display list draws them; nothing records it again.
+      k.bitmap.recycle();
+    }
     k.bitmap = null;
   }
 
