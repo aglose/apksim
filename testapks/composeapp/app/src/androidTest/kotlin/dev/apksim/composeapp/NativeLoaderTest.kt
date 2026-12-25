@@ -72,7 +72,11 @@ class NativeLoaderTest {
     assertEquals(30, DepJavaFixture.grandValue())
     assertEquals(1, DepJavaFixture.shadowedValue())
     assertEquals(30, DepJavaFixture.dlsymHandleDep())
-    assertEquals(true, DepJavaFixture.childOnLoadRan)
+    assertTrue(DepJavaFixture.childOnLoadRan)
+    DepJavaFixture.reload("depjavaparent", false)
+    val dir = InstrumentationRegistry.getInstrumentation().targetContext.applicationInfo.nativeLibraryDir
+    val so = File(dir, "libdepjavaparent.so")
+    if (so.isFile) DepJavaFixture.reload(so.absolutePath, true)
   }
 
   // Loading a dependent library afterwards must not re-bind an already-loaded dependency's Java_* export over a

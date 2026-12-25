@@ -10,6 +10,7 @@
 #include "../elfloader.h"
 #include "../jniclasses.h"
 #include "../jninames.h"
+#include "../jniload.h"
 
 static JavaVM *vm;
 static char search[1024];
@@ -77,11 +78,35 @@ static jobject JNICALL s_call_nonvirtual_object_method(JNIEnv *env, jobject o, j
   return r;
 }
 
+static void (JNICALL *call_static_void_v)(JNIEnv *, jclass, jmethodID, va_list);
+
+static void static_void(JNIEnv *env, jclass cls, jmethodID method, va_list args, const void *caller) {
+  if ((method == jni_load.system_load || method == jni_load.system_library) && elf_module_for(caller)) {
+    jni_redirect_load(&cls, &method);
+  }
+  call_static_void_v(env, cls, method, args);
+}
+
+static void JNICALL s_call_static_void_v(JNIEnv *env, jclass cls, jmethodID method, va_list args) {
+  static_void(env, cls, method, args, __builtin_return_address(0));
+}
+
+static void JNICALL s_call_static_void(JNIEnv *env, jclass cls, jmethodID method, ...) {
+  va_list args;
+  va_start(args, method);
+  static_void(env, cls, method, args, __builtin_return_address(0));
+  va_end(args);
+}
+
 static void install_class_lookup(JNIEnv *env, jclass cls) {
   jvmtiEnv *jvmti;
   jniNativeInterface *table;
   if ((*vm)->GetEnv(vm, (void **)&jvmti, JVMTI_VERSION_1_2) != JNI_OK) return;
   if (jni_names_init(env) && (*jvmti)->GetJNIFunctionTable(jvmti, &table) == JVMTI_ERROR_NONE) {
+    jni_load_install(env, table);
+    call_static_void_v = table->CallStaticVoidMethodV;
+    table->CallStaticVoidMethodV = s_call_static_void_v;
+    table->CallStaticVoidMethod = s_call_static_void;
     jni_classes_install(env, cls, table);
     call_object_method_a = table->CallObjectMethodA;
     table->CallObjectMethodA = s_call_object_method_a;

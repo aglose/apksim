@@ -9,6 +9,8 @@ package dev.apksim.composeapp
 object DepJavaFixture {
   @JvmField var childOnLoadRan = false
 
+  @JvmStatic external fun reload(name: String, path: Boolean)
+
   fun loadParentOnly() {
     System.loadLibrary("depjavaparent")
   }

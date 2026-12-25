@@ -15,6 +15,7 @@
 #include "elfloader.h"
 #include "jniclasses.h"
 #include "jninames.h"
+#include "jniload.h"
 
 uint64_t aapcs_gr(void *v);
 double aapcs_fp(void *v);
@@ -144,6 +145,13 @@ uint64_t jni_from_elf(int idx, Saved *r, char *overflow) {
   if ((family == CALL_METHOD || family == CALL_NONVIRTUAL) && offset < 2 && jni_names_loads(mid) &&
       jni_names_load(env, (jobject)r->x[1], mid, family == CALL_NONVIRTUAL, args, &found)) {
     return (uint64_t)found;
+  }
+  if (family == CALL_STATIC && offset / 3 == 9) {
+    jclass cls = (jclass)r->x[1];
+    if (jni_redirect_load(&cls, &mid)) {
+      jni_orig->CallStaticVoidMethodA(env, cls, mid, args);
+      return 0;
+    }
   }
   void *a_fn = table[idx - offset % 3 + 2];
   if (family == NEW_OBJECT) {
@@ -429,6 +437,7 @@ static void install_table(JNIEnv *env, jclass cls) {
   copy->CallObjectMethodA = s_call_object_method_a;
   copy->CallNonvirtualObjectMethodA = s_call_nonvirtual_object_method_a;
   copy->RegisterNatives = s_register_natives;
+  jni_load_install(env, copy);
   jni_classes_install(env, cls, copy);
   (*jvmti)->SetJNIFunctionTable(jvmti, copy);
 }

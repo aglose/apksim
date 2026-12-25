@@ -9,6 +9,7 @@
 //   not re-bind an already-loaded dependency's Java_* export over a RegisterNatives binding from its JNI_OnLoad.
 #include <dlfcn.h>
 #include <jni.h>
+#include <stdarg.h>
 
 #if defined(GRAND)
 int depjava_grand_helper(void) { return 30; }
@@ -78,6 +79,25 @@ JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_DepJavaFixture_regUserValue(JN
 }
 #else
 int depjava_child_helper(void);
+
+static void load_v(JNIEnv *env, jclass cls, jmethodID method, ...) {
+  va_list ap;
+  va_start(ap, method);
+  (*env)->CallStaticVoidMethodV(env, cls, method, ap);
+  va_end(ap);
+}
+
+// Repeat the caller's load using each JNI calling convention. On Android all three are no-ops.
+JNIEXPORT void JNICALL Java_dev_apksim_composeapp_DepJavaFixture_reload(JNIEnv *env, jclass c, jstring name, jboolean path) {
+  jclass cls = (*env)->FindClass(env, "java/lang/System");
+  if (!cls) return;
+  jmethodID m = (*env)->GetStaticMethodID(env, cls, path ? "load" : "loadLibrary", "(Ljava/lang/String;)V");
+  if (!m) return;
+  jvalue arg = {.l = name};
+  (*env)->CallStaticVoidMethod(env, cls, m, name);
+  if (!(*env)->ExceptionCheck(env)) load_v(env, cls, m, name);
+  if (!(*env)->ExceptionCheck(env)) (*env)->CallStaticVoidMethodA(env, cls, m, &arg);
+}
 
 JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_DepJavaFixture_parentValue(JNIEnv *env, jclass c) {
   return depjava_child_helper() - 10;
