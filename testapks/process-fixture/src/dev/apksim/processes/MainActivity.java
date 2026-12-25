@@ -207,6 +207,13 @@ public class MainActivity extends Activity {
       });
       notifications.cancel(20);
       becomes("and one cancelled last is gone", "[10 Main, 7 Playing on, 9 Kept]", () -> remote.ask("notifications"));
+      App.Observer observer = new App.Observer(this);
+      App.notifyChange(this, "here");
+      becomes("notifyChange here, observed there, whose own is observed here", "nested 2", () -> observer.heard + " " + observer.times);
+      same("and there", "nested 2", () -> remote.ask("observed"));
+      remote.ask("change");
+      becomes("notifyChange there, observed here", "there 3", () -> observer.heard + " " + observer.times);
+      same("and once there", "there 3", () -> remote.ask("observed"));
       same("stopService", true, () -> stopService(new Intent(this, RemoteService.class)));
       startService(new Intent(this, RemoteService.class).putExtra("text", "short"));
       same("stopService right after startService", true, () -> stopService(new Intent(this, RemoteService.class)));
@@ -273,19 +280,28 @@ public class MainActivity extends Activity {
     watch();
   }
 
-  /** Logs whether :remote holds the camera permission each time that changes: scripts/app-processes-check.sh changes it. */
+  /** Logs what :remote knows that scripts/app-processes-check.sh changes, each time it does, over that process's end too. */
   private void watch() {
     Link link = new Link();
     bindService(new Intent(this, RemoteService.class), link, BIND_AUTO_CREATE);
     try {
-      IRemote remote = IRemote.Stub.asInterface((IBinder) link.next());
-      for (String was = ""; ; Thread.sleep(50)) {
-        String now = "CAMERA in :remote " + remote.ask("camera");
-        if (!now.equals(was)) Log.i(TAG, now);
-        was = now;
+      while (true) {
+        IRemote remote = IRemote.Stub.asInterface((IBinder) link.next());
+        try {
+          Log.i(TAG, "DEVICE at start " + remote.ask("device at start"));
+          for (String camera = "", device = ""; ; Thread.sleep(50)) {
+            String now = "CAMERA in :remote " + remote.ask("camera"), there = "DEVICE in :remote " + remote.ask("device");
+            if (!now.equals(camera)) Log.i(TAG, now);
+            if (!there.equals(device)) Log.i(TAG, there);
+            camera = now;
+            device = there;
+          }
+        } catch (android.os.DeadObjectException e) {
+          link.next();  // disconnected; it is connected again
+        }
       }
     } catch (android.os.RemoteException | InterruptedException e) {
-      Log.i(TAG, "FAIL the permission", e);
+      Log.i(TAG, "FAIL watching :remote", e);
     }
   }
 

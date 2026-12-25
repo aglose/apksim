@@ -676,6 +676,15 @@ final class DeviceControls {
 
   /** Handles a control command, or returns null if it is not one of these. */
   String run(String[] a) {
+    if (!AppProcesses.on) return runHere(a);
+    String r = ProcessDevice.command(a);
+    if (r != null) return r;
+    r = runHere(a);
+    ProcessDevice.done(app, a, r);
+    return r;
+  }
+
+  private String runHere(String[] a) {
     Configuration before = new Configuration(app.getResources().getConfiguration());
     switch (a[0]) {
       case "appearance" -> {

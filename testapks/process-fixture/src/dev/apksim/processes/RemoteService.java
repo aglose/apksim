@@ -25,12 +25,14 @@ public class RemoteService extends Service {
   static volatile String started = "none";
   static volatile String heard = "none";
   static volatile String registered = "none";
+  private App.Observer observer;
   private final BroadcastReceiver runtime = new BroadcastReceiver() {
     @Override public void onReceive(Context c, Intent i) { registered = i.getStringExtra("text"); }
   };
 
   @Override
   public void onCreate() {
+    observer = new App.Observer(this);
     registerReceiver(runtime, new IntentFilter("dev.apksim.processes.RUNTIME"), Context.RECEIVER_NOT_EXPORTED);
   }
 
@@ -99,6 +101,10 @@ public class RemoteService extends Service {
           case "notifications at start": return App.notificationsAtStart;
           case "notifications": return notifications(RemoteService.this);
           case "heard": return heard;
+          case "observed": return observer.heard + " " + observer.times;
+          case "change": App.notifyChange(RemoteService.this, "there"); return "done";
+          case "device": return App.device(RemoteService.this);
+          case "device at start": return App.deviceAtStart;
           case "registered": return registered;
           case "extra": return i.getStringExtra("text");
           case "camera": return String.valueOf(checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED);
