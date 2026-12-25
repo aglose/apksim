@@ -27,6 +27,7 @@
 #include <net/if.h>
 #include <netdb.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <pthread.h>
 #include <pwd.h>
 #include <regex.h>
@@ -725,4 +726,90 @@ const char *check_proc_lists(const char *folder) {
   if (!bad) bad = check_descriptors(folder);
   if (!bad) bad = check_threads();
   return bad ? bad : "ok";
+}
+
+// Character-device poll/ppoll on macOS: XNU reports POLLNVAL on /dev/urandom, /dev/random, /dev/null and /dev/zero,
+// while Linux answers DEFAULT_POLLMASK or random_poll (POLLIN | POLLRDNORM when read-only).
+static void *delayed_pipe_writer(void *arg) {
+  int fd = *(int *)arg;
+  usleep(15000);
+  (void)write(fd, "x", 1);
+  return NULL;
+}
+
+const char *check_char_devices(void) {
+  int ufd = open("/dev/urandom", O_RDONLY | O_NONBLOCK | O_NOCTTY);
+  if (ufd < 0) FAIL("open /dev/urandom: errno %d", errno);
+  struct pollfd upfd = {.fd = ufd, .events = POLLIN};
+  int ur = poll(&upfd, 1, 10);
+  unsigned char entropy[32] = {0};
+  ssize_t un = (ur == 1 && (upfd.revents & POLLIN) && !(upfd.revents & POLLNVAL)) ? read(ufd, entropy, sizeof entropy) : -1;
+  close(ufd);
+  int nz = 0;
+  for (size_t i = 0; i < sizeof entropy; i++) nz += entropy[i] != 0;
+  if (un != (ssize_t)sizeof entropy || !nz) FAIL("/dev/urandom poll: r=%d rev=%#x n=%zd nz=%d", ur, upfd.revents, un, nz);
+
+  int rfd = open("/dev/random", O_RDONLY | O_NONBLOCK);
+  if (rfd < 0) FAIL("open /dev/random: errno %d", errno);
+  struct pollfd rpfd = {.fd = rfd, .events = POLLIN | POLLOUT};
+  struct timespec ts = {0, 5000000};
+  int ppr = ppoll(&rpfd, 1, &ts, NULL);
+  struct pollfd rpfd_out = {.fd = rfd, .events = POLLOUT};
+  int ppr_out = poll(&rpfd_out, 1, 10);
+  close(rfd);
+  if (ppr != 1 || (rpfd.revents & (POLLIN | POLLOUT | POLLNVAL)) != POLLIN) {
+    FAIL("/dev/random ppoll: r=%d rev=%#x", ppr, rpfd.revents);
+  }
+  if (ppr_out != 0 || rpfd_out.revents != 0) FAIL("/dev/random O_RDONLY POLLOUT: r=%d rev=%#x", ppr_out, rpfd_out.revents);
+
+  int nfd = open("/dev/null", O_RDWR | O_NONBLOCK);
+  if (nfd < 0) FAIL("open /dev/null: errno %d", errno);
+  struct pollfd npfd = {.fd = nfd, .events = POLLIN | POLLOUT};
+  int nr = poll(&npfd, 1, 5);
+  close(nfd);
+  if (nr != 1 || (npfd.revents & (POLLIN | POLLOUT | POLLNVAL)) != (POLLIN | POLLOUT)) {
+    FAIL("/dev/null poll: r=%d rev=%#x", nr, npfd.revents);
+  }
+
+  int zfd = open("/dev/zero", O_RDONLY | O_NONBLOCK);
+  if (zfd < 0) FAIL("open /dev/zero: errno %d", errno);
+  struct pollfd zpfd = {.fd = zfd, .events = POLLOUT};
+  int zr = poll(&zpfd, 1, 5);
+  close(zfd);
+  if (zr != 1 || zpfd.revents != POLLOUT) FAIL("/dev/zero O_RDONLY POLLOUT: r=%d rev=%#x", zr, zpfd.revents);
+
+  int p[2];
+  if (pipe(p)) FAIL("pipe: errno %d", errno);
+  ufd = open("/dev/urandom", O_RDONLY | O_NONBLOCK);
+  struct pollfd mix[2] = {{.fd = p[0], .events = POLLIN}, {.fd = ufd, .events = POLLIN}};
+  int mr = poll(mix, 2, 10);
+  if (mr != 1 || mix[0].revents != 0 || (mix[1].revents & (POLLIN | POLLNVAL)) != POLLIN) {
+    close(ufd), close(p[0]), close(p[1]);
+    FAIL("mixed pipe + urandom poll: r=%d rev0=%#x rev1=%#x", mr, mix[0].revents, mix[1].revents);
+  }
+  // Retry path: an unready /dev/random POLLOUT beside a pipe that becomes readable after 15 ms.
+  rfd = open("/dev/random", O_RDONLY | O_NONBLOCK);
+  if (rfd < 0) {
+    close(ufd), close(p[0]), close(p[1]);
+    FAIL("reopen /dev/random: errno %d", errno);
+  }
+  pthread_t wt;
+  if (pthread_create(&wt, NULL, delayed_pipe_writer, &p[1])) {
+    close(rfd), close(ufd), close(p[0]), close(p[1]);
+    FAIL("pthread_create failed");
+  }
+  struct pollfd retry[2] = {{.fd = rfd, .events = POLLOUT}, {.fd = p[0], .events = POLLIN}};
+  int rr = poll(retry, 2, 500);
+  pthread_join(wt, NULL);
+  close(rfd), close(ufd);
+  int closed_fd = dup(p[0]);
+  close(closed_fd);
+  struct pollfd bad = {.fd = closed_fd, .events = POLLIN};
+  int br = poll(&bad, 1, 0);
+  close(p[0]), close(p[1]);
+  if (rr != 1 || retry[0].revents != 0 || !(retry[1].revents & POLLIN)) {
+    FAIL("mixed unready /dev/random + delayed pipe poll: r=%d rev0=%#x rev1=%#x", rr, retry[0].revents, retry[1].revents);
+  }
+  if (br != 1 || !(bad.revents & POLLNVAL)) FAIL("closed fd poll: r=%d rev=%#x", br, bad.revents);
+  return "ok";
 }

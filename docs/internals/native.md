@@ -570,6 +570,14 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     limit of about 4 KB for a file's attributes, SELinux's own `security.selinux` (a device lists it).
   - `hostfixture.c` `messages` and `attributes`, `libcfixture.c` `signals` / `NativeLoaderTest.recvmmsgAndSendmmsgTakeSeveralDatagrams`,
     `extendedAttributesAreLinuxs`, `apksimsMarkOnAPushedFileIsNotTheApps`, `signalNumbersAreLinuxs`. Not compared with a device or an emulator.
+  - Character-device `poll` / `ppoll` (`bionic_net.c` `net_poll`, Mac only): macOS returns `POLLNVAL` on `/dev/null`,
+    `/dev/zero`, `/dev/random` and `/dev/urandom`, breaking callers such as OpenSSL's `RAND_poll`. When `poll` reports
+    `POLLNVAL`, `chrdev_ready_events` checks cached `st_rdev` values and synthesizes Linux's `DEFAULT_POLLMASK`
+    (`POLLIN | POLLOUT | POLLRDNORM | POLLWRNORM`) for `/dev/null`, `/dev/zero` and `/dev/urandom`, and `random_poll`
+    (`POLLIN | POLLRDNORM`) for `/dev/random`; if every ready count came from unready character-device requests with a
+    non-zero timeout, `net_poll` retries the remaining descriptors with those entries masked to `-1`. Normal socket/pipe
+    polls take no `fstat` overhead. Checked by `hostfixture.c` `charDevices` /
+    `NativeLoaderTest.characterDevicesPollAsOnLinux` on Mac and Linux arm64.
 - `alooper.c` (Mac and Linux): the NDK's `ALooper_*` (prepare, forThread, acquire, release, addFd, removeFd,
   pollOnce, pollAll, wake), which native SDKs run their event loops on (issue 477: Mapbox's common library ended the
   app at `ALooper_prepare`). Watched fds are polled with poll(2), level-triggered as epoll is, with Android's

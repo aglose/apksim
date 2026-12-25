@@ -24,6 +24,7 @@
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/sockio.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
@@ -35,7 +36,7 @@ void events_closing(int fd);   // bionic_events.c: an eventfd or epoll fd being 
 // ---------------------------------------------------------------- numbers
 
 enum { A_AF_UNSPEC = 0, A_AF_UNIX = 1, A_AF_INET = 2, A_AF_INET6 = 10, A_AF_NETLINK = 16 };
-enum { A_SOCK_NONBLOCK = 04000, A_SOCK_CLOEXEC = 02000000 };
+enum { A_SOCK_NONBLOCK = 04000, A_SOCK_CLOEXEC = 02000000, A_POLLWRNORM = 0x0100 };
 
 static int af_a2m(int a) {
   switch (a) {
@@ -556,9 +557,78 @@ static int net_getsockopt(int fd, int level, int name, void *v, socklen_t *len) 
   return r;
 }
 
+// macOS answers POLLNVAL on character devices without a poll handler (/dev/urandom, /dev/random, /dev/null, /dev/zero),
+// where Linux answers DEFAULT_POLLMASK (POLLIN | POLLOUT | POLLRDNORM | POLLWRNORM) on /dev/null, /dev/zero and
+// /dev/urandom (urandom_fops has no .poll) and random_poll (POLLIN | POLLRDNORM) on /dev/random (OpenSSL's RAND_poll
+// polls /dev/urandom before reading entropy).
+static pthread_once_t chr_rdevs_once = PTHREAD_ONCE_INIT;
+static dev_t default_chr_rdevs[3], rand_chr_rdev;
+static int default_chr_count, has_rand_chr;
+
+static void init_chr_rdevs(void) {
+  static const char *const defaults[] = {"/dev/null", "/dev/zero", "/dev/urandom"};
+  struct stat st;
+  for (size_t i = 0; i < 3; i++) {
+    if (stat(defaults[i], &st) == 0 && S_ISCHR(st.st_mode)) default_chr_rdevs[default_chr_count++] = st.st_rdev;
+  }
+  if (stat("/dev/random", &st) == 0 && S_ISCHR(st.st_mode)) {
+    rand_chr_rdev = st.st_rdev;
+    has_rand_chr = 1;
+  }
+}
+
+static short chrdev_ready_events(int fd, short events) {
+  struct stat st;
+  if (fstat(fd, &st) != 0 || !S_ISCHR(st.st_mode)) return -1;
+  pthread_once(&chr_rdevs_once, init_chr_rdevs);
+  short rw_mask = POLLIN | POLLOUT | POLLRDNORM | A_POLLWRNORM;
+  for (int i = 0; i < default_chr_count; i++) {
+    if (st.st_rdev == default_chr_rdevs[i]) return (short)(events & rw_mask);
+  }
+  if (has_rand_chr && st.st_rdev == rand_chr_rdev) {
+    return (short)(events & (POLLIN | POLLRDNORM));
+  }
+  return -1;
+}
+
 static int net_poll(struct pollfd *fds, nfds_t n, int timeout) {
-  for (nfds_t i = 0; i < n; i++) fds[i].events &= ~0x2000;  // POLLRDHUP
-  return poll(fds, n, timeout);
+  for (nfds_t i = 0; i < n; i++) {
+    if (fds) fds[i].events &= ~0x2000;  // POLLRDHUP
+  }
+  int r = poll(fds, n, timeout);
+  if (!fds || r <= 0 || n == 0) return r;
+  int saved = errno, chr_unready = 0;
+  for (nfds_t i = 0; i < n; i++) {
+    if (fds[i].fd < 0 || !(fds[i].revents & POLLNVAL)) continue;
+    short rev = chrdev_ready_events(fds[i].fd, fds[i].events);
+    if (rev < 0) continue;
+    fds[i].revents = rev;
+    if (rev == 0) {
+      r--;
+      chr_unready++;
+    }
+  }
+  if (timeout != 0 && r == 0 && chr_unready > 0) {
+    struct pollfd stack_copy[16];
+    struct pollfd *copy = n <= 16 ? stack_copy : calloc(n, sizeof *copy);
+    if (copy) {
+      for (nfds_t i = 0; i < n; i++) {
+        copy[i] = fds[i];
+        if (copy[i].fd >= 0 && chrdev_ready_events(copy[i].fd, copy[i].events) == 0) copy[i].fd = -1;
+      }
+      errno = saved;
+      r = poll(copy, n, timeout);
+      saved = errno;
+      if (r >= 0) {
+        for (nfds_t i = 0; i < n; i++) {
+          if (copy[i].fd >= 0) fds[i].revents = copy[i].revents;
+        }
+      }
+      if (copy != stack_copy) free(copy);
+    }
+  }
+  errno = saved;
+  return r;
 }
 
 // _FORTIFY_SOURCE's poll (libflutter.so's and a Rust library's): the array's size in bytes comes last.

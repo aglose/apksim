@@ -722,6 +722,9 @@ class NativeLoaderTest {
   // QUIC libraries import both; macOS has neither (issue 1058).
   @Test fun recvmmsgAndSendmmsgTakeSeveralDatagrams() = assertEquals("ok", libc("messages"))
 
+  // OpenSSL's RAND_poll polls /dev/urandom before reading entropy; macOS's poll otherwise answers POLLNVAL on character devices.
+  @Test fun characterDevicesPollAsOnLinux() = assertEquals("ok", libc("charDevices"))
+
   @Test fun extendedAttributesAreLinuxs() = assertEquals("ok", libc("attributes"))
 
   // FrameworkNativesTest has Java's. On Linux the kernel's own calls answer native code, and tell of the mark.

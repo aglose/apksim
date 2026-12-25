@@ -861,6 +861,7 @@ const char *check_transfers(const char *dir);
 const char *check_messages(void);
 const char *check_attributes(const char *dir);
 const char *check_pushed(const char *dir);
+const char *check_char_devices(void);
 // processorfixture.c
 const char *check_processors(void);
 const char *check_kernel_files(void);
@@ -935,6 +936,7 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_checkLibc(JNI
                   : !strcmp(name, "threadEnd")    ? check_thread_end()
                   : !strcmp(name, "threadNumber") ? check_thread_number()
                   : !strcmp(name, "room")         ? check_room(dir)
+                  : !strcmp(name, "charDevices")  ? check_char_devices()
                                                   : "no such check";
   (*env)->ReleaseStringUTFChars(env, jname, name);
   (*env)->ReleaseStringUTFChars(env, jdir, dir);
