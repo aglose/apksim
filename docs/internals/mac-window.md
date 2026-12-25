@@ -98,9 +98,10 @@ copy, which test runs alone did not). The test app's `apksim://signin` (`SignInA
 a session finished by hand against a real provider (it starts; the consent dialog needs a person), and the session
 inside the beam sandbox. The keyboard sends Control shortcuts, Shift selection,
 Option+arrow (as Ctrl+arrow: by word), Home/End/Page/Forward Delete as Android key events.
-The drawn keyboard spans the display. Its dark background goes under the navigation bar, its keys and the area
-that takes clicks stop above it (`buildKeyboard`, `keyboardHit`, issue 1269). A change of the bar's height lays out
-the keys again. The gesture handle and buttons are light over the keyboard and go back to the app's choice on dismissal.
+The drawn keyboard spans the display. Its keys stop above the navigation bar, with a dark background under it
+(`buildKeyboard`, `keyboardHit`, issue 1269). A change of the bar's height lays out the keys again. The gesture
+handle and buttons are light over the keyboard and go back to the app's choice on dismissal. Clicks reach the
+navigation buttons. A click on the handle stays with the keyboard so it cannot reach the app behind it.
 
 Launch options:
 `--no-activity` (`AppInfo.noActivity`: no start activity, and none asked for; `Host.run` starts none and does not end

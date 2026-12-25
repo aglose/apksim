@@ -2138,7 +2138,7 @@ static void buildKeyboard(void) {
 // From mouseDown: true if the click was on the keyboard (a key typed, or the gap between keys).
 static BOOL keyboardHit(NSPoint p) {
   if (!keyboardLayer || p.y < CGRectGetMinY(keyboardLayer.frame)
-      || (barsLayer && p.y >= CGRectGetMaxY(keyboardLayer.frame) - barsNav)) return NO;
+      || (barsLayer && barsButtons && p.y >= CGRectGetMaxY(keyboardLayer.frame) - barsNav)) return NO;
   for (int i = 0; i < keyCount; i++) {
     if (!CGRectContainsPoint(keys[i].r, p)) continue;
     switch (keys[i].code) {

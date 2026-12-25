@@ -95,13 +95,19 @@ for show, hide in (("Show input", "Hide input"), ("Show input", "Hide insets"),
     until(b, "keyboard", "hidden")
 a("tap-text Show input")
 until(b, "nodes", "Activity bottom 1140")
+win = a("window")
+if win.startswith("visible"):
+    # A tap on the handle over the keyboard must not reach the app underneath.
+    scale = float(re.search(r"([\d.]+) px/pt", win)[1])
+    down = re.search(r"lastDown=\S+", b("stats"))[0]
+    assert a(f"window click {411 / scale:.2f} {1758 / scale:.2f}") == "ok"
+    assert a("settle 10000 300").startswith("settled")
+    assert re.search(r"lastDown=\S+", b("stats"))[0] == down
 a("bars nav buttons")
 assert a("settle 10000 300").startswith("settled")
 assert "Activity bottom 1140" in b("nodes")
-win = a("window")
 if win.startswith("visible"):
     # Click Back in the window. A keyboard that covers the bar would eat this click.
-    scale = float(re.search(r"([\d.]+) px/pt", win)[1])
     assert a(f"window click {246 / scale:.2f} {1734 / scale:.2f}") == "ok"
 else:
     a("keyboard hide")
@@ -136,6 +142,14 @@ assert a("settle 10000 300").startswith("settled")
 assert "Dialog bottom 1140" in b("nodes")
 a("back")
 until(b, "nodes", "Dialog bottom 1734")
+a("back")
+until(b, "nodes", "Activity bottom 1734")
+# A new activity without an editor must not inherit the previous one's request.
+a("tap-text Show insets")
+until(b, "nodes", "Activity bottom 1140")
+a("open apksim://dialogs")
+until(b, "nodes", "Behind the dialogs")
+until(b, "keyboard", "hidden")
 a("back")
 until(b, "nodes", "Activity bottom 1734")
 a("keyboard soft off")
