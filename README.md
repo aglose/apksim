@@ -102,6 +102,7 @@ Save the moments before a bug in an <code>.apkrec</code> file. Inspect taps, log
 
 ### More workflows
 
+- Render [real Android WebViews](https://apksim.dev/latest/limitations/#webview-pages) on Apple Silicon Macs (WKWebView) and in the Linux Docker image (WebKitGTK) — with JavaScript, `@JavascriptInterface`, cookies, history, touches, typing, `shouldInterceptRequest`, and accessibility tree support.
 - Run [several apps in one window](https://apksim.dev/latest/multi-app/) with `apksim os`. Test activities, services, broadcasts and content providers across processes.
 - [Record HTTP traffic](https://apksim.dev/latest/network/) to HAR, replay it offline or simulate latency and packet loss.
 - [Crawl an APK](https://apksim.dev/latest/crawl/) to map screens, compare builds and find regressions.

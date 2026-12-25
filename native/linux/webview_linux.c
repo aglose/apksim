@@ -3936,11 +3936,13 @@ typedef struct EvalArg {
   int64_t ident;
   char *script;
   int64_t callback;
+  gboolean watch;
 } EvalArg;
 
 typedef struct EvalDoneCtx {
   int64_t ident;
   int64_t callback;
+  gboolean watch;
   char *fallback_script;
 } EvalDoneCtx;
 
@@ -3950,7 +3952,7 @@ static void on_eval_fallback_done(GObject *obj, GAsyncResult *res, gpointer data
   JSCValue *val = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(obj), res, &err);
   if (err) g_error_free(err);
   SimView *v = view_find(ctx->ident);
-  if (v && !v->destroyed) view_changed(v);
+  if (v && !v->destroyed && !ctx->watch) view_changed(v);
   if (ctx->callback) {
     char *json = NULL;
     if (val && !jsc_value_is_undefined(val)) json = jsc_value_to_json(val, 0);
@@ -3970,7 +3972,8 @@ static void on_eval_msg_done(GObject *obj, GAsyncResult *res, gpointer data) {
   if (err || !reply) {
     if (err) g_error_free(err);
     if (v && !v->destroyed && ctx->fallback_script) {
-      webkit_web_view_evaluate_javascript(v->web, ctx->fallback_script, -1, NULL, NULL, NULL, on_eval_fallback_done, ctx);
+      webkit_web_view_evaluate_javascript(v->web, ctx->fallback_script, -1,
+                                          ctx->watch ? WATCH_WORLD : NULL, NULL, NULL, on_eval_fallback_done, ctx);
       return;
     }
     if (ctx->callback) emit1(EV_EVAL, ctx->ident, ctx->callback, 0, 0, "null");
@@ -3978,7 +3981,7 @@ static void on_eval_msg_done(GObject *obj, GAsyncResult *res, gpointer data) {
     free(ctx);
     return;
   }
-  if (v && !v->destroyed) view_changed(v);
+  if (v && !v->destroyed && !ctx->watch) view_changed(v);
   if (ctx->callback) {
     const char *json = "null";
     GVariant *params = webkit_user_message_get_parameters(reply);
@@ -3993,12 +3996,14 @@ static void on_eval_msg_done(GObject *obj, GAsyncResult *res, gpointer data) {
 static void do_eval_ready(void *arg) {
   EvalArg *a = (EvalArg *)arg;
   SimView *v = view_find(a->ident);
-  if (v && !v->destroyed && v->java_script) {
+  if (v && !v->destroyed && (a->watch || v->java_script)) {
     EvalDoneCtx *ctx = calloc(1, sizeof(EvalDoneCtx));
     ctx->ident = a->ident;
     ctx->callback = a->callback;
+    ctx->watch = a->watch;
     ctx->fallback_script = strdup(a->script);
-    WebKitUserMessage *msg = webkit_user_message_new("eval", g_variant_new("(ssb)", "", a->script, TRUE));
+    WebKitUserMessage *msg = webkit_user_message_new(
+        "eval", g_variant_new("(ssb)", a->watch ? WATCH_WORLD : "", a->script, TRUE));
     webkit_web_view_send_message_to_page(v->web, msg, NULL, on_eval_msg_done, ctx);
   } else if (a->callback) {
     emit1(EV_EVAL, a->ident, a->callback, 0, 0, "null");
@@ -4010,12 +4015,13 @@ static void do_eval_ready(void *arg) {
 static void do_eval(void *arg) { when_ready(do_eval_ready, arg); }
 
 JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeEvaluate(
-    JNIEnv *env, jclass c, jlong ident, jstring jscript, jlong callback) {
+    JNIEnv *env, jclass c, jlong ident, jstring jscript, jlong callback, jboolean watch) {
   (void)c;
   EvalArg *a = calloc(1, sizeof(EvalArg));
   a->ident = (int64_t)ident;
   a->script = jstr_dup(env, jscript);
   a->callback = (int64_t)callback;
+  a->watch = watch ? TRUE : FALSE;
   on_gtk(do_eval, a);
 }
 
@@ -4143,7 +4149,7 @@ static void run_call_input(SimView *v, InputItem *item) {
   CallDoneCtx *ctx = malloc(sizeof(CallDoneCtx));
   ctx->view_id = v->ident;
   ctx->item = item;
-  if (d->touch && page_key) {
+  if (d->touch && !d->watch && page_key) {
     char *ask = g_strdup_printf("window.%s?String(%s.own()):''", page_key, page_key);
     WebKitUserMessage *msg = webkit_user_message_new("eval", g_variant_new("(ssb)", "", ask, FALSE));
     webkit_web_view_send_message_to_page(v->web, msg, NULL, on_call_own_done, ctx);
