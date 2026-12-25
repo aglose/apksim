@@ -1,16 +1,23 @@
 package dev.apksim.composeapp
 
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.services.storage.TestStorage
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.BeforeClass
 import org.junit.ClassRule
+import org.junit.FixMethodOrder
+import org.junit.Ignore
 import org.junit.Test
 import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
+import org.junit.runners.MethodSorters
 
 /**
  * The suite's runner prepares the run as on a device: the listener its onCreate adds (HarnessRunner, RecordingListener)
@@ -75,10 +82,31 @@ class RunnerListenersTest {
 
 /**
  * A class's own fixtures get the arguments its tests do, the ones HarnessRunner.onCreate passed on, in the first class
- * of a run too (issue 1311). CI runs it by itself, as in a whole suite an earlier class has set them up.
+ * of a run too (issue 1311). CI runs it by itself, as in a whole suite an earlier class has set them up, and with
+ * -e runnerState given: what HarnessRunner.onCreate then sets up for the app reaches the fixtures and the first test.
  */
 @RunWith(AndroidJUnit4::class)
+@FixMethodOrder(MethodSorters.NAME_ASCENDING)
 class ClassFixtureArgumentsTest {
+  /** The first test is the first that runs. */
+  @Ignore("on purpose")
+  @Test
+  fun a_ignored() = Unit
+
+  @Test
+  fun b_theRunnersStateReachesTheFirstTest() {
+    assumeTrue(InstrumentationRegistry.getArguments().getString("runnerState") != null)
+    assertEquals("in @BeforeClass", "in onCreate, in onCreate", stateBefore)
+    val app = ApplicationProvider.getApplicationContext<Context>()
+    assertEquals("in the test", "in onCreate, in onCreate", state(app))
+    assertSame("the application the runner kept", app, onCreateApplication)
+    assertEquals("Application.onCreate", 1, HarnessTestApplication.perApplication.size)
+    assertEquals("the runner's onCreate", 1, onCreateRuns)
+    val me = "b_theRunnersStateReachesTheFirstTest(${ClassFixtureArgumentsTest::class.java.name})"
+    assertEquals("the listener's starts", listOf(me), RecordingListener.started.toList())
+    assertEquals(System.identityHashCode(app), RecordingListener.applicationAtStart[me])
+  }
+
   @Test
   fun theClassesFixturesHadTheTestsArguments() {
     val listeners = listener()
@@ -90,6 +118,14 @@ class ClassFixtureArgumentsTest {
   companion object {
     private var ruled: String? = null
     private var before: String? = null
+    private var stateBefore: String? = null
+
+    /** The preference and the file HarnessRunner.onCreate writes. */
+    private fun state(c: Context): String {
+      val file = c.getFileStreamPath("harness_runner.txt")
+      return "${c.getSharedPreferences("harness_runner", Context.MODE_PRIVATE).getString("set", null)}, " +
+        if (file.exists()) file.readText() else "no file"
+    }
 
     private fun listener() = InstrumentationRegistry.getArguments().getString("listener")
 
@@ -107,6 +143,10 @@ class ClassFixtureArgumentsTest {
     @BeforeClass
     fun beforeClass() {
       before = listener()
+      check(InstrumentationRegistry.getArguments().getString("failFixtures") == null) { "on purpose" }  // exit-check.py
+      if (InstrumentationRegistry.getArguments().getString("runnerState") != null) {
+        stateBefore = state(InstrumentationRegistry.getInstrumentation().targetContext)
+      }
     }
 
     @JvmStatic

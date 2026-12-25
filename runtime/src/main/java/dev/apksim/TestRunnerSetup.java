@@ -15,21 +15,18 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
-import org.junit.Test;
 import org.junit.runner.Description;
-import org.junit.runner.JUnitCore;
 import org.junit.runner.Result;
 import org.junit.runner.notification.Failure;
 import org.junit.runner.notification.RunListener;
-import org.junit.runners.model.InitializationError;
 import org.robolectric.RuntimeEnvironment;
 
 /**
  * What a suite's instrumentation runner sets up before its tests, in a test run. apksim does not run the runner (the
  * test body runs under SimRunner), but a runner's onCreate often prepares the run: allure-kotlin's sets the Allure
  * lifecycle and adds its JUnit listener to the "listener" argument, then calls AndroidJUnitRunner.onCreate, which
- * starts the tests on a thread of its own. So, once per process at the first test's setup (or ahead of the first
- * class, when it has fixtures of its own: {@link #beforeClass}), the runner is created and its onCreate runs with the
+ * starts the tests on a thread of its own. So, once per process at the first test's setup (which comes ahead of its
+ * class's fixtures, if it has any: {@link #wantedByFixtures}), the runner is created and its onCreate runs with the
  * run's arguments up to that super call (MethodTranslator sends it to {@link #superOnCreate}, which keeps the
  * arguments it was given instead). The listeners those arguments name, and any `-e listener`, then hear the run
  * through {@link #LISTENERS}, as AndroidJUnitRunner registers them, and the arguments the runner passed on are the
@@ -98,24 +95,17 @@ public final class TestRunnerSetup {
   }
 
   /**
-   * Before a class runs. A class's @ClassRule and @BeforeClass run ahead of its first test's setup, so in the first
-   * class of a process they would get the arguments without what the runner's onCreate does to them. When there are both,
-   * an environment made for it runs the onCreate first (beforeFirstTest), with the Application a test gets.
+   * Whether a class's @ClassRule and @BeforeClass need the runner's onCreate to have run, for the arguments it passes on:
+   * they run ahead of the first test's setup, so in the first class of a process it has not. SimRunner then sets that
+   * test up ahead of them (its setUpAhead).
    */
-  static void beforeClass(Class<?> c) {
-    if (done || !TestActivities.testRun() || RunnerApplication.probing || !SimRunnerBuilder.hasClassFixtures(c)) return;
+  static boolean wantedByFixtures(Class<?> c) {
+    if (done || !TestActivities.testRun() || RunnerApplication.probing || !SimRunnerBuilder.hasClassFixtures(c)) return false;
     try {
-      if (runnerWithOnCreate() == null) return;
-      new JUnitCore().run(new SimRunner(Ahead.class));  // if its setup fails, so does the first test's, which reports it
-    } catch (ReflectiveOperationException | LinkageError | InitializationError e) {
-      // beforeFirstTest reports it
+      return runnerWithOnCreate() != null;
+    } catch (ReflectiveOperationException | LinkageError e) {
+      return true;  // beforeFirstTest reports it
     }
-  }
-
-  /** The test of beforeClass's environment. Public, as JUnit asks of a test class. */
-  public static final class Ahead {
-    @Test
-    public void setUp() {}
   }
 
   /** The suite's runner if it has an onCreate of its own, else null: AndroidJUnitRunner's would start a run of its own. */
