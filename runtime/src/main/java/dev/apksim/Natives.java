@@ -53,7 +53,7 @@ public final class Natives {
       throw new UnsatisfiedLinkError("dlopen failed: library \"" + path + "\" not found");
     }
     if (!AppLoader.inLibraryDir(file) && ElfLoader.loadable(file)) ElfLoader.loadFile(path, null);
-    else ElfLoader.load(file.getFileName().toString());
+    else ElfLoader.load(file.getFileName().toString(), ElfLoader.isSystemLibPath(file));
   }
 
   /** The class loader of the code calling System.load or loadLibrary when it is one the app made, else null. */

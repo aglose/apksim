@@ -86,6 +86,8 @@ Module *elf_load(const char *path, char *err, size_t errlen);
 // For a class loader of the app's own making (space, not 0): its libraries are told apart by file, not by name alone.
 Module *elf_load_for(uint64_t space, const char *path, char *err, size_t errlen);
 void elf_set_search_dir(const char *dir);
+void elf_set_syslib_dir(const char *dir);
+const char *elf_syslib_dir(void);
 #ifdef __APPLE__
 void elf_set_move_shared_data(int on);  // --move-shared-data
 #endif

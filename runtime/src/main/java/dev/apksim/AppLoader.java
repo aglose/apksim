@@ -111,6 +111,7 @@ public final class AppLoader {
   }
 
   private AppLoader(android.content.pm.ApplicationInfo app) throws IllegalAccessException {
+    ElfLoader.installSystemLibraryPath();
     String path = app.sourceDir;
     if (app.splitSourceDirs != null) path += java.io.File.pathSeparator + String.join(java.io.File.pathSeparator, app.splitSourceDirs);
     synchronized (AppLoader.class) {  // one at a time, as `making` names one thread
@@ -239,7 +240,7 @@ public final class AppLoader {
       throw new IllegalStateException(e);
     }
     String file = DexLoading.findLibrary(a.loader, name);
-    return file == null || !file.contains("!/") && inLibraryDir(Path.of(file)) ? null : file;
+    return file == null || !file.contains("!/") && (inLibraryDir(Path.of(file)) || ElfLoader.inSyslibDir(Path.of(file))) ? null : file;
   }
 
   /** Whether the file is in the folder the APK's own libraries are extracted to. */

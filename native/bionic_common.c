@@ -257,16 +257,19 @@ static void *s_dlopen(const char *name, int flags) {
   Module *m;
   // From a library of a class loader the app made (a plugin's): the file it names, or its neighbour, before the app's.
   Module *caller = elf_module_for(__builtin_return_address(0));
+  const char *sysdir = elf_syslib_dir();
+  size_t syslen = sysdir ? strlen(sysdir) : 0;
+  int in_syslib = syslen > 0 && !strncmp(name, sysdir, syslen) && name[syslen] == '/' && !strchr(name + syslen + 1, '/');
   if (caller && caller->space && elf_system_lib(base) != ELF_SYSTEM) {
     if (base == name) {
       if ((m = elf_loaded_in(caller->space, base))) return m;
-    } else if ((m = elf_loaded_file(caller->space, name))) {
+    } else if (!in_syslib && (m = elf_loaded_file(caller->space, name))) {
       return m;
     }
     char own[1200], why[400] = "";
     if (base != name) strlcpy(own, name, sizeof own);
     else snprintf(own, sizeof own, "%s/%s", caller->dir, base);
-    if (!access(own, F_OK)) {
+    if (!in_syslib && !access(own, F_OK)) {
       if (flags & A_RTLD_NOLOAD) return DL_FAIL("dlopen failed: library \"%s\" wasn't loaded and RTLD_NOLOAD prevented it", name);
       if ((m = elf_load_for(caller->space, own, why, sizeof why))) return m;
       return DL_FAIL("dlopen failed: %s", why);
@@ -274,7 +277,7 @@ static void *s_dlopen(const char *name, int flags) {
   }
   if (base == name) {
     if ((m = elf_loaded(base))) return m;
-  } else {
+  } else if (!in_syslib) {
     if ((m = elf_loaded_file(0, name))) return m;
     if (access(name, F_OK) == 0) {
       if (flags & A_RTLD_NOLOAD) return DL_FAIL("dlopen failed: library \"%s\" wasn't loaded and RTLD_NOLOAD prevented it", name);
@@ -290,9 +293,9 @@ static void *s_dlopen(const char *name, int flags) {
   char path[1200], err[2000] = "";
   snprintf(path, sizeof path, "%s/%s", elf_search_dir(), base);
   int packaged = !access(path, F_OK);  // in the APK, whose own copy goes ahead of a system library, as on a device
-  if (base != name && packaged && (m = elf_loaded_file(0, path))) return m;
-  if (system && !packaged && (base == name || !strncmp(name, "/system/", 8) || !strncmp(name, "/apex/", 6))) {
-    if (system == ELF_SYSTEM) return &system_library;
+  if (base != name && !in_syslib && packaged && (m = elf_loaded_file(0, path))) return m;
+  if (system && !packaged && (base == name || in_syslib || !strncmp(name, "/system/", 8) || !strncmp(name, "/apex/", 6))) {
+    if (system == ELF_SYSTEM || in_syslib) return &system_library;
     static _Atomic int said;
     if (atomic_fetch_add(&said, 1) < 20) dprintf(bionic_log_fd(), "[apksim] dlopen(\"%s\") fails: apksim has no implementation of it\n", name);
     return DL_FAIL("dlopen failed: library \"%s\" not found", name);

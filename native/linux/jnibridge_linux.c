@@ -211,6 +211,13 @@ JNIEXPORT void JNICALL Java_dev_apksim_ElfLoader_nativeSetFallthrough(JNIEnv *en
   native_fallthrough = on;
 }
 
+JNIEXPORT void JNICALL Java_dev_apksim_ElfLoader_nativeSetSyslibDir(JNIEnv *env, jclass c, jstring jdir) {
+  (void)c;
+  const char *dir = jdir ? (*env)->GetStringUTFChars(env, jdir, NULL) : NULL;
+  elf_set_syslib_dir(dir);
+  if (dir) (*env)->ReleaseStringUTFChars(env, jdir, dir);
+}
+
 // Native code asks the app's class loader for classes by JNI name: libwebrtc for "[I" before any call to a Java
 // VideoEncoder. ART's loadClass takes slashes and array descriptors, the JDK's throws, so as on the Mac the calls of
 // ClassLoader.loadClass go through JniNames, for the app's loader and those it wrote (../jninames.h).

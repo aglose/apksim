@@ -475,6 +475,12 @@ JNIEXPORT void JNICALL Java_dev_apksim_ElfLoader_nativeSetFallthrough(JNIEnv *en
   native_fallthrough = on;
 }
 
+JNIEXPORT void JNICALL Java_dev_apksim_ElfLoader_nativeSetSyslibDir(JNIEnv *env, jclass c, jstring jdir) {
+  (void)c;
+  const char *dir = jdir ? (*env)->GetStringUTFChars(env, jdir, NULL) : NULL;
+  elf_set_syslib_dir(dir);
+  if (dir) (*env)->ReleaseStringUTFChars(env, jdir, dir);
+}
 JNIEXPORT jlong JNICALL Java_dev_apksim_ElfLoader_nativeLoad(JNIEnv *env, jclass c, jstring jpath, jstring jdir, jlong space) {
   if (!jt_alt_ready) jt_alt_install();  // initializers and JNI_OnLoad run ELF code on this thread
   install_table(env, c);

@@ -38,6 +38,10 @@ import org.robolectric.annotation.RealObject;
  * checksum; a file opened for a loader is freed with the loader, whatever is closed before.
  */
 final class DexLoading {
+  static {
+    ElfLoader.installSystemLibraryPath();
+  }
+
   private DexLoading() {}
 
   private static final ClassLoader SYSTEM = ClassLoader.getSystemClassLoader();

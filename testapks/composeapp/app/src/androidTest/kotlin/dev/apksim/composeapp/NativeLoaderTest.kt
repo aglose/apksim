@@ -1146,7 +1146,6 @@ class NativeLoaderTest {
     val seen = UnwindFixture.nested()
     assertTrue(seen, seen == "arm64" || seen == "1000 7 0")
   }
-
   // The rest of it, for a library that throws or walks the stack with it. Not on arm64 yet.
   @Test fun theUnwinderOfAndroidsLibcWalksAndCleansUp() {
     val seen = UnwindFixture.unwinder()
@@ -1154,5 +1153,32 @@ class NativeLoaderTest {
     // And leaves those that are not its own alone: a thread that ends in C++ code, and a C++ exception through a C function.
     val others = UnwindFixture.others()
     assertTrue(others, others == "arm64" || others == "left 0, caught 42")
+  }
+
+  // Loaders walking BaseDexClassLoader's systemNativeLibraryDirectories / java.library.path find valid 64-bit ELF
+  // placeholders for Android's NDK system libraries, and loading them resolves through the bionic shim.
+  @Test fun systemLibrariesAreFoundOnClassLoaderPathAndLoadAsSystem() {
+    val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+    val loader = ctx.classLoader as dalvik.system.BaseDexClassLoader
+    val zPath = loader.findLibrary("z")
+    assertTrue("findLibrary(\"z\") was null", zPath != null)
+    assertTrue("findLibrary(\"c\") was null", loader.findLibrary("c") != null)
+    assertTrue("findLibrary(\"log\") was null", loader.findLibrary("log") != null)
+    assertEquals(null, loader.findLibrary("nosuchlibrary"))
+    val libPath = System.getProperty("java.library.path").orEmpty().split(File.pathSeparator)
+    assertFalse("java.library.path should not include '.'", libPath.contains("."))
+    assertTrue("placeholder dir should precede host library paths", zPath!!.startsWith(libPath.first() + File.separator))
+    System.loadLibrary("z")
+    System.load(zPath)
+    val missing = File(ctx.filesDir, "missing-syslib-check/libz.so")
+    assertThrows(UnsatisfiedLinkError::class.java) { System.load(missing.path) }
+    val truncated = File(ctx.filesDir, "libz.so")
+    try {
+      truncated.writeText("not-an-elf")
+      assertThrows(UnsatisfiedLinkError::class.java) { System.load(truncated.path) }
+    } finally {
+      truncated.delete()
+    }
+    assertEquals("ok", LoaderFixture.checkLibc("systemLibPath", zPath))
   }
 }

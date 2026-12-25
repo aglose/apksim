@@ -86,6 +86,16 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   JNI functions. `NativeLoaderTest.javaSymbolsInDtNeededDependenciesAreBound` and `rebindingDependencyDoesNotOverwriteRegisterNatives`
   check the Android .so name and repeat loads by name and extracted path, including tail calls from both exported `Java_*`
   natives and a fresh class registered in `JNI_OnLoad`.
+- Android system library path (`ElfLoader.installSystemLibraryPath`): before `DexPathList` initializes, apksim prepends
+  `$cacheRoot/syslib-<abi>` (560-byte 64-bit `ET_DYN` ELF placeholders with zero `DT_NEEDED` entries for the NDK's
+  `is_system_lib` libraries) ahead of host entries on `java.library.path` (so Linux hosts' own `libz.so`/`libc.so` are
+  not found first) and strips HotSpot's trailing `.` so loaders walking `systemNativeLibraryDirectories` do not mistake
+  the working directory (`work/cache/<apk>/lib/`) for a system library folder. Both `ElfLoader` and `s_dlopen` resolve
+  paths inside that folder directly to `&system_library` without mapping stub code pages; `System.load` only uses the
+  system-library fallback for paths inside the placeholder or Android system library folders (missing or unusable files
+  in app directories still throw `UnsatisfiedLinkError`). Bare `dlopen` and `System.loadLibrary` probes for
+  unimplemented NDK libraries (`libvulkan.so`, `libaaudio.so`, etc.) still fail, though loading those libraries by their
+  placeholder path returns a handle with no functions (`NativeLoaderTest.systemLibrariesAreFoundOnClassLoaderPathAndLoadAsSystem`).
 - `JNI_OnLoad` runs at a library's first `System.load`/`loadLibrary`, even when it is already in the process as another
   library's DT_NEEDED (`Module.jni_onload_done`), as ART keeps its own list of libraries loaded from Java. Before it
   ran only for a library not loaded yet: libfbjni, which React Native's libreactnative needs and `HybridData` then loads,

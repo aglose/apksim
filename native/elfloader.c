@@ -1201,6 +1201,7 @@ int elf_system_lib(const char *n) {
 }
 
 static char search_dir[1024];
+static char syslib_dir[1024];
 
 #ifdef __APPLE__
 // --move-shared-data (ElfLoader sets it before each load): move writable data off pages it shares with code
@@ -1210,6 +1211,8 @@ void elf_set_move_shared_data(int on) { move_shared_data = on; }
 #endif
 
 void elf_set_search_dir(const char *dir) { strlcpy(search_dir, dir, sizeof search_dir); }
+void elf_set_syslib_dir(const char *dir) { strlcpy(syslib_dir, dir ? dir : "", sizeof syslib_dir); }
+const char *elf_syslib_dir(void) { return syslib_dir; }
 
 Module *elf_loaded_in(uint64_t space, const char *name) {
   pthread_mutex_lock(&load_lock);

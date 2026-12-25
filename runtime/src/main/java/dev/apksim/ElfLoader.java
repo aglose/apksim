@@ -63,7 +63,160 @@ final class ElfLoader {
   }
 
   private static final String EXTRACTED = ".extracted";
+  private static final String SYSLIB_READY = ".ready.v2";
+  private static final java.util.Set<String> IMPLEMENTED_SYSTEM_LIBS = java.util.Set.of(
+      "libc.so", "libm.so", "libdl.so", "liblog.so", "libandroid.so",
+      "libEGL.so", "libGLESv1_CM.so", "libGLESv2.so", "libGLESv3.so",
+      "libjnigraphics.so", "libz.so", "libstdc++.so", "libnativewindow.so", "libnativehelper.so");
+  private static final java.util.List<String> SYSTEM_LIBS = java.util.List.of(
+      "libc.so", "libm.so", "libdl.so", "liblog.so", "libandroid.so",
+      "libEGL.so", "libGLESv1_CM.so", "libGLESv2.so", "libGLESv3.so",
+      "libOpenSLES.so", "libjnigraphics.so", "libz.so", "libstdc++.so",
+      "libmediandk.so", "libaaudio.so", "libnativewindow.so", "libnativehelper.so",
+      "libvulkan.so", "libOpenMAXAL.so", "libamidi.so", "libbinder_ndk.so",
+      "libcamera2ndk.so", "libicu.so", "libneuralnetworks.so", "libsync.so");
+  private static Path syslib;
   private static boolean reextracted;
+
+  /**
+   * Minimal 64-bit ET_DYN ELF placeholders for implemented NDK system libraries, appended to {@code java.library.path}
+   * so loaders walking {@code DexPathList.systemNativeLibraryDirectories} find regular ELF files with zero DT_NEEDED
+   * entries, while {@code dlopen}, {@code System.load} and {@code System.loadLibrary} resolve them to the bionic shim.
+   */
+  static synchronized Path syslibDir() {
+    if (syslib != null) return syslib;
+    String abi = HostOs.apkAbi();
+    String cacheRoot = BeamSandbox.ON ? null : System.getProperty("apksim.cacheRoot");
+    if (cacheRoot != null) {
+      try {
+        syslib = ensureSyslib(Path.of(cacheRoot, "syslib-" + abi), abi);
+        return syslib;
+      } catch (IOException ignored) {
+        // Read-only cache folder: fall back to this process's scratch directory.
+      }
+    }
+    try {
+      syslib = ensureSyslib(Storage.scratch().resolve("syslib-" + abi), abi);
+      return syslib;
+    } catch (IOException e) {
+      return null;
+    }
+  }
+
+  static void installSystemLibraryPath() {
+    Path dir = syslibDir();
+    if (dir == null) return;
+    String target = dir.toString();
+    String cur = System.getProperty("java.library.path", "");
+    java.util.List<String> kept = new java.util.ArrayList<>();
+    // Place placeholders ahead of host directories so Linux's own libz.so/libc.so are not found first.
+    kept.add(target);
+    for (String entry : cur.split(java.util.regex.Pattern.quote(java.io.File.pathSeparator))) {
+      // HotSpot's default java.library.path ends with ".", which resolves to the checkout root and makes loaders
+      // checking startsWith(systemDir) treat work/cache/<apk>/lib/* as system libraries.
+      if (entry.isEmpty() || ".".equals(entry) || target.equals(entry)) continue;
+      kept.add(entry);
+    }
+    String joined = String.join(java.io.File.pathSeparator, kept);
+    if (!joined.equals(cur)) System.setProperty("java.library.path", joined);
+  }
+
+  static boolean inSyslibDir(Path file) {
+    Path dir = syslibDir();
+    Path parent = file == null ? null : file.getParent();
+    if (dir == null || parent == null) return false;
+    if (parent.equals(dir)) return true;
+    try {
+      return Files.isDirectory(parent) && Files.isSameFile(parent, dir);
+    } catch (IOException e) {
+      return false;
+    }
+  }
+
+  /** Whether {@code file} lies in apksim's placeholder directory or an Android system library folder. */
+  static boolean isSystemLibPath(Path file) {
+    if (file == null) return false;
+    if (inSyslibDir(file)) return true;
+    String s = file.toString();
+    return s.startsWith("/system/lib/") || s.startsWith("/system/lib64/")
+        || s.startsWith("/vendor/lib/") || s.startsWith("/vendor/lib64/")
+        || s.startsWith("/apex/");
+  }
+
+  private static Path ensureSyslib(Path dir, String abi) throws IOException {
+    if (Files.exists(dir.resolve(SYSLIB_READY))) return dir;
+    Files.createDirectories(dir);
+    short machine = (short) ("x86_64".equals(abi) ? 62 : 183);
+    String tag = Storage.tmpTag();
+    for (String name : SYSTEM_LIBS) {
+      Path out = dir.resolve(name);
+      if (Files.isRegularFile(out)) continue;
+      Path tmp = dir.resolve(name + tag);
+      Files.write(tmp, systemStubElf(name, machine));
+      Files.move(tmp, out, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+    }
+    Path readyTmp = dir.resolve(SYSLIB_READY + tag);
+    Files.writeString(readyTmp, "");
+    Files.move(readyTmp, dir.resolve(SYSLIB_READY), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+    return dir;
+  }
+
+  private static byte[] systemStubElf(String soName, short machine) {
+    byte[] soname = soName.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    byte[] shstr = "\0.dynamic\0.dynstr\0.shstrtab\0".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    int dynstrSize = 1 + soname.length + 1;
+    byte[] b = new byte[560];
+    java.nio.ByteBuffer buf = java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+    // Elf64_Ehdr (0x00..0x40)
+    b[0] = 0x7f; b[1] = 'E'; b[2] = 'L'; b[3] = 'F';
+    b[4] = 2; b[5] = 1; b[6] = 1;
+    buf.putShort(0x10, (short) 3);        // ET_DYN
+    buf.putShort(0x12, machine);
+    buf.putInt(0x14, 1);                  // EV_CURRENT
+    buf.putLong(0x20, 0x40L);             // e_phoff
+    buf.putLong(0x28, 0x130L);            // e_shoff
+    buf.putShort(0x34, (short) 64);       // e_ehsize
+    buf.putShort(0x36, (short) 56);       // e_phentsize
+    buf.putShort(0x38, (short) 2);        // e_phnum
+    buf.putShort(0x3a, (short) 64);       // e_shentsize
+    buf.putShort(0x3c, (short) 4);        // e_shnum
+    buf.putShort(0x3e, (short) 3);        // e_shstrndx
+    // Phdr[0]: PT_LOAD covering the stub file (0x40..0x78)
+    buf.putInt(0x40, 1);                  // PT_LOAD
+    buf.putInt(0x44, 4);                  // PF_R
+    buf.putLong(0x60, b.length);          // p_filesz
+    buf.putLong(0x68, b.length);          // p_memsz
+    buf.putLong(0x70, 0x1000L);           // p_align
+    // Phdr[1]: PT_DYNAMIC (0x78..0xb0)
+    buf.putInt(0x78, 2);                  // PT_DYNAMIC
+    buf.putInt(0x7c, 6);                  // PF_R | PF_W
+    buf.putLong(0x80, 0xb0L);             // p_offset
+    buf.putLong(0x88, 0xb0L);             // p_vaddr
+    buf.putLong(0x90, 0xb0L);             // p_paddr
+    buf.putLong(0x98, 64L);               // p_filesz
+    buf.putLong(0xa0, 64L);               // p_memsz
+    buf.putLong(0xa8, 8L);                // p_align
+    // .dynamic (0xb0..0xf0): DT_STRTAB, DT_STRSZ, DT_SONAME, DT_NULL (no DT_NEEDED)
+    buf.putLong(0xb0, 5L);  buf.putLong(0xb8, 0xf0L);
+    buf.putLong(0xc0, 10L); buf.putLong(0xc8, dynstrSize);
+    buf.putLong(0xd0, 14L); buf.putLong(0xd8, 1L);
+    // .dynstr (0xf0..0x110) and .shstrtab (0x110..0x130)
+    System.arraycopy(soname, 0, b, 0xf1, soname.length);
+    System.arraycopy(shstr, 0, b, 0x110, shstr.length);
+    // Shdr[1]: .dynamic (0x170..0x1b0)
+    buf.putInt(0x170, 1); buf.putInt(0x174, 6); buf.putLong(0x178, 3L);
+    buf.putLong(0x180, 0xb0L); buf.putLong(0x188, 0xb0L); buf.putLong(0x190, 64L);
+    buf.putInt(0x198, 2); buf.putLong(0x1a0, 8L); buf.putLong(0x1a8, 16L);
+    // Shdr[2]: .dynstr (0x1b0..0x1f0)
+    buf.putInt(0x1b0, 10); buf.putInt(0x1b4, 3); buf.putLong(0x1b8, 2L);
+    buf.putLong(0x1c0, 0xf0L); buf.putLong(0x1c8, 0xf0L); buf.putLong(0x1d0, dynstrSize);
+    buf.putLong(0x1e0, 1L);
+    // Shdr[3]: .shstrtab (0x1f0..0x230)
+    buf.putInt(0x1f0, 18); buf.putInt(0x1f4, 3);
+    buf.putLong(0x208, 0x110L); buf.putLong(0x210, shstr.length);
+    buf.putLong(0x220, 1L);
+    return b;
+  }
 
   private static void extractAll(Path dir) throws IOException {
     Files.createDirectories(dir);
@@ -82,6 +235,8 @@ final class ElfLoader {
     Path dir = libraryDir();
     System.load(HostOs.runtimeLib("libelfloader").toString());
     nativeSetScratch(Storage.scratch().toString());
+    Path sys = syslibDir();
+    if (sys != null) nativeSetSyslibDir(sys.toString());
     if (HostOs.MAC) {
       // Natives follow `network offline` too (native/bionic_net.c). Linux's shim has no network layer of its own.
       nativeSetOffline(dev.apksim.net.Net.offline());
@@ -122,6 +277,10 @@ final class ElfLoader {
 
   /** Loads an APK library of the app's own and returns the native loader's module handle. */
   static synchronized long load(String soName) {
+    return load(soName, true);
+  }
+
+  static synchronized long load(String soName, boolean allowSystemFallback) {
     // --skip-library NAME: the app's System.loadLibrary throws as for a library the APK lacks, which an SDK that
     // treats its native part as optional catches (a debug-only one that cannot load here, say). Only the app's own
     // loads: a library another one needs, or dlopens, still loads.
@@ -135,7 +294,13 @@ final class ElfLoader {
         reextracted = true;
         extractAll(dir);
       }
-      if (!Files.exists(so)) throw new UnsatisfiedLinkError(ABI_DIR + soName + " is not in the APK");
+      if (!Files.exists(so)) {
+        if (allowSystemFallback) {
+          Path sys = syslibDir();
+          if (sys != null && IMPLEMENTED_SYSTEM_LIBS.contains(soName) && Files.isRegularFile(sys.resolve(soName))) return 0;
+        }
+        throw new UnsatisfiedLinkError(ABI_DIR + soName + " is not in the APK");
+      }
       return open(so.toString(), so, dir, null);
     } catch (IOException e) {
       throw new UnsatisfiedLinkError(e.toString());
@@ -168,6 +333,7 @@ final class ElfLoader {
     try {
       Path dir = extracted();
       int zip = file.indexOf("!/");
+      if (zip < 0 && inSyslibDir(at)) return 0;
       return open(file, zip < 0 ? at : fromZip(file.substring(0, zip), file.substring(zip + 2)), dir, loader);
     } catch (IOException e) {
       throw new UnsatisfiedLinkError("dlopen failed: " + e);
@@ -468,6 +634,7 @@ final class ElfLoader {
 
   private static native void nativeSetFallthrough(boolean on);
 
+  private static native void nativeSetSyslibDir(String folder);
   private static native String nativeJavaSymbols(long handle);
 
   private static native void nativeBind(long handle, Class<?> target, String name, String signature, String symbol);

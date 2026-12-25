@@ -6,6 +6,7 @@
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <dlfcn.h>
+#include <elf.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <jni.h>
@@ -848,6 +849,24 @@ static const char *check_futex(void) {
   return "ok";
 }
 
+static const char *check_system_lib_path(const char *zpath) {
+  if (!zpath || !*zpath) return "empty libz path";
+  int fd = open(zpath, O_RDONLY);
+  if (fd < 0) FAIL("open(%s): errno %d", zpath, errno);
+  Elf64_Ehdr eh;
+  ssize_t n = read(fd, &eh, sizeof eh);
+  close(fd);
+  if (n != (ssize_t)sizeof eh) FAIL("short ELF header (%zd)", n);
+  if (memcmp(eh.e_ident, ELFMAG, SELFMAG) || eh.e_ident[EI_CLASS] != ELFCLASS64 || eh.e_type != ET_DYN || eh.e_phnum < 2) {
+    FAIL("unexpected ELF header for %s: type=%u phnum=%u", zpath, (unsigned)eh.e_type, (unsigned)eh.e_phnum);
+  }
+  void *h = dlopen(zpath, RTLD_NOW);
+  if (!h) FAIL("dlopen(%s): %s", zpath, dlerror());
+  const char *(*zv)(void) = (const char *(*)(void))dlsym(h, "zlibVersion");
+  if (!zv || !zv() || zv()[0] != '1') FAIL("dlsym(zlibVersion) failed on %s", zpath);
+  return "ok";
+}
+
 // hostfixture.c
 const char *check_numbers(void);
 const char *check_locale(void);
@@ -937,6 +956,7 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_checkLibc(JNI
                   : !strcmp(name, "threadNumber") ? check_thread_number()
                   : !strcmp(name, "room")         ? check_room(dir)
                   : !strcmp(name, "charDevices")  ? check_char_devices()
+                  : !strcmp(name, "systemLibPath") ? check_system_lib_path(dir)
                                                   : "no such check";
   (*env)->ReleaseStringUTFChars(env, jname, name);
   (*env)->ReleaseStringUTFChars(env, jdir, dir);
