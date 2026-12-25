@@ -1,0 +1,4 @@
+# A flow with no launchApp still finds the app: its first command starts it, as a launcher does.
+appId: dev.apksim.composeapp
+---
+- assertVisible: "Where to next?"

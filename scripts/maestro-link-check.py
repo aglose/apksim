@@ -6,6 +6,7 @@ the CLI; Home, Back and an empty screen are answered after stopApp and once the 
 crash or an exit of the app's own. `python3 scripts/maestro-link-check.py [OTHER/maestro.py]`, about a second. The
 real thing, by hand: scripts/maestro-link.yaml and scripts/maestro-launch.yaml."""
 import asyncio
+import contextlib
 import importlib.util
 import io
 import os
@@ -75,6 +76,7 @@ class Channel:
 
 class Device(maestro.Device):
     ran = ()
+    nolauncher = nohome = False  # the stand-in's start of the launcher activity, or of a home one, fails
     calls = ()  # the driver's, each with the process it reached
 
     async def instrument(self):
@@ -83,6 +85,8 @@ class Device(maestro.Device):
     async def stream(self, service):
         self.ran += (service,)
         out, status = (UNRESOLVED, 1) if "other:" in service else (b"Starting: Intent { }\n", 0)
+        if ("monkey " in service and self.nolauncher) or ("category.HOME" in service and self.nohome):
+            out, status = b"** No activities found to run, monkey aborted.\n", 1
         reader = asyncio.StreamReader()
         if "crash:" not in service:
             reader.feed_data(struct.pack("<BI", 1, len(out)) + out + struct.pack("<BIB", 3, 1, status))
@@ -151,9 +155,9 @@ async def run(tmp):
     port = server.sockets[0].getsockname()[1]
     fds = len(os.listdir("/dev/fd")) + 2  # and one adb stream's two ends, which may be closing yet
     try:
-        await device.start(activity=True)
-        device.untouched = True
-        check(len(launches()) == 1 and "--no-activity" not in launches()[0], "the run's own start is at the launcher activity")
+        await device.start()
+        device.lazy = True
+        check(len(launches()) == 1 and "--no-activity" in launches()[0], "the run's own start has no activity until the flow needs one")
         await call("deviceInfo")
         first = device.proc.pid
         check(await shell(port, "am force-stop " + PKG) == ("", 0) and not device.proc, "stopApp ends the process")
@@ -221,22 +225,52 @@ async def run(tmp):
                   f"a call that finds the process ending as the app {how}: {said!r}")
         await device.stop()
         arguments = b"\n\x0f" + PKG.encode() + b"\x12\x0a\n\x03who\x12\x03you"
-        for request, before, again, how in (
-                (None, (), False, "launchApp without stopping the app, first in the flow, uses the run's own process"),
-                (arguments, ("viewHierarchy",), True, "with arguments, which that one did not get, a new one with no activity"),
-                (arguments, ("addMedia",), True, "also once the flow put a file on the device"),
-                (arguments, ("tap",), False, "but not once the flow did something in it"),
-                (arguments, ("launchApp",), False, "or launched it")):
-            await device.start(activity=True)
-            device.untouched = True
-            pid, count = device.proc.pid, len(launches())
-            for method in ("deviceInfo", *before):
+        for request, before, monkey, how in (
+                (None, (), False, "launchApp first in the flow uses the run's own process, which the driver's call gives its activity"),
+                (arguments, ("deviceInfo", "isWindowUpdating", "addMedia"), False, "with arguments too, after the calls the CLI makes before a flow"),
+                (arguments, ("viewHierarchy",), True, "but a call that needs a screen starts the launcher activity first (a flow with no launchApp)"),
+                (arguments, ("tap",), True, "and so does a tap")):
+            await device.start()
+            device.lazy = True
+            pid, count, ran = device.proc.pid, len(launches()), len(device.ran)
+            for method in before:
                 await call(method)
             said = await (call("launchApp", request) if request else call("launchApp"))
-            check(said == b"launchApp" and (device.proc.pid != pid) == again and len(launches()) == count + again
-                  and ("--no-activity" in launches()[-1]) == again, f"{how}: {said!r} {launches()[count:]}")
-            check(again or device.ran[-1:] == ("shell,v2,raw:apksim resume",), f"  and the app comes back from the home screen: {device.ran[-1:]}")
+            started = any("monkey" in r for r in device.ran[ran:])
+            check(said == b"launchApp" and device.proc.pid == pid and len(launches()) == count and started == monkey,
+                  f"{how}: {said!r} {launches()[count:]} {device.ran[ran:]}")
             await device.stop()
+        # A flow with no launchApp that begins with something other than a screen call.
+        LAUNCHER = f"shell,v2,raw:monkey -p {PKG} -c android.intent.category.LAUNCHER 1"
+        for line, starts, how in (("input swipe 10 10 20 20", True, "a gesture (Maestro sends swipe, scroll and back as `input`)"),
+                                  ("am broadcast -a x.Y", True, "a broadcast"),
+                                  ("am start -n " + PKG + "/.Main", False, "am start, the flow's own start,"),
+                                  ("monkey -p " + PKG + " 1", False, "monkey, another one,"),
+                                  ("am force-stop " + PKG, False, "stopApp")):
+            await device.start()
+            device.lazy = True
+            ran = len(device.ran)
+            await shell(port, line)
+            check(starts and device.ran[ran:ran + 1] == (LAUNCHER,) and device.ran[-1].endswith(line) or not starts and LAUNCHER not in device.ran[ran:],
+                  f"{how} first in the flow {'starts' if starts else 'does not start'} the launcher activity, before it: {device.ran[ran:]}")
+            ran = len(device.ran)
+            await call("viewHierarchy")
+            check(LAUNCHER not in device.ran[ran:] and not device.lazy, "and the next call starts nothing more")
+            await device.stop()
+        for nolauncher, nohome, how in ((True, False, "a home activity when there is no launcher one"),
+                                        (True, True, "nothing, and says so, when there is neither")):
+            device.nolauncher, device.nohome = nolauncher, nohome
+            await device.start()
+            device.lazy = True
+            ran, out = len(device.ran), io.StringIO()
+            with contextlib.redirect_stdout(out):
+                await shell(port, "input swipe 10 10 20 20")
+            ran = device.ran[ran:]
+            check(any("category.HOME" in r and f"-p {PKG}" in r for r in ran) and ran[-1].endswith("input swipe 10 10 20 20")
+                  and ("no activity to start" in out.getvalue()) == nohome,
+                  f"a first gesture starts {how}: {ran} {out.getvalue()!r}")
+            await device.stop()
+        device.nolauncher = device.nohome = False
         passed = log.getvalue()
         check(passed.count(b"a line of the app's log\n") == 20000 and b"\n[apksim] exit 0: the last activity, a.Main, finished\n" in passed,
               f"the app's own log is passed on, whole ({len(passed)} bytes)")

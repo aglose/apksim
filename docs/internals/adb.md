@@ -410,12 +410,18 @@ first, with the arguments. Such a process also stays after its last activity has
 so a `launchApp` with `stopApp: false` then makes a new activity in it, with the app's statics as they were. There
 `input keyevent` 3 (Home) is answered as done; `AdbShell.key` failed with "no activity", which 2.2.0 ignores. While the
 app is on screen, `Host.deliverToRunning` only brings its task to the front (`AppTasks.bringsToFront`, host.md), and the
-arguments are lost, as on a device. Two cases need maestro.py. The run starts one process at the launcher activity
-before the flow, for a flow with no `launchApp`; while the flow has done nothing in it (`Device.untouched`: the driver's
-reads and `addMedia`, whose file stays on /sdcard, do not count), a `launchApp` with arguments starts the app anew,
-since a device would start it there. And a start by the driver leaves the app behind the home screen when it makes a new
+arguments are lost, as on a device. Two cases need maestro.py. The run's first process has no activity until the flow's first
+command that needs a screen (`Device.lazy`; `deviceInfo`, `isWindowUpdating` and `addMedia`, whose file stays on /sdcard,
+do not need one): `launchApp` starts it with its arguments, the flow's own `am start` (an `openLink`) and a stop
+(`am force-stop`, `am kill`) are the start or the end, and any other command, a gesture (`input`) or a broadcast included, first starts the
+launcher activity (`Device.launch`: `monkey`, and an activity with the home category where the app has no launcher one;
+what neither starts is said on stderr), as a launcher would. No activity is drawn before the flow, so an app that calls its
+backend from its first activity does so once, and a spinner on the first screen does not keep the driver from starting
+(issue 1272). What still runs twice: `launchApp` stops the app first by default (`am force-stop`, or `pm clear` with `clearState`), which
+ends this process and starts another, so `Application.onCreate` and the content providers run twice there (with
+`stopApp: false` the first process is used); and a cold `openLink` starts its activity before the driver, so that case of the issue is open. And a start by the driver leaves the app behind the home screen when it makes a new
 activity, or a `singleTask` one or a `singleTop` one on top takes it, so maestro.py sends `apksim resume` first (`am start` does the same). Checks:
-`maestro-link-check.py`, `adb-check.py` (`activity_flags`), `crossapp-check.py` (Home and Back with no activity), and by
+`maestro-link-check.py`, `maestro-lazy-launch-check.py`, `adb-check.py` (`activity_flags`), `crossapp-check.py` (Home and Back with no activity), and by
 hand `scripts/maestro-launch.yaml`, run with 2.2.0 on a Mac. Run one flow at a time: the CLI uses port 7001 of the Mac,
 and two started in the same second share a log folder, which the first to end deletes. An offline entry in `adb devices`
 (an instance that ended while connected) makes 2.2.0 say "Device localhost:PORT was requested, but it is not connected":
