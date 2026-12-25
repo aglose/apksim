@@ -48,7 +48,11 @@ read as androidx's `TestRequestBuilder` reads them (issue 1308): a test must car
 `notAnnotation`, on its method or its class (an `@Inherited` one on a superclass counts); a name that is no loadable
 class is logged on stderr and ignored (so such an `annotation` alone runs everything, as on a device; `instrument.py`
 does not show that line for a passing process); and a run they leave empty is `OK (0 tests)` (`instrument.py` exits 1
-for it, as for any run of no tests outside a shard). `size`, `filter`, `tests_regex`, `testFile`, `notTestFile` and `runnerBuilder`
+for it, as for any run of no tests outside a shard). The filters
+judge a suite, and a class no runner can be made for, by its tests, as androidx's `AbstractFilter` does, so an excluded
+class's `initializationError` goes with it. A `class`/`notClass` that itself leaves nothing still fails with JUnit's "No
+tests found", with or without an annotation filter, also under `--isolate`, whose listing drops that entry but does not
+take it for a left-out class error (with `--shards` as well, an empty listing passes, as an empty shard does). `size`, `filter`, `tests_regex`, `testFile`, `notTestFile` and `runnerBuilder`
 are not supported and are named on stderr as filtering nothing; the built-in `@Suppress`, `@SdkSuppress` and
 `@RequiresDevice` filters are not done; `--device tablet` is 2560x1600 at density 2, the emulator's Nexus 10.
 Each test gets a fresh Application and data folder (the app's persistent data is not used; the classes of a

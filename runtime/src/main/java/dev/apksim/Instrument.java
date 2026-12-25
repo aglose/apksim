@@ -97,22 +97,12 @@ final class Instrument {
     // The Application the instrumentation's newApplication asks for, which every test then gets. Not when only listing
     // the tests (-e log true, as instrument.py --isolate does to find them): nothing runs, so it would be wasted.
     if (!Boolean.parseBoolean(args.get("log"))) RunnerApplication.probe(instr[0]);
-    Request request = Request.runner(new org.junit.runners.Suite((Class<?>) null, runners(classes)) {});
-    Filter filter = methodFilter(args.get("class"), args.get("notClass"));
-    if (filter != null) request = request.filterWith(filter);
+    Request request = select(runners(classes), args);
+    boolean none = request == null;
     // -e apksimOrder A#m,B#n,... (scripts/flake-hunt.py): the tests in that order, as far as JUnit runs them (a class's
     // tests together, classes in the order of their first listed test). Tests it does not name go last, as before.
     java.util.Comparator<Description> order = orderComparator(args.get("apksimOrder"));
-    if (order != null) request = request.sortWith(order);
-    // The filters that may leave nothing to run: a shard with no test, or -e annotation matching none (a device reports
-    // "OK (0 tests)" for both).
-    boolean none = false;
-    for (Filter f : new Filter[] {selectionFilter(args),
-        shardFilter(args.get("numShards"), args.get("shardIndex"))}) {
-      if (f == null || none) continue;
-      none = leaves(request.getRunner().getDescription(), new ArrayList<>()).stream().noneMatch(f::shouldRun);
-      if (!none) request = request.filterWith(f);
-    }
+    if (order != null && !none) request = request.sortWith(order);
 
     PrintStream out = new PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), true, StandardCharsets.UTF_8);
     RawListener raw = new RawListener(out, instr[0]);
@@ -134,6 +124,27 @@ final class Instrument {
       return 0;
     }
     return run(request.getRunner(), raw, out, instr[0], app, tests);
+  }
+
+  /**
+   * The run of [runners] narrowed by the {@code -e} arguments, or null where annotation, notAnnotation or the shard leave
+   * no test (a device reports "OK (0 tests)" for both). A class or notClass that leaves none fails, as JUnit does.
+   */
+  static Request select(List<Runner> runners, Map<String, String> args) throws Exception {
+    Request request = Request.runner(new org.junit.runners.Suite((Class<?>) null, runners) {});
+    Filter filter = methodFilter(args.get("class"), args.get("notClass"));
+    // Nothing matched: what is left is JUnit's "No tests found" error, which no annotation filter may take out.
+    boolean unmatched = filter != null
+        && leaves(request.getRunner().getDescription(), new ArrayList<>()).stream().noneMatch(filter::shouldRun);
+    if (filter != null) request = request.filterWith(filter);
+    Filter annotations = selectionFilter(args);
+    for (Filter f : new Filter[] {unmatched ? null : annotations,
+        shardFilter(args.get("numShards"), args.get("shardIndex"))}) {
+      if (f == null) continue;
+      if (leaves(request.getRunner().getDescription(), new ArrayList<>()).stream().noneMatch(f::shouldRun)) return null;
+      request = request.filterWith(f);
+    }
+    return request;
   }
 
   /** Reports every test of [all] as passed, or [ignored] as asked and @Ignore'd, without running it. */
@@ -398,7 +409,7 @@ final class Instrument {
     return new Filter() {
       @Override
       public boolean shouldRun(Description d) {
-        if (!d.isTest()) return true;  // a suite: run it if any of its tests run
+        if (!d.isTest()) return d.getChildren().stream().anyMatch(this::shouldRun);  // a suite (or an error runner)
         String c = d.getClassName();
         String full = c + "#" + d.getMethodName();
         String bare = c + "#" + stripParameter(d.getMethodName());
@@ -437,7 +448,7 @@ final class Instrument {
     return new Filter() {
       @Override
       public boolean shouldRun(Description d) {
-        if (!d.isTest()) return true;  // a suite: run it if any of its tests run
+        if (!d.isTest()) return d.getChildren().stream().anyMatch(this::shouldRun);  // a suite (or an error runner)
         return keep.stream().allMatch(a -> carries(d, a)) && drop.stream().noneMatch(a -> carries(d, a));
       }
 

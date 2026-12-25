@@ -1337,7 +1337,8 @@ def drop_class_errors(a, tests):
     if a.keep_class_errors:
         return tests
     dropped = sorted({c for c, m in tests if m == "initializationError"})
-    DROPPED_CLASS_ERRORS.update(dropped)
+    # (apksim's "No tests found" for a -e class that matched nothing is no class's error: a run of it alone still fails)
+    DROPPED_CLASS_ERRORS.update(c for c in dropped if c != "org.junit.runner.manipulation.Filter")
     for c in dropped:
         print(f"leaving out {c}#initializationError, as the orchestrator does (--keep-class-errors keeps it)", file=sys.stderr)
     return [t for t in tests if t[1] != "initializationError"]

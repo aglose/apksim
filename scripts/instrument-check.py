@@ -201,12 +201,14 @@ def fake_run(args, e, sc, state, worker=False):
         universe = [("p.C000", m) for m in ("m0", "test[0: a, b]", "test[1: c\\d, e]", "m3")] + universe[3:]
     if sc in ("descriptors", "workers-descriptors"):
         universe = [(f"p.C{c:03d}", f"m{m}") for c in range(10) for m in range(10)]
-    if sc.startswith(("init-error-only", "init-error-incomplete")):  # nothing but p.Empty's initializationError
+    if sc.startswith(("init-error-only", "init-error-incomplete", "unmatched")):  # nothing but an initializationError
         universe = []
     keep, drop = selectors(e.get("class", "")), selectors(e.get("notClass", ""))
     # init-error-*: p.Empty, a Parameterized class with no parameters, lists as one initializationError and runs nothing.
     empty = ("p.Empty", "initializationError")
-    lists_empty = sc.startswith(("init-error", "workers-init-error")) and (not keep or empty[0] in keep or "#".join(empty) in keep)
+    if sc.startswith("unmatched"):  # a -e class that matched nothing: JUnit's "No tests found", listed as an error
+        empty = ("org.junit.runner.manipulation.Filter", "initializationError")
+    lists_empty = sc.startswith(("init-error", "workers-init-error", "unmatched")) and (not keep or empty[0] in keep or "#".join(empty) in keep)
     tests = [(c, m) for c, m in universe
              if c not in drop and f"{c}#{m}" not in drop and (not keep or c in keep or f"{c}#{m}" in keep)]
     if "numShards" in e:  # Instrument's shard: abs(description.hashCode() % numShards), Java's sign-of-dividend remainder
@@ -604,6 +606,8 @@ SCENARIOS = {
     # The listing has nothing else: a run of no tests, which passes; kept, its one process fails.
     "init-error-only-isolate": (0, 1, 0, []),
     "init-error-only-isolate-keep": (1, 2, 1, ["p.Empty#initializationError"]),
+    # A listing of only "No tests found" (a mistyped -e class) is no class's error: the run fails.
+    "unmatched-isolate": (1, 1, 0, []),
     # The same listing dying before its end still fails the run.
     "init-error-incomplete-isolate": (1, 2, 1, ["(listing)#incomplete"]),  # (listed again without filling caches)
     # The same over --shards 3 --timings (shards made from the listing): a listing, then 3 shards.
@@ -841,6 +845,8 @@ def extra_args(sc, d):
                 + (["--group-size", "3", "--shards", "2", "--shard", "1", "--prewarm", "off"] if sc.endswith("-sharded-group") else []))
     if sc == "reap-early-hang":
         return ["--isolate", "-j", "3", "--reap-early", "2", "--exit-marks"]
+    if sc == "unmatched-isolate":
+        return ["--isolate", "-j", "3"]
     if sc.startswith("init-error") and "isolate" in sc:
         return ["--isolate", "-j", "3"] + (["--keep-class-errors"] if sc.endswith("-keep") else [])
     if "balanced" in sc:

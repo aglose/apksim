@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
 import org.junit.Ignore;
@@ -16,6 +17,7 @@ import org.junit.Test;
 import org.junit.internal.builders.IgnoredClassRunner;
 import org.junit.runner.Description;
 import org.junit.runner.JUnitCore;
+import org.junit.runner.Request;
 import org.junit.runner.Result;
 import org.junit.runner.RunWith;
 import org.junit.runner.Runner;
@@ -285,6 +287,57 @@ public final class InstrumentRunnersCheck {
     checkKept("java.lang.String", null, "");  // a class that is no annotation: nothing carries it
   }
 
+  /** An annotated class that no runner can be made for: its one test is JUnit's initializationError. */
+  @Slow
+  public static class SlowBrokenTest {
+    public SlowBrokenTest() {}
+
+    public SlowBrokenTest(int unused) {}
+
+    @Test
+    public void wouldPass() {}
+  }
+
+  /** The tests {@link Instrument#select} leaves of [classes] for these arguments (listed: a SimRunner needs Android). */
+  private static void checkSelected(List<Class<?>> classes, Map<String, String> args, String want) throws Exception {
+    Request request = Instrument.select(Instrument.runners(classes), args);
+    String got = request == null ? "" : leafNames(request.getRunner().getDescription(), new ArrayList<>()).stream()
+        .sorted().collect(Collectors.joining(" "));
+    check(got.equals(want), "-e " + args + " on " + classes.stream().map(Class::getSimpleName).toList() + ": " + got);
+  }
+
+  private static List<String> leafNames(Description d, List<String> out) {
+    if (d.isTest()) {
+      out.add(d.getClassName().replaceAll(".*[.$]", "") + "#" + d.getMethodName());
+    } else {
+      for (Description c : d.getChildren()) leafNames(c, out);
+    }
+    return out;
+  }
+
+  /** A class that cannot run is dropped by the filters as its tests would be (AndroidX's AbstractFilter). */
+  private static void checkExcludedErrors() throws Exception {
+    String slow = Slow.class.getName();
+    List<Class<?>> broken = List.of(SlowBrokenTest.class, PlainNonIgnoredClassTest.class);
+    String plain = "PlainNonIgnoredClassTest#passes";
+    String error = "SlowBrokenTest#initializationError";
+    checkSelected(broken, Map.of("notAnnotation", slow), plain);
+    checkSelected(broken, Map.of("annotation", Device.class.getName()), "");
+    checkSelected(broken, Map.of("annotation", slow), error);
+    checkSelected(broken, Map.of("notClass", SlowBrokenTest.class.getName()), plain);
+  }
+
+  /** An -e class that matches nothing still fails beside -e annotation; one that matches leaves no test, and no error. */
+  private static void checkUnmatchedSelection() throws Exception {
+    String slow = Slow.class.getName();
+    String plain = PlainNonIgnoredClassTest.class.getName();
+    String none = "Filter#initializationError";  // (JUnit's "No tests found matching ...")
+    // (no class of that name is found, so there is no runner for it)
+    checkSelected(List.of(), Map.of("class", "no.such.Typo", "annotation", slow), none);
+    checkSelected(List.of(PlainNonIgnoredClassTest.class), Map.of("class", plain + "#typo", "annotation", slow), none);
+    checkSelected(List.of(PlainNonIgnoredClassTest.class), Map.of("class", plain, "annotation", slow), "");
+  }
+
   private static void checkUnsupportedSelectors() {
     PrintStream err = System.err;
     ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -352,6 +405,8 @@ public final class InstrumentRunnersCheck {
 
     System.out.println("== -e annotation and notAnnotation");
     checkAnnotations();
+    checkExcludedErrors();
+    checkUnmatchedSelection();
 
     System.out.println("== selection arguments that are not supported");
     checkUnsupportedSelectors();
