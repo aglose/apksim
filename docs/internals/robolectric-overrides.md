@@ -529,14 +529,13 @@ Android's: SAX over `ExpatParser`, DOM over KXmlParser and `org.apache.harmony.x
   JDK's. With `APKSIM_FLAT_FRAMEWORK=0` the framework's own calls and `setXIncludeAware(false)` would be the JDK's and
   SAX would lack its natives; no app starts in that mode now (`MessageQueue`'s initializer fails before the app's code).
 
-Public API that still fails so, seen in a probe of 2026-12-21, no issue yet:
-
-- `android.util.TimeUtils.getTimeZone` and `getTimeZoneIdsForCountryCode`: `com.android.i18n.util.Log`, reporting that the
-  time zone module's files are missing. The log alone would not help: without the files `android.text.format.Time` fails
-  too, in its constructor (NullPointerException in `com.android.i18n.timezone.ZoneInfoDb`). Nor would the files alone:
-  `ZoneInfoDb` maps `tzdata` with `Os.mmap`, which works (`OsMemory`), but reads the mapping through the `peek`
-  natives of `com.android.i18n.timezone.internal.Memory`, whose 22 have no answer (read in the bytecode, not run). It
-  needs both: the files, and those natives (or a `MemoryMappedFile` and iterator on a ByteBuffer).
+- `android.text.format.Time`: without the device's mapped tzdata, even its constructor failed in
+  `ZoneInfoDb.getBufferIterator`. `ShadowSimTimeCalculator` supplies the zone data from ICU4J for WallTime's
+  signed 32-bit seconds, including recurring transitions and the starting offset. The framework still converts
+  wall times and instants. Unknown IDs fall back to GMT. `LegacyTimeTest` checks a DST boundary and a 45-minute
+  offset. ICU's zone database can differ from a device's.
+- Still missing: the time zone module's country files for `android.util.TimeUtils.getTimeZone` and
+  `getTimeZoneIdsForCountryCode`. This does not implement `ZoneInfoDb` in general.
 
 `com.android.org.conscrypt.NativeCrypto` has the most such methods, and the probe found no public API that gets to one:
 `X509TrustManagerExtensions` and `SSLSockets` are shadowed; `SSLEngines` takes Conscrypt's engines only, and those here are
