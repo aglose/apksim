@@ -1641,6 +1641,7 @@ public final class TestActivities {
           SimRunner.installExperimentalPilot("dev.apksim.WearablePilot", app);
         }
         try {
+          if (NativeUptime.enabled()) NativeUptime.catchUp(0);
           InstallState.beforeApplicationOnCreate(app);
         } catch (Throwable crash) {
           // A content provider that failed with -Dapksim.providerFailures=fail (running instances log and go on by
@@ -1654,6 +1655,8 @@ public final class TestActivities {
         java.lang.reflect.Method m = Instrumentation.class.getDeclaredMethod(
             "$$robo$$android_app_Instrumentation$callApplicationOnCreate", android.app.Application.class);
         m.setAccessible(true);
+        // Deadlines posted here must start after the time spent preparing the process.
+        if (NativeUptime.enabled()) NativeUptime.catchUp(0);
         m.invoke(self, app);
       } catch (java.lang.reflect.InvocationTargetException e) {
         // A running instance's Application.onCreate threw: on a device the main thread dies with it (Crashes). Returns

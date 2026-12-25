@@ -19,6 +19,8 @@ public class ShadowSimProcess extends ShadowProcess {
    * initializer and constructor, and its AppComponentFactory. ShadowSimApplication.callAttach puts right a name only the installed package knows.
    */
   static void starting(org.robolectric.manifest.AndroidManifest manifest) {
+    // Seed before Process.setStartTimes, while the app has not posted any deadlines.
+    if (HostOs.MAC && Boolean.getBoolean("apksim.nativeUptime") && !TestActivities.testRun()) NativeUptime.seed();
     ShadowProcess.setPid((int) ProcessHandle.current().pid());
     long elapsed = SystemClock.elapsedRealtime();
     long uptime = SystemClock.uptimeMillis();

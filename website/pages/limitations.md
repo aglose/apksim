@@ -77,6 +77,17 @@ The supported answer today is one process per app. An app whose processes keep s
 `ActivityManager.getProcessMemoryInfo` estimates the current process's managed memory from the JVM heap.
 Other fields and other processes report zero. Use a device for PSS measurements.
 
+## Native timestamps on a Mac
+
+If a native view scrolls only after you release a drag, try a cold launch with
+`./apksim --jvm -Dapksim.nativeUptime=true app.apk`. This experimental option keeps Android
+uptime close to the Mac monotonic clock through startup and long main-thread stalls.
+Timers that became due during a stall can run when the main thread resumes, and a timer posted
+after blocking work in the same callback can fire early once the loop catches up. Because
+Darwin's `CLOCK_MONOTONIC` counts host sleep (unlike Android's `uptimeMillis`, which excludes
+deep sleep), closing the lid makes pending timers fire on wake. The wall clock is unchanged.
+The option has no effect on Linux or in instrumentation runs.
+
 ## Recording and media sources
 
 With `--camera fake`, use Camera2 and `MediaRecorder.VideoSource.SURFACE` to record the simulated

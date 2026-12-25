@@ -245,6 +245,7 @@ public class Host {
     if (replay != null) cursor = true;
     Replay.HostSide replaySide = replay == null ? null : replaySide();
     try {
+      if (NativeUptime.enabled()) NativeUptime.catchUp(0);  // Application.onCreate and Host setup before broadcasts/first activity
       if (replay == null) {
         LaunchBroadcasts.send(app);  // --broadcast: after Application.onCreate, before the first activity
         // -Dapksim.deps: the app's start (launch to here) is a span of its own, kept for `deps start` (crawl.py
@@ -284,6 +285,8 @@ public class Host {
     ShadowLooper looper = shadowOf(Looper.getMainLooper());
     idleSleep = Boolean.parseBoolean(System.getProperty("apksim.idleSleep", "true"));
     wakeHandler = new android.os.Handler(Looper.getMainLooper());
+    boolean nativeUptime = NativeUptime.enabled();
+    if (nativeUptime) NativeUptime.catchUp(0);  // Application and first activity startup
     long lastInput = 0;
     long last = System.nanoTime();
     clockBaseMs = SystemClock.uptimeMillis();
@@ -301,6 +304,13 @@ public class Host {
         turnWakes = wakeCount.get();  // a wake from here on cuts this turn's idleWait short
         Watchdog.turn(firstFrame);  // the ANR watchdog: this thread answers (--anr-timeout)
         long framesAtTurnStart = frames;
+        // Native consumers age MotionEvents on their own monotonic clock. Skip just the time the
+        // loop cannot replay, leaving the normal catch-up interval for paced input and timers.
+        if (nativeUptime && NativeUptime.catchUp(lastIdleSleepMs + MAX_CATCH_UP_MS)) {
+          last = System.nanoTime() - (lastIdleSleepMs + MAX_CATCH_UP_MS) * 1_000_000L;
+          ShadowRealSleep.takeMainAdvancedMs();
+          FrameTimerClock.anchor(SystemClock.uptimeMillis(), last);
+        }
         if (lastIdleSleepMs > 0) {
           // Catch the simulated clock up to the time elapsed in idleWait before input, TimeTick or `stats` reads it.
           last += ShadowRealSleep.takeMainAdvancedMs() * 1_000_000L;
@@ -478,8 +488,11 @@ public class Host {
           else alignFrameDelay();
         }
         if (!boosting && availableMs > MAX_CATCH_UP_MS) {
-          // A long stall: time spent stalled is not replayed.
-          last += (availableMs - MAX_CATCH_UP_MS) * 1_000_000;
+          // Only leave stall debt for NativeUptime.catchUp when the native monotonic clock will actually absorb it;
+          // if uptime is already ahead (for example after a fast transition), drop the excess normally.
+          if (!nativeUptime || NativeUptime.lagMs() <= MAX_CATCH_UP_MS) {
+            last += (availableMs - MAX_CATCH_UP_MS) * 1_000_000;
+          }
           stepMs = Math.min(stepMs, MAX_CATCH_UP_MS);
         }
         // A worker can start a timer midway through idleFor or a draw. Its deadline must include
