@@ -630,6 +630,25 @@ final class SimWindow {
 
   private static native void nativeCursor(float x, float y, boolean pressed, boolean hide);
 
+  /**
+   * Show taps (TapSpots): finger `pointer`'s spot (0 to TapSpots.FINGERS - 1) at x, y (device pixels, radius too) while down; on release it fades where
+   * it is, or where it was last when the point is not finite (a cancel). Like the cursor, only the window sees it.
+   */
+  static void tapSpot(int pointer, float x, float y, boolean down, float radius) {
+    if (headless || pointer < 0 || pointer >= TapSpots.FINGERS) return;
+    boolean at = Float.isFinite(x) && Float.isFinite(y);
+    if (down && !at) return;
+    nativeTapSpot(pointer, at ? x : Float.NaN, at ? y : Float.NaN, down ? 0 : 1, radius);
+  }
+
+  /** Takes every tap spot away at once (Show taps turned off). */
+  static void hideTapSpots() {
+    if (!headless) nativeTapSpot(0, Float.NaN, Float.NaN, 2, 0);
+  }
+
+  /** phase 0: down or moved; 1: released, fade out; 2: hide every spot now. */
+  private static native void nativeTapSpot(int pointer, float x, float y, int phase, float radius);
+
   private static native void nativeClick(float x, float y);
 
   /** Draws the software keyboard over the bottom of the screen, heightPx tall; clicks on it type into the app. */

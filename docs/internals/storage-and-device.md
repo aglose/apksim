@@ -44,7 +44,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (networks are published for other reasons too, and what a test, the app or `--setting` wrote stays); `ui_night_mode` from `--appearance` and
   `appearance`; `zen_mode` from `setInterruptionFilter`; `adb_enabled` from `--adb`; `device_name` from `--build MODEL`. Those but the last are `LIVE`:
   never kept in a slot nor read from one (last launch's airplane mode would come back), though `--setting` of one applies
-  until its state changes, again after an app restarts its own process (`Restarts`; `scripts/slot-check.sh`). The default sounds are Uris of the emulator's files, which MediaStore here does not have: `getRingtone` and
+  until its state changes, again after an app restarts its own process (`Restarts`; `scripts/slot-check.sh`). Settings.System `show_touches` is LIVE
+  the other way round: Show taps (`TapSpots`) follows the setting, which has no value until something writes it, as on a device,
+  and is off again at the next launch. The default sounds are Uris of the emulator's files, which MediaStore here does not have: `getRingtone` and
   `MediaPlayer.create` of one are null as before, opening one is a FileNotFoundException. Writing a key does not move what it
   stands for (`settings put global airplane_mode_on 1` leaves the network up, as on a device). `DeviceDefaultsTest`; by hand, the options and that a relaunch
   starts from its own state.

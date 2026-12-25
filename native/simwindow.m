@@ -138,7 +138,7 @@ enum {
   TAG_NETWORK_LOSSY, TAG_STATUS_BAR, TAG_NAV_BAR, TAG_SAVE_REPLAY, TAG_CAMERA_OFF, TAG_CAMERA_PATTERN, TAG_CAMERA_IMAGE,
   TAG_SCREENSHOT_SKIN, TAG_DEVICE_PIXEL_FOLD, TAG_FOLD, TAG_WIFI, TAG_CELLULAR, TAG_DEVICE_GALAXY_S25,
   TAG_DEVICE_GALAXY_S25_PLUS, TAG_DEVICE_GALAXY_S25_ULTRA, TAG_DEVICE_GALAXY_A56, TAG_DEVICE_GALAXY_Z_FOLD7,
-  TAG_DEVICE_GALAXY_Z_FLIP7, TAG_DEVICE_GALAXY_Z_TRIFOLD,
+  TAG_DEVICE_GALAXY_Z_FLIP7, TAG_DEVICE_GALAXY_Z_TRIFOLD, TAG_SHOW_TAPS,
   // Device > Skin: None, then one item per stored skin (SimWindow.TAG_SKIN_FIRST).
   TAG_SKIN_FIRST = 200,
 };
@@ -456,6 +456,7 @@ static void buildMenus(NSMenu *bar) {
   addItem(debug, @"Simulate Memory Warning", TAG_MEMORY, @"m", cmd | shift);
   [debug addItem:[NSMenuItem separatorItem]];
   addItem(debug, @"Show Layout Bounds", TAG_LAYOUT_BOUNDS, nil, 0);
+  addItem(debug, @"Show Taps", TAG_SHOW_TAPS, nil, 0);
   addItem(debug, @"Accessibility Audit", TAG_A11Y_AUDIT, nil, 0);
 }
 
@@ -741,6 +742,58 @@ JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeCursor(JNIEnv *env, jclas
         fade.duration = 0.5;
         [dot addAnimation:fade forKey:@"release"];
       }
+    }
+    [CATransaction commit];
+  });
+}
+
+// Show taps (TapSpots): one spot per finger (TapSpots.FINGERS), above the screen like the cursor and never in the IOSurface, so screenshots
+// and recordings keep only the app's pixels. Phase 0 puts finger `pointer`'s spot at x, y (device pixels) while it
+// touches, 1 fades it out on release (at x, y unless NaN), 2 hides them all at once (the option turned off).
+JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeTapSpot(JNIEnv *env, jclass c, jint pointer, jfloat x, jfloat y,
+                                                               jint phase, jfloat radius) {
+  onMain(^{
+    enum { FINGERS = 10 };
+    static CALayer *spots[FINGERS];
+    if (!frameLayer || pointer < 0 || pointer >= FINGERS) return;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (phase == 2) {
+      for (int i = 0; i < FINGERS; i++) {
+        [spots[i] removeAllAnimations];
+        spots[i].hidden = YES;
+      }
+      [CATransaction commit];
+      return;
+    }
+    CALayer *spot = spots[pointer];
+    if (!spot) {
+      // A translucent white disc with a grey rim, as a device draws it: visible on light and dark screens alike.
+      spot = spots[pointer] = [CALayer layer];
+      spot.backgroundColor = [NSColor colorWithWhite:1 alpha:0.5].CGColor;
+      spot.borderColor = [NSColor colorWithWhite:0.25 alpha:0.55].CGColor;
+      spot.borderWidth = 1.5;
+      spot.zPosition = 31;  // over the cursor's 30
+      spot.hidden = YES;
+      [frameLayer addSublayer:spot];
+    }
+    if (phase == 1 && spot.hidden) {
+      [CATransaction commit];
+      return;
+    }
+    [spot removeAllAnimations];
+    CGFloat r = radius / deviceScale;
+    spot.bounds = CGRectMake(0, 0, r * 2, r * 2);
+    spot.cornerRadius = r;
+    if (!isnan(x) && !isnan(y)) spot.position = CGPointMake(x / deviceScale, y / deviceScale);
+    spot.hidden = NO;
+    spot.opacity = phase == 0 ? 1 : 0;
+    if (phase == 1) {
+      CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+      fade.fromValue = @1;
+      fade.toValue = @0;
+      fade.duration = 0.15;
+      [spot addAnimation:fade forKey:@"release"];
     }
     [CATransaction commit];
   });

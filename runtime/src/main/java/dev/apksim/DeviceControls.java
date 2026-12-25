@@ -87,7 +87,7 @@ final class DeviceControls {
     "bars status toggle", "bars nav toggle", "rec save", "camera off", "camera pattern", "camera image {file}",
     "screenshot skin", "device pixel-10-pro-fold", "fold toggle", "network wifi toggle", "network cellular toggle",
     "device galaxy-s25", "device galaxy-s25-plus", "device galaxy-s25-ultra", "device galaxy-a56", "device galaxy-z-fold7",
-    "device galaxy-z-flip7", "device galaxy-z-trifold",
+    "device galaxy-z-flip7", "device galaxy-z-trifold", "debug taps toggle",
   };
   private static final int TAG_WIFI = 49;
   private static final int TAG_CELLULAR = 50;
@@ -110,6 +110,7 @@ final class DeviceControls {
   private static final int TAG_NAV_BAR = 41;
   private static final int TAG_LAYOUT_BOUNDS = 28;
   private boolean layoutBounds;
+  private static final int TAG_SHOW_TAPS = 58;
   private static final int TAG_BIOMETRICS_ENROLLED = 25;
   private static final int TAG_APPEARANCE = 8;
   private static final int TAG_SLOW_ANIMATIONS = 12;
@@ -565,6 +566,7 @@ final class DeviceControls {
     slowTickNanos = now;
     if (location != null) location.tick();
     if (notifications != null || LazySystemServices.isLoaded("notification")) notifications().tick();
+    followShowTaps();
     if (BackgroundWork.used(app) || LazySystemServices.isLoaded("jobscheduler")) background().tick();
     if (SimWindow.isHeadless()) return;
     if (clipboard == null) {
@@ -580,6 +582,28 @@ final class DeviceControls {
     if (text == null || text.equals(clipboardLast)) return;
     clipboardLast = text;
     clipboard.setPrimaryClip(ClipData.newPlainText("Mac", text));
+  }
+
+  /**
+   * debug taps [on|off|toggle]: Developer options' "Show taps" (TapSpots). Writes the setting, as the option does on a
+   * device, and follows it at once; with no argument, says whether it is on.
+   */
+  private String showTaps(String op) {
+    if (op != null) {
+      if (!op.matches("on|off|toggle")) return Answers.failed("usage: debug taps [on|off|toggle]");
+      android.content.ContentResolver cr = app.getContentResolver();
+      TapSpots.put(cr, op.equals("toggle") ? !TapSpots.setting(cr) : op.equals("on"));
+    }
+    followShowTaps();
+    return TapSpots.on ? "show taps on" : "show taps off";
+  }
+
+  /** Show taps follows its setting whoever wrote it: `settings put`, --setting, the app or a test (TapSpots). */
+  private void followShowTaps() {
+    if (TapSpots.follow(TapSpots.setting(app.getContentResolver()))) {
+      if (TapSpots.on) SimWindow.cursor(null);  // the spots show scripted fingers too
+      SimWindow.setMenuState(TAG_SHOW_TAPS, TapSpots.on);
+    }
   }
 
   /** The bars the device has, less those the app hid; dark icons and handle for light bars. */
@@ -1000,8 +1024,9 @@ final class DeviceControls {
         return processDeath();
       }
       case "debug" -> {
+        if (a.length >= 2 && a[1].equals("taps")) return showTaps(a.length > 2 ? a[2] : null);
         // debug layout on|off: Developer options' "Show layout bounds" (views and Compose).
-        if (a.length < 3 || !a[1].equals("layout") || !a[2].matches("on|off|toggle")) return Answers.failed("usage: debug layout on|off|toggle");
+        if (a.length < 3 || !a[1].equals("layout") || !a[2].matches("on|off|toggle")) return Answers.failed("usage: debug layout on|off|toggle, debug taps [on|off|toggle]");
         boolean on = a[2].equals("toggle") ? !layoutBounds : a[2].equals("on");
         layoutBounds = on;
         SimWindow.setMenuState(TAG_LAYOUT_BOUNDS, on);
@@ -1652,7 +1677,9 @@ final class DeviceControls {
     for (int i = 0; i < DEVICE_MENU.length; i++) SimWindow.setMenuState(TAG_DEVICE_FIRST + i, DEVICE_MENU[i].equals(d.name()));
     SimWindow.setMenuState(TAG_DEVICE_PIXEL_FOLD, d.name().equals("pixel-10-pro-fold"));
     if (Fold.spec(d) != null) SimWindow.foldWarm();  // the fold animation's shaders, once a process
-    for (int t = TAG_DEVICE_NAMED_FIRST; t < MENU.length; t++) SimWindow.setMenuState(t, MENU[t].equals("device " + d.name()));
+    for (int t = TAG_DEVICE_NAMED_FIRST; t < MENU.length; t++) {
+      if (MENU[t].startsWith("device ")) SimWindow.setMenuState(t, MENU[t].equals("device " + d.name()));  // not Show Taps
+    }
     SimWindow.setMenuState(TAG_STATUS_BAR, SystemBars.statusBar(d));
     SimWindow.setMenuState(TAG_NAV_BAR, SystemBars.navBar(d));
     SimWindow.setMenuState(TAG_SLOW_ANIMATIONS, ValueAnimator.getDurationScale() > 1f);  // --anim-scale 10

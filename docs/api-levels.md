@@ -29,7 +29,7 @@ Driven over `--control` in one session of 52 commands, each answered and none wi
 pull request): `settle`, `insets`, `nodes`, `tap`, `shot`, `type`, `swipe`, `pinch`, `key`, `appearance dark`, `rotate`,
 `config`, `device tablet|phone`, `open URL`, `windows`, `back`, `activity`, `fontscale`, `locale`, `recreate`,
 `process-death`, `home`/`resume`, `memory`, `permission`, `notifications`, `location`, `clipboard`, `network
-offline|online`, `bluetooth`, `bars`, `thermal`, `timezone`, `a11y`, `debug layout`, `viewtree`, `restart`, `stats`.
+offline|online`, `bluetooth`, `bars`, `thermal`, `timezone`, `a11y`, `debug layout`, `debug taps`, `viewtree`, `restart`, `stats`.
 The FAB counts taps, the Trips rename and typed text show in `nodes`, and the app's Settings tab reads
 `android.os.Build.VERSION.SDK_INT = 30`.
 

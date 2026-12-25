@@ -342,7 +342,7 @@ public class Host {
             // of >40 ms made VelocityTracker see a stationary finger (#948). A drag holds on purpose.
             Drag swipe = replayed == null && drag != null && !drag.hold ? drag : null;
             lastInput = start;
-            if (scripted && cursorOn()) SimWindow.cursor(e);
+            if (scripted && cursorOn() && !TapSpots.on) SimWindow.cursor(e);  // show taps draws every finger itself
             if (e.type() == SimWindow.COMMAND) {
               menuCommand((int) e.x());
             } else if (e.type() == SimWindow.RESIZE) {
@@ -357,10 +357,11 @@ public class Host {
                   : scripted ? dispatch(e) : dispatch(e, windowAt, windowMissed);
               if (swipe != null && swipe.arrived && drag == swipe && !closed) {
                 SimWindow.Event up = nextInput(start, lastInput);
-                if (cursorOn()) SimWindow.cursor(up);
+                if (cursorOn() && !TapSpots.on) SimWindow.cursor(up);
                 closed = dispatch(up, swipe.at, List.of());
               }
             } else if (e.type() == SimWindow.UP) {
+              if (TapSpots.on) TapSpots.event(e);  // lifts a spot of a touch the app had before it went away
               controls.show();  // a click on the home or lock screen brings the app back
             } else {
               closed = e.type() == SimWindow.CLOSE;
@@ -2576,6 +2577,7 @@ public class Host {
     settledTreeRev = -1;
     FlightRecorder.input(e, now, missed);
     if (Updates.stopAsked && !stack.isEmpty() && e.type() != SimWindow.MOVE && e.type() != SimWindow.UP) Updates.stopAsked = false;  // the app is in use again
+    if (TapSpots.on) TapSpots.event(e);  // Show taps: drawn above the app, the event goes on unchanged
     switch (e.type()) {
       case SimWindow.DOWN, SimWindow.MOVE, SimWindow.UP, SimWindow.CANCEL -> {
         dispatchTouch(e, now, missed);
@@ -3027,6 +3029,7 @@ public class Host {
     }
     float x2 = secondX(x1);
     float y2 = secondY(y1);
+    if (TapSpots.on) TapSpots.two(e.type(), x1, y1, x2, y2);
     if (e.type() == SimWindow.TOUCH2_DOWN) {
       dispatchTouch(new SimWindow.Event(SimWindow.DOWN, x1, y1, 0), now, List.of());
       if (touchTarget != null) touchTarget.dispatchTouchEvent(twoFingers(MotionEvent.ACTION_POINTER_DOWN, now, x1, y1, x2, y2));
