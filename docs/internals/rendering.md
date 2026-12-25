@@ -112,6 +112,8 @@ vtables, each found by the function it points to. `-Dapksim.hwui=stock` leaves t
   (`PictureFrames`), and the next picture is copied into it between two frames, so HWUI sees no change and the frame
   repaints only where the last whole frame showed the bitmap. `HwRenderer` marks such a frame by recording a node of one
   pixel; if HWUI's damage is more than that pixel, something else changed too and the whole screen is drawn as always.
+  So it is into a buffer that does not have the last frame, after a trim or a resize: the rectangle is given only for the
+  reader that drew the frame before, and HWUI takes all of a new surface for damaged besides.
   A view that blurs what is behind it has the whole page in a layer, and so the picture. That layer is left with the old
   picture while nothing the screen shows of it depends on the picture (the filter's own bounds say how far it reaches), and
   is drawn again before the next whole frame. When it does show it, or the picture went through an effect, a group's alpha
@@ -125,8 +127,8 @@ The root of a window is recorded again only when it was invalidated (`HwRenderer
 it was in every frame, which damaged the whole window.
 
 `scripts/shadow-check.py` (testapks/shadow-fixture) compares both with stock HWUI: the same pixels, no blur computed on a
-still screen, no layer drawn again. `scripts/picture-check.py` (testapks/picture-fixture) takes 115 steps with stock HWUI
-and without (scrolling, blurs, layers, effects, windows, the keyboard, dark mode, rotation): the same pixels after each,
+still screen, no layer drawn again. `scripts/picture-check.py` (testapks/picture-fixture) takes 118 steps with stock HWUI
+and without (scrolling, blurs, layers, effects, windows, the keyboard, dark mode, rotation, a buffer given back when idle): the same pixels after each,
 the picture repainted alone where it may be, and no frame for the pictures of a view that is not visible. The fields the blur reads (the filter's sigma, style and matrix flag at 12, 16 and 20,
 `SkMask`'s) were read in the shipped library's `filterMask`, so only that build is patched, known by its `LC_UUID`. With
 another, HWUI stays as shipped and a line says `HWUI is not patched as expected`; `scripts/hwui-patch-check.py` (a quick

@@ -53,7 +53,10 @@ STEPS = [
     ("keyboard", None), ("tick&n=2", True), ("no-keyboard", None), ("tick&n=2", True),
     ("appearance dark", None), ("tick&n=3", None), ("tick&n=2", True), ("appearance light", None),
     ("rotate", None), ("tick&n=3", None), ("tick&n=2", True), ("rotate", None), ("tick&n=3", None), ("tick&n=2", True),
+    # A still screen gives its buffer back after 3 s (Host's idle trim): the next picture comes to a new, empty one.
+    ("late tick", False), ("tick&n=3", None), ("tick", True),
 ]
+LATE = 5  # s
 
 
 class Instance:
@@ -86,6 +89,9 @@ class Instance:
     def take(self, step, number):
         """Takes the step; the pictures repainted alone in it, the frames drawn in it and the screen after it."""
         alone, before, frames = self.alone(), self.text().count(": shown "), self.frames()
+        if step.startswith("late "):
+            time.sleep(LATE)
+            step = step[5:]
         if " " in step or step == "rotate":
             self.ask(*step.split())
             time.sleep(1)

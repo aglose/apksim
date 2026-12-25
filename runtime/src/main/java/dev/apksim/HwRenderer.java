@@ -371,7 +371,8 @@ final class HwRenderer {
     idle.acquireUninterruptibly();
     inFlightCommits = commits;
     android.graphics.Rect repaint = pictures ? PictureFrames.show() : null;
-    HwuiPatch.repaint(onlyPictures ? repaint : null);
+    // Only into the buffer that has the last frame: after a trim or a resize the reader is a new one, with nothing in it.
+    HwuiPatch.repaint(onlyPictures && reader != null && screenOf == reader ? repaint : null);
     if (reader == null) {
       reader = dev.apksim.camera.ShadowSimImageReader.raster(width, height, 2);
       surface = reader.getSurface();
