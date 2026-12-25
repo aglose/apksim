@@ -36,6 +36,12 @@ Processes then call each other directly.
   below target 26; for any of `am broadcast`'s and `--broadcast`'s, which stand for the system). An implicit one with an
   action under `android.` stays in the process that sends it, as each instance sends its own. `ShadowSimPendingIntent`
   routes a broadcast PendingIntent (alarms, a notification's buttons), which Robolectric gives to this process alone.
+- Notifications and channels are the app's, whichever process makes them (`ProcessNotifications`): a change goes to the default
+  process, which shows them, and from there to the others; a process that starts is given those there are before `Application.onCreate`.
+  When two change the same one at once, the default process's order counts: a process keeps its own change until that is acknowledged. The foreground
+  services' notifications of a process that ends go with it.
+- A PendingIntent in a Parcel takes its intents, kind, code and flags along, and the process that reads it makes it again
+  (`ShadowSimPendingIntent`). Robolectric writes only its number in a list of the writing process's.
 - What a process asked of the others before it ends itself goes out first (`sendPending`).
 - `Process.killProcess` of another of the app's processes, `getRunningAppProcesses`, and permissions granted or revoked
   while it runs (`Permissions`).
@@ -53,10 +59,12 @@ with the first are counted in both.
 **Not done.**
 - An activity declared in another process runs in the default one, and so does any that a service there starts. Its screen
   would have to come from that process, as `apksim os` shows an app's.
-- Notifications, alarms and jobs belong to the process that makes them: the default one does not show or run them.
+- Alarms and jobs belong to the process that makes them: the default one does not show or run them. Cancelling a PendingIntent, or
+  changing its extras, does not reach the copies other processes were given, and an old copy sent back brings the old extras.
+- A notification detached from its foreground service (`STOP_FOREGROUND_DETACH`) still goes when the service's process ends. One
+  over 8 MB as a Parcel stays in its process, with a line in the log.
 - The network's state, the battery, appearance and settings that change after a process has started do not reach it.
-- `ContentResolver.notifyChange` across processes, ordered broadcasts (they arrive as plain ones), `PendingIntent`s of
-  another process.
+- `ContentResolver.notifyChange` across processes, ordered broadcasts (they arrive as plain ones).
 - A JobService another process declares runs in the process that scheduled the job.
 - A provider of another process that is asked for in `attachBaseContext`, before any is registered, is made in the asking one.
 - Cookies and Health Connect records a process other than the default one writes are lost when it ends.

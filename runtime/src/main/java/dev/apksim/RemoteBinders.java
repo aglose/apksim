@@ -542,7 +542,7 @@ final class RemoteBinders {
 
   private static final byte T_NULL = 0, T_INT = 1, T_LONG = 2, T_FLOAT = 3, T_DOUBLE = 4, T_STRING = 5, T_BYTES = 6,
       T_BINDER = 7, T_GAP = 8, T_OBJECT = 9, T_BOOL = 10, T_BYTE = 11, T_SHORT = 12, T_CHAR = 13,
-      T_FILE = 14;
+      T_FILE = 14, T_INTS = 15;
 
   private static Field nativePtr, registry, data, dataSize, itemSize, itemValue;
   private static Method getNativeObject, writeItem;
@@ -598,6 +598,15 @@ final class RemoteBinders {
           continue;
         }
         int n = itemSize.getInt(it);
+        int ints = 0;  // an int array's (a Bitmap's pixels): four bytes each, not an item each
+        while (pos + 4 * ints < size && plainInt(Array.get(items, pos + 4 * ints))) ints++;
+        if (ints > 8) {
+          o.writeByte(T_INTS);
+          o.writeInt(ints);
+          for (int i = 0; i < ints; i++) o.writeInt((Integer) itemValue.get(Array.get(items, pos + 4 * i)));
+          pos += 4 * ints;
+          continue;
+        }
         o.writeByte(T_OBJECT + 100);  // an item: its size, then its value
         o.writeInt(n);
         Object v = itemValue.get(it);
@@ -622,6 +631,10 @@ final class RemoteBinders {
     } catch (IOException | ReflectiveOperationException e) {
       throw new IllegalStateException("cannot send this Parcel to another app: " + e, e);
     }
+  }
+
+  private static boolean plainInt(Object item) throws IllegalAccessException {
+    return item != null && itemSize.getInt(item) == 4 && itemValue.get(item) instanceof Integer && RemoteFds.marked(item) == null;
   }
 
   private static void write(DataOutputStream o, Object v) throws IOException {
@@ -709,6 +722,10 @@ final class RemoteBinders {
       while (in.available() > 0) {
         byte kind = in.readByte();
         int n = in.readInt();
+        if (kind == T_INTS) {
+          for (int i = 0; i < n; i++) writeItem.invoke(buf, newItem.newInstance(4, in.readInt()));
+          continue;
+        }
         Object v = kind == T_GAP ? new byte[n] : read(in);
         writeItem.invoke(buf, newItem.newInstance(n, v));
       }
