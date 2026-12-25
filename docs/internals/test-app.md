@@ -97,6 +97,14 @@ so a failure on a newer runtime is either the platform's change (look it up in t
   bars, and fail with `--status-bar on --nav-bar gesture`.
 
 ## Test APKs
+- `testapks/result-fixture` runs the host activity stack through an opaque return, cancellation, a dialog and a
+  finish in onCreate. It changes the result and its extras after finish. Run `scripts/check-activity-results.py`
+  with Android SDK 36 to check the data and the order of delivery, resume and child destruction.
+  The child waits 1 s (except for the finish in onCreate) and launches are spaced 750 ms after resume.
+  With these gaps the same signed APK logged the same 14 events here and on an Android 13 phone.
+  With 150 ms and 100 ms respectively, the phone still had the caller paused for both opaque returns
+  and destroyed several children together. The fixture checks settled transitions, not animation timing.
+
 - `testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk`: the main regression app.
 - `apksim://nativegl` (`NativeSurfaceActivity`): views native code alone draws, a SurfaceView with a render thread's EGL frames and a TextureView with a software
   buffer (`eglfixture.c`; native.md "Native EGL"). `?draw=canvas` and `?draw=hardware`: the same pictures from `lockCanvas` and `lockHardwareCanvas` on the holder and the TextureView. `?draw=both`: native code and a Canvas draw each view in one turn, and the last one's picture stays. Run by `scripts/native-gl-check.py`; the label says why where there is no native EGL.

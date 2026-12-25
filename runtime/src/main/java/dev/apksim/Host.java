@@ -2226,11 +2226,27 @@ public class Host {
     while (!stack.isEmpty() && stack.peek().get().isFinishing()) {
       ActivityController<? extends Activity> done = stack.pop();
       lastFinished = done.get();
-      moveTo(done, 0);  // a clear-task start's old activities may be paused or stopped already
-      destroyActivity(done);
-      results.finished(done);  // its setResult, delivered before the requester resumes
       ActivityController<? extends Activity> below = stack.peek();
-      if (below != null) arrange(new ArrayList<>(stack), controls.away());
+      if (below != null && !controls.away() && results.returnsTo(done, below.get())) {
+        // Android delivers between the caller's onStart and onResume. Its result can depend on resources
+        // the child releases in onStop or onDestroy. A translucent child has left the caller started.
+        try {
+          Crashes.app(() -> {
+            if (done.get().isResumed()) done.pause();
+            if (isStopped(below.get())) below.restart();
+            results.finished(done);
+            arrange(new ArrayList<>(stack), false);
+          });
+        } finally {
+          moveTo(done, 0);
+          destroyActivity(done);
+        }
+      } else {
+        moveTo(done, 0);  // a clear-task start's old activities may be paused or stopped already
+        destroyActivity(done);
+        results.finished(done);
+        if (below != null) arrange(new ArrayList<>(stack), controls.away());
+      }
     }
     // An activity below the top that finished (startActivity(next) then finish(), the usual hand-off) is destroyed
     // too, as the system server would. It stayed stopped instead, its window up and its ViewModels alive.

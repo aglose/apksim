@@ -114,6 +114,15 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   activity finishes it and those above it, then makes it again; a no-history activity (FLAG_ACTIVITY_NO_HISTORY or
   android:noHistory) finishes once an opaque start covers it (a see-through one leaves it paused). Not done: one
   stopped later (`home`, or an opaque start over the see-through one), which a device also finishes; `ci-smoke.sh` checks it on `apksim://signin`; an activity that finishes in onCreate, a redirect trampoline, is not arranged in `Host.start`, so the one below stays paused until the pending start's onNewIntent, issue 435: `apksim://signin?strict=1` cancels on a resume with no callback).
+  On a foreground return directly to the activity that requested a result, Host pauses the child, restarts the
+  caller if stopped, delivers onActivityResult and resumes the caller before stopping and destroying the child.
+  A dialog leaves the caller paused. The old order delivered to a stopped caller after child teardown. A device
+  trace of two successive returns showed onStart, result, onResume, child onDestroy. ShadowSimActivity takes a
+  Parcel copy of result data at finish(), so a later change to nested extras cannot leak into the callback.
+  The ordering change is limited to a direct return in a running app. Task clearing, cross-app delivery and
+  instrumentation retain their separate paths. See scripts/check-activity-results.py.
+  A device may defer the stop until a window transition ends. Host stops the caller once covered, so a
+  child that finishes during that transition can still see a different sequence (test-app.md, result-fixture).
   The stack is kept as a device's activity manager keeps it (`Host.arrange`, where every
   path that changes it ends: start, finish (of the top or of one below it), `home`/`resume`, configuration changes,
   `recreate`, `process-death`, test runs' launches): the top resumed; below it, while everything above is translucent or floating (a

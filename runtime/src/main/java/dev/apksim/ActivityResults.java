@@ -94,6 +94,12 @@ final class ActivityResults {
     forOther.put(c, token);
   }
 
+  /** A direct return to a live requester, rather than a task clear or an activity finishing under another. */
+  boolean returnsTo(ActivityController<? extends Activity> done, Activity caller) {
+    Request r = inApp.get(done);
+    return r != null && r.requester() == caller && !caller.isFinishing() && !caller.isDestroyed();
+  }
+
   void finished(ActivityController<? extends Activity> done) {
     Integer token = forOther.remove(done);
     if (token != null) {

@@ -691,9 +691,36 @@ public final class TestActivities {
       ProfileRecorder.fullyDrawn();
     }
 
+    // On a device finish sends the result through Binder before returning. Host drains finishes later,
+    // when the sender may already have changed the result or an object inside its extras.
+    private boolean sentResult;
+    private int sentCode;
+    private Intent sentData;
+
+    @Override public int getResultCode() { return sentResult ? sentCode : super.getResultCode(); }
+    @Override public Intent getResultIntent() { return sentResult ? sentData : super.getResultIntent(); }
+
+    private void snapshotResult() {
+      sentCode = super.getResultCode();
+      Intent data = super.getResultIntent();
+      if (data != null) {
+        android.os.Parcel parcel = android.os.Parcel.obtain();
+        try {
+          data.writeToParcel(parcel, 0);
+          parcel.setDataPosition(0);
+          sentData = Intent.CREATOR.createFromParcel(parcel);
+          sentData.setExtrasClassLoader(realActivity.getClassLoader());
+        } finally {
+          parcel.recycle();
+        }
+      }
+      sentResult = true;
+    }
+
     @Implementation
     @Override
     protected void finish() {
+      if (!testRun() && !sentResult) snapshotResult();
       Exits.finishing(realActivity, "finish");  // who, for the exit line if it was the last activity
       Bundles.finishing(realActivity);  // a failure bundle's tree, while this activity's windows are still there
       super.finish();
