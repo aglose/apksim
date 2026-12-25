@@ -87,6 +87,32 @@ static void load_v(JNIEnv *env, jclass cls, jmethodID method, ...) {
   va_end(ap);
 }
 
+static void runtime_v(JNIEnv *env, jobject rt, jmethodID method, ...) {
+  va_list ap;
+  va_start(ap, method);
+  (*env)->CallVoidMethodV(env, rt, method, ap);
+  va_end(ap);
+}
+
+static jstring map_v(JNIEnv *env, jclass cls, jmethodID method, ...) {
+  va_list ap;
+  va_start(ap, method);
+  jstring result = (*env)->CallStaticObjectMethodV(env, cls, method, ap);
+  va_end(ap);
+  return result;
+}
+
+JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_DepJavaFixture_mapped(JNIEnv *env, jclass c, jstring name, jint form) {
+  jclass cls = (*env)->FindClass(env, "java/lang/System");
+  if (!cls) return NULL;
+  jmethodID m = (*env)->GetStaticMethodID(env, cls, "mapLibraryName", "(Ljava/lang/String;)Ljava/lang/String;");
+  if (!m) return NULL;
+  jvalue arg = {.l = name};
+  if (form == 0) return (*env)->CallStaticObjectMethod(env, cls, m, name);
+  if (form == 1) return map_v(env, cls, m, name);
+  return (*env)->CallStaticObjectMethodA(env, cls, m, &arg);
+}
+
 // Repeat the caller's load using each JNI calling convention. On Android all three are no-ops.
 JNIEXPORT void JNICALL Java_dev_apksim_composeapp_DepJavaFixture_reload(JNIEnv *env, jclass c, jstring name, jboolean path) {
   jclass cls = (*env)->FindClass(env, "java/lang/System");
@@ -97,6 +123,20 @@ JNIEXPORT void JNICALL Java_dev_apksim_composeapp_DepJavaFixture_reload(JNIEnv *
   (*env)->CallStaticVoidMethod(env, cls, m, name);
   if (!(*env)->ExceptionCheck(env)) load_v(env, cls, m, name);
   if (!(*env)->ExceptionCheck(env)) (*env)->CallStaticVoidMethodA(env, cls, m, &arg);
+  if ((*env)->ExceptionCheck(env)) return;
+  cls = (*env)->FindClass(env, "java/lang/Runtime");
+  if (!cls) return;
+  jmethodID get = (*env)->GetStaticMethodID(env, cls, "getRuntime", "()Ljava/lang/Runtime;");
+  if (!get) return;
+  jobject rt = (*env)->CallStaticObjectMethod(env, cls, get);
+  if (!rt) return;
+  m = (*env)->GetMethodID(env, cls, path ? "load" : "loadLibrary", "(Ljava/lang/String;)V");
+  if (!m) return;
+  (*env)->CallVoidMethod(env, rt, m, name);
+  if (!(*env)->ExceptionCheck(env)) runtime_v(env, rt, m, name);
+  if (!(*env)->ExceptionCheck(env)) (*env)->CallVoidMethodA(env, rt, m, &arg);
+  if (!(*env)->ExceptionCheck(env)) (*env)->CallNonvirtualVoidMethod(env, rt, cls, m, name);
+  if (!(*env)->ExceptionCheck(env)) (*env)->CallNonvirtualVoidMethodA(env, rt, cls, m, &arg);
 }
 
 JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_DepJavaFixture_parentValue(JNIEnv *env, jclass c) {

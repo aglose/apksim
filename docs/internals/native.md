@@ -71,10 +71,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `aLoadersLibraryPathIsLookedIn` and `aNativeMethodCalledByJniOnLoadFindsItsOwnLoadersClasses` (`pluginfixture.c`).
 - `System.load(path)` from the app's own code loads the file there when it is a library of this machine's and not one of
   the extracted ones; anything else is looked up in the APK by its file name, as all paths were before.
-- A native library calling `System.load` or `System.loadLibrary` through JNI uses the same `Natives` entry
+- A native library calling `load` or `loadLibrary` on System or Runtime, or `System.mapLibraryName`, through JNI uses the same `Natives` entry
   points as translated Java. `jniload.h` and both JNI bridges cover the variadic, V and A forms. Calls from
   the host keep the original JNI functions. `NativeLoaderTest.javaSymbolsInDtNeededDependenciesAreBound`
-  repeats the parent's load by name, and by path when the file is extracted.
+  checks the Android .so name and repeats the parent's load by name, and by path when the file is extracted.
 - `JNI_OnLoad` runs at a library's first `System.load`/`loadLibrary`, even when it is already in the process as another
   library's DT_NEEDED (`Module.jni_onload_done`), as ART keeps its own list of libraries loaded from Java. Before it
   ran only for a library not loaded yet: libfbjni, which React Native's libreactnative needs and `HybridData` then loads,

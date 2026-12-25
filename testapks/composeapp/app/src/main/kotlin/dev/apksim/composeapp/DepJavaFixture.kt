@@ -9,6 +9,7 @@ package dev.apksim.composeapp
 object DepJavaFixture {
   @JvmField var childOnLoadRan = false
 
+  @JvmStatic external fun mapped(name: String, form: Int): String
   @JvmStatic external fun reload(name: String, path: Boolean)
 
   fun loadParentOnly() {

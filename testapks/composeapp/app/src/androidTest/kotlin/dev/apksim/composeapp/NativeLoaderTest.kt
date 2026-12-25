@@ -77,7 +77,8 @@ class NativeLoaderTest {
     assertThrows(UnsatisfiedLinkError::class.java) { DepJavaFixture.reload("missing_depjava_fixture", false) }
     DepJavaFixture.reload("depjavaparent", false)
     val dir = InstrumentationRegistry.getInstrumentation().targetContext.applicationInfo.nativeLibraryDir
-    val so = File(dir, "libdepjavaparent.so")
+    for (form in 0..2) assertEquals("libdepjavaparent.so", DepJavaFixture.mapped("depjavaparent", form))
+    val so = File(dir, DepJavaFixture.mapped("depjavaparent", 2))
     if (so.isFile) DepJavaFixture.reload(so.absolutePath, true)
   }
 

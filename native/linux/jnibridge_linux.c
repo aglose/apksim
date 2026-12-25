@@ -98,6 +98,70 @@ static void JNICALL s_call_static_void(JNIEnv *env, jclass cls, jmethodID method
   va_end(args);
 }
 
+static jobject (JNICALL *original_StaticObject)(JNIEnv *env, jclass cls, jmethodID method, va_list args);
+
+static jobject guest_StaticObject(JNIEnv *env, jclass cls, jmethodID method, va_list args, const void *caller) {
+  if (method == jni_load.system_map && jni_guest_call(caller))
+    return original_StaticObject(env, jni_load.natives, jni_load.map, args);
+  return original_StaticObject(env, cls, method, args);
+}
+
+static jobject JNICALL guest_StaticObjectV(JNIEnv *env, jclass cls, jmethodID method, va_list args) {
+  return guest_StaticObject(env, cls, method, args, __builtin_return_address(0));
+}
+
+static jobject JNICALL guest_StaticObject_args(JNIEnv *env, jclass cls, jmethodID method, ...) {
+  va_list args;
+  va_start(args, method);
+  jobject result = guest_StaticObject(env, cls, method, args, __builtin_return_address(0));
+  va_end(args);
+  return result;
+}
+
+static void (JNICALL *original_Void)(JNIEnv *env, jobject obj, jmethodID method, va_list args);
+
+static void guest_Void(JNIEnv *env, jobject obj, jmethodID method, va_list args, const void *caller) {
+  jmethodID target = runtime_load_target(method);
+  if (target && jni_guest_call(caller)) {
+    call_static_void_v(env, jni_load.natives, target, args);
+    return;
+  }
+  original_Void(env, obj, method, args);
+}
+
+static void JNICALL guest_VoidV(JNIEnv *env, jobject obj, jmethodID method, va_list args) {
+  guest_Void(env, obj, method, args, __builtin_return_address(0));
+}
+
+static void JNICALL guest_Void_args(JNIEnv *env, jobject obj, jmethodID method, ...) {
+  va_list args;
+  va_start(args, method);
+  guest_Void(env, obj, method, args, __builtin_return_address(0));
+  va_end(args);
+}
+
+static void (JNICALL *original_NonvirtualVoid)(JNIEnv *env, jobject obj, jclass cls, jmethodID method, va_list args);
+
+static void guest_NonvirtualVoid(JNIEnv *env, jobject obj, jclass cls, jmethodID method, va_list args, const void *caller) {
+  jmethodID target = runtime_load_target(method);
+  if (target && jni_guest_call(caller)) {
+    call_static_void_v(env, jni_load.natives, target, args);
+    return;
+  }
+  original_NonvirtualVoid(env, obj, cls, method, args);
+}
+
+static void JNICALL guest_NonvirtualVoidV(JNIEnv *env, jobject obj, jclass cls, jmethodID method, va_list args) {
+  guest_NonvirtualVoid(env, obj, cls, method, args, __builtin_return_address(0));
+}
+
+static void JNICALL guest_NonvirtualVoid_args(JNIEnv *env, jobject obj, jclass cls, jmethodID method, ...) {
+  va_list args;
+  va_start(args, method);
+  guest_NonvirtualVoid(env, obj, cls, method, args, __builtin_return_address(0));
+  va_end(args);
+}
+
 static void install_class_lookup(JNIEnv *env, jclass cls) {
   jvmtiEnv *jvmti;
   jniNativeInterface *table;
@@ -107,6 +171,15 @@ static void install_class_lookup(JNIEnv *env, jclass cls) {
     call_static_void_v = table->CallStaticVoidMethodV;
     table->CallStaticVoidMethodV = s_call_static_void_v;
     table->CallStaticVoidMethod = s_call_static_void;
+    original_StaticObject = table->CallStaticObjectMethodV;
+    table->CallStaticObjectMethodV = guest_StaticObjectV;
+    table->CallStaticObjectMethod = guest_StaticObject_args;
+    original_Void = table->CallVoidMethodV;
+    table->CallVoidMethodV = guest_VoidV;
+    table->CallVoidMethod = guest_Void_args;
+    original_NonvirtualVoid = table->CallNonvirtualVoidMethodV;
+    table->CallNonvirtualVoidMethodV = guest_NonvirtualVoidV;
+    table->CallNonvirtualVoidMethod = guest_NonvirtualVoid_args;
     jni_classes_install(env, cls, table);
     call_object_method_a = table->CallObjectMethodA;
     table->CallObjectMethodA = s_call_object_method_a;
