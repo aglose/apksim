@@ -4370,13 +4370,15 @@ static void on_tap_msg_done(GObject *obj, GAsyncResult *res, gpointer data) {
   g_free(ans);
   free(ctx);
 
-  v->pending_tap = tc;
-  v->pending_tap_timer = g_timeout_add(350, finish_tap_click_cb, tc);
-
   // wrap_content views keep v->window at 1 CSS px tall so 100vh never grows in a feedback loop;
   // temporarily grow v->window to cover the tap point, wait for GTK allocation + WebProcess layout, then send XTest.
   int alloc_h = gtk_widget_get_allocated_height(GTK_WIDGET(v->web));
-  if (v->open_height && py >= alloc_h) {
+  gboolean need_resize = (v->open_height && py >= alloc_h);
+
+  v->pending_tap = tc;
+  v->pending_tap_timer = g_timeout_add(need_resize ? 1000 : 250, finish_tap_click_cb, tc);
+
+  if (need_resize) {
     int cur_w = 0, cur_h = 0;
     gtk_window_get_size(GTK_WINDOW(v->window), &cur_w, &cur_h);
     int tap_w = cur_w > 0 ? cur_w : (v->width_px > 0 ? v->width_px : 1);

@@ -453,6 +453,13 @@ final class PageProxyCheck {
     int h2Socks = tls(servers, "h2.localhost", "h2", (s, in, out) -> H2RuleCheck.serve(s));
     try (SSLSocket s = layer(socksTunnel("h2.localhost", h2Socks, proxy.user(), proxy.password()), "h2.localhost", only(proxy.leafKey()), "h2", "http/1.1")) {
       same("h2", s::getApplicationProtocol, "socks5 preserves h2 when no POST or asker is active");
+      // Arming a POST to another origin retires this H2 connection via GOAWAY rather than closing it abruptly.
+      PageProxy.registerPost(76, "https://h1.localhost:443/other", "x=1".getBytes(StandardCharsets.UTF_8));
+      s.getOutputStream().write("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\0\0\0\4\0\0\0\0\0".getBytes(StandardCharsets.ISO_8859_1));
+      s.getOutputStream().flush();
+      byte[] prefaceReply = s.getInputStream().readNBytes(9);
+      check(prefaceReply.length == 9 && prefaceReply[3] == 4, "socks5 H2 to unrelated origin stays open across registerPost");
+      PageProxy.clearPosts();
     }
     int echo = serve(PageProxyCheck::echoPost);
     int echoTls = tls(servers, "h1.localhost", null, PageProxyCheck::echoPost);

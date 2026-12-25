@@ -210,14 +210,28 @@ public final class PageProxy {
   public static void registerPost(long formId, String url, byte[] body) {
     String origin = postOrigin(url);
     if (origin == null) return;
+    String target = postTarget(origin);
     POSTS.put(formId, new PostEntry(origin, body == null ? new byte[0] : body.clone()));
     postGuardUntil = System.nanoTime() + 10_000_000_000L;
     for (Conn c : SOCKS_OPEN) {
-      // Close idle HTTP/2 SOCKS5 sockets synchronously so WebKit opens a fresh connection into PageReader
-      // rather than racing an armed X-Apksim-Post header onto an already-open H2 pipe.
-      if (c.two && !c.pageLast) c.close();
+      // Close HTTP/2 SOCKS5 sockets already connected to the POST's target host:port synchronously so WebKit opens
+      // a fresh connection into PageReader rather than racing X-Apksim-Post onto an open H2 pipe; retire all others.
+      if (c.two && target.equals(c.reached)) c.close();
       else c.retire();
     }
+  }
+
+  private static String postTarget(String origin) {
+    boolean https = origin.startsWith("https://");
+    String hostPort = origin.substring(origin.indexOf("://") + 3);
+    if (hostPort.startsWith("[")) {
+      int close = hostPort.indexOf(']');
+      String h = hostPort.substring(1, close);
+      String p = close + 1 < hostPort.length() && hostPort.charAt(close + 1) == ':' ? hostPort.substring(close + 2) : (https ? "443" : "80");
+      return h + ":" + p;
+    }
+    int colon = hostPort.lastIndexOf(':');
+    return colon > 0 ? hostPort : hostPort + (https ? ":443" : ":80");
   }
 
   /** Drops any pending armed POST bodies, e.g. on Mac.reset() between tests. */
