@@ -397,7 +397,7 @@ class Instance:
         try:
             # Give a 60 s condition wait room to reply when the overall call budget allows.
             limit = 65 if text.startswith("wait until ") else 60
-            self.sock.settimeout(limit if rem is None else max(0.2, min(limit, rem)))
+            self.sock.settimeout(limit if rem is None else min(limit, rem))
             self.sock.sendall((text + "\n").encode())
             r = self.rf.readline()
         except OSError as e:
@@ -1146,7 +1146,7 @@ TOOLS = [
         sequence={"type": "array", "minItems": 1, "maxItems": 50,
                   "items": {"type": "object", "properties": TAP_TARGET, "additionalProperties": False,
                             "oneOf": [{"required": ["ref"], "maxProperties": 1}, {"required": ["text"], "maxProperties": 1},
-                                      {"required": ["x", "y"]}]}}))),
+                                      {"required": ["x", "y"], "maxProperties": 2}]}}))),
     ("type", "Type text (optionally tap ref/tap_text/selector first to focus a field).", S(
         {"text": STR, "ref": STR, "tap_text": STR, "selector": SEL}, ["text"])),
     ("key", "Press a key (ENTER, DEL, TAB, ...).", S({"key": STR, "count": INT, "modifiers": {"type": "array", "items": STR}}, ["key"])),

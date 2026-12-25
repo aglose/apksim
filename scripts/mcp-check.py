@@ -336,7 +336,8 @@ qc.ok("launch", apk=apk)
 point = dict(x=7, y=9)
 for bad in (dict(count=0), dict(count=11), dict(count=True), dict(count=2, ref="e1"), dict(delay_ms=-1), dict(delay_ms=1001)):
     check(qc.tool("tap", **point, **bad)[1].get("isError"), "refused before tapping: %s" % bad)
-for bad in (dict(sequence=[]), dict(sequence=[point] * 51), dict(sequence=[point], count=2), dict(sequence=[point], ref="e1"),
+for bad in (dict(sequence=[]), dict(sequence=[point] * 51), dict(sequence=[point], count=2),
+            dict(sequence=[point], ref="e1"), dict(sequence=[point, dict(point, ref="e1")]),
             dict(sequence=[point, dict(x=3)]), dict(sequence=[point, dict(text=4)]), dict(sequence=[point, dict(ref="bad")])):
     check(qc.tool("tap", **bad)[1].get("isError"), "invalid tap sequence refused: %s" % str(bad)[:80])
 check(qc.ok("activity") == "settle", "validated the whole sequence before sending any input")
@@ -352,6 +353,14 @@ t, res = qc.tool("steps", steps=[dict(action="tap", x=1, y=2, count=10, delay_ms
 check(res.get("isError") and "timed out" in t and "1 confirmed" in t and qc.ok("activity").endswith("|tap 7 9|tap 1 2"),
       "a delay beyond the call deadline stops both the burst and the remaining steps")
 q.stdin.close(); q.wait(30)
+# A delay can leave less than 200 ms for the next reply. Check the socket budget without timing the scheduler.
+import mcp
+from unittest.mock import Mock, patch
+conn = Mock()
+conn.rf.readline.return_value = "ok\n"
+with patch.object(mcp, "left", return_value=0.05):
+    mcp.Instance.cmd(conn, "tap 3 4")
+check(conn.sock.settimeout.call_args[0] == (0.05,), "a late tap gets only the remaining 50 ms")
 # --- an instance's `error:` answer is the tool's error; a targeted swipe names one node; a fractional density passes
 q, qc = stuck("err", 5)
 qc.ok("launch", apk=apk)
