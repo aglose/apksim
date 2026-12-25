@@ -31,6 +31,7 @@ try (ApksimInstance app = ApksimLaunch.of(Path.of("/opt/apksim/apksim"), Path.of
   the app's package and the activity on top.
 - **The device's shell.** `shell("am", "start", "-W", "-n", "com.example/.DetailActivity", "--es", "id", "7")` runs a command as `adb shell` does, with no
   adb: `am`, `pm`, `settings`, `input`, `dumpsys` ([adb device](https://apksim.dev/latest/adb-device/) has the list). Each argument arrives as it is, spaces and quotes too. A command that fails is a status, not an exception.
+  The result has the output as bytes, `text()` as text, and `truncated()` when the command printed more than the 256 KB that arrive.
 - **The end.** `onExit()` completes with the launcher's status and its reason, such as `exit 10` for a crash or
   `exit 124` for `--timeout` ([exit statuses](exit-statuses.md)). A command in flight at that moment, or sent later, fails and says the same. A launch
   that ends before it is ready fails with the reason and the last lines it printed. End the app with

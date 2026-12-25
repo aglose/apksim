@@ -766,9 +766,13 @@ public final class DeviceBridge {
         }
       }
     }
-    DeviceTarget.Result r = DeviceTarget.run(serial, List.of("shell", line), 60, 256 * 1024);
-    byte[] out = r.out().getBytes(StandardCharsets.UTF_8);
-    return "ok " + r.code() + " " + Base64.getEncoder().encodeToString(out);
+    return shellAnswer(serial, line);
+  }
+
+  /** LINE run by the device's shell, answered as the simulator's `tabshell` does. */
+  static String shellAnswer(String serial, String line) throws IOException {
+    DeviceTarget.Result r = DeviceTarget.run(serial, List.of("shell", line), 60, dev.apksim.TabShell.MAX_OUT + 1);  // one more tells that there is more
+    return dev.apksim.TabShell.answer(r.code(), r.bytes());
   }
 
   /**

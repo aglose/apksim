@@ -167,7 +167,7 @@ keeps both in `beam/logs/ID.access` for after the session), and before `x TEXT` 
 "text","exception"}` (`Crash.endJson`, the reason passed to `Session.stop(reason, why)`); `beam-check.py` and `serve-check.py --crash-app` check them.
 Shell commands (issue 397, docs/serve.md "Shell commands"): a tab's `shell ID LINE` runs an adb shell line in its
 session without an adb device (`Session.shellCommand` → the instance's `tabshell`, on a control connection of its own, at
-most four at once), answered `a {"id","status","out"}`: `am start`, `am broadcast`, `settings get|put` and `cat` of one file in the app's own files/cache folders (issue 408) for the app's own
+most four at once), answered `a {"id","status","out"}`, and `"truncated": true` when the output was cut: `am start`, `am broadcast`, `settings get|put` and `cat` of one file in the app's own files/cache folders (issue 408) for the app's own
 package, anything else status 126; `--no-shell` turns it off; the `i` message says `"shell": "off|limited|full"`. On
 `apksim beam` with the owner's `apksim beam config allow-adb on` (read again at every start and command), a start with
 `"adb": true` gets the whole adb shell and an adb device on loopback (`--adb auto`, through the agent's `--beam-adb` launch marker, never saved
@@ -731,7 +731,7 @@ deadline and stops on the first error. The check counts taps across a timeout an
   on its own thread, so one can stream while another drives.
 - `TabShell`: `tabshell limited|full BASE64`, an `adb shell` line a browser tab sent (`apksim serve` and `beam`,
   issue 397; docs/serve.md "Shell commands", docs/beam.md "adb commands in a session"), run by `AdbShell.runForTab` on
-  the control connection's own thread (the shell's commands wait for Host's loop) and answered `ok STATUS BASE64`.
+  the control connection's own thread (the shell's commands wait for Host's loop) and answered `ok STATUS BASE64`, and ` truncated` when the output was cut.
   `limited`: one command, only `am start`, `am broadcast` and `settings get|put` and `cat` of one file in the app's own folders (issue 408) for the app's own package
   (`TabShell.refusal`; anything else is status 126); `full` (a beamed session that asked for adb while its Mac's owner allows
   it, `allow-adb on`, read at each use): the whole shell, nothing streaming, a minute at most. Only the server sends it: it is not a command a tab may type.

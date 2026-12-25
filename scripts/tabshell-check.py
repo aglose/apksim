@@ -89,6 +89,9 @@ data = "/data/data/" + a.package
 shell("am broadcast -a dev.apksim.testapp.SET_FLAG --es name tab --ez value true")
 r = shell(f"cat {data}/files/flags.txt")
 sc.check(r.get("status") == 0 and r.get("out") == "tab=true source=override\n", f"cat of a file the app wrote: {r}")
+for name, cut in (("full.txt", None), ("over.txt", True)):
+    r = shell(f"cat {data}/files/{name}")
+    sc.check(r.get("status") == 0 and r.get("out") == "x" * (256 * 1024) and r.get("truncated") == cut, f"cat of {name}: {len(r.get('out', ''))} bytes, truncated {r.get('truncated')}")
 r = shell("cat files/flags.txt")
 sc.check(r.get("status") == 126, f"a relative path is resolved from / and refused: {r}")
 for bad in (f"cat {data}/files/../../../../etc/hosts", f"cat {data}/files/../shared_prefs/x.xml", "cat /etc/hosts", f"cat {data}/files/link-out", f"cat {data}/shared_prefs/x.xml", f"cat {data}/files/link-in", f"cat {data}/files/../shared_prefs/x.xml",
