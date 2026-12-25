@@ -55,7 +55,7 @@ cat > probe.c <<'C'
 JNIEXPORT jint JNICALL Java_test_audio_Probe_probe(JNIEnv *env, jclass cls) {
   char sdk[PROP_VALUE_MAX] = {0};
   int length = __system_property_get("ro.build.version.sdk", sdk);
-  int bits = length == 0 && !sdk[0] ? 0 : length == 2 && !strcmp(sdk, "37") ? 1 : -8;
+  int bits = length == 2 && !strcmp(sdk, "37") ? 1 : -8;  // with AAudio or without
   void *handle = dlopen("libaaudio.so", RTLD_NOW);
   if (handle) {
     bits |= 2;
@@ -118,7 +118,7 @@ def launch(enabled, warm):
             if proc.poll() is None:
                 proc.terminate()
     assert ("] handoff " in text) == warm, text[-2500:]
-    assert f"AAUDIO_PROBE={7 if enabled else 0}" in text, text[-2500:]
+    assert f"AAUDIO_PROBE={7 if enabled else 1}" in text, text[-2500:]
     print(f"PASS: warm={warm}, AAudio={enabled}", flush=True)
 
 for enabled in (False, True):
