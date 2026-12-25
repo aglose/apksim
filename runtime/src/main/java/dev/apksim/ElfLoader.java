@@ -377,7 +377,7 @@ final class ElfLoader {
     }
   }
 
-  /** Marks the reason below, for EngineHint: apksim's other engine runs on the same CPU. */
+  /** Marks the reason below, for EngineHint: what is missing is in the build of the app, not in apksim. */
   static final String OTHER_ABI = " only: this computer runs ";
 
   /** For {@link #otherAbiOnly}: every library the APK (its splits, those left out for their ABI too) has, by its file name, with its ABIs. */
@@ -410,7 +410,9 @@ final class ElfLoader {
       for (Path apk : apks) {
         try (ZipFile zip = new ZipFile(apk.toFile())) {
           for (Enumeration<? extends ZipEntry> e = zip.entries(); e.hasMoreElements(); ) {
-            java.util.regex.Matcher m = LIBRARY.matcher(e.nextElement().getName());
+            String entry = e.nextElement().getName();
+            if (!entry.startsWith("lib/")) continue;  // most of a large APK, on the app's thread
+            java.util.regex.Matcher m = LIBRARY.matcher(entry);
             if (m.matches()) found.computeIfAbsent(m.group(2), n -> new java.util.TreeSet<>()).add(m.group(1));
           }
         } catch (IOException ignored) {
@@ -423,7 +425,7 @@ final class ElfLoader {
     String own = HostOs.apkAbi();
     if (abis == null || abis.contains(own)) return null;
     return ABI_DIR + soName + " is not in the APK, which has it for " + String.join(", ", abis) + OTHER_ABI + own
-        + " native code. Use a build of the app with " + own + " libraries"
+        + " native code. If the app needs it, use a build with " + own + " libraries"
         + (abis.contains("arm64-v8a") ? ", or an arm64 computer" : abis.contains("x86_64") ? ", or an x86_64 Linux computer" : "");
   }
 
@@ -451,13 +453,13 @@ final class ElfLoader {
   static String refusal(Throwable t) {
     String[] last = refused;
     String name = last == null ? null : last[0], why = last == null ? null : last[1];
-    boolean about = false, link = false;
+    boolean about = false, unbound = false;
     String other = null;
     int depth = 0;
     for (Throwable x = t; x != null && depth++ < 20; x = x.getCause()) {
-      link |= x instanceof UnsatisfiedLinkError;
       String m = x.getMessage();
       if (m == null) continue;
+      unbound |= x instanceof UnsatisfiedLinkError && m.startsWith("'");  // HotSpot's 'void a.B.c()'
       if (last != null) {
         if (m.contains(why) && !why.contains(GLES) && !why.contains(OTHER_ABI)) return null;
         about |= m.contains(name);
@@ -466,7 +468,7 @@ final class ElfLoader {
       while (other == null && named.find()) other = otherAbiOnly(named.group());
     }
     if (about) return why.contains(name) ? why : name + ": " + why;
-    return other != null || !link || last == null || !why.contains(OTHER_ABI) ? other : why;
+    return other != null || !unbound || last == null || !why.contains(OTHER_ABI) ? other : why;
   }
 
   /** native/elfloader.c's words where a library needs the OpenGL ES library that this Mac lacks or cannot load. */

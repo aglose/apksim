@@ -41,7 +41,7 @@ import kotlinx.coroutines.launch
  *   reporters do, then crashes as `coroutine`: the process ends as without it.
  * - `library`: catches the error of a library that does not load (with `--skip-library loaderfixture`), then crashes
  *   with a guess at the reason, as loader helpers do; `library-unrelated` crashes over something else after it, and
- *   `library-native` calls a native method that library has. `library-unasked` crashes naming it without having tried
+ *   `library-native` calls a native method that library has, `library-other` loads one that no APK has. `library-unasked` crashes naming it without having tried
  *   to load it, as SoLoader does when it finds no such file.
  * - `memory`: thrown on a thread of the app's own ("crash-memory") with the heap full, until its handler returns.
  */
@@ -97,13 +97,14 @@ class CrashActivity : androidx.activity.ComponentActivity() {
       "library-unasked" -> handler.postDelayed({
         throw UnsatisfiedLinkError("couldn't find DSO to load: libloaderfixture.so")
       }, 300)
-      "library", "library-unrelated", "library-native" -> handler.postDelayed({
+      "library", "library-unrelated", "library-native", "library-other" -> handler.postDelayed({
         try {
           System.loadLibrary("loaderfixture")
         } catch (e: UnsatisfiedLinkError) {
           Log.w(TAG, "crash: ${e.message}")
         }
         if (kind == "library-native") bodyless()
+        if (kind == "library-other") System.loadLibrary("nosuchfixture")
         throw IllegalStateException(if (kind == "library") "Could not find 'libloaderfixture.so'. Looked for: [armeabi-v7a]" else "something else")
       }, 300)
       "resume", "config", "destroy" -> {}

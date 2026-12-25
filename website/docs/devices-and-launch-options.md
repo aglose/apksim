@@ -96,7 +96,7 @@ If you pinned a release with `apksim use`, that release must include the scanner
 ```bash
 apksim compat app.apk
 apksim compat --json app.apk
-apksim compat --check app.apk   # exit 1 when there is a likely blocker
+apksim compat --check app.apk   # exit 3 when there is a likely blocker
 ```
 
 The report lists the package, SDK levels, available native ABIs and the host ABI inferred from Python.
@@ -137,7 +137,7 @@ and the loader's system library list. `missingImports` lists unresolved strong i
 The scanner reads manifest declarations and DEX references, including unused dependencies. It can miss
 renamed classes, reflection, dynamically loaded code and imports resolved at run time. It assumes the APK's
 matching libraries are loaded together. A successful scan exits 0 even with likely blockers, unless
-you pass `--check`, which makes them exit 1. Invalid input or usage exits 2. The separate `compat` control command reports compatibility gates hit by a running app.
+you pass `--check`, which makes them exit 3. Invalid input or usage exits 2. The separate `compat` control command reports compatibility gates hit by a running app.
 
 ## Launch options
 

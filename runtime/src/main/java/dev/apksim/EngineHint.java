@@ -61,7 +61,7 @@ final class EngineHint {
   static boolean enginesOwn(Throwable t) {
     int depth = 0;
     for (Throwable x = t; x != null && depth++ < 20; x = x.getCause()) {
-      // The APK has its libraries for another CPU only: no engine here has them.
+      // The APK has its libraries for another CPU only: the app's build lacks them, not apksim.
       if (x.getMessage() != null && x.getMessage().contains(ElfLoader.OTHER_ABI)) return false;
     }
     depth = 0;

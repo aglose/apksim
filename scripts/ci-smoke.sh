@@ -1010,7 +1010,7 @@ echo "Crash over a library that did not load: exit $code, $(grep '^\[apksim\] ex
 [[ "$code" == 10 ]] && grep -q '^\[apksim\] exit 10: .*); earlier, lib/.*/libloaderfixture.so is skipped (--skip-library)$' "$OUT/crash-library.log" \
   || { echo "the exit line does not say why the library did not load" >&2; tail -40 "$OUT/crash-library.log" >&2; exit 1; }
 # The same crash of an APK whose libraries are for the other CPU only (an arm64-only build on x86_64): the exit line names the
-# ABI, and no other engine is suggested, as it runs on the same CPU.
+# ABI, and no other engine is suggested.
 case "$PLATFORM" in *amd64*) OWN_ABI=x86_64 OTHER_ABI=arm64-v8a;; *) OWN_ABI=arm64-v8a OTHER_ABI=x86_64;; esac
 python3 -I - "$APK" "$OUT/other-abi.apk" "$OTHER_ABI" <<'PY'
 import sys, zipfile

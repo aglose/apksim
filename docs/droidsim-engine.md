@@ -92,7 +92,7 @@ code that does not verify, or a native crash after the app's library called a fu
 ```
 
 It is only a suggestion, also printed in the x86-64 Linux image, which has no Android CLI: follow it on a computer that does. apksim never starts the other engine by itself, and says nothing for an exception the app threw
-or a crash after the first frame. An app that ends because this Mac has no OpenGL ES library is told to run `apksim gles install` instead, and one whose APK has its libraries for another CPU only is told to use a build for this one: the other engine runs on the same CPU. [`apksim compat`](https://apksim.dev/latest/limitations/) tells what an APK uses that apksim lacks,
+or a crash after the first frame. An app that ends because this Mac has no OpenGL ES library is told to run `apksim gles install` instead, and one whose APK has its libraries for another CPU only is told to use a build for this one. [`apksim compat`](https://apksim.dev/latest/limitations/) tells what an APK uses that apksim lacks,
 and an [issue](https://github.com/aglose/apksim/issues) about the app is welcome either way.
 
 ## Checked by

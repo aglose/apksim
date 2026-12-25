@@ -395,7 +395,7 @@ def check_inputs(apk, tmp, launcher):
                                                    for f in report["findings"]), report
     # Libraries for the other CPU apksim runs on: the finding names it and that computer, for a program too, and --check fails.
     other, host = ("x86_64", "x86_64-linux-host") if abi == "arm64-v8a" else ("arm64-v8a", "arm64-host")
-    for target, status, code in ((other, "likely blocker", 1), (abi, "supported", 0)):
+    for target, status, code in ((other, "likely blocker", 3), (abi, "supported", 0)):
         with zipfile.ZipFile(path, "w") as z:
             z.writestr("AndroidManifest.xml", app_manifest)
             z.writestr(f"lib/{target}/libbitmapfixture.so", data)

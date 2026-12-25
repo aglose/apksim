@@ -152,7 +152,12 @@ final class Crashes {
       // Swept at the next launch.
     }
     try {
-      String refusal = lastCrash == null ? null : ElfLoader.refusal(lastCrash);
+      String refusal = null;
+      try {
+        if (lastCrash != null) refusal = ElfLoader.refusal(lastCrash);
+      } catch (Throwable ignored) {
+        // It may open the APK (out of memory): the exit line is said without it.
+      }
       Exits.log(10, "the app crashed (FATAL EXCEPTION above)" + (refusal == null ? "" : "; earlier, " + refusal));
       String hint = lastCrash != null && ElfLoader.notApksims(lastCrash) ? null : EngineHint.of(lastCrash);
       if (hint != null) say(hint);

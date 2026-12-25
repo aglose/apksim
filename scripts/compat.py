@@ -20,7 +20,7 @@ SCHEMA = 1  # of --json: raised when a field changes meaning or goes, not when o
 # What to try for a likely blocker, by its check, for a program that picks where an app runs (`fallbacks`). native() adds the host for "abi".
 FALLBACKS = {
     "abi": ["matching-abi-build"],
-    "dependencies": ["complete-splits"],
+    "dependencies": ["complete-splits", "other-build"],
     "elf": ["other-build"],
     "gles": ["install-gles"],
     "pages": ["16kb-build", "move-shared-data", "linux-host"],
@@ -472,7 +472,7 @@ def printable(value):
 def main():
     p = argparse.ArgumentParser(prog="apksim compat", description=__doc__)
     p.add_argument("--json", action="store_true", help="include per-library results and all missing symbols")
-    p.add_argument("--check", action="store_true", help="exit 1 when a likely blocker is found (0 without this)")
+    p.add_argument("--check", action="store_true", help="exit 3 when a likely blocker is found (0 without this)")
     p.add_argument("apk")
     args = p.parse_args()
     try:
@@ -488,7 +488,7 @@ def main():
         for f in result["findings"]:
             print(f"  {f['status']:14} {f['check']}: {printable(f['message'])}")
         print("Static references include unused dependencies. Run the app to verify.")
-    return int(args.check and result["verdict"] == LEVELS[2])
+    return 3 if args.check and result["verdict"] == LEVELS[2] else 0  # 1 is Python's own, for a scanner that broke
 
 
 if __name__ == "__main__":
