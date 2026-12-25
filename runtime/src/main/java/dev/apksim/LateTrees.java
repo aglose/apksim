@@ -69,18 +69,23 @@ final class LateTrees {
    * ask then: nothing is drawn, and the view would be taken for one without a tree.
    */
   static boolean waking(List<View> roots) {
+    return waking(roots, true);
+  }
+
+  /** Autofill still needs providers such as Flutter's, but never reads a WebView. */
+  static boolean waking(List<View> roots, boolean pages) {
     if (TestActivities.testRun()) return false;  // a test has UiAutomation
     boolean waiting = false;
-    for (View root : roots) waiting |= waking(root);
+    for (View root : roots) waiting |= waking(root, pages);
     return waiting;
   }
 
-  private static boolean waking(View v) {
-    if (v.getVisibility() != View.VISIBLE) return false;
+  private static boolean waking(View v, boolean pages) {
+    if (v.getVisibility() != View.VISIBLE || !pages && v instanceof android.webkit.WebView) return false;
     boolean waiting = v.getWidth() > 0 && v.getHeight() > 0
         && (v instanceof android.webkit.WebView ? dev.apksim.webview.Mac.treeAwaited(v) : OWN_PROVIDER.get(v.getClass()) && first(v));
     if (v instanceof ViewGroup g) {
-      for (int i = 0; i < g.getChildCount(); i++) waiting |= waking(g.getChildAt(i));
+      for (int i = 0; i < g.getChildCount(); i++) waiting |= waking(g.getChildAt(i), pages);
     }
     return waiting;
   }

@@ -5,7 +5,7 @@
 
 static   libwebview.dylib is built and imports nothing that changes the process's locale (native.md's rule)
 cost     a launch of the test app's home screen loads no class of dev.apksim.webview, so no library and no WebKit;
-         a WebView with about:blank alone (gaps-fixture) does not load the library either
+         a WebView with about:blank alone (gaps-fixture) does not load the library either. Autofill leaves the page unread
 tests    WebViewPageTest: a page from memory with its callbacks in order, its script, evaluateJavascript, a
          @JavascriptInterface that answers, bounds, pixels, loads that fail, are stopped or replaced; a script has no
          touch's rights (the Mac's clipboard). WebViewInputTest: touches, scrolling, the wheel, keys, an input method, the
@@ -98,6 +98,21 @@ def cost(out, port):
         r, text = launch("library=info", out / f"{case}.log", "--feature", "gapsfixture." + case, BLANK)
         check(f"{case}: {'the' if want else 'no'} WebKit library is loaded", r.returncode == 0 and f"did {case}" in r.stdout
               and "Loaded library" in text and ("libwebview.dylib" in text) == want, f"exit {r.returncode}\n{r.stdout[-600:]}")
+
+    # The first page read loads PageTree's Node class. Neither the command nor the later polls should do that.
+    classes = out / "autofill-classes.log"
+    node = "dev.apksim.webview.PageTree$Node "
+    with app(out / "autofill.log", port, "--no-autofill", "--jvm", f"-Xlog:class+load:file={classes}") as (say, _):
+        say("open apksim://webview?login")
+        say("settle 10000")
+        state = say("autofill fill Username=tester&submit=Sign+in")
+        end = time.monotonic() + 12
+        while state in ("waiting", "filling") and time.monotonic() < end:
+            time.sleep(0.1)
+            state = say("autofill")
+        read = node in classes.read_text()
+        check("Autofill leaves the page unread until nodes asks for it", state.startswith("done:") and not read
+              and "Page untouched" in say("nodes") and node in classes.read_text(), (state, read))
 
 
 def suite(out, name, *options, tests=f"{PAGE_TEST},{INPUT_TEST},{NAVIGATION_TEST},{FILES_TEST},{INTERCEPT_TEST},{TREE_TEST},dev.apksim.composeapp.WebViewProviderTest", least=119, skips=12, extras=(), app=APP):

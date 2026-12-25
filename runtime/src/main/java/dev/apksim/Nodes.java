@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /**
  * The screen as accessibility services see it: every view and every virtual node (Compose publishes its
@@ -131,23 +132,32 @@ final class Nodes {
 
   /** Visits every node under [roots], depth first. */
   static void walk(List<View> roots, Consumer<Node> visit) {
-    walkDepth(roots, (n, depth) -> visit.accept(n));
+    walk(roots, v -> true, visit);
+  }
+
+  /** Skip a subtree before asking its view for a provider. A WebView builds its tree on the first read. */
+  static void walk(List<View> roots, Predicate<View> include, Consumer<Node> visit) {
+    walkDepth(roots, include, (n, depth) -> visit.accept(n));
   }
 
   /** Visits every node under [roots], depth first, with its depth (a window's root view is 0). */
   static void walkDepth(List<View> roots, BiConsumer<Node, Integer> visit) {
-    for (View root : roots) walkView(root, 0, visit);
+    walkDepth(roots, v -> true, visit);
   }
 
-  private static void walkView(View v, int depth, BiConsumer<Node, Integer> visit) {
-    if (v.getVisibility() != View.VISIBLE) return;
+  private static void walkDepth(List<View> roots, Predicate<View> include, BiConsumer<Node, Integer> visit) {
+    for (View root : roots) walkView(root, 0, include, visit);
+  }
+
+  private static void walkView(View v, int depth, Predicate<View> include, BiConsumer<Node, Integer> visit) {
+    if (v.getVisibility() != View.VISIBLE || !include.test(v)) return;
     AccessibilityNodeProvider p = v.getAccessibilityNodeProvider();
     if (p != null) {
       walkVirtual(v, p, AccessibilityNodeProvider.HOST_VIEW_ID, depth, visit);
       // Views the provider's owner hosts (Compose's AndroidView interop: AndroidViewsHandler and its holders) are
       // children of the host view, not virtual nodes: the platform's tree continues into them, so this does too.
       if (v instanceof android.view.ViewGroup g) {
-        for (int i = 0; i < g.getChildCount(); i++) walkView(g.getChildAt(i), depth + 1, visit);
+        for (int i = 0; i < g.getChildCount(); i++) walkView(g.getChildAt(i), depth + 1, include, visit);
       }
       return;
     }
@@ -164,7 +174,7 @@ final class Nodes {
     }
     visit.accept(new Node(v, AccessibilityNodeProvider.HOST_VIEW_ID, info), depth);
     if (v instanceof android.view.ViewGroup g) {
-      for (int i = 0; i < g.getChildCount(); i++) walkView(g.getChildAt(i), depth + 1, visit);
+      for (int i = 0; i < g.getChildCount(); i++) walkView(g.getChildAt(i), depth + 1, include, visit);
     }
   }
 

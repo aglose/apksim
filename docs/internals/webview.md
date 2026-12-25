@@ -465,7 +465,8 @@ elements without knowing of pages. It was one empty view before.
   whole site.
 - An `input` of type `password` is always a text field with bullets, even with `contenteditable` or an ARIA role that would
   expose its value as text or a number. `WebViewTreeTest` (11 tests, only with `-e webview true`), in part `tests` of `webview-check.py`.
-- Autofill leaves out every node hosted by a WebView before matching fields, labels or buttons. Part `screen` checks that
+- Autofill skips the WebView before asking for its provider. `autofill fill` still waits for Flutter, but never for a page.
+  Part `cost` checks that the first `PageTree$Node` comes only with a later `nodes` command. Part `screen` checks that
   only the app's form is filled and submitted when the page above it uses the same labels (`apksim://webview?login`).
 
 ## Not done
