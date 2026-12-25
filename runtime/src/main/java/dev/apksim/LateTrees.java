@@ -81,9 +81,9 @@ final class LateTrees {
   }
 
   private static boolean waking(View v, boolean pages) {
-    if (v.getVisibility() != View.VISIBLE || !pages && v instanceof android.webkit.WebView) return false;
+    if (v.getVisibility() != View.VISIBLE) return false;
     boolean waiting = v.getWidth() > 0 && v.getHeight() > 0
-        && (v instanceof android.webkit.WebView ? dev.apksim.webview.Mac.treeAwaited(v) : OWN_PROVIDER.get(v.getClass()) && first(v));
+        && (v instanceof android.webkit.WebView ? pages && dev.apksim.webview.Mac.treeAwaited(v) : OWN_PROVIDER.get(v.getClass()) && first(v));
     if (v instanceof ViewGroup g) {
       for (int i = 0; i < g.getChildCount(); i++) waiting |= waking(g.getChildAt(i), pages);
     }

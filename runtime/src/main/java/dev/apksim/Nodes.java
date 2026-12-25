@@ -140,7 +140,7 @@ final class Nodes {
     walk(roots, v -> true, visit);
   }
 
-  /** Skip a subtree before asking its view for a provider. A WebView builds its tree on the first read. */
+  /** Skip excluded views and their providers, still visiting native children. A WebView builds its tree on the first read. */
   static void walk(List<View> roots, Predicate<View> include, Consumer<Node> visit) {
     walkDepth(roots, include, (n, depth) -> visit.accept(n));
   }
@@ -155,15 +155,18 @@ final class Nodes {
   }
 
   private static void walkView(View v, int depth, Predicate<View> include, BiConsumer<Node, Integer> visit) {
-    if (v.getVisibility() != View.VISIBLE || !include.test(v)) return;
+    if (v.getVisibility() != View.VISIBLE) return;
+    if (include.test(v)) visitView(v, depth, visit);
+    // Native children (including Compose's AndroidView interop) are separate from the provider's virtual nodes.
+    if (v instanceof android.view.ViewGroup g) {
+      for (int i = 0; i < g.getChildCount(); i++) walkView(g.getChildAt(i), depth + 1, include, visit);
+    }
+  }
+
+  private static void visitView(View v, int depth, BiConsumer<Node, Integer> visit) {
     AccessibilityNodeProvider p = v.getAccessibilityNodeProvider();
     if (p != null) {
       walkVirtual(v, p, AccessibilityNodeProvider.HOST_VIEW_ID, depth, visit);
-      // Views the provider's owner hosts (Compose's AndroidView interop: AndroidViewsHandler and its holders) are
-      // children of the host view, not virtual nodes: the platform's tree continues into them, so this does too.
-      if (v instanceof android.view.ViewGroup g) {
-        for (int i = 0; i < g.getChildCount(); i++) walkView(g.getChildAt(i), depth + 1, include, visit);
-      }
       return;
     }
     AccessibilityNodeInfo info = v.createAccessibilityNodeInfo();
@@ -178,9 +181,6 @@ final class Nodes {
       }
     }
     visit.accept(new Node(v, AccessibilityNodeProvider.HOST_VIEW_ID, info), depth);
-    if (v instanceof android.view.ViewGroup g) {
-      for (int i = 0; i < g.getChildCount(); i++) walkView(g.getChildAt(i), depth + 1, include, visit);
-    }
   }
 
   private static void walkVirtual(View host, AccessibilityNodeProvider p, int root, int depth0, BiConsumer<Node, Integer> visit) {

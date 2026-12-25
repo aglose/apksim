@@ -104,7 +104,7 @@ def cost(out, port):
     classes = out / "autofill-classes.log"
     node = "dev.apksim.webview.PageTree$Node "
     with app(out / "autofill.log", port, "--no-autofill", "--jvm", f"-Xlog:class+load:file={classes}") as (say, _):
-        say("open apksim://webview?login")
+        say("open apksim://webview?login=child")
         say("settle 10000")
         state = say("autofill fill Username=tester&submit=Sign+in")
         end = time.monotonic() + 12
@@ -112,8 +112,10 @@ def cost(out, port):
             time.sleep(0.1)
             state = say("autofill")
         read = node in classes.read_text()
-        check("Autofill leaves the page unread until nodes asks for it", state.startswith("done:") and not read
-              and "Page untouched" in say("nodes") and node in classes.read_text(), (state, read))
+        nodes = say("nodes")
+        check("Autofill fills a WebView's native child and leaves the page unread until nodes asks for it",
+              state.startswith("done:") and not read and "app signed in as tester" in nodes.lower()
+              and "Page untouched" in nodes and node in classes.read_text(), (state, read, nodes))
 
 
 def suite(out, name, *options, tests=f"{PAGE_TEST},{INPUT_TEST},{NAVIGATION_TEST},{FILES_TEST},{INTERCEPT_TEST},{TREE_TEST},dev.apksim.composeapp.WebViewProviderTest", least=119, skips=12, extras=(), app=APP):

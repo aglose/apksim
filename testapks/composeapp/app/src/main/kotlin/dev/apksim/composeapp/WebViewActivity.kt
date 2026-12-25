@@ -91,7 +91,7 @@ class WebViewActivity : Activity() {
       addView(web, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
       if (login) {
         val user = EditText(context).apply { hint = "Username" }
-        addView(user)
+        if (intent.data?.getQueryParameter("login") == "child") web.addView(user) else addView(user)
         addView(Button(context).apply {
           text = "Sign in"
           setOnClickListener { text = "App signed in as ${user.text}" }

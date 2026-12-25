@@ -472,8 +472,9 @@ elements without knowing of pages. It was one empty view before.
   whole site. `inside` uses the DOM getters directly so fields named `childNodes` or `shadowRoot` cannot break that fallback.
 - An `input` of type `password` is always a text field with bullets, even with `contenteditable` or an ARIA role that would
   expose its value as text or a number. `WebViewTreeTest` (12 tests, only with `-e webview true`), in part `tests` of `webview-check.py`.
-- Autofill skips the WebView before asking for its provider. `autofill fill` still waits for Flutter, but never for a page.
-  Part `cost` checks that the first `PageTree$Node` comes only with a later `nodes` command. Part `screen` checks that
+- Autofill skips the WebView's provider and visits native children added by the app. `autofill fill` still waits for Flutter, but never for a page.
+  Part `cost` checks that a native field inside the WebView is filled (`?login=child`) and the first `PageTree$Node` comes
+  only with a later `nodes` command. Part `screen` checks that
   only the app's form is filled and submitted when the page above it uses the same labels (`apksim://webview?login`).
 
 ## Not done
