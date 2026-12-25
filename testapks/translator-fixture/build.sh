@@ -308,6 +308,20 @@ cp "$OUT/monitors/d8/classes.dex" "$HERE/monitors-d8-debug.dex"
 java -cp "$BT/lib/d8.jar" com.android.tools.r8.R8 --release --min-api 26 --lib "$ANDROID_JAR" \
   --pg-conf "$OUT/monitors/rules.pro" --output "$OUT/monitors/r8" "$OUT/monitors/in.jar"
 cp "$OUT/monitors/r8/classes.dex" "$HERE/monitors-r8.dex"
+# Enum field names no longer match the names in the constructor: D8 debug (with ASM-rewritten names for the enum's
+# own <init>) and a genuine R8 release build where R8 renames fields, omits sput-object for unreferenced constants,
+# and spills registers past v15 across 24 constants.
+mkdir -p "$OUT/enumx/classes" "$OUT/enumx/dex" "$OUT/enumx/r8-classes" "$OUT/enumx/release"
+javac --release 8 -nowarn -d "$OUT/enumx/classes" "$HERE/enum-name/Checks.java"
+java -cp "$HERE/../../work/lib/*" "$HERE/enum-name/Names.java" "$OUT/enumx/classes/fixture/Checks"\$Mode.class
+java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --debug --min-api 26 --lib "$ANDROID_JAR" \
+  --output "$OUT/enumx/dex" "$OUT/enumx/classes"/fixture/*.class
+cp "$OUT/enumx/dex/classes.dex" "$HERE/enum-name.dex"
+javac --release 8 -nowarn -d "$OUT/enumx/r8-classes" "$HERE/enum-name/r8/Checks.java"
+java -cp "$BT/lib/d8.jar" com.android.tools.r8.R8 --release --min-api 26 --lib "$ANDROID_JAR" \
+  --pg-conf "$HERE/enum-name/rules.pro" --output "$OUT/enumx/release" "$OUT/enumx/r8-classes"/fixture/*.class
+cp "$OUT/enumx/release/classes.dex" "$HERE/enum-name-r8.dex"
+
 # Byte Buddy advice methods that write their parameters (advice/fixture/Checks.java), dexed by D8 as a debug test APK's
 # libraries are (MockK's agent, Mockito's inline maker). With local variables (-g), as a library jar has them: D8 then
 # keeps a write to a parameter that is not read again. Reuse.java is dexed with --release, as a minified or release test

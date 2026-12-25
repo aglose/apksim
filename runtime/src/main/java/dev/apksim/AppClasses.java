@@ -865,11 +865,29 @@ final class AppClasses {
   /** Each hierarchy question's {@link #shapeHash}: its two keys are checked together, for every class read from a pack. */
   private final ConcurrentHashMap<String, Long> shapeHashes = new ConcurrentHashMap<>();
 
+  private String enumName(String cls, String field) {
+    int[] at = find(cls);
+    if (at != null) return dexView(at[0]).enumName(at[1], field);
+    if (target != null) return target.enumName(cls, field);
+    if (resolver == null) return field;
+    AppClasses sibling = sibling(cls);
+    if (sibling != null) return sibling.enumName(cls, field);
+    for (AppClasses app : INSTALLED) {
+      if (app.find(cls) != null) return app.enumName(cls, field);
+    }
+    return field;
+  }
+
   /** A hash (32 bits) of the answer to a hierarchy question ({@code NUL class NUL method descriptor}), or -1 for none. */
   private long shapeHash(String question) {
     int sep = question.indexOf(HIERARCHY, 1);
     String cls = question.substring(1, sep);
     String rest = question.substring(sep + 1);
+    if (rest.startsWith("<enum>")) {
+      var crc = new java.util.zip.CRC32();
+      crc.update(enumName(cls, rest.substring(6)).getBytes(StandardCharsets.UTF_8));
+      return crc.getValue();
+    }
     int paren = rest.indexOf('(');
     var sh = shape(cls, rest.substring(0, paren), rest.substring(paren));
     if (sh == null) return -1;
@@ -1068,7 +1086,12 @@ final class AppClasses {
         answers.computeIfAbsent(question, o -> (byte) answer(o));
         answers.computeIfAbsent(question + HIERARCHY, o -> (byte) answer(o));
         return shape(cls, name, desc);
-      }, sink, stripKotlinMetadata).translate();
+      }, sink, stripKotlinMetadata).enumNames((cls, field) -> {
+        String question = HIERARCHY + cls + HIERARCHY + "<enum>" + field;
+        answers.computeIfAbsent(question, o -> (byte) answer(o));
+        answers.computeIfAbsent(question + HIERARCHY, o -> (byte) answer(o));
+        return enumName(cls, field);
+      }).translate();
     } catch (RuntimeException e) {
       // The class loader would report this only as "class not found".
       System.err.println("[apksim] cannot translate " + internalName);

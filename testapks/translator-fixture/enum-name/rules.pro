@@ -1,0 +1,7 @@
+-keepattributes *Annotation*,InnerClasses,EnclosingMethod
+-keep class fixture.Checks { public static java.lang.String run(); public static void main(...); }
+-keep @interface fixture.Checks$Option { *; }
+-keep class fixture.Checks$Default
+-keep class fixture.Checks$Explicit
+-keep class fixture.Checks$High
+-keep,allowoptimization enum fixture.Checks$Mode { public static **[] values(); public static ** valueOf(java.lang.String); }

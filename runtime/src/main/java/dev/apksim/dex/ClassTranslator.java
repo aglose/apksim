@@ -614,6 +614,14 @@ public final class ClassTranslator implements Opcodes {
   /** A nested encoded annotation value. */
   private record Nested(String type, Map<String, Object> values) {}
 
+  private java.util.function.BiFunction<String, String, String> enumNames;
+
+  /** Resolve enum constants defined in another DEX file of this app as well. */
+  public ClassTranslator enumNames(java.util.function.BiFunction<String, String, String> names) {
+    enumNames = names;
+    return this;
+  }
+
   private record EnumConst(String type, String name) {}
 
   private Object readValue(DexFile.Cursor cur) {
@@ -649,7 +657,9 @@ public final class ClassTranslator implements Opcodes {
         return dex.method((int) unsigned(cur, arg));
       case 0x1b: {
         DexFile.FieldRef f = dex.field((int) unsigned(cur, arg));
-        return new EnumConst(f.owner(), f.name());
+        String constant = enumNames != null ? enumNames.apply(f.ownerInternal(), f.name())
+            : dex.enumName(dex.classDefIndex(f.ownerInternal()), f.name());
+        return new EnumConst(f.owner(), constant);
       }
       case 0x1c: {
         int n = cur.uleb();

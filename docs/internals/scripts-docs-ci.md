@@ -128,7 +128,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   Start flags to launcher arguments, FATAL lines, Wipe Data, uninstall's pid check; see "adb device"), `check-exit-statuses.sh` (`--timeout` 124, the ANR watchdog 11 and what must not trip it, docs/exit-statuses.md, and why a library did not load in the exit line of a later crash, which ci-smoke's app leg checks too; the
   docker part is in `ci-smoke.sh`'s exit section),
   `second-touch-check.sh` (manual: SDK 35 and build-tools 36, headless pointer order and ignored contacts),
-  `check-translator.sh` (runs `FrameTimerClockCheck.java` for busy and idle projections, then
+  `check-translator.sh` (runs `FrameTimerClockCheck.java` for busy and idle projections, EnumLookupCheck.java for sibling and installed enum lookup, then
   translates and runs `testapks/translator-fixture`, the `monitors-*` ones again with line numbers and D8's debug one with `--coverage`'s counters, see "Instrumentation tests"),
   `worker-timer-check.sh` (manual, Android SDK 35 and build-tools 36: starts an APK headless and checks
   worker deadlines during a normal Host turn),

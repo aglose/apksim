@@ -14,6 +14,7 @@ CP="${APKSIM_CHECK_CP:-}$ROOT/work/apksim.jar:$(ls "$ROOT"/work/runtime/lib/*.ja
 JAVA=("$JDK/bin/java" --add-opens java.base/java.lang=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED -XX:+UnlockDiagnosticVMOptions -XX:-BytecodeVerificationRemote -cp "$CP")
 FIXTURES="$ROOT/testapks/translator-fixture"
 [[ $# -eq 0 ]] || exec "${JAVA[@]}" dev.apksim.dex.TranslatorCheck "$@"
+"$JDK/bin/java" -cp "$CP" "$ROOT/scripts/EnumLookupCheck.java" "$FIXTURES/enum-name-r8.dex"
 status=0
 "${JAVA[@]}" dev.apksim.dex.TranslatorCheck "$FIXTURES"/*.dex "$FIXTURES"/multidex || status=1
 echo "with line numbers (-Dapksim.debugInfo=true):" # Fixed when the JVM starts, so a second one.

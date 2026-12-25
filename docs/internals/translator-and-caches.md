@@ -62,9 +62,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   mtime, never for the cap. File locks, not PIDs, as containers sharing a cache
   volume repeat PIDs. `scripts/apk-cache-check.sh` checks it (CI: `ci-smoke.sh`).
 - `ClassCache`: translated classes kept between launches in `work/cache/classes/<runtime hash>/<dex crc>.pack`.
-  An entry is used only while the "is X an interface?" answers it was translated with still hold, and the
-  hierarchy answers a retargeted super call or constructor used (the translator's only inputs from other classes; each kept as 14
-  bits of a hash in two one-byte answers, so a changed hierarchy leaves a stale entry in use once in ~16,000).
+  An entry is reused while the interface answers, the hierarchy answers for retargeted super calls and
+  constructors, and the enum names used in annotations still match. Each hierarchy or enum answer takes 14
+  bits of a hash in two one-byte answers, so a changed answer can go undetected about once in 16,000.
   `<package>.classes` lists what the app loaded, so worker threads pre-translate the classes of changed DEX files once
   the app asks for its first class. `--jvm -Dapksim.classCache=false` turns it off.
   *A pack* ("AXC2", `ClassCache.Pack`) is mapped, not read: its classes one after another, then a table of name hashes
@@ -773,3 +773,17 @@ R8-minified apps have pc-encoded lines (retrace them with the app's mapping file
   "-agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=PORT"` and attach `scripts/jdi/Trace.java` (which
   methods run, with arguments) or `Ret.java` (what they return). Suspect the translator when a value is impossible:
   `scripts/translate-class.java` and javap show `aconst_null`/`if_acmpne` where Dalvik had ints.
+
+### Enum constants in annotations
+
+DEX encodes a field reference. Java reflection looks up the string passed to the enum constructor,
+which can survive a field rename. `DexFile.enumName` tracks registers across the straight-line prefix of
+`<clinit>` without running it (`const-string`/`/jumbo`, `const/4`, `const/16`, `const`, `const/high16`,
+`move*`/`move-object*`, `new-instance`, `invoke-direct`/`/range`, and optional `sput-object`), so it handles
+R8's direct `Enum.<init>` calls, omitted `sput-object` writes for unreferenced constants, and register moves
+past `v15`. Enums with constructor arguments, constant-specific bodies, or other initializer code stop the
+tracker and keep the field name. Dynamically loaded code follows the same sibling and installed classes as
+shape. `AppClasses` records the resolved name as a hierarchy answer for cache reuse across builds, including
+references within one DEX. `enum-name.dex` (D8 debug) and `enum-name-r8.dex` (a real R8 build with an
+unreferenced early constant and 24 constants) check default, explicit, and high-ordinal annotation values in
+`scripts/check-translator.sh`.
