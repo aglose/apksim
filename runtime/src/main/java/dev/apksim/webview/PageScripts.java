@@ -608,6 +608,7 @@ final class PageScripts {
         const cut = (b, c) => { const at = (v, lo, hi) => Math.min(Math.max(v, lo), hi); return [at(b[0], c[0], c[2]), at(b[1], c[1], c[3]), at(b[2], c[0], c[2]), at(b[3], c[1], c[3])]; };
         const both = (a, c) => { const r = [Math.max(a[0], c[0]), Math.max(a[1], c[1]), Math.min(a[2], c[2]), Math.min(a[3], c[3])]; return [r[0], r[1], Math.max(r[0], r[2]), Math.max(r[1], r[3])]; };
         const place = (r, o) => [r.left + o.x, r.top + o.y, r.right + o.x, r.bottom + o.y];
+        const hasArea = b => b[2] > b[0] && b[3] > b[1];
         const words = kids => kids.map((k, i) => (i && (k.first || kids[i - 1].last) ? ' ' : '') + (k.t || k.d || words(k.c || []))).join('');
 
         function text(n, o) {
@@ -655,7 +656,7 @@ final class PageScripts {
           const b = place(e.getBoundingClientRect(), o), seenHere = s.visibility === 'visible';
           let inner = o;
           if (s.position === 'fixed') inner = {...o, clip: o.view};
-          const shown = cut(b, inner.clip);
+          let shown = cut(b, inner.clip);
           const doc = e.ownerDocument, page = e === doc.scrollingElement || e === doc.documentElement || e === doc.body && doc.body.scrollHeight <= doc.documentElement.scrollHeight;
           if (!page && (s.overflowX !== 'visible' || s.overflowY !== 'visible')) inner = {...inner, clip: both(b, inner.clip)};
           left--;
@@ -685,6 +686,16 @@ final class PageScripts {
           if (!r && !svg && !own && !focusable && !clickable && !up && !down && !back && !on || page && !field) {
             if (block && kids.length) { kids[0].first = true; kids[kids.length - 1].last = true; }
             return kids;
+          }
+
+          // A display:contents wrapper or one with only positioned children can have no box of its own.
+          // Give it the visible children's bounds before merging any text into it.
+          if (!hasArea(shown)) {
+            for (const {b: child} of kids) {
+              if (!hasArea(child)) continue;
+              shown = !hasArea(shown) ? child : [Math.min(shown[0], child[0]), Math.min(shown[1], child[1]),
+                Math.max(shown[2], child[2]), Math.max(shown[3], child[3])];
+            }
           }
 
           // ---- its name, value and hint

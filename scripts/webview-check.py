@@ -45,6 +45,7 @@ Exits 1 if a check fails. Standard library only."""
 import argparse, base64, contextlib, json, os, platform, re, signal, socket, subprocess, sys, time, urllib.parse, zipfile
 from pathlib import Path
 
+import crawl
 from png_pixels import read_png
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -764,6 +765,18 @@ def launch(out, port, start, tries=4):
         say("screenreader off")
         check(f"{start}: the screen reader leaves out a paragraph below the fold",
               "Distant paragraph" in nodes and "Visible paragraph" in spoken and "Distant paragraph" not in spoken, spoken)
+        # The crawler drops a whole subtree at the first record without the visible flag.
+        wrappers = ('<div id="root"><div id="contents" style="display:contents">'
+                    '<button id="fixed" style="position:fixed;top:20px;left:20px">Fixed</button>'
+                    '<button id="other" style="position:absolute;top:100px;left:140px">Other</button>'
+                    '<div id="empty"><p id="far" style="position:absolute;top:3000px">Far</p></div></div></div>')
+        say(f"open apksim://webview?url={urllib.parse.quote('data:text/html,' + urllib.parse.quote(wrappers), safe='')}")
+        recs = until(lambda: crawl.parse_tree(say("nodes tree")), lambda rs: any(r.rid == "far" for r in rs))
+        kids = crawl.build(recs)
+        boxes = {r.rid: r.box for i, r in enumerate(recs) if r.rid and i in kids}
+        check(f"{start}: the crawler sees both buttons through wrappers without area",
+              {"root", "contents", "fixed", "other"} <= boxes.keys() and "empty" not in boxes and "far" not in boxes
+              and boxes["root"] == boxes["contents"] == boxes["fixed"][:2] + boxes["other"][2:], boxes)
         # The page comes first in the tree and offers the same field and button as the app.
         say("open apksim://webview?login")
         before = until(lambda: say("nodes"), lambda t: "Page untouched" in t)
