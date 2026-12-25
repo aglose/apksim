@@ -82,7 +82,7 @@ enum {
   GOES_FILE = 32,
 };
 
-static const char *WATCH_WORLD = "apksim-watch";
+static const char *WATCH_WORLD = "apksim";
 
 static const char *PAGE_FACTS_FMT =
     "(function(){var d=document.documentElement,b=document.body;if(!d)return'0\\n0\\n'+(document.title||'');"
@@ -1985,18 +1985,6 @@ static gboolean on_script_dialog(WebKitWebView *wv, WebKitScriptDialog *dialog, 
   return TRUE;
 }
 
-static void on_script_message(WebKitUserContentManager *ucm, WebKitJavascriptResult *res, gpointer data) {
-  (void)ucm;
-  SimView *v = (SimView *)data;
-  if (v->destroyed) return;
-  JSCValue *val = webkit_javascript_result_get_js_value(res);
-  if (val && jsc_value_is_string(val)) {
-    char *s = jsc_value_to_string(val);
-    emit1(EV_PAGE, v->ident, 0, 0, 0, s ? s : "");
-    g_free(s);
-  }
-}
-
 typedef struct ResCtx {
   int64_t view_id;
   char *url;
@@ -2865,8 +2853,6 @@ static void do_create_ready(void *arg) {
   v->cleared_items = g_hash_table_new_full(g_int64_hash, g_int64_equal, free, NULL);
 
   v->ucm = webkit_user_content_manager_new();
-  webkit_user_content_manager_register_script_message_handler_in_world(v->ucm, "apksim", WATCH_WORLD);
-  g_signal_connect(v->ucm, "script-message-received::apksim", G_CALLBACK(on_script_message), v);
 
   WebKitUserStyleSheet *bars = webkit_user_style_sheet_new(
       "::-webkit-scrollbar{width:0;height:0}", WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
