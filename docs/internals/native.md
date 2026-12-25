@@ -603,6 +603,27 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     so the shim reports `MSG_CTRUNC` without returning or closing descriptors while keeping them queued for the real
     `recvmsg`); `recv`/`recvfrom`/`read` on a Unix socket with pending `SCM_RIGHTS` do not close discarded descriptors
     on macOS as Linux does; and other ancillary control types besides `SCM_RIGHTS` and `SO_TIMESTAMP` are ignored.
+  - `libandroid.so` multinetwork DNS (`bionic_net.c`, `-lresolv`, Mac only): `android_getaddrinfofornetwork` delegates
+    to `net_getaddrinfo`; `android_res_nquery`, `android_res_nsend`, `android_res_nresult`, and `android_res_cancel`
+    run `dns_query(3)` on a detached `apksim-dns` worker over an `AF_UNIX` `SOCK_STREAM` socketpair (`FD_CLOEXEC`,
+    `SO_NOSIGPIPE`), setting the DNS header's `QR` bit on synthesized `/etc/hosts` answers, honoring `net_offline`
+    (`-ENETUNREACH`), and setting `*rcode` before returning `-EMSGSIZE` when `anslen` is smaller than the reply
+    (matching AOSP's `resNetworkResult`). When `dns_query` returns `< 0` (macOS sets `h_errno=NO_DATA` for NXDOMAIN,
+    NODATA, and SERVFAIL alike), the worker queries the wire reply via `res_nsend` first: any non-NXDOMAIN reply (such
+    as NOERROR/NODATA for an existing TXT-only name, or a live answer) passes straight through, and no reply (including
+    SERVFAIL, where macOS's `res_nsend` returns `-1`) returns `-EIO` without consulting `getaddrinfo`, so a temporary
+    resolver failure never turns into a cacheable empty NOERROR or NXDOMAIN reply. Only when `res_nsend` returns
+    NXDOMAIN does it check `getaddrinfo` for `/etc/hosts` or split-DNS names: if `getaddrinfo` finds an address of the
+    asked family (`A`, `AAAA`, or `ANY`), the worker returns `-EIO` rather than an empty NOERROR reply; if the name
+    exists without that record type it synthesizes NOERROR/NODATA (`rcode=0`, zero answers); otherwise it keeps
+    `res_nsend`'s NXDOMAIN (`rcode=3`). Checked offline by `dnsfallback.c` in `native-loader-check.sh` (faking
+    `dns_query`, `res_nsend`, and `getaddrinfo` across NXDOMAIN, NODATA, SERVFAIL, no-reply with cached IPv4 across
+    `A`/`TXT`/`SRV`/`HTTPS`/`AAAA`, failed `/etc/hosts` address lookups, and `-EMSGSIZE` `*rcode`) and live by
+    `hostfixture.c` `multinetworkDns` /
+    `NativeLoaderTest.multinetworkDnsQueriesResolveThroughLibandroid` (Mac; skipped under apksim on Linux where
+    `libandroid` multinetwork DNS is not shimmed yet). Not done: per-network routing (`net_handle_t` and `flags` are
+    ignored), preserving EDNS options/header flags in `android_res_nsend` (rebuilt from name, class and type), and
+    Linux `libandroid` multinetwork DNS.
 - `alooper.c` (Mac and Linux): the NDK's `ALooper_*` (prepare, forThread, acquire, release, addFd, removeFd,
   pollOnce, pollAll, wake), which native SDKs run their event loops on (issue 477: Mapbox's common library ended the
   app at `ALooper_prepare`). Watched fds are polled with poll(2), level-triggered as epoll is, with Android's

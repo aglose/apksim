@@ -27,6 +27,9 @@ run() {  # NAME CLASSES [instrument.py options] -- [apksim options]
 echo "== receive source addresses"
 clang -O2 "$ROOT/testapks/loader-fixture/recvaddr.c" -o "$OUT/recvaddr"
 "$OUT/recvaddr" "$ROOT/work/runtime/libelfloader.dylib" || fail=1
+echo "== multinetwork DNS fallback"
+clang -O2 -Wall -Werror "$ROOT/testapks/loader-fixture/dnsfallback.c" -lresolv -o "$OUT/dnsfallback"
+"$OUT/dnsfallback" || fail=1
 echo "== tmpfile and thread signal masks"
 clang -O2 "$ROOT/scripts/native-tmpfile-check.c" -o "$OUT/tmpfile-check"
 APKSIM_TMPFILE_DIR="$OUT" DYLD_INSERT_LIBRARIES="$ROOT/work/runtime/libdevicepaths.dylib" "$OUT/tmpfile-check" || fail=1

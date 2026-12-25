@@ -1023,3 +1023,116 @@ const char *check_unix_rights(void) {
   }
   return "ok";
 }
+
+// libandroid.so's <android/multinetwork.h> resolver entry points, looked up via dlopen/dlsym so libloaderfixture.so keeps
+// zero missing strong imports on Linux (where only libc's getaddrinfo is shimmed).
+const char *check_multinetwork_dns(void) {
+  void *lib = dlopen("libandroid.so", RTLD_NOW);
+  if (!lib) FAIL("dlopen(libandroid.so): %s", dlerror());
+  int (*gai_net)(uint64_t, const char *, const char *, const struct addrinfo *, struct addrinfo **) =
+      dlsym(lib, "android_getaddrinfofornetwork");
+  int (*res_nquery)(uint64_t, const char *, int, int, uint32_t) = dlsym(lib, "android_res_nquery");
+  int (*res_nsend)(uint64_t, const uint8_t *, size_t, uint32_t) = dlsym(lib, "android_res_nsend");
+  int (*res_nresult)(int, int *, uint8_t *, size_t) = dlsym(lib, "android_res_nresult");
+  void (*res_cancel)(int) = dlsym(lib, "android_res_cancel");
+  if (!gai_net || !res_nquery || !res_nsend || !res_nresult || !res_cancel) FAIL("missing android_res_* symbol in libandroid.so");
+
+  struct addrinfo hints = {.ai_socktype = SOCK_STREAM}, *res = NULL;
+  int gr = gai_net(0, "localhost", "80", &hints, &res);
+  if (gr != 0 || !res) FAIL("android_getaddrinfofornetwork(localhost): %d", gr);
+  int fam = res->ai_family;
+  freeaddrinfo(res);
+  if (fam != AF_INET && fam != AF_INET6) FAIL("android_getaddrinfofornetwork family: %d", fam);
+
+  if (res_nquery(0, NULL, 1, 1, 0) != -EINVAL) FAIL("android_res_nquery(NULL) expected -EINVAL");
+  if (res_nquery(0, "", 1, 1, 0) != -EINVAL) FAIL("android_res_nquery(\"\") expected -EINVAL");
+  if (res_nresult(-1, NULL, NULL, 0) != -EBADF) FAIL("android_res_nresult(-1) expected -EBADF");
+
+  int qfd = res_nquery(0, "localhost", 1, 1, 0);
+  if (qfd < 0) FAIL("android_res_nquery(localhost): %d", qfd);
+  struct pollfd pfd = {.fd = qfd, .events = POLLIN};
+  if (poll(&pfd, 1, 5000) <= 0) {
+    res_cancel(qfd);
+    FAIL("poll(android_res_nquery): timeout or errno %d", errno);
+  }
+  uint8_t ans[512] = {0};
+  int rcode = -1;
+  int an = res_nresult(qfd, &rcode, ans, sizeof ans);
+  if (an < 12 || !(ans[2] & 0x80) || rcode != (ans[3] & 0x0f)) {
+    FAIL("android_res_nresult: n=%d flags=%02x%02x rcode=%d", an, ans[2], ans[3], rcode);
+  }
+  if (fcntl(qfd, F_GETFD) != -1) FAIL("android_res_nresult left descriptor %d open", qfd);
+
+  // Small answer buffer: AOSP resNetworkResult returns -EMSGSIZE and closes the descriptor.
+  int tfd = res_nquery(0, "localhost", 1, 1, 0);
+  if (tfd < 0) FAIL("android_res_nquery(trunc): %d", tfd);
+  pfd = (struct pollfd){.fd = tfd, .events = POLLIN};
+  if (poll(&pfd, 1, 5000) <= 0) {
+    res_cancel(tfd);
+    FAIL("poll(trunc): timeout or errno %d", errno);
+  }
+  uint8_t small[12] = {0};
+  int trcode = -1;
+  int tn = res_nresult(tfd, &trcode, small, sizeof small);
+  if (tn != -EMSGSIZE || trcode != 0) FAIL("android_res_nresult(12): got %d rcode=%d want %d/0", tn, trcode, -EMSGSIZE);
+  if (fcntl(tfd, F_GETFD) != -1) FAIL("android_res_nresult(12) left descriptor %d open", tfd);
+
+  // Negative answers: SRV on localhost (NODATA: rcode=0, ancount=0 when res_nsend answers, or -EIO when no resolver
+  // replies; deterministic NODATA is checked offline in dnsfallback.c) and a nonexistent .invalid host (NXDOMAIN:
+  // rcode=3 via res_nsend when UDP DNS is reachable, or -EIO when no reply is received).
+  int nfd = res_nquery(0, "localhost", 1, 33, 0);
+  if (nfd < 0) FAIL("android_res_nquery(localhost SRV): %d", nfd);
+  pfd = (struct pollfd){.fd = nfd, .events = POLLIN};
+  if (poll(&pfd, 1, 5000) <= 0) {
+    res_cancel(nfd);
+    FAIL("poll(localhost SRV): timeout or errno %d", errno);
+  }
+  memset(ans, 0, sizeof ans);
+  rcode = -1;
+  an = res_nresult(nfd, &rcode, ans, sizeof ans);
+  int ancount = an >= 12 ? (((int)ans[6] << 8) | ans[7]) : -1;
+  if (an != -EIO && (an < 12 || !(ans[2] & 0x80) || rcode != 0 || ancount != 0)) {
+    FAIL("android_res_nquery(localhost SRV): n=%d flags=%02x%02x rcode=%d an=%d", an, ans[2], ans[3], rcode, ancount);
+  }
+
+  int xfd = res_nquery(0, "nonexistent-apksim-test.invalid", 1, 1, 0);
+  if (xfd < 0) FAIL("android_res_nquery(invalid): %d", xfd);
+  pfd = (struct pollfd){.fd = xfd, .events = POLLIN};
+  if (poll(&pfd, 1, 8000) <= 0) {
+    res_cancel(xfd);
+    FAIL("poll(invalid): timeout or errno %d", errno);
+  }
+  memset(ans, 0, sizeof ans);
+  rcode = -1;
+  an = res_nresult(xfd, &rcode, ans, sizeof ans);
+  ancount = an >= 12 ? (((int)ans[6] << 8) | ans[7]) : -1;
+  if (an != -EIO && (an < 12 || !(ans[2] & 0x80) || rcode != 3 || ancount != 0)) {
+    FAIL("android_res_nquery(invalid): n=%d flags=%02x%02x rcode=%d an=%d", an, ans[2], ans[3], rcode, ancount);
+  }
+
+  // Raw DNS query for "localhost" IN A with transaction ID 0x4277.
+  static const uint8_t raw_query[] = {
+      0x42, 0x77, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+      9, 'l', 'o', 'c', 'a', 'l', 'h', 'o', 's', 't', 0,
+      0x00, 0x01, 0x00, 0x01,
+  };
+  int sfd = res_nsend(0, raw_query, sizeof raw_query, 0);
+  if (sfd < 0) FAIL("android_res_nsend(localhost): %d", sfd);
+  pfd = (struct pollfd){.fd = sfd, .events = POLLIN};
+  if (poll(&pfd, 1, 5000) <= 0) {
+    res_cancel(sfd);
+    FAIL("poll(android_res_nsend): timeout or errno %d", errno);
+  }
+  memset(ans, 0, sizeof ans);
+  rcode = -1;
+  an = res_nresult(sfd, &rcode, ans, sizeof ans);
+  if (an < 12 || ans[0] != 0x42 || ans[1] != 0x77 || !(ans[2] & 0x80) || rcode != (ans[3] & 0x0f)) {
+    FAIL("android_res_nsend result: n=%d id=%02x%02x flags=%02x%02x rcode=%d", an, ans[0], ans[1], ans[2], ans[3], rcode);
+  }
+
+  int cfd = res_nquery(0, "localhost", 1, 1, 0);
+  if (cfd < 0) FAIL("android_res_nquery for cancel: %d", cfd);
+  res_cancel(cfd);
+  if (fcntl(cfd, F_GETFD) != -1) FAIL("android_res_cancel left descriptor %d open", cfd);
+  return "ok";
+}

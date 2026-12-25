@@ -7,6 +7,8 @@
 // the host's own getifaddrs, along with the SIOCGIFFLAGS ioctl it asks next.
 #define __APPLE_USE_RFC_3542 1  // IPV6_RECVPKTINFO and friends.
 #include <arpa/inet.h>
+#include <arpa/nameser.h>
+#include <dns.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
@@ -17,6 +19,7 @@
 #include <netinet/tcp.h>
 #include <poll.h>
 #include <pthread.h>
+#include <resolv.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -892,6 +895,237 @@ static int if_ioctl(int fd, unsigned long req, void *arg) {
   }
 }
 
+// libandroid.so's <android/multinetwork.h> async DNS calls (Chromium's DnsTransaction / HostResolverSystemTask).
+typedef struct {
+  int out, cls, type, has_id;
+  uint8_t id0, id1;
+  char name[256];
+} DnsRequest;
+
+static int build_negative_dns_reply(unsigned char *packet, size_t cap, const DnsRequest *q, int rcode) {
+  if (cap < 18) return -1;
+  memset(packet, 0, 12);
+  if (q->has_id) {
+    packet[0] = q->id0;
+    packet[1] = q->id1;
+  }
+  packet[2] = 0x81;  // QR=1, RD=1
+  packet[3] = (unsigned char)(0x80 | (rcode & 0x0f));  // RA=1, RCODE
+  packet[5] = 1;     // QDCOUNT=1
+  size_t pos = 12;
+  const char *p = q->name;
+  while (*p) {
+    const char *dot = strchr(p, '.');
+    size_t llen = dot ? (size_t)(dot - p) : strlen(p);
+    if (llen == 0) {
+      if (!dot) break;
+      p = dot + 1;
+      continue;
+    }
+    if (llen > 63 || pos + 1 + llen + 5 > cap) return -1;
+    packet[pos++] = (unsigned char)llen;
+    memcpy(packet + pos, p, llen);
+    pos += llen;
+    p = dot ? dot + 1 : p + llen;
+  }
+  if (pos + 5 > cap) return -1;
+  packet[pos++] = 0;
+  packet[pos++] = (unsigned char)((q->type >> 8) & 0xff);
+  packet[pos++] = (unsigned char)(q->type & 0xff);
+  packet[pos++] = (unsigned char)((q->cls >> 8) & 0xff);
+  packet[pos++] = (unsigned char)(q->cls & 0xff);
+  return (int)pos;
+}
+
+static int addrinfo_has_query_family(const struct addrinfo *ai, int cls, int type) {
+  if (cls != ns_c_in) return 0;
+  for (const struct addrinfo *cur = ai; cur; cur = cur->ai_next) {
+    if (type == ns_t_a && cur->ai_family == AF_INET) return 1;
+    if (type == ns_t_aaaa && cur->ai_family == AF_INET6) return 1;
+    if (type == ns_t_any && (cur->ai_family == AF_INET || cur->ai_family == AF_INET6)) return 1;
+  }
+  return 0;
+}
+
+static void *dns_worker(void *arg) {
+  pthread_setname_np("apksim-dns");
+  DnsRequest *q = arg;
+  unsigned char *packet = malloc(65536);
+  if (packet) {
+    struct sockaddr_storage from = {0};
+    uint32_t len = sizeof from;
+    dns_handle_t resolver = net_offline ? NULL : dns_open(NULL);
+    int n = resolver ? dns_query(resolver, q->name, q->cls, q->type, (char *)packet, 65536, (struct sockaddr *)&from, &len) : -1;
+    if (resolver) dns_free(resolver);
+    // macOS's dns_query returns -1 with h_errno=NO_DATA for NXDOMAIN, empty answers (NODATA), and SERVFAIL alike.
+    // Query the real wire reply via res_nsend first: pass on any non-NXDOMAIN reply (such as NOERROR/NODATA for an
+    // existing TXT-only name, or a live answer), and leave n < 0 (-EIO) when neither resolver answers (including
+    // SERVFAIL, where macOS's res_nsend returns -1) so a temporary failure never becomes a cacheable negative answer.
+    // Only when res_nsend answers NXDOMAIN check getaddrinfo for names known only to /etc/hosts or split DNS: if
+    // getaddrinfo finds an address of the asked family, return -EIO rather than an empty NOERROR reply; if the name
+    // exists without that record type, synthesize NOERROR/NODATA; otherwise keep NXDOMAIN.
+    if (n < 0 && !net_offline) {
+      int rn = -1;
+      struct __res_state st;
+      memset(&st, 0, sizeof st);
+      if (res_ninit(&st) == 0) {
+        st.retrans = 2;
+        st.retry = 1;
+        unsigned char query[512];
+        int qlen = res_nmkquery(&st, ns_o_query, q->name, q->cls, q->type, NULL, 0, NULL, query, sizeof query);
+        if (qlen > 0) rn = res_nsend(&st, query, qlen, packet, 65536);
+        res_ndestroy(&st);
+      }
+      int rcode = rn >= 12 ? (packet[3] & 0x0f) : -1;
+      if (rn >= 12 && rcode != 3) {
+        n = rn;
+      } else if (rn >= 12) {
+        struct addrinfo hints = {0}, *ai = NULL;
+        int gr = getaddrinfo(q->name, NULL, &hints, &ai);
+        int has_addr = gr == 0 && addrinfo_has_query_family(ai, q->cls, q->type);
+        if (ai) freeaddrinfo(ai);
+        if (gr == 0) {
+          if (!has_addr) n = build_negative_dns_reply(packet, 65536, q, 0);
+        } else {
+          n = rn;
+        }
+      }
+    }
+    if (n >= 12 && n <= 65535) {
+      if (q->has_id) {
+        packet[0] = q->id0;
+        packet[1] = q->id1;
+      }
+      // Synthesized mDNSResponder replies (such as /etc/hosts "localhost") can leave the query header's QR bit unset.
+      if ((packet[2] & 0x80) == 0 && packet[4] == 0 && packet[5] == 1 && (packet[6] || packet[7] || packet[8] || packet[9])) {
+        packet[2] |= 0x80;
+      }
+      for (int off = 0; off < n;) {
+        ssize_t sent = write(q->out, packet + off, (size_t)(n - off));
+        if (sent < 0 && errno == EINTR) continue;
+        if (sent <= 0) break;
+        off += (int)sent;
+      }
+    }
+    free(packet);
+  }
+  close(q->out);
+  free(q);
+  return NULL;
+}
+
+static int start_dns_query(const char *dname, int ns_class, int ns_type, int has_id, uint8_t id0, uint8_t id1) {
+  if (net_offline) return -bionic_errno_to_android(ENETUNREACH);
+  if (!dname || !*dname || strlen(dname) > 255 || ns_class <= 0 || ns_class > 65535 || ns_type <= 0 || ns_type > 65535) {
+    return -bionic_errno_to_android(EINVAL);
+  }
+  int fds[2];
+  if (socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0) return -bionic_errno_to_android(errno);
+  int one = 1;
+  if (setsockopt(fds[0], SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one) ||
+      setsockopt(fds[1], SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one) ||
+      fcntl(fds[0], F_SETFD, FD_CLOEXEC) || fcntl(fds[1], F_SETFD, FD_CLOEXEC)) {
+    int e = errno;
+    close(fds[0]);
+    close(fds[1]);
+    return -bionic_errno_to_android(e);
+  }
+  DnsRequest *q = calloc(1, sizeof *q);
+  if (!q) {
+    close(fds[0]);
+    close(fds[1]);
+    return -bionic_errno_to_android(ENOMEM);
+  }
+  q->out = fds[1];
+  q->cls = ns_class;
+  q->type = ns_type;
+  q->has_id = has_id;
+  q->id0 = id0;
+  q->id1 = id1;
+  strlcpy(q->name, dname, sizeof q->name);
+  pthread_t t;
+  int e = pthread_create(&t, NULL, dns_worker, q);
+  if (e != 0) {
+    close(fds[0]);
+    close(fds[1]);
+    free(q);
+    return -bionic_errno_to_android(e);
+  }
+  pthread_detach(t);
+  return fds[0];
+}
+
+static int net_android_getaddrinfofornetwork(uint64_t net, const char *node, const char *service, const struct addrinfo *hints, struct addrinfo **res) {
+  (void)net;
+  return net_getaddrinfo(node, service, hints, res);
+}
+
+static int net_android_res_nquery(uint64_t net, const char *dname, int ns_class, int ns_type, uint32_t flags) {
+  (void)net;
+  (void)flags;
+  return start_dns_query(dname, ns_class, ns_type, 0, 0, 0);
+}
+
+static int net_android_res_nsend(uint64_t net, const uint8_t *msg, size_t msglen, uint32_t flags) {
+  (void)net;
+  (void)flags;
+  if (net_offline) return -bionic_errno_to_android(ENETUNREACH);
+  if (!msg || msglen < 12) return -bionic_errno_to_android(EINVAL);
+  uint16_t qdcount = (uint16_t)(((uint16_t)msg[4] << 8) | msg[5]);
+  if (qdcount < 1) return -bionic_errno_to_android(EINVAL);
+  char dname[256];
+  int qlen = dn_expand(msg, msg + msglen, msg + 12, dname, sizeof dname);
+  if (qlen <= 0 || 12 + (size_t)qlen + 4 > msglen) return -bionic_errno_to_android(EINVAL);
+  const uint8_t *tail = msg + 12 + qlen;
+  int ns_type = ((int)tail[0] << 8) | tail[1];
+  int ns_class = ((int)tail[2] << 8) | tail[3];
+  return start_dns_query(dname, ns_class, ns_type, 1, msg[0], msg[1]);
+}
+
+static int net_android_res_nresult(int fd, int *rcode, uint8_t *answer, size_t anslen) {
+  if (fd < 0) return -bionic_errno_to_android(EBADF);
+  if (!answer && anslen > 0) {
+    net_close(fd);
+    return -bionic_errno_to_android(EFAULT);
+  }
+  uint8_t *packet = malloc(65536);
+  if (!packet) {
+    net_close(fd);
+    return -bionic_errno_to_android(ENOMEM);
+  }
+  size_t n = 0;
+  while (n < 65536) {
+    ssize_t k = read(fd, packet + n, 65536 - n);
+    if (k < 0 && errno == EINTR) continue;
+    if (k < 0) {
+      int e = errno;
+      free(packet);
+      net_close(fd);
+      return -bionic_errno_to_android(e);
+    }
+    if (k == 0) break;
+    n += (size_t)k;
+  }
+  net_close(fd);
+  if (n < 12) {
+    free(packet);
+    return -bionic_errno_to_android(EIO);
+  }
+  if (rcode) *rcode = packet[3] & 0x0f;
+  // AOSP NetdClient.cpp resNetworkResult returns -EMSGSIZE when the caller's answer buffer is smaller than the reply.
+  if (n > anslen) {
+    free(packet);
+    return -bionic_errno_to_android(EMSGSIZE);
+  }
+  if (n > 0) memcpy(answer, packet, n);
+  free(packet);
+  return (int)n;
+}
+
+static void net_android_res_cancel(int fd) {
+  if (fd >= 0) net_close(fd);
+}
+
 int net_ioctl(int fd, unsigned long req, void *arg) {
   int r = if_ioctl(fd, req, arg);
   if (r < 0) bionic_set_errno(errno);  // as REPORTED does below
@@ -939,6 +1173,9 @@ static const NetEntry net_table[] = {
     {"__recvfrom_chk", net_recvfrom_chk_r}, {"__sendto_chk", net_sendto_chk_r}, {"inet_pton", net_inet_pton},
     {"inet_ntop", net_inet_ntop}, {"getaddrinfo", net_getaddrinfo}, {"freeaddrinfo", net_freeaddrinfo},
     {"getnameinfo", net_getnameinfo}, {"getifaddrs", net_getifaddrs}, {"freeifaddrs", net_freeifaddrs},
+    {"android_getaddrinfofornetwork", net_android_getaddrinfofornetwork}, {"android_res_nquery", net_android_res_nquery},
+    {"android_res_nsend", net_android_res_nsend}, {"android_res_nresult", net_android_res_nresult},
+    {"android_res_cancel", net_android_res_cancel},
 };
 
 void *net_lookup(const char *name) {

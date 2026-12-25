@@ -728,6 +728,12 @@ class NativeLoaderTest {
   // AF_UNIX SCM_RIGHTS descriptor passing over sendmsg/recvmsg, MSG_CMSG_CLOEXEC, MSG_PEEK safety, and MSG_CTRUNC cleanup.
   @Test fun unixRightsTransferDescriptors() = assertEquals("ok", libc("unixRights"))
 
+  // Chromium's async resolver uses libandroid.so's android_res_nquery/nsend/nresult/cancel and android_getaddrinfofornetwork.
+  @Test fun multinetworkDnsQueriesResolveThroughLibandroid() {
+    assumeTrue(mac || System.getProperties().stringPropertyNames().none { it.startsWith("apksim.") })
+    assertEquals("ok", libc("multinetworkDns"))
+  }
+
   @Test fun extendedAttributesAreLinuxs() = assertEquals("ok", libc("attributes"))
 
   // FrameworkNativesTest has Java's. On Linux the kernel's own calls answer native code, and tell of the mark.
