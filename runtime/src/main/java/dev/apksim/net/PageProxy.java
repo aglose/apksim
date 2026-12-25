@@ -192,7 +192,7 @@ public final class PageProxy {
     return memory.ledTo(ask);
   }
 
-  private record PostEntry(String url, byte[] body) {}
+  private record PostEntry(String origin, byte[] body) {}
 
   private static final Map<Long, PostEntry> POSTS = java.util.Collections.synchronizedMap(
       new LinkedHashMap<>(32, 0.75f, true) {
@@ -201,26 +201,38 @@ public final class PageProxy {
         }
       });
 
-  /** Active SOCKS5 connections (Linux WebKitGTK), retired when a POST body is armed so piped sockets switch to PageReader. */
+  /** Active SOCKS5 connections (Linux WebKitGTK), retired/closed when a POST body is armed so piped sockets switch to PageReader. */
   private static final Set<Conn> SOCKS_OPEN = ConcurrentHashMap.newKeySet();
+  /** Keep new SOCKS5 connections in PageReader briefly after a POST so any redirect on a fresh socket still strips X-Apksim-Post. */
+  private static volatile long postGuardUntil;
 
-  /** Arms a WebView.postUrl or form-resubmission body for one request to `url` on Linux, retiring open SOCKS5 pipes. */
+  /** Arms a WebView.postUrl or form-resubmission body for one request to `url`'s origin on Linux, retiring open SOCKS5 pipes. */
   public static void registerPost(long formId, String url, byte[] body) {
-    if (url == null) return;
-    POSTS.put(formId, new PostEntry(normalizePostUrl(url), body == null ? new byte[0] : body.clone()));
-    for (Conn c : SOCKS_OPEN) c.retire();
+    String origin = postOrigin(url);
+    if (origin == null) return;
+    POSTS.put(formId, new PostEntry(origin, body == null ? new byte[0] : body.clone()));
+    postGuardUntil = System.nanoTime() + 10_000_000_000L;
+    for (Conn c : SOCKS_OPEN) {
+      // Close idle HTTP/2 SOCKS5 sockets synchronously so WebKit opens a fresh connection into PageReader
+      // rather than racing an armed X-Apksim-Post header onto an already-open H2 pipe.
+      if (c.two && !c.pageLast) c.close();
+      else c.retire();
+    }
   }
 
   /** Drops any pending armed POST bodies, e.g. on Mac.reset() between tests. */
   public static void clearPosts() {
     POSTS.clear();
+    postGuardUntil = 0;
   }
 
   static boolean hasPosts() {
-    return !POSTS.isEmpty();
+    if (!POSTS.isEmpty()) return true;
+    long until = postGuardUntil;
+    return until != 0 && System.nanoTime() - until < 0;
   }
 
-  /** Consumes an armed POST body once if `header` proves knowledge of `expectedPassword` and `requestUrl` matches. */
+  /** Consumes an armed POST body once if `header` proves knowledge of `expectedPassword` and `requestUrl`'s origin matches. */
   static byte[] takePost(String header, String expectedPassword, String requestUrl) {
     if (header == null || expectedPassword == null || requestUrl == null) return null;
     int colon = header.indexOf(':');
@@ -236,23 +248,25 @@ public final class PageProxy {
       return null;
     }
     PostEntry entry = POSTS.get(formId);
-    if (entry == null || !entry.url().equals(normalizePostUrl(requestUrl))) return null;
+    if (entry == null || !entry.origin().equals(postOrigin(requestUrl))) return null;
     return POSTS.remove(formId, entry) ? entry.body() : null;
   }
 
-  private static String normalizePostUrl(String url) {
-    int hash = url.indexOf('#');
-    String s = hash < 0 ? url : url.substring(0, hash);
-    int sep = s.indexOf("://");
-    if (sep < 0) return s;
-    String scheme = s.substring(0, sep).toLowerCase(Locale.ROOT);
+  private static String postOrigin(String url) {
+    if (url == null) return null;
+    int sep = url.indexOf("://");
+    if (sep <= 0) return null;
+    String scheme = url.substring(0, sep).toLowerCase(Locale.ROOT);
     int rest = sep + 3;
-    int slash = s.indexOf('/', rest);
-    int q = s.indexOf('?', rest);
-    int authEnd = slash >= 0 && (q < 0 || slash < q) ? slash : (q >= 0 ? q : s.length());
-    String auth = s.substring(rest, authEnd);
-    String tail = authEnd < s.length() ? s.substring(authEnd) : "/";
-    if (tail.startsWith("?")) tail = "/" + tail;
+    int end = url.length();
+    for (int i = rest; i < url.length(); i++) {
+      char ch = url.charAt(i);
+      if (ch == '/' || ch == '?' || ch == '#') {
+        end = i;
+        break;
+      }
+    }
+    String auth = url.substring(rest, end);
     int at = auth.lastIndexOf('@');
     String hostPort = at >= 0 ? auth.substring(at + 1) : auth;
     String host = hostPort;
@@ -269,14 +283,16 @@ public final class PageProxy {
         host = hostPort.substring(0, c);
         port = hostPort.substring(c + 1);
       }
-      host = host.toLowerCase(Locale.ROOT);
+      host = name(host);
       try {
         host = java.net.IDN.toASCII(host).toLowerCase(Locale.ROOT);
       } catch (IllegalArgumentException ignored) {
       }
+      host = name(host);
     }
+    if (host.isEmpty()) return null;
     if ((scheme.equals("http") && port.equals("80")) || (scheme.equals("https") && port.equals("443"))) port = "";
-    return scheme + "://" + host + (port.isEmpty() ? "" : ":" + port) + tail;
+    return scheme + "://" + host + (port.isEmpty() ? "" : ":" + port);
   }
 
   /** Whether requests to `host` are asked about: not where WebKit goes by itself, or where a page's TLS is not ours. */
@@ -657,6 +673,12 @@ public final class PageProxy {
     }
     byte[] first = first(c, raw);
     if (first == null) return;
+    if (c.socks && first.length == 0) {
+      // Never fall through to raw piping if the server spoke before the client on a SOCKS5 connection,
+      // because WebKitGTK ignores TLS errors and relies on PageProxy to verify any TLS handshake.
+      c.reset();
+      return;
+    }
     if (first.length == 0 || first[0] != 0x16) {
       succeeded(c, host, port);
       piped(c, c.client, raw, first, way);

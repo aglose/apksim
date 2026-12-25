@@ -240,7 +240,7 @@ looking no name up itself in either case.
   - The header `X-Apksim-View` says which view asks, is handed to the `Asker` and taken out before anything goes on.
   - On Linux SOCKS5 connections, `X-Apksim-Post` carries `<proxy_password>:<form_id>` for `postUrl` and form resubmissions
     (since WebKitGTK's `webkit_web_view_load_request` sends GET): `PageReader` always strips the header, validates the
-    128-bit proxy password and normalized URL, consumes the armed body once (`takePost`), and rewrites the request to `POST`;
+    128-bit proxy password and normalized origin, consumes the armed body once (`takePost`), and rewrites the request to `POST`;
     `webview_ext_linux.c` also strips `X-Apksim-Post` on redirects and non-document requests, and `Mac.reset()` clears armed posts.
   - Where a redirect of the server's leads is not asked about, as on a device, once per redirect; nor is the second try WebKit makes by itself of a request that failed, unless the page itself had given it up (`Memory`).
     `anew(url)` says that the app itself wants that address again.

@@ -446,6 +446,46 @@ final class PageProxyCheck {
     proxy.closeConnections();
     check(!got(() -> String.valueOf(open.getInputStream().read())).contains("Timeout") && soon(() -> proxy.connections() == 0, 1000), "closeConnections ends an idle one");
     same("200 /z", () -> http(tunnel("h1.localhost:" + plain), "/z"), "and the proxy goes on");
+
+    System.out.println("== socks5 (Linux WebKitGTK)");
+    check(got(() -> { socksTunnel("h1.localhost", plain, proxy.user(), "wrong").close(); return "ok"; }).contains("auth"), "socks5 wrong password refused");
+    same("200 /s", () -> http(socksTunnel("h1.localhost", plain, proxy.user(), proxy.password()), "/s"), "socks5 plain http");
+    int h2Socks = tls(servers, "h2.localhost", "h2", (s, in, out) -> H2RuleCheck.serve(s));
+    try (SSLSocket s = layer(socksTunnel("h2.localhost", h2Socks, proxy.user(), proxy.password()), "h2.localhost", only(proxy.leafKey()), "h2", "http/1.1")) {
+      same("h2", s::getApplicationProtocol, "socks5 preserves h2 when no POST or asker is active");
+    }
+    int echo = serve(PageProxyCheck::echoPost);
+    int echoTls = tls(servers, "h1.localhost", null, PageProxyCheck::echoPost);
+    // Armed POST bound to origin: tolerates trailing host dot, spaces, and non-ASCII rewritten by WebKit.
+    PageProxy.registerPost(77, "https://h1.localhost.:" + echoTls + "/search?q=a b&u=\u00e9", "k=v".getBytes(StandardCharsets.UTF_8));
+    same("200 GET /search?q=a%20b&u=%C3%A9 [] leaked=false", () -> {
+      try (SSLSocket s = layer(socksTunnel("h1.localhost", echoTls, proxy.user(), proxy.password()), "h1.localhost", only(proxy.leafKey()), "http/1.1")) {
+        return socksReq(s, "/search?q=a%20b&u=%C3%A9", "h1.localhost", "X-Apksim-Post: wrong:77\r\n");
+      }
+    }, "socks5 POST with wrong password is stripped and sent as GET");
+    same("200 GET /other [] leaked=false", () -> {
+      try (Socket s = socksTunnel("h2.localhost", echo, proxy.user(), proxy.password())) {
+        return socksReq(s, "/other", "h2.localhost", "X-Apksim-Post: " + proxy.password() + ":77\r\n");
+      }
+    }, "socks5 POST to another origin is stripped and sent as GET");
+    same("200 POST /search?q=a%20b&u=%C3%A9 [k=v] leaked=false", () -> {
+      try (SSLSocket s = layer(socksTunnel("h1.localhost", echoTls, proxy.user(), proxy.password()), "h1.localhost", only(proxy.leafKey()), "http/1.1")) {
+        return socksReq(s, "/search?q=a%20b&u=%C3%A9", "h1.localhost", "X-Apksim-Post: " + proxy.password() + ":77\r\n");
+      }
+    }, "socks5 POST rewrites GET to POST with body for rewritten URL on matching origin");
+    same("200 GET /search?q=a%20b&u=%C3%A9 [] leaked=false", () -> {
+      try (SSLSocket s = layer(socksTunnel("h1.localhost", echoTls, proxy.user(), proxy.password()), "h1.localhost", only(proxy.leafKey()), "http/1.1")) {
+        return socksReq(s, "/search?q=a%20b&u=%C3%A9", "h1.localhost", "X-Apksim-Post: " + proxy.password() + ":77\r\n");
+      }
+    }, "socks5 POST is one-time only (second request arrives as GET)");
+    PageProxy.clearPosts();
+    long beforeUnderscore = System.nanoTime();
+    check(got(() -> {
+      try (SSLSocket s = layer(socksTunnel("my_app.localhost", h1, proxy.user(), proxy.password()), null, any(new PublicKey[1]), "http/1.1")) {
+        return "relayed";
+      }
+    }).contains("Exception") && proxy.failure("my_app.localhost", h1, beforeUnderscore).reason() == PageProxy.Reason.TLS,
+        "socks5 never relays unverified TLS for underscore host");
   }
 
   private static void record(Path dir) throws Exception {
@@ -540,6 +580,23 @@ final class PageProxyCheck {
         "a name Java's TLS does not take gets no server's certificate here: " + proxy.failure("my_app.test", 443, 0));
     HttpClient strict = page(servers.leafPublicKey());
     for (int i = 0; i < 3; i++) check(!got(() -> get(strict, "https://shop.test/h")).startsWith("200"), "a page that refuses the proxy's certificate gets no other, try " + (i + 1));
+
+    System.out.println("== socks5 --no-network loopback");
+    int echoLoop = serve(PageProxyCheck::echoPost);
+    PageProxy.registerPost(88, "http://127.0.0.1:" + echoLoop + "/loop", "hi=1".getBytes(StandardCharsets.UTF_8));
+    same("200 POST /loop [hi=1] leaked=false", () -> {
+      try (Socket s = socksTunnel("127.0.0.1", echoLoop, proxy.user(), proxy.password())) {
+        return socksReq(s, "/loop", "127.0.0.1:" + echoLoop, "X-Apksim-View: v1\r\nX-Apksim-Post: " + proxy.password() + ":88\r\n");
+      }
+    }, "socks5 --no-network plain loopback runs through PageReader (strips headers, rewrites postUrl)");
+    PageProxy.clearPosts();
+    long beforeTlsLoop = System.nanoTime();
+    check(got(() -> {
+      try (SSLSocket s = layer(socksTunnel("127.0.0.1", local, proxy.user(), proxy.password()), null, any(new PublicKey[1]), "http/1.1")) {
+        return "connected";
+      }
+    }).contains("Exception") && proxy.failure("127.0.0.1", local, beforeTlsLoop).reason() == PageProxy.Reason.BLOCKED,
+        "socks5 --no-network blocks TLS to loopback before connecting");
   }
 
   private static final List<String> asks = Collections.synchronizedList(new ArrayList<>());
@@ -1147,6 +1204,60 @@ final class PageProxyCheck {
   }
 
   /** The protocol agreed on by a page that offers one. */
+  private static Socket socksTunnel(String host, int port, String user, String pass) throws IOException {
+    Socket s = new Socket(InetAddress.getLoopbackAddress(), proxy.port());
+    s.setSoTimeout(5000);
+    OutputStream out = s.getOutputStream();
+    InputStream in = s.getInputStream();
+    out.write(new byte[] {0x05, 0x01, 0x02});
+    out.flush();
+    byte[] m = in.readNBytes(2);
+    if (m.length != 2 || m[0] != 0x05 || m[1] != 0x02) { s.close(); throw new IOException("socks5 method rejected"); }
+    byte[] ub = user.getBytes(StandardCharsets.ISO_8859_1), pb = pass.getBytes(StandardCharsets.ISO_8859_1);
+    out.write(0x01); out.write(ub.length); out.write(ub); out.write(pb.length); out.write(pb);
+    out.flush();
+    byte[] a = in.readNBytes(2);
+    if (a.length != 2 || a[1] != 0x00) { s.close(); throw new IOException("socks5 auth failed"); }
+    byte[] hb = host.getBytes(StandardCharsets.ISO_8859_1);
+    out.write(new byte[] {0x05, 0x01, 0x00, 0x03, (byte) hb.length});
+    out.write(hb);
+    out.write((port >> 8) & 0xff); out.write(port & 0xff);
+    out.flush();
+    byte[] r = in.readNBytes(10);
+    if (r.length != 10 || r[1] != 0x00) { s.close(); throw new IOException("socks5 connect failed: " + (r.length > 1 ? r[1] : -1)); }
+    return s;
+  }
+
+  private static String socksReq(Socket s, String path, String host, String extraHeaders) throws IOException {
+    s.getOutputStream().write(("GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\n" + extraHeaders + "Connection: close\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
+    s.getOutputStream().flush();
+    InputStream in = s.getInputStream();
+    String first = Net.readLine(in);
+    int len = 0;
+    for (String l; !(l = Net.readLine(in)).isEmpty(); ) {
+      if (l.toLowerCase().startsWith("content-length:")) len = Integer.parseInt(l.substring(15).strip());
+    }
+    return first.split(" ")[1] + " " + new String(in.readNBytes(len), StandardCharsets.UTF_8);
+  }
+
+  private static void echoPost(Socket s, InputStream in, OutputStream out) throws Exception {
+    String first = Net.readLine(in);
+    if (first == null || !first.contains(" ")) return;
+    String[] parts = first.split(" ");
+    int len = 0;
+    boolean leaked = false;
+    for (String l; !(l = Net.readLine(in)).isEmpty(); ) {
+      String low = l.toLowerCase();
+      if (low.startsWith("content-length:")) len = Integer.parseInt(l.substring(15).strip());
+      if (low.startsWith("x-apksim-")) leaked = true;
+    }
+    String body = new String(in.readNBytes(len), StandardCharsets.UTF_8);
+    byte[] resp = (parts[0] + " " + parts[1] + " [" + body + "] leaked=" + leaked).getBytes(StandardCharsets.UTF_8);
+    out.write(("HTTP/1.1 200 OK\r\nContent-Length: " + resp.length + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
+    out.write(resp);
+    out.flush();
+  }
+
   private static String offering(String target, String alpn) throws Exception {
     try (SSLSocket s = layer(tunnel(target), target.replaceFirst(":.*", ""), any(new PublicKey[1]), alpn)) {
       return s.getApplicationProtocol();

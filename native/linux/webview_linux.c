@@ -4211,11 +4211,19 @@ static void cleanup_tap_data(InputItem *item) {
 
 typedef struct TapClickCtx {
   int64_t view_id;
+  uint64_t seq;
   InputItem *item;
   char *answer;
   int px, py;
   int waits;
 } TapClickCtx;
+
+typedef struct TapResizeReplyCtx {
+  int64_t view_id;
+  uint64_t seq;
+} TapResizeReplyCtx;
+
+static uint64_t next_tap_seq = 1;
 
 static void free_pending_tap(SimView *v) {
   if (v->pending_tap_click_id) {
@@ -4289,15 +4297,20 @@ static void dispatch_xtest_click(SimView *v, int px, int py) {
 }
 
 static void on_tap_resize_ready(GObject *obj, GAsyncResult *res, gpointer data) {
-  TapClickCtx *tc = (TapClickCtx *)data;
+  TapResizeReplyCtx *rc = (TapResizeReplyCtx *)data;
   GError *err = NULL;
   WebKitUserMessage *reply = webkit_web_view_send_message_to_page_finish(WEBKIT_WEB_VIEW(obj), res, &err);
   if (err) g_error_free(err);
   if (reply) g_object_unref(reply);
-  SimView *v = view_find(tc->view_id);
-  if (v && !v->destroyed && v->pending_tap == tc) {
+  SimView *v = view_find(rc->view_id);
+  TapClickCtx *tc = (v && !v->destroyed) ? (TapClickCtx *)v->pending_tap : NULL;
+  if (tc && tc->seq == rc->seq) {
+    // Restart the fallback timer once the click is actually dispatched so slow resize/layout never cuts it short.
+    if (v->pending_tap_timer) g_source_remove(v->pending_tap_timer);
+    v->pending_tap_timer = g_timeout_add(250, finish_tap_click_cb, tc);
     dispatch_xtest_click(v, tc->px, tc->py);
   }
+  free(rc);
 }
 
 static gboolean send_resized_tap_cb(gpointer data) {
@@ -4310,9 +4323,12 @@ static gboolean send_resized_tap_cb(gpointer data) {
     return G_SOURCE_CONTINUE;
   }
   v->pending_tap_click_id = 0;
+  TapResizeReplyCtx *rc = malloc(sizeof(TapResizeReplyCtx));
+  rc->view_id = v->ident;
+  rc->seq = tc->seq;
   WebKitUserMessage *msg = webkit_user_message_new(
       "eval", g_variant_new("(ssb)", "", "document.body&&document.body.offsetHeight;''", FALSE));
-  webkit_web_view_send_message_to_page(v->web, msg, NULL, on_tap_resize_ready, tc);
+  webkit_web_view_send_message_to_page(v->web, msg, NULL, on_tap_resize_ready, rc);
   return G_SOURCE_REMOVE;
 }
 
@@ -4346,6 +4362,7 @@ static void on_tap_msg_done(GObject *obj, GAsyncResult *res, gpointer data) {
 
   TapClickCtx *tc = calloc(1, sizeof(TapClickCtx));
   tc->view_id = v->ident;
+  tc->seq = next_tap_seq++;
   tc->item = ctx->item;
   tc->answer = strdup(ans);
   tc->px = px;
