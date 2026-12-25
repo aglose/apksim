@@ -236,7 +236,10 @@ final class ActivityResults {
           .setTitle("Camera")
           .setMessage("Take a photo with the simulated camera?")
           .setPositiveButton("Take photo", (dlg, which) -> {
-            if (picking == r) pickCapture("");
+            if (picking == r) {
+              String reply = pickCapture("");
+              if (Answers.isFailed(reply)) System.err.println("[apksim] " + reply);
+            }
           })
           .setNegativeButton("Cancel", (dlg, which) -> {
             if (picking == r) answerPick(List.of());
@@ -342,16 +345,19 @@ final class ActivityResults {
       return Answers.failed("error: could not read EXTRA_OUTPUT: " + e.getMessage());
     }
     if (out != null) {
+      String error = null;
       try (java.io.OutputStream os = r.requester().getContentResolver().openOutputStream(out)) {
         if (os == null || !frame.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, os)) {
-          deliver(r, Activity.RESULT_CANCELED, null);
-          return Answers.failed("error: could not write EXTRA_OUTPUT " + out);
+          error = "error: could not write EXTRA_OUTPUT " + out;
         }
       } catch (java.io.IOException | RuntimeException e) {
-        deliver(r, Activity.RESULT_CANCELED, null);
-        return Answers.failed("error: could not write EXTRA_OUTPUT " + out + ": " + e.getMessage());
+        error = "error: could not write EXTRA_OUTPUT " + out + ": " + e.getMessage();
       } finally {
         frame.recycle();
+      }
+      if (error != null) {
+        deliver(r, Activity.RESULT_CANCELED, null);
+        return Answers.failed(error);
       }
       deliver(r, Activity.RESULT_OK, new Intent());
       return "captured " + out;
