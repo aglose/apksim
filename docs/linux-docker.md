@@ -1,6 +1,6 @@
 # apksim on Linux (Docker, CI)
 
-apksim also runs on Linux, headless, in a 565 MB image (`docker/Dockerfile`; 488 MB before Mesa), for x86_64
+apksim also runs on Linux, headless, in a ~680 MB image (`docker/Dockerfile`; ~565 MB with `--build-arg ENABLE_WEBVIEW=0`, 488 MB before Mesa), for x86_64
 (linux/amd64) and arm64 (linux/arm64). Each runs natively on its own CPU: x86_64 CI runners, arm64 runners (GitHub's
 `ubuntu-24.04-arm`, Graviton) and Apple Silicon Macs. The amd64 image also runs on Apple Silicon under Rosetta, at
 about half the speed of the arm64 one there.
@@ -53,6 +53,7 @@ anything that measures a real device, such as startup time.
 scripts/build.sh                     # the image takes work/apksim.jar as it is
 scripts/docker-build.sh              # apksim:latest; trains the AOT cache inside the image
 scripts/docker-build.sh apksim:dev --build-arg TRAIN=0   # quicker, no AOT cache
+scripts/docker-build.sh apksim:no-wv --build-arg ENABLE_WEBVIEW=0   # smaller image, WebView stays blank stand-in
 scripts/docker-build.sh apksim:arm64 --platform linux/arm64   # the arm64 image (native on Apple Silicon)
 ```
 
@@ -125,6 +126,7 @@ itself needs nothing for it: the APK and the data go from the server to the visi
 | | Mac | Linux image |
 |---|---|---|
 | Window | Cocoa window | Headless only (`shot`, control channel) |
+| WebView | WKWebView | WebKitGTK 4.1 on a private Xvfb (`libwebview.so`, lazy-loaded on first non-blank page; `--build-arg ENABLE_WEBVIEW=0` omits it for the blank stand-in). No H.264 `<video>` inside WebView in the published image |
 | AGSL shaders | Metal | CPU (correct, slower) |
 | H.264 (WebRTC) | VideoToolbox | libavcodec, software (see "Video" below) |
 | `apksim serve`'s stream | VideoToolbox H.264 (High), JPEG | VP9 (`libvpx`, BSD, Profile 0, `VP9E_CONTENT_SCREEN`, ~2.5 ms a phone frame on arm64, +13-15 dB over OpenH264) when the browser decodes VP9, OpenH264 (Constrained Baseline) fallback (~2-3 ms), optional `libx264` High Profile (`--build-arg ENABLE_X264=1`, GPL, off in the published image; `APKSIM_H264_ENCODER=auto|x264|openh264`), JPEG. A video stream on either sends a settled screen once more as a lossless PNG to a page that asks (`still=1`, docs/serve.md "Stream"): 31-45 ms to encode on its own thread at nice 10 in the arm64 image, 91-128 KB for the test app's screens |

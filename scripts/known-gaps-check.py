@@ -76,7 +76,7 @@ def launches():
     mac = sys.platform == "darwin" and platform.machine() == "arm64" and not image
 
     def launch(name, *features, apk="gaps-fixture.apk", jvm=None, pages=False):
-        flags = ([jvm] if jvm else []) + (["-Dapksim.webview=false"] if mac and not pages else [])
+        flags = ([jvm] if jvm else []) + (["-Dapksim.webview=false"] if not pages else [])
         args = ["--exit-after-first-frame"] + (["--network-host", "example.com=127.0.0.1:1"] if pages else []) + [a for f in flags for a in ("--jvm", f)] + [a for f in features for a in ("--feature", "gapsfixture." + f)]
         cmd = [*shlex.split(image), *args, apk] if image else [str(ROOT / "apksim"), "--headless", *args, str(out / apk)]
         r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=300)
@@ -108,7 +108,7 @@ def launches():
               and f"the app called WebView.{call}. {USES['webview']}" in mine[0] and mine[0].endswith("#webview-pages"),
               f"exit {code}\n" + "\n".join(mine or lines[-15:]))
 
-    if mac:
+    if mac or image:
         for what, call in (("web-url", None), ("web-headers", None), ("web-post", None), ("web-file", None), ("web-data", None), ("web-base", None)):
             code, lines = launch("pages-" + what, what, apk="gaps-fixture-quiet.apk", pages=True)
             mine = said(lines)

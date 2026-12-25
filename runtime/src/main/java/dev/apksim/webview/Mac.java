@@ -74,7 +74,9 @@ public final class Mac {
       if (scratch == null || scratch.isEmpty()) scratch = System.getProperty("java.io.tmpdir");
       Path rules = Files.createDirectories(Path.of(scratch, "webview-rules"));
       if (!nativeInit(BRIDGE, rules.toString(), PageScripts.KEY, PageScripts.PAGE, PageScripts.WATCH, TEST_PAGES)) {
-        System.err.println("[apksim] webview: no page can be shown without a login session on this Mac");
+        System.err.println(HostOs.MAC
+            ? "[apksim] webview: no page can be shown without a login session on this Mac"
+            : "[apksim] webview: no page can be shown (no display or WebKit runtime available)");
         return false;
       }
     } catch (Exception | LinkageError e) {
@@ -407,6 +409,12 @@ public final class Mac {
               nativeAnswer(key, result);
             }
           });
+          case EV_POLICY -> {
+            if (!dev.apksim.HostOs.MAC && s.length > 3) {
+              dev.apksim.net.PageProxy.registerPost(n[2], s[3].isEmpty() ? new byte[0] : java.util.Base64.getDecoder().decode(s[3]));
+            }
+            if (v != null) onMain(() -> v.event(type, n, s));
+          }
           default -> {
             if (v != null) onMain(() -> v.event(type, n, s));
           }

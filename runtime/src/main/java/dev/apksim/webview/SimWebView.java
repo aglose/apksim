@@ -339,6 +339,7 @@ final class SimWebView {
    * goes to by itself, and back and forward to it, stay in the view there is: a sign-in elsewhere finds its way back.
    */
   private Set<String> handles(boolean text, boolean own, String to) {
+    if (!dev.apksim.HostOs.MAC) return Set.of();  // Linux SOCKS5 routes localhost through PageProxy directly
     String scheme = scheme(to);
     if (!text && asks() && internet() && !Mac.NO_NETWORK && PageHandled.itself(to)) {
       if (handled.contains(scheme)) return handled;
@@ -347,6 +348,10 @@ final class SimWebView {
       return more;
     }
     return own || !text && scheme.equals("about") ? handled : Set.of();
+  }
+
+  boolean openHeight() {
+    return openHeight;
   }
 
   public void destroy() {
@@ -590,8 +595,13 @@ final class SimWebView {
       return;
     }
     byte[] url = to.trim().getBytes(StandardCharsets.UTF_8);
+    byte[] copy = body == null ? new byte[0] : body.clone();
     long form = 0;
-    if (page("postUrl") != null) Mac.nativePost(page.id(), form = ++posts, url, body == null ? new byte[0] : body.clone());
+    if (page("postUrl") != null) {
+      form = ++posts;
+      if (!dev.apksim.HostOs.MAC) dev.apksim.net.PageProxy.registerPost(form, copy);
+      Mac.nativePost(page.id(), form, url, copy);
+    }
     load("postUrl", url, null, null, to.trim(), null, true, form);  // from here on it is a page's form
   }
 
@@ -814,6 +824,9 @@ final class SimWebView {
     boolean goesOn = loads(scheme) && !closed;
     if (goesOn && fetched(scheme)) openWeb();
     if (goesOn && main) {
+      if (redirect && !dev.apksim.HostOs.MAC && Mac.proxy != null) {
+        Mac.proxy.leads(new dev.apksim.net.PageProxy.Ask("GET", pageAt != null ? pageAt : "", Mac.mark(of, true), java.util.Map.of()), to);
+      }
       loading = undrawn = started = true;  // `settle` waits from here on
       coming = to;
       served = web(scheme) || testPage(scheme);

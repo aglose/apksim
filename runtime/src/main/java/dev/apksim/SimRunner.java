@@ -602,10 +602,13 @@ public class SimRunner extends RobolectricTestRunner {
     for (String[] s : BASE_SHADOWS) {
       org.robolectric.internal.bytecode.LazyShadows.add(builder, s[0], s[1], "1".equals(s[2]));
     }
-    // A Mac's WebView shows pages with the system's WebKit (dev.apksim.webview; docs/internals/webview.md). The Linux image
-    // has no provider, and a beamed app must not have this one, whose processes run outside its sandbox: there it is
-    // Robolectric's stand-in, which says so at the first page (as with --jvm -Dapksim.webview=false).
-    if (HostOs.MAC && !Boolean.getBoolean("apksim.beamSandbox") && !"false".equals(System.getProperty("apksim.webview"))) {
+    // WebView shows pages with WebKit (WKWebView on macOS, WebKitGTK on Linux when libwebview.so is built;
+    // dev.apksim.webview, docs/internals/webview.md). A beamed app must not have this one, whose processes run outside
+    // its sandbox; there (and with --jvm -Dapksim.webview=false, or a Linux build without libwebview.so) it is
+    // Robolectric's stand-in, which says so at the first page.
+    boolean hasWebView = HostOs.MAC
+        || System.getProperty("apksim.runtime") != null && java.nio.file.Files.isRegularFile(HostOs.runtimeLib("libwebview"));
+    if (hasWebView && !Boolean.getBoolean("apksim.beamSandbox") && !"false".equals(System.getProperty("apksim.webview"))) {
       org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.webkit.WebView",
           "dev.apksim.webview.WebViewShadows$ShadowSimWebView", false);
       org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.webkit.WebViewFactory",

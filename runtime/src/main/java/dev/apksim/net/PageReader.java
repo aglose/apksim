@@ -24,6 +24,8 @@ import java.util.regex.Pattern;
 final class PageReader {
   /** Which WebView a request is of: a header webview.m's rules put on it, which no server gets from here. */
   static final String TAG = "X-Apksim-View";
+  /** Linux WebView.postUrl form id header, stripped and rewritten into a real POST here. */
+  static final String POST_TAG = "X-Apksim-Post";
 
   static final Set<Integer> REDIRECTS = Set.of(301, 302, 303, 307, 308);
   /** Of an app's answer: what this connection says for itself, and what Chromium does not take from there. */
@@ -209,13 +211,29 @@ final class PageReader {
     }
     String view = head.get(TAG);
     head.lines.removeIf(l -> Head.is(l, TAG));
+    String postTag = head.get(POST_TAG);
+    head.lines.removeIf(l -> Head.is(l, POST_TAG));
+    byte[] postBody = null;
+    if (postTag != null) {
+      try {
+        postBody = PageProxy.postBody(Long.parseLong(postTag));
+      } catch (NumberFormatException ignored) {
+      }
+      if (postBody != null) {
+        p[0] = "POST";
+        head.lines.removeIf(l -> Head.is(l, "Content-Type") || Head.is(l, "Content-Length") || Head.is(l, "Cache-Control"));
+        head.lines.add("Content-Type: application/x-www-form-urlencoded");
+        head.lines.add("Content-Length: " + postBody.length);
+        head = new Head("POST " + p[1] + " " + p[2], head.lines);
+      }
+    }
     boolean socket = head.says("Upgrade", "websocket");  // which a device does not ask about
-    long body = head.length();
+    long body = postBody != null ? 0 : head.length();
     if (body == -1) body = 0;
     PageProxy.Ask ask = null;
     if (!socket) {
       ask = new PageProxy.Ask(p[0], origin + p[1], view, headers(head));
-      PageProxy.Asker asker = proxy.asker();
+      PageProxy.Asker asker = proxy.asks(way.host(), way.tls()) ? proxy.asker() : null;
       boolean again = proxy.memory.justLeft(ask);  // WebKit's own second try
       if (asker != null && !again && !proxy.memory.ledTo(ask)) {
         PageProxy.Answer a = asker.ask(ask);
@@ -229,7 +247,7 @@ final class PageReader {
         }
       }
     }
-    return forward(head, p[0], body, ask, socket);
+    return forward(head, p[0], body, postBody, ask, socket);
   }
 
   private static Map<String, String> headers(Head head) {
@@ -259,9 +277,11 @@ final class PageReader {
       if (name == null || e.getValue() == null || !name.matches("[!#$%&'*+.^_`|~0-9A-Za-z-]+") || NOT_THE_APPS.contains(name.toLowerCase(Locale.ROOT))) continue;
       h.append(name).append(": ").append(oneLine(e.getValue())).append("\r\n");
     }
+    boolean closeAfter = !dev.apksim.HostOs.MAC && way.host().equals("localhost");
+    if (closeAfter) h.append("Connection: close\r\n");
     if (!none) h.append("Transfer-Encoding: chunked\r\n");
     say(a.status() + " " + oneLine(a.reason()), h.toString());
-    if (none) return true;
+    if (none) return !closeAfter;
     for (; n >= 0; n = a.body().read(piece)) {
       if (n == 0) continue;
       out.write((Integer.toHexString(n) + "\r\n").getBytes(StandardCharsets.US_ASCII));
@@ -272,7 +292,7 @@ final class PageReader {
     }
     out.write("0\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
     out.flush();
-    return true;
+    return !closeAfter;
   }
 
   static String oneLine(String s) {
@@ -323,8 +343,8 @@ final class PageReader {
     used = 0;
   }
 
-  private boolean forward(Head head, String method, long body, PageProxy.Ask ask, boolean socket) throws IOException {
-    boolean twice = body == 0 && !method.equals("POST") && !method.equals("PATCH");
+  private boolean forward(Head head, String method, long body, byte[] postBody, PageProxy.Ask ask, boolean socket) throws IOException {
+    boolean twice = body == 0 && postBody == null && !method.equals("POST") && !method.equals("PATCH");
     Head answer = null;
     Thread rest = null;
     String[] s;
@@ -335,8 +355,9 @@ final class PageReader {
         if (!kept) reach();
         try {
           toServer.write(head.bytes());
+          if (postBody != null && postBody.length > 0) toServer.write(postBody);
           toServer.flush();
-          if (!socket && rest == null) rest = rest(body, toServer);
+          if (!socket && rest == null) rest = rest(body, postBody != null ? null : toServer);
           answer = Head.read(fromServer);
           if (answer == null) throw new EOFException("the server closed the connection without an answer");
         } catch (IOException e) {

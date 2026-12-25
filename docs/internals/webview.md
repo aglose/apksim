@@ -2,10 +2,10 @@
 
 Agent reference notes. What a user sees is in `website/pages/limitations.md` "WebView pages".
 
-On an Apple Silicon Mac a page that an app gives to its WebView, as text (`loadData`, `loadDataWithBaseURL`, a `data:`
-address) or as a web address (issue 916), is loaded, laid out, scripted and drawn by the Mac's own WKWebView (issue 903, the first part of the roadmap's
+On an Apple Silicon Mac (WKWebView) and in the Linux image (WebKitGTK 4.1), a page that an app gives to its WebView, as text (`loadData`, `loadDataWithBaseURL`, a `data:`
+address) or as a web address (issue 916), is loaded, laid out, scripted and drawn by WebKit (issue 903, the first part of the roadmap's
 WebView work; issue 916 has the wider design). Before, `android.webkit.WebView` was Robolectric's `ShadowWebView`: it kept
-what it was given and loaded nothing. Linux, `apksim beam` and `--jvm -Dapksim.webview=false` still have that stand-in
+what it was given and loaded nothing. `apksim beam`, Linux images built with `--build-arg ENABLE_WEBVIEW=0`, and `--jvm -Dapksim.webview=false` still have that stand-in
 (`ShadowKnownGaps$ShadowAnnouncedWebView`), which says so once.
 
 **Pages have no dialogs yet, and `shouldInterceptRequest` is not called for this Mac's own addresses and sites WebKit takes only the real certificate for.** Each of these says so when an app meets it.
@@ -516,8 +516,18 @@ elements without knowing of pages. It was one empty view before.
 - The `android.software.webview` feature is still absent.
 - WebKit is not Chromium: what a page can use and how it measures text differ. The viewport `meta` tag is ignored. The page's
   language (`Accept-Language` too), time zone and clock are the Mac's, not the simulated device's.
-- Linux and `beam`: the stand-in.
+- `beam` (and Linux images built with `--build-arg ENABLE_WEBVIEW=0`): the stand-in.
+- On Linux, `<video>` with H.264 inside a WebView does not play in the published image because Ubuntu's GStreamer H.264 plugins (`gstreamer1.0-libav`, `gstreamer1.0-plugins-bad`) pull in GPL/HEVC packages that the published image intentionally omits.
 - Not checked: beside an emulator (so neither what `wrap_content` does to `100vh`, which is from what is known of Chromium), in a visible window, in `apksim os`, on an Intel Mac, on macOS 14, in a signed release.
+
+## Linux (WebKitGTK 4.1)
+In the Linux Docker image (`docker/Dockerfile`, `ARG ENABLE_WEBVIEW=1`), `SimRunner` enables `WebViewShadows` whenever `work/runtime/libwebview.so` is present (and not `beamSandbox` or `-Dapksim.webview=false`). `libwebview.so` is compiled from `native/linux/webview_linux.c` against GTK 3 + WebKitGTK 4.1 (`libwebkit2gtk-4.1-0`), paired with a WebProcess extension `work/runtime/webview-ext/libwebview_ext.so` (`native/linux/webview_ext_linux.c`). Both are built with `-fvisibility=hidden` and checked at image build time to export only the 38 `Java_dev_apksim_webview_Mac_native*` JNI entry points (for `libwebview.so`) and import no `setlocale` (`gtk_disable_setlocale()` is called before `gtk_init_check()`).
+
+- **Lazy Xvfb & thread:** If `DISPLAY` is unset when an app first loads a non-blank page or evaluates JS, `webview_linux.c` spawns a private `Xvfb -displayfd` child with `PR_SET_PDEATHSIG(SIGTERM)` so the kernel terminates Xvfb automatically on process exit (never `atexit(kill)`, which would trigger libX11's `XIOError` during `System.exit(0)`). All GTK and WebKitGTK calls run on one `apksim-webview-gtk` thread; JNI calls marshal work via `g_idle_add` and push events back to `nativeNextEvent`.
+- **Isolated world & extension (`webview_ext_linux.c`):** Hosts one persistent `WebKitScriptWorld` (`g_watch_world`), injects `PageScripts.WATCH` and a `__apksimPost` -> `WebKitUserMessage("page")` bridge into every frame via `window-object-cleared`, rewrites subresource `file://` requests to `apksim-file://` while keeping `file://` as `location.href` for main-frame loads, tags HTTP/HTTPS requests with `X-Apksim-View` via `<rules_dir>/mark-<page_id>`, evaluates scripts via `WebKitUserMessage("eval")` without forcing user activation, and classifies iframes, `<a download>`, and POST forms via `WebKitUserMessage("is-subframe")`.
+- **Network & SOCKS5 (`PageProxy` / `PageReader`):** Before `nativeOpen`, a content filter blocks `^https?:` and `^wss?:` and a dead SOCKS5 proxy (`127.0.0.1:1`) prevents any leak. After `nativeOpen`, `WebKitNetworkProxySettings` routes all HTTP/HTTPS/WS/WSS traffic through `PageProxy` via authenticated RFC 1928/1929 SOCKS5. Because SOCKS5 proxies `localhost` directly through `PageProxy`, `SimWebView.handles()` returns `Set.of()` on Linux (`PageHandled` is not needed for `localhost`, and `PageReader` sends `Connection: close` on Linux `localhost` answers to avoid libsoup 3 hanging on a TCP RST of a reused keep-alive TLS socket). `WebView.postUrl` and form resubmissions pass an `X-Apksim-Post` header that `PageReader` strips and rewrites into a real HTTP `POST` with the registered body.
+- **Input & dialogs:** Taps run `PageScripts.PAGE` touch events via `WebKitUserMessage("eval")` followed by a trusted `XTest` mouse click synchronized on `button-release-event`. Native GTK `run-file-chooser`, `run-color-chooser`, and `context-menu` signals are cancelled/suppressed so no modal GTK window ever appears on Xvfb.
+- **Verification (arm64 Linux image, 2026-12):** 198/198 non-video tests pass across all 8 WebView androidTest suites (`WebViewPageTest` 28/28, `WebViewProviderTest` 3/3, `WebViewNavigationTest` 25/25, `WebViewInputTest` 44/44, `WebViewNetworkTest` 58/58, `WebViewFilesTest` 8/8 non-video, `WebViewInterceptTest` 15/15 non-video, `WebViewLocalhostTest` 17/17 non-video), plus `known-gaps-check.py`, `apksim://webview` screenshot pixel check (`ci-smoke.sh`), and `WebViewPageTest + WebViewProviderTest + WebViewNavigationTest` in `ci-tests.sh`. Image delta: ~115 MB compressed (`~680 MB` vs `~565 MB` with `ENABLE_WEBVIEW=0`).
 
 ## Checks and costs
 `scripts/webview-check.py` (a Mac with somebody logged in; `skipped` elsewhere, so CI does not run it), over

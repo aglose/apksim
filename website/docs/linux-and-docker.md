@@ -87,10 +87,11 @@ natively on its own CPU.
 
 ## What the image holds
 
-The image is about 565 MB and holds:
+The image is about 680 MB (about 565 MB with `--build-arg ENABLE_WEBVIEW=0`) and holds:
 
 - the launcher and a trained startup cache;
 - Mesa, for GLES: offscreen in test runs, and for apps that draw with it themselves, such as Flutter's;
+- WebKitGTK 4.1 and Xvfb, for `android.webkit.WebView` rendering (loaded only when an app opens a non-blank WebView page);
 - `instrument.py`, `coverage.py`, `flake-hunt.py`, `snapshot.py`, `crawl.py`, `journey.py` and `drive.py` on the `PATH`.
 
 Another repository's CI needs nothing of apksim but the image. `apksim use`, `gles`, `finder`, `avd`, `emulator`, `os`,
@@ -113,6 +114,7 @@ On Linux there is no window, Metal or VideoToolbox: rendering and shaders run on
 | | Mac | Linux image |
 |---|---|---|
 | Window | Cocoa window | Headless only |
+| WebView | WKWebView | WebKitGTK 4.1 on a private Xvfb (lazy-loaded; omit with `--build-arg ENABLE_WEBVIEW=0`). No H.264 `<video>` inside WebView in the published image |
 | AGSL shaders | Metal | CPU (correct, slower) |
 | Offscreen GLES in test runs | ANGLE on Metal | Mesa, in software |
 | Native code's own GLES (Flutter apps, games) | ANGLE on Metal, which `apksim gles install` fetches | Mesa, in software, in the image already. Curves have jagged edges |

@@ -280,6 +280,19 @@ bad = [c.get("name") for c in cases if c.find("skipped") is not None or c.find("
 assert len(cases) == 2 and not bad, f"tests: {[c.get('name') for c in cases]}, skipped or failed {bad}"
 print(f"{len(cases)} animation scale tests")
 EOF
+  # WebView pages on Linux (WebKitGTK): lifecycle, JS, @JavascriptInterface, cookies, navigation, provider queries
+  python3 scripts/instrument.py --apksim "docker run --rm --init -v $PWD/tests:/work $IMAGE" app.apk test.apk \
+    --xml tests/junit-webview.xml -e webview true \
+    -e class dev.apksim.composeapp.WebViewPageTest,dev.apksim.composeapp.WebViewProviderTest,dev.apksim.composeapp.WebViewNavigationTest \
+    -- --no-network
+  python3 - tests/junit-webview.xml <<'EOF'
+import sys, xml.etree.ElementTree as ET
+cases = list(ET.parse(sys.argv[1]).iter("testcase"))
+ran = [c for c in cases if c.find("skipped") is None]
+failed = [c.get("name") for c in cases if c.find("failure") is not None]
+assert not failed and len(ran) >= 44, f"ran {len(ran)} of {len(cases)}, failed {failed}"
+print(f"{len(ran)} webview tests passed ({len(cases)} total)")
+EOF
 }
 
 # instrument.py's tools, in working folders of their own.

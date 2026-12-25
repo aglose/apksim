@@ -6,6 +6,7 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.PushbackInputStream;
 import java.net.ConnectException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -191,12 +192,29 @@ public final class PageProxy {
     return memory.ledTo(ask);
   }
 
+  private static final Map<Long, byte[]> POSTS = java.util.Collections.synchronizedMap(
+      new LinkedHashMap<>(32, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<Long, byte[]> eldest) {
+          return size() > 64;
+        }
+      });
+
+  /** Registers a WebView.postUrl body so PageReader can rewrite the Linux GET request into a real POST. */
+  public static void registerPost(long formId, byte[] body) {
+    POSTS.put(formId, body == null ? new byte[0] : body);
+  }
+
+  static byte[] postBody(long formId) {
+    return POSTS.get(formId);
+  }
+
   /** Whether requests to `host` are asked about: not where WebKit goes by itself, or where a page's TLS is not ours. */
   public boolean asks(String host, boolean tls) {
     String h = name(host);
     InetAddress a = literal(h);
     try {
-      return asker != null && !h.equals("localhost") && !(a instanceof java.net.Inet6Address) && !(a != null && thisMac(a)) && !relays(h, Net.route(h)) && !(tls && a == null && !nameable(h));
+      boolean bypass = dev.apksim.HostOs.MAC && h.equals("localhost");
+      return asker != null && !bypass && !(a instanceof java.net.Inet6Address) && !(a != null && thisMac(a)) && !relays(h, Net.route(h)) && !(tls && a == null && !nameable(h));
     } catch (IOException e) {
       return true;
     }
@@ -259,6 +277,8 @@ public final class PageProxy {
     final Socket client;
     /** It may go to this Mac, which a page reaches without the proxy. */
     boolean here;
+    /** Connected through SOCKS5 (Linux WebKitGTK) rather than HTTP CONNECT (macOS WKWebView). */
+    boolean socks;
     final long began = System.nanoTime();
     private Socket up;
     private boolean closed;
@@ -385,10 +405,15 @@ public final class PageProxy {
     }
   }
 
-  /** What a CONNECT with the password asks for; null when there is none (answered here). WebKit sends the password only once asked for it. */
+  /** What a CONNECT (macOS) or SOCKS5 request (Linux) with the password asks for; null when there is none (answered here). */
   private String target(Conn c) throws IOException {
-    InputStream in = c.client.getInputStream();
+    InputStream raw = c.client.getInputStream();
     OutputStream out = c.client.getOutputStream();
+    int firstByte = raw.read();
+    if (firstByte < 0) return null;
+    if (firstByte == 0x05) return socks5Target(c, raw, out);
+    PushbackInputStream in = new PushbackInputStream(raw, 1);
+    in.unread(firstByte);
     for (boolean again = false; ; again = true) {
       String first = DeviceProxy.line(in, 2048);
       if (first == null) return null;
@@ -401,6 +426,72 @@ public final class PageProxy {
       reply(out, "407 Proxy Authentication Required", "Proxy-Authenticate: Basic realm=\"apksim\"" + (again ? "\r\nConnection: close" : ""));
       if (again) return null;
     }
+  }
+
+  /** RFC 1928 + RFC 1929 SOCKS5 handshake with username/password authentication. */
+  private String socks5Target(Conn c, InputStream in, OutputStream out) throws IOException {
+    int nMethods = in.read();
+    if (nMethods < 0) return null;
+    byte[] methods = in.readNBytes(nMethods);
+    if (methods.length != nMethods) return null;
+    boolean hasAuth = false;
+    for (byte m : methods) if (m == 0x02) hasAuth = true;
+    if (!hasAuth) {
+      out.write(new byte[] {0x05, (byte) 0xff});
+      out.flush();
+      return null;
+    }
+    out.write(new byte[] {0x05, 0x02});
+    out.flush();
+    int authVer = in.read();
+    int ulen = in.read();
+    if (authVer != 0x01 || ulen < 0) return null;
+    byte[] ub = in.readNBytes(ulen);
+    int plen = in.read();
+    if (ub.length != ulen || plen < 0) return null;
+    byte[] pb = in.readNBytes(plen);
+    if (pb.length != plen) return null;
+    boolean ok = MessageDigest.isEqual(ub, user.getBytes(StandardCharsets.ISO_8859_1))
+        && MessageDigest.isEqual(pb, password.getBytes(StandardCharsets.ISO_8859_1));
+    out.write(new byte[] {0x01, (byte) (ok ? 0x00 : 0x01)});
+    out.flush();
+    if (!ok) return null;
+    byte[] hdr = in.readNBytes(4);
+    if (hdr.length != 4 || hdr[0] != 0x05 || hdr[1] != 0x01) {
+      out.write(new byte[] {0x05, 0x07, 0x00, 0x01, 0, 0, 0, 0, 0, 0});
+      out.flush();
+      return null;
+    }
+    String host;
+    switch (hdr[3]) {
+      case 0x01 -> {
+        byte[] b = in.readNBytes(4);
+        if (b.length != 4) return null;
+        host = InetAddress.getByAddress(b).getHostAddress();
+      }
+      case 0x03 -> {
+        int len = in.read();
+        if (len <= 0) return null;
+        byte[] b = in.readNBytes(len);
+        if (b.length != len) return null;
+        host = new String(b, StandardCharsets.ISO_8859_1);
+      }
+      case 0x04 -> {
+        byte[] b = in.readNBytes(16);
+        if (b.length != 16) return null;
+        host = InetAddress.getByAddress(b).getHostAddress();
+      }
+      default -> {
+        out.write(new byte[] {0x05, 0x08, 0x00, 0x01, 0, 0, 0, 0, 0, 0});
+        out.flush();
+        return null;
+      }
+    }
+    byte[] pb2 = in.readNBytes(2);
+    if (pb2.length != 2) return null;
+    int port = ((pb2[0] & 0xff) << 8) | (pb2[1] & 0xff);
+    c.socks = true;
+    return host + ":" + port;
   }
 
   private boolean admitted(List<String> headers) {
@@ -419,7 +510,19 @@ public final class PageProxy {
 
   /** The reason in the answer is for a person with a trace: WebKit tells nobody, hence {@link #failure}. */
   private static void refuse(Conn c, String why) throws IOException {
-    reply(c.client.getOutputStream(), "502 Bad Gateway", "Connection: close\r\nX-Apksim-Error: " + why.replaceAll("[\\r\\n]+", " "));
+    if (c.socks) {
+      c.client.getOutputStream().write(new byte[] {0x05, 0x04, 0x00, 0x01, 0, 0, 0, 0, 0, 0});
+      c.client.getOutputStream().flush();
+    } else {
+      reply(c.client.getOutputStream(), "502 Bad Gateway", "Connection: close\r\nX-Apksim-Error: " + why.replaceAll("[\\r\\n]+", " "));
+    }
+  }
+
+  private static void established(Conn c) throws IOException {
+    OutputStream out = c.client.getOutputStream();
+    if (c.socks) out.write(new byte[] {0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0});
+    else out.write("HTTP/1.1 200 Connection established\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+    out.flush();
   }
 
   private void connect(Conn c, String target) throws IOException {
@@ -428,14 +531,49 @@ public final class PageProxy {
     String host = name(target.substring(0, Math.max(0, colon))), digits = target.substring(colon + 1);
     int port = digits.matches("[0-9]{1,5}") ? Integer.parseInt(digits) : 0;
     if (!host.matches(DeviceProxy.HOST) || port < 1 || port > 65535) {
-      reply(c.client.getOutputStream(), "400 Bad Request", "Connection: close");
+      if (c.socks) {
+        c.client.getOutputStream().write(new byte[] {0x05, 0x01, 0x00, 0x01, 0, 0, 0, 0, 0, 0});
+        c.client.getOutputStream().flush();
+      } else {
+        reply(c.client.getOutputStream(), "400 Bad Request", "Connection: close");
+      }
       return;
     }
     Net.Route route = Net.route(host);
     InetAddress literal = literal(host);
     Way way = new Way(host, port, false, route, literal);
     boolean nameable = literal != null || nameable(host), only = relays(host, route), relays = only || !nameable && mayRelay(route);
-    if (asker != null && !only && !(literal != null && thisMac(literal))) {
+    boolean intercept = asker != null && !(literal != null && thisMac(literal));
+    if (!dev.apksim.HostOs.MAC && noNetwork && !intercept) {
+      boolean answered = Net.hostMap.containsKey(host) || Net.mode == Net.Mode.REPLAY && Net.fetched == null;
+      boolean loopback = host.equals("localhost") || literal != null && literal.isLoopbackAddress();
+      if (!answered && loopback) {
+        // Under --no-network on Linux, plain HTTP to loopback is allowed while TLS to loopback is blocked before connecting.
+        established(c);
+        c.due = 0;
+        byte[] peek = new byte[1 << 14];
+        int n = c.client.getInputStream().read(peek);
+        if (n < 0) return;
+        peek = Arrays.copyOf(peek, n);
+        if (peek[0] == 0x16) {
+          failed(host, port, route, Reason.BLOCKED, "no network (--no-network): TLS to " + host);
+          c.reset();
+          return;
+        }
+        Socket raw;
+        try {
+          raw = connected(c, way);
+        } catch (IOException e) {
+          c.reset();
+          return;
+        }
+        c.piped = !relays;
+        succeeded(c, host, port);
+        piped(c, c.client, raw, peek, way);
+        return;
+      }
+    }
+    if ((intercept || !dev.apksim.HostOs.MAC) && !only) {
       read(c, way, nameable);
       return;
     }
@@ -446,7 +584,7 @@ public final class PageProxy {
       refuse(c, String.valueOf(e.getMessage()));
       return;
     }
-    c.client.getOutputStream().write("HTTP/1.1 200 Connection established\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+    established(c);
     c.due = 0;  // the page may keep it for later
     c.piped = !relays;
     if (relays) {
@@ -480,9 +618,19 @@ public final class PageProxy {
     boolean local = host.equals("localhost") || host.endsWith(".localhost");
     // A recording that is still being filled (--network-unmatched fetch:) asks real servers, after a lookup.
     boolean answered = Net.hostMap.containsKey(host) || Net.mode == Net.Mode.REPLAY && (!noNetwork || Net.fetched == null);
-    String no = !c.here && way.literal != null && thisMac(way.literal) ? host + " is this Mac, which a page reaches without a proxy"
-        : noServer ? "the app has no INTERNET permission"
-        : noNetwork && !local && !answered ? "no network (--no-network): " + host + " is neither a --network-host nor in a recording" : null;
+    String no;
+    if (dev.apksim.HostOs.MAC) {
+      no = !c.here && way.literal != null && thisMac(way.literal) ? host + " is this Mac, which a page reaches without a proxy"
+          : noServer ? "the app has no INTERNET permission"
+          : noNetwork && !local && !answered ? "no network (--no-network): " + host + " is neither a --network-host nor in a recording" : null;
+    } else {
+      boolean plainLoopback = !way.tls && (host.equals("localhost") || way.literal != null && way.literal.isLoopbackAddress());
+      boolean subLocal = host.endsWith(".localhost");
+      no = noServer ? "the app has no INTERNET permission"
+          : noNetwork && !answered && !plainLoopback && !subLocal
+              ? "no network (--no-network): " + host + " is neither a --network-host nor in a recording"
+          : null;
+    }
     if (no != null) {
       failed(host, port, way.route, Reason.BLOCKED, no);
       throw new IOException(no);
@@ -512,7 +660,7 @@ public final class PageProxy {
 
   /** The page is answered before any server is: the app may have something for a host that is not there. */
   private void read(Conn c, Way way, boolean nameable) throws IOException {
-    c.client.getOutputStream().write("HTTP/1.1 200 Connection established\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+    established(c);
     c.due = 0;
     byte[] first = new byte[1 << 14];
     int n = c.client.getInputStream().read(first);

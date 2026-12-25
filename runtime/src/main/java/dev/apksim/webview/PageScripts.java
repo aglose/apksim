@@ -51,7 +51,7 @@ final class PageScripts {
             for (const k of ['altKey', 'ctrlKey', 'metaKey', 'shiftKey']) fixed(this, k, !!i[k]);
           }
         }
-        for (const c of [Touch, TouchList, TouchEvent]) if (!(c.name in W)) define(W, c.name, {value: c, writable: true, configurable: true});
+        for (const c of [Touch, TouchList, TouchEvent]) define(W, c.name, {value: c, writable: true, configurable: true});
         for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) {
           if ('on' + type in W) continue;
           const set = new WeakMap(), run = function(e) { const f = set.get(this); if (typeof f === 'function' && f.call(this, e) === false) e.preventDefault(); };
@@ -386,7 +386,7 @@ final class PageScripts {
             try { start = e.selectionStart; end = e.selectionEnd; } catch (x) {}
           }
           if (start == null) start = end = text.length;  // a number or an e-mail address does not say
-          return {k: 'field', i: id(e), t, m: e.inputMode || '', a: e.enterKeyHint || '', c: (e.getAttribute('autocapitalize') || '').toLowerCase(),
+          return {k: 'field', i: id(e), t, m: e.inputMode || '', a: e.enterKeyHint || (e.getAttribute('enterkeyhint') || '').toLowerCase(), c: (e.getAttribute('autocapitalize') || '').toLowerCase(),
             off: (e.getAttribute('autocomplete') || (e.form && e.form.getAttribute('autocomplete')) || '').toLowerCase() === 'off', raw: e.getAttribute('autocorrect') === 'off',
             was: passwords.has(e), next: !!beside(e, 1), text: text.slice(0, LIMIT), s: Math.min(start, LIMIT), e: Math.min(end, LIMIT)};
         }
@@ -502,7 +502,7 @@ final class PageScripts {
         function scrolled() {
           const d = document.scrollingElement || document.documentElement;
           if (!d) return;
-          const now = JSON.stringify({k: 'scroll', x: scrollX, y: scrollY, mx: Math.max(0, d.scrollWidth - visualViewport.width), my: Math.max(0, d.scrollHeight - visualViewport.height), n: sent});
+          const now = JSON.stringify({k: 'scroll', x: scrollX, y: scrollY, mx: Math.max(0, d.scrollWidth - visualViewport.width), my: Math.max(0, d.scrollHeight - visualViewport.height), sh: d.scrollHeight, n: sent});
           if (now === said) return;
           said = now;
           webkit.messageHandlers.apksim.postMessage(now);

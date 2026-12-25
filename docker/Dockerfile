@@ -4,15 +4,18 @@
 FROM eclipse-temurin:24-jdk AS native
 # Opt-in libx264 High Profile H.264 encoder (`--build-arg ENABLE_X264=1`, GPL; off in the public Apache-2.0 image).
 ARG ENABLE_X264=0
+# Headless WebView on Linux via WebKitGTK 4.1 (`--build-arg ENABLE_WEBVIEW=0` leaves it out for a smaller image).
+ARG ENABLE_WEBVIEW=1
 # Retry apt-get across transient Ubuntu mirror syncs (404 / Packages.gz size mismatch).
 # Installed in one step (including FFmpeg build tools) so apt-get update runs once and stays cached across code changes.
 RUN for i in 1 2 3 4 5 6; do \
       rm -rf /var/lib/apt/lists/* && \
       apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true update && \
-      apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true install -y --no-install-recommends \
+      DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true install -y --no-install-recommends \
         gcc libc6-dev unzip zip libopenh264-dev libvpx-dev libopus-dev libexpat1-dev \
         curl ca-certificates xz-utils make $([ "$(uname -m)" = x86_64 ] && echo nasm) \
-        $([ "$ENABLE_X264" = 1 ] && echo libx264-dev) && break; \
+        $([ "$ENABLE_X264" = 1 ] && echo libx264-dev) \
+        $([ "$ENABLE_WEBVIEW" = 1 ] && echo pkg-config libwebkit2gtk-4.1-dev libxtst-dev) && break; \
       [ "$i" -lt 6 ] || exit 1; \
       sleep 5; \
     done && \
@@ -79,7 +82,20 @@ RUN mkdir -p /opt/apksim/work/runtime/icu && \
     # hand-off and the launcher's client, the same sources as the Mac's.
     gcc -O2 -Wall -shared -fPIC -D_GNU_SOURCE -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
       -o /opt/apksim/work/runtime/libstandby.so native/standby.c && \
-    gcc -O2 -Wall -D_GNU_SOURCE -o /opt/apksim/work/runtime/apksim-client native/apksim-client.c
+    gcc -O2 -Wall -D_GNU_SOURCE -o /opt/apksim/work/runtime/apksim-client native/apksim-client.c && \
+    # Headless Linux WebView (dev.apksim.webview, native/linux/webview_linux.c): loaded lazily on the app's first page.
+    if [ "$ENABLE_WEBVIEW" = 1 ]; then \
+      mkdir -p /opt/apksim/work/runtime/webview-ext && \
+      gcc -O2 -Wall -shared -fPIC -fvisibility=hidden \
+        -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" $(pkg-config --cflags webkit2gtk-4.1) \
+        -o /opt/apksim/work/runtime/libwebview.so native/linux/webview_linux.c \
+        $(pkg-config --libs webkit2gtk-4.1) -lX11 -lXtst -ldl -lm -lpthread && \
+      gcc -O2 -Wall -shared -fPIC $(pkg-config --cflags webkit2gtk-4.1) \
+        -o /opt/apksim/work/runtime/webview-ext/libwebview_ext.so native/linux/webview_ext_linux.c \
+        $(pkg-config --libs webkit2gtk-4.1) && \
+      ! nm -D --defined-only /opt/apksim/work/runtime/libwebview.so | awk '{print $3}' | grep -vE '^(Java_dev_apksim_webview_Mac_|_init$|_fini$|_edata$|_end$|__bss_start$)' && \
+      ! nm -u /opt/apksim/work/runtime/libwebview.so | grep -qw setlocale; \
+    fi
 # The H.264 encoder, checked with native/linux/h264enc_bench.c (its code compiled in, frames decoded with the FFmpeg
 # above, not shipped): on synthetic frames driven as FrameStream drives it, a keyframe with SPS and PPS whenever one is
 # asked for and none otherwise, every frame decoding at once, refined still frames sharp, the BGRA->I420 conversion
@@ -197,6 +213,7 @@ RUN cd /opt/apksim/work/runtime && test -e libandroid_runtime.so && test -e libr
 
 FROM eclipse-temurin:24-jre AS packages
 ARG ENABLE_X264=0
+ARG ENABLE_WEBVIEW=1
 LABEL org.opencontainers.image.source=https://github.com/aglose/apksim \
       org.opencontainers.image.url=https://apksim.dev/ \
       org.opencontainers.image.documentation=https://apksim.dev/latest/linux-and-docker/ \
@@ -217,8 +234,10 @@ RUN : "apt-cache-week=$APT_CACHE_WEEK" && \
     for i in 1 2 3 4 5 6; do \
       rm -rf /var/lib/apt/lists/* && \
       apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true update && \
-      apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true install -y --no-install-recommends \
-        libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri python3 libopenh264-7 libvpx9 libopus0 libexpat1 tini tzdata-legacy $([ "$ENABLE_X264" = 1 ] && echo libx264-164) && break; \
+      DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true install -y --no-install-recommends \
+        libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri python3 libopenh264-7 libvpx9 libopus0 libexpat1 tini tzdata-legacy \
+        $([ "$ENABLE_X264" = 1 ] && echo libx264-164) \
+        $([ "$ENABLE_WEBVIEW" = 1 ] && echo libwebkit2gtk-4.1-0 xvfb libxtst6 fonts-dejavu-core ca-certificates) && break; \
       [ "$i" -lt 6 ] || exit 1; \
       sleep 5; \
     done && \
