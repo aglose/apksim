@@ -97,6 +97,9 @@ translator before #275 and #299; `single`: each class sees only its own DEX file
 at least one `icce-indirect-super` (any other error would not do): 2 in each of the first two
 fixtures (`SuperCall$Impl`, `SuperCall2$Impl`) and 1 in `multidex` (`MultiImpl$Impl`, the 522 shape).
 
+The same check also links `elided-init.dex`. Its calls name constructors removed from the class but still
+resolvable on Android. `scripts/check-translator.sh` runs them and checks the fields the parent initialized.
+
 ## Adding an app
 
 The launch baseline cannot be made on a Mac (its section is the image's, `linux-arm64`): a new app goes in with the

@@ -322,3 +322,11 @@ java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 26 --lib "
 java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --debug --min-api 26 --lib "$ANDROID_JAR" \
   --output "$OUT/advice/dex" "$OUT/advice/debug/classes.dex" "$OUT/advice/release/classes.dex"
 cp "$OUT/advice/dex/classes.dex" "$HERE/advice.dex"
+
+# Empty constructors removed while their invoke-direct remains.
+mkdir -p "$OUT/elided/classes" "$OUT/elided/dex"
+javac --release 8 -nowarn -d "$OUT/elided/classes" "$HERE/elided-init/Checks.java"
+java -cp "$HERE/../../work/lib/*" "$HERE/elided-init/Strip.java" "$OUT/elided/classes/fixture/Checks"\${Base,Leaf,Child,Args,Worker}.class
+java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --debug --min-api 26 --lib "$ANDROID_JAR" \
+  --output "$OUT/elided/dex" "$OUT/elided/classes"/fixture/*.class
+cp "$OUT/elided/dex/classes.dex" "$HERE/elided-init.dex"

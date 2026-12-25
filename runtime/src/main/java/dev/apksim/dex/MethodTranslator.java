@@ -3056,6 +3056,9 @@ final class MethodTranslator implements Opcodes {
               superInterfaceSink.accept(ownerName);
             }
           }
+          if ("<init>".equals(m.name())) {
+            ownerName = constructorOwner(ownerName, m);
+          }
           call(INVOKESPECIAL, ownerName, m, itf);
         }
       }
@@ -3144,6 +3147,21 @@ final class MethodTranslator implements Opcodes {
       sup = s.superclass();
     }
     return false;
+  }
+
+  // ART can resolve invoke-direct C.<init> through a chain of classes whose forwarding constructors
+  // were removed. HotSpot needs the declaring class. Stop at the first declaration or framework boundary.
+  private String constructorOwner(String cls, DexFile.MethodRef m) {
+    String current = cls;
+    for (int depth = 0; depth < 64; depth++) {
+      // The APK may contain compile-time stubs for platform classes with no constructors.
+      if (current.startsWith("java/") || current.startsWith("android/")) return current;
+      Hierarchy.Shape s = shape(current, m);
+      if (s == null || s.superclass() == null) break;
+      if (s.declares()) return current;
+      current = s.superclass();
+    }
+    return cls;
   }
 
   private Hierarchy.Shape shape(String cls, DexFile.MethodRef m) {

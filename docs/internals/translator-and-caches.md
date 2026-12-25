@@ -4,6 +4,11 @@ Agent reference notes, moved out of AGENTS.md so they are read only when needed.
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
 ## Code notes
+- `invoke-direct` can name a constructor whose forwarding body the optimizer removed. ART finds the same descriptor up
+  the superclass chain. HotSpot requires the declaring class at `invokespecial` (`MethodTranslator.constructorOwner`).
+  Follow known app classes, stopping at the first declaration or a Java or Android parent. A missing class outside
+  that chain leaves the call unchanged. No constructor is added for reflection. Checked on Android 13 and the JVM
+  with `elided-init.dex` (two missing levels, a declared overload, arguments and a platform parent).
 - DEX `const-class` for a primitive emits the wrapper's `TYPE` field. An `ldc` of the descriptor would make
   HotSpot look for a class named e.g. `I`. `primitive-class.dex` exercises a primitive literal passed to
   `Array.newInstance` to make a multidimensional array.
@@ -54,7 +59,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   volume repeat PIDs. `scripts/apk-cache-check.sh` checks it (CI: `ci-smoke.sh`).
 - `ClassCache`: translated classes kept between launches in `work/cache/classes/<runtime hash>/<dex crc>.pack`.
   An entry is used only while the "is X an interface?" answers it was translated with still hold, and the
-  hierarchy answers a retargeted super call used (the translator's only inputs from other classes; each kept as 14
+  hierarchy answers a retargeted super call or constructor used (the translator's only inputs from other classes; each kept as 14
   bits of a hash in two one-byte answers, so a changed hierarchy leaves a stale entry in use once in ~16,000).
   `<package>.classes` lists what the app loaded, so worker threads pre-translate the classes of changed DEX files once
   the app asks for its first class. `--jvm -Dapksim.classCache=false` turns it off.

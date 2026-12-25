@@ -326,7 +326,8 @@ def selftest_baseline(stale_ok=False):
 def selftest(cp, platform):
     """The fixtures pass as built; with the hierarchy taken away (issues 275, 299, 522 again) the check must fail."""
     fx = os.path.join(ROOT, "testapks/translator-fixture")
-    cases = [("fixture.dex", None, 0), ("fixture-d8-debug.dex", None, 0), ("multidex", None, 0),
+    cases = [("elided-init.dex", None, 0),
+             ("fixture.dex", None, 0), ("fixture-d8-debug.dex", None, 0), ("multidex", None, 0),
              ("fixture.dex", "none", 1), ("fixture-d8-debug.dex", "none", 1), ("multidex", "single", 1), ("multidex", "none", 1)]
     bad = 0
     with tempfile.TemporaryDirectory() as tmp:
