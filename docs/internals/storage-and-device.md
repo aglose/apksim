@@ -256,6 +256,10 @@ it; both also pass on an API 37 emulator (but for the shadow-only tests, skipped
   Not done: `StorageStatsManager`.
 - `ShadowSimActivityManager`: `getMemoryInfo` is a phone sold with 8 GB (7,600 MB in total, about 4,600 less this process' Java heap available, threshold
   216 MB, never `lowMemory`), on every `--device`, not the host's memory: an app on a 64 GB Mac would size its caches for it. The
+  `getProcessMemoryInfo` result has one Debug.MemoryInfo per requested pid. For this process dalvikPss is
+  the same used-heap estimate in KiB, not measured PSS. Other fields and other pids are zero. A background
+  monitor crashed after a minute when the framework returned null instead of an array. DeviceStateTest checks
+  missing and repeated pids and an empty request. The
   `memory` command sends trim callbacks and does not change these figures. `getDeviceConfigurationInfo`: touch screen, keyboard and navigation from
   the system's Configuration (`Device.configuration`; a TV's follow), GLES 3.0, the newest a context here has (`ShadowSimGLES30`; nothing of GLES loads for the question).
   In a running instance `getRunningAppProcesses` and `getMyMemoryState` follow the app (`Host.processState`, issue 1358;

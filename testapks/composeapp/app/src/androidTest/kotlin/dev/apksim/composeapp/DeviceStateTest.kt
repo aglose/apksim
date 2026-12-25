@@ -119,6 +119,17 @@ class DeviceStateTest {
 
   // ActivityManager
 
+  @Test fun processMemoryKeepsPidOrderAndReturnsSeparateEntries() {
+    val pid = android.os.Process.myPid()
+    val entries = activities.getProcessMemoryInfo(intArrayOf(pid, Int.MAX_VALUE, pid))
+    assertEquals(3, entries.size)
+    assertTrue(entries[0].totalPss > 0)
+    assertEquals(0, entries[1].totalPss)
+    assertEquals(entries[0].totalPss, entries[2].totalPss)
+    assertTrue(entries[0] !== entries[2])
+    assertTrue(activities.getProcessMemoryInfo(intArrayOf()).isEmpty())
+  }
+
   private fun memory() = ActivityManager.MemoryInfo().also { activities.getMemoryInfo(it) }
 
   @Test

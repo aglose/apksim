@@ -49,6 +49,20 @@ public class ShadowSimActivityManager extends ShadowActivityManager {
     out.lowMemory = false;
   }
 
+  /** One entry per requested pid. Approximate this process with the used heap also charged in memory(). */
+  @Implementation
+  protected android.os.Debug.MemoryInfo[] getProcessMemoryInfo(int[] pids) {
+    android.os.Debug.MemoryInfo[] result = new android.os.Debug.MemoryInfo[pids.length];
+    Runtime runtime = Runtime.getRuntime();
+    int heapKb = (int) Math.min(Integer.MAX_VALUE, (runtime.totalMemory() - runtime.freeMemory()) / 1024);
+    int self = android.os.Process.myPid();
+    for (int i = 0; i < pids.length; i++) {
+      result[i] = new android.os.Debug.MemoryInfo();
+      if (pids[i] == self) result[i].dalvikPss = heapKb;
+    }
+    return result;
+  }
+
   /** The device's memory in bytes: all of it, what an app could have, and what is free. /proc/meminfo's too (DevicePaths). */
   static long[] memory() {
     Runtime r = Runtime.getRuntime();

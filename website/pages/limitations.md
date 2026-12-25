@@ -65,6 +65,9 @@ The supported answer today is one process per app. An app whose processes keep s
 
 `android:isolatedProcess` services run in that process too, and `Process.isIsolated()` is false. `android:sharedUserId` is ignored: no other app shares this one's user id or files.
 
+`ActivityManager.getProcessMemoryInfo` estimates the current process's managed memory from the JVM heap.
+Other fields and other processes report zero. Use a device for PSS measurements.
+
 ## Recording and media sources
 
 With `--camera fake`, use Camera2 and `MediaRecorder.VideoSource.SURFACE` to record the simulated
