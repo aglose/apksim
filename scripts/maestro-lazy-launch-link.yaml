@@ -1,0 +1,6 @@
+# A flow that begins with openLink: the link starts the app, and the launcher activity does not come up over its screen.
+appId: dev.apksim.composeapp
+---
+- openLink: apksim://dialogs
+- assertVisible: "Behind the dialogs"
+- assertVisible: "Tap behind"

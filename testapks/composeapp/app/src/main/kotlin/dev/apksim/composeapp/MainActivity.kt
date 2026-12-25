@@ -70,6 +70,12 @@ class MainActivity : ComponentActivity() {
       .indexOf(intent?.data?.lastPathSegment ?: intent?.getStringExtra("tab")).coerceAtLeast(0)
     // Follows the system's dark mode, in the app's own Material 3 Expressive theme (ui/theme).
     setContent { ComposeAppTheme { Root(db, startTab) } }
+    // -Ddev.apksim.testapp.spinner=true: an indeterminate spinner on the first screen, which keeps the main thread drawing
+    // (scripts/maestro-lazy-launch-check.py).
+    if (System.getProperty("dev.apksim.testapp.spinner") == "true") {
+      addContentView(android.widget.ProgressBar(this).apply { isIndeterminate = true },
+          android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
     // overlay=full is a full-screen one that is FLAG_NOT_TOUCHABLE (issue 323): taps must go to the activity below.
     if (intent?.data?.getQueryParameter("overlay") == "full") {
       window.decorView.post {

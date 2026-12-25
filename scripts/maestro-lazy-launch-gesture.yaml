@@ -1,0 +1,6 @@
+# A flow with no launchApp that begins with a gesture: Maestro sends it as an `input` line, and the app must be up for it.
+appId: dev.apksim.composeapp
+---
+- swipe:
+    direction: DOWN
+- assertVisible: "Where to next?"

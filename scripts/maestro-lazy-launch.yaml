@@ -1,0 +1,7 @@
+# The app starts once for a flow that begins with launchApp: `apksim maestro` does not start it before the flow's first
+# command, as a device has no app on screen yet. `python3 scripts/maestro-lazy-launch-check.py APK` counts the first frames.
+appId: dev.apksim.composeapp
+---
+- launchApp:
+    clearState: true
+- assertVisible: "Where to next?"
