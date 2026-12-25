@@ -336,7 +336,8 @@ final class PageTree extends AccessibilityNodeProvider {
 
   private boolean act(int id, String what, Object with) {
     if (!what.equals("show") && !what.equals("scroll") && !what.equals("blur")) view.requestFocus();
-    page.act("window.apksimAct?apksimAct(" + id + ",'" + what + "'," + (with instanceof String s ? JSONObject.quote(s) : String.valueOf(with)) + "):''");
+    page.act("window.apksimAct?apksimAct(" + id + ",'" + what + "'," + (with instanceof String s ? JSONObject.quote(s) : String.valueOf(with)) + "):''",
+        what.equals("click"));
     changed = true;
     return true;
   }

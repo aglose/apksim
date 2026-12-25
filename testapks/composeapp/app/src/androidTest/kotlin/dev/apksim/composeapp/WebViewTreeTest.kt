@@ -213,6 +213,16 @@ class WebViewTreeTest {
     until<Unit>("the view's own scroll") { if (web.scrollY > 0) Unit else null }
   }
 
+  @Test fun anAccessibilityClickActivatesThePage() = page(
+    """<button id=go onfocus="this.textContent = 'focus ' + navigator.userActivation.isActive"
+       onclick="this.textContent = 'click ' + navigator.userActivation.isActive">Go</button>""",
+  ) {
+    node("go").act(AccessibilityAction.ACTION_FOCUS)
+    assertEquals("focus false", node("go") { it.text.startsWith("focus") }.text)
+    node("go").act(AccessibilityAction.ACTION_CLICK)
+    assertEquals("click true", node("go") { it.text.startsWith("click") }.text)
+  }
+
   @Test fun actionsReachThePage() = page(
     "<input id=field value=old><input id=box type=checkbox><button id=off disabled>off</button><p id=log></p><script>for (const t of ['input', 'change', 'focusin']) addEventListener(t, e => log.textContent += t + ':' + e.target.id + ' ')</script>",
   ) {

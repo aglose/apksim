@@ -1495,9 +1495,9 @@ final class SimWebView {
     if (page != null) Mac.nativeCall(page.id(), sent(then), script, true, false);
   }
 
-  /** In that world, as if the user had touched the page: what an accessibility action does there. */
-  void act(String script) {
-    if (page != null) Mac.nativeCall(page.id(), sent(r -> {}), script, true, true);
+  /** In that world, with user activation only for an accessibility click. */
+  void act(String script, boolean click) {
+    if (page != null) Mac.nativeCall(page.id(), sent(r -> {}), script, true, click);
   }
 
   /** In that world, and no input: nothing waits for it. */

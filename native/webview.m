@@ -2689,8 +2689,10 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeCall(JNIEnv *env, jclas
   with(ident, ^(SimWebView *v) {
     [v input:token do:^(SimWebView *v, Answer done) {
       WKContentWorld *world = watch ? WKContentWorld.defaultClientWorld : WKContentWorld.pageWorld;
-      if (!touch) {
-        evaluateAs(NO, v->web, script, world, ^(id result, NSError *error) { done(answerOf(result)); });
+      // A click in the accessibility tree is a gesture of its own, independent of the last swipe.
+      if (!touch || watch) {
+        if (touch) clipboardView = ident;
+        evaluateAs(touch, v->web, script, world, ^(id result, NSError *error) { done(answerOf(result)); });
         return;
       }
       // A swipe's end is no touch to the page once the page scrolls by it, which Java may not have heard yet.

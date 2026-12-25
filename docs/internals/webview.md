@@ -459,11 +459,12 @@ elements without knowing of pages. It was one empty view before.
   loaded. While a page loads, draws, takes an input or tells its tree (`UiaWorkers.pageBusy`), the sleep between two looks therefore lasts in real time too, at most its own length,
   with `--uia classic` as well. A test's own loop with `SystemClock.sleep` has to give real time itself.
 - *Actions*: click, focus, set text (with `input` and `change`), selection, scroll, show on screen, expand and collapse, by the element's number in the page. A number is never used
-  again by a later page, so a node kept from the page before does nothing.
+  again by a later page, so a node kept from the page before does nothing. A click gives the page user activation, even after a swipe.
+  Only a finger's end needs `own()`, which lives in the page's world and knows nothing of accessibility clicks in the client world.
 - One element that throws is left out and its children stay: a form's fields hide the form's own properties (a field named `title` is `form.title`), which took the tree of a
   whole site.
 - An `input` of type `password` is always a text field with bullets, even with `contenteditable` or an ARIA role that would
-  expose its value as text or a number. `WebViewTreeTest` (10 tests, only with `-e webview true`), in part `tests` of `webview-check.py`.
+  expose its value as text or a number. `WebViewTreeTest` (11 tests, only with `-e webview true`), in part `tests` of `webview-check.py`.
 - Autofill leaves out every node hosted by a WebView before matching fields, labels or buttons. Part `screen` checks that
   only the app's form is filled and submitted when the page above it uses the same labels (`apksim://webview?login`).
 
@@ -512,7 +513,7 @@ elements without knowing of pages. It was one empty view before.
 ## Checks and costs
 `scripts/webview-check.py` (a Mac with somebody logged in; `skipped` elsewhere, so CI does not run it), over
 `WebViewPageTest` (28 tests, only with `-e webview true`), `WebViewInputTest` (44, the same), `WebViewNavigationTest` (25, the same),
-`WebViewInterceptTest` (17, the same), `WebViewLocalhostTest` (18, the same), `WebViewTreeTest` (10, the same), `WebViewNetworkTest` (58, with `-e webviewWeb PORT` and the servers of `scripts/webview-fixture.py`, on this machine) and the
+`WebViewInterceptTest` (17, the same), `WebViewLocalhostTest` (18, the same), `WebViewTreeTest` (11, the same), `WebViewNetworkTest` (58, with `-e webviewWeb PORT` and the servers of `scripts/webview-fixture.py`, on this machine) and the
 test app's screen `apksim://webview`. The lines the stand-in and the pages say: `known-gaps-check.py`.
 
 A page from memory is there at once, so 8 of `WebViewNavigationTest`'s cases need pages that take their time: with
