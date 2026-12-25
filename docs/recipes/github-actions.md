@@ -33,7 +33,7 @@ permissions:
   contents: read
 
 env:
-  APKSIM_VERSION: '0.106.0'
+  APKSIM_VERSION: '0.107.0'
 
 jobs:
   test:
@@ -82,7 +82,7 @@ permissions:
   contents: read
 
 env:
-  APKSIM_VERSION: '0.106.0'
+  APKSIM_VERSION: '0.107.0'
 
 jobs:
   test-mac:
@@ -159,7 +159,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
           TOTAL_SHARDS: '4'
-          APKSIM_VERSION: '0.106.0'
+          APKSIM_VERSION: '0.107.0'
         run: |
           image="ghcr.io/aglose/apksim:$APKSIM_VERSION"
           timings_flag=()
@@ -187,7 +187,7 @@ skipped or duplicated.
 image small. Build a thin layer on top (cache with Docker Buildx / registry cache if you run it often):
 
 ```dockerfile
-FROM ghcr.io/aglose/apksim:0.106.0
+FROM ghcr.io/aglose/apksim:0.107.0
 RUN apt-get update && apt-get install -y --no-install-recommends adb python3-grpcio curl unzip \
  && rm -rf /var/lib/apt/lists/* \
  && curl -fsSL https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.2.0/maestro.zip -o /tmp/maestro.zip \

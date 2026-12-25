@@ -34,7 +34,7 @@ behind it: Material Components' BottomSheetDialog (the test app's only use of th
 framework Dialog with BOTTOM gravity (`ci-smoke.sh` checks it ends at the navigation bar); its sheet has a "Count" button; `--feature dev.apksim.testapp.launch_overlay` has its
 Application add an empty 0x0 overlay window before any activity, and `--feature dev.apksim.testapp.frame_monitor` has it post a
 frame callback that posts itself again for as long as it lives, as performance SDKs do (`ci-smoke.sh`: the first frame still comes with either). `snapshots/` has its screenshot-test specs
-  (`spec.json`: 5 screens × 16 combinations; `ci.json`, the CI's). Build with `./gradlew :app:assembleDebug` inside it. `apksim://touches` is a pad whose text is the touches it received (`adb-check.py`, `PinchTest`). Its `uiserver` module is an instrumentation-only APK, a
+  (`spec.json`: 5 screens × 16 combinations; `ci.json`, the CI's). Build with `./gradlew :app:assembleDebug` inside it. `apksim://touches` is a pad whose text is the touches it received (`adb-check.py`, `PinchTest`). `ContainersActivity` (reached from Settings > Containers) holds a label inside a layout with `importantForAccessibility=no` (`maestro-containers-check.py`). Its `uiserver` module is an instrumentation-only APK, a
   tool's on-device server in miniature, for `scripts/adb-check.py` (`./gradlew :uiserver:assembleDebug`). Its `peer` module
   (`dev.apksim.peer`, plain views, no libraries) is a second app for cross-app activities: an exported ANSWER activity that
   shows the question it was asked and answers or declines (a request with a `token` extra is answered with that token,
@@ -76,7 +76,7 @@ debug signing key: the only build here whose Compose classes are renamed (`scrip
 
 ## The WebView tests
 `WebViewPageTest`, `WebViewFilesTest`, `WebViewInputTest`, `WebViewInterceptTest`, `WebViewLocalhostTest`, `WebViewNavigationTest`, `WebViewTreeTest` and `WebViewNetworkTest` in `src/androidTest` skip themselves without the `-e` arguments
-`scripts/webview-check.py` gives them: they need a Mac's WebKit, and the last the servers of `scripts/webview-fixture.py`. `noNetworkForAnyAddress` and `noNetworkWhereTheAppMayAnswer` need an app
+`scripts/webview-check.py` (or CI's Linux WebView run in `scripts/ci-tests.sh`) gives them: they need a Mac's WebKit or the Linux image's WebKitGTK, and the last the servers of `scripts/webview-fixture.py`. `noNetworkForAnyAddress` and `noNetworkWhereTheAppMayAnswer` need an app
 without the INTERNET permission; the check makes one of the test app by changing that name in its binary manifest.
 
 ## The Android upgrade suite

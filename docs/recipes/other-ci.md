@@ -10,7 +10,7 @@ macOS runner.
 
 ```bash
 set -euo pipefail
-: "${APKSIM_VERSION:=0.106.0}"
+: "${APKSIM_VERSION:=0.107.0}"
 image="ghcr.io/aglose/apksim:$APKSIM_VERSION"
 mkdir -p apks/results apks/timings
 
@@ -39,7 +39,7 @@ docker run --rm --init --network none -v "$PWD:/work" \
 
 ```bash
 set -euo pipefail
-: "${APKSIM_VERSION:=0.106.0}"
+: "${APKSIM_VERSION:=0.107.0}"
 
 # Install pinned release (safe to re-run; skips if already installed at this version)
 if ! command -v apksim >/dev/null 2>&1 || [[ "$(apksim --version)" != "apksim $APKSIM_VERSION" ]]; then
@@ -78,7 +78,7 @@ default_step_lib_source: https://github.com/bitrise-io/bitrise-steplib.git
 
 app:
   envs:
-    - APKSIM_VERSION: "0.106.0"
+    - APKSIM_VERSION: "0.107.0"
 
 workflows:
   apksim-apple-silicon:
@@ -134,7 +134,7 @@ workflows:
     environment:
       flutter: "3.50.4"
       vars:
-        APKSIM_VERSION: "0.106.0"
+        APKSIM_VERSION: "0.107.0"
     scripts:
       - name: Install apksim and ANGLE
         script: |
@@ -171,7 +171,7 @@ Buildkite's `BUILDKITE_PARALLEL_JOB` is **0-based** (`0..BUILDKITE_PARALLEL_JOB_
 
 ```yaml
 env:
-  APKSIM_VERSION: "0.106.0"
+  APKSIM_VERSION: "0.107.0"
 
 steps:
   - label: ":gradle: Build APKs"
@@ -213,7 +213,7 @@ trigger:
   - main
 
 variables:
-  APKSIM_VERSION: "0.106.0"
+  APKSIM_VERSION: "0.107.0"
 
 pool:
   vmImage: ubuntu-latest

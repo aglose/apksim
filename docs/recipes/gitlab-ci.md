@@ -26,7 +26,7 @@ then run tests directly in the apksim image:
 
 ```yaml
 variables:
-  APKSIM_VERSION: "0.106.0"
+  APKSIM_VERSION: "0.107.0"
 
 stages:
   - build
@@ -157,7 +157,7 @@ apksim_macos:
     - saas-macos-medium-m1
   needs: [build_arm64_apk]
   variables:
-    APKSIM_VERSION: "0.106.0"
+    APKSIM_VERSION: "0.107.0"
   script:
     - curl -fsSL "https://raw.githubusercontent.com/aglose/apksim/v${APKSIM_VERSION}/install.sh" | bash
     - export PATH="$HOME/.local/bin:$PATH"

@@ -53,7 +53,7 @@
           <strong>WebView</strong>
           Open web pages inside apps and keep users signed in.
         </summary>
-        <p>On a Mac, web pages load, take input, go back and forward, share cookies with the app, hand it downloads, load from its assets and files or from the app's own answers, and follow the network controls. Next, dialogs, bad certificates and sign-in prompts.</p>
+        <p>On Apple Silicon Macs (WKWebView) and in the Linux Docker image (WebKitGTK), web pages load, take input, go back and forward, share cookies with the app, hand it downloads, load from its assets and files or from the app's own answers, expose their elements in the accessibility tree, and follow the network controls. Next: dialogs, bad certificates, sign-in prompts, and optional plugin-based Chromium support.</p>
         <a href="https://github.com/aglose/apksim/issues/916">WebView work #916</a>
       </details>
       <details id="flutter">
@@ -171,8 +171,9 @@
           <strong>Device and OS simulation</strong>
           Recreate the same conditions when switching between apps.
         </summary>
-        <p>Return from one app to another and verify that the first app receives each result exactly once.</p>
+        <p>Return from one app to another and verify that the first app receives each result exactly once, and explore headless multi-app support on Linux with a shared cross-app coordinator and foreground switcher for CI and agents.</p>
         <a href="https://github.com/aglose/apksim/issues/1023">App switching #1023</a>
+        <a href="/dev/public-roadmap/#more-experiments">Linux multi-app</a>
       </details>
       <details id="esim">
         <summary>
