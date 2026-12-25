@@ -813,3 +813,213 @@ const char *check_char_devices(void) {
   if (br != 1 || !(bad.revents & POLLNVAL)) FAIL("closed fd poll: r=%d rev=%#x", br, bad.revents);
   return "ok";
 }
+
+static int close_peeked_rights(struct msghdr *msg, const char **err) {
+  for (struct cmsghdr *c = CMSG_FIRSTHDR(msg); c; c = CMSG_NXTHDR(msg, c)) {
+    if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS && c->cmsg_len >= CMSG_LEN(0)) {
+      size_t count = (c->cmsg_len - CMSG_LEN(0)) / sizeof(int);
+      int fds[4];
+      if (count > 4) count = 4;
+      memcpy(fds, CMSG_DATA(c), count * sizeof(int));
+      for (size_t i = 0; i < count; i++) {
+        if (fds[i] <= 2) {
+          *err = "MSG_PEEK delivered bogus low fd";
+          return -1;
+        }
+        close(fds[i]);
+      }
+    }
+  }
+  return 0;
+}
+
+// AF_UNIX SCM_RIGHTS descriptor passing over SOCK_DGRAM and SOCK_STREAM: MSG_PEEK must never close or deliver fd 0,
+// MSG_CMSG_CLOEXEC applies FD_CLOEXEC, partial truncation and NULL/0 control buffers close excess descriptors with MSG_CTRUNC.
+const char *check_unix_rights(void) {
+  int sv[2];
+  if (socketpair(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, sv)) {
+    FAIL("socketpair(AF_UNIX, SOCK_DGRAM): errno %d", errno);
+  }
+  int p1[2], p2[2];
+  if (pipe(p1) || pipe(p2)) {
+    close(sv[0]), close(sv[1]);
+    FAIL("pipe: errno %d", errno);
+  }
+  if (write(p1[1], "one", 3) != 3 || write(p2[1], "two", 3) != 3) {
+    close(p1[0]), close(p1[1]), close(p2[0]), close(p2[1]), close(sv[0]), close(sv[1]);
+    FAIL("write pipe: errno %d", errno);
+  }
+  int send_fds[2] = {p1[0], p2[0]};
+  union { struct cmsghdr cm; char buf[CMSG_SPACE(sizeof send_fds)]; } cbuf = {0};
+  char tx[2] = {'h', 'i'}, rx[8] = {0};
+  struct iovec iov = {tx, sizeof tx};
+  struct msghdr msg = {.msg_iov = &iov, .msg_iovlen = 1, .msg_control = cbuf.buf, .msg_controllen = sizeof cbuf.buf};
+  struct cmsghdr *cm = CMSG_FIRSTHDR(&msg);
+  cm->cmsg_level = SOL_SOCKET;
+  cm->cmsg_type = SCM_RIGHTS;
+  cm->cmsg_len = CMSG_LEN(sizeof send_fds);
+  memcpy(CMSG_DATA(cm), send_fds, sizeof send_fds);
+  if (sendmsg(sv[0], &msg, 0) != (ssize_t)sizeof tx) {
+    int e = errno;
+    close(p1[0]), close(p1[1]), close(p2[0]), close(p2[1]), close(sv[0]), close(sv[1]);
+    FAIL("sendmsg(2 fds): errno %d", e);
+  }
+  close(p1[0]), close(p2[0]);
+
+  // MSG_PEEK with room for 1 fd and room for 2 fds: must leave fd 0 open, never deliver fd <= 2, and keep rights queued.
+  int stdin_was_open = fcntl(0, F_GETFD) != -1;
+  union { struct cmsghdr cm; char buf[CMSG_SPACE(sizeof(int))]; } peek1_buf = {0};
+  struct iovec piov = {rx, sizeof rx};
+  struct msghdr pmsg1 = {.msg_iov = &piov, .msg_iovlen = 1, .msg_control = peek1_buf.buf, .msg_controllen = CMSG_LEN(sizeof(int))};
+  ssize_t pn1 = recvmsg(sv[1], &pmsg1, MSG_PEEK);
+  const char *perr = NULL;
+  if (pn1 != 2 || memcmp(rx, "hi", 2) || (stdin_was_open && fcntl(0, F_GETFD) == -1) || close_peeked_rights(&pmsg1, &perr)) {
+    close(p1[1]), close(p2[1]), close(sv[0]), close(sv[1]);
+    FAIL("MSG_PEEK(1 fd): n=%zd fd0=%d err=%s", pn1, fcntl(0, F_GETFD), perr ? perr : "none");
+  }
+  union { struct cmsghdr cm; char buf[CMSG_SPACE(sizeof send_fds)]; } peek2_buf = {0};
+  struct msghdr pmsg2 = {.msg_iov = &piov, .msg_iovlen = 1, .msg_control = peek2_buf.buf, .msg_controllen = sizeof peek2_buf.buf};
+  ssize_t pn2 = recvmsg(sv[1], &pmsg2, MSG_PEEK);
+  if (pn2 != 2 || memcmp(rx, "hi", 2) || (stdin_was_open && fcntl(0, F_GETFD) == -1) || close_peeked_rights(&pmsg2, &perr)) {
+    close(p1[1]), close(p2[1]), close(sv[0]), close(sv[1]);
+    FAIL("MSG_PEEK(2 fds): n=%zd fd0=%d err=%s", pn2, fcntl(0, F_GETFD), perr ? perr : "none");
+  }
+
+  // Real recvmsg after MSG_PEEK must still deliver both queued descriptors with MSG_CMSG_CLOEXEC.
+  union { struct cmsghdr cm; char buf[CMSG_SPACE(sizeof send_fds)]; } rbuf = {0};
+  struct iovec riov = {rx, sizeof rx};
+  struct msghdr rmsg = {.msg_iov = &riov, .msg_iovlen = 1, .msg_control = rbuf.buf, .msg_controllen = sizeof rbuf.buf};
+  ssize_t n = recvmsg(sv[1], &rmsg, MSG_CMSG_CLOEXEC);
+  if (n != 2 || memcmp(rx, "hi", 2)) {
+    close(p1[1]), close(p2[1]), close(sv[0]), close(sv[1]);
+    FAIL("recvmsg after peek: %zd bytes, errno %d", n, errno);
+  }
+  struct cmsghdr *rcm = CMSG_FIRSTHDR(&rmsg);
+  if (!rcm || rcm->cmsg_level != SOL_SOCKET || rcm->cmsg_type != SCM_RIGHTS || rcm->cmsg_len != CMSG_LEN(sizeof send_fds)) {
+    close(p1[1]), close(p2[1]), close(sv[0]), close(sv[1]);
+    FAIL("recvmsg missing SCM_RIGHTS");
+  }
+  int got_fds[2] = {-1, -1};
+  memcpy(got_fds, CMSG_DATA(rcm), sizeof got_fds);
+  int f0 = fcntl(got_fds[0], F_GETFD), f1 = fcntl(got_fds[1], F_GETFD);
+  char s1[4] = "", s2[4] = "";
+  ssize_t r1 = read(got_fds[0], s1, 3), r2 = read(got_fds[1], s2, 3);
+  close(got_fds[0]), close(got_fds[1]), close(p1[1]), close(p2[1]);
+  if (!(f0 & FD_CLOEXEC) || !(f1 & FD_CLOEXEC)) {
+    close(sv[0]), close(sv[1]);
+    FAIL("MSG_CMSG_CLOEXEC not applied: %#x %#x", f0, f1);
+  }
+  if (r1 != 3 || r2 != 3 || memcmp(s1, "one", 3) || memcmp(s2, "two", 3)) {
+    close(sv[0]), close(sv[1]);
+    FAIL("received pipe payloads: %zd/%zd '%s'/'%s'", r1, r2, s1, s2);
+  }
+
+  // Partial truncation: send 2 fds into a control buffer that fits only 1, and verify MSG_CTRUNC + dropped fd closed.
+  int tp[2];
+  if (pipe(tp)) {
+    close(sv[0]), close(sv[1]);
+    FAIL("truncation pipe: errno %d", errno);
+  }
+  int two_fds[2] = {tp[1], tp[1]};
+  memset(&cbuf, 0, sizeof cbuf);
+  char ping = 'z', pong = 0;
+  struct iovec tiov = {&ping, 1};
+  struct msghdr tmsg = {.msg_iov = &tiov, .msg_iovlen = 1, .msg_control = cbuf.buf, .msg_controllen = sizeof cbuf.buf};
+  cm = CMSG_FIRSTHDR(&tmsg);
+  cm->cmsg_level = SOL_SOCKET;
+  cm->cmsg_type = SCM_RIGHTS;
+  cm->cmsg_len = CMSG_LEN(sizeof two_fds);
+  memcpy(CMSG_DATA(cm), two_fds, sizeof two_fds);
+  if (sendmsg(sv[0], &tmsg, 0) != 1) {
+    close(tp[0]), close(tp[1]), close(sv[0]), close(sv[1]);
+    FAIL("truncation sendmsg: errno %d", errno);
+  }
+  close(tp[1]);
+  union { struct cmsghdr cm; char buf[CMSG_SPACE(sizeof(int))]; } small_rbuf = {0};
+  struct iovec triov = {&pong, 1};
+  struct msghdr trmsg = {.msg_iov = &triov, .msg_iovlen = 1, .msg_control = small_rbuf.buf, .msg_controllen = CMSG_LEN(sizeof(int))};
+  n = recvmsg(sv[1], &trmsg, MSG_CMSG_CLOEXEC);
+  rcm = CMSG_FIRSTHDR(&trmsg);
+  int kept = -1;
+  if (rcm && rcm->cmsg_level == SOL_SOCKET && rcm->cmsg_type == SCM_RIGHTS && rcm->cmsg_len == CMSG_LEN(sizeof(int))) {
+    memcpy(&kept, CMSG_DATA(rcm), sizeof kept);
+  }
+  if (kept >= 0) close(kept);
+  char eof_buf = 0;
+  ssize_t eof_r = read(tp[0], &eof_buf, 1);
+  close(tp[0]);
+  if (n != 1 || pong != 'z' || !(trmsg.msg_flags & MSG_CTRUNC) || kept < 0 || eof_r != 0) {
+    close(sv[0]), close(sv[1]);
+    FAIL("truncation recvmsg: n=%zd flags=%#x kept=%d eof=%zd", n, trmsg.msg_flags, kept, eof_r);
+  }
+
+  // No control buffer (msg_control = NULL, msg_controllen = 0): must set MSG_CTRUNC and close all incoming fds.
+  int np[2];
+  if (pipe(np)) {
+    close(sv[0]), close(sv[1]);
+    FAIL("no-control pipe: errno %d", errno);
+  }
+  int np_fds[2] = {np[1], np[1]};
+  memset(&cbuf, 0, sizeof cbuf);
+  ping = 'q';
+  pong = 0;
+  struct msghdr nmsg = {.msg_iov = &tiov, .msg_iovlen = 1, .msg_control = cbuf.buf, .msg_controllen = sizeof cbuf.buf};
+  cm = CMSG_FIRSTHDR(&nmsg);
+  cm->cmsg_level = SOL_SOCKET;
+  cm->cmsg_type = SCM_RIGHTS;
+  cm->cmsg_len = CMSG_LEN(sizeof np_fds);
+  memcpy(CMSG_DATA(cm), np_fds, sizeof np_fds);
+  if (sendmsg(sv[0], &nmsg, 0) != 1) {
+    close(np[0]), close(np[1]), close(sv[0]), close(sv[1]);
+    FAIL("no-control sendmsg: errno %d", errno);
+  }
+  close(np[1]);
+  struct msghdr nrmsg = {.msg_iov = &triov, .msg_iovlen = 1};
+  n = recvmsg(sv[1], &nrmsg, 0);
+  fcntl(np[0], F_SETFL, fcntl(np[0], F_GETFL) | O_NONBLOCK);
+  eof_r = read(np[0], &eof_buf, 1);
+  close(np[0]), close(sv[0]), close(sv[1]);
+  if (n != 1 || pong != 'q' || !(nrmsg.msg_flags & MSG_CTRUNC) || eof_r != 0) {
+    FAIL("no-control recvmsg: n=%zd flags=%#x eof=%zd errno=%d", n, nrmsg.msg_flags, eof_r, errno);
+  }
+
+  // SOCK_STREAM SCM_RIGHTS as well.
+  int ss[2], sp[2];
+  if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, ss) || pipe(sp)) {
+    FAIL("stream setup: errno %d", errno);
+  }
+  if (write(sp[1], "ok", 2) != 2) {
+    close(sp[0]), close(sp[1]), close(ss[0]), close(ss[1]);
+    FAIL("stream pipe write: errno %d", errno);
+  }
+  union { struct cmsghdr cm; char buf[CMSG_SPACE(sizeof(int))]; } scbuf = {0}, srbuf = {0};
+  ping = 's';
+  pong = 0;
+  struct msghdr smsg = {.msg_iov = &tiov, .msg_iovlen = 1, .msg_control = scbuf.buf, .msg_controllen = sizeof scbuf.buf};
+  cm = CMSG_FIRSTHDR(&smsg);
+  cm->cmsg_level = SOL_SOCKET;
+  cm->cmsg_type = SCM_RIGHTS;
+  cm->cmsg_len = CMSG_LEN(sizeof(int));
+  memcpy(CMSG_DATA(cm), &sp[0], sizeof(int));
+  if (sendmsg(ss[0], &smsg, 0) != 1) {
+    close(sp[0]), close(sp[1]), close(ss[0]), close(ss[1]);
+    FAIL("stream sendmsg: errno %d", errno);
+  }
+  close(sp[0]);
+  struct msghdr srmsg = {.msg_iov = &triov, .msg_iovlen = 1, .msg_control = srbuf.buf, .msg_controllen = sizeof srbuf.buf};
+  n = recvmsg(ss[1], &srmsg, MSG_CMSG_CLOEXEC);
+  rcm = CMSG_FIRSTHDR(&srmsg);
+  int got = -1;
+  if (rcm && rcm->cmsg_level == SOL_SOCKET && rcm->cmsg_type == SCM_RIGHTS && rcm->cmsg_len == CMSG_LEN(sizeof(int))) {
+    memcpy(&got, CMSG_DATA(rcm), sizeof got);
+  }
+  int sf = got >= 0 ? fcntl(got, F_GETFD) : 0;
+  char sb[3] = "";
+  ssize_t sr = got >= 0 ? read(got, sb, 2) : -1;
+  if (got >= 0) close(got);
+  close(sp[1]), close(ss[0]), close(ss[1]);
+  if (n != 1 || pong != 's' || !(sf & FD_CLOEXEC) || sr != 2 || memcmp(sb, "ok", 2)) {
+    FAIL("stream recvmsg: n=%zd got=%d fl=%#x sr=%zd '%s'", n, got, sf, sr, sb);
+  }
+  return "ok";
+}

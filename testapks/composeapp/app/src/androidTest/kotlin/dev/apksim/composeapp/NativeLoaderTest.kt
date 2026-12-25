@@ -725,6 +725,9 @@ class NativeLoaderTest {
   // OpenSSL's RAND_poll polls /dev/urandom before reading entropy; macOS's poll otherwise answers POLLNVAL on character devices.
   @Test fun characterDevicesPollAsOnLinux() = assertEquals("ok", libc("charDevices"))
 
+  // AF_UNIX SCM_RIGHTS descriptor passing over sendmsg/recvmsg, MSG_CMSG_CLOEXEC, MSG_PEEK safety, and MSG_CTRUNC cleanup.
+  @Test fun unixRightsTransferDescriptors() = assertEquals("ok", libc("unixRights"))
+
   @Test fun extendedAttributesAreLinuxs() = assertEquals("ok", libc("attributes"))
 
   // FrameworkNativesTest has Java's. On Linux the kernel's own calls answer native code, and tell of the mark.

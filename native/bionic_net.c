@@ -37,6 +37,7 @@ void events_closing(int fd);   // bionic_events.c: an eventfd or epoll fd being 
 
 enum { A_AF_UNSPEC = 0, A_AF_UNIX = 1, A_AF_INET = 2, A_AF_INET6 = 10, A_AF_NETLINK = 16 };
 enum { A_SOCK_NONBLOCK = 04000, A_SOCK_CLOEXEC = 02000000, A_POLLWRNORM = 0x0100 };
+enum { A_MSG_CMSG_CLOEXEC = 0x40000000, A_SCM_MAX_FD = 253 };
 
 static int af_a2m(int a) {
   switch (a) {
@@ -425,17 +426,53 @@ typedef struct { void *name; socklen_t namelen; struct iovec *iov; size_t iovlen
 typedef struct { size_t len; int level, type; } ACmsgHdr;
 
 static ssize_t net_sendmsg(int fd, const AMsgHdr *a, int flags) {
+  if (!a) return errno = EFAULT, -1;
   int s = nl_slot(fd);
   if (s >= 0) return a->iovlen ? nl_send(s, a->iov[0].iov_base, a->iov[0].iov_len) : 0;
   struct sockaddr_storage m;
   socklen_t mlen = 0;
   if (a->name && addr_a2m(a->name, a->namelen, &m, &mlen) < 0) return -1;
   if (a->name ? offline_dest(&m) : offline_peer(fd)) return -1;
+  _Alignas(struct cmsghdr) unsigned char control[CMSG_SPACE(A_SCM_MAX_FD * sizeof(int)) + 64];
+  memset(control, 0, sizeof control);
   struct msghdr h = {a->name ? &m : NULL, mlen, a->iov, (int)a->iovlen, NULL, 0, 0};
-  return sendmsg(fd, &h, msg_flags_a2m(flags));  // Ancillary data on send is not translated.
+  if (a->controllen > 0) {
+    if (!a->control) return errno = EFAULT, -1;
+    if (a->controllen < sizeof(ACmsgHdr)) return errno = EINVAL, -1;
+    socklen_t host_used = 0;
+    size_t off = 0;
+    while (off + sizeof(ACmsgHdr) <= a->controllen) {
+      ACmsgHdr c;
+      memcpy(&c, (const char *)a->control + off, sizeof c);
+      if (c.len < sizeof(ACmsgHdr) || c.len > a->controllen - off) return errno = EINVAL, -1;
+      if (c.level == 1 && c.type == 1) {  // SOL_SOCKET, SCM_RIGHTS
+        size_t bytes = c.len - sizeof(ACmsgHdr);
+        if ((bytes % sizeof(int)) != 0 || bytes / sizeof(int) > A_SCM_MAX_FD) return errno = EINVAL, -1;
+        if (bytes > 0) {
+          socklen_t space = (socklen_t)CMSG_SPACE(bytes);
+          if ((size_t)host_used + space > sizeof control) return errno = EINVAL, -1;
+          struct cmsghdr *out = (struct cmsghdr *)(control + host_used);
+          out->cmsg_level = SOL_SOCKET;
+          out->cmsg_type = SCM_RIGHTS;
+          out->cmsg_len = (socklen_t)CMSG_LEN(bytes);
+          memcpy(CMSG_DATA(out), (const char *)a->control + off + sizeof(ACmsgHdr), bytes);
+          host_used += space;
+        }
+      }
+      size_t step = (c.len + 7) & ~7UL;
+      if (step < c.len || step > a->controllen - off) break;
+      off += step;
+    }
+    if (host_used > 0) {
+      h.msg_control = control;
+      h.msg_controllen = host_used;
+    }
+  }
+  return sendmsg(fd, &h, msg_flags_a2m(flags));
 }
 
 static ssize_t net_recvmsg(int fd, AMsgHdr *a, int flags) {
+  if (!a) return errno = EFAULT, -1;
   int s = nl_slot(fd);
   if (s >= 0) {
     a->controllen = 0;
@@ -443,20 +480,57 @@ static ssize_t net_recvmsg(int fd, AMsgHdr *a, int flags) {
     return a->iovlen ? nl_recv(s, a->iov[0].iov_base, a->iov[0].iov_len) : 0;
   }
   struct sockaddr_storage m;
-  char control[256];
+  _Alignas(struct cmsghdr) char control[CMSG_SPACE(256 * sizeof(int)) + 256];
+  int want_ctrl = a->control && a->controllen > 0;
+  int peek = (flags & MSG_PEEK) != 0;
+  // Pass an internal control buffer on non-MSG_PEEK calls even when the caller gave none so incoming SCM_RIGHTS
+  // descriptors are received and closed instead of leaking on macOS.
+  int use_ctrl = want_ctrl || !peek;
   struct msghdr h = {a->name ? &m : NULL, a->name ? sizeof m : 0, a->iov, (int)a->iovlen,
-                     a->control ? control : NULL, a->control ? sizeof control : 0, 0};
+                     use_ctrl ? control : NULL, use_ctrl ? (socklen_t)sizeof control : 0, 0};
   ssize_t r = recvmsg(fd, &h, msg_flags_a2m(flags));
   if (r < 0) return r;
   if (a->name) received_address(&m, h.msg_namelen, a->name, &a->namelen);
-  // Only receive timestamps are passed on; libwebrtc goes without any other ancillary data.
   size_t used = 0;
-  if (a->control) {
+  if (use_ctrl) {
     for (struct cmsghdr *c = CMSG_FIRSTHDR(&h); c; c = CMSG_NXTHDR(&h, c)) {
+      if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS && c->cmsg_len >= CMSG_LEN(0)) {
+        size_t bytes = c->cmsg_len - CMSG_LEN(0);
+        size_t count = bytes / sizeof(int);
+        if (peek) {
+          // macOS fills SCM_RIGHTS with zeros on MSG_PEEK instead of duplicating descriptors; never deliver or close them.
+          if (count > 0) h.msg_flags |= MSG_CTRUNC;
+          continue;
+        }
+        int *fds = (int *)CMSG_DATA(c);
+        size_t max_fds = want_ctrl && a->controllen >= used + sizeof(ACmsgHdr)
+                             ? (a->controllen - used - sizeof(ACmsgHdr)) / sizeof(int)
+                             : 0;
+        size_t keep = count < max_fds ? count : max_fds;
+        if (flags & A_MSG_CMSG_CLOEXEC) {
+          for (size_t j = 0; j < keep; j++) {
+            if (fcntl(fds[j], F_SETFD, FD_CLOEXEC) < 0) {
+              keep = 0;
+              break;
+            }
+          }
+        }
+        for (size_t j = keep; j < count; j++) close(fds[j]);
+        if (keep < count) h.msg_flags |= MSG_CTRUNC;
+        if (keep > 0) {
+          size_t total = sizeof(ACmsgHdr) + keep * sizeof(int);
+          ACmsgHdr hdr = {total, 1, 1};
+          memcpy((char *)a->control + used, &hdr, sizeof hdr);
+          memcpy((char *)a->control + used + sizeof hdr, fds, keep * sizeof(int));
+          used += (total + 7) & ~7UL;
+          if (used > a->controllen) used = a->controllen;
+        }
+        continue;
+      }
       if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_TIMESTAMP) continue;
       size_t total = sizeof(ACmsgHdr) + sizeof(struct timeval);
-      if (used + total > a->controllen) {
-        a->flags |= 0x8;
+      if (!want_ctrl || used + total > a->controllen) {
+        h.msg_flags |= MSG_CTRUNC;
         break;
       }
       ACmsgHdr *o = (ACmsgHdr *)((char *)a->control + used);

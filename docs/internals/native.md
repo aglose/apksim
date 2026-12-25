@@ -595,6 +595,14 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     non-zero timeout, `net_poll` retries the remaining descriptors with those entries masked to `-1`. Normal socket/pipe
     polls take no `fstat` overhead. Checked by `hostfixture.c` `charDevices` /
     `NativeLoaderTest.characterDevicesPollAsOnLinux` on Mac and Linux arm64.
+  - `AF_UNIX` `SCM_RIGHTS` (`bionic_net.c`, Mac only): `net_sendmsg` and `net_recvmsg` translate Android
+    `SOL_SOCKET`/`SCM_RIGHTS` control messages (up to `A_SCM_MAX_FD = 253` descriptors, applying `MSG_CMSG_CLOEXEC`,
+    closing truncated or unrequested descriptors on non-`MSG_PEEK` `recvmsg` even when `msg_control` is `NULL`/0, and
+    setting `MSG_CTRUNC`). Checked by `hostfixture.c` `unixRights` / `NativeLoaderTest.unixRightsTransferDescriptors`
+    on Mac and Linux arm64. Not done: `recvmsg(MSG_PEEK)` cannot materialize descriptors on macOS (macOS zeroes them,
+    so the shim reports `MSG_CTRUNC` without returning or closing descriptors while keeping them queued for the real
+    `recvmsg`); `recv`/`recvfrom`/`read` on a Unix socket with pending `SCM_RIGHTS` do not close discarded descriptors
+    on macOS as Linux does; and other ancillary control types besides `SCM_RIGHTS` and `SO_TIMESTAMP` are ignored.
 - `alooper.c` (Mac and Linux): the NDK's `ALooper_*` (prepare, forThread, acquire, release, addFd, removeFd,
   pollOnce, pollAll, wake), which native SDKs run their event loops on (issue 477: Mapbox's common library ended the
   app at `ALooper_prepare`). Watched fds are polled with poll(2), level-triggered as epoll is, with Android's
