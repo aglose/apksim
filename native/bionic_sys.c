@@ -206,11 +206,12 @@ static int s_getrlimit(int resource, ARlimit *a) {
   int r = resource_a2d(resource);
   struct rlimit h = {RLIM_INFINITY, RLIM_INFINITY};  // Linux's others (locks, signals, priorities): no limit
   if (r >= 0 && getrlimit(r, &h)) return result(-1);
-  *a = (ARlimit){limit_d2a(h.rlim_cur), limit_d2a(h.rlim_max)};
+  // Copy through the kernel. A bad guest pointer must not fault the JVM.
+  ARlimit out = {limit_d2a(h.rlim_cur), limit_d2a(h.rlim_max)};
+  if (mach_vm_write(mach_task_self(), (mach_vm_address_t)a, (vm_offset_t)&out, sizeof out)) return fail(EFAULT);
   return 0;
 }
-static int s_setrlimit(int resource, const ARlimit *a) {
-  if (resource < 0 || resource > 15) return fail(EINVAL);
+static int apply_limit(int resource, const ARlimit *a) {
   int r = resource_a2d(resource);
   if (r < 0) return 0;
   struct rlimit h = {limit_a2d(a->cur), limit_a2d(a->max)};
@@ -226,8 +227,19 @@ static int s_setrlimit(int resource, const ARlimit *a) {
 }
 static int s_prlimit(int pid, int resource, const ARlimit *set, ARlimit *old) {
   if (pid && pid != getpid()) return fail(EPERM);
+  if (resource < 0 || resource > 15) return fail(EINVAL);
+  // Snapshot the input before returning the old limits. The two pointers can alias.
+  ARlimit in;
+  mach_vm_size_t got;
+  if (set && (mach_vm_read_overwrite(mach_task_self(), (mach_vm_address_t)set, sizeof in,
+                                      (mach_vm_address_t)&in, &got) || got != sizeof in)) return fail(EFAULT);
   if (old && s_getrlimit(resource, old)) return -1;
-  return set ? s_setrlimit(resource, set) : 0;
+  return set ? apply_limit(resource, &in) : 0;
+}
+static int s_setrlimit(int resource, const ARlimit *a) {
+  if (resource < 0 || resource > 15) return fail(EINVAL);
+  if (!a) return fail(EFAULT);
+  return s_prlimit(0, resource, a, NULL);
 }
 
 // ---------------------------------------------------------------- files

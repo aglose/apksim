@@ -35,6 +35,9 @@ echo "== stubs and the census"
 python3 "$ROOT/scripts/native-stubs-check.py" > "$OUT/stubs.txt" || { grep -v '^ok: ' "$OUT/stubs.txt" || true; fail=1; }
 run default "$LOADER,dev.apksim.composeapp.NativeBitmapTest,dev.apksim.composeapp.DexLoadingTest,dev.apksim.composeapp.ProcFilesTest,dev.apksim.composeapp.CaFolderTest,dev.apksim.composeapp.TimeZoneFileTest,dev.apksim.composeapp.InotifyTest,dev.apksim.composeapp.NativeLogTest"
 "$ROOT/scripts/native-far-check.sh" || fail=1
+echo "== resource limit buffers"
+clang -O2 "$ROOT/testapks/loader-fixture/limits.c" -o "$OUT/limits"
+"$OUT/limits" "$ROOT/work/runtime/libelfloader.dylib" || fail=1
 run moved "$LOADER" -- --move-shared-data
 "$ROOT/scripts/native-irelative-check.sh" || fail=1
 # In the sandbox of `apksim beam`, where a region's file can be made in the scratch folder alone. What the test app's
