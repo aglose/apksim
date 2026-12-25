@@ -76,10 +76,17 @@ class NativeLoaderTest {
     // A failed JNI request must leave the exception for the caller and allow the next load.
     assertThrows(UnsatisfiedLinkError::class.java) { DepJavaFixture.reload("missing_depjava_fixture", false) }
     DepJavaFixture.reload("depjavaparent", false)
+    assertThrows(UnsatisfiedLinkError::class.java) { DepJavaFixture.tailLoad("missing_depjava_fixture", false) }
+    DepJavaFixture.tailLoad("depjavaparent", false)
+    DepJavaFixture.tailRuntimeLoad("depjavaparent", false)
     val dir = InstrumentationRegistry.getInstrumentation().targetContext.applicationInfo.nativeLibraryDir
     for (form in 0..2) assertEquals("libdepjavaparent.so", DepJavaFixture.mapped("depjavaparent", form))
     val so = File(dir, DepJavaFixture.mapped("depjavaparent", 2))
-    if (so.isFile) DepJavaFixture.reload(so.absolutePath, true)
+    if (so.isFile) {
+      DepJavaFixture.reload(so.absolutePath, true)
+      DepJavaFixture.tailLoad(so.absolutePath, true)
+      DepJavaFixture.tailRuntimeLoad(so.absolutePath, true)
+    }
   }
 
   // Loading a dependent library afterwards must not re-bind an already-loaded dependency's Java_* export over a

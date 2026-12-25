@@ -21,13 +21,24 @@ static int jni_redirect_load(jclass *cls, jmethodID *method) {
   return 1;
 }
 
-// A tail call by an ELF native has the entry trampoline's return address on Mac.
+// A tail call by an ELF native has the entry trampoline's return address on Mac. On Linux,
+// registered ELF natives run directly without a trampoline, so a tail call leaves the JVM
+// caller's return address and is identified by the topmost Java frame's registered method.
+#ifndef __APPLE__
+static int jni_guest_frame(void);
+#endif
+
 static int jni_guest_call(const void *caller) {
 #ifdef __APPLE__
   extern char jt_return[];
   if (caller == jt_return) return 1;
 #endif
-  return elf_module_for(caller) != NULL;
+  if (elf_module_for(caller) != NULL) return 1;
+#ifndef __APPLE__
+  return jni_guest_frame();
+#else
+  return 0;
+#endif
 }
 
 static jmethodID runtime_load_target(jmethodID method) {

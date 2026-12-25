@@ -11,6 +11,8 @@ object DepJavaFixture {
 
   @JvmStatic external fun mapped(name: String, form: Int): String
   @JvmStatic external fun reload(name: String, path: Boolean)
+  @JvmStatic external fun tailLoad(name: String, path: Boolean)
+  @JvmStatic external fun tailRuntimeLoad(name: String, path: Boolean)
 
   fun loadParentOnly() {
     System.loadLibrary("depjavaparent")

@@ -139,6 +139,27 @@ JNIEXPORT void JNICALL Java_dev_apksim_composeapp_DepJavaFixture_reload(JNIEnv *
   if (!(*env)->ExceptionCheck(env)) (*env)->CallNonvirtualVoidMethodA(env, rt, cls, m, &arg);
 }
 
+// End directly in the JNI load call so clang -O2 compiles it as a tail call (br on arm64, jmpq on x86_64).
+JNIEXPORT void JNICALL Java_dev_apksim_composeapp_DepJavaFixture_tailLoad(JNIEnv *env, jclass c, jstring name, jboolean path) {
+  jclass cls = (*env)->FindClass(env, "java/lang/System");
+  if (!cls) return;
+  jmethodID m = (*env)->GetStaticMethodID(env, cls, path ? "load" : "loadLibrary", "(Ljava/lang/String;)V");
+  if (!m) return;
+  (*env)->CallStaticVoidMethod(env, cls, m, name);
+}
+
+JNIEXPORT void JNICALL Java_dev_apksim_composeapp_DepJavaFixture_tailRuntimeLoad(JNIEnv *env, jclass c, jstring name, jboolean path) {
+  jclass cls = (*env)->FindClass(env, "java/lang/Runtime");
+  if (!cls) return;
+  jmethodID get = (*env)->GetStaticMethodID(env, cls, "getRuntime", "()Ljava/lang/Runtime;");
+  if (!get) return;
+  jobject rt = (*env)->CallStaticObjectMethod(env, cls, get);
+  if (!rt) return;
+  jmethodID m = (*env)->GetMethodID(env, cls, path ? "load" : "loadLibrary", "(Ljava/lang/String;)V");
+  if (!m) return;
+  (*env)->CallVoidMethod(env, rt, m, name);
+}
+
 JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_DepJavaFixture_parentValue(JNIEnv *env, jclass c) {
   return depjava_child_helper() - 10;
 }
