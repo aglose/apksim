@@ -185,7 +185,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `loaderfixture.c` `overflowStack` recurses with 4 KB frames) on a Java thread and on a library thread; both ended 132
   before. Not covered: a thread apksim's own native code starts and runs ELF callbacks on (they take no alternate
   stack), and Linux (no trampolines there; not changed or checked).
-- `ioctl` (Mac only; Linux has glibc's) translates Linux request numbers: FIONBIO, FIONREAD, FIOASYNC, and FIOCLEX/
+- `ioctl` (Mac only; Linux has glibc's) translates Linux request numbers: TIOCOUTQ/SIOCOUTQ
+  (0x5411, SO_NWRITE on sockets and host TIOCOUTQ on other descriptors, checked on TCP by `tiocoutq.c`), FIONBIO, FIONREAD, FIOASYNC, and FIOCLEX/
   FIONCLEX as `fcntl(F_SETFD)` without reading the third argument, which those two do not take (libuv's `uv__cloexec`
   leaves a stale value there: issue 829, a SIGSEGV in `net_ioctl`, which copied an interface name from it before even
   looking at the request). `net_ioctl` handles only SIOCGIFFLAGS, SIOCGIFINDEX and SIOCGIFMTU and answers ENOTTY for

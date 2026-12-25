@@ -40,6 +40,8 @@ rm -rf "$SLOT"
 LC_ALL=fr_FR.UTF-8 run french "$LOADER#localeFunctionsAreAndroids,$LOADER#globAndOtherHostFunctionsAreAndroids"
 run skipped "$LOADER#aSkippedLibraryIsALinkErrorNamingItsEntry" -e skipLibrary true -- --skip-library pagefixtureskipped
 run fallthrough "$LOADER#theFallthroughSwitchBindsTheHostsFunctions" -- --jvm -Dapksim.nativeFallthrough=true
+clang -O2 "$ROOT/testapks/loader-fixture/tiocoutq.c" -o "$OUT/tiocoutq"
+"$OUT/tiocoutq" "$ROOT/work/runtime/libelfloader.dylib" || fail=1
 # Descriptors that go between Java and native code: who closes them.
 run descriptors "dev.apksim.composeapp.DescriptorOwnershipTest"
 # Os.chown, fchmod and the extended attributes, which on a Mac are the JDK's over macOS's own (FileAttributes).

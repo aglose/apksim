@@ -1307,6 +1307,15 @@ static int s_fcntl(int fd, int cmd, long arg) {
 static int s_ioctl(int fd, int request, void *arg) {
   unsigned req = (unsigned)request;
   switch (req) {
+    case 0x5411: {  // TIOCOUTQ / SIOCOUTQ: unsent bytes in a socket's or terminal's send queue
+      if (!arg) { set_errno(EFAULT); return -1; }
+      // Let the kernel copy out the int so an unwritable destination returns EFAULT.
+      socklen_t len = sizeof(int);
+      if (getsockopt(fd, SOL_SOCKET, SO_NWRITE, arg, &len) == 0) return 0;
+      if (errno == ENOTSOCK && ioctl(fd, TIOCOUTQ, arg) == 0) return 0;
+      set_errno(errno);
+      return -1;
+    }
     case 0x5421: return ioctl(fd, FIONBIO, arg);
     case 0x541B: return ioctl(fd, FIONREAD, arg);
     case 0x5452: return ioctl(fd, FIOASYNC, arg);
