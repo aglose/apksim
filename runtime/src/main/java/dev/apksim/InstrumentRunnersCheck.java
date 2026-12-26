@@ -260,7 +260,8 @@ public final class InstrumentRunnersCheck {
 
     // A class with an error of its own lists no methods: naming one of them keeps that error.
     String broken = TwoConstructorsTest.class.getName();
-    Runner error = Instrument.runners(List.of(TwoConstructorsTest.class)).get(0);
+    // In a Suite, as in a run: the filter never sees an error runner by itself, which is not Filterable.
+    Runner error = new org.junit.runners.Suite((Class<?>) null, Instrument.runners(List.of(TwoConstructorsTest.class))) {};
     List<String> gone = Instrument.unmatched(broken + "#method", Instrument.leaves(error.getDescription(), new java.util.ArrayList<>()));
     check(gone.isEmpty(), "a method of a class with an initializationError: not unmatched (got " + gone + ")");
     Request kept = Instrument.narrowed(error, Instrument.methodFilter(broken + "#method,p.Nope", null), true);
