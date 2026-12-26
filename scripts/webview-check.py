@@ -623,6 +623,16 @@ def input(out, port):
         # A finger put down on a page that flings stops it: read before it is lifted.
         up, fling = f"swipe {x} {h - 1200} {x} {h - 200} 80", f"swipe {x} {h - 200} {x} {h - 600} 100"
         do(up)
+        # During a 120 Hz swipe + fling, snapshots must keep updating before the fling settles.
+        _, _, pre_fling = shot("input-fling-before")
+        say(f"swipe {x} {h - 200} {x} {h - 1100} 200")
+        time.sleep(0.45)
+        _, _, mid_fling = shot("input-fling-mid")
+        check(f"swipe fling: shot updates mid-fling ({pre_fling(w - 10, y)[0]} to {mid_fling(w - 10, y)[0]})",
+              mid_fling(w - 10, y)[0] < pre_fling(w - 10, y)[0] - 20,
+              (pre_fling(w - 10, y)[:3], mid_fling(w - 10, y)[:3]))
+        say("settle 8000")
+        do(up)
         free = do(fling)[3]
         do(up)
         say(fling)

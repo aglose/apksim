@@ -28,6 +28,7 @@
 #include <jni.h>
 #include <signal.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 
 enum {                 // the same numbers in Mac.java
@@ -109,6 +110,12 @@ static void onMain(dispatch_block_t block) {
 static void onMainAfter(double seconds, dispatch_block_t block) {
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0),
                  ^{ onMain(block); });
+}
+
+static double nowSec(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return ts.tv_sec + ts.tv_nsec * 1e-9;
 }
 
 static NSString *str(JNIEnv *env, jstring s) {
@@ -926,7 +933,7 @@ typedef void (^Answer)(NSString *answer);
   WKContentRuleList *rules;
   NSArray<NSString *> *handled;  // http, https: whose requests come to WebTasks
   NSString *mark;              // its requests carry (nativeMark), and the name of the rules that see to it; nil: they do not
-  CFAbsoluteTime changedAt;
+  double changedAt, lookAt;
   uint64_t lastHash, lookTurn, frames;
   long long contentWidth, contentHeight;
 }
@@ -1870,9 +1877,14 @@ static NSString *methodOf(id load) {
 
 // ---------------------------------------------------------------- the picture
 
+static const double FAST_POLL = 1.0 / 60;
+
 // The page may look different: loaded, resized, a script ran in it, or its last picture differed from the one before.
 - (void)changed {
-  changedAt = CFAbsoluteTimeGetCurrent();
+  double now = nowSec();
+  changedAt = now;
+  if (destroyed || !shown) return;
+  if (timerArmed && lookAt <= now + FAST_POLL) return;  // already due at least as soon; cancelling it would starve snapshots at >60 Hz
   timerArmed = NO;  // sooner than the look that was planned, which finds a newer turn and stops
   [self schedule];
 }
@@ -1884,11 +1896,14 @@ static uint64_t turns;
 - (void)schedule {
   if (destroyed || !shown || timerArmed) return;
   timerArmed = YES;
-  double still = CFAbsoluteTimeGetCurrent() - changedAt;
+  double now = nowSec();
+  double still = now - changedAt;
+  double delay = still < 0.6 ? FAST_POLL : still < 5 ? 0.25 : 1;
+  lookAt = now + delay;
   uint64_t turn = ++turns;
   lookTurn = turn;
   long long view = ident;
-  onMainAfter(still < 0.6 ? 1.0 / 60 : still < 5 ? 0.25 : 1, ^{
+  onMainAfter(delay, ^{
     SimWebView *v = views[@(view)];
     if (!v || v->lookTurn != turn) return;
     v->timerArmed = NO;
@@ -1959,7 +1974,7 @@ static uint64_t turns;
     if (v && v->frames == frame) emit(EV_STILL, view, 0, 0, 0, nil);
   });
   if (!differs) return;
-  changedAt = CFAbsoluteTimeGetCurrent();
+  changedAt = nowSec();
   [self measure];  // a script may have made the page longer
 }
 
