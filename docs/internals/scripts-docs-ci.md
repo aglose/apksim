@@ -62,7 +62,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (docs/parallel.md "Runner recipes"). The experiment and the remaining measurements are in docs/throughput-plan.md.
   Other scripts include `scene.py` (a scene: roles with their own APK, device and options driven step by step,
   waiting on one another, against one shared fixture; `scene-check.sh` in CI; docs/scenes.md), `snapshot.py` (ci-smoke.sh keeps the instance logs from each pass as snapshot-*.log, #952; screenshot tests: screens × device/appearance/locale/fontscale matrix against
-  goldens, HTML report, `--update`; see docs/snapshots.md), `visual-diff.py` (the pull request's visual diff against the default branch: `report`, `default-branch`, `guard`; `visual-diff-check.py` checks it with a stand-in run; ci.yml's `visual-diff` job, and `.github/workflows/visual-diff.yml` for the goldens guard; docs/visual-diff.md), `instrument.py` (androidTest suites, JUnit XML;
+  goldens, HTML report, `--update`; see docs/snapshots.md), `visual-diff.py` (the pull request's visual diff against the default branch: `report`, `default-branch`, `guard`;
+  `report` checks for overlapping inputs and linked destinations before clearing `changes/` or writing either summary.
+  `visual-diff-check.py` checks input bytes and stale picture cleanup with a stand-in run; ci.yml's `visual-diff` job, and `.github/workflows/visual-diff.yml` for the goldens guard; docs/visual-diff.md), `instrument.py` (androidTest suites, JUnit XML;
   `--apksim CMD` runs the Linux image instead; `--test-timeout SEC` kills a process stuck SEC s on one test;
   `instrument-check.py` checks how it handles a process that dies or hangs,
   against a stand-in apksim), `accounting.py` (what instrument.py says bounded a run: docs/parallel.md, "What bounded a run"),
