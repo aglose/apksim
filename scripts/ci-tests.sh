@@ -293,7 +293,7 @@ EOF
   python3 - tests/junit-webview.xml tests/junit-webview-web.xml <<'EOF'
 import sys, xml.etree.ElementTree as ET
 total_ran = total_all = 0
-for f, min_ran in zip(sys.argv[1:], (101, 39)):
+for f, min_ran in zip(sys.argv[1:], (106, 39)):
     cases = list(ET.parse(f).iter("testcase"))
     ran = [c for c in cases if c.find("skipped") is None]
     failed = [c.get("name") for c in cases if c.find("failure") is not None]
@@ -302,6 +302,10 @@ for f, min_ran in zip(sys.argv[1:], (101, 39)):
     total_all += len(cases)
 print(f"{total_ran} webview tests passed ({total_all} total)")
 EOF
+  # The stand-in without pages, as `apksim beam` and images without WebKitGTK have it: what androidx.webkit asks answers there too
+  python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
+    --xml tests/junit-webview-standin.xml -e class $wvp.WebViewProviderTest -- --jvm -Dapksim.webview=false
+  python3 scripts/ci-no-skips.py tests/junit-webview-standin.xml 8
 }
 
 # instrument.py's tools, in working folders of their own.

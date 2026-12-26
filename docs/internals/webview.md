@@ -15,6 +15,7 @@ Message ports are missing without a word ("Not done" below).
 - `SimRunner.addLazyShadows` replaces three shadows, named as strings: `WebViewShadows$ShadowSimWebSettings` (the user agent), `$ShadowSimWebView` (no methods of its
   own but the package query, so the framework's own `WebView` class runs) and `$ShadowSimWebViewFactory`, whose
   `getProvider` makes the providers. The rest of the factory (storage, statics) answers as before; `CookieManager` is `ShadowSimCookieManager` (Cookies, below).
+- `SupportLibGlue`, `SimServiceWorkers`, `SimTracing`: "What androidx.webkit asks", below. The stand-in has them too (`$ShadowStandInWebViewFactory`).
 - `SimWebView`: the `WebViewProvider`, `ViewDelegate` and `ScrollDelegate` of one WebView, a `java.lang.reflect.Proxy` that
   looks for a method of its own by name, then for the framework's `PrivateAccess.super_NAME`, and else answers a default. A
   call in `NOT_YET` is said once on stderr (`[apksim] webview: WebView.X does nothing yet`).
@@ -29,6 +30,18 @@ Message ports are missing without a word ("Not done" below).
 - `JsBridge`: the script a page is given for each `addJavascriptInterface` object. A call is a `prompt()` whose text starts
   with a random prefix; the page's script stands still in it until Java answers, so the method's value is returned
   directly (0.6 ms a call, measured in the probe). `prompt()` works before and during the page's first script.
+
+**What androidx.webkit asks** (issue 1326). The library counts a feature as supported when the framework or the WebView has it, then
+calls the one that has it. Three things behind that were null, so an app that asked first still ended:
+- `WebView.getWebViewClassLoader()`. The library loads `org.chromium.support_lib_glue.SupportLibReflectionUtil` from it, the way into the WebView's half
+  (`SupportLibGlue`): handlers it casts to its own copies of Chromium's boundary interfaces, so methods go by name. Listed is `ALGORITHMIC_DARKENING` alone: "there" from Android 13 on, but
+  called only in the WebView's half. A feature is added to `SupportLibGlue.FEATURES` with its methods, never by itself. The class is in the runtime's jar under Chromium's name, so an app that looks for it in its
+  own loader finds it, which on a device it does not.
+- `ServiceWorkerController.getInstance()` (`SimServiceWorkers`): the settings are kept, nothing goes by them.
+- `TracingController.getInstance()` (`SimTracing`): starts, stops and refuses; the trace is `{"traceEvents":[]}`.
+
+Defaults, exceptions and their texts, and that a trace ends on the main thread after `stop` returned, are an API 37 emulator's. `WebViewProviderTest` calls every feature that
+androidx.webkit 1.16.0 says is there and fails for one it does not know. All of it is made at the first call and goes with the test (`WebViewShadows.reset`). CI runs that class with pages and with `-Dapksim.webview=false` (`ci-tests.sh`).
 
 **Nothing until it is needed.** No class of `dev.apksim.webview` is loaded by an app that has no WebView (but `WebViewShadows` for one that asks for `WebSettings.getDefaultUserAgent`), the library and
 WebKit only when a page is first loaded or a script evaluated (`webview-check.py` part `cost`). `loadUrl("about:blank")` in a
@@ -495,7 +508,9 @@ elements without knowing of pages. It was one empty view before.
 - Without a `WebViewClient` a page's own navigation starts no other app, as it would on a device.
 - `isReload` is false for a page that reloads itself (`location.reload()`).
 - `shouldInterceptRequest` for localhost with a port or without a network, this Mac's own addresses, IPv6 literals, https names with an underscore and HSTS-preloaded hosts: known gap `webview-network`, at the first such request of a client that has such a method. `X-Requested-With` is not sent.
-- `ServiceWorkerController`'s client is never asked: a service worker's requests are asked of the page's view.
+- `ServiceWorkerController`'s client is never asked (said once): a service worker's requests are asked of the page's view. Its settings change nothing.
+- Algorithmic darkening is kept and read back, but WebKit has nothing that darkens a page without a dark theme of its own. A page that has one gets it by the app's theme (`SimWebView.dark`).
+- `setBlockNetworkLoads(false)` of a view's settings does not throw in an app without the `INTERNET` permission, as an API 37 emulator's does.
 - Back and forward: an answer to a form is never shown from a cache, and a page's own `history.back()` to one does nothing. A page's `history.back()` goes by
   WebKit's list, so it passes over texts and failed pages; `history.length` counts none of them either. Entries a page made without a touch are not
   skipped, as Chromium may do. Moves within a text, and of a frame, are not entries. WebKit's list is in the order pages came: after a restored entry was gone back to,
@@ -522,7 +537,7 @@ elements without knowing of pages. It was one empty view before.
   (`CollectionInfo`), a page's live regions as events, and a click listener added by script on an element that says nothing of it. Compared with a device
   for one page only.
 - An input method's `setSelection` does nothing in a `contenteditable`.
-- No console messages, find, zoom, `WebMessagePort`. `androidx.webkit`'s feature queries answer as before.
+- No console messages, find, zoom, `WebMessagePort`.
 - The `android.software.webview` feature is still absent.
 - WebKit is not Chromium: what a page can use and how it measures text differ. The viewport `meta` tag is ignored. The page's
   language (`Accept-Language` too), time zone and clock are the Mac's, not the simulated device's.

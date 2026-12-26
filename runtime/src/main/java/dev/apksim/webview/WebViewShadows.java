@@ -22,7 +22,7 @@ import org.robolectric.util.ReflectionHelpers;
  * runs, not Robolectric's stand-in for it, and the provider it asks WebViewFactory for makes {@link SimWebView}s.
  * Named in SimRunner as strings: an app that never makes a WebView loads none of this package.
  */
-final class WebViewShadows {
+public final class WebViewShadows {
   private WebViewShadows() {}
 
   /** An Android WebView's, of the package InstallState.standInWebView shows, on this device. */
@@ -52,19 +52,46 @@ final class WebViewShadows {
 
   @Implements(className = "android.webkit.WebViewFactory", isInAndroidSdk = false)
   public static class ShadowSimWebViewFactory {
-    private static WebViewFactoryProvider provider;
+    private static final WebViewFactoryProvider PROVIDER = factory(true);
 
-    /** Makes the WebViews; the rest (cookies, storage, statics) goes on being Robolectric's, or an empty answer. */
     @Implementation
-    protected static synchronized WebViewFactoryProvider getProvider() {
-      if (provider == null) {
-        WebViewFactoryProvider empty = ReflectionHelpers.createDeepProxy(WebViewFactoryProvider.class);
-        provider = (WebViewFactoryProvider) Proxy.newProxyInstance(WebViewShadows.class.getClassLoader(),
-            new Class<?>[] {WebViewFactoryProvider.class}, (self, method, args) -> method.getName().equals("createWebView")
-                ? SimWebView.provider((WebView) args[0], (WebView.PrivateAccess) args[1])
-                : method.invoke(empty, args));
-      }
-      return provider;
+    protected static WebViewFactoryProvider getProvider() {
+      return PROVIDER;
     }
+  }
+
+  /** Where Robolectric's WebView stands in and no page loads (beam, -Dapksim.webview=false): the framework's own getProvider threw. */
+  @Implements(className = "android.webkit.WebViewFactory", isInAndroidSdk = false)
+  public static class ShadowStandInWebViewFactory {
+    private static final WebViewFactoryProvider PROVIDER = factory(false);
+
+    @Implementation
+    protected static WebViewFactoryProvider getProvider() {
+      return PROVIDER;
+    }
+  }
+
+  /** What WebView.getFactory() answers where no page loads. */
+  public static WebViewFactoryProvider standIn() {
+    return ShadowStandInWebViewFactory.PROVIDER;
+  }
+
+  /** Makes the WebViews, if [pages]; the rest (cookies, storage, statics) goes on being Robolectric's, or an empty answer. */
+  private static WebViewFactoryProvider factory(boolean pages) {
+    WebViewFactoryProvider empty = ReflectionHelpers.createDeepProxy(WebViewFactoryProvider.class);
+    return (WebViewFactoryProvider) Proxy.newProxyInstance(WebViewShadows.class.getClassLoader(),
+        new Class<?>[] {WebViewFactoryProvider.class}, (self, method, args) -> switch (method.getName()) {
+          case "createWebView" -> pages ? SimWebView.provider((WebView) args[0], (WebView.PrivateAccess) args[1]) : method.invoke(empty, args);
+          case "getWebViewClassLoader" -> SupportLibGlue.LOADER;
+          case "getServiceWorkerController" -> SimServiceWorkers.get();
+          case "getTracingController" -> SimTracing.get();
+          default -> method.invoke(empty, args);
+        });
+  }
+
+  /** What an app set for the whole process goes with its test (SimRunner's resetState). */
+  public static void reset() {
+    SimServiceWorkers.reset();
+    SimTracing.reset();
   }
 }

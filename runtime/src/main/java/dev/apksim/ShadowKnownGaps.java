@@ -3,13 +3,17 @@ package dev.apksim;
 import android.app.PendingIntent;
 import android.media.MediaRecorder;
 import android.telephony.SmsManager;
+import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.webkit.WebViewFactoryProvider;
 import java.util.ArrayList;
 import java.util.Map;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
 import dev.apksim.video.ShadowSimMediaRecorder;
+import dev.apksim.webview.KeptWebSettings;
+import dev.apksim.webview.WebViewShadows;
 import org.robolectric.shadows.ShadowSmsManager;
 import org.robolectric.shadows.ShadowWebView;
 import org.robolectric.util.reflector.Direct;
@@ -28,6 +32,19 @@ final class ShadowKnownGaps {
   @Implements(WebView.class)
   public static class ShadowAnnouncedWebView extends ShadowWebView {
     @RealObject private WebView real;
+    private final WebSettings settings = new KeptWebSettings();
+
+    /** Robolectric's own is a proxy without the class loader androidx.webkit asks for (issue 1326). */
+    @Implementation
+    protected static WebViewFactoryProvider getFactory() {
+      return WebViewShadows.standIn();
+    }
+
+    @Implementation
+    @Override
+    protected WebSettings getSettings() {
+      return settings;
+    }
 
     @Implementation
     @Override
