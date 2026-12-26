@@ -277,6 +277,7 @@ final class LiveInstrumentation {
     if (done.isDone()) return false;
     if (pkg.pkg().equals(Packages.MAESTRO_TEST)) MaestroDriver.stop(false);
     ShadowSimUiAutomation.releaseHeld(false);  // a touch it left half lifted
+    ShadowSimUiAutomation.forgetLatest();  // and its UiAutomation, whose listener a toast must not reach any more
     BY_PACKAGE.remove(pkg.pkg(), this);
     if (context != null) {
       PackageContext c = context;

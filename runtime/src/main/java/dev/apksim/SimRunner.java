@@ -373,7 +373,10 @@ public class SimRunner extends RobolectricTestRunner {
         untracedDevice();
         realViewAnimations();
       }
-      if (TestActivities.testRun()) SystemLimits.testStarting(testName);
+      if (TestActivities.testRun()) {
+        SystemLimits.testStarting(testName);
+        ShadowSimUiAutomation.forgetLatest();  // the last test's UiAutomation and its listener, whatever --uia says
+      }
       // SystemClock's shadow reads it; super publishes it again.
       org.robolectric.config.ConfigurationRegistry.instance = new org.robolectric.config.ConfigurationRegistry(config.map());
       ShadowSimProcess.starting(manifest);
@@ -788,6 +791,7 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.os.Process", "dev.apksim.ShadowSimProcess", "0"},
       {"android.app.NotificationManager", "dev.apksim.ShadowSimNotificationManager", "0"},
       {"android.app.PendingIntent", "dev.apksim.AppProcesses$ShadowSimPendingIntent", "0"},
+      {"android.widget.Toast", "dev.apksim.ShadowSimToast", "0"},
       {"android.app.AlarmManager", "dev.apksim.TimeZones$ShadowSimAlarmManager", "0"},
       {"android.os.PowerManager", "dev.apksim.Thermal$ShadowSimPowerManager", "0"},
       {"android.compat.Compatibility", "dev.apksim.CompatShadows$ShadowSimCompatibility", "0"},

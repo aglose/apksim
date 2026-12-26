@@ -403,6 +403,13 @@ line, `[apksim] exit 0: the last activity, ...`. An app's "quit" button that cal
 stopped, not left. `scripts/maestro-link-check.py` (quick check, against a stand-in worker); the real thing by hand with
 `scripts/maestro-link.yaml`, run with 2.2.0 and 2.13.0 on a Mac. Not done:
 `am start -S` does not stop the app; a plain `--adb` device still ends with its app.
+**A toast.** `ShadowSimToast` announces a shown toast as the system does, a `TYPE_NOTIFICATION_STATE_CHANGED` event of class
+`android.widget.Toast` with its text: to the screen reader's log and to the listener of the test's newest `UiAutomation`
+(`Uia.announce`), which is how Maestro's driver finds a toast for `assertVisible` (`scripts/maestro-toast.yaml`). That UiAutomation is forgotten at each
+test's setup (`SimRunner`, with or without `--uia engine`) and when a live instrumentation ends, so a listener an earlier test set hears
+nothing of a later test's toasts (`ToastListenerTest`, two ordered tests; CI runs it in the whole suite and with the engine). With the UiAutomator engine off
+(`--uia engine` is off by default) `executeAndWaitForEvent` still does not see it, and every toast is announced as `show()`
+is called, where a device shows them one after another.
 **One launcher activity after `launchApp`.** The driver calls `startActivity` with `getLaunchIntentForPackage` and the
 arguments as extras. The process used to start the launcher activity itself, so this made a second one, and Back showed
 the same screen again. Now the process `launchApp` starts has no activity (`--no-activity`), and the driver's is the
