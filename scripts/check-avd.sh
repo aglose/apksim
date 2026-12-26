@@ -6,9 +6,11 @@
 # arguments, FATAL lines, Wipe Data as Studio does it (sdklib's isFoundationalAvdFile list), list, status, and
 # uninstall's refusals (another AVD, a folder not named like an AVD's, a running instance, a stale pid).
 set -euo pipefail
+unset CDPATH
 cd "$(dirname "$0")/.."
 REPO="$PWD"
-T="$(mktemp -d)"; T="$(cd -P "$T" && pwd)"
+T="$(mktemp -d)"
+T="$(cd -P -- "${T:?}" && pwd -P)"
 PIDS=()
 # `|| true`: under set -e a pid that is already gone would end the trap, and the check, with exit 1.
 trap 'for p in "${PIDS[@]:-}"; do [[ -n "$p" ]] && kill "$p" 2>/dev/null || true; done; rm -rf "$T"' EXIT

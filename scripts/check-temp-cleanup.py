@@ -1,24 +1,44 @@
 #!/usr/bin/env python3
 """Exercise only the temporary directory setup and EXIT trap, even on a broken copy."""
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
 
+def setup(name):
+    # Stop at the first trap, even if it changed. The sandbox check has another trap
+    # after it starts the fixtures. Never fall through to that one if the first is gone.
+    lines = []
+    with Path(__file__).with_name(name).open() as source:
+        for line in source:
+            if line.startswith(("fails=", "fail()", "mkdir ", "old=")):
+                break
+            lines.append(line)
+            if line.lstrip().startswith("trap"):
+                if re.fullmatch(r"""trap (?:cleanup|'[^']*rm -rf "\$(?:T|root)"') EXIT\n""", line):
+                    return "".join(lines)
+                break
+    raise SystemExit(f"{name}: missing or unexpected first EXIT trap")
+
+
 def check(name):
-    # End the copy at the first cleanup trap. Never start the check's fixtures or launcher.
-    lines = Path(__file__).with_name(name).read_text().splitlines(keepends=True)
-    end = next(i for i, line in enumerate(lines) if line.startswith("trap ") and line.rstrip().endswith(" EXIT"))
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
         tree = root / "tree"
         script = tree / "scripts" / name
         script.parent.mkdir(parents=True)
-        script.write_text("".join(lines[:end + 1]))
+        script.write_text(setup(name))
+        command = ["/bin/bash", str(script)]
         # No real rm or chmod in PATH. Exercise the Mac-only setup on Linux too.
         tools = root / "bin"
         tools.mkdir()
         (tools / "dirname").symlink_to("/usr/bin/dirname")
+        if name == "standby-folder-check.sh":
+            (tools / "basename").symlink_to("/usr/bin/basename")
+            (tree / "empty.apk").touch()
+            (tree / "apksim").symlink_to("/usr/bin/true")  # cleanup calls --stop-standbys
+            command.append("empty.apk")
         for tool, body in {
             "uname": "echo Darwin",
             "mktemp": 'echo "$RESULT"; exit "$STATUS"',
@@ -40,20 +60,22 @@ def check(name):
             ("failure", 1, "", False),
             ("failure with output", 1, link, False),
             ("empty success", 0, "", False),
+            ("empty with CDPATH", 0, "", False),
             ("missing directory", 0, root / "missing", False),
             ("physical path", 0, link, True),
             ("linked parent", 0, link / ".." / physical.name, True),
             ("relative path", 0, "link", True),
         ]:
             env = dict(PATH=str(tools), HOME=tmp, TMPDIR=tmp, STATUS=str(status), RESULT=str(result))
-            if result == "link":
+            if label in ("relative path", "empty with CDPATH"):
                 env["CDPATH"] = str(root)
-            run = subprocess.run(["/bin/bash", str(script)], cwd=tree, env=env, capture_output=True, text=True)
+            run = subprocess.run(command, cwd=tree, env=env, capture_output=True, text=True)
             expected = ["-rf", str(physical)] if success else []
             if (run.returncode == 0) != success or run.stdout.splitlines() != expected:
                 raise SystemExit(f"{name} {label}: exit {run.returncode}, rm args {run.stdout!r}, {run.stderr}")
     print(f"ok   {name}")
 
 
-for check_name in ("check-train-status.sh", "check-state-folders.sh", "check-sandbox-writes.sh", "check-migrate-state.sh"):
+for check_name in ("check-train-status.sh", "check-state-folders.sh", "check-sandbox-writes.sh",
+                   "check-migrate-state.sh", "check-avd.sh", "standby-folder-check.sh"):
     check(check_name)
