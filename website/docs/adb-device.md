@@ -29,6 +29,11 @@ tools work against it.
 - **Logs and forwarding:** `logcat` (with filters, `-v` formats such as `long`, `epoch`, `uid` and `UTC`, and binary `-B`), so Android Studio's Logcat window shows the app's log; `log -t TAG MESSAGE` to write a line; `adb forward` to a `LocalServerSocket`.
 - **Anything else:** `adb shell apksim CMD` runs any [control command](automation.md).
 
+`adb exec-out screencap` returns a 16-byte header followed by RGBA pixels. The four little-endian 32-bit fields
+are width, height, format (1) and dataspace (0). Use `-p` or a filename ending in `.png` for PNG.
+Headless captures include the whole rectangle even on a round watch. With a window, captures include the
+on-screen keyboard and system bars when shown.
+
 The log holds the latest 20,000 lines. Use `adb logcat -t 16` to print the last 16 and exit, or
 `adb logcat -T 16` to keep following new lines. Short updates no longer scan the entire log.
 

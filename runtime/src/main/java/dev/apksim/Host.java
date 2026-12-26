@@ -647,7 +647,7 @@ public class Host {
     if (hostOwned) Watchdog.hold();
     if (startsActivity(cmd.args) || cmd.args[0].equals("restart")) Updates.stopAsked = false;
     try {
-      reply = runCommand(cmd.args);
+      reply = cmd instanceof RawScreencap shot && copyDisplay(shot) ? "ok" : runCommand(cmd.args);
     } catch (Crashes.AppCrash crash) {
       // App code threw in a transition the command ran: a crash, as on a device (below). Answered first, so the
       // client sees why (and, with -Dapksim.crashes=log, is not left waiting).
@@ -3796,6 +3796,14 @@ public class Host {
     }
     if (!corners.toString().equals("0,0,0,0")) b.append(" corners=").append(corners);
     return b.toString();
+  }
+
+  /** Keep adb's shot in queue order. A window can add system UI, so leave it to shot --display. */
+  private boolean copyDisplay(RawScreencap shot) {
+    if (SimWindow.displayAvailable()) return false;
+    flushRaster();
+    hw.withLatestFrame(pixels -> shot.copy(pixels, w, h, NativeBitmaps.bgra()));
+    return shot.bytes != null;
   }
 
   private void saveFrame(String path, boolean display, boolean raw) throws Exception {

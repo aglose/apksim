@@ -1998,27 +1998,26 @@ final class AdbShell {
       else if (!o.startsWith("-")) file = o;
     }
     Path shot = Path.of(System.getProperty("java.io.tmpdir"), "screencap-" + SHOTS.incrementAndGet() + ".png");
+    png |= file != null && file.endsWith(".png");
+    RawScreencap capture = png ? null : new RawScreencap(shot.toString());
     try {
-      String r = control("shot", "--display", shot.toString());
+      String r = png ? control("shot", "--display", shot.toString()) : control(capture);
       if (!r.equals("ok")) {
         print(r + "\n");
         return 1;
       }
-      byte[] bytes = Files.readAllBytes(shot);
-      if (file != null) {
-        png |= file.endsWith(".png");
-        Path p = Paths.host(file, cwd);
-        if (p == null) {
-          print("Error opening file: " + file + " (Read-only file system)\n");
-          return 1;
-        }
-        Files.write(p, png ? bytes : raw(bytes));
-      } else {
-        out.write(png ? bytes : raw(bytes));
+      Path dest = file == null ? null : Paths.host(file, cwd);
+      if (file != null && dest == null) {
+        print("Error opening file: " + file + " (Read-only file system)\n");
+        return 1;
       }
+      byte[] bytes = png ? Files.readAllBytes(shot) : capture.bytes;
+      if (bytes == null) bytes = raw(Files.readAllBytes(shot));
+      if (dest == null) out.write(bytes);
+      else Files.write(dest, bytes);
       return 0;
     } finally {
-      Files.deleteIfExists(shot);
+      if (png || capture.bytes == null) Files.deleteIfExists(shot);
     }
   }
 
@@ -2460,13 +2459,12 @@ final class AdbShell {
     return 0;
   }
 
-  /** screencap's raw format: width, height, format (1 = RGBA_8888) and dataspace, then the pixels. */
+  /** A window, a translucent frame or no frame yet: decode the usual display PNG. */
   private static byte[] raw(byte[] png) throws IOException {
     java.awt.image.BufferedImage img = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(png));
     int w = img.getWidth();
     int h = img.getHeight();
-    java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(16 + w * h * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-    b.putInt(w).putInt(h).putInt(1).putInt(0);
+    java.nio.ByteBuffer b = RawScreencap.buffer(w, h);
     int[] row = new int[w];
     for (int y = 0; y < h; y++) {
       img.getRGB(0, y, w, 1, row, 0, w);
@@ -2597,6 +2595,11 @@ final class AdbShell {
    * loop: the few commands a test's shell calls need are done here (see {@link #testRunControl}).
    */
   static String control(String... args) throws InterruptedException {
+    return control(new Control.Pending(args));
+  }
+
+  private static String control(Control.Pending p) throws InterruptedException {
+    String[] args = p.args;
     try {
       if (TestActivities.testRun()) return testRunControl(args);
       if (Looper.getMainLooper().isCurrentThread()) {
@@ -2608,7 +2611,6 @@ final class AdbShell {
     } catch (Exception e) {
       return "error: " + e;
     }
-    Control.Pending p = new Control.Pending(args);
     Control.submit(p);
     return p.await();
   }

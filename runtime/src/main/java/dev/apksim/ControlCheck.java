@@ -79,7 +79,26 @@ final class ControlCheck {
     expect("answers: its state has not", !Answers.isFailed(lease.admit(reader, new String[] {"claim", "status"}, 1)));
   }
 
+  // An adb shot with two pixels of different colours. The renderer can keep them in either order.
+  private static void screencap() {
+    for (boolean bgra : new boolean[] {false, true}) {
+      java.nio.ByteBuffer frame = java.nio.ByteBuffer.allocateDirect(8);
+      frame.putInt(bgra ? 0x332211ff : 0x112233ff).putInt(bgra ? 0x995577ff : 0x775599ff);
+      RawScreencap shot = new RawScreencap("unused");
+      shot.copy(frame.asReadOnlyBuffer(), 1, 2, bgra);
+      expect("screencap: little-endian header, then RGBA from " + (bgra ? "BGRA" : "RGBA"),
+          java.util.Arrays.equals(shot.bytes, java.util.HexFormat.of().parseHex("01000000020000000100000000000000112233ff775599ff")));
+      for (int alpha : new int[] {0, 127, 254}) {
+        frame.put(7, (byte) alpha);
+        RawScreencap translucent = new RawScreencap("unused");
+        translucent.copy(frame, 1, 2, bgra);
+        expect("screencap: alpha " + alpha + " leaves the shot to PNG", translucent.bytes == null);
+      }
+    }
+  }
+
   public static void main(String[] args) throws Exception {
+    screencap();
     log();
     answers();
     expect("an HTTP request line is recognised", Control.looksLikeHttp("POST / HTTP/1.1") && Control.looksLikeHttp("GET /x?y HTTP/1.0"));
