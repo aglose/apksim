@@ -212,10 +212,11 @@ session. It is as `apksim beam`'s saved sessions (docs/beam.md), on the server.
 - **Reopening:** a later session with the same key, on an APK of the same package, starts on that data: the same build
   is `reopened`; another build is `copied` only when the same key signs both, as Android keeps an update's data, and
   otherwise `refused` (it starts empty and keeps nothing, so what was kept stays). The tab is told which after the APK
-  is ready and before the app launches, as `d {"kept":"new"|"reopened"|"copied"|"refused"|"failed"|"busy"|"off","why"}`
-  (`restored` when `restore=` data came with it, which wins and is then kept). Kept data is labelled with the build's
-  SHA-256 and signers as read when its session started, so replacing a catalog file meanwhile changes nothing. A session that ends with its data kept
-  says so in its log.
+  is ready and before the app launches, as `d {"kept":"new"|"reopened"|"copied"|"restored"|"refused"|"failed"|"busy"|"off","why"}`.
+  Data supplied with `restore=` takes precedence (`restored`). If the server cannot read the existing kept record, a restore
+  still starts on the supplied data, but the tab gets `failed` and a warning that changes will not be kept.
+  Kept data is labelled with the build's SHA-256 and signers as read when its session started, so replacing a catalog
+  file meanwhile changes nothing. A session that ends with its data kept says so in its log.
 - **One session per key:** a start whose key is in use first waits (before the upgrade) up to 3 s for the session on
   it to begin ending, then for as long as it is ending (its data being packed: 60 s at most), so the page's Start again
   or a reload starts on what the last session kept. Past that it runs without the kept data and keeps nothing (`busy`),
@@ -224,6 +225,7 @@ session. It is as `apksim beam`'s saved sessions (docs/beam.md), on the server.
   under the same token (another token, or a changed one, finds nothing), and the key itself is stored nowhere and never
   shown in `/api/status`. Everyone who holds one token shares its keys: make them unguessable.
 - `GET /api/kept/KEY`: `{"inUse", "packages": [{"package", "sha256", "size", "saved", "used"}]}`.
+  The server logs and omits packages whose records it cannot read. Other packages still appear.
   `DELETE /api/kept/KEY` forgets everything that key kept (`{"forgot": N}`; `404` for nothing, `409` while a session
   has it). Both need the token, and DELETE an allowed `Origin`, as a POST does; a server that does not own the store
   answers `503`.

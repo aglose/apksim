@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /** Runs as an ordinary user so a denied open really fails, even with the containing folder still writable. */
@@ -50,12 +51,31 @@ public final class KeptStoreCheck {
   }
 
   private static Path save(KeptStore store, String id, Path state, Path slot) throws IOException {
-    Path pack = store.newPack(id, PKG);
+    return save(store, id, state, slot, PKG);
+  }
+
+  private static Path save(KeptStore store, String id, Path state, Path slot, String pkg) throws IOException {
+    Path pack = store.newPack(id, pkg);
     try (var out = Files.newOutputStream(pack)) {
-      SlotPack.pack(state, slot, PKG, out);
+      SlotPack.pack(state, slot, pkg, out);
     }
-    store.save(id, PKG, pack, SHA, List.of());
+    store.save(id, pkg, pack, SHA, List.of());
     return pack;
+  }
+
+  private static void listing(Path state, Path slot) throws IOException {
+    KeptStore store = new KeptStore(state.resolve("listing"), "", 2, 14);
+    String id = store.id("mixed");
+    save(store, id, state, slot);
+    check(store.take(id), "reserve mixed key");
+    Map<?, ?> healthy = (Map<?, ?>) Json.parse(store.describe(id));
+    check(Boolean.TRUE.equals(healthy.get("inUse")) && healthy.get("packages") instanceof List<?> packages
+        && packages.size() == 1 && PKG.equals(((Map<?, ?>) packages.get(0)).get("package")), "healthy listing");
+    String other = "example.other";
+    Path meta = save(store, id, state, slot, other).resolveSibling("meta.properties");
+    denied(meta, () -> check(healthy.equals(Json.parse(store.describe(id))), "one unreadable package hid its healthy sibling"));
+    String both = store.describe(id);
+    check(both.contains(other) && both.contains(PKG), "package missing after access returned");
   }
 
   public static void main(String[] args) throws IOException {
@@ -67,6 +87,7 @@ public final class KeptStoreCheck {
     Path sub = Files.createDirectory(slot.resolve("sub"));
     Files.writeString(sub.resolve("value"), "one");
     Files.createSymbolicLink(slot.resolve("link"), sub);
+    listing(state, slot);
     check(store.find(id, PKG) == null, "first use");
     Path old = save(store, id, state, slot);  // no .device
     Path restored = state.resolve("restored");
