@@ -41,7 +41,8 @@ elif [[ -f "$ROOT/work/release" ]]; then
   SKINS_DEFAULT="$STATE/skins"
   [[ -n "${APKSIM_SKINS_DIR:-}" ]] || export APKSIM_SKINS_DIR="$SKINS_DEFAULT"
   if [[ -d "$HOME/.apksim" && ! -e "$STATE/.migrated" && -z "${APKSIM_SANDBOXED:-}" && -x "$ROOT/scripts/migrate-state.sh" ]]; then
-    "$ROOT/scripts/migrate-state.sh" "$HOME/.apksim" "$STATE" >&2 || true
+    # Starting the app after a failed move could create a new slot over the missing data.
+    "$ROOT/scripts/migrate-state.sh" "$HOME/.apksim" "$STATE" >&2 || exit 1
   fi
 else STATE="$ROOT/work"; fi
 # has_script COMMAND SCRIPT, in front of a Mac-only command's script: the Linux image has only the scripts of commands that

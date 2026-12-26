@@ -93,6 +93,7 @@ CHECKS = [
     ("Pinned releases (apksim use)", ["scripts/check-use.sh"]),
     ("The OpenGL ES library (apksim gles)", [sys.executable, "scripts/gles-check.py"]),
     ("State folders of an installed release", ["scripts/check-state-folders.sh"]),
+    ("State migration and retries", ["scripts/check-migrate-state.sh"]),
     ("GNU tools first in PATH", ["scripts/check-gnu-tools.sh"]),
     ("APK training data slots", [sys.executable, "scripts/check-apk-training.py"]),
     ("Exit statuses of training", ["scripts/check-train-status.sh"]),
