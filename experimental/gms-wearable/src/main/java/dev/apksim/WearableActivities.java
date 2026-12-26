@@ -75,7 +75,7 @@ final class WearableActivities {
   private void send(Intent intent, String node, ResultReceiver receiver) {
     List<String> peers = pilot.peerIds();
     String target = node != null || peers.isEmpty() ? node : peers.get(0);
-    if (intent == null || intent.getData() == null || target == null || !peers.contains(target)) {
+    if (intent == null || !allowed(intent) || target == null || !peers.contains(target)) {
       answer(receiver, FAILED);
       return;
     }
@@ -87,13 +87,21 @@ final class WearableActivities {
   }
 
   /**
+   * What the helper asks of an intent before it sends one. Any app can send the broadcast, and any node the line, without
+   * the helper, so both ends ask again.
+   */
+  private static boolean allowed(Intent intent) {
+    return Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null
+        && intent.hasCategory(Intent.CATEGORY_BROWSABLE);
+  }
+
+  /**
    * What crosses: the action, the link and the categories. The helper's documentation has the extras, the package and the
    * component stripped. Not as an intent: URI, which cannot carry every scheme ({@code my_app:} arrives changed).
    */
   private static String fields(Intent intent) {
-    Set<String> categories = intent.getCategories() == null ? Set.of() : intent.getCategories();
-    return WearablePilot.text(String.valueOf(intent.getAction())) + " " + WearablePilot.text(intent.getDataString()) + " "
-        + categories.stream().map(WearablePilot::text).collect(Collectors.joining(","));
+    return WearablePilot.text(intent.getAction()) + " " + WearablePilot.text(intent.getDataString()) + " "
+        + intent.getCategories().stream().map(WearablePilot::text).collect(Collectors.joining(","));
   }
 
   private static Intent intent(String action, String link, String categories) {
@@ -113,21 +121,27 @@ final class WearableActivities {
         pilot.sendToNode(parts[2], "OPENED " + parts[2] + " " + pilot.nodeId() + " " + parts[3] + " " + open(intent)));
   }
 
+  /** The log has no link and no exception's message, which quotes it: a sign-in's callback may carry a credential. */
   private int open(Intent intent) {
+    if (!allowed(intent)) {
+      System.err.println("[wearable-pilot] an activity was not opened: not a VIEW of a link with CATEGORY_BROWSABLE");
+      return FAILED;
+    }
     try {
       List<ResolveInfo> found = app.getPackageManager().queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY);
       ActivityInfo activity = found.stream().map(r -> r.activityInfo).filter(a -> a.exported).findFirst().orElse(null);
       if (activity != null) {
         intent.setClassName(activity.packageName, activity.name);  // else the start could take one that is not exported
       } else if (!SYSTEM_SCHEMES.contains(String.valueOf(intent.getScheme()))) {
-        throw new ActivityNotFoundException("no activity that another app may start");
+        System.err.println("[wearable-pilot] an activity was not opened: none here takes the link and is exported");
+        return FAILED;
       } else if (!found.isEmpty()) {
         return OK;  // the browser's: started here, it would be the app's own
       }
       app.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
       return OK;
     } catch (ActivityNotFoundException | SecurityException e) {
-      System.err.println("[wearable-pilot] nothing here opens " + intent.getDataString() + ": " + e.getMessage());
+      System.err.println("[wearable-pilot] an activity was not opened: " + e.getClass().getSimpleName());
       return FAILED;
     }
   }

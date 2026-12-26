@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """wearable-duplicate-node.py SOCKET: two connections that both say they are watch-1, to a listening wearable-fixture
-instance (phone-1). The second is turned away, and what it sends must not change what the first one put.
+instance (phone-1). The second is turned away, and what it sends must not change what the first one put. The first then asks for activities as no app's helper would.
 Run by wearable-pilot-check.sh, which has the lines' format from WearablePilot."""
 import base64
 import socket
@@ -49,6 +49,16 @@ def main():
     if answer != "first":
         sys.exit(f"FAIL: a second watch-1 changed the first one's item to {answer!r}")
     print("OK: the first node's item is as it was")
+
+    view, link, browsable = "android.intent.action.VIEW", "wearable-fixture://show", "android.intent.category.BROWSABLE"
+    asked = [(view, link, browsable, "0"), (view, link, "", "1"), (view, link, "android.intent.category.DEFAULT", "1"),
+             ("android.intent.action.EDIT", link, browsable, "1")]
+    for n, (action, uri, category, code) in enumerate(asked):
+        first.send("ACT", "phone-1", "watch-1", str(n), text(action), text(uri), text(category))
+        got = first.until(f"OPENED watch-1 phone-1 {n} ")[4]
+        if got != code:
+            sys.exit(f"FAIL: {action} with category {category or 'none'} was answered {got}, not {code}")
+    print("OK: a node that sends anything but a browsable VIEW opens nothing")
 
 
 if __name__ == "__main__":

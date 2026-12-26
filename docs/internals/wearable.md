@@ -85,9 +85,12 @@ action, link and categories as fields of their own (`ACT`): an `intent:` URI cha
 By the helper's documentation nothing else crosses: no extras, package or component. The other node starts it as another app would,
 and its answer (`OPENED`) completes the helper's future.
 - **Which node:** the one named. Without one, a watch's first peer; a phone's helper asks for each watch by itself.
+- **What is refused:** anything but `ACTION_VIEW` of a link with `CATEGORY_BROWSABLE`, which the helper asks for too. Both nodes check, as
+  an app can send the broadcast, and a node the line, without the helper. More categories cross as they are.
 - **What fails:** a node that is not connected or leaves before it answers, and a link that no activity there takes (with `CATEGORY_DEFAULT`) or only
   ones that are not exported; an exported one opens even if another matches better. Web and Play Store links with no activity of the app succeed, as a device has a browser and a Play Store.
 - `availabilityStatus` is `STATUS_UNKNOWN`: a watch's comes from the Wear SDK, whose version is 0 here.
+- A failure is logged without the link or the exception's message: a sign-in's callback may carry a credential.
 - **Not done:** the other instance's window is not brought to the front. None of it has been compared with a device.
 
 ## Listener services
@@ -102,7 +105,7 @@ device, where Play services has another uid (the log says so once).
 ## Checks
 `scripts/wearable-pilot-check.sh` (by hand, about a minute). `WearableInstrumentTest` is the client in one app with no peer.
 `PairedTest` is a watch run against a phone instance with `MainActivity` open: the test tells the phone what to call by messages to
-`/do/COMMAND` (`Commands`), and `again` is a second run against the same phone. `activitiesOnThePeer` runs with `--device watch` and
+`/do/COMMAND` (`Commands`), and `again` is a second run against the same phone. `activitiesOnThePeer` and `activitiesTheHelperRefuses` run with `--device watch` and
 `--start-activities`, the other tests with neither. Test bodies run on the main thread here, so
 they wait with `Waits`, which lets the main looper run. The script runs the unpaired calls and
 both classes with the fixture built for the 20.0.1 client too (`-PwearableClient=20.0.1`), which found the feature list missing.
