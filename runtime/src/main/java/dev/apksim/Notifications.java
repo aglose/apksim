@@ -16,6 +16,7 @@ import android.content.pm.ResolveInfo;
 import android.os.Bundle;
 import android.os.Handler;
 import android.service.notification.StatusBarNotification;
+import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -188,12 +189,7 @@ final class Notifications {
   private StatusBarNotification find(List<StatusBarNotification> all, String which) {
     if (!which.equals("last")) return at(all, which);
     // The newest of those shown now: the banner's is a moment old, and may have been taken back.
-    StatusBarNotification last = null;
-    for (StatusBarNotification sbn : shown()) {
-      boolean banner = lastShown != null && sbn.getNotification() == lastShown.getNotification();
-      if (last == null || sbn.getPostTime() > last.getPostTime() || sbn.getPostTime() == last.getPostTime() && banner) last = sbn;
-    }
-    return last;
+    return shown().stream().max(Comparator.comparingLong(ShadowSimNotificationManager::order)).orElse(null);
   }
 
   /** What the device shows, as its shade has it: none without the permission, and not the summary of a group that has others. */

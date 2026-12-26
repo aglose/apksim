@@ -174,6 +174,8 @@ A bundle is meant to be sent to someone else, so by default it leaves out:
   what was typed (it is in memory only). To type the real password in a replay, see [replay.md](replay.md) "Passwords in
   a recording": its names and lengths are the manifest's `secrets`, its value is never in the bundle;
 - clipboard text (`clipboard set TEXT` is kept as its length);
+- a reply to a notification (`notifications reply N TEXT` is kept as its length). A replay replies with as many `x`; where the action takes only
+  its choices that is refused, and the report's notes say why;
 - `Authorization`, `Proxy-Authorization`, `Cookie` and `Set-Cookie` headers (`--network-redact` adds more names);
 - database values, unless `db+values` is on: bound arguments, ContentValues, query results, and literals written into
   the SQL itself.
@@ -247,7 +249,7 @@ the APK's path (`apkPath`) and signers (`apkSigners`).
 `scripts/rec-check.py APP.apk [OUT]` (the test app). It launches with `--rec all` and the network fixture mapped in,
 and uses the Trips tab (SQLite) and the network screen (OkHttp and HttpURLConnection). It sets the clipboard, turns
 the screen channel off and on, takes a checkpoint and reads it back, then saves. It checks the bundle: manifest, input
-events and commands, clipboard text left out, logcat, both fetches in the HAR with Authorization redacted, db calls
+events and commands, clipboard text and a reply left out, logcat, both fetches in the HAR with Authorization redacted, db calls
 with no values, a well-formed AVI, and data.zip holding the trips database. The last launch crashes on purpose and
 must leave a crash bundle with the exception and a checkpoint. The check runs with temporary state and looks for
 the crash only in that launch's screenshots folder. Give it a disposable OUT, which it empties first. The trace

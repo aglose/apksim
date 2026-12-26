@@ -8,6 +8,7 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 /**
  * Checks who the control channel lets in (scripts/check-control-auth.sh, on a plain JVM): an HTTP request is never
@@ -52,6 +53,12 @@ final class ControlCheck {
         && logged("autofill fill a=b").equals("autofill fill (3 characters)") && logged("devpush p.k abc").equals("devpush p.k (3 characters)")
         && logged("system deliver p.k a=b").equals("system deliver p.k (3 characters)")
         && logged("notifications reply 1 a b").equals("notifications reply 1 (3 characters)"));
+    expect("recording: a reply's text and the clipboard's are a length, and a replay gives as many x",
+        List.of("notifications", "reply", "1", "<3 characters>").equals(FlightRecorder.withoutText("notifications reply 1 a b".split(" ")))
+        && List.of("clipboard", "set", "<3 characters>").equals(FlightRecorder.withoutText("clipboard set a b".split(" ")))
+        && FlightRecorder.withoutText("notifications open 1".split(" ")) == null
+        && List.of("notifications", "reply", "1", "xxx").equals(List.of(FlightRecorder.withPlaceholder(new String[] {"notifications", "reply", "1", "<3 characters>"})))
+        && List.of("clipboard", "set", "xxx").equals(List.of(FlightRecorder.withPlaceholder(new String[] {"clipboard", "set", "<3 characters>"}))));
     expect("log: clipboard text is a length, all its words", logged("clipboard set hunter2").equals("clipboard set (7 characters)")
         && logged("clipboard set a b c").equals("clipboard set (5 characters)") && logged("checked clipboard set hunter2").equals("checked clipboard set (7 characters)"));
     expect("log: an auth token is a length", logged("auth 0123456789abcdef").equals("auth (16 characters)")
