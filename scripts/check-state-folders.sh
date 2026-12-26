@@ -14,11 +14,14 @@
 #      APK through the sandbox, a standby and a crash report with the space in the state folder.
 # Usage: scripts/check-state-folders.sh [--e2e APK]
 set -euo pipefail
+unset CDPATH
 cd "$(dirname "$0")/.."
 REPO="$PWD"
 E2E=""
 if [[ "${1:-}" == --e2e ]]; then E2E="${2:?--e2e takes an APK}"; E2E="$(cd "$(dirname "$E2E")" && pwd -P)/$(basename "$E2E")"; fi
-T="$(cd "$(mktemp -d)" && pwd -P)"
+# Check mktemp separately: cd "" can succeed and make the current directory the cleanup target.
+T="$(mktemp -d)"
+T="$(cd -P -- "${T:?}" && pwd -P)"
 cleanup() {
   [[ -n "$E2E" && -x "${INST_E2E:-/nonexistent}/apksim" ]] && HOME="$T/home-e2e" "$INST_E2E/apksim" --stop-standbys >/dev/null 2>&1 || true
   rm -rf "$T"

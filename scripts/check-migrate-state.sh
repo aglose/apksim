@@ -1,8 +1,11 @@
 #!/bin/bash
 # Exercise migration in disposable homes, directly and through a stand-in launcher (no JVM).
 set -euo pipefail
+unset CDPATH
 cd "$(dirname "$0")"
-root="$(cd "$(mktemp -d)" && pwd -P)"
+# Check mktemp separately: cd "" can succeed and make the current directory the cleanup target.
+root="$(mktemp -d)"
+root="$(cd -P -- "${root:?}" && pwd -P)"
 trap 'rm -rf "$root"' EXIT
 export HOME="$root/home" XDG_STATE_HOME="$root/new state" TMPDIR="$root"
 unset APKSIM_HOME APKSIM_SANDBOXED APKSIM_BEAM_SANDBOX APKSIM_NOCACHE
