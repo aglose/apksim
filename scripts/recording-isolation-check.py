@@ -40,13 +40,28 @@ class Isolation(unittest.TestCase):
         self.work = self.root / "work"
         self.out = self.root / "out"
         self.out.mkdir()
-        stack.enter_context(patch.dict(os.environ, HOME=str(self.root), APKSIM_HOME=str(self.root / "custom")))
+        stack.enter_context(patch.dict(os.environ, HOME=str(self.root), APKSIM_HOME=str(self.root / "custom"),
+                                       APKSIM_DEVICE_PROFILE=str(self.root / "device.json"), APKSIM_NO_DEFAULTS="",
+                                       APKSIM_SECRETS_KEY_FILE=str(self.root / "unused.key")))
         stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
         self.states = set()
 
     def state(self, env):
         state = Path(env.get("APKSIM_HOME", self.work))
         self.states.add(state)
+        return state
+
+    def launch_state(self, env):
+        # The Mac launcher protects HOME. Disable saved settings without moving that boundary.
+        self.assertEqual(env["HOME"], str(self.root))
+        self.assertEqual(env["APKSIM_DEVICE_PROFILE"], "")
+        self.assertEqual(env["APKSIM_NO_DEFAULTS"], "1")
+        self.assertEqual(env["APKSIM_STANDBY"], "0")
+        scratch = Path(env["TMPDIR"])
+        self.assertNotEqual(scratch, self.root)
+        self.assertNotEqual(scratch, Path(tempfile.gettempdir()).resolve())
+        state = self.state(env)
+        self.assertEqual(state.parent, scratch)
         return state
 
     def test_secrets(self):
@@ -87,7 +102,10 @@ class Isolation(unittest.TestCase):
         def run(cmd, env=os.environ, **kwargs):
             nonlocal lists
             state = self.state(env)
+            self.assertEqual(Path(env["APKSIM_SECRETS_KEY_FILE"]), state.parent / "secrets.key")
             if cmd[1:3] == ["rec", "secrets"]:
+                self.assertEqual(Path(env["HOME"]), state.parent)
+                self.assertNotEqual(Path(env["HOME"]), self.root)
                 if cmd[3] == "on":
                     return subprocess.CompletedProcess(cmd, 0, f"on: {env['APKSIM_SECRETS_KEY_FILE']} in {state}/secrets", "")
                 if cmd[3] == "forget":
@@ -98,14 +116,19 @@ class Isolation(unittest.TestCase):
                     if lists == fail:
                         return subprocess.CompletedProcess(cmd, 2, "\n".join(ids), "inventory failed")
                     return subprocess.CompletedProcess(cmd, 0, "\n".join(ids) or "none", "")
+            self.launch_state(env)
             self.assertIn("--headless", cmd)
             return subprocess.CompletedProcess(cmd, 2, "", "cannot be used with --network; x is typed for passwords (a live replay")
 
         def start(cmd, stdout, env, **kwargs):
             self.assertIn("--headless", cmd)
-            state = self.state(env)
+            state = self.launch_state(env)
             launches.append(state)
-            self.assertEqual(Path(env["APKSIM_SECRETS_KEY_FILE"]).parent, Path(env["HOME"]))
+            key = "none.key" if Path(stdout.name).stem == "secrets-d" else "secrets.key"
+            self.assertEqual(Path(env["APKSIM_SECRETS_KEY_FILE"]), state.parent / key)
+            if "--rec" in cmd:
+                public = state.parent / ".apksim-secrets/public.key"
+                self.assertEqual(env["_JAVA_OPTIONS"], f'-Dapksim.rec.seal="{public}"')
             stdout.write("[apksim] control port 1234\n")
             stdout.close()
             return Mock(wait=Mock(return_value=0))
@@ -192,6 +215,7 @@ class Isolation(unittest.TestCase):
         saves = 0
         state = None
         checkpoints = ["first"]
+        stages = []
 
         def start(cmd, stdout, env=os.environ, **kwargs):
             nonlocal state
@@ -199,7 +223,15 @@ class Isolation(unittest.TestCase):
                 stdout.write("ready 1234\n")
             else:
                 self.assertIn("--headless", cmd)
-                state = self.state(env)
+                self.assertIn("--no-autofill", cmd)
+                self.assertNotIn("APKSIM_SECRETS_KEY_FILE", env)
+                state = self.launch_state(env)
+                stages.append(state)
+                if len(stages) == 1:
+                    bundle(state / "screenshots/earlier-crash.apkrec", manifest)
+                if "input,logcat,screen" in cmd:
+                    self.assertNotIn(state, stages[:-1])
+                    self.assertFalse((state / "screenshots").exists())
                 stdout.write("(before input")
                 if "input,logcat,screen" in cmd and mode != "missing":
                     package = "other.app" if mode == "wrong" else manifest["package"]

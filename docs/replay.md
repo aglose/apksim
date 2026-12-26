@@ -298,7 +298,7 @@ entry is unmarked with another body is unmatched with `--network-match method,ur
 summary line are checked. `--image` runs every launch in the Linux image (CI: `scripts/ci-smoke.sh`).
 
 Run `scripts/replay-check.py APP.apk [OUT] --secrets` separately on the host to check password replay with a
-temporary home, key file and recording store. The check also edits a replay journal in that temporary state to
+temporary key pair and recording store. The check also edits a replay journal in that temporary state to
 verify that a changed journal prevents password entry. Use a separate disposable OUT for each run. The check
 empties it first and leaves the test recordings and reports there.
 
