@@ -14,7 +14,7 @@ Remote Compose document, which the watch plays. The `tile` command shows both; "
   1.4 MB): an APK of ours with `TileView`, over androidx.wear.tiles and protolayout-renderer, and `WidgetView`, over
   glance.wear:wear-core and Remote Compose's player. Each binds the service, speaks its AIDL and draws; `ServiceView` is what
   they share (binding, the wait for an answer, the gap between updates, the failure text). `-Dapksim.tileHost=FILE` names
-  another file.
+  another file. `WatchView` is the third, for "A watch's own renderer".
 
 ## Why an APK of its own
 The renderer needs the protolayout classes. An app has some of them, in the version it was built with, and a release build
@@ -108,6 +108,42 @@ every rounded button was square.
 - A widget whose `provideWidgetData` throws crashes the app, as its library does not catch it. One that is too large, or never
   returns, ends in "no answer to the widget request" after 10 s.
 
+## A watch's own renderer
+A watch draws tiles and widgets with a package of Google's, `com.google.android.wearable.protolayout.renderer`. With
+`--jvm -Dapksim.tileRenderer=FILE`, FILE being that package's APK, the `tile` command draws with it. The default is the
+libraries above, and without the option nothing of this is loaded.
+
+**Bring your own.** The APK is not in this repository, in a release or in an image, and must not be: it is Google's. From a running Wear
+OS emulator (API 37.2 was tried) whose CPU is the computer's:
+
+```bash
+adb pull "$(adb shell pm path com.google.android.wearable.protolayout.renderer | cut -d: -f2 | tr -d '\r')" renderer.apk
+./apksim --device watch --jvm -Dapksim.tileRenderer=renderer.apk app.apk
+```
+
+- **How:** the watch's system UI does not start that package but loads its classes, and talks to them through interfaces that keep
+  their names and have an API version (`...prototiles.renderer.ProtoTilesManager` and those beside it). `WatchView` does the
+  same by reflection, in a loader that sees neither the app nor the tile host. The renderer then binds the app's service,
+  asks, draws, and asks again by itself.
+- Widgets are played by a native library in the APK (`libtiles_renderer.so`), not by AndroidX's player: hence the CPU. The
+  renderer leaves that library to its caller where `Build.FINGERPRINT` is Robolectric's, so `WatchView` has it loaded, by the name
+  a property of theirs takes.
+- The system UI tells an app itself that a tile or a widget was added or removed, so `WatchView` binds the service as well.
+- **A failure is shown** here too. The renderer only logs one, so `WearTiles.problems` reads its log lines that name the
+  tile and have an exception, and its dump (`ProtoTilesManager.dump`) says when it last asked, was answered and drew. `WatchView`
+  looks at both after a refresh, a click, an update it was asked for or a layout, until nothing is out: always looking would keep `settle` waiting.
+- The APK is loaded once in a process: relaunch after changing it. On a Mac, keep it out of the folders the sandbox closes
+  (`~/Documents`, `~/Desktop`).
+- `tile` answers `shown by the watch's renderer renders=N`. It counts no requests, as those are the renderer's.
+
+What differs from the default, seen on the fixture and the apps below:
+- An app's update requests are spaced as on a watch: one that asks in each answer was drawn again after about 20 s, not 1 s. Such
+  an update carries no state, so what a click gave the tile is gone, where the default keeps it.
+- An app that targets API 36 or later hears of enter and leave from a job of the system UI's, which does not run here: it never
+  hears of them. One that targets 35 does.
+- A widget's document is drawn by the watch's own player. One with an operation it lacks is a "Tile error" here too, without the
+  code: that player says nothing and draws nothing, but throws when it is asked for its texts, which `WatchView` does first.
+
 ## Checked
 - `scripts/wear-tile-check.sh` on the fixture's `CounterTile`, `ClockTile`, `BrokenTile`, `DeepTile` and `EagerTile` (`testapks/wearapp`,
   built with an older tiles library than the host on purpose): events, both actions, the state, a text bound to it and one to the time, an image of the app's, round corners, a timeline's second entry, the failures.
@@ -122,7 +158,13 @@ every rounded button was square.
 - By hand, widgets: Google's `WearWidget` sample (glance.wear alpha19), debug and shrunk by R8: both draw, and the shrunk
   one's weather broadcast updates the widget. android-simulator's seven sample widgets (alpha25) draw.
 
+- The watch's renderer (1.6.1, of Wear OS 7.1's image), on Linux x86-64 and an Apple silicon Mac: `WEAR_TILE_RENDERER=FILE
+  scripts/wear-tile-check.sh`, which CI does not run, having no such file. By hand on Linux: Home Assistant's five tiles and
+  `WearTilesKotlin`'s 18 against the default, pixel by pixel.
+
 ## Not done
+- The watch's renderer: health data and ambient, its previews, a version other than 1.6.1, and a failure of a request it makes by
+  itself (a freshness interval), which leaves the content as it was, as on a watch.
 - The Mac app, the Linux image and the releases do not ship the tile host: it needs a source checkout and an Android SDK.
 - Health data for a tile's dynamic values (heart rate, steps), `onRecentInteractionEvents` in batches (the library makes
   them of enter and leave), the ambient state, a carousel of tiles, tile previews, complications.

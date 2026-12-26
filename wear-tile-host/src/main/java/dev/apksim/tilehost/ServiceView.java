@@ -194,6 +194,14 @@ public abstract class ServiceView extends FrameLayout {
     return ++asked;
   }
 
+  final boolean failed() {
+    return error != null;
+  }
+
+  final boolean waiting() {
+    return timeout != null;
+  }
+
   final void answer() {
     if (timeout != null) main.removeCallbacks(timeout);
     timeout = null;

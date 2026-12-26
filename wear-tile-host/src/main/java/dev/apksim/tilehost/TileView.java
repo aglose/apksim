@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.res.Resources;
 import android.os.Bundle;
 import android.os.IBinder;
+import android.os.RemoteException;
 import android.util.DisplayMetrics;
 import androidx.wear.protolayout.DeviceParametersBuilders;
 import androidx.wear.protolayout.DeviceParametersBuilders.DeviceParameters;
@@ -52,6 +53,7 @@ import java.util.function.Consumer;
  */
 @SuppressLint("ViewConstructor")
 public final class TileView extends ServiceView {
+  static final String ACTION = "androidx.wear.tiles.action.BIND_TILE_PROVIDER";
   private static final int PROTOBUF = 1;  // ProtoParcelable's version
 
   private final Resources rendererResources;
@@ -74,7 +76,7 @@ public final class TileView extends ServiceView {
 
   /** RENDERER is a context with this APK's resources; FAILED hears why a tile could not be shown. */
   public TileView(Context activity, Context renderer, ComponentName tile, int id, Consumer<String> failed) {
-    super(activity, tile, "androidx.wear.tiles.action.BIND_TILE_PROVIDER", id, failed);
+    super(activity, tile, ACTION, id, failed);
     this.rendererResources = renderer.getResources();
     this.renderer = new ProtoLayoutViewInstance(
         new ProtoLayoutViewInstance.Config.Builder(renderer, MoreExecutors.newDirectExecutorService(),
@@ -99,10 +101,7 @@ public final class TileView extends ServiceView {
   @Override
   void connected(IBinder binder, boolean added) {
     provider = TileProvider.Stub.asInterface(binder);
-    if (added) {
-      send(() -> provider.onTileAddEvent(new TileAddEventData(
-          EventProto.TileAddEvent.newBuilder().setTileId(id).build().toByteArray(), PROTOBUF)));
-    }
+    if (added) send(() -> added(provider, id));
     if (entered) sendEnter();
   }
 
@@ -138,9 +137,18 @@ public final class TileView extends ServiceView {
   @Override
   public void remove() {
     leave();
-    send(() -> provider.onTileRemoveEvent(new TileRemoveEventData(
-        EventProto.TileRemoveEvent.newBuilder().setTileId(id).build().toByteArray(), PROTOBUF)));
+    send(() -> removed(provider, id));
     close();
+  }
+
+  static void added(TileProvider provider, int id) throws RemoteException {
+    provider.onTileAddEvent(new TileAddEventData(
+        EventProto.TileAddEvent.newBuilder().setTileId(id).build().toByteArray(), PROTOBUF));
+  }
+
+  static void removed(TileProvider provider, int id) throws RemoteException {
+    provider.onTileRemoveEvent(new TileRemoveEventData(
+        EventProto.TileRemoveEvent.newBuilder().setTileId(id).build().toByteArray(), PROTOBUF));
   }
 
   @Override

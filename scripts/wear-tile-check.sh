@@ -1,6 +1,7 @@
 #!/bin/bash
 # The Wear fixture's tiles and its widget, drawn by the tile host (docs/internals/wear-tiles.md), against the local runtime or a Linux image.
 # wear-tile-check.sh APK OUTPUT [IMAGE]   Needs scripts/build-tile-host.sh first, or WEAR_TILE_HOST=FILE.
+# WEAR_TILE_RENDERER=FILE: a shorter check of the same tiles drawn by a watch's own renderer (not in CI, which has none).
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 out="$(mkdir -p "$2" && cd "$2" && pwd)"
@@ -10,6 +11,11 @@ echo "not an APK" >"$out/tile-host.apk"  # the good one comes later
 good="${WEAR_TILE_HOST:-$root/work/runtime/wear-tile-host.apk}"
 [[ -f "$good" ]] || { echo "wear-tile-check: no tile host at $good" >&2; exit 1; }
 args=(--headless --device watch --no-activity --control "$port")
+renderer="${WEAR_TILE_RENDERER:-}"
+if [[ -n "$renderer" ]]; then
+  [[ -z "${3:-}" ]] || { echo "wear-tile-check: WEAR_TILE_RENDERER is for the local runtime" >&2; exit 2; }
+  args+=(--jvm "-Dapksim.tileRenderer=$renderer")
+fi
 drive() { APKSIM_DRIVE_TRIES=900 python3 "$root/scripts/drive.py" "$port" "$@"; }
 if [[ -n "${3:-}" ]]; then
   name=apksim-wear-tile-$$
@@ -47,6 +53,73 @@ shown() {
 }
 
 rm -f "$out/control.log"
+if [[ -n "$renderer" ]]; then
+  cp "$good" "$out/tile-host.apk"
+  drew="shown by the watch's renderer renders="
+  expect 'a tile' '-> ok' 'tile show CounterTile'
+  shown 'Count 0 on round'
+  expect 'its status' "${drew}1" tile
+  expect 'the add event' 'Events a"' nodes
+  expect 'a refresh' '-> ok' 'tile refresh' 'settle 10000 300'
+  expect 'the same again' "${drew}2" tile
+  expect 'a screenshot' '-> ok' "shot $shots/tile.png"
+  expect 'Add' '-> tapped' 'tap-text Add'
+  shown 'Count 1 on round'
+  expect 'a text bound to the state' 'Live 1' nodes
+  expect 'the click' 'Click Add' nodes
+  expect 'drawn again' "${drew}3" tile
+  expect 'Open' '-> tapped' 'tap-text Open'
+  shown 'Round row 0'
+  drive back >/dev/null
+  shown Live
+  expect 'a tile too deep' '-> ok' 'tile show DeepTile'
+  shown 'Tile error: Instance failed to render and attach the tile'
+  expect 'why' 'Layout depth exceeds maximum allowed depth' tile
+  expect 'a tile after it' '-> ok' 'tile show BrokenTile'
+  shown Sooner
+  expect 'a request that fails' '-> ok' 'tile refresh'
+  shown 'Tile error: no answer to the tile request'
+  expect 'the first again' '-> ok' 'tile show CounterTile'
+  shown 'Count 0 on round'
+  expect 'taking it away' 'tile -> no tile' 'tile remove' 'wait 500' tile
+  expect 'a new one' '-> ok' 'tile show CounterTile'
+  shown 'Events ara'
+  expect 'a widget' '-> ok' 'tile show CounterWidgetService'
+  shown 'Type 1 187x112'
+  expect 'the add event' 'Widget events a"' nodes
+  expect 'a screenshot' '-> ok' "shot $shots/widget.png"
+  expect 'Tap' '-> tapped' 'tap-text Tap'
+  shown 'Taps 1'
+  expect 'Rows' '-> tapped' 'tap-text Rows'
+  shown 'Round row 0'
+  drive back >/dev/null
+  shown 'Taps 1'
+  expect 'the small container' '-> ok' 'tile show CounterWidgetService small'
+  shown 'Type 2 187x72'
+  expect 'Rows, whose number is in the other click' '-> tapped' 'tap-text Rows'
+  shown 'Round row 0'
+  drive back >/dev/null
+  shown 'Taps 1'
+  expect "a tile's place" '-> ok' 'tile show CounterWidgetService tile'
+  shown 'Type 0 165x114'
+  expect 'its label above it' 'text="Counter widget"' nodes
+  expect 'a screenshot' '-> ok' "shot $shots/widget-tile.png"
+  expect 'a widget that is late' '-> ok' 'tile show LateWidgetService small'
+  shown 'Tile error: no answer to the widget request'
+  shown Late
+  expect 'no failure any more' "$drew" tile
+  expect 'a newer document' '-> ok' 'tile show NewerWidgetService large'
+  shown 'Tile error: '
+  expect 'the first widget again' '-> ok' 'tile show CounterWidgetService'
+  shown 'Taps 1'
+  expect 'taking it away' 'tile -> no tile' 'tile remove' 'wait 500' tile
+  expect 'a new one' '-> ok' 'tile show CounterWidgetService'
+  shown 'Widget events ara'
+  drive quit >/dev/null
+  python3 "$root/scripts/wear-tile-pixels.py" "$out/tile.png" "$out/widget.png" "$out/widget-tile.png"
+  echo "The watch's renderer drew the fixture's tiles and widget; the refused ones said why"
+  exit
+fi
 expect 'the tiles in the manifest' 'dev.apksim.wearapp/.CounterTile "Counter"' 'tile list'
 expect 'before any tile' 'no tile' tile
 expect 'a tile the app lacks' 'error: no tile NoSuchTile' 'tile show NoSuchTile'

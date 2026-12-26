@@ -33,11 +33,15 @@ import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
+import java.util.zip.ZipFile;
 import org.robolectric.Shadows;
+import org.robolectric.shadows.ShadowLog;
 
 /**
  * Wear OS tiles: the `tile` control command. On a watch the system UI, another app, binds an app's {@code TileService},
@@ -63,9 +67,17 @@ final class WearTiles {
   private static final String TILE = "dev.apksim.tile", CONTAINER = "dev.apksim.container";
   /** The tile host's APK: read by DexLoading too, as one of the system's files. */
   private static final String HOST_APK = "apksim.tileHost";
+  /** The APK of a watch's own renderer, which the user brings: it draws in place of the tile host's. Unset: the host's. */
+  private static final String RENDERER_APK = "apksim.tileRenderer";
+  /** Where the watch's renderer says what went wrong with a tile. */
+  private static final List<String> RENDERER_TAGS =
+      List.of("ProtoTilesTileRendererImpl", "ProtoTilesPlTileViewInstance", "ProtoTilesPlConnection");
 
   private static ClassLoader hostLoader;
   private static AssetManager hostAssets;
+  private static AssetManager rendererAssets;
+  /** Kept after a failure: its native library can be loaded once in a process. */
+  private static ClassLoader rendererLoader;
   /** The ids of the tiles the user "has": the first `tile show` of one adds it, `tile remove` takes it away. */
   private static final Map<ComponentName, Integer> ADDED = new ConcurrentHashMap<>();
   /** The container each widget was last shown in. */
@@ -105,6 +117,10 @@ final class WearTiles {
         Path host = hostApk();
         if (!Files.isRegularFile(host)) {
           return Answers.failed("error: no tile host at " + host + ": tiles need a source checkout of apksim, where scripts/build-tile-host.sh builds it");
+        }
+        Path renderer = rendererApk();
+        if (renderer != null && !Files.isRegularFile(renderer)) {
+          return Answers.failed("error: no tile renderer at " + renderer + ", or it may not be read there (" + RENDERER_APK + ")");
         }
         if (container >= 0 && !isWidget(app, tile)) return Answers.failed("error: " + a[2] + " is a tile, which has no container");
         answerUpdateRequests();
@@ -198,7 +214,7 @@ final class WearTiles {
     ComponentName service = new ComponentName("com.google.android.wearable.app", "dev.apksim.TileUpdates");
     ExternalBinders.register(service,
         i -> UPDATE_ACTION.equals(i.getAction()) || WIDGET_UPDATE_ACTION.equals(i.getAction()) || service.equals(i.getComponent()),
-        i -> WIDGET_UPDATE_ACTION.equals(i.getAction()) ? widgetUpdates() : updates);
+        i -> WIDGET_UPDATE_ACTION.equals(i.getAction()) ? widgetUpdates(i) : updates);
     TilesManager.added(() -> {
       List<TileInstance> out = new ArrayList<>();
       ADDED.forEach((tile, id) -> out.add(new TileInstance(id, new TileProvider(tile, CONTAINERS.getOrDefault(tile, 0)))));
@@ -207,8 +223,11 @@ final class WearTiles {
   }
 
   /** The tile host's own: what is sent holds the widget's document. Null, as nobody answers, before the host is loaded. */
-  private static IBinder widgetUpdates() {
+  private static IBinder widgetUpdates(Intent intent) {
     try {
+      if (hostLoader != null && rendererApk() != null) {
+        return (IBinder) hostLoader.loadClass("dev.apksim.tilehost.WatchView").getMethod("updates", Intent.class).invoke(null, intent);
+      }
       return hostLoader == null ? null
           : (IBinder) hostLoader.loadClass("dev.apksim.tilehost.WidgetView").getMethod("updates").invoke(null);
     } catch (ReflectiveOperationException | LinkageError e) {
@@ -247,6 +266,40 @@ final class WearTiles {
     return apk;
   }
 
+  private static Path rendererApk() {
+    String set = System.getProperty(RENDERER_APK);
+    if (set == null || set.isEmpty()) return null;
+    Path apk = Storage.absolute(set);
+    System.setProperty(RENDERER_APK, apk.toString());
+    return apk;
+  }
+
+  /**
+   * What the watch's renderer has logged about TILE since the last call, or null. The log is the only place it says so; a
+   * line without an exception is no failure.
+   */
+  private static Supplier<String> problems(ComponentName tile) {
+    Map<String, ShadowLog.LogItem> seen = new HashMap<>();
+    Supplier<String> problems = () -> {
+      String problem = null;
+      for (String tag : RENDERER_TAGS) {
+        List<ShadowLog.LogItem> items = ShadowLog.getLogsForTag(tag);
+        ShadowLog.LogItem last = seen.get(tag);
+        for (int i = items.size() - 1; i >= 0 && items.get(i) != last; i--) {
+          ShadowLog.LogItem item = items.get(i);
+          if (problem != null || item.throwable == null || !item.msg.contains(tile.flattenToShortString())) continue;
+          Throwable why = item.throwable;
+          while (why.getCause() != null) why = why.getCause();
+          problem = item.msg.replace(tile.flattenToShortString(), "").strip() + ": " + why;
+        }
+        if (!items.isEmpty()) seen.put(tag, items.get(items.size() - 1));
+      }
+      return problem;
+    };
+    problems.get();  // what is there already is about a time before
+    return problems;
+  }
+
   private static View makeTile(Activity activity, ComponentName tile, int id, int container) throws ReflectiveOperationException, IOException {
     String apk = hostApk().toString();
     if (hostLoader == null) {
@@ -256,6 +309,30 @@ final class WearTiles {
     Resources app = activity.getResources();
     Context renderer = new HostContext(activity, new Resources(hostAssets, app.getDisplayMetrics(), app.getConfiguration()));
     Consumer<String> failed = why -> System.err.println("[apksim] tile " + tile.flattenToShortString() + ": " + why);
+    Path watch = rendererApk();
+    if (watch != null) {
+      String libraries = "lib/" + HostOs.apkAbi();
+      try (ZipFile zip = new ZipFile(watch.toFile())) {
+        if (zip.stream().noneMatch(e -> e.getName().startsWith(libraries + "/"))) {
+          throw new IOException("the renderer has no " + libraries + ": take the one of an emulator image for this computer's CPU");
+        }
+      }
+      if (rendererAssets == null) {
+        rendererAssets = new AssetManager.Builder().addApkAssets(ApkAssets.loadFromPath(watch.toString())).build();
+      }
+      // As the system UI loads it: seeing nothing of the app, nor of the tile host.
+      if (rendererLoader == null) {
+        rendererLoader = new dalvik.system.PathClassLoader(watch.toString(), watch + "!/" + libraries, SystemLoader.get());
+      }
+      Class<?> type = hostLoader.loadClass("dev.apksim.tilehost.WatchView");
+      boolean widget = isWidget(activity, tile);
+      Object view = type.getConstructor(Context.class, Resources.class, ComponentName.class, int.class, Consumer.class,
+              boolean.class, int.class, ClassLoader.class, Supplier.class)
+          .newInstance(activity, new Resources(rendererAssets, app.getDisplayMetrics(), app.getConfiguration()), tile, id, failed,
+              widget, container, rendererLoader, problems(tile));
+      if (widget) CONTAINERS.put(tile, (Integer) type.getMethod("container").invoke(view));
+      return (View) view;
+    }
     if (isWidget(activity, tile)) {
       Class<?> type = hostLoader.loadClass("dev.apksim.tilehost.WidgetView");
       Object widget = type.getConstructor(Context.class, Context.class, ComponentName.class, int.class, Consumer.class, int.class)
@@ -367,13 +444,16 @@ final class WearTiles {
      * so its run goes on and the reason is on the screen. The next `tile show` loads the file again.
      */
     private void broken(Throwable why) {
-      error = ("the tile host does not work, build it again with scripts/build-tile-host.sh: " + why).replaceAll("\\R", " ");
+      Path renderer = rendererApk();
+      error = ("the tile host does not work" + (renderer == null ? "" : " with the renderer " + renderer)
+          + ", build it again with scripts/build-tile-host.sh: " + why).replaceAll("\\R", " ");
       System.err.println("[apksim] tile " + tile.flattenToShortString() + ": " + error);
       why.printStackTrace();
       View old = view;
       view = null;
       hostLoader = null;
       hostAssets = null;
+      rendererAssets = null;
       TextView message = new TextView(this);
       message.setText("Tile error: " + error);
       message.setTextColor(Color.WHITE);

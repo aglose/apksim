@@ -91,14 +91,22 @@ public final class WidgetView extends ServiceView {
     int preferred = container;
     String wrong = null;
     try {
-      if (container < 0) preferred = WearWidgetProviderInfo.parseFromService(activity, widget).getPreferredContainerType();
+      if (container < 0) preferred = preferred(activity, widget);
     } catch (Exception e) {
       preferred = ContainerInfo.CONTAINER_TYPE_LARGE;
-      wrong = "its metadata names no container (one can be given: large, small or tile): " + e;
+      wrong = noContainer(e);
     }
     this.container = preferred;
     fault = wrong;
     shown = this;
+  }
+
+  static int preferred(Context activity, ComponentName widget) throws Exception {
+    return WearWidgetProviderInfo.parseFromService(activity, widget).getPreferredContainerType();
+  }
+
+  static String noContainer(Exception why) {
+    return "its metadata names no container (one can be given: large, small or tile): " + why;
   }
 
   public int container() {
@@ -114,7 +122,7 @@ public final class WidgetView extends ServiceView {
   @Override
   void connected(IBinder binder, boolean added) {
     provider = IWearWidgetProvider.Stub.asInterface(binder);
-    if (added) event(true, () -> provider.onAdded(handle(), new Heard(() -> {})));
+    if (added) event(true, () -> added(provider, handle(service, id, container)));
   }
 
   @Override
@@ -142,7 +150,7 @@ public final class WidgetView extends ServiceView {
       return;
     }
     main.postDelayed(this::close, ANSWER_MS);
-    event(true, () -> provider.onRemoved(handle(), new Heard(() -> main.post(this::close))));
+    event(true, () -> removed(provider, handle(service, id, container), () -> main.post(this::close)));
   }
 
   @Override
@@ -321,11 +329,24 @@ public final class WidgetView extends ServiceView {
   }
 
   private WidgetInstanceId instance() {
+    return instance(id);
+  }
+
+  private static WidgetInstanceId instance(int id) {
     return new WidgetInstanceId(WidgetInstanceId.WIDGET_CAROUSEL_NAMESPACE, id);
   }
 
-  private ActiveWearWidgetHandleParcel handle() {
-    return new ActiveWearWidgetHandle(service, instance(), container).toParcel();
+  static ActiveWearWidgetHandleParcel handle(ComponentName widget, int id, int container) {
+    return new ActiveWearWidgetHandle(widget, instance(id), container).toParcel();
+  }
+
+  static void added(IWearWidgetProvider provider, ActiveWearWidgetHandleParcel widget) throws RemoteException {
+    provider.onAdded(widget, new Heard(() -> {}));
+  }
+
+  /** THEN runs once the app is done with it, from a thread of its own. */
+  static void removed(IWearWidgetProvider provider, ActiveWearWidgetHandleParcel widget, Runnable then) throws RemoteException {
+    provider.onRemoved(widget, new Heard(then));
   }
 
   private static final class Heard extends IExecutionCallback.Stub {
