@@ -44,7 +44,7 @@ tests ran before it; with workers that order is not the same from run to run (se
   sizes can share a suite; each then cuts its own share again for its workers. Remembered times are not used here. Give every machine the same `--timings` file,
   filters, `--group-size`, `--group-seconds` and `--isolate-classes`: with different ones tests can be in two shares or in none.
 - `--affected-by`, `--test-timeout`, `--bundles`, `--record`, `--record-deps`, `--coverage`, `-e class|notClass|package|
-  notPackage`, `--grant-permissions` and the options after `--` work as without workers.
+  notPackage|annotation|notAnnotation`, `--grant-permissions` and the options after `--` work as without workers.
 - Refused, with the reason: `--isolate`, `-j`, `--reap-early`, `--exit-marks`, `--run-ignored`, `--order`, `--shards`
   without `--shard`, `-e log`, `-e apksimOrder`.
 

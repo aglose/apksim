@@ -5,6 +5,7 @@ import java.io.InputStream;
 import java.io.PrintStream;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -35,9 +36,10 @@ import org.w3c.dom.NodeList;
  * and ActivityScenario served by Robolectric's in-process implementations, and a simulated clock that jumps ahead
  * whenever the main thread is idle. So nothing is drawn in a window and no test waits for real time. The test APK's
  * instrumentation class (AndroidJUnitRunner or a subclass) is read from its manifest but not run; each test class
- * runs under {@link SimRunner}. Arguments are am instrument's {@code -e} ones: class, notClass, package, notPackage
- * and log (list the tests without running them), and numShards/shardIndex (AndroidJUnitRunner's sharding: a test runs in
- * shard {@code abs(description.hashCode() % numShards)}, so N processes given 0..N-1 run every test exactly once).
+ * runs under {@link SimRunner}. Arguments are am instrument's {@code -e} ones: class, notClass, package, notPackage,
+ * annotation, notAnnotation and log (list the tests without running them), and numShards/shardIndex
+ * (AndroidJUnitRunner's sharding: a test runs in shard {@code abs(description.hashCode() % numShards)}, so N processes
+ * given 0..N-1 run every test exactly once).
  */
 final class Instrument {
   /** Library code a test APK carries, never searched for tests (AndroidJUnitRunner skips most of these too). */
@@ -45,6 +47,11 @@ final class Instrument {
     "android.", "androidx.", "kotlin.", "kotlinx.", "junit.", "org.junit.", "org.hamcrest.", "com.google.", "org.jetbrains.",
     "org.intellij.", "javax.", "dagger.", "hilt_aggregated_deps.", "org.mockito.", "io.mockk.", "net.bytebuddy.", "org.objenesis.",
     "okhttp3.", "okio.", "com.squareup.", "org.jacoco.", "org.checkerframework.", "_COROUTINE.",
+  };
+
+  /** AndroidJUnitRunner's other arguments that select tests, none of which apksim reads. */
+  private static final String[] UNSUPPORTED_SELECTORS = {
+    "size", "filter", "tests_regex", "testFile", "notTestFile", "runnerBuilder",
   };
 
   private Instrument() {}
@@ -90,24 +97,17 @@ final class Instrument {
     // The Application the instrumentation's newApplication asks for, which every test then gets. Not when only listing
     // the tests (-e log true, as instrument.py --isolate does to find them): nothing runs, so it would be wasted.
     if (!Boolean.parseBoolean(args.get("log"))) RunnerApplication.probe(instr[0]);
-    Request request = Request.runner(new org.junit.runners.Suite((Class<?>) null, runners(classes)) {});
-    Filter filter = methodFilter(args.get("class"), args.get("notClass"));
-    if (filter != null) request = request.filterWith(filter);
+    Request request = select(runners(classes), args);
+    boolean none = request == null;
     // -e apksimOrder A#m,B#n,... (scripts/flake-hunt.py): the tests in that order, as far as JUnit runs them (a class's
     // tests together, classes in the order of their first listed test). Tests it does not name go last, as before.
     java.util.Comparator<Description> order = orderComparator(args.get("apksimOrder"));
-    if (order != null) request = request.sortWith(order);
-    Filter shard = shardFilter(args.get("numShards"), args.get("shardIndex"));
-    boolean emptyShard = false;
-    if (shard != null) {
-      emptyShard = leaves(request.getRunner().getDescription(), new ArrayList<>()).stream().noneMatch(shard::shouldRun);
-      if (!emptyShard) request = request.filterWith(shard);
-    }
+    if (order != null && !none) request = request.sortWith(order);
 
     PrintStream out = new PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), true, StandardCharsets.UTF_8);
     RawListener raw = new RawListener(out, instr[0]);
-    if (emptyShard) {
-      // A shard can be empty (more shards than tests): a run, or a listing, of no tests, not JUnit's "No tests found"
+    if (none) {
+      // A run, or a listing, of no tests (a shard can be empty: more shards than tests), not JUnit's "No tests found"
       // (and not an empty suite either, whose childless description JUnit counts as one test).
       Prepare.await();
       raw.finish(new Result(), 0);
@@ -124,6 +124,29 @@ final class Instrument {
       return 0;
     }
     return run(request.getRunner(), raw, out, instr[0], app, tests);
+  }
+
+  /**
+   * The run of [runners] narrowed by the {@code -e} arguments, or null where annotation, notAnnotation or the shard leave
+   * no test (a device reports "OK (0 tests)" for both). A class or notClass that leaves none fails, as JUnit does.
+   */
+  static Request select(List<Runner> runners, Map<String, String> args) throws Exception {
+    Filter filter = methodFilter(args.get("class"), args.get("notClass"));
+    // No class at all (-e package no.such) is no test, whatever else is asked: an empty Suite counts as one.
+    if (runners.isEmpty() && filter == null) return null;
+    Request request = Request.runner(new org.junit.runners.Suite((Class<?>) null, runners) {});
+    // Nothing matched: what is left is JUnit's "No tests found" error, which no annotation filter may take out.
+    boolean unmatched = filter != null
+        && leaves(request.getRunner().getDescription(), new ArrayList<>()).stream().noneMatch(filter::shouldRun);
+    if (filter != null) request = request.filterWith(filter);
+    Filter annotations = selectionFilter(args);
+    for (Filter f : new Filter[] {unmatched ? null : annotations,
+        shardFilter(args.get("numShards"), args.get("shardIndex"))}) {
+      if (f == null) continue;
+      if (leaves(request.getRunner().getDescription(), new ArrayList<>()).stream().noneMatch(f::shouldRun)) return null;
+      request = request.filterWith(f);
+    }
+    return request;
   }
 
   /** Reports every test of [all] as passed, or [ignored] as asked and @Ignore'd, without running it. */
@@ -388,12 +411,14 @@ final class Instrument {
     return new Filter() {
       @Override
       public boolean shouldRun(Description d) {
-        if (!d.isTest()) return true;  // a suite: run it if any of its tests run
+        if (!d.isTest()) return d.getChildren().stream().anyMatch(this::shouldRun);  // a suite (or an error runner)
         String c = d.getClassName();
         String full = c + "#" + d.getMethodName();
         String bare = c + "#" + stripParameter(d.getMethodName());
         if (drop.contains(c) || drop.contains(full) || drop.contains(bare)) return false;
-        return keep.isEmpty() || keep.contains(c) || keep.contains(full) || keep.contains(bare);
+        return keep.isEmpty() || keep.contains(c) || keep.contains(full) || keep.contains(bare)
+            // As AndroidX's method filter: a class that cannot be built still fails when one of its methods is asked for.
+            || "initializationError".equals(d.getMethodName()) && keep.stream().anyMatch(k -> k.startsWith(c + "#"));
       }
 
       @Override
@@ -401,6 +426,60 @@ final class Instrument {
         return "class " + keep + " notClass " + drop;
       }
     };
+  }
+
+  /**
+   * The filter of -e annotation and notAnnotation, or null. Each other selection argument given is named on stderr: it
+   * filters nothing, and a run of the whole suite would otherwise look like the selection passing.
+   */
+  static Filter selectionFilter(Map<String, String> args) {
+    for (String key : UNSUPPORTED_SELECTORS) {
+      if (args.containsKey(key)) System.err.println("[apksim] -e " + key + " is not supported and filters nothing");
+    }
+    return annotationFilter(args.get("annotation"), args.get("notAnnotation"));
+  }
+
+  /**
+   * -e annotation and -e notAnnotation, as androidx.test's {@code TestRequestBuilder} filters: comma lists of
+   * annotation class names, each on the test's method or its class (an {@code @Inherited} one on a superclass counts).
+   * A test must carry every {@code annotation} and no {@code notAnnotation}. A name that is no loadable class is logged
+   * and ignored, as there, so {@code -e annotation} with only such names runs everything.
+   */
+  static Filter annotationFilter(String annotation, String notAnnotation) {
+    List<Class<? extends Annotation>> keep = annotationClasses("annotation", annotation);
+    List<Class<? extends Annotation>> drop = annotationClasses("notAnnotation", notAnnotation);
+    if (keep.isEmpty() && drop.isEmpty()) return null;
+    return new Filter() {
+      @Override
+      public boolean shouldRun(Description d) {
+        if (!d.isTest()) return d.getChildren().stream().anyMatch(this::shouldRun);  // a suite (or an error runner)
+        return keep.stream().allMatch(a -> carries(d, a)) && drop.stream().noneMatch(a -> carries(d, a));
+      }
+
+      @Override
+      public String describe() {
+        return "annotation " + keep + " notAnnotation " + drop;
+      }
+    };
+  }
+
+  private static boolean carries(Description d, Class<? extends Annotation> annotation) {
+    Class<?> c = d.getTestClass();
+    return d.getAnnotation(annotation) != null || (c != null && c.isAnnotationPresent(annotation));
+  }
+
+  @SuppressWarnings("unchecked")  // (a class that is no annotation matches no test, as on a device)
+  private static List<Class<? extends Annotation>> annotationClasses(String key, String names) {
+    List<Class<? extends Annotation>> out = new ArrayList<>();
+    for (String name : split(names)) {
+      try {
+        out.add((Class<? extends Annotation>) Class.forName(name, false, ClassLoader.getSystemClassLoader()));
+      } catch (ClassNotFoundException | LinkageError e) {
+        System.err.println("[apksim] -e " + key + ": could not find annotation class " + name
+            + "; ignored, as AndroidJUnitRunner does");
+      }
+    }
+    return out;
   }
 
   /**

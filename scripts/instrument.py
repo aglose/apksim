@@ -102,7 +102,8 @@ last container to end is written there.
 At its end every run prints what bounded it on stderr, with the same figures on the XML's testsuite as `apksim.run.*`
 properties: slots busy and idle, cores busy, memory, the time before the first test and after the slots ran out of work, the
 longest test, and, when the figures are clear, the limit in one line (accounting.py; docs/parallel.md "What bounded a run").
--e passes am instrument arguments (class, notClass, package, notPackage, and any others the tests read).
+-e passes am instrument arguments (class, notClass, package, notPackage, annotation, notAnnotation, and any others the
+tests read).
 Options after -- go to apksim, e.g. `-- --device tablet`. Exits 1 if any test failed, or if a process did not account
 for its tests (no INSTRUMENTATION_CODE, fewer results than numtests, or a failing exit with no failed test) and no
 test was running to put that on (it died between tests, at startup or at exit): the report then lists a failed
@@ -1330,14 +1331,37 @@ def note_ignored(a, listed):
         IGNORED.update((c, m) for c, m, s, _ in listed if s == "ignored")
 
 
+NO_MATCH = "org.junit.runner.manipulation.Filter"  # the class of JUnit's "No tests found matching" error
+
+
+SAID_NO_MATCH = set()  # selections already reported as matching no test
+
+
+def selection(a):
+    """The -e arguments that select tests, as they were given."""
+    keys = ("class", "notClass", "package", "notPackage", "annotation", "notAnnotation")
+    return " ".join(f"-e {k} {v}" for k, v in a.e if k in keys)
+
+
+def say_no_match(a):
+    what = selection(a)
+    if what and what not in SAID_NO_MATCH:
+        SAID_NO_MATCH.add(what)
+        print(f"no test matches {what}", file=sys.stderr)
+
+
 def drop_class_errors(a, tests):
     """As AndroidTestOrchestrator: its runner side drops a listed `initializationError` (JUnitValidator), so such a class
     (a Parameterized one with no parameters) is never run or reported. --keep-class-errors keeps them."""
     if a.keep_class_errors:
         return tests
     dropped = sorted({c for c, m in tests if m == "initializationError"})
-    DROPPED_CLASS_ERRORS.update(dropped)
+    # (apksim's "No tests found" for a -e class that matched nothing is no class's error: a run of it alone still fails)
+    DROPPED_CLASS_ERRORS.update(c for c in dropped if c != NO_MATCH)
     for c in dropped:
+        if c == NO_MATCH:
+            say_no_match(a)
+            continue
         print(f"leaving out {c}#initializationError, as the orchestrator does (--keep-class-errors keeps it)", file=sys.stderr)
     return [t for t in tests if t[1] != "initializationError"]
 
@@ -2257,6 +2281,8 @@ def main():
     if not results and DROPPED_CLASS_ERRORS:
         print("no tests left to run after leaving out initializationError entries", file=sys.stderr)
         sys.exit(0)
+    if not results and a.shards == 1 and (a.isolate or a.workers):  # (not every empty listing has JUnit's error)
+        say_no_match(a)
     sys.exit(1 if failed or (not results and a.shards == 1) else 0)
 
 
