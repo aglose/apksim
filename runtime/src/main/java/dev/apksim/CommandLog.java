@@ -32,6 +32,10 @@ final class CommandLog {
       case "autofill" -> {
         return a.length > 2 && a[1].equals("fill") ? "autofill fill (" + a[2].length() + " characters)" : all;
       }
+      case "notifications" -> {
+        if (a.length < 4 || !a[1].equals("reply")) return all;
+        return "notifications reply " + a[2] + " (" + String.join(" ", Arrays.copyOfRange(a, 3, a.length)).length() + " characters)";
+      }
       case "devpush" -> {
         return a.length > 1 ? "devpush " + a[1] + " (" + (a.length > 2 ? a[2].length() : 0) + " characters)" : all;
       }

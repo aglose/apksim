@@ -508,6 +508,30 @@ final class FlightRecorder {
       "pick", "clipboard", "paste", "bars", "thermal", "restart", "network", "ambient", "camera", "mic", "sensor", "health", "screenreader",
       "tile", "whs", "launcher", "watch");
 
+  /** Where a command has a text that a recording keeps as its length: the clipboard's, or a reply to a notification. 0: none. */
+  private static int textAt(String[] a) {
+    if (a.length < 2) return 0;
+    return a[0].equals("clipboard") && a[1].equals("set") ? 2 : a[0].equals("notifications") && a[1].equals("reply") ? 3 : 0;
+  }
+
+  /** A command as a recording keeps it when it has such a text, which stays here; else null. */
+  static List<String> withoutText(String[] a) {
+    int text = textAt(a);
+    if (text == 0 || a.length <= text) return null;
+    List<String> args = new ArrayList<>(List.of(a).subList(0, text));
+    args.add("<" + String.join(" ", List.of(a).subList(text, a.length)).length() + " characters>");
+    return args;
+  }
+
+  /** A recorded command as a replay runs it: with as many x's as its text had characters. Itself when no text was left out. */
+  static String[] withPlaceholder(String[] a) {
+    int text = textAt(a);
+    if (text == 0 || a.length != text + 1 || !a[text].matches("<\\d+ characters>")) return a;
+    String[] b = a.clone();
+    b[text] = "x".repeat(Integer.parseInt(a[text].replaceAll("\\D", "")));
+    return b;
+  }
+
   /** A control command (or menu item) about to run (main thread): kept if a replay must repeat it. */
   static void commandRan(String[] a) {
     if (!input || a.length == 0 || !COMMANDS.contains(a[0])) return;
@@ -519,8 +543,8 @@ final class FlightRecorder {
     if ((a[0].equals("ambient") || a[0].equals("whs")) && a.length == 1) return;  // the status query
     if (a[0].equals("watch") && (a.length == 1 || a.length == 2 && a[1].equals("weather"))) return;  // the status query
     if ((a[0].equals("jobs") || a[0].equals("notifications")) && a.length == 1) return;  // listings
-    // The system shell's: hearing of changes and reading them change nothing the app sees.
-    if (a[0].equals("notifications") && (a[1].equals("watch") || a[1].equals("shell"))) return;
+    // Hearing of changes and reading them (the system shell, `actions`) change nothing the app sees.
+    if (a[0].equals("notifications") && (a[1].equals("watch") || a[1].equals("shell") || a[1].equals("actions"))) return;
     if (a[0].equals("skin") && a.length == 1) return;  // the status query
     if (a[0].equals("screenreader") && (a.length == 1 || a[1].equals("status") || a[1].equals("focus")
         || a[1].equals("traversal") || a[1].equals("log") || a[1].equals("outline"))) return;  // read-only / visual queries
@@ -532,11 +556,9 @@ final class FlightRecorder {
       Map<String, Object> shape = Skinning.shapeOf(a[1]);
       if (shape != null) args.addAll(List.of("--shape", Skinning.encodeShape(shape)));
     }
-    if (a[0].equals("clipboard") && a.length > 2 && a[1].equals("set")) {
-      // The text stays here: a replay sets a placeholder of the same length.
-      int n = String.join(" ", List.of(a).subList(2, a.length)).length();
-      args = new ArrayList<>(List.of("clipboard", "set"));
-      args.add("<" + n + " characters>");
+    List<String> without = withoutText(a);
+    if (without != null) {
+      args = without;
       redacted++;
     }
     long wall = System.currentTimeMillis();
@@ -1626,7 +1648,7 @@ final class FlightRecorder {
     List<String> notes = new ArrayList<>();
     if (cp == null) notes.add("no checkpoint: this recording cannot be replayed, only read");
     else if (cp.wallMs > from) notes.add("the oldest checkpoint is after the window's start: a replay starts " + (cp.wallMs - from) / 1000 + " s in");
-    if (redacted > 0) notes.add(redacted + " typed, pasted or clipboard input" + (redacted == 1 ? " was" : "s were") + " left out (password fields, pasted and clipboard text)");
+    if (redacted > 0) notes.add(redacted + " typed, pasted, clipboard or reply input" + (redacted == 1 ? " was" : "s were") + " left out (password fields, pasted and clipboard text, replies to notifications)");
     if (INPUT.dropped() > 0) notes.add(INPUT.dropped() + " input events dropped for the memory budget");
     if (SCREEN.dropped() > 0) notes.add(SCREEN.dropped() + " screen frames dropped for the memory budget");
     if (Rec.DB.dropped() > 0) notes.add(Rec.DB.dropped() + " db calls dropped for the memory budget");
