@@ -221,6 +221,21 @@ starts one. The command returns once that process has loaded the app, and the re
 
 ## Code notes
 - `AdbServer`, `AdbShell`, `AdbLog`, `UiDump`: the adb device (`--adb PORT`, see "adb device").
+- Raw `screencap` used to write a temporary PNG, read it with ImageIO and copy every pixel back to RGBA.
+  `RawScreencap` is a `shot --display` queued by the shell with space for a reply in memory. Headless,
+  `Host.copyDisplay` flushes deferred drawing and copies the latest opaque frame under the renderer's lock.
+  It takes the whole rectangle even on a watch, checks the channel order with `NativeBitmaps.bgra()` and keeps
+  no buffer between commands. A window (drawn system UI), a frame with alpha (Skia's rounding when undoing
+  premultiplication), no frame yet or a call already on the main thread still goes through the display PNG.
+  `-p` and names ending in `.png` keep the PNG itself. `ControlCheck` checks both channel orders and the alpha
+  fallback. `scripts/client-check.sh` compares the header and all the pixels with the PNG after a resize, the
+  files with stdout and the error on a read-only path. It checks the direct copy's verbose log line too,
+  since a fallback on every frame would give the same pixels.
+  On a Mac, 12 interleaved pairs against the headless test app's Home screen measured from opening the adb
+  `exec:` stream to reading its whole reply on loopback. Median raw capture time went from 109 to 13 ms at
+  822×1782 and 293 to 38 ms at 2560×1600. PNG took 35 and 34 ms on the phone and 90 ms on both builds on
+  the tablet. Both formats matched byte for byte at those sizes, at 1080×2400 and on a 454×454 watch with lazy
+  raster. No window measured.
 
 `--adb emulator` (issue 879; `EmulatorConsole`): adb's client sends `adb emu CMD` to an emulator's console, not to the
 device: `adb_send_emulator_command` takes the console port from an `emulator-N` serial (N; any other serial fails

@@ -313,10 +313,39 @@ public class ClientCheck {
     check("a stream asked for after the end says the same", after.startsWith("the app has ended (exit 0"), after);
   }
 
+  /** Use a display small enough that shell() delivers the whole frame, including its last pixel. */
+  private static void screencap(ApksimInstance app) throws Exception {
+    app.run("device 181x223@1");
+    app.run("settle");
+    ApksimShellResult png = app.shell("screencap", "-p");
+    var image = ImageIO.read(new ByteArrayInputStream(png.output()));
+    int w = image.getWidth(), h = image.getHeight();
+    var expected = java.nio.ByteBuffer.allocate(16 + w * h * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+    expected.putInt(w).putInt(h).putInt(1).putInt(0);
+    for (int y = 0; y < h; y++) {
+      for (int x = 0; x < w; x++) {
+        int c = image.getRGB(x, y);
+        expected.put((byte) (c >> 16)).put((byte) (c >> 8)).put((byte) c).put((byte) (c >>> 24));
+      }
+    }
+    ApksimShellResult raw = app.shell("screencap", "-d", "0");
+    check("raw screencap matches the display PNG after resize", raw.equals(new ApksimShellResult(0, expected.array(), false)), raw.output().length);
+    String path = "/data/local/tmp/client-check";
+    for (String file : List.of(path, path + ".png")) {
+      ApksimShellResult saved = app.shell("screencap", file);
+      check("screencap to " + file, saved.status() == 0 && saved.output().length == 0
+          && app.shell("cat", file).equals(file.endsWith(".png") ? png : raw), saved);
+    }
+    ApksimShellResult denied = app.shell("screencap", "/system/refused");
+    check("screencap refuses a read-only destination", denied.status() == 1
+        && denied.text().equals("Error opening file: /system/refused (Read-only file system)\n"), denied.status());
+  }
+
   private static void launches(Path launcher, Path apk) throws Exception {
     List<String> output = new CopyOnWriteArrayList<>();
     List<ApksimLaunch.Command> commands = new CopyOnWriteArrayList<>();
-    ApksimInstance app = ApksimLaunch.of(launcher, apk).options("--headless", "--device", "tablet").output(output::add)
+    ApksimInstance app = ApksimLaunch.of(launcher, apk).options("--headless", "--device", "tablet",
+        "--jvm", "-Dapksim.verbose=true").output(output::add)
         .processBuilder(command -> {
           commands.add(command);
           return new ProcessBuilder(command.arguments());
@@ -370,6 +399,7 @@ public class ClientCheck {
       ApksimShellResult png = app.shell("screencap", "-p"), whole = app.shell("screencap");
       check("bytes that are no text arrive as they are", png.status() == 0 && !png.truncated() && ImageIO.read(new ByteArrayInputStream(png.output())) != null, png);
       check("a long output says that it was cut", whole.status() == 0 && whole.truncated() && whole.output().length == 256 * 1024, whole);
+      screencap(app);
       token = Files.readString(commands.get(0).folder().resolve("token"));
       check("keeps the token out of the arguments and the output",
           !commands.get(0).arguments().toString().contains(token) && !output.toString().contains(token), commands);
@@ -385,6 +415,8 @@ public class ClientCheck {
     check("close ends it with quit", exit.status() == 0 && exit.reason().contains("quit"), exit);
     check("no process is left", ProcessHandle.of(pid).map(p -> !p.isAlive()).orElse(true), pid);
     check("the app's output was passed on", output.stream().anyMatch(l -> l.startsWith("[apksim] ")), output.size());
+    // Wait for exit above so the output reader has drained. The PNG fallback would pass the pixel check too.
+    check("the resized opaque display skips PNG", output.contains("[apksim] screencap: direct RGBA 181x223"), "no direct copy");
     String after = failure(() -> app.command("ping"));
     check("a command after the end says how it ended", after.contains("exit 0"), after);
     app.close(); // twice is once
