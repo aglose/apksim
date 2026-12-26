@@ -178,6 +178,9 @@ the process is the JVM itself (the launcher execs it), never a standby's client.
 the process, one ignores interrupts past its timeout, and the tests after each still pass; with `-e hangOnPurpose
 true` one more hangs with nothing to end it but `--test-timeout`. `instrument-check.py` covers both against a stand-in
 (hangs one process, sharded, isolated, through a stand-in docker, and Ctrl-C, also while a process starts).
+In `interrupt-pool` both slots stay occupied so one cannot use up the pool while the other hangs. The check sends
+one SIGINT once it sees both tests, the hung test's child, both replacements registered and a spare holding a
+shared lock while it reads stdin. It requires exit 130, no XML and every recorded process gone.
 **What bounded a run** (`scripts/accounting.py`, docs/parallel.md "What bounded a run"): `instrument.py` tells its
 `ACCOUNT` about each process started (`spawn`), each turn in a slot (`apksim()`, or `Worker.leave` in workers.py, with the tests' start and end marks it
 already had) and each reap (`wait_cpu`, the one place that waits for a process, the pool's leftovers and
