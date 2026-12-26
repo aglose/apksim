@@ -942,6 +942,20 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   then trained) measure the test app's suite. The table is each job's summary, the JSON, logs and JUnit XML its artifact.
   Not run yet: GitHub starts a dispatched workflow only once the file is on `main` (checked with actionlint).
 
+## Main failure triage
+
+`main-triage.yml` listens to failed main pushes, checks out only main's `scripts/main-triage.py` and has read access.
+The optional webhook is the `MAIN_TRIAGE_URL` secret in an environment named `main-triage`, restricted to the main
+branch. It receives only the workflow name and run id. The receiver must independently check the current failures
+before doing anything. A run that went green, an old attempt, a PR and a cancellation replaced by the next push
+need no repair. The same failed job and step on consecutive runs sends one alert. Run the script without arguments
+with authenticated gh for a periodic second look, including repeated failures and scheduled checks.
+
+The script distinguishes an unavailable hosted runner by its annotation, leaves retries to retry-hosted-runner.yml
+and reports a real failure alongside a cancellation. It leaves out aggregate gates when their dependencies failed.
+A category directs investigation, never a reason to change code or retry by itself. No model reads the logs for
+routing. `scripts/main-triage-check.py` checks the selection and payload with fake Actions responses.
+
 ## Linux PR pilot
 
 `scripts/ci-pr.py plan` in the build selects a subset of the nine Linux legs for narrow changes, taking the union
