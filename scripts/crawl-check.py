@@ -108,32 +108,120 @@ def defer_stop():
         sys.exit(128 + pending[0])
 
 
-@contextmanager
-def keep_child(cmd, env, stdout):
-    """Check 12 only. Give the launch and the walk separate groups so a stop also reaches the walk's workers."""
-    proc = None
-    try:
-        with defer_stop():
-            proc = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=stdout, stderr=subprocess.STDOUT,
-                                    text=True, start_new_session=True)
-        yield proc
-    finally:
-        with defer_stop():
-            if proc is not None and proc.poll() is None:
-                for sig in (signal.SIGTERM, signal.SIGKILL):
-                    try:
-                        os.killpg(proc.pid, sig)
-                    except ProcessLookupError:
-                        pass
-                    try:
-                        proc.wait(timeout=5)
-                        break
-                    except subprocess.TimeoutExpired:
-                        if sig == signal.SIGKILL:
-                            raise
+def child_exited(proc):
+    """Observe exit without reaping. Keep the session leader's PID reserved until the last group signal."""
+    if proc.returncode is not None:
+        raise CrawlFailure("lost the child before shutdown")
+    flags = os.WEXITED | os.WNOHANG | os.WNOWAIT
+    if hasattr(os, "waitid"):
+        return os.waitid(os.P_PID, proc.pid, flags) is not None
+    # Python before 3.13 on macOS, as in accounting.py. Darwin siginfo_t has si_pid in its fourth int.
+    import ctypes
+    info = (ctypes.c_int * 64)()
+    if ctypes.CDLL(None, use_errno=True).waitid(os.P_PID, proc.pid, info, flags) < 0:
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err))
+    return info[3] == proc.pid
 
 
-def crawl(apk, out, *extra, expect=(0, 1), mounts=(), keep_env=None):
+def group_done(proc):
+    if not child_exited(proc):
+        return False
+    # killpg(..., 0) counts zombies on Linux and can report EPERM for a lone zombie on macOS.
+    # Require the unreaped leader in the result. A partial or failed lookup can't prove shutdown.
+    result = subprocess.run(["/bin/ps", "-g", str(proc.pid), "-o", "pid=,pgid=,state="],
+                            capture_output=True, text=True, timeout=2)
+    rows = [line.split() for line in result.stdout.splitlines()]
+    if (result.returncode or result.stderr or any(len(row) != 3 or row[1] != str(proc.pid) for row in rows)
+            or not any(row[0] == str(proc.pid) and row[2].startswith("Z") for row in rows)):
+        raise CrawlFailure("cannot verify the child process group")
+    return all(row[2].startswith("Z") for row in rows)
+
+
+def wait_for(proc, done, seconds):
+    deadline = time.monotonic() + seconds
+    while not done(proc):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+    return True
+
+
+def finish_child(proc):
+    if not group_done(proc):
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(proc.pid, sig)
+            except ProcessLookupError:
+                if not group_done(proc):
+                    raise
+                break
+            if wait_for(proc, group_done, 5):
+                break
+        else:
+            raise CrawlFailure("child group still running after KILL")
+    proc.wait(timeout=1)  # only reap after the whole group has stopped
+
+
+class KeepRun:
+    """Private state for check 12. Leave it in place if a child might still be using it."""
+
+    def __init__(self):
+        if signal.getsignal(signal.SIGCHLD) != signal.SIG_DFL:
+            raise CrawlFailure("check 12 needs to reap its own children")
+        self.state = os.path.realpath(tempfile.mkdtemp(prefix="crawl-keep-"))
+        self.env = dict(os.environ, APKSIM_HOME=self.state, APKSIM_STANDBY="0", APKSIM_NO_TRAIN="1",
+                        APKSIM_APK_AOT="0", APKSIM_NO_DEFAULTS="1", APKSIM_DEVICE_PROFILE="")
+        self.safe = True
+        self.notes = []
+
+    @contextmanager
+    def child(self, cmd, phase):
+        with tempfile.TemporaryFile() as log:
+            proc = None
+            try:
+                with defer_stop():
+                    proc = subprocess.Popen(cmd, env=self.env, stdin=subprocess.DEVNULL, stdout=log,
+                                            stderr=subprocess.STDOUT, start_new_session=True)
+                    self.safe = False
+                yield proc
+            finally:
+                with defer_stop():
+                    try:
+                        if proc is not None:
+                            finish_child(proc)
+                            self.safe = True
+                    finally:
+                        self.record(phase, proc, log)
+
+    def record(self, phase, proc, log):
+        # The raw output can include app text, arguments and paths. Only keep known progress markers.
+        size = os.fstat(log.fileno()).st_size
+        tail = os.pread(log.fileno(), 16384, max(0, size - 16384))
+        markers = re.findall(rb"\[apksim\] (?:control port|data slot|exit -?\d{1,3})|"
+                             rb"\[new\] (?:depth \d{1,4}|\d{1,6} screens)|FATAL EXCEPTION|"
+                             rb"OutOfMemoryError|NoClassDefFoundError|UnsatisfiedLinkError|"
+                             rb"Permission denied|No space left on device|timed out", tail)
+        code = proc.returncode if proc is not None else None
+        self.notes.append(f"{phase} exit={code} output={size} bytes, shutdown verified={self.safe}")
+        self.notes.extend(m.decode() for m in markers[-20:])
+
+    def __enter__(self):
+        self.failures_before = len(failures)
+        return self
+
+    def __exit__(self, exc, value, traceback):
+        if self.safe:
+            shutil.rmtree(self.state)
+        else:
+            print(f"crawl-check: shutdown uncertain, kept state at {self.state}", file=sys.stderr)
+        if exc or not self.safe or len(failures) != self.failures_before:
+            with tempfile.NamedTemporaryFile(mode="w", prefix="crawl-keep-", suffix=".log", delete=False) as f:
+                print(*self.notes, sep="\n", file=f)
+            print(f"crawl-check: private diagnostics in {f.name}", file=sys.stderr)
+
+
+def crawl(apk, out, *extra, expect=(0, 1), mounts=(), keep_run=None):
     """[mounts]: (host file, container path) pairs added with --docker (the image's state folder is /opt/apksim/work)."""
     if DOCKER:
         image, platform, work = DOCKER
@@ -147,13 +235,13 @@ def crawl(apk, out, *extra, expect=(0, 1), mounts=(), keep_env=None):
     except OSError:
         pass
     t0 = time.time()
-    if keep_env is None:
+    if keep_run is None:
         p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     else:
-        with tempfile.TemporaryFile(mode="w+") as log, keep_child(cmd, keep_env, log) as child:
-            code = child.wait(timeout=600)
-            log.seek(0)
-            p = subprocess.CompletedProcess(cmd, code, log.read())
+        with keep_run.child(cmd, "walk") as child:
+            if not wait_for(child, child_exited, 600):
+                raise CrawlFailure("keep-data walk timed out after 600 seconds")
+        p = subprocess.CompletedProcess(cmd, child.returncode, "")
     secs = time.time() - t0
     with _LOCK:
         print(f"     crawl {' '.join(extra)[:110]}: {secs:.0f} s, exit {p.returncode}", flush=True)
@@ -267,15 +355,15 @@ def walk_1(args, starts, matrix, opts, a_dir):
     return doc, screens, secs_a, secs_g
 
 
-def prepare_slot(apk, env, prepared):
+def prepare_slot(apk, run, prepared):
     # A cold launch execs the JVM with the launcher's PID. Its own scratch folder gives the bound port.
     cmd = [os.path.join(ROOT, "apksim"), "--headless", "--control", "auto", "--data-slots", "ckprep", apk]
-    with keep_child(cmd, env, subprocess.DEVNULL) as child:
+    with run.child(cmd, "preparation") as child:
         def require_live():
-            if child.poll() is not None:
-                raise CrawlFailure(f"slot preparation exited early ({child.returncode})")
+            if child_exited(child):
+                raise CrawlFailure("slot preparation exited early")
 
-        port_file = Path(env["APKSIM_HOME"], "tmp", str(child.pid), "control.port")
+        port_file = Path(run.state, "tmp", str(child.pid), "control.port")
         deadline = time.monotonic() + 90
         while time.monotonic() < deadline:
             require_live()
@@ -313,8 +401,10 @@ def prepare_slot(apk, env, prepared):
                 if not ask("checked " + command).startswith("ok "):
                     raise CrawlFailure(f"slot preparation failed at {command}")
             send("quit")  # exits without a reply, flushing Settings
-        if child.wait(timeout=60) != 0:
-            raise CrawlFailure(f"slot preparation exited with {child.returncode}")
+        if not wait_for(child, child_exited, 60):
+            raise CrawlFailure("slot preparation timed out after quit")
+    if child.returncode != 0:
+        raise CrawlFailure(f"slot preparation exited with {child.returncode}")
 
 
 def main():
@@ -822,13 +912,10 @@ def main():
         print(f"     walk with --record-deps {timings['deps']:.0f} s{without} ({timings['dscreens']} screens)")
 
     # 12: --keep-data with two instances (Mac only)
-    def task_keep_data(state):
-        # The preparation and both workers share only this new state. No standby or trainer can outlive it.
-        env = dict(os.environ, APKSIM_HOME=state, APKSIM_STANDBY="0", APKSIM_NO_TRAIN="1", APKSIM_APK_AOT="0",
-                   APKSIM_NO_DEFAULTS="1", APKSIM_DEVICE_PROFILE="")
-        data = os.path.join(state, "cache", "data", "dev.apksim.composeapp")
+    def task_keep_data(run):
+        data = os.path.join(run.state, "cache", "data", "dev.apksim.composeapp")
         prepared = os.path.join(data, "ckprep-0")
-        prepare_slot(args.apk, env, prepared)
+        prepare_slot(args.apk, run, prepared)
 
         def tree_sum():
             h = hashlib.sha256()
@@ -843,7 +930,7 @@ def main():
         before = tree_sum()
         kd_dir = os.path.join(args.out, "keep-data")
         doc19, timings["k"], _ = crawl(args.apk, kd_dir, "--start", "apksim://slot", "-j", "2", "--matrix", "appearance=light",
-                                       "--max-depth", "1", "--keep-data", "--", "--data-slots", "ckprep", keep_env=env)
+                                       "--max-depth", "1", "--keep-data", "--", "--data-slots", "ckprep", keep_run=run)
         seen = root_capture(doc19, kd_dir)
         ref = state_ref.get("ref")
         written = "at app start: setting=written seed=null sdcard=written"
@@ -858,14 +945,14 @@ def main():
         check(shown and seen is not None and ref is not None and seen != ref and not bad and unchanged and not left
               and workers == {0, 1},
               "--keep-data -j 2: both instances start from copies of the prepared slot, which is left as it was",
-              f"prepared values shown: {shown}, findings {[f['detail'][:80] for f in bad]}, prepared slot unchanged: "
-              f"{unchanged}, copies left {left}, workers: {sorted(workers)}")
+              f"prepared values shown: {shown}, findings {len(bad)}, prepared slot unchanged: "
+              f"{unchanged}, copies left {len(left)}, workers: {sorted(workers)}")
 
     if not DOCKER and args.part != "walk":
         handlers = {s: signal.signal(s, lambda n, _f: sys.exit(128 + n)) for s in (signal.SIGTERM, signal.SIGHUP)}
         try:
-            with tempfile.TemporaryDirectory(prefix="crawl-keep-") as state:
-                task_keep_data(os.path.realpath(state))
+            with KeepRun() as run:
+                task_keep_data(run)
         except (CrawlFailure, OSError, UnicodeError, subprocess.TimeoutExpired) as e:
             check(False, f"--keep-data: {e}")
         finally:

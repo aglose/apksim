@@ -255,8 +255,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   two-worker walk. With standbys off, the launcher's PID names the scratch folder with `control.port`.
   The same connection must answer `ping` and identify the PID and slot in `stats` before it gets input or
   `quit`. The check compares the Slot screen's startup text and picture, the prepared files and this run's
-  worker logs, then removes the temporary folder. `crawl-driver-check.py` covers this local check with fake
-  children and control replies in CI, including stops and timeouts. Docker and walk-only runs skip check 12.
+  worker logs. `KeepRun` starts each child in a new session. `waitid(WNOWAIT)` reserves its PID until
+  `ps` shows the leader and no live group members, including after TERM and KILL. If shutdown cannot be
+  confirmed, the check fails and keeps the folder. On failure it saves exit codes and up to 20 known
+  progress or error markers per child from the last 16 KiB of output in a new private temporary file.
+  `crawl-driver-check.py` covers this local check with fake children and control replies in CI, including
+  surviving workers, interruptions and permission failures. Docker and walk-only runs skip check 12.
   `crawl.py`'s `sqlite_tables` caches a path's result by device, inode, size, mtime and ctime of the main file,
   WAL and rollback journal. It streams SHA-256 for reuse across workers when it first sees a main file generation.
   Copies can differ on the last page alone, as can a checkpoint with no change to page one. A changed generation
