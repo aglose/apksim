@@ -43,11 +43,11 @@ scripts/crawl.py APK --out DIR [--base APK2] [--start URL]... [--max-screens N] 
   `NAME-0`, else `default`) for an app whose session lives in its data: each instance (`-j N` as without it) runs on a copy of its own (an APFS clone, or a reflink), made
   again from the prepared slot at each of its launches, so replays start from the prepared data as they would from an
   emptied slot, and the prepared slot's data is never written (only its `.lock` file, to see it is not in use). The
-  copies keep its serial and ANDROID_ID (a slot's name gives them otherwise) and are removed at the end, a stop
-  included; copies a crawl killed outright left (`kTOKENI-0` and their `.device`, unused for 6 hours) are removed by the
-  next `--keep-data` walk of that app. `--keep-data` also passes `--biometrics auto` unless `--biometrics` is set after
-  `--`, so apps that unlock saved sessions or biometric-gated sections via `BiometricPrompt` stay unlocked across
-  workers and relaunches. A prepared slot in use by a running instance stops the walk. An app that stored
+  copies keep its serial and ANDROID_ID (a slot's name gives them otherwise). The walk removes its copies when it
+  ends or stops. After a crash, the next `--keep-data` walk of that app removes unlocked copies unused for 6 hours
+  only when a crawler marker identifies both the slot and its `.device` folder. Older, unmarked copies stay in place.
+  `--keep-data` also passes `--biometrics auto` unless `--biometrics` is set after `--`, so apps that unlock saved
+  sessions or biometric-gated sections via `BiometricPrompt` stay unlocked across workers and relaunches. A prepared slot in use by a running instance stops the walk. An app that stored
   absolute paths into its data folder in its own files reads the prepared slot through them, from the copy.
 - Safety: a control whose label (its text, description or the text inside it) matches the skip list is never tapped and
   is shown as skipped in the graph. The default list: delete, remove, erase, clear, reset, sign out, log out, purchase,
@@ -403,7 +403,10 @@ The crawler does not decide what is affected; it is told.
 5. `--start` is not used (every screen's path has its start). The matrix must be the seed's (`combos` in its
    `crawl.json`, so the carried captures fit; a different one is refused). `--seed` with neither `--only` nor `--only-file` would walk
    nothing and is refused (leave out `--seed` to walk everything again); `--seed` with `--base` or `--base-option`, and with
-   `--sweep`, are refused. The seed may be OUT itself: its captures are moved aside first.
+   `--sweep`, are refused. A separate seed is read in place and must be outside the output folders the walk clears
+   (`screens`, `base-screens` and `diff`). When OUT itself is the seed, the walk stages its captures
+   in `OUT/.seed` until it writes the new `crawl.json`. A retry recovers staged captures. If the crawler cannot verify
+   an existing `OUT/.seed` (including staging from an older version), it stops. Save that folder elsewhere before retrying.
 
 ### Diffing against the seed (`--diff-seed`)
 
