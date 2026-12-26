@@ -28,7 +28,7 @@ Every answer is one line. An answer that starts with `error:` is a message, anyt
 |---|---|
 | `ui` | The inspection's state: `rev`, the three switches, and what its snapshots cost (below) |
 | `ui rev` | `{"rev":N}`: the revision of what is on screen. Cheap, answered without the app's main thread |
-| `ui tree [all] [since=REV] [FILE]` | The tree. `since=REV`: `{"rev":REV,"unchanged":true}` when nothing changed since that revision. `all`: the views of windows that are not shown too. `FILE`: the tree goes into FILE (written beside it and renamed, so a reader never sees half of one; a name without spaces) and the answer is `{"rev","nodes","bytes","file"}` |
+| `ui tree [all] [since=REV] [FILE]` | The tree. `since=REV` returns `{"rev":REV,"unchanged":true}` without writing a file when nothing changed. `all` includes the views of windows that are not shown. With `FILE` (a name without spaces), the tree goes into FILE and the answer is `{"rev","nodes","bytes","file"}` |
 | `ui at X Y` | The node at a screen point, its path from the window, and the other nodes under the point |
 | `ui node ID` | Everything about one node: a view (`v12`), a Compose layout node (`c345`), or what the tree has of a node a view publishes (`v12:7`) |
 | `ui find SELECTOR [limit=N]` | The accessibility nodes that meet every `KEY=VALUE` (`text`, `textContains`, `desc`, `resId`/`testTag`, `role`, `clickable`, `enabled`, `field`, `visible`): `{"count","nodes"}`, each with the id `nodes tree ids` gives it, bounds, role and actions (docs/internals/control-commands.md) |
@@ -40,6 +40,10 @@ Every answer is one line. An answer that starts with `error:` is a message, anyt
 
 `--ui-inspect names,recompositions,attributes` at launch turns the switches on before the first screen, so that
 nothing needs a `recreate`. Coordinates and bounds are screen pixels, as everywhere in the control channel.
+
+Each export writes its own temporary file beside `FILE`, then renames it over `FILE`. The rename is atomic where
+the filesystem supports it. If several clients export to the same name, the last successful rename wins.
+An existing `FILE.part` is left alone.
 
 Everything is **off and free by default**: an instance nobody asks pays nothing for these commands (one field
 increment a frame for the revision; [Flutter apps](#flutter-and-other-views-with-nodes-of-their-own) are the exception once asked). `ui tree`, `ui at` and `ui node` work at once on any app, with no switch; only

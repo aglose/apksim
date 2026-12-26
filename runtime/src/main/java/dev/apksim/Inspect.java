@@ -1,9 +1,13 @@
 package dev.apksim;
 
 import android.view.View;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
@@ -239,7 +243,7 @@ final class Inspect {
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       return Answers.failed("error: interrupted");
-    } catch (RuntimeException | java.io.IOException e) {
+    } catch (RuntimeException | IOException e) {
       return Answers.failed("error: " + (e instanceof IllegalStateException && e.getMessage() != null ? e.getMessage().replaceFirst("^error: ", "") : e.toString()));
     }
   }
@@ -276,17 +280,31 @@ final class Inspect {
       return t;
     }
 
-    String reply(InspectTree.Snapshot s, String json) throws java.io.IOException {
+    String reply(InspectTree.Snapshot s, String json) throws IOException {
       if (file == null) return json;
       Path to = Storage.absolute(file);
+      if (to.getParent() == null) throw new IOException("cannot write a tree to " + to);
       byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
-      // Beside the file and renamed over it: a client that polls the file never reads half a tree.
-      Path part = to.resolveSibling(to.getFileName() + ".part");
-      Files.write(part, bytes);
+      // Connections can export to the same file. Own a sibling only after exclusive creation, with the
+      // usual output permissions, and write through that handle so we never reopen a link.
+      Path part = to.resolveSibling(".ui-tree" + Storage.tmpTag());
+      var out = Files.newOutputStream(part, StandardOpenOption.CREATE_NEW);
       try {
-        Files.move(part, to, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
-      } catch (java.nio.file.AtomicMoveNotSupportedException e) {
-        Files.move(part, to, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        try (out) {
+          out.write(bytes);
+        }
+        try {
+          Files.move(part, to, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (AtomicMoveNotSupportedException e) {
+          Files.move(part, to, StandardCopyOption.REPLACE_EXISTING);
+        }
+      } catch (IOException | RuntimeException | Error failure) {
+        try {
+          Files.deleteIfExists(part);
+        } catch (IOException | RuntimeException cleanup) {
+          failure.addSuppressed(cleanup);
+        }
+        throw failure;
       }
       return "{\"rev\":" + s.rev + ",\"nodes\":" + s.nodes + ",\"bytes\":" + bytes.length + ",\"file\":" + JsonOut.quote(to.toString()) + "}";
     }
