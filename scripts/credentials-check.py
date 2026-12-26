@@ -103,7 +103,10 @@ def on_device(serial, apk):
         if args[:3] == ("shell", "pm", "list"):
             errors = [line for line in errors if not line.startswith(("* daemon not running", "* daemon started successfully"))]
         if result.returncode or errors:
-            raise SystemExit(f"credentials-check: adb {command} failed: {result.stderr.strip() or result.returncode}")
+            detail = result.stderr.strip()
+            if not detail and args[0] in ("install", "uninstall"):
+                detail = result.stdout.strip()
+            raise SystemExit(f"credentials-check: adb {command} failed: {detail or result.returncode}")
         return result.stdout
 
     def package_path():
@@ -133,10 +136,17 @@ def on_device(serial, apk):
             raise SystemExit("credentials-check: activity did not start")
         return wait(lambda: adb("logcat", "-d", "-T", since, "-s", "credfixture"), 60)
     finally:
-        if package_path() != installed:
-            raise SystemExit(f"credentials-check: {PACKAGE} changed, leaving it installed")
-        if adb("uninstall", PACKAGE).strip() != "Success":
-            raise SystemExit(f"credentials-check: uninstall of {PACKAGE} not confirmed")
+        original = sys.exc_info()[1]
+        try:
+            if package_path() != installed:
+                raise SystemExit(f"credentials-check: {PACKAGE} changed, leaving it installed")
+            if adb("uninstall", PACKAGE).strip() != "Success":
+                raise SystemExit(f"credentials-check: uninstall of {PACKAGE} not confirmed")
+        except (SystemExit, OSError) as error:
+            warning = f"{error} ({PACKAGE} may still be installed)"
+            if original is None:
+                raise SystemExit(warning) from None
+            print(warning, file=sys.stderr)
 
 
 if __name__ == "__main__":

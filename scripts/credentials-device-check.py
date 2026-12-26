@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise credentials-check.py's device path with simulated adb replies only."""
+from io import StringIO
 from pathlib import Path
 import runpy
 import subprocess
@@ -33,15 +34,18 @@ class Device(unittest.TestCase):
                 raise stdout
             return subprocess.CompletedProcess(cmd, status[0] if status else 0, stdout, "")
 
+        failure = None
         with patch("subprocess.Popen", side_effect=AssertionError("no subprocesses")), patch("subprocess.run", adb):
             check = runpy.run_path(str(Path(__file__).with_name("credentials-check.py")))
             if expected is None:
                 with self.assertRaises(SystemExit) as error:
                     check["on_device"]("fake", "fixture.apk")
                 self.assertTrue(error.exception.code)
+                failure = str(error.exception)
             else:
                 self.assertEqual(check["on_device"]("fake", "fixture.apk"), expected)
         self.assertFalse(pending)
+        return failure
 
     def test_refuse_existing_or_uncertain(self):
         for listing in ("", ABSENT + "Error\n", ABSENT + f"package:{PACKAGE}\n"):
@@ -58,7 +62,10 @@ class Device(unittest.TestCase):
     def test_cleanup_requires_same_install(self):
         self.drive(SETUP[:2] + [(PATH, "")])
         self.drive(SETUP + START + [(LOG, ANSWERS), (PATH, BASE.replace("abc", "xyz"))])
-        self.drive(SETUP + START + [(LOG, "", 1), (PATH, BASE, 1)])
+        with patch("sys.stderr", new_callable=StringIO) as warn:
+            failure = self.drive(SETUP + START + [(LOG, "", 1), (PATH, BASE, 1)])
+        self.assertIn("logcat", failure)
+        self.assertIn("may still be installed", warn.getvalue())
 
     def test_cleanup_on_failure(self):
         self.drive(SETUP + START + [(LOG, subprocess.TimeoutExpired("adb", 120))] + CLEANUP)
@@ -66,6 +73,8 @@ class Device(unittest.TestCase):
 
     def test_unconfirmed_cleanup_fails_run(self):
         self.drive(SETUP + START + [(LOG, ANSWERS), (PATH, BASE), (REMOVE, "Failure")])
+        error = self.drive(SETUP + START + [(LOG, ANSWERS), (PATH, BASE), (REMOVE, "Failure [busy]", 1)])
+        self.assertIn("Failure [busy]", error)
 
     def test_fresh_run(self):
         self.drive(SETUP + START + [(LOG, ANSWERS)] + CLEANUP, {"manager": "true"})

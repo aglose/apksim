@@ -55,6 +55,7 @@ CHECKS = [
     ("Beam build retention", [sys.executable, "scripts/beam-retention-check.py"]),
     ("Media probe check", ["scripts/check-media-probe.sh"]),
     ("Download credentials check", ["scripts/check-download-auth.sh"]),
+    ("Credential fixture ownership", [sys.executable, "scripts/credentials-device-check.py"]),
     ("Ranged APK entry reuse check", ["scripts/check-range-reuse.sh"]),
     ("Asset listing check", ["scripts/check-asset-list.sh"]),
     ("Mapped ZIP and class path check", ["scripts/check-mapped-zip.sh"]),
