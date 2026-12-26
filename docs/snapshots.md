@@ -30,7 +30,18 @@ scripts/snapshot.py SPEC.json [--apk APK] [--update] [--raw] [-j N] [--out DIR] 
   golden folder, since its `actual/`, `golden/` and `diff/` are emptied first): `report.html`, `actual/`, `golden/` (copies, so the folder is a
   self-contained CI artifact), `diff/`, `results.json`, and each instance's log.
 - `--screens a,b`: only these screens.
-- Options after `--` go to every `apksim` launch.
+- Options after `--` go to every `apksim` launch. For example, `-- --data-slots chosen` names slots inside the run's
+  temporary state folder.
+
+Each run gives its instances a new temporary `APKSIM_HOME`. This keeps `--fresh` away from existing app data and
+device settings, even when several instances start together. Your usual state folder (including an `APKSIM_HOME`
+you set) still determines the default report location. If the timestamp is already taken, the script adds a
+unique suffix. When passing `--out`, give concurrent runs separate folders.
+
+Instances can share caches within the run. They start without the usual startup and translated-class caches, so
+launches can take longer. The script removes its temporary state after all instances exit. An interruption or an
+instance that won't exit can leave an `apksim-snapshot-*` folder under the system temporary directory. Later runs
+leave it alone.
 
 ### Spec
 

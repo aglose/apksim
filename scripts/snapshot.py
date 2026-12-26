@@ -6,7 +6,8 @@ Usage: snapshot.py SPEC.json [--apk APK] [--update] [--raw] [-j N] [--out DIR] [
 
 SPEC.json names the screens (a deep link and/or control commands each), the matrix (device, appearance, locale,
 fontscale) and the golden folder; paths in it are relative to the spec's own folder. docs/snapshots.md has the format
-and what makes captures deterministic. Starts N headless instances (`apksim --headless --snapshot --fresh`), each
+and what makes captures deterministic. Starts N headless instances (`apksim --headless --snapshot --fresh`) in a
+temporary APKSIM_HOME for this run (including any --data-slots passed after --), each
 taking every Nth combination: it applies the combination with configuration changes, then for each screen sets the
 clock, restarts the app's activity (`restart URL`: no state from the screen before), runs the steps, waits for the UI
 to settle (`settle`) and takes `shot` (or `shot --raw` when `--raw` or the spec/screen's `"raw": true` is set). Each capture is compared with GOLDENS/<screen>/<combination>.png (the
@@ -194,7 +195,7 @@ class Worker:
                 raise Closed(f"instance {self.i}: the run is being stopped")
             # Cold launches by default (a standby has read the GPU switches --snapshot sets before the launch);
             # GPU-rendered --diff-seed / --standby runs opt in via ctx["standby"] for sub-second warm handoffs.
-            env = dict(os.environ)
+            env = dict(os.environ, **self.ctx.get("launch_env", {}))
             if self.ctx.get("explore_fast", False):
                 env.setdefault("APKSIM_CRAWL_MEM", "1")
             if not self.ctx.get("standby", False) or self.ctx.get("snapshot", True):
@@ -502,8 +503,15 @@ def main():
     if os.path.commonpath([real_out, real_goldens]) in (real_out, real_goldens):
         fail(f"--out {out} and the golden folder {goldens} overlap: put the report elsewhere (a copy of the goldens"
              " from a report can be used by copying it out first)")
-    for d in ("actual", "golden", "diff"):
-        shutil.rmtree(os.path.join(out, d), ignore_errors=True)
+    if opts["out"]:
+        for d in ("actual", "golden", "diff"):
+            shutil.rmtree(os.path.join(out, d), ignore_errors=True)
+    else:
+        # Two runs starting in the same second must not read each other's control ports from logs/.
+        try:
+            os.makedirs(out)
+        except FileExistsError:
+            out = tempfile.mkdtemp(prefix=os.path.basename(out) + "-", dir=os.path.dirname(out))
     os.makedirs(os.path.join(out, "logs"), exist_ok=True)
     jobs = opts["jobs"] or max(1, min(4, (os.cpu_count() or 2) // 2))
     jobs = min(jobs, len(combos))
@@ -521,9 +529,19 @@ def main():
     workers = [Worker(i, combos[len(combos) * i // jobs:len(combos) * (i + 1) // jobs], ctx) for i in range(jobs)]
     total = sum(len(applicable(screens, c)) for c in combos)
     print(f"{total} captures: {len(screens)} screens x {len(combos)} combinations on {jobs} instance(s)", flush=True)
-    stage = tempfile.mkdtemp(prefix="apksim-snapshot-")
-    if re.search(r"\s", stage):
-        fail(f"the temporary folder {stage!r} has whitespace in its path, which the control protocol cannot carry: set TMPDIR")
+    # Only direct runs: crawl.py shares Worker but manages its own slots. --fresh clears the first free slot
+    # (including its .device), so even a named slot in the caller's state could lose data. The Mac sandbox
+    # allows writes in STATE. Keep shot/diff there and don't start detached training for this temporary home.
+    tmp = os.path.realpath(tempfile.gettempdir())
+    if re.search(r'[\s"\\]', tmp):
+        fail(f"set TMPDIR to a path without whitespace, quotes or backslashes for the control protocol and sandbox: {tmp!r}")
+    stage = tempfile.mkdtemp(prefix="apksim-snapshot-", dir=tmp)
+    created = os.lstat(stage)
+    ctx["launch_env"] = {"APKSIM_HOME": stage, "APKSIM_NO_TRAIN": "1", "APKSIM_APK_AOT": "0"}
+    # Setting APKSIM_HOME skips the launcher's installed skin store default.
+    if (not os.environ.get("APKSIM_HOME") and not os.environ.get("APKSIM_SKINS_DIR")
+            and os.path.isfile(os.path.join(ROOT, "work", "release"))):
+        ctx["launch_env"]["APKSIM_SKINS_DIR"] = os.path.join(state, "skins")
     for w in workers:
         w.stage = os.path.join(stage, str(w.i))
         os.makedirs(w.stage)
@@ -534,14 +552,25 @@ def main():
     for t in threads:
         t.join()
     seconds = time.time() - t0
-    shutil.rmtree(stage, ignore_errors=True)
+    # Never sweep other runs, or tear down state under a child still using it after quit timed out.
+    running = any(w.proc is not None and w.proc.poll() is None for w in workers)
+    if running:
+        print(f"snapshot: an instance did not exit, leaving its temporary state in {stage}", file=sys.stderr)
+    else:
+        try:
+            if os.path.samestat(created, os.lstat(stage)):
+                shutil.rmtree(stage)
+            else:
+                print(f"snapshot: temporary folder replaced, leaving {stage} alone", file=sys.stderr)
+        except OSError as e:
+            print(f"snapshot: could not remove temporary state in {stage}: {e}", file=sys.stderr)
     counts = report(out, results, os.path.abspath(opts["spec"]), opts["update"], seconds)
     print(f"{len(results)} captures in {seconds:.1f} s: " + ", ".join(f"{n} {s}" for s, n in sorted(counts.items())))
     print(f"report: {os.path.join(out, 'report.html')}")
     if len(results) != total:
         print(f"snapshot: {total - len(results)} of {total} captures have no result", file=sys.stderr)
         sys.exit(2)
-    if any(w.error for w in workers):
+    if running or any(w.error for w in workers):
         sys.exit(2)
     bad = sum(counts.get(s, 0) for s in ("error", "mismatch") + (() if opts["update"] else ("missing",)))
     sys.exit(1 if bad else 0)
