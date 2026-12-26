@@ -39,7 +39,7 @@ first request. Only tools are offered.
 |---|---|
 | `launch` | Start an APK (`apk`, `options`, `window`, `fresh` (default), `record`). Answers with the first screen. |
 | `instances`, `quit` | List, stop. `instance` is optional while only one runs. |
-| `tap` | By `ref` (`e3`), by `text` (exact, else substring; several matches answer with their refs), by `selector` (below; it must name one node), or `x`,`y`. |
+| `tap` | By `ref` (`e3`), `text` (exact, else substring), a unique `selector`, or `x`,`y`. Multiple text matches return their refs. Use `count` or `sequence` for several taps with one screen diff. |
 | `type`, `key`, `swipe`, `back`, `open_url` | `type` may tap a `ref`/`tap_text`/`selector` first. `swipe` by `direction` or coordinates (sent as `drag`: it scrolls the distance, no fling). |
 | `steps` | Run up to 50 actions on one instance in order. Return the trace through the first failure. |
 | `device` | `appearance`, `locale`, `fontscale`, `rotate`, `network`, `permission`, plus `timezone`, `animscale`, `bluetooth`, `device`, `lock`, `unlock`, `home`, `resume`, `recreate`, `process-death`. Values are matched against a pattern per setting. |
@@ -146,6 +146,25 @@ current screen with `nodes` and target the row by its unique tag:
 ```
 
 The second call renames only the second row while leaving the others unchanged.
+
+### Several taps with one wait
+
+For a double tap or a stepper, pass `count` (1–10, default 1). The server finds the target once and taps
+the same point each time. For controls that fade away, pass a `sequence` of 1–50 targets instead.
+Each target is a `ref`, a `text`, or a pair of integer coordinates. The server looks up a `ref` or `text` just
+before tapping it, once the previous tap has been handled and drawn (it waits 500 ms at most), so the first tap
+can reveal or move the next button. Coordinates are tapped without that wait.
+
+```json
+{"tool":"tap","arguments":{"selector":"resId=fab","count":2}}
+{"tool":"tap","arguments":{"sequence":[{"x":400,"y":600},{"text":"Pause"}],"delay_ms":200}}
+```
+
+`delay_ms` (0–1000, default 100) applies only between taps. Android takes two taps for a double tap when the
+second starts 40 to 300 ms after the first ends, so keep the default for one. The server waits for idle or
+`until` once, then returns the overall change and any `read` matches. Use `steps` when each tap needs its own wait.
+All taps share one `--call-timeout`. A malformed list sends no taps. If a target disappears or time
+runs out partway through, check the confirmed tap count and the current screen before retrying.
 
 ### Waiting for a change
 
