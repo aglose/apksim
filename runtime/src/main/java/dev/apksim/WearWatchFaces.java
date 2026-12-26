@@ -188,6 +188,15 @@ final class WearWatchFaces {
     return Answers.failed("usage: watchface [status | list | show COMPONENT|FACE.apk | set SLOT [SOURCE [TYPE]] | style [SETTING=OPTION] | remove]");
   }
 
+  /** The slots of the watch face shown that have SOURCE, one of the app's. */
+  static List<Integer> slotsOf(ComponentName source) {
+    List<Integer> out = new ArrayList<>();
+    if (current != null) current.slots.forEach((slot, filled) -> {
+      if (filled.status().startsWith(source.flattenToShortString() + " ")) out.add(slot);
+    });
+    return out;
+  }
+
   static List<ServiceInfo> faces(Application app) {
     return services(app, CATEGORY);
   }

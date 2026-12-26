@@ -390,6 +390,8 @@ jobs:
         env:
           SHIPPED_IMAGE: apksim:shipped
         run: |
+          # As above, for wear-debug-surface-check.sh.
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
           scripts/ci-leg.sh minified apksim:ci
       - uses: actions/upload-artifact@v4
         if: always()

@@ -1292,6 +1292,13 @@ if [[ -f "$wear" || "${SMOKE_WEAR:-}" == required ]]; then  # CI: a lost artifac
       format="${format/watchface\/build/formatface/build}"
       WEAR_TILE_HOST="$tiles" "$ROOT/scripts/wear-watch-face-check.sh" "$face" "$format" "$OUT/wear-watch-face" "$IMAGE"
       WEAR_HOME=1 WEAR_TILE_HOST="$tiles" "$ROOT/scripts/wear-watch-face-check.sh" "$face" "$format" "$OUT/wear-watch-face-home" "$IMAGE"
+      if command -v adb >/dev/null; then  # not in the arm64 job
+        WEAR_TILE_HOST="$tiles" "$ROOT/scripts/wear-debug-surface-check.sh" "$wear" "$face" "$OUT/wear-debug-surface" "$IMAGE"
+      elif [[ "${SMOKE_WEAR:-}" == required && "$(uname -m)" == x86_64 ]]; then
+        echo "wear-debug-surface-check: no adb on PATH" >&2; exit 1
+      else
+        echo "wear-debug-surface-check: skipped (no adb)"
+      fi
     fi
   else
     echo "wear-tile-check, wear-watch-face-check: skipped (no $tiles: scripts/build-tile-host.sh builds it)"

@@ -43,7 +43,7 @@ its icon and status, and all are above the apps in the list with their titles to
 ## Tiles
 A swipe to the left on the face, or `launcher tiles`, leads to the app's tiles (`WearTiles.carousel`): all of them, in the order of `tile list`. A
 swipe goes to the next or the one before, and before the first is the face. `tile show` puts one there too and needs no activity for it, so
-the app is stopped behind its tile as on a watch, and `ProcessLifecycleOwner` says so. `tile remove` takes one out until `tile show` names it.
+the app is stopped behind its tile as on a watch, and `ProcessLifecycleOwner` says so. `tile remove` takes one out until `tile show` names it, `tile remove COMPONENT` any of them, and `tile add COMPONENT` puts one back without showing it.
 
 - The tile is bound and entered when it is on the screen, and left and unbound when it is not. The next ones are not asked for ahead.
 - What a tile starts comes to the front. Back out of the app's last activity leads to that tile, `home` and the crown to the face.
@@ -62,6 +62,25 @@ one in the Watch Face Format the watch's own, though the list, which has the app
 - The dot for notifications and the ongoing activity are drawn over the face, and only they are drawn again when the app posts something.
 - One that cannot be shown leaves the clock there. The log and `watchface` say why.
 - Without the tile host nothing can draw a face; the list has them all the same.
+
+## The debug broadcasts
+`adb shell am broadcast -a com.google.android.wearable.app.DEBUG_SURFACE|DEBUG_SYSUI --es operation NAME ...` is how a watch's system UI is told to
+show what is being developed: Google documents the tile ones, and Android Studio's Wear run configurations send them all. With
+`--launcher` `WearDebugSurface` answers them for `AdbShell`, by control commands, and the app does not get them. Without it, and on a phone, nobody
+does: `result=0`. With it, 1 is success, 2 an operation that failed and 3 one that was not asked for properly, with the reason as data, as Wear OS 7's
+emulator (API 37) answers. The words for 3 are the emulator's; after `OPERATION failed. ` the reason is apksim's own.
+
+- `DEBUG_SURFACE`: `version`, `add-tile`, `remove-tile` (`--ecn component`), `set-watchface` (`--ecn component`), `unset-watchface`, `set-complication`
+  (`--ecn component`, `--ecn watchface`, `--ei slot`, `--ei type`) and `unset-complication` (`--ecn component`). `DEBUG_SYSUI`: `show-tile` (`--ei index`) and `show-watchface`.
+- `version` is 2, which Studio asks of a watch for tiles, faces and complications (it warns below 3 for a complication). From 4 on it sends faces in the
+  Watch Face Format by package name (`--es watchFaceId`). Those are refused here, as adb installs no second app.
+- The app's tiles are all beside the face already, so `add-tile` answers the tile's place among them, and is needed only after a `remove-tile`. A watch puts a new one first.
+- `remove-tile` is `tile remove COMPONENT`: a tile that is not on the screen is bound once more, only to hear of it (`TileView.removeUnseen`).
+- `set-watchface` and `set-complication` answer once the face is loaded, or with what went wrong. Both bring the face to the front, and so does `unset-complication` for a face that is not loaded since a `restart`.
+- Where that emulator answers otherwise: `version` is 4 there; `show-tile` with an index that no tile has is a success there and an error here, as nothing is shown;
+  `set-watchface` adds the ids of the face and its runtime. It refuses the fixture's `PlainFace` ("Watch face package is not installed."), and so does
+  Wear OS 6's, so its answers about complications were not seen.
+- A page's shell (`TabShell`) names the app's package in each broadcast, so its broadcasts do not get here.
 
 ## Why a window and not an activity
 It is a window over the stopped activities, of the application's WindowManager. An activity of apksim's in the app's stack would be in
@@ -89,6 +108,7 @@ the recorded `home`.
   the app changes, taps, and the end. The same with the fixture built with R8, by hand, on an earlier version.
 - `WEAR_TILES=1 scripts/wear-home-check.sh`: swipes, also over a tile that is all one button, an activity a tile starts, `tile show` and `tile remove`.
 - `WEAR_HOME=1 scripts/wear-watch-face-check.sh`, with the fixture's `PlainFace`: picked, held, tapped, covered, ambient, another font size, behind the app, over `restart`, taken away.
+- `scripts/wear-debug-surface-check.sh`: each of the broadcasts above, sent by adb, and what each answers when it cannot be done. Android Studio itself was not tried.
 - Home Assistant's released Wear APK, signed out: the first three of its five tiles, by swipes, on an earlier version of this; the list shows its two launcher activities, and a tap returns to where it was.
 - `apksim replay` of a recording with `--launcher`: the frames of the face and of the list are the same.
 - No watch was compared. The crown's button follows Pixel Watch guides; other makers let the user assign it.
@@ -111,3 +131,5 @@ the recorded `home`.
 - A swipe to the right on the face, and one down.
 - Recents: one stack holds every task, so an app started from the list is above the one it left, and Back from it leads there.
 - `serve`, `beam` and `mcp` do not take the option.
+- `DEBUG_SURFACE set-debug-app` and `clear-debug-app`, which Studio sends to debug, and `am set-debug-app` before them.
+- `set-complication` with a face of another app, as Studio sends it with a test face of its own.

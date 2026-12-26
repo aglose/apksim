@@ -417,7 +417,7 @@ or other Wear SDK managers but `ComplicationsManager`, wear-complications.md). T
 already covers the SDK classes outside `dev/apksim`. `--device watch|watch-small|watch-large`: round
 (qualifier `round`), UI_MODE_TYPE_WATCH, `android.hardware.type.watch`, no bars; `FrameStream.roundMask` clears the corners of
 streamed frames and default `shot` / first-frame `--shot` captures (unless `shot --raw`). Not done: a round mask in the Mac window.
-`tile [status|list|show COMPONENT|refresh|remove]` (`WearTiles`): a Wear OS tile of the app's, bound and drawn as a watch does; see wear-tiles.md. `show` takes a
+`tile [status|list|show COMPONENT|refresh|add COMPONENT|remove [COMPONENT]]` (`WearTiles`): a Wear OS tile of the app's, bound and drawn as a watch does; see wear-tiles.md. `show` takes a
 component as `--activity` does and answers at once; `tile` then says `loading`, `shown requests=N renders=N` or `error: WHY`.
 `launcher [status|face|apps|notifications|tiles|faces]` (`WearHome`, on a watch started with `--launcher`): the watch face, the list of apps, the notifications, the tiles or the choice of watch faces, in front of the
 stopped app; `launcher` answers `app` or one of them. See wear-home.md.
