@@ -204,17 +204,22 @@ class Tree:
         def key(n):
             return identity(n), label(n)
 
-        repeated = {k for group in (old, new) for k, count in collections.Counter(map(key, group)).items()
-                    if count > 1}
-        crowded = {(k, pt) for group in (old, new)
-                   for (k, pt), count in collections.Counter((key(n), center(n)) for n in group).items()
-                   if count > 1}
+        def positions(group):
+            points = collections.defaultdict(list)
+            for n in group:
+                points[key(n)].append(center(n))
+            return points
+
+        before, after = positions(old), positions(new)
+        repeated = {k for group in (before, after) for k, pts in group.items() if len(pts) > 1}
+        ambiguous = {k for k in repeated if sorted(before[k]) != sorted(after[k])
+                     or len(set(before[k])) != len(before[k])}
 
         def compatible(o, n):
             if identity(o) != identity(n):
                 return False
             if key(o) in repeated or key(n) in repeated:
-                return key(o) == key(n) and center(o) == center(n) and (key(o), center(o)) not in crowded
+                return key(o) == key(n) and center(o) == center(n) and key(o) not in ambiguous
             return True
 
         # 1. the same label and kind.
