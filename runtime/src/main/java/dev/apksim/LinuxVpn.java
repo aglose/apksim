@@ -36,6 +36,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import javax.net.ssl.SSLSocket;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
@@ -44,7 +45,7 @@ import org.robolectric.shadows.ShadowVpnService;
 import org.robolectric.util.ReflectionHelpers;
 
 /**
- * Linux TUN implementation of {@link VpnService} for Docker / netns runs (requires {@code --cap-add=NET_ADMIN}
+ * Linux TUN implementation of {@link VpnService} for Docker / Podman runs (requires {@code --cap-add=NET_ADMIN}
  * and {@code --device /dev/net/tun}; do not combine with {@code --network host}).
  *
  * <p>{@code VpnService.prepare()} returns {@code null} (pre-authorized). {@code VpnService.Builder.establish()}
@@ -190,7 +191,7 @@ public final class LinuxVpn {
   static boolean available() {
     String prop = System.getProperty("apksim.vpn");
     if (HostOs.MAC || Boolean.getBoolean("apksim.beamSandbox") || "false".equals(prop)) return false;
-    if (!"true".equals(prop) && !isContainer()) return false;
+    if (!isContainer()) return false;
     return Files.exists(Path.of(TUN_DEVICE)) && hasCapNetAdmin();
   }
 
@@ -439,9 +440,34 @@ public final class LinuxVpn {
     }
   }
 
+  // Socket.getImpl() can allocate a new kernel socket on a TLS wrapper. Follow the provider's
+  // delegate first. Direct TLS sockets point to themselves. Fail closed for unknown wrappers.
+  private static Socket tlsDelegate(SSLSocket socket) throws ReflectiveOperationException {
+    for (Class<?> type = socket.getClass(); type != SSLSocket.class; type = type.getSuperclass()) {
+      String field = switch (type.getName()) {
+        case "sun.security.ssl.BaseSSLSocketImpl" -> "self";
+        case "org.conscrypt.AbstractConscryptSocket" -> "socket";
+        default -> null;
+      };
+      if (field != null) {
+        var delegate = type.getDeclaredField(field);
+        delegate.setAccessible(true);
+        return (Socket) delegate.get(socket);
+      }
+    }
+    return null;
+  }
+
   static int socketFd(Socket socket) {
     if (socket == null || socket.isClosed()) return -1;
     try {
+      for (int depth = 0; socket instanceof SSLSocket ssl; depth++) {
+        if (depth == 8) return -1;
+        Socket delegate = tlsDelegate(ssl);
+        if (delegate == socket) break;
+        if (delegate == null || delegate.isClosed()) return -1;
+        socket = delegate;
+      }
       var ch = socket.getChannel();
       if (ch != null) {
         Method getFd = ch.getClass().getMethod("getFD");
@@ -614,7 +640,7 @@ public final class LinuxVpn {
   static ParcelFileDescriptor establish(VpnService.Builder builder) {
     if (!available()) {
       System.err.println("[apksim] vpn establish skipped: requires CAP_NET_ADMIN and " + TUN_DEVICE
-          + " inside a container (pass --cap-add=NET_ADMIN --device /dev/net/tun, or -Dapksim.vpn=true in a netns)");
+          + " inside a container (pass --cap-add=NET_ADMIN --device /dev/net/tun)");
       return null;
     }
     // Capture the container's original DNS in HostNetworks before modifying /etc/resolv.conf.
@@ -703,43 +729,17 @@ public final class LinuxVpn {
   private static boolean configureInterface(String ifname, Config config, int excludeUid) {
     String v4Batch = buildV4Batch(
         ifname, config.mtu(), config.addresses(), config.routes(), config.excludedRoutes(), excludeUid);
-    runIpBatch(false, v4Batch, true);
-    relaxRpFilter(ifname);
+    runIpBatch(false, v4Batch, Batch.REQUIRED);
 
     String v6Batch = buildV6Batch(
         ifname, config.addresses(), config.routes(), config.excludedRoutes(), excludeUid);
     if (v6Batch.isEmpty()) return false;
     // Best-effort IPv6: Docker containers often have IPv6 disabled. Roll back any partial IPv6 state on failure.
-    if (runIpBatch(true, v6Batch, false)) {
+    if (runIpBatch(true, v6Batch, Batch.OPTIONAL)) {
       return true;
     }
-    runIpBatch(true, buildV6RollbackBatch(ifname, config.addresses(), excludeUid >= 0), false);
+    runIpBatch(true, buildV6RollbackBatch(ifname, config.addresses(), excludeUid >= 0), Batch.CLEANUP);
     return false;
-  }
-
-  /** Loose reverse-path filtering prevents the kernel from dropping replies on eth0 for fwmark-routed sockets. */
-  private static void relaxRpFilter(String tunIfname) {
-    writeProcQuietly(Path.of("/proc/sys/net/ipv4/conf/all/rp_filter"), "2\n");
-    writeProcQuietly(Path.of("/proc/sys/net/ipv4/conf/default/rp_filter"), "2\n");
-    writeProcQuietly(Path.of("/proc/sys/net/ipv4/conf/" + tunIfname + "/rp_filter"), "2\n");
-    try (DirectoryStream<Path> dirs = Files.newDirectoryStream(Path.of("/proc/sys/net/ipv4/conf"))) {
-      for (Path dir : dirs) {
-        String name = dir.getFileName().toString();
-        if (name.startsWith("eth") || name.startsWith("en") || name.startsWith("tun")) {
-          writeProcQuietly(dir.resolve("rp_filter"), "2\n");
-        }
-      }
-    } catch (IOException ignored) {
-    }
-  }
-
-  private static void writeProcQuietly(Path path, String value) {
-    try {
-      if (Files.isWritable(path)) {
-        Files.writeString(path, value, StandardCharsets.US_ASCII);
-      }
-    } catch (IOException ignored) {
-    }
   }
 
   private static void configureResolvConf(List<InetAddress> dnsServers, boolean allowIpv6) {
@@ -769,6 +769,12 @@ public final class LinuxVpn {
     }
   }
 
+  /** A failed instrumentation test may leave its service running in the next test's JVM. */
+  static void reset() {
+    teardown();
+    PROTECT_ERROR_LOGGED.set(false);
+  }
+
   static void teardown() {
     synchronized (LOCK) {
       teardownLocked();
@@ -789,14 +795,14 @@ public final class LinuxVpn {
 
     String rulesDel = buildTeardownRules(excludeSelf);
     if (hasV4Rules) {
-      runIpBatch(false, rulesDel, false);
+      runIpBatch(false, rulesDel, Batch.CLEANUP);
     } else {
-      runIpBatch(false, "route flush table " + VPN_ROUTE_TABLE + "\n", false);
+      runIpBatch(false, "route flush table " + VPN_ROUTE_TABLE + "\n", Batch.CLEANUP);
     }
     if (hasV6) {
-      runIpBatch(true, rulesDel, false);
+      runIpBatch(true, rulesDel, Batch.CLEANUP);
     }
-    runIpBatch(false, "link set dev " + ifname + " down\nlink del dev " + ifname + "\n", false);
+    runIpBatch(false, "link set dev " + ifname + " down\nlink del dev " + ifname + "\n", Batch.CLEANUP);
     System.err.println("[apksim] vpn torn down " + ifname);
   }
 
@@ -809,13 +815,14 @@ public final class LinuxVpn {
   }
 
   static boolean addOrRemoveAddress(InetAddress address, int prefixLength, boolean add) {
-    if (address == null) return false;
+    // VpnService.check, without Builder.addAddress's additional wildcard restriction.
+    if (address.isLoopbackAddress()) throw new IllegalArgumentException("Bad address");
     checkPrefix(address, prefixLength);
     synchronized (LOCK) {
       if (activeInterface == null) return false;
       String verb = add ? "addr replace " : "addr del ";
       return runIpBatch(address instanceof Inet6Address,
-          verb + address.getHostAddress() + "/" + prefixLength + " dev " + activeInterface + "\n", false);
+          verb + address.getHostAddress() + "/" + prefixLength + " dev " + activeInterface + "\n", Batch.OPTIONAL);
     }
   }
 
@@ -831,8 +838,16 @@ public final class LinuxVpn {
     }
   }
 
-  private static boolean runIpBatch(boolean ipv6, String commands, boolean failOnError) {
-    List<String> cmd = ipv6 ? List.of("ip", "-6", "-force", "-batch", "-") : List.of("ip", "-force", "-batch", "-");
+  private enum Batch { REQUIRED, OPTIONAL, CLEANUP }
+
+  private static boolean runIpBatch(boolean ipv6, String commands, Batch mode) {
+    List<String> cmd = new ArrayList<>();
+    cmd.add("ip");
+    if (ipv6) cmd.add("-6");
+    // Setup stops on the first error. Cleanup must try every deletion even after a partial setup.
+    if (mode == Batch.CLEANUP) cmd.add("-force");
+    cmd.add("-batch");
+    cmd.add("-");
     try {
       Process proc = new ProcessBuilder(cmd).redirectErrorStream(true).start();
       try (var out = proc.getOutputStream()) {
@@ -841,7 +856,7 @@ public final class LinuxVpn {
       String output = new String(proc.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
       int rc = proc.waitFor();
       if (rc != 0) {
-        if (failOnError) {
+        if (mode == Batch.REQUIRED) {
           throw new IllegalStateException("ip batch failed (rc=" + rc + "): " + output);
         }
         return false;
@@ -849,7 +864,7 @@ public final class LinuxVpn {
       return true;
     } catch (IOException | InterruptedException e) {
       if (e instanceof InterruptedException) Thread.currentThread().interrupt();
-      if (failOnError) {
+      if (mode == Batch.REQUIRED) {
         throw new IllegalStateException("ip batch error (is iproute2 installed?): " + e.getMessage(), e);
       }
       return false;

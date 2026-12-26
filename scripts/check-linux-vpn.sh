@@ -13,10 +13,13 @@ package dev.apksim;
 
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.channels.DatagramChannel;
 import java.nio.channels.SocketChannel;
 import java.util.List;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLSocketFactory;
 
 public final class LinuxVpnCheck {
   private static int failures;
@@ -32,6 +35,19 @@ public final class LinuxVpnCheck {
       check(false, label + " (did not throw)");
     } catch (IllegalArgumentException expected) {
       check(true, label);
+    }
+  }
+
+  private static void checkTls(SSLSocketFactory factory, String provider) throws Exception {
+    try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+         Socket raw = new Socket(server.getInetAddress(), server.getLocalPort());
+         Socket peer = server.accept();
+         Socket tls = factory.createSocket(raw, "localhost", server.getLocalPort(), true)) {
+      int fd = LinuxVpn.socketFd(raw);
+      check(fd >= 0 && LinuxVpn.socketFd(tls) == fd, provider + " layered TLS protects the original socket");
+    }
+    try (Socket direct = factory.createSocket()) {
+      check(LinuxVpn.socketFd(direct) >= 0, provider + " supports protect before connect");
     }
   }
 
@@ -55,6 +71,17 @@ public final class LinuxVpnCheck {
     checkThrows(() -> LinuxVpn.checkPrefix(v4Addr, 33), "checkPrefix rejects IPv4 > 32");
     checkThrows(() -> LinuxVpn.checkPrefix(v6Addr, -1), "checkPrefix rejects IPv6 < 0");
     checkThrows(() -> LinuxVpn.checkPrefix(v6Addr, 129), "checkPrefix rejects IPv6 > 128");
+
+    checkThrows(() -> LinuxVpn.addOrRemoveAddress(InetAddress.ofLiteral("127.0.0.1"), 8, true), "reject adding loopback");
+    checkThrows(() -> LinuxVpn.addOrRemoveAddress(InetAddress.ofLiteral("::1"), 128, false), "reject removing loopback");
+    try {
+      LinuxVpn.addOrRemoveAddress(null, 0, true);
+      check(false, "reject null address");
+    } catch (NullPointerException expected) {
+      check(true, "reject null address");
+    }
+    check(!LinuxVpn.addOrRemoveAddress(InetAddress.ofLiteral("0.0.0.0"), 0, true),
+        "dynamic wildcard passes validation but has no active tunnel");
 
     check("172.19.0.1/30".equals(new LinuxVpn.Cidr(v4Addr, 30).format()), "Cidr.format keeps host bits");
     check("172.19.0.0/30".equals(new LinuxVpn.Cidr(v4Addr, 30).formatNetwork()), "Cidr.formatNetwork masks IPv4 host bits");
@@ -158,6 +185,10 @@ public final class LinuxVpnCheck {
     try (Socket s = new Socket()) {
       check(LinuxVpn.socketFd(s) >= 0, "socketFd extracts fd from plain Socket");
     }
+    checkTls((SSLSocketFactory) SSLSocketFactory.getDefault(), "JDK");
+    SSLContext conscrypt = SSLContext.getInstance("TLS", org.conscrypt.Conscrypt.newProvider());
+    conscrypt.init(null, null, null);
+    checkTls(conscrypt.getSocketFactory(), "Conscrypt");
     try (SocketChannel sc = SocketChannel.open()) {
       check(LinuxVpn.socketFd(sc.socket()) >= 0, "socketFd extracts fd from SocketChannel.socket()");
     }
@@ -184,9 +215,14 @@ public final class LinuxVpnCheck {
           false);
       int fd = LinuxVpn.openAndConfigureTun(cfg);
       check(fd >= 0, "live openAndConfigureTun opens TUN fd and configures interface");
+      LinuxVpn.reset();
+      check(!java.nio.file.Files.exists(java.nio.file.Path.of("/sys/class/net/tun0/tun_flags")),
+          "reset removes the tunnel even with the test's descriptor still open");
       if (fd >= 0) LinuxVpn.closeQuietly(fd);
+      int next = LinuxVpn.openAndConfigureTun(cfg);
+      check(next >= 0, "next test can establish after reset");
+      if (next >= 0) LinuxVpn.closeQuietly(next);
       LinuxVpn.teardown();
-      check(true, "live teardown completes cleanly");
     } else {
       System.out.println("skip live TUN/protect check (requires Linux container with CAP_NET_ADMIN and /dev/net/tun)");
     }
@@ -200,8 +236,11 @@ public final class LinuxVpnCheck {
 }
 JAVA
 "$JDK/bin/javac" --release 22 -cp "$CP" -d "$TMP" "$TMP/LinuxVpnCheck.java"
+# Conscrypt probes android.os.Build when present. This standalone JVM has no Robolectric sandbox.
+CP="$(tr ':' '\n' <<<"$CP" | grep -v '/android-all-' | tr '\n' ':')"
 "$JDK/bin/java" --enable-native-access=ALL-UNNAMED \
   --add-opens=java.base/java.io=ALL-UNNAMED \
+  --add-opens=java.base/sun.security.ssl=ALL-UNNAMED \
   --add-opens=java.base/java.net=ALL-UNNAMED \
   --add-opens=java.base/sun.nio.ch=ALL-UNNAMED \
   -cp "$TMP:$CP" dev.apksim.LinuxVpnCheck

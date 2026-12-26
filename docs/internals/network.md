@@ -342,9 +342,9 @@ Castle first it works.
 framework Builder's `mConfig`, `mAddresses`, and `mRoutes` so framework checks such as rejecting host bits in `addRoute`
 stay intact) on
 Linux containers (`/.dockerenv` or `/run/.containerenv`) when `/dev/net/tun` is present (and neither
-`apksim.beamSandbox` nor `-Dapksim.vpn=false` is set; pass `-Dapksim.vpn=true` to opt in inside a custom network
-namespace outside Docker/Podman). `SimRunner.addLazyShadows` inlines the presence check so `LinuxVpn` stays unloaded
-for apps that never touch `VpnService`, and `LinuxVpn.available` additionally checks `CAP_NET_ADMIN` in
+`apksim.beamSandbox` nor `-Dapksim.vpn=false` is set). A network namespace alone can share the host's
+`/etc/resolv.conf`, so there is no override for running outside a container. `SimRunner.addLazyShadows` inlines the
+presence check so `LinuxVpn` stays unloaded for apps that never touch `VpnService`, and `LinuxVpn.available` additionally checks `CAP_NET_ADMIN` in
 `/proc/self/status` (`CapEff` bit 12) before modifying routes or opening TUN.
 
 - **TUN and protect syscalls:** uses JDK 22 FFM (`open`, `ioctl(TUNSETIFF)`, `setsockopt(SOL_SOCKET, SO_MARK)`,
@@ -354,8 +354,11 @@ for apps that never touch `VpnService`, and `LinuxVpn.available` additionally ch
   `FileInputStream.read()` throws `IOException: Resource temporarily unavailable` (`EAGAIN`) when idle instead of
   returning `0` as Android's `IoBridge` does. `protect(Socket)` and `protect(DatagramSocket)` resolve descriptors across
   plain sockets, `SocketChannel`, `DatagramSocket` delegates (`DatagramSocketAdaptor` / `NetMulticastSocket`), and
-  `DatagramChannel`.
-- **Conflict refusal and policy routing (`ip -force -batch -` via `iproute2`):** after tearing down any prior tunnel of
+  `DatagramChannel`. For layered TLS the JDK's `self` and Conscrypt's `socket` lead to the real socket. Calling
+  `Socket.getImpl()` on the wrapper can allocate an unrelated fd. The launcher opens `sun.security.ssl` in Linux
+  containers with TUN, and unknown TLS wrappers fail protection. Dynamic address changes follow `VpnService.check`
+  (loopback and prefix checks). Only the Builder adds a wildcard check.
+- **Conflict refusal and policy routing (`ip -batch -` via `iproute2`):** after tearing down any prior tunnel of
   its own, `openAndConfigureTun` inspects `/sys/class/net/*/tun_flags`, `ip -4/-6 rule show` (prefs `100`, `105`, `110`,
   `120`, `200`), and `ip -4/-6 route show table 200`; if any foreign tunnel, rule, or route already exists, it refuses
   without touching the namespace (do not combine with `--network host`). Otherwise it brings up `tun%d` with MTU and
@@ -364,17 +367,18 @@ for apps that never touch `VpnService`, and `LinuxVpn.available` additionally ch
   app excludes its own package via `addDisallowedApplication` or an allowlist omitting itself), `110` (`127.0.0.0/8` /
   `::1/128` to `main`), `120` (`lookup main suppress_prefixlength 0` so container bridge subnets such as Docker's `eth0`
   and control ports stay reachable), and `200` (`lookup 200`). If the best-effort IPv6 batch fails partway, any partial
-  IPv6 rules, table `200` routes, and IPv6 addresses on `tun%d` are rolled back. Loose RPF (`rp_filter = 2`) is written
-  best-effort on `all`, `default`, `tun*`, and `eth*`/`en*` so replies on `eth0` for fwmark-routed sockets are not
-  dropped.
+  IPv6 rules, table `200` routes, and IPv6 addresses on `tun%d` are rolled back. Only cleanup uses `-force` to
+  continue past missing entries. The namespace's `rp_filter` settings stay untouched, including on rollback.
 - **DNS and cleanup:** `HostNetworks.ensureInstalled()` runs before `/etc/resolv.conf` is updated with the Builder's DNS
   servers so `ConnectivityManager` / `NetworkCallback` observers keep the container's original upstream DNS.
   `VpnService.onDestroy()` (calling `super.onDestroy()` to keep `ShadowService` cleanup), `Standby.onHalt` (covering
-  `quit` and `restart`/`relaunch`, which bypass JVM shutdown hooks via `Runtime.halt`), and a JVM shutdown hook
+  `quit`, warm client hangup and relaunch, which bypass JVM shutdown hooks), `SimTestEnvironment.resetState`
+  between tests when `LinuxVpn` is loaded, and a JVM shutdown hook
   (`apksim-vpn-cleanup`, for `SIGTERM`) remove owned rules, flush table `200`, delete the TUN link, and restore
   `/etc/resolv.conf`.
 - Checked by `scripts/check-linux-vpn.sh` (unit checks in `run-quick-checks.py`) and `scripts/vpn-live-check.sh`
   (run in `scripts/ci-smoke.sh` `device` lane with `--cap-add=NET_ADMIN --device /dev/net/tun` using
-  `testapks/vpn-fixture/vpn-fixture.apk`: ToyVpn packet loop, `protect()` relay, foreign-conflict refusal,
-  `kill-restore` restart & `quit` cleanup, `addDisallowedApplication(ownPackage)` `uidrange` rule, and non-blocking
-  `FileInputStream` behavior). Not done: per-app UID split tunneling for other packages, macOS `utun` support.
+  `testapks/vpn-fixture/vpn-fixture.apk`: ToyVpn packet loop, relay socket mark checked with `ss` before the
+  echo reply, foreign-conflict refusal, cleanup on `kill-restore`, `quit` and warm client disconnect, re-establishment,
+  `addDisallowedApplication(ownPackage)` `uidrange` rule, and non-blocking `FileInputStream` behavior).
+  Not done: per-app UID split tunneling for other packages, macOS `utun` support.

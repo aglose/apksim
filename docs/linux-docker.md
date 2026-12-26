@@ -394,29 +394,33 @@ docker run --rm -d --name vpn-sim \
   -v "$PWD:/work" apksim:latest --control 7400 /work/app.apk
 ```
 
-Do not combine this with `--network host`: with `--network host` the container shares the host's network namespace, so
-policy-routing rules, routes, and `/etc/resolv.conf` changes affect the host itself. Run at most one VPN-using `apksim`
-instance per network namespace; `establish()` refuses rather than overwriting an existing TUN interface, routes in
-table `200`, or policy rules at preferences `100`, `105`, `110`, `120`, or `200`.
+Use a Docker or Podman container with its own network namespace and its own writable `/etc/resolv.conf`.
+Do not use `--network host` or bind-mount the host's resolver file. A separate network namespace alone can
+still share the host's resolver file, so `-Dapksim.vpn=true` cannot enable TUN outside a container.
+Run at most one VPN instance per network namespace. `establish()` refuses an existing TUN interface,
+routes in table `200`, or policy rules at preferences `100`, `105`, `110`, `120`, or `200`.
+apksim leaves `rp_filter` unchanged. Strict reverse-path filtering can drop replies to protected sockets.
 
-When running inside a container with `/dev/net/tun` and `CAP_NET_ADMIN` (and not in `--beam-sandbox` or
-`--jvm -Dapksim.vpn=false`; pass `--jvm -Dapksim.vpn=true` to opt in inside a custom network namespace on a Linux host):
+TUN support requires the device and `CAP_NET_ADMIN`. Both `--beam-sandbox` and `--jvm -Dapksim.vpn=false` disable it.
 
 - `VpnService.prepare()` returns `null` (pre-authorized, no system consent dialog).
 - `VpnService.Builder.establish()` opens `/dev/net/tun` (`IFF_TUN | IFF_NO_PI`), brings up `tun0` with the requested
   addresses, MTU, routes (`table 200`), excluded routes (`throw`), and DNS servers (`/etc/resolv.conf`, restored on
-  `VpnService.onDestroy()`, `quit`, process restart via `Standby.onHalt`, and `SIGTERM`), and returns a real
+  `VpnService.onDestroy()`, `quit`, restart, warm launcher disconnect, test reset and `SIGTERM`), and returns a real
   `ParcelFileDescriptor` whose `detachFd()` passes the kernel TUN descriptor to the app's VPN engine.
 - `VpnService.protect(int|Socket|DatagramSocket)` sets `SO_MARK = 0x20000` on the socket so Linux policy routing sends
   protected tunnel sockets through the `main` table (`eth0`) without routing loops, while unmarked container traffic
-  enters `tun0`.
+  enters `tun0`. For TLS, protect the underlying socket before connecting. Layered JDK and Conscrypt TLS
+  sockets are supported too. `protect` returns `false` for unknown TLS wrappers.
 - `addDisallowedApplication` with the app's own package name (or `addAllowedApplication` omitting it) adds a
   `uidrange <uid>-<uid> lookup main` rule at preference `105` so the engine's own sockets bypass `tun0` instead of
-  looping, matching Android; per-app filtering for other package names is not enforced in a single-app container.
+  looping. This also bypasses the tunnel for other processes with the same Linux UID. If the app runs as root,
+  use `docker exec --user 65534 vpn-sim ...` to test traffic through the tunnel. Other package names have no
+  separate Linux UIDs in a single-app container.
 
-Without `--device /dev/net/tun` and `--cap-add=NET_ADMIN`, or outside a container without `-Dapksim.vpn=true`,
-`VpnService` falls back to Robolectric's default stand-in, so ordinary containers and bare-metal Linux hosts are
-unaffected. Limits: with Android's default `setBlocking(false)` (`O_NONBLOCK`), native engines (`detachFd()`/`getFd()`)
+Outside a container or without the TUN device, Robolectric handles `VpnService`. With the device but without
+`CAP_NET_ADMIN`, `establish()` returns `null` and leaves networking alone. With Android's default
+`setBlocking(false)` (`O_NONBLOCK`), native engines (`detachFd()`/`getFd()`)
 work as on a device, whereas OpenJDK's `FileInputStream.read()` throws `IOException: Resource temporarily unavailable`
 (`EAGAIN`) when no packet is waiting instead of returning `0` as Android's `IoBridge` does—Java packet loops should
 call `VpnService.Builder.setBlocking(true)` (or catch `EAGAIN` / use `Os.read()`). macOS is unchanged.

@@ -3,12 +3,13 @@
 # Verifies:
 #   1. VpnService.Builder real framework validation (host bits rejected on addRoute) and establish() on Linux TUN.
 #   2. Real packet flow through tun0 -> Java ToyVpn FileInputStream/FileOutputStream loop -> protect(DatagramSocket)
-#      upstream relay on eth0 -> tun0 -> client UDP socket.
+#      upstream relay to a local echo server -> tun0 -> client UDP socket. Check the sending socket's mark with ss.
 #   3. Refusal when a second apksim instance tries to establish() while tun0 / policy rules already exist, without
 #      disturbing the active tunnel or /etc/resolv.conf.
 #   4. Process restart (kill-restore via Standby.relaunch) runs Standby.onHalt cleanup: rules, table 200, tun0, and
 #      /etc/resolv.conf are restored before the new instance starts, and a fresh establish() works afterward.
 #   5. Normal quit (Standby.halt) restores rules, table 200, tun0, and /etc/resolv.conf cleanly.
+#      A warm launcher's disconnect must do the same, allowing step 6 to establish again.
 #   6. addDisallowedApplication(ownPackage) installs the uidrange bypass rule (pref 105) so own sockets bypass tun0,
 #      and cleans it up on quit.
 #   7. Default non-blocking (setBlocking(false)) descriptor throws EAGAIN on OpenJDK FileInputStream.read as documented.
@@ -26,8 +27,13 @@ LOG1="$WORK/apksim1.log"
 LOG2="$WORK/apksim2.log"
 LOG3="$WORK/apksim3.log"
 LOG4="$WORK/apksim4.log"
+WARM_LOG="$WORK/warm.log"
 ORIG_RESOLV="$WORK/resolv.orig"
 cp /etc/resolv.conf "$ORIG_RESOLV"
+snapshot_rpf() {
+  grep -H . /proc/sys/net/ipv4/conf/*/rp_filter
+}
+snapshot_rpf > "$WORK/rpf.orig"
 
 PIDS=()
 cleanup() {
@@ -40,7 +46,7 @@ trap cleanup EXIT
 
 fail() {
   echo "vpn-live-check: FAIL: $1" >&2
-  for f in "$LOG1" "$LOG2" "$LOG3" "$LOG4"; do
+  for f in "$LOG1" "$LOG2" "$LOG3" "$LOG4" "$WARM_LOG"; do
     if [[ -s "$f" ]]; then
       echo "--- tail $f ---" >&2
       tail -25 "$f" >&2
@@ -80,9 +86,9 @@ wait_ctl() {
 }
 
 wait_log() {
-  local file="$1" pat="$2" secs="${3:-15}" i
+  local file="$1" pat="$2" secs="${3:-15}" count="${4:-1}" i
   for ((i = 0; i < secs * 10; i++)); do
-    grep -q "$pat" "$file" 2>/dev/null && return 0
+    [[ "$(grep -c "$pat" "$file" 2>/dev/null || true)" -ge "$count" ]] && return 0
     sleep 0.1
   done
   return 1
@@ -115,6 +121,7 @@ assert_clean_netns() {
   if ! cmp -s "$ORIG_RESOLV" /etc/resolv.conf; then
     fail "$label: /etc/resolv.conf not restored (expected '$(cat "$ORIG_RESOLV")', got '$(cat /etc/resolv.conf)')"
   fi
+  snapshot_rpf | cmp -s "$WORK/rpf.orig" - || fail "$label: rp_filter changed"
   echo "ok   clean netns verified ($label)"
 }
 
@@ -138,11 +145,18 @@ ETH0_IP="$(ip -4 -o addr show dev eth0 | awk '{print $4}' | cut -d/ -f1 | head -
 [[ -n "$ETH0_IP" ]] || fail "could not determine eth0 IPv4 address"
 
 python3 - "$ETH0_IP" "$ECHO_PORT" <<'PY' &
-import socket, sys
+import socket, subprocess, sys
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 s.bind((sys.argv[1], int(sys.argv[2])))
 while True:
     data, addr = s.recvfrom(2048)
+    # Local delivery alone succeeds without protect(). The relay keeps this socket open
+    # until we reply, so inspect the kernel's mark on that exact UDP source port.
+    rows = subprocess.check_output(["ss", "-Huane", "sport", "=", ":" + str(addr[1])], text=True).splitlines()
+    marks = [token for row in rows for token in row.split() if token.startswith("fwmark:")]
+    expected = [] if data == b"hello-exclude-self" else ["fwmark:0x20000"]
+    if len(rows) != 1 or marks != expected:
+        sys.exit(f"vpn-live-check: unexpected relay socket for {data!r}: {rows}")
     s.sendto(b"UPSTREAM:" + data, addr)
 PY
 ECHO_PID=$!
@@ -197,15 +211,17 @@ echo "ok   second apksim instance refused without disturbing active tunnel"
 #    before the new JVM launches, and re-establishing afterward must still work.
 TASK_ID="0123456789abcdef0123456789abcdef"
 ctl "$PORT" "kill-restore $TASK_ID" >/dev/null 2>&1 || true
-# Wait briefly for old JVM to halt and new JVM to rebind the control port.
-sleep 0.5
-wait_ctl "$PORT" 30 || fail "apksim1 did not come back on $PORT after kill-restore"
+# Only the new JVM can report this task ID. A ping alone can reach the old one.
+deadline=$((SECONDS + 30))
+until [[ "$(ctl "$PORT" "kill-restore status" 2>/dev/null || true)" == "$TASK_ID" ]]; do
+  (( SECONDS < deadline )) || fail "apksim1 did not restore task $TASK_ID"
+  sleep 0.1
+done
 assert_clean_netns "after kill-restore restart"
 
 # Re-establish after restart and verify traffic + DNS work again.
 ctl "$PORT" "open vpnfixture://start?upstream=${ETH0_IP}:${ECHO_PORT}" >/dev/null || fail "re-establish after restart failed"
-wait_log "$LOG1" '\[apksim\] vpn established tun0' 15 || fail "re-establish did not log after restart"
-sleep 0.3
+wait_log "$LOG1" '\[vpn-fixture\] established fd=' 15 2 || fail "re-establish did not log after restart"
 grep -qx 'nameserver 10.200.0.2' /etc/resolv.conf || fail "/etc/resolv.conf not set on post-restart establish"
 REPLY2="$(udp_exchange 198.51.100.1 5353 "hello-after-restart")" || fail "UDP exchange after restart failed"
 [[ "$REPLY2" == "UPSTREAM:hello-after-restart" ]] || fail "unexpected post-restart reply: $REPLY2"
@@ -215,6 +231,32 @@ echo "ok   re-established and passed traffic after restart ($REPLY2)"
 ctl "$PORT" quit >/dev/null || fail "quit failed"
 wait_pid_exit "$PID1" 15 || fail "apksim1 did not exit after quit"
 assert_clean_netns "after quit"
+
+# Disconnect the launcher after a confirmed warm hand-off. The JVM outlives its
+# client briefly. Wait for that JVM too before reusing its control port.
+ROOT="$(dirname "$(readlink -f "$(command -v "$APKSIM")")")"
+KEY="$ROOT"
+if [[ -n "${APKSIM_HOME:-}" && "$APKSIM_HOME" != "$ROOT/work" ]]; then KEY="$ROOT:$APKSIM_HOME"; fi
+SOCK="$("$ROOT/work/runtime/apksim-client" sock "$KEY" "" 1)"
+APKSIM_STANDBY=1 APKSIM_STANDBY_REFILL=0 "$APKSIM" --spawn-standby "" 1
+deadline=$((SECONDS + 60))
+until [[ -S "$SOCK" ]]; do
+  (( SECONDS < deadline )) || fail "standby did not become ready"
+  sleep 0.1
+done
+read -r WARM_PID < "$SOCK.pid"
+APKSIM_STANDBY=1 APKSIM_STANDBY_REFILL=0 "$APKSIM" --headless --control "$PORT" "$APK" >"$WARM_LOG" 2>&1 &
+CLIENT=$!
+PIDS+=("$CLIENT")
+wait_ctl "$PORT" 30 || fail "warm control port did not become ready"
+grep -q '\] handoff ' "$WARM_LOG" || fail "expected a warm launch"
+ctl "$PORT" "open vpnfixture://start" >/dev/null || fail "warm start failed"
+wait_log "$WARM_LOG" '\[vpn-fixture\] established fd=' || fail "warm VPN did not establish"
+grep -qx 'nameserver 10.200.0.2' /etc/resolv.conf || fail "warm VPN did not set DNS"
+kill "$CLIENT"
+wait_pid_exit "$CLIENT" || fail "warm launcher did not exit"
+wait_pid_exit "$WARM_PID" || fail "warm JVM did not exit after disconnect"
+assert_clean_netns "after warm client disconnect"
 
 # 6. addDisallowedApplication(ownPackage): pref 105 uidrange rule keeps own kernel UID out of tun0 while other UIDs
 #    route in, so the engine can forward upstream traffic without calling protect().
