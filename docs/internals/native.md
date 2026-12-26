@@ -592,15 +592,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     `theKernelsFilesAreThere` (the files of `/proc` and `/sys` any app may read on a device, and libraries do: add the next one that turns up missing),
     `aLibraryCanAskWhetherAnAddressIsReadable`, `nftwAndFtwWalkAsAndroids`; `numbersAndLongDoublesAreAndroids` for `lroundl`.
   - Not done: `getauxval(AT_HWCAP)` is still 0, so a library that asks it (cpuinfo on arm64) sees no optional CPU
-    features. A host function bound as it is (`strtol`) does not reach a copy of errno's address the caller took before the
-    call (clang keeps `__errno()`'s answer): `errno = 0; strtol(...); errno == ERANGE` in one function reads 0 on the Mac.
-    These do reach it (`REPORTED` in `bionic_net.c`, `socketErrno` in `libcfixture.c`): `socket`, `socketpair`, `close`,
+    features. On macOS arm64, `host-same` functions such as `strtol` now sync cached `__errno()` pointers via the
+    `bionic.c` trampoline (see "Cached `__errno()` pointers on macOS arm64" below); explicit shims also report errno
+    directly (`REPORTED` in `bionic_net.c`, `socketErrno` in `libcfixture.c`: `socket`, `socketpair`, `close`,
     `bind`, `connect`, `accept`, `accept4`, `getsockname`, `getpeername`, `send`, `sendto`, `sendmsg`, `recv`, `recvfrom`,
-    `recvmsg`, `setsockopt`, `getsockopt`, `poll`, the interface `ioctl`s, `read` and `write`. Also `readv`, `writev`, `pread`, `pwrite`, `preadv`,
-    `pwritev` and the positional calls' 64-bit aliases (the cached pointer check in `ioerrno.c`). BoringSSL clears errno before
-    every operation, so Cronet took EINPROGRESS for connected and EAGAIN for end of stream. Not done: the host's `listen`,
-    `shutdown` and `select`, and `inet_pton`, `inet_ntop`, `getifaddrs` and `getaddrinfo`, which set
-    errno for some failures.
+    `recvmsg`, `setsockopt`, `getsockopt`, `poll`, the interface `ioctl`s, `read` and `write`, plus `readv`, `writev`,
+    `pread`, `pwrite`, `preadv`, `pwritev` and their 64-bit aliases in `ioerrno.c`). BoringSSL clears errno before
+    every operation, so Cronet took EINPROGRESS for connected and EAGAIN for end of stream.
 - A Mac stream receive can leave the source address untouched and give a length of zero. In that case
   `received_address` returns length zero without reading the family from a previous datagram. `recvaddr.c` checks
   both `recvfrom` and `recvmsg` after UDP, plus a datagram with space for one address byte.
@@ -774,7 +772,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     address before a call and read there after it (as "socketErrno" checks), which a host's own function does not write to.
     The same goes for `mkdir`, `rmdir`, `unlink`, `rename`, `link`, `symlink` and `readlink`. Their plain names now
     report errors as their `*at` counterparts do. `patherrno.c` keeps one pointer across all seven and checks
-    ENOTEMPTY (66 on the Mac, 39 on Android). Other `host-same` calls can still leave that pointer stale.
+    ENOTEMPTY (66 on the Mac, 39 on Android). Other `host-same` libc/POSIX calls are covered on macOS arm64 by the
+    `bionic.c` errno-sync trampoline.
   - Errors: size 0 is -22 (not -1 with an errno), `getSize` of anything else is 0, `dupFromJava` of NULL, another class or a closed
     one is -1. `setProt` of a descriptor that is no region is -1 with ENOTTY, where a device ends the process.
   - Not done: a PROT_EXEC map of a region on the Mac is separate memory (macOS refuses to run a shared file's pages; the
@@ -1142,3 +1141,27 @@ rewriting a particular reference will succeed or whether a missing import will b
   any thread in `vsnprintf` (a JIT compiler thread crashed in `localeconv_l` while a standby booted, under load). The
   launcher sets `LC_NUMERIC=en_US.UTF-8` on macOS, the value libandroid_runtime's `JNI_OnLoad` sets, so its
   `setlocale` changes nothing. Check new native libraries for `setlocale` imports (`nm -u`).
+
+### Cached `__errno()` pointers on macOS arm64
+
+Bionic's `<errno.h>` declares `int *__errno(void)` with `__attribute__((__const__))`, so Clang caches `&t_errno` in a
+register across libc calls (`*ep = 0; strtol(...); if (*ep == ERANGE) ...`). Functions bound directly from macOS
+`libSystem` (`host-same` symbols such as `strtol`, `strtod`, `fopen`, `dup`, `readdir`) and shims that do not call
+`bionic_set_errno` read and write Darwin's thread-local `errno` without touching `t_errno`. On macOS arm64
+`bionic_lookup` wraps executable libc/POSIX function targets in 8-byte trampolines (`_esync_table`, `ESYNC_MAX = 4096`)
+that sync `t_errno` to Darwin's `errno` on entry, tail-jump with `sp` and all register/floating-point arguments intact,
+and translate any non-zero Darwin `errno` change back to `t_errno` on return (restoring Darwin's `errno` if the target
+internally cleared it to 0 while `t_errno` was non-zero, so a later uncached `__errno()` read does not overwrite
+`t_errno`).
+The per-thread return stack (`ESYNC_DEPTH = 64`) reserves slots before writing and copies before releasing for
+async-signal safety, and records caller `sp` so frames abandoned by `longjmp`/`siglongjmp` or unwinding on the main
+stack are pruned on both entry and return (`esync_leave(caller_sp)` drops abandoned inner frames before returning from
+an outer wrapped call, while leaving `sigaltstack` and tail-call frames intact).
+Non-errno NDK handle/graphics/audio lookups, data symbols (including `__TEXT,__const` such as `in6addr_loopback`,
+filtered via Mach-O section instruction flags), `libsystem_m` (math functions never set `errno` on macOS) and math
+shims (`sincos`, `sincosf`, `fegetround`, `fesetround`, `ilogb`, `ilogbf`, `lroundl`/`llroundl`, `sqrtl`),
+C++/unwinder/thread/callback/non-returning/return-address-reading/signal-handler symbols (skipped by both name and
+resolved target pointer via `esync_skip_ptr`, so aliases such as `sigaction64`, `nftw64`, `ftw64`, `__register_atfork`
+and `llroundl`, as well as `backtrace*`, stay unwrapped), hot zlib compression, and hot string/allocator symbols are
+not wrapped. Checked by `cachederrno.c` in `scripts/native-loader-check.sh` and `libcfixture.c` `check_socket_errno`
+(both Mac and Linux).
