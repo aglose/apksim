@@ -92,9 +92,11 @@ another). It never fetches anything to launch an APK.
   slower.
 - **System packages the image installs and a tarball cannot bring.** `libexpat1` (`android.util.Xml.parse` fails without it)
   and `tzdata`, with `tzdata-legacy` for old zone names such as `US/Pacific`: most hosts have the first two. Optional: Mesa for offscreen GLES (`libegl1
-  libgles2 libegl-mesa0 libgl1-mesa-dri`, with `EGL_PLATFORM=surfaceless` set), for `apksim serve` the encoders
+  libgles2 libegl-mesa0 libgl1-mesa-dri`), for `apksim serve` the encoders
   (`libopenh264-7 libvpx9 libopus0`), and for WebView pages `libwebkit2gtk-4.1-0 xvfb libxtst6`. Without the last three a
   WebView stays blank, and the log says so. It never uses your own display.
+- **Locale.** With none set, or `C`, the launcher uses `C.UTF-8`, so paths that are not ASCII work. A locale that the host
+  does not have (`LANG=en_US.UTF-8` over ssh, say) leaves Java without UTF-8 names: use one it has, or none.
 - **No sandbox**, as in the image, where the container is the boundary. Here the APK runs with your user's rights, and
   so do the web pages a WebView shows (WebKit's own sandbox is off): run only APKs you trust, or
   start apksim inside a sandbox of your own.

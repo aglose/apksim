@@ -13,15 +13,18 @@ on:
         description: A published version, without the v
         required: true
 
-permissions:
-  contents: write   # the release's files
-  packages: read
+permissions: {}
 
 concurrency:
   group: linux-tarballs-${{ inputs.version || github.event.release.tag_name }}
 
+env:
+  TAG: ${{ inputs.version && format('v{0}', inputs.version) || github.event.release.tag_name }}
+
 jobs:
-  tarball:
+  # Runs the packaged software, so nothing here can write to the release, and no token is left when it does: the checkout
+  # keeps none, only the steps that read GitHub have one, and the registry's sign-in is dropped after the pull.
+  package:
     strategy:
       fail-fast: false
       matrix:
@@ -30,33 +33,78 @@ jobs:
           - {arch: arm64, name: arm64, runner: ubuntu-24.04-arm}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      TAG: ${{ inputs.version && format('v{0}', inputs.version) || github.event.release.tag_name }}
+    permissions:
+      contents: read
+      packages: read
     steps:
       - uses: actions/checkout@v4
-      - name: Package the released image
+        with:
+          persist-credentials: false
+      - name: The released image and test app
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          GH_ACTOR: ${{ github.actor }}
         run: |
           V="${TAG#v}"
           [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]] || { echo "::error::not a version: $V"; exit 1; }
           [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = false ] || { echo "::error::$TAG is not published"; exit 1; }
-          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           IMAGE="ghcr.io/$GITHUB_REPOSITORY:$V-${{ matrix.arch }}"
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GH_ACTOR" --password-stdin
           docker pull -q "$IMAGE"
-          docker run --rm "$IMAGE" --version | grep -qx "apksim $V"
+          docker logout ghcr.io
           gh release download "$TAG" -p "apksim-testapp-$V.apk"
-          scripts/package-linux.sh "$IMAGE" "$V" dist --testapp "apksim-testapp-$V.apk"
-          scripts/package-linux-check.sh "dist/apksim-$V-linux-${{ matrix.name }}.tar.gz" "apksim-testapp-$V.apk" check "$IMAGE"
-      - name: Add it to the release
+      - name: Package it
         run: |
+          V="${TAG#v}"
+          scripts/package-linux.sh "$IMAGE" "$V" dist --testapp "apksim-testapp-$V.apk"
           cd dist
-          T="apksim-${TAG#v}-linux-${{ matrix.name }}.tar.gz"
+          T="apksim-$V-linux-${{ matrix.name }}.tar.gz"
           sha256sum "$T" > "$T.sha256"
-          gh release upload "$TAG" "$T" "$T.sha256" --clobber  # (over what a run that failed halfway left: a tarball made again has another hash)
+      # Before the software runs, which could change the file. It reaches the release only if the check below passes.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tarball-${{ matrix.name }}
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+      - name: Check it against the image
+        run: |
+          V="${TAG#v}"
+          docker run --rm "$IMAGE" --version | grep -qx "apksim $V"
+          scripts/package-linux-check.sh "dist/apksim-$V-linux-${{ matrix.name }}.tar.gz" "apksim-testapp-$V.apk" check "$IMAGE"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: check-${{ matrix.arch }}
           path: check
           if-no-files-found: ignore
+
+  # The only job that can write to the release. It runs nothing of the tarballs and of the repository. Both or none.
+  add:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write   # the release's files
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: tarball-*
+          path: dist
+          merge-multiple: true
+      - name: Add them to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd dist
+          FILES=()
+          for ARCH in x64 arm64; do
+            T="apksim-${TAG#v}-linux-$ARCH.tar.gz"
+            sha256sum -c "$T.sha256"
+            FILES+=("$T" "$T.sha256")
+          done
+          gh release upload "$TAG" "${FILES[@]}" --clobber  # (over what a run that failed halfway left: a tarball made again has another hash)
