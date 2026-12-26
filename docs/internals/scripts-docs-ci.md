@@ -28,6 +28,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   of the flick must end where it did.
 - `scripts/check-adb-push.sh` (CI quick check) runs `AdbPushCheck.java` on in-memory sync streams. It checks an
   unrelated sibling, interrupted and malformed packets, failed rename, retry and overlapping pushes (adb.md).
+- `scripts/check-handoff-restore.sh` (CI quick check, `HandoffRestoreCheck`) runs serve's WebSocket admission in memory
+  with a synthetic local APK and cached URL. It checks failed unpack, busy starts, retry, one-use restore and cleanup.
 - `scripts/check-window-times.sh` (CI, `run-quick-checks.py`) checks the times those touches get (`WindowTimes`) on a
   simulated clock, with random gestures and stalls.
 - `scripts/`: `setup.sh` (one-time; fetches Temurin 24 with `fetch-jdk.sh` and the released test app with

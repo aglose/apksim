@@ -2184,15 +2184,6 @@ public final class Serve {
       }
       takeover = new Session.Takeover(file, Long.parseLong(until), network);
     }
-    String restore = r.param("restore");
-    if (!beam && allowBeam && restore != null && seed == null) {
-      try {
-        seed = restoreSeed(restore, app);
-        ws.sendText("r its data is back on the server: it starts with what it had saved");
-      } catch (IOException e) {
-        ws.sendText("r could not restore its data (" + e.getMessage() + "): it starts without it");
-      }
-    }
     Map<String, String> options = new LinkedHashMap<>();
     for (String k : List.of("device", "appearance", "locale", "fontscale", "open", "orientation", "permissions", "codec",
         "still", "audiocodec")) {
@@ -2290,7 +2281,7 @@ public final class Serve {
       RANDOM.nextBytes(id);
       session = new Session(this, HexFormat.of().formatHex(id), app, options, ws);
       if (takeover != null) session.takeOver(takeover);
-      session.seedSlot = seed;  // the agent's moved data, or the server's restored data
+      session.seedSlot = seed;  // the agent's moved data
       if (keepKey != null) {
         if (keepId == null) session.keptState = "off";
         else if (took) {
@@ -2312,6 +2303,16 @@ public final class Serve {
         }
       }
       sessions.put(session.id, session);
+    }
+    // Admission has to win first. Resolve the APK and unpack outside the sessions lock, before prepareKept.
+    String restore = r.param("restore");
+    if (!beam && allowBeam && restore != null && seed == null) {
+      try {
+        restoreSeed(restore, session, ws);
+        ws.sendText("r its data is back on the server: it starts with what it had saved");
+      } catch (IOException | RuntimeException e) {
+        ws.sendText("r could not restore its data (" + e.getMessage() + "): it starts without it");
+      }
     }
     if (beam) agent.settled(catalog.buildHash(app.path()));
     System.err.printf("[serve] session %s: %s on %s%n", session.id, app.name(), session.device);
@@ -2814,26 +2815,35 @@ public final class Serve {
     return name;
   }
 
-  /**
-   * A hand-off's data back on the server (docs/beam.md phase 5, "a move that fails"): the tab moved a session to its
-   * Mac, the app quit here and its data was packed, then the Mac could not take it. The tab opens a session here again
-   * with the hand-off's ticket (`restore=`), and the pack it names (kept until the ticket expires) is unpacked into
-   * that session's own slot, then deleted: used once. The slot's name, or throws why not.
-   */
-  private String restoreSeed(String ticket, Catalog.App app) throws IOException {
+  // Tickets belong to this server. Exclude a second restore of the same pack without serializing other sessions.
+  private final Set<String> restoring = ConcurrentHashMap.newKeySet();
+
+  /** A failed move back to the server (docs/beam.md phase 5). Only a session taking its seed consumes the pack. */
+  private void restoreSeed(String ticket, Session session, WebSocket ws) throws IOException {
     String[] t = tickets.check(ticket);
     if (t == null || !t[0].matches("d[0-9a-f]{24}")) throw new IOException("its ticket has expired");
     Path zip = state.resolve("serve/handoff").resolve(t[0] + ".zip");
-    synchronized (this) {  // one restore per pack
+    if (!restoring.add(t[0])) throw new IOException("its data is being restored");
+    try {
       if (!Files.isRegularFile(zip, java.nio.file.LinkOption.NOFOLLOW_LINKS) || !catalog.sha256(zip).equals(t[1])) {
         throw new IOException("its data is gone (restored already, or expired)");
       }
+      // A configured URL has no app.path() even after download. Check the package against the file Session.start uses.
+      Path apk = catalog.file(session.app, what -> ws.sendText("p " + what), session::ending);
+      String name = seedFrom(zip, apk, "ks", n -> {}, n -> {});
       try {
-        // Serve's own namespace (ks): an agent sharing the state folder sweeps bm slots it does not know.
-        return seedFrom(zip, app.path(), "ks", n -> {}, n -> {});
-      } finally {
-        Files.deleteIfExists(zip);
+        synchronized (session) {  // stop() must either see the seed or leave its cleanup to us
+          if (session.ending()) throw new IOException("the session ended");
+          Files.deleteIfExists(zip);
+          session.seedSlot = name;
+        }
+      } catch (IOException | RuntimeException e) {
+        SlotPack.dropSeed(state, name, null, System.err::println);
+        releaseSeed(name);
+        throw e;
       }
+    } finally {
+      restoring.remove(t[0]);
     }
   }
 

@@ -847,10 +847,11 @@ First review:
   (still, since its app has quit: ~1.2 s to the Mac's first frame against ~0.5 s for a live move). Unticked, a move is
   phase 4's live one. If the server cannot hand off, the move goes on without the data (logged); if this Mac then
   fails to take the session (its sessions all in use, a refused grant, an instance that does not start), the page
-  opens the server's session again with the hand-off's ticket (`restore=`): the server, which keeps the pack until the
-  ticket expires (5 minutes), checks the ticket and that the data is this app's, unpacks it into a slot of the new
-  session's own (`bm<12 hex>-0`, erased with it as any other), deletes the pack (used once), says so in an `r` line,
-  and the app starts there with what it had saved. Past the ticket's life it starts without it, and says so.
+  opens the server's session again with the hand-off's ticket (`restore=`). Once the server admits the session, it
+  checks the ticket and the app's package, unpacks the data into the session's own slot (`ks<12 hex>-0`, erased
+  when it ends), deletes the pack and reports success in an `r` line. If the server is full or the restore fails,
+  the same ticket can be retried until it expires (5 minutes). Only one restore can succeed, even if two tabs try.
+  An admitted session that cannot restore starts without the moved data and says so.
   A move from the Mac to the server never takes data (the agent offers no handoff: what a site's app wrote on the
   visitor's Mac stays there).
 - **Behind a sign-in** (issue 173, protocol 2): as for the APK in phase 2, the agent's own download of the pack fails
