@@ -99,7 +99,10 @@ test runs) and `/data/local/tmp` (this
 instance's scratch); anything else is refused. Each sync SEND creates a unique hidden sibling with `CREATE_NEW`
 and the `.adbpush` suffix MediaStore skips. A fixed name could truncate an unrelated file or leave another writer
 on a file already published. On DONE, close, mark as pushed and set the unsigned timestamp before the atomic rename.
-A failed or interrupted transfer removes only its own staging file. The sender's mode is still ignored.
+On failure or disconnect, try to close and remove only this transfer's staging file. Cleanup errors must leave
+the original FAIL or EOF intact. For file system errors the reply gives the device path and reason, omitting
+host paths. A hard kill or failed cleanup can leave a hidden partial file. Nothing sweeps these files because
+another push may still be writing one. The sender's mode is still ignored.
 `pm clear PKG` fails with a pointer to `--fresh` / `ctl.py erase`
 (here the instance is both the app's process and the device, and the app's open databases would outlive a delete).
 Tools with an on-device server work (checked with the Android CLI: `android layout`, `input tap|text|scroll|key`,
