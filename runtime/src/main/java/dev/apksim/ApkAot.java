@@ -129,9 +129,9 @@ public final class ApkAot {
     }
 
     long pid = ProcessHandle.current().pid();
-    String tempSlot = "apkaot" + (pid % 100000);
-    Path tmpDir = state.resolve("tmp").resolve("apkaot-" + pid);
-    Files.createDirectories(tmpDir);
+    Path tmp = Files.createDirectories(state.resolve("tmp"));
+    if (Files.isSymbolicLink(tmp)) throw new IOException("linked training scratch folder: " + tmp);
+    Path tmpDir = Files.createTempDirectory(tmp, "apkaot-");
     Path jarTmp = cdsDir.resolve(key + ".jar.tmp." + pid);
     Path aotTmp = cdsDir.resolve(key + ".aot.tmp." + pid);
     Path stampTmp = cdsDir.resolve(key + ".stamp.tmp." + pid);
@@ -146,7 +146,7 @@ public final class ApkAot {
       if (hints.isEmpty()) {
         int rc = runLauncher(root, state, null, false, List.of(
             "--no-network", "--headless", "--fresh", "--no-autofill",
-            "--data-slots", tempSlot, "--timeout", "45", "--anr-timeout", "30",
+            "--data-slots", "apkaot", "--timeout", "45", "--anr-timeout", "30",
             "--jvm", "-Dapksim.exitAfterSettleMs=700",
             apk.toString()), tmpDir.resolve("prewarm.log"), LAUNCH_SEC);
         if (rc != 0) {
@@ -226,10 +226,10 @@ public final class ApkAot {
       // Wait 700 ms after first frame so classes loaded during post-frame startup settle are also archived into clean
       // shared CDS pages instead of landing in private Metaspace on every launch.
       long tRec0 = System.nanoTime();
-      int recRc = test != null ? recordTests(root, state, jarPath, tempSlot, confFile, tmpDir, framed.keySet(), runs, apk, test)
+      int recRc = test != null ? recordTests(root, state, jarPath, confFile, tmpDir, framed.keySet(), runs, apk, test)
           : runLauncher(root, state, jarPath, false, List.of(
           "--no-network", "--headless", "--fresh", "--no-autofill",
-          "--data-slots", tempSlot, "--timeout", "45", "--anr-timeout", "30",
+          "--data-slots", "apkaot", "--timeout", "45", "--anr-timeout", "30",
           "--jvm", "-Dapksim.exitAfterSettleMs=700",
           "--jvm", "-XX:AOTMode=record",
           "--jvm", "-XX:AOTConfiguration=" + confFile,
@@ -292,7 +292,6 @@ public final class ApkAot {
         Files.deleteIfExists(stampPath);
       }
       deleteTree(tmpDir);
-      deleteTempDataSlots(state.resolve("cache").resolve("data").resolve(pkg), tempSlot);
     }
   }
 
@@ -324,7 +323,7 @@ public final class ApkAot {
    * so it reaches no server a second time, and whether it passes does not matter. If it does not end well, the boot is
    * recorded without a test: no app code then.
    */
-  private static int recordTests(String root, Path state, Path jar, String slot, Path conf, Path tmpDir, Set<String> names,
+  private static int recordTests(String root, Path state, Path jar, Path conf, Path tmpDir, Set<String> names,
       List<TestAot.Run> runs, Path apk, Path test) throws IOException, InterruptedException {
     Path list = tmpDir.resolve("classes.txt");
     Files.write(list, names, StandardCharsets.UTF_8);
@@ -332,7 +331,7 @@ public final class ApkAot {
         .max(Comparator.comparingInt(r -> r.classes().size())).map(TestAot.Run::test).orElse(null);
     List<String> common = List.of(
         "--no-network", "--network-profile", "offline", "--headless", "--no-autofill",
-        "--data-slots", slot, "--timeout", String.valueOf(TEST_SEC),
+        "--data-slots", "apkaot", "--timeout", String.valueOf(TEST_SEC),
         "--jvm", "-XX:AOTMode=record",
         "--jvm", "-XX:AOTConfiguration=" + conf,
         "--jvm", "-Dapksim.mappedClassPath=false",
@@ -400,6 +399,15 @@ public final class ApkAot {
     if (!GLES.isEmpty()) cmd.addAll(List.of("--gles", GLES.equals("true") ? "on" : "off"));
     if (!SKIP.isEmpty()) cmd.addAll(List.of("--skip-library", SKIP));
     if (MOVE) cmd.add("--move-shared-data");
+    // Keep STATE for the sandbox, framework AOT and framed jar. Give each launch that can run app
+    // code its own cache root: even --fresh and a retry after a failed test see no existing slots.
+    // Only translated classes and startup hints must be shared with this builder and later launches.
+    if (!nocache) {
+      Path cache = Files.createTempDirectory(logFile.getParent(), "cache-");
+      Path classes = Files.createDirectories(state.resolve("cache/classes"));
+      Files.createSymbolicLink(cache.resolve("classes"), Storage.absolute(classes.toString()));
+      cmd.addAll(List.of("--jvm", "-Dapksim.cacheRoot=" + cache));
+    }
     cmd.addAll(launcherArgs);
     ProcessBuilder pb = new ProcessBuilder(cmd);
     Map<String, String> env = pb.environment();
@@ -615,16 +623,6 @@ public final class ApkAot {
         } catch (IOException ignored) {
         }
       }
-    }
-  }
-
-  private static void deleteTempDataSlots(Path pkgDataDir, String prefix) {
-    if (!Files.isDirectory(pkgDataDir, LinkOption.NOFOLLOW_LINKS)) return;
-    try (DirectoryStream<Path> ds = Files.newDirectoryStream(pkgDataDir)) {
-      for (Path p : ds) {
-        if (p.getFileName().toString().startsWith(prefix)) deleteTree(p);
-      }
-    } catch (IOException ignored) {
     }
   }
 
