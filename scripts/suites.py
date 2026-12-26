@@ -316,13 +316,13 @@ def merge_xml(path, done, seconds):
 
 
 def write_index(folder, done):
-    """FOLDER/index.html: the suites, the failed ones first, each with a link to its own page of bundles."""
+    """FOLDER/index.html: failed suites first. Without a current report the page could be an earlier run's."""
     rows = []
     for s, status, report in sorted(done, key=lambda d: d[1] == 0):
         local = s.a.bundles_local or s.a.bundles
         page = os.path.relpath(os.path.join(local, "index.html"), folder) if local else ""
         name = html.escape(s.name)
-        if page and os.path.exists(os.path.join(folder, page)):
+        if report and page and os.path.isfile(os.path.join(folder, page)):
             name = f'<a href="{html.escape(page)}">{name}</a>'
         text = said(report["counts"]) if report else f"ended with exit status {status} and no report"
         rows.append(f'<tr class="{"failed" if status else "passed"}"><td>{name}</td><td>{html.escape(text)}</td></tr>')
