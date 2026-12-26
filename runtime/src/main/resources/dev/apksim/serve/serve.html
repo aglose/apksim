@@ -432,6 +432,7 @@ async function loadApps() {
   else if (!(await offerDetached(app)) && gen === startGen && app === state.app) start();  // unless something was chosen meanwhile
 }
 function refresh() {
+  if (state.app !== startedApp) cancelRestore();
   // A start on this Mac has no socket while it waits for the agent (its prompt) or sends the APK: it counts as running,
   // so Stop can drop it.
   const running = ws && ws.readyState <= 1 && !ended || macStart !== 0 && macStart === startGen
@@ -469,6 +470,7 @@ $("file").onchange = () => {
 // ---------------------------------------------------------------- session
 let takeover = null;
 function start() {
+  cancelRestore();
   if (viewer) { watch(); return; }
   if (!state.app) return;
   if (moving) abandonMove(null);
@@ -681,12 +683,54 @@ function handoff(sock) {
 // with its data when the hand-off's ticket is still good (`restore`: the server keeps the pack until then, and says in
 // an `r` line whether it could), else fresh.
 function restartOnServer(q, why, ticket) {
-  log(why + "; it runs on the server again" + (ticket ? "" : ", without what it had saved"));
   if (ws) { socketClosed(ws); ws.onclose = null; ws.close(); ws = null; }
+  if (ticket && (q.get("app") !== startedApp || state.app !== startedApp)) {
+    ended = true;
+    overAgain("The selected app changed. The move was cancelled.");
+    refresh();
+    return;
+  }
+  log((ticket ? why.replaceAll(ticket, "…") : why) + "; trying the server again" + (ticket ? "" : ", without what it had saved"));
   const rq = new URLSearchParams(q);
+  // BeamTicket's expiry is in server seconds. Use the old socket's clock estimate before openSocket resets it.
+  const until = ticket && Number(ticket.split(".")[3]) * 1000 - clockOffset;
   if (ticket) rq.set("restore", ticket);
   openSocket(serverSocketUrl(rq), false);
+  ws.restoreUntil = until;
 }
+
+// Only an explicit pre-admission refusal leaves the move safe to retry. Keep its exact request in this tab
+// until the original deadline. Start makes a new session and never inherits it, even for the same app.
+let restoreRetry = null;
+function cancelRestore() {
+  if (ws) ws.restoreUntil = 0;
+  const r = restoreRetry;
+  if (!r) return;
+  restoreRetry = null;
+  clearTimeout(r.timer);
+  r.url = null;
+  if ($("overlayBtn").onclick === r.retry) overAgain(Date.now() >= r.until ? "The saved data ticket expired." : "Restore cancelled.");
+}
+function offerRestore() {
+  const r = restoreRetry = { url: ws.url, until: ws.restoreUntil, app: startedApp, gen: startGen };
+  ended = true;
+  socketClosed(ws); ws.onclose = null; ws.close(); ws = null;
+  r.retry = () => {
+    if (restoreRetry !== r) return;
+    const url = r.url;
+    cancelRestore();
+    if (ws || r.gen !== startGen || r.app !== state.app || $("runOn").value !== "server" || Date.now() >= r.until) return;
+    startGen++; ended = false; onHome = false; frameW = frameH = 0; sessionId = "";
+    overlay("Restoring saved data…");
+    openSocket(url, false);
+    ws.restoreUntil = r.until;
+    refresh();
+  };
+  r.timer = setTimeout(() => { if (restoreRetry === r) cancelRestore(); }, r.until - Date.now());
+  overlay("The server is busy. Start skips the saved data.", "Retry with saved data", r.retry);
+  refresh();
+}
+addEventListener("pagehide", cancelRestore);
 function promote(m, first) {
   moving = null;
   if (m.gen !== startGen || ended) { m.sock.close(); chip(null); return; }
@@ -704,6 +748,7 @@ function promote(m, first) {
   refresh();
 }
 function stop() {
+  cancelRestore();
   if (moving) abandonMove(null);
   takeover = null;
   const asking = startGen;  // a start still asking this Mac (no socket yet) is dropped too
@@ -905,7 +950,10 @@ $("shellLine").onkeydown = e => { e.stopPropagation(); if (e.key === "Enter") ru
 function onText(t) {
   const kind = t[0], body = t.slice(2);
   if (kind === "p") { if (!frameW) overlay(body.charAt(0).toUpperCase() + body.slice(1) + "…"); log(body); }
+  else if (kind === "e" && ws && !ended && !ws.greeted && ws.gen === startGen && ws.restoreUntil > Date.now()
+      && JSON.parse(body).reason === "busy") offerRestore();
   else if (kind === "i") {
+    if (ws) ws.restoreUntil = 0;
     const i = JSON.parse(body); log("session " + i.id + ": " + i.app); if (i.device) setDevice(i.device);
     // --allow-share: this session's view-only link, for its own tab.
     // Issue 532: a view-only link gets no sound, nor a session whose instance has none to copy; a session taken back
@@ -1831,6 +1879,7 @@ async function offerDetached(app) {
 let attachSeq = 0;
 let attaching = null;  // { gen, id, app } while the agent is asked, else null
 async function attachHere(d, app) {
+  cancelRestore();
   clearTimeout(retryTimer); retryTimer = 0;
   if (!app) app = d.id === sessionId ? startedApp : windowApp(d.id);
   const running = ws && ws.readyState <= 1 && !ended && !ws.inWindow, seq = ++attachSeq;
@@ -2452,6 +2501,7 @@ addEventListener("focus", async () => {
 });
 $("keep").onchange = () => send("keep " + ($("keep").checked ? "on" : "off"));
 $("runOn").onchange = async () => {
+  cancelRestore();
   getMacWait(false);  // the menu decides now: a wait for this Mac's apksim (below) stops
   if ($("runOn").value === "mac" && !beam.ok && !(await beamHello(true))) {
     // Nothing runs on this Mac without an agent, so a session runs on the server, or none: it stays as it is (this

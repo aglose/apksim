@@ -849,9 +849,13 @@ First review:
   fails to take the session (its sessions all in use, a refused grant, an instance that does not start), the page
   opens the server's session again with the hand-off's ticket (`restore=`). Once the server admits the session, it
   checks the ticket and the app's package, unpacks the data into the session's own slot (`ks<12 hex>-0`, erased
-  when it ends), deletes the pack and reports success in an `r` line. If the server is full or the restore fails,
-  the same ticket can be retried until it expires (5 minutes). Only one restore can succeed, even if two tabs try.
-  An admitted session that cannot restore starts without the moved data and says so.
+  when it ends), deletes the pack and reports success in an `r` line. Only one restore can succeed, even if two tabs try.
+  If the server refuses the session as busy, choose **Retry with saved data** in the same tab before the original
+  ticket expires (5 minutes). Each click makes one attempt. **Start** skips the handoff. Starting another session,
+  changing apps or where the app runs, or leaving the page drops the offer. The page keeps the retry in memory only.
+  If the server admits the session but cannot restore, the app starts without the moved data and says so. The pack
+  remains available to a client with the ticket until expiry. The page offers no retry once a session may have made
+  new progress, or if the connection breaks without a definite refusal.
   A move from the Mac to the server never takes data (the agent offers no handoff: what a site's app wrote on the
   visitor's Mac stays there).
 - **Behind a sign-in** (issue 173, protocol 2): as for the APK in phase 2, the agent's own download of the pack fails

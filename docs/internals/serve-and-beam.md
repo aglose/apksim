@@ -126,6 +126,9 @@ If the move fails, `Serve.restoreSeed` handles `/ws?restore=TICKET` after regist
 A claim per pack leaves other starts free while `Catalog.file` resolves the APK (a configured URL has no path)
 and the pack unpacks. A failed restore leaves the pack for retry within the original ticket lifetime. The session
 takes the seed under its stop lock when the pack is removed. A later launch failure still ends that session as usual.
+In `serve.html`, only a fallback socket's `e` with reason `busy` before `i` offers a manual retry. `offerRestore` keeps
+the request in memory for that app and start generation. It checks the ticket deadline again on click because a
+background tab's timer can be late. A disconnect alone cannot establish whether the server took the data.
 `--offer-install` (with `--allow-beam`, off by default; `Serve.offerInstall`, `/api/beam`'s `offerInstall`): the page's
 "Run it on your Mac" card (`getMac`, `getMacArm` from the first `draw` of a server session, `getMacFound` through the
 menu's `onchange` and `moveSession`) shows a Mac visitor with no agent the README's install commands and waits for the
