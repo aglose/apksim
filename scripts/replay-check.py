@@ -17,8 +17,8 @@ with the fixture server stopped, so every answer must come from the bundle's HAR
   4. records a crash (apksim://crash?kind=post, which saves a crash bundle by itself) and replays it: exit 10, and
      the report says the app crashed;
      Also Back and text sent right after an `open`, all due at once in the replay, reach the new screen (issue 1178);
-  With --secrets only: passwords kept apart from a recording (apksim rec secrets), with a key file and a home folder of
-     its own under OUT: typed again, matched exactly, in no report, log or journey; from a file; off; without the key.
+  With --secrets only: passwords kept apart from a recording (apksim rec secrets), with a temporary home, state
+     folder and key file: typed again, matched exactly, in no report, log or journey; from a file; off; without the key.
   5. first records a password typed, a checkpoint, the sign-in sent and a 5 s window saved once the typing is older
      than it (the password must not be in the HAR); then records a session with a typed sign-in (apksim://network?signin=1: a user and a password typed into fields, a
      POST with both in its body, a GET with an id made at run time in its query, and a connect to a mapped host
@@ -37,7 +37,8 @@ them side by side, with an OUT and a REPLAYCHECK_PORT (`basic` also takes the ne
 --image IMAGE runs every launch in the Linux image (the fixture inside the recording's container). OUT (default
 work/replay-check) is emptied first. Prints each replay's wall time and its points' pixel counts.
 """
-import argparse, json, os, re, shutil, socket, subprocess, sys, time, zipfile
+import argparse, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time, zipfile
+from pathlib import Path
 
 ROOT = os.path.abspath(os.path.dirname(os.path.abspath(sys.argv[0])) + "/..")
 PORT = int(os.environ.get("REPLAYCHECK_PORT", "7611"))  # the image's control port; the Mac uses --control auto
@@ -113,14 +114,14 @@ class Drive:
         return None
 
 
-def launch(name, args, log, port=None, pre="", detach=True):
+def launch(name, args, log, port=None, pre="", detach=True, env=None):
     """apksim ARGS on this Mac or in the image; returns (Popen, control port or None)."""
     logp = os.path.join(a.out, log)
     if not a.image:
         at = 1 if args[:1] == ["replay"] else 0  # options after the subcommand
         cmd = [os.path.join(ROOT, "apksim")] + args[:at] + (["--control", "auto"] if port is not None else []) + args[at:]
         p = subprocess.Popen(cmd, stdout=open(logp, "w"), stderr=subprocess.STDOUT, cwd=a.out,
-                             env=dict(os.environ, APKSIM_STANDBY="0"))
+                             env=env if env is not None else dict(os.environ, APKSIM_STANDBY="0"))
         procs.append(p)
         if port is None:
             return p, None
@@ -332,12 +333,12 @@ def replay_control(bundle, until=None):
     return r
 
 
-def replay_exit(name, bundle, extra, want, what):
+def replay_exit(name, bundle, extra, want, what, env=None):
     print(f"== {what}")
     t0 = time.time()
     p, _ = launch(f"replaycheck-{name}", ["replay", "--out", wpath(os.path.join(a.out, name)), "--headless",
                                           "--network-trust", wpath(os.path.join(a.out, "fixture/cert.pem"))] + extra + [wpath(bundle)],
-                  f"{name}.log", detach=False)
+                  f"{name}.log", detach=False, env=env)
     code = finish(p)
     if a.image and code is not None:
         subprocess.run(["docker", "rm", "-f", f"replaycheck-{name}"], capture_output=True)
@@ -575,18 +576,39 @@ def by_url(r, part):
 def secrets_checks(fport, stop):
     """Passwords kept apart from the recording (apksim rec secrets), on this Mac or a Linux host: no container's home."""
     print("== a sign-in whose password is kept for replays")
-    home = os.path.join(a.out, "home")
-    os.makedirs(home)
-    env = {"HOME": home, "APKSIM_SECRETS_KEY_FILE": os.path.join(a.out, "secrets.key")}
-    os.environ.update(env)
+    with tempfile.TemporaryDirectory(prefix="replay-check-") as home:
+        home = os.path.realpath(home)
+        env = dict(os.environ, HOME=home, TMPDIR=home, APKSIM_HOME=os.path.join(home, "state"),
+                   APKSIM_SECRETS_KEY_FILE=os.path.join(home, "secrets.key"),
+                   APKSIM_STANDBY="0", APKSIM_NO_TRAIN="1", APKSIM_NO_DEFAULTS="1")
+        start = len(procs)
+        try:
+            check_passwords(fport, stop, env)
+        finally:
+            # Finish any interrupted launch before removing its state and key.
+            for p in procs[start:]:
+                if p.poll() is None:
+                    p.kill()
+                    p.wait(timeout=10)
+
+
+def check_passwords(fport, stop, env):
     apksim = os.path.join(ROOT, "apksim")
-    on = subprocess.run([apksim, "rec", "secrets", "on"], capture_output=True, text=True, timeout=90)
-    if not check(on.stdout.startswith("on:") and env["APKSIM_SECRETS_KEY_FILE"] in on.stdout, f"apksim rec secrets on, with the key file: {on.stdout}{on.stderr}"):
-        return  # never the Keychain from here
-    before = set(subprocess.run([apksim, "rec", "secrets", "list"], capture_output=True, text=True).stdout.split())
+    state = Path(env["APKSIM_HOME"])
+
+    def secrets(command):
+        return subprocess.run([apksim, "rec", "secrets", command], capture_output=True, text=True, timeout=90, env=env)
+
+    on = secrets("on")
+    if not check(on.returncode == 0 and on.stdout.startswith("on:") and env["APKSIM_SECRETS_KEY_FILE"] in on.stdout
+                 and str(state / "secrets") in on.stdout, f"apksim rec secrets on, with the key file: {on.stdout}{on.stderr}"):
+        return
+    before = secrets("list")
+    if not check(before.returncode == 0 and before.stdout.strip() == "none", "the private store starts empty"):
+        return
     host = ["--network-host", f"api.apksim.test=127.0.0.1:{fport}", "--network-trust", os.path.join(a.out, "fixture/cert.pem")]
     p, port = launch("secrets-rec", ["--headless", "--fresh", "--rec", "all", "--rec-checkpoint", "0",
-                                     "--feature", "dev.apksim.testapp.no_timings"] + host + [a.apk], "record-secrets.log", port=True)
+                                     "--feature", "dev.apksim.testapp.no_timings"] + host + [a.apk], "record-secrets.log", port=True, env=env)
     d = Drive(port, os.path.join(a.out, "record-secrets.log"))
     d("settle 20000")
     for _ in range(20):
@@ -613,7 +635,8 @@ def secrets_checks(fport, stop):
     time.sleep(0.5)
     d.tap_text("Sign in")
     time.sleep(2)
-    cleared = os.path.join(a.out, "secrets-cleared.apkrec")
+    # The Mac sandbox allows rec save under the private state. Keep the finished bundles beside the APK.
+    cleared = str(state / "secrets-cleared.apkrec")
     d("rec save 60 " + cleared)
     for _ in range(100):
         if "KB in" in d("rec"):
@@ -621,12 +644,13 @@ def secrets_checks(fport, stop):
         time.sleep(0.2)
     d("quit")
     finish(p, 60)
+    cleared = shutil.move(cleared, a.out)
     har = zipfile.ZipFile(cleared).read("network.har")
     check(b"/v1/signin" in har and PASSWORD.encode() not in har, "a sign-in sent after `rec clear` does not hold the password typed before it")
 
     p, port = launch("secrets-paste", ["--headless", "--fresh", "--rec", "all", "--rec-checkpoint", "0",
                                        "--feature", "dev.apksim.testapp.no_timings"] + host + [a.apk],
-                     "record-paste.log", port=True)
+                     "record-paste.log", port=True, env=env)
     d = Drive(port, os.path.join(a.out, "record-paste.log"))
     d("settle 20000")
     d("open apksim://network?signin=1")
@@ -643,7 +667,7 @@ def secrets_checks(fport, stop):
     r = d.wait_text(lambda t: t.startswith("signin:") and not t.endswith(("idle", "fetching")))
     check(r == "signin: 200 Welcome, ada", f"signed in with a pasted password: {r}")
     time.sleep(1)
-    pasted = os.path.join(a.out, "secrets-pasted.apkrec")
+    pasted = str(state / "secrets-pasted.apkrec")
     d("rec save 60 " + pasted)
     for _ in range(100):
         if "KB in" in d("rec"):
@@ -651,11 +675,12 @@ def secrets_checks(fport, stop):
         time.sleep(0.2)
     d("quit")
     finish(p, 60)
+    pasted = shutil.move(pasted, a.out)
     z = zipfile.ZipFile(pasted)
     check(not [n for n in z.namelist() if PASSWORD.encode() in z.read(n)], "a password pasted with Ctrl+V is nowhere in the bundle")
 
     p, port = launch("secrets-rec2", ["--headless", "--fresh", "--rec", "all", "--rec-checkpoint", "0",
-                                      "--feature", "dev.apksim.testapp.no_timings"] + host + [a.apk], "record-secrets2.log", port=True)
+                                      "--feature", "dev.apksim.testapp.no_timings"] + host + [a.apk], "record-secrets2.log", port=True, env=env)
     d = Drive(port, os.path.join(a.out, "record-secrets2.log"))
     d("settle 20000")
     for _ in range(20):
@@ -681,7 +706,7 @@ def secrets_checks(fport, stop):
     d.wait_text(lambda t: t.startswith("profile:") and not t.endswith(("idle", "fetching")))
     still(d)
     time.sleep(3)  # (each replay's answers have as long to arrive)
-    bundle = os.path.join(a.out, "secrets.apkrec")
+    bundle = str(state / "secrets.apkrec")
     d("rec save 60 " + bundle)
     for _ in range(100):
         if "KB in" in d("rec"):
@@ -689,17 +714,19 @@ def secrets_checks(fport, stop):
         time.sleep(0.2)
     d("quit")
     finish(p, 60)
+    bundle = shutil.move(bundle, a.out)
     z = zipfile.ZipFile(bundle)
     man = json.loads(z.read("manifest.json"))
     s = man.get("secrets", {})
     check(re.fullmatch("[0-9a-f]{32}", s.get("id", "")) is not None and s.get("items") == [{"name": "s1", "length": len(PASSWORD)}],
           f"the manifest names the secret and its length: {s}")
     check(not [n for n in z.namelist() if PASSWORD.encode() in z.read(n)], "the password is nowhere in the bundle")
-    new = set(subprocess.run([apksim, "rec", "secrets", "list"], capture_output=True, text=True).stdout.split()) - before
-    check(s.get("id") in new, f"it is kept, sealed: {new}")
+    after = secrets("list")
+    if not check(after.returncode == 0 and s.get("id") in after.stdout.split(), "it is kept, sealed"):
+        return
 
-    def replay(name, extra, want, what):
-        r = replay_exit(name, bundle, CARET + ["--loose"] + extra, want, what)
+    def replay(name, extra, want, what, launch_env=env):
+        r = replay_exit(name, bundle, CARET + ["--loose"] + extra, want, what, env=launch_env)
         held = []
         for root, _, files in os.walk(os.path.join(a.out, name)):
             held += [f for f in files if PASSWORD.encode() in open(os.path.join(root, f), "rb").read()]
@@ -722,40 +749,45 @@ def secrets_checks(fport, stop):
     # differs and the entry answers by its mark. (Placeholders match exactly, so an exact match alone proves nothing.)
     with open(f, "w") as o:
         o.write("s1=abc\n")
-    r = replay_exit("secrets-short", bundle, CARET + ["--loose", "--secrets", f], 0, "a password too short to blank")
+    r = replay_exit("secrets-short", bundle, CARET + ["--loose", "--secrets", f], 0, "a password too short to blank", env=env)
     si = by_url(r, "/v1/signin")
     check(len(si) == 1 and si[0]["matched"] == ["redacted-input"], f"what was sent is what was given, not x: {si}")
-    q = subprocess.run([apksim, "replay", "--live-network", "--headless", "--exit-after-first-frame", bundle], capture_output=True, text=True, timeout=120)
+    q = subprocess.run([apksim, "replay", "--live-network", "--headless", "--exit-after-first-frame", bundle],
+                       capture_output=True, text=True, timeout=120, env=env)
     check("x is typed for passwords (a live replay" in q.stderr, "a live replay types none unless asked")
     stop()
-    q = subprocess.run([apksim, "replay", "--secrets", "store", "--network", "record", os.path.join(a.out, "x.har"), bundle], capture_output=True, text=True)
+    q = subprocess.run([apksim, "replay", "--headless", "--secrets", "store", "--network", "record",
+                        os.path.join(a.out, "x.har"), bundle], capture_output=True, text=True, timeout=120, env=env)
     check(q.returncode == 2 and "cannot be used with --network" in q.stderr, f"refused with a recording of what is sent: {q.stderr.strip()}")
     # Another app may write what the plan unpacks (it is in the state folder): it is checked against the bundle.
-    import glob, threading
-    seen, stop_it = set(glob.glob(os.path.join(ROOT, "work/replay/rp*"))), threading.Event()
+    plans = state / "replay"
+    seen = set(plans.glob("rp*"))
+    stop_it = threading.Event()
+
     def tamper():
         while not stop_it.is_set():
-            for f in glob.glob(os.path.join(ROOT, "work/replay/rp*/input.jsonl")):
-                if os.path.dirname(f) not in seen and os.path.getsize(f) > 0:
-                    time.sleep(0.02)
-                    with open(f, "a") as o:
-                        o.write("\n")
+            for f in plans.glob("rp*/input.jsonl"):
+                if f.parent not in seen and f.resolve() == f and f.stat().st_size > 0:
+                    if not stop_it.wait(0.02):
+                        with f.open("r+b") as o:
+                            o.seek(0, os.SEEK_END)
+                            o.write(b"\n")
                     return
-            time.sleep(0.002)
+            stop_it.wait(0.002)
+
     t = threading.Thread(target=tamper)
     t.start()
-    r = replay("secrets-tampered", [], 0, "its journal rewritten as the replay starts")
-    stop_it.set()
-    t.join()
+    try:
+        r = replay("secrets-tampered", [], 0, "its journal rewritten as the replay starts")
+    finally:
+        stop_it.set()
+        t.join()
     check("input.jsonl changed after it was unpacked" in read(os.path.join(a.out, "secrets-tampered.log")) and not r.get("secretInput")
           and r.get("redactedInput", 0) >= len(PASSWORD), "no password was typed")
     # Another key: what is kept does not open, and the replay goes on with x.
-    os.environ["APKSIM_SECRETS_KEY_FILE"] = os.path.join(a.out, "none.key")
-    r = replay("secrets-d", [], 0, "without the key")
+    missing = dict(env, APKSIM_SECRETS_KEY_FILE=os.path.join(env["HOME"], "none.key"))
+    r = replay("secrets-d", [], 0, "without the key", missing)
     check(r.get("redactedInput", 0) >= len(PASSWORD) and "x is typed" in read(os.path.join(a.out, "secrets-d.log")), "x was typed, and stderr says why")
-    os.environ["APKSIM_SECRETS_KEY_FILE"] = env["APKSIM_SECRETS_KEY_FILE"]
-    for i in new:
-        subprocess.run([apksim, "rec", "secrets", "forget", i], capture_output=True)
 
 
 def signin_checks(fport, stop):
@@ -896,6 +928,8 @@ def main():
     ap.add_argument("--part", action="append", choices=list(PARTS), help="only this part (repeatable)")
     ap.add_argument("--secrets", action="store_true", help="only the checks of kept passwords (not in the image)")
     a = ap.parse_args()
+    if a.secrets and a.image:
+        ap.error("--secrets runs on the host only")
     a.out = os.path.abspath(a.out)
     a.part = a.part or list(PARTS)
     for f in [a.apk] + ([a.changed] if a.changed else []):
