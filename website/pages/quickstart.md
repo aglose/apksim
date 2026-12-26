@@ -86,10 +86,19 @@ You can also toggle devices, foldables, dark mode, text size, location, biometri
            [[ -n $serial ]] && reply=$(adb connect "$serial") &&
            [[ $reply = "connected to $serial" || $reply = "already connected to $serial" ]] &&
            state=$(adb -s "$serial" get-state) && [[ $state = device ]]; then
-          adb -s "$serial" shell input tap 733 1533 &&
-            adb -s "$serial" exec-out screencap -p > "$dir/shot.png" &&
-            test -s "$dir/shot.png" && echo "$dir/shot.png"
-          exit
+          echo "To stop this instance, run adb -s $serial shell apksim quit" >&2
+          screen_settled() {
+            result=$(adb -s "$serial" shell apksim settle) && [[ $result = settled* ]]
+          }
+          if screen_settled && result=$(adb -s "$serial" shell input tap 733 1533) &&
+             [[ -z $result ]] && screen_settled &&
+             adb -s "$serial" exec-out screencap -p > "$dir/capture" &&
+             [[ $(od -An -tx1 -N8 "$dir/capture" | tr -d '[:space:]') = 89504e470d0a1a0a ]]; then
+            mv "$dir/capture" "$dir/shot.png" && echo "$dir/shot.png"
+            exit
+          fi
+          echo "Could not settle the screen, tap or capture. Check $dir and the simulator." >&2
+          exit 1
         fi
         sleep 1
       done
@@ -98,7 +107,11 @@ You can also toggle devices, foldables, dark mode, text size, location, biometri
     )
     ```
 
-    Each run saves its log and screenshot in a new folder and prints the screenshot path on success. See [adb device](adb-device.md).
+    Each run uses a new folder. The script waits for the screen to settle before and after the tap,
+    then checks the PNG signature before printing the screenshot path. An app that keeps animating may never settle.
+
+    The simulator can stay open even if the script fails. Use the printed quit command or close its window.
+    See [adb device](adb-device.md) for more commands.
 
 !!! note "Finding the helper scripts"
 
