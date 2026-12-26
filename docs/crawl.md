@@ -303,6 +303,10 @@ So each replay starts from the data the app had at its launch:
   `sqlite_sequence`; the `-wal` and `-journal` files themselves are not compared (a write-ahead log changes with a
   checkpoint or an invalidation tracker's row, which no screen shows). A database that cannot be opened is compared by
   size and date, with its `-wal` and `-journal`. `relaunch_files` then names the table that changed (`databases/app.db#events`), as it names a preference's key.
+  Copies of a prepared slot can share table hashes after the crawler checks the entire main database file.
+  A checkpoint can change that file even when its first page stays the same. When only the WAL changes, the crawler
+  reads the affected tables again. It reads all tables if it cannot tell which ones changed, for example when
+  only an overflow page of a large BLOB was written.
 - `--data-ignore PATTERN` (repeatable) leaves out what an app writes at every action and no screen reads: a file of the slot
   (`fnmatch`, `databases/analytics.db`), a table (`databases/app.db#events`) or a preference key
   (`shared_prefs/x.xml#last_seen*`). Put there what `relaunch_files` shows a walk relaunching for.
