@@ -284,6 +284,12 @@ final class Updates {
         List<Packages.Installed> beside = Packages.all();
         to.writeInt(beside.size());
         for (int i = 0; i < beside.size(); i++) Files.copy(beside.get(i).apk(), dir.resolve("beside-" + i + ".apk"));
+        Map<String, String> props = AdbShell.setProps();
+        to.writeInt(props.size());
+        for (Map.Entry<String, String> e : props.entrySet()) {
+          text(to, e.getKey());
+          text(to, e.getValue());
+        }
         leaving.call();
         ByteArrayOutputStream streams = new ByteArrayOutputStream();
         handed = AdbServer.handOver(new DataOutputStream(streams));
@@ -473,6 +479,9 @@ final class Updates {
       String previous = text(from), permissions = text(from);
       long firstInstall = from.readLong();
       int beside = from.readInt();
+      int propCount = from.readInt();
+      if (propCount < 0) throw new IOException("negative setprop count: " + propCount);
+      for (int i = 0; i < propCount; i++) AdbShell.restoreSetProp(text(from), text(from));
       handover = from;  // read up to the adb connections, whatever fails below
       if (previous.matches("[a-f0-9]{32}") && !previous.equals(Restarts.updateId())) Storage.deleteTree(root().resolve(previous));
       String set = System.getProperty("apksim.maestroPermissions", "");

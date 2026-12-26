@@ -52,6 +52,44 @@ final class AdbShell {
     return SET_PROPS.get(name);
   }
 
+  static Map<String, String> setProps() {
+    synchronized (SET_PROPS) {
+      return new java.util.LinkedHashMap<>(SET_PROPS);
+    }
+  }
+
+  /** Stores a handed-over property before the sandbox attaches; {@link #applySetProps()} publishes it. */
+  static void restoreSetProp(String key, String value) {
+    synchronized (SET_PROPS) {
+      if (value.isEmpty()) SET_PROPS.remove(key);
+      else SET_PROPS.put(key, value);
+    }
+  }
+
+  /** Publishes restored {@code setprop} values into Robolectric's {@code ShadowSystemProperties}. */
+  static void applySetProps() {
+    synchronized (SET_PROPS) {
+      var it = SET_PROPS.entrySet().iterator();
+      while (it.hasNext()) {
+        var e = it.next();
+        try {
+          org.robolectric.shadows.ShadowSystemProperties.override(e.getKey(), e.getValue());
+        } catch (IllegalArgumentException ex) {
+          System.err.println("[apksim] setprop " + e.getKey() + ": " + ex.getMessage());
+          it.remove();
+        }
+      }
+    }
+  }
+
+  private static void putProp(String key, String value) {
+    synchronized (SET_PROPS) {
+      org.robolectric.shadows.ShadowSystemProperties.override(key, value.isEmpty() ? null : value);
+      if (value.isEmpty()) SET_PROPS.remove(key);
+      else SET_PROPS.put(key, value);
+    }
+  }
+
   private static final Map<String, String> SET_PROPS = new ConcurrentHashMap<>();
   private static final AtomicInteger SHOTS = new AtomicInteger();
 
@@ -473,8 +511,13 @@ final class AdbShell {
       }
       case "setprop" -> {
         if (args.size() < 2) return usage("setprop NAME VALUE");
-        SET_PROPS.put(args.get(0), args.get(1));
-        return 0;
+        try {
+          putProp(args.get(0), args.get(1));
+          return 0;
+        } catch (IllegalArgumentException e) {
+          print("Failed to set property '" + args.get(0) + "' to '" + args.get(1) + "': " + e.getMessage() + "\n");
+          return 1;
+        }
       }
       case "input" -> {
         return input(args);
