@@ -38,10 +38,17 @@ device settings, even when several instances start together. Your usual state fo
 you set) still determines the default report location. If the timestamp is already taken, the script adds a
 unique suffix. When passing `--out`, give concurrent runs separate folders.
 
-Instances can share caches within the run. They start without the usual startup and translated-class caches, so
-launches can take longer. The script removes its temporary state after all instances exit. An interruption or an
-instance that won't exit can leave an `apksim-snapshot-*` folder under the system temporary directory. Later runs
-leave it alone.
+The runtime can still use saved sign-ins. Pass `-- --no-autofill` to turn that off. Review captured screens before
+updating goldens or sharing reports. The runner copies the framework startup cache, its stamps and cached
+framework files into the private folder. The launcher checks compatibility as usual. Copying costs time and disk
+space, and each run builds its own translated classes. Workers in the same run can share them.
+
+After a clean exit, the runner puts worker logs in the report and removes its temporary state. After a worker
+crash, look for the private folder printed on stderr. Worker logs, any native crash reports under `tmp/` and
+crash recordings under `crashes/` stay there. An interruption can also leave an `apksim-snapshot-*` folder
+in the usual state folder. Later runs leave it alone. Keep `--out` separate from private state. It can be a
+subfolder of the state folder but cannot contain it. The runner reserves the JVM property `apksim.cacheRoot`
+to keep app data isolated.
 
 ### Spec
 

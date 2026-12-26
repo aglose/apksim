@@ -35,6 +35,7 @@ class SnapshotState(unittest.TestCase):
         self.lock = threading.Lock()
         self.barrier = None
         self.stuck = False
+        self.probe = None
         stack.enter_context(patch.object(subprocess, "Popen", self.launch))
         stack.enter_context(patch.object(snapshot.socket, "create_connection", return_value=Mock()))
         stack.enter_context(patch.object(snapshot.Worker, "send", self.reply))
@@ -53,6 +54,11 @@ class SnapshotState(unittest.TestCase):
         # Model Storage's first free slot while both workers hold theirs, and mark what --fresh would clear.
         state = Path(env.get("APKSIM_HOME") or snapshot.state_dir())
         self.assertIn(self.root, state.resolve().parents)
+        cache = state / "cache"
+        for option, value in zip(cmd, cmd[1:]):
+            if option == "--jvm" and value.startswith("-Dapksim.cacheRoot="):
+                cache = Path(value.split("=", 1)[1])
+        self.assertIn(self.root, cache.resolve().parents)
         with self.lock:
             i = sum(s == state for s, _, _ in self.launches)
             self.launches.append((state, cmd, env))
@@ -61,9 +67,11 @@ class SnapshotState(unittest.TestCase):
             slot = cmd[cmd.index("--data-slots") + 1] + "-0"
         if "--fresh" in cmd:
             for suffix in ("", ".device"):
-                folder = state / "cache/data/pkg" / (slot + suffix)
+                folder = cache / "data/pkg" / (slot + suffix)
                 folder.mkdir(parents=True, exist_ok=True)
                 (folder / "marker").write_text("fresh")
+        if self.probe:
+            self.probe(state, cache, cmd)
         if self.barrier:
             self.barrier.wait(timeout=5)
         print("[apksim] control port 1234", file=stdout, flush=True)
@@ -72,7 +80,7 @@ class SnapshotState(unittest.TestCase):
         if self.stuck:
             proc.wait.side_effect = subprocess.TimeoutExpired(cmd, 1)
         else:
-            proc.wait.side_effect = lambda timeout: setattr(proc.poll, "return_value", 0)
+            proc.wait.side_effect = lambda timeout: setattr(proc.poll, "return_value", proc.poll.return_value or 0)
         return proc
 
     def reply(self, cmd):
@@ -113,6 +121,7 @@ class SnapshotState(unittest.TestCase):
         self.invoke("--out", str(out))
         self.assertEqual(json.loads((out / "results.json").read_text())["counts"], {"match": 2})
         self.assertTrue((out / "report.html").is_file())
+        self.assertIn("control port", (out / "logs/instance-0.log").read_text())
         rel = "home/phone-dark-en-US-1.png"
         (self.root / "expected pictures" / rel).write_bytes(b"changed")
         self.invoke("--out", str(out), code=1)
@@ -153,12 +162,98 @@ class SnapshotState(unittest.TestCase):
         self.invoke("--update", "--out", str(self.root / "first"), code=2)
         self.assertIn("did not exit", self.errors.getvalue())
         old = self.launches[0][0]
-        marker = old / "cache/data/pkg/default/marker"
+        marker = old / "data/pkg/default/marker"
         marker.write_text("in use")
         self.stuck = False
         self.invoke("--update", "--out", str(self.root / "next"))
         self.assertNotEqual(old, self.launches[0][0])
         self.assertEqual(marker.read_text(), "in use")
+
+    def test_settings_and_startup_cache(self):
+        # Synthetic state only. Model Host's noAutofill check and Autofill.load's parent lookup.
+        setting = self.state / "autofill/pkg.properties"
+        setting.parent.mkdir(parents=True)
+        setting.write_bytes(b"synthetic-setting")
+        framework = self.state / "cache/framework"
+        framework.mkdir(parents=True)
+        source = framework / "resources-f00-8.arsc"
+        source.write_bytes(b"resource")
+        (framework / "cp-1234567890abcdef.idx").symlink_to(source)
+        (framework / "unrelated").write_bytes(b"unrelated")
+        for name, value in (("app.aot", "archive"), ("app.aot.root", str(self.root)), ("app.aot.release", "v1")):
+            (self.state / name).write_text(value)
+        (self.root / "work").mkdir()
+        (self.root / "work/release").write_text("v1")
+        observed = []
+
+        def probe(home, cache, cmd):
+            self.assertEqual(home.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(cache, home)
+            self.assertFalse((home / "autofill").is_symlink())
+            self.assertFalse((home / "autofill").exists())
+            self.assertEqual(cache.parent, self.state)
+            observed.append(None if "--no-autofill" in cmd else (cache.parent / "autofill/pkg.properties").read_bytes())
+            for name in ("app.aot", "app.aot.root", "app.aot.release"):
+                copy, original = home / name, self.state / name
+                self.assertEqual(copy.read_bytes(), original.read_bytes())
+                self.assertEqual(copy.stat().st_mtime_ns, original.stat().st_mtime_ns)
+                self.assertFalse(copy.samefile(original))
+            table = cache / "framework" / source.name
+            self.assertEqual(set(table.parent.iterdir()), {table})
+            self.assertEqual(table.read_bytes(), b"resource")
+            table.write_bytes(b"local")
+            (home / "app.aot").write_bytes(b"local")
+
+        self.probe = probe
+        self.invoke("--update")
+        self.invoke("--", "--no-autofill")
+        self.assertEqual(observed, [b"synthetic-setting", None])
+        self.assertEqual(setting.read_bytes(), b"synthetic-setting")
+        self.assertEqual(source.read_bytes(), b"resource")
+        self.assertEqual((self.state / "app.aot").read_bytes(), b"archive")
+        for path in (self.state / "snapshots").rglob("*"):
+            if path.is_file():
+                self.assertNotIn(b"synthetic-setting", path.read_bytes())
+
+    def test_refuse_redirected_slots(self):
+        for prop in ("-Dapksim.cacheRoot", "-Dapksim.cacheRoot=other"):
+            self.invoke("--", "--jvm", prop, code=2)
+            self.assertFalse(self.launches)
+        with patch.dict(os.environ, _JAVA_OPTIONS="-Dapksim.cacheRoot=other"):
+            self.invoke(code=2)
+            self.assertFalse(self.launches)
+        self.invoke("--out", str(self.state), code=2)
+        self.assertFalse(self.launches)
+
+    def test_private_diagnostics(self):
+        def crash(home, cache, cmd):
+            raw = home / "tmp/1234/hs_err_pid1234.log"
+            raw.parent.mkdir(parents=True)
+            raw.write_bytes(b"synthetic native error details")
+            folder = Path(cmd[cmd.index("--rec-crash-dir") + 1])
+            self.assertIn(home, folder.parents)
+            folder.mkdir(exist_ok=True)
+            (folder / (cmd[cmd.index("--rec-crash-id") + 1] + ".apkrec")).write_bytes(b"private recording")
+
+        def failed(*args, **kwargs):
+            proc = self.launch(*args, **kwargs)
+            print("private stack trace", file=kwargs["stdout"])
+            proc.poll.return_value = 134
+            return proc
+
+        self.probe = crash
+        out = self.root / "report"
+        with patch.object(subprocess, "Popen", failed):
+            self.invoke("--out", str(out), code=2)
+        home = self.launches[0][0]
+        self.assertIn(str(home), self.errors.getvalue())
+        self.assertTrue((home / "tmp/1234/hs_err_pid1234.log").is_file())
+        self.assertTrue(list(home.rglob("*.apkrec")))
+        self.assertIn("private stack trace", (home / "instance-0.log").read_text())
+        for path in out.rglob("*"):
+            if path.is_file():
+                for marker in (b"synthetic native error details", b"private recording", b"private stack trace"):
+                    self.assertNotIn(marker, path.read_bytes())
 
     def test_failed_start(self):
         def early_exit(*args, **kwargs):
@@ -169,7 +264,7 @@ class SnapshotState(unittest.TestCase):
         out = self.root / "report"
         with patch.object(subprocess, "Popen", early_exit):
             self.invoke("--out", str(out), code=2)
-        self.assertFalse(self.launches[0][0].exists())
+        self.assertTrue((self.launches[0][0] / "instance-0.log").is_file())
         self.assertEqual(json.loads((out / "results.json").read_text())["counts"], {"error": 2})
 
     def test_interrupted_join(self):

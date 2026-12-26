@@ -19,7 +19,7 @@ or differed from its golden beyond the screen's tolerance (or had none), 2 for a
 started, else 0.
 """
 import contextlib
-import html, itertools, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
+import html, itertools, json, os, re, shutil, socket, stat, subprocess, sys, tempfile, threading, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -186,11 +186,22 @@ class Worker:
                "--timezone", spec.get("timezone", "UTC")]
         if spec.get("clock"):
             cmd += ["--clock", spec["clock"]]
+        if "snapshot_home" in self.ctx:
+            home = self.ctx["snapshot_home"]
+            # EXTRA follows the launcher's default -Dapksim.cacheRoot. Host takes its slots below this
+            # directory, while Autofill.load still looks in its parent, without staging any sign-in files.
+            cmd += ["--jvm", "-Dapksim.cacheRoot=" + home,
+                    "--rec-crash-dir", os.path.join(home, "crashes"), "--rec-crash-id", f"{self.i:012x}"]
         # own_options: an instance's own (crawl.py's --keep-data gives each its own copy of the prepared data slot).
         cmd += ["--device", self.combos[0]["device"], *self.ctx["apksim"], *getattr(self, "own_options", ()), self.ctx["apk"]]
         # ctx "spawn": crawl.py's lock and stop flag, so a stop's kill never misses an instance being started.
         lock, stopping = self.ctx.get("spawn") or (contextlib.nullcontext(), None)
-        with lock, open(self.log, "w") as log:
+        # A direct run publishes the worker log only after a clean exit. A crash can dump stacks on stderr.
+        private = self.ctx.get("snapshot_home")
+        log_path = os.path.join(private, os.path.basename(self.log)) if private else self.log
+        with lock, open(log_path, "x" if private else "w") as log:
+            if private:
+                self.log_stat = os.fstat(log.fileno())
             if stopping is not None and stopping.is_set():
                 raise Closed(f"instance {self.i}: the run is being stopped")
             # Cold launches by default (a standby has read the GPU switches --snapshot sets before the launch);
@@ -211,7 +222,7 @@ class Worker:
         port = None
         while time.time() < deadline and self.proc.poll() is None and port is None:
             try:
-                with open(self.log, errors="replace") as f:
+                with open(log_path, errors="replace") as f:
                     m = re.search(r"\[apksim\] control port (\d+)", f.read())
                 port = m and int(m[1])
             except OSError:
@@ -489,6 +500,56 @@ Red pixels differ beyond the screen's delta, yellow ones within it.</p>
     return counts
 
 
+def seed_framework(state, home):
+    """Private copies only. Let the launcher validate the AOT root, release and age against its actual build."""
+    def copy(directory, name, dest):
+        # Never follow links or open a pipe left by another launch. No writable links back into the cache.
+        info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            return
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        with os.fdopen(fd, "rb") as src:
+            if not os.path.samestat(info, os.fstat(fd)):
+                return
+            target = os.path.join(dest, name)
+            with open(target, "xb") as out:
+                shutil.copyfileobj(src, out, 1024 * 1024)
+            os.utime(target, ns=(info.st_atime_ns, info.st_mtime_ns))
+
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    with contextlib.ExitStack() as stack:
+        def folder(path, parent=None):
+            fd = os.open(path, flags, dir_fd=parent)
+            stack.callback(os.close, fd)
+            return fd
+
+        root = folder(state)
+        if not os.environ.get("APKSIM_NOCACHE"):
+            for name in ("app.aot.root", "app.aot.release", "app.aot"):
+                with contextlib.suppress(FileNotFoundError):
+                    copy(root, name, home)
+        try:
+            framework = folder("framework", folder("cache", root))
+        except (FileNotFoundError, NotADirectoryError):
+            return
+        dest = os.path.join(home, "framework")
+        os.mkdir(dest)
+        for name in os.listdir(framework):
+            if re.fullmatch(r"resources-[a-f0-9]+-[0-9]+\.arsc|cp-[a-f0-9]{16}\.idx|fontmap-[a-f0-9]+\.bin", name):
+                with contextlib.suppress(FileNotFoundError):
+                    copy(framework, name, dest)
+
+
+def remove_owned(path, created):
+    try:
+        if os.path.samestat(created, os.lstat(path)):
+            shutil.rmtree(path)
+        else:
+            print(f"snapshot: temporary folder replaced, leaving {path} alone", file=sys.stderr)
+    except OSError as e:
+        print(f"snapshot: could not remove temporary state in {path}: {e}", file=sys.stderr)
+
+
 def main():
     opts = parse_args(sys.argv[1:])
     spec, apk, goldens, combos, screens = load_spec(opts)
@@ -503,6 +564,12 @@ def main():
     if os.path.commonpath([real_out, real_goldens]) in (real_out, real_goldens):
         fail(f"--out {out} and the golden folder {goldens} overlap: put the report elsewhere (a copy of the goldens"
              " from a report can be used by copying it out first)")
+    state = os.path.realpath(state)
+    if os.path.commonpath([state, real_out]) == real_out:
+        fail("put --out outside the state folder or in a separate subfolder so it cannot include private state")
+    if (any(arg.partition("=")[0] == "-Dapksim.cacheRoot" for arg in opts["apksim"])
+            or "-Dapksim.cacheRoot" in os.environ.get("_JAVA_OPTIONS", "")):
+        fail("snapshot owns apksim.cacheRoot so --fresh cannot clear another run's data")
     if opts["out"]:
         for d in ("actual", "golden", "diff"):
             shutil.rmtree(os.path.join(out, d), ignore_errors=True)
@@ -529,15 +596,24 @@ def main():
     workers = [Worker(i, combos[len(combos) * i // jobs:len(combos) * (i + 1) // jobs], ctx) for i in range(jobs)]
     total = sum(len(applicable(screens, c)) for c in combos)
     print(f"{total} captures: {len(screens)} screens x {len(combos)} combinations on {jobs} instance(s)", flush=True)
-    # Only direct runs: crawl.py shares Worker but manages its own slots. --fresh clears the first free slot
-    # (including its .device), so even a named slot in the caller's state could lose data. The Mac sandbox
-    # allows writes in STATE. Keep shot/diff there and don't start detached training for this temporary home.
+    # Direct runs only. Keep shot/diff paths space-free even when STATE is in Application Support.
     tmp = os.path.realpath(tempfile.gettempdir())
-    if re.search(r'[\s"\\]', tmp):
-        fail(f"set TMPDIR to a path without whitespace, quotes or backslashes for the control protocol and sandbox: {tmp!r}")
-    stage = tempfile.mkdtemp(prefix="apksim-snapshot-", dir=tmp)
-    created = os.lstat(stage)
-    ctx["launch_env"] = {"APKSIM_HOME": stage, "APKSIM_NO_TRAIN": "1", "APKSIM_APK_AOT": "0"}
+    if re.search(r'\s', tmp):
+        fail(f"set TMPDIR to a path without whitespace for the control protocol: {tmp!r}")
+    if re.search(r'["\\\r\n]', state):
+        fail("the state path cannot contain quotes, backslashes or newlines in the sandbox profile")
+    os.makedirs(state, exist_ok=True)
+    home = tempfile.mkdtemp(prefix="apksim-snapshot-", dir=state)
+    created = os.lstat(home)
+    try:
+        seed_framework(state, home)
+        stage = tempfile.mkdtemp(prefix="apksim-shots-", dir=tmp)
+    except OSError as e:
+        remove_owned(home, created)
+        fail(f"could not prepare snapshot state: {e}")
+    shots = os.lstat(stage)
+    ctx["snapshot_home"] = home
+    ctx["launch_env"] = {"APKSIM_HOME": home, "APKSIM_NO_TRAIN": "1", "APKSIM_APK_AOT": "0"}
     # Setting APKSIM_HOME skips the launcher's installed skin store default.
     if (not os.environ.get("APKSIM_HOME") and not os.environ.get("APKSIM_SKINS_DIR")
             and os.path.isfile(os.path.join(ROOT, "work", "release"))):
@@ -545,6 +621,8 @@ def main():
     for w in workers:
         w.stage = os.path.join(stage, str(w.i))
         os.makedirs(w.stage)
+        with open(w.log, "w") as log:
+            print("Worker log withheld until clean exit. See snapshot stderr for private diagnostics.", file=log)
     t0 = time.time()
     threads = [threading.Thread(target=w.run) for w in workers]
     for t in threads:
@@ -555,15 +633,25 @@ def main():
     # Never sweep other runs, or tear down state under a child still using it after quit timed out.
     running = any(w.proc is not None and w.proc.poll() is None for w in workers)
     if running:
-        print(f"snapshot: an instance did not exit, leaving its temporary state in {stage}", file=sys.stderr)
+        print(f"snapshot: an instance did not exit, leaving {home} and {stage}", file=sys.stderr)
     else:
-        try:
-            if os.path.samestat(created, os.lstat(stage)):
-                shutil.rmtree(stage)
-            else:
-                print(f"snapshot: temporary folder replaced, leaving {stage} alone", file=sys.stderr)
-        except OSError as e:
-            print(f"snapshot: could not remove temporary state in {stage}: {e}", file=sys.stderr)
+        remove_owned(stage, shots)
+        # Native reports live under tmp/PID and flight recordings in crashes/. Neither belongs in OUT.
+        if any(w.proc is not None and w.proc.poll() for w in workers):
+            print(f"snapshot: retaining private state for crash diagnostics in {home}", file=sys.stderr)
+        else:
+            for w in workers:
+                if w.proc is not None:
+                    log = os.path.join(home, os.path.basename(w.log))
+                    try:
+                        fd = os.open(log, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                        with os.fdopen(fd, "rb") as src:
+                            if os.path.samestat(w.log_stat, os.fstat(fd)):
+                                with open(w.log, "wb") as dst:
+                                    shutil.copyfileobj(src, dst)
+                    except OSError as e:
+                        print(f"snapshot: could not save worker log: {e}", file=sys.stderr)
+            remove_owned(home, created)
     counts = report(out, results, os.path.abspath(opts["spec"]), opts["update"], seconds)
     print(f"{len(results)} captures in {seconds:.1f} s: " + ", ".join(f"{n} {s}" for s, n in sorted(counts.items())))
     print(f"report: {os.path.join(out, 'report.html')}")
