@@ -33,11 +33,17 @@ case "$CMD" in
     for L in "${LINES[@]}"; do [[ "$L" != *$'\n'* ]] || die "a value cannot hold a line break"; done
     [[ "$CMD" == set ]] && : > "$F"
     printf '%s\n' "${LINES[@]}" >> "$F"; echo "saved to $F" ;;
-  show) parse "$@"; F="$(file_of "$NAME")"; [[ -r "$F" ]] || die "nothing saved at $F"; cat "$F" ;;
-  path) parse "$@"; file_of "$NAME" ;;
-  rm) parse "$@"; F="$(file_of "$NAME")"; [[ -e "$F" ]] || die "nothing saved at $F"; rm -f "$F"; echo "removed $F" ;;
+  show|path|rm)
+    # An omitted name selects the defaults. An explicit empty argument must not do so.
+    [[ $# -eq 0 || ( $# -eq 1 && -n "$1" && "$1" != -* ) ]] || die "usage: apksim config $CMD [NAME]"
+    F="$(file_of "${1-}")"
+    case "$CMD" in
+      show) [[ -r "$F" ]] || die "nothing saved at $F"; cat "$F" ;;
+      path) echo "$F" ;;
+      rm) [[ -e "$F" ]] || die "nothing saved at $F"; rm -f "$F"; echo "removed $F" ;;
+    esac ;;
   list)
     [[ -r "$DIR/defaults.conf" ]] && echo "defaults"
     for F in "$DIR"/configs/*.conf; do [[ -e "$F" ]] && { B="${F##*/}"; echo "${B%.conf}"; }; done; exit 0 ;;
-  *) die "usage: apksim config set|add|show|rm|path [NAME] [OPTION...], apksim config list" ;;
+  *) die "usage: apksim config set|add [NAME] OPTION..., apksim config show|rm|path [NAME], apksim config list" ;;
 esac
