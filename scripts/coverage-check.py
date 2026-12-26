@@ -10,10 +10,11 @@ Runs a few of the test app's classes through instrument.py --coverage and checks
   - one process, two shards and one process per test merge to the same covered methods and lines;
   - the run leaves the classes' behaviour alone: the same tests pass with and without --coverage;
   - jacoco.xml follows JaCoCo's report.dtd structure, its counters add up, and lcov.info is well formed.
-OUT (default work/coverage-check) is emptied first. With --apksim (the Linux image, as in CI) APP, TEST and OUT are
-relative to the mounted folder, given as --local.
+Each run creates a fresh run-* directory in OUT (default work/coverage-check). With --local, APP, TEST and OUT
+are relative to the mounted folder, including the default OUT.
 """
-import argparse, glob, json, os, re, shutil, subprocess, sys
+import argparse, glob, json, os, re, subprocess, sys, tempfile
+from pathlib import Path
 import xml.etree.ElementTree as ET
 
 ROOT = os.path.dirname(os.path.abspath(sys.argv[0])) + "/.."
@@ -75,7 +76,7 @@ def counters(el):
 
 def run(args, a, name, extra, classes=SUITE, fail=True):
     out = os.path.join(a.out, name)
-    local = os.path.join(a.local, out) if a.local else out
+    local = os.path.join(a.here, name)
     cmd = [sys.executable, os.path.join(ROOT, "scripts/instrument.py"), a.app, a.test, "-e", "class",
            ",".join(PKG + c for c in classes)] + extra
     if a.apksim:
@@ -104,17 +105,80 @@ def hits(doc, cls, method=None):
     return None
 
 
+def prepare_paths(a):
+    """Allocate one directory for all reports, including the mapping and diff we write ourselves."""
+    root = Path.cwd()
+    out = Path(a.out) if a.out is not None else Path("work/coverage-check")
+    if not out.name or out.name == "..":
+        raise ValueError("choose a directory for OUT")
+    if a.local is not None:
+        if not a.local or not Path(a.local).is_dir():
+            raise ValueError("--local needs a mounted directory")
+        root = Path(a.local).resolve()
+        # A link can point somewhere different inside the image, even if it stays under root here.
+        for path in (Path(a.app), Path(a.test), out):
+            if path.is_absolute() or ".." in path.parts:
+                raise ValueError("APP, TEST and OUT must be relative to --local without '..'")
+            here = root
+            for part in path.parts:
+                here /= part
+                if here.is_symlink():
+                    raise ValueError(f"symlink under --local: {here}")
+        for apk in (a.app, a.test):
+            if not (root / apk).is_file():
+                raise ValueError(f"missing APK under --local: {apk}")
+        if not a.apksim:
+            a.app, a.test = str(root / a.app), str(root / a.test)
+            a.local = None
+    elif a.out is None:
+        out = Path(ROOT).resolve() / out
+
+    parent = root / out
+    parent.mkdir(parents=True, exist_ok=True)
+    a.here = tempfile.mkdtemp(prefix="run-", dir=parent.resolve(strict=True))
+    a.out = os.path.join(out, os.path.basename(a.here)) if a.apksim else a.here
+
+
+def check_output_paths():
+    """Exercise the image's path layout twice without launching it."""
+    with tempfile.TemporaryDirectory(prefix="coverage-paths-") as tmp:
+        root = Path(tmp).resolve()
+        (root / "app.apk").touch()
+        (root / "test.apk").touch()
+        args = dict(local=tmp, apksim="image", app="app.apk", test="test.apk")
+        first = argparse.Namespace(out=None, **args)
+        prepare_paths(first)
+        marker = Path(first.here) / "mapping.txt"
+        marker.write_text("keep")
+        second = argparse.Namespace(out="work/coverage-check", **args)
+        prepare_paths(second)
+        check(all(Path(a.out).parent == Path("work/coverage-check") and root / a.out == Path(a.here)
+                  for a in (first, second)), "image and host see the same mounted run directory")
+        check(first.here != second.here and marker.is_file() and marker.read_text() == "keep",
+              "a rerun preserves previous output")
+        (root / "link").symlink_to("work")
+        for out in (root / "absolute", "work/../other", "link/coverage-check"):
+            try:
+                prepare_paths(argparse.Namespace(out=out, **args))
+            except ValueError:
+                continue
+            check(False, f"mounted OUT must reject {out}")
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("app")
     p.add_argument("test")
-    p.add_argument("out", nargs="?", default=os.path.join(ROOT, "work/coverage-check"))
+    p.add_argument("out", nargs="?", help="parent of a new run directory (default: work/coverage-check)")
     p.add_argument("--apksim")
     p.add_argument("--local")
     a = p.parse_args()
-    a.here = os.path.join(a.local, a.out) if a.local else a.out  # OUT as seen from here
-    shutil.rmtree(a.here, ignore_errors=True)
-    os.makedirs(a.here)
+    try:
+        prepare_paths(a)
+    except (OSError, ValueError) as e:
+        p.error(str(e))
+    print(f"coverage output: {a.here}", flush=True)
+    check_output_paths()
     cls = "dev/apksim/composeapp/NullBindingService"
     src = "dev/apksim/composeapp/NullBindingService.kt"
 
