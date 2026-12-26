@@ -206,9 +206,10 @@ def fake_run(args, e, sc, state, worker=False):
     keep, drop = selectors(e.get("class", "")), selectors(e.get("notClass", ""))
     # init-error-*: p.Empty, a Parameterized class with no parameters, lists as one initializationError and runs nothing.
     empty = ("p.Empty", "initializationError")
-    if sc.startswith("unmatched"):  # a -e class that matched nothing: JUnit's "No tests found", listed as an error
+    if sc == "unmatched-isolate":  # a -e class that matched nothing: JUnit's "No tests found", listed as an error (a worker lists nothing)
         empty = ("org.junit.runner.manipulation.Filter", "initializationError")
-    lists_empty = sc.startswith(("init-error", "workers-init-error", "unmatched")) and (not keep or empty[0] in keep or "#".join(empty) in keep)
+    lists_empty = sc == "unmatched-isolate" or sc.startswith(("init-error", "workers-init-error")) and (
+        not keep or empty[0] in keep or "#".join(empty) in keep)
     tests = [(c, m) for c, m in universe
              if c not in drop and f"{c}#{m}" not in drop and (not keep or c in keep or f"{c}#{m}" in keep)]
     if "numShards" in e:  # Instrument's shard: abs(description.hashCode() % numShards), Java's sign-of-dividend remainder
@@ -608,6 +609,7 @@ SCENARIOS = {
     "init-error-only-isolate-keep": (1, 2, 1, ["p.Empty#initializationError"]),
     # A listing of only "No tests found" (a mistyped -e class) is no class's error: the run fails.
     "unmatched-isolate": (1, 1, 0, []),
+    "unmatched-workers": (1, 1, 0, []),
     # The same listing dying before its end still fails the run.
     "init-error-incomplete-isolate": (1, 2, 1, ["(listing)#incomplete"]),  # (listed again without filling caches)
     # The same over --shards 3 --timings (shards made from the listing): a listing, then 3 shards.
@@ -846,7 +848,9 @@ def extra_args(sc, d):
     if sc == "reap-early-hang":
         return ["--isolate", "-j", "3", "--reap-early", "2", "--exit-marks"]
     if sc == "unmatched-isolate":
-        return ["--isolate", "-j", "3"]
+        return ["--isolate", "-j", "3", "-e", "class", "p.Typo"]
+    if sc == "unmatched-workers":
+        return ["--workers", "2", "-e", "class", "p.Typo"]
     if sc.startswith("init-error") and "isolate" in sc:
         return ["--isolate", "-j", "3"] + (["--keep-class-errors"] if sc.endswith("-keep") else [])
     if "balanced" in sc:
@@ -1277,6 +1281,7 @@ def run_scenario(item):
             ("p.Empty's warning " + ("printed though kept" if sc.endswith("-keep") else "missing"),
              sc.startswith("init-error") and sc != "init-error-incomplete-balanced"  # (that one stops at the listing)
              and ("leaving out p.Empty#initializationError" in r.stderr) == sc.endswith("-keep")),
+            ("no word that no test matches the -e class", sc.startswith("unmatched") and "no test matches -e class p.Typo" not in r.stderr),
             ("an entry for p.Empty", sc.startswith("init-error") and not sc.endswith("isolate-keep")
              and any(c == "p.Empty" for c, _ in names)),
             ("start-up and exit seconds missing", sc == "isolate-phases" and any(

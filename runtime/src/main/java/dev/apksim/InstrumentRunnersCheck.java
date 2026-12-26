@@ -325,6 +325,22 @@ public final class InstrumentRunnersCheck {
     checkSelected(broken, Map.of("annotation", Device.class.getName()), "");
     checkSelected(broken, Map.of("annotation", slow), error);
     checkSelected(broken, Map.of("notClass", SlowBrokenTest.class.getName()), plain);
+    // A method asked for keeps its class's error, as AndroidX's method filter does; the others still drop it.
+    String method = SlowBrokenTest.class.getName() + "#wouldPass";
+    String both = method + "," + PlainNonIgnoredClassTest.class.getName();
+    checkSelected(broken, Map.of("class", method), error);
+    checkSelected(broken, Map.of("class", both), plain + " " + error);
+    checkSelected(broken, Map.of("class", both, "notClass", SlowBrokenTest.class.getName()), plain);
+    checkSelected(broken, Map.of("class", both, "notAnnotation", slow), plain);
+    checkSelected(broken, Map.of("class", method, "annotation", Device.class.getName()), "");
+  }
+
+  /** No class found (-e package no.such): a run of no tests whichever filter comes with it, as on a device. */
+  private static void checkNoClasses() throws Exception {
+    String slow = Slow.class.getName();
+    checkSelected(List.of(), Map.of(), "");
+    checkSelected(List.of(), Map.of("annotation", slow), "");
+    checkSelected(List.of(), Map.of("notAnnotation", slow), "");
   }
 
   /** An -e class that matches nothing still fails beside -e annotation; one that matches leaves no test, and no error. */
@@ -407,6 +423,7 @@ public final class InstrumentRunnersCheck {
     checkAnnotations();
     checkExcludedErrors();
     checkUnmatchedSelection();
+    checkNoClasses();
 
     System.out.println("== selection arguments that are not supported");
     checkUnsupportedSelectors();

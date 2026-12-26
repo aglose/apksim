@@ -131,8 +131,10 @@ final class Instrument {
    * no test (a device reports "OK (0 tests)" for both). A class or notClass that leaves none fails, as JUnit does.
    */
   static Request select(List<Runner> runners, Map<String, String> args) throws Exception {
-    Request request = Request.runner(new org.junit.runners.Suite((Class<?>) null, runners) {});
     Filter filter = methodFilter(args.get("class"), args.get("notClass"));
+    // No class at all (-e package no.such) is no test, whatever else is asked: an empty Suite counts as one.
+    if (runners.isEmpty() && filter == null) return null;
+    Request request = Request.runner(new org.junit.runners.Suite((Class<?>) null, runners) {});
     // Nothing matched: what is left is JUnit's "No tests found" error, which no annotation filter may take out.
     boolean unmatched = filter != null
         && leaves(request.getRunner().getDescription(), new ArrayList<>()).stream().noneMatch(filter::shouldRun);
@@ -414,7 +416,9 @@ final class Instrument {
         String full = c + "#" + d.getMethodName();
         String bare = c + "#" + stripParameter(d.getMethodName());
         if (drop.contains(c) || drop.contains(full) || drop.contains(bare)) return false;
-        return keep.isEmpty() || keep.contains(c) || keep.contains(full) || keep.contains(bare);
+        return keep.isEmpty() || keep.contains(c) || keep.contains(full) || keep.contains(bare)
+            // As AndroidX's method filter: a class that cannot be built still fails when one of its methods is asked for.
+            || "initializationError".equals(d.getMethodName()) && keep.stream().anyMatch(k -> k.startsWith(c + "#"));
       }
 
       @Override
