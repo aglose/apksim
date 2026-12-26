@@ -198,7 +198,7 @@ with a button, four fields and a list that scrolls, which says what it was given
 is a link there (`&hidden`: the view is not shown; `&throws`: the app throws when asked about it; `webview-check.py`).
 `apksim://timer` opens `TimerActivity`: a 60 s CountDownTimer, SystemClock's drift from the wall clock, counts of
 onUserInteraction, touches and keys, a "Sleep worker" (SystemClock.sleep on a thread) and "Sleep on main" (an uptime
-deadline waited for with SystemClock.sleep); `scripts/timer-check.py
+deadline waited for with SystemClock.sleep) and "Looper timers" (a HandlerThread's 5 ms timer); `scripts/timer-check.py
 PORT [--adb SERIAL]` drives it (~70 s).
 `apksim://timezone` opens `TimeZoneActivity`: each zone source (JDK, android.icu, `user.timezone`, Joda-Time 2.10's
 default) on a line, and ACTION_TIMEZONE_CHANGED heard as joda-time-android hears it ("tz changes: 1 to Asia/Tokyo";

@@ -2,6 +2,7 @@ package dev.apksim.composeapp
 
 import android.os.CountDownTimer
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -32,6 +33,10 @@ import androidx.compose.ui.unit.dp
  *   should take 2 s of wall time and move the clock by as much as wall time passes, no more.
  * - "Sleep on main": the main thread waits for an uptime deadline 500 ms away with SystemClock.sleep(10), which ends
  *   only if sleeping there moves the clock; it should take about 500 ms of wall time.
+ * - "Looper timers", on a still screen: a HandlerThread's message that posts itself again 5 ms later, 30 times, which
+ *   should take little more than 150 ms of wall time ("looper"); a message a plain thread posts to it for 20 ms later,
+ *   after more quiet than the loop ever sleeps, 9 times ("one-shot"); and a message that thread, woken by a plain one,
+ *   posts to the main thread for 16 ms later just before one to itself for 100 ms later, 30 times ("main post").
  */
 class TimerActivity : androidx.activity.ComponentActivity() {
   private val startWall = System.currentTimeMillis()
@@ -44,6 +49,9 @@ class TimerActivity : androidx.activity.ComponentActivity() {
   private var keys by mutableStateOf(0)
   private var sleeper by mutableStateOf("idle")
   private var mainSleeper by mutableStateOf("idle")
+  private var looper by mutableStateOf("idle")
+  private var oneShot by mutableStateOf("idle")
+  private var mainPost by mutableStateOf("idle")
   private val handler = Handler(Looper.getMainLooper())
   private lateinit var countDown: CountDownTimer
 
@@ -81,6 +89,10 @@ class TimerActivity : androidx.activity.ComponentActivity() {
           }
           Text("sleep: $sleeper", Modifier.padding(top = 8.dp))
           Text("main sleep: $mainSleeper", Modifier.padding(top = 8.dp))
+          Button({ looperTimers() }, Modifier.padding(top = 12.dp)) { Text("Looper timers") }
+          Text("looper: $looper", Modifier.padding(top = 8.dp))
+          Text("one-shot: $oneShot", Modifier.padding(top = 8.dp))
+          Text("main post: $mainPost", Modifier.padding(top = 8.dp))
         }
       }
     }
@@ -108,6 +120,62 @@ class TimerActivity : androidx.activity.ComponentActivity() {
     }
     val wall = (System.nanoTime() - wall0) / 1_000_000
     mainSleeper = if (naps >= 1000) "deadline never came after $wall ms" else "500 ms deadline after $wall ms of wall time"
+  }
+
+  private fun looperTimers() {
+    looper = "running"
+    val thread = HandlerThread("looper-timers").apply { start() }
+    val background = Handler(thread.looper)
+    // Once the tap's own frames are over: Host's loop runs often while something draws.
+    background.postDelayed({
+      val wall0 = System.nanoTime()
+      var left = 30
+      background.postDelayed(object : Runnable {
+        override fun run() {
+          if (--left > 0) {
+            background.postDelayed(this, 5)
+            return
+          }
+          val wall = (System.nanoTime() - wall0) / 1_000_000
+          runOnUiThread { looper = "30 x 5 ms took $wall ms of wall time" }
+          Thread { oneShots(background) { mainPosts(background) { thread.quit() } } }.start()
+        }
+      }, 5)
+    }, 1000)
+  }
+
+  /** On a plain thread: the loop has slept for a while at each post, and the app's clock with it. */
+  private fun oneShots(background: Handler, then: () -> Unit) {
+    val took = (1..9).map {
+      Thread.sleep(570)  // out of step with the page's own 500 ms tick
+      val done = java.util.concurrent.CountDownLatch(1)
+      val start = System.nanoTime()
+      var ms = 0L
+      background.postDelayed({
+        ms = (System.nanoTime() - start) / 1_000_000
+        done.countDown()
+      }, 20)
+      done.await()
+      ms
+    }.sorted()
+    runOnUiThread { oneShot = "20 ms took $took ms of wall time" }
+    then()
+  }
+
+  /** On a plain thread, so that the HandlerThread runs while the loop sleeps, not because it has just taken a turn. */
+  private fun mainPosts(background: Handler, then: () -> Unit) {
+    val took = ArrayList<Long>()  // main thread only
+    repeat(30) {
+      Thread.sleep(160)  // its last message has run, and the loop has just gone back to sleep, for longer than 100 ms
+      background.post {
+        val start = System.nanoTime()
+        handler.postDelayed({ took.add((System.nanoTime() - start) / 1_000_000) }, 16)
+        background.postDelayed({}, 100)
+      }
+    }
+    Thread.sleep(400)
+    then()
+    runOnUiThread { mainPost = "16 ms took ${took.sorted()} ms of wall time" }
   }
 
   override fun onUserInteraction() {

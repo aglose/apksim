@@ -1408,24 +1408,38 @@ public class Host {
     // ExoPlayer schedules work on its own looper. A still UI between pictures must not stall its clock.
     if (dev.apksim.video.VideoSurfaces.videoPlaying()) maxSleepMs = Math.min(maxSleepMs, 8L);
     long sleepMs = maxSleepMs - Math.max(0, elapsedMs);
+    ShadowLooperTimers.begin();  // before the next message is read: one posted after that is not in sleepMs
     Duration next = ((org.robolectric.shadows.ShadowPausedLooper) shadowOf(Looper.getMainLooper())).getNextScheduledTaskTime();
     if (!next.isZero()) sleepMs = Math.min(sleepMs, next.toMillis() - nowMs - elapsedMs);
     // A sensor listener on another looper runs when the clock reaches its tick, which only this loop moves.
     sleepMs = Math.min(sleepMs, Sensors.nextOtherLooperMs());
     if (waitUntil != null) sleepMs = Math.min(sleepMs, waitUntil.nextCheckMs());
     if (sleepMs < 3) return false;
+    // So does any other delayed message of another looper (ShadowLooperTimers); one posted from here on shortens the sleep.
+    long pollStart = System.nanoTime(), longestMs = sleepMs, latest = pollStart + sleepMs * 1_000_000L;
+    sleepMs = ShadowLooperTimers.sleepMs(latest);
+    if (sleepMs < 3) {
+      ShadowLooperTimers.awake();
+      return false;
+    }
     parked.set(true);
     // A wake that came after the loop's checks but before parked was set posted nothing: do not sleep through it.
-    if (wakeCount.get() != turnWakes) {
+    if (wakeCount.get() != turnWakes || ShadowLooperTimers.mainPosted()) {
       parked.set(false);
+      ShadowLooperTimers.awake();
       return true;
     }
-    FrameTimerClock.idle(sleepMs);
-    long pollStart = System.nanoTime();
+    FrameTimerClock.idle(longestMs);
     try {
-      ((org.robolectric.shadows.ShadowPausedLooper) shadowOf(Looper.getMainLooper())).poll(sleepMs);
+      var main = (org.robolectric.shadows.ShadowPausedLooper) shadowOf(Looper.getMainLooper());
+      // Shortened, it sleeps on rather than taking a turn: a turn moves the clock past the time of the message just posted.
+      // Not when anything else came too: a message for this queue, due or not, or a wake.
+      do main.poll(sleepMs);
+      while (ShadowLooperTimers.shortened() && !ShadowLooperTimers.mainPosted() && wakeCount.get() == turnWakes
+          && (sleepMs = ShadowLooperTimers.sleepMs(latest)) > 0);
     } finally {
       parked.set(false);
+      ShadowLooperTimers.awake();
       lastIdleSleepMs = Math.max(0L, (System.nanoTime() - pollStart) / 1_000_000L);
     }
     return true;
@@ -1435,7 +1449,10 @@ public class Host {
   static void wake() {
     wakeCount.incrementAndGet();
     android.os.Handler h = wakeHandler;
-    if (h != null && parked.compareAndSet(true, false)) h.post(NOTHING);
+    if (h != null && parked.compareAndSet(true, false)) {
+      h.post(NOTHING);
+      ShadowLooperTimers.endSleep();  // a sync barrier would hide NOTHING
+    }
     Thread t = mainThread;
     if (t != null) LockSupport.unpark(t);
   }

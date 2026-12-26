@@ -722,6 +722,9 @@ f0="$(blinkframes)"; drive 'wait 2000' >/dev/null; f1="$(blinkframes)"
 echo "Caret blink: $((f1 - f0)) frames in 2 s"
 (( f1 - f0 >= 2 )) || { echo "a focused EditText's caret did not blink under -Dapksim.caretBlink=true" >&2; exit 1; }
 drive 'back' >/dev/null  # leave the screen: the checks below expect the one under it
+# A HandlerThread's 5 ms timer keeps its pace while the screen is still: Host's idle sleep looked at the main queue only.
+python3 "$ROOT/scripts/timer-check.py" "$PORT" --looper-only
+drive 'back' >/dev/null
 # An indeterminate ProgressBar turns for as long as it is shown (ShadowUiThreadVectorAnimations): settle must not
 # answer, and must name it. Its render-thread animator stopped after ~250 ms, and settle said settled.
 drive 'open apksim://idle-zoo?on=progress' 'wait 1500' 'settle 1500 300' | tail -1 | grep -q 'not settled.*spinning ProgressBar' \
