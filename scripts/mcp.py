@@ -199,13 +199,31 @@ class Tree:
         free = list(range(len(old)))
         for n in new:
             n["ref"] = None
-        # 1. the same label and kind, nearest in order.
+        # A refresh between actions must not reassign a vanished row's ref to the first remaining
+        # sibling. Match repeated labels only at unchanged, unambiguous points, even in the fallback.
+        def key(n):
+            return identity(n), label(n)
+
+        repeated = {k for group in (old, new) for k, count in collections.Counter(map(key, group)).items()
+                    if count > 1}
+        crowded = {(k, pt) for group in (old, new)
+                   for (k, pt), count in collections.Counter((key(n), center(n)) for n in group).items()
+                   if count > 1}
+
+        def compatible(o, n):
+            if identity(o) != identity(n):
+                return False
+            if key(o) in repeated or key(n) in repeated:
+                return key(o) == key(n) and center(o) == center(n) and (key(o), center(o)) not in crowded
+            return True
+
+        # 1. the same label and kind.
         for n in new:
             if not label(n):
                 continue
             for i in free:
                 o = old[i]
-                if label(o) == label(n) and identity(o) == identity(n):
+                if label(o) == label(n) and compatible(o, n):
                     n["ref"] = o["ref"]
                     n["_from"] = o
                     free.remove(i)
@@ -216,8 +234,7 @@ class Tree:
                 continue
             for i in free:
                 o = old[i]
-                if o["b"][:2] == n["b"][:2] and identity(o) == identity(n) and (
-                        label(o) or not label(n)):
+                if o["b"][:2] == n["b"][:2] and label(o) and compatible(o, n):
                     n["ref"], n["_from"] = o["ref"], o
                     free.remove(i)
                     break
@@ -226,7 +243,7 @@ class Tree:
             if n["ref"]:
                 continue
             for i in free:
-                if old[i]["b"] == n["b"] and identity(old[i]) == identity(n) and not label(old[i]) and not label(n):
+                if old[i]["b"] == n["b"] and not label(old[i]) and not label(n) and compatible(old[i], n):
                     n["ref"], n["_from"] = old[i]["ref"], old[i]
                     free.remove(i)
                     break
@@ -713,7 +730,7 @@ class Server:
                 if len(here) != 1 or sorted(map(center, previous)) != sorted(map(center, same)):
                     raise Fail("%s is ambiguous after the screen changed: call nodes or use a unique selector" % ref)
                 same = here
-            elif not (label(old) or old["id"] or old.get("box_id")) and old["b"] != same[0]["b"]:
+            if not label(old) and old["b"] != same[0]["b"]:
                 same = []
 
         # A dialog can leave the original node in the dump. Refuse a new control at the tap point,

@@ -368,11 +368,13 @@ with patch.object(mcp, "left", return_value=0.05):
 check(conn.sock.settimeout.call_args[0] == (0.05,), "a late tap gets only the remaining 50 ms")
 
 # Change the screen between handing out refs and dispatching input. Keep the real parsing and diff.
-def changed_screen(before, after):
+def changed_screen(before, after, refresh=False):
     server = mcp.Server.__new__(mcp.Server)
     inst = Mock(id="a1", tree=mcp.Tree())
     server.inst = {inst.id: inst}
     inst.tree.update(mcp.parse_nodes(before))
+    if refresh:
+        inst.tree.update(mcp.parse_nodes(after))
     commands = []
 
     def cmd(text):
@@ -404,6 +406,10 @@ t, taps = changed_screen(duplicates, duplicates)
 check(taps == ["tap 20 10"], "two rows with the same label stay tappable on an unchanged screen")
 t, taps = changed_screen(duplicates, rename(40, ""))
 check(not taps and "ambiguous" in t, "a vanished row does not redirect a tap to its sibling")
+t, taps = changed_screen(duplicates, rename(40, ""), refresh=True)
+check(not taps and "not on screen" in t, "refreshing the tree retires the lost row's ref")
+t, taps = changed_screen('[0,0,40,20] clickable id="delete" ; ', '[0,40,40,60] clickable id="delete" ; ')
+check(not taps and "no longer" in t, "a repeated resource id alone cannot move an unlabelled target")
 t, taps = changed_screen(first, '[0,60,20,80] text="Closed" ; [0,80,20,90] field text="draft" ; ')
 check(not taps and "no longer on screen" in t and "Closed" in t and "draft" not in t,
       "a missing target reports fresh labels without field contents")
