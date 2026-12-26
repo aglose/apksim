@@ -1,5 +1,6 @@
 package dev.apksim;
 
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.channels.FileChannel;
@@ -148,23 +149,28 @@ final class Storage {
 
   static final String TRAINING_SLOTS = "APKSIM_APK_AOT_SLOTS";
 
+  private static Path slotParent(Path root, String pkg, String name) throws IOException {
+    Path stage = trainingStage(name);
+    return stage == null ? root.resolve("data").resolve(pkg) : stage;
+  }
+
   // ApkAot runs one app per stage, always cold. A restart (exec) inherits the same directory.
   // Accept only the builder's two directory names under STATE/tmp, never an arbitrary path.
-  // A missing or linked directory must fail the launch, not fall back to persistent slots.
-  private static Path slotParent(Path root, String pkg, String name) throws IOException {
+  // A missing or linked directory must never fall back to persistent slots or test reports.
+  static Path trainingStage(String name) throws FileNotFoundException {
     String stage = System.getenv(TRAINING_SLOTS);
-    if (stage == null) return root.resolve("data").resolve(pkg);
+    if (stage == null) return null;
     String state = System.getenv("APKSIM_HOME");
     if (!"apkaot".equals(name) || !"0".equals(System.getenv("APKSIM_STANDBY"))
         || state == null || state.isEmpty() || !stage.matches("apkaot-[0-9]+/slots-[0-9]+")) {
-      throw new IOException("invalid APK training slot directory");
+      throw new FileNotFoundException("invalid APK training slot directory");
     }
     Path tmp = Path.of(state, "tmp");
     Path slots = tmp.resolve(stage);
     if (!Files.isDirectory(tmp, LinkOption.NOFOLLOW_LINKS)
         || !Files.isDirectory(slots.getParent(), LinkOption.NOFOLLOW_LINKS)
         || !Files.isDirectory(slots, LinkOption.NOFOLLOW_LINKS)) {
-      throw new IOException("missing or linked APK training slot directory");
+      throw new FileNotFoundException("missing or linked APK training slot directory");
     }
     return slots;
   }

@@ -31,7 +31,9 @@ status), as JUnit drops a failing listener. A suite whose every test is ignored 
 and listeners are not set up. Robolectric resets its providers before JUnit reports a test's end, so the Test Storage provider
 (`SimTestStorage`: test_outputfiles, test_runfiles, internal_use and testargs, files under `--test-outputs DIR`,
 default `cache/test-outputs` in the state folder) is registered again before each listener call. The test app's
-`HarnessRunner` adds `RecordingListener` (`RunnerListenersTest`).
+`HarnessRunner` adds `RecordingListener` (`RunnerListenersTest`). When `ApkAot` reruns a test to train a cache for the
+APK pair, `SimTestStorage` uses the recording's private slot directory before consulting either output property.
+This keeps the test and its listeners from overwriting the original reports, even with inherited JVM options.
 
 `Instrumentation.sendStatus` (issue 1271) writes the test's own blocks to the same stream, with the same formatting as
 an adb server's `am instrument -r` (`LiveInstrumentation.rawStatus`). The framework drops them without a watcher.

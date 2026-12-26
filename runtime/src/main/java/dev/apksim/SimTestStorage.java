@@ -81,7 +81,11 @@ public final class SimTestStorage extends ContentProvider {
   }
 
   /** The host folder that stands for the device's /sdcard/googletest. */
-  static Path root() {
+  static Path root() throws FileNotFoundException {
+    // Paired AOT recording reruns a test and its listeners. Even an inherited testOutputs
+    // must not let those writes replace the reports from the actual run.
+    Path stage = Storage.trainingStage(System.getProperty("apksim.dataSlots"));
+    if (stage != null) return stage.resolve("test-outputs/googletest");
     String dir = System.getProperty("apksim.testOutputs");
     Path base = dir != null ? Path.of(dir) : Path.of(System.getProperty("apksim.cacheRoot", System.getProperty("java.io.tmpdir")), "test-outputs");
     return base.resolve("googletest");
