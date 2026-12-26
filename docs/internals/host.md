@@ -58,6 +58,19 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   sleep at 8 ms. ExoPlayer's timed work runs on another looper whose deadlines the main queue cannot see.
   A 250 ms clock jump between pictures made the player drop late frames (#859, media.md). A paused player
   can retain its codec indefinitely, so an open codec alone does not keep the loop waking.
+  Any other looper's delayed message bounds the sleep too, since only this loop moves the clock it waits for: a
+  HandlerThread that waits with a timeout is listed for as long as it waits (`ShadowLooperTimers.nativePollOnce`, running
+  instances only), and one that starts a wait shorter than the sleep going on shortens it. Busy loopers, ones
+  without a timer and ones that have quit are not listed. The clock stands still during a sleep, so a message
+  posted then has a time that is too early by as much as the loop has slept: its delay is counted from the post, and
+  the sleep is shortened in place. A turn of the loop there would move the clock past the message's time: `Host.wake` ran a
+  20 ms message after 0.2 ms. Its time is left alone, so a turn for another reason in between still runs it early.
+  Measured on a still screen (2026-12-25, 5 interleaved runs, medians): a HandlerThread's `postDelayed(5)` chain took 6.1 ms
+  a step, before 252; `postDelayed(50)` 51.6 (252); one `postDelayed(20)` posted from a plain thread came after 22 ms (168).
+  An idle app's CPU did not change with no timer, one 60 s away or one every second; 50 threads with a 1 s timer each
+  took 2.1% of a core (1.0%). `timer-check.py --looper-only` checks it (CI smoke). A 5 ms chain now costs what
+  its turns do: 1.8% of a core (0.5%). Not done: a delayed message a worker posts to the main queue during a sleep ends
+  it and runs early by as much as the loop had slept (`postDelayed(50)`: median 0.2 to 0.5 ms, before this too).
   `Host.Memory`: once the screen has been still for 2 s and the footprint has grown by
   cold `-Dapksim.idleGcMB` (64, lowered from 256) since the last check, GPU/HWUI caches are trimmed (`TRIM_MEMORY_UI_HIDDEN`) and a full collection runs then (HotSpot does not count native memory);
   when the Mac's memory pressure rises above normal GpuBitmaps' caches, pooled Metal render targets (`GpuNative.trimPools`) and HWUI caches (`HardwareRenderer.trimMemory(TRIM_MEMORY_COMPLETE)`) go and a collection runs at once, and a

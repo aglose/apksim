@@ -3,14 +3,15 @@
 Activity.onUserInteraction, with the test app's apksim://timer page (TimerActivity). An app-wide inactivity timer is
 a CountDownTimer reset from onUserInteraction: it fires on time only if both hold.
 
-  scripts/timer-check.py CONTROL_PORT [--adb SERIAL]
+  scripts/timer-check.py CONTROL_PORT [--adb SERIAL] [--looper-only]
 
 CONTROL_PORT: an instance of the test app started with --control (and --adb PORT for --adb localhost:PORT). Takes
 about 70 s: the page's 60 s CountDownTimer must finish after 60 s of wall time, first idle, then with input arriving
-every half second; a worker's SystemClock.sleep must take real time and move the clock no further than that; the
-clock must stay within a few frames of real time (`stats` clockAheadMs, the page's drift); and taps, keys and text
-from the control port (as the Mac window's input, which takes the same dispatch) and from adb must each count as user
-interactions. Exits non-zero with the reason on the first failure.
+every half second; a worker's SystemClock.sleep must take real time and move the clock no further than that; a
+HandlerThread's 5 ms timer must keep its pace while the screen is still (Host's idle sleep); the clock must stay
+within a few frames of real time (`stats` clockAheadMs, the page's drift); and taps, keys and text from the control
+port (as the Mac window's input, which takes the same dispatch) and from adb must each count as user interactions.
+Exits non-zero with the reason on the first failure.
 """
 import argparse
 import os
@@ -46,7 +47,7 @@ def page(ctl):
     """The page's texts: timer, drift, interactions, sleep."""
     out = {}
     for t in re.findall(r'text="([^"]*)"', ctl("nodes")):
-        for key in ("timer", "drift", "interactions", "sleep", "main sleep"):
+        for key in ("timer", "drift", "interactions", "sleep", "main sleep", "looper"):
             if t.startswith(key + ":"):
                 out[key] = t
     return out
@@ -82,12 +83,31 @@ def expect(ctl, before, interactions, touches, keys, how):
     fail(f"{how}: wanted +{interactions} interactions, +{touches} touches, +{keys} keys from {before}, got {now}")
 
 
+def looper_timers(ctl):
+    ctl("tap-text Looper timers")
+    deadline = time.time() + 15
+    while time.time() < deadline and "took" not in page(ctl).get("looper", ""):
+        time.sleep(0.5)
+    s = page(ctl).get("looper", "")
+    m = re.search(r"30 x 5 ms took (\d+) ms", s)
+    # 150 ms and some; asleep between the main queue's messages alone, the loop took 3 s and more.
+    if not m or not 145 <= int(m.group(1)) <= 2000:
+        fail(f"a HandlerThread's 5 ms timer: {s!r}")
+    print(f"  {s}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("port", type=int)
     ap.add_argument("--adb", metavar="SERIAL", help="also send input through adb (an instance started with --adb)")
+    ap.add_argument("--looper-only", action="store_true", help="only the HandlerThread's timer (about 5 s)")
     a = ap.parse_args()
     ctl = Control(a.port)
+    if a.looper_only:
+        ctl("open apksim://timer")
+        ctl("wait until textContains=looper: idle present 10000")
+        looper_timers(ctl)
+        return
 
     def adb(*args):
         r = subprocess.run([ADB, "-s", a.adb, "shell", *args], capture_output=True, text=True, timeout=60)
@@ -154,6 +174,9 @@ def main():
     if not m or not 490 <= int(m.group(1)) <= 1500:
         fail(f"SystemClock.sleep on the main thread: {s!r}")
     print(f"  {s}")
+
+    print("a HandlerThread's timer on a still screen:")
+    looper_timers(ctl)
 
     print("idle:")
     while time.time() - start < 30:

@@ -2,6 +2,7 @@ package dev.apksim.composeapp
 
 import android.os.CountDownTimer
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -32,6 +33,8 @@ import androidx.compose.ui.unit.dp
  *   should take 2 s of wall time and move the clock by as much as wall time passes, no more.
  * - "Sleep on main": the main thread waits for an uptime deadline 500 ms away with SystemClock.sleep(10), which ends
  *   only if sleeping there moves the clock; it should take about 500 ms of wall time.
+ * - "Looper timers": a HandlerThread's message that posts itself again 5 ms later, 30 times; it should take little more
+ *   than 150 ms of wall time, on a still screen too.
  */
 class TimerActivity : androidx.activity.ComponentActivity() {
   private val startWall = System.currentTimeMillis()
@@ -44,6 +47,7 @@ class TimerActivity : androidx.activity.ComponentActivity() {
   private var keys by mutableStateOf(0)
   private var sleeper by mutableStateOf("idle")
   private var mainSleeper by mutableStateOf("idle")
+  private var looper by mutableStateOf("idle")
   private val handler = Handler(Looper.getMainLooper())
   private lateinit var countDown: CountDownTimer
 
@@ -81,6 +85,8 @@ class TimerActivity : androidx.activity.ComponentActivity() {
           }
           Text("sleep: $sleeper", Modifier.padding(top = 8.dp))
           Text("main sleep: $mainSleeper", Modifier.padding(top = 8.dp))
+          Button({ looperTimers() }, Modifier.padding(top = 12.dp)) { Text("Looper timers") }
+          Text("looper: $looper", Modifier.padding(top = 8.dp))
         }
       }
     }
@@ -108,6 +114,28 @@ class TimerActivity : androidx.activity.ComponentActivity() {
     }
     val wall = (System.nanoTime() - wall0) / 1_000_000
     mainSleeper = if (naps >= 1000) "deadline never came after $wall ms" else "500 ms deadline after $wall ms of wall time"
+  }
+
+  private fun looperTimers() {
+    looper = "running"
+    val thread = HandlerThread("looper-timers").apply { start() }
+    val background = Handler(thread.looper)
+    // Once the tap's own frames are over: Host's loop runs often while something draws.
+    background.postDelayed({
+      val wall0 = System.nanoTime()
+      var left = 30
+      background.postDelayed(object : Runnable {
+        override fun run() {
+          if (--left > 0) {
+            background.postDelayed(this, 5)
+            return
+          }
+          val wall = (System.nanoTime() - wall0) / 1_000_000
+          thread.quit()
+          runOnUiThread { looper = "30 x 5 ms took $wall ms of wall time" }
+        }
+      }, 5)
+    }, 1000)
   }
 
   override fun onUserInteraction() {

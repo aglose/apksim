@@ -1414,18 +1414,29 @@ public class Host {
     sleepMs = Math.min(sleepMs, Sensors.nextOtherLooperMs());
     if (waitUntil != null) sleepMs = Math.min(sleepMs, waitUntil.nextCheckMs());
     if (sleepMs < 3) return false;
+    // So does any other delayed message of another looper (ShadowLooperTimers); one posted from here on shortens the sleep.
+    long pollStart = System.nanoTime(), longestMs = sleepMs, latest = pollStart + sleepMs * 1_000_000L;
+    sleepMs = ShadowLooperTimers.sleepMs(latest);
+    if (sleepMs < 3) {
+      ShadowLooperTimers.awake();
+      return false;
+    }
     parked.set(true);
     // A wake that came after the loop's checks but before parked was set posted nothing: do not sleep through it.
     if (wakeCount.get() != turnWakes) {
       parked.set(false);
+      ShadowLooperTimers.awake();
       return true;
     }
-    FrameTimerClock.idle(sleepMs);
-    long pollStart = System.nanoTime();
+    FrameTimerClock.idle(longestMs);
     try {
-      ((org.robolectric.shadows.ShadowPausedLooper) shadowOf(Looper.getMainLooper())).poll(sleepMs);
+      var main = (org.robolectric.shadows.ShadowPausedLooper) shadowOf(Looper.getMainLooper());
+      // Shortened, it sleeps on rather than taking a turn: a turn moves the clock past the time of the message just posted.
+      do main.poll(sleepMs);
+      while (ShadowLooperTimers.shortened() && (sleepMs = ShadowLooperTimers.sleepMs(latest)) > 0);
     } finally {
       parked.set(false);
+      ShadowLooperTimers.awake();
       lastIdleSleepMs = Math.max(0L, (System.nanoTime() - pollStart) / 1_000_000L);
     }
     return true;

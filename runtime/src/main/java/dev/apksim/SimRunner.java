@@ -642,6 +642,9 @@ public class SimRunner extends RobolectricTestRunner {
       // running instances: SystemClock.sleep takes real time, not simulated
       org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.os.SystemClock",
           "dev.apksim.ShadowRealSleep", false);
+      // running instances: other loopers' timers bound the loop's idle sleep
+      org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.os.MessageQueue",
+          "dev.apksim.ShadowLooperTimers", false);
       // running instances: killing the app's own process ends it
       org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.os.Process",
           "dev.apksim.Exits$ShadowKillableProcess", false);

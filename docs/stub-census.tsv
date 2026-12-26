@@ -3717,13 +3717,13 @@ android.os.HwRemoteBinder	transact	(ILandroid/os/HwParcel;Landroid/os/HwParcel;I
 android.os.HwRemoteBinder	unlinkToDeath	(Landroid/os/IHwBinder$DeathRecipient;)Z	unshadowed	public
 android.os.MemoryFile	native_get_size	(Ljava/io/FileDescriptor;)I	unshadowed	internal
 android.os.MemoryFile	native_pin	(Ljava/io/FileDescriptor;Z)Z	unshadowed	internal
-android.os.MessageQueue	nativeDestroy	(J)V	shadowed-by org.robolectric.shadows.ShadowPausedMessageQueue	internal
+android.os.MessageQueue	nativeDestroy	(J)V	shadowed-by dev.apksim.ShadowLooperTimers	internal
 android.os.MessageQueue	nativeInit	()J	unshadowed	internal
-android.os.MessageQueue	nativeIsPolling	(J)Z	shadowed-by org.robolectric.shadows.ShadowPausedMessageQueue	internal
-android.os.MessageQueue	nativePollOnce	(JI)V	shadowed-by org.robolectric.shadows.ShadowPausedMessageQueue	internal
+android.os.MessageQueue	nativeIsPolling	(J)Z	shadowed-by dev.apksim.ShadowLooperTimers	internal
+android.os.MessageQueue	nativePollOnce	(JI)V	shadowed-by dev.apksim.ShadowLooperTimers	internal
 android.os.MessageQueue	nativeSetFileDescriptorEvents	(JII)V	unshadowed	internal
 android.os.MessageQueue	nativeSetSkipEpollWaitForZeroTimeout	(J)V	unshadowed	internal
-android.os.MessageQueue	nativeWake	(J)V	shadowed-by org.robolectric.shadows.ShadowPausedMessageQueue	internal
+android.os.MessageQueue	nativeWake	(J)V	shadowed-by dev.apksim.ShadowLooperTimers	internal
 android.os.NativeZygoteProcess	nativeEnsureNativeZygoteReadyBlocking	()Z	unshadowed	internal
 android.os.NativeZygoteProcess	nativePrewarmNativeZygote	()V	unshadowed	internal
 android.os.NativeZygoteProcess	nativeStartNativeChildZygote	(Ljava/io/FileDescriptor;IILjava/lang/String;Ljava/lang/String;IILjava/lang/String;IILjava/lang/String;Ljava/lang/String;ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I	unshadowed	internal
