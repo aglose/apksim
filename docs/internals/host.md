@@ -248,6 +248,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   be the crash) and `Standby.haltNow` always halts with 10 (`ci-smoke.sh` crashes the app with its heap full), the client told first; `-Dapksim.crashTest.failCleanup=true`
   makes the cache save throw, to check it. Test runs install nothing: AndroidJUnitRunner's handler
   (MonitoringInstrumentation's, set in its onCreate) logs and the test goes on (`UncaughtExceptionTest`).
+  Once committed to exit, `Crashes.terminate` clears a pending interrupt once. Otherwise the decoder can still
+  have a response queued when the crash bundle takes its HAR snapshot, and `FlightRecorder.awaitSaves` can
+  return before a previous save finishes. Leave the flag clear for the standalone HAR flush in `Standby.haltNow`
+  too. Later interrupts and the existing time limits still apply (including 30 s for earlier saves).
+  `python3 scripts/crash-capture-check.py` runs the handler in disposable JVMs with a blocked decoder and save
+  worker, reads the files after exit 10 and checks that log-only mode keeps the interrupt.
 - Fatal signals (a JVM crash in native code, issue 523): the launcher gives every launch that is not serve's or beam's
   `-XX:ErrorFile=STATE/tmp/PID/hs_err_pid%p.log` (its scratch: writable under the sandbox, kept until the next launch's
   sweep, which also covers a warm launch's standby, whose PID is the instance's) and `-XX:OnError` running `apksim
