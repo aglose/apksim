@@ -575,6 +575,9 @@ SCENARIOS = {
     "pool-docker": (0, 10, 9, []),
     "pool-deep": (0, 10, 9, []),
     "interrupt-pool": (130, tuple(range(2, 11)), 0, []),
+    # The same with the SIGINT taken by another thread, so that it does not end the main thread's wait: what a signal
+    # that comes just before that wait begins does (issue 1284).
+    "interrupt-pool-missed": (130, tuple(range(2, 11)), 0, []),
     # The client ends at the SIGQUIT, before the kill, its container still running: it must be removed all the same.
     "hang-docker-client-exits": (1, 3, 9, ["p.C000#m1"]),
     # The client is killed (not by instrument.py) while its container hangs: the container must not outlive the run.
@@ -781,6 +784,18 @@ INTERRUPT_WHEN = {"interrupt-spawn": lambda d: os.path.exists(os.path.join(d, "c
 # Seconds from ready to the SIGINT, and to a second one (None: none).
 INTERRUPT_AFTER = {"interrupt-spawn": (0.1, None), "interrupt-parallel": (0.1, None),
                    "interrupt-docker-cleanup": (1.0, 0.3)}  # (the client dies 0.5 s after the hang; cleanup holds 2 s)
+# instrument.py, with a thread that sends itself a SIGINT when run_scenario writes the file `interrupt`.
+MISSED_SIGNAL = """import os, signal, sys, threading, time
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+del sys.argv[0]
+import instrument
+def interrupt():
+    while not os.path.exists(os.path.join(os.environ["CHECK_DIR"], "interrupt")):
+        time.sleep(0.02)
+    signal.pthread_kill(threading.get_ident(), signal.SIGINT)
+threading.Thread(target=interrupt, daemon=True).start()
+sys.exit(instrument.main())
+"""
 # The failure text expected of a test that timed out: the reason, and the thread dump's JUnit thread (not the other).
 TIMED_OUT = ["timed out after 2 s", "at p.C000.m1(p.C000.java:1)", "hangs in a test"]
 # hang-long-stack's: the stderr stack's header and top frame, its bottom cut, and the second JUnit thread's top.
@@ -802,8 +817,8 @@ def extra_args(sc, d):
         return worker_args(sc, d)
     if sc in ("pool-dies-waiting", "pool-hangs-waiting"):
         return ["--isolate", "-j", "1", "--test-timeout", "2"]
-    if sc in ("pool-dies-in-test", "pool-docker", "interrupt-pool"):
-        return ["--isolate", "-j", "2"] + (["--test-timeout", "0"] if sc == "interrupt-pool" else [])
+    if sc in ("pool-dies-in-test", "pool-docker", "interrupt-pool", "interrupt-pool-missed"):
+        return ["--isolate", "-j", "2"] + (["--test-timeout", "0"] if sc.startswith("interrupt") else [])
     if sc in ("pool-off", "pool-deep"):
         return ["--isolate", "-j", "3", "--prewarm", "off" if sc == "pool-off" else "5"]
     if sc in ("auto-isolate", "jobs-one-isolate", "pool-docker-auto"):
@@ -1096,7 +1111,8 @@ def run_scenario(item):
         start = time.time()
         xargs = extra_args(sc, d)
         cmd = ((["/bin/sh", "-c", 'ulimit -n 128; exec "$@"', "sh"] if sc.endswith("descriptors") else [])
-               + [sys.executable, os.path.join(HERE, "instrument.py"), "--apksim", launcher,
+               + [sys.executable] + (["-c", MISSED_SIGNAL] if sc.endswith("-missed") else [])
+               + [os.path.join(HERE, "instrument.py"), "--apksim", launcher,
                 "app.apk", "test.apk", "--xml", xml, "-e", "other", "kept"]
                + (["--shards", str(SHARDS[sc])] if sc in SHARDS else []) + xargs)
         other, others = None, []
@@ -1118,7 +1134,10 @@ def run_scenario(item):
                 time.sleep(0.02)
             first, second = INTERRUPT_AFTER.get(sc, (0.3, None))
             time.sleep(first)
-            p.send_signal(signal.SIGINT)
+            if sc.endswith("-missed"):
+                open(os.path.join(d, "interrupt"), "w").close()
+            else:
+                p.send_signal(signal.SIGINT)
             if second is not None:
                 time.sleep(second)
                 if p.poll() is None:

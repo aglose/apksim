@@ -163,7 +163,8 @@ new process that adds no result (a crash at startup) ends the run, the rest repo
 starting or ending (stuck in teardown, or out of the watchdog's sight) gets a SIGQUIT (the JVM's thread dump: the
 stacks of the threads in JUnit code go in the failure) and then SIGKILL to its process group (each process gets a
 session of its own, so instrument.py forwards Ctrl-C/SIGTERM itself: a process starts and is noted for that under one
-lock, and none starts once a stop has begun), and with `--apksim "docker|podman run ..."` a `docker rm -f` (by a
+lock, and none starts once a stop has begun; `repeat_signals` sends a signal to the main thread again until its
+handler has run, as Python leaves one that comes just before a blocking wait until that wait ends, issue 1284), and with `--apksim "docker|podman run ..."` a `docker rm -f` (by a
 `--cidfile` instrument.py adds: SIGKILL to the client leaves the container running; the ID is read before the client is
 killed and the client killed before `rm -f`, and a client that dies of any signal has its container removed too; each
 process gets a cidfile of its own, as docker refuses one that exists, so a `--cidfile` in `--apksim` is taken out and

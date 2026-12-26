@@ -119,7 +119,8 @@ Not tried: a pool shared by several instrument.py runs.
 - `scripts/instrument-check.py` (CI, no JVM): a stand-in apksim plays pooled processes; `pool-dies-waiting` (one dies
   before it is handed its test: that test fails with its stderr, the rest pass, no process is left), `pool-hangs-waiting`
   (one never reads its test: `--test-timeout` ends it), `pool-dies-in-test`, `pool-docker` (`docker run` gets `-i`),
-  `pool-deep` (`--prewarm 5`), `pool-off` (no pooled process), `interrupt-pool` (Ctrl-C with processes waiting), and
+  `pool-deep` (`--prewarm 5`), `pool-off` (no pooled process), `interrupt-pool` (Ctrl-C with processes waiting),
+  `interrupt-pool-missed` (the same with a signal that does not end the main thread's wait), and
   every other `--isolate` scenario now through the pool (`init-error-only-isolate`: six processes closed unused).
 - `scripts/exit-check.py APP TEST [--apksim CMD]` (CI, in the Linux image): a test run ends with `_exit`, passing or
   failing, and with the JVM's exit where its options need that one.

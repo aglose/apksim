@@ -189,6 +189,7 @@ ACCOUNT = accounting.Account()  # every process's CPU, memory and time in a slot
 SPAWN_DELAY = float(os.environ.get("INSTRUMENT_CHECK_SPAWN_DELAY", 0))  # instrument-check.py: widen that window
 CLEANUP_DELAY = float(os.environ.get("INSTRUMENT_CHECK_CLEANUP_DELAY", 0))  # and the main thread's container cleanup
 IN_STOP = [False]  # stop() is under way: a second signal changes nothing
+SIGNAL_AGAIN = 0.2  # seconds a signal's handler gets to run before the signal is sent again (repeat_signals)
 WAITED = []  # with APKSIM_JOBS: the seconds each process (with --workers, each worker) waited for its slot
 REMEMBERED = [None]  # this suite's record of test times (suitetimes.Suite), or None
 RECALLED = [False]  # this run was planned by it
@@ -676,6 +677,26 @@ def interrupted(signum, frame):
         if MAIN_SPAWNING[0]:
             return
     stop(signum)
+
+
+def repeat_signals():
+    """Sends a signal to the main thread again until interrupted() has run. Python runs a handler on the main thread
+    between two bytecodes, so one whose signal comes just before that thread blocks (in the pool's results, say) runs
+    only when it wakes, which with a test that hangs is never (issue 1284). The wakeup descriptor gets the signal's
+    number at once, whatever the main thread is doing, and a signal that finds the thread blocked ends the wait."""
+    r, w = os.pipe()
+    os.set_blocking(w, False)
+    signal.set_wakeup_fd(w, warn_on_full_buffer=False)
+    main = threading.main_thread().ident
+
+    def repeat():
+        signum = os.read(r, 1)[0]
+        time.sleep(SIGNAL_AGAIN)
+        while not STOPPING:
+            signal.pthread_kill(main, signum)
+            time.sleep(SIGNAL_AGAIN)
+
+    threading.Thread(target=repeat, name="signals", daemon=True).start()
 
 
 def stop(signum):
@@ -1894,6 +1915,7 @@ def main():
     REAP_EARLY, EXIT_MARKS = (a.reap_early if a.isolate else 0), a.exit_marks
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, interrupted)
+    repeat_signals()
     redact = []
     if a.bundles:
         redact = redactions(passthrough)
