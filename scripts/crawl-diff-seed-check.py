@@ -121,7 +121,7 @@ new2 = types.SimpleNamespace(
     screens={"H": dict(seed2["screens"][0], origin="walked", captures={}),
              "L": dict(seed2["screens"][1], texts=["Item 1", "Item 2"], origin="walked", captures={}, unstable=None),
              "E": dict(seed2["screens"][2], origin="carried", captures={}),
-             "T": dict(seed2["screens"][3], texts=["tick 2"], origin="walked", captures={},
+             "T": dict(seed2["screens"][3], texts=["tick 2"], origin="walked", captures={}, flaky="later replay failed",
                        unstable="its content changed when read again 200 ms later: 'tick 2' gone; 'tick 3' appeared"),
              "S": dict(seed2["screens"][4], origin="carried", captures={}),
              "N": {"id": "N", "title": "Oops", "texts": ["Oops"], "actions": [], "parent": "H", "origin": "walked",
@@ -183,14 +183,22 @@ assert got == {"added": [{"from": "S2", "action": "w", "to": "T"}], "retargeted"
 
 # The real Explorer.explore_seeded, its instance stood in for: [reached] is what each --only screen's path arrives at,
 # [walked] what the walk then finds on a screen ({id: (controls, transitions, whether the time ran out on it)}).
-def seeded(seed, only, reached, walked, diff=True):
+def seeded(seed, only, reached, walked, diff=True, *, pixels=None, parked=None):
     folder = tempfile.mkdtemp(dir=out_dir)
     x = object.__new__(crawl.Explorer)
     x.name, x.args = "new", crawl.parse(["app.apk", "--out", folder, "--seed", folder, "--only", ",".join(only)] + ["--diff-seed"] * diff)
     x.screens, x.order, x.edges, x.findings, x.incomplete, x.explored, x.partial, x.cut_by = {}, [], [], [], [], set(), set(), set()
     x.dedup_variants, x.ctx, x.waypoints, x.announced, x.lock = False, {"unsettled": set()}, {}, set(), threading.RLock()
-    x.run_on_pool = lambda screens, _: [{"obs": {"id": reached[t["id"]][0], "activity": "A", "nodes": 3, "recs": fake_recs([reached[t["id"]][0]])},
-                                         **({"note": "a control is not there"} if reached[t["id"]][1] else {})} for t in screens]
+    def arrival(t):
+        result = reached[t["id"]]
+        if isinstance(result, dict):
+            return result
+        sid, failed = result
+        return {"obs": {"id": sid, "activity": "A", "nodes": 3, "recs": fake_recs([sid])},
+                **({"note": "a control is not there"} if failed else {})}
+    x.run_on_pool = lambda screens, _: [arrival(t) for t in screens]
+    x.events = []
+    x.event = lambda kind, **fields: x.events.append((kind, fields))
 
     def walk(level):
         for s in level:
@@ -200,13 +208,27 @@ def seeded(seed, only, reached, walked, diff=True):
                 x.edges += [edge(s["id"], a, t) for a, t in ways]
                 x.explored.add(s["id"])
                 x.partial |= {s["id"]} if late else set()
-    x.walk = walk
     x.instances, x.budget = [], crawl.Budget(x.args)
+    if parked:  # discover the reached screen with its worker still parked there
+        x.instances = [types.SimpleNamespace(parked=(parked["id"], parked, {}))]
+        x.inline_shots, x.inline_capture, x.diff_controls = {}, False, "none"
+        x.skip_re, x.args.no_stability_check = re.compile(crawl.DEFAULT_SKIP, re.I), True
+    else:
+        x.walk = walk
     x.explore_seeded(seed, only)
     if not diff:
         return x
-    doc = {"combos": [], "findings": []}
-    crawl.SeedCompare(x, seed, folder, doc, x.args, folder).finish(None)
+    doc = x.comparison = {"combos": seed.get("combos", []), "findings": x.findings}
+    if doc["combos"]:
+        open(os.path.join(folder, "old.png"), "wb").close()
+    sc = crawl.SeedCompare(x, seed, folder, doc, x.args, folder)
+    if pixels is not None:
+        x.screens["Home"]["captures"]["light"] = "new.png"
+        open(os.path.join(folder, "new.png"), "wb").close()
+        inst = types.SimpleNamespace(stage=folder, ensure=lambda: None,
+                                     say=lambda cmd: f"size 10x10 pixels={pixels} total=100 maxDelta={pixels}")
+        sc.compare("Home", inst)
+    sc.finish(None)
     return x, {p["base"] or p["id"]: p["status"] for p in doc["compare"]}, doc["edge_changes"]
 
 
@@ -216,6 +238,40 @@ def seed_of(screens, edges, **k):
                          "captures": {}, "actions": [{"label": c, "kind": "control"} for c in controls]} for i, (p, controls) in screens.items()],
             "edges": [edge(*e) for e in edges], "unexplored": [], **k}
 
+
+# The path ends before Home is read. Its copied text and cleared controls say nothing about a change.
+empty = object.__new__(crawl.Instance)
+empty.ctx, empty.say = {"explore_fast": True}, lambda cmd: "none"
+ended = {"obs": empty.observe(expected_id="Home")}
+assert ended["obs"]["id"] == "EXIT"
+crashed = {"crash": {"kind": "crash", "detail": "boom"}}
+for arrival, controls, combos, pixels, findings, status in [
+        (ended, [], [], None, [], "unknown"),
+        (ended, ["Open"], [], None, [], "unknown"),
+        (crashed, ["Open"], [], None, ["crash"], "unknown"),
+        (ended, [], ["light"], None, ["compare"], "unknown"),
+        (ended, [], ["light"], 0, [], "unknown"),
+        (ended, [], ["light"], 100, [], "changed")]:
+    base = seed_of({"Home": (None, controls)}, [], combos=combos)
+    if combos:
+        base["screens"][0]["captures"] = {"light": "old.png"}
+    x, st, ed = seeded(base, ["Home"], {"Home": arrival}, {}, pixels=pixels)
+    p, = x.comparison["compare"]
+    ev, = [f for k, f in x.events if k == "compare"]
+    assert p["id"] == p["base"] == "Home" and x.screens["Home"]["flaky"]
+    assert p["status"] == status and "ui_diff" not in p, p
+    assert ("from the seed" if status == "unknown" else "looks different") in p["why"], p
+    assert {k: v for k, v in ev.items() if k != "diffs"} == p, ev
+    assert [f["kind"] for f in x.findings] == findings, x.findings
+    if pixels is not None:
+        assert ev["diffs"]["light"]["differs"] == bool(pixels), ev
+
+# Another selected path can still bring the worker to Home for a full read.
+another = seed_of({"Home": (None, []), "Other": (None, [])}, [])
+home = {"id": "Home", "activity": "A", "nodes": 2, "recs": fake_recs(["Updated"])}
+home["recs"][1].flags = "v"  # a label with no tap
+x, st, _ = seeded(another, ["Home", "Other"], {"Home": ended, "Other": {"obs": home}}, {}, parked=home)
+assert st["Home"] == "changed" and x.comparison["compare"][0]["ui_diff"]["texts"]["replaced"] == [["Home", "Updated"]]
 
 # Home lost its Filter button, and More, which was not walked again, still has one: the screen is not gone, and More's
 # button does not lead to Home.

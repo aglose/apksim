@@ -2266,6 +2266,7 @@ class Explorer:
         t0 = time.time()
         self.dropped = {}  # an --only id no longer there -> the screen its path arrives at
         self.kept_lost = {}  # an --only id not reached again that a carried screen still leads to -> that screen
+        self.unread_seed = {}  # walked id -> why its view is still the seed's and its controls are empty
         for s in seed["screens"]:
             c = dict(s)
             c["origin"] = "carried"
@@ -2324,6 +2325,7 @@ class Explorer:
             if r.get("crash"):
                 self.findings.append(self.crash_finding(r["crash"], screen["path"]))
                 screen["flaky"] = "ended on arrival"
+                self.unread_seed[old] = "the app crashed" if r["crash"]["kind"] == "crash" else "the app ended on arrival"
                 self.explored.add(old)
                 self.screen_event(screen)
                 continue
@@ -2338,6 +2340,7 @@ class Explorer:
                              + ("kept as the seed had it" if keep else "what it reaches stands for it"), screen["path"])
             if obs["id"] in PSEUDO:
                 screen["flaky"] = "the stored path ends the app"
+                self.unread_seed[old] = screen["flaky"]
                 self.explored.add(old)
                 self.screen_event(screen)
                 continue
@@ -3353,6 +3356,13 @@ class Explorer:
                 results.append(None)
                 continue
             screen = entry["screen"]
+            # Another --only path can lead to a screen whose own path failed. Use its full read, if any.
+            if getattr(self.args, "diff_seed", False) and screen["id"] in self.unread_seed and not entry["failed"]:
+                here = entry["here"]
+                if here["id"] == screen["id"]:
+                    screen.update(activity=here["activity"], nodes=here["nodes"], title=title_of(here["recs"]),
+                                  **view_of(here["recs"]))
+                    del self.unread_seed[screen["id"]]
             acts = entry["acts"]
             aliases = entry["aliases"]
             edges = [entry["edges_by_idx"][i] for i in sorted(entry["edges_by_idx"])]
@@ -4205,8 +4215,9 @@ class SeedCompare:
             return
         doc, args, out = self.doc, self.args, self.out
         ns, bs = self.new.screens[sid], self.base_by_pair[sid]
-        ud = ui_diff(bs, ns, above_fold_only=(getattr(args, "diff_controls", "all") == "none"),
-                     controls=self.read_controls(bs["id"], sid))
+        unread = getattr(self.new, "unread_seed", {}).get(sid)
+        ud = None if unread else ui_diff(bs, ns, above_fold_only=(getattr(args, "diff_controls", "all") == "none"),
+                                         controls=self.read_controls(bs["id"], sid))
         if ud:
             p["ui_diff"] = ud
             summary = format_ui_diff(ud)
@@ -4249,6 +4260,8 @@ class SeedCompare:
                 p["why"] = look
             elif look not in (p.get("why") or ""):
                 p["why"] = (p["why"] + "; " + look) if p.get("why") else look
+        if unread and p["status"] == "same":
+            p.update(status="unknown", why=f"{unread} before the screen could be read. Its text is from the seed.")
         unstable_pair(p, ns, bs, "seed")
         ev = {k: p[k] for k in ("id", "base", "status", "was", "unstable_in", "why", "ui_diff", "unstable")
               if p.get(k) is not None or k in ("why",)}

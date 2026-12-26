@@ -419,6 +419,11 @@ directly against the seed's `crawl.json` and `screens/` without re-walking the b
   when structure changed), diffed semantically on `title`, visible `texts` (clock ticks excluded) and `controls`
   (`ui_diff` in `crawl.json` and shown in `report.html`), and pixel-diffed against the seed's captures using the same
   renderer recorded in the seed (`"snapshot"` in `crawl.json`).
+- If a selected path ends the app or crashes before the screen can be read, the `flaky` entry keeps the seed's
+  text. Neither that text nor the empty list of controls is compared. A full read through another selected path
+  lets the walk compare the screen again. A later capture alone can show a pixel change, but matching pixels
+  cannot confirm the text or controls. Without a difference the pair and its event say `unknown` and give the
+  reason in `why`. A crash or a missing capture needed for comparison still fails the run.
 - Where a difference is (issue 630). Each screen in `crawl.json` records `text_boxes` (the bounds `[l, t, r, b]` of
   each entry of `texts`, in the capture's pixels) and `size` (`[w, h]`). A `ui_diff` `texts` or `controls` entry gets a
   `bounds` object beside its lists, of the same shape: `added[i]` is the box of `added[i]` in the new build, `removed[i]`
