@@ -23,8 +23,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.io.FileNotFoundException
+import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -32,7 +34,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestName
 import org.junit.runner.RunWith
 
 /**
@@ -47,9 +51,13 @@ class MediaStoreTest {
   private val images = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
   private val videos = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
 
+  @get:Rule val testName = TestName()
+
   @Before
   @After
   fun nothingLeft() {
+    // The selection test owns only the item Uris it inserts and cleans them up itself.
+    if (testName.methodName == ::selectionsSortOrdersAndLimits.name) return
     // A device keeps what an earlier run saved.
     val mine = Bundle().apply {
       putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "${MediaColumns.RELATIVE_PATH} LIKE ?")
@@ -152,12 +160,47 @@ class MediaStoreTest {
 
   @Test
   fun selectionsSortOrdersAndLimits() {
-    val before = System.currentTimeMillis() / 1000
-    for ((name, size) in listOf("b.bin" to 30, "a.bin" to 10, "c.bin" to 20)) {
-      save(resolver.insert(downloads, values(name, "application/octet-stream"))!!, ByteArray(size))
+    val path = "${Environment.DIRECTORY_DOWNLOADS}/$FOLDER-${UUID.randomUUID()}/"
+    val created = mutableListOf<Uri>()
+    fun add(name: String, bytes: ByteArray, folder: String = path, type: String = "application/octet-stream"): Uri {
+      val data = ContentValues().apply {
+        put(MediaColumns.DISPLAY_NAME, name)
+        put(MediaColumns.MIME_TYPE, type)
+        put(MediaColumns.RELATIVE_PATH, folder)
+      }
+      val uri = resolver.insert(downloads, data)!!
+      created += uri
+      save(uri, bytes)
+      return uri
+    }
+
+    try {
+      val before = System.currentTimeMillis() / 1000
+      add("b.bin", ByteArray(30))
+      add("a.bin", ByteArray(10))
+      add("c.bin", ByteArray(20))
+      add("b.txt", byteArrayOf(1), type = "text/plain") // In scope, but does not match LIKE.
+      // A writable download that matches LIKE but belongs to another folder.
+      val bytes = byteArrayOf(42)
+      val bystander = add("b2.bin", bytes, "${path}other/")
+      checkSelections(before, path, created)
+      assertEquals("b2.bin", row(bystander, MediaColumns.DISPLAY_NAME)[MediaColumns.DISPLAY_NAME])
+      assertArrayEquals(bytes, resolver.openInputStream(bystander)!!.use { it.readBytes() })
+    } finally {
+      for (uri in created) resolver.delete(uri, null, null)
+    }
+  }
+
+  private fun checkSelections(before: Long, path: String, created: List<Uri>) {
+    val ids = created.map { ContentUris.parseId(it).toString() }
+    val selection = "${MediaColumns.RELATIVE_PATH} = ? AND ${MediaColumns._ID} IN (${ids.joinToString { "?" }})"
+    val args = (listOf(path) + ids).toTypedArray()
+    fun scoped() = Bundle().apply {
+      putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
+      putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, args)
     }
     val projection = arrayOf(MediaColumns._ID, MediaColumns.DISPLAY_NAME, MediaColumns.SIZE, MediaColumns.DATE_ADDED)
-    resolver.query(downloads, projection, "${MediaColumns.SIZE} >= ?", arrayOf("20"), "${MediaColumns.SIZE} DESC")!!.use {
+    resolver.query(downloads, projection, "$selection AND ${MediaColumns.SIZE} >= ?", args + "20", "${MediaColumns.SIZE} DESC")!!.use {
       assertEquals(projection.toList(), it.columnNames.toList())
       assertEquals(2, it.count)
       it.moveToFirst()
@@ -165,24 +208,24 @@ class MediaStoreTest {
       assertEquals(30, it.getInt(2))
       assertTrue("DATE_ADDED is in seconds: ${it.getLong(3)}", it.getLong(3) in before - 5..before + 600)
     }
-    assertEquals(listOf("c.bin"), names(downloads, Bundle().apply {
+    assertEquals(listOf("c.bin"), names(downloads, scoped().apply {
       putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(MediaColumns.DISPLAY_NAME))
       putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, ContentResolver.QUERY_SORT_DIRECTION_DESCENDING)
       putInt(ContentResolver.QUERY_ARG_LIMIT, 1)
     }))
-    assertEquals(listOf("b.bin"), names(downloads, Bundle().apply {
+    assertEquals(listOf("b.bin"), names(downloads, scoped().apply {
       putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, "${MediaColumns.DISPLAY_NAME} ASC")
       putInt(ContentResolver.QUERY_ARG_LIMIT, 1)
       putInt(ContentResolver.QUERY_ARG_OFFSET, 1)
     }))
     assertThrows("a limit in the sort order", IllegalArgumentException::class.java) {
-      resolver.query(downloads, projection, null, null, "${MediaColumns.SIZE} DESC LIMIT 1")
+      resolver.query(downloads, projection, selection, args, "${MediaColumns.SIZE} DESC LIMIT 1")
     }
     assertThrows("a column MediaStore does not have", IllegalArgumentException::class.java) {
-      resolver.query(downloads, arrayOf("nonsense"), null, null, null)
+      resolver.query(downloads, arrayOf("nonsense"), selection, args, null)
     }
-    assertEquals(3, resolver.delete(downloads, "${MediaColumns.DISPLAY_NAME} LIKE ?", arrayOf("%.bin")))
-    assertEquals(emptyList<String>(), names(downloads))
+    assertEquals(3, resolver.delete(downloads, "$selection AND ${MediaColumns.DISPLAY_NAME} LIKE ?", args + "%.bin"))
+    assertEquals(listOf("b.txt"), names(downloads, scoped()))
   }
 
   @Test
