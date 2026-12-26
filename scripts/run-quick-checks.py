@@ -80,6 +80,7 @@ CHECKS = [
     ("network host allow list", ["scripts/check-host-allow.sh"]),
     ("device cat check", ["scripts/check-device-cat.sh"]),
     ("replay match check", ["scripts/check-replay-match.sh"]),
+    ("HAR save check", ["scripts/check-har-save.sh"]),
     ("recording passwords check", ["scripts/check-secrets.sh"]),
     ("Pinned releases (apksim use)", ["scripts/check-use.sh"]),
     ("The OpenGL ES library (apksim gles)", [sys.executable, "scripts/gles-check.py"]),

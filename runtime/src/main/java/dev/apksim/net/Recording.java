@@ -4,12 +4,14 @@ import java.io.IOException;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -836,35 +838,155 @@ final class Recording {
     }
   }
 
+  /** Where an entry stands in the file saved last: its bytes with the line break and indent before them, no comma. */
+  private record Range(long at, long end) {}
+
+  /** The entries that never change again and are in the file saved last, and what that file was then ({@link #stamp}). */
+  private Map<Entry, Range> written = Map.of();
+  private Map<String, Object> writtenStamp;
+
+  /**
+   * Writes the file, byte for byte `Json.write(harRoot(...))` of everything held now. What the last save encoded is
+   * copied from the file it left, if that is still the very file it wrote, so a save costs the encoding of what is new
+   * (docs/internals/network.md "Saving a recording"). One call at a time: Net.saveLock.
+   */
   void save() throws IOException {
     // Asked of the tap's thread before this recording is locked: that thread adds entries under the same lock.
     List<Entry> more = tapless ? List.of() : Tap.unfinished();
     List<Object> connections = tapless ? null : Tap.connections(w -> true);
-    String json;
+    List<Entry> all;
+    String frame;  // the file with no entries in it
     synchronized (this) {
-      List<Entry> all = new ArrayList<>(entries);
-      all.addAll(more);
-      all.sort(java.util.Comparator.comparingLong(e -> e.wallMs));
-      json = Json.write(harRoot(all, certificates, connections, null, null));
-      // Before the HAR: a reader that finds an entry finds its secrets.
-      if (tapless) {
-        try {
-          saveSecrets(all);
-        } catch (IOException e) {
-          // The recording is still worth writing: replayed without the file, its sign-in sets no cookie (and says so).
-          if (!secretsFailed) Net.log("network fetch: cannot write " + secretsPath(path) + ": " + e);
-          secretsFailed = true;
-        }
+      all = new ArrayList<>(entries);
+      frame = Json.write(harRoot(List.of(), certificates, connections, null, null));
+    }
+    all.addAll(more);
+    all.sort(java.util.Comparator.comparingLong(e -> e.wallMs));
+    // Before the HAR: a reader that finds an entry finds its secrets.
+    if (tapless) {
+      try {
+        saveSecrets(all);
+      } catch (IOException e) {
+        // The recording is still worth writing: replayed without the file, its sign-in sets no cookie (and says so).
+        if (!secretsFailed) Net.log("network fetch: cannot write " + secretsPath(path) + ": " + e);
+        secretsFailed = true;
       }
     }
     // A fixed name beside the file: the launcher's sandbox allows writing exactly these two paths (one recording
     // process per file).
     Path tmp = path.resolveSibling(path.getFileName() + ".apksim-tmp");
-    Files.writeString(tmp, json);
+    Map<Entry, Range> ranges = null;
+    if (!written.isEmpty() && writtenStamp.equals(stamp(path))) {
+      try (FileChannel last = FileChannel.open(path)) {
+        ranges = write(tmp, all, frame, last);
+      } catch (IOException e) {
+        // cut short meanwhile, or the disk is full: all of it anew, which fails again if it must
+      }
+      if (!writtenStamp.equals(stamp(path))) ranges = null;  // somebody wrote to it while it was copied
+    }
+    if (ranges == null) ranges = write(tmp, all, frame, null);
+    Map<String, Object> made = stamp(tmp);
     Files.move(tmp, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+    Map<String, Object> now = stamp(path);
+    boolean ours = made != null && now != null;
+    // The rename itself may set the change time; anything else that differs is somebody else's file already.
+    if (ours) for (String k : made.keySet()) ours &= k.equals("ctime") || made.get(k).equals(now.get(k));
+    written = ours ? ranges : Map.of();
+    writtenStamp = now;
   }
 
-  private Map<String, Object> harRoot(List<Entry> some, Map<String, List<String>> certificates, List<Object> connections,
+  /** What tells whether a file is the one it was: any write, truncation or replacement changes one of these. Null: unreadable. */
+  private static Map<String, Object> stamp(Path p) {
+    try {
+      return Files.readAttributes(p, "unix:dev,ino,size,lastModifiedTime,ctime");
+    } catch (IOException e) {
+      return null;  // gone, or in a folder the sandbox lets no app read (Documents): saved whole each time
+    }
+  }
+
+  /** Writes the entries into `frame` at `tmp`, those `written` names copied from `last` (null: none); where each came to stand. */
+  private Map<Entry, Range> write(Path tmp, List<Entry> all, String frame, FileChannel last) throws IOException {
+    Map<Entry, Range> ranges = new java.util.IdentityHashMap<>();
+    String list = "\"entries\": [";
+    int split = frame.indexOf(list) + list.length();
+    try (Out out = new Out(FileChannel.open(tmp, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE))) {
+      long at = out.put(frame.substring(0, split));
+      long from = 0, to = -1;  // what is to be copied next: entries that follow each other there too go in one piece
+      for (int i = 0; i < all.size(); i++) {
+        Entry e = all.get(i);
+        Range r = last == null ? null : written.get(e);
+        if (r != null && r.at == to + 1) {  // the comma between them comes along
+          to = r.end;
+        } else {
+          out.copy(last, from, to);
+          to = -1;
+          if (i > 0) out.put(",");
+          if (r != null) {
+            from = r.at;
+            to = r.end;
+          }
+        }
+        if (i > 0) at++;
+        long end = at + (r != null ? r.end - r.at : out.put("\n      " + Json.write(toHar(e, null), 3)));
+        // Not one that will be written differently next time: WebSocket messages still come, and an unfinished one is a
+        // copy made for this save alone.
+        if (e.ws == null && !e.unfinished) ranges.put(e, new Range(at, end));
+        at = end;
+      }
+      out.copy(last, from, to);
+      out.put((all.isEmpty() ? "" : "\n    ") + frame.substring(split));
+    }
+    return ranges;
+  }
+
+  /** A file being written through one small buffer: the JDK would keep a native one as large as the largest body. */
+  private static final class Out implements java.io.Closeable {
+    private final FileChannel file;
+    private final ByteBuffer buf = ByteBuffer.allocate(128 << 10);
+
+    Out(FileChannel file) {
+      this.file = file;
+    }
+
+    /** Adds the text; how many bytes it is. */
+    int put(String s) throws IOException {
+      byte[] b = s.getBytes(StandardCharsets.UTF_8);
+      for (int off = 0; off < b.length; ) {
+        if (!buf.hasRemaining()) flush();
+        int n = Math.min(buf.remaining(), b.length - off);
+        buf.put(b, off, n);
+        off += n;
+      }
+      return b.length;
+    }
+
+    /** Adds in[from, to). Read, not mapped (as transferTo does): a mapped file somebody truncates is a fault, not an exception. */
+    void copy(FileChannel in, long from, long to) throws IOException {
+      while (from < to) {
+        if (!buf.hasRemaining()) flush();
+        int limit = (int) Math.min(buf.capacity(), buf.position() + (to - from));
+        int n = in.read(buf.limit(limit), from);
+        buf.limit(buf.capacity());
+        if (n <= 0) throw new java.io.EOFException();
+        from += n;
+      }
+    }
+
+    private void flush() throws IOException {
+      buf.flip();
+      while (buf.hasRemaining()) file.write(buf);
+      buf.clear();
+    }
+
+    @Override
+    public void close() throws IOException {
+      try (file) {
+        flush();
+      }
+    }
+  }
+
+  Map<String, Object> harRoot(List<Entry> some, Map<String, List<String>> certificates, List<Object> connections,
       List<Typed> typed, int[] scrubbed) {
     List<Object> list = new ArrayList<>();
     for (Entry e : some) {
