@@ -22,7 +22,9 @@ public class ShadowSimEnvironment extends ShadowEnvironment {
   /** Context.getExternalCacheDir(s): a device's .../Android/data/PKG/cache. Robolectric's is PKG-cache at the root. */
   @Implementation
   protected static File[] buildExternalStorageAppCacheDirs(String packageName) {
-    return new File[] {appDir(packageName, "cache")};
+    File dir = appDir(packageName, "cache");
+    dir.mkdirs();  // the framework has StorageManager make it (for its quota), whose service here does nothing
+    return new File[] {dir};
   }
 
   /** The app's own folder [name] on shared storage, where an app's FileProvider paths (external-cache-path) look. */

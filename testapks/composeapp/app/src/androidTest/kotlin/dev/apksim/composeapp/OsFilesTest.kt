@@ -269,6 +269,14 @@ class OsFilesTest {
   }
 
   @Test
+  fun theExternalFoldersOfAnAppAreInItsOwn() {
+    val own = File(android.os.Environment.getExternalStorageDirectory(), "Android/data/${context.packageName}")
+    assertEquals(File(own, "files"), context.getExternalFilesDir(null))
+    assertEquals(File(own, "files/Download"), context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS))
+    assertEquals(File(own, "cache"), context.externalCacheDir)
+  }
+
+  @Test
   fun mkfifoMakesAPipe() {
     // A device's SELinux policy may keep an app from it in some folders; its cache is not one.
     Os.mkfifo(file("pipe").path, 384)

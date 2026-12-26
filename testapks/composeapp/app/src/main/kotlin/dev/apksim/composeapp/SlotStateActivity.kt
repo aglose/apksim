@@ -200,7 +200,7 @@ class SlotStateActivity : ComponentActivity() {
     val inside = download.path == File(root, Environment.DIRECTORY_DOWNLOADS).path
     val own = getExternalFilesDir(null)
     val ownState = own?.let {
-      Environment.getExternalStorageState(it) + if (Environment.isExternalStorageEmulated(it)) " emulated" else ""
+      Environment.getExternalStorageState(it) + if (Environment.isExternalStorageEmulated(it) && externalCacheDir!!.let { c -> c.isDirectory && Environment.isExternalStorageEmulated(c) }) " emulated" else ""
     }
     // All-files access (API 30+): false for an app nobody granted it, as on a device; reading it threw
     // ArrayIndexOutOfBoundsException while the framework's list of external storage folders was empty.
