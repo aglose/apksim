@@ -1267,16 +1267,41 @@ if [[ -f "$wear" || "${SMOKE_WEAR:-}" == required ]]; then  # CI: a lost artifac
     WEAR_MODERN=1 "$ROOT/scripts/wear-check.sh" "$wear" "$OUT/wear-modern" "$IMAGE"
   fi
   "$ROOT/scripts/wear-home-check.sh" "$wear" "$OUT/wear-home" "$IMAGE"
+  WEAR_NOTIFICATIONS=1 "$ROOT/scripts/wear-home-check.sh" "$wear" "$OUT/wear-notifications" "$IMAGE"
+  WEAR_ONGOING=1 "$ROOT/scripts/wear-home-check.sh" "$wear" "$OUT/wear-ongoing" "$IMAGE"
+  "$ROOT/scripts/notification-reply-check.sh" "$wear" "$OUT/wear-notify" "$IMAGE"
   "$ROOT/scripts/health-services-check.sh" "$wear" "$OUT/health-services" "$IMAGE"
   "$ROOT/scripts/wear-weather-check.sh" "$wear" "$OUT/wear-weather" "$IMAGE"
+  # CI's minified job puts this one beside the fixture too; in a checkout it is where Gradle left it.
+  face="$ROOT/testapks/wearapp/build/outputs/apk/watchface-debug.apk"
+  [[ -f "$face" ]] || face="$ROOT/testapks/wearapp/watchface/build/outputs/apk/debug/watchface-debug.apk"
+  if [[ -f "$face" || "${SMOKE_WEAR:-}" == required ]]; then
+    "$ROOT/scripts/wear-complication-check.sh" "$face" "$OUT/wear-complication" "$IMAGE"
+  else
+    echo "wear-complication-check: skipped (no $face: ../composeapp/gradlew assembleDebug in testapks/wearapp builds it)"
+  fi
   # CI's minified job puts the tile host beside the fixture; in a checkout it is where build-tile-host.sh left it.
   tiles="$ROOT/testapks/wearapp/build/outputs/apk/wear-tile-host.apk"
   [[ -f "$tiles" ]] || tiles="$ROOT/work/runtime/wear-tile-host.apk"
   if [[ -f "$tiles" || "${SMOKE_WEAR:-}" == required ]]; then
     WEAR_TILE_HOST="$tiles" "$ROOT/scripts/wear-tile-check.sh" "$wear" "$OUT/wear-tile" "$IMAGE"
     WEAR_TILES=1 WEAR_TILE_HOST="$tiles" "$ROOT/scripts/wear-home-check.sh" "$wear" "$OUT/wear-home-tiles" "$IMAGE"
+    # Without the face's APK, the complication check above has said so.
+    if [[ -f "$face" || "${SMOKE_WEAR:-}" == required ]]; then
+      format="${face/%watchface-debug.apk/formatface-debug.apk}"
+      format="${format/watchface\/build/formatface/build}"
+      WEAR_TILE_HOST="$tiles" "$ROOT/scripts/wear-watch-face-check.sh" "$face" "$format" "$OUT/wear-watch-face" "$IMAGE"
+      WEAR_HOME=1 WEAR_TILE_HOST="$tiles" "$ROOT/scripts/wear-watch-face-check.sh" "$face" "$format" "$OUT/wear-watch-face-home" "$IMAGE"
+      if command -v adb >/dev/null; then  # not in the arm64 job
+        WEAR_TILE_HOST="$tiles" "$ROOT/scripts/wear-debug-surface-check.sh" "$wear" "$face" "$OUT/wear-debug-surface" "$IMAGE"
+      elif [[ "${SMOKE_WEAR:-}" == required && "$(uname -m)" == x86_64 ]]; then
+        echo "wear-debug-surface-check: no adb on PATH" >&2; exit 1
+      else
+        echo "wear-debug-surface-check: skipped (no adb)"
+      fi
+    fi
   else
-    echo "wear-tile-check: skipped (no $tiles: scripts/build-tile-host.sh builds it)"
+    echo "wear-tile-check, wear-watch-face-check: skipped (no $tiles: scripts/build-tile-host.sh builds it)"
   fi
 else
   echo "wear-check: skipped (no $wear: ../composeapp/gradlew assembleDebug in testapks/wearapp builds it)"

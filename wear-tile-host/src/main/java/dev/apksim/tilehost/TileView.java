@@ -82,6 +82,10 @@ public final class TileView extends FrameLayout {
     public void onServiceConnected(ComponentName name, IBinder binder) {
       guard(() -> {
         provider = TileProvider.Stub.asInterface(binder);
+        if (removing) {
+          remove();
+          return;
+        }
         if (added) {
           added = false;  // once: this is called again when the service comes back
           send(() -> provider.onTileAddEvent(new TileAddEventData(
@@ -112,6 +116,7 @@ public final class TileView extends FrameLayout {
   private ProtoLayoutViewInstance renderer;
   private boolean bound;
   private boolean added;
+  private boolean removing;
   private boolean entered;
   private Tile current;
   private Bundle pendingIntents;
@@ -193,6 +198,12 @@ public final class TileView extends FrameLayout {
     send(() -> provider.onTileRemoveEvent(new TileRemoveEventData(
         EventProto.TileRemoveEvent.newBuilder().setTileId(id).build().toByteArray(), PROTOBUF)));
     close();
+  }
+
+  /** As {@link #remove}, for a tile that is not on the screen: its service is bound to hear of it, and asked for nothing. */
+  public void removeUnseen() {
+    removing = true;
+    bind();
   }
 
   /** Unbinds: the tile is not on the screen any more, though the user still has it. */
@@ -429,6 +440,11 @@ public final class TileView extends FrameLayout {
     asked++;
     main.removeCallbacks(nextEntry);  // the tile before it would be drawn over the reason
     error = why;
+    if (removing) {  // nobody sees it
+      failed.accept("it did not hear that it was removed: " + why);
+      close();
+      return;
+    }
     // In place of the tile, so a screenshot or a wait on its text ends with the reason rather than with nothing.
     removeAllViews();
     renderer.invalidateCache();

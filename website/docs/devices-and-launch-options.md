@@ -75,12 +75,26 @@ same names, with each phone's punch-hole camera reported to the app as its displ
 - **Steps and goal:** `watch` says whether the watch is worn, the heart rate, the steps and the step goal, and `watch step-goal 8000` sets the goal (10000 at launch).
 - **Weather:** a client of Wear OS's weather provider gets a fixed fair day. `watch weather rain temp 8` changes it, `watch weather hour 3 snow` and
     `watch weather day 1 cloudy high 12 low 5` set the forecast, and `watch weather off` answers that there is none. Nothing is fetched.
-- **Tiles** (from a source checkout, after `scripts/build-tile-host.sh`): `tile list` names the app's tiles and `tile show COMPONENT` draws one as a watch does. Taps, screenshots and `nodes` work on it, and an activity it opens goes above it. `tile` says whether it is shown or why not, `tile refresh` asks for it again, `tile remove` takes it away as the user can. Start with `--no-activity` to run the tile alone.
+- **Tiles** (from a source checkout, after `scripts/build-tile-host.sh`): `tile list` names the app's tiles and `tile show COMPONENT` draws one as a watch does. Taps, screenshots and `nodes` work on it, and an activity it opens goes above it. `tile` says whether it is shown or why not, `tile refresh` asks for it again, `tile remove [COMPONENT]` takes it away as the user can, and `tile add COMPONENT` puts it back. Start with `--no-activity` to run the tile alone.
 - **Watch face and apps:** with `--launcher`, `home`, Back on the last screen and the crown's button lead to a watch face and a list of
     the app's launcher activities, which can be tapped, scrolled and read as any screen. `key STEM_PRIMARY` then goes to the
-    system rather than the app. `launcher` says what is in front (`app`, `face`, `apps`, `tiles`) and `launcher face|apps|tiles` goes there.
+    system rather than the app. `launcher` says what is in front (`app`, `face`, `apps`, `notifications`, `tiles`, `faces`) and `launcher face|apps|notifications|tiles|faces` goes there.
+    A swipe up on the face shows the app's notifications, which can be opened, answered and dismissed.
+    A workout, timer or call that is an ongoing activity (`androidx.wear.ongoing`) is on the face and above the apps, with its status.
     A swipe to the left on the face leads to the app's tiles, where a source checkout has built what draws them (`scripts/build-tile-host.sh`).
-    The face shows the time only: there are no notifications on it yet.
+    A finger that stays on the face leads to the app's own watch faces, and a tap on one puts it there. It needs what draws them too.
+    The [adb commands for tiles](https://developer.android.com/training/wearables/tiles/debug) work then: `DEBUG_SURFACE` with `add-tile` and `remove-tile`, and
+    `DEBUG_SYSUI` with `show-tile`. So do those Android Studio sends for watch faces and complications ([adb](adb-device.md)).
+- **Complications:** `complication list` names the app's data sources and the types each has. `complication show COMPONENT [TYPE]`
+    asks one for its data as a watch face does, and `complication` prints it: `text="7:30" title="Alarm" tap`. `complication tap`
+    does what a tap on it does, `complication refresh` asks again, and so does the app's own request for an update. Start with `--no-activity` to test it alone.
+- **Watch faces** written with `androidx.wear.watchface` (from a source checkout, after `scripts/build-tile-host.sh`): `watchface list` names the
+    app's faces and `watchface show COMPONENT` draws one. Taps, screenshots and `ambient on|off` work on it. `watchface` says whether it is
+    shown and what is in each complication slot, `watchface set SLOT SOURCE` puts one of the app's own complications there, or one of the watch's
+    (`battery`, `date`, `time`, `day-of-week`, `day-and-date`, `world-clock`, `notifications`, `steps`, `heart-rate`), and
+    `watchface style SETTING=OPTION` changes the style. `watchface remove` takes it away. A face in the Watch Face
+    Format, which has no code, is drawn by a runtime app for that format, which apksim does not have: launch one that you may use with
+    `--device watch --no-activity`, and `watchface show FACE.apk`.
 - **Shape:** On round watches, `shot watch.png` and first-frame `--shot watch.png` save a PNG with transparent
     corners, using the same circle as `serve`. Use `shot --raw watch.png` to keep the full rectangular frame
     for existing screenshot baselines (`snapshot.py --raw`, or `"raw": true` in its spec, does so for

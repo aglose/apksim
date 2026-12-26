@@ -1,10 +1,15 @@
 package dev.apksim;
 
 import android.app.Application;
+import android.app.Notification;
 import android.app.NotificationManager;
 import android.app.NotificationManager.Policy;
 import android.content.pm.PackageManager;
 import android.os.Build;
+import android.service.notification.StatusBarNotification;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
@@ -23,10 +28,45 @@ public class ShadowSimNotificationManager extends ShadowNotificationManager {
   private static Boolean enabledSet;
   private static Integer importanceSet;
 
+  /** When each active one was last posted, as a count: Robolectric keeps them in no order, and those of one turn have one time. */
+  private static final Map<String, Long> ORDER = new ConcurrentHashMap<>();
+  private static final AtomicLong POSTS = new AtomicLong();
+
   /** Between tests (SimRunner.resetState, if this class was used). */
   static void resetSim() {
     enabledSet = null;
     importanceSet = null;
+    ORDER.clear();
+  }
+
+  /** Its place among those posted: a higher one is newer. */
+  static long order(StatusBarNotification sbn) {
+    return ORDER.getOrDefault(key(sbn.getTag(), sbn.getId()), 0L);
+  }
+
+  private static String key(String tag, int id) {
+    return id + "|" + tag;
+  }
+
+  @Implementation
+  @Override
+  protected void notify(String tag, int id, Notification notification) {
+    ORDER.put(key(tag, id), POSTS.incrementAndGet());
+    super.notify(tag, id, notification);
+  }
+
+  @Implementation
+  @Override
+  protected void cancel(String tag, int id) {
+    super.cancel(tag, id);
+    ORDER.remove(key(tag, id));
+  }
+
+  @Implementation
+  @Override
+  protected void cancelAll() {
+    super.cancelAll();
+    ORDER.clear();
   }
 
   @Override

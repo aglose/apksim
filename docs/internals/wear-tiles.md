@@ -8,8 +8,8 @@ system UI, so an app's tiles could not be seen at all. Issue 1052.
 - `WearTiles` (runtime): the `tile` command, finding the app's tiles in its manifest, and `TileActivity`, the screen a
   tile is on. Nothing loads it before the command is used, and an instance without it pays nothing.
 - **The tile host** (`wear-tile-host/`, built by `scripts/build-tile-host.sh` into `work/runtime/wear-tile-host.apk`,
-  0.7 MB): an APK of ours with one class, `TileView`, over androidx.wear.tiles and protolayout-renderer. It binds the
-  service, speaks its AIDL and draws. `-Dapksim.tileHost=FILE` names another file.
+  1.2 MB): an APK of ours whose class `TileView` is over androidx.wear.tiles and protolayout-renderer. It binds the
+  service, speaks its AIDL and draws. `-Dapksim.tileHost=FILE` names another file. It also has the client of a watch face (wear-watch-faces.md).
 
 ## Why an APK of its own
 The renderer needs the protolayout classes. An app has some of them, in the version it was built with, and a release build
@@ -44,7 +44,7 @@ for one of the system's files, so an app that targets API 34 does not stop it fo
   nothing to do, as `tile show` asks for it.
 - With `--launcher` a tile is on the watch's own screens instead, beside the watch face, and no activity (wear-home.md, "Tiles").
 - Showing another tile, or Back, sends leave and unbinds, no more: the user still has the tile, and an app may delete its
-  settings when one is removed. It keeps its id, and the add event is sent the first time only. `tile remove` is the user
+  settings when one is removed. It keeps its id, and the add event is sent the first time only. `tile remove [COMPONENT]` is the user
   taking it away.
 - **A failure is shown.** A service that returns a failed future answers nothing (its library logs it, tag
   `TileService`; one that throws from `onTileRequest` itself crashes the app, as the library does not catch it). After 10 s the screen says "Tile error: no answer to the tile request...", `tile` answers it
@@ -70,7 +70,7 @@ every rounded button was square.
 ## Not done
 - The Mac app, the Linux image and the releases do not ship the tile host: it needs a source checkout and an Android SDK.
 - Health data for a tile's dynamic values (heart rate, steps), `onRecentInteractionEvents` in batches (the library makes
-  them of enter and leave), the ambient state, tile previews, Wear widgets, complications.
+  them of enter and leave), the ambient state, tile previews, Wear widgets.
 - There is one stack, and the tile's screen is on it, where a watch has it in another app's task. So an activity the tile
   opens that is `singleTask`, or started with `CLEAR_TOP` or `CLEAR_TASK`, and already runs below the tile closes the tile
   on its way to the top, as it does any activity above it (`Host.deliverToRunning`): Back does not return to the tile, and

@@ -310,11 +310,9 @@ final class Journey {
   /** A command the replay ran (`open URL`, `rotate`...). */
   void command(String[] a) {
     startStep();
-    // The recording keeps clipboard text as "<N characters>", which the replay sets as N x's: so does the journey, or
-    // the app would get the marker itself and not what the replay that made the expectations gave it.
-    if (a.length > 2 && a[0].equals("clipboard") && a[1].equals("set") && a[2].matches("<\\d+ characters>")) {
-      a = new String[] {"clipboard", "set", "x".repeat(Integer.parseInt(a[2].replaceAll("\\D", "")))};
-    }
+    // The recording keeps clipboard text and replies as "<N characters>", for which the replay gives N x's: so does the
+    // journey, or the app would get the marker itself and not what the replay that made the expectations gave it.
+    a = FlightRecorder.withPlaceholder(a);
     Map<String, Object> s = new LinkedHashMap<>();
     s.put("do", "command");
     s.put("command", List.of(a));

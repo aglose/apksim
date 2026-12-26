@@ -981,6 +981,15 @@ final class AdbShell {
           return 1;
         }
         print("Broadcasting: " + describe(in) + "\n");
+        // One for the watch's system UI, which is not the app's to get.
+        if (in.getAction() != null && in.getAction().startsWith(WearDebugSurface.PREFIX) && in.getComponent() == null && in.getPackage() == null
+            && DeviceControls.launcher()) {
+          String answer = WearDebugSurface.answer(app(), in);
+          if (answer != null) {
+            print("Broadcast completed: " + answer + "\n");
+            return 0;
+          }
+        }
         // Ordered, with a result receiver, as `am broadcast` sends it: a receiver's setResultCode/setResultData come back
         // (the Android CLI asks its instrumentation server for its version and socket this way).
         // One at a time from the threads' side (issue 412): two ordered broadcasts in flight to one registered receiver

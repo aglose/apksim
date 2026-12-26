@@ -342,6 +342,7 @@ it; both also pass on an API 37 emulator (but for the shadow-only tests, skipped
   context before `super.attachBaseContext`, as it may for `getPackageInfo` and the app's signers, which threw a NullPointerException there too; `checkPermission` still does. Not done: another package's: `getProperty` finds only what is installed here, and a query sees the app's own package only.
 - `getInstallSourceInfo` (`ShadowSimPackageManager`): as after `adb install`: initiated by `com.android.shell`, no installer, source OTHER; an installer given with
   `setInstallerPackageName` is named. `getInstallerPackageName` is null then, where Robolectric could throw "not installed".
+- `getResourcesForApplication` (`ShadowSimPackageManager`) of another installed package has that APK's resources: Robolectric's were empty (wear-watch-faces.md).
 - `getApplicationIcon` (`ShadowSimPackageManager`) is the package's own icon, or the system's default one, unless a test set one. Robolectric had only what was set, and threw
   NameNotFoundException or gave null for the app itself: LocalSend's list of apps ended in a Dart type error. `PackageIconTest`.
 - `EmptyServices`: RestrictionsManager (an empty Bundle, no admin), the global search's searchables and LauncherApps' installer sessions (none), and

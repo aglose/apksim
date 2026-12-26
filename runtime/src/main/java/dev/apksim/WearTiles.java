@@ -56,6 +56,7 @@ final class WearTiles {
 
   private static ClassLoader hostLoader;
   private static AssetManager hostAssets;
+  private static ClassLoader faceLoader;
   /** The ids of the tiles the user "has": the first `tile show` of one adds it, `tile remove` takes it away. */
   private static final Map<ComponentName, Integer> ADDED = new HashMap<>();
   private static int nextId = 1;
@@ -94,6 +95,16 @@ final class WearTiles {
         start.accept(tile);
         return "ok " + tile.flattenToShortString();
       }
+      case "add" -> {
+        if (a.length != 3) return Answers.failed("usage: tile add COMPONENT");
+        try {
+          ComponentName tile = find(app, a[2]);
+          TAKEN.remove(tile);
+          return "ok " + tile.flattenToShortString();
+        } catch (IllegalArgumentException e) {
+          return Answers.failed("error: " + e.getMessage());
+        }
+      }
       case "refresh" -> {
         if (current == null) return Answers.failed("error: no tile is shown (tile show COMPONENT)");
         if (current.error != null) return Answers.failed("error: " + current.error);
@@ -101,6 +112,15 @@ final class WearTiles {
         return "ok";
       }
       case "remove" -> {
+        if (a.length > 3) return Answers.failed("usage: tile remove [COMPONENT]");
+        if (a.length == 3) {
+          try {
+            remove(app, find(app, a[2]));
+          } catch (IllegalArgumentException e) {
+            return Answers.failed("error: " + e.getMessage());
+          }
+          return "ok";
+        }
         if (current == null) return Answers.failed("error: no tile is shown (tile show COMPONENT)");
         current.takeAway();
         return "ok";
@@ -109,7 +129,7 @@ final class WearTiles {
         return current == null ? "no tile" : current.tile.flattenToShortString() + " " + current.status();
       }
       default -> {
-        return Answers.failed("usage: tile [status | list | show COMPONENT | refresh | remove]");
+        return Answers.failed("usage: tile [status | list | show COMPONENT | refresh | add COMPONENT | remove [COMPONENT]]");
       }
     }
   }
@@ -126,6 +146,28 @@ final class WearTiles {
     List<ComponentName> out = new ArrayList<>();
     for (ServiceInfo s : tiles(app)) if (!TAKEN.contains(name(s))) out.add(name(s));
     return out;
+  }
+
+  /** The tile is beside the watch face again, if the user had taken it away. */
+  static void bringBack(ComponentName tile) {
+    TAKEN.remove(tile);
+  }
+
+  /** The user takes a tile away, on the screen or not. */
+  private static void remove(Application app, ComponentName tile) {
+    if (current != null && current.tile.equals(tile)) {
+      current.takeAway();
+      return;
+    }
+    Integer id = ADDED.remove(tile);
+    TAKEN.add(tile);
+    if (id == null || missing() != null) return;  // the app has not heard of it
+    try {
+      View gone = makeTile(app, tile, id);
+      gone.getClass().getMethod("removeUnseen").invoke(gone);
+    } catch (ReflectiveOperationException | IOException | RuntimeException | LinkageError e) {
+      System.err.println("[apksim] tile " + tile.flattenToShortString() + " was not told that it is removed: " + e);
+    }
   }
 
   private static List<ServiceInfo> tiles(Application app) {
@@ -207,7 +249,7 @@ final class WearTiles {
     }
   }
 
-  private static Path hostApk() {
+  static Path hostApk() {
     String set = System.getProperty(HOST_APK);
     Path apk = set != null ? Storage.absolute(set)
         : Path.of(System.getProperty("apksim.runtime"), "wear-tile-host.apk");
@@ -215,11 +257,21 @@ final class WearTiles {
     return apk;
   }
 
+  /** The host's APK did not work: the next {@link #hostClass} loads the file again. */
+  static void forgetHostClasses() {
+    faceLoader = null;
+  }
+
+  /** A class of the tile host's APK, which has a part for watch faces too ({@link WearWatchFaces}): no resources with it. */
+  static Class<?> hostClass(String name) throws ClassNotFoundException {
+    if (faceLoader == null) faceLoader = new dalvik.system.PathClassLoader(hostApk().toString(), SystemLoader.get());
+    return faceLoader.loadClass(name);
+  }
+
   private static View makeTile(Context activity, ComponentName tile, int id) throws ReflectiveOperationException, IOException {
-    String apk = hostApk().toString();
     if (hostLoader == null) {
-      hostAssets = new AssetManager.Builder().addApkAssets(ApkAssets.loadFromPath(apk)).build();
-      hostLoader = new dalvik.system.PathClassLoader(apk, SystemLoader.get());
+      hostAssets = new AssetManager.Builder().addApkAssets(ApkAssets.loadFromPath(hostApk().toString())).build();
+      hostLoader = new dalvik.system.PathClassLoader(hostApk().toString(), SystemLoader.get());
     }
     Resources app = activity.getResources();
     Context renderer = new HostContext(activity, new Resources(hostAssets, app.getDisplayMetrics(), app.getConfiguration()));
