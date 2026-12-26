@@ -60,6 +60,12 @@ with tempfile.TemporaryDirectory() as tmp:
         alias = root / "alias"
         alias.symlink_to(empty)
         check(2, "--out", alias)
+        # A link in the fixture must not import files from outside the project.
+        linked = fixture / "lib/shared"
+        linked.symlink_to(shared)
+        check(2, "--out", root / "linked-project")
+        assert apk.read_text() == "input"
+        linked.unlink()
         check(1, "--out", empty)
         (empty / "build.log").write_text("first")
         check(2, "--out", empty)
