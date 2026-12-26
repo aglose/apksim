@@ -101,8 +101,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `chdir` into external storage, a symlink's target read back (an absolute device target is written as the host
   path, which a moved slot leaves dangling), a descriptor's path (`fcntl F_GETPATH`; `/proc/self/fd` on Linux), the entries
   the host's `fts_read` walks, child processes (`ProcessBuilder.directory` in external storage fails), and test runs (they keep
-  Robolectric's temp folders). `getExternalFilesDir(null)` is Robolectric's `.../Android/data/PKG` (a device adds
-  `/files`), before and after. `apksim://slot`'s "paths:" and "fileops:" lines (mkdir, write, rename, list, copy,
+  Robolectric's temp folders). `getExternalFilesDir(type)` is a device's `.../Android/data/PKG/files[/type]` and
+  `getExternalCacheDir()` `.../Android/data/PKG/cache` (`ShadowSimContextImpl`, `ShadowSimEnvironment`; Robolectric's
+  were `.../Android/data/PKG` and `PKG-cache` at the root, which an app's `FileProvider` paths did not cover). Files an
+  app had written to the old folders stay there and are not moved. `apksim://slot`'s "paths:" and "fileops:" lines (mkdir, write, rename, list, copy,
   canonical and real paths, the parent and `..`, a SQLite database, delete in external storage), `scripts/slot-check.sh`
   (also with `APKSIM_DEVICE_PATHS=0`). `SlotStateActivity` runs the file checks once in `onCreate`, in a new
   temporary directory under the external root. It checks the canonical path against that root and the generated

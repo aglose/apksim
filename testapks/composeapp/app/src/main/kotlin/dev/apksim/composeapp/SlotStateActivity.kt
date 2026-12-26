@@ -57,7 +57,7 @@ class SlotStateActivity : ComponentActivity() {
       Text("typed: $typed")
       Text("storage: ${storage()}")
       // Where the app is told its external storage is, as a device answers (not the host folder that backs it).
-      Text("paths: ${Environment.getExternalStorageDirectory().path} ${getExternalFilesDir(null)?.canonicalPath}")
+      Text("paths: ${Environment.getExternalStorageDirectory().path} ${getExternalFilesDir(null)?.canonicalPath} ${externalCacheDir?.canonicalPath}")
       Text("fileops: $fileStatus")
       Text("media: $media")
       // A hardware state node read straight from /sys, as a camera privacy cover's app does (--sysfs, `sysfs` command).

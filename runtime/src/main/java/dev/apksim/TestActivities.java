@@ -1358,6 +1358,16 @@ public final class TestActivities {
       return self.checkPermission(permission, pid, uid);
     }
 
+    /** A device's .../Android/data/PKG/files[/type]; Robolectric leaves out "files" and puts a type elsewhere. */
+    @Implementation
+    @Override
+    protected java.io.File getExternalFilesDir(String type) {
+      java.io.File files = ShadowSimEnvironment.appDir(self.getPackageName(), "files");
+      java.io.File dir = type == null ? files : new java.io.File(files, type);
+      dir.mkdirs();
+      return dir;
+    }
+
     /** Recorded as Robolectric does; a running instance then runs it (BackgroundWork), a test run does not. */
     @Implementation
     @Override

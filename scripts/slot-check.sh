@@ -138,7 +138,7 @@ if [[ ${#ADB_ARGS[@]} -gt 0 ]]; then
 fi
 expect "external storage" "$(text 'storage:')" '^storage: mounted, Download inside /sdcard, app folder mounted emulated, manager false$'
 # The app is told a device's path (DevicePaths, native/devicepaths.c), not the host folder of the slot that backs it.
-expect "external storage path" "$(text 'paths:')" '^paths: /storage/emulated/0 /storage/emulated/0/Android/data/dev\.apksim\.composeapp$'
+expect "external storage path" "$(text 'paths:')" '^paths: /storage/emulated/0 /storage/emulated/0/Android/data/dev\.apksim\.composeapp/files /storage/emulated/0/Android/data/dev\.apksim\.composeapp/cache$'
 expect "file calls in external storage" "$(text 'fileops:')" '^fileops: ok$'
 check_sentinel "on first display"
 # /proc/self/stat, which startup metrics open before the first frame (issue 1057): a Mac has none, the image's is the JVM's.
@@ -288,7 +288,7 @@ grep -q 'restart: the app started' "$RESTART_LOG" || { echo "the app did not res
 # Without the mapping (APKSIM_DEVICE_PATHS=0, a cold launch): the host folder, as before, and file calls still work.
 echo "== device paths off"
 DEVICE_PATHS=0 start nopaths.log
-expect "external storage path, host" "$(text 'paths:')" '^paths: /.*/slotcheck-[0-9]+\.device/sdcard /.*/Android/data/dev\.apksim\.composeapp$'
+expect "external storage path, host" "$(text 'paths:')" '^paths: /.*/slotcheck-[0-9]+\.device/sdcard /.*/Android/data/dev\.apksim\.composeapp/files /[^ ]*Android/data/dev\.apksim\.composeapp/cache$'
 expect "file calls, host path" "$(text 'fileops:')" '^fileops: ok$'
 check_sentinel "with device paths off"
 # The same files under other paths: listed anew, the pushed one still not the app's.

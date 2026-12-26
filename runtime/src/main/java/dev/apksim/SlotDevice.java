@@ -167,7 +167,8 @@ final class SlotDevice {
     ShadowEnvironment.setIsExternalStorageEmulated(true);
     // Emulated and removable cover only the folder named, so the app's own external folder is named too.
     String pkg = System.getProperty("apksim.package");
-    for (Path p : pkg == null ? java.util.List.of(shown) : java.util.List.of(shown, shown.resolve("Android/data/" + pkg))) {
+    for (Path p : pkg == null ? java.util.List.of(shown) : java.util.List.of(shown, shown.resolve("Android/data/" + pkg),
+        shown.resolve("Android/data/" + pkg + "/files"), shown.resolve("Android/data/" + pkg + "/cache"))) {
       ShadowEnvironment.setExternalStorageEmulated(p.toFile(), true);
       ShadowEnvironment.setExternalStorageRemovable(p.toFile(), false);
     }
