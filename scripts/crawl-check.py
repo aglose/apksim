@@ -662,6 +662,7 @@ def main():
 
     def task_unstable():
         # 15: unstable screens
+        import copy
         import tempfile
 
         def tick_index(texts):
@@ -691,14 +692,19 @@ def main():
             check(False, "the seed has exactly one numeric tick line", str(texts)[:400])
             return
         tick_id = tick_s["id"]
-        with tempfile.TemporaryDirectory(dir=args.out) as tmp:
-            seed = shutil.copytree(u_seed, os.path.join(tmp, "seed"), copy_function=shutil.copyfile)
-            path = os.path.join(seed, "crawl.json")
-            with open(path) as f:
-                copied = json.load(f)
+        with tempfile.TemporaryDirectory(dir=args.out) as seed:
+            # A reused output folder can contain unrelated files. Only the walk and its captures belong in the seed.
+            shots = os.path.join(u_seed, "screens")
+            if os.path.islink(shots):
+                raise CrawlFailure("the tick walk's capture directory is a symbolic link")
+            copied = copy.deepcopy(doc_us)
             next(s for s in copied["screens"] if s["id"] == tick_id)["texts"][index] = "tick ----"
-            with open(path, "w") as f:
-                json.dump(copied, f)
+            try:
+                shutil.copytree(shots, os.path.join(seed, "screens"), symlinks=True, copy_function=shutil.copyfile)
+                with open(os.path.join(seed, "crawl.json"), "w") as f:
+                    json.dump(copied, f)
+            except OSError as e:
+                raise CrawlFailure(f"cannot prepare the tick seed: {e}"[:600]) from e
             doc_ud, _, p_ud = crawl(args.apk, u_diff, "--matrix", "appearance=light", "-j", str(min(pj, 3)), "--seed", wpath(seed),
                                     "--only", ",".join(ids), "--diff-seed", expect=(0, 1))
         noisy = [(p["status"], p["id"] or p["base"]) for p in doc_ud.get("compare", []) if p["status"] in ("changed", "new", "gone")]
@@ -708,14 +714,14 @@ def main():
               "the same build against that seed: no unstable screen is changed, new or gone, and the run passes",
               f"exit {p_ud.returncode}, {noisy}, unstable {sorted(left)}"[:600])
         replay = next((s for s in doc_ud["screens"] if s["id"] == tick_id), {})
-        pair = next((p for p in doc_ud.get("compare", []) if p["id"] == tick_id), {})
+        pair = next((p for p in doc_ud.get("compare", []) if p["base"] == tick_id), {})
         listed = next((u for u in doc_ud.get("unstable", []) if u["id"] == tick_id), {})
         fresh = replay.get("texts", [])
         detail = (f"seed {str(texts)[:300]}, replay {str(fresh)[:300]}, flaky {str(replay.get('flaky'))[:200]}, "
                   f"pair {str(pair)[:600]}, unstable {str(listed)[:300]}, findings {str(doc_ud['findings'])[:400]}, "
                   f"output {p_ud.stdout[-600:]}")
         check(tick_index(fresh) is not None, "the replay read a fresh numeric tick line", detail)
-        check(pair.get("base") == tick_id and pair.get("status") == "unstable" and pair.get("was") == "changed"
+        check(pair.get("id") == tick_id and pair.get("status") == "unstable" and pair.get("was") == "changed"
               and listed.get("base") == tick_id and listed.get("was") == "changed",
               "the ticking screen, whose text differs from the seed's, is listed as unstable", detail)
 
