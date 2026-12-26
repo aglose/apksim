@@ -21,6 +21,8 @@ elif [[ -f "$ROOT/work/release" ]]; then
   else STATE="${XDG_STATE_HOME:-$HOME/.local/state}/apksim"; fi
 else STATE="$ROOT/work"; fi
 mkdir -p "$STATE"
+# A minimal Linux has coreutils' sha256sum and no shasum (Perl's); a Mac has shasum.
+sha256() { if command -v shasum >/dev/null; then shasum -a 256 "$1"; else sha256sum "$1"; fi; }
 # A failed training (the test app download, or a stage: train.failed) is tried again from a launch at most once an hour; apksim --train always.
 if [[ -n "$BACKGROUND" && -n "$(find "$STATE/train.failed" -mmin -60 2>/dev/null)" ]]; then
   echo "train.sh: the training failed less than an hour ago (see train.log); not trying again yet (apksim --train does)" >&2
@@ -71,7 +73,7 @@ trap 'rm -f "$CONF" "$NEW" "$REL" "$DL"; [[ "$(cat "$STATE/train.pid" 2>/dev/nul
 # APKSIM_DOWNLOAD_URL points at a mirror or a local folder (file://), as for install.sh.
 # A kept one is checked too, each time: training runs it outside the sandbox, so one an app replaced is fetched again.
 if [[ -n "$RELEASE_APK" && -f "$RELEASE_APK" ]] \
-    && [[ "$(shasum -a 256 "$RELEASE_APK" | cut -d' ' -f1)" != "$(tr -d ' \n' < "$ROOT/work/testapp.sha256")" ]]; then
+    && [[ "$(sha256 "$RELEASE_APK" | cut -d' ' -f1)" != "$(tr -d ' \n' < "$ROOT/work/testapp.sha256")" ]]; then
   echo "train.sh: $RELEASE_APK does not match the release's test app; fetching it again" >&2
   rm -f "$RELEASE_APK"
 fi
@@ -84,7 +86,7 @@ if [[ -n "$RELEASE_APK" && ! -f "$RELEASE_APK" ]]; then
     echo "train.sh: a launch tries again in an hour, or run apksim --train (apksim --train APP.apk trains offline on any APK)" >&2
     touch "$STATE/train.failed"; exit 1
   fi
-  GOT="$(shasum -a 256 "$DL" | cut -d' ' -f1)"
+  GOT="$(sha256 "$DL" | cut -d' ' -f1)"
   if [[ "$GOT" != "$WANT" ]]; then
     echo "train.sh: checksum mismatch for the downloaded test app (got $GOT, expected $WANT); not used" >&2
     touch "$STATE/train.failed"; exit 1
@@ -111,7 +113,7 @@ if [[ "$(uname -s)" == Darwin ]]; then
   TS="$(mktemp -d "$HOME/.apksim-train.XXXXXX")"
   trap 'rm -f "$CONF" "$NEW" "$REL" "$DL" "$STATE/app.aot.new.$$" "$STATE/app.aot.root.$$"; rm -rf "$TS"; [[ "$(cat "$STATE/train.pid" 2>/dev/null)" == "$$" ]] && rm -f "$STATE/train.pid"; true' EXIT
   cp "$APK" "$TS/train.apk"; APK="$TS/train.apk"
-  if [[ -n "$RELEASE_APK" && "$(shasum -a 256 "$APK" | cut -d' ' -f1)" != "$(tr -d ' \n' < "$ROOT/work/testapp.sha256")" ]]; then
+  if [[ -n "$RELEASE_APK" && "$(sha256 "$APK" | cut -d' ' -f1)" != "$(tr -d ' \n' < "$ROOT/work/testapp.sha256")" ]]; then
     echo "train.sh: the test app changed while training started; not used" >&2
     [[ -n "$BACKGROUND" ]] && touch "$STATE/train.failed"
     exit 1

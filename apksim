@@ -45,6 +45,17 @@ elif [[ -f "$ROOT/work/release" ]]; then
     "$ROOT/scripts/migrate-state.sh" "$HOME/.apksim" "$STATE" >&2 || exit 1
   fi
 else STATE="$ROOT/work"; fi
+# A packaged release on Linux may run on a desktop or a bare host, not in the image. WebView's windows go to an X server of
+# their own, as there: with a display set they would open, and take clicks, on the user's screen. And file names are UTF-8.
+# Here, so that `--train`, serve and the rest have it too.
+if [[ "$OS" == Linux && -f "$ROOT/work/release" && -f "$ROOT/work/jdk.path" ]]; then
+  unset DISPLAY WAYLAND_DISPLAY
+  export GDK_BACKEND=x11
+  export EGL_PLATFORM="${EGL_PLATFORM:-surfaceless}"  # offscreen GLES without a display, as in the image
+  case "${LC_ALL:-${LC_CTYPE:-${LANG:-C}}}" in  # in C, Java cannot open a file whose name is not ASCII
+    C|POSIX) if [[ -n "${LC_ALL:-}" ]]; then export LC_ALL=C.UTF-8; else export LC_CTYPE=C.UTF-8; fi ;;
+  esac
+fi
 # has_script COMMAND SCRIPT, in front of a Mac-only command's script: the Linux image has only the scripts of commands that
 # work there (docker-build.sh; scripts/check-shipped-scripts.py finds a script this file runs that is in neither).
 has_script() {
@@ -163,7 +174,16 @@ find_java() {
       JAVA="$jh/bin/java"
     fi
   else
-    JAVA="${APKSIM_JAVA:-${JAVA_HOME:+$JAVA_HOME/bin/}java}"
+    # A packaged release brings its JRE (scripts/package-linux.sh), which the host's JAVA_HOME must not replace: another
+    # version may not run apksim, and would not take the startup cache. The image and a checkout have no such file.
+    JAVA="${APKSIM_JAVA:-}"
+    if [[ -z "$JAVA" && -f "$ROOT/work/release" && -f "$ROOT/work/jdk.path" ]]; then
+      local jh=""
+      read -r jh < "$ROOT/work/jdk.path" || true
+      [[ -n "$jh" && "$jh" != /* ]] && jh="$ROOT/$jh"
+      [[ -n "$jh" && -x "$jh/bin/java" ]] && JAVA="$jh/bin/java"
+    fi
+    JAVA="${JAVA:-${JAVA_HOME:+$JAVA_HOME/bin/}java}"
   fi
 }
 # Resolves LIBS (space-free symlink to work/runtime/lib) and base CP (without trailing colon).

@@ -280,7 +280,8 @@ and some twenty Rust crates, and the framework jar has Bouncy Castle, Media3, Cr
   too, where their own name is left in the longer one), source path left in a native library (`external/PROJECT`,
   `crates/NAME`, `rust/deps/NAME`), font licence and hyphenation file is on the list. `--package DIR mac|linux`:
   `package-release.sh` before it packs, and `ci-smoke.sh`'s `device` part in the image, which also looks for the licence
-  of each Ubuntu package and of the Java runtime.
+  of each Ubuntu package and of the Java runtime. `package-linux.sh` runs it too, on the tarball it copies out of the
+  image; that has none of the image's Ubuntu packages.
 - **What it cannot see.** A Java library repackaged under a name of Android's own (RAPPOR), code pasted into another
   project (RSA's MD5 in Adobe's SDKs), and a C library that leaves no path in a binary (FreeType, HarfBuzz, SQLite,
   GCC's own runtime). They were
@@ -321,6 +322,27 @@ Colima shares only the home folder with its VM, so mount folders under it (`work
 (`apksim:ci` and `apksim:latest` are shared). Releases publish the image as `ghcr.io/aglose/apksim:VERSION`, both architectures under one tag (`release.yml`
 promotes main's candidates, `ghcr.io/aglose/apksim-candidate:amd64` and `:arm64`, to `VERSION-amd64` and `VERSION-arm64` and joins them, then checks each in parallel legs; see "Releases from candidates"; `:latest` moves on publishing), with `instrument.py`, `snapshot.py` and `drive.py` on its `PATH` for other
 repositories' CI (`--entrypoint instrument.py`, `--entrypoint snapshot.py`). `.github/actions/linux-build` is the Linux build both workflows share.
+**Tarball without Docker** (issue 1050, `scripts/package-linux.sh`, docs/linux-docker.md "Without Docker"): `docker
+cp` of `/opt/apksim` and the JRE out of a created, never started, container. Built from the image and not from a checkout
+so that there is one recipe for the Linux natives (FFmpeg's decoders and their checks are in the Dockerfile only) and an
+arm64 image packages on amd64. `find_java` takes `work/jdk.path` on Linux only with `work/release` beside it, ahead of
+`JAVA_HOME`: a host's JDK 21 or 25 there would fail or ignore the startup cache. `train.sh` hashes with `sha256sum` where
+Perl's `shasum` is missing. glibc 2.38 comes from `libelfloader.so` and `apksim-client` (built on Ubuntu 24.04); the rest
+needs 2.35. `package-linux-check.sh` checks one in release.yml's `check` job (`app` leg: arm64 for a pull request
+that changes how the images or tarballs are made, both architectures for a manual run, neither for a tag). A change to
+`apksim` or `train.sh` alone does not build the images on a pull request, so what it breaks shows in `linux-tarballs.yml`. `linux-tarballs.yml` makes the released ones
+after publishing, from the tagged images, and adds each with a `.sha256` of its own. Its `package` job runs the packaged
+software, so it can only read, and holds no token while it does. `add` can write to the release, and runs nothing of the
+tarballs or the repository. Both architectures are added, or neither: signing, the draft and the images'
+tags stay as they are, and a tarball that fails holds up no release. So for some minutes a new release has none, and
+`SHA256SUMS` does not list them (`startup-gate.yml` checks every line of it). `release-local.sh`'s `release_state` leaves
+them out, as `tap` counts a release's files. WebView needs WebKitGTK and Xvfb from the host; without them pages stay
+blank, and the log says so. The launcher drops `DISPLAY` and `WAYLAND_DISPLAY` for a packaged release: `webview_linux.c` starts
+an Xvfb of its own only without a display, and would otherwise open windows and click on the user's.
+It sets `EGL_PLATFORM=surfaceless` as the image does, and a UTF-8 `C` locale in place of `C` or none: Java
+opens no path that is not ASCII there. `package-linux-check.sh` runs with `LC_ALL=C` and an APK of such a name.
+Not done: `apksim use` and `install.sh` on Linux (both name the Mac tarball), a background
+training on the first launch as on a Mac, fonts `fonts.xml` never names (~107 MB; `package-release.sh` drops them).
 
 ## Cloud Run sample
 
