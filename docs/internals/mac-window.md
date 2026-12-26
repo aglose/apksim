@@ -364,7 +364,7 @@ Back dismisses it. The simulator's language can be changed with `locale fr-FR` o
 Unresolved Wi-Fi and package-scoped Settings requests still throw ActivityNotFoundException (issue 504). Test runs keep Robolectric's
 recorded starts, and starts for a result still receive RESULT_CANCELED. Checked by `ci-smoke.sh`.
 `apksim://documents` opens `DocumentsActivity`: "Pick a folder" (ACTION_OPEN_DOCUMENT_TREE) lists it with each file's length as read, and writes a note into it that java.io.File then finds; "Export report" (ACTION_CREATE_DOCUMENT) saves
-"trip report.txt". Each line counts its answers (control-commands.md; `ci-smoke.sh`, `slot-check.sh`).
+"trip report.txt". Each line counts its answers (control-commands.md; `ci-smoke.sh`, `slot-check.sh`). "View picture" asks another app to show a picture whose name is not a picture's.
 `apksim://slot` opens `SlotStateActivity`: the Settings.Global values `apksim_slot_check` and `apksim_slot_seed` and the
 file `/sdcard/apksim-slot-check.txt` as Application.onCreate saw them ("at app start") and now, the `apksim-seed` preference and `files/apksim-seed.txt` as it saw them ("own data at app start", `--data-file`), and "Write" to set the
 first and the file, plus typed values (Global putInt, Secure putLong, System putFloat; "typed:" reads them back with the

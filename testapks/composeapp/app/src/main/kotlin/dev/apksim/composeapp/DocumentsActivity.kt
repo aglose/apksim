@@ -79,6 +79,7 @@ class DocumentsActivity : androidx.activity.ComponentActivity() {
             Text("shared: $shared")
             Button({ shareFromThread() }) { Text("Share from a thread") }
             Text("from a thread: $fromThread of $THREAD_SHARES")
+            Button({ viewPicture() }) { Text("View picture") }
           }
         }
       }
@@ -93,6 +94,11 @@ class DocumentsActivity : androidx.activity.ComponentActivity() {
     val may = uris.count { checkCallingOrSelfUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED }
     return "${uris.size} files, $kept kept, $read read, $may allowed"
   }
+
+  /** A picture of the app's own shown by another app: no activity here takes it. Its name is not a picture's (SharedProvider). */
+  private fun viewPicture() = startActivity(
+    Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("content://$packageName.shared/photo.command"), "image/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+  )
 
   private fun chooser(text: String?) = Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Share report")
 

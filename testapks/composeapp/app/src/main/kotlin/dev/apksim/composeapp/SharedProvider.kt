@@ -3,6 +3,8 @@ package dev.apksim.composeapp
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.res.AssetFileDescriptor
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
@@ -29,12 +31,22 @@ class SharedProvider : ContentProvider() {
     if (uri.lastPathSegment == "photo.jpg") {  // where apksim://camera?capture=file has the camera app write
       return ParcelFileDescriptor.open(File(context!!.cacheDir, "photo.jpg"), ParcelFileDescriptor.parseMode(mode))
     }
+    if (uri.lastPathSegment == "photo.command") {  // what apksim://documents asks another app to view
+      val picture = File(context!!.cacheDir, "shared-picture.png")
+      val bitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }
+      picture.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+      return ParcelFileDescriptor.open(picture, ParcelFileDescriptor.MODE_READ_ONLY)
+    }
     val f = File(context!!.cacheDir, "shared-with-peer.txt").apply { writeText("shared by the test app") }
     return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
   }
 
   override fun query(uri: Uri, p: Array<out String>?, s: String?, a: Array<out String>?, o: String?) = null
-  override fun getType(uri: Uri) = if (uri.lastPathSegment == "clip.mp4") "video/mp4" else "text/plain"
+  override fun getType(uri: Uri) = when (uri.lastPathSegment) {
+    "clip.mp4" -> "video/mp4"
+    "photo.command" -> "image/png"
+    else -> "text/plain"
+  }
   override fun insert(uri: Uri, values: ContentValues?): Uri? = null
   override fun delete(uri: Uri, s: String?, a: Array<out String>?) = 0
   override fun update(uri: Uri, v: ContentValues?, s: String?, a: Array<out String>?) = 0

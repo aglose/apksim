@@ -516,6 +516,7 @@ final class DeviceControls {
     if (Intent.ACTION_SEND.equals(intent.getAction())) return share(intent);
     Uri uri = intent.getData();
     if (!Intent.ACTION_VIEW.equals(intent.getAction()) || uri == null) return false;
+    if ("content".equals(uri.getScheme())) return view(intent, uri);
     String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
     boolean web = scheme.equals("http") || scheme.equals("https");
     if (!web && !scheme.equals("mailto")) return false;
@@ -592,23 +593,55 @@ final class DeviceControls {
     CharSequence text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
     String subject = intent.getStringExtra(Intent.EXTRA_SUBJECT);
     String body = text == null ? null : (subject != null ? subject + "\n" : "") + text;
-    String path = null;
     Uri stream = intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
-    if (stream != null) {
-      try (java.io.InputStream in = RuntimeEnvironment.getApplication().getContentResolver().openInputStream(stream)) {
-        String name = stream.getLastPathSegment() == null ? "shared" : stream.getLastPathSegment();
-        Path out = Path.of(System.getProperty("java.io.tmpdir"), "shared", name.replace('/', '_'));
-        Files.createDirectories(out.getParent());
-        Files.copy(in, out, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        path = out.toString();
-      } catch (java.io.IOException | RuntimeException e) {
-        System.err.println("[apksim] cannot read the shared file " + stream + ": " + e);
-      }
-    }
+    String path = stream == null ? null : copyOut(stream, "");
     System.err.println("[apksim] shared: " + (body != null ? body.replace('\n', ' ') : "") + (path != null ? " " + path : ""));
     if (body == null && path == null) return false;
     SimWindow.share(body, path);
     return true;
+  }
+
+  /**
+   * The app shows one of its own pictures or PDFs ("open with"): a copy opens on the Mac (Preview). The type picks the
+   * copy's extension, so what the Mac launches is never chosen by the app's file name. Other types stay unhandled.
+   */
+  private static boolean view(Intent intent, Uri uri) {
+    String type = intent.getType();
+    if (type == null || type.endsWith("/*")) type = RuntimeEnvironment.getApplication().getContentResolver().getType(uri);
+    String ext = type == null ? null : switch (type.toLowerCase(Locale.ROOT)) {
+      case "image/png" -> ".png";
+      case "image/jpeg" -> ".jpg";
+      case "image/gif" -> ".gif";
+      case "image/webp" -> ".webp";
+      case "application/pdf" -> ".pdf";
+      default -> null;
+    };
+    String path = ext == null ? null : copyOut(uri, ext);
+    if (path == null) return false;
+    System.err.println("[apksim] viewed: " + type + " " + path);
+    if (HostOs.MAC && !SimWindow.isHeadless()) {
+      try {
+        new ProcessBuilder("/usr/bin/open", path).start();
+      } catch (java.io.IOException e) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** A copy of what [uri] reads, in the temp folder, its name ending in [ext]; null when it cannot be read. */
+  private static String copyOut(Uri uri, String ext) {
+    try (java.io.InputStream in = RuntimeEnvironment.getApplication().getContentResolver().openInputStream(uri)) {
+      String name = uri.getLastPathSegment() == null ? "shared" : uri.getLastPathSegment().replace('/', '_');
+      if (!name.toLowerCase(Locale.ROOT).endsWith(ext)) name += ext;
+      Path out = Path.of(System.getProperty("java.io.tmpdir"), "shared", name);
+      Files.createDirectories(out.getParent());
+      Files.copy(in, out, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+      return out.toString();
+    } catch (java.io.IOException | RuntimeException e) {
+      System.err.println("[apksim] cannot read the shared file " + uri + ": " + e);
+      return null;
+    }
   }
 
   /** Called every loop turn: keeps the app's clipboard and the Mac's in step, and the system bars' colours. */
