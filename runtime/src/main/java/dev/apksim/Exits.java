@@ -106,6 +106,7 @@ public final class Exits {
    * the process with it (Standby.haltNow).
    */
   private static int appExit(String call, int code, boolean graceful) {
+    if (AppProcesses.on) AppProcesses.sendPending();
     if (graceful) {
       synchronized (SHUTTING_DOWN) {
         if (!SHUTTING_DOWN.compareAndSet(false, true)) return Standby.exitCode;
@@ -138,6 +139,7 @@ public final class Exits {
     @Implementation
     protected static void killProcess(int pid) {
       if (pid == android.os.Process.myPid()) killed("Process.killProcess(myPid())");
+      if (AppProcesses.on && AppProcesses.kill(pid)) return;
       ShadowProcess.killProcess(pid);
     }
 
@@ -146,10 +148,12 @@ public final class Exits {
       if (pid == android.os.Process.myPid() && signal == android.os.Process.SIGNAL_KILL) {
         killed("Process.sendSignal(myPid(), SIGNAL_KILL)");
       }
+      if (AppProcesses.on && signal == android.os.Process.SIGNAL_KILL) AppProcesses.kill(pid);
     }
   }
 
   private static void killed(String call) {
+    if (AppProcesses.on) AppProcesses.sendPending();
     try {
       StackTraceElement[] st = new Throwable().getStackTrace();
       Restarts.exiting(call);

@@ -1237,6 +1237,7 @@ public final class TestActivities {
     @Override
     protected android.content.ComponentName startService(Intent service) {
       android.content.ComponentName c = super.startService(service);
+      if (AppProcesses.on && AppProcesses.startService(service)) return c;
       if (!testRun()) BackgroundWork.startService(service);
       return c;
     }
@@ -1245,6 +1246,8 @@ public final class TestActivities {
     @Override
     protected boolean stopService(Intent service) {
       boolean recorded = super.stopService(service);
+      Boolean elsewhere = AppProcesses.on ? AppProcesses.stopService(service) : null;
+      if (elsewhere != null) return elsewhere;
       return testRun() ? recorded : BackgroundWork.stopService(service);
     }
 
@@ -1864,7 +1867,7 @@ public final class TestActivities {
       // one is unbound as usual. Only a connection whose every bind was refused has nothing to call back.
       boolean wasRefused = refused.remove(connection);
       // (Both: one connection may be bound to a service here and to another app's.)
-      boolean remote = RemoteServices.unbind(connection);
+      boolean remote = RemoteServices.unbind(connection) | (AppProcesses.on && AppProcesses.unbind(connection));
       boolean external = ExternalBinders.unbind(connection);
       if (!BoundServices.of(RuntimeEnvironment.getApplication()).unbind(connection) && !remote && !external) {
         List<android.content.ServiceConnection> robolectric = ReflectionHelpers.getField(this, "boundServiceConnections");
@@ -1891,7 +1894,8 @@ public final class TestActivities {
     private int bindHere(Intent intent, int flags, java.util.concurrent.Executor executor, android.content.ServiceConnection connection) {
       // What a test set up through ShadowApplication stays Robolectric's.
       if (setUpByTest(intent)) return ExternalBinders.NOT_HANDLED;
-      if (!BoundServices.of(RuntimeEnvironment.getApplication()).bind(intent, flags, executor, connection)
+      if (!(AppProcesses.on && AppProcesses.bind(intent, flags, executor, connection))
+          && !BoundServices.of(RuntimeEnvironment.getApplication()).bind(intent, flags, executor, connection)
           && !RemoteServices.bind(intent, flags, executor, connection)) {
         int ext = ExternalBinders.bind(intent, executor, connection);
         if (ext == ExternalBinders.REFUSED) {

@@ -1,0 +1,1139 @@
+package dev.apksim;
+
+import android.app.ActivityManager;
+import android.app.Application;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.ServiceConnection;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.ProviderInfo;
+import android.content.pm.ResolveInfo;
+import android.content.pm.ServiceInfo;
+import android.os.Binder;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.Parcel;
+import android.os.RemoteException;
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.Shadows;
+import org.robolectric.annotation.Implementation;
+import org.robolectric.annotation.Implements;
+import org.robolectric.shadows.ShadowActivity;
+import org.robolectric.shadows.ShadowApplication;
+import org.robolectric.shadows.ShadowPendingIntent;
+
+/**
+ * An app's other processes ({@code android:process}), with {@code --processes declared} (docs/internals/app-processes.md;
+ * issue 877). Each process the manifest names is an apksim instance of its own, headless and with no activity, started
+ * the first time something calls into it, as a device starts one. It has the app's data slot, uid and permissions, and
+ * its own Application, statics, native libraries and pid.
+ *
+ * <p>The app's default process, the launch's, starts the others and is where they find each other. Every process hands
+ * out a {@link Node}, a binder over {@link RemoteBinders}, whose calls are what ActivityThread takes from the system on
+ * a device: bind and start a service, publish a provider, deliver a broadcast. A component of this process is handled as
+ * it always was; one of another process goes to that process's node.
+ *
+ * <p>Off (the default), {@link #on} is false and each hook is that one check.
+ */
+final class AppProcesses {
+  /** Whether the app's processes are apart: this is one of them. Set once, before any code of the app's. */
+  static volatile boolean on;
+
+  /** What a process the default one started is told: null in the default process. */
+  private record Told(String name, Path data, String slot, int uid, String endpoint, int handle, List<String> permissions) {}
+
+  private static volatile Told told;
+
+  /** How long a process may take to start, a cold JVM on a busy machine included. */
+  private static final long START_MS = 60_000;
+  /** A service's process that ends is started again for its bindings after this, as ActiveServices does. */
+  private static final long RESTART_MS = 1_000;
+  /** Unless it ended this often within {@link #LOOP_MS}: then the bindings stay disconnected. */
+  private static final int LOOP = 4;
+  private static final long LOOP_MS = 60_000;
+
+  private AppProcesses() {}
+
+  // ---------------------------------------------------------------- this process
+
+  /** From Main, once the launch's options are set. False when this process was to be another's and cannot. */
+  static boolean launch() {
+    String file = System.getProperty("apksim.process");
+    if (file == null) {
+      on = "declared".equals(System.getProperty("apksim.processes")) && System.getProperty("apksim.instrument") == null
+          && !BeamSandbox.ON;
+      String network = System.getProperty("apksim.network", ""), unmatched = System.getProperty("apksim.networkUnmatched", "");
+      if (on && (network.startsWith("record:") || unmatched.startsWith("fetch:"))) {
+        System.err.println("[apksim] --processes declared cannot record the network: each process would write the file");
+        return false;
+      }
+      SimKeyStore.shared = on;
+      return true;
+    }
+    Path f = Path.of(file);
+    Properties p = new Properties();
+    try (var in = Files.newBufferedReader(f)) {
+      p.load(in);
+    } catch (IOException e) {
+      System.err.println("[apksim] --process is for apksim's own use: " + e);
+      return false;
+    }
+    try {
+      Files.deleteIfExists(f);  // it names the binder endpoint's key
+    } catch (IOException e) {
+      // In the starting process's scratch folder, which goes with it.
+    }
+    if (p.containsKey("splits")) System.setProperty("apksim.splits", p.getProperty("splits"));
+    System.setProperty("apksim.clockOffset", p.getProperty("clock"));
+    String permissions = p.getProperty("permissions");
+    told = new Told(p.getProperty("name"), Path.of(p.getProperty("data")), p.getProperty("slot"),
+        Integer.parseInt(p.getProperty("uid")), p.getProperty("endpoint"), Integer.parseInt(p.getProperty("handle")),
+        permissions.isEmpty() ? List.of() : List.of(permissions.split(",")));
+    SimKeyStore.shared = true;
+    return on = true;
+  }
+
+  /** Whether this is a process the app's default one started. */
+  static boolean other() {
+    return told != null;
+  }
+
+  /** This process's name: DEFAULT_NAME, the application's, in the default process. */
+  static String name(String defaultName) {
+    Told t = told;
+    return t == null ? defaultName : t.name;
+  }
+
+  /** The app's uid, or -1 in the default process, whose own is the app's. */
+  static int uid() {
+    Told t = told;
+    return t == null ? -1 : t.uid;
+  }
+
+  /** The data slot of the app's default process, which holds its lock; null in that process. */
+  static Path data() {
+    Told t = told;
+    return t == null ? null : t.data;
+  }
+
+  static String slot() {
+    return told.slot;
+  }
+
+  private static Application app() {
+    return RuntimeEnvironment.getApplication();
+  }
+
+  private static String defaultName() {
+    String p = app().getApplicationInfo().processName;
+    return p != null ? p : app().getPackageName();
+  }
+
+  private static String self() {
+    return name(defaultName());
+  }
+
+  /**
+   * Before Application.onCreate, once this process's providers are up, as a device publishes them then: this process
+   * can be called from here on. A service it is asked for waits for the main thread, and so for onCreate.
+   */
+  static void ready() {
+    PROVIDERS.complete(null);
+    Told t = told;
+    if (t == null) return;
+    try {
+      attachTo(t);
+    } catch (RemoteException e) {
+      throw new IllegalStateException("the app's default process is gone", e);
+    }
+  }
+
+  private static void attachTo(Told t) throws RemoteException {
+    Parcel data = request();
+    data.writeString(t.name);
+    data.writeInt(android.os.Process.myPid());
+    data.writeStrongBinder(node());
+    call(hub(), ATTACH, data).recycle();
+  }
+
+  private static IBinder hub;
+
+  /** In a process of the app's other than the default one: the default one's node. From the app's first line on. */
+  private static synchronized IBinder hub() throws RemoteException {
+    if (hub != null) return hub;
+    try {
+      IBinder b = RemoteBinders.get(told.endpoint, told.handle);
+      b.linkToDeath(() -> Runtime.getRuntime().halt(0), 0);  // the app's default process is gone, and its slot's lock
+      return hub = b;
+    } catch (IOException e) {
+      throw new android.os.DeadObjectException(e.toString());
+    }
+  }
+
+  /** Done once this process has its own data slot, and so may start another: before its providers are made. */
+  private static final CompletableFuture<Void> SLOT = new CompletableFuture<>();
+  /** Done once this process's providers are made. */
+  private static final CompletableFuture<Void> PROVIDERS = new CompletableFuture<>();
+
+  static void slotTaken() {
+    SLOT.complete(null);
+  }
+
+  /** The permissions the app holds now, in a process that starts: the user may have granted some since the launch. */
+  static void grantPermissions(Application app) {
+    Told t = told;
+    if (t != null) permissions(app, t.permissions);
+  }
+
+  private static void permissions(Application app, List<String> granted) {
+    List<String> denied = new ArrayList<>(requested(app));
+    denied.removeAll(granted);
+    Shadows.shadowOf(app).grantPermissions(granted.toArray(new String[0]));
+    Shadows.shadowOf(app).denyPermissions(denied.toArray(new String[0]));
+  }
+
+  private static List<String> requested(Application app) {
+    try {
+      PackageInfo pi = app.getPackageManager().getPackageInfo(app.getPackageName(), PackageManager.GET_PERMISSIONS);
+      return pi.requestedPermissions == null ? List.of() : List.of(pi.requestedPermissions);
+    } catch (PackageManager.NameNotFoundException e) {
+      return List.of();
+    }
+  }
+
+  private static List<String> granted(Application app) {
+    List<String> l = new ArrayList<>();
+    for (String p : requested(app)) if (app.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED) l.add(p);
+    return l;
+  }
+
+  // ---------------------------------------------------------------- the default process: starting the others
+
+  /** Another process of the app, as the default one knows it. */
+  private static final class Other {
+    final String name;
+    final CompletableFuture<IBinder> node = new CompletableFuture<>();
+    volatile int pid;
+    volatile Process jvm;
+
+    Other(String name) {
+      this.name = name;
+    }
+  }
+
+  private static final Map<String, Other> OTHERS = new LinkedHashMap<>();
+
+  /** The node of process NAME, started if START and it does not run; null when it does not run or could not start. */
+  private static IBinder started(String name, boolean start) {
+    Other o;
+    boolean mine = false;
+    synchronized (OTHERS) {
+      o = OTHERS.get(name);
+      if (o == null) {
+        if (!start) return null;
+        OTHERS.put(name, o = new Other(name));
+        mine = true;
+      }
+    }
+    Other other = o;
+    if (mine) {
+      try {
+        SLOT.get(START_MS, TimeUnit.MILLISECONDS);  // (a call from attachBaseContext comes before it)
+        start(other);
+      } catch (Exception e) {
+        other.node.completeExceptionally(e);
+      }
+    } else if (!start && !other.node.isDone()) {
+      return null;
+    }
+    try {
+      return other.node.get(START_MS, TimeUnit.MILLISECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return null;
+    } catch (Exception e) {
+      if (mine) System.err.println("[apksim] process " + name + " did not start: " + (e.getCause() != null ? e.getCause() : e));
+      gone(other);
+      return null;
+    }
+  }
+
+  /**
+   * The launch's options that say what the device and the app are, which each of the app's processes shares. Not where
+   * the launch is controlled from, what it records or what it starts; nor what the data slot has once the default
+   * process has set it up ({@code health.N}, {@code sdcard.N}). A new option of the first kind goes here.
+   */
+  private static final Set<String> SHARED = Set.of("device", "fold", "deviceKind", "deviceProfile", "skinShape", "skin",
+      "skinsDir", "skinsShared", "appearance", "locale", "timezone", "fontScale", "permissions", "serial", "features",
+      "skipLibraries", "bluetooth", "wifi", "cellular", "wifiSignal", "animScale", "nativeFallthrough", "logcat", "classCache",
+      "baselineProfile", "compatTable", "providerFailures", "networkProfile", "networkHost", "networkTrust", "debugInfo",
+      "crashes", "network", "networkMatch", "networkUnmatched", "networkIgnoreQuery", "networkIgnoreHeader", "networkLoose",
+      "networkReplayTiming", "networkReplayMark", "networkRedact", "audio", "mute", "virtualAudio", "aaudio", "video", "camera",
+      "cameraSizes", "mic", "location", "sensors", "ble", "biometricsEnrolled", "biometricsAutoMatch", "moveSharedData",
+      "firstInstallTime", "systemLimits", "experimental.gmsLocation", "gles", "gles.dir", "gles.sdk", "gles.installed");
+  private static final List<String> SHARED_GROUPS = List.of("apksim.build.", "apksim.setting.", "apksim.ble.", "apksim.sysfs.");
+
+  private static void start(Other o) throws IOException {
+    long t0 = System.nanoTime();
+    Application app = app();
+    Properties p = new Properties();
+    p.setProperty("name", o.name);
+    p.setProperty("data", Host.dataDir().toString());
+    p.setProperty("slot", Storage.heldSlot());
+    p.setProperty("uid", String.valueOf(android.os.Process.myUid()));
+    p.setProperty("endpoint", RemoteBinders.endpoint());
+    p.setProperty("handle", String.valueOf(RemoteBinders.export(node())));
+    p.setProperty("clock", String.valueOf(SimClock.offset()));  // as it runs now, not --clock's instant again
+    p.setProperty("permissions", String.join(",", granted(app)));
+    if (System.getProperty("apksim.splits") != null) p.setProperty("splits", System.getProperty("apksim.splits"));
+    // Not on the command line, which any user of the machine can read: the endpoint's key is in it.
+    Path file = Files.createTempFile(Storage.scratch(), "process", ".properties");
+    try (var out = Files.newBufferedWriter(file)) {
+      p.store(out, null);
+    }
+    List<String> cmd = new ArrayList<>(List.of(System.getProperty("apksim.root") + "/apksim", "--no-defaults", "--headless",
+        "--no-activity", "--no-relaunch-on-exit", "--process", file.toString()));
+    if (Boolean.getBoolean("apksim.noNetwork")) cmd.add("--no-network");
+    for (String k : System.getProperties().stringPropertyNames()) {
+      if (k.startsWith("apksim.") && SHARED.contains(k.substring(7)) || SHARED_GROUPS.stream().anyMatch(k::startsWith)) {
+        cmd.add("--jvm");
+        cmd.add("-D" + k + "=" + System.getProperty(k));
+      }
+    }
+    cmd.add(System.getProperty("apksim.apk"));
+    ProcessBuilder b = new ProcessBuilder(cmd).redirectErrorStream(true)
+        .redirectInput(ProcessBuilder.Redirect.from(new java.io.File("/dev/null")));
+    b.environment().put("APKSIM_DEVICE_PROFILE", "");  // what the default device profile says is in the options above
+    if (!endsWithThis) {
+      endsWithThis = true;
+      // Each ends by itself when this one's binder does; one still starting may not have asked for that yet.
+      Standby.onHalt(() -> {
+        synchronized (OTHERS) {
+          for (Other each : OTHERS.values()) if (each.jvm != null) each.jvm.destroy();
+        }
+      });
+    }
+    Process jvm = o.jvm = b.start();
+    String mark = "[" + shortName(app, o.name) + "] ";
+    Thread t = new Thread(() -> {
+      try (BufferedReader r = new BufferedReader(new InputStreamReader(jvm.getInputStream(), StandardCharsets.UTF_8))) {
+        for (String line; (line = r.readLine()) != null; ) System.err.println(mark + line);
+      } catch (IOException e) {
+        // It has ended.
+      }
+    }, "apksim-process-output");
+    t.setDaemon(true);
+    t.start();
+    jvm.onExit().thenRun(() -> {
+      o.node.completeExceptionally(new IOException("it ended with status " + jvm.exitValue()));
+      gone(o);
+    });
+    o.node.thenRun(() -> System.err.println("[apksim] process " + o.name + " started, pid " + o.pid + ", "
+        + (System.nanoTime() - t0) / 1_000_000 + " ms"));
+  }
+
+  private static volatile boolean endsWithThis;
+
+  private static String shortName(Application app, String name) {
+    String pkg = app.getPackageName();
+    return name.startsWith(pkg + ":") ? name.substring(pkg.length()) : name;
+  }
+
+  private static void gone(Other o) {
+    synchronized (OTHERS) {
+      if (!OTHERS.remove(o.name, o)) return;
+    }
+    if (o.jvm != null) o.jvm.destroyForcibly();
+    if (o.pid == 0) return;
+    System.err.println("[apksim] process " + o.name + " ended, pid " + o.pid);
+    tellRunning();
+  }
+
+  /** The nodes of the processes that run now, but for the one named EXCEPT. */
+  private static Map<String, IBinder> running(String except) {
+    Map<String, IBinder> l = new LinkedHashMap<>();
+    synchronized (OTHERS) {
+      for (Other o : OTHERS.values()) {
+        if (!o.name.equals(except) && o.node.isDone() && !o.node.isCompletedExceptionally()) l.put(o.name, o.node.join());
+      }
+    }
+    return l;
+  }
+
+  /** ActivityManager.getRunningAppProcesses() in each process: the ones that run now. */
+  private static void tellRunning() {
+    synchronized (TELLING) {  // two at once would let the older list arrive last
+      tellRunningNow();
+    }
+  }
+
+  private static final Object TELLING = new Object();
+
+  private static void tellRunningNow() {
+    List<String> names = new ArrayList<>(List.of(self()));
+    List<Integer> pids = new ArrayList<>(List.of(android.os.Process.myPid()));
+    synchronized (OTHERS) {
+      for (Other o : OTHERS.values()) {
+        if (o.pid == 0) continue;
+        names.add(o.name);
+        pids.add(o.pid);
+      }
+    }
+    int[] ids = pids.stream().mapToInt(Integer::intValue).toArray();
+    setRunning(names, ids);
+    for (var e : running(null).entrySet()) {
+      later(e.getKey(), () -> {
+        Parcel data = request();
+        data.writeStringList(names);
+        data.writeIntArray(ids);
+        call(e.getValue(), RUNNING, data).recycle();
+      });
+    }
+  }
+
+  private static volatile Map<Integer, String> pids = Map.of();
+
+  private static void setRunning(List<String> names, int[] ids) {
+    Application app = app();
+    Map<Integer, String> now = new HashMap<>();
+    List<ActivityManager.RunningAppProcessInfo> l = new ArrayList<>();
+    for (int i = 0; i < ids.length; i++) {
+      now.put(ids[i], names.get(i));
+      var info = new ActivityManager.RunningAppProcessInfo(names.get(i), ids[i], new String[] {app.getPackageName()});
+      info.uid = android.os.Process.myUid();
+      info.importance = i == 0 ? ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+          : ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE;
+      l.add(info);
+    }
+    pids = now;
+    Shadows.shadowOf(app.getSystemService(ActivityManager.class)).setProcesses(l);
+    List<Bound> waiting;
+    synchronized (BOUND) {
+      waiting = new ArrayList<>(BOUND);
+    }
+    for (Bound b : waiting) if (names.contains(b.to.process)) b.bindIfWaiting();
+  }
+
+  /** The app's permissions changed (the user answered, or a command): in the default process, which asks the user. */
+  static void permissionsChanged() {
+    if (!on || other()) return;
+    for (var e : running(null).entrySet()) tellPermissions(e.getKey(), e.getValue());
+  }
+
+  private static void tellPermissions(String process, IBinder node) {
+    later(process, () -> {
+      Parcel data = request();
+      data.writeStringList(granted(app()));  // as they are when this goes out
+      call(node, PERMISSIONS, data).recycle();
+    });
+  }
+
+  // ---------------------------------------------------------------- calls to another process
+
+  /** The node of process NAME, whichever process this is; null when START is false and it does not run, or it cannot. */
+  private static IBinder node(String name, boolean start) throws RemoteException {
+    if (!other()) return started(name, start);
+    IBinder hub = hub();
+    if (name.equals(defaultName())) return hub;
+    Parcel data = request();
+    data.writeString(name);
+    data.writeInt(start ? 1 : 0);
+    Parcel reply = call(hub, PROCESS, data);
+    try {
+      return reply.readStrongBinder();
+    } finally {
+      reply.recycle();
+    }
+  }
+
+  /** What this process asks of another, one after the other and off the calling thread: starting it may take seconds. */
+  private static final Map<String, ExecutorService> CALLS = new HashMap<>();
+
+  private interface Call {
+    void run() throws RemoteException;
+  }
+
+  private static ExecutorService calls(String process) {
+    synchronized (CALLS) {
+      return CALLS.computeIfAbsent(process, n -> Executors.newSingleThreadExecutor(r -> daemon(r, "apksim-to-" + n)));
+    }
+  }
+
+  private static void later(String process, Call c) {
+    calls(process).execute(() -> {
+      try {
+        c.run();
+      } catch (RemoteException | RuntimeException x) {
+        System.err.println("[apksim] a call to process " + process + " failed: " + x);
+      }
+    });
+  }
+
+  /**
+   * This process is about to end itself: what it asked of the others goes out first, as on a device, where startActivity,
+   * startService and sendBroadcast are the system's before they return.
+   */
+  static void sendPending() {
+    if (!other()) return;
+    forwardActivities();
+    List<ExecutorService> all;
+    synchronized (CALLS) {
+      all = new ArrayList<>(CALLS.values());
+    }
+    long end = System.nanoTime() + 2_000_000_000L;
+    for (ExecutorService e : all) {
+      try {
+        e.submit(() -> {}).get(Math.max(1, end - System.nanoTime()), TimeUnit.NANOSECONDS);
+      } catch (Exception x) {
+        // It ends all the same.
+      }
+    }
+  }
+
+  private static Thread daemon(Runnable r, String name) {
+    Thread t = new Thread(r, name);
+    t.setDaemon(true);
+    return t;
+  }
+
+  private static Intent intent(Parcel p) {
+    Intent i = p.readTypedObject(Intent.CREATOR);
+    i.setExtrasClassLoader(app().getClassLoader());
+    return i;
+  }
+
+  private static Parcel request() {
+    Parcel p = Parcel.obtain();
+    p.writeInterfaceToken(DESCRIPTOR);
+    return p;
+  }
+
+  /** A call and its reply, past the exception header; recycles DATA. */
+  private static Parcel call(IBinder b, int code, Parcel data) throws RemoteException {
+    Parcel reply = Parcel.obtain();
+    try {
+      b.transact(code, data, reply, 0);
+      reply.setDataPosition(0);
+      reply.readException();
+      return reply;
+    } catch (RemoteException | RuntimeException e) {
+      reply.recycle();
+      throw e;
+    } finally {
+      data.recycle();
+    }
+  }
+
+  // ---------------------------------------------------------------- services
+
+  /** A service of the app's that another of its processes runs, and which; null for any other. */
+  private record Away(ComponentName name, String process) {}
+
+  private static Away away(Intent intent) {
+    Application app = app();
+    ServiceInfo s;
+    try {
+      if (intent.getComponent() != null) {
+        s = app.getPackageManager().getServiceInfo(intent.getComponent(), 0);
+      } else {
+        ResolveInfo r = app.getPackageManager().resolveService(intent, 0);
+        s = r == null ? null : r.serviceInfo;
+      }
+    } catch (PackageManager.NameNotFoundException | RuntimeException e) {
+      return null;
+    }
+    if (s == null || !app.getPackageName().equals(s.packageName) || s.processName == null || s.processName.equals(self())) return null;
+    return new Away(new ComponentName(s.packageName, s.name), s.processName);
+  }
+
+  /** startService for a service of another process: false when it is not one. */
+  static boolean startService(Intent intent) {
+    Away a = away(intent);
+    if (a == null) return false;
+    Intent out = new Intent(intent).setComponent(a.name);
+    later(a.process, () -> {
+      IBinder node = node(a.process, true);
+      if (node == null) return;
+      Parcel data = request();
+      data.writeTypedObject(out, 0);
+      call(node, START, data).recycle();
+    });
+    return true;
+  }
+
+  /** stopService: null when it is not a service of another process, else whether it ran. */
+  static Boolean stopService(Intent intent) {
+    Away a = away(intent);
+    if (a == null) return null;
+    Intent out = new Intent(intent).setComponent(a.name);
+    try {
+      // After the calls before it: a startService just made is still on its way.
+      var stopped = calls(a.process).submit(() -> {
+        IBinder node = node(a.process, false);
+        if (node == null) return false;
+        Parcel data = request();
+        data.writeTypedObject(out, 0);
+        Parcel reply = call(node, STOP, data);
+        try {
+          return reply.readInt() != 0;
+        } finally {
+          reply.recycle();
+        }
+      });
+      // In attachBaseContext no process starts yet, and this thread is the one that gets to where they do.
+      if (!other() && !SLOT.isDone()) return true;
+      return stopped.get(START_MS, TimeUnit.MILLISECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return false;
+    } catch (Exception e) {
+      return false;  // it ended meanwhile, and its services with it
+    }
+  }
+
+  /**
+   * One bindService to a service of another process: the binder that process calls back on. As LoadedApk's
+   * ServiceDispatcher and ActiveServices do, the process ending is onServiceDisconnected, and a binding with
+   * BIND_AUTO_CREATE starts it again and is connected to the new one's service. One without it starts nothing, and is
+   * connected once something else has the process and the service up.
+   */
+  private static final class Bound extends Binder {
+    final ServiceConnection connection;
+    final Executor executor;
+    final Intent intent;
+    final int flags;
+    final Away to;
+    /** What its connection was last given by each service, over all its bindings; guarded by itself. */
+    private Map<ComponentName, IBinder> active = new HashMap<>();
+    private IBinder service;
+    private IBinder node;
+    private boolean forgotten;
+    /** The service was destroyed under this binding, which nothing connects again. */
+    private boolean dead;
+    private final List<Long> ended = new ArrayList<>();
+
+    Bound(ServiceConnection connection, Executor executor, Intent intent, int flags, Away to) {
+      this.connection = connection;
+      this.executor = executor;
+      this.intent = intent;
+      this.flags = flags;
+      this.to = to;
+    }
+
+    void bind() {
+      later(to.process, () -> {
+        synchronized (this) {
+          if (forgotten || node != null) return;
+        }
+        IBinder n = node(to.process, (flags & Context.BIND_AUTO_CREATE) != 0);
+        if (n == null) return;
+        synchronized (this) {
+          node = n;
+        }
+        try {
+          n.linkToDeath(() -> died(n), 0);
+          Parcel data = request();
+          data.writeTypedObject(intent, 0);
+          data.writeInt(flags);
+          data.writeStrongBinder(this);
+          call(n, BIND, data).recycle();
+        } catch (RemoteException e) {
+          died(n);
+        }
+      });
+    }
+
+    synchronized void bindIfWaiting() {
+      if (!forgotten && !dead && node == null) bind();
+    }
+
+    @Override
+    protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
+      if (code != CONNECTED && code != DISCONNECTED && code != DIED) return super.onTransact(code, data, reply, flags);
+      data.enforceInterface(DESCRIPTOR);
+      IBinder b = code == CONNECTED ? data.readStrongBinder() : null;
+      synchronized (this) {
+        if (forgotten) return true;
+        if (b != null) {
+          service = b;
+          tell(() -> {
+            IBinder old;
+            synchronized (active) {
+              old = active.put(to.name, b);
+            }
+            if (old == b) return;  // another binding of this connection has told it
+            if (old != null) connection.onServiceDisconnected(to.name);
+            connection.onServiceConnected(to.name, b);
+          }, b);
+        } else if (code == CONNECTED) {
+          tell(() -> connection.onNullBinding(to.name), null);
+        } else {
+          disconnected();
+          if (code == DIED) {  // the service was destroyed: a new one is only for a new binding
+            dead = true;
+            tell(() -> connection.onBindingDied(to.name), null);
+          }
+        }
+      }
+      reply.writeNoException();
+      return true;
+    }
+
+    private synchronized void disconnected() {
+      IBinder lost = service;
+      if (lost == null) return;
+      service = null;
+      tell(() -> {
+        synchronized (active) {
+          if (!active.remove(to.name, lost)) return;
+        }
+        connection.onServiceDisconnected(to.name);
+      }, null);
+    }
+
+    private synchronized void died(IBinder which) {
+      if (which != node || forgotten) return;
+      node = null;
+      disconnected();
+      if (dead || (flags & Context.BIND_AUTO_CREATE) == 0) return;
+      long now = System.nanoTime();
+      ended.removeIf(t -> now - t > LOOP_MS * 1_000_000);
+      ended.add(now);
+      if (ended.size() >= LOOP) {
+        System.err.println("[apksim] process " + to.process + " ended " + LOOP + " times in " + LOOP_MS / 1000
+            + " s: " + to.name.flattenToShortString() + " is not bound again");
+        return;
+      }
+      TIMER.schedule(this::bind, RESTART_MS, TimeUnit.MILLISECONDS);
+    }
+
+    /** Calls the app back, unless it has unbound by then, or (for a connect) the service has gone. */
+    private void tell(Runnable r, IBinder b) {
+      Runnable once = () -> {
+        synchronized (this) {
+          if (forgotten || b != null && b != service) return;
+        }
+        r.run();
+      };
+      if (executor != null) executor.execute(once);
+      else new Handler(Looper.getMainLooper()).post(once);
+    }
+
+    void unbind() {
+      synchronized (this) {
+        forgotten = true;
+      }
+      later(to.process, () -> {
+        IBinder n;
+        synchronized (this) {
+          n = node;
+        }
+        if (n == null || !n.isBinderAlive()) return;
+        Parcel data = request();
+        data.writeStrongBinder(this);
+        call(n, UNBIND, data).recycle();
+      });
+    }
+  }
+
+  private static final ScheduledExecutorService TIMER = Executors.newSingleThreadScheduledExecutor(r -> daemon(r, "apksim-processes"));
+  private static final List<Bound> BOUND = new ArrayList<>();
+
+  /** bindService for a service of another process: false when it is not one. */
+  static boolean bind(Intent intent, int flags, Executor executor, ServiceConnection connection) {
+    Away a = away(intent);
+    if (a == null) return false;
+    Bound b = new Bound(connection, executor, new Intent(intent).setComponent(a.name), flags, a);
+    synchronized (BOUND) {
+      for (Bound other : BOUND) if (other.connection == connection) b.active = other.active;
+      BOUND.add(b);
+    }
+    b.bind();
+    return true;
+  }
+
+  /** Unbinds every such binding of a connection; false if it has none. */
+  static boolean unbind(ServiceConnection connection) {
+    List<Bound> gone = new ArrayList<>();
+    synchronized (BOUND) {
+      BOUND.removeIf(b -> b.connection == connection && gone.add(b));
+    }
+    gone.forEach(Bound::unbind);
+    return !gone.isEmpty();
+  }
+
+  /** The service's side: the binding made here for another process's {@link Bound}, whose binder CLIENT is. */
+  private static final Map<IBinder, ServiceConnection> SERVED = new IdentityHashMap<>();
+
+  private static void serve(Intent intent, int flags, IBinder client) throws RemoteException {
+    ServiceConnection c = new ServiceConnection() {
+      private void tell(int code, IBinder service) {
+        later("clients", () -> {  // off the main thread, which may not wait for another process
+          Parcel data = request();
+          if (code == CONNECTED) data.writeStrongBinder(service);
+          call(client, code, data).recycle();
+        });
+      }
+
+      @Override
+      public void onServiceConnected(ComponentName name, IBinder service) {
+        tell(CONNECTED, service);
+      }
+
+      @Override
+      public void onNullBinding(ComponentName name) {
+        tell(CONNECTED, null);
+      }
+
+      @Override
+      public void onServiceDisconnected(ComponentName name) {
+        tell(DISCONNECTED, null);
+      }
+
+      @Override
+      public void onBindingDied(ComponentName name) {
+        tell(DIED, null);
+      }
+    };
+    synchronized (SERVED) {
+      SERVED.put(client, c);
+    }
+    client.linkToDeath(() -> unserve(client), 0);
+    app().bindService(intent, c, flags);
+  }
+
+  private static void unserve(IBinder client) {
+    ServiceConnection c;
+    synchronized (SERVED) {
+      c = SERVED.remove(client);
+    }
+    if (c != null) app().unbindService(c);
+  }
+
+  // ---------------------------------------------------------------- providers
+
+  /** This process's provider for AUTHORITY, for another: once its providers are made, or it would be made twice. */
+  private static IBinder ownProvider(String authority) {
+    try {
+      PROVIDERS.get(START_MS / 3, TimeUnit.MILLISECONDS);
+    } catch (Exception e) {
+      return null;  // as ActivityManager's own wait for a provider ends
+    }
+    return RemoteProviders.own(app(), authority);
+  }
+
+  /** Whether INFO is made in this process: its own providers, and an {@code android:multiprocess} one on first use. */
+  static boolean providedHere(ProviderInfo info, String defaultName) {
+    return info.processName == null || info.processName.equals(name(defaultName));
+  }
+
+  /** The binder of another process's provider for AUTHORITY, waiting for the process to start; null when it cannot. */
+  static IBinder provider(String process, String authority) {
+    try {
+      IBinder node = node(process, true);
+      if (node == null) return null;
+      Parcel data = request();
+      data.writeString(authority);
+      Parcel reply = call(node, PROVIDER, data);
+      try {
+        return reply.readStrongBinder();
+      } finally {
+        reply.recycle();
+      }
+    } catch (RemoteException e) {
+      return null;
+    }
+  }
+
+  // ---------------------------------------------------------------- broadcasts
+
+  /**
+   * A broadcast this process sent, after its own receivers have it: to the app's other running processes, and to those
+   * with a manifest receiver for it, which it starts. Not one of the system's, which every process sends itself, and an
+   * ordered one arrives as a plain one. SHELL: from `am broadcast` or `--broadcast`, which stand for the system and so
+   * reach a manifest receiver whatever the action.
+   */
+  static void broadcast(Intent intent, String permission, boolean shell) {
+    String action = intent.getAction();
+    boolean explicit = intent.getComponent() != null || intent.getPackage() != null;
+    if (!shell && !explicit && action != null && action.startsWith("android.")) return;
+    String to = intent.getComponent() != null ? intent.getComponent().getPackageName() : intent.getPackage();
+    if (to != null && !to.equals(app().getPackageName())) return;
+    Intent out = new Intent(intent);
+    if (!other()) {
+      route(out, permission, self(), shell);
+      return;
+    }
+    later(defaultName(), () -> {
+      Parcel data = request();
+      data.writeTypedObject(out, 0);
+      data.writeString(permission);
+      data.writeString(self());
+      call(hub(), ROUTE, data).recycle();
+    });
+  }
+
+  private static void route(Intent intent, String permission, String from, boolean shell) {
+    if (!from.equals(self())) receive(intent, permission, shell);
+    Set<String> to = new LinkedHashSet<>(running(from).keySet());
+    // As the device's broadcast queue: a manifest receiver gets an implicit broadcast only below target 26.
+    boolean explicit = intent.getComponent() != null || intent.getPackage() != null;
+    if (explicit || shell || app().getApplicationInfo().targetSdkVersion < 26) {
+      for (ResolveInfo r : app().getPackageManager().queryBroadcastReceivers(intent, 0)) {
+        if (r.activityInfo == null || !app().getPackageName().equals(r.activityInfo.packageName)) continue;
+        String p = r.activityInfo.processName;
+        if (p != null && !p.equals(self()) && !p.equals(from)) to.add(p);
+      }
+    }
+    for (String process : to) {
+      later(process, () -> {
+        IBinder node = started(process, true);
+        if (node == null) return;
+        Parcel data = request();
+        data.writeTypedObject(intent, 0);
+        data.writeString(permission);
+        data.writeInt(shell ? 1 : 0);
+        call(node, BROADCAST, data).recycle();
+      });
+    }
+  }
+
+  /** A broadcast of another of the app's processes, for this one's receivers: exported or not, as the app sent it. */
+  private static void receive(Intent intent, String permission, boolean shell) {
+    Application app = app();
+    PackageManager pm = app.getPackageManager();
+    String pkg = app.getPackageName();
+    if (permission != null && pm.checkPermission(permission, pkg) != PackageManager.PERMISSION_GRANTED) return;
+    boolean explicit = intent.getComponent() != null || intent.getPackage() != null;
+    boolean implicitToManifest = shell || app.getApplicationInfo().targetSdkVersion < 26;
+    Set<String> manifest = RemoteBroadcasts.manifestReceivers(app).keySet();
+    for (ShadowApplication.Wrapper w : Shadows.shadowOf(app).getRegisteredReceivers()) {
+      BroadcastReceiver r = w.broadcastReceiver;
+      String cls = r.getClass().getName();
+      if (manifest.contains(cls) && !explicit && !implicitToManifest) continue;
+      if (intent.getComponent() != null) {
+        if (!intent.getComponent().getClassName().equals(cls)) continue;
+      } else if (w.intentFilter.match(intent.getAction(), intent.getType(), intent.getScheme(), intent.getData(),
+          intent.getCategories(), "apksim") < 0) {
+        continue;
+      }
+      if (w.broadcastPermission != null && pm.checkPermission(w.broadcastPermission, pkg) != PackageManager.PERMISSION_GRANTED) continue;
+      RemoteBroadcasts.deliver(w, new Intent(intent), android.os.Process.myUid(), pkg);
+    }
+  }
+
+  /** A broadcast PendingIntent (an alarm's, a notification's button), which Robolectric hands to this process's receivers. */
+  @Implements(PendingIntent.class)
+  public static class ShadowSimPendingIntent extends ShadowPendingIntent {
+    @Implementation
+    @Override
+    protected void send(Context context, int code, Intent fill, PendingIntent.OnFinished onFinished, Handler handler,
+        String permission, Bundle options) throws PendingIntent.CanceledException {
+      Intent out = null;
+      if (on && isBroadcastIntent()) {
+        out = new Intent(getSavedIntent());
+        if (fill != null && !isImmutable()) out.fillIn(fill, 0);
+      }
+      super.send(context, code, fill, onFinished, handler, permission, options);
+      if (out != null) broadcast(out, permission, false);
+    }
+  }
+
+  /** Whether a manifest receiver runs in this process: PROCESS as the manifest has it, DEFAULT_NAME the application's. */
+  static boolean receivesHere(String process, String pkg, String defaultName) {
+    String full = process == null || process.isEmpty() ? defaultName : process.startsWith(":") ? pkg + process : process;
+    return full.equals(name(defaultName));
+  }
+
+  // ---------------------------------------------------------------- activities, and the processes' ends
+
+  /** In a process other than the default one: hands over the activities the app has started since the last call. */
+  static synchronized void forwardActivities() {
+    var shadow = Shadows.shadowOf(app());
+    for (ShadowActivity.IntentForResult s; (s = shadow.getNextStartedActivityForResult()) != null; ) {
+      shadow.getNextStartedActivity();  // one from the other list too, which nothing reads
+      startActivity(s.intent);
+    }
+  }
+
+  /** An activity another process of the app started: activities run in the default one, whichever they name. */
+  private static void startActivity(Intent intent) {
+    Intent out = new Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    later(defaultName(), () -> {
+      Parcel data = request();
+      data.writeTypedObject(out, 0);
+      call(hub(), ACTIVITY, data).recycle();
+    });
+  }
+
+  /** Process.killProcess of another of the app's processes: false when PID is none of them. */
+  static boolean kill(int pid) {
+    if (!pids.containsKey(pid) || pid == android.os.Process.myPid()) return false;
+    if (!other()) return killed(pid);
+    try {
+      Parcel data = request();
+      data.writeInt(pid);
+      call(hub(), KILL, data).recycle();
+    } catch (RemoteException e) {
+      // The default process was the one: this one goes with it.
+    }
+    return true;
+  }
+
+  private static boolean killed(int pid) {
+    if (pid == android.os.Process.myPid()) {
+      android.os.Process.killProcess(pid);
+      return true;
+    }
+    synchronized (OTHERS) {
+      for (Other o : OTHERS.values()) {
+        if (o.pid != pid) continue;
+        // The process itself, not only what started it: a standby's client is not the standby.
+        ProcessHandle.of(pid).ifPresent(ProcessHandle::destroyForcibly);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // ---------------------------------------------------------------- the binder each process hands out
+
+  private static final String DESCRIPTOR = "dev.apksim.IAppProcess";
+  private static final int BIND = 1, UNBIND = 2, START = 3, STOP = 4, PROVIDER = 5, BROADCAST = 6, RUNNING = 7, PERMISSIONS = 8;
+  /** The default process's alone. */
+  private static final int ATTACH = 20, PROCESS = 21, ROUTE = 22, ACTIVITY = 23, KILL = 24;
+  /** To a {@link Bound}. */
+  private static final int CONNECTED = 40, DISCONNECTED = 41, DIED = 42;
+
+  private static Node node;
+
+  private static synchronized Node node() {
+    if (node == null) node = new Node();
+    return node;
+  }
+
+  /** What another process of the app may ask of this one, on a binder thread. */
+  private static final class Node extends Binder {
+    @Override
+    protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
+      if (code == INTERFACE_TRANSACTION) {
+        reply.writeString(DESCRIPTOR);
+        return true;
+      }
+      if (code >= ATTACH && other()) return false;
+      data.enforceInterface(DESCRIPTOR);
+      Application app = app();
+      Handler main = new Handler(Looper.getMainLooper());
+      switch (code) {
+        case BIND -> {
+          Intent intent = intent(data);
+          int bindFlags = data.readInt();
+          serve(intent, bindFlags, data.readStrongBinder());
+          reply.writeNoException();
+        }
+        case UNBIND -> {
+          unserve(data.readStrongBinder());
+          reply.writeNoException();
+        }
+        case START -> {
+          BackgroundWork.startService(intent(data));
+          reply.writeNoException();
+        }
+        case STOP -> {
+          boolean ran = BackgroundWork.stopService(intent(data));
+          reply.writeNoException();
+          reply.writeInt(ran ? 1 : 0);
+        }
+        case PROVIDER -> {
+          IBinder b = ownProvider(data.readString());
+          reply.writeNoException();
+          reply.writeStrongBinder(b);
+        }
+        case BROADCAST -> {
+          Intent intent = intent(data);
+          String permission = data.readString();
+          boolean shell = data.readInt() != 0;
+          main.post(() -> receive(intent, permission, shell));
+          reply.writeNoException();
+        }
+        case RUNNING -> {
+          setRunning(data.createStringArrayList(), data.createIntArray());
+          reply.writeNoException();
+        }
+        case PERMISSIONS -> {
+          permissions(app, data.createStringArrayList());
+          reply.writeNoException();
+        }
+        case ATTACH -> {
+          attach(data.readString(), data.readInt(), data.readStrongBinder());
+          reply.writeNoException();
+        }
+        case PROCESS -> {
+          IBinder b = started(data.readString(), data.readInt() != 0);
+          reply.writeNoException();
+          reply.writeStrongBinder(b);
+        }
+        case ROUTE -> {
+          Intent intent = intent(data);
+          String permission = data.readString(), from = data.readString();
+          main.post(() -> route(intent, permission, from, false));
+          reply.writeNoException();
+        }
+        case ACTIVITY -> {
+          Intent intent = intent(data);
+          main.post(() -> app.startActivity(intent));
+          reply.writeNoException();
+        }
+        case KILL -> {
+          killed(data.readInt());
+          reply.writeNoException();
+        }
+        default -> {
+          return super.onTransact(code, data, reply, flags);
+        }
+      }
+      return true;
+    }
+  }
+
+  private static void attach(String name, int pid, IBinder theirs) throws RemoteException {
+    Other o;
+    synchronized (OTHERS) {
+      o = OTHERS.get(name);
+    }
+    if (o == null) throw new IllegalStateException("no process " + name + " was started");
+    o.pid = pid;
+    theirs.linkToDeath(() -> gone(o), 0);
+    o.node.complete(theirs);
+    tellPermissions(name, theirs);  // it began with those of when it was started, and one may have changed since
+    tellRunning();
+  }
+}

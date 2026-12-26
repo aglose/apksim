@@ -284,6 +284,7 @@ final class AppCallbacks {
     @Override
     public void callAttach(Context context) {
       String process = context.getApplicationInfo() == null ? null : context.getApplicationInfo().processName;
+      if (AppProcesses.on && process != null) process = AppProcesses.name(process);
       if (process != null && !"android".equals(context.getPackageName())) {
         ShadowApplication.setProcessName(process);
         org.robolectric.shadows.ShadowProcess.setProcessName(process);

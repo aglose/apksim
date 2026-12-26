@@ -21,8 +21,9 @@ public final class SimClock {
   /** Added to the real wall clock; 0 when real. */
   private static volatile long offsetMs;
 
-  /** Applies -Dapksim.clock at launch. */
+  /** Applies -Dapksim.clock at launch; in another process of the app, what the clock was set to when that one started. */
   static void applyLaunchOption() {
+    offsetMs = Long.getLong("apksim.clockOffset", 0);
     String c = System.getProperty("apksim.clock");
     if (c != null && !c.isEmpty()) set(c);
   }
@@ -41,6 +42,10 @@ public final class SimClock {
     long at = value.chars().allMatch(Character::isDigit) ? Long.parseLong(value) : Instant.parse(value).toEpochMilli();
     // Never exactly 0: that means "real" (an offset of 0 ms is real time anyway).
     offsetMs = at - System.currentTimeMillis();
+  }
+
+  static long offset() {
+    return offsetMs;
   }
 
   public static long currentTimeMillis() {

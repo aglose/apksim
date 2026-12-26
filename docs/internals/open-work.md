@@ -15,9 +15,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `Process.myPid()` and `getpid()` are the same for all of them. A library that each process initialises with its own
   implementation of a singleton can fail its second initialisation. Today's handling: a service in another process is
   bound in-process with its own binder (`BoundServices`), and a provider in another process is never created
-  (`InstallState.installProviders`, issue 799; instrumentation-tests.md says what each kind of component gets). Not done: a second process. The likely route is the multi-app
-  machinery (docs/multi-app.md): a standby JVM per declared process, with binders, broadcasts and providers crossing
-  as they already do between apps, the same data folder shared, and the Application created in each. Documented as a
+  (`InstallState.installProviders`, issue 799; instrumentation-tests.md says what each kind of component gets). `--processes declared` gives each declared
+  process a JVM of its own (app-processes.md, with what is left: activities, notifications and jobs, device state after
+  the start, test runs). Making it the default is open: each process costs a JVM. Documented as a
   limit in website/pages/limitations.md "One process per app".
 - **The owner's app's tests in CI:** docs/plan.md phase 0 (measure on a Linux runner, the four failures that are the
   app's).

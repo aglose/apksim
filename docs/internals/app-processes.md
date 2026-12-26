@@ -1,0 +1,70 @@
+# An app's other processes (`dev.apksim.AppProcesses`, issue 877)
+
+With `--processes declared`, each process an app's manifest names with `android:process` is an apksim instance of its own:
+headless, with no activity, started the first time something calls into it. Off by default: then each hook is one check
+of a flag of `AppProcesses`, and it starts no thread, process or connection. The class and the `PendingIntent` shadow are still loaded.
+
+**How a process starts.** The launch's instance is the app's default process. `AppProcesses.start` runs the launcher again
+with `--process FILE`, the options that say what the device is (`SHARED`; a new option of that kind goes there) and the
+APK it runs itself. Saved options and the default device profile are left out (`--no-defaults`): a saved `--fresh` would
+empty the data under the running app, and what they say of the device is in `SHARED` already. FILE, in its scratch
+folder and deleted once read, holds the process's name, the data slot, the clock's offset, the app's uid, its splits, the permissions it holds and the
+default process's binder endpoint, whose key must not be on a command line. On a Mac the launch is taken by a standby when
+there is one. Its output is printed with the process's name in front (`[:remote] ...`).
+
+**What differs in it.** `Storage.dataDir` answers the default process's slot without taking its lock, and `SlotDevice` reads
+the slot's settings but never writes them, the cookies or Health Connect's records. `SimKeyStore` reads the keys again
+when another process has saved some, and changes them under a file lock. The uid and the process name are set in `ShadowSimProcess.starting`, before any
+code of the app's. `AppInfo` lists only the manifest receivers of this process, and `InstallState.installProviders` makes only
+its providers, after the others' are registered as remote: one's onCreate may ask for another process's. Once they are up, before `Application.onCreate`, it calls the default process (`ready`), as a device
+publishes providers then: a service asked for waits for the main thread, and so for onCreate. When the default process ends,
+so does it.
+
+**Calls.** Each process hands out one binder (`Node`, over `RemoteBinders`): bind, start and stop a service, a provider's
+binder, a broadcast. The default process also keeps the list of processes, routes broadcasts and starts activities.
+Processes then call each other directly.
+
+- Services: `away` finds the ones another process runs, in `ShadowSimContextImpl`'s start, stop, bind and unbind. The
+  service's process binds it as any service (`BoundServices`) and calls the client's `Bound` back. A process that ends
+  gives onServiceDisconnected, and a binding with BIND_AUTO_CREATE starts it again after a second, as ActiveServices does,
+  unless it ended four times within a minute. One without the flag starts nothing: it is made when the process comes up
+  (`bindIfWaiting`), and ended with onBindingDied when the service is destroyed under it. The bindings of one connection
+  share what it was last given (`Bound.active`), so a second one calls nothing back. stopService goes the way of the starts before it, and waits for its answer.
+- Providers: `RemoteProviders.Remote`, as for another app's, without the checks between apps. A provider with
+  `android:multiprocess="true"` is made in each process that asks for it.
+- Broadcasts: to every running process, and to a manifest receiver's, which is started for an explicit broadcast (for any,
+  below target 26; for any of `am broadcast`'s and `--broadcast`'s, which stand for the system). An implicit one with an
+  action under `android.` stays in the process that sends it, as each instance sends its own. `ShadowSimPendingIntent`
+  routes a broadcast PendingIntent (alarms, a notification's buttons), which Robolectric gives to this process alone.
+- What a process asked of the others before it ends itself goes out first (`sendPending`).
+- `Process.killProcess` of another of the app's processes, `getRunningAppProcesses`, and permissions granted or revoked
+  while it runs (`Permissions`).
+
+**Checked.** `scripts/app-processes-check.sh` (ci-smoke's device leg) with `testapks/process-fixture`: what a device
+guarantees across processes, with a third process of a full name, a kill, and no process left behind. Not covered there: the limit of four ends within
+a minute, cookies, Health Connect and `--network replay`.
+
+**Cost.** With the option off, 12 interleaved cold launches of the test app on Linux took as long as main's in the same
+259 MB, and on a Mac mini M4 warm launches took 256 ms as main's did. Its cold launches took about 5 ms more of 675 (48
+interleaved rounds, 95% interval 1 to 10 ms). Another process is a JVM: 400 to 490 ms to start on that Mac, about 70 ms
+from a standby; 1 s and 190 MB resident in a 4-core x86-64 Linux container without a startup cache. The pages it shares
+with the first are counted in both.
+
+**Not done.**
+- An activity declared in another process runs in the default one, and so does any that a service there starts. Its screen
+  would have to come from that process, as `apksim os` shows an app's.
+- Notifications, alarms and jobs belong to the process that makes them: the default one does not show or run them.
+- The network's state, the battery, appearance and settings that change after a process has started do not reach it.
+- `ContentResolver.notifyChange` across processes, ordered broadcasts (they arrive as plain ones), `PendingIntent`s of
+  another process.
+- A JobService another process declares runs in the process that scheduled the job.
+- A provider of another process that is asked for in `attachBaseContext`, before any is registered, is made in the asking one.
+- Cookies and Health Connect records a process other than the default one writes are lost when it ends.
+- `--network replay` works in each, but answers repeated requests in order per process. `--network record` and
+  `--network-unmatched fetch:` are refused, as each would write the file.
+- The data folder's path differs between the processes (each has a link to the slot in its own scratch folder). Either
+  path opens the same files.
+- `isolatedProcess` runs in the declared process, not isolated. Control commands and `logcat` over adb are the default
+  process's.
+- A `--plugin`'s service is found from the default process only.
+- Test runs (`--instrument`), beamed instances, `apksim os` and `--record*` options.

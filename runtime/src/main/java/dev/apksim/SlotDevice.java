@@ -90,11 +90,11 @@ final class SlotDevice {
 
     // The launch's seeds set the device up once: an app that restarted its process (Restarts) finds /sdcard and the
     // settings as it left them.
-    boolean restarted = Restarts.restarted();
+    boolean restarted = Restarts.restarted() || AppProcesses.other();  // (another process of the app: they are there)
     if (!restarted) seedFiles(sd);
     // --data-file is written at every launch, a restarted app's too (issue 752): it says how this app starts.
     // (a task restore, an update adb installed and `am force-stop` keep the app’s latest writes)
-    if (Restarts.restoreId() == null && !Updates.justInstalled() && !Restarts.stopped()) seedDataFiles(slot);
+    if (!AppProcesses.other() && Restarts.restoreId() == null && !Updates.justInstalled() && !Restarts.stopped()) seedDataFiles(slot);
     defaults = snapshot();
     restoreAppLocales(d, System.getProperty("apksim.package"));
     Map<String, String> stored = read(d.resolve(SETTINGS));
@@ -447,6 +447,7 @@ final class SlotDevice {
 
   /** Every way a running instance ends, and a checkpoint. Cookies only here, not every 250 ms: they are asked of WebKit. */
   static synchronized void flush() {
+    if (AppProcesses.other()) return;  // the app's default process keeps the slot, and this one's copy of it is older
     Runnable write = cookies;
     if (write != null) write.run();
     flushSettings();
@@ -485,6 +486,7 @@ final class SlotDevice {
    * close() has run (before Robolectric's reset after Host.run, which puts the defaults back).
    */
   private static synchronized void flushSettings() {
+    if (AppProcesses.other()) return;
     if (LazyBinderServices.healthInitialized()) dev.apksim.health.Health.flush();  // Health Connect's records, kept beside these (health.store)
     if (dir == null) return;
     Map<String, String> now;
