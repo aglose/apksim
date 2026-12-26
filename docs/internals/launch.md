@@ -24,7 +24,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (docs/beam.md "Versions"). `apksim avd ...` and `apksim emulator ...` (`scripts/avd.sh`, issue 878, adb.md
   "Android Studio's Device Manager") are handled there too: an AVD's shim names the launcher, and `emulator` ends by
   running the launcher again with `--avd`, which the pin then applies to. The pin and its releases are in `~/.apksim-versions`, never under the state folder: apps
-  may write that, and the launcher runs the pin unsandboxed. `scripts/check-use.sh` (CI) checks both.
+  may write that, and the launcher runs the pin unsandboxed. `scripts/check-use.sh` (CI) checks both. It runs the
+  stand-ins with a clean environment and a private HOME, TMPDIR and XDG_STATE_HOME: changing HOME alone left the
+  fake state-folder pin writing to the caller's Linux state folder. Check `mktemp` before changing directory or
+  setting the cleanup trap: in bash, `cd ""` can succeed in the checkout.
   `apksim gles [status|install|remove]` (`scripts/gles.sh`, native.md "Native EGL") is there as well: one copy for every version.
   The beam agent changes the pin too, for a page (`VersionSwitch`, docs/beam.md "Versions", issue 768): the launcher
   gives `apksim beam` the install's folder in `APKSIM_INSTALL`, kept across the hand-off, since a pinned release
