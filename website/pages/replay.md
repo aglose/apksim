@@ -43,7 +43,7 @@ Converts taps into element-targeted steps (text, content description, or resourc
 <div class="sim-card-label">Cross-check hardware</div>
 **Replay on a real device (`replay-adb.py`)**
 
-Replays a `.apkrec` recording onto a connected Android phone or emulator over `adb` (backing up app data first) to distinguish app bugs from simulator differences.
+Replay a recording over `adb` on a disposable test device to distinguish app bugs from simulator differences. The backup covers app data only.
 </div>
 </div>
 
@@ -104,9 +104,14 @@ Replays a `.apkrec` recording onto a connected Android phone or emulator over `a
     # Preview the plan first
     scripts/replay-adb.py session.apkrec -s SERIAL --dry-run
 
-    # Execute on the device (backs up existing app data first)
+    # Run only on a disposable test device
     scripts/replay-adb.py session.apkrec -s SERIAL --yes
     ```
+
+    Use `--dry-run` if the device has anything you need to keep. A live replay can overwrite shared files under
+    `/sdcard` and change or delete Settings values. Neither is backed up or restored afterward. By default the
+    script saves the app's own data before replacing it. Without a data archive, it skips that backup and
+    replacement, but it can still change settings and send input. The network is live.
 
 A recording never holds a password typed into a password field, so by default a replay types `x` for each character. With `apksim rec secrets on` the passwords are kept outside the bundle, encrypted for a key in your login Keychain that apps cannot read, and only a replay on your machine types them. Apps run outside `apksim beam` share one sandbox, so use a test account where you can ([details](https://github.com/aglose/apksim/blob/main/docs/replay.md#passwords-in-a-recording)).
 
