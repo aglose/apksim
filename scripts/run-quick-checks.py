@@ -16,6 +16,7 @@ MINIFIED_APK = "testapks/composeapp/app/build/outputs/apk/minified/app-minified.
 CHECKS = [
     ("Test-run CPU gate self-test", [sys.executable, "scripts/test-cpu-gate.py", "--self-test"]),
     ("throughput.py check", [sys.executable, "scripts/throughput-check.py"]),
+    ("PR selection and pilot", [sys.executable, "scripts/ci-pr-check.py"]),
     ("Every image check has a CI leg", ["scripts/ci-leg.sh", "--check"]),
     ("What a change makes CI run", ["scripts/ci-changes-check.sh"]),
     ("The Flutter fixture's build in CI", ["scripts/ci-flutter-apk.sh", "--check"]),

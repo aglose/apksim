@@ -52,7 +52,7 @@ if [[ "${1:-}" == --check ]]; then
   done
   # The `linux` job's matrix, and the leg a job of its own names (`linux-minified`, `linux-flutter`).
   ci_legs="$({
-    sed -nE '/^  linux:$/,/^    steps:$/s/^ +leg: \[(.*)\]$/\1/p' .github/workflows/ci.yml | tr -d ' ' | tr ',' '\n'
+    grep -qF 'leg: ${{ fromJSON(needs.build.outputs.legs) }}' .github/workflows/ci.yml && python3 scripts/ci-pr.py all
     sed -nE 's/^ +scripts\/ci-leg\.sh ([a-z]+)([[:space:]].*)?$/\1/p' .github/workflows/ci.yml
   } | sort)"
   [[ -n "$legs" && "$ci_legs" == "$legs" ]] \
