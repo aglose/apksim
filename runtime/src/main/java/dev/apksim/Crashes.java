@@ -125,6 +125,8 @@ final class Crashes {
    */
   private static void terminate() {
     Watchdog.stop();
+    // This thread never returns to the app. A pending interrupt would skip both the network drain and the wait for prior saves.
+    Thread.interrupted();
     try {
       FlightRecorder.crashed(lastCrash);  // before the scratch folder, which holds its checkpoints, goes
     } catch (Throwable ignored) {

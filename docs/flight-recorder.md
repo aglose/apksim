@@ -146,7 +146,9 @@ checkpoint at all, the bundle can be read but not replayed.
 **A crash saves a bundle by itself.** When the app crashes with any channel on, the window is saved as
 `work/screenshots/<package>-<time>-crash.apkrec`, with the stack trace in its manifest. This happens before the process ends, and
 before the scratch folder that holds the checkpoints is deleted (`Crashes.terminate`), after up to 2 s for network
-answers the app already has and the network layer is still writing down. A crash before the first activity (in the
+answers the app already has and the network layer is still writing down. After saving the crash bundle, the recorder
+waits up to 30 s for earlier saves to finish. Both waits apply even if the crashing thread was already interrupted.
+A new interrupt or a timeout can still cut a save short. A crash before the first activity (in the
 Application's constructor or onCreate) saves what the launch's `net` and `db` channels have, with no checkpoint,
 input or screen. Under `apksim serve --allow-rec` and `apksim beam` the bundle goes to the session's recordings folder
 as `RID.apkrec` instead (`-Dapksim.rec.crashId`, `--rec-crash-id`, `--rec-crash-dir`), and the tab's end message names
