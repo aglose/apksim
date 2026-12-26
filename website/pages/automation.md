@@ -39,11 +39,18 @@ title: "Script and automate Android apps: control commands"
 
 === "Many instances at once (`fleet.py`)"
 
+    After building the test app’s debug APK, run this from the repository root to capture the Trips tab in 16 headless instances.
+
     ```bash
-    scripts/fleet.py 16 app.apk -- 'tap-text Trips' 'until 3000 Tokyo' 'shot /tmp/out.png'
+    (
+      shots=$(mktemp -d /tmp/apksim-fleet.XXXXXX) || exit 1
+      echo "Screenshots in $shots"
+      scripts/fleet.py 16 testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk -- \
+        'until 30000 Trips' 'tap-text Trips' 'until 5000 Trip note' "shot $shots/trips-{i}.png"
+    )
     ```
 
-    Launches `N` headless instances in parallel, drives each through the same script, and reports pass/fail status and memory usage. See [Parallel runs](parallel.md).
+    Each run creates a fresh directory under `/tmp` and prints its path. `fleet.py` replaces `{i}` with the instance number, so the screenshots are named `trips-0.png` through `trips-15.png`. It also reports pass/fail status and memory usage. See [Parallel runs](parallel.md).
 
 !!! info "Before you script"
 
