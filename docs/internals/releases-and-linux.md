@@ -112,7 +112,7 @@ through a symlink with a canonical APK path (a path containing `/../` failed add
 How releases are made since 0.103.0, whose signing job GitHub dropped three times for want of a Mac ("not acquired by
 Runner of type hosted"). The repository variable `RELEASE_SIGNING=local` makes release.yml skip `notarize`,
 `promoted-draft` and `tap`; the tag's run still promotes main's candidate and runs the legs on the images, all on
-Linux. From a checkout of the tag:
+Linux. The separate tag CI and startup workflows still need Macs. From a checkout of the tag:
 - `scripts/release-local.sh draft VERSION [NOTES.md]` waits for the `promote` job, downloads its `promoted-dist`
   artifact, signs and notarizes it (`notarize-release.sh --local`: the login keychain's one Developer ID Application
   identity and the notary profile `apksim-notary`), runs the same `--verify` as the workflow (tickets, quarantine, a
@@ -204,9 +204,16 @@ started at the merge, let alone its legs, can be much faster; a build started *b
 - **Alongside notarization**, `check` runs the legs on the released images (pulled by digest) with the candidate's test app:
   on each architecture the smoke test in six and the androidTest suite in four (a pull request runs one of the
   x86_64 ones; scripts-docs-ci.md "How long a pull request waits").
-  They no longer hold the draft back; in ~60 releases a tag's legs had never failed what a pull request's passed.
-  Publishing does not wait for them either: the release skill publishes unless one has already failed, and reports
-  their state.
+  The tag also runs full CI and startup-gate independently of main's queues and path selection. The startup job
+  uses a hosted Mac. `verified-release` checks every image leg and waits up to two hours for both workflows.
+  `scripts/release-gate.py` checks job names and conclusions (including Flutter and Mac native), the current tag,
+  and ancestry on main. A skipped, missing or cancelled test blocks both drafting paths and versioned image tags.
+  Hosted runner acquisition failures on all three workflows get the same two retries as main. For other
+  failures, re-run the failed tag checks first, then the failed release jobs. For a skipped job re-run the
+  entire tag CI workflow. Expired candidate or promotion artifacts require a rebuild before drafting. A renamed or added matrix leg needs the list in
+  release-gate.py updated. Local signing keys its cache by promoted artifact id too, since a rerun can replace it.
+  Run the gate again before publishing. It also guards release-images, the tap and latest. GitHub's manual Publish
+  button itself is outside Actions. The older tag-to-draft timings below predate these checks.
 - **Fallback.** No candidate (none built, its run failed or was cancelled, its artifacts expired, or the commits since
   change more than `INERT`), or promotion fails. In those cases the tag rebuilds, checks and signs the package, its tags
   moving only once every leg and Mac notarization and verification passed. The fallback starts when `promote` gives up, not before: a candidate still

@@ -86,6 +86,9 @@ jobs:
           # a release's event is on its tag: the site is always built from main, with every tag at hand
           ref: ${{ github.event_name == 'release' && 'main' || '' }}
           fetch-depth: 0
+      - name: Verify the released tag before refreshing the site
+        if: github.event_name == 'release'
+        run: python3 scripts/release-gate.py "$GITHUB_REF_NAME" "$GITHUB_SHA"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

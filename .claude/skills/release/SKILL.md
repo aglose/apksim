@@ -74,7 +74,7 @@ origin/main`.
 
 ## 5. Tag, then sign here and make the draft
 Releases are signed on the owner's Mac (the repository variable `RELEASE_SIGNING=local`): GitHub is often short of Macs,
-and dropped 0.103.0's signing job three times. The tag's run on GitHub needs only Linux machines.
+and dropped 0.103.0's signing job three times. The tag still needs hosted Macs for startup and native checks.
 docs/internals/releases-and-linux.md "Signing on the owner's Mac" says how it works.
 ```bash
 gh variable get RELEASE_SIGNING                          # local; otherwise GitHub signs, see below
@@ -87,8 +87,8 @@ The tag must point at the merged docs commit. The pre-push hook allows tags. `re
 candidate for that commit (the tarball, test app and images the last code merge's push built as 0.0.0-ci.SHA7, given the
 version: docs/internals/releases-and-linux.md "Releases from candidates") and checks the released images. `draft` waits
 for the promoted package, signs it, waits for Apple, checks it as a quarantined install, makes the **draft** release with
-the tarball, `SHA256SUMS` and the test app, and has `release-images.yml` tag the images. It takes about 10 minutes once
-the candidate is built: run it as a background command and write the release notes (step 6.1) meanwhile. **Do not hand
+the tarball, `SHA256SUMS` and the test app, and has `release-images.yml` tag the images. It waits for the tag's checks before drafting.
+Run it as a background command and write the release notes (step 6.1) meanwhile. **Do not hand
 back before the draft is published**: steps 5-7 (publish, tap and `:latest` checks, worktree removal, report) belong to
 the same piece of work as the merges.
 
@@ -112,11 +112,9 @@ incomplete draft first).
    End the notes with one line of links into the documentation, which is where a reader of the releases page
    (the project's most visible page in search results) goes next:
    `Documentation: [apksim.dev](https://apksim.dev/latest/) · [install](https://apksim.dev/latest/installation/) · [changelog](https://apksim.dev/latest/changelog/)`.
-2. The legs on the released images (step 5) run on after the draft, and publishing does not wait for them, but do not
-   publish over a leg that already failed. With RUN the tag's run
-   (`gh run list --workflow release.yml --event push --branch vX.Y.Z --limit 1`),
-   `gh run view RUN --json jobs --jq '.jobs[] | select(.conclusion == "failure") | .name'` must print nothing (else
-   stop and report the failing leg: that is a bug in the release, for a fix and a patch release).
+2. From the clean tag checkout, run
+   `python3 scripts/release-gate.py vX.Y.Z "$(git rev-parse HEAD)"` immediately before publication.
+   Stop on any failure, including missing checks. Re-run the failed workflow, then recheck the tag.
    `gh release edit vX.Y.Z --notes-file FILE --draft=false` publishes the draft. (docs/internals/releases-and-linux.md says the draft is
    normally published by hand after reading its notes; this skill is that reading, so check the notes against the
    privacy rules once more before running it.) Publishing triggers `image-latest`.
@@ -133,8 +131,6 @@ incomplete draft first).
 ## 7. Report
 Reply with: version and release URL, PRs merged (links), PRs left open and why, docs changed, whether the tap, the
 `:latest` image and the documentation site (https://apksim.dev/VERSION/) updated, whether the release was promoted
-from main's candidate (and how long tag to draft took) or built from the tag, the state of the legs on the released
-images (`gh run view RUN --json status,conclusion`: passed, failed with the leg and link, or still running with the
-link; a failure there is a bug in the published release, for a patch release), and anything not verified (the
+from main's candidate (and how long tag to draft took) or built from the tag, the verified tag run and anything not verified (the
 Mac-only parts CI does not cover). Remove the temporary
 worktrees you made (`git worktree remove`) and `~/.cache/apksim-release/VERSION`.

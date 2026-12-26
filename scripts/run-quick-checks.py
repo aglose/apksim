@@ -16,6 +16,8 @@ MINIFIED_APK = "testapks/composeapp/app/build/outputs/apk/minified/app-minified.
 CHECKS = [
     ("Test-run CPU gate self-test", [sys.executable, "scripts/test-cpu-gate.py", "--self-test"]),
     ("throughput.py check", [sys.executable, "scripts/throughput-check.py"]),
+    ("Main failure triage", [sys.executable, "scripts/main-triage-check.py"]),
+    ("PR selection and pilot", [sys.executable, "scripts/ci-pr-check.py"]),
     ("Every image check has a CI leg", ["scripts/ci-leg.sh", "--check"]),
     ("What a change makes CI run", ["scripts/ci-changes-check.sh"]),
     ("The Flutter fixture's build in CI", ["scripts/ci-flutter-apk.sh", "--check"]),
@@ -116,6 +118,7 @@ CHECKS = [
     ("Bundle index", [sys.executable, "scripts/bundle-index-check.py"]),
     ("Coverage of changed lines", [sys.executable, "scripts/coverage-diff-check.py"]),
     ("Device profile converter", [sys.executable, "scripts/device-profile-json-check.py", "--converter-only"]),
+    ("Release gate", [sys.executable, "scripts/release-gate-check.py"]),
     ("Release promotion", [sys.executable, "scripts/promote-release-check.py"]),
     ("serve-audio-check self-test", [sys.executable, "scripts/serve-audio-check.py", "--self-test"]),
     ("What a failed quick check prints", [sys.executable, "scripts/run-quick-checks.py", "--self-test"]),

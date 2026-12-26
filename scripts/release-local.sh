@@ -1,5 +1,5 @@
 #!/bin/bash
-# Makes a release's Mac package, draft and Homebrew cask on the owner's Mac, so that no step waits for one of GitHub's
+# Makes a release's Mac package, draft and Homebrew cask on the owner's Mac, while GitHub checks the tag
 # (docs/internals/releases-and-linux.md "Signing on the owner's Mac"). The repository variable RELEASE_SIGNING=local
 # makes release.yml leave these steps out.
 #   scripts/release-local.sh draft VERSION [NOTES.md]   once the tag is pushed: waits for its promoted package, signs and
@@ -104,13 +104,15 @@ draft() {
     sleep 5
   done
   [[ -n "$run" ]] || die "no release.yml run for $tag at ${commit:0:9}"
-  # By commit and run: a tag that was moved is another build of the same version.
-  work="$work/${commit:0:9}-$run"
+  wait_job "$run" promote
+  # A full rerun can replace promoted-dist under the same run id.
+  local artifact
+  artifact=$(gh api "repos/$repo/actions/runs/$run/artifacts?name=promoted-dist" --jq '.artifacts[] | select(.expired == false) | .id')
+  [[ "$artifact" =~ ^[0-9]+$ ]] || die "expected one unexpired promoted package and image set. Check whether GitHub is building from the tag instead"
+  work="$work/${commit:0:9}-$run-$artifact"
   mkdir -p "$work"
   signed="$work/signed"
   if [[ -z "$state" ]]; then
-    say "waiting for run $run's promoted package"
-    wait_job "$run" promote
     if [[ ! -f "$signed/SHA256SUMS" ]]; then
       rm -rf "$work/dist" "$signed"
       gh run download "$run" -R "$repo" -n promoted-dist -D "$work/dist" ||
@@ -128,6 +130,10 @@ draft() {
     fi
     trap - EXIT
     record success "Signed, notarized and checked on the owner's Mac"
+    say "waiting for the tag's full checks"
+    python3 scripts/release-gate.py "$tag" "$commit" --release "$run" --wait
+    [[ "$(gh api "repos/$repo/actions/runs/$run/artifacts?name=promoted-dist" --jq '.artifacts[] | select(.expired == false) | .id')" == "$artifact" ]] ||
+      die "promoted package changed during signing"
     say "making the draft"
     local args=(--generate-notes)
     [[ -z "$notes" ]] || args=(--notes-file "$notes")
@@ -140,6 +146,7 @@ draft() {
   gh release download "$tag" -R "$repo" -p SHA256SUMS -O - > "$work/draft-sums" || die "could not read the draft's SHA256SUMS: run this again"
   cmp -s "$work/draft-sums" "$signed/SHA256SUMS" ||
     die "the draft does not hold the package signed here for ${commit:0:9}: delete it (gh release delete $tag) and run this again"
+  python3 scripts/release-gate.py "$tag" "$commit" --release "$run"
   say "tagging the images (do not publish the draft before they are)"
   local before images=""
   before=$(gh run list -R "$repo" --workflow release-images.yml --limit 1 --json databaseId --jq '.[0].databaseId // 0')
@@ -157,6 +164,7 @@ draft() {
 
 tap() {
   tag_commit
+  python3 scripts/release-gate.py "$tag" "$commit"
   local state sha dir
   state=$(release_state)
   [[ "$state" == "published $wanted" ]] || die "$tag is not published with its three files (${state:-no release})"
