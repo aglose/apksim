@@ -663,6 +663,10 @@ leave the reference tree intact for the final diff. `tap` answers when its event
 `text` after the first tap `drawn` sends `settle 500 32 50 tree 100`: without it the lookup read the old screen, and a label
 that moves was tapped at its old place. `tree` ends the wait on a screen that keeps animating. A failed tap stops the
 loop and reports how many were confirmed.
+`t_type` (#1419 A3) checks all the text before tapping. Each LF sends `key ENTER` and each nonempty line
+uses `type64` as in `journey.py`, preserving spaces and Unicode in one command without reading the host clipboard
+(`paste`). The reply reports the character count. Errors omit the rejected line's payload.
+`mcp-check.py` reads a multiline note back on Trips and checks an error from a stand-in that echoes its input.
 
 ## Code notes
 - **An app's restart in a session** (issue 658, docs/restart.md "In a browser tab"; the instance's side is host.md

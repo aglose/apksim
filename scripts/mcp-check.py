@@ -122,8 +122,10 @@ if not fab:
 check(len(fab) == 1, "the FAB is one clickable entry: " + " ".join(fab))
 c.ok("record", action="start")
 c.ok("tap", text="Trips")
-t = c.ok("type", tap_text="Trip note", text="a  b ")
-check("a  b" in t or "typed 5 chars" in t, "type keeps its spaces: " + t.splitlines()[0])
+note = "a  b \n\n café"
+t = c.ok("type", tap_text="Trip note", text=note)
+check(t.startswith("typed %d chars ok" % len(note)) and json.dumps(note, ensure_ascii=False) in c.ok("nodes"),
+      "Trip note keeps spaces, a blank line and Unicode")
 c.ok("tap", text="Home")
 
 t = c.ok("tap", ref=fab[0])
@@ -289,6 +291,8 @@ FAKE = textwrap.dedent("""\
                 else:
                     f.write(('{"count":0,"nodes":[]}' if w == "ui" else "ok 1") + "\\n")
                 f.flush(); continue
+            if mode == "err" and w == "type64":
+                f.write("error: rejected " + line); f.flush(); continue
             if mode == "err" and w not in ("nodes", "activity", "config", "settle", "quit", "events"):
                 f.write("error: nope\\n"); f.flush(); continue
             if w == "quit":
@@ -369,6 +373,12 @@ check(conn.sock.settimeout.call_args[0] == (0.05,), "a late tap gets only the re
 # --- an instance's `error:` answer is the tool's error; a targeted swipe names one node; a fractional density passes
 q, qc = stuck("err", 5)
 qc.ok("launch", apk=apk)
+for bad in ("", "a\nb\rquit", "a\tb", "a\n\ud800"):
+    t, res = qc.tool("type", text=bad, ref="e1")
+    check(res.get("isError") and t.startswith("text:"), "invalid text rejected before tapping")
+t, res = qc.tool("type", text="abc")
+check(res.get("isError") and "line 1" in t and "YWJj" not in t and "abc" not in t,
+      "a failed type hides even the encoded text")
 for tool, kw in (("tap", dict(x=5, y=5)), ("key", dict(key="ENTER")), ("back", {}), ("swipe", dict(direction="up")),
                  ("device", dict(setting="appearance", value="dark")), ("open_url", dict(url="apksim://x"))):
     t, res = qc.tool(tool, **kw)

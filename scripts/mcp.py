@@ -828,20 +828,24 @@ class Server:
     def t_type(self, a):
         i = self.get(a)
         t = a.get("text")
-        if not isinstance(t, str) or not t or any(ord(c) < 32 for c in t):
-            raise Fail("text: a non-empty string without control characters")
+        if not isinstance(t, str) or not t or any(ord(c) < 32 and c != "\n" for c in t):
+            raise Fail("text: a non-empty string with no control characters except newline")
+        try:
+            data = t.encode()
+        except UnicodeEncodeError:
+            raise Fail("text: expected valid Unicode") from None
         before = self.prepare(i)
         if a.get("ref") or a.get("tap_text") or a.get("selector"):
             x, y = self.tap_point(i, {"ref": a.get("ref"), "text": a.get("tap_text"), "selector": a.get("selector")})
             self.act(i, "tap %d %d" % (x, y))
             self.settle(i)
-        r = "ok"
-        for part in re.split(r"( +)", t):  # the control channel collapses spaces: send them as key presses
-            if part.startswith(" "):
-                r = self.act(i, "key SPACE %d" % len(part))
-            elif part:
-                r = self.act(i, "type " + part)  # never logged here: only the length is echoed
-        return self.finish_action(i, "typed %d chars %s" % (len(t), r), before, a)
+        # type64 keeps spaces and Unicode together. Never echo its payload, even in a failed reply.
+        for index, part in enumerate(data.split(b"\n")):
+            if index:
+                self.act(i, "key ENTER")
+            if part and i.cmd("type64 " + base64.b64encode(part).decode()) != "ok":
+                raise Fail("type: instance rejected line %d" % (index + 1))
+        return self.finish_action(i, "typed %d chars ok" % len(t), before, a)
 
     def t_key(self, a):
         i = self.get(a)
@@ -1156,7 +1160,7 @@ TOOLS = [
                   "items": {"type": "object", "properties": TAP_TARGET, "additionalProperties": False,
                             "oneOf": [{"required": ["ref"], "maxProperties": 1}, {"required": ["text"], "maxProperties": 1},
                                       {"required": ["x", "y"], "maxProperties": 2}]}}))),
-    ("type", "Type text (optionally tap ref/tap_text/selector first to focus a field).", S(
+    ("type", "Type text, pressing Enter for each newline (optionally tap ref/tap_text/selector first).", S(
         {"text": STR, "ref": STR, "tap_text": STR, "selector": SEL}, ["text"])),
     ("key", "Press a key (ENTER, DEL, TAB, ...).", S({"key": STR, "count": INT, "modifiers": {"type": "array", "items": STR}}, ["key"])),
     ("swipe", "Swipe by direction (up scrolls to later content; from the centre or a ref/text) or x1,y1,x2,y2.", S(

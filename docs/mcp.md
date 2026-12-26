@@ -166,6 +166,18 @@ second starts 40 to 300 ms after the first ends, so keep the default for one. Th
 All taps share one `--call-timeout`. A malformed list sends no taps. If a target disappears or time
 runs out partway through, check the confirmed tap count and the current screen before retrying.
 
+### Typing multiple lines
+
+On the test app's Trips tab, enter two lines in the note field with one call.
+
+```json
+{"tool":"type","arguments":{"tap_text":"Trip note","text":"Train  09:30\nCafé at noon"}}
+```
+
+`type` preserves spaces and presses Enter for each `\n`, including blank lines. Use this in a multiline field.
+In a single-line field Enter can submit the form or move focus before the next line. Tabs, carriage returns
+and other ASCII control characters below space are refused before tapping. The call waits once after typing.
+
 ### Waiting for a change
 
 On `tap`, `type`, `key`, `swipe` and `back`, give `until` a selector to wait for a matching visible node
