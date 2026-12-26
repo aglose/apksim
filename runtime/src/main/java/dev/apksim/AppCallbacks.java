@@ -272,6 +272,7 @@ final class AppCallbacks {
       } catch (RuntimeException e) {
         System.err.println("[apksim] device identity: " + e);
       }
+      AdbShell.applySetProps();
       InstallState.seedAndroidId(context);
       InstallState.stampInstallTimeAndStorage(context);
     }
