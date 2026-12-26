@@ -1,7 +1,7 @@
 #!/bin/bash
 # The watch's own screens behind the Wear fixture (--launcher, docs/internals/wear-home.md), against the local runtime or a
 # Linux image: wear-home-check.sh APK OUTPUT [IMAGE]
-# WEAR_TILES=1: the app's tiles beside the face instead. Needs scripts/build-tile-host.sh first, or WEAR_TILE_HOST=FILE.
+# WEAR_TILES=1: the app's tiles and widgets beside the face instead. Needs scripts/build-tile-host.sh first, or WEAR_TILE_HOST=FILE.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 out="$(mkdir -p "$2" && cd "$2" && pwd)"
@@ -93,6 +93,28 @@ if [[ -n "${WEAR_TILES:-}" ]]; then
   expect 'a tile again' '-> ok' 'tile show .CounterTile'
   tile 'a tile again' 'Count '
   expect 'Back after a restart there' 'launcher -> face' restart 'settle 10000 300' back 'settle 10000 300' launcher
+  # The app's widgets follow its tiles, each in the container it prefers. A swipe that starts on one's button is no click of it.
+  expect 'the last tile' '-> ok' 'tile show .EagerTile'
+  tile 'the last tile' 'Eager '
+  drive "$left" >/dev/null
+  tile 'a swipe on to a widget' 'Type 1 187x112'
+  spot="$(drive 'settle 10000 300' nodes | grep -o '\[[0-9,]*\] clickable text="Tap"' | tr -c '0-9\n' ' ')"
+  read -r x1 y1 x2 y2 <<<"$spot"
+  expect 'a swipe over its button' 'LateWidgetService ' "swipe $(((x1 + x2) / 2)) $(((y1 + y2) / 2)) 60 $(((y1 + y2) / 2))" 'wait 500' tile
+  drive "$right" >/dev/null
+  tile 'the widget again' 'Taps 0'
+  # Shown in a container of the caller's, it is in that one again after the activity it opened.
+  expect 'in the small container' '-> ok' 'tile show .CounterWidgetService small'
+  tile 'in the small container' 'Type 2 187x72'
+  expect 'its activity' '-> tapped' 'settle 10000 300' 'tap-text Rows'
+  shown 'Round row 0'
+  # The app's own activity is still there: the first Back leads to it, the second to the widget.
+  expect 'Back to the app' 'launcher -> app' back 'settle 10000 300' launcher
+  drive back 'settle 10000 300' >/dev/null
+  tile 'the widget after Back' 'Type 2 187x72'
+  for widget in CounterWidget LateWidget NewerWidget; do
+    expect "taking $widget away" 'launcher -> face' "tile show .${widget}Service" 'wait 500' 'tile remove' 'settle 10000 300' launcher
+  done
   # The last tile has none after it, and the face is before the first one.
   expect 'tile show' '-> ok' 'tile show .EagerTile'
   tile 'the last one' 'Eager '

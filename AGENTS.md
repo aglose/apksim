@@ -70,7 +70,7 @@ command or issue number, `grep -rn NAME docs/internals docs`.
 - `storage-and-device.md`: data slots, /sdcard, Settings, `DevicePaths`, `SysFiles`.
 - `adb.md`: "adb device". `serve-and-beam.md`: "apksim serve", `apksim beam`, "MCP server".
 - `recording.md`: the flight recorder, `apksim replay`, journeys, `--coverage`, `--record-profile`.
-- `health-services.md`: Wear OS Health Services. `wear-tiles.md`: the `tile` command, the tile host APK. `wear-weather.md`: a watch's weather.
+- `health-services.md`: Wear OS Health Services. `wear-tiles.md`: the `tile` command, Wear widgets, the tile host APK. `wear-weather.md`: a watch's weather.
   `wear-home.md`: `--launcher`, the watch face and list of apps behind an app.
 - `fold-and-skins.md`: folding devices, skins. `external-binders.md`: `ExternalBinders`.
 - `app-processes.md`: an app's other processes (`android:process`, `--processes declared`).

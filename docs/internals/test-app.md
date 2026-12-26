@@ -263,3 +263,7 @@ See the fixture README for commands.
 `WeatherActivity` shows a watch's weather (wear-weather.md).
 `CounterTile`, `ClockTile`, `BrokenTile` and `DeepTile` are its tiles (wear-tiles.md).
 `EagerTile` is one more, which asks for an update of itself in every request. All of it is one button.
+`CounterWidget` is its Wear widget, whose texts say what container it was asked for and what events it got.
+In the small container and in a tile's place its document is one Glance does not write: its clicks' numbers are inside the first click.
+`LateWidget` is another, without metadata, which answers only after the request was given up.
+`NewerWidget` answers with a document that has an operation no watch has.
