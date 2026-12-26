@@ -380,8 +380,10 @@ While the keyboard is up the manager's visibility and the window's requested IME
 brought back, so clearing either one dismisses it (issue 1269). The editor losing the focus does not, as on an Android 17 emulator
 (`clearFocus()`, or the focus on a label): an app that wants it gone asks, as React Native does on blur. A window that
 hides it and opens another in the same click does not get it back on return. A forced show works without an editor. Between
-two activities a turn can find no window laid out: `tick` keeps the owner until there is one, or the new activity took over the
-manager's request and kept the keyboard (seen in CI and under `taskpolicy -b`). Not done: a hide through one API and a show through the other between two ticks count as a hide whichever came last, and
+two activities a turn can find no window laid out: `SoftKeyboard.holds` keeps the owner until there is one, or the new activity took over
+the manager's request and kept the keyboard (seen in CI and under `taskpolicy -b`). It also holds for an owner that sets
+`FLAG_ALT_FOCUSABLE_IM` with the keyboard up: on an Android 17 emulator it stays, the first Back hides it and the next one is
+the activity's. `dismiss` falls back to the owner, so a held keyboard can always be put away. Not done: a hide through one API and a show through the other between two ticks count as a hide whichever came last, and
 Robolectric's `hideSoftInputFromWindow` ignores the token, so a window underneath can hide the keyboard of the one in front.
 If a transparent editor opens while the keyboard is up, `SoftKeyboard.tick` removes the IME source from
 the previous window and installs it on the new one. Tick, show and hide use the same focusable window search as

@@ -65,13 +65,25 @@ final class SoftKeyboard {
     return focus != null && focus.onCheckIsTextEditor();
   }
 
+  /**
+   * With no window to give the keyboard to, its owner keeps it for as long as it asks. Between two activities a turn can
+   * find no window laid out yet: with the owner forgotten, a new activity without an editor would take over the request
+   * the manager still has. And an owner that sets FLAG_ALT_FOCUSABLE_IM keeps it on Android 17, until Back or a hide.
+   * Not under another window that takes keys and refuses the keyboard.
+   */
+  private boolean holds(List<View> roots) {
+    if (imeWindow == null) return false;
+    View keys = Host.focusableWindow(roots, 0);
+    return (keys == null || keys == imeRoot)
+        && shadowOf(app.getSystemService(InputMethodManager.class)).isSoftInputVisible()
+        && (imeWindow.getRequestedVisibleTypes() & WindowInsets.Type.ime()) != 0;
+  }
+
   /** Follows what the app asked for: InputMethodManager.showSoftInput, or WindowInsetsController.show(ime()). */
   void tick(List<View> roots, int w, int h) {
     View target = imeTarget(roots);
     InsetsController c = controller(target);
-    // Between two activities a turn can find no window laid out yet. The owner is kept for the next one to be compared
-    // with: forgotten, a new activity without an editor would take over the request the manager still has.
-    if (enabled && c == null && imeWindow != null) return;
+    if (enabled && c == null && holds(roots)) return;
     // showSoftInput sets no requested insets type, so the window it was called for counts as asking too.
     boolean asks = c != null && ((c.getRequestedVisibleTypes() & WindowInsets.Type.ime()) != 0 || c == shownBy);
     // A device shows the keyboard for the focused window only while that window asks for it. When another window took
@@ -146,9 +158,10 @@ final class SoftKeyboard {
 
   /** Back, or `keyboard hide`: what tapping away the keyboard does. */
   void dismiss(List<View> roots) {
-    View top = imeTarget(roots);
+    View target = imeTarget(roots);
+    View top = target != null ? target : imeRoot;  // no window takes it now: its owner's (holds)
     if (top == null) return;
-    InsetsController c = controller(top);
+    InsetsController c = target != null ? controller(top) : imeWindow;
     shownBy = null;
     if (c != null) {
       hadKeyboard.remove(c);

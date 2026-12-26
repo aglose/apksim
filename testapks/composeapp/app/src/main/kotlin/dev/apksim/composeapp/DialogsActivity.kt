@@ -127,7 +127,13 @@ class DialogsActivity : Activity() {
       addView(button("Hide insets") { field.windowInsetsController?.hide(android.view.WindowInsets.Type.ime()) })
       addView(button("Clear focus") { field.clearFocus() })
       addView(button("Hide and open") { manager.hideSoftInputFromWindow(field.windowToken, 0); open() })
-      addView(button("Focus label") { status.isFocusableInTouchMode = true; status.requestFocus() })
+      // One row, so that all three stay above the keyboard.
+      val excluded = android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+      addView(LinearLayout(context).apply {
+        addView(button("Focus label") { status.isFocusableInTouchMode = true; status.requestFocus() })
+        addView(button("Refuse IME") { window.addFlags(excluded) })
+        addView(button("Accept IME") { window.clearFlags(excluded) })
+      })
     }
     viewTreeObserver.addOnGlobalLayoutListener {
       getWindowVisibleDisplayFrame(bounds)
