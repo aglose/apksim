@@ -37,6 +37,9 @@ echo "== path errors"
 clang -O2 "$ROOT/testapks/loader-fixture/patherrno.c" -o "$OUT/patherrno"
 mkdir "$OUT/patherrno-dir"
 "$OUT/patherrno" "$ROOT/work/runtime/libelfloader.dylib" "$OUT/patherrno-dir" || fail=1
+echo "== cached errno across host-same libc"
+clang -O2 -Wall -Werror "$ROOT/testapks/loader-fixture/cachederrno.c" -o "$OUT/cachederrno"
+"$OUT/cachederrno" "$ROOT/work/runtime/libelfloader.dylib" "$OUT/patherrno-dir" || fail=1
 echo "== stubs and the census"
 python3 "$ROOT/scripts/native-stubs-check.py" > "$OUT/stubs.txt" || { grep -v '^ok: ' "$OUT/stubs.txt" || true; fail=1; }
 run default "$LOADER,dev.apksim.composeapp.NativeBitmapTest,dev.apksim.composeapp.DexLoadingTest,dev.apksim.composeapp.ProcFilesTest,dev.apksim.composeapp.CaFolderTest,dev.apksim.composeapp.TimeZoneFileTest,dev.apksim.composeapp.InotifyTest,dev.apksim.composeapp.NativeLogTest"

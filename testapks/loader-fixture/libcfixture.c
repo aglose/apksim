@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <jni.h>
 #include <limits.h>
+#include <math.h>
 #include <linux/futex.h>
 #include <net/if.h>
 #include <netinet/in.h>
@@ -140,6 +141,69 @@ static const char *check_socket_errno(void) {
   if (timer < 0 || epoll < 0) FAIL("timerfd_create, epoll_create1: errno %d", errno);
   FAILS(read(timer, &expired, sizeof expired), EAGAIN);
   FAILS(close(-1), EBADF);  // with an epoll instance open, which looks up every fd that closes
+  FAILS(dup(-1), EBADF);
+  char *end = NULL;
+  *where = 0;
+  if (strtol("99999999999999999999999999999", &end, 10) != LONG_MAX || *where != ERANGE)
+    FAIL("strtol overflow: errno %d, not %d", *where, ERANGE);
+  *where = EEXIST;
+  if (strtol("4242", &end, 10) != 4242 || *where != EEXIST)
+    FAIL("strtol(4242) clobbered errno: %d", *where);
+  *where = 0;
+  if (strtod("1e500", &end) != HUGE_VAL || *where != ERANGE)
+    FAIL("strtod overflow: errno %d, not %d", *where, ERANGE);
+  *where = 0;
+  FILE *missing = fopen("/no/such/folder/file", "r");
+  if (missing || *where != ENOENT) {
+    if (missing) fclose(missing);
+    FAIL("fopen missing: errno %d, not %d", *where, ENOENT);
+  }
+  char longname[300];
+  longname[0] = '/';
+  memset(longname + 1, 'a', sizeof longname - 2);
+  longname[sizeof longname - 1] = '\0';
+  *where = 0;
+  FILE *toolong = fopen(longname, "r");
+  if (toolong || *where != ENAMETOOLONG) {
+    if (toolong) fclose(toolong);
+    FAIL("fopen longname: errno %d, not %d", *where, ENAMETOOLONG);
+  }
+  const char *base_tmp = getenv("TMPDIR");
+  char tbuf[512];
+  snprintf(tbuf, sizeof tbuf, "%s/esyncXXXXXX", base_tmp && *base_tmp ? base_tmp : "/tmp");
+  if (!mkdtemp(tbuf)) FAIL("mkdtemp: errno %d", errno);
+  char child[544];
+  snprintf(child, sizeof child, "%s/f", tbuf);
+  int cfd = open(child, O_CREAT | O_WRONLY, 0600);
+  if (cfd < 0) {
+    rmdir(tbuf);
+    FAIL("open child: errno %d", errno);
+  }
+  close(cfd);
+  FAILS(rmdir(tbuf), ENOTEMPTY);
+  DIR *dp = opendir(tbuf);
+  if (!dp) {
+    unlink(child);
+    rmdir(tbuf);
+    FAIL("opendir: errno %d", errno);
+  }
+  *where = 0;
+  while (readdir(dp)) {}
+  int eof_zero = *where;
+  rewinddir(dp);
+  *where = EEXIST;
+  while (readdir(dp)) {}
+  int eof_keep = *where;
+  closedir(dp);
+  unlink(child);
+  rmdir(tbuf);
+  if (eof_zero != 0) FAIL("readdir at EOF (from 0): errno %d", eof_zero);
+  if (eof_keep != EEXIST) FAIL("readdir at EOF (from EEXIST): errno %d", eof_keep);
+  // Variadic/stack arguments (>8 args) survive the errno-sync trampoline intact.
+  char vbuf[128] = {0};
+  if (snprintf(vbuf, sizeof vbuf, "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10) <= 0 ||
+      strcmp(vbuf, "1,2,3,4,5,6,7,8,9,10") != 0)
+    FAIL("snprintf 10 args: got %s", vbuf);
 #undef FAILS
   close(timer);
   close(epoll);

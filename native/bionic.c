@@ -10,6 +10,7 @@
 #include <locale.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
+#include <mach-o/loader.h>
 #include <malloc/malloc.h>
 #include <math.h>
 #include <netdb.h>
@@ -2001,13 +2002,270 @@ static const Entry table[] = {
     E("dladdr", s_dladdr), E("dl_iterate_phdr", s_dl_iterate_phdr),
 };
 
-void *bionic_lookup(const char *name) {
-  a_stdin = stdin;
-  a_stdout = stdout;
-  a_stderr = stderr;
-  pthread_once(&abort_once, install_abort_handler);
-  void *audio = aaudio_lookup(name);
-  if (audio) return audio;
+#if defined(__APPLE__) && defined(__aarch64__)
+// Bionic <errno.h> marks `int *__errno(void)` `__attribute__((__const__))`, so Clang caches the returned pointer across
+// calls (`int *ep = __errno(); *ep = 0; strtol(...); if (*ep == ERANGE) ...`). Functions bound directly from macOS
+// libSystem (`host-same` symbols) and shims that forward to them without bionic_set_errno read and write Darwin's errno
+// without touching t_errno. Each libc/POSIX function bionic_lookup hands out gets an 8-byte trampoline that syncs
+// t_errno -> errno on entry, jumps with sp intact so stack and variadic arguments stay in place, and translates any
+// non-zero Darwin errno change back to t_errno on return.
+enum { ESYNC_MAX = 4096, ESYNC_DEPTH = 64 };
+typedef struct { uintptr_t lr; uintptr_t sp; int prev_errno; int prev_t_errno; } EsyncFrame;
+typedef struct { void *fn; uint64_t pushed; } EsyncEnter;
+
+static _Atomic(void *) esync_fns[ESYNC_MAX];
+static int esync_count;
+static pthread_mutex_t esync_mu = PTHREAD_MUTEX_INITIALIZER;
+static __thread EsyncFrame t_esync_frames[ESYNC_DEPTH];
+static __thread int t_esync_depth;
+static __thread uintptr_t t_stack_low, t_stack_high;
+
+extern char esync_table[];
+extern char esync_ret[];
+
+__attribute__((visibility("hidden"), used))
+EsyncEnter esync_enter(int idx, uintptr_t caller_lr, uintptr_t caller_sp) {
+  int want = a2d_errno(t_errno);
+  if (errno != want) errno = want;
+  t_last = t_errno;
+  void *fn = atomic_load_explicit(&esync_fns[idx], memory_order_acquire);
+  int d = t_esync_depth;
+  // Prune frames abandoned by longjmp/siglongjmp or C++ unwinding on the thread's main stack without touching
+  // sigaltstack frames or tail-calls (whose caller_lr is esync_ret at the same sp). Unallocated slots keep sp == 0
+  // so a signal handler interrupting slot reservation never prunes the in-flight frame.
+  if (d > 0) {
+    if (!t_stack_high) {
+      pthread_t self = pthread_self();
+      uintptr_t top = (uintptr_t)pthread_get_stackaddr_np(self);
+      size_t sz = pthread_get_stacksize_np(self);
+      if (top > sz) {
+        t_stack_low = top - sz;
+        __asm__ volatile("" ::: "memory");
+        t_stack_high = top;
+      }
+    }
+    if (t_stack_high && caller_sp >= t_stack_low && caller_sp < t_stack_high) {
+      uintptr_t ret_addr = (uintptr_t)esync_ret;
+      while (d > 0) {
+        uintptr_t prev_sp = t_esync_frames[d - 1].sp;
+        if (prev_sp >= t_stack_low && prev_sp < t_stack_high &&
+            (prev_sp < caller_sp || (prev_sp == caller_sp && caller_lr != ret_addr))) {
+          t_esync_frames[d - 1].sp = 0;
+          __asm__ volatile("" ::: "memory");
+          d--;
+          t_esync_depth = d;
+        } else {
+          break;
+        }
+      }
+    }
+  }
+  if (d < ESYNC_DEPTH) {
+    // Reserve the slot before filling it so a signal handler invoking a wrapped function cannot overwrite it.
+    t_esync_depth = d + 1;
+    __asm__ volatile("" ::: "memory");
+    t_esync_frames[d].lr = caller_lr;
+    t_esync_frames[d].sp = caller_sp;
+    t_esync_frames[d].prev_errno = errno;
+    t_esync_frames[d].prev_t_errno = t_errno;
+    return (EsyncEnter){fn, 1};
+  }
+  return (EsyncEnter){fn, 0};
+}
+
+__attribute__((visibility("hidden"), used))
+uintptr_t esync_leave(void) {
+  int d = t_esync_depth - 1;
+  EsyncFrame f = t_esync_frames[d];
+  t_esync_frames[d].sp = 0;
+  __asm__ volatile("" ::: "memory");
+  t_esync_depth = d;
+  int cur = errno;
+  // POSIX forbids libc functions from setting errno to 0; ignore an internal zeroing when t_errno was non-zero.
+  if (t_errno == f.prev_t_errno && cur != 0 && cur != f.prev_errno) {
+    t_errno = t_last = d2a_errno(cur);
+  }
+  return f.lr;
+}
+
+__asm__(
+  ".text\n"
+  ".p2align 2\n"
+  "_esync_common:\n"
+  "  sub sp, sp, #224\n"
+  "  stp x0, x1, [sp, #0]\n"
+  "  stp x2, x3, [sp, #16]\n"
+  "  stp x4, x5, [sp, #32]\n"
+  "  stp x6, x7, [sp, #48]\n"
+  "  stp x8, x29, [sp, #64]\n"
+  "  str x30, [sp, #80]\n"
+  "  stp q0, q1, [sp, #96]\n"
+  "  stp q2, q3, [sp, #128]\n"
+  "  stp q4, q5, [sp, #160]\n"
+  "  stp q6, q7, [sp, #192]\n"
+  "  mov x0, x16\n"
+  "  mov x1, x30\n"
+  "  add x2, sp, #224\n"
+  "  bl _esync_enter\n"
+  "  mov x16, x0\n"
+  "  mov x17, x1\n"
+  "  ldp q0, q1, [sp, #96]\n"
+  "  ldp q2, q3, [sp, #128]\n"
+  "  ldp q4, q5, [sp, #160]\n"
+  "  ldp q6, q7, [sp, #192]\n"
+  "  ldr x30, [sp, #80]\n"
+  "  ldp x8, x29, [sp, #64]\n"
+  "  ldp x0, x1, [sp, #0]\n"
+  "  ldp x2, x3, [sp, #16]\n"
+  "  ldp x4, x5, [sp, #32]\n"
+  "  ldp x6, x7, [sp, #48]\n"
+  "  add sp, sp, #224\n"
+  "  cbz x17, 1f\n"
+  "  adr x30, 2f\n"
+  "1:\n"
+  "  br x16\n"
+  ".p2align 2\n"
+  ".private_extern _esync_ret\n"
+  "2:\n"
+  "_esync_ret:\n"
+  "  sub sp, sp, #96\n"
+  "  stp x0, x1, [sp, #0]\n"
+  "  stp x8, x29, [sp, #16]\n"
+  "  stp q0, q1, [sp, #32]\n"
+  "  stp q2, q3, [sp, #64]\n"
+  "  bl _esync_leave\n"
+  "  mov x16, x0\n"
+  "  ldp q0, q1, [sp, #32]\n"
+  "  ldp q2, q3, [sp, #64]\n"
+  "  ldp x8, x29, [sp, #16]\n"
+  "  ldp x0, x1, [sp, #0]\n"
+  "  add sp, sp, #96\n"
+  "  mov x30, x16\n"
+  "  ret\n"
+  ".p2align 2\n"
+  ".private_extern _esync_table\n"
+  "_esync_table:\n"
+  ".set i, 0\n"
+  ".rept 4096\n"
+  "  mov x16, #i\n"
+  "  b _esync_common\n"
+  ".set i, i+1\n"
+  ".endr\n"
+);
+
+// Only wrap addresses inside a Mach-O instruction section: on macOS __TEXT,__const (such as in6addr_loopback) sits in
+// an executable __TEXT segment and would be misclassified by VM_PROT_EXECUTE alone.
+static int esync_is_code(void *p) {
+  Dl_info di;
+  if (!dladdr(p, &di) || !di.dli_fbase) return 0;
+  const struct mach_header_64 *mh = (const struct mach_header_64 *)di.dli_fbase;
+  if (mh->magic != MH_MAGIC_64) return 0;
+  uintptr_t slide = 0;
+  int found_text = 0;
+  const uint8_t *cmd = (const uint8_t *)(mh + 1);
+  for (uint32_t i = 0; i < mh->ncmds; i++) {
+    const struct load_command *lc = (const struct load_command *)cmd;
+    if (lc->cmd == LC_SEGMENT_64) {
+      const struct segment_command_64 *seg = (const struct segment_command_64 *)cmd;
+      if (!strcmp(seg->segname, "__TEXT")) {
+        slide = (uintptr_t)mh - (uintptr_t)seg->vmaddr;
+        found_text = 1;
+        break;
+      }
+    }
+    cmd += lc->cmdsize;
+  }
+  if (!found_text) return 0;
+  uintptr_t addr = (uintptr_t)p;
+  cmd = (const uint8_t *)(mh + 1);
+  for (uint32_t i = 0; i < mh->ncmds; i++) {
+    const struct load_command *lc = (const struct load_command *)cmd;
+    if (lc->cmd == LC_SEGMENT_64) {
+      const struct segment_command_64 *seg = (const struct segment_command_64 *)cmd;
+      const struct section_64 *secs = (const struct section_64 *)(seg + 1);
+      for (uint32_t j = 0; j < seg->nsects; j++) {
+        uintptr_t start = (uintptr_t)secs[j].addr + slide;
+        if (addr >= start && addr < start + secs[j].size) {
+          return (secs[j].flags & (S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS)) != 0;
+        }
+      }
+    }
+    cmd += lc->cmdsize;
+  }
+  return 0;
+}
+
+static int esync_skip(const char *name) {
+  if (!name || !*name) return 1;
+  if (!strncmp(name, "_Z", 2) || !strncmp(name, "__cxa_", 6) || !strncmp(name, "_Unwind_", 8)) return 1;
+  if (!strncmp(name, "pthread_", 8) || !strncmp(name, "thrd_", 5) || !strncmp(name, "mtx_", 4) ||
+      !strncmp(name, "cnd_", 4) || !strncmp(name, "tss_", 4) || !strncmp(name, "inflate", 7) ||
+      !strncmp(name, "deflate", 7) || !strncmp(name, "crc32", 5) || !strncmp(name, "adler32", 7) ||
+      !strncmp(name, "compress", 8) || !strncmp(name, "uncompress", 10)) return 1;
+  static const char *const skip[] = {
+      "__errno", "__get_h_errno", "syscall", "call_once",
+      "gettid", "getpid", "getppid", "getuid", "geteuid", "getgid", "getegid",
+      "stdin", "stdout", "stderr", "__sF", "environ", "optarg", "optind", "opterr", "optopt",
+      "tzname", "timezone", "daylight",
+      "dlopen", "dlsym", "dlvsym", "dlclose", "dlerror", "dladdr", "dl_iterate_phdr",
+      "sigaction", "signal", "bsd_signal", "sysv_signal",
+      "setjmp", "_setjmp", "sigsetjmp", "longjmp", "_longjmp", "siglongjmp",
+      "getcontext", "setcontext", "makecontext", "swapcontext",
+      "fork", "_Fork", "vfork", "clone",
+      "abort", "exit", "_exit", "_Exit", "quick_exit", "__stack_chk_fail", "__assert2",
+      "atexit", "at_quick_exit", "on_exit",
+      "err", "errx", "verr", "verrx",
+      "qsort", "qsort_r", "bsearch", "heapsort", "mergesort", "nftw", "ftw", "glob", "scandir", "scandir64",
+      "twalk", "tsearch", "tfind", "tdelete", "lsearch", "lfind",
+      "__system_property_read_callback", "__system_property_foreach",
+      "memcpy", "memmove", "memset", "memcmp", "memchr", "memrchr", "memmem", "mempcpy",
+      "strlen", "strnlen", "strcmp", "strncmp", "strcpy", "strncpy", "strcat", "strncat",
+      "strchr", "strrchr", "strstr", "strcspn", "strspn", "strpbrk", "strlcpy", "strlcat",
+      "__memcpy_chk", "__memmove_chk", "__memset_chk", "__memchr_chk", "__memrchr_chk", "__mempcpy_chk",
+      "__strlen_chk", "__strcpy_chk", "__strncpy_chk", "__strncpy_chk2", "__strcat_chk", "__strncat_chk",
+      "__strchr_chk", "__strrchr_chk", "__strlcpy_chk", "__strlcat_chk", "__stpcpy_chk", "__stpncpy_chk",
+      "malloc", "free", "calloc", "realloc", "malloc_usable_size",
+  };
+  for (size_t i = 0; i < sizeof skip / sizeof skip[0]; i++) {
+    if (!strcmp(name, skip[i])) return 1;
+  }
+  return 0;
+}
+
+static void *esync_wrap(const char *name, void *p) {
+  if (!p || esync_skip(name)) return p;
+  pthread_mutex_lock(&esync_mu);
+  for (int i = 0; i < esync_count; i++) {
+    if (atomic_load_explicit(&esync_fns[i], memory_order_relaxed) == p) {
+      pthread_mutex_unlock(&esync_mu);
+      return esync_table + (size_t)i * 8;
+    }
+  }
+  if (esync_count >= ESYNC_MAX) {
+    pthread_mutex_unlock(&esync_mu);
+    return p;
+  }
+  pthread_mutex_unlock(&esync_mu);
+  if (!esync_is_code(p)) return p;
+  pthread_mutex_lock(&esync_mu);
+  for (int i = 0; i < esync_count; i++) {
+    if (atomic_load_explicit(&esync_fns[i], memory_order_relaxed) == p) {
+      pthread_mutex_unlock(&esync_mu);
+      return esync_table + (size_t)i * 8;
+    }
+  }
+  if (esync_count < ESYNC_MAX) {
+    int idx = esync_count++;
+    atomic_store_explicit(&esync_fns[idx], p, memory_order_release);
+    pthread_mutex_unlock(&esync_mu);
+    return esync_table + (size_t)idx * 8;
+  }
+  pthread_mutex_unlock(&esync_mu);
+  return p;
+}
+#endif
+
+static void *bionic_libc_lookup(const char *name) {
   void *net = net_lookup(name);
   if (net) return net;
   void *events = events_lookup(name);
@@ -2022,18 +2280,6 @@ void *bionic_lookup(const char *name) {
   if (libc) return libc;
   void *fts = fts_lookup(name);
   if (fts) return fts;
-  void *graphics = jnigraphics_lookup(name);
-  if (graphics) return graphics;
-  void *assets = assets_lookup(name);
-  if (assets) return assets;
-  void *looper = alooper_lookup(name);
-  if (looper) return looper;
-  void *atrace = atrace_lookup(name);
-  if (atrace) return atrace;
-  void *gl = nativegl_lookup(name);
-  if (gl) return gl;
-  void *shared = sharedmem_lookup(name);
-  if (shared) return shared;
   for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
     if (!strcmp(table[i].name, name)) return table[i].fn;
   }
@@ -2051,4 +2297,32 @@ void *bionic_lookup(const char *name) {
     }
   }
   return native_fallthrough && bionic_host_has(name) ? dlsym(RTLD_DEFAULT, name) : NULL;
+}
+
+void *bionic_lookup(const char *name) {
+  a_stdin = stdin;
+  a_stdout = stdout;
+  a_stderr = stderr;
+  pthread_once(&abort_once, install_abort_handler);
+  // NDK handle/graphics/audio APIs never communicate through errno: return them directly without trampoline slots.
+  void *audio = aaudio_lookup(name);
+  if (audio) return audio;
+  void *graphics = jnigraphics_lookup(name);
+  if (graphics) return graphics;
+  void *assets = assets_lookup(name);
+  if (assets) return assets;
+  void *looper = alooper_lookup(name);
+  if (looper) return looper;
+  void *atrace = atrace_lookup(name);
+  if (atrace) return atrace;
+  void *gl = nativegl_lookup(name);
+  if (gl) return gl;
+  void *shared = sharedmem_lookup(name);
+  if (shared) return shared;
+  void *p = bionic_libc_lookup(name);
+#if defined(__APPLE__) && defined(__aarch64__)
+  return esync_wrap(name, p);
+#else
+  return p;
+#endif
 }
