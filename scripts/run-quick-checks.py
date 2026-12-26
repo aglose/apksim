@@ -59,6 +59,7 @@ CHECKS = [
     ("relaunch.sh check", ["scripts/check-relaunch.sh"]),
     ("instrument runners check", ["scripts/check-instrument-runners.sh"]),
     ("picker types check", ["scripts/check-picker-types.sh"]),
+    ("Resource id guard check", ["scripts/check-resource-ids.sh"]),
     ("locale settle with no slot", ["scripts/check-launch-locale.sh", "--settle-missing-slot"]),
     ("Launch selection check", ["scripts/launch-priority-check.sh"]),
     ("serve pacing check", ["scripts/check-pacer.sh"]),

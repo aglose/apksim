@@ -157,6 +157,7 @@ final class ViewTree {
   private static String idName(View v) {
     int id = v.getId();
     if (id == View.NO_ID) return null;
+    if (!Nodes.isResourceId(id)) return "0x" + Integer.toHexString(id);
     try {
       return v.getResources().getResourceEntryName(id);
     } catch (Resources.NotFoundException | NullPointerException e) {

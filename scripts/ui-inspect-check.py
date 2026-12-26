@@ -19,6 +19,7 @@ import argparse, json, re, socket, sys, time
 ap = argparse.ArgumentParser()
 ap.add_argument("port", type=int)
 ap.add_argument("--file", nargs=2, metavar=("REMOTE", "LOCAL"))
+ap.add_argument("--log", help="optional instance stderr log to assert free of Invalid ID / No package ID ff lines")
 ap.add_argument("--minified", action="store_true")
 ap.add_argument("--late", action="store_true", help="also what turns accessibility on for the rest of the process (--minified always does it: ci-smoke ends that instance)")
 args = ap.parse_args()
@@ -289,6 +290,31 @@ def taps_by_name():
         check(say("tap-text " + part) == "not found: " + part, f"tap-text {part}: a part of a line or of a hint is not found")
 
 
+def log_lines():
+    if not args.log:
+        return []
+    with open(args.log, encoding="utf-8", errors="replace") as fh:
+        return fh.read().splitlines()
+
+
+def log_errors(lines):
+    return [line.strip() for line in lines if "Invalid ID 0x" in line or "No package ID ff" in line]
+
+
+def dynamic_spinner():
+    """An indeterminate ProgressBar with a non-resource view id must not resolve its id as a resource during settle."""
+    say("open apksim://inspect?cells=1&dynamicSpinner=1")
+    check(say("wait until desc=Dynamic spinner timeout=10000").startswith("ok"), "the dynamic-id spinner appears")
+    mark = len(log_lines())
+    reply = say("settle 600 100")
+    check("a spinning ProgressBar at " in reply, f"a spinner with a dynamic id reports no resource id name ({reply[:160]})")
+    if args.log:
+        added = log_errors(log_lines()[mark:])
+        check(not added, f"settling a dynamic-id spinner logs no resource lookup errors ({added[:5]})")
+    say("back")
+    settle()
+
+
 def main():
     say("restart apksim://inspect?cells=8&depth=40")
     settle()
@@ -300,6 +326,7 @@ def main():
         return
     check(status["names"] == "off" and status["recompositions"] == "off", "names and recomposition counts are off until asked for")
 
+    inspect_mark = len(log_lines())
     t, nodes = tree()
     check(all(k in t for k in ("rev", "frame", "display", "activity", "nodes", "compose", "windows")), "the tree's top-level keys")
     check(t["activity"].endswith(".InspectActivity") and t["nodes"] == len(nodes), f"activity and node count ({t['activity']}, {t['nodes']} vs {len(nodes)})")
@@ -313,6 +340,27 @@ def main():
     check(title and title.get("layout") == "inspect_header" and title.get("text") == "Inspect header", "a view names the layout it was inflated from")
     check(included and included.get("layout") == "inspect_included", "a view from an <include> names the included layout")
     check(merged and merged.get("layout") == "inspect_merged", "a view from a <merge> names the merged layout")
+    runtime_tag = next((n for n in nodes if n.get("text") == "Runtime tag"), None)
+    generated = next((n for n in nodes if n.get("text") == "Generated id"), None)
+    check(runtime_tag is not None and runtime_tag.get("resId") == "0x5b4"
+          and generated is not None and str(generated.get("resId", "")).startswith("0x"),
+          f"views with dynamic non-resource ids keep hex ids in `ui tree` ({runtime_tag and runtime_tag.get('resId')}, {generated and generated.get('resId')})")
+    nodes_parts = [p.strip() for p in say("nodes").split(";")]
+    title_node = next((p for p in nodes_parts if 'text="Inspect header"' in p), "")
+    tag_node = next((p for p in nodes_parts if 'text="Runtime tag"' in p), "")
+    gen_node = next((p for p in nodes_parts if 'text="Generated id"' in p), "")
+    check('id="dev.apksim.composeapp:id/inspect_title"' in title_node
+          and bool(tag_node) and 'id="' not in tag_node and bool(gen_node) and 'id="' not in gen_node,
+          f"`nodes` keeps real resource ids and omits dynamic ones ({title_node[:80]} | {tag_node[:60]} | {gen_node[:60]})")
+    vt = say("viewtree")
+    check("#inspect_title" in vt and "#content" in vt and "#0x5b4" in vt,
+          "`viewtree` keeps real resource names and prints dynamic ids in hex")
+    if runtime_tag is not None:
+        tag_detail = ask(f"ui node {runtime_tag['id']}")
+        check(tag_detail.get("resId") == "0x5b4", f"`ui node` handles a view with a dynamic id ({tag_detail.get('resId')})")
+    if args.log:
+        added = log_errors(log_lines()[inspect_mark:])
+        check(not added, f"`ui tree`, `nodes`, `viewtree` and `ui node` log no resource lookup errors ({added[:5]})")
     holder = next((n for n in nodes if n.get("interop")), None)
     check(holder is not None and holder["type"] == "view" and holder["_parent"]["type"] == "compose"
           and by_res(walk(holder, []), "inspect_title") is not None, "an AndroidView's views continue under their layout node")
@@ -436,6 +484,7 @@ def main():
     check(attrs.get("text") == "Inspect header" and attrs.get("layout_width") == "wrap_content" and attrs.get("id", "").endswith(":id/inspect_title"),
           f"a view has the attributes its XML set ({str(attrs)[:140]})")
     check(ask("ui attributes off").get("attributes") == "off" and ask("ui names off").get("names") == "off", "attributes and names off again")
+    dynamic_spinner()
     lazy_list()
     own_nodes()
     charts_without_bars()
@@ -446,6 +495,9 @@ def main():
     check("accessibility=on" not in say("screenreader status"), "an app of views and Compose is not told that its tree is read")
     if args.late:
         late_chart()
+    if args.log:
+        bad = [line for line in log_errors(log_lines()) if line != "Invalid ID 0x00000000."]
+        check(not bad, f"no non-resource view id lookup errors logged to stderr ({bad[:5]})")
 
 
 try:
