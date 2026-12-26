@@ -942,6 +942,23 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   then trained) measure the test app's suite. The table is each job's summary, the JSON, logs and JUnit XML its artifact.
   Not run yet: GitHub starts a dispatched workflow only once the file is on `main` (checked with actionlint).
 
+## Linux PR pilot
+
+`scripts/ci-pr.py plan` in the build selects a subset of the nine Linux legs for narrow changes, taking the union
+over paths (including both sides of a rename). Every other job stays, including privacy, quick checks, the minified
+app, startup and release checks. All subsets keep app smoke, the observer and the whole device suite. Unknown paths,
+mixed changes outside the list, native, translator, sandbox and startup internals keep all nine. A bad diff fails the
+build. `scripts/ci-leg.sh --check` gets the complete list from the selector.
+
+By default nothing is dropped. For eligible runs the linux-smoke summary compares completion times of the subset's
+dependencies and all dependencies, and flags a missed failure. This estimates time saved on Linux only, without
+predicting runner contention or other workflows. Review at least a week of summaries and investigate every miss before
+setting the repository variable `FAST_PR_MODE=enabled`. Only same-repository PRs may then omit legs. The build checks
+the last completed, non-cancelled push for ci, main-commits, startup-gate and release on main. Failure or no evidence
+keeps all legs. A reduced run checks again at linux-smoke and blocks if health has changed. Re-run **all** jobs for a
+fresh selection. Unset the variable for full coverage on the next run. Main, tags and manual runs always select all legs.
+The release gate also checks the full list independently. Offline coverage in `scripts/ci-pr-check.py`.
+
 ## How long a pull request waits
 
 From a push to every required check green: a median of 26.4 minutes before 22 December 2026 (quarters 17.2 and 32.1, the
