@@ -1,0 +1,4 @@
+<wearwidget-provider label="Counter widget" description="Counts" preferredType="large">
+    <container type="small" />
+    <container type="large" />
+</wearwidget-provider>

@@ -1,5 +1,5 @@
 #!/bin/bash
-# The Wear fixture's tiles, drawn by the tile host (docs/internals/wear-tiles.md), against the local runtime or a Linux image.
+# The Wear fixture's tiles and its widget, drawn by the tile host (docs/internals/wear-tiles.md), against the local runtime or a Linux image.
 # wear-tile-check.sh APK OUTPUT [IMAGE]   Needs scripts/build-tile-host.sh first, or WEAR_TILE_HOST=FILE.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -132,7 +132,51 @@ shown 'Events aelelelelele'
 expect 'taking it away' 'tile -> no tile' 'tile remove' 'wait 500' tile
 expect 'a new one' '-> ok' 'tile show .CounterTile'
 shown 'Events aelelelelelelrae'
+# A Wear widget: the service of another library, whose document the host plays. The fixture's prefers the large container.
+expect 'the widget in the manifest' 'dev.apksim.wearapp/.CounterWidgetService "Counter widget" widget' 'tile list'
+expect 'a container for a tile' 'error: CounterTile is a tile' 'tile show CounterTile large'
+expect 'a widget by its simple name' 'ok dev.apksim.wearapp/.CounterWidgetService' 'tile show CounterWidgetService'
+shown 'Taps 0'
+expect 'the large container' 'Type 1 187x112' nodes
+expect 'the event' 'Widget events a"' nodes
+expect 'a screenshot' '-> ok' "shot $shots/widget.png"
+# A broadcast, whose receiver has the library update the widget: it sends the new content, with no request for it.
+expect 'Tap' '-> tapped' 'tap-text Tap'
+shown 'Taps 1'
+expect 'an update the app sent' 'shown requests=1 renders=2' tile
+expect 'Rows' '-> tapped' 'tap-text Rows'
+shown 'Round row 0'
+drive back >/dev/null
+shown 'Taps 1'
+expect 'a refresh' 'shown requests=2 renders=3' 'tile refresh' 'settle 10000 300' tile
+expect 'the small container' '-> ok' 'tile show CounterWidgetService small'
+shown 'Type 2 187x72'
+# This document declares the numbers that both clicks send inside the first click. It also has an operation of a watch's that
+# the player leaves out unless it is told of it.
+expect 'Rows, whose number is in the other click' '-> tapped' 'tap-text Rows'
+shown 'Round row 0'
+drive back >/dev/null
+shown 'Taps 1'
+expect "a tile's place" '-> ok' 'tile show CounterWidgetService tile'
+shown 'Type 0 165x114'
+expect 'its label above it' 'text="Counter widget"' nodes
+expect 'a screenshot' '-> ok' "shot $shots/widget-tile.png"
+expect 'taking the widget away' 'tile -> no tile' 'tile remove' 'wait 500' tile
+expect 'a new one' '-> ok' 'tile show CounterWidgetService'
+shown 'Widget events ara'
+# Metadata that names no container is the app's fault, not the tile host's. In one that is given, the widget is late: the
+# wait for it ends, and the content it sends after that takes the failure's place.
+expect 'no metadata' '-> ok' 'tile show LateWidgetService'
+shown 'Tile error: its metadata names no container'
+expect 'a container for it' '-> ok' 'tile show LateWidgetService small'
+shown 'Tile error: no answer to the widget request'
+expect 'its status' '.LateWidgetService error: no answer to the widget request' tile
+shown Late
+expect 'no failure any more' '.LateWidgetService shown requests=1 renders=1' tile
+# One with an operation that a watch does not have is a failure here too.
+expect 'a newer document' '-> ok' 'tile show NewerWidgetService large'
+shown 'its document has Remote Compose operation 175'
 drive quit >/dev/null
 # The green bar is a drawable of the app's, named by the tile and drawn by the host; the buttons are round.
-python3 "$root/scripts/wear-tile-pixels.py" "$out/tile.png"
-echo "The fixture's tiles drew, counted, opened an activity and came back; a failing one said so"
+python3 "$root/scripts/wear-tile-pixels.py" "$out/tile.png" "$out/widget.png" "$out/widget-tile.png"
+echo "The fixture's tiles and widget drew, counted, opened an activity and came back; the failing ones said so"

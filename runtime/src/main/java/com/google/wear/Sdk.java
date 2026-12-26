@@ -3,9 +3,10 @@ package com.google.wear;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import com.google.wear.services.ambient.AmbientManager;
+import com.google.wear.services.tiles.TilesManager;
 import org.robolectric.RuntimeEnvironment;
 
-/** The activity ambient part of the optional wear-sdk library. */
+/** The optional wear-sdk library: its activity ambient part, and which tiles and widgets the user has. */
 public final class Sdk {
   private Sdk() {}
 
@@ -37,10 +38,12 @@ public final class Sdk {
   }
 
   public static <T> T getWearManager(Context context, Class<T> type) {
-    if (type != AmbientManager.class || !context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_WATCH)) {
+    Object manager = type == AmbientManager.class ? AmbientManager.INSTANCE
+        : type == TilesManager.class ? TilesManager.INSTANCE : null;
+    if (manager == null || !context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_WATCH)) {
       return null;
     }
-    return type.cast(AmbientManager.INSTANCE);
+    return type.cast(manager);
   }
 
   public static <T> T getWearManager(Class<T> type) {

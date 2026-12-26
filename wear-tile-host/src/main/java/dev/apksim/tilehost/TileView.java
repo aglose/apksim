@@ -4,19 +4,10 @@ import android.annotation.SuppressLint;
 import android.app.PendingIntent;
 import android.content.ComponentName;
 import android.content.Context;
-import android.content.Intent;
-import android.content.ServiceConnection;
 import android.content.res.Resources;
-import android.graphics.Color;
 import android.os.Bundle;
-import android.os.Handler;
 import android.os.IBinder;
-import android.os.Looper;
-import android.os.SystemClock;
 import android.util.DisplayMetrics;
-import android.view.Gravity;
-import android.widget.FrameLayout;
-import android.widget.TextView;
 import androidx.wear.protolayout.DeviceParametersBuilders;
 import androidx.wear.protolayout.DeviceParametersBuilders.DeviceParameters;
 import androidx.wear.protolayout.expression.AppDataKey;
@@ -58,50 +49,14 @@ import java.util.function.Consumer;
  *
  * <p>This is its own APK in its own class loader, with its own copy of the tiles library, as the system UI is on a watch.
  * Only parcels cross between the two, so the app's copy may be another version, or shrunk and renamed.
- *
- * <p>Everything runs on the main thread. The runtime makes one by reflection and calls the public methods.
  */
 @SuppressLint("ViewConstructor")
-public final class TileView extends FrameLayout {
-  /** How long an app has to answer a request. A failed future is no answer: the library only logs it. */
-  private static final long ANSWER_MS = 10_000;
-  private static final long UPDATE_GAP_MS = 1000;
+public final class TileView extends ServiceView {
   private static final int PROTOBUF = 1;  // ProtoParcelable's version
 
-  private final Context activity;
   private final Resources rendererResources;
-  private final ComponentName tile;
-  private final int id;
-  private final Consumer<String> failed;
-  private final Handler main = new Handler(Looper.getMainLooper());
   private final Runnable freshen = () -> guard(this::refresh);
   private final Runnable nextEntry = () -> guard(() -> render(false));
-
-  private final ServiceConnection connection = new ServiceConnection() {
-    @Override
-    public void onServiceConnected(ComponentName name, IBinder binder) {
-      guard(() -> {
-        provider = TileProvider.Stub.asInterface(binder);
-        if (added) {
-          added = false;  // once: this is called again when the service comes back
-          send(() -> provider.onTileAddEvent(new TileAddEventData(
-              EventProto.TileAddEvent.newBuilder().setTileId(id).build().toByteArray(), PROTOBUF)));
-        }
-        if (entered) sendEnter();
-        refresh();
-      });
-    }
-
-    @Override
-    public void onServiceDisconnected(ComponentName name) {
-      provider = null;
-    }
-
-    @Override
-    public void onNullBinding(ComponentName name) {
-      fail("its onBind returned null");
-    }
-  };
 
   /**
    * The values a layout's bindings read. Without one the renderer has no pipeline for them, nor for the time or an animation,
@@ -110,40 +65,24 @@ public final class TileView extends FrameLayout {
   private final StateStore store = new StateStore(new HashMap<>());
   private TileProvider provider;
   private ProtoLayoutViewInstance renderer;
-  private boolean bound;
-  private boolean added;
-  private boolean entered;
   private Tile current;
   private Bundle pendingIntents;
   private androidx.wear.protolayout.proto.ResourceProto.Resources resources;
   private String resourcesVersion;
   /** The state the last click sent, or the tile's own. */
   private State state;
-  private final Runnable updateLater = () -> guard(this::update);
-  private long lastUpdate = -UPDATE_GAP_MS;
-  private int requests;
-  private int renders;
-  /** The request being answered: an answer to an earlier one is dropped. */
-  private int asked;
-  private Runnable timeout;
-  private String error;
 
   /** RENDERER is a context with this APK's resources; FAILED hears why a tile could not be shown. */
   public TileView(Context activity, Context renderer, ComponentName tile, int id, Consumer<String> failed) {
-    super(activity);
-    this.activity = activity;
+    super(activity, tile, "androidx.wear.tiles.action.BIND_TILE_PROVIDER", id, failed);
     this.rendererResources = renderer.getResources();
-    this.tile = tile;
-    this.id = id;
-    this.failed = failed;
-    setBackgroundColor(Color.BLACK);
     this.renderer = new ProtoLayoutViewInstance(
         new ProtoLayoutViewInstance.Config.Builder(renderer, MoreExecutors.newDirectExecutorService(),
                 MoreExecutors.newDirectExecutorService(), "androidx.wear.tiles.extra.CLICKABLE_ID")
             .setRendererResources(rendererResources)
             // Images by resource id are the app's, not this APK's.
             .setResourceResolverProvider((context, res, executor, animated) -> StandardResourceResolvers
-                .forRemoteService(res, tile.getPackageName(), activity.getResources(), activity, executor, animated).build())
+                .forRemoteService(res, service.getPackageName(), activity.getResources(), activity, executor, animated).build())
             .setLoadActionListener(clicked -> {
               state = clicked;
               refresh();
@@ -157,21 +96,29 @@ public final class TileView extends FrameLayout {
             .build());
   }
 
-  /** As {@link #bind}, for a tile the user has just added: the service hears of that first. */
-  public void add() {
-    added = true;
-    bind();
+  @Override
+  void connected(IBinder binder, boolean added) {
+    provider = TileProvider.Stub.asInterface(binder);
+    if (added) {
+      send(() -> provider.onTileAddEvent(new TileAddEventData(
+          EventProto.TileAddEvent.newBuilder().setTileId(id).build().toByteArray(), PROTOBUF)));
+    }
+    if (entered) sendEnter();
   }
 
-  /** Binds the service; the tile is asked for when it answers. */
-  public void bind() {
-    Intent intent = new Intent("androidx.wear.tiles.action.BIND_TILE_PROVIDER").setComponent(tile);
-    bound = activity.getApplicationContext().bindService(intent, connection, Context.BIND_AUTO_CREATE);
-    if (bound) expectAnswer("bind");
-    else fail("it could not be bound");
+  @Override
+  void disconnected() {
+    provider = null;
+  }
+
+  @Override
+  void discard() {
+    main.removeCallbacks(nextEntry);  // the tile before it would be drawn over the reason
+    renderer.invalidateCache();
   }
 
   /** The tile is in front of the user. */
+  @Override
   public void enter() {
     if (entered) return;
     entered = true;
@@ -179,6 +126,7 @@ public final class TileView extends FrameLayout {
     renderer.setLayoutVisibility(0);  // ProtoLayoutVisibilityState: fully visible
   }
 
+  @Override
   public void leave() {
     if (!entered) return;
     entered = false;
@@ -187,7 +135,7 @@ public final class TileView extends FrameLayout {
         EventProto.TileLeaveEvent.newBuilder().setTileId(id).build().toByteArray(), PROTOBUF)));
   }
 
-  /** As {@link #close}, for a tile the user took away: the service hears of that. */
+  @Override
   public void remove() {
     leave();
     send(() -> provider.onTileRemoveEvent(new TileRemoveEventData(
@@ -195,14 +143,9 @@ public final class TileView extends FrameLayout {
     close();
   }
 
-  /** Unbinds: the tile is not on the screen any more, though the user still has it. */
+  @Override
   public void close() {
-    leave();
-    main.removeCallbacksAndMessages(null);
-    asked++;
-    provider = null;
-    if (bound) activity.getApplicationContext().unbindService(connection);
-    bound = false;
+    super.close();
     try {
       renderer.close();
     } catch (Exception e) {
@@ -210,7 +153,7 @@ public final class TileView extends FrameLayout {
     }
   }
 
-  /** Asks for the tile again. */
+  @Override
   public void refresh() {
     if (provider == null) return;  // asked for once the service is bound
     main.removeCallbacks(freshen);
@@ -228,28 +171,6 @@ public final class TileView extends FrameLayout {
         });
       }
     }));
-  }
-
-  /**
-   * The app says the tile has changed. A request already out is answered first, and updates come {@link #UPDATE_GAP_MS}
-   * apart: an app may ask for one while it answers a request, and would else never be drawn, or without a pause.
-   */
-  public void update() {
-    main.removeCallbacks(updateLater);
-    long early = lastUpdate + UPDATE_GAP_MS - SystemClock.uptimeMillis();
-    if (timeout != null || early > 0) {
-      main.postDelayed(updateLater, timeout != null ? UPDATE_GAP_MS : early);
-      return;
-    }
-    lastUpdate = SystemClock.uptimeMillis();
-    refresh();
-  }
-
-  /** What it shows, for the control command: "loading", "shown requests=N renders=N" or "error: WHY". */
-  public String status() {
-    if (error != null) return "error: " + error;
-    if (timeout != null || renders == 0) return "loading";
-    return "shown requests=" + requests + " renders=" + renders;
   }
 
   private void answered(TileData data) throws Exception {
@@ -348,12 +269,7 @@ public final class TileView extends FrameLayout {
 
   private void sendPendingIntent(String clickable) {
     PendingIntent intent = pendingIntents == null ? null : pendingIntents.getParcelable(clickable, PendingIntent.class);
-    if (intent == null) return;
-    try {
-      intent.send();
-    } catch (PendingIntent.CanceledException e) {
-      android.util.Log.w("TileView", "the tile's intent for " + clickable + " was cancelled");
-    }
+    if (intent != null) send(intent);
   }
 
   private DeviceParametersProto.DeviceParameters device() {
@@ -370,76 +286,13 @@ public final class TileView extends FrameLayout {
         .build().toProto();
   }
 
+  /** A one-way event, for a service that is there. */
+  private void send(Call event) {
+    event(provider != null, event);
+  }
+
   private void sendEnter() {
     send(() -> provider.onTileEnterEvent(new TileEnterEventData(
         EventProto.TileEnterEvent.newBuilder().setTileId(id).build().toByteArray(), PROTOBUF)));
-  }
-
-  private interface Call {
-    void run() throws Exception;
-  }
-
-  /** A one-way event: nothing to do about one that does not arrive. */
-  private void send(Call event) {
-    if (provider == null) return;
-    try {
-      event.run();
-    } catch (Exception | LinkageError e) {
-      android.util.Log.w("TileView", "an event for " + tile.flattenToShortString(), e);
-    }
-  }
-
-  private void call(Call request) {
-    try {
-      request.run();
-    } catch (Exception | LinkageError e) {
-      fail(e.toString());
-    }
-  }
-
-  private void guard(Call step) {
-    try {
-      step.run();
-    } catch (Exception | LinkageError e) {
-      Throwable t = e instanceof java.util.concurrent.ExecutionException && e.getCause() != null ? e.getCause() : e;
-      android.util.Log.e("TileView", tile.flattenToShortString(), t);
-      fail(t.toString());
-    }
-  }
-
-  private int expectAnswer(String to) {
-    answer();
-    error = null;
-    timeout = () -> {
-      timeout = null;
-      fail("no answer to the " + to + " in " + ANSWER_MS / 1000 + " s (a failed future is in logcat, tag TileService)");
-    };
-    main.postDelayed(timeout, ANSWER_MS);
-    return ++asked;
-  }
-
-  private void answer() {
-    if (timeout != null) main.removeCallbacks(timeout);
-    timeout = null;
-  }
-
-  private void fail(String reason) {
-    String why = reason.replaceAll("\\R", " ");  // `tile` answers in one line
-    answer();
-    asked++;
-    main.removeCallbacks(nextEntry);  // the tile before it would be drawn over the reason
-    error = why;
-    // In place of the tile, so a screenshot or a wait on its text ends with the reason rather than with nothing.
-    removeAllViews();
-    renderer.invalidateCache();
-    TextView message = new TextView(activity);
-    message.setText("Tile error: " + why);
-    message.setTextColor(Color.WHITE);
-    message.setTextSize(10);
-    message.setGravity(Gravity.CENTER);
-    int inset = getResources().getDisplayMetrics().widthPixels / 7;
-    message.setPadding(inset, inset, inset, inset);
-    addView(message, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-    failed.accept(why);
   }
 }
