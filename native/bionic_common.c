@@ -7,6 +7,7 @@
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -520,6 +521,60 @@ static int s_pthread_gettid_np(pthread_t t) {
 #endif
 }
 
+// Read-only Android system properties visible to native code. Libraries built for minSdk < 29 inline
+// android_get_device_api_level() as __system_property_get("ro.build.version.sdk", ...) (issue 1366);
+// __system_property_find/_read/_read_callback expose the same entry so all four APIs agree (loaderfixture.c).
+typedef struct {
+  const char *name;
+  const char *value;
+} SysProp;
+static const SysProp s_sys_props[] = {
+    {"ro.build.version.sdk", "37"},
+};
+static const SysProp *find_sys_prop(const char *n) {
+  if (!n) return NULL;
+  for (size_t i = 0; i < sizeof s_sys_props / sizeof s_sys_props[0]; i++) {
+    if (!strcmp(s_sys_props[i].name, n)) return &s_sys_props[i];
+  }
+  return NULL;
+}
+static int s_system_property_get(const char *n, char *v) {
+  const SysProp *p = find_sys_prop(n);
+  if (p) {
+    if (v) strcpy(v, p->value);
+    return (int)strlen(p->value);
+  }
+  if (v) v[0] = 0;
+  return 0;
+}
+static const void *s_system_property_find(const char *n) { return find_sys_prop(n); }
+static void s_system_property_read_callback(
+    const void *pi, void (*cb)(void *, const char *, const char *, uint32_t), void *cookie) {
+  const SysProp *p = (const SysProp *)pi;
+  if (!p || !cb) return;
+  for (size_t i = 0; i < sizeof s_sys_props / sizeof s_sys_props[0]; i++) {
+    if (p == &s_sys_props[i]) {
+      cb(cookie, p->name, p->value, 1);
+      return;
+    }
+  }
+}
+static int s_system_property_read(const void *pi, char *name, char *value) {
+  const SysProp *p = (const SysProp *)pi;
+  if (p) {
+    for (size_t i = 0; i < sizeof s_sys_props / sizeof s_sys_props[0]; i++) {
+      if (p == &s_sys_props[i]) {
+        if (name) strcpy(name, p->name);
+        if (value) strcpy(value, p->value);
+        return (int)strlen(p->value);
+      }
+    }
+  }
+  if (name) name[0] = 0;
+  if (value) value[0] = 0;
+  return 0;
+}
+
 typedef struct { const char *name; void *fn; } Entry;
 #define E(a, b) {a, (void *)b}
 void *common_lookup(const char *name) {
@@ -531,6 +586,8 @@ void *common_lookup(const char *name) {
       E("__android_log_set_minimum_priority", s_log_set_minimum), E("__android_log_get_minimum_priority", s_log_get_minimum),
       E("getenv", s_getenv), E("__pthread_cleanup_push", s_cleanup_push), E("__pthread_cleanup_pop", s_cleanup_pop),
       E("pthread_exit", bionic_pthread_exit), E("pthread_gettid_np", s_pthread_gettid_np),
+      E("__system_property_get", s_system_property_get), E("__system_property_find", s_system_property_find),
+      E("__system_property_read_callback", s_system_property_read_callback), E("__system_property_read", s_system_property_read),
   };
   for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
     if (!strcmp(table[i].name, name)) return table[i].fn;

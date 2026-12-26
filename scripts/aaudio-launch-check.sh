@@ -118,7 +118,8 @@ def launch(enabled, warm):
             if proc.poll() is None:
                 proc.terminate()
     assert ("] handoff " in text) == warm, text[-2500:]
-    assert f"AAUDIO_PROBE={7 if enabled else 0}" in text, text[-2500:]
+    # ro.build.version.sdk always reports 37 (bit 1); libaaudio.so (bits 2 and 4) stays gated by APKSIM_AAUDIO=1.
+    assert f"AAUDIO_PROBE={7 if enabled else 1}" in text, text[-2500:]
     print(f"PASS: warm={warm}, AAudio={enabled}", flush=True)
 
 for enabled in (False, True):

@@ -44,6 +44,9 @@ run default "$LOADER,dev.apksim.composeapp.NativeBitmapTest,dev.apksim.composeap
 echo "== resource limit buffers"
 clang -O2 "$ROOT/testapks/loader-fixture/limits.c" -o "$OUT/limits"
 "$OUT/limits" "$ROOT/work/runtime/libelfloader.dylib" || fail=1
+echo "== native system properties"
+clang -O2 -Wall -Werror "$ROOT/testapks/loader-fixture/sysprops.c" -o "$OUT/sysprops"
+"$OUT/sysprops" "$ROOT/work/runtime/libelfloader.dylib" || fail=1
 run moved "$LOADER" -- --move-shared-data
 "$ROOT/scripts/native-irelative-check.sh" || fail=1
 # In the sandbox of `apksim beam`, where a region's file can be made in the scratch folder alone. What the test app's
