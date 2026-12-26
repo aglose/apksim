@@ -13,6 +13,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   No folders move. `scripts/check-data-slots.py` holds the first slots from another process (CI quick checks).
   `work/` is a checkout's state folder; an installed release's is `~/Library/Application Support/apksim` (a space in
   the path; launch.md "State folders"), and data slots and their `.device/` folders are under its `cache/data` the same way.
+  For per-APK training only, `Storage.slotParent` takes a stage directory under `STATE/tmp` from the builder
+  (launch.md "Per-APK AOT cache"). A missing or linked stage fails the launch before it can take a saved slot.
   `SlotDevice`: what a device keeps outside the app's data, beside the slot in `<slot>.device/`, taken with the slot
   before `Application.attachBaseContext` (`ShadowSimApplication.callAttach` -> `Host.usePersistentDataDir`, warm or
   cold, together with `Build`/serial, `ANDROID_ID`, and atomic `PackageInfo.firstInstallTime`/`lastUpdateTime` in

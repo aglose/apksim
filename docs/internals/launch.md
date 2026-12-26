@@ -511,13 +511,14 @@ before the hand-off and after the first frame (`jcmd` cannot attach inside the s
   translated classes from the class cache, adds referenced APK classes one hop out with their supertypes, recomputes
   stack map frames offline (ASM `COMPUTE_FRAMES` over APK, framework and JDK), writes an uncompressed jar, then runs
   `-XX:AOTMode=record` in the normal sandbox (`--no-network --fresh --no-autofill`, a temporary data slot) and
-  `-XX:AOTMode=create` (runs no app code). Prewarm, recording and each test recording attempt get separate
-  `-Dapksim.cacheRoot` folders under a newly created `STATE/tmp/apkaot-*`. Only `classes` links back to the shared
-  cache for the translated packs and hints. `APKSIM_HOME` stays put for the sandbox and startup caches. An
-  `apkaot` slot name alone cannot isolate a launch from user slots, and deleting matching prefixes used to take
-  longer names and locked slots too. Cleanup now removes just the build's scratch tree, without following links.
-  `scripts/check-apk-training.py` checks slot isolation, overlapping builds and interrupted launches with a
-  stand-in launcher. Killing the builder itself can leave its tree behind. A linked `STATE/tmp` stops training.
+  `-XX:AOTMode=create` (runs no app code). Prewarm, recording and each test recording attempt get their own
+  slot directory under a newly created `STATE/tmp/apkaot-*`. `ApkAot` sets `APKSIM_APK_AOT_SLOTS` only in the
+  cold child's environment. `Storage` uses it for both slot lookup and allocation, including after a restart.
+  This leaves the normal APK and framework caches, class hints and hot-fix markers in place. A JVM property
+  alone would let `_JAVA_OPTIONS` redirect `--fresh` to saved slots. Cleanup removes just the build's scratch
+  tree without following links. Killing the builder itself can leave the tree behind. A linked `STATE/tmp`
+  stops training and leaves the failure marker below. `scripts/check-apk-training.py` runs the builder with
+  a stand-in launcher and exercises the real slot selection, including interrupted and overlapping builds.
   A cold launch with a current stamp puts that jar on the class path and that
   cache in place of `app.aot` (`-Dapksim.apkAot=true`), so the APK's startup classes and Compose/Kotlin lambdas come
   from clean shared file pages rather than private Metaspace (the launcher's comment: ~9 MB less idle, a faster cold

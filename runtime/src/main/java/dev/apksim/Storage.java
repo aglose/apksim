@@ -6,6 +6,7 @@ import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.file.Files;
 import java.nio.file.FileVisitResult;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -145,6 +146,29 @@ final class Storage {
     for (Path p : paths) Files.delete(p);  // walking does not follow links, so a link is removed, not its target
   }
 
+  static final String TRAINING_SLOTS = "APKSIM_APK_AOT_SLOTS";
+
+  // ApkAot runs one app per stage, always cold. A restart (exec) inherits the same directory.
+  // Accept only the builder's two directory names under STATE/tmp, never an arbitrary path.
+  // A missing or linked directory must fail the launch, not fall back to persistent slots.
+  private static Path slotParent(Path root, String pkg, String name) throws IOException {
+    String stage = System.getenv(TRAINING_SLOTS);
+    if (stage == null) return root.resolve("data").resolve(pkg);
+    String state = System.getenv("APKSIM_HOME");
+    if (!"apkaot".equals(name) || !"0".equals(System.getenv("APKSIM_STANDBY"))
+        || state == null || state.isEmpty() || !stage.matches("apkaot-[0-9]+/slots-[0-9]+")) {
+      throw new IOException("invalid APK training slot directory");
+    }
+    Path tmp = Path.of(state, "tmp");
+    Path slots = tmp.resolve(stage);
+    if (!Files.isDirectory(tmp, LinkOption.NOFOLLOW_LINKS)
+        || !Files.isDirectory(slots.getParent(), LinkOption.NOFOLLOW_LINKS)
+        || !Files.isDirectory(slots, LinkOption.NOFOLLOW_LINKS)) {
+      throw new IOException("missing or linked APK training slot directory");
+    }
+    return slots;
+  }
+
   // Check before even reading a slot's locale. Ordinary launches use instance-1 and up, never instance-0
   // (which an older --data-slots instance launch could have left behind).
   private static String slotError(String name, String kept) {
@@ -167,10 +191,11 @@ final class Storage {
     String name = System.getProperty("apksim.dataSlots");
     String kept = Restarts.handed("slot");
     if (slotError(name, kept) != null) return null;
-    if (kept != null) return root.resolve("data").resolve(pkg).resolve(kept);
+    Path parent = slotParent(root, pkg, name);
+    if (kept != null) return parent.resolve(kept);
     for (int slot = 0; ; slot++) {
       String slotName = name != null ? name + "-" + slot : slot == 0 ? "default" : "instance-" + slot;
-      Path dir = root.resolve("data").resolve(pkg).resolve(slotName);
+      Path dir = parent.resolve(slotName);
       if (!Files.isDirectory(dir)) return dir;
       try (FileChannel lock = FileChannel.open(dir.resolve(".lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
         FileLock l = lock.tryLock();
@@ -198,8 +223,9 @@ final class Storage {
     if (error != null) throw new IOException(error);
     // An app that restarted its process comes back in the slot it left (Restarts), and in no other: the instance that
     // held it is ending (a session starts the next one as soon as the launcher's client has gone), so it is waited for.
+    Path parent = slotParent(root, pkg, name);
     if (kept != null) {
-      Path dir = root.resolve("data").resolve(pkg).resolve(kept);
+      Path dir = parent.resolve(kept);
       Files.createDirectories(dir);
       for (long until = System.nanoTime() + 10_000_000_000L; ; ) {
         FileChannel lock = FileChannel.open(dir.resolve(".lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
@@ -220,7 +246,7 @@ final class Storage {
     }
     for (int slot = 0; ; slot++) {
       String slotName = name != null ? name + "-" + slot : slot == 0 ? "default" : "instance-" + slot;
-      Path dir = root.resolve("data").resolve(pkg).resolve(slotName);
+      Path dir = parent.resolve(slotName);
       Files.createDirectories(dir);
       FileChannel lock = FileChannel.open(dir.resolve(".lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
       FileLock l = lock.tryLock();
