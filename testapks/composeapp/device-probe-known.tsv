@@ -130,7 +130,6 @@ static.TrafficStats.getTotalTxBytes	all	0	(b) no socket traffic has flowed yet o
 static.TrafficStats.getTotalTxPackets	all	0	(b) no socket traffic has flowed yet on this fresh instance; the emulator had boot traffic
 static.UserManager.supportsMultipleUsers	all	false	(b) a property of the device's build
 static.WebView.getSafeBrowsingPrivacyPolicyUrl	all	null	(b) null where the device's WebView package answers
-static.WebView.getWebViewClassLoader	all	null	(b) null where the device's WebView package answers
 sticky.battery.extra.plugged	all	0	(b) by design: the battery is not charging, so nothing is plugged in; the emulator is on AC
 svc.accessibility.getAccessibilityFocusColor	all	0	(b) no accessibility services are installed, focus colour and width are 0
 svc.accessibility.getAccessibilityFocusStrokeWidth	all	0	(b) no accessibility services are installed, focus colour and width are 0

@@ -302,6 +302,10 @@ for f, min_ran in zip(sys.argv[1:], (106, 39)):
     total_all += len(cases)
 print(f"{total_ran} webview tests passed ({total_all} total)")
 EOF
+  # The stand-in without pages, as `apksim beam` and images without WebKitGTK have it: what androidx.webkit asks answers there too
+  python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
+    --xml tests/junit-webview-standin.xml -e class $wvp.WebViewProviderTest -- --jvm -Dapksim.webview=false
+  python3 scripts/ci-no-skips.py tests/junit-webview-standin.xml 8
 }
 
 # instrument.py's tools, in working folders of their own.

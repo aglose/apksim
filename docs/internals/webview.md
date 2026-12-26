@@ -41,7 +41,7 @@ calls the one that has it. Three things behind that were null, so an app that as
 - `TracingController.getInstance()` (`SimTracing`): starts, stops and refuses; the trace is `{"traceEvents":[]}`.
 
 Defaults, exceptions and their texts, and that a trace ends on the main thread after `stop` returned, are an API 37 emulator's. `WebViewProviderTest` calls every feature that
-androidx.webkit 1.16.0 says is there and fails for one it does not know. All of it is made at the first call and goes with the test (`WebViewShadows.reset`).
+androidx.webkit 1.16.0 says is there and fails for one it does not know. All of it is made at the first call and goes with the test (`WebViewShadows.reset`). CI runs that class with pages and with `-Dapksim.webview=false` (`ci-tests.sh`).
 
 **Nothing until it is needed.** No class of `dev.apksim.webview` is loaded by an app that has no WebView (but `WebViewShadows` for one that asks for `WebSettings.getDefaultUserAgent`), the library and
 WebKit only when a page is first loaded or a script evaluated (`webview-check.py` part `cost`). `loadUrl("about:blank")` in a
