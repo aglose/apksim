@@ -244,18 +244,21 @@ def walk_comment_ok(pe):
            "cut_by": ["max-seconds"], "unexplored": ["z"], "incomplete": ["time ran out"],
            "findings": [{"kind": "crash", "detail": "boom", "path": {"start": None, "steps": ["tap 5 5"]}, "build": "new"}],
            "edge_changes": {"added": [], "removed": [{"from": "n", "action": "tap Foo", "base_to": "g"}], "retargeted": []}}
-    texts = []
-    for cut in (True, False):
-        d = dict(doc)
-        if not cut:
-            d.update(cut_by=[], unexplored=[], incomplete=[])
+    def comment(d):
         with tempfile.TemporaryDirectory() as t:
             with open(os.path.join(t, "crawl.json"), "w") as f:
                 json.dump(d, f)
             md = []
             pe.comment_walk(t, pe.Images(os.path.join(t, "i"), t, None), md, 5)
-            texts.append("\n".join(md))
-    cut, whole = texts
+            return "\n".join(md)
+    cut = comment(doc)
+    whole = comment(dict(doc, cut_by=[], unexplored=[], incomplete=[]))
+    for status in ("same", "unknown"):
+        body = comment({"screens": [{"id": "a", "origin": "walked"}], "compare": [{"id": "a", "base": "a", "status": status}]})
+        if (("No walked screen changed." in body) != (status == "same")
+                or ("1 screen walked again and found the same" in body) != (status == "same")
+                or ("Screens that could not be checked" in body) != (status == "unknown")):
+            return False
     return ("This walk is incomplete" in cut and "may only be one it did not reach" in cut and "may only be one that was not tried" in cut
             and "tap 9 9" in cut and "tap 3 4" in cut and "tap 5 5" in cut and "SECRET" not in cut and "removed: `n`" in cut
             and "This walk is incomplete" not in whole and "did not reach" not in whole and "was not tried" not in whole)

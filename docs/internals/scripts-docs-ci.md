@@ -293,6 +293,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `changed_files`, and `force_fresh`); a structure read before it was whole (`hold`, `early`); unlabeled bar buttons that
   made any two screens of an activity pass for one (`alike`); a stored path that stopped on an explored screen and had
   its transitions dropped (`reattach`, `cut_off`).
+  In a seed diff, `explore_seeded` keeps the view from another selected path when the screen's own path
+  failed or was never selected. `unread_seed` marks copied text and `unread_controls` marks missing control
+  reads separately. `SeedCompare` still checks available text and pixels before reporting `unknown`.
+  `crawl-diff-seed-check.py` covers both path orders and a crash between reading text and collecting controls.
+  `pr-evidence.py` omits the no-change sentence for a walked unknown (`walk_comment_ok`).
   A walk with no failed control still had wrong transitions, found by trying a random sample again slowly from launch data: a tab
   that was left takes taps for 100-300 ms after it is gone from the tree (`layered`, `uncover`: a full settle, ~1 s in an app whose
   tab names pop up, so only after a move inside one activity); the replay that proves a new screen lost its own tap and

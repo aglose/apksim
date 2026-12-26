@@ -882,7 +882,8 @@ def comment_walk(walk_dir, images, md, max_screens, map_url=None):
     no_deps = {s["id"] for s in base_doc.get("screens", []) if s.get("deps") is None}
     unknown = [p for p in same if p not in walked_same and p.get("id") in no_deps]
     carried = len(same) - len(walked_same) - len(unknown)
-    if not changed:
+    if not changed and not any(p["status"] == "unknown" and by_id.get(p.get("id"), {}).get("origin") == "walked"
+                               for p in pairs):
         md.append("No walked screen changed.")
         md.append("")
     md.append(f"Unchanged: {plural(len(walked_same), 'screen')} walked again and found the same, {carried} carried from the baseline without a walk (nothing they depend on changed).")
