@@ -192,10 +192,11 @@ keeping a session to use later is the visitor's choice.
   - **If a record is unreadable**, `apksim beam saved` reports the path but omits the session from the list.
     Neither expiry nor `forget` removes that session's data, even if `forget --all` succeeds.
     With the agent stopped and the session closed, back up `STATE/beam/saved/<id>.json` and the matching
-    `k<id>-N` slots and their `.device` folders under `STATE/cache/data/<package>/`. Restore read access or
-    restore the same session's record from a known good backup. Do not guess the build hash.
-    Check the id and build with `apksim beam saved` before restarting the agent. Check `keep-saved-days`
-    first if the session is old enough to expire on the next sweep.
+    `k<id>-N` slots and their `.device` folders under `STATE/cache/data/<package>/`.
+    **Before restoring access or the record**, check `keep-saved-days` with `apksim beam config`.
+    An installed launchd job can expire an old session on its daily sweep even while the agent is stopped.
+    If needed, extend the retention period first. Then restore read access or restore the same session's
+    record from a known good backup. Do not guess the build hash. Verify the id and build with `apksim beam saved`.
 - **Recovering it locally**:
   - `apksim beam saved`: each saved session's id, app, site, when, size, and whether its build is still there.
   - `apksim beam run ID [launch options]`: opens it in apksim's own window as an ordinary local launch of the stored
