@@ -167,7 +167,6 @@ mkdir "$T/cleanup"
 cat > "$T/cleanup/rm" <<'EOF'
 #!/bin/bash
 set -eu
-[[ "$1" != -f || "$2" != "$HOME/.android/avd/remove.ini" ]] || exec /bin/rm "$@"
 home="$HOME/.android/avd"
 [[ "$1" == -rf && $# == 2 && ! -e "$home/remove.ini" ]] || exit 1
 [[ "$2" == "$home/remove.avd" || "$2" == "$home"/.apksim-uninstall.*/avd ]] || exit 1
@@ -209,13 +208,24 @@ PATH="$T/cleanup:$PATH" REPLACE=1 AVD uninstall remove >/dev/null || fail "clean
 rm "$public/sentinel" "$ini"; rmdir "$public"
 [[ -f "$partial/config.ini" ]] || fail "another uninstall swept up an earlier folder"
 
-# Make rename fail with a nonexistent destination parent after unregistering. The old folder stays intact,
-# including the distinction between kept, a pending Wipe Data, and an already issued wipe id.
+# Replace a file or folder just before detach, or give rename a nonexistent destination parent.
 mkdir "$T/rename"
 cat > "$T/rename/perl" <<'EOF'
 #!/bin/bash
+set -eu
 PATH="${PATH#*:}"
 if [[ "${!#}" == */.apksim-uninstall.*/avd ]]; then
+  if [[ -n "${SWAP:-}" ]]; then
+    home="$HOME/.android/avd"
+    [[ "$SWAP" == "$home/remove.ini" || "$SWAP" == "$home/remove.avd" || "$SWAP" == "$home/remove.avd/apksim-start.lock" ]] || exit 1
+    mv "$SWAP" "$HOME/original"
+    cp -R "$HOME/original" "$SWAP"
+    if [[ -d "$SWAP" ]]; then
+      # Keep the lock inode, so only the directory identity check can catch this swap.
+      ln -f "$HOME/original/apksim-start.lock" "$SWAP/apksim-start.lock"
+    fi
+    exec perl "$@"
+  fi
   args=("$@")
   args[$#-1]="${!#}/missing"
   exec perl "${args[@]}"
@@ -223,13 +233,28 @@ fi
 exec perl "$@"
 EOF
 chmod 755 "$T/rename/perl"
-rename_fails() {
-  PATH="$T/rename:$PATH" AVD uninstall remove 2> "$T/err" && fail "rename succeeded"
-  [[ ! -e "$ini" && -f "$1/config.ini" && -f "$1/environments/apksim-avd.conf" ]] || fail "failed detach of $1"
-  grep -Fq "cannot rename $1" "$T/err" || fail "missing path after rename failure: $(cat "$T/err")"
-}
 AVD install --name remove "$APK" >/dev/null
+for entry in "$ini" "$public" "$public/apksim-start.lock"; do
+  PATH="$T/rename:$PATH" SWAP="$entry" AVD uninstall remove 2> "$T/err" && fail "removed a replacement $entry"
+  [[ -e "$HOME/original" && -e "$entry" && ! "$HOME/original" -ef "$entry" && -f "$ini" &&
+     -f "$public/apksim-app-data" ]] || fail "changed a replacement or lost registration: $entry"
+  grep -q "changed" "$T/err" || fail "wrong refusal for $entry: $(cat "$T/err")"
+  if grep -q "removed registration" "$T/err"; then fail "reported removing a retained registration"; fi
+  rm -rf "$HOME/original"
+done
+
+# A failed rename preserves kept, a pending Wipe Data, or an already issued wipe id.
+rename_fails() {
+  local state="no registration at $ini"
+  [[ ! -f "$ini" ]] || state="removed registration $ini"
+  PATH="$T/rename:$PATH" SWAP="" AVD uninstall remove 2> "$T/err" && fail "rename succeeded"
+  [[ ! -e "$ini" && -f "$1/config.ini" && -f "$1/environments/apksim-avd.conf" ]] || fail "failed detach of $1"
+  grep -Fq "cannot rename $1" "$T/err" || fail "missing rename error: $(cat "$T/err")"
+  grep -Fq "$state" "$T/err" || fail "wrong registration state: $(cat "$T/err")"
+  grep -Fq "folder remains at $1" "$T/err" || fail "missing path after rename failure: $(cat "$T/err")"
+}
 rename_fails "$public"
+rename_fails "$public"  # already unregistered
 grep -qx kept "$public/apksim-app-data" || fail "failed rename lost kept"
 reinstall "failed rename"
 rm "$public/apksim-app-data"
@@ -261,7 +286,9 @@ rm "$AVD_HOME/duplicate.ini"
 ln -s "$moved" "$T/link.avd"
 for suffix in '' / //; do
   echo "path=$T/link.avd$suffix" > "$ini"
-  AVD uninstall remove 2>/dev/null && fail "uninstall through a final symlink"
+  AVD uninstall remove 2> "$T/err" && fail "uninstall through a final symlink"
+  grep -Fq "leave the link and its target intact" "$T/err" || fail "missing symlink warning: $(cat "$T/err")"
+  grep -Fq "only $ini by hand" "$T/err" || fail "missing registration path: $(cat "$T/err")"
   [[ -f "$ini" && -L "$T/link.avd" && -f "$moved/apksim-app-data" ]] || fail "changed a symlink or its target"
 done
 mkdir "$moved/registrations"
@@ -270,6 +297,8 @@ ANDROID_AVD_HOME="$moved/registrations" AVD uninstall nested 2>/dev/null && fail
 [[ -f "$moved/registrations/nested.ini" ]] || fail "removed nested registration"
 echo "path=$moved/" > "$ini"
 rename_fails "$moved"
+grep -Fq "recover it manually" "$T/err" || fail "missing moved AVD guidance: $(cat "$T/err")"
+grep -Fq "$public" "$T/err" || fail "missing retry path: $(cat "$T/err")"
 echo "path=$moved/" > "$ini"
 AVD uninstall remove >/dev/null || fail "uninstall of a moved AVD"
 [[ ! -e "$moved" && ! -e "$ini" && -f "$public/sentinel" ]] || fail "wrong folder removed"

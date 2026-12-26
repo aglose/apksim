@@ -330,10 +330,14 @@ like Studio's Wipe Data, even after repair. Under the Start lock, reserve a priv
 folder, unlink the registration, then rename the folder into that sibling in one step. Never copy or delete
 in place. Check the open registration, folder and lock by device and inode before removal, and the folder
 and lock again after the move. Refuse a symlink for the folder itself or a folder containing the AVD home.
-Only the detached tree gets recursive cleanup. A failed rename leaves the original folder unregistered.
+Only the detached tree gets recursive cleanup. On rename failure, report whether this attempt unlinked
+`NAME.ini` and check the folder identity again. A retry by name without registration finds only the default
+`NAME.avd`, so a surviving folder elsewhere needs manual recovery. If the folder itself is a symlink,
+leave the link and target alone. Removing the registration alone takes the AVD off the list.
 A cleanup error reports the private path. A hard stop can leave a hidden `.apksim-uninstall.*` folder.
-There is no sweep or serialization with concurrent installs. `scripts/check-avd.sh` injects both failures
-and checks the next Start with a stand-in launcher, including pending and issued wipes.
+There is no sweep or serialization with concurrent installs. `scripts/check-avd.sh` swaps the registration,
+folder and lock separately before detach, injects rename and cleanup failures and checks the next Start
+with a stand-in launcher, including pending and issued wipes.
 
 **Measured** (`scripts/avd-check.py`, Android Studio 2026.2.2 with SDK emulator 37.1.11, on clones in a scratch HOME,
 with a private adb server): sdklib's `AvdManager.getAllAvds()` gives the AVD status OK, API 37 and the shim as
