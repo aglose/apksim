@@ -7,7 +7,6 @@ import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import java.io.FileDescriptor;
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.robolectric.annotation.Implementation;
@@ -125,13 +124,8 @@ public class ShadowSimMediaMetadataRetriever extends ShadowMediaMetadataRetrieve
 
   @Implementation
   protected List<Bitmap> _getFrameAtIndex(int index, int count, MediaMetadataRetriever.BitmapParams params) {
-    List<Bitmap> out = new ArrayList<>();
-    for (int i = 0; i < count; i++) {
-      Bitmap b = facts == null ? null : as(facts.frameAt(index + i), params);
-      if (b == null) throw new IllegalStateException("No frame at index " + (index + i));
-      out.add(b);
-    }
-    return out;
+    if (facts == null) throw new IllegalStateException("No frame at index " + index);
+    return facts.framesAt(index, count, b -> as(b, params));
   }
 
   private static Bitmap as(Bitmap b, MediaMetadataRetriever.BitmapParams params) {
