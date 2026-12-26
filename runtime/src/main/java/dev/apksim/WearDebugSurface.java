@@ -28,6 +28,7 @@ final class WearDebugSurface {
 
   /** Longer than a face's own time to load (WearWatchFaces.LOADING_MS). */
   private static final long LOADED_MS = 25_000;
+  private static final long STARTED_MS = 3_000;
 
   private WearDebugSurface() {}
 
@@ -70,10 +71,11 @@ final class WearDebugSurface {
         return String.valueOf(VERSION);
       }
       case "add-tile" -> {
-        ComponentName tile = component(in, "component");
+        ComponentName asked = component(in, "component");
         String missing = WearTiles.missing();
         if (missing != null) throw new Refused(missing);
-        control("tile", "add", tile.flattenToString());
+        // Its answer has the tile's whole name, also for one that was asked for by a short one.
+        ComponentName tile = ComponentName.unflattenFromString(control("tile", "add", asked.flattenToString()));
         return "Index=[" + AdbShell.onMain(() -> WearTiles.carousel(app).indexOf(tile)) + "]";
       }
       case "remove-tile" -> {
@@ -93,8 +95,7 @@ final class WearDebugSurface {
           throw new Refused("a face in the Watch Face Format is shown by its APK here: apksim watchface show FACE.apk");
         }
         ComponentName face = component(in, "component");
-        control("watchface", "show", face.flattenToString());
-        loaded();
+        loaded(control("watchface", "show", face.flattenToString()));
         return null;
       }
       case "unset-watchface" -> {
@@ -112,9 +113,12 @@ final class WearDebugSurface {
         String type = WearComplications.typeNames(new int[] {in.getIntExtra("type", -1)});
         if (slot < 0) throw new Misused("A slot is required.");
         if (type.isEmpty()) throw new Misused("A type is required, and one that is known.");
-        control("watchface", "show", face.flattenToString());
-        loaded();
-        control("watchface", "set", "" + slot, source.flattenToString(), type);
+        String name = control("watchface", "show", face.flattenToString());
+        loaded(name);
+        AdbShell.onMain(() -> {  // in one go: another face has other slots by the same numbers
+          if (!name.equals(WearWatchFaces.loaded())) throw new Refused(name + " is no longer the watch face");
+          return control("watchface", "set", "" + slot, source.flattenToString(), type);
+        });
         return null;
       }
       case "unset-complication" -> {
@@ -122,8 +126,11 @@ final class WearDebugSurface {
         String now = AdbShell.control("watchface");
         if (now.equals("no watch face")) return null;
         if (now.contains(" not loaded ")) control("launcher", WearHome.FACE);  // after `restart`: it would have the source again
-        loaded();
-        for (int slot : AdbShell.onMain(() -> WearWatchFaces.slotsOf(source))) control("watchface", "set", "" + slot);
+        loaded(now.substring(0, now.indexOf(' ')));
+        AdbShell.onMain(() -> {
+          for (int slot : WearWatchFaces.slotsOf(source)) control("watchface", "set", "" + slot);
+          return null;
+        });
         return null;
       }
       default -> throw new Misused("Unrecognized operation " + operation);
@@ -136,21 +143,32 @@ final class WearDebugSurface {
     return name;
   }
 
-  /** Runs a control command that answers ok, or says why not. */
-  private static void control(String... command) throws Exception {
+  /** Runs a control command that answers ok, or says why not. What it answers after that. */
+  private static String control(String... command) throws Exception {
     String answer = AdbShell.control(command);
     if (!answer.equals("ok") && !answer.startsWith("ok ")) throw new Refused(answer.startsWith("error: ") ? answer.substring(7) : answer);
+    return answer.substring(2).strip();
   }
 
-  /** Waits for the watch face to be there, and not for what is in its slots. On the main thread, where it loads, it cannot be waited for. */
-  private static void loaded() throws Exception {
+  /**
+   * Waits for that watch face to be there, and not for what is in its slots. Another command can take it away meanwhile, or
+   * show another. On the main thread, where it loads, it cannot be waited for.
+   */
+  private static void loaded(String face) throws Exception {
     if (Looper.getMainLooper().isCurrentThread()) return;
-    long end = System.nanoTime() + LOADED_MS * 1_000_000;
-    String status;
-    while ((status = AdbShell.control("watchface")).matches("\\S+ loading")) {
-      if (System.nanoTime() > end) throw new Refused(status);
+    long start = System.nanoTime();
+    boolean seen = false;
+    while (true) {
+      String status = AdbShell.control("watchface");
+      if (status.startsWith(face + " shown")) return;
+      if (status.startsWith(face + " error: ")) throw new Refused(status);
+      boolean loading = status.equals(face + " loading");
+      seen |= loading;
+      // Behind the lock screen an activity shows it, which takes a moment to start.
+      long waited = (System.nanoTime() - start) / 1_000_000;
+      if (!loading && (seen || waited > STARTED_MS)) throw new Refused(face + " did not stay the watch face while it was loading: " + status);
+      if (waited > LOADED_MS) throw new Refused(status);
       Thread.sleep(50);
     }
-    if (status.matches("\\S+ error: .*")) throw new Refused(status);
   }
 }
