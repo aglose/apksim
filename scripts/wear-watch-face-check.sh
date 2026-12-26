@@ -114,7 +114,21 @@ expect 'and back' '-> ok' 'ambient off'
 looks after 004000 004000 left right
 expect 'an emptied slot' '-> ok' 'watchface set 101'
 looks emptied 004000 004000 left
-expect 'taking it away' 'watchface -> no watch face' 'watchface remove' 'wait 500' watchface
+# A command that is handled in the same turn as `remove`, before the face's activity is destroyed: both wait behind the screenshots.
+# Seen with the first face that an instance takes away only. Should the style come first, on a busy machine, both are ok.
+got="$(python3 - "$port" "$shots/taken.png" <<'PY'
+import socket, sys, time
+commands = ["shot " + sys.argv[2]] * 5 + ["watchface remove", "watchface style color=green"]
+sent = [socket.create_connection(("127.0.0.1", int(sys.argv[1])), 30) for _ in commands]
+time.sleep(0.2)
+for s, command in zip(sent, commands):
+    s.sendall((command + "\n").encode())
+    time.sleep(0.002)
+for s in sent: print(s.makefile().readline().strip())
+PY
+)"
+[[ "$got" == *$'\nok\nerror: no watch face is shown'* || "$got" == *$'\nok\nok' ]] || { printf 'wear-watch-face-check: a style right after remove:\n%s\n' "$got" >&2; exit 1; }
+expect 'taking it away' 'watchface -> no watch face' 'wait 500' watchface
 expect 'a new one' '-> ok' 'watchface show .PlainFace'
 looks new 400000 400000 left
 drive quit >/dev/null
