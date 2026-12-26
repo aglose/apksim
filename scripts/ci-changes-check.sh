@@ -35,6 +35,8 @@ for m in instrument subsystem-audit $(sed -n 's/^import \([a-z]*\)$/\1/p' script
   [[ "$got" == *affected=true* ]] || { echo "FAIL scripts/$m.py, which instrument.py or suitetimes.py loads, does not run affected" >&2; failed=1; }
 done
 want "scripts/share-check.py" "code"
+want "scripts/crash-capture/CrashCapture.java" "code"
+want "scripts/crash-capture/CrashCapture.java runtime/src/main/java/dev/apksim/Crashes.java" "code startup loader"
 want "wear-tile-host/build.gradle.kts scripts/build-tile-host.sh" "code"
 want "build.gradle.kts" "code startup arm64 cpu flutter"
 # The Flutter fixture, the script that builds its APKs, and what its check reaches: input and frames, surfaces, not a Mac's GPU code.
@@ -75,6 +77,7 @@ want ".github/workflows/ci.yml" "code loader affected flutter"
 want ".github/workflows/startup-gate.yml" "code startup"
 want ".github/workflows/main-commits.yml" "code"
 want "scripts/startup-gate.json" "code startup"
+exists scripts/crash-capture/CrashCapture.java runtime/src/main/java/dev/apksim/Crashes.java
 exists testapks/flutter-fixture/lib/main.dart testapks/flutter-fixture/build.sh scripts/ci-flutter-apk.sh scripts/flutter-check.py native/gpushader.m \
   runtime/src/main/java/dev/apksim/{Host,DeviceControls,Control,video/ShadowSimSurface}.java
 exists docker/Dockerfile docker/scripts.list docker/playground/check.py scripts/ci-load-image.sh scripts/compat-stubs.tsv native/elfloader.c \
