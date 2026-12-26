@@ -201,6 +201,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     `.trashed-...` and out of every listing unless asked for (`QUERY_ARG_MATCH_PENDING`, `setIncludePending`, an item's
     own Uri); read-only columns ignored; a strict projection, and a strict grammar for selections and sort orders (a
     `LIMIT` in one throws); query Bundles (SQL and column sorts, limit, offset) and `?limit=`; GENERATION_ADDED/MODIFIED.
+  - Only a collection path ends at the collection name. An item needs a decimal ID that fits in a nonnegative
+    `long`. An empty final segment (which `getPathSegments` drops) or a bad ID must never drop the ID condition
+    from an update or delete. `openFile` checks for `internal` before looking up a row by ID, since an external
+    file can have the same ID as a system sound. `MediaStoreTargetTest` checks both cases in fresh test storage.
   - Who sees what: an app its own rows; others' images, videos and sounds with `READ_MEDIA_*` (`READ_EXTERNAL_STORAGE`
     below a targetSdk of 33); everything with all-files access. Writing to another's throws RecoverableSecurityException
     where the app may read it, SecurityException else. Others' means put there from outside the app (`adb push`,

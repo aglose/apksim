@@ -281,7 +281,9 @@ allowed in `serve` catalog lines and URL adds, and in beam.
 **MediaStore** lists what is in `/sdcard`, outside `Android/`: what the app saved or wrote itself, and files put there
 with `--sdcard-file` or `adb push`. Those count as another app's, as on a device: the app sees the images, videos and
 sounds among them once it holds `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO` or `READ_MEDIA_AUDIO` (`READ_EXTERNAL_STORAGE`
-below a target SDK of 33), and other files only with all-files access.
+below a target SDK of 33), and other files only with all-files access. Both `external` and `external_primary`
+refer to this storage. The `internal` volume is empty. For collection operations use the collection URI as
+returned by MediaStore. A trailing slash with no item ID or an invalid ID is rejected for updates and deletes.
 
 **`--data-file`** is for apps that read their startup configuration from their own data, such as a debug build that
 picks its backend from a `SharedPreferences` file in `Application.onCreate`:
