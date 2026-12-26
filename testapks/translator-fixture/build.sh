@@ -419,3 +419,10 @@ java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --debug --min-api 26 --lib "$A
   --output "$OUT/fillarray/dex" "$OUT/fillarray/classes"/fixture/*.class
 java "$HERE/fill-array-data/PatchFill.java" "$OUT/fillarray/dex/classes.dex"
 cp "$OUT/fillarray/dex/classes.dex" "$HERE/fill-array-data.dex"
+
+# Android's limit-bounded ArrayList and Vector iterators (dev.apksim.ArtListIterators).
+mkdir -p "$OUT/listitr/classes" "$OUT/listitr/dex"
+javac --release 11 -nowarn -d "$OUT/listitr/classes" "$HERE/list-iterators/Checks.java"
+java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --debug --min-api 26 --lib "$ANDROID_JAR" \
+  --output "$OUT/listitr/dex" $(find "$OUT/listitr/classes" -name "*.class")
+cp "$OUT/listitr/dex/classes.dex" "$HERE/list-iterators.dex"
