@@ -89,6 +89,9 @@ final class Commands {
                 Tasks.await(channels.close(channel, 5));
                 return echo;
             }
+            case "open":
+                LinkActivity.openOn(context, caller, args[0]).get();
+                return "opened";
             default:
                 throw new IllegalArgumentException(command);
         }

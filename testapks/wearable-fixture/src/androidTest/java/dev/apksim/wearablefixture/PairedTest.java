@@ -26,6 +26,8 @@ import java.util.Arrays;
 import java.util.Queue;
 import java.util.Random;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -119,6 +121,38 @@ public final class PairedTest {
                 onPeer("events", "6"));
         assertEquals("watch-1 asked phone", Commands.text(await(messages.sendRequest(peer, "/rpc/echo", Commands.bytes("phone")))));
         assertEquals("phone-1 asked watch", onPeer("request", "/rpc/echo", "watch"));
+    }
+
+    /** RemoteActivityHelper: to a node by its id, both ways, and from a watch to its phone without one. */
+    @Test
+    public void activitiesOnThePeer() throws Exception {
+        onPeer("events", "0");
+        SyncService.events.clear();
+        for (String node : new String[] {peer, null}) {
+            opened(LinkActivity.openOn(context, node, "wearable-fixture://show/7?a=b c"));
+            assertEquals("LinkActivity wearable-fixture://show/7?a=b c and more", onPeer("events", "1"));
+        }
+        assertEquals("opened", onPeer("open", "wearable-fixture://watch"));
+        Events.await(SyncService.events, "LinkActivity wearable-fixture://watch and more");
+
+        assertFails(LinkActivity.openOn(context, peer, "nobody-has-this:x"));
+        assertFails(LinkActivity.openOn(context, peer, "wearable-fixture-hidden:x"));
+        assertFails(LinkActivity.openOn(context, "no-such-node", "wearable-fixture://show"));
+        assertEquals("", onPeer("events", "0"));
+    }
+
+    private static void opened(Future<Void> link) throws Exception {
+        until("the link's answer", link::isDone);
+        link.get();
+    }
+
+    private static void assertFails(Future<Void> link) throws Exception {
+        try {
+            opened(link);
+        } catch (ExecutionException e) {
+            return;
+        }
+        throw new AssertionError("opened");
     }
 
     @Test
