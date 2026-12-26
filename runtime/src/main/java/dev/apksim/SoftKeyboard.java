@@ -80,9 +80,11 @@ final class SoftKeyboard {
     boolean had = (c != null && hadKeyboard.containsKey(c)) || recreatedOwner(target, ownerGone);
     boolean takenOver = imeWindow != null && c != null && c != imeWindow;
     boolean handedOff = !had && takenOver && !asks && (ownerGone || !editorFocused(target));
-    if (takenOver && !ownerGone) hadKeyboard.put(imeWindow, true);
-    if (handedOff) dismiss(roots);
     InputMethodManager manager = app.getSystemService(InputMethodManager.class);
+    // Not one that hid it through either API and opened the other window at once, before a tick could see the hide.
+    if (takenOver && !ownerGone && shadowOf(manager).isSoftInputVisible()
+        && (imeWindow.getRequestedVisibleTypes() & WindowInsets.Type.ime()) != 0) hadKeyboard.put(imeWindow, true);
+    if (handedOff) dismiss(roots);
     boolean input = shadowOf(manager).isSoftInputVisible();
     boolean requested = had || (!handedOff && (input || asks));
     if (had) hadKeyboard.remove(c);  // the return is decided

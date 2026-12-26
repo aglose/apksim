@@ -378,8 +378,10 @@ An explicit `keyboard show` holds only until the keyboard is up: the app's own h
 for good (`scripts/check-soft-keyboard.py`, testapks/keyboard-fixture).
 While the keyboard is up the manager's visibility and the window's requested IME type are both set, however it was raised or
 brought back, so clearing either one dismisses it (issue 1269). The editor losing the focus does not, as on an Android 17 emulator
-(`clearFocus()`, or the focus on a label): an app that wants it gone asks, as React Native does on blur. A forced show
-works without an editor.
+(`clearFocus()`, or the focus on a label): an app that wants it gone asks, as React Native does on blur. A window that
+hides it and opens another in the same click does not get it back on return. A forced show works without an editor. Not
+done: a hide through one API and a show through the other between two ticks count as a hide whichever came last, and
+Robolectric's `hideSoftInputFromWindow` ignores the token, so a window underneath can hide the keyboard of the one in front.
 If a transparent editor opens while the keyboard is up, `SoftKeyboard.tick` removes the IME source from
 the previous window and installs it on the new one. Tick, show and hide use the same focusable window search as
 keys, skipping `FLAG_ALT_FOCUSABLE_IM` too. A plain confirmation alert takes keys but leaves the keyboard

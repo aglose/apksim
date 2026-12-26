@@ -126,6 +126,7 @@ class DialogsActivity : Activity() {
       addView(button("Show insets") { field.requestFocus(); field.windowInsetsController?.show(android.view.WindowInsets.Type.ime()) })
       addView(button("Hide insets") { field.windowInsetsController?.hide(android.view.WindowInsets.Type.ime()) })
       addView(button("Clear focus") { field.clearFocus() })
+      addView(button("Hide and open") { manager.hideSoftInputFromWindow(field.windowToken, 0); open() })
       addView(button("Focus label") { status.isFocusableInTouchMode = true; status.requestFocus() })
     }
     viewTreeObserver.addOnGlobalLayoutListener {
