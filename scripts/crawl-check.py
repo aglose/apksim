@@ -662,6 +662,14 @@ def main():
 
     def task_unstable():
         # 15: unstable screens
+        import tempfile
+
+        def tick_index(texts):
+            lines = [i for i, t in enumerate(texts) if t.startswith("tick ")]
+            if len(lines) == 1 and re.fullmatch(r"tick \d{4,}", texts[lines[0]]):
+                return lines[0]
+            return None
+
         u_seed, u_diff = os.path.join(args.out, "unstable-seed"), os.path.join(args.out, "unstable-diff")
         tick_u, fail_u = "apksim://unstable?mode=tick", "apksim://unstable?mode=fail"
         ustarts = ["--start", tick_u, "--start", fail_u, "--start", "apksim://composeapp/home", "--max-depth", "1",
@@ -675,16 +683,41 @@ def main():
               "a screen reached while a request failed is unstable, the request named", str(fail_s.get("unstable")))
         check(bool(home_s) and not home_s.get("unstable"), "a still screen is not", str(home_s.get("unstable")))
         ids = [s["id"] for s in (tick_s, fail_s, home_s) if s]
-        doc_ud, _, p_ud = crawl(args.apk, u_diff, "--matrix", "appearance=light", "-j", str(min(pj, 3)), "--seed", wpath(u_seed),
-                                "--only", ",".join(ids), "--diff-seed", expect=(0, 1))
+        # Two walks can sample the same number. Change only the copied text to a value the app cannot show.
+        # Keep the real captures and leave the original walk (root-owned with --docker) untouched.
+        texts = tick_s.get("texts", [])
+        index = tick_index(texts)
+        if index is None:
+            check(False, "the seed has exactly one numeric tick line", str(texts)[:400])
+            return
+        tick_id = tick_s["id"]
+        with tempfile.TemporaryDirectory(dir=args.out) as tmp:
+            seed = shutil.copytree(u_seed, os.path.join(tmp, "seed"), copy_function=shutil.copyfile)
+            path = os.path.join(seed, "crawl.json")
+            with open(path) as f:
+                copied = json.load(f)
+            next(s for s in copied["screens"] if s["id"] == tick_id)["texts"][index] = "tick ----"
+            with open(path, "w") as f:
+                json.dump(copied, f)
+            doc_ud, _, p_ud = crawl(args.apk, u_diff, "--matrix", "appearance=light", "-j", str(min(pj, 3)), "--seed", wpath(seed),
+                                    "--only", ",".join(ids), "--diff-seed", expect=(0, 1))
         noisy = [(p["status"], p["id"] or p["base"]) for p in doc_ud.get("compare", []) if p["status"] in ("changed", "new", "gone")]
         left = {u["id"] or u["base"] for u in doc_ud.get("unstable", [])}
         check(not noisy and p_ud.returncode == 0 and left <= set(ids) - {home_s.get("id")}
               and all(p["status"] == "same" for p in doc_ud.get("compare", []) if p["id"] == home_s.get("id")),
               "the same build against that seed: no unstable screen is changed, new or gone, and the run passes",
-              f"exit {p_ud.returncode}, {noisy}, unstable {sorted(left)}")
-        check(tick_s.get("id") in left, "the ticking screen, whose text differs from the seed's, is listed as unstable",
-              str(doc_ud.get("unstable")))
+              f"exit {p_ud.returncode}, {noisy}, unstable {sorted(left)}"[:600])
+        replay = next((s for s in doc_ud["screens"] if s["id"] == tick_id), {})
+        pair = next((p for p in doc_ud.get("compare", []) if p["id"] == tick_id), {})
+        listed = next((u for u in doc_ud.get("unstable", []) if u["id"] == tick_id), {})
+        fresh = replay.get("texts", [])
+        detail = (f"seed {str(texts)[:300]}, replay {str(fresh)[:300]}, flaky {str(replay.get('flaky'))[:200]}, "
+                  f"pair {str(pair)[:600]}, unstable {str(listed)[:300]}, findings {str(doc_ud['findings'])[:400]}, "
+                  f"output {p_ud.stdout[-600:]}")
+        check(tick_index(fresh) is not None, "the replay read a fresh numeric tick line", detail)
+        check(pair.get("base") == tick_id and pair.get("status") == "unstable" and pair.get("was") == "changed"
+              and listed.get("base") == tick_id and listed.get("was") == "changed",
+              "the ticking screen, whose text differs from the seed's, is listed as unstable", detail)
 
     def run_task(fn):
         try:
