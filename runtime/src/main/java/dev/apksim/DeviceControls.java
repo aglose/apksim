@@ -233,6 +233,7 @@ final class DeviceControls {
     if (hiddenBy == null) hide("home");
     if (wearHome == null) return Answers.failed("error: behind the " + hiddenBy + " screen");
     if (!wearHome.screen().equals(to)) wearHome.show(to);
+    else if (to.equals(WearHome.NOTIFICATIONS)) wearHome.list();
     return "ok";
   }
 

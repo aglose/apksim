@@ -47,8 +47,8 @@ class OngoingTestActivity : Activity() {
     val now = SystemClock.elapsedRealtime()
     val paused = Status.TimerPart(now + 90_000, now)
     ongoing(this, KETTLE, "Kettle", Status.Builder().addPart("left", paused).build())
-    // Later than the kettle, so it is the newer one.
-    text.postDelayed({ run(now) }, 100)
+    // After the kettle in the same turn, so it is the newer one.
+    run(now)
   }
 
   private fun run(now: Long) {

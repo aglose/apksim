@@ -204,6 +204,19 @@ if [[ -n "${WEAR_NOTIFICATIONS:-}" ]]; then
   shown 'Reply to Ana'
   expect 'typing a choice' '-> tapped' 'type On my way' 'tap-text Send'
   shown 'typed: On my way'
+  # The Enter key sends it once, though it is pressed and released.
+  expect 'the reply with a keyboard' '-> tapped' 'tap-text Reply'
+  shown 'Reply to Ana'
+  expect 'Enter' 'key ENTER -> ok' 'type Seven' 'settle 10000 300' 'key ENTER'
+  shown 'typed: Seven'
+  # The command leads to the list, from an open one and from a reply to it.
+  expect 'the list by command' '3 of 4 checks passed' 'launcher notifications' 'settle 10000 300' nodes
+  expect 'the message again' '-> tapped' 'tap-text Ana'
+  expect 'a reply' '-> tapped' 'settle 10000 300' 'tap-text Reply'
+  shown 'Reply to Ana'
+  expect 'the list by command' '3 of 4 checks passed' 'launcher notifications' 'settle 10000 300' nodes
+  expect 'the message once more' '-> tapped' 'tap-text Ana'
+  shown 'Mark read'
   expect 'an action' '-> tapped' 'tap-text Mark read'
   shown 'pressed: Mark read'
   # Back leads to the list. The app takes back what is shown, and the screen follows.
@@ -216,7 +229,7 @@ if [[ -n "${WEAR_NOTIFICATIONS:-}" ]]; then
   shown 'Day 4 of 14'
   expect 'the list once more' 'launcher -> notifications' back 'settle 10000 300' launcher
   # Its own action for a watch, and its contentIntent, which starts an activity and takes the notification away.
-  expect 'another one' '-> tapped' 'tap-text Build finished'
+  expect 'another one, the oldest' '-> tapped' 'rotary 12' 'settle 10000 300' 'tap-text Build finished'
   shown 'Run again'
   expect 'all of its text' 'ran out of memory after two minutes' nodes
   expect 'opening it' '-> tapped' 'tap-text Open'
@@ -224,7 +237,7 @@ if [[ -n "${WEAR_NOTIFICATIONS:-}" ]]; then
   expect 'the app in front' 'launcher -> app' launcher
   # A reply whose PendingIntent starts an activity brings the app to the front too.
   drive 'launcher notifications' 'settle 10000 300' >/dev/null
-  expect 'one more' '-> tapped' 'tap-text Survey'
+  expect 'one more' '-> tapped' 'rotary 12' 'settle 10000 300' 'tap-text Survey'
   shown Answer
   expect 'its reply' '-> tapped' 'tap-text Answer'
   expect 'sending it' '-> tapped' 'settle 10000 300' 'tap-text Good'
@@ -235,7 +248,7 @@ if [[ -n "${WEAR_NOTIFICATIONS:-}" ]]; then
   [[ "$got" == *'launcher -> app'* && "$got" == *'Round row 0'* ]] || { echo "wear-home-check: after the reply's activity: $got" >&2; exit 1; }
   # Dismiss takes one away and leads to the list.
   drive 'launcher notifications' 'settle 10000 300' >/dev/null
-  expect 'one to dismiss' '-> tapped' 'tap-text Survey'
+  expect 'one to dismiss' '-> tapped' 'rotary 12' 'settle 10000 300' 'tap-text Survey'
   shown Dismiss
   expect 'dismissing it' '-> tapped' 'tap-text Dismiss'
   got="$(drive 'settle 10000 300' 'rotary 12' 'settle 10000 300' nodes 'rotary -12' 'settle 10000 300' nodes | tee -a "$out/control.log")"

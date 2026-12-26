@@ -111,6 +111,14 @@ final class WearHome {
     else if (to < tiles.size()) show(tiles.get(to));
   }
 
+  /** From an open notification, or a reply to it, to the list of them. */
+  void list() {
+    if (stream.back()) {
+      while (stream.back()) {}
+      show(NOTIFICATIONS);
+    }
+  }
+
   void show(String which) {
     if (tile != null) tile.close();
     tile = null;

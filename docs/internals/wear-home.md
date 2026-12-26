@@ -20,7 +20,7 @@ Behind an app on a watch are screens of the system: the watch face, and the list
 - `lock` still shows the still picture, over the face too, and `unlock` leads back. `device phone` brings the app back, as a phone has no such screens.
 
 ## Notifications
-A swipe up on the face, or `launcher notifications`, leads to the list of what the app has posted (`WearNotifications`), and the face has
+A swipe up on the face, or `launcher notifications`, leads to the list of what the app has posted, newest first (`WearNotifications`; the command also from an open one), and the face has
 a dot while there is any. A tap opens one: its whole text, messages and picture, then Open (its contentIntent), its actions and
 Dismiss. An action with a RemoteInput leads to a screen with its label, a field and its choices. Back goes up a level each time.
 
@@ -86,7 +86,7 @@ the recorded `home`.
 - `lock` over one of these screens leads back to the app after `unlock`, not to that screen. `tile show` behind the lock screen is an activity,
   as without `--launcher`.
 - Tiles do not follow the finger, and nothing says which of them is shown.
-- Ongoing activities' animated icons, and a second one on the face. Those posted in one turn of the main thread have one time, so which is the newest is open.
+- Ongoing activities' animated icons, and a second one on the face.
 - CI has no Wear app built with R8 that has an ongoing activity.
 - A notification that comes while the app or the face is in front is not shown over it, whatever its importance.
 - Other apps' notifications, and those a phone sends to its watch.

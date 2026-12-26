@@ -221,7 +221,7 @@ final class Notifications {
     StringBuilder keys = new StringBuilder();
     for (StatusBarNotification s : shown()) {
       if (ongoing && !WearOngoing.is(s.getNotification())) continue;
-      keys.append(s.getKey()).append('@').append(s.getPostTime()).append('/').append(System.identityHashCode(s.getNotification())).append(';');
+      keys.append(s.getKey()).append('@').append(ShadowSimNotificationManager.order(s)).append(';');
     }
     return keys.toString();
   }

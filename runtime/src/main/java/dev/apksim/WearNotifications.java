@@ -10,6 +10,7 @@ import android.os.Parcelable;
 import android.service.notification.StatusBarNotification;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
@@ -36,7 +37,7 @@ final class WearNotifications {
   private int replying = -1;
   /** The open notification as it was drawn. */
   private Notification drawn;
-  /** When that was posted: an app that keeps one Notification.Builder posts the same object again, changed. */
+  /** Which post that was: an app that keeps one Notification.Builder posts the same object again, changed. */
   private long drawnAt;
 
   WearNotifications(WearHome home, Notifications notifications) {
@@ -57,7 +58,7 @@ final class WearNotifications {
    */
   boolean changed() {
     StatusBarNotification now = opened();
-    return now == null || replying < 0 && (now.getNotification() != drawn || now.getPostTime() != drawnAt);
+    return now == null || replying < 0 && (now.getNotification() != drawn || ShadowSimNotificationManager.order(now) != drawnAt);
   }
 
   private StatusBarNotification opened() {
@@ -74,7 +75,7 @@ final class WearNotifications {
     }
     Notification n = one.getNotification();
     drawn = n;
-    drawnAt = one.getPostTime();
+    drawnAt = ShadowSimNotificationManager.order(one);
     List<Notification.Action> actions = Notifications.actions(n);
     if (replying >= 0 && replying < actions.size() && Notifications.input(actions.get(replying)) != null) return reply(actions.get(replying));
     replying = -1;
@@ -84,7 +85,7 @@ final class WearNotifications {
   private LinearLayout all() {
     LinearLayout list = home.list("Notifications");
     List<StatusBarNotification> shown = new ArrayList<>(notifications.shown());
-    shown.sort(Comparator.comparingLong(StatusBarNotification::getPostTime).reversed());
+    shown.sort(Comparator.comparingLong(ShadowSimNotificationManager::order).reversed());
     boolean clearable = false;
     for (StatusBarNotification sbn : shown) {
       View card = card(sbn.getNotification(), false);
@@ -143,7 +144,8 @@ final class WearNotifications {
       WearHome.text(field, 15, Color.WHITE);
       EditText typed = field;
       field.setOnEditorActionListener((v, id, e) -> {
-        send(action, typed.getText().toString(), false);
+        // The Enter key comes here pressed and again released; an input method's action has no event.
+        if (e == null || e.getAction() == KeyEvent.ACTION_DOWN) send(action, typed.getText().toString(), false);
         return true;
       });
       list.addView(field, wide());
