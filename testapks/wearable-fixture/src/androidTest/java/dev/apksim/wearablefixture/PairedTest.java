@@ -132,6 +132,11 @@ public final class PairedTest {
             opened(LinkActivity.openOn(context, node, "wearable-fixture://show/7?a=b c"));
             assertEquals("LinkActivity wearable-fixture://show/7?a=b c null", onPeer("events", "1"));
         }
+        // A scheme that an intent: URI cannot carry, and a link that an activity that is not exported matches better.
+        for (String link : new String[] {"wearable_fixture://show/7?a=b c", "wearable-fixture://both"}) {
+            opened(LinkActivity.openOn(context, peer, link));
+            assertEquals("LinkActivity " + link + " null", onPeer("events", "1"));
+        }
         assertEquals("opened", onPeer("open", "wearable-fixture://watch"));
         Events.await(SyncService.events, "LinkActivity wearable-fixture://watch null");
 

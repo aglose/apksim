@@ -19,6 +19,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="wearable-fixture" />
+                <data android:scheme="wearable_fixture" />
             </intent-filter>
         </activity>
         <activity-alias
@@ -30,6 +31,13 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="wearable-fixture-hidden" />
+            </intent-filter>
+            <!-- A better match than LinkActivity's own, which is to open all the same. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="wearable-fixture" android:host="both" />
             </intent-filter>
         </activity-alias>
         <service
