@@ -821,6 +821,7 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.util.apk.MemoryMappedFileDataSource", "dev.apksim.ApkSignatures$ShadowSimMappedFile", "0"},
       {"android.util.jar.StrictJarFile", "dev.apksim.ApkSignatures$ShadowSimStrictJarFile", "0"},
       {"android.app.ActivityManager", "dev.apksim.ShadowSimActivityManager", "0"},
+      {"android.os.Debug", "dev.apksim.ShadowSimDebug", "0"},
       {"android.app.ActivityManager$AppTask", "dev.apksim.AppTasks$ShadowSimAppTask", "0"},
       {"android.os.StatFs", "dev.apksim.ShadowSimStatFs", "0"},
       {"android.os.BatteryManager", "dev.apksim.ShadowSimBatteryManager", "0"},

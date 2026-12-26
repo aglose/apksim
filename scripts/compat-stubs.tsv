@@ -990,8 +990,6 @@ android.os.Debug	getKernelCmaUsageKb()J
 android.os.Debug	getMemInfo([J)V
 android.os.Debug	getMemoryInfo(ILandroid/os/Debug$MemoryInfo;)Z
 android.os.Debug	getMemoryInfo(Landroid/os/Debug$MemoryInfo;)V
-android.os.Debug	getNativeHeapFreeSize()J
-android.os.Debug	getNativeHeapSize()J
 android.os.Debug	getPss()J
 android.os.Debug	getPss(I[J[J)J
 android.os.Debug	getRss()J

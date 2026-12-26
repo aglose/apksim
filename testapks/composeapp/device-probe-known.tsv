@@ -108,8 +108,6 @@ static.Debug.getBinderProxyObjectCount	all	0	(b) ART and native-heap statistics 
 static.Debug.getBinderReceivedTransactions	all	0	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)
 static.Debug.getBinderSentTransactions	all	0	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)
 static.Debug.getLoadedClassCount	all	0	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)
-static.Debug.getNativeHeapFreeSize	all	0	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)
-static.Debug.getNativeHeapSize	all	0	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)
 static.Debug.getPss	all	0	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)
 static.Debug.getRss	all	0	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)
 static.Debug.getRuntimeStats	all	empty	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)

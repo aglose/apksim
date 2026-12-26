@@ -164,6 +164,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   ever shown, in a TabActivity or an AndroidX FragmentTabHost. A tab that is an activity is launched by ActivityThread,
   which needs its system context and `getSdkSandboxPackageName`. `scripts/stub-census.sh` (CI) fails on the next such class:
   it reads every registration in `SimRunner`, conditional ones too, and the framework's class hierarchy.
+- `ShadowSimDebug` subclasses `ShadowDebug` so `Debug.getNativeHeapSize()`, `getNativeHeapAllocatedSize()`, and
+  `getNativeHeapFreeSize()` all report coherent JVM `Runtime` heap byte counts (`totalMemory()`,
+  `max(0, totalMemory() - freeMemory())`, and `freeMemory()`), without loading JMX or triggering `Gaps`. Robolectric's
+  `ShadowDebug` shadowed only `getNativeHeapAllocatedSize()`, leaving the other two as unshadowed natives returning 0
+  (`DebugHeapTest`). Other `Debug` natives (`getPss`, `getRss`, `getMemoryInfo`, `getMemInfo`, binder/GPU/dmabuf
+  counters, dumps) remain unshadowed.
 - `ShadowSimNativeActivity` (issue 1144) extends `TestActivities.ShadowSimActivity` for `android.app.NativeActivity`
   (one shadow per object) and implements its framework natives (`loadNativeCode`, `getDlError`, `unloadNativeCode`
   and the `on*Native` callbacks) through `NativeActivityBridge` / `native/nativeactivity.c` (native.md). The framework's
