@@ -85,8 +85,12 @@ final class AdbLog {
 
   /** The app's log goes to STREAM too, or with null nowhere else. A log being kept misses nothing. */
   static synchronized void showOn(PrintStream stream) {
-    ShadowLog.stream = stream;
-    reattach();
+    if (tee == null) {
+      ShadowLog.stream = stream;
+      return;
+    }
+    delegate = stream;  // the tee stays in front: a line logged meanwhile goes through it
+    ShadowLog.stream = tee;
   }
 
   /** Whether the log is kept (install has run). */
