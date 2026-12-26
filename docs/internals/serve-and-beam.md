@@ -640,7 +640,10 @@ runs an optional `ui find` for `read`. `t_steps` calls only the five input tools
 deadline and stops on the first error. The check counts taps across a timeout and stalls a fake instance in a wait.
 `t_tap` (#1419 A4) resolves a repeated point once, or validates a whole `sequence` and resolves each target
 just before its tap. It checks `left()` before each delay and calls `finish_action` once, so intermediate lookups
-leave the reference tree intact for the final diff. A failed tap stops the loop and reports how many were confirmed.
+leave the reference tree intact for the final diff. `tap` answers when its events are queued, so before a `ref` or
+`text` after the first tap `drawn` sends `settle 500 32 50 tree 100`: without it the lookup read the old screen, and a label
+that moves was tapped at its old place. `tree` ends the wait on a screen that keeps animating. A failed tap stops the
+loop and reports how many were confirmed.
 
 ## Code notes
 - **An app's restart in a session** (issue 658, docs/restart.md "In a browser tab"; the instance's side is host.md

@@ -151,16 +151,18 @@ The second call renames only the second row while leaving the others unchanged.
 
 For a double tap or a stepper, pass `count` (1–10, default 1). The server finds the target once and taps
 the same point each time. For controls that fade away, pass a `sequence` of 1–50 targets instead.
-Each target is a `ref`, a `text`, or a pair of integer coordinates. The server looks it up just before
-tapping, so the first tap can reveal the next button.
+Each target is a `ref`, a `text`, or a pair of integer coordinates. The server looks up a `ref` or `text` just
+before tapping it, once the previous tap has been handled and drawn (it waits 500 ms at most), so the first tap
+can reveal or move the next button. Coordinates are tapped without that wait.
 
 ```json
 {"tool":"tap","arguments":{"selector":"resId=fab","count":2}}
-{"tool":"tap","arguments":{"sequence":[{"x":400,"y":600},{"text":"Pause"}],"delay_ms":100}}
+{"tool":"tap","arguments":{"sequence":[{"x":400,"y":600},{"text":"Pause"}],"delay_ms":200}}
 ```
 
-`delay_ms` (0–1000, default 50) applies only between taps. The server waits for idle or `until` once,
-then returns the overall change and any `read` matches. Use `steps` when each tap needs its own wait.
+`delay_ms` (0–1000, default 100) applies only between taps. Android takes two taps for a double tap when the
+second starts 40 to 300 ms after the first ends, so keep the default for one. The server waits for idle or
+`until` once, then returns the overall change and any `read` matches. Use `steps` when each tap needs its own wait.
 All taps share one `--call-timeout`. A malformed list sends no taps. If a target disappears or time
 runs out partway through, check the confirmed tap count and the current screen before retrying.
 

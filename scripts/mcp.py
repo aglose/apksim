@@ -532,6 +532,13 @@ class Server:
         bg = " (app in background: call resume)" if "app in background" in r else ""
         return (bg if r.startswith("settled") else " (not settled: animating)" + bg)
 
+    def drawn(self, i):
+        """Wait until the last tap has been handled and drawn: `tap` answers once its events are queued, so a lookup right
+        after it reads the old screen. Bounded, and `tree` ends it early on a screen that never stops animating (a video
+        under its controls). Whatever it answers, the lookup that follows reads the screen as it is."""
+        rem = left()
+        i.cmd("settle %d 32 50 tree 100" % (500 if rem is None else max(0, min(500, int(rem * 1000) - 100))))
+
     def activity(self, i):
         a = i.cmd("activity").rsplit(".", 1)[-1]
         return a
@@ -773,7 +780,7 @@ class Server:
 
     def t_tap(self, a):
         i = self.get(a)
-        count, delay = a.get("count", 1), a.get("delay_ms", 50)
+        count, delay = a.get("count", 1), a.get("delay_ms", 100)
         if type(count) is not int or not 1 <= count <= 10:
             raise Fail("count: expected 1 to 10")
         if type(delay) is not int or not 0 <= delay <= 1000:
@@ -807,6 +814,8 @@ class Server:
                     time.sleep(pause)
                 # Double taps stay at the same point. Resolve a sequence against the live screen.
                 if sequence or not k:
+                    if k and "x" not in sequence[k]:
+                        self.drawn(i)
                     x, y = self.tap_point(i, sequence[k] if sequence else a)
                 r = self.act(i, "tap %d %d" % (x, y))
             except Fail as e:
@@ -1142,7 +1151,7 @@ TOOLS = [
     ("tap", "Tap by ref (e3), text, selector or x,y. Repeat at one point with count, or pass a sequence of ref, text "
             "or x,y targets. Wait and report changes once at the end.", S(dict(TAP_TARGET, selector=SEL,
         count={"type": "integer", "minimum": 1, "maximum": 10, "default": 1},
-        delay_ms={"type": "integer", "minimum": 0, "maximum": 1000, "default": 50},
+        delay_ms={"type": "integer", "minimum": 0, "maximum": 1000, "default": 100},
         sequence={"type": "array", "minItems": 1, "maxItems": 50,
                   "items": {"type": "object", "properties": TAP_TARGET, "additionalProperties": False,
                             "oneOf": [{"required": ["ref"], "maxProperties": 1}, {"required": ["text"], "maxProperties": 1},

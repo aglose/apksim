@@ -154,6 +154,10 @@ check('"FAB clicks: 5" -> "FAB clicks: 7"' in t and t.count("waited ") == 1 and 
 t = c.ok("steps", steps=[dict(action="tap", text="Trips", until="text=Italian vacation", read="desc=Rename")])
 check("waited " in t and "#rename-0" in t, "steps returns selected nodes")
 c.ok("tap", text="Home")
+t = c.ok("tap", sequence=[dict(text="Trips"), dict(text="Italian vacation")], delay_ms=0)
+check('"Roman vacation"' in t, "a sequence with no delay taps the row its first tap revealed: " + t)
+c.ok("tap", selector="resId=rename-0")
+c.ok("tap", text="Home")
 t = c.ok("tap", text="Trips")
 check("Italian vacation" in t and "Tokyo weekend" in t, "tap by text switches tab")
 t = c.ok("tap", text="Italian vacation")
@@ -274,8 +278,9 @@ FAKE = textwrap.dedent("""\
                     commands.append(line.strip() if w == "tap" else w)
                 if w == "activity":
                     f.write("|".join(commands) + "\\n"); f.flush(); continue
-                if w == "nodes" and commands[-1:] == ["tap 7 9"]:
-                    f.write('[10,20,20,30] text="Next" ; \\n'); f.flush(); continue
+                # The tap is only queued: until a settle, Next is still at its old place.
+                if w == "nodes" and "tap 7 9" in commands[-2:]:
+                    f.write('[%s] text="Next" ; \\n' % ("10,20,20,30" if commands[-1] == "settle" else "50,60,60,70")); f.flush(); continue
             if mode == "silent" or (mode == "hangtap" and w == "tap") or (mode == "hangwait" and w == "wait"):
                 time.sleep(3600)
             if mode == "visible" and w in ("wait", "ui"):
@@ -342,15 +347,15 @@ for bad in (dict(sequence=[]), dict(sequence=[point] * 51), dict(sequence=[point
     check(qc.tool("tap", **bad)[1].get("isError"), "invalid tap sequence refused: %s" % str(bad)[:80])
 check(qc.ok("activity") == "settle", "validated the whole sequence before sending any input")
 t, res = qc.tool("tap", sequence=[dict(ref="e1"), point, dict(text="Next")], delay_ms=0)
-check(not res.get("isError") and qc.ok("activity") == "settle|tap 5 5|tap 7 9|tap 15 25|settle",
-      "a sequence can tap a newly revealed node before it settles")
+check(not res.get("isError") and qc.ok("activity") == "settle|tap 5 5|tap 7 9|settle|tap 15 25|settle",
+      "a sequence looks up a label once the tap before it is drawn, and waits for nothing before a point")
 qc.ok("tap", ref="e1", count=10, delay_ms=0)
 check(qc.ok("activity").endswith("|settle" + "|tap 5 5" * 10 + "|settle"), "ten taps at one point, one settle")
 t, res = qc.tool("tap", sequence=[point, dict(ref="e999"), point])
-check(res.get("isError") and "2 of 3" in t and "e999" in t and qc.ok("activity").endswith("|settle|tap 7 9"),
+check(res.get("isError") and "2 of 3" in t and "e999" in t and qc.ok("activity").endswith("|settle|tap 7 9|settle"),
       "a stale ref stops the sequence and reports progress")
 t, res = qc.tool("steps", steps=[dict(action="tap", x=1, y=2, count=10, delay_ms=1000), dict(action="tap", **point)])
-check(res.get("isError") and "timed out" in t and "1 confirmed" in t and qc.ok("activity").endswith("|tap 7 9|tap 1 2"),
+check(res.get("isError") and "timed out" in t and "1 confirmed" in t and qc.ok("activity").endswith("|tap 7 9|settle|tap 1 2"),
       "a delay beyond the call deadline stops both the burst and the remaining steps")
 q.stdin.close(); q.wait(30)
 # A delay can leave less than 200 ms for the next reply. Check the socket budget without timing the scheduler.
