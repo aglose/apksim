@@ -10,6 +10,7 @@ import android.os.Bundle;
 import android.os.Process;
 
 public class App extends Application {
+  static String notificationsAtStart;
   /** What each process has of its own: set by the default process's checks. */
   static volatile String mark = "unset";
   static volatile int created;
@@ -25,10 +26,19 @@ public class App extends Application {
 
   @Override
   public void onCreate() {
+    notificationsAtStart = RemoteService.notifications(this);
     super.onCreate();
     created++;
     // The other process's provider answers before this process has started: that process starts for it.
     if (getProcessName().equals(getPackageName())) remoteAtStart = ask(this, "remote", "process");
+  }
+
+  /** Posts or cancels notification 20: which of the two is last depends on the processes' order. */
+  static void change(Context c, int n) {
+    android.app.NotificationManager m = c.getSystemService(android.app.NotificationManager.class);
+    if (n % 3 == 0) m.cancel(20);
+    else m.notify(20, new android.app.Notification.Builder(c, "remote").setSmallIcon(android.R.drawable.ic_media_play)
+        .setContentTitle(getProcessName() + " " + n).build());
   }
 
   static String ask(Context c, String provider, String what) {

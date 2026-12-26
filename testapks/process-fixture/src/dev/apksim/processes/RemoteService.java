@@ -8,6 +8,12 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.os.Binder;
+import android.service.notification.StatusBarNotification;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.media.session.MediaSession;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.os.Looper;
@@ -37,7 +43,31 @@ public class RemoteService extends Service {
       sendBroadcast(new Intent("dev.apksim.processes.BACK").setPackage(getPackageName())
           .putExtra("text", "from " + App.getProcessName()));
     }
+    if ("notify".equals(started)) {
+      NotificationManager m = getSystemService(NotificationManager.class);
+      m.createNotificationChannel(new NotificationChannel("remote", "Remote", NotificationManager.IMPORTANCE_HIGH));
+      MediaSession session = new MediaSession(this, "remote");
+      Intent tapped = new Intent("dev.apksim.processes.BACK").setPackage(getPackageName()).putExtra("text", "tapped");
+      startForeground(7, new Notification.Builder(this, "remote").setSmallIcon(android.R.drawable.ic_media_play)
+          .setContentTitle("Playing").setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken())).setLargeIcon(android.graphics.Bitmap.createBitmap(1200, 1200, android.graphics.Bitmap.Config.ARGB_8888))
+          .setContentIntent(PendingIntent.getBroadcast(this, 1, tapped, PendingIntent.FLAG_IMMUTABLE)).build());
+      // An update, without the foreground service's flag.
+      m.notify(7, new Notification.Builder(this, "remote").setSmallIcon(android.R.drawable.ic_media_play)
+          .setContentTitle("Playing on").setContentIntent(PendingIntent.getBroadcast(this, 1, tapped, PendingIntent.FLAG_IMMUTABLE)).build());
+      m.notify("done", 8, new Notification.Builder(this, "remote").setSmallIcon(android.R.drawable.ic_media_play)
+          .setContentTitle("Downloaded").build());
+      m.notify(9, new Notification.Builder(this, "remote").setSmallIcon(android.R.drawable.ic_media_play)
+          .setContentTitle("Kept").build());
+    }
     return START_NOT_STICKY;
+  }
+
+  static String notifications(Context c) {
+    java.util.TreeSet<String> l = new java.util.TreeSet<>();
+    for (StatusBarNotification n : c.getSystemService(NotificationManager.class).getActiveNotifications()) {
+      l.add(n.getId() + " " + n.getNotification().extras.getCharSequence(Notification.EXTRA_TITLE));
+    }
+    return l.toString();
   }
 
   private static String read(File f) {
@@ -61,6 +91,13 @@ public class RemoteService extends Service {
           case "main thread": return String.valueOf(Looper.myLooper() == Looper.getMainLooper());
           case "started": return started;
           case "time": return String.valueOf(System.currentTimeMillis());
+          case "race":
+            for (int n = 0; n < 200; n++) {
+              App.change(RemoteService.this, n);
+            }
+            return "done";
+          case "notifications at start": return App.notificationsAtStart;
+          case "notifications": return notifications(RemoteService.this);
           case "heard": return heard;
           case "registered": return registered;
           case "extra": return i.getStringExtra("text");

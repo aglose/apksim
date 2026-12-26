@@ -3,6 +3,9 @@
     android:versionCode="1" android:versionName="1">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
   <uses-permission android:name="android.permission.CAMERA" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
   <application android:name=".App" android:label="Processes">
     <activity android:name=".MainActivity" android:exported="true">
       <intent-filter>
@@ -11,7 +14,8 @@
       </intent-filter>
     </activity>
     <activity android:name=".OtherActivity" android:exported="false" />
-    <service android:name=".RemoteService" android:process=":remote" android:exported="false" />
+    <service android:name=".RemoteService" android:process=":remote"
+        android:foregroundServiceType="specialUse" android:exported="false" />
     <service android:name=".LocalService" android:exported="false" />
     <service android:name=".ThirdService" android:process="dev.apksim.third" android:exported="false" />
     <receiver android:name=".RemoteReceiver" android:process=":remote" android:exported="false">

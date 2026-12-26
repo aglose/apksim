@@ -565,7 +565,7 @@ final class DeviceControls {
     if (now - slowTickNanos < 300_000_000L || now - createdNanos < 1_000_000_000L) return;
     slowTickNanos = now;
     if (location != null) location.tick();
-    if (notifications != null || LazySystemServices.isLoaded("notification")) notifications().tick();
+    if ((notifications != null || LazySystemServices.isLoaded("notification")) && !AppProcesses.other()) notifications().tick();
     followShowTaps();
     if (BackgroundWork.used(app) || LazySystemServices.isLoaded("jobscheduler")) background().tick();
     if (SimWindow.isHeadless()) return;

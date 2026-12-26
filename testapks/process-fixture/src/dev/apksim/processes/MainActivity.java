@@ -12,6 +12,9 @@ import android.content.ServiceConnection;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.IBinder;
+import android.app.Notification;
+import android.app.NotificationManager;
+import android.service.notification.StatusBarNotification;
 import android.os.Process;
 import android.util.Log;
 import android.widget.TextView;
@@ -176,6 +179,34 @@ public class MainActivity extends Activity {
       becomes("a service here that :remote starts", "from " + pkg + ":remote", () -> LocalService.started);
       becomes("an activity here that :remote starts", pkg, () -> OtherActivity.created);
       becomes("a broadcast :remote sends", "from " + pkg + ":remote", () -> back);
+      startService(new Intent(this, RemoteService.class).putExtra("text", "notify"));
+      becomes("the notifications :remote posts", "[7 Playing on, 8 Downloaded, 9 Kept]", () -> RemoteService.notifications(this));
+      NotificationManager notifications = getSystemService(NotificationManager.class);
+      same("its channel", NotificationManager.IMPORTANCE_HIGH, () -> notifications.getNotificationChannel("remote").getImportance());
+      for (StatusBarNotification n : notifications.getActiveNotifications()) {
+        if (n.getId() == 7) n.getNotification().contentIntent.send();
+      }
+      becomes("the PendingIntent of one, sent here", "tapped", () -> back);
+      notifications.cancel("done", 8);
+      notifications.notify(10, new Notification.Builder(this, "remote").setSmallIcon(android.R.drawable.ic_media_play)
+          .setContentTitle("Main").build());
+      becomes("what this process cancels and posts, there", "[10 Main, 7 Playing on, 9 Kept]", () -> remote.ask("notifications"));
+      Thread there = new Thread(() -> {
+        try {
+          remote.ask("race");
+        } catch (android.os.RemoteException e) {
+          Log.i(TAG, "FAIL the race", e);
+        }
+      });
+      there.start();
+      for (int n = 1; n < 200; n++) App.change(this, n);
+      there.join();
+      becomes("processes that change one notification at once end with the same", true, () -> {
+        Thread.sleep(300);
+        return RemoteService.notifications(this).equals(remote.ask("notifications"));
+      });
+      notifications.cancel(20);
+      becomes("and one cancelled last is gone", "[10 Main, 7 Playing on, 9 Kept]", () -> remote.ask("notifications"));
       same("stopService", true, () -> stopService(new Intent(this, RemoteService.class)));
       startService(new Intent(this, RemoteService.class).putExtra("text", "short"));
       same("stopService right after startService", true, () -> stopService(new Intent(this, RemoteService.class)));
@@ -204,6 +235,8 @@ public class MainActivity extends Activity {
       Link unbinds = new Link();
       bindService(new Intent(this, RemoteService.class).setAction("again"), unbinds, 0);
       unbinds.next();
+      startService(new Intent(this, RemoteService.class).putExtra("text", "notify"));
+      becomes("a foreground service again", "[10 Main, 7 Playing on, 8 Downloaded, 9 Kept]", () -> RemoteService.notifications(this));
       try {
         remote.ask("kill");
       } catch (android.os.DeadObjectException e) {
@@ -211,10 +244,12 @@ public class MainActivity extends Activity {
       }
       same("onServiceDisconnected", "disconnected", link::next);
       becomes("binderDied", 1, died::get);
+      becomes("the ended process's foreground notification goes", "[10 Main, 8 Downloaded, 9 Kept]", () -> RemoteService.notifications(this));
       same("the dead binder", false, binder::isBinderAlive);
       IRemote after = IRemote.Stub.asInterface((IBinder) link.next());
       same("BIND_AUTO_CREATE starts the process again", false, () -> after.ask("pid").equals(remotePid));
       same("on the same clock", true, () -> Math.abs(Long.parseLong(after.ask("time")) - System.currentTimeMillis()) < 1000);
+      same("the new one has the notifications from its start", "[10 Main, 8 Downloaded, 9 Kept]", () -> after.ask("notifications at start"));
       same("with its statics new", "none", () -> after.ask("started"));
       same("the provider answers from the new one", after.ask("pid"), () -> App.ask(this, "remote", "pid"));
       try {
