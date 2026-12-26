@@ -620,7 +620,8 @@ with tempfile.TemporaryDirectory() as tmp:
         del os.environ["GITHUB_OUTPUT"]
         outputs = dict(line.strip().split("=", 1) for line in open(os.path.join(tmp, "outputs")))
     read = set(re.findall(r"steps\.promote\.outputs\.([\w-]+)", WORKFLOW))
-    check(waited == ["dist", "candidate-amd64", "candidate-arm64"] and TAGS == tags and CAND.tags == own_tags
+    # The three workers can start in any order. Each artifact must still be requested exactly once.
+    check(sorted(waited) == ["candidate-amd64", "candidate-arm64", "dist"] and TAGS == tags and CAND.tags == own_tags
           and outputs.get("candidate-run") == "42" and read <= set(outputs)
           and sorted(os.listdir(out)) == ["SHA256SUMS", "apksim-1.2.4-macos-arm64.tar.gz", "apksim-testapp-1.2.4.apk"],
           f"cmd_promote: the Mac files, by digest only, and every output release.yml reads ({', '.join(sorted(read))})")
