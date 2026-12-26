@@ -105,6 +105,15 @@ wait_pid_exit() {
   return 1
 }
 
+# With pipefail, grep -q can match a rule, close the pipe and make ip fail with
+# SIGPIPE on the next line. Read each response in full before matching it.
+route_matches() {
+  local pattern="$1" output
+  shift
+  output="$(ip -4 route "$@")" || fail "ip -4 route $* failed"
+  grep -q "$pattern" <<<"$output"
+}
+
 assert_clean_netns() {
   local label="$1"
   if compgen -G "/sys/class/net/*/tun_flags" >/dev/null 2>&1; then
@@ -156,7 +165,7 @@ ctl "$PORT" quit >/dev/null || fail "opt-out quit failed"
 wait_pid_exit "$OPT_OUT_PID" || fail "opt-out process did not exit"
 
 # Find the container's eth0 IPv4 address for the upstream UDP echo server.
-ETH0_IP="$(ip -4 -o addr show dev eth0 | awk '{print $4}' | cut -d/ -f1 | head -n 1)"
+ETH0_IP="$(ip -4 -o addr show dev eth0 | awk 'NR == 1 {split($4, a, "/"); print a[1]}')"
 [[ -n "$ETH0_IP" ]] || fail "could not determine eth0 IPv4 address"
 
 python3 - "$ETH0_IP" "$ECHO_PORT" <<'PY' &
@@ -191,13 +200,14 @@ echo "ok   real VpnService.Builder rejected host bits and established tun0"
 
 # Verify kernel TUN, rules, route table, policy routing, and /etc/resolv.conf.
 [[ -e /sys/class/net/tun0/tun_flags ]] || fail "tun0 not found in /sys/class/net"
-ip -4 rule show | grep -q '^100:.*fwmark 0x20000 lookup main' || fail "missing pref 100 fwmark rule"
-ip -4 rule show | grep -q '^110:.*to 127\.0\.0\.0/8 lookup main' || fail "missing pref 110 loopback rule"
-ip -4 rule show | grep -q '^120:.*lookup main suppress_prefixlength 0' || fail "missing pref 120 suppress_prefixlength rule"
-ip -4 rule show | grep -q '^200:.*lookup 200' || fail "missing pref 200 table 200 rule"
-ip -4 route show table 200 | grep -q 'default dev tun0' || fail "missing default route in table 200"
-ip -4 route get 198.51.100.1 | grep -q 'dev tun0' || fail "unmarked traffic to 198.51.100.1 did not route to tun0"
-ip -4 route get 198.51.100.1 mark 0x20000 | grep -q 'dev eth0' || fail "fwmark traffic did not bypass tun0 via eth0"
+rules="$(ip -4 rule show)" || fail "ip -4 rule show failed"
+grep -q '^100:.*fwmark 0x20000 lookup main' <<<"$rules" || fail "missing pref 100 fwmark rule"
+grep -q '^110:.*to 127\.0\.0\.0/8 lookup main' <<<"$rules" || fail "missing pref 110 loopback rule"
+grep -q '^120:.*lookup main suppress_prefixlength 0' <<<"$rules" || fail "missing pref 120 suppress_prefixlength rule"
+grep -q '^200:.*lookup 200' <<<"$rules" || fail "missing pref 200 table 200 rule"
+route_matches 'default dev tun0' show table 200 || fail "missing default route in table 200"
+route_matches 'dev tun0' get 198.51.100.1 || fail "unmarked traffic to 198.51.100.1 did not route to tun0"
+route_matches 'dev eth0' get 198.51.100.1 mark 0x20000 || fail "fwmark traffic did not bypass tun0 via eth0"
 grep -qx 'nameserver 10.200.0.2' /etc/resolv.conf || fail "/etc/resolv.conf did not switch to VPN DNS"
 echo "ok   kernel TUN, policy routing, fwmark bypass, and resolv.conf verified"
 
@@ -282,9 +292,10 @@ wait_ctl "$PORT" 30 || fail "apksim3 control port did not become ready"
 ctl "$PORT" "open vpnfixture://start?excludeSelf=1&upstream=${ETH0_IP}:${ECHO_PORT}" >/dev/null || fail "excludeSelf start failed"
 wait_log "$LOG3" '\[vpn-fixture\] established fd=.*excludeSelf=true' 15 || fail "excludeSelf VPN did not establish"
 MY_UID="$(id -u)"
-ip -4 rule show | grep -q "^105:.*uidrange ${MY_UID}-${MY_UID} lookup main" || fail "missing pref 105 uidrange rule for real kernel uid $MY_UID"
-ip -4 route get 198.51.100.1 uid "$MY_UID" | grep -q 'dev eth0' || fail "excluded own UID ($MY_UID) still routed to tun0"
-ip -4 route get 198.51.100.1 uid 65534 | grep -q 'dev tun0' || fail "other UID (65534) did not route to tun0"
+rules="$(ip -4 rule show)" || fail "ip -4 rule show failed"
+grep -q "^105:.*uidrange ${MY_UID}-${MY_UID} lookup main" <<<"$rules" || fail "missing pref 105 uidrange rule for real kernel uid $MY_UID"
+route_matches 'dev eth0' get 198.51.100.1 uid "$MY_UID" || fail "excluded own UID ($MY_UID) still routed to tun0"
+route_matches 'dev tun0' get 198.51.100.1 uid 65534 || fail "other UID (65534) did not route to tun0"
 # Send UDP as uid 65534 (enters tun0) -> relayed by FixtureVpnService (uid 0, unprotected!) -> eth0 echo server -> tun0.
 if [[ "$MY_UID" == "0" ]]; then
   REPLY_EXCL="$(python3 - 198.51.100.1 5353 "hello-exclude-self" <<'PY'

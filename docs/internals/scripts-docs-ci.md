@@ -7,6 +7,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 - `scripts/check-linux-vpn.sh` checks routing batches, validation, JDK and Conscrypt socket descriptors and, with
   TUN and NET_ADMIN, test reset. `scripts/vpn-live-check.sh` runs the VPN fixture in the Linux `device` lane,
   checking the relay's socket mark, DNS, routing, restart, warm launcher disconnect and reconnection (network.md).
+  It reads each rule list and route query in full before matching. With `pipefail`, an early `grep -q` match can
+  leave `ip` writing to a closed pipe and report a missing rule that was there.
 - `scripts/check-activity-results.py` (the app part of ci-smoke, on the committed `testapks/result-fixture/result-fixture.apk`;
   `build.sh` there rebuilds it with Android SDK 36) checks nested result delivery, window focus (a late dialog's window
   hidden under a stopped activity) and finish-time snapshots in a headless instance. See test-app.md, “Test APKs”.
