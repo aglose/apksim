@@ -5,7 +5,10 @@ import dev.apksim.client.ApksimFrames;
 import dev.apksim.client.ApksimInfo;
 import dev.apksim.client.ApksimInstance;
 import dev.apksim.client.ApksimLaunch;
+import dev.apksim.client.ApksimLogLine;
 import dev.apksim.client.ApksimShellResult;
+import dev.apksim.client.ApksimRawFrame;
+import dev.apksim.client.ApksimRawFrames;
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -18,12 +21,15 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.imageio.ImageIO;
 
 /**
@@ -76,6 +82,7 @@ public class ClientCheck {
     if (args.length > 0) {
       launches(Path.of(args[0]), Path.of(args[1]));
       frames(Path.of(args[0]), Path.of(args[1]));
+      rawFrames(Path.of(args[0]), Path.of(args[1]));
     }
     badLaunchers();
     badApps();
@@ -313,10 +320,174 @@ public class ClientCheck {
     check("a stream asked for after the end says the same", after.startsWith("the app has ended (exit 0"), after);
   }
 
+  private static int[] argb(ApksimRawFrame frame) {
+    int[] pixels = new int[frame.width() * frame.height()];
+    frame.copyTo(pixels);
+    return pixels;
+  }
+
+  private static int[] argb(byte[] png) throws IOException {
+    var image = ImageIO.read(new ByteArrayInputStream(png));
+    return image.getRGB(0, 0, image.getWidth(), image.getHeight(), null, 0, image.getWidth());
+  }
+
+  /** The newest frame once nothing more comes for a second. */
+  private static ApksimRawFrame last(ApksimRawFrames frames) throws Exception {
+    ApksimRawFrame last = null;
+    for (ApksimRawFrame f; (f = frames.next(Duration.ofSeconds(1))) != null; ) last = f;
+    return last;
+  }
+
+  /** The files a stream shares with the app, by either side: none outlives being mapped. */
+  private static List<Path> frameFiles() throws IOException {
+    try (var all = Files.walk(Path.of(System.getProperty("java.io.tmpdir")), 2)) {
+      return all.filter(f -> f.getFileName().toString().startsWith("frames-")).toList();
+    } catch (java.io.UncheckedIOException e) {
+      return List.of(); // another program's folder
+    }
+  }
+
+  /** The running clients' folders, this program's and any other's. */
+  private static List<Path> clientFolders() throws IOException {
+    try (var all = Files.list(Path.of(System.getProperty("java.io.tmpdir")))) {
+      return all.filter(f -> f.getFileName().toString().startsWith("apksim-client-")).toList();
+    }
+  }
+
+  /**
+   * A host of its own that gives no frame back until it has all four, which the client never does: the app then draws on
+   * without it, and into the first buffer that is given back it draws the screen as it is by then.
+   */
+  private static void holdsAll(ApksimInstance app, Path file) throws Exception {
+    var feed = ApksimInstance.class.getDeclaredMethod("feed", String.class);
+    feed.setAccessible(true);
+    Object channel = feed.invoke(app, "framewatch " + file);
+    var line = channel.getClass().getDeclaredMethod("line");
+    var send = channel.getClass().getDeclaredMethod("send", String.class);
+    var close = channel.getClass().getDeclaredMethod("close");
+    for (var m : List.of(line, send, close)) m.setAccessible(true);
+    String[] made = ((String) line.invoke(channel)).split(" ", 7); // s GEN W H 4 PATH
+    int size = Integer.parseInt(made[2]) * Integer.parseInt(made[3]) * 4;
+    java.nio.ByteBuffer all;
+    try (var c = java.nio.channels.FileChannel.open(Path.of(made[5]))) {
+      all = c.map(java.nio.channels.FileChannel.MapMode.READ_ONLY, 0, 4L * size);
+    }
+    Files.delete(Path.of(made[5]));
+    line.invoke(channel); // the first frame
+    for (int i = 0; i < 3; i++) {
+      app.command("redraw");
+      line.invoke(channel);
+    }
+    byte[] before = new byte[4 * size];
+    all.get(0, before);
+    app.command("home");
+    app.command("settle");
+    byte[] after = new byte[4 * size];
+    all.get(0, after);
+    check("with every buffer held, none is drawn into", Arrays.equals(before, after), "one changed");
+    send.invoke(channel, "r 2");
+    var next = CompletableFuture.supplyAsync(() -> {
+      try {
+        return (String) line.invoke(channel); // f SEQ INDEX PRESENT_US COPY_US DROPPED
+      } catch (ReflectiveOperationException e) {
+        return e.toString();
+      }
+    });
+    String[] frame = next.completeOnTimeout("none in 10 s", 10, TimeUnit.SECONDS).get().split(" ");
+    check("one given back gets the screen there is by then", frame.length == 6 && frame[1].equals("5") && frame[2].equals("1")
+        && !frame[5].equals("0"), String.join(" ", frame));
+    all.get(0, after);
+    check("which is another by now", !Arrays.equals(before, size, 2 * size, after, size, 2 * size), "the old one");
+    close.invoke(channel);
+    app.command("resume");
+    app.command("settle");
+  }
+
+  /** What a window on this computer does: the screen's own pixels, shared. */
+  private static void rawFrames(Path launcher, Path apk) throws Exception {
+    List<Path> others = clientFolders();
+    ApksimInstance app = ApksimLaunch.of(launcher, apk).options("--headless", "--device", "tablet").start();
+    List<Path> folder = clientFolders().stream().filter(f -> !others.contains(f)).toList(); // app's, whose name it does not tell
+    ApksimRawFrames open;
+    try (app) {
+      app.command("settle");
+      ApksimRawFrames frames = app.rawFrames();
+      ApksimRawFrame still = last(frames);
+      check("a still screen is shared at once", still != null, "no frame");
+      int w = still.width(), h = still.height();
+      still.pixels().get(new byte[still.pixels().remaining()]); // a caller's read must not cost the frame, or a later one, its pixels
+      check("and is the screen, pixel for pixel", Arrays.equals(argb(still), argb(app.screenshot())), "another picture");
+      Duration age = Duration.between(still.presented(), Instant.now());
+      check("a raw frame says when it was presented", !age.isNegative() && age.toSeconds() < 20, age);
+      check("nothing is left of its file", frameFiles().isEmpty(), frameFiles());
+
+      try (ApksimRawFrames second = app.rawFrames(); ApksimFrames jpegs = app.frames()) {
+        app.command("rotate right");
+        app.command("settle");
+        ApksimRawFrame turned = last(frames);
+        check("a turned display is shared at its new size", turned != null && turned.width() == h && turned.height() == w, turned);
+        check("and is that screen", Arrays.equals(argb(turned), argb(app.screenshot())), "another picture");
+        ApksimRawFrame too = last(second);
+        check("and so for a second stream", too != null && Arrays.equals(argb(too), argb(turned)), too);
+        check("beside a JPEG one", until(jpegs, f -> f.deviceWidth() == h) != null, "no frame");
+      }
+
+      // A caller that holds a frame and takes no other, while the app draws many more than there are buffers.
+      ApksimRawFrame held = last(frames);
+      if (held == null) {
+        app.command("redraw");
+        held = frames.next(Duration.ofSeconds(10));
+      }
+      int[] before = argb(held);
+      for (int i = 0; i < 6; i++) { // each at the same size, so in the same memory
+        for (String screen : List.of("home", "resume")) {
+          app.command(screen);
+          app.command("settle");
+        }
+      }
+      app.command("home");
+      app.command("settle");
+      ApksimRawFrame home = last(frames);
+      check("a slow reader gets the last screen, and can tell it missed some", home != null && home.number() > held.number() + 1
+          && !Arrays.equals(argb(home), before), home);
+      Thread.sleep(4000); // past the idle trim: the screenshot is drawn anew, black
+      app.screenshot();
+      ApksimRawFrame stray = frames.next(Duration.ofSeconds(1));
+      check("a screenshot in the background is not shared", stray == null, stray);
+      app.command("resume");
+      app.command("settle");
+      ApksimRawFrame back = last(frames);
+      check("and what comes after it", back != null && Arrays.equals(argb(back), argb(app.screenshot())), back);
+
+      frames.close();
+      String closed = failure(() -> frames.next(Duration.ofSeconds(5)));
+      check("a closed raw stream says so", closed.equals("the frame stream is closed"), closed);
+      for (int i = 0; i < 50 && !streamThreads(app).isEmpty(); i++) Thread.sleep(100);
+      check("the last raw stream closed, its threads are gone", streamThreads(app).isEmpty(), streamThreads(app));
+      holdsAll(app, folder.get(0).resolve("held"));
+      // Somebody else's files where the next stream would make its own.
+      List<Path> taken = new ArrayList<>();
+      for (int i = 1; i <= 50; i++) taken.add(Files.writeString(folder.get(0).resolve("frames-" + i + ".1"), "somebody else's"));
+      try (ApksimRawFrames none = app.rawFrames()) {
+        String why = failure(() -> { for (int i = 0; i < 3; i++) none.next(Duration.ofSeconds(5)); });
+        check("a file that is there already ends the stream", why.equals("the frame stream ended"), why);
+      }
+      List<Path> changed = new ArrayList<>();
+      for (Path f : taken) if (!Files.exists(f) || !Files.readString(f).equals("somebody else's")) changed.add(f);
+      check("and is left alone", changed.isEmpty(), changed);
+      for (Path f : taken) Files.deleteIfExists(f);
+      open = app.rawFrames();
+      check("one opened after all were closed starts with the screen", open.next(Duration.ofSeconds(10)) != null, "no frame");
+    }
+    String ended = failure(() -> { while (true) open.next(Duration.ofSeconds(10)); });
+    check("a raw stream ends with the app and says how", ended.startsWith("the app has ended (exit 0"), ended);
+  }
+
   private static void launches(Path launcher, Path apk) throws Exception {
     List<String> output = new CopyOnWriteArrayList<>();
+    List<ApksimLogLine> log = new CopyOnWriteArrayList<>();
     List<ApksimLaunch.Command> commands = new CopyOnWriteArrayList<>();
-    ApksimInstance app = ApksimLaunch.of(launcher, apk).options("--headless", "--device", "tablet").output(output::add)
+    ApksimInstance app = ApksimLaunch.of(launcher, apk).options("--headless", "--device", "tablet").output(output::add).log(log::add)
         .processBuilder(command -> {
           commands.add(command);
           return new ProcessBuilder(command.arguments());
@@ -370,6 +541,29 @@ public class ClientCheck {
       ApksimShellResult png = app.shell("screencap", "-p"), whole = app.shell("screencap");
       check("bytes that are no text arrive as they are", png.status() == 0 && !png.truncated() && ImageIO.read(new ByteArrayInputStream(png.output())) != null, png);
       check("a long output says that it was cut", whole.status() == 0 && whole.truncated() && whole.output().length == 256 * 1024, whole);
+      String said = "tab\there \\n é";
+      Instant before = Instant.now();
+      app.shell("log", "-p", "w", "-t", "ClientCheck", said);
+      app.shell("log", "-t", "ClientCheck", "two\nlines");
+      List<ApksimLogLine> mine = List.of();
+      for (int i = 0; i < 50 && mine.size() < 3; i++) {
+        Thread.sleep(20);
+        mine = log.stream().filter(l -> l.tag().equals("ClientCheck")).toList();
+      }
+      check("reads the app's log", mine.size() == 3 && mine.get(0).level() == 'W' && mine.get(0).message().equals(said)
+          && Duration.between(before, mine.get(0).time()).abs().toSeconds() < 5 && mine.get(1).level() == 'I'
+          && mine.get(1).message().equals("two") && mine.get(2).message().equals("lines"), mine);
+      int turned = log.size();
+      for (int i = 0; i < 6; i++) { // showing the log on stderr, or no more, must not make a hole in it
+        app.command(i % 2 == 0 ? "logcat on" : "logcat off");
+        app.command(i % 2 == 0 ? "rotate right" : "rotate left"); // which ends the activity, and logs that
+      }
+      List<String> ends = List.of();
+      for (int i = 0; i < 50 && ends.size() < 6; i++) {
+        Thread.sleep(20);
+        ends = log.subList(turned, log.size()).stream().map(ApksimLogLine::message).filter(m -> m.endsWith("in: DESTROYED")).toList();
+      }
+      check("all of it, while logcat is turned on and off", ends.size() == 6, ends);
       token = Files.readString(commands.get(0).folder().resolve("token"));
       check("keeps the token out of the arguments and the output",
           !commands.get(0).arguments().toString().contains(token) && !output.toString().contains(token), commands);
@@ -392,6 +586,47 @@ public class ClientCheck {
     try (ApksimInstance timed = ApksimLaunch.of(launcher, apk).options("--headless", "--timeout", "8").start()) {
       ApksimExit end = timed.onExit().get(30, TimeUnit.SECONDS);
       check("an app that ends by itself tells the client", end.status() == 124 && !end.reason().isEmpty(), end);
+    }
+
+    List<ApksimLogLine> last = new CopyOnWriteArrayList<>();
+    try (ApksimInstance crashes = ApksimLaunch.of(launcher, apk).options("--headless").log(last::add).processBuilder(command -> {
+      ProcessBuilder b = new ProcessBuilder(command.arguments());
+      b.environment().put("APKSIM_LOGCAT", "1");  // which shows the log on stderr too, and takes none of it from the client
+      return b;
+    }).start()) {
+      check("the log has the app's start", last.stream().anyMatch(l -> l.message().contains("dev.apksim.gapsfixture.Main")), last);
+      String end = failure(() -> {
+        crashes.command("open gapsfixture://throw");
+        while (true) crashes.run("ping");
+      });
+      crashes.onExit().get(5, TimeUnit.SECONDS);
+      check("a crash's trace is in the log when the end is told", end.contains("exit 10") && last.stream().anyMatch(l -> l.level() == 'E'
+          && l.tag().equals("AndroidRuntime") && l.message().startsWith("FATAL EXCEPTION")), last);
+    }
+
+    // A listener that stops for a while: more is logged than the connection (a long tag fills it) and the log hold.
+    CountDownLatch go = new CountDownLatch(1);
+    String tag = "Flood" + "d".repeat(2000);
+    AtomicInteger flood = new AtomicInteger();
+    List<String> missed = new CopyOnWriteArrayList<>();
+    try (ApksimInstance busy = ApksimLaunch.of(launcher, apk).options("--headless").log(l -> {
+      if (l.tag().equals("apksim")) missed.add(l.message());
+      if (!l.tag().equals(tag)) return;
+      flood.incrementAndGet();
+      try {
+        go.await();
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+    }).start()) {
+      for (int i = 0; i < 8; i++) busy.shell("log", "-t", tag, "x\n".repeat(4999) + "x");
+      go.countDown();
+      int all = 0;
+      for (int i = 0; i < 100 && all != 40_000; i++) {
+        Thread.sleep(100);
+        all = flood.get() + missed.stream().filter(m -> m.contains(" lines of the app's log missed")).mapToInt(m -> Integer.parseInt(m.split(" ")[0])).sum();
+      }
+      check("a slow listener is told how many lines it missed", all == 40_000 && !missed.isEmpty(), flood + " read, " + missed);
     }
 
     Path notAnApk = Files.writeString(Files.createTempFile("client-check", ".apk"), "not an APK");

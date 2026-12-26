@@ -20,6 +20,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -37,6 +38,8 @@ public final class ApksimInstance implements AutoCloseable {
   private final CompletableFuture<ApksimExit> exit = new CompletableFuture<>();
   private final ArrayDeque<String> tail = new ArrayDeque<>();
   private final Thread atShutdown;
+  /** Completes when the app's log is being read, or with why it cannot be; done at once when nobody wants it. */
+  private final CompletableFuture<Void> logging = new CompletableFuture<>();
   private volatile String exitReason = "";
   private final AtomicInteger shots = new AtomicInteger();
   /** Held while a command is in flight: the channel answers in order, so there is one at a time. */
@@ -53,10 +56,15 @@ public final class ApksimInstance implements AutoCloseable {
     Thread reader = new Thread(() -> read(launch), "apksim-client-output");
     reader.setDaemon(true);
     reader.start();
+    Thread log = new Thread(() -> readLog(launch.log), "apksim-client-log");
+    log.setDaemon(true);
+    if (launch.log == null) logging.complete(null);
+    else log.start();
     process.onExit().thenAcceptAsync(p -> {
       try {
         // Its last lines, the exit line among them. Bounded: something it started may hold its output open.
         reader.join(2000);
+        log.join(2000);
       } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
       }
@@ -107,8 +115,9 @@ public final class ApksimInstance implements AutoCloseable {
       if (port.isDone()) {
         int left = (int) Math.max(1, Math.min(Integer.MAX_VALUE, (deadline - System.nanoTime()) / 1_000_000));
         String answer = ask("ping", left);
-        if (answer.equals("pong")) return;
-        throw new IOException("ping: " + answer);
+        if (!answer.equals("pong")) throw new IOException("ping: " + answer);
+        logging.get(Math.max(1, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+        return;
       }
     } catch (TimeoutException | SocketTimeoutException e) {
       throw new IOException("not ready after " + timeout.toMillis() + " ms" + lastLines(), e);
@@ -271,27 +280,46 @@ public final class ApksimInstance implements AutoCloseable {
    * @throws IOException if the instance has ended or did not answer in time
    */
   public ApksimFrames frames(int quality, boolean bars) throws IOException {
+    return new ApksimFrames(feed("stream " + quality + (bars ? " bars" : "")), this::ending);
+  }
+
+  /**
+   * The screen as it changes, as raw pixels in memory shared with the app: for a window on this computer. To send the
+   * screen anywhere else, {@link #frames()} are JPEGs. Without the system bars or a round display's mask.
+   *
+   * @throws IOException if the instance has ended or did not answer in time
+   */
+  public ApksimRawFrames rawFrames() throws IOException {
+    Path file = folder.resolve("frames-" + shots.incrementAndGet());
+    return new ApksimRawFrames(feed("framewatch " + file), file, this::ending);
+  }
+
+  /** A connection of its own that {@code line} has made a feed: commands go on beside it. */
+  private Channel feed(String line) throws IOException {
     int timeoutMs = (int) Math.min(Integer.MAX_VALUE, commandTimeout.toMillis());
     if (!process.isAlive()) throw ended(new IOException("the app has ended"));
     Channel stream = null;
     try {
-      stream = connect(timeoutMs); // its own: commands go on beside it
-      String answer = stream.exchange("stream " + quality + (bars ? " bars" : ""), timeoutMs);
-      if (!answer.equals("ok stream")) throw new IOException("stream: " + answer);
+      stream = connect(timeoutMs);
+      String name = line.substring(0, line.indexOf(' '));
+      String answer = stream.exchange(line, timeoutMs);
+      if (!answer.equals("ok " + name)) throw new IOException(name + ": " + answer);
+      return stream;
     } catch (IOException e) {
       if (stream != null) stream.close();
       if (e instanceof SocketTimeoutException && !exit.isDone()) throw e;
       // Nobody listens: more likely an app that restarts its own process, which the caller tries again for, than an end.
       throw ended(e, stream == null ? 500 : 5000);
     }
-    return new ApksimFrames(stream, () -> {
-      try {
-        // The connection closes a moment before the process is gone.
-        return "the app has ended (" + exit.get(5, TimeUnit.SECONDS) + ")";
-      } catch (InterruptedException | java.util.concurrent.ExecutionException | TimeoutException e) {
-        return "the frame stream ended";
-      }
-    });
+  }
+
+  /** Why a feed's connection closed. It does so a moment before the process is gone. */
+  private String ending() {
+    try {
+      return "the app has ended (" + exit.get(5, TimeUnit.SECONDS) + ")";
+    } catch (InterruptedException | java.util.concurrent.ExecutionException | TimeoutException e) {
+      return "the frame stream ended";
+    }
   }
 
   /** Completes when the app ends, by itself or not. Cancelling or completing the returned future changes nothing. */
@@ -378,6 +406,39 @@ public final class ApksimInstance implements AutoCloseable {
     } catch (IOException e) {
       // The process was killed.
     }
+  }
+
+  private void readLog(Consumer<ApksimLogLine> listener) {
+    CompletableFuture<Process> gone = process.onExit(); // not `exit`, which waits for this thread
+    CompletableFuture.anyOf(port, gone).join();
+    // Again after each end: an app that restarts its own process has a new log, on the same port.
+    while (!gone.isDone()) {
+      try (Channel channel = connect(10_000)) {
+        String answer = channel.exchange("logwatch", 10_000);
+        if (!answer.equals("ok logwatch")) {
+          logging.completeExceptionally(new IOException("this apksim cannot send the app's log, use a newer one: " + answer));
+          return;
+        }
+        logging.complete(null);
+        channel.waitForever(); // an app may log nothing for as long as it likes
+        while (true) {
+          String line = channel.line();
+          try {
+            listener.accept(ApksimLogLine.parse(line));
+          } catch (Throwable e) {
+            // The listener's own fault must not cost it the lines after this one.
+          }
+        }
+      } catch (IOException e) {
+        // It has ended, or does not listen again yet.
+      }
+      try {
+        gone.get(50, TimeUnit.MILLISECONDS);
+      } catch (InterruptedException | java.util.concurrent.ExecutionException | TimeoutException e) {
+        // It runs on.
+      }
+    }
+    logging.complete(null); // or it ended before there was a log
   }
 
   private String lastLines() {

@@ -138,6 +138,7 @@ final class HwRenderer {
         SimWindow.present(next.getPlanes()[0].getBuffer());
         if (FrameStream.active()) FrameStream.frame(next.getPlanes()[0].getBuffer(), next.getWidth(), next.getHeight());
         if (SharedSurface.active()) SharedSurface.frame(next.getPlanes()[0].getBuffer(), next.getWidth(), next.getHeight());
+        if (SharedFrames.active()) SharedFrames.frame(next.getPlanes()[0].getBuffer(), next.getWidth(), next.getHeight());
         if (FlightRecorder.screen) FlightRecorder.frame(next.getPlanes()[0].getBuffer(), next.getWidth(), next.getHeight());
         synchronized (frameLock) {
           if (current != null) current.close();

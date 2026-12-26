@@ -35,7 +35,8 @@ final class AdbLog {
 
   private static final int CAPACITY = 20_000;
   private static final ArrayDeque<Line> ring = new ArrayDeque<>();
-  private static long seq;  // lines ever added; the ring holds the last ring.size() of them
+  private static volatile long seq;  // lines ever added; the ring holds the last ring.size() of them
+  private static long cleared;  // seq when `logcat -c` last emptied it
   private static volatile PrintStream delegate;
   private static PrintStream tee;
   private static final long PID = ProcessHandle.current().pid();
@@ -82,6 +83,12 @@ final class AdbLog {
     if (tee != null) intercept();
   }
 
+  /** The app's log goes to STREAM too, or with null nowhere else. A log being kept misses nothing. */
+  static synchronized void showOn(PrintStream stream) {
+    ShadowLog.stream = stream;
+    reattach();
+  }
+
   /** Whether the log is kept (install has run). */
   static synchronized boolean installed() {
     return tee != null;
@@ -96,6 +103,7 @@ final class AdbLog {
   static synchronized void clear() {
     takeNative();
     ring.clear();
+    cleared = seq;
   }
 
   /** Failure bundles: the first lines from a mark on, kept whatever the ring drops (keepHead, head). */
@@ -193,22 +201,30 @@ final class AdbLog {
         epochNanos);
   }
 
+  /** As {@link #next}, without the lock or the native lines still queued: for a process that is ending. */
+  static long written() {
+    return seq;
+  }
+
   /** The sequence number the next line will get. */
   static synchronized long next() {
     takeNative();
     return seq;
   }
 
-  /** Lines read: what arrived from the asked-for position on (or the oldest kept), and where the next read starts. */
-  record Batch(List<Line> lines, long next) {}
+  /**
+   * Lines read: what arrived from the asked-for position on (or the oldest kept), where the next read starts, and how many
+   * from that position on the ring no longer had, those `logcat -c` threw away left out.
+   */
+  record Batch(List<Line> lines, long next, long missed) {}
 
   /** Lines from sequence number `from` on, waiting up to `waitMs` for one to arrive if there are none yet. */
   static synchronized Batch since(long from, long waitMs) throws InterruptedException {
     takeNative();
     if (seq <= from && waitMs > 0) AdbLog.class.wait(waitMs);
-    if (from >= seq) return new Batch(new ArrayList<>(), seq);
+    if (from >= seq) return new Batch(new ArrayList<>(), seq, 0);
     long oldest = seq - ring.size();
-    if (from <= oldest) return new Batch(new ArrayList<>(ring), seq);
+    if (from <= oldest) return new Batch(new ArrayList<>(ring), seq, Math.max(0, oldest - Math.max(from, cleared)));
     int count = (int) (seq - from);
     List<Line> out = new ArrayList<>(count);
     // A live logcat often wakes for just a few lines. Don't scan the whole ring under the writer's lock.
@@ -216,13 +232,13 @@ final class AdbLog {
       var it = ring.descendingIterator();
       for (int j = 0; j < count; j++) out.add(it.next());
       java.util.Collections.reverse(out);
-      return new Batch(out, seq);
+      return new Batch(out, seq, 0);
     }
     long i = oldest;
     for (Line l : ring) {
       if (i++ >= from) out.add(l);
     }
-    return new Batch(out, seq);
+    return new Batch(out, seq, 0);
   }
 
   /** Splits what Robolectric writes ("D/Tag: message", then any stack trace) into lines, one buffer per thread. */
