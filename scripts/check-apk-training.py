@@ -34,6 +34,10 @@ class TrainingSlot {
         Storage.dataDir(root, pkg);
         throw new AssertionError("allocation accepted invalid training directory");
       } catch (java.io.IOException expected) {}
+      try {
+        SimTestStorage.root();
+        throw new AssertionError("test reports accepted invalid training directory");
+      } catch (java.io.IOException expected) {}
       return;
     }
     Path slot = Storage.peekDataDir(root, pkg);
@@ -44,6 +48,18 @@ class TrainingSlot {
       if (!ReplacedClasses.known().contains("sample/Patched")) throw new AssertionError();
       if (!ClassCache.open(new String[0], pkg).hints().contains(args[1])) throw new AssertionError();
       if (!"an unrelated option".equals(System.getProperty("note"))) throw new AssertionError();
+    }
+    if (args[0].equals("ordinary") || args[0].equals("pair")) {
+      // A recording can write a report both in the test and in a listener after teardown.
+      // Neither the default destination nor an inherited testOutputs may receive it.
+      boolean pair = args[0].equals("pair");
+      Path outputs = state.resolve("reports");
+      if (!pair) System.setProperty("apksim.testOutputs", outputs.toString());
+      if (!outputs.toString().equals(System.getProperty("apksim.testOutputs"))) throw new AssertionError();
+      Path reports = (pair ? slot.getParent() : root).resolve("test-outputs/googletest");
+      if (!SimTestStorage.root().equals(pair ? reports : outputs.resolve("googletest"))) throw new AssertionError();
+      System.clearProperty("apksim.testOutputs");
+      if (!SimTestStorage.root().equals(reports)) throw new AssertionError();
     }
     if (!Storage.dataDir(root, pkg).equals(slot)) throw new AssertionError();
     Path device = SlotDevice.dirFor(slot);
@@ -87,6 +103,8 @@ def train(state, key):
         (lists / "one").write_text("10 Test#method\n" + CLASS + "\n")
         args.append(apk)
     env = dict(os.environ, KEY=key, _JAVA_OPTIONS=OPTIONS)
+    if key == "pair":
+        env["_JAVA_OPTIONS"] += f' -Dapksim.testOutputs="{state / "reports"}"'
     if key == "interrupt":
         # HotSpot applies this after even an explicit --jvm cacheRoot. It must not select saved slots.
         env["_JAVA_OPTIONS"] += f' -Dapksim.cacheRoot="{state / "cache"}"'
@@ -154,7 +172,7 @@ def launch():
         hint = cache / HINT
         hint.parent.mkdir(parents=True, exist_ok=True)
         hint.write_text(CLASS + "\n")
-    slot = probe(state, cache, name, "launch")
+    slot = probe(state, cache, name, "pair" if key == "pair" else "launch")
     if mode == "prewarm":
         assert probe(state, cache, name, "restart") == slot
     stage = "boot" if "-Dapksim.aotBoot" in props else mode
@@ -247,7 +265,7 @@ def check():
         (linked / "tmp").symlink_to(state / "tmp")
         train(linked, "linked")
         assert not (linked / "lost").exists()
-        print("ok   APK training slots, restarts, hints, hot fixes, concurrent pair, fallback and failures")
+        print("ok   APK training slots, restarts, hints, hot fixes, concurrent pair, test reports, fallback and failures")
 
 
 if __name__ == "__main__":
