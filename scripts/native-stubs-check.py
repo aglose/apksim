@@ -267,6 +267,42 @@ def checks(path):
         epoll_copies(lib, check)
     gl_checks(lib, call, check)
 
+    # App-scoped environment: defaults, mutations, environ table, and isolation from the host process.
+    host_libc = C.CDLL(None)
+    host_getenv = host_libc.getenv
+    host_getenv.argtypes, host_getenv.restype = [C.c_char_p], C.c_char_p
+    c_getenv = C.CFUNCTYPE(C.c_char_p, C.c_char_p)(lib.bionic_lookup(b"getenv"))
+    c_setenv = C.CFUNCTYPE(C.c_int, C.c_char_p, C.c_char_p, C.c_int)(lib.bionic_lookup(b"setenv"))
+    c_unsetenv = C.CFUNCTYPE(C.c_int, C.c_char_p)(lib.bionic_lookup(b"unsetenv"))
+    c_putenv = C.CFUNCTYPE(C.c_int, C.c_char_p)(lib.bionic_lookup(b"putenv"))
+    c_clearenv = C.CFUNCTYPE(C.c_int)(lib.bionic_lookup(b"clearenv"))
+    env_addr = lib.bionic_lookup(b"environ")
+    def env_entries():
+        out, i, table = [], 0, C.POINTER(C.c_char_p).from_address(env_addr)
+        while table and table[i]:
+            out.append(table[i])
+            i += 1
+        return out
+    check("app env has Android defaults",
+          (c_getenv(b"ANDROID_ROOT"), c_getenv(b"ANDROID_DATA"), c_getenv(b"ANDROID_STORAGE")),
+          (b"/system", b"/data", b"/storage"))
+    check("app environ lists Android defaults",
+          all(e in env_entries() for e in (b"ANDROID_ROOT=/system", b"ANDROID_DATA=/data", b"ANDROID_STORAGE=/storage")), True)
+    check("app setenv updates app env", (c_setenv(b"APKSIM_STUB_ENV", b"one", 1), c_getenv(b"APKSIM_STUB_ENV")), (0, b"one"))
+    check("app setenv overwrite=0 keeps value", (c_setenv(b"APKSIM_STUB_ENV", b"two", 0), c_getenv(b"APKSIM_STUB_ENV")), (0, b"one"))
+    check("app setenv does not leak to host", host_getenv(b"APKSIM_STUB_ENV"), None)
+    put_buf = C.create_string_buffer(b"APKSIM_STUB_PUT=alpha")
+    check("app putenv updates app env", (c_putenv(put_buf), c_getenv(b"APKSIM_STUB_PUT")), (0, b"alpha"))
+    check("app putenv does not leak to host", host_getenv(b"APKSIM_STUB_PUT"), None)
+    check("app unsetenv removes key", (c_unsetenv(b"APKSIM_STUB_ENV"), c_getenv(b"APKSIM_STUB_ENV")), (0, None))
+    host_path = host_getenv(b"PATH")
+    if host_path is not None:
+        check("app unsetenv(PATH) leaves host PATH intact",
+              (c_unsetenv(b"PATH"), c_getenv(b"PATH"), host_getenv(b"PATH")), (0, None, host_path))
+    check("app clearenv clears app env only",
+          (c_clearenv(), c_getenv(b"ANDROID_ROOT"), env_entries(), host_getenv(b"PATH")),
+          (0, None, [], host_path))
+
     # A slot per name, not per library that imports it, and stubs for every name past them.
     check("a name has one stub", lib.missing_stub(b"inotify_init1"), lib.missing_stub(b"inotify_init1"))
     many = [lib.missing_stub(b"filler_%d" % i) for i in range(1100)]

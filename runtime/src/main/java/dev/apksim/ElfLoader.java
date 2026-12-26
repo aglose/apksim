@@ -245,6 +245,7 @@ final class ElfLoader {
     if (libDir != null) return libDir;
     Path dir = libraryDir();
     System.load(HostOs.runtimeLib("libelfloader").toString());
+    OsEnv.attachNative();
     nativeSetScratch(Storage.scratch().toString());
     Path sys = syslibDir();
     if (sys != null) nativeSetSyslibDir(sys.toString());
@@ -715,6 +716,17 @@ final class ElfLoader {
 
   /** Returns once native code has logged a line nobody took. */
   static native void nativeAwaitLog();
+
+  /** Initializes or resets native/bionic_common.c's app-scoped environment from NUL-delimited UTF-8 "K=V" entries. */
+  static native void nativeEnvInit(byte[] packed);
+
+  static native byte[] nativeGetenv(byte[] name);
+
+  static native int nativeSetenv(byte[] name, byte[] value, boolean overwrite);
+
+  static native int nativeUnsetenv(byte[] name);
+
+  static native byte[] nativeEnviron();
 
   private static native void nativeSetScratch(String folder);
 

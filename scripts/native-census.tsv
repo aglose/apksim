@@ -799,7 +799,7 @@ chroot	c	host-same	host-same
 cimag	m	host-same	host-same
 cimagf	m	host-same	host-same
 cimagl	m	host-differs	host-same/host-differs	mac: long double is 16 bytes, IEEE quad, against 8; x86_64: __float128 (__float128 complex) against long double (long double complex) noexcept	Mac: Android's long double is IEEE quad; macOS's is a double; x86_64 Linux: Android's long double is IEEE quad; glibc's is the x87's
-clearenv	c	missing	host-same
+clearenv	c	shim	shim
 clearerr	c	shim	shim
 clearerr_unlocked	c	shim	shim
 clock	c	host-same	host-same
@@ -995,7 +995,7 @@ endprotoent	c	host-same	host-same
 endpwent	c	host-differs	host-differs		the Mac's or the image's user database (getpwuid, getpwnam, getgrgid and getgrnam are shims)
 endservent	c	host-same	host-same
 endutent	c	missing	host-same
-environ	c	host-same	host-same	mac: not in the host's headers	Mac: not declared, the same
+environ	c	shim	shim
 epoll_create	c	shim	host-same
 epoll_create1	c	shim	host-same
 epoll_ctl	c	shim	host-same
@@ -2476,7 +2476,7 @@ putc	c	shim	shim
 putc_unlocked	c	shim	shim
 putchar	c	host-same	host-same
 putchar_unlocked	c	host-same	host-same
-putenv	c	host-same	host-same
+putenv	c	shim	shim
 puts	c	host-same	host-same
 pututline	c	missing	host-same/host-differs	x86_64: utmp is 400 bytes against 384	x86_64 Linux: utmp is 400 bytes there, 384 in glibc
 putwc	c	shim	shim
@@ -2594,7 +2594,7 @@ setbuf	c	shim	shim
 setbuffer	c	shim	shim
 setdomainname	c	host-same	host-same	mac: int (char const*, unsigned long) against int (char const*, int)	Mac: the length is an int here: the low half of the size_t there
 setegid	c	host-same	host-same
-setenv	c	host-same	host-same
+setenv	c	shim	shim
 seteuid	c	host-same	host-same
 setfsgid	c	shim	host-same
 setfsuid	c	shim	host-same
@@ -2879,7 +2879,7 @@ ungetwc	c	shim	shim
 unlink	c	shim	host-same	mac: AT_EACCESS 512/16, AT_FDCWD -100/-2, AT_REMOVEDIR 512/128, AT_SYMLINK_FOLLOW 1024/64 and 3 more	Mac: takes none of the AT_* constants
 unlinkat	c	shim	host-same
 unlockpt	c	host-same	host-same
-unsetenv	c	host-same	host-same
+unsetenv	c	shim	shim
 unshare	c	missing	host-same
 uselocale	c	host-same	host-same
 usleep	c	host-same	host-same
