@@ -77,6 +77,19 @@ as guesses are those android-simulator does not settle either.
 - **Not done:** there is no flow control: what a peer sends waits in memory until the app reads it, so a slow reader does
   not slow the writer. An input kept for an app that never takes it stays in memory until the process ends.
 
+## Activities on the other node
+`WearableActivities` is `RemoteActivityHelper.startRemoteActivity` of androidx.wear's remote-interactions ("open on phone"). That
+library is no Play services client: it broadcasts `REMOTE_INTENT`, with the intent and a `ResultReceiver`, to the companion app, on a
+phone the one `getCompanionPackageForNode` names. The app is not installed here, so the pilot takes the broadcast and sends its
+action, link and categories as fields of their own (`ACT`): an `intent:` URI changes a link whose scheme has a character such as `_`.
+By the helper's documentation nothing else crosses: no extras, package or component. The other node starts it as another app would,
+and its answer (`OPENED`) completes the helper's future.
+- **Which node:** the one named. Without one, a watch's first peer; a phone's helper asks for each watch by itself.
+- **What fails:** a node that is not connected or leaves before it answers, and a link that no activity there takes (with `CATEGORY_DEFAULT`) or only
+  ones that are not exported; an exported one opens even if another matches better. Web and Play Store links with no activity of the app succeed, as a device has a browser and a Play Store.
+- `availabilityStatus` is `STATUS_UNKNOWN`: a watch's comes from the Wear SDK, whose version is 0 here.
+- **Not done:** the other instance's window is not brought to the front. None of it has been compared with a device.
+
 ## Listener services
 `WearableServices` finds the app's `WearableListenerService`s for an event through its manifest's filters, binds them (the runtime's
 `BoundServices` creates them as a device does) and calls the same `IWearableListener` the live listeners have. The library
@@ -89,7 +102,8 @@ device, where Play services has another uid (the log says so once).
 ## Checks
 `scripts/wearable-pilot-check.sh` (by hand, about a minute). `WearableInstrumentTest` is the client in one app with no peer.
 `PairedTest` is a watch run against a phone instance with `MainActivity` open: the test tells the phone what to call by messages to
-`/do/COMMAND` (`Commands`), and `again` is a second run against the same phone. Test bodies run on the main thread here, so
+`/do/COMMAND` (`Commands`), and `again` is a second run against the same phone. `activitiesOnThePeer` runs with `--device watch` and
+`--start-activities`, the other tests with neither. Test bodies run on the main thread here, so
 they wait with `Waits`, which lets the main looper run. The script runs the unpaired calls and
 both classes with the fixture built for the 20.0.1 client too (`-PwearableClient=20.0.1`), which found the feature list missing.
 `messageWithPriority` is skipped with that client, which has no `MessageOptions`; any other skipped test fails the script. Its instances

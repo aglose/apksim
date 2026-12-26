@@ -62,7 +62,8 @@ import org.robolectric.shadows.ShadowBinder;
  * <p>Backed by {@link ExternalBinders}. Serves unmodified
  * {@code com.google.android.gms:play-services-wearable} clients for {@code NodeClient},
  * {@code MessageClient} and, through {@link WearableData}, {@link WearableCapabilities} and
- * {@link WearableChannels}, {@code DataClient}, {@code CapabilityClient} and {@code ChannelClient}.
+ * {@link WearableChannels}, {@code DataClient}, {@code CapabilityClient} and {@code ChannelClient}, and
+ * {@code RemoteActivityHelper} through {@link WearableActivities}.
  * Messages are routed strictly to the requested {@code targetNode} (never broadcast to other
  * peers), and Unix domain socket listeners refuse to overwrite an existing socket path so parallel
  * CI runs stay isolated.
@@ -280,6 +281,7 @@ public final class WearablePilot {
   private final WearableChannels channels = new WearableChannels(this);
   private final WearableServices services = new WearableServices(this);
   private final WearableRequests requests = new WearableRequests(this);
+  private final WearableActivities activities = new WearableActivities(this);
   private final boolean watch;
 
   private WearablePilot(Application app, String nodeId, String nodeDisplayName) {
@@ -302,6 +304,7 @@ public final class WearablePilot {
     if (first) current = pilot = create(app);
     WearablePilot installed = pilot;
     if (!first) pilot.onDeliveryThread(() -> installed.services.of(app));
+    pilot.activities.of(app);
 
     PackageInfo gmsPkg = syntheticPackage(GMS_PACKAGE, GMS_VERSION_CODE, "24.36.35", GMS_CERTIFICATE);
     PackageInfo vendingPkg = syntheticPackage(VENDING_PACKAGE, 84000000L, "40.0.0", GMS_CERTIFICATE);
@@ -545,7 +548,7 @@ public final class WearablePilot {
         nodeWriters.remove(id);
         return true;
       }
-      case "MSG", "REQ", "RSP", "PUT", "DEL", "OWN", "CAP", "CHAN" -> {
+      case "MSG", "REQ", "RSP", "PUT", "DEL", "OWN", "CAP", "CHAN", "ACT", "OPENED" -> {
         // KIND <targetNode> <sourceNode> <fields>...
         if (parts.length < 4) return false;
         // A connection speaks for its own node only: one turned away for its id would else change that node's items.
@@ -558,6 +561,7 @@ public final class WearablePilot {
               case "REQ", "RSP" -> requests.received(line.split(" ", -1));
               case "CHAN" -> channels.received(line.split(" ", -1));
               case "CAP" -> capabilities.received(parts);
+              case "ACT", "OPENED" -> activities.received(line.split(" ", -1));
               default -> data.received(line.split(" ", -1));
             }
           } catch (IllegalArgumentException | IndexOutOfBoundsException e) {
@@ -582,6 +586,7 @@ public final class WearablePilot {
     if (connectedPeers.remove(id) == null) return;
     capabilities.peerDisconnected(id);
     channels.peerDisconnected(id);
+    activities.peerDisconnected(id);
     nodeChanged(id, LISTENER_ON_PEER_DISCONNECTED);
   }
 

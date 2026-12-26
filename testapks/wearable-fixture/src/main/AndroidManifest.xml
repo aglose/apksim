@@ -11,6 +11,35 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity
+            android:name=".LinkActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="wearable-fixture" />
+                <data android:scheme="wearable_fixture" />
+            </intent-filter>
+        </activity>
+        <activity-alias
+            android:name=".HiddenLink"
+            android:exported="false"
+            android:targetActivity=".LinkActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="wearable-fixture-hidden" />
+            </intent-filter>
+            <!-- A better match than LinkActivity's own, which is to open all the same. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="wearable-fixture" android:host="both" />
+            </intent-filter>
+        </activity-alias>
         <service
             android:name=".SyncService"
             android:exported="true">
