@@ -7,15 +7,15 @@
 # A temporary HOME and state folder: the user's own folders and standbys are never touched. Launches there have no
 # startup cache, so they are slower, not wrong.
 set -euo pipefail
+unset CDPATH
 [[ "$(uname -s)" == Darwin ]] || { echo "standby-folder-check: macOS only, skipped"; exit 0; }
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 [[ $# -ge 1 && -f "$1" ]] || { echo "usage: standby-folder-check.sh APK" >&2; exit 2; }
 APK="$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")" APKSIM="$ROOT/apksim"
-T="$(mktemp -d)"; T="$(cd -P "$T" && pwd)"
+T="$(mktemp -d)"
+T="$(cd -P -- "${T:?}" && pwd -P)"
 export HOME="$T/home" APKSIM_HOME="$T/state" APKSIM_NO_PIN=1
 unset APKSIM_STANDBY APKSIM_STANDBYS APKSIM_STANDBY_REFILL APKSIM_SANDBOXED APKSIM_BEAM_SANDBOX APKSIM_NOCACHE
-mkdir -p "$HOME/Documents/project" "$HOME/project" "$APKSIM_HOME"
-echo '<gpx><trkpt lat="1" lon="2"></trkpt><trkpt lat="1.1" lon="2"></trkpt></gpx>' > "$HOME/project/track.gpx"
 PORT="" CLIENT=""
 cleanup() {
   [[ -z "$PORT" ]] || python3 "$ROOT/scripts/drive.py" "$PORT" quit >/dev/null 2>&1 || true
@@ -24,6 +24,8 @@ cleanup() {
   rm -rf "$T"
 }
 trap cleanup EXIT
+mkdir -p "$HOME/Documents/project" "$HOME/project" "$APKSIM_HOME"
+echo '<gpx><trkpt lat="1" lon="2"></trkpt><trkpt lat="1.1" lon="2"></trkpt></gpx>' > "$HOME/project/track.gpx"
 fails=0
 
 # listening: whether the state folder's standby waits on its socket (connect only: it goes on waiting).

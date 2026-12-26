@@ -6,9 +6,12 @@
 # folder or file an option names, through a link too.
 # Stand-ins for an install and a checkout in a temporary folder outside the home folder, and a temporary HOME.
 set -euo pipefail
+unset CDPATH
 [[ "$(uname -s)" == Darwin ]] || { echo "check-sandbox-writes: macOS only, skipped"; exit 0; }
 cd "$(dirname "$0")/.."
-T="$(cd "$(mktemp -d)" && pwd -P)"
+# Check mktemp separately: cd "" can succeed and make the current directory the cleanup target.
+T="$(mktemp -d)"
+T="$(cd -P -- "${T:?}" && pwd -P)"
 trap 'rm -rf "$T"' EXIT
 export HOME="$T/home"
 unset APKSIM_HOME APKSIM_NO_PIN APKSIM_SANDBOXED APKSIM_NOCACHE
