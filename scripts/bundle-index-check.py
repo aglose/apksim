@@ -152,9 +152,11 @@ sys.exit(int(failed))
     out.mkdir()
     finder = out / ".DS_Store"
     finder.write_text("root")
-    check(run("pass", *options) == 0 and finder.read_text() == "root", "a new folder with Finder metadata is usable")
-    if not (out / ins.OUTPUT_RECEIPT).exists():
-        out.rename(root / "initial")
+    cov.mkdir()
+    (cov / ".DS_Store").write_text("coverage")
+    check(run("pass", *options) == 0 and finder.read_text() == "root" and (out / ins.OUTPUT_RECEIPT).is_file()
+          and (cov / ins.OUTPUT_RECEIPT).is_file() and (cov / ".DS_Store").read_text() == "coverage",
+          "Finder-seeded outputs get receipts even when no coverage was written")
     check(run("fail", *options) == 1, "create a failure for Finder checks")
     finder.write_text("root")
     class_info = case.parent / ".DS_Store"
@@ -164,8 +166,6 @@ sys.exit(int(failed))
           "preserve Finder files and clear stale bundles even when the next run skips that class")
     check(run("fail", *options) == 1 and class_info.read_text() == "class" and (case / "failure.txt").exists(),
           "the same class can fail again without losing its Finder file")
-    if not case.exists():
-        return
     nested = case / ".DS_Store"
     nested.write_text("bundle")
     check(refused(*options) and nested.read_text() == "bundle" and (case / "failure.txt").exists(),

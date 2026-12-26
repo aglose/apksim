@@ -351,7 +351,10 @@ to run the failed suites again: add --only e2e
 - `--xml FILE` merges the suites' XML into one `<testsuites>` with a `<testsuite>` a suite named after it; each suite's
   own goes into a folder beside it (`out/all/app.xml`), not where a CI's `out/*.xml` would count its tests twice. A
   suite that ends with no XML is one failed entry, so it cannot go unnoticed. With `--bundles DIR` each suite's
-  bundles go into `DIR/NAME`, and `DIR/index.html` lists the suites, failed ones first.
+  bundles go into `DIR/NAME`, and `DIR/index.html` lists the suites, failed ones first. Only suites that reported
+  this time get links. A rerun replaces the top page if it is still the one this runner wrote there. An older
+  page without a receipt, a copy, an edit, a linked page or a symlink at the bundle root stops the run before
+  tests start (exit 2). Use a fresh directory in those cases. With `--bundles-local`, the host path is checked.
   For an extensionless `--xml report`, individual files go in `report.suites/`. A rerun with `--only`
   replaces the merged report with just those suites. Use a new filename to keep both runs.
 - One "what bounded this run" for all the suites' processes. Exit status 1 if any suite failed, and the line to run

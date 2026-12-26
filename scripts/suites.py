@@ -9,6 +9,7 @@ this run". A suite tells this run its figures through a file (--suite-report).
 Standard library only, and shipped beside instrument.py.
 """
 import argparse, html, json, math, os, re, shlex, shutil, signal, subprocess, sys, tempfile, threading, time
+import fcntl, hashlib, secrets, stat
 import accounting
 import affected
 import capacity
@@ -315,8 +316,82 @@ def merge_xml(path, done, seconds):
         f.write("</testsuites>\n")
 
 
-def write_index(folder, done):
+class BundleIndex:
+    """The suites' index owns one file. Bind the receipt to its contents, file and directory in the HTML itself."""
+    prefix = b"<!doctype html><!-- apksim suites "
+    name = "index.html"
+
+    def __init__(self, folder, stack):
+        self.folder = folder = folder.rstrip("/") or "/"
+        if os.path.islink(folder) or os.path.islink(os.path.normpath(folder)):
+            raise Wrong(f"{folder}: choose a bundle directory without a symlink at its root")
+        os.makedirs(folder, exist_ok=True)
+        self.fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        stack.callback(os.close, self.fd)
+        fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        self.root = os.fstat(self.fd)
+        self.path = os.path.join(folder, self.name)
+        self.previous = self.current()
+
+    def digest(self, info):
+        identity = (self.root.st_dev, self.root.st_ino, info.st_dev, info.st_ino, info.st_mode)
+        return hashlib.sha256(repr(identity).encode())
+
+    def check_output(self, path):
+        if os.path.realpath(path) == os.path.realpath(self.path) or (
+                self.previous and os.path.exists(path) and os.path.samefile(path, self.path)):
+            raise Wrong(f"{path} is already the suite index")
+
+    def current(self):
+        """None for a fresh destination. Never follow or adopt links, copied pages or partial output."""
+        try:
+            info = os.stat(self.name, dir_fd=self.fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return None
+        problem = f"{self.path}: cannot verify the previous suite index. Choose a fresh bundle directory"
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise Wrong(problem)
+        with os.fdopen(os.open(self.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=self.fd), "rb") as f:
+            if not os.path.samestat(info, os.fstat(f.fileno())) or f.read(len(self.prefix)) != self.prefix:
+                raise Wrong(problem)
+            receipt = f.read(64)
+            digest = self.digest(info)
+            for chunk in iter(lambda: f.read(65536), b""):
+                digest.update(chunk)
+            if digest.hexdigest().encode() != receipt:
+                raise Wrong(problem)
+        return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns
+
+    def publish(self, html):
+        name = f".index-{secrets.token_hex(12)}.tmp"
+        fd = os.open(name, os.O_WRONLY | os.O_EXCL | os.O_CREAT, 0o666, dir_fd=self.fd)
+        info = os.fstat(fd)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                body = b" -->" + html.encode()
+                digest = self.digest(info)
+                digest.update(body)
+                f.write(self.prefix + digest.hexdigest().encode() + body)
+            if (not os.path.samestat(self.root, os.stat(self.folder, follow_symlinks=False))
+                    or not os.path.samestat(info, os.stat(name, dir_fd=self.fd, follow_symlinks=False))
+                    or self.current() != self.previous):
+                raise Wrong(f"{self.path}: bundle directory or index changed during the run")
+            if self.previous is None:  # refuse a file that appeared after the check
+                os.link(name, self.name, src_dir_fd=self.fd, dst_dir_fd=self.fd, follow_symlinks=False)
+            else:
+                os.replace(name, self.name, src_dir_fd=self.fd, dst_dir_fd=self.fd)
+                name = None
+        finally:
+            try:
+                if name and os.path.samestat(info, os.stat(name, dir_fd=self.fd, follow_symlinks=False)):
+                    os.unlink(name, dir_fd=self.fd)
+            except FileNotFoundError:
+                pass
+
+
+def write_index(index, done):
     """FOLDER/index.html: failed suites first. Without a current report the page could be an earlier run's."""
+    folder = index.folder
     rows = []
     for s, status, report in sorted(done, key=lambda d: d[1] == 0):
         local = s.a.bundles_local or s.a.bundles
@@ -326,11 +401,10 @@ def write_index(folder, done):
             name = f'<a href="{html.escape(page)}">{name}</a>'
         text = said(report["counts"]) if report else f"ended with exit status {status} and no report"
         rows.append(f'<tr class="{"failed" if status else "passed"}"><td>{name}</td><td>{html.escape(text)}</td></tr>')
-    with open(os.path.join(folder, "index.html"), "w") as f:
-        f.write('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, '
-                'initial-scale=1"><title>Failure bundles by suite</title><style>body{font:15px system-ui;margin:2em}'
-                'td{padding:.3em 1em .3em 0}.failed td+td{color:#c0392b}</style></head><body><h1>Failure bundles by suite</h1>'
-                "<table>" + "\n".join(rows) + "</table></body></html>\n")
+    index.publish('<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, '
+                  'initial-scale=1"><title>Failure bundles by suite</title><style>body{font:15px system-ui;margin:2em}'
+                  'td{padding:.3em 1em .3em 0}.failed td+td{color:#c0392b}</style></head><body><h1>Failure bundles by suite</h1>'
+                  "<table>" + "\n".join(rows) + "</table></body></html>\n")
 
 
 class Runner:
@@ -436,7 +510,7 @@ def plan(core, suites, asked):
     return jobs, why, gate
 
 
-def prepare_reports(suites, merged, source):
+def prepare_reports(suites, merged, source, index):
     """Validate generated paths too before removing stale reports, including a previous merged report."""
     paths = {os.path.realpath(source)}
     for s in suites:
@@ -453,6 +527,8 @@ def prepare_reports(suites, merged, source):
         if s.a.bundles and not s.a.shard_label:
             s.argv += ["--shard-label", s.name]
     for path in reports:
+        if index:
+            index.check_output(path)
         real = os.path.realpath(path)
         if real in paths:
             raise Wrong(f"{path} is already an input or another report")
@@ -466,7 +542,7 @@ def prepare_reports(suites, merged, source):
             os.remove(path)
 
 
-def main(core, argv, options):
+def main(core, argv, options, stack):
     """instrument.py --suites FILE: the run's exit status."""
     def usage(text):
         print(f"instrument.py: error: {text}", file=sys.stderr)
@@ -487,9 +563,18 @@ def main(core, argv, options):
         return usage(f"--suites: {e}")
     except Wrong as e:
         return usage(str(e))
+    folder = given.get("--bundles-local") or given.get("--bundles")
+    try:
+        index = BundleIndex(folder, stack) if folder else None
+        if index:
+            for s in suites:
+                for path in s.outputs():
+                    index.check_output(path)
+    except (Wrong, OSError) as e:
+        return usage(f"--bundles {folder}: {e}")
     merged = given.get("--xml")
     try:
-        prepare_reports(suites, merged, given["--suites"])
+        prepare_reports(suites, merged, given["--suites"], index)
     except (Wrong, OSError) as e:
         return usage(f"--xml: {e}")
     first = sorted(suites, key=lambda s: -s.least)
@@ -519,12 +604,12 @@ def main(core, argv, options):
                 report = None
             done.append((s, runner.statuses[s.name] or (0 if report else 1), report))
         seconds = time.time() - start
-        return finish(given, done, seconds, account, units, jobs)
+        return finish(given, done, seconds, account, units, jobs, index)
     finally:
         shutil.rmtree(here, ignore_errors=True)
 
 
-def finish(given, done, seconds, account, units, jobs):
+def finish(given, done, seconds, account, units, jobs, index):
     """The summary, what bounded the run, and the merged files: the exit status."""
     wide, counts = max(len(s.name) for s, _, _ in done), {}
     print()
@@ -556,11 +641,13 @@ def finish(given, done, seconds, account, units, jobs):
         print(f"instrument.py: could not say what bounded the run ({type(e).__name__}: {e})", file=sys.stderr)
     if given.get("--xml"):
         merge_xml(given["--xml"], done, seconds)
-    folder = given.get("--bundles-local") or given.get("--bundles")
-    if folder:
-        os.makedirs(folder, exist_ok=True)
-        write_index(folder, done)
-        print(f"failure bundles by suite: {os.path.join(folder, 'index.html')}", file=sys.stderr)
+    if index:
+        try:
+            write_index(index, done)
+        except (Wrong, OSError) as e:
+            print(f"cannot publish {index.path}: {e}", file=sys.stderr)
+            return 1
+        print(f"failure bundles by suite: {index.path}", file=sys.stderr)
     if bad:
         print(f"to run the failed suites again: add --only {' '.join(bad)}", file=sys.stderr)
     return 1 if bad else 0
