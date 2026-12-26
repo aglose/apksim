@@ -82,6 +82,20 @@ final class ControlCheck {
   public static void main(String[] args) throws Exception {
     log();
     answers();
+    expect("resource ids: dynamic, NO_ID, 0, WRAP_CONTENT, type-0, 0xff rejected; valid packages accepted",
+        !ResourceHits.isResourceId(0)
+            && !ResourceHits.isResourceId(-1)
+            && !ResourceHits.isResourceId(-2)
+            && !ResourceHits.isResourceId(0x00000001)
+            && !ResourceHits.isResourceId(0x000005b4)
+            && !ResourceHits.isResourceId(0x00ffffff)
+            && !ResourceHits.isResourceId(0x7f000001)
+            && !ResourceHits.isResourceId(0xff010001)
+            && ResourceHits.isResourceId(0x01020001)
+            && ResourceHits.isResourceId(0x02010001)
+            && ResourceHits.isResourceId(0x7f080012)
+            && ResourceHits.isResourceId(0x80080012)
+            && ResourceHits.isResourceId(0xfe010001));
     expect("an HTTP request line is recognised", Control.looksLikeHttp("POST / HTTP/1.1") && Control.looksLikeHttp("GET /x?y HTTP/1.0"));
     expect("any method, any case, leading space", Control.looksLikeHttp("PROPFIND / HTTP/1.1") && Control.looksLikeHttp(" post /x HTTP/1.1")
         && Control.looksLikeHttp("PRI * HTTP/2.0"));

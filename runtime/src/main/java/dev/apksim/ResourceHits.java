@@ -77,12 +77,25 @@ public final class ResourceHits {
     }
   }
 
+  /**
+   * Whether {@code id} has a valid Android resource package byte (0x01..0xfe) and non-zero type byte.
+   * ControlCheck loads this class on a plain JVM: keep static fields, &lt;clinit&gt;, and catch clauses free of Android types.
+   */
+  public static boolean isResourceId(int id) {
+    int pkg = id >>> 24;
+    return pkg != 0 && pkg != 0xff && (id & 0x00ff0000) != 0;
+  }
+
   /** `type/name` for each id (app's own packages only unless all: framework ids are 0x01......), sorted. */
   public static List<String> names(int[] ids, boolean all) {
     android.content.res.Resources r = org.robolectric.RuntimeEnvironment.getApplication().getResources();
     List<String> out = new ArrayList<>();
     for (int id : ids) {
       if (!all && (id >>> 24) == 0x01) continue;
+      if (!isResourceId(id)) {
+        out.add(String.format("0x%08x", id));
+        continue;
+      }
       try {
         String pkg = r.getResourcePackageName(id);
         String n = r.getResourceTypeName(id) + "/" + r.getResourceEntryName(id);

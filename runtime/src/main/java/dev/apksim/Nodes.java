@@ -173,7 +173,7 @@ final class Nodes {
     listItem(v, info);
     // A View reports its id only to a service that asked for ids (FLAG_REPORT_VIEW_IDS): given here, as UiAutomator
     // would get it, so `nodes` and journeys can find an unlabelled button by its id.
-    if (info.getViewIdResourceName() == null && v.getId() != View.NO_ID && v.getId() > 0) {
+    if (info.getViewIdResourceName() == null && ResourceHits.isResourceId(v.getId())) {
       try {
         info.setViewIdResourceName(v.getResources().getResourceName(v.getId()));
       } catch (RuntimeException e) {

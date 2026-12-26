@@ -136,14 +136,15 @@ final class InspectTree {
   static String idName(View v) {
     int id = v.getId();
     if (id == View.NO_ID) return null;
+    if (!ResourceHits.isResourceId(id)) return "0x" + Integer.toHexString(id);
     String n = ID_NAMES.get(id);
     if (n == null) {
       try {
-        n = id > 0 ? v.getResources().getResourceName(id) : null;
+        n = v.getResources().getResourceName(id);
       } catch (Resources.NotFoundException | NullPointerException e) {
         n = null;
       }
-      if (n == null) n = "0x" + Integer.toHexString(id);  // a generated id (View.generateViewId) has no name
+      if (n == null) n = "0x" + Integer.toHexString(id);
       ID_NAMES.put(id, n);
     }
     return n;
@@ -158,6 +159,7 @@ final class InspectTree {
       return null;
     }
     if (id == 0) return null;
+    if (!ResourceHits.isResourceId(id)) return "0x" + Integer.toHexString(id);
     if (full) {
       try {
         return v.getResources().getResourceName(id);
@@ -622,7 +624,7 @@ final class InspectTree {
             int i = (Integer) value;
             String name = f.getName();
             if (name.toLowerCase(Locale.ROOT).contains("gravity")) j.kv(name, gravity(i));
-            else if (i != 0 && i != -1 && i != Integer.MIN_VALUE) j.kv(name, isId(i) ? idOrNumber(v, i) : String.valueOf(i));
+            else if (i != 0 && i != -1 && i != Integer.MIN_VALUE) j.kv(name, idOrNumber(v, i));
           } else if (t == float.class) {
             float x = (Float) value;
             if (x != 0f && x != -1f) j.kv(f.getName(), x);
@@ -639,11 +641,8 @@ final class InspectTree {
     j.endObj();
   }
 
-  private static boolean isId(int i) {
-    return (i >>> 24) >= 0x7f || (i >>> 24) == 0x01;
-  }
-
   private static String idOrNumber(View v, int i) {
+    if (!ResourceHits.isResourceId(i)) return String.valueOf(i);
     try {
       return v.getResources().getResourceName(i);
     } catch (Resources.NotFoundException | NullPointerException e) {
@@ -779,6 +778,7 @@ final class InspectTree {
       if (!sources.isEmpty()) {
         j.key("attributeSources").obj();
         for (Map.Entry<Integer, Integer> e : sources.entrySet()) {
+          if (!ResourceHits.isResourceId(e.getKey()) || !ResourceHits.isResourceId(e.getValue())) continue;
           try {
             j.kv(res.getResourceName(e.getKey()).replace("\"", ""), res.getResourceName(e.getValue()));
           } catch (Resources.NotFoundException ex) {
@@ -800,7 +800,8 @@ final class InspectTree {
     if (value.length() > 1 && value.charAt(0) == '@') {
       try {
         int id = Integer.parseInt(value.substring(1));
-        return id == 0 ? "@null" : "@" + res.getResourceName(id);
+        if (id == 0) return "@null";
+        return ResourceHits.isResourceId(id) ? "@" + res.getResourceName(id) : value;
       } catch (NumberFormatException | Resources.NotFoundException e) {
         return value;
       }

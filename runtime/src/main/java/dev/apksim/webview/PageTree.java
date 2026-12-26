@@ -182,10 +182,10 @@ final class PageTree extends AccessibilityNodeProvider {
   private AccessibilityNodeInfo host() {
     AccessibilityNodeInfo i = AccessibilityNodeInfo.obtain(view);
     view.onInitializeAccessibilityNodeInfo(i);
-    if (i.getViewIdResourceName() == null && view.getId() > 0) {  // as Nodes gives it for a view without a provider
+    if (i.getViewIdResourceName() == null && dev.apksim.ResourceHits.isResourceId(view.getId())) {  // as Nodes gives it for a view without a provider
       try {
         i.setViewIdResourceName(view.getResources().getResourceName(view.getId()));
-      } catch (android.content.res.Resources.NotFoundException e) {
+      } catch (RuntimeException e) {
         // a generated id with no resource name
       }
     }
