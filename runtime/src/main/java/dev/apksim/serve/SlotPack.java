@@ -113,11 +113,14 @@ public final class SlotPack {
     SecureDirectoryStream<Path> d;
     try {
       d = parent.newDirectoryStream(Path.of(name), LinkOption.NOFOLLOW_LINKS);
-    } catch (java.nio.file.NoSuchFileException | java.nio.file.NotDirectoryException e) {
-      return;  // none (a slot without a .device folder)
+    } catch (java.nio.file.NoSuchFileException e) {
+      if (prefix.equals("device/")) return;  // only the optional .device root may be absent
+      throw e;
     } catch (java.nio.file.FileSystemException e) {
+      // An open denied on a real folder must fail the pack. Only skip a confirmed link, never the slot itself.
+      if (prefix.equals("slot/") || !link(parent, Path.of(name))) throw e;
       progress.skipped++;
-      return;  // a link (ELOOP): left out
+      return;
     }
     try (d) {
       List<Path> names = new ArrayList<>();
@@ -128,12 +131,7 @@ public final class SlotPack {
       }
       names.sort(null);
       for (Path n : names) {
-        BasicFileAttributes at;
-        try {
-          at = d.getFileAttributeView(n, BasicFileAttributeView.class, LinkOption.NOFOLLOW_LINKS).readAttributes();
-        } catch (java.nio.file.NoSuchFileException e) {
-          continue;  // gone meanwhile
-        }
+        BasicFileAttributes at = d.getFileAttributeView(n, BasicFileAttributeView.class, LinkOption.NOFOLLOW_LINKS).readAttributes();
         String entry = prefix + n;
         if (entry.length() > MAX_NAME) throw new IOException("a name in the app's data is over " + MAX_NAME + " characters");
         if (at.isDirectory()) {
@@ -153,7 +151,7 @@ public final class SlotPack {
           try {
             opened = d.newByteChannel(n, Set.of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS));
           } catch (java.nio.file.FileSystemException e) {
-            if (e.getMessage() != null && e.getMessage().contains("symbolic link")) {  // swapped for a link meanwhile
+            if (link(d, n)) {  // swapped for a link meanwhile
               progress.skipped++;
               continue;
             }
@@ -178,6 +176,10 @@ public final class SlotPack {
         }
       }
     }
+  }
+
+  private static boolean link(SecureDirectoryStream<Path> parent, Path name) throws IOException {
+    return parent.getFileAttributeView(name, BasicFileAttributeView.class, LinkOption.NOFOLLOW_LINKS).readAttributes().isSymbolicLink();
   }
 
   /** At most this many bytes of package name (Android's limit is 255). */
