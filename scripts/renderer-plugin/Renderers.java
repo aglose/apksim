@@ -104,7 +104,7 @@ public final class Renderers implements ApksimPlugin {
     @Override public void remove() {
       call("x");
       if (request.service().getShortClassName().equals(".RefusedWidgetService")) throw new IllegalStateException("not removed");
-      request.context().unbindService(this);
+      if (bound) request.context().unbindService(this);
     }
 
     @Override public void close() {

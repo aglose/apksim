@@ -52,7 +52,7 @@ for one of the system's files, so an app that targets API 34 does not stop it fo
 - With `--launcher` a tile is on the watch's own screens instead, beside the watch face, and no activity (wear-home.md, "Tiles").
 - Showing another tile, or Back, sends leave and unbinds, no more: the user still has the tile, and an app may delete its
   settings when one is removed. It keeps its id, and the add event is sent the first time only: when its service is there, so one that
-  could not be bound is still to be added by the next `tile show`. `tile remove` is the user
+  could not be bound is still to be added by the next `tile show`. `tile remove [COMPONENT]` is the user
   taking it away.
 - **A failure is shown.** A tile's service that returns a failed future answers nothing (its library logs it, tag
   `TileService`; one that throws from `onTileRequest` itself crashes the app, as the library does not catch it). After 10 s the screen says "Tile error: no answer to the tile request...", `tile` answers it

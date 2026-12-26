@@ -44,6 +44,11 @@ public abstract class ServiceView extends FrameLayout {
         boolean first = added != null && added.getAsBoolean();
         added = null;  // once: this is called again when the service comes back
         connected(binder, first);
+        if (removing) {
+          answer();  // of the bind
+          remove();
+          return;
+        }
         refresh();
       });
     }
@@ -61,6 +66,8 @@ public abstract class ServiceView extends FrameLayout {
 
   private boolean bound;
   private BooleanSupplier added;
+  /** Not on the screen: bound only to hear that the user took it away. */
+  boolean removing;
   boolean entered;
   private long lastUpdate = -UPDATE_GAP_MS;
   int requests;
@@ -98,6 +105,12 @@ public abstract class ServiceView extends FrameLayout {
 
   /** As {@link #close}, for one the user took away: the service hears of that. */
   public abstract void remove();
+
+  /** As {@link #remove}, for one that is not on the screen: its service is bound to hear of it, and asked for nothing. */
+  public void removeUnseen() {
+    removing = true;
+    bind();
+  }
 
   /**
    * As {@link #bind}, for one the user has just added: the service hears of that first. ADDED is asked once the service is there,
@@ -209,6 +222,11 @@ public abstract class ServiceView extends FrameLayout {
     answer();
     asked++;
     error = why;
+    if (removing) {  // nobody sees it
+      failed.accept("it did not hear that it was removed: " + why);
+      close();
+      return;
+    }
     // In place of the content, so a screenshot or a wait on its text ends with the reason rather than with nothing.
     removeAllViews();
     discard();

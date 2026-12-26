@@ -181,6 +181,7 @@ needed when a renderer takes every tile. `TileRenderers` holds them; without a p
   not at "draw this layout", because renderers such as AndroidX's `TileUiClient` do the asking themselves.
 - apksim keeps which tile is shown, the `tile` command, input, screenshots, whether the service has heard that it was added (`bind`'s `added`), and
   the requests for an update, which it passes on. `WearTiles` talks to the tile host through the same interface.
+- `tile remove COMPONENT` of a tile that is not on the screen opens a `Tile` for it and calls only `remove`, without `bind`: the service still hears of it.
 - `widgetUpdates` is the service a widget's app binds to send new content. The app keeps it when the widget is off the screen, so it outlives the `Tile`.
   Without one the bind is refused, and Glance Wear (alpha25) throws in the app.
 - What a renderer throws when apksim calls it is in `tile`'s answer and in the tile's place on the screen, and the app goes on. After

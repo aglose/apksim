@@ -87,7 +87,10 @@ public interface TileRenderer {
      */
     IBinder widgetUpdates() throws Exception;
 
-    /** The user took it away: tell the service, then release everything. {@link #close} does not follow. */
+    /**
+     * The user took it away: tell the service, then release everything. {@link #close} does not follow. Of a tile that is not on the
+     * screen it is the only call, without {@link #bind}: bind the service only to tell it that.
+     */
     void remove() throws Exception;
 
     /** It is not on the screen any more, though the user still has it: unbind and release everything. */
