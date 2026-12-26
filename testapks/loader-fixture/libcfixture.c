@@ -869,6 +869,7 @@ static const char *check_system_lib_path(const char *zpath) {
 
 // hostfixture.c
 const char *check_numbers(void);
+const char *check_sqrtl_ieee(void);
 const char *check_locale(void);
 const char *check_glob(const char *dir);
 const char *check_traceme(void);
@@ -922,6 +923,7 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_checkLibc(JNI
                   : !strcmp(name, "scans")        ? check_scans(dir)
                   : !strcmp(name, "wideText")     ? check_wide_text()
                   : !strcmp(name, "numbers")      ? check_numbers()
+                  : !strcmp(name, "sqrtlIeee")    ? check_sqrtl_ieee()
                   : !strcmp(name, "locale")       ? check_locale()
                   : !strcmp(name, "glob")         ? check_glob(dir)
                   : !strcmp(name, "traceme")      ? check_traceme()

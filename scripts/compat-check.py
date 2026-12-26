@@ -314,7 +314,7 @@ def check_imports():
     assert compat["so"].missing(libs, {"shim", "glGetString"}) == {"client": sorted(symbols)}
     # What the host exports is no answer: only the shim's names and the census's host-same ones are.
     mac, linux = compat["so"].answered(True), compat["so"].answered(False)
-    assert {"malloc", "strtold", "sqrt"} <= mac & linux and "sqrtl" in linux - mac, (len(mac), len(linux))
+    assert {"malloc", "strtold", "sqrt", "sqrtl"} <= mac & linux and "fmodl" in linux - mac, (len(mac), len(linux))
     assert not {"setitimer", "JVM_Halt"} & (mac | linux)
     # Native EGL and windows (native/nativegl.c). OpenGL ES 1 is ANGLE's: Mesa's libGLESv2 has none of it.
     assert {"ANativeWindow_fromSurface", "eglInitialize", "glBindBuffer"} <= mac & linux

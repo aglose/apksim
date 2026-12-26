@@ -2697,7 +2697,7 @@ splice	c	missing	host-same
 sprintf	c	shim	host-same
 sqrt	m	host-same	host-same
 sqrtf	m	host-same	host-same
-sqrtl	m	host-differs	host-same/host-differs	mac: long double is 16 bytes, IEEE quad, against 8; x86_64: __float128 (__float128) against long double (long double) noexcept	Mac: Android's long double is IEEE quad; macOS's is a double; x86_64 Linux: Android's long double is IEEE quad; glibc's is the x87's
+sqrtl	m	shim	host-same/shim
 srand	c	host-same	host-same
 srand48	c	host-same	host-same
 srandom	c	host-same	host-same
