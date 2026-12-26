@@ -119,6 +119,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `check-shipped-scripts.py` (CI quick check, by reading: every script the launcher runs is in the release, and in the Linux
   image or, at each place that runs it, behind `has_script`, which refuses; the image's list is
   `docker/scripts.list`; issue 1130),
+  `notices.py` (CI quick check and the `changes` job: what the packages redistribute is in `licenses/`, with its text;
+  releases-and-linux.md "Notices"),
   `check-launch-options.py` (CI quick check: every option the launcher parses has a row in `launch-options.tsv`, yes /
   server-only (the server adds it itself; a page cannot name it) / `no: REASON` for serve, beam (a surface of its own:
   its few `serve.beam` branches are named in the script) and mcp, matched by line against `Catalog.LAUNCH_OPTIONS`, what Session/Serve add and

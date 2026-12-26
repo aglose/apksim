@@ -4,7 +4,7 @@
 Usage: notices.py --check                 the list, the texts and THIRD-PARTY-NOTICES.md's tables agree
        notices.py --write                 writes those tables from the list
        notices.py --artifacts RUNTIME     what is in a runtime folder (work/runtime, after scripts/build.sh) is on the list
-       notices.py --fonts DIR             prints licenses/fonts.txt for a fonts folder
+       notices.py --fonts RUNTIME         prints licenses/fonts.txt for a runtime folder's fonts
        notices.py --package DIR [mac|linux]  a staged package holds the notices and every text its components need
        notices.py --self-test             the checks above can fail
 
@@ -159,16 +159,21 @@ FONT_LICENCE = {"NanumGothic.ttf": ("OFL-1.1", 'with Reserved Font Name Nanum, N
                                     "(https://android.googlesource.com/platform/external/naver-fonts/+/refs/heads/main/NOTICE)")}
 
 
-def data_files(runtime, jars, folder, suffixes):
-    """{name: bytes} of work/runtime/FOLDER; from the jars where they are not unpacked yet (CI's quick checks)."""
-    loose = [f for f in glob.glob(os.path.join(runtime, folder, "*")) if f.endswith(suffixes)]
-    if loose:
-        return {os.path.basename(f): open(f, "rb").read() for f in loose}
+def framework_jars(runtime):
+    return [j for j in sorted(glob.glob(os.path.join(runtime, "lib", "*.jar")))
+            if re.match(r"(android-all|nativeruntime-dist)", os.path.basename(j))]
+
+
+def data_files(runtime, folder, suffixes):
+    """({name: bytes} of a runtime's FOLDER, whether the unpacked files are another version's). The jars' own files where
+    they have them (a new jar is not unpacked by build.sh, and CI's quick checks unpack none), else the unpacked ones (the
+    packages' jars have none)."""
+    loose = {os.path.basename(f): open(f, "rb").read() for f in glob.glob(os.path.join(runtime, folder, "*")) if f.endswith(suffixes)}
     got = {}
-    for j in jars:
+    for j in framework_jars(runtime):
         with zipfile.ZipFile(j) as z:
             got.update({os.path.basename(n): z.read(n) for n in z.namelist() if n.startswith(folder + "/") and n.endswith(suffixes)})
-    return got
+    return got or loose, bool(got and loose and got != loose)
 
 
 FONT_FILES = (".ttf", ".ttc", ".otf")
@@ -195,6 +200,8 @@ def fonts(files):
 
 
 def fonts_text(files):
+    if not files:
+        fail("no fonts there: give a runtime folder (work/runtime, after scripts/build.sh)")
     got, unknown = fonts(files)
     if unknown:
         fail("fonts of an unknown licence: " + "; ".join(unknown))
@@ -254,7 +261,7 @@ def artifacts(runtime, root=ROOT):
     jars = sorted(glob.glob(os.path.join(runtime, "lib", "*.jar")))
     if not jars:
         fail(f"no jars in {runtime}/lib: run scripts/build.sh")
-    framework = [j for j in jars if re.match(r"(android-all|nativeruntime-dist)", os.path.basename(j))]
+    framework = framework_jars(runtime)
     globs = [k[4:] for k in keys if k.startswith("jar:")]
     for j in jars:
         if not any(fnmatch.fnmatch(os.path.basename(j), g) for g in globs):
@@ -285,14 +292,17 @@ def artifacts(runtime, root=ROOT):
         bad.append(f"found {len(seen_libraries)} Java packages and {seen_natives} native projects: the check reads nothing")
     def text(name):
         return open(os.path.join(root, "licenses", name), encoding="utf-8").read()
-    files = data_files(runtime, framework, "fonts", FONT_FILES)
+    files, stale = data_files(runtime, "fonts", FONT_FILES)
     if not files:
         bad.append(f"no fonts in {runtime}")
     unknown = fonts(files)[1]
     bad += [f"a font of an unknown licence: {u}" for u in unknown]
     if files and not unknown and fonts_text(files) != text("fonts.txt"):
-        bad.append(f"licenses/fonts.txt is not what the fonts say: scripts/notices.py --fonts {runtime}/fonts")
-    patterns = set(data_files(runtime, framework, "hyphen-data", (".hyb",)))
+        bad.append(f"licenses/fonts.txt is not what the fonts say: scripts/notices.py --fonts {runtime}")
+    patterns, stale_patterns = data_files(runtime, "hyphen-data", (".hyb",))
+    patterns = set(patterns)
+    bad += [f"{runtime}/{f} is not what the jars have: delete it and run scripts/prepare-runtime.sh"
+            for f, is_stale in (("fonts", stale), ("hyphen-data", stale_patterns)) if is_stale]
     named = set(re.findall(r"\bhyph-[a-z0-9-]+\.hyb\b", text("hyphenation.txt")))
     if not patterns:
         bad.append(f"no hyphenation files in {runtime}")
@@ -382,7 +392,7 @@ def self_test():
 
         def write_fonts():
             with open(root + "/licenses/fonts.txt", "w", encoding="utf-8") as f:
-                f.write(fonts_text(data_files(runtime, [], "fonts", FONT_FILES)))
+                f.write(fonts_text(data_files(runtime, "fonts", FONT_FILES)[0]))
         write_fonts()
         t("a runtime of listed things passes", artifacts(runtime, root) == [])
 
@@ -410,6 +420,22 @@ def self_test():
         font("A.ttf", "Copyright A", "SIL Open Font License")
         open(runtime + "/hyphen-data/hyph-xx.hyb", "w").close()
         finds("hyph-xx.hyb", "a new hyphenation file")
+        os.remove(runtime + "/hyphen-data/hyph-xx.hyb")
+        unpacked = open(runtime + "/fonts/A.ttf", "rb").read()
+        jar(framework, *good, ("fonts/A.ttf", unpacked))
+        t("fonts unpacked from the jar there is pass", artifacts(runtime, root) == [])
+        font("A.ttf", "Copyright B", "SIL Open Font License")
+        renewed = open(runtime + "/fonts/A.ttf", "rb").read()
+        open(runtime + "/fonts/A.ttf", "wb").write(unpacked)
+        jar(framework, *good, ("fonts/A.ttf", renewed))
+        bad = artifacts(runtime, root)
+        t("a new jar's font is found beside the old unpacked one",
+          len(bad) == 2 and any("fonts.txt" in b for b in bad) and any("prepare-runtime.sh" in b for b in bad))
+        try:
+            fonts_text(data_files(d, "fonts", FONT_FILES)[0])
+            t("a list of no fonts is refused", False)
+        except SystemExit:
+            t("a list of no fonts is refused", True)
     if not all(tests):
         fail(f"{tests.count(False)} of {len(tests)} self-tests failed")
 
@@ -422,7 +448,7 @@ def main(a):
     if a[:1] == ["--self-test"] and len(a) == 1:
         return self_test()
     if a[:1] == ["--fonts"] and len(a) == 2:
-        return sys.stdout.write(fonts_text(data_files(a[1], [], "", FONT_FILES)))
+        return sys.stdout.write(fonts_text(data_files(a[1], "fonts", FONT_FILES)[0]))
     if a[:1] == ["--check"] and len(a) == 1:
         bad, said = check(), "the list, the texts and the tables agree"
     elif a[:1] == ["--artifacts"] and len(a) == 2:

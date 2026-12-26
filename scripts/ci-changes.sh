@@ -3,8 +3,8 @@
 # can affect run (a manual run, or a diff that cannot be read, runs all). A push to main is compared with the last commit of
 # main whose run of the same workflow passed, not with the push before it: main checks the newest of the pushes that came
 # during a run, and what failed or was left out is the next run's to check. The outputs:
-# - code: anything but docs and text files (Markdown, .txt, docs/, licence and notice files, .claude/). Without it no
-#   job runs but `linux-smoke`, which still holds the privacy check.
+# - code: anything but docs and text files (Markdown, .txt, docs/, licence and notice files but for licenses/, .claude/).
+#   Without it no job runs but `linux-smoke`, which still holds the privacy check.
 # - startup: anything a packaged Mac launch is built from or reads (not the test app, the Linux image, Linux-only
 #   natives, CI's own check scripts or Python tools: the gate launches the anchor's test app). Else no Mac runner.
 #   (scripts/relocate-libs.java is no tool: build.sh makes work/runtime/lib with it.)

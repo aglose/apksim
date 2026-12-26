@@ -287,7 +287,7 @@ and some twenty Rust crates, and the framework jar has Bouncy Castle, Media3, Cr
   found by their symbols: `llvm-nm` of the Mac's `libandroid_runtime.dylib` and of Linux's
   `librobolectric-nativeruntime.so`, which are not stripped. Do the same after a Robolectric upgrade.
 - **Where the texts are from.** AOSP's `external/PROJECT` at `android-17.0.0_r1`; for what is not AOSP's, the project's
-  own repository or the jar itself. `fonts.txt` is `--fonts work/runtime/fonts`; `hyphenation.txt` joins the `NOTICE` of
+  own repository or the jar itself. `fonts.txt` is `--fonts work/runtime`; `hyphenation.txt` joins the `NOTICE` of
   each language in `external/hyphenation-patterns`.
 - **Not done.** No archive of the GPL, LGPL and MPL sources is published beside a release: the notices say where each
   source is.
