@@ -3803,7 +3803,9 @@ public class Host {
     if (SimWindow.displayAvailable()) return false;
     flushRaster();
     hw.withLatestFrame(pixels -> shot.copy(pixels, w, h, NativeBitmaps.bgra()));
-    return shot.bytes != null;
+    if (shot.bytes == null) return false;
+    if (Boolean.getBoolean("apksim.verbose")) System.err.println("[apksim] screencap: direct RGBA " + w + "x" + h);
+    return true;
   }
 
   private void saveFrame(String path, boolean display, boolean raw) throws Exception {

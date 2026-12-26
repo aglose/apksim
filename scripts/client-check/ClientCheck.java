@@ -344,7 +344,8 @@ public class ClientCheck {
   private static void launches(Path launcher, Path apk) throws Exception {
     List<String> output = new CopyOnWriteArrayList<>();
     List<ApksimLaunch.Command> commands = new CopyOnWriteArrayList<>();
-    ApksimInstance app = ApksimLaunch.of(launcher, apk).options("--headless", "--device", "tablet").output(output::add)
+    ApksimInstance app = ApksimLaunch.of(launcher, apk).options("--headless", "--device", "tablet",
+        "--jvm", "-Dapksim.verbose=true").output(output::add)
         .processBuilder(command -> {
           commands.add(command);
           return new ProcessBuilder(command.arguments());
@@ -414,6 +415,8 @@ public class ClientCheck {
     check("close ends it with quit", exit.status() == 0 && exit.reason().contains("quit"), exit);
     check("no process is left", ProcessHandle.of(pid).map(p -> !p.isAlive()).orElse(true), pid);
     check("the app's output was passed on", output.stream().anyMatch(l -> l.startsWith("[apksim] ")), output.size());
+    // Wait for exit above so the output reader has drained. The PNG fallback would pass the pixel check too.
+    check("the resized opaque display skips PNG", output.contains("[apksim] screencap: direct RGBA 181x223"), "no direct copy");
     String after = failure(() -> app.command("ping"));
     check("a command after the end says how it ended", after.contains("exit 0"), after);
     app.close(); // twice is once

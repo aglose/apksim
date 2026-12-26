@@ -229,7 +229,8 @@ starts one. The command returns once that process has loaded the app, and the re
   premultiplication), no frame yet or a call already on the main thread still goes through the display PNG.
   `-p` and names ending in `.png` keep the PNG itself. `ControlCheck` checks both channel orders and the alpha
   fallback. `scripts/client-check.sh` compares the header and all the pixels with the PNG after a resize, the
-  files with stdout and the error on a read-only path.
+  files with stdout and the error on a read-only path. It checks the direct copy's verbose log line too,
+  since a fallback on every frame would give the same pixels.
   On a Mac, 12 interleaved pairs against the headless test app's Home screen measured from opening the adb
   `exec:` stream to reading its whole reply on loopback. Median raw capture time went from 109 to 13 ms at
   822×1782 and 293 to 38 ms at 2560×1600. PNG took 35 and 34 ms on the phone and 90 ms on both builds on
