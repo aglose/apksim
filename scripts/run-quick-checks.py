@@ -91,6 +91,7 @@ CHECKS = [
     ("The OpenGL ES library (apksim gles)", [sys.executable, "scripts/gles-check.py"]),
     ("State folders of an installed release", ["scripts/check-state-folders.sh"]),
     ("GNU tools first in PATH", ["scripts/check-gnu-tools.sh"]),
+    ("APK training data slots", [sys.executable, "scripts/check-apk-training.py"]),
     ("Exit statuses of training", ["scripts/check-train-status.sh"]),
     ("Saved launch options", ["scripts/check-launch-config.sh"]),
     ("visual-diff.py check", [sys.executable, "scripts/visual-diff-check.py"]),
