@@ -116,6 +116,7 @@ dependencies {
 
   // Exercise a restart that goes through a helper activity in another process.
   implementation("com.jakewharton:process-phoenix:3.0.0")
+  implementation("com.google.code.gson:gson:2.11.0")
 
   // Core Android dependencies
   implementation(libs.androidx.core.ktx)

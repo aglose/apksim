@@ -1161,6 +1161,9 @@ exit_run() {  # exit_run KIND STATUS LINE [APKSIM_ARGS...]
   [[ "$code" == "$2" ]] && grep -qF "[apksim] exit $2: $3" "$OUT/exit-$1.log" \
     || { echo "ExitActivity $1 did not exit $2 saying '$3'" >&2; tail -40 "$OUT/exit-$1.log" >&2; exit 1; }
 }
+# Gson reads the private fields of JDK classes: a TimeZone (sun.util.calendar) and a ZoneId (java.time). On a JVM that
+# needs those packages open to the app, or the app crashes with JsonIOException (exit 10).
+exit_run gson 5 'the app called System.exit(5) on thread'
 exit_run affinity 0 'the last activity, dev.apksim.composeapp.ExitActivity, finished (Activity.finishAffinity() from dev.apksim.composeapp.ExitActivity'
 exit_run handoff 3 'the app called System.exit(3) on thread'
 exit_run halt 4 'the app called Runtime.halt(4) on thread'
