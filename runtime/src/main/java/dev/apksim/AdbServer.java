@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
@@ -947,8 +948,10 @@ final class AdbServer {
             try {
               if (Files.isDirectory(p)) throw new IOException("is a directory");
               Files.createDirectories(p.getParent());
-              tmp = p.resolveSibling("." + p.getFileName() + ".adbpush");
-              file = Files.newOutputStream(tmp);
+              // One inode per SEND, even for simultaneous pushes to the same path. MediaStore skips this suffix.
+              Path candidate = p.resolveSibling("." + java.util.UUID.randomUUID() + ".adbpush");
+              file = Files.newOutputStream(candidate, StandardOpenOption.CREATE_NEW);
+              tmp = candidate;  // Only clean up a file we created.
             } catch (IOException e) {
               error = target + ": " + e.getMessage();
             }
@@ -959,40 +962,52 @@ final class AdbServer {
             fail(s.out, error);
             s.out.flush();
           }
-          while (true) {
-            in.readFully(header);
-            String part = new String(header, 0, 4, StandardCharsets.US_ASCII);
-            int n = le(header, 4);
-            if (part.equals("DONE")) {
+          try {
+            int mtime;
+            while (true) {
+              in.readFully(header);
+              String part = new String(header, 0, 4, StandardCharsets.US_ASCII);
+              int n = le(header, 4);
+              if (part.equals("DONE")) {
+                mtime = n;
+                break;
+              }
+              if (!part.equals("DATA") || n < 0 || n > SYNC_DATA_MAX) {
+                fail(s.out, "bad sync packet " + part);
+                return;
+              }
+              byte[] data = new byte[n];
+              in.readFully(data);
               if (file != null) {
-                file.close();
                 try {
-                  MediaStoreProvider.markPushed(tmp);
-                  Files.move(tmp, p, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-                  Files.setLastModifiedTime(p, java.nio.file.attribute.FileTime.from(n & 0xffffffffL, TimeUnit.SECONDS));
+                  file.write(data);
                 } catch (IOException e) {
                   error = target + ": " + e.getMessage();
+                  file.close();
+                  file = null;
+                  Files.deleteIfExists(tmp);
+                  tmp = null;
                 }
               }
-              break;
             }
-            if (!part.equals("DATA") || n < 0 || n > SYNC_DATA_MAX) {
-              if (file != null) file.close();
-              if (tmp != null) Files.deleteIfExists(tmp);
-              fail(s.out, "bad sync packet " + part);
-              return;
-            }
-            byte[] data = new byte[n];
-            in.readFully(data);
             if (file != null) {
               try {
-                file.write(data);
-              } catch (IOException e) {
-                error = target + ": " + e.getMessage();
                 file.close();
                 file = null;
-                Files.deleteIfExists(tmp);
+                MediaStoreProvider.markPushed(tmp);
+                // Publish bytes and timestamp together. After the move another SEND may already own p.
+                Files.setLastModifiedTime(tmp, java.nio.file.attribute.FileTime.from(mtime & 0xffffffffL, TimeUnit.SECONDS));
+                Files.move(tmp, p, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                tmp = null;
+              } catch (IOException e) {
+                error = target + ": " + e.getMessage();
               }
+            }
+          } finally {
+            try {
+              if (file != null) file.close();
+            } finally {
+              if (tmp != null) Files.deleteIfExists(tmp);
             }
           }
           if (reported) continue;

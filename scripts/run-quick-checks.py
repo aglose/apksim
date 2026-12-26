@@ -27,6 +27,7 @@ CHECKS = [
     ("Heap trim check", ["scripts/check-heap-trim.sh"]),
     ("device inspector check", ["scripts/check-device-proxy.sh", f"{DEBUG_APK}=yes"]),
     ("device inspector check, overlapping runs", ["scripts/check-proxy-watchdogs.sh"]),
+    ("adb sync SEND", ["scripts/check-adb-push.sh"]),
     ("apksim avd", ["scripts/check-avd.sh"]),
     ("Subsystem audit", [sys.executable, "scripts/subsystem-audit-check.py"]),
     ("Known gaps", [sys.executable, "scripts/known-gaps-check.py", "--static"]),

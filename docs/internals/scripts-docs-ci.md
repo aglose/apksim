@@ -26,6 +26,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   must fling on, also when the app stalls as the button goes up. Then what a recording holds: no touch for a click on the
   software keyboard, the distance between two taps in a stall, the DOWN after a checkpoint, and a flick's time; and a replay
   of the flick must end where it did.
+- `scripts/check-adb-push.sh` (CI quick check) runs `AdbPushCheck.java` on in-memory sync streams. It checks an
+  unrelated sibling, interrupted and malformed packets, failed rename, retry and overlapping pushes (adb.md).
 - `scripts/check-window-times.sh` (CI, `run-quick-checks.py`) checks the times those touches get (`WindowTimes`) on a
   simulated clock, with random gestures and stalls.
 - `scripts/`: `setup.sh` (one-time; fetches Temurin 24 with `fetch-jdk.sh` and the released test app with
