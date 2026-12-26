@@ -42,10 +42,12 @@ final class ElfLoader {
     }
   }
 
-  /** Asked by native/criticalnative.h as native code registers natives of the class: AppClasses.criticalNatives, or null. */
+  /** Asked by native/criticalnative.h as native code registers natives of the class: AppClasses.criticalNatives, or null. Out of memory it throws. */
   private static String criticalNatives(Class<?> c) {
     try {
       return AppClasses.criticalNatives(c);
+    } catch (VirtualMachineError e) {
+      throw e;  // it may have some: nothing is registered then
     } catch (Throwable e) {
       return null;
     }
@@ -599,7 +601,12 @@ final class ElfLoader {
       if (!Modifier.isNative(m.getModifiers()) || !m.getName().equals(methodName)) continue;
       String desc = descriptor(m);
       if (signaturePart != null && !mangle(desc.substring(1, desc.indexOf(')'))).equals(signaturePart)) continue;
-      nativeBind(handle, cls, methodName, desc, sym);
+      try {
+        nativeBind(handle, cls, methodName, desc, sym);
+      } catch (UnsatisfiedLinkError e) {
+        // Mostly a @CriticalNative method that cannot be called (criticalnative.h, which says why in the log). It stays without a
+        // function, so a call of it throws, as of a method no library has; the symbol's other overloads are bound.
+      }
     }
   }
 

@@ -19,6 +19,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -93,6 +94,43 @@ class NativeLoaderTest {
     assertEquals(12345678901.0, CriticalFixture.floats(1f, 2.0, 3.0, 4.0, 5, 6.0, 7.0, 8.0, 9.0, 0.0, 1f), 0.0)
     val mixed = CriticalFixture.mixed(1, 2, 3, 4, 5, 6, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.5f, -16, 17, 18.5, -19)
     assertEquals(1048270.0, mixed, 0.0)
+  }
+
+  // A @CriticalNative method that cannot be called without JNIEnv* and the class is refused: its function, called with
+  // them, would take them for its arguments. On a Mac 55 arguments are too many; critical-thunk-check.sh forces it on Linux.
+  @Test fun aCriticalNativeThatCannotBeCalledIsRefused() {
+    fun many() = CriticalFixture.many(
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+      11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+      21, 22, 23, 24, 25, 26, 27, 28, 29, 30,
+      31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
+      41, 42, 43, 44, 45, 46, 47, 48, 49, 50,
+      51, 52, 53, 54, 55)
+    fun exported() = CriticalFixture.manyExported(
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+      11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+      21, 22, 23, 24, 25, 26, 27, 28, 29, 30,
+      31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
+      41, 42, 43, 44, 45, 46, 47, 48, 49, 50,
+      51, 52, 53, 54, 55)
+    val calls = CriticalFixture.manyCalls()
+    if (mac) {
+      for ((name, call) in listOf<Pair<String, () -> Any>>("many" to ::many, "exported" to ::exported, "beside" to CriticalFixture::beside)) {
+        try {
+          fail("$name gave ${call()}")
+        } catch (expected: UnsatisfiedLinkError) {
+        }
+      }
+      assertEquals("the function was called", calls, CriticalFixture.manyCalls())
+      val why = CriticalFixture.manyRefused().orEmpty()
+      assertTrue("RegisterNatives gave: $why", why.startsWith("-1 java.lang.UnsatisfiedLinkError: cannot register the @CriticalNative method many(II"))
+    } else {
+      assertEquals(null, CriticalFixture.manyRefused())
+      val sum = (1L..55L).sumOf { it * it }
+      assertEquals(listOf(sum, sum), listOf(many(), exported()))
+      assertEquals(7, CriticalFixture.beside())
+      assertEquals(calls + 2, CriticalFixture.manyCalls())
+    }
   }
 
   // Exported Java_* functions in direct and transitive DT_NEEDED dependencies are bound when their dependent library is

@@ -342,8 +342,12 @@ __asm__(
     ".set i, 0\n.rept " STR(MAX_TRAMPOLINES) "\n  mov x16, #i\n  b _jt_common\n.set i, i+1\n.endr\n");
 extern char jt_stubs[];
 
-static void *native_entry(const char *sig, void *target, int critical) {
+// The code that calls target, or target itself where HotSpot's call needs no changes or has a shape not handled here. NULL,
+// and why: no trampoline left, or a @CriticalNative method of such a shape, whose function must not get HotSpot's call.
+static void *native_entry(const char *sig, void *target, int critical, const char **why) {
   if (!sig || !target) return target;
+  void *as_is = critical ? NULL : target;
+  *why = "apksim cannot pass its arguments";
   int gp = 2, fp = 0, n = 0;  // JNIEnv* and the class or receiver come first.
   uint8_t size[48], sign[48], isfps[48];
   for (const char *p = sig + 1; *p && *p != ')'; p++) {
@@ -362,10 +366,13 @@ static void *native_entry(const char *sig, void *target, int critical) {
         if (*p == 'L') while (*p && *p != ';') p++;
         break;
       case 'L': while (*p && *p != ';') p++; break;
-      default: return target;
+      default: return as_is;
     }
     if (isfp ? fp++ < 8 : gp++ < 8) continue;
-    if (n == 48) return target;
+    if (n == 48) {
+      *why = "apksim passes at most 48 arguments on the stack";
+      return as_is;
+    }
     size[n] = (uint8_t)sz;
     sign[n] = (uint8_t)sg;
     isfps[n] = (uint8_t)isfp;
@@ -397,21 +404,30 @@ static void *native_entry(const char *sig, void *target, int critical) {
     return jt_stubs + 8 * slot;
   }
   pthread_mutex_unlock(&layout_lock);
+  *why = "out of native JNI trampolines";
   return NULL;
 }
 
 // RegisterNatives from ELF code (JNI_OnLoad): methods implemented in the ELF arena get the same trampolines.
 static jint s_register_natives(JNIEnv *env, jclass c, const JNINativeMethod *methods, jint n) {
+  char *critical;
+  if (!critical_list(env, c, methods, n, &critical)) return critical_refuse(env, NULL, "out of memory");
   JNINativeMethod *copy = malloc(sizeof *copy * (size_t)(n > 0 ? n : 1));
-  char *critical = critical_list(env, c, methods, n);
+  if (!copy) {
+    free(critical);
+    return critical_refuse(env, NULL, "out of memory");
+  }
   for (jint i = 0; i < n; i++) {
     copy[i] = methods[i];
     uintptr_t f = (uintptr_t)methods[i].fnPtr;
-    if (f >= elf_arena_lo && f < elf_arena_hi) {
-      copy[i].fnPtr = native_entry(methods[i].signature, methods[i].fnPtr, critical_has(critical, methods[i].name, methods[i].signature));
+    int is_critical = f && critical_has(critical, methods[i].name, methods[i].signature);
+    if (is_critical || (f >= elf_arena_lo && f < elf_arena_hi)) {
+      const char *why;
+      copy[i].fnPtr = native_entry(methods[i].signature, methods[i].fnPtr, is_critical, &why);
       if (!copy[i].fnPtr) {
         free(copy), free(critical);
-        (*env)->ThrowNew(env, (*env)->FindClass(env, "java/lang/UnsatisfiedLinkError"), "out of native JNI trampolines");
+        if (is_critical) return critical_refuse(env, &methods[i], why);
+        (*env)->ThrowNew(env, (*env)->FindClass(env, "java/lang/UnsatisfiedLinkError"), why);
         return JNI_ERR;
       }
     }

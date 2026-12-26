@@ -9,7 +9,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../criticalnative.h"
 #include "../elfloader.h"
 #include "../jniclasses.h"
 #include "../jninames.h"
@@ -365,24 +364,8 @@ static void JNICALL guest_NonvirtualVoid_args(JNIEnv *env, jobject obj, jclass c
 static jint (JNICALL *orig_register_natives)(JNIEnv *, jclass, const JNINativeMethod *, jint);
 static jint (JNICALL *orig_unregister_natives)(JNIEnv *, jclass);
 
-// A @CriticalNative method's function gets a thunk, whether ELF code (JNI_OnLoad) or nativeBind registers it.
-static jint register_with_thunks(JNIEnv *env, jclass c, const JNINativeMethod *methods, jint n) {
-  char *critical = methods ? critical_list(env, c, methods, n) : NULL;
-  JNINativeMethod *copy = critical ? malloc(sizeof *copy * (size_t)n) : NULL;
-  if (!copy) return free(critical), orig_register_natives(env, c, methods, n);
-  for (jint i = 0; i < n; i++) {
-    copy[i] = methods[i];
-    if (!copy[i].fnPtr || !critical_has(critical, copy[i].name, copy[i].signature)) continue;
-    void *thunk = critical_thunk(copy[i].signature, copy[i].fnPtr);
-    if (thunk) copy[i].fnPtr = thunk;
-  }
-  jint r = orig_register_natives(env, c, copy, n);
-  free(copy), free(critical);
-  return r;
-}
-
 static jint JNICALL s_register_natives(JNIEnv *env, jclass cls, const JNINativeMethod *methods, jint n) {
-  jint r = register_with_thunks(env, cls, methods, n);
+  jint r = critical_register(env, cls, methods, n, orig_register_natives);
   if (r != JNI_OK || n <= 0 || !methods) return r;
   for (jint i = 0; i < n; i++) {
     if (!methods[i].name || !methods[i].signature) continue;

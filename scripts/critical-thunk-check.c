@@ -1,11 +1,34 @@
 // Calls native/linux/criticalthunk.h's code as HotSpot calls a static native method (JNIEnv*, the class, the arguments)
 // for signatures that fill the registers, the stack and neither, and compares what the function behind it gets, which
-// has neither of the first two (critical-thunk-check.sh).
+// has neither of the first two (critical-thunk-check.sh). Then registers one with each piece of memory it takes
+// missing in turn: RegisterNatives must fail with an exception, and the function never be registered as it is.
 #define _GNU_SOURCE
+#include <jni.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
 
+// The bridge's: the allocation that fails, counted from 1, or 0 for none.
+static int failing;
+static int fails(void) { return failing && !--failing; }
+static void *check_malloc(size_t n) { return fails() ? NULL : malloc(n); }
+static char *check_strdup(const char *s) { return fails() ? NULL : strdup(s); }
+static void *check_mmap(void *at, size_t n, int prot, int flags, int fd, off_t off) {
+  return fails() ? MAP_FAILED : mmap(at, n, prot, flags, fd, off);
+}
+#define malloc check_malloc
+#undef strdup
+#define strdup check_strdup
+#define mmap check_mmap
+#include "../native/elfloader.h"
 #include "../native/linux/criticalthunk.h"
+#undef malloc
+#undef strdup
+#undef mmap
+
+uintptr_t elf_arena_lo = 0, elf_arena_hi = UINTPTR_MAX;
 
 static char got[2000], want[2000];
 static int bad;
@@ -46,7 +69,68 @@ CASE(both, "(DJDJDJDJDJDJDJDJDJD)D",
 
 static int seven_of_nothing(void) { return 7; }
 
+// As much of a JNIEnv as the registration calls. The exception is its text; "two(JI)J" is all that is @CriticalNative.
+static char thrown[512];
+static jint registered;
+static void *function;  // what HotSpot was given for two
+static jthrowable JNICALL e_occurred(JNIEnv *e) { return thrown[0] ? (jthrowable)thrown : NULL; }
+static jboolean JNICALL e_check(JNIEnv *e) { return thrown[0] != 0; }
+static void JNICALL e_clear(JNIEnv *e) { thrown[0] = 0; }
+static jint JNICALL e_throw(JNIEnv *e, jthrowable t) { return strcpy(thrown, "left"), JNI_OK; }
+static jint JNICALL e_throw_new(JNIEnv *e, jclass c, const char *text) { return snprintf(thrown, sizeof thrown, "%s: %s", (char *)c, text), JNI_OK; }
+static jclass JNICALL e_find(JNIEnv *e, const char *name) { return (jclass)name; }
+static jmethodID JNICALL e_method(JNIEnv *e, jclass c, const char *name, const char *sig) { return (jmethodID)name; }
+static jobject JNICALL e_call(JNIEnv *e, jclass c, jmethodID m, ...) {
+  return fails() ? strcpy(thrown, "java/lang/OutOfMemoryError"), NULL : (jobject)"two(JI)J\n";
+}
+static const char *JNICALL e_chars(JNIEnv *e, jstring s, jboolean *copied) { return (const char *)s; }
+static void JNICALL e_release(JNIEnv *e, jstring s, const char *chars) {}
+static void JNICALL e_delete(JNIEnv *e, jobject o) {}
+static jint JNICALL hotspot_register(JNIEnv *e, jclass c, const JNINativeMethod *m, jint n) {
+  registered = n;
+  for (jint i = 0; i < n; i++) if (!strcmp(m[i].name, "two")) function = m[i].fnPtr;
+  return JNI_OK;
+}
+static jlong two(jlong a, jint b) { return a * 1000 + b; }
+static jint plain(JNIEnv *e, jclass c) { return 1; }
+
+#define REFUSED "java/lang/UnsatisfiedLinkError: cannot register "
+
+static void registering(void) {
+  static const struct JNINativeInterface_ table = {
+      .ExceptionOccurred = e_occurred, .ExceptionCheck = e_check, .ExceptionClear = e_clear, .Throw = e_throw, .ThrowNew = e_throw_new,
+      .FindClass = e_find, .GetStaticMethodID = e_method, .CallStaticObjectMethod = e_call, .GetStringUTFChars = e_chars,
+      .ReleaseStringUTFChars = e_release, .DeleteLocalRef = e_delete};
+  JNIEnv env = &table;
+  jni_classes.elf_loader = (jclass) "ElfLoader";
+  int refused = 0;
+  // Each allocation in turn: Java's of the list, the list, the array, memory for the code, and its record. A method of its own each time, as one that
+  // has its code needs no more. The memory for the code is there from the fifth on, so one refusal fewer than twice the five.
+  for (int which = 1; which < 20; which++) {
+    for (int left = 0; left < 2; left++) {  // with an exception of the library's own pending or not
+      JNINativeMethod m[] = {{"plain", "()I", (void *)plain}, {"two", "(JI)J", (char *)two + 1 + which * 2 + left}};
+      strcpy(thrown, left ? "left" : ""), registered = 0, function = NULL, failing = which;
+      jint r = critical_register(&env, (jclass) "C", m, 2, hotspot_register);
+      int hit = !failing;
+      failing = 0;
+      if (hit) {
+        refused++;
+        if (r != JNI_ERR || registered || function || strncmp(thrown, REFUSED, sizeof REFUSED - 1))
+          bad = 1, printf("FAIL: allocation %d missing: %d, %d registered, exception \"%s\"\n", which, r, registered, thrown);
+      } else if (r != JNI_OK || registered != 2 || !function || function == m[1].fnPtr || strcmp(thrown, left ? "left" : "")) {
+        bad = 1, printf("FAIL: registering: %d, %d registered, exception \"%s\"\n", r, registered, thrown);
+      }
+    }
+  }
+  if (refused != 9) bad = 1, printf("FAIL: %d registrations refused, not 9\n", refused);
+  JNINativeMethod m = {"two", "(JI)J", (void *)two};
+  thrown[0] = 0, function = NULL;
+  if (critical_register(&env, (jclass) "C", &m, 1, hotspot_register) || !function ||
+      ((jlong(*)(JNIEnv *, jclass, jlong, jint))function)(&env, (jclass) "C", 4100, 2) != 4100002) bad = 1, printf("FAIL: two, registered\n");
+}
+
 int main(void) {
+  registering();
   one_check(), four_check(), five_check(), six_check(), seven_check(), eight_check(), eleven_check(), mixed_check(), floats_check(), both_check();
   int (*none)(void *, void *) = (int (*)(void *, void *))critical_thunk("()I", (void *)seven_of_nothing);
   if (!none || none(NULL, NULL) != 7) bad = 1, printf("FAIL ()I\n");

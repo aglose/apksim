@@ -229,9 +229,14 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   trampoline that rebuilds stack arguments. On ART these calls are the quickest there are; here they are
   not. On Linux they cost those few instructions more than another native method's. On the Mac each takes the trampoline's longer path,
   which saves and restores the argument registers, where a method whose arguments all fit in registers jumps straight to its function.
-  A method ART would not allow (not static, or with an object) is called as it was. Tests: `criticalfixture.c` /
-  `NativeLoaderTest.criticalNativesGetTheirArgumentsAlone`; `scripts/critical-thunk-check.sh` for both architectures of Linux.
-  Not done: classes of an instrumentation installed over adb (`LiveInstrumentation`), and natives registered without a
+  A method ART would not allow (not static, or with an object) is called as it was. One whose call cannot be made is refused, as its
+  function would take JNIEnv* and the class for its arguments: `RegisterNatives` returns JNI_ERR with an `UnsatisfiedLinkError` that
+  says why, also in the log, and registers none of the array; one bound by its exported name stays without a function, so calling it
+  throws. That is for want of memory, and on the Mac also for more than 48 arguments on the stack (55 ints) or of trampolines. Tests: `criticalfixture.c` /
+  `NativeLoaderTest.criticalNativesGetTheirArgumentsAlone` and `aCriticalNativeThatCannotBeCalledIsRefused`;
+  `scripts/critical-thunk-check.sh` for both architectures of Linux, also with each allocation failing.
+  Not done: classes of an instrumentation installed over adb (`LiveInstrumentation`), an array whose functions are all outside the
+  app's libraries (libc's, or code made at run time), whose class is not asked about, and natives registered without a
   signature that matches the DEX file's, which fail anyway.
 - `ioctl` (Mac only; Linux has glibc's) translates Linux request numbers: TIOCOUTQ/SIOCOUTQ
   (0x5411, SO_NWRITE on sockets and host TIOCOUTQ on other descriptors, checked on TCP and a pseudo-terminal by `tiocoutq.c`), FIONBIO, FIONREAD, FIOASYNC, and FIOCLEX/
