@@ -27,10 +27,11 @@ $C "$T/c" set fast --plugin service.jar 2>/dev/null && fail "--plugin saved"
 echo "--plugin service.jar" >> "$T/c/defaults.conf"
 run a.apk 2>/dev/null && fail "plugin from defaults"
 # Only set and add take launch options. In particular, rm --help used to remove the defaults.
-$C "$T/c" set --headless >/dev/null
+$C "$T/c" set defaults --headless >/dev/null
 $C "$T/c" add --window front >/dev/null
+$C "$T/c" add fast --headless >/dev/null
 printf '%s\n' --headless '--window front' > "$T/defaults"
-cp "$T/c/configs/fast.conf" "$T/fast"
+printf '%s\n' '--appearance dark' '--window front' --headless > "$T/fast"
 reject() {
   local rc=0
   $C "$T/c" "$@" >/dev/null 2>&1 || rc=$?
@@ -47,6 +48,14 @@ done
 reject rm --
 reject rm defaults --window front
 reject rm 'bad name'
+for cmd in set add; do
+  reject "$cmd" --help
+  reject "$cmd" fast --help
+  reject "$cmd" --window back --help
+  reject "$cmd" defaults --headless --help
+  reject "$cmd" fast --window back --help
+  reject "$cmd" "" --window back
+done
 [[ "$($C "$T/c" path)" == "$T/c/defaults.conf" ]] || fail path
 $C "$T/c" show fast | cmp -s "$T/fast" - || fail show
 $C "$T/c" rm defaults >/dev/null

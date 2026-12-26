@@ -10,8 +10,9 @@ apksim --config tablet app.apk                         # load it; --no-defaults 
 apksim config show [NAME] | list | path [NAME] | rm [NAME] | add [NAME] --option ...
 ```
 
-`apksim config rm` and `apksim config rm defaults` remove the defaults. `apksim config rm tablet` removes only
-the named configuration. `rm`, `show` and `path` accept at most one name and reject empty arguments and options.
+Omit the name or use `defaults` to select the defaults. An empty name is an error. `set` and `add` reject
+`--help` anywhere in the options before writing the file. `rm`, `show` and `path` accept only an optional name.
+`apksim config rm` removes the defaults. `apksim config rm tablet` removes only the named configuration.
 
 Files live in `~/.config/apksim/` (`$XDG_CONFIG_HOME`, or `$APKSIM_CONFIG_DIR`): `defaults.conf` and `configs/NAME.conf`.
 A file is plain text, one `--option value` or `--flag` per line (`#` lines and blank lines are skipped; the value is the

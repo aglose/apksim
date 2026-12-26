@@ -231,7 +231,9 @@ Usage: apksim [options] APP.apk      (or a set of splits: APP.apks, APP.xapk, AP
        apksim rec secrets [on|off|list|forget ID|all]   passwords typed while recording kept apart, for replays
        apksim --prepare [--instrument TEST.apk] APP.apk   fill the APKs' caches and exit, running nothing (docs/parallel.md)
        apksim --version | --train | --stop-standbys
-       apksim config set|add|show|list|rm|path [NAME] [OPTION...]   saved launch options; apksim --config NAME, --no-defaults
+       apksim config set|add [NAME] OPTION...   save launch options for --config NAME or the defaults
+       apksim config show|rm|path [NAME]        omit NAME for the defaults (--no-defaults skips them)
+       apksim config list
        apksim finder install [--default]|remove|status   open .apk files from Finder (docs/saved-options.md)
        apksim avd install [--name N] [--device D] [--config C] APP.apk | uninstall N | list | status [N]
                                            an AVD Android Studio's Device Manager starts and stops (docs/adb-device.md)
