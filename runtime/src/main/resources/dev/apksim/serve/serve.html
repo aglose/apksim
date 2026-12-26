@@ -724,7 +724,7 @@ function send(cmd) {
   if (ws && ws.readyState === 1 && !ended) ws.send(cmd);
 }
 // Issue 397: `shell ID LINE` runs an adb shell command line in the session's instance, answered `a {id, status, out}`
-// or `a {id, error}`. window.apksimShell(line) is the same for a host page's own script: a promise of that answer.
+// (and `truncated: true` when it was cut) or `a {id, error}`. window.apksimShell(line) is the same for a host page's own script: a promise of that answer.
 const shellWaiting = new Map();
 let shellSeq = 0, adbPort = 0;
 function shell(line) {
@@ -895,7 +895,7 @@ async function runShell() {
   out.textContent += "$ " + line + "\n";
   try {
     const a = await shell(line);
-    out.textContent += a.error !== undefined ? "error: " + a.error + "\n" : a.out + (a.out && !a.out.endsWith("\n") ? "\n" : "") + (a.status ? "(exit " + a.status + ")\n" : "");
+    out.textContent += a.error !== undefined ? "error: " + a.error + "\n" : a.out + (a.out && !a.out.endsWith("\n") ? "\n" : "") + (a.truncated ? "(cut at 256 KB)\n" : "") + (a.status ? "(exit " + a.status + ")\n" : "");
   } catch (e) { out.textContent += "error: " + e.message + "\n"; }
   if (out.textContent.length > 100000) out.textContent = out.textContent.slice(-80000);
   out.scrollTop = out.scrollHeight;

@@ -9,8 +9,8 @@ import java.util.List;
  * `tabshell limited|full BASE64`: an `adb shell` command line a browser tab sent (`apksim serve` and `beam`, issue 397),
  * run by the adb shell (AdbShell) without an adb device. The server sends it, never a tab itself, and so does the JVM client
  * (`full`: its shell()).
- * Answered `ok STATUS BASE64` (the exit status and what the command printed, at most {@link #MAX_OUT} bytes) or
- * `error: ...`.
+ * Answered `ok STATUS BASE64` (the exit status and what the command printed), with ` truncated` after it when it printed
+ * more than the {@link #MAX_OUT} bytes that are sent, or `error: ...`.
  *
  * `limited` is what any page may run: one command, no `;`, `&&`, pipe or redirection, and only
  *   am start|start-activity [-W] [-a ACTION] [-d URI] [-t TYPE] [-c CATEGORY] [-n PKG/CLASS] [-p PKG] [-f FLAGS] [extras]
@@ -25,7 +25,7 @@ import java.util.List;
  * Runs on the control connection's own thread, not Host's loop: the shell's commands wait for the main thread.
  */
 public final class TabShell {
-  static final int MAX_OUT = 256 * 1024;
+  public static final int MAX_OUT = 256 * 1024;
 
   private TabShell() {}
 
@@ -48,13 +48,13 @@ public final class TabShell {
     } catch (Exception e) {
       return Answers.failed("error: " + e);
     }
-    byte[] b = out.toByteArray();
-    if (b.length > MAX_OUT) {
-      byte[] cut = new byte[MAX_OUT];
-      System.arraycopy(b, 0, cut, 0, MAX_OUT);
-      b = cut;
-    }
-    return "ok " + status + " " + Base64.getEncoder().encodeToString(b);
+    return answer(status, out.toByteArray());
+  }
+
+  /** What a command that printed OUT is answered with; more than {@link #MAX_OUT} bytes of it says the rest is cut. */
+  public static String answer(int status, byte[] out) {
+    boolean cut = out.length > MAX_OUT;
+    return "ok " + status + " " + Base64.getEncoder().encodeToString(cut ? java.util.Arrays.copyOf(out, MAX_OUT) : out) + (cut ? " truncated" : "");
   }
 
   private static boolean inRange(String v, double lo, double hi) {

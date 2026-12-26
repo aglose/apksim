@@ -756,7 +756,7 @@ write files on the machine.
 **Shell commands** (issue 397). The launch options (`--activity`, `--broadcast`, `--setting`) cover a session's first
 moment; a tab's `shell ID LINE` message runs an `adb shell` command line in the running session, with no adb device. ID
 is the tab's own tag (letters, digits, `_`, `-`, at most 24), LINE one line of at most 4000 characters, and the answer
-is `a {"id": ID, "status": N, "out": TEXT}` (the exit status and what the command printed, at most 256 KB) or
+is `a {"id": ID, "status": N, "out": TEXT}` (the exit status and what the command printed, at most 256 KB, and `"truncated": true` when there was more) or
 `a {"id": ID, "error": TEXT}`. A page may run one command per message, without `;`, `&&`, `||`, a pipe or a
 redirection, and only these:
 
@@ -765,7 +765,7 @@ redirection, and only these:
 | `am start` (`start-activity`) | `-W`, `-a ACTION`, `-d URI`, `-t TYPE`, `-c CATEGORY`, `-n PKG/CLASS`, `-p PKG`, `-f FLAGS` and the extras below; a component or package must be the app's own |
 | `am broadcast` | the same but `-W`; sent to the app's own package (`-p` is added when the line names neither it nor a component), ordered, and the answer has the result code (`Broadcast completed: result=N`); lines sent at once run one after another, as two in flight to one receiver ended the app (issue 412) |
 | `settings get\|put global\|secure\|system KEY [VALUE]` | as `adb shell settings`; `animator_duration_scale`, `font_scale` and `bluetooth_on` are the device controls they are over adb |
-| `cat PATH` | one file inside the app's `getFilesDir()`, `getCacheDir()`, `getExternalFilesDir(null)` or `getExternalCacheDir()` (as `/data/data/PKG/files/NAME`, `/sdcard/Android/data/PKG/files/NAME`), after `..` and symlinks; read only, at most 256 KB; a path outside them, a missing file or a directory is status 126; binary files come back as text, and a file over the cap is cut without a marker |
+| `cat PATH` | one file inside the app's `getFilesDir()`, `getCacheDir()`, `getExternalFilesDir(null)` or `getExternalCacheDir()` (as `/data/data/PKG/files/NAME`, `/sdcard/Android/data/PKG/files/NAME`), after `..` and symlinks; read only, at most 256 KB; a path outside them, a missing file or a directory is status 126; binary files come back as text, and of a file over the cap the answer has the start and `"truncated": true` |
 
 Extras are the ones `--broadcast` takes: `--es`, `--ez`, `--ei`, `--el`, `--ef KEY VALUE`. Anything else (`pm`, `input`,
 `ls`, `cat` of anything else, `logcat`, `apksim CMD`, `am instrument`, `am startservice`, an `intent:` URI, another package) is answered

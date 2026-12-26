@@ -30,7 +30,12 @@ final class DeviceTarget {
     }
   }
 
-  record Result(int code, String out) {}
+  /** How an adb command ended, and what it printed. */
+  record Result(int code, byte[] bytes) {
+    String out() {
+      return new String(bytes, StandardCharsets.UTF_8);
+    }
+  }
 
   /** The scrcpy server to push and the version string it must be started with. */
   record Server(Path jar, String version) {}
@@ -104,7 +109,7 @@ final class DeviceTarget {
       throw new IOException("interrupted");
     }
     synchronized (out) {
-      return new Result(p.exitValue(), out.toString(StandardCharsets.UTF_8));
+      return new Result(p.exitValue(), out.toByteArray());
     }
   }
 

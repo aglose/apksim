@@ -1642,8 +1642,8 @@ the animation and font scales, `am start`/`am broadcast` only with the app's `-n
 app's own folders: internal data through `run-as` (so a debuggable build), and the `files/` and `cache/` folders under
 `/sdcard/Android/data/PKG/` (or `/storage/emulated/0/...`) as a plain `cat`, which the shell user may read where
 `run-as` is refused (issue 708; the check is on the path as written and relies on `/sdcard` not supporting symlinks,
-as on stock Android). Output is kept to 256 KB (adb is stopped past it). `scripts/check-device-cat.sh` checks the
-paths.
+as on stock Android). Output is kept to 256 KB (adb is stopped past it, and the answer has `"truncated": true`). `scripts/check-device-cat.sh` checks the
+paths and the cut.
 
 **Session info.** `i` has `"target": "device"` and `"targetDevice": {"serial", "model", "sdk", "width", "height"}` (the size as `GET /beam/devices` lists it, left out when unknown), `device` the device's own size as `wm size` gives it (`"1920x1080"`, never the simulator's preset name; left out when unknown; a turned device's picture size is in each frame's header), `rec: false`,
 `inspect` and `inspectAllowed` as below (false while `devices-inspect` is off), `audio: "off"` and no `keep`. Only the bridge's own lines (at the start of a

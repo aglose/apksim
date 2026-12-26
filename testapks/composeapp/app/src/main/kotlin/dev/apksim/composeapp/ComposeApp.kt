@@ -109,6 +109,9 @@ open class ComposeApp : Application() {
         try {
           val f = java.io.File(filesDir, "flags.txt")
           f.writeText("${i.getStringExtra("name")}=${i.getBooleanExtra("value", false)} source=override\n")
+          // The most that a tab's shell answers with, and one byte more, which it says was cut.
+          java.io.File(filesDir, "full.txt").writeText("x".repeat(256 * 1024))
+          java.io.File(filesDir, "over.txt").writeText("x".repeat(256 * 1024 + 1))
           val link = java.io.File(filesDir, "link-out").toPath()
           java.nio.file.Files.deleteIfExists(link)
           java.nio.file.Files.createSymbolicLink(link, java.nio.file.Paths.get("/etc/hosts"))

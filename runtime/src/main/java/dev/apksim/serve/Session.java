@@ -3539,7 +3539,7 @@ final class Session {
 
   /**
    * `shell ID LINE` from the tab: an `adb shell` command line run in the session's instance without an adb device, and
-   * answered `a {"id", "status", "out"}` (what it printed, at most 256 KB) or `a {"id", "error"}`. The line goes to the
+   * answered `a {"id", "status", "out"}` (what it printed, at most 256 KB, and `"truncated": true` when there was more) or `a {"id", "error"}`. The line goes to the
    * instance as base64 (`tabshell`), which decides what a limited one may be; at most four run at once, each on a
    * control connection of its own so that one that waits holds up no input.
    */
@@ -3574,9 +3574,10 @@ final class Session {
         w.flush();
         String r = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8)).readLine();
         String[] f = r == null ? new String[0] : r.split(" ", -1);
-        if (f.length == 3 && f[0].equals("ok") && f[1].matches("-?[0-9]{1,10}")) {
+        boolean cut = f.length == 4 && f[3].equals("truncated");
+        if ((f.length == 3 || cut) && f[0].equals("ok") && f[1].matches("-?[0-9]{1,10}")) {
           String out = new String(java.util.Base64.getDecoder().decode(f[2]), StandardCharsets.UTF_8);
-          answer = head + ",\"status\":" + f[1] + ",\"out\":" + Http.q(out) + "}";
+          answer = head + ",\"status\":" + f[1] + ",\"out\":" + Http.q(out) + (cut ? ",\"truncated\":true}" : "}");
         } else {
           answer = head + ",\"error\":" + Http.q(r == null ? "the app ended" : r.startsWith("error: ") ? r.substring(7) : r) + "}";
         }

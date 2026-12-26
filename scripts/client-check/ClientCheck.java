@@ -360,13 +360,16 @@ public class ClientCheck {
       app.run("resume");
       String odd = "it's \"two  words\" & more; $HOME \\ é\nline 2";
       ApksimShellResult echo = app.shell("echo", odd);
-      check("the shell gets an argument as it is", echo.status() == 0 && echo.output().equals(odd + "\n"), echo);
-      check("a pipe character is an argument too", app.shell("echo", "a", "|", "b").output().equals("a | b\n"), app.shell("echo", "a", "|", "b"));
+      check("the shell gets an argument as it is", echo.status() == 0 && echo.text().equals(odd + "\n") && !echo.truncated(), echo);
+      check("a pipe character is an argument too", app.shell("echo", "a", "|", "b").text().equals("a | b\n"), app.shell("echo", "a", "|", "b"));
       ApksimShellResult start = app.shell("am", "start", "-W", "-n", "dev.apksim.gapsfixture/.Main");
-      check("starts an activity", start.status() == 0 && start.output().contains("Status: ok"), start);
+      check("starts an activity", start.status() == 0 && start.text().contains("Status: ok"), start);
       ApksimShellResult noStart = app.shell("am", "start", "-n", "dev.apksim.gapsfixture/.Nope");
-      check("an activity that is not there is a status", noStart.status() != 0 && noStart.output().contains("does not exist"), noStart);
-      check("a command that prints nothing", app.shell("true").equals(new ApksimShellResult(0, "")), app.shell("true"));
+      check("an activity that is not there is a status", noStart.status() != 0 && noStart.text().contains("does not exist"), noStart);
+      check("a command that prints nothing", app.shell("true").equals(new ApksimShellResult(0, new byte[0], false)), app.shell("true"));
+      ApksimShellResult png = app.shell("screencap", "-p"), whole = app.shell("screencap");
+      check("bytes that are no text arrive as they are", png.status() == 0 && !png.truncated() && ImageIO.read(new ByteArrayInputStream(png.output())) != null, png);
+      check("a long output says that it was cut", whole.status() == 0 && whole.truncated() && whole.output().length == 256 * 1024, whole);
       token = Files.readString(commands.get(0).folder().resolve("token"));
       check("keeps the token out of the arguments and the output",
           !commands.get(0).arguments().toString().contains(token) && !output.toString().contains(token), commands);
