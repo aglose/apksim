@@ -64,9 +64,9 @@ FRAMEWORK=dev.apksim.composeapp.FrameworkNativesTest
 run attributes "$FRAMEWORK#chownTakesOnlyTheAppsOwnIds,$FRAMEWORK#fchmodAppliesTheMode,$FRAMEWORK#extendedAttributesAreKeptWithTheFile,$FRAMEWORK#apksimsMarkOnAPushedFileIsNotTheApps"
 clang -O2 "$ROOT/testapks/loader-fixture/ioerrno.c" -o "$OUT/ioerrno"
 "$OUT/ioerrno" "$ROOT/work/runtime/libelfloader.dylib" || fail=1
-# android.system.Os on files, memory and descriptors: a Mac's error numbers, flags and structs in Linux's (Libc, OsFiles, OsMemory).
+# android.system.Os on files, memory, descriptors and environment: a Mac's error numbers, flags and structs in Linux's (Libc, OsFiles, OsMemory, OsEnv).
 OS=dev.apksim.composeapp
-run os "$OS.OsFilesTest,$OS.OsMemoryTest,$OS.OsDescriptorsTest"
+run os "$OS.OsFilesTest,$OS.OsMemoryTest,$OS.OsDescriptorsTest,$OS.OsEnvTest"
 APKSIM_DEVICE_PATHS=0 run fstat "$OS.OsFilesTest#fstatTellsOfTheOpenFile"  # without devicepaths.c's /proc
 run statvfs "$OS.OsFilesTest#statvfsTellsOfTheFileSystem" -- --jvm -Dapksim.beamSandbox=true  # as StatFs hides the disk
 # Native EGL and windows, on ANGLE (dev.apksim.gl.Gl.libraryDir's folders).

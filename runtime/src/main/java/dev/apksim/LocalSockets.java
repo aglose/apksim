@@ -572,6 +572,27 @@ public final class LocalSockets {
       OsMemory.lock("munlock", address, count);
     }
 
+    // Environment: OsEnv.
+    @Implementation
+    protected String getenv(String name) {
+      return OsEnv.getenv(name);
+    }
+
+    @Implementation
+    protected void setenv(String name, String value, boolean overwrite) throws android.system.ErrnoException {
+      OsEnv.setenv(name, value, overwrite);
+    }
+
+    @Implementation
+    protected void unsetenv(String name) throws android.system.ErrnoException {
+      OsEnv.unsetenv(name);
+    }
+
+    @Implementation
+    protected String[] environ() {
+      return OsEnv.environ();
+    }
+
     @Implementation
     protected String strerror(int errno) {
       return Errnos.text(errno);
