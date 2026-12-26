@@ -4,7 +4,7 @@ testapks/credentials-fixture: the framework's class and androidx's, without and 
 The expected answers are an API 36 emulator's (the AOSP image, which has no provider).
 
     scripts/credentials-check.py                    on this checkout, two launches; exits 1 if any check fails
-    scripts/credentials-check.py --serial SERIAL    the same on a device or emulator (installs and removes the fixture)
+    scripts/credentials-check.py --serial SERIAL    install and remove dev.apksim.credentials on a clean disposable device
     scripts/credentials-check.py --print            prints every answer, too"""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -93,32 +93,79 @@ def on_apksim(flavour, apk):
 
 def on_device(serial, apk):
     def adb(*args):
-        return subprocess.run(["adb", "-s", serial, *args], capture_output=True, text=True, timeout=120).stdout
-    adb("install", "-r", str(apk))
+        command = " ".join(args[:3])
+        try:
+            result = subprocess.run(["adb", "-s", serial, *args], capture_output=True, text=True, timeout=120)
+        except subprocess.TimeoutExpired:
+            raise SystemExit(f"credentials-check: adb {command} timed out") from None
+        # On the first query adb may announce server startup on stderr.
+        errors = result.stderr.splitlines()
+        if args[:3] == ("shell", "pm", "list"):
+            errors = [line for line in errors if not line.startswith(("* daemon not running", "* daemon started successfully"))]
+        if result.returncode or errors:
+            detail = result.stderr.strip()
+            if not detail and args[0] in ("install", "uninstall"):
+                detail = result.stdout.strip()
+            raise SystemExit(f"credentials-check: adb {command} failed: {detail or result.returncode}")
+        return result.stdout
+
+    def package_path():
+        path = adb("shell", "pm", "path", PACKAGE).strip()
+        if not re.fullmatch(r"package:/\S+/base\.apk", path):
+            raise SystemExit(f"credentials-check: cannot verify {PACKAGE}, leaving it installed")
+        return path
+
+    # Include disabled packages and retained data across users. An empty or broken list proves nothing.
+    packages = adb("shell", "pm", "list", "packages", "-u", "--user", "all").splitlines()
+    if "package:android" not in packages or not all(re.fullmatch(r"package:[\w.]+", p) for p in packages):
+        raise SystemExit("credentials-check: cannot verify installed packages")
+    if f"package:{PACKAGE}" in packages:
+        raise SystemExit(f"credentials-check: {PACKAGE} already present, use a clean device")
+
+    # Replacement is the default. Refuse it even if another install won the race since the query.
+    install = adb("install", "-R", "--pkg", PACKAGE, str(apk)).strip().splitlines()
+    if install not in (["Success"], ["Performing Streamed Install", "Success"]):
+        raise SystemExit(f"credentials-check: install of {PACKAGE} not confirmed")
+    installed = package_path()
     try:
-        adb("logcat", "-c")
-        adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
-        return wait(lambda: adb("logcat", "-d", "-s", "credfixture"), 60)
+        # Read only this run's answers without clearing the device's logs.
+        since = adb("shell", "date", "+%s.%N").strip()
+        if not re.fullmatch(r"[0-9]+\.[0-9]+", since):
+            raise SystemExit("credentials-check: cannot read device time")
+        if "Status: ok" not in adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity").splitlines():
+            raise SystemExit("credentials-check: activity did not start")
+        return wait(lambda: adb("logcat", "-d", "-T", since, "-s", "credfixture"), 60)
     finally:
-        adb("uninstall", PACKAGE)
+        original = sys.exc_info()[1]
+        try:
+            if package_path() != installed:
+                raise SystemExit(f"credentials-check: {PACKAGE} changed, leaving it installed")
+            if adb("uninstall", PACKAGE).strip() != "Success":
+                raise SystemExit(f"credentials-check: uninstall of {PACKAGE} not confirmed")
+        except (SystemExit, OSError) as error:
+            warning = f"{error} ({PACKAGE} may still be installed)"
+            if original is None:
+                raise SystemExit(warning) from None
+            print(warning, file=sys.stderr)
 
 
-parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-parser.add_argument("--serial")
-parser.add_argument("--print", action="store_true", dest="show")
-options = parser.parse_args()
-apks = {f: ROOT / f"testapks/credentials-fixture/credentials-fixture-{f}.apk" for f in ("plain", "play")}
-if options.serial:
-    results = {f: on_device(options.serial, apk) for f, apk in apks.items()}
-else:
-    with ThreadPoolExecutor() as pool:
-        results = dict(zip(apks, pool.map(on_apksim, apks, apks.values())))
-failures = 0
-for flavour, got in results.items():
-    for case, want in EXPECTED.items():
-        answer = got.get(case, "no line")
-        ok = answer == want
-        failures += not ok
-        print(("ok   " if ok else "FAIL ") + f"{flavour}: {case}" + ("" if ok and not options.show else f": {answer}") + ("" if ok else f", wanted {want}"))
-print(f"credentials-check: {failures} failed" if failures else "credentials-check: ok")
-sys.exit(1 if failures else 0)
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--serial")
+    parser.add_argument("--print", action="store_true", dest="show")
+    options = parser.parse_args()
+    apks = {f: ROOT / f"testapks/credentials-fixture/credentials-fixture-{f}.apk" for f in ("plain", "play")}
+    if options.serial:
+        results = {f: on_device(options.serial, apk) for f, apk in apks.items()}
+    else:
+        with ThreadPoolExecutor() as pool:
+            results = dict(zip(apks, pool.map(on_apksim, apks, apks.values())))
+    failures = 0
+    for flavour, got in results.items():
+        for case, want in EXPECTED.items():
+            answer = got.get(case, "no line")
+            ok = answer == want
+            failures += not ok
+            print(("ok   " if ok else "FAIL ") + f"{flavour}: {case}" + ("" if ok and not options.show else f": {answer}") + ("" if ok else f", wanted {want}"))
+    print(f"credentials-check: {failures} failed" if failures else "credentials-check: ok")
+    sys.exit(1 if failures else 0)
