@@ -276,11 +276,14 @@ Android's `libandroid_runtime` alone has Skia, FreeType, HarfBuzz, ICU, Adobe's 
 and some twenty Rust crates, and the framework jar has Bouncy Castle, Media3, Cronet and Kotlin under Android's names.
 
 - **Checks.** `--check` (the `changes` job, so also for a change of texts alone): list, texts and tables agree.
-  `--artifacts work/runtime` (a quick check, about 1 s): every jar, repackaged Java library, source path left in a native library
-  (`external/PROJECT`, `crates/NAME`), font licence and hyphenation file is on the list. `--package DIR mac|linux`:
+  `--artifacts work/runtime` (a quick check, about 2 s): every jar, every Java library in them (repackaged ones
+  too, where their own name is left in the longer one), source path left in a native library (`external/PROJECT`,
+  `crates/NAME`, `rust/deps/NAME`), font licence and hyphenation file is on the list. `--package DIR mac|linux`:
   `package-release.sh` before it packs, and `ci-smoke.sh`'s `device` part in the image, which also looks for the licence
   of each Ubuntu package and of the Java runtime.
-- **What it cannot see.** A C library that leaves no path in a binary (FreeType, HarfBuzz and SQLite do not). They were
+- **What it cannot see.** A Java library repackaged under a name of Android's own (RAPPOR), code pasted into another
+  project (RSA's MD5 in Adobe's SDKs), and a C library that leaves no path in a binary (FreeType, HarfBuzz, SQLite,
+  GCC's own runtime). They were
   found by their symbols: `llvm-nm` of the Mac's `libandroid_runtime.dylib` and of Linux's
   `librobolectric-nativeruntime.so`, which are not stripped. Do the same after a Robolectric upgrade.
 - **Where the texts are from.** AOSP's `external/PROJECT` at `android-17.0.0_r1`; for what is not AOSP's, the project's

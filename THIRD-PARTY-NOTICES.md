@@ -6,9 +6,10 @@ Linux image also redistribute the components below, each under its own license. 
 
 **If you redistribute apksim**, inside another product or an image of your own, keep `LICENSE`, `NOTICE`,
 `THIRD-PARTY-NOTICES.md` and `licenses/` with it, and the Java runtime's `legal` folder. From the Linux image, keep
-`/usr/share/doc/*/copyright` for the Ubuntu packages you take. The components under the GPL, LGPL and MPL (the Java
-runtime, FFmpeg, WebKitGTK, GTK, some Ubuntu packages, five hyphenation files) also ask you to make their source
-available: the tables and `licenses/` say where it is.
+`/usr/share/doc/*/copyright` for the Ubuntu packages you take. The components under the GPL, LGPL, MPL, EPL and
+CDDL (the Java runtime, FFmpeg, WebKitGTK, GTK, some Ubuntu packages, five hyphenation files, the Public Suffix List,
+JUnit, `javax.annotation-api`) also ask you to make their source available or to say where it is: the tables and
+`licenses/` do.
 
 The tables are written from [`licenses/components.tsv`](licenses/components.tsv) by `scripts/notices.py --write`, and a
 check in CI compares that list with the jars, native libraries, fonts and hyphenation files that ship.
@@ -26,17 +27,19 @@ check in CI compares that list with the jars, native libraries, fonts and hyphen
 | [Conscrypt](https://github.com/google/conscrypt) | The TLS provider apps expect; the framework jar has a copy | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt), [conscrypt-NOTICE.txt](licenses/conscrypt-NOTICE.txt) |
 | [BoringSSL](https://boringssl.googlesource.com/boringssl/) | In Conscrypt's native library | Apache-2.0; parts MIT and BSD | [boringssl.txt](licenses/boringssl.txt) |
 | [ICU4J](https://github.com/unicode-org/icu) | ICU for the runtime | Unicode-3.0 and others | [icu.txt](licenses/icu.txt) |
-| [Guava, `failureaccess`, `listenablefuture`](https://github.com/google/guava) | Robolectric dependencies | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
+| [Guava, `failureaccess`, `listenablefuture`](https://github.com/google/guava) | Robolectric dependencies; `android.media.internal` in the framework jar has a copy | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
+| [Public Suffix List](https://publicsuffix.org/list/) | Guava's `PublicSuffixPatterns`, in both copies, is generated from this list. Source: https://publicsuffix.org/list/public_suffix_list.dat | MPL-2.0 | [MPL-2.0.txt](licenses/MPL-2.0.txt) |
 | [Error Prone annotations](https://github.com/google/error-prone) | Annotations; also in the framework jar | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
 | [J2ObjC annotations, AutoValue annotations, TestParameterInjector](https://github.com/google) | Robolectric dependencies | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
 | [JSpecify](https://jspecify.dev/) | Annotations | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
 | [javax.inject](https://github.com/javax-inject/javax-inject) | Robolectric dependency | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
-| [javax.annotation-api](https://github.com/javaee/javax.annotation) | Robolectric dependency | CDDL-1.1 or GPL-2.0 with Classpath Exception | [javax-annotation.txt](licenses/javax-annotation.txt) |
-| [JUnit 4](https://junit.org/junit4/) | Test runner; `apksim.jar` has changed copies of a few classes | EPL-1.0 | [junit4.txt](licenses/junit4.txt) |
+| [javax.annotation-api](https://github.com/javaee/javax.annotation) | Robolectric dependency. Source: https://github.com/javaee/javax.annotation | CDDL-1.0 or GPL-2.0 with Classpath Exception | [javax-annotation.txt](licenses/javax-annotation.txt) |
+| [JUnit 4](https://junit.org/junit4/) | Test runner. `apksim.jar` has a `FailOnTimeout` of apksim's own under JUnit's name. Source: https://github.com/junit-team/junit4 | EPL-1.0 | [junit4.txt](licenses/junit4.txt) |
 | [Hamcrest 1.3](https://github.com/hamcrest/JavaHamcrest) | Test runner | BSD-3-Clause | [hamcrest.txt](licenses/hamcrest.txt) |
 | [AndroidX Test](https://developer.android.com/jetpack/androidx/releases/test) | `monitor`, `espresso-idling-resource`: instrumentation tests | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
-| [SnakeYAML](https://bitbucket.org/snakeyaml/snakeyaml) | Robolectric dependency | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
+| [SnakeYAML](https://bitbucket.org/snakeyaml/snakeyaml) | Robolectric dependency, with a few classes of the Google Data client | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
 | [sqlite4java](https://bitbucket.org/almworks/sqlite4java) | The jar, and its natives in `shadows-framework` | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
+| [Javolution](http://javolution.org/) | `javolution.util.stripped` in the sqlite4java jar | Permissive, notice kept | [javolution.txt](licenses/javolution.txt) |
 | [Eclipse Temurin JDK 24](https://adoptium.net/) | The Java runtime: `work/jre` in a release's tarball, `/opt/java/openjdk` in the image. Its own notices are in its `legal` folder; its source is at https://github.com/adoptium/jdk24u | GPL-2.0 with Classpath Exception | [GPL-2.0-classpath.txt](licenses/GPL-2.0-classpath.txt) |
 | [OpenBSD `fts`](https://android.googlesource.com/platform/bionic/) | `native/bionic_fts.c`, part of `libelfloader`: changed from Android's copy | BSD-3-Clause | [openbsd-fts.txt](licenses/openbsd-fts.txt) |
 | [Android's ExpatParser](https://android.googlesource.com/platform/libcore/) | `native/expatparser.c` (`libexpatparser`): a C port of `org_apache_harmony_xml_ExpatParser.cpp`, Copyright 2008 The Android Open Source Project | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
@@ -55,10 +58,10 @@ check in CI compares that list with the jars, native libraries, fonts and hyphen
 | [libpng](https://android.googlesource.com/platform/external/libpng/) | `libandroid_runtime`, `librobolectric-nativeruntime` | libpng-2.0 | [libpng.txt](licenses/libpng.txt) |
 | [libjpeg-turbo](https://android.googlesource.com/platform/external/libjpeg-turbo/) | `libandroid_runtime`, `librobolectric-nativeruntime`. This software is based in part on the work of the Independent JPEG Group. | IJG and BSD-3-Clause | [libjpeg-turbo.txt](licenses/libjpeg-turbo.txt) |
 | [libwebp](https://android.googlesource.com/platform/external/webp/) | `libandroid_runtime`, `librobolectric-nativeruntime` | BSD-3-Clause | [libwebp.txt](licenses/libwebp.txt) |
-| [zlib](https://android.googlesource.com/platform/external/zlib/) | `libandroid_runtime`, `librobolectric-nativeruntime` | Zlib | [zlib.txt](licenses/zlib.txt) |
+| [zlib](https://android.googlesource.com/platform/external/zlib/) | `libandroid_runtime`, `librobolectric-nativeruntime` | Zlib; its SIMD parts BSD-3-Clause | [zlib.txt](licenses/zlib.txt), [chromium.txt](licenses/chromium.txt) |
 | [Expat](https://android.googlesource.com/platform/external/expat/) | `libandroid_runtime`. The image's `libexpat1` (for `libexpatparser.so`) is Ubuntu's | MIT | [expat.txt](licenses/expat.txt) |
-| [Adobe DNG SDK](https://android.googlesource.com/platform/external/dng_sdk/) | `libandroid_runtime`, `librobolectric-nativeruntime`. This product includes DNG technology under license by Adobe Systems Incorporated. | Adobe DNG SDK License | [dng-sdk.txt](licenses/dng-sdk.txt) |
-| [Adobe XMP Toolkit SDK](https://android.googlesource.com/platform/external/XMP-Toolkit-SDK/) | `libandroid_runtime` | BSD-3-Clause | [xmp-toolkit.txt](licenses/xmp-toolkit.txt) |
+| [Adobe DNG SDK](https://android.googlesource.com/platform/external/dng_sdk/) | `libandroid_runtime`, `librobolectric-nativeruntime`. This product includes DNG technology under license by Adobe Systems Incorporated. Its MD5 is derived from the RSA Data Security, Inc. MD5 Message-Digest Algorithm. | Adobe DNG SDK License | [dng-sdk.txt](licenses/dng-sdk.txt), [rsa-md5.txt](licenses/rsa-md5.txt) |
+| [Adobe XMP Toolkit SDK](https://android.googlesource.com/platform/external/XMP-Toolkit-SDK/) | `libandroid_runtime`. It has the RSA Data Security, Inc. MD5 Message-Digest Algorithm | BSD-3-Clause | [xmp-toolkit.txt](licenses/xmp-toolkit.txt), [rsa-md5.txt](licenses/rsa-md5.txt) |
 | [PIEX](https://android.googlesource.com/platform/external/piex/) | `libandroid_runtime`, `librobolectric-nativeruntime` | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
 | [libultrahdr, image_io](https://android.googlesource.com/platform/external/libultrahdr/) | `libandroid_runtime`. This product includes Gain Map technology under license by Adobe. | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt), [libultrahdr-NOTICE.txt](licenses/libultrahdr-NOTICE.txt) |
 | [libjxl](https://android.googlesource.com/platform/external/libjxl/) | `libandroid_runtime` | BSD-3-Clause | [libjxl.txt](licenses/libjxl.txt) |
@@ -66,14 +69,15 @@ check in CI compares that list with the jars, native libraries, fonts and hyphen
 | [Brotli](https://android.googlesource.com/platform/external/brotli/) | `libandroid_runtime`; `org.brotli` in the framework jar | MIT | [brotli.txt](licenses/brotli.txt) |
 | [Wuffs](https://android.googlesource.com/platform/external/wuffs-mirror-release-c/) | `libandroid_runtime` | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
 | [{fmt}](https://android.googlesource.com/platform/external/fmtlib/) | `libandroid_runtime` | MIT | [fmt.txt](licenses/fmt.txt) |
-| [TinyXML-2](https://android.googlesource.com/platform/external/tinyxml2/) | `libandroid_runtime` | Zlib | [tinyxml2.txt](licenses/tinyxml2.txt) |
+| [TinyXML-2](https://android.googlesource.com/platform/external/tinyxml2/) | `libandroid_runtime` for Linux | Zlib | [tinyxml2.txt](licenses/tinyxml2.txt) |
 | [TensorFlow Lite](https://android.googlesource.com/platform/external/tensorflow/) | `libandroid_runtime` for Linux | Apache-2.0 | [tensorflow.txt](licenses/tensorflow.txt) |
 | [ruy, gemmlowp](https://android.googlesource.com/platform/external/ruy/) | `libandroid_runtime` for Linux | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
 | [Fontations: `skrifa`, `read-fonts`, `font-types`](https://android.googlesource.com/platform/external/rust/android-crates-io/) | `libandroid_runtime` | Apache-2.0 (or MIT) | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
-| [Rust crates: `cxx`, `env_logger`, `log`, `libc`, `ryu`, `itoa`, `serde`, `serde_core`, `serde_json`](https://android.googlesource.com/platform/external/rust/android-crates-io/) | `libandroid_runtime` | Apache-2.0 (or MIT) | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
-| [Rust crate `memchr`](https://android.googlesource.com/platform/external/rust/android-crates-io/) | `libandroid_runtime` | MIT (or Unlicense) | [memchr.txt](licenses/memchr.txt) |
-| [Rust's standard library, with `gimli`, `addr2line`, `object`, `rustc-demangle`, `compiler_builtins`](https://github.com/rust-lang/rust) | `libandroid_runtime` | Apache-2.0 (or MIT); `compiler_builtins`: MIT and Apache-2.0 with LLVM exception | [rust-std.txt](licenses/rust-std.txt), [Apache-2.0.txt](licenses/Apache-2.0.txt), [rust-compiler-builtins.txt](licenses/rust-compiler-builtins.txt) |
-| [LLVM: libc++, libc++abi, libunwind, compiler-rt](https://llvm.org/) | `libandroid_runtime`, `librobolectric-nativeruntime` | Apache-2.0 with LLVM exception; older parts NCSA or MIT | [llvm.txt](licenses/llvm.txt) |
+| [Rust crates: `cxx`, `env_logger`, `log`, `libc`; on Linux also `ryu`, `serde`, `serde_core`, `serde_json`](https://android.googlesource.com/platform/external/rust/android-crates-io/) | `libandroid_runtime` | Apache-2.0 (or MIT) | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
+| [Rust crate `memchr`](https://android.googlesource.com/platform/external/rust/android-crates-io/) | `libandroid_runtime` for Linux | MIT (or Unlicense) | [memchr.txt](licenses/memchr.txt) |
+| [Rust's standard library, with `gimli`, `addr2line`, `object`, `rustc-demangle`, `hashbrown`, `miniz_oxide`, `compiler_builtins`](https://github.com/rust-lang/rust) | `libandroid_runtime` | Apache-2.0 (or MIT); `compiler_builtins`: MIT and Apache-2.0 with LLVM exception | [rust-std.txt](licenses/rust-std.txt), [Apache-2.0.txt](licenses/Apache-2.0.txt), [rust-compiler-builtins.txt](licenses/rust-compiler-builtins.txt) |
+| [LLVM: libc++, libc++abi, libunwind, compiler-rt](https://llvm.org/) | `libandroid_runtime`, `librobolectric-nativeruntime` (on Linux with GCC's unwinder) | Apache-2.0 with LLVM exception; older parts NCSA or MIT | [llvm.txt](licenses/llvm.txt) |
+| [GCC runtime: libgcc, libstdc++](https://gcc.gnu.org/) | Linux only: libgcc in `librobolectric-nativeruntime`, libgcc and libstdc++ in Conscrypt's native library. The exception lets a program built with GCC keep its own terms | GPL-3.0 with GCC Runtime Library Exception 3.1 | [GCC-exception-3.1.txt](licenses/GCC-exception-3.1.txt), [GPL-3.0.txt](licenses/GPL-3.0.txt) |
 
 ### Inside the framework jar
 
@@ -82,8 +86,10 @@ check in CI compares that list with the jars, native libraries, fonts and hyphen
 | [Bouncy Castle](https://android.googlesource.com/platform/external/bouncycastle/) | `com.android.internal.org.bouncycastle` | MIT | [bouncycastle-android.txt](licenses/bouncycastle-android.txt) |
 | [OkHttp 2, Okio](https://android.googlesource.com/platform/external/okhttp/) | `com.android.okhttp` | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
 | [AndroidX Media3](https://github.com/androidx/media) | `android.media.internal` | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
-| [Cronet (Chromium)](https://chromium.googlesource.com/chromium/src/+/main/components/cronet/) | `android.net.http.internal` | BSD-3-Clause | [chromium.txt](licenses/chromium.txt) |
+| [Cronet, JNI Zero (Chromium)](https://chromium.googlesource.com/chromium/src/+/main/components/cronet/) | `android.net.http.internal` | BSD-3-Clause | [chromium.txt](licenses/chromium.txt) |
 | [Protocol Buffers](https://android.googlesource.com/platform/external/protobuf/) | Several repackaged copies | BSD-3-Clause | [protobuf.txt](licenses/protobuf.txt) |
+| [RAPPOR](https://android.googlesource.com/platform/external/rappor/) | `com.google.android.rappor` | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
+| [FlatBuffers](https://github.com/google/flatbuffers) | `com.android.org.conscrypt.internal.flatbuffers` | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
 | [Kotlin standard library](https://github.com/JetBrains/kotlin) | `com.android.server.permission.jarjar.kotlin` | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
 | [Apache Commons Math](https://android.googlesource.com/platform/external/apache-commons-math/) | `org.apache.commons.math` | Apache-2.0; parts BSD | [Apache-2.0.txt](licenses/Apache-2.0.txt), [commons-math-NOTICE.txt](licenses/commons-math-NOTICE.txt) |
 | [Apache Commons Compress](https://android.googlesource.com/platform/external/apache-commons-compress/) | `org.apache.commons.compress` | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt), [commons-compress-NOTICE.txt](licenses/commons-compress-NOTICE.txt) |
@@ -94,8 +100,8 @@ check in CI compares that list with the jars, native libraries, fonts and hyphen
 | [Checker Framework annotations](https://checkerframework.org/) | `org.checkerframework` | MIT | [checker-qual.txt](licenses/checker-qual.txt) |
 | [JSR 305 annotations](https://android.googlesource.com/platform/external/jsr305/) | `javax.annotation`, and repackaged copies | BSD-3-Clause | [jsr305.txt](licenses/jsr305.txt) |
 | [TagSoup](https://android.googlesource.com/platform/external/tagsoup/) | `org.ccil.cowan.tagsoup` | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
-| [kXML, XmlPull](https://github.com/kobjects/kxml2) | `com.android.org.kxml2`, `org.xmlpull` | BSD-style; XmlPull: public domain | [android-NOTICE.txt](licenses/android-NOTICE.txt) |
-| [W3C DOM, SAX](https://www.w3.org/DOM/) | `org.w3c.dom`, `org.xml.sax` | W3C; SAX: public domain | [android-NOTICE.txt](licenses/android-NOTICE.txt) |
+| [kXML, XmlPull](https://github.com/kobjects/kxml2) | `com.android.org.kxml2`, `org.xmlpull` | MIT; XmlPull: public domain | [android-NOTICE.txt](licenses/android-NOTICE.txt) |
+| [W3C DOM, SAX](https://www.w3.org/DOM/) | `org.w3c.dom`, `org.xml.sax` | W3C; SAX: public domain | [w3c.txt](licenses/w3c.txt), [android-NOTICE.txt](licenses/android-NOTICE.txt) |
 | [OpenJDK (libcore)](https://android.googlesource.com/platform/libcore/) | A few `java.*` classes | GPL-2.0 with Classpath Exception | [GPL-2.0-classpath.txt](licenses/GPL-2.0-classpath.txt) |
 | [Material Color Utilities](https://github.com/material-foundation/material-color-utilities) | `com.google.ux.material` | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
 
@@ -131,14 +137,19 @@ check in CI compares that list with the jars, native libraries, fonts and hyphen
 ## Notes
 
 `apksim.jar` carries modified copies of Robolectric 4.18.1 files, placed ahead of Robolectric's on the class path
-(`runtime/src/main/java/org/robolectric/`): `InvokeDynamicSupport`, `ShadowInvalidator` and
-`ShadowContextWrapper` (MIT), and `CppApkAssets` and `ResourceString` (transliterated from Android's sources; Apache
-2.0). Each says in its header what was changed.
+(`runtime/src/main/java/org/robolectric/`): `ActivityController`, `InvokeDynamicSupport`, `Reflector`,
+`ShadowContextWrapper`, `ShadowInvalidator` and `ShadowWrangler` (MIT), and `CppApkAssets`, `CppAssetManager2`, `FileMap`,
+`ResourceString`, `ZipArchiveHandle` and `ZipFileRO` (transliterated from Android's sources; Apache 2.0). Each says in its
+header what was changed.
+
+`ScreenReaderTree` follows the rules, and the method names, of [TalkBack](https://github.com/google/talkback)'s
+`AccessibilityNodeInfoUtils` (Apache 2.0), as its header says.
 
 `native/expatparser.c` and `native/bionic_fts.c` say in their headers what was changed from Android's files.
 
 The Compose test app in `testapks/composeapp` depends on AndroidX, Compose, Material Components, Kotlin, Media3, OkHttp,
-gRPC, Joda-Time and other libraries (Apache 2.0) that Gradle resolves when it is built. It is a file of its own beside each
+gRPC, Joda-Time and other libraries that Gradle resolves when it is built (Apache 2.0; among them a repackaged Protocol
+Buffers, BSD 3-Clause, and OkHttp's copy of the Public Suffix List, MPL 2.0). It is a file of its own beside each
 release (`apksim-testapp-VERSION.apk`), in no package. Its `webrtc` module depends on `io.getstream:stream-webrtc-android`
 (Apache 2.0, with libwebrtc, BSD 3-Clause), and ships nowhere.
 

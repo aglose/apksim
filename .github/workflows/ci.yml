@@ -85,7 +85,7 @@ jobs:
           printf '%s\n%s\n' "$PR_TITLE" "$PR_BODY" | scripts/hooks/check-private --text "pull request title or body" || status=1
           printf '%s\n' "$HEAD_REF" | scripts/hooks/check-private --text "branch name" || status=1
           exit $status
-      # Here, not only in the quick checks: a change of nothing but texts (licenses/*.txt) runs no other job.
+      # Here, not only in the quick checks: a change of THIRD-PARTY-NOTICES.md alone runs no other job.
       - name: Licence notices agree
         run: python3 -I scripts/notices.py --check
       - name: Visual budgets can only tighten

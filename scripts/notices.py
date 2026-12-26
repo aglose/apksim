@@ -8,9 +8,9 @@ Usage: notices.py --check                 the list, the texts and THIRD-PARTY-NO
        notices.py --package DIR [mac|linux]  a staged package holds the notices and every text its components need
        notices.py --self-test             the checks above can fail
 
---artifacts is what notices a dependency upgrade that brings something new. It reads every jar's name, the Java packages
-of the framework jar and apksim.jar, the source paths left in the native libraries (external/PROJECT, crates/NAME), each
-font's licence and each hyphenation file. A C library that leaves no path of its own in a binary (FreeType did not) is
+--artifacts is what notices a dependency upgrade that brings something new. It reads every jar and the Java packages
+in it, repackaged ones too where the library's name is left in theirs, the source paths left in the native libraries
+(external/PROJECT, crates/NAME, rust/deps/NAME), each font's licence and each hyphenation file. A C library that leaves no path of its own in a binary (FreeType did not) is
 not seen: after a Robolectric upgrade, look at the symbols too (docs/internals/releases-and-linux.md "Notices").
 """
 import collections, fnmatch, glob, os, re, shutil, struct, sys, tempfile, zipfile
@@ -31,11 +31,11 @@ OWN = re.compile(r"^(android|com/android|com/google/(android|wear|security/crypt
                  r"dev/apksim|java|javax/(microedition|xml|net|security|crypto)|libcore|sun|jdk)/")
 # apksim's own stand-ins under a library's names (runtime/src/main/java).
 STAND_INS = re.compile(r"^(androidx/window/extensions|net/bytebuddy/agent)/")
-# Libraries repackaged below Android's own packages (com.android.internal.org.bouncycastle, android.net.http.internal).
-NESTED = re.compile(r"/((?:com/google/(?:common|protobuf|gson|errorprone|crypto|flatbuffers|auto|thirdparty)|"
-                    r"com/(?:squareup|ibm|github|sun|fasterxml)/[a-z0-9]+|androidx/[a-z0-9_]+|"
-                    r"org/(?:apache/[a-z]+(?:/[a-z]+)?|[a-z0-9]+)|kotlinx?|okhttp3?|okio|dagger|protobuf|"
-                    r"io/(?:grpc|netty|perfmark)|javax/(?:inject|annotation)|phonenumbers|gov/nist|co/nstant))/")
+# Where a library's own name starts inside a longer one: com.android.internal.org.bouncycastle, android.media.internal's
+# guava_common, apksim.relocated.com.google.common. A library inside another is found too (Conscrypt's FlatBuffers).
+ROOTS = re.compile(r"(?<=/)(?=(?:(?:com|org|edu|gov|co|de|androidx)/[a-z0-9_]+|io/(?:grpc|netty|perfmark|reactivex|opencensus)|kotlinx?|okhttp3?|"
+                   r"okio|dagger|flatbuffers|protobuf|phonenumbers|jni_zero|lottie|gson|zxing|guava[a-z_]*|javax/(?:inject|annotation))/)")
+NOT_ROOTS = ("com/android/",)
 
 
 def fail(msg):
@@ -105,7 +105,7 @@ def check(root=ROOT):
             if not os.path.isfile(p) or os.path.getsize(p) < 40:
                 bad.append(f"{r.name}: licenses/{t} is missing or empty")
     for f in sorted(os.listdir(os.path.join(root, "licenses"))):
-        if f not in used:
+        if f not in used and not f.startswith("."):
             bad.append(f"licenses/{f} belongs to no component")
     text, want = notices_with_table(root, rs)
     if text != want:
@@ -194,8 +194,8 @@ def fonts(files):
     return got, unknown
 
 
-def fonts_text(d):
-    got, unknown = fonts(data_files(d, [], "", FONT_FILES))
+def fonts_text(files):
+    got, unknown = fonts(files)
     if unknown:
         fail("fonts of an unknown licence: " + "; ".join(unknown))
     out = ["The fonts of Android's framework (work/runtime/fonts), by licence and by the copyright each font names in its own",
@@ -220,7 +220,7 @@ def natives(runtime, jars):
 
 
 SOURCE_PATH = re.compile(rb"(?:external/rust/(?!android-crates-io)|external/)([A-Za-z0-9_.+-]+)/[A-Za-z0-9_./+-]+\.(?:cc|cpp|cxx|c|h|hpp|rs|inc)\b")
-CRATE = re.compile(rb"android-crates-io/crates/([A-Za-z0-9_-]+)/")
+CRATE = re.compile(rb"android-crates-io/crates/([A-Za-z0-9_-]+)/|/rust/deps/([A-Za-z0-9_-]+?)-[0-9][0-9A-Za-z.+-]*/")
 RUST_PROJECT = re.compile(rb"external/rust/(?!android-crates-io)([A-Za-z0-9_-]+)/")
 
 
@@ -228,21 +228,24 @@ def projects(data):
     got = {"ext:external/rust/" + m.decode() for m in RUST_PROJECT.findall(data)}
     got |= {"ext:external/" + m.decode() for m in SOURCE_PATH.findall(data)} - {"ext:external/rust"}
     got -= {"ext:external/" + g.rsplit("/", 1)[1] for g in got if g.startswith("ext:external/rust/")}
-    return got | {"crate:" + m.decode() for m in CRATE.findall(data)}
+    return got | {"crate:" + (a or b).decode() for a, b in CRATE.findall(data)}
 
 
 def java_packages(names):
-    """The third-party packages among class names: {package: an example}."""
+    """The third-party libraries among class names, each by the path from its own root: {com/google/common/base: an example}."""
     got = {}
     for n in names:
-        if not n.endswith(".class") or "/" not in n or STAND_INS.match(n):
+        if not n.endswith(".class") or "/" not in n or n.startswith("META-INF/") or STAND_INS.match(n):
             continue
-        m = NESTED.search("/" + n)
-        if m:
-            got.setdefault(m[1], n)
-        elif not OWN.match(n):
-            got.setdefault("/".join(n.split("/")[:-1][:3]), n)
+        folder = n.rsplit("/", 1)[0] + "/"
+        found = [folder[m.start():] for m in ROOTS.finditer(folder)]
+        if not OWN.match(n) and not n.startswith("apksim/relocated/"):
+            found.append(folder)
+        for f in found:
+            if not f.startswith(NOT_ROOTS):
+                got.setdefault(f, n)
     return got
+
 
 
 def artifacts(runtime, root=ROOT):
@@ -259,17 +262,19 @@ def artifacts(runtime, root=ROOT):
     for g in globs:
         if not any(fnmatch.fnmatch(os.path.basename(j), g) for j in jars):
             bad.append(f"no jar matches jar:{g} any more")
-    listed = tuple(k[4:] for k in keys if k.startswith("pkg:"))
-    seen_libraries = 0
+    listed = tuple(k[4:] + "/" for k in keys if k.startswith("pkg:"))
+    seen_libraries = set()
     # The framework's classes: in its jar in a checkout, in the flat jar where a package dropped them there.
-    code = [j for j in jars if os.path.basename(j).startswith("android-all-")]
-    code += [p for p in (os.path.join(runtime, "android-all-flat.jar"), os.path.join(runtime, "..", "apksim.jar")) if os.path.isfile(p)]
-    for j in code:
+    flat = (os.path.join(runtime, "android-all-flat.jar"), os.path.join(runtime, "..", "apksim.jar"))
+    for j in jars + [p for p in flat if os.path.isfile(p)]:
+        said = set()
         with zipfile.ZipFile(j) as z:
             for p, example in sorted(java_packages(z.namelist()).items()):
-                seen_libraries += 1
-                if not any((p + "/").startswith(k + "/") or ("/" + example).find("/" + k + "/") >= 0 for k in listed):
-                    bad.append(f"Java package {p} is not on the list ({os.path.basename(j)}: {example})")
+                seen_libraries.add(p)
+                short = "/".join(p.split("/")[:2]).rstrip("/")
+                if not p.startswith(listed) and short not in said:
+                    said.add(short)
+                    bad.append(f"Java package {short} is not on the list ({os.path.basename(j)}: {example})")
     seen_natives = 0
     for name, data in natives(runtime, framework):
         found = projects(data)
@@ -277,21 +282,22 @@ def artifacts(runtime, root=ROOT):
         for k in sorted(found - keys):
             bad.append(f"{k[k.index(':') + 1:]} is not on the list ({name})")
     if not seen_libraries or not seen_natives:
-        bad.append(f"found {seen_libraries} Java libraries and {seen_natives} native projects: the check reads nothing")
-    listed_fonts = open(os.path.join(root, "licenses", "fonts.txt"), encoding="utf-8").read()
-    got, unknown = fonts(data_files(runtime, framework, "fonts", FONT_FILES))
-    bad += [f"font {u}" for u in unknown]
-    if not got:
-        bad.append(f"no fonts in {runtime}/fonts")
-    for (_, c), files in sorted(got.items()):
-        for f in files:
-            if f"\n  {f}\n" not in listed_fonts or c not in listed_fonts:
-                bad.append(f"licenses/fonts.txt lacks {f}: scripts/notices.py --fonts {runtime}/fonts")
-    hyphenation = open(os.path.join(root, "licenses", "hyphenation.txt"), encoding="utf-8").read().split()
-    patterns = data_files(runtime, framework, "hyphen-data", (".hyb",))
+        bad.append(f"found {len(seen_libraries)} Java packages and {seen_natives} native projects: the check reads nothing")
+    def text(name):
+        return open(os.path.join(root, "licenses", name), encoding="utf-8").read()
+    files = data_files(runtime, framework, "fonts", FONT_FILES)
+    if not files:
+        bad.append(f"no fonts in {runtime}")
+    unknown = fonts(files)[1]
+    bad += [f"a font of an unknown licence: {u}" for u in unknown]
+    if files and not unknown and fonts_text(files) != text("fonts.txt"):
+        bad.append(f"licenses/fonts.txt is not what the fonts say: scripts/notices.py --fonts {runtime}/fonts")
+    patterns = set(data_files(runtime, framework, "hyphen-data", (".hyb",)))
+    named = set(re.findall(r"\bhyph-[a-z0-9-]+\.hyb\b", text("hyphenation.txt")))
     if not patterns:
-        bad.append(f"no patterns in {runtime}/hyphen-data")
-    bad += [f"licenses/hyphenation.txt lacks {f}" for f in sorted(patterns) if f not in hyphenation]
+        bad.append(f"no hyphenation files in {runtime}")
+    bad += [f"licenses/hyphenation.txt lacks {f}" for f in sorted(patterns - named)]
+    bad += [f"licenses/hyphenation.txt has {f}, which does not ship" for f in sorted(named - patterns) if patterns]
     return bad
 
 
@@ -333,12 +339,77 @@ def self_test():
           any("New ships without" in b for b in check(r)) and any("--write" in b for b in check(r)))
     t("a native library's projects",
       projects(b"\0external/skia/src/a.cpp\0external/rust/cxx/src/b.rs\0external/rust/android-crates-io/crates/ryu/src/c.rs\0"
-               b"external/newthing/x/y.cc\0external/storage/emulated\0")
-      == {"ext:external/skia", "ext:external/rust/cxx", "crate:ryu", "ext:external/newthing"})
-    t("a framework jar's libraries",
+               b"external/newthing/x/y.cc\0external/storage/emulated\0/rust/deps/miniz_oxide-0.8.9/src/a.rs\0")
+      == {"ext:external/skia", "ext:external/rust/cxx", "crate:ryu", "crate:miniz_oxide", "ext:external/newthing"})
+    t("the libraries among class names, repackaged ones and one inside another too",
       set(java_packages(["android/app/Activity.class", "com/android/internal/org/bouncycastle/A.class", "org/tukaani/xz/B.class",
-                         "android/net/http/internal/org/chromium/C.class", "io/example/lib/D.class", "java/lang/E.class"]))
-      == {"org/bouncycastle", "org/tukaani", "org/chromium", "io/example/lib"})
+                         "android/net/http/internal/org/chromium/C.class", "io/example/lib/D.class", "java/lang/E.class",
+                         "com/android/internal/com/airbnb/lottie/protobuf/F.class", "android/media/internal/guava_common/G.class",
+                         "com/android/org/conscrypt/internal/flatbuffers/H.class", "org/jni_zero/I.class",
+                         "apksim/relocated/com/google/common/J.class", "com/android/internal/com/android/K.class"]))
+      == {"org/bouncycastle/", "org/tukaani/xz/", "org/chromium/", "io/example/lib/", "com/airbnb/lottie/protobuf/", "lottie/protobuf/",
+          "protobuf/", "guava_common/", "org/conscrypt/internal/flatbuffers/", "flatbuffers/", "org/jni_zero/", "jni_zero/",
+          "com/google/common/"})
+    with tempfile.TemporaryDirectory() as d:  # a runtime folder made from the list, then one new thing at a time
+        root, runtime, rs = d + "/root", d + "/work/runtime", rows()
+        shutil.copytree(os.path.join(ROOT, "licenses"), root + "/licenses")
+        for f in ("lib", "fonts", "hyphen-data"):
+            os.makedirs(f"{runtime}/{f}")
+
+        def jar(name, *entries):
+            with zipfile.ZipFile(f"{runtime}/lib/{name}", "w") as z:
+                for n, data in entries:
+                    z.writestr(n, data)
+
+        def font(name, copyright_, licence):
+            strings = [(0, copyright_.encode("utf-16-be")), (13, licence.encode("utf-16-be"))]
+            table_, at = struct.pack(">HHH", 0, len(strings), 6 + 12 * len(strings)), 0
+            for n, raw in strings:
+                table_ += struct.pack(">6H", 3, 1, 0x409, n, len(raw), at)
+                at += len(raw)
+            table_ += b"".join(raw for _, raw in strings)
+            open(f"{runtime}/fonts/{name}", "wb").write(
+                b"\0\1\0\0" + struct.pack(">HHHH", 1, 0, 0, 0) + struct.pack(">4sIII", b"name", 0, 28, len(table_)) + table_)
+        for k in {k for r in rs for k in r.match if k.startswith("jar:") and "android-all" not in k}:
+            jar(k[4:].replace("*", "0") + ".jar")
+        good = [("android/app/Activity.class", b""), ("org/tukaani/xz/A.class", b""),
+                ("native/linux/x86_64/libandroid_runtime.so", b"\0external/skia/src/a.cpp\0")]
+        framework = "android-all-instrumented-0.jar"
+        jar(framework, *good)
+        for h in re.findall(r"\bhyph-[a-z0-9-]+\.hyb\b", open(root + "/licenses/hyphenation.txt", encoding="utf-8").read()):
+            open(f"{runtime}/hyphen-data/{h}", "w").close()
+        font("A.ttf", "Copyright A", "SIL Open Font License")
+
+        def write_fonts():
+            with open(root + "/licenses/fonts.txt", "w", encoding="utf-8") as f:
+                f.write(fonts_text(data_files(runtime, [], "fonts", FONT_FILES)))
+        write_fonts()
+        t("a runtime of listed things passes", artifacts(runtime, root) == [])
+
+        def finds(what, name):
+            bad = artifacts(runtime, root)
+            t(name, len(bad) == 1 and what in bad[0])
+        jar("newthing-1.jar")
+        finds("newthing-1.jar", "a new jar is found")
+        os.remove(runtime + "/lib/newthing-1.jar")
+        jar(framework, *good, ("com/android/internal/com/airbnb/lottie/A.class", b""))
+        finds("com/airbnb/lottie", "a new repackaged library")
+        jar(framework, *good)
+        jar("sqlite4java-0.jar", ("org/other/A.class", b""))
+        finds("org/other", "a library inside a listed jar")
+        jar("sqlite4java-0.jar")
+        jar(framework, *good[:2], (good[2][0], good[2][1] + b"external/newthing/a.cc\0"))
+        finds("external/newthing", "a new native project")
+        jar(framework, *good[:2])
+        finds("reads nothing", "natives that say nothing")
+        jar(framework, *good)
+        font("A.ttf", "Copyright A", "Apache License")
+        finds("fonts.txt", "a font whose licence changed")
+        font("A.ttf", "Copyright A", "All rights reserved")
+        finds("unknown licence", "a font whose licence is not known")
+        font("A.ttf", "Copyright A", "SIL Open Font License")
+        open(runtime + "/hyphen-data/hyph-xx.hyb", "w").close()
+        finds("hyph-xx.hyb", "a new hyphenation file")
     if not all(tests):
         fail(f"{tests.count(False)} of {len(tests)} self-tests failed")
 
@@ -351,7 +422,7 @@ def main(a):
     if a[:1] == ["--self-test"] and len(a) == 1:
         return self_test()
     if a[:1] == ["--fonts"] and len(a) == 2:
-        return sys.stdout.write(fonts_text(a[1]))
+        return sys.stdout.write(fonts_text(data_files(a[1], [], "", FONT_FILES)))
     if a[:1] == ["--check"] and len(a) == 1:
         bad, said = check(), "the list, the texts and the tables agree"
     elif a[:1] == ["--artifacts"] and len(a) == 2:

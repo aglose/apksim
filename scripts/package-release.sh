@@ -34,7 +34,7 @@ mkdir -p "$D/scripts" "$D/work"
 # candidate, and a tag after it promotes the one before, with the tag's README.md): ship nothing else from docs/,
 # website/ or .claude/ without taking it out of INERT and release.yml's paths-ignore.
 cp "$ROOT/apksim" "$ROOT/LICENSE" "$ROOT/NOTICE" "$ROOT/THIRD-PARTY-NOTICES.md" "$ROOT/README.md" "$D/"
-cp -R "$ROOT/licenses" "$D/licenses"
+mkdir "$D/licenses" && cp "$ROOT"/licenses/* "$D/licenses/"
 # train.sh builds the startup cache; ctl.py and drive.py drive running instances; instrument.py (with affected.py and accounting.py) runs
 # test suites; snapshot.py screenshot tests; crawl.py reads an APK's package with subsystem-audit.py's manifest reader.
 # pr-evidence.py (docs/bug-to-pr.md) runs crawl.py and crawl-select.py beside it; appmap.py (`apksim map`, and crawl.py's report) fills

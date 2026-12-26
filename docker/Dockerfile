@@ -257,6 +257,9 @@ COPY --from=build /opt/apksim /opt/apksim
 COPY apksim /opt/apksim/apksim
 COPY LICENSE NOTICE THIRD-PARTY-NOTICES.md /opt/apksim/
 COPY licenses/ /opt/apksim/licenses/
+# Ubuntu's openssl links its licence into libssl3's folder, which libssl3t64 replaced: the link has no target there.
+RUN [ -s /usr/share/doc/openssl/copyright ] || ln -sfn ../libssl3t64/copyright /usr/share/doc/openssl/copyright; \
+    [ -s /usr/share/doc/openssl/copyright ]
 # docker/scripts.list lists them.
 COPY scripts/ /opt/apksim/scripts/
 COPY apksim.jar /opt/apksim/work/apksim.jar

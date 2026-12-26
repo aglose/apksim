@@ -47,7 +47,7 @@ cp -R "$ROOT/native" "$CTX/native"
 ln "$ROOT"/work/runtime/lib/*.jar "$CTX/lib/" 2>/dev/null || cp "$ROOT"/work/runtime/lib/*.jar "$CTX/lib/"
 cp "$ROOT/apksim" "$CTX/apksim"
 cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$ROOT/THIRD-PARTY-NOTICES.md" "$CTX/"
-cp -R "$ROOT/licenses" "$CTX/licenses"
+mkdir "$CTX/licenses" && cp "$ROOT"/licenses/* "$CTX/licenses/"
 mkdir -p "$CTX/scripts"
 # (A list of its own, not names here and in the Dockerfile: a change of either of those has the release's checks run on
 # both architectures, which a Python script more does not need. scripts/ci-changes.sh `image`.)
