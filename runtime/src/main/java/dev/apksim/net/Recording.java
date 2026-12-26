@@ -851,7 +851,7 @@ final class Recording {
    * (docs/internals/network.md "Saving a recording"). One call at a time: Net.saveLock. No FileChannel here: one closes
    * under an interrupted thread, and an app that crashes on such a thread still has its last exchanges saved.
    */
-  void save() throws IOException {
+  int save() throws IOException {
     // Asked of the tap's thread before this recording is locked: that thread adds entries under the same lock.
     List<Entry> more = tapless ? List.of() : Tap.unfinished();
     List<Object> connections = tapless ? null : Tap.connections(w -> true);
@@ -894,6 +894,7 @@ final class Recording {
     if (ours) for (String k : made.keySet()) ours &= k.equals("ctime") || made.get(k).equals(now.get(k));
     written = ours ? ranges : Map.of();
     writtenStamp = now;
+    return all.size();
   }
 
   /** What tells whether a file is the one it was: any write, truncation or replacement changes one of these. Null: unreadable. */

@@ -184,6 +184,11 @@ its certificate). Any option turns it on; without one, the hooks cost one static
   logged once per host, counted in the status line, `log._apksimNotKept` and crawl.json's `network.not_kept`). Before,
   a replayed login left the app without its cookie and the server's 401 to every later fetch was frozen.
   `scripts/check-net-fetch.sh` (`FetchCheck`, CI quick checks).
+- `network save` forces its own write under `Net.saveLock`. `Recording.save` returns the entry count from the snapshot
+  it renamed into place. Reading the live count afterwards could include newer exchanges and miss unfinished ones.
+  On a HAR write or rename failure, `Net.save` marks the reply failed and restores `dirty` for a retry. The optional
+  fetch sidecar still has its own warning. `NetSaveCheck` in `scripts/check-net-fetch.sh` covers both file modes,
+  failed writes and renames, retries and an entry added during encoding.
 - A connect that fails before any request (a mapped host nothing listens on, a host the sandbox refuses) is an entry:
   `CONNECT host:port` with `_apksimError: "connect failed: EXCEPTION"` (`Net.connectFailed`, from the engine's
   `connectUpstream` and the tap's `finish`); replaying, a connect to a host and port with such entries and no answer
