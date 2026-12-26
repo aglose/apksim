@@ -61,6 +61,27 @@ mkdir -p "$OTHER"
 printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$OTHER" > "$AVD_HOME/other.ini"
 printf 'AvdId=other\n' > "$OTHER/config.ini"
 OTHER_SUM="$(cat "$AVD_HOME/other.ini" "$OTHER/config.ini" | cksum)"
+
+# Hold the registration directory through a different path. Even a refusal based on ownership
+# would mean we looked up the name too early. No command here needs to remove anything.
+ln -s "$AVD_HOME" "$T/alias home"
+exec 5< "$AVD_HOME"
+perl -e 'use Fcntl ":flock"; open(F, "<&=5") && flock(F, LOCK_EX | LOCK_NB) or die $!'
+busy_home() {
+  ANDROID_AVD_HOME="$T/alias home" AVD "$@" 5<&- > "$T/out" 2>&1 && fail "ran while locked: $*"
+  grep -q "AVD home is busy" "$T/out" || fail "$*: $(cat "$T/out")"
+}
+busy_home install --name other "$APK"
+busy_home install --name fresh "$APK"
+busy_home install --name apksim_test --device tablet "$APK"
+busy_home uninstall other
+busy_home remove other
+[[ ! -e "$AVD_HOME/fresh.ini" && ! -e "$AVD_HOME/fresh.avd" ]] || fail "created an AVD while locked"
+grep -qx device=phone "$SUBDIR/apksim-avd.conf" || fail "repair changed the device while locked"
+[[ "$(cat "$AVD_HOME/other.ini" "$OTHER/config.ini" | cksum)" == "$OTHER_SUM" ]] || fail "changed other while locked"
+AVD status apksim_test >/dev/null || fail "status blocked by the home lock"
+exec 5<&-
+
 AVD install --name other "$APK" 2> "$T/err" && fail "install over another AVD"
 grep -q "not apksim's" "$T/err" || fail "install over another AVD: $(cat "$T/err")"
 AVD install "$APK" "$APK" 2> "$T/err" && fail "two APKs"

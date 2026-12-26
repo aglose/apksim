@@ -105,6 +105,10 @@ app opens in apksim's own window, Studio sees `emulator-N` boot and marks the de
 that APK and the rest of the adb device work as usual. **Stop** ends the instance (through the console's `kill`, or
 by ending its process). One AVD runs one app: install another, with `--name`, for another app or device.
 
+Run one `apksim avd install` (including repairs) or `apksim avd uninstall` at a time per AVD home, even
+for different names. If the home is busy, retry when the other command finishes. Studio's own edits
+do not take this lock.
+
 The AVD is two entries in `~/.android/avd` (or `$ANDROID_AVD_HOME`): `NAME.ini` and the folder `NAME.avd`, whose
 `user-settings.ini` tells Studio to start a small script in that folder in place of the emulator. Nothing in the
 Android SDK, in Studio or in Studio's settings changes, and the other AVDs still run the emulator. `apksim avd
