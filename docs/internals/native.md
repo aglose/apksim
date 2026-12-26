@@ -319,9 +319,14 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   to it is looked for by its descriptor (F_GETPATH), not only in the names just read, which a rename meanwhile can leave out. IN_Q_OVERFLOW comes as soon as an event is lost, in the room kept for it, since there may be no later event. *Not done*: IN_OPEN, IN_ACCESS and IN_CLOSE_NOWRITE never come; changes in quick succession can be
   told as one (a file made and deleted between two looks is not told at all; two files that swap names are told as two moves); a `truncate` by path is followed by an IN_CLOSE_WRITE, which Linux does not send; writes to a file by another
   process are closed at once as far as IN_CLOSE_WRITE goes; at most 4,096 watched files and folders in the process have a descriptor (`MAX_FILES`), and past that a file is followed by name only: its writes, closes and changed attributes are not told; so is a symlink or a pipe always, and one moved to another watched folder is an IN_DELETE there and an IN_MOVED_TO here, not a pair; a `dup` of the fd is a plain socket. `inotifyfixture.c` / `InotifyTest`; an earlier version of the same source as a program (`-DMAIN`) passed on a Linux 6.8 kernel, 3 of 3 runs.
-- Also for Flutter (Mac only): `__system_property_find` answers NULL for every name, as `__system_property_get`
-  answers "" (no property has a value; Linux's shim did so already), and `__system_property_read_callback`/`_read` take
-  the NULL (before, the stub's -1 came back as a pointer); `sched_setaffinity` succeeds and changes nothing,
+- System properties (`bionic_common.c`, both hosts): `ro.build.version.sdk` is "37", as `android_get_device_api_level`
+  says, and `ro.build.version.codename` is "REL", through `__system_property_get`, `_find`, `_read` and `_read_callback`.
+  Every other name is absent ("" and NULL), which the readers take. The level was absent too but for a Mac with `APKSIM_AAUDIO=1`, and a library that cannot read it may
+  refuse to go on: MapLibre's `JNI_OnLoad` logged "cannot read the Android API level" and registered no methods. The
+  NDK's `__builtin_available` reads both: with no level it takes 10000, and with no codename a preview, so either one
+  missing makes it say yes to every version. The others stay absent: the device's identity is per instance and Java's (`DeviceIdentity`). `check_properties` in
+  `loaderfixture.c`.
+- Also for Flutter (Mac only): `sched_setaffinity` succeeds and changes nothing,
   `sched_getaffinity` gives every CPU, `__sched_cpucount` (CPU_COUNT) counts them, `pthread_getschedparam` gives
   SCHED_OTHER (Linux's 0) at 0; `__openat_2`, `lseek64`, `malloc_usable_size` (`malloc_size`), and `__gnu_strerror_r`
   (Mac and Linux, issue 801: translates Android errno with `a2d_errno` on macOS, unlike host `strerror` fallthrough,
@@ -505,7 +510,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   load as a DT_NEEDED, with stubs (the APK's own copy first). Before, every name gave a handle. EGL and GLES keep
   theirs (`dlsym` finds `glGetString` and `eglGetCurrentContext`, and the other `gl*` functions once Java has a real context: rendering.md "GLES"; with native EGL every function the library has). `libcfixture.c` `dlopen`,
   `unimplemented`.
-- On macOS, `APKSIM_AAUDIO=1` exposes `libaaudio.so` and reports SDK 37 to native property queries so Oboe can
+- On macOS, `APKSIM_AAUDIO=1` exposes `libaaudio.so` so Oboe can
   open a shared output callback stream. `native/aaudio.c` adapts mono/stereo PCM16 or float blocks to the default
   AudioUnit output, with the unit muted. The first non-silent block is logged before volume control. This path
   needs an output device. Recording, blocking writes and OpenSL ES are unsupported. The launcher sends

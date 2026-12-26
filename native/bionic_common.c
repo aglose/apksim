@@ -520,6 +520,32 @@ static int s_pthread_gettid_np(pthread_t t) {
 #endif
 }
 
+// System properties. Native code has two here. The API level, which android_get_device_api_level also gives: a library
+// that finds none may refuse to load (MapLibre's JNI_OnLoad then registers no methods). And a release's codename: without
+// it the NDK's __builtin_available takes the device for a preview, which has every version. Any other name is
+// absent: "" from __system_property_get, NULL from __system_property_find. The readers also take that NULL, which a
+// caller should not pass them.
+typedef struct { const char *name, *value; } Property;
+static const Property properties[] = {{"ro.build.version.sdk", "37"}, {"ro.build.version.codename", "REL"}};
+static const Property *s_system_property_find(const char *name) {
+  for (size_t i = 0; name && i < sizeof properties / sizeof properties[0]; i++) {
+    if (!strcmp(properties[i].name, name)) return &properties[i];
+  }
+  return NULL;
+}
+static int s_system_property_read(const Property *p, char *name, char *value) {
+  const char *text = p ? p->value : "";
+  if (name) strcpy(name, p ? p->name : "");  // the caller's PROP_NAME_MAX (32) and PROP_VALUE_MAX (92) bytes
+  if (value) strcpy(value, text);
+  return (int)strlen(text);
+}
+static int s_system_property_get(const char *name, char *value) {
+  return s_system_property_read(s_system_property_find(name), NULL, value);
+}
+static void s_system_property_read_callback(const Property *p, void (*callback)(void *, const char *, const char *, uint32_t), void *cookie) {
+  if (p && callback) callback(cookie, p->name, p->value, 0);
+}
+
 typedef struct { const char *name; void *fn; } Entry;
 #define E(a, b) {a, (void *)b}
 void *common_lookup(const char *name) {
@@ -531,6 +557,8 @@ void *common_lookup(const char *name) {
       E("__android_log_set_minimum_priority", s_log_set_minimum), E("__android_log_get_minimum_priority", s_log_get_minimum),
       E("getenv", s_getenv), E("__pthread_cleanup_push", s_cleanup_push), E("__pthread_cleanup_pop", s_cleanup_pop),
       E("pthread_exit", bionic_pthread_exit), E("pthread_gettid_np", s_pthread_gettid_np),
+      E("__system_property_get", s_system_property_get), E("__system_property_find", s_system_property_find),
+      E("__system_property_read", s_system_property_read), E("__system_property_read_callback", s_system_property_read_callback),
   };
   for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
     if (!strcmp(table[i].name, name)) return table[i].fn;
