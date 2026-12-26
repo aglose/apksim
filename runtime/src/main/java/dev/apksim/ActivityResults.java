@@ -348,16 +348,16 @@ final class ActivityResults {
       String error = null;
       try (java.io.OutputStream os = r.requester().getContentResolver().openOutputStream(out)) {
         if (os == null || !frame.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, os)) {
-          error = "error: could not write EXTRA_OUTPUT " + out;
+          error = "could not write EXTRA_OUTPUT " + out;
         }
       } catch (java.io.IOException | RuntimeException e) {
-        error = "error: could not write EXTRA_OUTPUT " + out + ": " + e.getMessage();
+        error = "could not write EXTRA_OUTPUT " + out + ": " + e.getMessage();
       } finally {
         frame.recycle();
       }
       if (error != null) {
         deliver(r, Activity.RESULT_CANCELED, null);
-        return Answers.failed(error);
+        return Answers.failed("error: " + error);
       }
       deliver(r, Activity.RESULT_OK, new Intent());
       return "captured " + out;
