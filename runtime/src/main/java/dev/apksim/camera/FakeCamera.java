@@ -69,8 +69,8 @@ public final class FakeCamera {
    * FALLBACK_RULE_NONE threw "Failed to find supported resolutions" before any openCamera).
    */
   private static final int[][] DEFAULT_SIZES = {{1920, 1080}, {1440, 1080}, {1280, 720}, {1024, 768}, {960, 720}, {640, 480}};
-  private static volatile String sizesFor;
-  private static volatile int[][] sizes = DEFAULT_SIZES;
+  private record SizeCache(String spec, int[][] sizes) {}
+  private static volatile SizeCache sizeCache = new SizeCache("", DEFAULT_SIZES);
 
   /**
    * The sizes every stream format is offered in, largest first: -Dapksim.cameraSizes (`--camera-sizes
@@ -79,15 +79,17 @@ public final class FakeCamera {
    */
   public static int[][] sizes() {
     String v = System.getProperty("apksim.cameraSizes", "");
-    if (v.equals(sizesFor)) return sizes;
+    SizeCache cached = sizeCache;
+    if (v.equals(cached.spec())) return cached.sizes();
     int[][] parsed = DEFAULT_SIZES;
     if (!v.isEmpty()) {
       try {
         java.util.LinkedHashSet<Long> seen = new java.util.LinkedHashSet<>();
-        for (String part : v.split(",")) {
-          String[] wh = part.trim().toLowerCase(java.util.Locale.ROOT).split("x");
+        for (String part : v.split(",", -1)) {
+          String[] wh = part.trim().toLowerCase(java.util.Locale.ROOT).split("x", -1);
+          if (wh.length != 2) throw new NumberFormatException(part);
           int w = Integer.parseInt(wh[0]), h = Integer.parseInt(wh[1]);
-          if (wh.length != 2 || w < 16 || h < 16 || w > 8192 || h > 8192) throw new NumberFormatException(part);
+          if (w < 16 || h < 16 || w > 8192 || h > 8192) throw new NumberFormatException(part);
           // As the sensor lists them, wider than tall: a size named the other way round is the same stream.
           seen.add((long) Math.max(w, h) << 32 | Math.min(w, h));
         }
@@ -100,8 +102,7 @@ public final class FakeCamera {
         parsed = DEFAULT_SIZES;
       }
     }
-    sizes = parsed;
-    sizesFor = v;
+    sizeCache = new SizeCache(v, parsed);
     return parsed;
   }
 
