@@ -648,7 +648,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     Choreographer, whose frame times are on the app's clock: each vsync looked 38 hours late to it (`flutter-check.py`'s `vsync_clock`), now 0-2 ms.
     A refresh rate callback is called once, as the display has one mode. Checked by three `NativeLoaderTest`s (`choreographer` in `loaderfixture.c`: a native
     thread, the main thread, a HandlerThread), `native-pace-check.py` and `flutter-check.py`; not compared with a device. Not done: `ASurfaceControl` and
-    choosing among timelines. Java's own `Choreographer` on a HandlerThread in a test run is untouched, and runs unpaced there.
+    choosing among timelines. Java's own `Choreographer` on a HandlerThread runs unpaced in a test run without `--realtime-clock`.
 - `nativeactivity.c` (Mac and Linux): `android.app.NativeActivity`'s framework natives via `ShadowSimNativeActivity`
   and `NativeActivityBridge`. `loadNativeCode` loads the path `findLibrary` returns through `ElfLoader.loadFile`
   (the app's own space, its module handle now returned by the loader) and calls `elf_find_in_group` for the

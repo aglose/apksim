@@ -108,6 +108,7 @@ or only with an `-e` switch.
 | NavigationComposeConformanceTest (rememberSaveable across back, predictive back) | 2 | 2 | 0 | |
 | RotationConformanceTest (no second pause on a rotation while stopped) | 1 | 1 | 1 | the pause fix |
 | ValueAnimatorConformanceTest (INFINITE read back, an endless animator still repeating after its fifth cycle) | 2 | 2, here with `--realtime-clock` | 2 | the repeat count |
+| ChoreographerThreadConformanceTest (frame after frame on a HandlerThread's Choreographer, two of them beside the main thread's, after one whose thread ended, one whose thread runs late) | 4 | 4, on a Wear OS 6 one | 4, with `--realtime-clock` | `ShadowSimDisplayEventReceiver` |
 | LatchConformanceTest (a CountDownLatch awaited for main-thread work: posts, delayed posts, no timeout, a timeout, a worker, an interrupt, FullyDrawnReporter, a worker and a timeout during an endless frame loop, a worker while a Runnable posts itself again) | 10 | 10 | 5, the frame loop's 2 in the default clock mode, the reposting Runnable's with `--realtime-clock` | the latch wait |
 | AppCallbacksConformanceTest (a singleton's activity and component callbacks heard in later tests and unregistered through the Application it kept, a per-Application one replaced, changes made while the next Application starts, a failed setup between tests) | 14 | the ones a device can run | 2 | AppCallbacks |
 
