@@ -9,7 +9,7 @@ recording), turns the screen channel off and on again, takes a checkpoint and re
 verify`), saves the last 60 s and checks the bundle: manifest (format, package, APK hash, checkpoint and its device),
 input (the taps as down/up events, the `open` commands, the clipboard text left out), logcat lines, the HAR (both
 fetches, Authorization redacted), db calls (the trips table, no values), a well-formed Motion-JPEG AVI, and the
-checkpoint (state.bin, data.zip in SlotPack's format with the trips database). Then a second launch crashes on
+checkpoint (state.bin, data.zip in SlotPack's format with the trips database). Then the last launch crashes on
 purpose (apksim://crash?kind=post) and must leave a `-crash.apkrec` whose manifest has the exception. OUT (default
 work/rec-check) is emptied first.
 
@@ -20,7 +20,8 @@ files, `rec clear` and `rec off logcat` keep what came before out of the next sa
 none while the screen animates (the Shader tab), one once it is still, and one before the next input after the
 interval rather than after it (issue 320).
 """
-import argparse, json, os, re, shutil, socket, struct, subprocess, sys, time, zipfile, io
+import argparse, json, os, re, shutil, socket, struct, subprocess, sys, tempfile, time, zipfile, io
+from pathlib import Path
 
 ROOT = os.path.abspath(os.path.dirname(os.path.abspath(sys.argv[0])) + "/..")
 PORT = int(os.environ.get("RECCHECK_PORT", "7493"))
@@ -89,9 +90,9 @@ def avi(data):
     return w, h, round(1_000_000 / usec), frames, n, jpeg_ok
 
 
-def launch(out, log, *extra):
+def launch(out, env, log, *extra):
     p = subprocess.Popen([os.path.join(ROOT, "apksim"), "--headless", "--fresh", "--control", str(PORT), *extra, a.app],
-                         stdout=open(os.path.join(out, log), "w"), stderr=subprocess.STDOUT, cwd=out)
+                         stdout=open(os.path.join(out, log), "w"), stderr=subprocess.STDOUT, cwd=out, env=env)
     return p
 
 
@@ -110,6 +111,14 @@ def main():
         raise SystemExit(f"port {PORT} already has something on it; set RECCHECK_PORT")
     except OSError:
         pass
+    with tempfile.TemporaryDirectory(prefix="rec-check-") as home:
+        home = os.path.realpath(home)
+        env = dict(os.environ, HOME=home, TMPDIR=home, APKSIM_HOME=os.path.join(home, "state"),
+                   APKSIM_STANDBY="0", APKSIM_NO_TRAIN="1", APKSIM_NO_DEFAULTS="1")
+        run(out, env)
+
+
+def run(out, env):
     fixture_py = os.path.join(ROOT, "scripts/network-fixture.py")
     subprocess.run([sys.executable, fixture_py, os.path.join(out, "fixture"), "--cert-only"], check=True)
     fixture = subprocess.Popen([sys.executable, fixture_py, os.path.join(out, "fixture")],
@@ -118,15 +127,17 @@ def main():
     try:
         fport = None
         for _ in range(100):
-            m = re.search(r"^ready (\d+)", open(os.path.join(out, "fixture.log")).read(), re.M)
+            m = re.search(r"^ready (\d+)", (Path(out) / "fixture.log").read_text(), re.M)
             if m:
                 fport = m.group(1)
                 break
             time.sleep(0.1)
         if not fport:
             raise SystemExit("the fixture server did not start")
-        bundle_dir = os.path.join(out, "bundles")
-        app = launch(out, "rec.log", "--rec", "all", "--rec-checkpoint", "5",
+        # A Mac launch can write under APKSIM_HOME. Publish the saves where trace-viewer-check expects them.
+        state = Path(env["APKSIM_HOME"])
+        bundle_dir = str(state / "bundles")
+        app = launch(out, env, "rec.log", "--rec", "all", "--rec-checkpoint", "5",
                      "--network-host", f"api.apksim.test=127.0.0.1:{fport}",
                      "--network-trust", os.path.join(out, "fixture/cert.pem"))
         d = Drive(PORT)
@@ -178,7 +189,10 @@ def main():
         print("== two saves at once")
         s1, s2 = d("rec save 20"), d("rec save 20")
         f1, f2 = (re.match(r"saving (\S+)", x) for x in (s1, s2))
-        if check(bool(f1 and f2) and f1.group(1) != f2.group(1), f"two files: {s1[:90]} / {s2[:90]}"):
+        if check(bool(f1 and f2) and f1.group(1) != f2.group(1)
+                 and all(p.parent == state / "screenshots" and p.resolve() == p
+                         for p in (Path(f1.group(1)), Path(f2.group(1)))),
+                 f"two files in this run's screenshots folder: {s1[:90]} / {s2[:90]}"):
             for _ in range(60):
                 # Each name is reserved as an empty file at once and replaced when the bundle is written.
                 if all(os.path.isfile(f) and os.path.getsize(f) > 0 for f in (f1.group(1), f2.group(1))):
@@ -204,6 +218,7 @@ def main():
         d("quit")
         app.wait(60)
         app = None
+        bundle_dir = shutil.move(bundle_dir, os.path.join(out, "bundles"))
         check(os.path.isfile(os.path.join(bundle_dir, "quit.apkrec")), "the save before quit was written")
         check(not [f for f in os.listdir(bundle_dir) if f.endswith(".part") or f.endswith(".tmp")], "no part file left behind")
         check_bundle(os.path.join(bundle_dir, "window.apkrec"))
@@ -216,7 +231,7 @@ def main():
         check(["open", "apksim://network"] not in cmds and "db.jsonl" not in z.namelist(), "no input or db calls from before the clear")
 
         print("== checkpoints wait until the app is at rest (issue 320)")
-        app = launch(out, "rest.log", "--rec", "input", "--rec-checkpoint", "5")
+        app = launch(out, env, "rest.log", "--rec", "input", "--rec-checkpoint", "5")
         d = Drive(PORT)
 
         def taken():
@@ -243,7 +258,7 @@ def main():
         d("tap 300 1690")
         time.sleep(0.5)
         check(taken()[-1:] == ["before input"], f"the next input after the interval: the checkpoint comes before it, not after: {taken()}")
-        log = open(os.path.join(out, "rest.log")).read()
+        log = (Path(out) / "rest.log").read_text()
         check("(before input" in log, "and the log names it")
         check('text="Trips"' in d.nodes() or "Trip" in d.nodes(), "the tap still did its work")
         d("quit")
@@ -251,7 +266,10 @@ def main():
         app = None
 
         print("== crash")
-        app = launch(out, "crash.log", "--rec", "input,logcat,screen")
+        # Exercise the default crash naming in a fresh state, even if a previous phase crashed.
+        env = dict(env, APKSIM_HOME=os.path.join(env["HOME"], "crash-state"))
+        started = int(time.time())
+        app = launch(out, env, "crash.log", "--rec", "input,logcat,screen")
         d = Drive(PORT)
         time.sleep(2.5)
         d("tap 300 1690")
@@ -262,25 +280,13 @@ def main():
             pass
         code = app.wait(60)
         app = None
-        check(code == 10, f"the crash ended the app with exit 10 (got {code})")
-        rec_dir = os.path.join(ROOT, "work/screenshots")
-        crashes = sorted((f for f in os.listdir(rec_dir) if f.endswith("-crash.apkrec")),
-                         key=lambda f: os.path.getmtime(os.path.join(rec_dir, f))) if os.path.isdir(rec_dir) else []
-        if check(bool(crashes), "a crash bundle was saved"):
-            path = os.path.join(rec_dir, crashes[-1])
-            check(time.time() - os.path.getmtime(path) < 120, f"it is this run's: {crashes[-1]}")
-            z = zipfile.ZipFile(path)
-            man = json.loads(z.read("manifest.json"))
-            check("RuntimeException" in man.get("crash", "") or "Exception" in man.get("crash", ""),
-                  "its manifest has the exception: " + man.get("crash", "").splitlines()[0][:100] if man.get("crash") else "no crash field")
-            check("checkpoint" in man and "checkpoint/data.zip" in z.namelist(), "and a checkpoint to replay from")
-            shutil.move(path, os.path.join(bundle_dir, crashes[-1]))
+        if check(code == 10, f"the crash ended the app with exit 10 (got {code})"):
+            check_crash(Path(env["APKSIM_HOME"]) / "screenshots", started, bundle_dir)
     finally:
-        if app is not None:
-            try:
-                Drive(PORT)("quit")
-            except Exception:
-                app.kill()
+        if app is not None and app.poll() is None:
+            # On an interrupted run the port may already belong to another instance.
+            app.kill()
+            app.wait(timeout=10)
         fixture.kill()
     print()
     if problems:
@@ -289,6 +295,27 @@ def main():
             print("  " + p)
         sys.exit(1)
     print("all ok")
+
+
+def check_crash(folder, started, bundle_dir):
+    crashes = list(folder.glob("*-crash.apkrec")) if folder.resolve() == folder else []
+    if not check(len(crashes) == 1, f"one crash bundle was saved (got {len(crashes)})"):
+        return
+    path, = crashes
+    if not check(not path.is_symlink() and path.is_file(), "a regular crash bundle"):
+        return
+    if not check(path.stat().st_mtime >= started, "the bundle was written after launch"):
+        return
+    with zipfile.ZipFile(path) as z:
+        man = json.loads(z.read("manifest.json"))
+        if not check(man.get("package") == "dev.apksim.composeapp", "the test app crashed"):
+            return
+        crash = man.get("crash", "")
+        if not check("Exception" in crash, "its manifest has the exception: " + crash.partition("\n")[0][:100]):
+            return
+        if not check("checkpoint" in man and "checkpoint/data.zip" in z.namelist(), "and a checkpoint to replay from"):
+            return
+    shutil.move(str(path), bundle_dir)
 
 
 def check_bundle(path):

@@ -248,5 +248,7 @@ the APK's path (`apkPath`) and signers (`apkSigners`).
 and uses the Trips tab (SQLite) and the network screen (OkHttp and HttpURLConnection). It sets the clipboard, turns
 the screen channel off and on, takes a checkpoint and reads it back, then saves. It checks the bundle: manifest, input
 events and commands, clipboard text left out, logcat, both fetches in the HAR with Authorization redacted, db calls
-with no values, a well-formed AVI, and data.zip holding the trips database. A second launch crashes on purpose and
-must leave a crash bundle with the exception and a checkpoint.
+with no values, a well-formed AVI, and data.zip holding the trips database. The last launch crashes on purpose and
+must leave a crash bundle with the exception and a checkpoint. The check runs with temporary state and looks for
+the crash only in that launch's screenshots folder. Give it a disposable OUT, which it empties first. The trace
+viewer check uses `OUT/bundles/window.apkrec` from the first launch.
