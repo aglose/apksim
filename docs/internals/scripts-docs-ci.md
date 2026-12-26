@@ -302,7 +302,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   alias of the open one (`left`, `scrolled`). Together they made that app's walk about a quarter longer. `ui-tree fast` reuses `settle`'s tree for 15 ms only
   (`Host.SETTLED_TREE_NANOS`): a view made clickable draws no frame, so a tree kept until the next frame was wrong on a still screen.
   `crawl-cleanup-check.py` (synthetic slots and seeded walks) checks that `KeptSlot` reserves both directories
-  exclusively and removes only marked copies under the slot lock. `cleanup_marker` binds a copy to both directory
+  exclusively and marks both under the slot lock before copying. A per-copy lock keeps the worker and cleanup
+  apart within one process. A stopped copy can be swept later, even if the crawler exited during `cp`. On cleanup,
+  the slot lock and marker stay until both folders are cleared. The walk keeps failed removals for another attempt
+  and gives its workers a shared half second to release locks. `cleanup_marker` binds a copy to both directory
   identities. For in-place seeds it binds `.seed` to the staged `screens`, kept until `write_finished` succeeds.
   A separate seed's interrupted captures are read without moving them.
   `appmap.py` (`apksim map`, docs/app-map.md: crawl.py's `report.html`, a site folder with `embed.js`, or one file; `appmap.html` is the page, vanilla JS on a
