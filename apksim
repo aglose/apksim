@@ -45,6 +45,17 @@ elif [[ -f "$ROOT/work/release" ]]; then
     "$ROOT/scripts/migrate-state.sh" "$HOME/.apksim" "$STATE" >&2 || exit 1
   fi
 else STATE="$ROOT/work"; fi
+# A packaged release on Linux may run on a desktop or a bare host, not in the image. WebView's windows go to an X server of
+# their own, as there: with a display set they would open, and take clicks, on the user's screen. And file names are UTF-8.
+# Here, so that `--train`, serve and the rest have it too.
+if [[ "$OS" == Linux && -f "$ROOT/work/release" && -f "$ROOT/work/jdk.path" ]]; then
+  unset DISPLAY WAYLAND_DISPLAY
+  export GDK_BACKEND=x11
+  export EGL_PLATFORM="${EGL_PLATFORM:-surfaceless}"  # offscreen GLES without a display, as in the image
+  case "${LC_ALL:-${LC_CTYPE:-${LANG:-C}}}" in  # in C, Java cannot open a file whose name is not ASCII
+    C|POSIX) if [[ -n "${LC_ALL:-}" ]]; then export LC_ALL=C.UTF-8; else export LC_CTYPE=C.UTF-8; fi ;;
+  esac
+fi
 # has_script COMMAND SCRIPT, in front of a Mac-only command's script: the Linux image has only the scripts of commands that
 # work there (docker-build.sh; scripts/check-shipped-scripts.py finds a script this file runs that is in neither).
 has_script() {
@@ -1315,13 +1326,6 @@ if [[ ( -n "${APKSIM_BEAM_SANDBOX:-}" || -n "${APKSIM_COLD_WHY_LOG:-}" ) && -z "
   [[ -n "$COLD_WHY" ]] && printf '[apksim] cold launch: %s (standby name "%s")\n' "$COLD_WHY" "$FLAGS" >&2
 fi
 find_java
-# A packaged release on Linux may run on a desktop or a bare host, not in the image. WebView's windows go to an X server of
-# their own, as there: with a display set they would open, and take clicks, on the user's screen. And file names are UTF-8.
-if [[ "$OS" == Linux && -f "$ROOT/work/release" && -f "$ROOT/work/jdk.path" ]]; then
-  unset DISPLAY WAYLAND_DISPLAY
-  export GDK_BACKEND=x11
-  [[ -n "${LC_ALL:-}${LC_CTYPE:-}${LANG:-}" ]] || export LC_CTYPE=C.UTF-8
-fi
 if [[ -n "${SKIN:-}" ]]; then
   exec "$JAVA" -XX:+UseSerialGC -Xmx512m -XX:TieredStopAtLevel=1 -Djava.awt.headless=true -cp "$ROOT/work/apksim.jar" dev.apksim.skin.Skins "$@"
 fi

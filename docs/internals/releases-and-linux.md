@@ -331,12 +331,16 @@ Perl's `shasum` is missing. glibc 2.38 comes from `libelfloader.so` and `apksim-
 needs 2.35. `package-linux-check.sh` checks one in release.yml's `check` job (`app` leg: arm64 for a pull request
 that changes how the images or tarballs are made, both architectures for a manual run, neither for a tag). A change to
 `apksim` or `train.sh` alone does not build the images on a pull request, so what it breaks shows in `linux-tarballs.yml`. `linux-tarballs.yml` makes the released ones
-after publishing, from the tagged images, and adds each with a `.sha256` of its own: signing, the draft and the images'
+after publishing, from the tagged images, and adds each with a `.sha256` of its own. Its `package` job runs the packaged
+software, so it can only read, and holds no token while it does. `add` can write to the release, and runs nothing of the
+tarballs or the repository. Both architectures are added, or neither: signing, the draft and the images'
 tags stay as they are, and a tarball that fails holds up no release. So for some minutes a new release has none, and
 `SHA256SUMS` does not list them (`startup-gate.yml` checks every line of it). `release-local.sh`'s `release_state` leaves
 them out, as `tap` counts a release's files. WebView needs WebKitGTK and Xvfb from the host; without them pages stay
 blank, and the log says so. The launcher drops `DISPLAY` and `WAYLAND_DISPLAY` for a packaged release: `webview_linux.c` starts
 an Xvfb of its own only without a display, and would otherwise open windows and click on the user's.
+It sets `EGL_PLATFORM=surfaceless` as the image does, and a UTF-8 `C` locale in place of `C` or none: Java
+opens no path that is not ASCII there. `package-linux-check.sh` runs with `LC_ALL=C` and an APK of such a name.
 Not done: `apksim use` and `install.sh` on Linux (both name the Mac tarball), a background
 training on the first launch as on a Mac, fonts `fonts.xml` never names (~107 MB; `package-release.sh` drops them).
 

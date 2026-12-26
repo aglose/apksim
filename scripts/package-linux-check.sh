@@ -27,28 +27,29 @@ tar -xzf "$TARBALL" -C "$T/inst"
 INST="$(echo "$T"/inst/apksim-*)"
 [[ -x "$INST/apksim" ]] || fail "no launcher in $TARBALL"
 chmod -R a-w "$INST"
-cp "$APK" "$T/app.apk"
+APP="$T/Grüße.apk"  # Java opens a name that is not ASCII only where the locale has it, and a bare host's is C
+cp "$APK" "$APP"
 
 # Only what a bare host has. JAVA_HOME names no JDK: the tarball's own must be the one that runs.
-ENV=(env -i "HOME=$T/home" "TMPDIR=$T/tmp" PATH=/usr/bin:/bin JAVA_HOME=/nonexistent)
+ENV=(env -i "HOME=$T/home" "TMPDIR=$T/tmp" PATH=/usr/bin:/bin JAVA_HOME=/nonexistent LC_ALL=C)
 "${ENV[@]}" "$INST/apksim" --version | tee "$OUT/version.txt" | grep -q "^apksim $(cat "$INST/work/release")$" \
   || fail "wrong version: $(cat "$OUT/version.txt")"
 
 # The client checks that loopback is the only interface, brings it up (it starts down) and starts the launcher.
 run() { "${OFFLINE[@]}" "${ENV[@]}" python3 "$T/client.py" "$@"; }
 echo "== without a startup cache"
-run --offline --out "$OUT/cold" -- "$INST/apksim" "$T/app.apk"
+run --offline --out "$OUT/cold" -- "$INST/apksim" "$APP"
 echo "== the startup cache built offline, then used"
-"${OFFLINE[@]}" "${ENV[@]}" "$INST/apksim" --train --headless "$T/app.apk" > "$OUT/train.log" 2>&1 \
+"${OFFLINE[@]}" "${ENV[@]}" "$INST/apksim" --train --headless "$APP" > "$OUT/train.log" 2>&1 \
   || { tail -20 "$OUT/train.log" >&2; fail "training failed"; }
 [[ -s "$T/home/.local/state/apksim/app.aot" ]] || fail "training left no startup cache in the state folder"
-run --offline --out "$OUT/trained" -- "$INST/apksim" "$T/app.apk"
-[[ -z "$(find "$INST" -newer "$T/app.apk" -print -quit)" ]] || fail "a launch wrote into its install"
+run --offline --out "$OUT/trained" -- "$INST/apksim" "$APP"
+[[ -z "$(find "$INST" -newer "$APP" -print -quit)" ]] || fail "a launch wrote into its install"
 
 if [[ -n "$IMAGE" ]]; then
   echo "== the image"
-  chmod -R a+rX "$T/app.apk" "$T/client.py"; chmod a+x "$T"
-  docker run --name "apksim-package-check-$$" --network none --entrypoint python3 -v "$T/app.apk:/work/app.apk:ro" \
+  chmod -R a+rX "$APP" "$T/client.py"; chmod a+x "$T"
+  docker run --name "apksim-package-check-$$" --network none --entrypoint python3 -v "$APP:/work/app.apk:ro" \
     -v "$T/client.py:/client.py:ro" "$IMAGE" /client.py --out /tmp/image -- apksim /work/app.apk
   docker cp -q "apksim-package-check-$$:/tmp/image/." "$OUT/image"
   for run in cold trained; do
