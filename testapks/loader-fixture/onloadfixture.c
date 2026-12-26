@@ -82,6 +82,64 @@ JNIEXPORT jobjectArray JNICALL Java_dev_apksim_composeapp_OnLoadFixture_newArray
   return (*env)->NewObjectArray(env, n, of, initial);
 }
 
+static __thread const struct JNINativeInterface *fwd_orig;
+static __thread struct JNINativeInterface *fwd_hooked;
+static __thread int fwd_variadic_calls;
+static __thread int fwd_array_calls;
+
+static jobject JNICALL fwd_call_static_object(JNIEnv *env, jclass cls, jmethodID mid, ...) {
+  fwd_variadic_calls++;
+  return NULL;
+}
+
+static jobject JNICALL fwd_call_static_object_v(JNIEnv *env, jclass cls, jmethodID mid, va_list args) {
+  fwd_variadic_calls++;
+  return NULL;
+}
+
+static jobject JNICALL fwd_call_static_object_a(JNIEnv *env, jclass cls, jmethodID mid, const jvalue *args) {
+  fwd_array_calls++;
+  const struct JNINativeInterface *orig = fwd_orig;
+  *env = orig;
+  jobject r = orig->CallStaticObjectMethodA(env, cls, mid, args);
+  *env = fwd_hooked;
+  return r;
+}
+
+// An ELF library wrapping JNIEnv->functions with an Android-compiled forwarding table: FindClass and NewObjectArray
+// must call CallStaticObjectMethodA rather than variadic CallStaticObjectMethod (whose ABI differs on macOS arm64).
+JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_OnLoadFixture_forwardedJniCalls(
+    JNIEnv *env, jclass c, jobject initial) {
+  const struct JNINativeInterface *orig = *env;
+  struct JNINativeInterface hooked = *orig;
+  hooked.CallStaticObjectMethod = fwd_call_static_object;
+  hooked.CallStaticObjectMethodV = fwd_call_static_object_v;
+  hooked.CallStaticObjectMethodA = fwd_call_static_object_a;
+  fwd_orig = orig;
+  fwd_hooked = &hooked;
+  fwd_variadic_calls = 0;
+  fwd_array_calls = 0;
+  *env = &hooked;
+
+  jclass found = (*env)->FindClass(env, "dev/apksim/composeapp/OnLoadFixture");
+  jobjectArray arr = found ? (*env)->NewObjectArray(env, 2, found, initial) : NULL;
+
+  *env = orig;
+  fwd_orig = NULL;
+  fwd_hooked = NULL;
+  if ((*env)->ExceptionCheck(env)) {
+    (*env)->ExceptionClear(env);
+    return -1;
+  }
+  if (fwd_variadic_calls != 0) return -2;
+  if (!found || !arr) return -3;
+  if ((*env)->GetArrayLength(env, arr) != 2) return -4;
+  jobject e0 = (*env)->GetObjectArrayElement(env, arr, 0);
+  jobject e1 = (*env)->GetObjectArrayElement(env, arr, 1);
+  if (!(*env)->IsSameObject(env, e0, initial) || !(*env)->IsSameObject(env, e1, initial)) return -5;
+  return fwd_array_calls;
+}
+
 static jint late_value(JNIEnv *env, jobject o) { return 77; }
 
 // What React Native's libreactnativejni_common_so does while NativeMap's initializer runs: it finds a subclass, then

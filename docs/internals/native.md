@@ -63,6 +63,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (nearly all of the JDK's natives, whose libraries share the JNI table) get HotSpot's `FindClass`. So does a name
   `findFromNative` does not find, which leaves HotSpot's NoClassDefFoundError where ART leaves the loader's
   ClassNotFoundException; should HotSpot find it after all, it initializes it. `NewObjectArray` is `Array.newInstance`.
+  Both (and `hwbuffer.c`, which also receives an ELF caller's `JNIEnv`) use the `jvalue[]` (`*A`) JNI calls rather than
+  variadic `Call*Method`, so an ELF library that wraps `JNIEnv->functions` with an Android-compiled forwarding table
+  never receives host-ABI varargs.
   Why (issue 1131): React Native's merged library registers each part's natives in a native method
   (`OpenSourceMergedSoMapping`), called in `NativeArray`'s or `NativeMap`'s initializer under `staticInit`'s lock. Two
   threads in the two initializers waited for each other; or the lookup of `ReadableNativeMap` initialized it inside
@@ -73,7 +76,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   before the JIT has compiled it; `NewObjectArray` of four 0.07 -> 0.18.
   Not done: HotSpot's `FromReflectedMethod` and `FromReflectedField` initialize the class too, and ART's do not; the IDs
   would have to be looked for by name and signature in what JVMTI lists for the class. Checked by `NativeLoaderTest.findClassFromANativeMethodDoesNotInitialize`,
-  `aNativeMethodsArrayDoesNotInitializeItsClass`, `findClassDoesNotWaitForAnotherThreadsInitializer` and
+  `aNativeMethodsArrayDoesNotInitializeItsClass`, `forwardedJniTableAvoidsVariadicCalls`,
+  `findClassDoesNotWaitForAnotherThreadsInitializer` and
   `aSubclassIsNotUsableWhileItsBaseRegistersItsNatives` (`onloadfixture.c`), and `DexLoadingTest`'s
   `aLoadersLibraryPathIsLookedIn` and `aNativeMethodCalledByJniOnLoadFindsItsOwnLoadersClasses` (`pluginfixture.c`).
 - `System.load(path)` from the app's own code loads the file there when it is a library of this machine's and not one of
