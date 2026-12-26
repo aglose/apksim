@@ -80,7 +80,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   Robolectric's temp folders). `getExternalFilesDir(null)` is Robolectric's `.../Android/data/PKG` (a device adds
   `/files`), before and after. `apksim://slot`'s "paths:" and "fileops:" lines (mkdir, write, rename, list, copy,
   canonical and real paths, the parent and `..`, a SQLite database, delete in external storage), `scripts/slot-check.sh`
-  (also with `APKSIM_DEVICE_PATHS=0`).
+  (also with `APKSIM_DEVICE_PATHS=0`). `SlotStateActivity` runs the file checks once in `onCreate`, in a new
+  temporary directory under the external root. It checks the canonical path against that root and the generated
+  name. The script seeds a file in the old `/sdcard/apksim-fileops` folder and checks its bytes on first display,
+  after Write redraws the screen and with device paths off.
 - On a Mac the same library makes `tmpfile()` streams in the instance's scratch folder (the launcher passes
   `java.io.tmpdir` as `APKSIM_TMPFILE_DIR`). Darwin's `tmpfile` blocks signals and restores the calling thread's mask
   across all threads. Overlapping calls, as when two database queries allocate `CursorWindow`s, can leave the JVM

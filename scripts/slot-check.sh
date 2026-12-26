@@ -20,6 +20,15 @@ ADB_ARGS=() ADB_PUBLISH=()
 if command -v "$ADB" >/dev/null; then ADB_ARGS=(--adb "$ADB_PORT"); ADB_PUBLISH=(-p "127.0.0.1:$ADB_PORT:$ADB_PORT"); fi
 cp "$APK" "$OUT/app.apk"
 mkdir -p "$OUT/data"
+DATA="${APKSIM_HOME:-$ROOT/work}/cache/data"
+[[ -z "$IMAGE" ]] || DATA="$OUT/data"
+SENTINEL="apksim-fileops/keep-$$.txt"
+# Read the seed from the slot itself, even when adb isn't installed. The screen must leave it alone.
+check_sentinel() {
+  printf untouched | cmp - "$DATA"/dev.apksim.composeapp/slotcheck-*.device/sdcard/"$SENTINEL" || {
+    echo "FAILED: /sdcard/$SENTINEL missing or changed $1" >&2; exit 1
+  }
+}
 drive() { python3 "$ROOT/scripts/drive.py" "$PORT" "$@"; }
 LAUNCHED=""
 cleanup() {
@@ -105,7 +114,7 @@ pkg_time() {
 }
 
 echo "== a fresh slot, seeded"
-start fresh.log --fresh --setting global:apksim_slot_seed=seeded --setting system:font_scale=1.15 \
+start fresh.log --fresh --sdcard-file "$SENTINEL=text:untouched" --setting global:apksim_slot_seed=seeded --setting system:font_scale=1.15 \
   --setting system:font_scale=1.3
 expect "onCreate saw" "$(text 'at app start:')" '^at app start: setting=null seed=seeded sdcard=missing$'
 expect "attachBaseContext saw fresh slot and identity" "$(text 'at attach:')" '^at attach: id=set saved=missing updated=no createFile=ok$'
@@ -119,6 +128,7 @@ expect "external storage" "$(text 'storage:')" '^storage: mounted, Download insi
 # The app is told a device's path (DevicePaths, native/devicepaths.c), not the host folder of the slot that backs it.
 expect "external storage path" "$(text 'paths:')" '^paths: /storage/emulated/0 /storage/emulated/0/Android/data/dev\.apksim\.composeapp$'
 expect "file calls in external storage" "$(text 'fileops:')" '^fileops: ok$'
+check_sentinel "on first display"
 # /proc/self/stat, which startup metrics open before the first frame (issue 1057): a Mac has none, the image's is the JVM's.
 expect "/proc/self/stat at app start" "$(text 'proc:')" '^proc: own pid, started with the process$'
 # Native libraries give up without these two (issue 1045); restart-check.py reads them again after a restart in place.
@@ -131,6 +141,7 @@ expect "MediaStore before" "$(text 'media:')" '^media: none$'
 expect "seeded font scale" "$(text 'font scale:')" '^font scale: 1.3$'
 # "Write" sets the three texts at once, so once the first shows it the others do.
 expect_after Write "written" 'now:' '^now: setting=written seed=seeded sdcard=written$'
+check_sentinel "after Write redrew the screen"
 expect "typed values" "$(text 'typed:')" '^typed: int=42 long=1234567890123 float=1.25 text=1.25$'
 expect "saved through MediaStore" "$(text 'media:')" '^media: apksim-slot-saved.txt=saved$'
 stop fresh
@@ -255,6 +266,7 @@ echo "== device paths off"
 DEVICE_PATHS=0 start nopaths.log
 expect "external storage path, host" "$(text 'paths:')" '^paths: /.*/slotcheck-[0-9]+\.device/sdcard /.*/Android/data/dev\.apksim\.composeapp$'
 expect "file calls, host path" "$(text 'fileops:')" '^fileops: ok$'
+check_sentinel "with device paths off"
 # The same files under other paths: listed anew, the pushed one still not the app's.
 expect "MediaStore, host path" "$(text 'media:')" '^media: apksim-slot-saved.txt=saved$'
 grep -q 'device paths off' "$OUT/nopaths.log" && { echo "an asked-for APKSIM_DEVICE_PATHS=0 printed 'device paths off'" >&2; exit 1; }

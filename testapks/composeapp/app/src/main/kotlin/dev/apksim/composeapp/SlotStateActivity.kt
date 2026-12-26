@@ -3,6 +3,7 @@ package dev.apksim.composeapp
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.Settings
@@ -24,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import java.io.File
+import java.nio.file.Files
 
 /**
  * apksim://slot: what outlives the app's process on a device besides its own data, external storage and the Settings
@@ -34,11 +36,12 @@ import java.io.File
 class SlotStateActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: android.os.Bundle?) {
     super.onCreate(savedInstanceState)
-    setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { Screen() } } }
+    val fileStatus = fileOps()
+    setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { Screen(fileStatus) } } }
   }
 
   @Composable
-  private fun Screen() {
+  private fun Screen(fileStatus: String) {
     var now by remember { mutableStateOf(describe(this)) }
     var typed by remember { mutableStateOf(typed(this)) }
     var sysfs by remember { mutableStateOf(sysfs()) }
@@ -55,7 +58,7 @@ class SlotStateActivity : ComponentActivity() {
       Text("storage: ${storage()}")
       // Where the app is told its external storage is, as a device answers (not the host folder that backs it).
       Text("paths: ${Environment.getExternalStorageDirectory().path} ${getExternalFilesDir(null)?.canonicalPath}")
-      Text("fileops: ${fileOps()}")
+      Text("fileops: $fileStatus")
       Text("media: $media")
       // A hardware state node read straight from /sys, as a camera privacy cover's app does (--sysfs, `sysfs` command).
       Text("sysfs: $sysfs")
@@ -103,36 +106,47 @@ class SlotStateActivity : ComponentActivity() {
    */
   private fun fileOps(): String = try {
     val root = Environment.getExternalStorageDirectory()
-    val d = File(root, "apksim-fileops")
-    d.deleteRecursively()
-    check(d.mkdirs()) { "mkdirs" }
+    // The external root is shared. Only clean up a directory this invocation created.
+    val d = Files.createTempDirectory(root.toPath(), "apksim-fileops-").toFile()
+    try {
+      checkFiles(root, d)
+    } catch (e: Throwable) {
+      for (name in listOf("a.txt", "b.txt", "c.txt")) File(d, name).delete()
+      SQLiteDatabase.deleteDatabase(File(d, "e.db"))
+      d.delete()
+      throw e
+    }
+    check(d.delete() && !d.exists()) { "rmdir" }
+    "ok"
+  } catch (e: Throwable) {
+    "failed: ${e.message}"
+  }
+
+  private fun checkFiles(root: File, d: File) {
     val a = File(d, "a.txt")
     a.writeText("x")
     val b = File(d, "b.txt")
     check(a.renameTo(b)) { "rename" }
     check(b.readText() == "x") { "read" }
     check(d.list()?.toList() == listOf("b.txt")) { "list" }
-    check(b.canonicalPath == File(root.canonicalPath, "apksim-fileops/b.txt").path) { "canonical ${b.canonicalPath}" }
+    check(b.canonicalPath == File(root.canonicalPath, "${d.name}/b.txt").path) { "canonical ${b.canonicalPath}" }
     val c = File(d, "c.txt")
-    java.nio.file.Files.copy(b.toPath(), c.toPath())
+    Files.copy(b.toPath(), c.toPath())
     check(c.length() == 1L) { "copy" }
     // A device's /storage/emulated/0 has parents, and ".." above it resolves among them, not on the host.
     check(root.parentFile?.isDirectory == true) { "parent ${root.parent}" }
     check(File(root, "..").canonicalPath == root.canonicalFile.parent) { "dotdot ${File(root, "..").canonicalPath}" }
     check(b.toPath().toRealPath(java.nio.file.LinkOption.NOFOLLOW_LINKS).toString() == b.canonicalPath) { "toRealPath" }
     // SQLite (Robolectric's native library) on a database in external storage, as apps with an export feature do.
-    val db = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(File(d, "e.db"), null)
-    db.execSQL("create table t(x)")
-    db.execSQL("insert into t values (7)")
-    val seven = db.rawQuery("select x from t", null).use { it.moveToFirst(); it.getInt(0) }
-    db.close()
+    val database = File(d, "e.db")
+    val seven = SQLiteDatabase.openOrCreateDatabase(database, null).use { db ->
+      db.execSQL("create table t(x)")
+      db.execSQL("insert into t values (7)")
+      db.rawQuery("select x from t", null).use { it.moveToFirst(); it.getInt(0) }
+    }
     check(seven == 7) { "sqlite" }
-    check(android.database.sqlite.SQLiteDatabase.deleteDatabase(File(d, "e.db"))) { "sqlite delete" }
+    check(SQLiteDatabase.deleteDatabase(database)) { "sqlite delete" }
     check(b.delete() && c.delete()) { "delete" }
-    check(d.delete() && !d.exists()) { "rmdir" }
-    "ok"
-  } catch (e: Throwable) {
-    "failed: ${e.message}"
   }
 
   /** The first line of /sys/devices/apksim-test/state through FileReader, "missing" without it. */
