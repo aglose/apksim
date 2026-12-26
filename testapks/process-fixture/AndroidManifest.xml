@@ -22,6 +22,8 @@
     <receiver android:name=".RemoteReceiver" android:process=":remote" android:exported="false">
       <intent-filter><action android:name="dev.apksim.processes.PING" /><action android:name="dev.apksim.processes.SHELL" /></intent-filter>
     </receiver>
+    <receiver android:name=".PeerReceiver" android:process=":remote" android:exported="true" />
+    <receiver android:name=".GuardedReceiver" android:process=":remote" android:permission="android.permission.CAMERA" android:exported="true" />
     <provider android:name=".RemoteProvider" android:authorities="dev.apksim.processes.remote"
         android:process=":remote" android:exported="false" />
     <provider android:name=".LocalProvider" android:authorities="dev.apksim.processes.local" android:exported="false" />

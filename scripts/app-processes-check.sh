@@ -36,6 +36,10 @@ reaches() {  # NAME, COMMAND, what the fixture's line must have, which line (CAM
   if [[ "$LAST" == *"$3"* ]]; then echo "PASS $1 reaches the other process"
   else FAILED=1; echo "FAIL $1: $LAST"; fi
 }
+for _ in $(seq 1 20); do python3 "$HERE/drive.py" "$PORT" "jobs" | grep -q " running" && break; sleep 0.25; done
+JOBS="$(python3 "$HERE/drive.py" "$PORT" "tabshell full $(printf 'dumpsys jobscheduler' | base64)" | sed -nE 's/.*-> ok 0 (.*)/\1/p' | base64 -d)"
+if [[ "$(grep -c "Service: .*RemoteJob" <<< "$JOBS") $(grep -c "Tracking: RUNNING" <<< "$JOBS")" == "2 1" && "$JOBS" == *"Namespace: apart"* ]]; then echo "PASS dumpsys tells a running job from one with its number in another namespace"
+else FAILED=1; echo "FAIL dumpsys jobscheduler: $JOBS"; fi
 reaches "a revoked permission" "permission revoke CAMERA" ":remote false"
 reaches "a granted permission" "permission grant CAMERA" ":remote true"
 DEVICE="DEVICE in :remote"
@@ -79,6 +83,14 @@ answers() {  # NAME, COMMAND, what the answer must have
 }
 answers "the other process's jobs are listed" "jobs" "[:remote] 77: .RemoteJob"
 answers "one of its jobs runs when asked" "jobs run 77" "[:remote] ran job 77"
+peer() { sed -nE "s/.*Processes: PEER $1 ([A-Za-z0-9+/=]+)$/system broadcast \\1/p" "$LOG" | tail -1; }  # another app's, as `apksim os` hands it over
+answers "another app's broadcast to an exported receiver of the other process" "$(peer exported)" "ok 1"
+reaches "it" "ping" "remote PeerReceiver exported" "PEER in"
+sleep 0.5
+N="$(grep -c "PEER in .*remote PeerReceiver exported" "$LOG")"
+if [ "$N" = 1 ]; then echo "PASS once, not as the ones of its class that are registered there"; else FAILED=1; echo "FAIL it got it $N times"; fi
+answers "one to the package is not for its receiver that is not exported" "$(peer package)" "ok 0"
+answers "nor one without the permission for one that asks for it" "$(peer guarded)" "ok 0"
 # The end of airplane mode gives the conditions from before it back, and does nothing where it is not on: a process that
 # starts after either must find conditions, not `airplane-off`, which are none.
 AIRPLANE_OFF="tabshell full $(printf 'cmd connectivity airplane-mode disable' | base64)"

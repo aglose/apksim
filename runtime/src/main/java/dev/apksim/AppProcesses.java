@@ -9,6 +9,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ProviderInfo;
@@ -49,6 +50,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Implementation;
@@ -193,7 +195,9 @@ final class AppProcesses {
     data.writeInt(android.os.Process.myPid());
     data.writeStrongBinder(node());
     Parcel reply = call(hub(), ATTACH, data);
-    for (int n = reply.readInt(); n > 0; n--) ProcessNotifications.apply(ProcessNotifications.Change.read(reply), defaultName());
+    synchronized (ProcessNotifications.ORDER) {  // another thread may be in the middle of a change, not yet pending
+      for (int n = reply.readInt(); n > 0; n--) ProcessNotifications.apply(ProcessNotifications.Change.read(reply), defaultName());
+    }
     reply.recycle();
   }
 
@@ -256,6 +260,8 @@ final class AppProcesses {
     final CompletableFuture<IBinder> node = new CompletableFuture<>();
     volatile int pid;
     volatile Process jvm;
+    /** Of what it changed before it attached, for it to have then; guarded by ProcessNotifications.ORDER. */
+    final List<ProcessNotifications.Change> acks = new ArrayList<>();
     /** The last of the device's changes it started with (ProcessDevice). */
     volatile int changes;
 
@@ -506,6 +512,19 @@ final class AppProcesses {
     return true;
   }
 
+  /** With ProcessNotifications.ORDER held: what tells FROM that its change is in the order, now or once it has attached. */
+  private static void acknowledge(ProcessNotifications.Change c, String from) {
+    IBinder source = running(null).get(from);
+    if (source != null) {
+      tellNotifications(from, source, c, self());
+      return;
+    }
+    synchronized (OTHERS) {
+      Other o = OTHERS.get(from);
+      if (o != null) o.acks.add(c);
+    }
+  }
+
   /** With ProcessNotifications.ORDER held, as is where a process that attaches is given what there is. */
   private static void passOn(ProcessNotifications.Change c, String from) {
     for (var e : running(from).entrySet()) tellNotifications(e.getKey(), e.getValue(), c, from);
@@ -668,6 +687,13 @@ final class AppProcesses {
     return i;
   }
 
+  /** What one of the app's processes asks: another app (`--peer`) that has the binder is refused. */
+  private static void enforceOwn(Parcel data) {
+    data.enforceInterface(DESCRIPTOR);
+    int uid = Binder.getCallingUid();
+    if (uid != android.os.Process.myUid()) throw new SecurityException("uid " + uid + " is not one of the app's processes");
+  }
+
   private static Parcel request() {
     Parcel p = Parcel.obtain();
     p.writeInterfaceToken(DESCRIPTOR);
@@ -794,9 +820,10 @@ final class AppProcesses {
     @Override
     protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
       if (code != ENDED) return super.onTransact(code, data, reply, flags);
-      data.enforceInterface(DESCRIPTOR);
+      enforceOwn(data);
       JobRun run = JOB_RUNS.get(data.readInt());
-      if (run != null) run.end(true);
+      boolean finished = data.readInt() != 0;
+      if (run != null) run.end(finished);
       reply.writeNoException();
       return true;
     }
@@ -805,7 +832,7 @@ final class AppProcesses {
   /**
    * Runs JOB, which is due here and was scheduled in NAMESPACE (null: the default one), in the process its service
    * declares: false when that is this one. DONE hears on the main thread that it has finished, or false that its process
-   * ended first or did not start.
+   * ended first or did not start, or that the job did not.
    */
   static boolean runJob(JobInfo job, String namespace, Consumer<Boolean> done) {
     Away a = away(new Intent().setComponent(job.getService()));
@@ -929,7 +956,7 @@ final class AppProcesses {
     @Override
     protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
       if (code != CONNECTED && code != DISCONNECTED && code != DIED) return super.onTransact(code, data, reply, flags);
-      data.enforceInterface(DESCRIPTOR);
+      enforceOwn(data);
       IBinder b = code == CONNECTED ? data.readStrongBinder() : null;
       synchronized (this) {
         if (forgotten) return true;
@@ -1164,21 +1191,47 @@ final class AppProcesses {
         if (p != null && !p.equals(self()) && !p.equals(from)) to.add(p);
       }
     }
-    for (String process : to) {
-      later(process, () -> {
-        IBinder node = started(process, true);
-        if (node == null) return;
-        Parcel data = request();
-        data.writeTypedObject(intent, 0);
-        data.writeString(permission);
-        data.writeInt(shell ? 1 : 0);
-        call(node, BROADCAST, data).recycle();
-      });
+    for (String process : to) hand(process, intent, permission, shell, -1, null);
+  }
+
+  private static void hand(String process, Intent intent, String permission, boolean shell, int uid, String sender) {
+    later(process, () -> {
+      IBinder node = started(process, true);
+      if (node == null) return;
+      Parcel data = request();
+      data.writeTypedObject(intent, 0);
+      data.writeString(permission);
+      data.writeInt(shell ? 1 : 0);
+      data.writeInt(uid);
+      data.writeString(sender);
+      call(node, BROADCAST, data).recycle();
+    });
+  }
+
+  /**
+   * Another app's broadcast, of SENDER with UID (`system broadcast`, which only the default process is given): to the
+   * exported manifest receivers of the others, by name. HELD: whether the sender has a permission. How many it is for.
+   */
+  static int fromPeer(Intent intent, int uid, String sender, Predicate<String> held) {
+    boolean explicit = intent.getComponent() != null || intent.getPackage() != null;
+    if (other() || !explicit && app().getApplicationInfo().targetSdkVersion >= 26) return 0;
+    int n = 0;
+    for (ResolveInfo r : app().getPackageManager().queryBroadcastReceivers(intent, 0)) {
+      ActivityInfo a = r.activityInfo;
+      if (a == null || !app().getPackageName().equals(a.packageName) || a.processName == null || a.processName.equals(self())) continue;
+      if (!a.exported || a.permission != null && !held.test(a.permission)) continue;
+      hand(a.processName, new Intent(intent).setComponent(new ComponentName(a.packageName, a.name)), null, false, uid, sender);
+      n++;
     }
+    return n;
   }
 
   /** A broadcast of another of the app's processes, for this one's receivers: exported or not, as the app sent it. */
   private static void receive(Intent intent, String permission, boolean shell) {
+    receive(intent, permission, shell, android.os.Process.myUid(), app().getPackageName());
+  }
+
+  private static void receive(Intent intent, String permission, boolean shell, int uid, String sender) {
     Application app = app();
     PackageManager pm = app.getPackageManager();
     String pkg = app.getPackageName();
@@ -1186,6 +1239,17 @@ final class AppProcesses {
     boolean explicit = intent.getComponent() != null || intent.getPackage() != null;
     boolean implicitToManifest = shell || app.getApplicationInfo().targetSdkVersion < 26;
     Set<String> manifest = RemoteBroadcasts.manifestReceivers(app).keySet();
+    if (!sender.equals(pkg)) {
+      // Another app's, which the default process let through to a receiver of the manifest's: not to one of its class that
+      // the app registers itself, exported or not. The manifest's are registered first.
+      String to = intent.getComponent().getClassName();
+      for (ShadowApplication.Wrapper w : Shadows.shadowOf(app).getRegisteredReceivers()) {
+        if (!to.equals(w.broadcastReceiver.getClass().getName())) continue;
+        RemoteBroadcasts.deliver(w, new Intent(intent), uid, sender);
+        return;
+      }
+      return;
+    }
     for (ShadowApplication.Wrapper w : Shadows.shadowOf(app).getRegisteredReceivers()) {
       BroadcastReceiver r = w.broadcastReceiver;
       String cls = r.getClass().getName();
@@ -1197,7 +1261,7 @@ final class AppProcesses {
         continue;
       }
       if (w.broadcastPermission != null && pm.checkPermission(w.broadcastPermission, pkg) != PackageManager.PERMISSION_GRANTED) continue;
-      RemoteBroadcasts.deliver(w, new Intent(intent), android.os.Process.myUid(), pkg);
+      RemoteBroadcasts.deliver(w, new Intent(intent), uid, sender);
     }
   }
 
@@ -1251,7 +1315,11 @@ final class AppProcesses {
       if (on && sender != null) describe(Shadow.extract(sender), out);
     }
 
+    /** Before what `describe` adds: without it the PendingIntent is of an app (`--peer`) without --processes declared. */
+    private static final int DESCRIBED = 0x61705049;
+
     private static void describe(ShadowPendingIntent s, Parcel out) {
+      out.writeInt(DESCRIBED);
       out.writeInt(android.os.Process.myPid());
       out.writeInt(s.isActivityIntent() ? 0 : s.isBroadcastIntent() ? 1 : s.isForegroundServiceIntent() ? 2 : 3);
       out.writeInt(s.getRequestCode());
@@ -1261,12 +1329,22 @@ final class AppProcesses {
 
     @Implementation
     public static PendingIntent readPendingIntentOrNullFromParcel(Parcel in) {
-      if (!on) return ShadowPendingIntent.readPendingIntentOrNullFromParcel(in);
+      if (!on && !SystemLink.linked()) return ShadowPendingIntent.readPendingIntentOrNullFromParcel(in);
       int start = in.dataPosition();
       if (in.readInt() < 0) return null;
+      int number = in.dataPosition();
+      if (!described(in)) {
+        if (on) {  // this app's all have the mark: another app's, whose number may be one of this process's own here
+          in.setDataPosition(number);
+          return null;
+        }
+        in.setDataPosition(start);
+        return ShadowPendingIntent.readPendingIntentOrNullFromParcel(in);
+      }
       boolean mine = in.readInt() == android.os.Process.myPid();
       int kind = in.readInt(), code = in.readInt(), flags = in.readInt();
       Intent[] intents = in.createTypedArray(Intent.CREATOR);
+      if (!mine && !on) return null;  // another app's: its number says nothing here
       if (mine) {
         int end = in.dataPosition();
         in.setDataPosition(start);
@@ -1286,6 +1364,16 @@ final class AppProcesses {
         case 2 -> PendingIntent.getForegroundService(app, code, intents[0], flags);
         default -> PendingIntent.getService(app, code, intents[0], flags);
       };
+    }
+  }
+
+  /** Reads the mark of a described PendingIntent. The Parcel may end here, or go on with what is no number, which Robolectric's refuses to read as one. */
+  private static boolean described(Parcel in) {
+    if (in.dataAvail() < 4) return false;
+    try {
+      return in.readInt() == ShadowSimPendingIntent.DESCRIBED;
+    } catch (AssertionError | RuntimeException e) {
+      return false;
     }
   }
 
@@ -1374,7 +1462,7 @@ final class AppProcesses {
         return true;
       }
       if (code >= ATTACH && other()) return false;
-      data.enforceInterface(DESCRIPTOR);
+      enforceOwn(data);
       Application app = app();
       Handler main = new Handler(Looper.getMainLooper());
       switch (code) {
@@ -1406,7 +1494,10 @@ final class AppProcesses {
           Intent intent = intent(data);
           String permission = data.readString();
           boolean shell = data.readInt() != 0;
-          main.post(() -> receive(intent, permission, shell));
+          int uid = data.readInt();
+          String sender = data.readString();
+          if (sender == null) main.post(() -> receive(intent, permission, shell));
+          else main.post(() -> receive(intent, permission, shell, uid, sender));
           reply.writeNoException();
         }
         case RUNNING -> {
@@ -1425,8 +1516,7 @@ final class AppProcesses {
               ProcessNotifications.apply(change, from);
               if (other()) return;
               passOn(change, from);
-              IBinder source = running(null).get(from);
-              if (source != null) tellNotifications(from, source, ProcessNotifications.ack(change), self());
+              acknowledge(ProcessNotifications.ack(change), from);
             }
           });
           reply.writeNoException();
@@ -1453,9 +1543,10 @@ final class AppProcesses {
           String namespace = data.readString();
           IBinder ends = data.readStrongBinder();
           int number = data.readInt();
-          main.post(() -> BackgroundWork.runForAnother(job, namespace, () -> later(defaultName(), () -> {
+          main.post(() -> BackgroundWork.runForAnother(job, namespace, finished -> later(defaultName(), () -> {
             Parcel run = request();
             run.writeInt(number);
+            run.writeInt(finished ? 1 : 0);
             call(ends, ENDED, run).recycle();
           })));
           reply.writeNoException();
@@ -1515,7 +1606,8 @@ final class AppProcesses {
     theirs.linkToDeath(() -> gone(o), 0);
     List<ProcessNotifications.Change> notifications;
     synchronized (ProcessNotifications.ORDER) {  // a change from here on is sent to it, one before is in these
-      notifications = ProcessNotifications.all();
+      notifications = new ArrayList<>(o.acks);  // first: it takes what follows only for what it has no change of its own to
+      notifications.addAll(ProcessNotifications.all());
       ProcessDevice.attached(name, theirs, o.changes, () -> o.node.complete(theirs));
     }
     tellPermissions(name, theirs);  // it began with those of when it was started, and one may have changed since

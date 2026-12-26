@@ -685,7 +685,9 @@ static CGPathRef chevronPath(CGFloat s, BOOL pointsLeft) {
   }
   NSString *launcher = [root stringByAppendingPathComponent:@"apksim"];
   NSMutableArray<NSString *> *args = [NSMutableArray arrayWithObjects:launcher, @"--headless", @"--control", @"auto", @"--nav-bar",
-                                                                      navButtonsMode ? @"buttons" : @"gesture", nil];
+                                                                      navButtonsMode ? @"buttons" : @"gesture",
+                                                                      // Also when `--processes declared` is saved: not made for several apps (app-processes.md).
+                                                                      @"--processes", @"one", nil];
   [args addObjectsFromArray:[self launchOptions]];
   if (sharedDesktop) {
     [args addObjectsFromArray:@[@"--no-defaults", @"--no-network", @"--no-autofill", @"--data-slots", @"sharedjvm",

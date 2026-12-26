@@ -33,6 +33,9 @@ public class RemoteService extends Service {
   @Override
   public void onCreate() {
     observer = new App.Observer(this);
+    // Of a class the manifest has too: another app's broadcast to that one is not for these.
+    registerReceiver(new PeerReceiver(), new IntentFilter("dev.apksim.processes.OWN"), Context.RECEIVER_NOT_EXPORTED);
+    registerReceiver(new PeerReceiver(), new IntentFilter("dev.apksim.processes.OWN"), Manifest.permission.CAMERA, null, Context.RECEIVER_EXPORTED);
     registerReceiver(runtime, new IntentFilter("dev.apksim.processes.RUNTIME"), Context.RECEIVER_NOT_EXPORTED);
   }
 
@@ -100,6 +103,7 @@ public class RemoteService extends Service {
             return "done";
           case "notifications at start": return App.notificationsAtStart;
           case "notifications": return notifications(RemoteService.this);
+          case "channel": return App.channel(RemoteService.this);
           case "heard": return heard;
           case "job": return RemoteJob.ran;
           case "schedule":

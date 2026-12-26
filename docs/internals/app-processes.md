@@ -25,7 +25,7 @@ publishes providers then: a service asked for waits for the main thread, and so 
 so does it.
 
 **Calls.** Each process hands out one binder (`Node`, over `RemoteBinders`): bind, start and stop a service, a provider's
-binder, a broadcast. The default process also keeps the list of processes, routes broadcasts and starts activities.
+binder, a broadcast. Each refuses a caller whose uid is not the app's: another app (`--peer`) shares the connection. The default process also keeps the list of processes, routes broadcasts and starts activities.
 Processes then call each other directly.
 
 - Services: `away` finds the ones another process runs, in `ShadowSimContextImpl`'s start, stop, bind and unbind. The
@@ -40,9 +40,10 @@ Processes then call each other directly.
   below target 26; for any of `am broadcast`'s and `--broadcast`'s, which stand for the system). An implicit one with an
   action under `android.` stays in the process that sends it, as each instance sends its own. `ShadowSimPendingIntent`
   routes a broadcast PendingIntent (alarms, a notification's buttons), which Robolectric gives to this process alone.
+  Another app's (`system broadcast`) comes to the default process, which hands it to the others' exported manifest receivers (`fromPeer`).
 - Notifications and channels are the app's, whichever process makes them (`ProcessNotifications`): a change goes to the default
   process, which shows them, and from there to the others; a process that starts is given those there are before `Application.onCreate`.
-  When two change the same one at once, the default process's order counts: a process keeps its own change until that is acknowledged. The foreground
+  When two change the same one at once, the default process's order counts: a process keeps its own change until that is acknowledged: as it attaches, for one the default process had by then. The foreground
   services' notifications of a process that ends go with it.
 - The device (`ProcessDevice`): a control command or `settings put` that changes it in the default process is given to each other
   one, with a `toggle` resolved, and done there as a control command. A process that starts later gets the last of each kind: in
@@ -51,10 +52,11 @@ Processes then call each other directly.
 - `ContentResolver.notifyChange` reaches the observers in every process (`ShadowSimContentResolver`), through the default one.
   Not for `content://settings`: each process keeps settings of its own and tells its observers itself.
 - Jobs: the process that schedules one keeps it, and when it is due it runs in the process its service declares, started for it
-  (`BackgroundWork.run`, `AppProcesses.runJob`), which is told the job's namespace too, as a JobInfo does not carry it. One whose process ends first runs again after its backoff. `jobs`, `services` and
+  (`BackgroundWork.run`, `AppProcesses.runJob`), which is told the job's namespace too, as a JobInfo does not carry it. One whose process ends first, or that throws as it starts there, runs again after its backoff. `jobs`, `services` and
   `alarms` answer for every running process, each other one's after its name (`[:remote] 77: ...`), and `jobs run ID` finds the job.
 - A PendingIntent in a Parcel takes its intents, kind, code and flags along, and the process that reads it makes it again
-  (`ShadowSimPendingIntent`). Robolectric writes only its number in a list of the writing process's.
+  (`ShadowSimPendingIntent`). Robolectric writes only its number in a list of the writing process's. A mark comes first, so
+  that an app without the option (`--peer`) skips what it does not use and gets null, and one with it knows a PendingIntent that has none, which is null to it: its number is of another process's list.
 - What a process asked of the others before it ends itself goes out first (`sendPending`).
 - `Process.killProcess` of another of the app's processes, `getRunningAppProcesses` (preserving each peer's reported
   importance and process state: the default process's current `Host.processState()` — republished when the default
@@ -101,4 +103,6 @@ with the first are counted in both.
 - `isolatedProcess` runs in the declared process, not isolated. Control commands and `logcat` over adb are the default
   process's.
 - A `--plugin`'s service is found from the default process only.
-- Test runs (`--instrument`), beamed instances, `apksim os` and `--record*` options.
+- Another app's broadcast to a receiver that another process registered while it runs, and the URI grants of one: they stay in the
+  default process. The others know no other app, so such a receiver cannot answer it.
+- Test runs (`--instrument`), beamed instances, `apksim os` (it starts its apps with `--processes one`) and `--record*` options.

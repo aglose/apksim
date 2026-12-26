@@ -8,6 +8,10 @@ public class RemoteProvider extends App.Facts {
   @Override
   public boolean onCreate() {
     stopped = String.valueOf(getContext().stopService(new Intent(getContext(), LocalService.class)));
+    if (getContext().getFileStreamPath("early").delete()) {
+      App.channel(getContext(), "theirs");
+      android.os.SystemClock.sleep(2000);  // the default process has it before it can call this one
+    }
     return true;
   }
 }

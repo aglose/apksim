@@ -7,7 +7,6 @@ import android.app.Application;
 import android.app.Notification;
 import android.app.NotificationManager;
 import android.app.job.JobInfo;
-import android.app.job.JobScheduler;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -252,16 +251,14 @@ final class Dumpsys {
     return b.toString();
   }
 
-  /** dumpsys jobscheduler: the registered jobs; running is the ids of those BackgroundWork has started. */
-  static String jobs(Application app, String pkg, java.util.Set<Integer> running) {
-    List<ShadowSimJobScheduler.PendingJob> all;
-    if (DesktopIpc.active) {
-      all = ShadowSimJobScheduler.allPendingJobs();
-    } else {
-      all = new ArrayList<>();
-      JobScheduler js = app.getSystemService(JobScheduler.class);
-      for (JobInfo j : js.getAllPendingJobs()) all.add(new ShadowSimJobScheduler.PendingJob(pkg, null, j));
-    }
+  /** Two jobs can have one number, in namespaces of their own. */
+  private static BackgroundWork.JobKey key(ShadowSimJobScheduler.PendingJob pj) {
+    return new BackgroundWork.JobKey(pj.pkg(), pj.namespace(), pj.job().getId());
+  }
+
+  /** dumpsys jobscheduler: the registered jobs; running is those BackgroundWork has started. */
+  static String jobs(Application app, java.util.Set<BackgroundWork.JobKey> running) {
+    List<ShadowSimJobScheduler.PendingJob> all = ShadowSimJobScheduler.allPendingJobs();
     StringBuilder b = new StringBuilder("Current JobScheduler state:\n\n");
     b.append("Registered jobs:\n");
     for (ShadowSimJobScheduler.PendingJob pj : all) {
@@ -286,12 +283,12 @@ final class Dumpsys {
       b.append("      Has early constraint: ").append(j.hasEarlyConstraint()).append('\n');
       b.append("      Has late constraint: ").append(j.hasLateConstraint()).append('\n');
       b.append("    Required constraints:").append(j.isRequireCharging() ? " CHARGING" : "").append(j.isRequireDeviceIdle() ? " IDLE" : "").append('\n');
-      b.append("    Tracking:").append(running.contains(j.getId()) ? " RUNNING" : "").append('\n');
+      b.append("    Tracking:").append(running.contains(key(pj)) ? " RUNNING" : "").append('\n');
     }
     b.append('\n').append("Active jobs:\n");
     for (ShadowSimJobScheduler.PendingJob pj : all) {
       JobInfo j = pj.job();
-      if (running.contains(j.getId())) {
+      if (running.contains(key(pj))) {
         String jobPkg = pj.pkg();
         int jobUid = DesktopIpc.active ? DesktopIpc.uidOf(jobPkg) : UID;
         if (jobUid < 10000) jobUid = UID;

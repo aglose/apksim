@@ -100,6 +100,16 @@ public class App extends Application {
         .setContentTitle(getProcessName() + " " + n).build());
   }
 
+  static void channel(Context c, String name) {
+    c.getSystemService(android.app.NotificationManager.class).createNotificationChannel(
+        new android.app.NotificationChannel("early", name, android.app.NotificationManager.IMPORTANCE_LOW));
+  }
+
+  static String channel(Context c) {
+    var early = c.getSystemService(android.app.NotificationManager.class).getNotificationChannel("early");
+    return early == null ? "none" : early.getName().toString();
+  }
+
   static String ask(Context c, String provider, String what) {
     Bundle b = c.getContentResolver().call(Uri.parse("content://dev.apksim.processes." + provider), "ask", what, null);
     return b == null ? null : b.getString("answer");

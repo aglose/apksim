@@ -139,6 +139,7 @@ final class RemoteBroadcasts {
       deliver(w, new Intent(in), senderUid, sender);
       n++;
     }
+    if (AppProcesses.on) n += AppProcesses.fromPeer(in, senderUid, sender, p -> from != null && from.permissions().contains(p));
     return "ok " + n;
   }
 
