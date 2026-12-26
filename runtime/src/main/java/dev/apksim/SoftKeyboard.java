@@ -69,6 +69,9 @@ final class SoftKeyboard {
   void tick(List<View> roots, int w, int h) {
     View target = imeTarget(roots);
     InsetsController c = controller(target);
+    // Between two activities a turn can find no window laid out yet. The owner is kept for the next one to be compared
+    // with: forgotten, a new activity without an editor would take over the request the manager still has.
+    if (enabled && c == null && imeWindow != null) return;
     // showSoftInput sets no requested insets type, so the window it was called for counts as asking too.
     boolean asks = c != null && ((c.getRequestedVisibleTypes() & WindowInsets.Type.ime()) != 0 || c == shownBy);
     // A device shows the keyboard for the focused window only while that window asks for it. When another window took
