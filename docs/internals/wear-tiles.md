@@ -8,8 +8,8 @@ system UI, so an app's tiles could not be seen at all. Issue 1052.
 - `WearTiles` (runtime): the `tile` command, finding the app's tiles in its manifest, and `TileActivity`, the screen a
   tile is on. Nothing loads it before the command is used, and an instance without it pays nothing.
 - **The tile host** (`wear-tile-host/`, built by `scripts/build-tile-host.sh` into `work/runtime/wear-tile-host.apk`,
-  0.7 MB): an APK of ours with one class, `TileView`, over androidx.wear.tiles and protolayout-renderer. It binds the
-  service, speaks its AIDL and draws. `-Dapksim.tileHost=FILE` names another file.
+  1.2 MB): an APK of ours whose class `TileView` is over androidx.wear.tiles and protolayout-renderer. It binds the
+  service, speaks its AIDL and draws. `-Dapksim.tileHost=FILE` names another file. It also has the client of a watch face (wear-watch-faces.md).
 
 ## Why an APK of its own
 The renderer needs the protolayout classes. An app has some of them, in the version it was built with, and a release build
@@ -70,7 +70,7 @@ every rounded button was square.
 ## Not done
 - The Mac app, the Linux image and the releases do not ship the tile host: it needs a source checkout and an Android SDK.
 - Health data for a tile's dynamic values (heart rate, steps), `onRecentInteractionEvents` in batches (the library makes
-  them of enter and leave), the ambient state, tile previews, Wear widgets, complications.
+  them of enter and leave), the ambient state, tile previews, Wear widgets.
 - There is one stack, and the tile's screen is on it, where a watch has it in another app's task. So an activity the tile
   opens that is `singleTask`, or started with `CLEAR_TOP` or `CLEAR_TASK`, and already runs below the tile closes the tile
   on its way to the top, as it does any activity above it (`Host.deliverToRunning`): Back does not return to the tile, and

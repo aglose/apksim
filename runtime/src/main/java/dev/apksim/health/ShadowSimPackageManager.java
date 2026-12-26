@@ -332,6 +332,29 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
     return merged;
   }
 
+  /**
+   * The resources of a package that has an APK of its own, from it: Robolectric gives the resources of the app, and empty ones for
+   * every other package. By ResourcesManager, as the framework's, so they follow the device's configuration.
+   */
+  @Implementation
+  @Override
+  protected android.content.res.Resources getResourcesForApplication(android.content.pm.ApplicationInfo of)
+      throws PackageManager.NameNotFoundException {
+    if (of.sourceDir == null || of.packageName.equals(ownPackage()) || !new java.io.File(of.sourceDir).isFile()) {
+      return super.getResourcesForApplication(of);
+    }
+    android.content.res.Resources own = android.app.ResourcesManager.getInstance().getResources(null, of.sourceDir, of.splitSourceDirs, null, null, null,
+        null, null, android.content.res.CompatibilityInfo.DEFAULT_COMPATIBILITY_INFO, ClassLoader.getSystemClassLoader(), null);
+    if (own == null) throw new PackageManager.NameNotFoundException("Unable to open " + of.sourceDir);
+    return own;
+  }
+
+  @Implementation
+  @Override
+  protected android.content.res.Resources getResourcesForApplication(String name) throws PackageManager.NameNotFoundException {
+    return getResourcesForApplication(self.getApplicationInfo(name, 0));
+  }
+
   @Implementation
   @Override
   protected PackageManager.Property getProperty(String name, String packageName) throws PackageManager.NameNotFoundException {

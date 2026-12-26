@@ -67,6 +67,28 @@ if [[ "${WEAR_BUTTONS:-0}" == 1 ]]; then
   drive 'rotary 2'
   capture rotary 'turned -2.0'
   says rotary 'turned -2.0, factor true'
+  # A complication of that library, whose data has other methods than androidx's, and only a title.
+  old() {
+    local got
+    for _ in $(seq 1 80); do
+      got="$(drive complication | tee -a "$out/old-complication.log")"
+      grep -q ' loading$' <<<"$got" || break
+      sleep 0.25
+    done
+    grep -Fq -- "$1" <<<"$got" || { printf 'the older complication: no "%s" in\n%s\n' "$1" "$got" >&2; exit 1; }
+  }
+  drive 'clock 2027-01-01T10:00:00Z' 'complication show OldComplication'
+  old 'answers=1 title="in 1h 30m" description="Old" value=3.0 min=1.0 max=5.0 tap'
+  # Its tap opens an activity, though the user had left the app.
+  drive home 'complication tap'
+  capture tapped 'pressed none'
+  # That activity asked for an update, twice at once, which is one request; as the one at launch did before the complication was shown.
+  for _ in $(seq 1 40); do drive complication | grep -q 'answers=2' && break; sleep 0.25; done
+  drive 'wait 2500'
+  old 'requests=2 answers=2 title="in 1h 30m"'
+  drive 'clock 2027-01-01T10:31:00Z'
+  old 'answers=2 not-valid-now'
+  drive back 'clock real'
   # Another square size is not a turn, and a turn is kept through one.
   drive 'size 240x240'
   capture resized 'rotation 0'
