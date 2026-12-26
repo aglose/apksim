@@ -45,6 +45,12 @@ want "testapks/flutter-fixture/build.sh" "code arm64 flutter"
 want "scripts/ci-flutter-apk.sh scripts/flutter-check.py" "code arm64 flutter"
 want "runtime/src/main/java/dev/apksim/Host.java" "code startup flutter"
 want "runtime/src/main/java/dev/apksim/video/ShadowSimSurface.java" "code startup loader flutter"
+# VideoToolbox returns pictures in decode order. Only the Mac runs the batch path.
+for f in runtime/src/main/java/dev/apksim/video/{Frames,MediaFacts,MediaInput,Mp4,ShadowSimMediaMetadataRetriever,VideoToolbox}.java; do
+  exists "$f"
+  want "$f" "code startup loader flutter"
+done
+want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/MediaFilesTest.kt" "code loader affected"
 # (The commands its cases use: `open`, `rotate`, `fontscale`, `clipboard`, `keyboard`; `ui tree`.)
 want "runtime/src/main/java/dev/apksim/DeviceControls.java" "code startup flutter"
 want "runtime/src/main/java/dev/apksim/Control.java" "code startup flutter"

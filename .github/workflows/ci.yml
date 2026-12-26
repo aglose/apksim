@@ -904,7 +904,7 @@ jobs:
         run: python3 scripts/nativeactivity-check.py
       # AudioToolbox's and VideoToolbox's halves of what the image's suite checks of libavcodec's and OpenH264's, and
       # libexpatparser over macOS's Expat, which the image's suite checks over Ubuntu's.
-      - name: MediaCodec's encoders, Opus and the SAX parser on the Mac's libraries
+      - name: MediaCodec's encoders, indexed video frames, Opus and the SAX parser on the Mac's libraries
         if: ${{ !cancelled() }}
         env:
           APKSIM_STANDBY: '0'
@@ -912,7 +912,7 @@ jobs:
           O=testapks/composeapp/app/build/outputs/apk
           python3 scripts/instrument.py $O/debug/app-debug.apk $O/androidTest/debug/app-debug-androidTest.apk \
             --xml work/native-check/codecs.xml \
-            -e class dev.apksim.composeapp.MediaCodecsTest,dev.apksim.composeapp.XmlSaxTest
+            -e class dev.apksim.composeapp.MediaCodecsTest,dev.apksim.composeapp.MediaFilesTest,dev.apksim.composeapp.XmlSaxTest
       - uses: actions/upload-artifact@v4
         if: always()
         with:
