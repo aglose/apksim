@@ -7,6 +7,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.math.BigInteger;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.InvalidAlgorithmParameterException;
@@ -53,6 +54,7 @@ final class SimKeyStore {
   /** A trusted certificate, or a private key's chain with its own first: a lone {@link KeyCertificate} for a generated pair. */
   private static final Map<String, Certificate[]> CERTS = new TreeMap<>();
   private static Path file;
+  private static boolean writable;
 
   private SimKeyStore() {}
 
@@ -88,7 +90,7 @@ final class SimKeyStore {
 
   private static Object stamp() {
     try {
-      var a = Files.readAttributes(file, java.nio.file.attribute.BasicFileAttributes.class);
+      var a = Files.readAttributes(file, java.nio.file.attribute.BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
       return java.util.List.of(String.valueOf(a.fileKey()), a.lastModifiedTime(), a.size());  // (each save is a new file)
     } catch (IOException e) {
       return "none";
@@ -103,22 +105,24 @@ final class SimKeyStore {
   }
 
   /** Makes a change and saves it, when shared on what the others have saved, one at a time. */
-  private static synchronized void change(Runnable r) {
-    ensureLoaded();
+  private static synchronized void change(Runnable r) throws KeyStoreException {
     if (!shared) {
+      requireWritable();
       r.run();
       save();
       return;
     }
+    ensureLoaded();
     boolean interrupted = Thread.interrupted();  // a FileChannel does not lock for an interrupted thread
     try (var lock = java.nio.channels.FileChannel.open(file.resolveSibling(file.getFileName() + ".lock"),
         java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE); var held = lock.lock()) {
-      ensureLoaded();
+      requireWritable();
       r.run();
       save();
       loaded = stamp();
     } catch (IOException e) {
       System.err.println("[apksim] cannot save the keystore: " + e);
+      requireWritable();
       r.run();
     } finally {
       if (interrupted) Thread.currentThread().interrupt();
@@ -130,20 +134,34 @@ final class SimKeyStore {
     KEYS.clear();
     CERTS.clear();
     file = backingFile;
-    if (backingFile != null) load();
+    loaded = null;
+    writable = false;
+    if (backingFile != null) {
+      if (shared) loaded = stamp();
+      load();
+    }
   }
 
   // ---------------------------------------------------------------- storage
 
   private static void load() {
-    if (!Files.exists(file)) return;
+    // A save replaces every alias. Only a known absence or a complete load makes that safe.
+    writable = false;
     Properties p = new Properties();
-    try (InputStream in = Files.newInputStream(file)) {
-      p.load(in);
+    try {
+      if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) {
+        writable = true;
+        return;
+      }
+      if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IOException("expected a regular file");
+      try (InputStream in = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+        p.load(in);
+      }
     } catch (IOException | RuntimeException e) {
-      System.err.println("[apksim] keystore file unreadable, starting empty: " + e);
+      System.err.println("[apksim] keystore file unreadable, writes disabled: " + e);
       return;
     }
+    boolean complete = true;
     Base64.Decoder b64 = Base64.getDecoder();
     for (String alias : p.stringPropertyNames()) {
       try {
@@ -166,14 +184,20 @@ final class SimKeyStore {
             CERTS.put(alias, new Certificate[] {
                 new KeyCertificate(KeyFactory.getInstance(v[1]).generatePublic(new X509EncodedKeySpec(bytes)))});
           case "cert" -> CERTS.put(alias, new Certificate[] {x509(bytes)});
-          default -> {
-            // Unknown entry from a newer format: skipped.
-          }
+          default -> throw new IllegalArgumentException("unknown entry kind");
         }
       } catch (java.security.GeneralSecurityException | RuntimeException e) {
-        System.err.println("[apksim] keystore entry " + alias + " unreadable, skipped: " + e);
+        complete = false;
+        System.err.println("[apksim] keystore entry " + alias + " unreadable, writes disabled: " + e);
       }
     }
+    writable = complete;
+  }
+
+  /** Under the store lock, before changing the cached entries or saving them directly. */
+  private static void requireWritable() throws KeyStoreException {
+    ensureLoaded();
+    if (!writable) throw new KeyStoreException("Cannot save the keystore after an incomplete load");
   }
 
   private static synchronized void save() {
@@ -214,7 +238,7 @@ final class SimKeyStore {
   }
 
   /** {@code chain} is null for a secret key. */
-  private static synchronized void put(String alias, Key key, Certificate[] chain) {
+  private static synchronized void put(String alias, Key key, Certificate[] chain) throws KeyStoreException {
     change(() -> {
       KEYS.put(alias, key);
       if (chain != null) CERTS.put(alias, chain);
@@ -367,7 +391,7 @@ final class SimKeyStore {
     }
 
     @Override
-    public void engineDeleteEntry(String alias) {
+    public void engineDeleteEntry(String alias) throws KeyStoreException {
       change(() -> {
         KEYS.remove(alias);
         CERTS.remove(alias);
@@ -433,8 +457,12 @@ final class SimKeyStore {
     }
 
     @Override
-    public void engineStore(OutputStream stream, char[] password) {
-      change(() -> {});
+    public void engineStore(OutputStream stream, char[] password) throws IOException {
+      try {
+        change(() -> {});
+      } catch (KeyStoreException e) {
+        throw new IOException(e.getMessage(), e);
+      }
     }
 
     @Override
@@ -485,7 +513,11 @@ final class SimKeyStore {
       byte[] bytes = new byte[bits / 8];
       random.nextBytes(bytes);
       SecretKey key = new SecretKeySpec(bytes, algorithm);
-      put(spec.getKeystoreAlias(), key, null);
+      try {
+        put(spec.getKeystoreAlias(), key, null);
+      } catch (KeyStoreException e) {
+        throw new java.security.ProviderException(e);
+      }
       return key;
     }
   }

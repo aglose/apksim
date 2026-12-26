@@ -1,7 +1,9 @@
 package dev.apksim;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -115,6 +117,25 @@ final class SimKeyStoreCheck {
     }
   }
 
+  /** Even a delete of an absent alias used to save whatever subset the provider had managed to read. */
+  private static void checkReadOnly(String why, KeyStore ks, Path backing, SecretKey key, Certificate cert)
+      throws Exception {
+    byte[] original = Files.readAllBytes(backing);
+    var previous = ks.getKey("old_secret", null);
+    expect(why + " refuses a key", refuses(() -> ks.setKeyEntry("new_key", key, null, null)));
+    expect(why + " refuses a certificate", refuses(() -> ks.setCertificateEntry("new_cert", cert)));
+    expect(why + " refuses deletion", refuses(() -> ks.deleteEntry("old_secret")));
+    try {
+      ks.store(OutputStream.nullOutputStream(), null);
+      expect(why + " refuses an explicit save", false);
+    } catch (IOException expected) {
+      expect(why + " reports an incomplete load", expected.getMessage().contains("incomplete"));
+    }
+    expect(why + " leaves cached entries alone", !ks.containsAlias("new_key") && !ks.containsAlias("new_cert")
+        && java.util.Objects.equals(previous, ks.getKey("old_secret", null)));
+    expect(why + " leaves the file intact", Arrays.equals(original, Files.readAllBytes(backing)));
+  }
+
   /** Every way of asking says {@code alias} is a trusted certificate, and gives back {@code cert} itself. */
   private static boolean isTrusted(KeyStore ks, String alias, Certificate cert) throws Exception {
     return ks.getEntry(alias, null) instanceof KeyStore.TrustedCertificateEntry te
@@ -153,6 +174,8 @@ final class SimKeyStoreCheck {
     aesGen.init(256);
     SecretKey secret1 = aesGen.generateKey();
     ks.setKeyEntry("secret_via_key", secret1, null, null);
+    SimKeyStore.resetForTest(backing);
+    expect("a missing file can be created and reloaded", secret1.equals(ks.getKey("secret_via_key", null)));
     try {
       KeyStore.Entry e = ks.getEntry("secret_via_key", null);
       boolean ok = e instanceof KeyStore.SecretKeyEntry se
@@ -390,7 +413,26 @@ final class SimKeyStoreCheck {
     List<String> damaged = List.of("bad_cert=cert:X.509:" + STANDALONE.substring(0, 100), "bad_secret=secret:AES:?", "bad_line=sec",
         saved.get(1).replace("old_pair", "bad_chain") + "," + STANDALONE.substring(0, 100),
         saved.get(1).replace("old_pair", "bad_pair").substring(0, saved.get(1).length() - 8));  // cut in the public half
-    for (boolean withDamage : new boolean[] {false, true}) {
+    // A dangling link looks absent to Files.exists. A read error can also clear before the write.
+    Files.delete(backing);
+    Files.createSymbolicLink(backing, Path.of("missing"));
+    SimKeyStore.resetForTest(backing);
+    expect("a dangling link is not a missing file", refuses(() -> ks.deleteEntry("absent")) && Files.isSymbolicLink(backing));
+    Files.delete(backing);
+    Files.createDirectory(backing);
+    SimKeyStore.resetForTest(backing);
+    Files.delete(backing);
+    Files.write(backing, saved);
+    checkReadOnly("failed read", ks, backing, secret2, ecCert);
+    Files.write(backing, List.of(saved.get(0), "broken=\\uXXXX"));
+    SimKeyStore.resetForTest(backing);
+    checkReadOnly("invalid properties", ks, backing, secret2, ecCert);
+    Files.write(backing, List.of(saved.get(0), "future=unknown:type:AA=="));
+    SimKeyStore.resetForTest(backing);
+    expect("a known alias beside an unknown entry still loads", secret1.equals(ks.getKey("old_secret", null)));
+    checkReadOnly("unknown entry", ks, backing, secret2, ecCert);
+    // Finish on the healthy legacy file for the writes below.
+    for (boolean withDamage : new boolean[] {true, false}) {
       List<String> lines = new ArrayList<>(saved);
       if (withDamage) lines.addAll(damaged);
       Files.write(backing, lines);
@@ -399,6 +441,7 @@ final class SimKeyStoreCheck {
           Collections.list(ks.aliases()).equals(List.of("old_pair", "old_secret"))
               && ks.getEntry("old_secret", null) instanceof KeyStore.SecretKeyEntry
               && ks.getEntry("old_pair", null) instanceof KeyStore.PrivateKeyEntry);
+      if (withDamage) checkReadOnly("bad entry", ks, backing, secret2, ecCert);
     }
 
     // 15. That pair, like one from KeyPairGenerator, has a stand-in certificate of its public key alone
@@ -420,6 +463,23 @@ final class SimKeyStoreCheck {
         hasChain(ks, "pair_copy", standIn) && isTrusted(ks, "cert_of_pair", standIn));
     expect("getCertificateAlias prefers a key to a trusted certificate by the public key too",
         "old_pair".equals(ks.getCertificateAlias(ecCert)));
+
+    // 16. Shared mode (--processes declared) also refuses writes after an incomplete load or dangling link
+    SimKeyStore.shared = true;
+    try {
+      Files.write(backing, List.of(saved.get(0), "future=unknown:type:AA=="));
+      SimKeyStore.resetForTest(backing);
+      checkReadOnly("shared unknown entry", ks, backing, secret2, ecCert);
+      Files.write(backing, saved);
+      SimKeyStore.resetForTest(backing);
+      Files.delete(backing);
+      Files.createSymbolicLink(backing, Path.of("missing"));
+      expect("shared dangling link is refused without overwriting",
+          refuses(() -> ks.setKeyEntry("new_key", secret2, null, null)) && Files.isSymbolicLink(backing));
+    } finally {
+      SimKeyStore.shared = false;
+      Files.deleteIfExists(backing.resolveSibling(backing.getFileName() + ".lock"));
+    }
     } finally {
       Files.deleteIfExists(backing);
       Files.deleteIfExists(dir);

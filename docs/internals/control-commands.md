@@ -449,7 +449,11 @@ The Android Keystore (`SimKeyStore`, provider "AndroidKeyStore": KeyStore includ
 `getEntry`/`setEntry`/`entryInstanceOf` without entry passwords, AES/HMAC KeyGenerator, EC/RSA
 KeyPairGenerator with KeyGenParameterSpec) is a test keystore: keys, their certificate chains and trusted certificates
 persist in the app's data folder in the clear and no use restriction is enforced (`scripts/check-simkeystore.sh`,
-`SimKeyStoreCheck`). A generated pair's certificate is a stand-in with only its public key. Its keys are ordinary
+`SimKeyStoreCheck`). Only a missing file starts a new store. A failed read or even one skipped entry leaves the
+store read-only for this process. Readable aliases still work, but saving the cached subset would replace the
+whole file. The plain JVM check covers failed reads, bad properties, damaged and unknown entries, deletion and
+explicit saves, then writes and reloads a healthy legacy store.
+A generated pair's certificate is a stand-in with only its public key. Its keys are ordinary
 JDK keys, so its second provider, "AndroidKeyStoreBCWorkaround" (`KeyStoreCiphers`: the ciphers, MACs and signatures that work on the store's
 keys, which some libraries name in `Cipher.getInstance`), passes each to the first of the other providers that takes the key
 (Bouncy Castle's AES takes a key that does not call itself AES, the JDK's does not). It serves only who names it: a request that names no provider
