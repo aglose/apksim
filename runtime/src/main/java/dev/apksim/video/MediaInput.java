@@ -99,6 +99,11 @@ final class MediaInput implements MediaProbe.Source, Closeable {
     return path.startsWith("/") || path.startsWith("file:") || !path.contains("://");
   }
 
+  /** Whether reads still call the app's MediaDataSource, rather than a file or a copy. */
+  boolean callsApp() {
+    return source != null;
+  }
+
   @Override
   public long length() {
     return size;

@@ -1,11 +1,15 @@
 package dev.apksim.composeapp
 
+import android.graphics.Bitmap
 import android.media.MediaCodec
+import android.media.MediaDataSource
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
+import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.nio.ByteBuffer
@@ -14,6 +18,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -135,6 +140,109 @@ class MediaFilesTest {
       }
       if (name.startsWith("h264")) assertEquals(90, after[0].format.getInteger(MediaFormat.KEY_ROTATION))
       out.delete()
+    }
+  }
+
+  @Test
+  @SdkSuppress(minSdkVersion = 28)
+  fun indexedPicturesAreInPresentationOrder() {
+    val r = MediaMetadataRetriever()
+    try {
+      r.setDataSource(file("h264-high-bframes.mp4").path)
+      // Both ends fall inside groups of B-frames. The stripes give the presentation index.
+      val frames = r.getFramesAtIndex(2, 9)
+      assertEquals((2..10).toList(), frames.map { MediaActivity.readIndex(Bitmap.createScaledBitmap(it, 140, 40, false)) })
+      assertThrows(IllegalArgumentException::class.java) { r.getFramesAtIndex(29, 2) }
+    } finally {
+      r.release()
+    }
+  }
+
+  @Test
+  @SdkSuppress(minSdkVersion = 28)
+  fun indexedPicturesAcrossAKeyFrameMatchSeparateReads() {
+    val (video) = read(file("h264-high-bframes.mp4"))
+    val out = File(context.cacheDir, "twice.mp4")
+    val muxer = MediaMuxer(out.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+    muxer.setOrientationHint(90)
+    val track = muxer.addTrack(video.format)
+    muxer.start()
+    repeat(2) { pass ->
+      for (s in video.samples) {
+        val info = MediaCodec.BufferInfo().apply { set(0, s.bytes.size, pass * 1_000_000L + s.timeUs, s.flags) }
+        muxer.writeSampleData(track, ByteBuffer.wrap(s.bytes), info)
+      }
+    }
+    muxer.stop()
+    muxer.release()
+    val r = MediaMetadataRetriever()
+    try {
+      r.setDataSource(out.path)
+      val params = MediaMetadataRetriever.BitmapParams().apply { preferredConfig = Bitmap.Config.RGB_565 }
+      val frames = r.getFramesAtIndex(27, 7, params)
+      assertEquals(7, frames.size)
+      frames.forEachIndexed { i, b ->
+        assertEquals(240 to 320, b.width to b.height)
+        assertEquals(Bitmap.Config.RGB_565, b.config)
+        assertTrue("frame ${27 + i}", b.sameAs(r.getFrameAtIndex(27 + i, params)))
+      }
+    } finally {
+      r.release()
+      out.delete()
+    }
+  }
+
+  @Test
+  @SdkSuppress(minSdkVersion = 28)
+  fun aShortReadFailsAtTheFirstMissingPresentationIndex() {
+    // apksim reports an index. A device can return a shorter list instead.
+    assumeTrue(Build.FINGERPRINT == "robolectric")
+    val f = file("h264-high-bframes.mp4")
+    val samples = read(f).first().samples
+    val bytes = f.readBytes()
+    val start = bytes.toString(Charsets.ISO_8859_1).indexOf("mdat") + 4
+    // Decode sample 5 is presented at 8, but the first picture that needs us to read past it is 5.
+    val cut = start + samples.take(5).sumOf { it.bytes.size }
+    val r = MediaMetadataRetriever()
+    try {
+      r.setDataSource(f.path)
+      java.io.RandomAccessFile(f, "rw").use { it.setLength(cut.toLong()) }
+      val error = assertThrows(IllegalStateException::class.java) { r.getFramesAtIndex(2, 8) }
+      assertEquals("No frame at index 5", error.message)
+      assertEquals(3, r.getFramesAtIndex(2, 3).size)
+    } finally {
+      r.release()
+    }
+  }
+
+  @Test
+  @SdkSuppress(minSdkVersion = 28)
+  fun aMediaDataSourceCanFailOnARepeatedRead() {
+    assumeTrue(Build.FINGERPRINT == "robolectric")
+    val bytes = file("h264-baseline.mp4").readBytes()
+    var firstRead = -1L
+    var armed = false
+    val r = MediaMetadataRetriever()
+    try {
+      r.setDataSource(object : MediaDataSource() {
+        override fun getSize() = bytes.size.toLong()
+        override fun close() {}
+        override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+          if (armed) {
+            if (position == firstRead) throw java.io.IOException("read twice")
+            if (firstRead < 0) firstRead = position
+          }
+          if (position >= bytes.size) return -1
+          val n = minOf(size, bytes.size - position.toInt())
+          bytes.copyInto(buffer, offset, position.toInt(), position.toInt() + n)
+          return n
+        }
+      })
+      armed = true
+      val error = assertThrows(IllegalStateException::class.java) { r.getFramesAtIndex(1, 3) }
+      assertEquals("No frame at index 2", error.message)
+    } finally {
+      r.release()
     }
   }
 
