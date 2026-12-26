@@ -215,7 +215,7 @@ public class Host {
     Device.configured = true;
     DeviceControls.applyLaunchOptions();
     usePersistentDataDir(RuntimeEnvironment.getApplication());
-    if (Boolean.getBoolean("apksim.logcat")) org.robolectric.shadows.ShadowLog.stream = System.err;
+    if (Boolean.getBoolean("apksim.logcat")) AdbLog.showOn(System.err);
     // A phone or tablet has a status bar and gesture navigation, so the app gets their insets as on a device.
     DeviceControls.applySystemUi(Device.current());
     Timing.detail("host-setup");
@@ -4270,7 +4270,7 @@ public class Host {
       case "logcat" -> {
         // logcat on|off: the app's android.util.Log output to this process's stderr (Robolectric drops it otherwise).
         if (a.length > 1 && !a[1].matches("on|off")) return Answers.failed("usage: logcat on|off");
-        org.robolectric.shadows.ShadowLog.stream = a.length > 1 && a[1].equals("off") ? null : System.err;
+        AdbLog.showOn(a.length > 1 && a[1].equals("off") ? null : System.err);
         return "ok";
       }
       case "video" -> {
