@@ -2182,9 +2182,7 @@ static void after_page(SimView *v, const char *how, InputItem *item, const char 
 
 // Xvfb writes the digits and the newline separately. Closing after just the digits can
 // make the second write fail with EPIPE, a fatal error for the server.
-static gboolean read_display(int fd, char *display, size_t size) {
-  // The main thread waits for us. Leave room for both attempts and GTK under the 5 s watchdog.
-  gint64 deadline = g_get_monotonic_time() + 1500 * G_TIME_SPAN_MILLISECOND;
+static gboolean read_display(int fd, char *display, size_t size, gint64 deadline) {
   struct pollfd p = { .fd = fd, .events = POLLIN };
   size_t used = 0;
   while (used < size) {
@@ -2213,7 +2211,7 @@ static gboolean read_display(int fd, char *display, size_t size) {
   return FALSE;
 }
 
-static gboolean start_xvfb(void) {
+static gboolean start_xvfb(gint64 deadline) {
   int fds[2];
   if (pipe2(fds, O_CLOEXEC) != 0) {
     fprintf(stderr, "[apksim] webview: Xvfb pipe: %s\n", strerror(errno));
@@ -2226,6 +2224,12 @@ static gboolean start_xvfb(void) {
   pid_t pid = fork();
   if (pid == 0) {
     close(fds[0]);
+    // stdout may carry instrumentation results. Keep the server and its helpers off it.
+    int dn = open("/dev/null", O_WRONLY);
+    if (dn >= 0 && dn != STDOUT_FILENO) {
+      dup2(dn, STDOUT_FILENO);
+      close(dn);
+    }
     if (log >= 0) dup2(log, STDERR_FILENO);
     if (prctl(PR_SET_PDEATHSIG, SIGTERM) == 0 && fcntl(fds[1], F_SETFD, 0) == 0)
       execlp("Xvfb", "Xvfb", "-displayfd", fdstr, "-screen", "0", "4096x4096x24", "-nolisten", "tcp", (char *)NULL);
@@ -2237,7 +2241,7 @@ static gboolean start_xvfb(void) {
   if (pid < 0) fprintf(stderr, "[apksim] webview: Xvfb fork: %s\n", strerror(errno));
   close(fds[1]);
   char display[32] = ":";
-  gboolean ok = pid > 0 && read_display(fds[0], display + 1, sizeof display - 1);
+  gboolean ok = pid > 0 && read_display(fds[0], display + 1, sizeof display - 1, deadline);
   close(fds[0]);
   if (ok) {
     if (setenv("DISPLAY", display, 1) != 0) {
@@ -2277,9 +2281,13 @@ static gboolean init_gtk(void) {
     fprintf(stderr, "[apksim] webview: GTK could not open the supplied DISPLAY\n");
     return FALSE;
   }
-  if (start_xvfb()) return TRUE;
+  // The main thread waits for us. Share 3 s under its 5 s watchdog, reserving
+  // 750 ms for a retry if the first child stalls. A fast failure costs only its actual time.
+  gint64 deadline = g_get_monotonic_time() + 3 * G_TIME_SPAN_SECOND;
+  if (start_xvfb(deadline - 750 * G_TIME_SPAN_MILLISECOND)) return TRUE;
+  if (g_get_monotonic_time() >= deadline) return FALSE;
   fprintf(stderr, "[apksim] webview: retrying private Xvfb startup\n");
-  return start_xvfb();
+  return start_xvfb(deadline);
 }
 
 static void collect_clipboard(int64_t view_id);

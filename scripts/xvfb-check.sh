@@ -4,6 +4,7 @@
 # gap wide enough to catch a reader that closes the pipe before the newline.
 set -eu
 [[ $1 == -displayfd ]]
+echo "Xvfb stdout probe"
 fd=$2
 shift 2
 if mkdir /tmp/xvfb-first 2>/dev/null; then

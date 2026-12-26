@@ -298,7 +298,8 @@ wv_settled="$(drive 'open apksim://webview' 'settle 20000' 'shot /work/webview.p
 wv_nodes="$(drive nodes)"
 # The private server failed once, then wrote its whole reply. Include diagnostics in the CI log on failure.
 docker logs "$NAME" > "$SESSION_LOG" 2>&1
-grep -Fq 'Xvfb stderr: injected Xvfb startup failure' "$SESSION_LOG" && docker exec "$NAME" test -f /tmp/xvfb-reply-complete \
+grep -Fq 'Xvfb stderr: injected Xvfb startup failure' "$SESSION_LOG" && ! grep -Fq 'Xvfb stdout probe' "$SESSION_LOG" \
+  && docker exec "$NAME" test -f /tmp/xvfb-reply-complete \
   || { tail -60 "$SESSION_LOG" >&2; exit 1; }
 drive 'back' 'wait 500' >/dev/null
 python3 - "$ROOT" "$OUT/webview.png" "$wv_settled" "$wv_nodes" <<'EOF'

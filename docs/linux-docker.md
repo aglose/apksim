@@ -366,7 +366,8 @@ A beamed instance does not start there either, because its sandbox is macOS's.
 ## WebView display startup
 
 With no `DISPLAY`, the first page starts a private Xvfb server. If startup fails, apksim logs the failed step
-and any Xvfb error to standard error, then tries once more. If you set `DISPLAY`, apksim uses only that display.
+and any Xvfb error to standard error, then retries once if time remains in the three-second startup budget.
+If you set `DISPLAY`, apksim uses only that display.
 If GTK cannot open it, check that the server is reachable from the container or unset `DISPLAY` and restart.
 
 ## WebView sandboxing in the container
