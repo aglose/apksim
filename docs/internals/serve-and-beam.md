@@ -205,6 +205,11 @@ it with SlotPack into `STATE/serve/kept/<HMAC of KEY under the token>/<package>/
 that key on the same package starts on it (`reopened`, or `copied` for another build with the same signer, `refused`
 for another signer), told to the tab as `d {"kept":...}`. One session per key (`busy`, or `keepBusy=refuse`: 409);
 `GET`/`DELETE /api/kept/KEY`. `scripts/kept-check.py URL --state DIR` checks it.
+Only absent `meta.properties` means no commit. `KeptStore` reads it once per package per sweep, validating the
+pack, build identity and both timestamps before removing stray files or expiring data. A failed read skips that
+package and blocks replacement. `SlotPack` propagates directory open failures except for a missing optional
+`.device` or a confirmed link below the slot or at the device path. `scripts/check-kept-store.sh` exercises
+failures, orphan cleanup and retention in temporary folders without a server.
 `scripts/serve-check.py URL [--token FILE]` drives it as a tab would and prints first-frame time, latency, fps and
 memory; `ci-smoke.sh` runs it against the image. Measured 2026-11-05 (test app): Mac first frame 0.26-0.45 s warm,
 tap to frame ~25 ms, Shader tab streamed at 120 fps (4 ms encode, ~100 KB a frame), 370-620 MB resident per session;

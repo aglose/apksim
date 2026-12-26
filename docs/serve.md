@@ -206,7 +206,9 @@ session. It is as `apksim beam`'s saved sessions (docs/beam.md), on the server.
   hand-off is (`SlotPack`: no links or special files, at most 50,000 files and 1 GB) into
   `STATE/serve/kept/<id>/<package>/`, replacing what the key kept for that package, instead of being erased. A new
   pack is written beside the old one and becomes the kept one in a single rename of its metadata, so a save that
-  fails or a server that stops mid-save leaves the previous data as it was.
+  fails or a server that stops mid-save leaves the previous data as it was. A missing slot or unreadable folder
+  fails the save. The `.device` folder may be absent. If existing metadata is unreadable or incomplete, the server
+  skips replacement and automatic cleanup for that package until it can read a valid record again.
 - **Reopening:** a later session with the same key, on an APK of the same package, starts on that data: the same build
   is `reopened`; another build is `copied` only when the same key signs both, as Android keeps an update's data, and
   otherwise `refused` (it starts empty and keeps nothing, so what was kept stays). The tab is told which after the APK

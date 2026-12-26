@@ -4,10 +4,13 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HexFormat;
@@ -133,30 +136,59 @@ final class KeptStore {
 
   private static final String PACK = "data-[0-9a-f]{16}\\.zip";
 
-  /** The pack the metadata names, or null. */
-  private static Path current(Path e, Properties p) {
-    String name = p.getProperty("data", "");
-    if (!name.matches(PACK)) return null;
-    Path zip = e.resolve(name);
-    return Files.isRegularFile(zip, LinkOption.NOFOLLOW_LINKS) ? zip : null;
+  /** Null only before the first commit. A failed read must reach the session so it suppresses its save. */
+  synchronized Found find(String id, String pkg) throws IOException {
+    return read(entry(id, pkg), new Properties());
   }
 
-  /** What `id` kept for `pkg`, or null. */
-  synchronized Found find(String id, String pkg) throws IOException {
-    Path e = entry(id, pkg);
-    Properties p = meta(e);
-    Path zip = current(e, p);
-    if (zip == null) return null;
-    List<String> signers = new ArrayList<>();
-    for (String s : p.getProperty("signers", "").split(",")) if (!s.isEmpty()) signers.add(s);
-    return new Found(zip, p.getProperty("sha256", ""), signers, num(p, "saved"), num(p, "used"), Files.size(zip));
+  /** Read the metadata once, keeping the original properties for touch. Never use a partially loaded record. */
+  private static Found read(Path e, Properties p) throws IOException {
+    Path f = e.resolve("meta.properties");
+    try {
+      if (!Files.readAttributes(f, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).isRegularFile()) {
+        throw new IOException("not a regular kept metadata file");
+      }
+    } catch (NoSuchFileException absent) {
+      return null;
+    }
+    try (InputStream in = Files.newInputStream(f, LinkOption.NOFOLLOW_LINKS)) {
+      p.load(in);
+    } catch (IllegalArgumentException bad) {
+      throw new IOException("malformed kept metadata", bad);
+    }
+    return parse(e, p);
+  }
+
+  private static Found parse(Path e, Properties p) throws IOException {
+    String name = p.getProperty("data", "");
+    String sha = p.getProperty("sha256", "");
+    String certs = p.getProperty("signers");
+    if (!name.matches(PACK) || !sha.matches("[0-9a-f]{64}") || certs == null) throw new IOException("invalid kept metadata");
+    List<String> signers = certs.isEmpty() ? List.of() : List.of(certs.split(",", -1));
+    for (String signer : signers) if (!signer.matches("[0-9a-f]{64}")) throw new IOException("invalid kept signer");
+    long saved = timestamp(p, "saved"), used = timestamp(p, "used");
+    Path zip = e.resolve(name);
+    BasicFileAttributes at = Files.readAttributes(zip, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+    if (!at.isRegularFile()) throw new IOException("not a regular kept pack");
+    return new Found(zip, sha, signers, saved, used, at.size());
+  }
+
+  private static long timestamp(Properties p, String key) throws IOException {
+    try {
+      long time = Long.parseLong(p.getProperty(key));
+      if (time > 0) return time;
+    } catch (NumberFormatException bad) {
+      // Absent or unreadable: never expire a pack on a default of zero.
+    }
+    throw new IOException("invalid kept timestamp: " + key);
   }
 
   /** Marks it used now (a session started on it), so `--keep-days` and `--keep-max` count from here. */
   synchronized void touch(String id, String pkg) {
     try {
       Path e = entry(id, pkg);
-      Properties p = meta(e);
+      Properties p = new Properties();
+      if (read(e, p) == null) return;
       p.setProperty("used", Long.toString(System.currentTimeMillis()));
       writeMeta(e, p);
     } catch (IOException e) {
@@ -185,7 +217,7 @@ final class KeptStore {
     synchronized (this) {
       Path e = entry(id, pkg);
       if (!pack.getParent().equals(e) || !pack.getFileName().toString().matches(PACK)) throw new IOException("not a pack of this entry: " + pack);
-      Path before = current(e, meta(e));
+      Found before = find(id, pkg);
       long now = System.currentTimeMillis();
       Properties p = new Properties();
       p.setProperty("data", pack.getFileName().toString());
@@ -193,10 +225,11 @@ final class KeptStore {
       p.setProperty("signers", signers == null ? "" : String.join(",", signers));
       p.setProperty("saved", Long.toString(now));
       p.setProperty("used", Long.toString(now));
+      parse(e, p);  // never replace the previous record with one we could not reopen
       writeMeta(e, p);  // the commit: from here this pack is the kept one
-      if (before != null && !before.equals(pack)) {
+      if (before != null && !before.zip().equals(pack)) {
         try {
-          Files.deleteIfExists(before);
+          Files.deleteIfExists(before.zip());
         } catch (IOException x) {
           // best effort: the save stands, and the sweep removes a pack no metadata names
         }
@@ -256,33 +289,39 @@ final class KeptStore {
       for (Path d : ids.toList()) {
         String id = d.getFileName().toString();
         if (id.equals(".lock")) continue;  // the store's own lock (claim): deleting it would let a second server take a new one
-        if (!id.matches("[0-9a-f]{32}") || !Files.isDirectory(d, LinkOption.NOFOLLOW_LINKS)) {
+        if (!id.matches("[0-9a-f]{32}") || !Files.readAttributes(d, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).isDirectory()) {
           SlotPack.deleteTree(d);
           continue;
         }
         for (String pkg : packages(d)) {
           Path e = d.resolve(pkg);
+          Found current;
+          try {
+            current = find(id, pkg);
+          } catch (IOException failure) {
+            System.err.println("[serve] could not read kept data, skipping this package: " + failure);
+            continue;
+          }
           try (Stream<Path> files = Files.list(e)) {
             for (Path f : files.toList()) {
               String fn = f.getFileName().toString();
               // A pack no metadata names (a save that stopped before its commit), or metadata half written.
-              boolean stray = fn.matches(PACK) ? !f.equals(current(e, meta(e))) : fn.startsWith("meta.properties.");
+              boolean stray = fn.matches(PACK) ? current == null || !f.equals(current.zip()) : fn.startsWith("meta.properties.");
               if (stray && now - Files.getLastModifiedTime(f, LinkOption.NOFOLLOW_LINKS).toMillis() > 3_600_000L
                   && !busy(id)) {
                 Files.deleteIfExists(f);
               }
             }
           }
-          Properties p = meta(e);
-          long used = Math.max(num(p, "used"), num(p, "saved"));
-          if (current(e, p) == null) {
-            if (!busy(id) && now - Files.getLastModifiedTime(e, LinkOption.NOFOLLOW_LINKS).toMillis() > 3_600_000L) SlotPack.deleteTree(e);
+          if (current == null) {
+            if (!busy(id) && now - Files.getLastModifiedTime(e, LinkOption.NOFOLLOW_LINKS).toMillis() > 3_600_000L) deleteEmpty(e);
             continue;
           }
           if (busy(id)) {
             live.add(new Object[] {e, Long.MAX_VALUE});  // counts toward --keep-max, but is never the one dropped
             continue;
           }
+          long used = Math.max(current.used(), current.saved());
           if (now - used > days * 86_400_000L) {
             SlotPack.deleteTree(e);
             System.err.println("[serve] a kept session's data went unused for " + BeamStore.num(days) + " days: deleted");
@@ -290,7 +329,7 @@ final class KeptStore {
             live.add(new Object[] {e, used});
           }
         }
-        if (packages(d).isEmpty() && !busy(id)) SlotPack.deleteTree(d);
+        if (!busy(id)) deleteEmpty(d);
       }
     } catch (IOException | RuntimeException e) {
       System.err.println("[serve] could not sweep kept sessions: " + e);
@@ -303,24 +342,22 @@ final class KeptStore {
         Path e = (Path) live.get(i)[0];
         SlotPack.deleteTree(e);
         Path d = e.getParent();
-        if (packages(d).isEmpty()) SlotPack.deleteTree(d);
+        deleteEmpty(d);
         dropped++;
       }
       if (dropped > 0) System.err.println("[serve] kept sessions over --keep-max " + max + ": the " + dropped + " least recently used deleted");
     }
   }
 
-  private static Properties meta(Path e) {
-    Properties p = new Properties();
-    Path f = e.resolve("meta.properties");
-    if (Files.isRegularFile(f, LinkOption.NOFOLLOW_LINKS)) {
-      try (InputStream in = Files.newInputStream(f, LinkOption.NOFOLLOW_LINKS)) {
-        p.load(in);
-      } catch (IOException | IllegalArgumentException x) {
-        // empty
-      }
+  /** A failed package listing can look empty. Let the filesystem check before removing the folder. */
+  private static void deleteEmpty(Path dir) {
+    try {
+      Files.deleteIfExists(dir);
+    } catch (DirectoryNotEmptyException expected) {
+      // Still holds data.
+    } catch (IOException failure) {
+      System.err.println("[serve] could not remove empty kept folder: " + failure);
     }
-    return p;
   }
 
   private static void writeMeta(Path e, Properties p) throws IOException {
@@ -334,13 +371,5 @@ final class KeptStore {
   /** Beside its final name, renamed into place: PID and a random part (containers sharing a volume repeat PIDs). */
   private static String tmpTag() {
     return ProcessHandle.current().pid() + "-" + Long.toHexString(new java.security.SecureRandom().nextLong()) + ".tmp";
-  }
-
-  private static long num(Properties p, String k) {
-    try {
-      return Long.parseLong(p.getProperty(k, "0"));
-    } catch (NumberFormatException e) {
-      return 0;
-    }
   }
 }
