@@ -63,7 +63,7 @@ final class SimRunnerBuilder extends RunnerBuilder {
    * Whether the class sets something up once for all its tests. A SimRunner does that before the first test's environment
    * is made, so the tests would find neither what it stored nor its Application: under JUnit's own runner they always did.
    */
-  private static boolean hasClassFixtures(Class<?> c) {
+  static boolean hasClassFixtures(Class<?> c) {
     TestClass t = new TestClass(c);
     return !t.getAnnotatedMethods(BeforeClass.class).isEmpty() || !t.getAnnotatedMethods(AfterClass.class).isEmpty()
         || !t.getAnnotatedMethods(ClassRule.class).isEmpty() || !t.getAnnotatedFields(ClassRule.class).isEmpty();

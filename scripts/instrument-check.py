@@ -11,6 +11,7 @@ and stays alive (with a child, and a JVM-style thread dump on SIGQUIT), and ever
 the end; *-docker ones run it through a stand-in `docker run` whose "container" is outside instrument.py's process
 group, as a real one is, and so ends only by `docker rm -f`; interrupt-* send instrument.py a SIGINT (Ctrl-C) instead;
 init-error-* list a class's initializationError, which --isolate and list-based shards leave out (--keep-class-errors).
+*ahead* announce a process's first test before its class's fixtures (INSTRUMENTATION_APKSIM_AHEAD), as SimRunner.setUpAhead does.
 workers-* are --workers (docs/workers.md), auto-* the numbers instrument.py chooses, jobs-* APKSIM_JOBS (docs/parallel.md); "shares" plans its --shards split in this process.
 The real thing is ProcessDeathTest with `-e hangOnPurpose true` and a --test-timeout (CI's linux-smoke job).
 Every scenario also checks what the run says bounded it (accounting.py): each process counted once, and no CPU or memory
@@ -257,6 +258,23 @@ def fake_run(args, e, sc, state, worker=False):
         late = time.monotonic() + 30  # (and a limit that lets one in where two may come still fails the scenario)
         while most_busy(os.environ["CHECK_BUSY"]) < JOBS[sc] and time.monotonic() < late:
             time.sleep(0.01)
+    if "ahead" in sc.split("-") and not sc.startswith("jobs") and tests:  # the first test's environment is set up before its class's fixtures
+        c, m = tests[0]
+        print(f"INSTRUMENTATION_APKSIM_AHEAD: {c}\t{m}")
+        first = (c, m) == (("p.C001", "m1") if sc in SHARDS else ("p.C000", "m0"))
+        if first and sc.endswith("-dies") and once(state):
+            print("dies in a setup ahead", file=sys.stderr)
+            sys.exit(134)
+        if first and "hang" in sc and once(state):
+            hang(state, c, m)
+        print(("half a line, " if sc == "ahead-half-line" else "") + "INSTRUMENTATION_APKSIM_AHEAD:")
+        if sc == "ahead-fixtures-die":
+            print("dies in @BeforeClass", file=sys.stderr)
+            sys.exit(134)
+        if sc == "ahead-fixtures-fail" and c == "p.C000":
+            block(c, "null", 1, 1)
+            block(c, "null", 1, -2, "java.lang.IllegalStateException: @BeforeClass failed")
+            tests = [t for t in tests if t[0] != c]
     for n, (c, m) in enumerate(tests):
         if sc == "workers-bad-class" and c == "p.C001":
             print("exits in @BeforeClass", file=sys.stderr)
@@ -276,7 +294,7 @@ def fake_run(args, e, sc, state, worker=False):
         if sc == "before-class-unfinished" and (c, m) == ("p.C002", "m2"):
             block(c, m, n + 1, 1)  # started, never finished, and the run still ends with INSTRUMENTATION_CODE
             continue
-        if sc == "between-tests" and calls == 1 and n == 2:
+        if sc in ("between-tests", "ahead-half-line") and calls == 1 and n == 2:
             print("dies between tests", file=sys.stderr)
             sys.exit(134)
         block(c, m, n + 1, 1)
@@ -295,7 +313,7 @@ def fake_run(args, e, sc, state, worker=False):
             continue
         with open(os.path.join(state, "ran"), "a") as f:
             f.write(f"{c}#{m}\n")
-        if sc.startswith(("hang", "interrupt", "docker", "cidfile-hang", "workers-hang", "workers-interrupt")) and (c, m) == ("p.C000", "m1") and ran_before(state, f"{c}#{m}"):
+        if sc.startswith(("hang", "interrupt", "docker", "cidfile-hang", "workers-hang", "workers-interrupt")) and "ahead" not in sc and (c, m) == ("p.C000", "m1") and ran_before(state, f"{c}#{m}"):
             hang(state, c, m)
         if sc == "interrupt-parallel":  # shard 0 dies in its first test (C001#m1), and the other two hang in theirs
             if (c, m) == ("p.C001", "m1"):
@@ -485,6 +503,15 @@ def fake_docker():
     sys.exit(code % 256)
 
 
+def once(state):
+    """Whether no process of the scenario has asked before."""
+    try:
+        os.close(os.open(os.path.join(state, "once"), os.O_CREAT | os.O_EXCL))
+        return True
+    except FileExistsError:
+        return False
+
+
 def ran_before(state, test):
     """Whether [test] ran only once so far (it was just recorded): a crash that a rerun must not repeat."""
     return open(os.path.join(state, "ran")).read().splitlines().count(test) == 1
@@ -495,6 +522,19 @@ SCENARIOS = {
     "startup": (1, 1, 1, ["(run)#incomplete"]),
     "during-test": (1, 3, 9, ["p.C000#m1"]),
     "between-tests": (1, 3, 10, ["(run)#incomplete"]),
+    # The first test is announced and set up ahead of its class's fixtures. A process that dies or hangs in that setup
+    # fails that test, and the rest run in a new one; the test then starting as usual is one test, and passes.
+    "ahead": (0, 1, 9, []),
+    "ahead-dies": (1, 3, 9, ["p.C000#m0"]),
+    "hang-ahead": (1, 3, 9, ["p.C000#m0"]),
+    "isolate-ahead-dies": (1, 10, 9, ["p.C000#m0"]),
+    "group-ahead-dies": (1, 6, 9, ["p.C000#m0"]),  # --group-size 3: C000#m1 and #m2 then get a process each
+    "sharded-ahead-dies": (1, 5, 9, ["p.C001#m1"]),  # shard 0's first test (of 3 shards)
+    # The setup is over, so what comes after it is not that test's: its class's fixtures failing or ending the process,
+    # and (half a line of the app's before the setup's end line) a process that dies between two later tests.
+    "ahead-fixtures-fail": (1, 2, 7, ["p.C000#null"]),
+    "ahead-fixtures-die": (1, 1, 1, ["(run)#incomplete"]),
+    "ahead-half-line": (1, 3, 10, ["(run)#incomplete"]),
     "at-exit": (1, 1, 10, ["(run)#incomplete"]),
     "rerun-startup": (1, 3, 9, ["p.C000#m1"] + [f"p.C00{c}#m{m}" for c in range(3) for m in range(3)][2:]),
     "before-class": (1, 3, 7, ["p.C001#null", "p.C002#m1"]),
@@ -690,6 +730,9 @@ WORKERS = {
     # Every process dies at its first unit: the run gives up after a few, and no test goes missing.
     "workers-startup": (1, (3, 4, 5, 6), 0, None, None),
     "workers-hang": (1, (2, 3), 4, 9, ["p.C000#m1"]),
+    # As workers-dies and workers-hang, in the setup of C000#m0 ahead of its class's fixtures.
+    "workers-ahead-dies": (1, (2, 3), 4, 9, ["p.C000#m0"]),
+    "workers-hang-ahead": (1, (2, 3), 4, 9, ["p.C000#m0"]),
     "workers-at-exit": (1, 2, 6, 11, ["(run)#incomplete (worker 1, process 1)", "(run)#incomplete (worker 2, process 1)"]),
     # --recycle-tests 3: units of 2 and 1, so no process runs more than 3 tests (checked), and at least 3 are needed.
     "workers-recycle": (0, (3, 4, 5, 6, 7, 8), 6, 9, []),
@@ -771,7 +814,7 @@ WAITS = dict.fromkeys(("jobs-shards", "jobs-isolate", "jobs-workers", "jobs-work
 PARKED = ("workers-parked", "jobs-workers-parked", "jobs-workers-no-place")
 IGNORED_TESTS = {sc: {("p.C001", "m1"), ("p.C002", "m0"), ("p.C002", "m1"), ("p.C002", "m2")}
                  for sc in ("isolate-ignored", "isolate-ignored-run", "isolate-ignored-sharded-group", "workers-ignored")}
-SHARDS = {"prepare-shards": 3, "prepare-shards-off": 3, "prepare-old-shards": 3, "sharded": 3, "sharded-crash": 3, "balanced": 3, "balanced-big": 2, "hang-sharded": 3, "interrupt-parallel": 3,
+SHARDS = {"prepare-shards": 3, "prepare-shards-off": 3, "prepare-old-shards": 3, "sharded": 3, "sharded-crash": 3, "sharded-ahead-dies": 3, "balanced": 3, "balanced-big": 2, "hang-sharded": 3, "interrupt-parallel": 3,
           "cidfile-sharded": 2, "init-error-balanced": 3, "init-error-balanced-keep": 3, "init-error-only-balanced": 3,
           "init-error-incomplete-balanced": 3, "auto-shards": "auto", "jobs-shards": 3, "jobs-two-runs": 3}
 # When an interrupt-* scenario sends its SIGINT: once a process hangs, or, for these, once the process being started
@@ -810,7 +853,7 @@ def extra_args(sc, d):
         return ["--isolate"] + (["-j", "auto"] if sc != "jobs-one-isolate" else [])  # (-j is APKSIM_JOBS by default)
     if sc == "jobs-isolate":
         return ["--isolate", "-j", "4"]
-    if sc == "isolate-phases":
+    if sc in ("isolate-phases", "isolate-ahead-dies"):
         return ["--isolate", "-j", "3"]
     if sc == "descriptors":
         return ["--isolate", "-j", "4"]
@@ -822,7 +865,7 @@ def extra_args(sc, d):
         return (["--isolate", "-j", "1" if sc == "prepare-one-at-a-time" else "3"] if sc not in SHARDS else []) + (
             ["--prepare", "off"] if sc.endswith("-off") else ["--test-timeout", "4"] if sc.endswith("-slow") else [])
     if sc.startswith("group"):
-        out = ["--isolate", "-j", "2", "--group-size", "3" if sc in ("group-seconds", "group-dies-rest") else "2"]
+        out = ["--isolate", "-j", "2", "--group-size", "3" if sc in ("group-seconds", "group-dies-rest", "group-ahead-dies") else "2"]
         if sc == "group-seconds":
             xml = os.path.join(d, "timings.xml")
             with open(xml, "w") as f:
@@ -880,12 +923,12 @@ def worker_args(sc, d):
                     zip(("worker", "worker_process", "worker_unit", "worker_position"), w)) + "</properties></testcase>"
                 for (c, m), w in at.items()) + "</testsuite>")
         return ["--replay-worker", xml, "p.C001#m1"]
-    three = sc in ("workers-dies", "workers-dies-retry", "workers-hang", "workers-docker")
+    three = sc in ("workers-dies", "workers-dies-retry", "workers-hang", "workers-docker", "workers-ahead-dies", "workers-hang-ahead")
     out = ["--workers", "2", "--group-size", "3" if three else "2"]
     if sc in ("workers-dies-retry", "workers-retry", "workers-retry-fails"):
         out += ["--retry-isolated", "1"]
-    if sc in ("workers-hang", "workers-interrupt"):
-        out += ["--test-timeout", "2" if sc == "workers-hang" else "0"]
+    if sc in ("workers-hang", "workers-hang-ahead", "workers-interrupt"):
+        out += ["--test-timeout", "0" if sc == "workers-interrupt" else "2"]
     if sc in ("auto-workers", "jobs-workers", "jobs-workers-board"):
         out[1] = "auto" if sc == "auto-workers" else "4"
     if sc in PARKED:
@@ -1161,11 +1204,13 @@ def run_scenario(item):
         got_failed = sorted(f"{c}#{m}" for c, m, f in cases if f)
         if failed == ["*"] and len(got_failed) == 1 and not got_failed[0].startswith("("):
             failed = got_failed  # (one test, whichever)
-        hung = ([t for t in ("p.C000#m1", "(run)#incomplete") if t in failed]
-                if sc.startswith(("hang", "cidfile-hang")) else [])
+        hung = ([t for t in ("p.C000#m1", "p.C000#m0", "(run)#incomplete") if t in failed]
+                if sc.startswith(("hang", "cidfile-hang", "workers-hang")) else [])
         # (A client that ends at the SIGQUIT passes on no thread dump.)
         wanted = TIMED_OUT if "client-exits" not in sc else [w for w in TIMED_OUT if "java:" not in w]
-        if sc == "hang-long-stack":
+        if "ahead" in sc:
+            wanted = [w.replace("p.C000.m1", "p.C000.m0") for w in wanted]
+        elif sc == "hang-long-stack":
             wanted = TIMED_OUT[:2] + LONG_STACK
         elif sc == "hang-long-frame":
             wanted = TIMED_OUT[:2] + LONG_STACK[:2]
@@ -1181,7 +1226,7 @@ def run_scenario(item):
                                       "more lines of this stack]"]
         elif sc == "hang-long-chars":
             wanted = TIMED_OUT[:1] + ["more lines of this stack]"]
-        missing = [w for t in hung for w in (wanted if t == "p.C000#m1" else wanted[:1]) if w not in texts.get(t, "")]
+        missing = [w for t in hung for w in (wanted if t != "(run)#incomplete" else wanted[:1]) if w not in texts.get(t, "")]
         pids_file = os.path.join(d, "pids")
         pids = [int(n) for n in open(pids_file).read().split()] if os.path.exists(pids_file) else []
         pooled = [int(n) for n in read(os.path.join(d, "pooled")).split()]
@@ -1287,7 +1332,7 @@ def run_scenario(item):
             ("a pooled process with --prewarm off", sc == "pool-off" and bool(pooled)),
             (f"{len(pooled) - len(unused)} pooled processes given a test, expected one a test",
              isolated and not sc.startswith(("interrupt", "pool-dies-waiting", "pool-hangs-waiting", "init-error-incomplete"))
-             and len(pooled) - len(unused) != max(0, len(calls) // 2 - 1 - (1 if sc.startswith("group-retry") or sc == "group-dies-rest" else 0))),  # (a retry starts cold)
+             and len(pooled) - len(unused) != max(0, len(calls) // 2 - 1 - (1 if sc.startswith("group-retry") or sc == "group-dies-rest" else 2 if sc == "group-ahead-dies" else 0))),  # (a retry starts cold)
             (f"group sizes {[(t, v.get('apksim.group_tests')) for t, v in sorted(values.items())]}", sc in ("group", "group-seconds", "group-alone")
              and any(v.get("apksim.group_tests") != (None if t.endswith("#m2") or (sc == "group-alone" and "C001" in t) else "2")
                      for t, v in values.items())),
@@ -1307,6 +1352,8 @@ def run_scenario(item):
                   or ran.count("p.C000#m2") != 1)),
             ("the failure does not say the process died", sc.startswith("group-dies")
              and "apksim exited (134) while this test was running" not in texts.get("p.C000#m1", "")),
+            ("the failure does not say the process died in that test", sc.endswith("ahead-dies")
+             and not all("apksim exited (134)" + (" while this test was running" if "isolate" not in sc else "") in texts.get(t, "") for t in failed)),
             (f"caches filled by {prepared}, expected {PREPARED.get(sc, 'none')}", sc.startswith("prepare")
              and prepared != ([PREPARED[sc]] if sc in PREPARED else [])),
             ("what --prepare did is " + ("said" if "first run of these APKs" in r.stderr else "not said"), sc.startswith("prepare")
@@ -1365,6 +1412,19 @@ def manifest(package):
     element = struct.pack("<HHIIIiiHHHHHH", 0x0102, 16, 56, 1, 0xFFFFFFFF, -1, 0, 20, 20, 1, 0, 0, 0) \
         + struct.pack("<iiiHBBI", -1, 1, 2, 8, 0, 3, 2)
     return struct.pack("<HHI", 3, 8, 8 + len(strings) + len(element)) + strings + element
+
+
+def check_ahead_lines():
+    """What instrument.py reads in INSTRUMENTATION_APKSIM_AHEAD lines that a run of the stand-in does not print."""
+    sys.path.insert(0, HERE)
+    import instrument
+    start, over = "INSTRUMENTATION_APKSIM_AHEAD: p.C\tm[a ]\n", "half a line, INSTRUMENTATION_APKSIM_AHEAD:\n"
+    spaced = "INSTRUMENTATION_APKSIM_AHEAD: p.C\tm \n"
+    return [f"{what}: {got}" for what, got, want in (
+        ("a name that ends in a space", instrument.parse_run(spaced)[1], ("p.C", "m ")),
+        ("a line without a method", instrument.parse_run("INSTRUMENTATION_APKSIM_AHEAD: p.C\t\n")[1], None),
+        ("a run that ends, the setup's end missed", instrument.parse_run(start + over + "INSTRUMENTATION_CODE: -1\n")[1], None),
+    ) if got != want]
 
 
 def check_remembered():
@@ -1707,6 +1767,10 @@ def main():
     if not only or "no-launcher" in only:
         problems = check_no_launcher()
         print(f"{'ok  ' if not problems else 'FAIL'} --workers with no process that can be started" + "".join(": " + p for p in problems))
+        ok = ok and not problems
+    if not only or "ahead-lines" in only:
+        problems = check_ahead_lines()
+        print(f"{'ok  ' if not problems else 'FAIL'} lines of a setup ahead" + "".join(": " + p for p in problems))
         ok = ok and not problems
     if not only or "remembered" in only:
         problems = check_remembered()

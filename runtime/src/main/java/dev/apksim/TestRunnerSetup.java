@@ -13,6 +13,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.runner.Description;
 import org.junit.runner.Result;
@@ -24,12 +25,13 @@ import org.robolectric.RuntimeEnvironment;
  * What a suite's instrumentation runner sets up before its tests, in a test run. apksim does not run the runner (the
  * test body runs under SimRunner), but a runner's onCreate often prepares the run: allure-kotlin's sets the Allure
  * lifecycle and adds its JUnit listener to the "listener" argument, then calls AndroidJUnitRunner.onCreate, which
- * starts the tests on a thread of its own. So, once per process at the first test's setup, the runner is created and
- * its onCreate runs with the run's arguments up to that super call (MethodTranslator sends it to {@link
- * #superOnCreate}, which keeps the arguments it was given instead). The listeners those arguments name, and any
- * `-e listener`, then hear the run through {@link #LISTENERS}, as AndroidJUnitRunner registers them, and the arguments
- * the runner passed on are the run's from then on ({@link #arguments}), as AndroidJUnitRunner registers them. A suite
- * whose every test is ignored reaches no test setup, so its runner and listeners are not set up.
+ * starts the tests on a thread of its own. So, once per process at the first test's setup (which comes ahead of its
+ * class's fixtures, if it has any: {@link #wantedByFixtures}), the runner is created and its onCreate runs with the
+ * run's arguments up to that super call (MethodTranslator sends it to {@link #superOnCreate}, which keeps the
+ * arguments it was given instead). The listeners those arguments name, and any `-e listener`, then hear the run
+ * through {@link #LISTENERS}, as AndroidJUnitRunner registers them, and the arguments the runner passed on are the
+ * run's from then on ({@link #registerArguments}), as AndroidJUnitRunner registers them. A suite whose every test is
+ * ignored reaches no test setup, so its runner and listeners are not set up.
  */
 public final class TestRunnerSetup {
   private static final String ANDROID_JUNIT_RUNNER = "androidx.test.runner.AndroidJUnitRunner";
@@ -73,10 +75,46 @@ public final class TestRunnerSetup {
         .invoke(self, arguments);
   }
 
-  /** The run's arguments for a test's setup: the ones the runner passed on, once its onCreate has run. */
-  static Bundle arguments(Bundle fromLaunch) {
-    Bundle e = effective;
-    return e != null ? new Bundle(e) : fromLaunch;
+  /**
+   * Gives InstrumentationRegistry the run's arguments: am instrument's -e ones, or those the runner passed on once its
+   * onCreate has run. The instrumentation there stays (none before the first test's setup).
+   */
+  static void registerArguments() {
+    Bundle arguments = effective;
+    if (arguments == null) {
+      arguments = new Bundle();
+      for (Map.Entry<String, String> e : Instrument.arguments().entrySet()) arguments.putString(e.getKey(), e.getValue());
+    }
+    Instrumentation instrumentation = null;
+    try {
+      instrumentation = InstrumentationRegistry.getInstrumentation();
+    } catch (IllegalStateException none) {
+      // not registered yet
+    }
+    InstrumentationRegistry.registerInstance(instrumentation, new Bundle(arguments));
+  }
+
+  /**
+   * Whether a class's @ClassRule and @BeforeClass need the runner's onCreate to have run, for the arguments it passes on:
+   * they run ahead of the first test's setup, so in the first class of a process it has not. SimRunner then sets that
+   * test up ahead of them (its setUpAhead).
+   */
+  static boolean wantedByFixtures(Class<?> c) {
+    if (done || !TestActivities.testRun() || RunnerApplication.probing || !SimRunnerBuilder.hasClassFixtures(c)) return false;
+    try {
+      return runnerWithOnCreate() != null;
+    } catch (ReflectiveOperationException | LinkageError e) {
+      return true;  // beforeFirstTest reports it
+    }
+  }
+
+  /** The suite's runner if it has an onCreate of its own, else null: AndroidJUnitRunner's would start a run of its own. */
+  private static Class<?> runnerWithOnCreate() throws ReflectiveOperationException {
+    String runner = System.getProperty("apksim.runner");
+    if (runner == null || runner.equals(ANDROID_JUNIT_RUNNER)) return null;
+    Class<?> c = Class.forName(runner, false, ClassLoader.getSystemClassLoader());
+    Class<?> base = Class.forName(ANDROID_JUNIT_RUNNER, false, ClassLoader.getSystemClassLoader());
+    return base.isAssignableFrom(c) && c.getMethod("onCreate", Bundle.class).getDeclaringClass() != base ? c : null;
   }
 
   /**
@@ -88,33 +126,28 @@ public final class TestRunnerSetup {
     done = true;
     Bundle arguments = new Bundle(InstrumentationRegistry.getArguments());
     String runner = System.getProperty("apksim.runner");
-    if (runner != null && !runner.equals(ANDROID_JUNIT_RUNNER)) {
-      try {
-        Class<?> c = Class.forName(runner, true, ClassLoader.getSystemClassLoader());
-        Class<?> base = Class.forName(ANDROID_JUNIT_RUNNER, false, ClassLoader.getSystemClassLoader());
-        // Only a runner's own onCreate: AndroidJUnitRunner's would start a run of its own.
-        Method onCreate = c.getMethod("onCreate", Bundle.class);
-        if (base.isAssignableFrom(c) && onCreate.getDeclaringClass() != base) {
-          Instrumentation instance = (Instrumentation) c.getDeclaredConstructor().newInstance();
-          init(instance, runner);
-          Bundle[] capture = new Bundle[1];
-          CAPTURE.set(capture);
-          try {
-            onCreate.invoke(instance, arguments);
-          } finally {
-            CAPTURE.remove();
-          }
-          if (capture[0] != null) {
-            arguments = capture[0];
-            effective = new Bundle(arguments);
-            InstrumentationRegistry.registerInstance(InstrumentationRegistry.getInstrumentation(), new Bundle(arguments));
-          }
+    try {
+      Class<?> c = runnerWithOnCreate();
+      if (c != null) {
+        Instrumentation instance = (Instrumentation) c.getDeclaredConstructor().newInstance();
+        init(instance, runner);
+        Bundle[] capture = new Bundle[1];
+        CAPTURE.set(capture);
+        try {
+          c.getMethod("onCreate", Bundle.class).invoke(instance, arguments);
+        } finally {
+          CAPTURE.remove();
         }
-      } catch (InvocationTargetException e) {
-        LISTENERS.fail(runner + ".onCreate", e.getCause());  // on a device the instrumentation crashes
-      } catch (ReflectiveOperationException | LinkageError e) {
-        LISTENERS.fail(runner, e);
+        if (capture[0] != null) {
+          arguments = capture[0];
+          effective = new Bundle(arguments);
+          registerArguments();
+        }
       }
+    } catch (InvocationTargetException e) {
+      LISTENERS.fail(runner + ".onCreate", e.getCause());  // on a device the instrumentation crashes
+    } catch (ReflectiveOperationException | LinkageError e) {
+      LISTENERS.fail(runner, e);
     }
     List<RunListener> listeners = new ArrayList<>();
     CharSequence names = arguments.getCharSequence("listener");

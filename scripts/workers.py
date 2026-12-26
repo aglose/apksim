@@ -113,6 +113,9 @@ class Worker:
                     self.seconds[t] = now - started.pop(t)
                     self.marks[t][1] = now
                 block = {}
+            elif (t := self.core.ahead_test(line)) is not None:
+                self.progress = time.monotonic()
+                self.core.note_ahead(self.marks, t)
         self.dumped.set()
         return None
 
