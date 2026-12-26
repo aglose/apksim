@@ -42,7 +42,8 @@ docker run --rm -v "$PWD/out:/work" --entrypoint instrument.py ghcr.io/aglose/ap
   then the test APK. The image's own entry point is `apksim`.
 - `--shards 4` splits the suite over four processes at once and writes one JUnit XML ([Parallel runs](parallel.md)).
 - `--bundles bundles` keeps a folder per failing test, with a screenshot, the accessibility tree, logcat and thread
-  dumps ([Failure bundles](instrumented-tests.md#failure-bundles)).
+  dumps ([Failure bundles](instrumented-tests.md#failure-bundles)). Use a fresh directory per job. The runner exits
+  2 if it cannot [verify an existing output directory](ci-bundles.md#reusing-output-directories).
 - The command has no `--privileged`, `--device` or `--cap-add`. apksim's own CI runs its test suites in the image
   with the same plain `docker run --rm -v`, on `ubuntu-latest` and `ubuntu-24.04-arm`.
 

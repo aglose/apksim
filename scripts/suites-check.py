@@ -79,6 +79,15 @@ def main():
         status2, _, _, calls2 = run(d, [good[1] + " --xml duplicate.xml"], "--xml", "duplicate.xml")
         check("merged path conflicts with a suite", (status2, calls2), (2, []))
         check("passing subset", (status, os.path.isfile(f"{d}/all.xml")), (0, True))
+        # A previous page survives when the child refuses to reuse its output directory.
+        with open(f"{d}/bundles/passes/notes", "w") as f:
+            f.write("keep")
+        status, out, _, _ = run(d, good, "-j", "1", "--bundles", "bundles")
+        with open(f"{d}/bundles/index.html") as f:
+            page = f.read()
+        check("link only the suite with a current report, even when its tests failed",
+              (status, "exit status 2 and no report" in out, os.path.isfile(f"{d}/bundles/passes/index.html"),
+               'href="passes/index.html"' in page, 'href="fails/index.html"' in page), (1, True, True, False, True))
         status, _, err, _ = run(d, [good[1] + " -- --no-such"], local=True)
         check("unknown launcher option", (status, "suites.txt:1:" in err, "after --" in err), (2, True, True))
         with open(os.path.join(d, "bad.xml"), "w") as f:

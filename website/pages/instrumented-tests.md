@@ -203,6 +203,10 @@ Test runs are headless. On a Mac, add `--window MODE` (`canvas` for the menu bar
 
 ## Failure bundles
 
+Give `instrument.py` dedicated directories for `--bundles`, `--record-dir` and `--coverage`. Keep `--xml` and
+`--test-outputs` outside them. If the runner cannot verify the previous output, it exits 2 before launching tests.
+Choose a fresh directory or [reuse unchanged results from a completed run](ci-bundles.md).
+
 Pass `--bundles out/bundles` to automatically capture a self-contained diagnostic folder (`out/bundles/<class>/<method>-<hash>/`) for every failing test — at zero cost to passing tests:
 
 | File | What it contains |

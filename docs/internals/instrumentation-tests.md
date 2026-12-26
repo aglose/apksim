@@ -144,6 +144,8 @@ existing `capacity.Gate` is the shared budget, and `--suite-report FILE` (hidden
 tests, units and `Account.figures()` there instead of printing what bounded it; `Account.absorb` adds them up. The merged
 XML is put together as text (a failure's message may hold what a parser refuses), with bundle and recording paths made
 relative to the merged file. `prepare_reports` checks generated names and clears stale XML before starting children.
+The suites index links a bundle page only for a suite that returned a report this time. A refused child can leave
+an older page on disk.
 Remembered times can order suites but may be partial, so only explicit timings can limit their width. `suites-check.py` checks it against instrument-check.py's stand-in.
 
 `scripts/flake-hunt.py` reruns chosen tests under shuffled order (`-e apksimOrder`), isolation, CPU load and
@@ -283,9 +285,12 @@ open one).
 local bundle, recording and coverage directory and checks all of them before clearing any. The JVM itself empties
 a test's old bundle, and an old movie or coverage file can enter the new reports even if nothing overwrites it.
 Use a dedicated empty directory or the unchanged output of a completed run. `finish_outputs` records a digest in
-`.apksim-instrument` of the directory identity, output types and generated entries (names, identity, mode, size and
-change and modification times, without reading movie bytes). Only known files for this run's tests and coverage
-outputs qualify. No paths come from the receipt. Cleanup rechecks entries relative to open directories without
+`.apksim-instrument` of the directory identity, output types and generated entries (names, identity and mode, plus
+size and change and modification times for files, without reading movie bytes). Directory times and sizes can
+change when Finder writes `.DS_Store`. Leave single-link regular Finder files at root and class level, carrying
+verified class folder identities across filtered runs. Refuse them inside a bundle because the JVM empties it.
+Leave regular `CoverageDump.put` temporary files out of the inventory and the merge. No paths come from the receipt.
+Cleanup rechecks entries relative to open directories without
 following links. A missing or changed receipt, extra files or an interrupted run with partial output require a new
 directory. The lock is advisory and coordinates cooperating runners. `scripts/bundle-index-check.py` uses a stand-in to
 check reuse after failed and passing runs, mounted paths, interruption, links, a busy folder and unrelated files.

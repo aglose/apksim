@@ -1131,6 +1131,7 @@ def died(st):
 
 OUTPUT_RECEIPT = ".apksim-instrument"
 DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+COVERAGE_FILE = r"(cov-\d+-[0-9a-f]+|universe-[0-9a-f]{16})\.cov"
 
 
 def output_entry(kinds, path, name, info, tests):
@@ -1145,8 +1146,7 @@ def output_entry(kinds, path, name, info, tests):
         return False
     elif not path:
         if "coverage" in kinds:
-            return name in ("index.html", "jacoco.xml", "lcov.info", "coverage.json") or re.fullmatch(
-                r"(cov-\d+-[0-9a-f]+|universe-[0-9a-f]{16})\.cov", name)
+            return name in ("index.html", "jacoco.xml", "lcov.info", "coverage.json") or re.fullmatch(COVERAGE_FILE, name)
         return "bundles" in kinds and name in ("index.html", "index.json")
     elif len(path) == 2:
         return name in INDEX_KEYS or name == "worker.txt"
@@ -1158,31 +1158,51 @@ def output_entry(kinds, path, name, info, tests):
     return re.fullmatch(r"[A-Za-z0-9._-]{0,60}-[0-9a-f]{8}", stem) and (tests is None or stem in tests[path[0]])
 
 
-def output_tree(fd, kinds, tests=None, previous=None):
+def output_tree(fd, kinds, tests=None, previous=None, retained=None):
     """Inventory a dedicated output folder, at most class/bundle/file deep.
-    During removal use the open parent, rechecking each entry against the inventory, never a path from disk."""
+    During removal use the open parent, rechecking each entry against the inventory, never a path from disk.
+    Retain the identities of class folders left for Finder so they qualify at completion even on a filtered run."""
     entries = {}
+    if retained is None:
+        retained = {}
 
     def visit(parent, path):
+        keep = False
         for name in sorted(os.listdir(parent)):
             if not path and name == OUTPUT_RECEIPT:
                 continue
             key = path + (name,)
             s = os.stat(name, dir_fd=parent, follow_symlinks=False)
-            identity = (s.st_dev, s.st_ino, s.st_mode, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
-            if not output_entry(kinds, path, name, s, tests) or previous is not None and previous.get(key) != identity:
+            if name == ".DS_Store":
+                # Bundles.capture empties the test folder itself, even if we leave a file there.
+                if len(path) >= 2 or not stat.S_ISREG(s.st_mode) or s.st_nlink != 1:
+                    raise ValueError(f"cannot safely preserve {os.path.join(*key)!r}")
+                keep = True
+                continue
+            # CoverageDump.put can die before rename. These never enter a report or our deletion inventory.
+            if not path and "coverage" in kinds and stat.S_ISREG(s.st_mode) and s.st_nlink == 1 and re.fullmatch(
+                    COVERAGE_FILE + r"\.\d+-[0-9a-f]+\.tmp", name):
+                continue
+            directory = stat.S_ISDIR(s.st_mode)
+            identity = (s.st_dev, s.st_ino, s.st_mode)
+            if not directory:  # the children account for directory changes, except Finder's own file
+                identity += (s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+            valid = retained.get(key) == identity or output_entry(kinds, path, name, s, tests)
+            if not valid or (previous is not None and previous.get(key) != identity):
                 raise ValueError(f"unexpected or changed entry {os.path.join(*key)!r}")
             if previous is None:
                 entries[key] = identity
-            directory = stat.S_ISDIR(s.st_mode)
             if directory:
                 child = os.open(name, DIRECTORY, dir_fd=parent)
                 try:
-                    visit(child, key)
+                    if visit(child, key) and previous is not None:
+                        retained[key] = identity
+                        continue
                 finally:
                     os.close(child)
             if previous is not None:
                 (os.rmdir if directory else os.unlink)(name, dir_fd=parent)
+        return keep
 
     visit(fd, ())
     root = os.fstat(fd)
@@ -1215,9 +1235,11 @@ def prepare_outputs(a, stack, error):
             fd = os.open(folder, DIRECTORY)
             stack.callback(os.close, fd)
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            outputs[folder] = fd, kinds
+            outputs[folder] = fd, kinds, {}
             names = os.listdir(fd)
-            if names:
+            if names == [".DS_Store"]:
+                output_tree(fd, kinds)
+            elif names:
                 if OUTPUT_RECEIPT not in names:
                     raise ValueError("no record of a completed run")
                 receipt = os.stat(OUTPUT_RECEIPT, dir_fd=fd, follow_symlinks=False)
@@ -1229,9 +1251,9 @@ def prepare_outputs(a, stack, error):
                         raise ValueError("output changed since the previous run")
 
         for folder, entries in stale.items():
-            fd, kinds = outputs[folder]
+            fd, kinds, retained = outputs[folder]
             os.unlink(OUTPUT_RECEIPT, dir_fd=fd)
-            output_tree(fd, kinds, previous=entries)
+            output_tree(fd, kinds, previous=entries, retained=retained)
     except (OSError, ValueError) as e:
         error(f"cannot reuse {folder}: {e}. Choose a new, empty output directory")
     return outputs
@@ -1245,10 +1267,10 @@ def finish_outputs(outputs, results):
     for c, m, *_ in results:
         if c:
             tests[c].add(os.path.basename(bundle_folder(c, m)))
-    for folder, (fd, kinds) in outputs.items():
+    for folder, (fd, kinds, retained) in outputs.items():
         try:
-            entries, digest = output_tree(fd, kinds, tests)
-            if entries:
+            entries, digest = output_tree(fd, kinds, tests, retained=retained)
+            if entries or os.listdir(fd):  # even if all that remains is an unfinished coverage write
                 with os.fdopen(os.open(OUTPUT_RECEIPT, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=fd), "wb") as f:
                     f.write(digest)
         except (OSError, ValueError) as e:

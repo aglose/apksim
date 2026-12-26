@@ -40,7 +40,7 @@ from pathlib import Path
 Path("launched").touch()
 def output(option):
     return Path("mount") / sys.argv[sys.argv.index(option) + 1]
-failed = sys.argv[1] != "pass"
+failed = sys.argv[1] not in ("pass", "other")
 if failed:
     case = output("--bundles") / {stem!r}
     case.mkdir(parents=True)
@@ -51,9 +51,11 @@ if failed:
     Path(str(movie) + ".json").write_text('{{"start_epoch_ms":123}}')
     (output("--coverage") / "cov-1-abc.cov").write_text("C\\tp/C\\tapp\\tC.kt\\nM\\tf\\t()V\\t1\\nL\\t2\\t1\\n")
     (output("--coverage") / "universe-0123456789abcdef.cov").write_text("V\\t1\\n")
+    if sys.argv[1] == "partial":
+        (output("--coverage") / "cov-1-abc.cov.1-def.tmp").write_text("partial")
     if sys.argv[1] == "interrupt":
         os.kill(os.getppid(), signal.SIGTERM)
-print("INSTRUMENTATION_STATUS: class=p.C")
+print("INSTRUMENTATION_STATUS: class=p.Other" if sys.argv[1] == "other" else "INSTRUMENTATION_STATUS: class=p.C")
 print("INSTRUMENTATION_STATUS: test=sample")
 print("INSTRUMENTATION_STATUS_CODE:", -2 if failed else 0)
 print("INSTRUMENTATION_CODE: -1")
@@ -143,6 +145,63 @@ sys.exit(int(failed))
     cov.rename(root / "saved-cov")
     check(run("interrupt", *options) == 143 and refused(*options) and (case / "failure.txt").exists(),
           "a stopped runner leaves partial evidence and no permission to clear it")
+
+    # Finder can leave a file at the root or in a class after the previous receipt was written.
+    out.rename(root / "interrupted")
+    cov.rename(root / "interrupted-cov")
+    out.mkdir()
+    finder = out / ".DS_Store"
+    finder.write_text("root")
+    check(run("pass", *options) == 0 and finder.read_text() == "root", "a new folder with Finder metadata is usable")
+    if not (out / ins.OUTPUT_RECEIPT).exists():
+        out.rename(root / "initial")
+    check(run("fail", *options) == 1, "create a failure for Finder checks")
+    finder.write_text("root")
+    class_info = case.parent / ".DS_Store"
+    class_info.write_text("class")
+    check(run("other", *options) == 0 and not case.exists() and finder.read_text() == "root"
+          and class_info.read_text() == "class" and "apksim.bundle" not in xml.read_text(),
+          "preserve Finder files and clear stale bundles even when the next run skips that class")
+    check(run("fail", *options) == 1 and class_info.read_text() == "class" and (case / "failure.txt").exists(),
+          "the same class can fail again without losing its Finder file")
+    if not case.exists():
+        return
+    nested = case / ".DS_Store"
+    nested.write_text("bundle")
+    check(refused(*options) and nested.read_text() == "bundle" and (case / "failure.txt").exists(),
+          "refuse metadata inside the folder the JVM empties on capture")
+    nested.unlink()
+    for level, location in (("root", finder), ("class", class_info), ("bundle", nested)):
+        if location.exists():
+            location.unlink()
+        location.symlink_to(notes)
+        check(refused(*options) and location.is_symlink() and notes.read_text() == "keep", f"{level}: reject a linked Finder file")
+        location.unlink()
+        os.link(notes, location)
+        check(refused(*options) and location.samefile(notes), f"{level}: reject a hard-linked Finder file")
+        location.unlink()
+        location.mkdir()
+        check(refused(*options) and location.is_dir(), f"{level}: reject a directory named .DS_Store")
+        location.rmdir()
+    check(run("pass", *options) == 0, "removing only the Finder entries restores reuse")
+
+    # A killed coverage writer can leave a partial file even though the runner completes.
+    out.rename(root / "finder")
+    cov.rename(root / "finder-cov")
+    tmp = cov / "cov-1-abc.cov.1-def.tmp"
+    check(run("partial", *options) == 1 and (cov / ins.OUTPUT_RECEIPT).is_file() and tmp.is_file(),
+          "a coverage temporary file does not prevent a completed run from marking its results")
+    extra = cov / "universe-0123456789abcdef.cov.1-abc.tmp"
+    extra.write_text("unowned")
+    check(run("pass", *options) == 0 and tmp.read_text() == "partial" and extra.read_text() == "unowned"
+          and not (cov / "coverage.json").exists() and run("pass", *options) == 0,
+          "temporary files survive repeated reuse without contributing coverage")
+    extra.unlink()
+    extra.symlink_to(notes)
+    check(refused(*options) and extra.is_symlink() and notes.read_text() == "keep", "refuse a linked coverage temporary")
+    extra.unlink()
+    (cov / ins.OUTPUT_RECEIPT).unlink()
+    check(refused(*coverage) and tmp.read_text() == "partial", "a temporary alone never proves ownership")
 
 
 def main():

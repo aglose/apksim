@@ -8,14 +8,19 @@ index that a dashboard links through, and what to do about secrets, permissions 
 ## Reusing output directories
 
 Give each job empty directories for `instrument.py --bundles`, `--record-dir` and `--coverage`. Bundles and movies can
-share one directory. Keep the JUnit XML and other files outside those directories. With a container, each
+share one directory. Keep `--xml`, `--test-outputs` and other files outside those directories. With a container, each
 `--bundles-local`, `--record-local` or `--coverage-local` path must name the same directory on the host.
 
-A completed run, even one with test failures, marks each nonempty output directory with `.apksim-instrument`.
-The next run can clear and reuse those directories if their contents and output types are unchanged. If the runner
+A completed run, even one with test failures, marks each recognized nonempty output directory with `.apksim-instrument`.
+The next run can clear and reuse those directories if the artifacts and output types are unchanged. If the runner
 leaves partial output, another job holds the directory, or a folder contains older, edited or unrecognized files, it
-refuses reuse before starting tests (exit 2). Choose fresh directories and keep the old evidence for inspection.
+refuses reuse before starting tests (exit 2). Even a change to a file's permissions or extended attributes can trigger
+this check. Choose fresh directories and keep the old evidence for inspection.
 On persistent CI workers, use a unique path per job so an upload after a refused run cannot pick up old evidence.
+
+The runner leaves regular `.DS_Store` files at the root and in class folders in place. A `.DS_Store` inside a
+test's bundle prevents reuse because the runtime empties the bundle on capture. Unfinished coverage writes
+(`.cov.*.tmp`) stay on disk and contribute no counts. Links never qualify for these exceptions.
 
 ## The index
 
