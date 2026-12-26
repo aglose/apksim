@@ -45,9 +45,9 @@ class Triage(unittest.TestCase):
         self.rows = []
         self.assertEqual(inspect("ci")["state"], "unverified")
 
-    def test_repeated(self):
+    def test_same_step_different_push(self):
         self.rows[-1] = row(1, "failure")
-        self.assertIsNone(inspect("ci", (2, 1)))
+        self.assertEqual(inspect("ci", (2, 1))["run"], 2)
         self.assertEqual(inspect("ci")["jobs"], ["linux (app)"])
         self.previous = [job("linux (app)", "failure", "Build")]
         self.assertEqual(inspect("ci", (2, 1))["state"], "check failure")
@@ -62,6 +62,7 @@ class Triage(unittest.TestCase):
         self.assertEqual(inspect("ci", (2, 1))["state"], "check failure")
         self.jobs = [job("mac-native", "failure")]
         self.assertEqual(inspect("ci")["state"], "advisory")
+        self.assertIsNone(inspect("ci", (2, 1)))
         self.jobs = [job("changes", "failure")]
         self.assertEqual(inspect("ci")["state"], "privacy or policy")
 

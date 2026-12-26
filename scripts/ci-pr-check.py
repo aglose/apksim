@@ -1,5 +1,7 @@
 """Check routing, the health latch and missed failures without a GitHub runner."""
+import json
 import os
+import tempfile
 import runpy
 import unittest
 from pathlib import Path
@@ -20,6 +22,15 @@ class Selection(unittest.TestCase):
             self.assertEqual(pr["subset"](paths + [path]), all_legs)
         self.assertEqual(pr["subset"]([]), all_legs)
 
+    def test_cross_subsystem_checks(self):
+        for path in ("ble/Ble.java", "wear/HealthServices.java", "health/Store.java", "camera/FakeCamera.java"):
+            self.assertIn("replay", pr["subset"]([java + path]))  # scene-check.sh across devices
+        for test in ("Bluetooth", "NullBinding", "Thermal"):
+            path = "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/" + test + "Test.kt"
+            self.assertIn("replay", pr["subset"]([path]))  # coverage-check.py
+        for pattern, extra in pr["RULES"].items():
+            self.assertTrue(set(extra.split()) <= set(all_legs), pattern)
+
     def test_health(self):
         rows = [{"status": "queued"}, {"status": "completed", "conclusion": "cancelled"}]
         with patch.dict(pr["healthy"].__globals__, api=lambda path: {"workflow_runs": rows}):
@@ -28,6 +39,23 @@ class Selection(unittest.TestCase):
             self.assertFalse(pr["healthy"]())
             rows.insert(0, {"status": "completed", "conclusion": "success"})
             self.assertTrue(pr["healthy"]())
+
+    def test_opt_in(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "out"
+            def plan(event="pull_request", mode="enabled", internal="true", health=True):
+                out.write_text("")
+                with patch.dict(os.environ, GITHUB_OUTPUT=str(out), GITHUB_EVENT_NAME=event, FAST_PR_MODE=mode,
+                                BASE="base", HEAD_SHA="head", INTERNAL=internal), patch.dict(
+                                    pr["plan"].__globals__, healthy=lambda: health), patch(
+                                        "subprocess.check_output", return_value=b"scripts/swipe-check.py\0"):
+                    pr["plan"]()
+                return dict(line.split("=", 1) for line in out.read_text().splitlines())
+
+            self.assertEqual(json.loads(plan()["legs"]), ["app", "timing", "suites"])
+            self.assertEqual(plan(mode="")["pilot"], "true")
+            for case in (plan(mode=""), plan(internal="false"), plan(health=False), plan("push"), plan("workflow_dispatch")):
+                self.assertEqual(json.loads(case["legs"]), all_legs)
 
     def test_shadow(self):
         jobs = [dict(name=x, conclusion="success", completed_at="2026-12-20T10:00:00Z")

@@ -74,7 +74,7 @@ origin/main`.
 
 ## 5. Tag, then sign here and make the draft
 Releases are signed on the owner's Mac (the repository variable `RELEASE_SIGNING=local`): GitHub is often short of Macs,
-and dropped 0.103.0's signing job three times. The tag's run on GitHub needs only Linux machines.
+and dropped 0.103.0's signing job three times. The tag still needs hosted Macs for startup and native checks.
 docs/internals/releases-and-linux.md "Signing on the owner's Mac" says how it works.
 ```bash
 gh variable get RELEASE_SIGNING                          # local; otherwise GitHub signs, see below
@@ -87,8 +87,8 @@ The tag must point at the merged docs commit. The pre-push hook allows tags. `re
 candidate for that commit (the tarball, test app and images the last code merge's push built as 0.0.0-ci.SHA7, given the
 version: docs/internals/releases-and-linux.md "Releases from candidates") and checks the released images. `draft` waits
 for the promoted package, signs it, waits for Apple, checks it as a quarantined install, makes the **draft** release with
-the tarball, `SHA256SUMS` and the test app, and has `release-images.yml` tag the images. It takes about 10 minutes once
-the candidate is built: run it as a background command and write the release notes (step 6.1) meanwhile. **Do not hand
+the tarball, `SHA256SUMS` and the test app, and has `release-images.yml` tag the images. It waits for the tag's checks before drafting.
+Run it as a background command and write the release notes (step 6.1) meanwhile. **Do not hand
 back before the draft is published**: steps 5-7 (publish, tap and `:latest` checks, worktree removal, report) belong to
 the same piece of work as the merges.
 

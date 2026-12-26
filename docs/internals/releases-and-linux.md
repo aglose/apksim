@@ -112,7 +112,7 @@ through a symlink with a canonical APK path (a path containing `/../` failed add
 How releases are made since 0.103.0, whose signing job GitHub dropped three times for want of a Mac ("not acquired by
 Runner of type hosted"). The repository variable `RELEASE_SIGNING=local` makes release.yml skip `notarize`,
 `promoted-draft` and `tap`; the tag's run still promotes main's candidate and runs the legs on the images, all on
-Linux. From a checkout of the tag:
+Linux. The separate tag CI and startup workflows still need Macs. From a checkout of the tag:
 - `scripts/release-local.sh draft VERSION [NOTES.md]` waits for the `promote` job, downloads its `promoted-dist`
   artifact, signs and notarizes it (`notarize-release.sh --local`: the login keychain's one Developer ID Application
   identity and the notary profile `apksim-notary`), runs the same `--verify` as the workflow (tickets, quarantine, a
@@ -208,7 +208,9 @@ started at the merge, let alone its legs, can be much faster; a build started *b
   uses a hosted Mac. `verified-release` checks every image leg and waits up to two hours for both workflows.
   `scripts/release-gate.py` checks job names and conclusions (including Flutter and Mac native), the current tag,
   and ancestry on main. A skipped, missing or cancelled test blocks both drafting paths and versioned image tags.
-  Re-run the failed tag checks, then the failed release jobs. A renamed or added matrix leg needs the list in
+  Hosted runner acquisition failures on all three workflows get the same two retries as main. For other
+  failures, re-run the failed tag checks first, then the failed release jobs. For a skipped job re-run the
+  entire tag CI workflow. Expired candidate or promotion artifacts require a rebuild before drafting. A renamed or added matrix leg needs the list in
   release-gate.py updated. Local signing keys its cache by promoted artifact id too, since a rerun can replace it.
   Run the gate again before publishing. It also guards release-images, the tap and latest. GitHub's manual Publish
   button itself is outside Actions. The older tag-to-draft timings below predate these checks.

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Makes a release's Mac package, draft and Homebrew cask on the owner's Mac, so that no step waits for one of GitHub's
+# Makes a release's Mac package, draft and Homebrew cask on the owner's Mac, while GitHub checks the tag
 # (docs/internals/releases-and-linux.md "Signing on the owner's Mac"). The repository variable RELEASE_SIGNING=local
 # makes release.yml leave these steps out.
 #   scripts/release-local.sh draft VERSION [NOTES.md]   once the tag is pushed: waits for its promoted package, signs and
@@ -108,7 +108,7 @@ draft() {
   # A full rerun can replace promoted-dist under the same run id.
   local artifact
   artifact=$(gh api "repos/$repo/actions/runs/$run/artifacts?name=promoted-dist" --jq '.artifacts[] | select(.expired == false) | .id')
-  [[ "$artifact" =~ ^[0-9]+$ ]] || die "expected one promoted package"
+  [[ "$artifact" =~ ^[0-9]+$ ]] || die "expected one unexpired promoted package and image set. Check whether GitHub is building from the tag instead"
   work="$work/${commit:0:9}-$run-$artifact"
   mkdir -p "$work"
   signed="$work/signed"

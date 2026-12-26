@@ -24,7 +24,7 @@ def require_jobs(jobs, wanted):
             sys.exit(f"Expected one successful {name}, got {states}")
 
 
-def verify(api, tag, sha, current=None, release=None):
+def verify(api, tag, sha, current=None, release=None, retry_grace=False):
     # A retry of the failed jobs includes the successful jobs of earlier attempts in filter=latest.
     def jobs(run):
         data = api(f"actions/runs/{run}/jobs?filter=latest&per_page=100")
@@ -44,6 +44,13 @@ def verify(api, tag, sha, current=None, release=None):
         if run["status"] != "completed":
             return False
         if run["conclusion"] != "success":
+            # Give retry-hosted-runner time to start a new attempt. Never accept the failed one.
+            if retry_grace and run["run_attempt"] < 3:
+                bad = [j for j in jobs(run["id"]) if j["name"] not in
+                       {"linux-smoke", "linux-smoke-arm64", "release-checks", "verified-release"}
+                       and j["conclusion"] not in ("success", "skipped")]
+                if bad and all(j["conclusion"] == "cancelled" for j in bad):
+                    return False
             sys.exit(f"{workflow} run {run['id']} ended with {run['conclusion']}")
         require_jobs(jobs(run["id"]), required)
         return True
@@ -54,7 +61,7 @@ def verify(api, tag, sha, current=None, release=None):
         return False
     if not current and not passed("release", IMAGE_LEGS | {"verified-release", "release-checks"}, release):
         return False
-    if api(f"commits/{tag}")["sha"] != sha or api(f"compare/{sha}...main?per_page=1")["status"] not in ("ahead", "identical"):
+    if api(f"commits/refs/tags/{tag}")["sha"] != sha or api(f"compare/{sha}...main?per_page=1")["status"] not in ("ahead", "identical"):
         sys.exit(f"{tag} must still point to {sha} on main")
     return True
 
@@ -73,10 +80,16 @@ def main():
     repo = os.environ.get("GITHUB_REPOSITORY", "aglose/apksim")
 
     def api(path):
-        return json.loads(subprocess.check_output(["gh", "api", f"repos/{repo}/{path}"], timeout=45))
+        for attempt in range(4):
+            try:
+                return json.loads(subprocess.check_output(["gh", "api", f"repos/{repo}/{path}"], timeout=45))
+            except (subprocess.SubprocessError, ValueError):
+                if attempt == 3 or not args.wait:
+                    raise
+                time.sleep(5 * (attempt + 1))
 
     end = time.monotonic() + 7200
-    while not verify(api, args.tag, args.sha, args.current, args.release):
+    while not verify(api, args.tag, args.sha, args.current, args.release, args.wait):
         if not args.wait or time.monotonic() >= end:
             sys.exit(f"Missing or pending checks for {args.tag}")
         time.sleep(45)
