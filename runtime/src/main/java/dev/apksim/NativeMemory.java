@@ -144,9 +144,22 @@ final class NativeMemory {
     return fp;
   }
 
+  /**
+   * Exposes the host-matching instruction set from {@code VMRuntime.vmInstructionSet()} in both running
+   * instances and test runs (Robolectric leaves it unshadowed, returning null; issue 1400).
+   */
+  @Implements(value = VMRuntime.class, isInAndroidSdk = false)
+  public static class ShadowSimVMRuntime extends ShadowVMRuntime {
+    @Implementation
+    protected String vmInstructionSet() {
+      String isa = VMRuntime.getCurrentInstructionSet();
+      return isa != null ? isa : HostOs.instructionSet();
+    }
+  }
+
   /** The framework's native allocation reports reach {@link #allocated}. Running instances only (SimRunner). */
   @Implements(value = VMRuntime.class, isInAndroidSdk = false)
-  public static class ShadowNativeCountingVMRuntime extends ShadowVMRuntime {
+  public static class ShadowNativeCountingVMRuntime extends ShadowSimVMRuntime {
     @Implementation
     protected void notifyNativeAllocationsInternal() {
       allocated();

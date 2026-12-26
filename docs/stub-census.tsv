@@ -5937,7 +5937,7 @@ dalvik.system.VMRuntime	startHeapTaskProcessor	()V	unshadowed	public
 dalvik.system.VMRuntime	stopHeapTaskProcessor	()V	unshadowed	public
 dalvik.system.VMRuntime	trimHeap	()V	unshadowed	public
 dalvik.system.VMRuntime	updateProcessState	(I)V	unshadowed	public
-dalvik.system.VMRuntime	vmInstructionSet	()Ljava/lang/String;	unshadowed	public
+dalvik.system.VMRuntime	vmInstructionSet	()Ljava/lang/String;	shadowed-by dev.apksim.NativeMemory$ShadowNativeCountingVMRuntime	public
 dalvik.system.VMRuntime	vmLibrary	()Ljava/lang/String;	unshadowed	public
 dalvik.system.VMRuntime	vmVersion	()Ljava/lang/String;	unshadowed	public
 dalvik.system.VMStack	fillStackTraceElements	(Ljava/lang/Thread;[Ljava/lang/StackTraceElement;)I	unshadowed	public

@@ -520,6 +520,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   folder without asking the launcher to forget IDs. Explicit saves go under the private state for the Mac sandbox,
   then to OUT. The crash launch gets its own empty state for the default save in `screenshots/` so even a crash
   from an earlier stage of the check cannot count.
+- The host's ABI in `attachBaseContext` (issue 1400): `check-device-abi.sh [APKSIM_ROOT]` (`dev.apksim.DeviceAbiCheck` in a test run and a running
+  instance, alone and under `--build` and `--prop`; ci-smoke's app leg).
 - System properties (issue 1627): `prop-check.py` (`--prop` and `setprop` at cold and warm launches and between the processes of a
   maestro run, without Maestro; the Mac by hand, and ci-smoke's device leg) and `maestro-prop.yaml` (with `maestro-prop-check.py`, by
   hand: `--prop` and a saved one at the first launch, a `setprop` kept by the next ones). `maestro-link-check.py` has the proxy's side.

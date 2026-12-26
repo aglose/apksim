@@ -169,6 +169,9 @@ app_first_checks() {
   # Lazy external binder registration, PackageManager service discovery, multi-service & rebind tokens, and SimRunner teardown isolation (#1051).
   docker run --rm --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:/checks:ro" \
     --entrypoint bash "$IMAGE" /checks/external-binders-check.sh /work/library-fixture.apk /opt/apksim
+  # Host-matching Build ABI fields, ro.product.cpu.* properties, and VMRuntime ISA before attachBaseContext (#1400).
+  docker run --rm --platform "$PLATFORM" -v "$ROOT/scripts:/checks:ro" \
+    --entrypoint bash "$IMAGE" /checks/check-device-abi.sh /opt/apksim
   # What apksim lacks is said when an app meets it: the manifest's declarations it ignores, the first WebView page, SMS or
   # recording, and a native crash's missing functions (testapks/gaps-fixture); an app that meets none hears nothing. --init:
   # abort() does not end a container's process 1 by its signal, and the status of a native crash is then 127, not 134.

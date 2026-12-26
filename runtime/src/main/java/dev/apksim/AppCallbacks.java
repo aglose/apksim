@@ -260,7 +260,14 @@ final class AppCallbacks {
      * Application.onCreate.
      */
     private static void prepareBeforeAttach(Context context) {
-      if (TestActivities.testRun() || System.getProperty("apksim.package") == null) return;
+      if (TestActivities.testRun() || System.getProperty("apksim.package") == null) {
+        try {
+          DeviceIdentity.seedBuildAndSerial();
+        } catch (RuntimeException e) {
+          System.err.println("[apksim] device identity: " + e);
+        }
+        return;
+      }
       if (Boolean.getBoolean("apksim.logcat")) AdbLog.showOn(System.err);
       try {
         Host.usePersistentDataDir(context);

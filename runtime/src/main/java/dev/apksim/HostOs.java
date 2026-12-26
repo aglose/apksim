@@ -21,4 +21,9 @@ public final class HostOs {
   static String apkAbi() {
     return X86_64 ? "x86_64" : "arm64-v8a";
   }
+
+  /** The ART instruction set name matching {@link #apkAbi()} ("arm64" or "x86_64"). */
+  static String instructionSet() {
+    return X86_64 ? "x86_64" : "arm64";
+  }
 }

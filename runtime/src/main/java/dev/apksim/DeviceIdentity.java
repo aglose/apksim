@@ -12,6 +12,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import org.robolectric.shadows.ShadowBuild;
+import org.robolectric.shadows.ShadowSystemProperties;
+import org.robolectric.shadows.ShadowVMRuntime;
 import org.robolectric.util.ReflectionHelpers;
 
 /**
@@ -40,8 +42,27 @@ final class DeviceIdentity {
   /** Build.TIME, Android 17's (the API 37 emulator's image, 2026-10-12). Robolectric leaves it at the one of a device without the property, -1 s. */
   private static final long BUILD_TIME = 1_791_779_392_000L;
 
-  /** Sets Build.TIME, --build fields and Build.SERIAL/Build.getSerial() (idempotent, safe before attachBaseContext). */
+  /**
+   * Sets host-matching ABI fields/properties/VMRuntime ISA, Build.TIME, --build fields and
+   * Build.SERIAL/Build.getSerial() (idempotent, safe before attachBaseContext).
+   */
   static void seedBuildAndSerial() {
+    // Robolectric's build.prop ships ro.product.cpu.abilist=armeabi-v7a and leaves
+    // VMRuntime.getCurrentInstructionSet() null, so native loaders checking ABIs in
+    // attachBaseContext reject arm64-v8a/x86_64 APKs before Application.onCreate (issue 1400).
+    String abi = HostOs.apkAbi();
+    ReflectionHelpers.setStaticField(Build.class, "SUPPORTED_ABIS", new String[] {abi});
+    ReflectionHelpers.setStaticField(Build.class, "SUPPORTED_64_BIT_ABIS", new String[] {abi});
+    ReflectionHelpers.setStaticField(Build.class, "SUPPORTED_32_BIT_ABIS", new String[0]);
+    ReflectionHelpers.setStaticField(Build.class, "CPU_ABI", abi);
+    ReflectionHelpers.setStaticField(Build.class, "CPU_ABI2", "");
+    ShadowSystemProperties.override("ro.product.cpu.abi", abi);
+    ShadowSystemProperties.override("ro.product.cpu.abi2", "");
+    ShadowSystemProperties.override("ro.product.cpu.abilist", abi);
+    ShadowSystemProperties.override("ro.product.cpu.abilist64", abi);
+    ShadowSystemProperties.override("ro.product.cpu.abilist32", "");
+    SysProps.publish();  // --prop and setprop win over the ABI properties above
+    ShadowVMRuntime.setCurrentInstructionSet(HostOs.instructionSet());
     ReflectionHelpers.setStaticField(Build.class, "TIME", BUILD_TIME);  // before --build TIME=...
     buildFields();
     String serial = serial();

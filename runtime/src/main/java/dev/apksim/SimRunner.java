@@ -809,6 +809,7 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.app.Instrumentation$ActivityMonitor", "dev.apksim.TestActivities$ShadowSimActivityMonitor", "0"},
       {"android.app.ActivityThread", "dev.apksim.ShadowSimActivityThread", "0"},
       {"android.app.Application", "dev.apksim.AppCallbacks$ShadowSimApplication", "0"},
+      {"dalvik.system.VMRuntime", "dev.apksim.NativeMemory$ShadowSimVMRuntime", "0"},
       {"android.view.TextureView", "dev.apksim.video.ShadowSimTextureView", "0"},
       {"android.view.SurfaceView", "dev.apksim.video.ShadowSimSurfaceView", "0"},
       {"android.opengl.GLSurfaceView", "dev.apksim.video.ShadowSimSurfaceView$ShadowSimGLSurfaceView", "0"},
