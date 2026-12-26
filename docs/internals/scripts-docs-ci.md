@@ -64,7 +64,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   settings, startup caches and crashes. A direct run makes a private child of STATE its workers' `APKSIM_HOME`
   and `-Dapksim.cacheRoot`. `--fresh` clears slots under that child, while `Autofill.load` still uses the
   parent. Only the framework AOT files and framework cache entries are copied in. Background training is off.
-  Shot/diff staging stays in a space-free temporary folder. A failed process keeps its private diagnostics.
+  Shot/diff staging stays in a space-free temporary folder. Workers write straight to fresh report logs, even
+  on failure (#952). The driver reads the port with `pread` on that file without moving the writer's offset.
+  After shutdown, ordinary failures release the private cache too. A native dump or crash recording keeps it.
   The default report and crawl.py's shared Worker still use the caller's state.
   Other scripts include `scene.py` (a scene: roles with their own APK, device and options driven step by step,
   waiting on one another, against one shared fixture; `scene-check.sh` in CI; docs/scenes.md), `snapshot.py` (ci-smoke.sh keeps the instance logs from each pass as snapshot-*.log, #952; screenshot tests: screens × device/appearance/locale/fontscale matrix against

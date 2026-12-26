@@ -43,12 +43,18 @@ updating goldens or sharing reports. The runner copies the framework startup cac
 framework files into the private folder. The launcher checks compatibility as usual. Copying costs time and disk
 space, and each run builds its own translated classes. Workers in the same run can share them.
 
-After a clean exit, the runner puts worker logs in the report and removes its temporary state. After a worker
-crash, look for the private folder printed on stderr. Worker logs, any native crash reports under `tmp/` and
-crash recordings under `crashes/` stay there. An interruption can also leave an `apksim-snapshot-*` folder
-in the usual state folder. Later runs leave it alone. Keep `--out` separate from private state. It can be a
-subfolder of the state folder but cannot contain it. The runner reserves the JVM property `apksim.cacheRoot`
-to keep app data isolated.
+Each worker writes stdout and stderr directly to `OUT/logs/instance-N.log`, even if startup fails or the worker
+times out. Review the logs for app content before sharing them. The runner removes its temporary state once
+workers exit, including on ordinary failures. If it finds a native crash report under `tmp/` or a crash recording
+under `crashes/`, it keeps the private folder and prints its path on stderr. Those files stay outside the report
+and disappear if the container is removed. An interruption or a worker that won't exit can also leave an
+`apksim-snapshot-*` folder in the usual state folder. Later runs leave it alone. `--out` can be a subfolder of
+the state folder but cannot contain it. The runner reserves the JVM property `apksim.cacheRoot` for isolation.
+
+On a sandboxed Mac, `rec save` and `record start` steps can no longer rely on the usual screenshots folder being
+writable. Use an explicit absolute file path in a new private temporary directory outside your home folder and
+the checkout. Use a space-free path and a different file for each capture, with `.apkrec` for `rec save` and
+`.avi` for headless `record start`. Keep these recordings outside `--out`.
 
 ### Spec
 

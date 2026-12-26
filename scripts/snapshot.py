@@ -160,6 +160,25 @@ class Closed(Exception):
     pass
 
 
+@contextlib.contextmanager
+def report_log(path):
+    """Publish a fresh file before Popen. Never truncate a linked file or follow a redirected logs folder."""
+    folder = os.open(os.path.dirname(path), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        name = ".snapshot-" + os.urandom(12).hex()
+        # As for open(..., "w"), respect umask. CI copies a container's logs as the host user (#952).
+        fd = os.open(name, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o666, dir_fd=folder)
+        with os.fdopen(fd, "w+") as log:
+            try:
+                os.replace(name, os.path.basename(path), src_dir_fd=folder, dst_dir_fd=folder)
+            except OSError:
+                os.unlink(name, dir_fd=folder)
+                raise
+            yield log
+    finally:
+        os.close(folder)
+
+
 class Worker:
     """One headless instance and the combinations it captures."""
 
@@ -196,38 +215,40 @@ class Worker:
         cmd += ["--device", self.combos[0]["device"], *self.ctx["apksim"], *getattr(self, "own_options", ()), self.ctx["apk"]]
         # ctx "spawn": crawl.py's lock and stop flag, so a stop's kill never misses an instance being started.
         lock, stopping = self.ctx.get("spawn") or (contextlib.nullcontext(), None)
-        # A direct run publishes the worker log only after a clean exit. A crash can dump stacks on stderr.
-        private = self.ctx.get("snapshot_home")
-        log_path = os.path.join(private, os.path.basename(self.log)) if private else self.log
-        with lock, open(log_path, "x" if private else "w") as log:
-            if private:
-                self.log_stat = os.fstat(log.fileno())
-            if stopping is not None and stopping.is_set():
-                raise Closed(f"instance {self.i}: the run is being stopped")
-            # Cold launches by default (a standby has read the GPU switches --snapshot sets before the launch);
-            # GPU-rendered --diff-seed / --standby runs opt in via ctx["standby"] for sub-second warm handoffs.
-            env = dict(os.environ, **self.ctx.get("launch_env", {}))
-            if self.ctx.get("explore_fast", False):
-                env.setdefault("APKSIM_CRAWL_MEM", "1")
-            if not self.ctx.get("standby", False) or self.ctx.get("snapshot", True):
-                env["APKSIM_STANDBY"] = "0"
-            else:
-                pool = int(os.environ.get("APKSIM_STANDBY_POOL") or self.ctx.get("standby_pool") or 2)
-                env.setdefault("APKSIM_STANDBY_SLOT", str(self.i % max(1, pool)))
-                if self.ctx.get("standby_opt_in", False):
-                    # On Linux standbys are opt-in (APKSIM_STANDBY=1); an explicit APKSIM_STANDBY=0 still forces cold.
-                    env.setdefault("APKSIM_STANDBY", "1")
-            self.proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env)
-        deadline = time.time() + 180
-        port = None
-        while time.time() < deadline and self.proc.poll() is None and port is None:
-            try:
-                with open(log_path, errors="replace") as f:
-                    m = re.search(r"\[apksim\] control port (\d+)", f.read())
-                port = m and int(m[1])
-            except OSError:
-                pass
-            time.sleep(0.01)
+        with contextlib.ExitStack() as files:
+            with lock:
+                log = files.enter_context(report_log(self.log) if "snapshot_home" in self.ctx else open(self.log, "w+"))
+                if stopping is not None and stopping.is_set():
+                    raise Closed(f"instance {self.i}: the run is being stopped")
+                # Cold launches by default (a standby has read the GPU switches --snapshot sets before the launch);
+                # GPU-rendered --diff-seed / --standby runs opt in via ctx["standby"] for sub-second warm handoffs.
+                env = dict(os.environ, **self.ctx.get("launch_env", {}))
+                if self.ctx.get("explore_fast", False):
+                    env.setdefault("APKSIM_CRAWL_MEM", "1")
+                if not self.ctx.get("standby", False) or self.ctx.get("snapshot", True):
+                    env["APKSIM_STANDBY"] = "0"
+                else:
+                    pool = int(os.environ.get("APKSIM_STANDBY_POOL") or self.ctx.get("standby_pool") or 2)
+                    env.setdefault("APKSIM_STANDBY_SLOT", str(self.i % max(1, pool)))
+                    if self.ctx.get("standby_opt_in", False):
+                        # On Linux standbys are opt-in (APKSIM_STANDBY=1); an explicit APKSIM_STANDBY=0 still forces cold.
+                        env.setdefault("APKSIM_STANDBY", "1")
+                self.proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env)
+            # Read the same regular file, even if its name is replaced. pread leaves the child's write
+            # position alone. Bound each read and keep enough overlap for a port line split across writes.
+            deadline = time.time() + 180
+            port, offset, tail = None, 0, b""
+            while time.time() < deadline and self.proc.poll() is None:
+                chunk = os.pread(log.fileno(), 65536, offset)
+                if not chunk:
+                    time.sleep(0.01)
+                    continue
+                offset += len(chunk)
+                m = re.search(rb"\[apksim\] control port (\d+)\s", tail + chunk)
+                if m:
+                    port = int(m[1])
+                    break
+                tail = (tail + chunk)[-64:]
         while port and time.time() < deadline and self.proc.poll() is None:
             try:
                 self.sock = socket.create_connection(("127.0.0.1", port), timeout=2)
@@ -540,12 +561,33 @@ def seed_framework(state, home):
                     copy(framework, name, dest)
 
 
-def remove_owned(path, created):
+def has_diagnostics(home):
+    """Look only in the launcher's scratch and the recorder's crash directory. Leave uncertain layouts alone."""
+    with os.scandir(home) as entries:
+        for entry in entries:
+            if entry.name == "crashes" and (not entry.is_dir(follow_symlinks=False) or os.listdir(entry.path)):
+                return True
+            if entry.name != "tmp":
+                continue
+            if not entry.is_dir(follow_symlinks=False):
+                return True
+            with os.scandir(entry.path) as dirs:
+                for scratch in dirs:
+                    if scratch.is_symlink():
+                        return True
+                    if scratch.is_dir() and any(name.startswith("hs_err_pid") for name in os.listdir(scratch.path)):
+                        return True
+    return False
+
+
+def remove_owned(path, created, check_crashes=False):
     try:
-        if os.path.samestat(created, os.lstat(path)):
-            shutil.rmtree(path)
-        else:
+        if check_crashes and os.path.samestat(created, os.lstat(path)) and has_diagnostics(path):
+            print(f"snapshot: retaining private state for crash diagnostics in {path}", file=sys.stderr)
+        elif not os.path.samestat(created, os.lstat(path)):
             print(f"snapshot: temporary folder replaced, leaving {path} alone", file=sys.stderr)
+        else:
+            shutil.rmtree(path)
     except OSError as e:
         print(f"snapshot: could not remove temporary state in {path}: {e}", file=sys.stderr)
 
@@ -621,8 +663,6 @@ def main():
     for w in workers:
         w.stage = os.path.join(stage, str(w.i))
         os.makedirs(w.stage)
-        with open(w.log, "w") as log:
-            print("Worker log withheld until clean exit. See snapshot stderr for private diagnostics.", file=log)
     t0 = time.time()
     threads = [threading.Thread(target=w.run) for w in workers]
     for t in threads:
@@ -636,22 +676,7 @@ def main():
         print(f"snapshot: an instance did not exit, leaving {home} and {stage}", file=sys.stderr)
     else:
         remove_owned(stage, shots)
-        # Native reports live under tmp/PID and flight recordings in crashes/. Neither belongs in OUT.
-        if any(w.proc is not None and w.proc.poll() for w in workers):
-            print(f"snapshot: retaining private state for crash diagnostics in {home}", file=sys.stderr)
-        else:
-            for w in workers:
-                if w.proc is not None:
-                    log = os.path.join(home, os.path.basename(w.log))
-                    try:
-                        fd = os.open(log, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-                        with os.fdopen(fd, "rb") as src:
-                            if os.path.samestat(w.log_stat, os.fstat(fd)):
-                                with open(w.log, "wb") as dst:
-                                    shutil.copyfileobj(src, dst)
-                    except OSError as e:
-                        print(f"snapshot: could not save worker log: {e}", file=sys.stderr)
-            remove_owned(home, created)
+        remove_owned(home, created, check_crashes=True)
     counts = report(out, results, os.path.abspath(opts["spec"]), opts["update"], seconds)
     print(f"{len(results)} captures in {seconds:.1f} s: " + ", ".join(f"{n} {s}" for s, n in sorted(counts.items())))
     print(f"report: {os.path.join(out, 'report.html')}")

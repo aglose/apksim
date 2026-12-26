@@ -3,6 +3,7 @@
 import contextlib
 from concurrent.futures import ThreadPoolExecutor
 import io
+import itertools
 import json
 import os
 from pathlib import Path
@@ -52,6 +53,7 @@ class SnapshotState(unittest.TestCase):
 
     def launch(self, cmd, *, stdout, env, **kwargs):
         # Model Storage's first free slot while both workers hold theirs, and mark what --fresh would clear.
+        self.assertEqual(kwargs["stderr"], subprocess.STDOUT)
         state = Path(env.get("APKSIM_HOME") or snapshot.state_dir())
         self.assertIn(self.root, state.resolve().parents)
         cache = state / "cache"
@@ -159,7 +161,16 @@ class SnapshotState(unittest.TestCase):
 
     def test_unreaped_instance_and_next_run(self):
         self.stuck = True
-        self.invoke("--update", "--out", str(self.root / "first"), code=2)
+        def stuck(*args, **kwargs):
+            proc = self.launch(*args, **kwargs)
+            self.writer = os.dup(kwargs["stdout"].fileno())
+            self.addCleanup(os.close, self.writer)
+            return proc
+
+        with patch.object(subprocess, "Popen", stuck):
+            self.invoke("--update", "--out", str(self.root / "first"), code=2)
+        os.write(self.writer, b"still running")
+        self.assertIn("still running", (self.root / "first/logs/instance-0.log").read_text())
         self.assertIn("did not exit", self.errors.getvalue())
         old = self.launches[0][0]
         marker = old / "data/pkg/default/marker"
@@ -226,46 +237,116 @@ class SnapshotState(unittest.TestCase):
         self.assertFalse(self.launches)
 
     def test_private_diagnostics(self):
-        def crash(home, cache, cmd):
-            raw = home / "tmp/1234/hs_err_pid1234.log"
-            raw.parent.mkdir(parents=True)
-            raw.write_bytes(b"synthetic native error details")
-            folder = Path(cmd[cmd.index("--rec-crash-dir") + 1])
-            self.assertIn(home, folder.parents)
-            folder.mkdir(exist_ok=True)
-            (folder / (cmd[cmd.index("--rec-crash-id") + 1] + ".apkrec")).write_bytes(b"private recording")
-
         def failed(*args, **kwargs):
             proc = self.launch(*args, **kwargs)
-            print("private stack trace", file=kwargs["stdout"])
+            print("worker crash summary", file=kwargs["stdout"])
             proc.poll.return_value = 134
             return proc
 
-        self.probe = crash
-        out = self.root / "report"
-        with patch.object(subprocess, "Popen", failed):
-            self.invoke("--out", str(out), code=2)
-        home = self.launches[0][0]
-        self.assertIn(str(home), self.errors.getvalue())
-        self.assertTrue((home / "tmp/1234/hs_err_pid1234.log").is_file())
-        self.assertTrue(list(home.rglob("*.apkrec")))
-        self.assertIn("private stack trace", (home / "instance-0.log").read_text())
-        for path in out.rglob("*"):
-            if path.is_file():
-                for marker in (b"synthetic native error details", b"private recording", b"private stack trace"):
-                    self.assertNotIn(marker, path.read_bytes())
+        for kind in ("native", "recording"):
+            def crash(home, cache, cmd):
+                if kind == "native":
+                    path = home / "tmp/1234/hs_err_pid1234.log"
+                else:
+                    folder = Path(cmd[cmd.index("--rec-crash-dir") + 1])
+                    self.assertIn(home, folder.parents)
+                    path = folder / (cmd[cmd.index("--rec-crash-id") + 1] + ".apkrec")
+                path.parent.mkdir(parents=True)
+                path.write_bytes(b"private diagnostic")
+                self.diagnostic = path
+
+            self.probe = crash
+            out = self.root / kind
+            with patch.object(subprocess, "Popen", failed):
+                self.invoke("--out", str(out), code=2)
+            self.assertIn(str(self.launches[0][0]), self.errors.getvalue())
+            self.assertEqual(self.diagnostic.read_bytes(), b"private diagnostic")
+            self.assertIn("worker crash summary", (out / "logs/instance-0.log").read_text())
+            for path in out.rglob("*"):
+                if path.is_file():
+                    self.assertNotIn(b"private diagnostic", path.read_bytes())
 
     def test_failed_start(self):
         def early_exit(*args, **kwargs):
             proc = self.launch(*args, **kwargs)
+            home = self.launches[0][0]
+            self.assertTrue((home / "app.aot").is_file())
+            (home / "tmp/1234").mkdir(parents=True)
+            print("startup failed", file=kwargs["stdout"])
             proc.poll.return_value = 7
             return proc
 
+        self.state.mkdir()
+        (self.state / "app.aot").write_bytes(b"archive")
         out = self.root / "report"
         with patch.object(subprocess, "Popen", early_exit):
             self.invoke("--out", str(out), code=2)
-        self.assertTrue((self.launches[0][0] / "instance-0.log").is_file())
+        self.assertIn("startup failed", (out / "logs/instance-0.log").read_text())
+        self.assertFalse(self.launches[0][0].exists())
+        self.assertEqual((self.state / "app.aot").read_bytes(), b"archive")
         self.assertEqual(json.loads((out / "results.json").read_text())["counts"], {"error": 2})
+
+    def test_mixed_workers(self):
+        def mixed(cmd, **kwargs):
+            proc = self.launch(cmd, **kwargs)
+            device = cmd[cmd.index("--device") + 1]
+            print("worker", device, file=kwargs["stdout"], flush=True)
+            if device == "tablet":
+                proc.poll.return_value = 7
+            return proc
+
+        spec = json.loads(self.spec.read_text())
+        spec["matrix"] = {"device": ["phone", "tablet"]}
+        self.spec.write_text(json.dumps(spec))
+        out = self.root / "report"
+        previous = os.umask(0o022)
+        try:
+            with patch.object(subprocess, "Popen", mixed):
+                self.invoke("-j", "2", "--out", str(out), "--update", code=2)
+        finally:
+            os.umask(previous)
+        self.assertEqual(json.loads((out / "results.json").read_text())["counts"], {"new": 1, "error": 1})
+        for i, device in enumerate(("phone", "tablet")):
+            log = out / f"logs/instance-{i}.log"
+            self.assertIn("worker " + device, log.read_text())
+            self.assertTrue(log.stat().st_mode & 0o004)  # CI copies container-owned logs as the host runner
+
+    def test_split_port_line(self):
+        def verbose(cmd, **kwargs):
+            os.write(kwargs["stdout"].fileno(), b"x" * (65536 - len(b"[apksim] control port 12")))
+            return self.launch(cmd, **kwargs)
+
+        with patch.object(subprocess, "Popen", verbose):
+            self.invoke("--update")
+        self.assertEqual(snapshot.socket.create_connection.call_args.args[0][1], 1234)
+
+    def test_timeout(self):
+        out = self.root / "report"
+        with patch.object(snapshot.time, "time", side_effect=itertools.count(0, 200)):
+            self.invoke("--out", str(out), code=2)
+        self.assertIn("control port", (out / "logs/instance-0.log").read_text())
+        self.assertIn("did not answer", (out / "results.json").read_text())
+
+    def test_log_destinations(self):
+        other = self.root / "unrelated"
+        other.write_text("kept")
+        for kind in ("link", "hardlink"):
+            out = self.root / kind
+            log = out / "logs/instance-0.log"
+            log.parent.mkdir(parents=True)
+            if kind == "link":
+                log.symlink_to(other)
+            else:
+                os.link(other, log)
+            self.invoke("--update", "--out", str(out))
+            self.assertEqual(other.read_text(), "kept")
+            self.assertIn("control port", log.read_text())
+        out = self.root / "redirect"
+        out.mkdir()
+        (out / "logs").symlink_to(self.root)
+        self.invoke("--out", str(out), code=2)
+        self.assertFalse(self.launches)
+        self.assertFalse((self.root / "instance-0.log").exists())
 
     def test_interrupted_join(self):
         join = threading.Thread.join
