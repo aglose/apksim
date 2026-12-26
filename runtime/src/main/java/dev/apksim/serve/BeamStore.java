@@ -388,28 +388,43 @@ final class BeamStore {
 
   // ---------------------------------------------------------------- saved sessions
 
-  /** Every saved session's record (sorted by when it was saved), each with its "id". */
-  List<Map<String, Object>> saved() {
+  /** A partial list is useful for finding a session, but cannot tell us that a build is unused. */
+  private record SavedScan(List<Map<String, Object>> records, boolean complete) {}
+
+  private SavedScan scanSaved() {
     List<Map<String, Object>> out = new ArrayList<>();
-    if (!Files.isDirectory(savedDir)) return out;
+    if (Files.notExists(savedDir, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return new SavedScan(out, true);
+    boolean complete = true;
     try (DirectoryStream<Path> d = Files.newDirectoryStream(savedDir, "*.json")) {
       for (Path p : d) {
+        String name = p.getFileName().toString();
+        if (!name.matches("[0-9a-f]{12}\\.json")) continue;
         try {
-          if (Json.parse(Files.readString(p)) instanceof Map<?, ?> m && m.get("id") instanceof String id
-              && id.matches("[0-9a-f]{12}") && p.getFileName().toString().equals(id + ".json")) {
-            Map<String, Object> rec = new LinkedHashMap<>();
-            m.forEach((k, v) -> rec.put(String.valueOf(k), v));
-            out.add(rec);
+          if (!(Json.parse(Files.readString(p)) instanceof Map<?, ?> m)
+              || !(m.get("id") instanceof String id) || !name.equals(id + ".json")) {
+            throw new IOException("missing or mismatched saved session id");
           }
+          if (!(m.get("sha256") instanceof String h) || !h.matches("[0-9a-f]{64}")) {
+            throw new IOException("missing or invalid saved build hash");
+          }
+          Map<String, Object> rec = new LinkedHashMap<>();
+          m.forEach((k, v) -> rec.put(String.valueOf(k), v));
+          out.add(rec);
         } catch (IOException | RuntimeException e) {
+          complete = false;
           System.err.println("[beam] cannot read " + p + ": " + e.getMessage());
         }
       }
-    } catch (IOException e) {
+    } catch (IOException | java.nio.file.DirectoryIteratorException | SecurityException e) {
+      complete = false;
       System.err.println("[beam] cannot list " + savedDir + ": " + e.getMessage());
     }
     out.sort(Comparator.comparingLong(r -> r.get("saved") instanceof Number n ? n.longValue() : 0));
-    return out;
+    return new SavedScan(out, complete);
+  }
+
+  List<Map<String, Object>> saved() {
+    return scanSaved().records();
   }
 
   Map<String, Object> saved(String id) {
@@ -418,10 +433,18 @@ final class BeamStore {
     return null;
   }
 
-  /** The SHA-256 of every build a saved session names: the sweep keeps them. */
+  static final class IncompleteSavedScan extends RuntimeException {
+    IncompleteSavedScan() {
+      super("skipping build cleanup because some saved sessions could not be read");
+    }
+  }
+
+  /** Require all holds before the sweep can remove any build or cache. */
   Set<String> savedBuilds() {
+    SavedScan scan = scanSaved();
+    if (!scan.complete()) throw new IncompleteSavedScan();
     Set<String> s = new java.util.HashSet<>();
-    for (Map<String, Object> r : saved()) if (r.get("sha256") instanceof String h) s.add(h);
+    for (Map<String, Object> r : scan.records()) s.add((String) r.get("sha256"));
     return s;
   }
 

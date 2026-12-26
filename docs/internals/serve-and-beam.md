@@ -717,6 +717,10 @@ deadline and stops on the first error. The check counts taps across a timeout an
   app's second build 0.05 s (0.16). The bench's second build is the first with one asset added, its DEX files the
   same, so its classes come from the first build's packs by name: a rebuild after a code change looks them up by
   content (not timed). docs/beam.md "Measurements to keep" has the totals.
+- `BeamStore.scanSaved` lists readable saves even when it cannot list or read them all. Only `<12 lowercase hex>.json`
+  can be a save. Its id must match and its build hash must be usable, including for records predating signer
+  lists and labels. `savedBuilds` requires a complete scan before any build or cache removal. On failure the agent
+  logs the skipped sweep and retries as usual. The CLI exits 1. See `scripts/beam-retention-check.py`.
 - `FrameStream`: the screen as JPEG or H.264 frames for `apksim serve` (see "apksim serve"; H.264 is
   `video/H264Encoder`: VideoToolbox in `native/h264enc.m`, OpenH264 opened at run time in
   `native/linux/h264enc_linux.c`, `libh264enc`). On the Mac it opens a low-latency session, or an ordinary one when
