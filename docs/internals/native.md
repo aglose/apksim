@@ -389,7 +389,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     `basename`/`dirname` (Linux), `glob` (above; macOS's `gl_matchc` is an int), `nl_langinfo`
     (other item numbers; its stub's NULL crashed the usual `strcmp(nl_langinfo(CODESET), "UTF-8")`), `getpwuid`, `getgrgid`
     and their kin (the app's user and group, not the Mac's or the image's), `gethostname` (Mac: "localhost"), and every stdio function that
-    takes a `FILE`, for code that has `stdin` as `&__sF[0]` (`fgets` read through it as a FILE). The Mac's
+    takes a `FILE`, for code that has `stdin` as `&__sF[0]` (`fgets` read through it as a FILE), including `fgetpos`,
+    `fgetpos64`, `fsetpos` and `fsetpos64` on both hosts through `ftello`/`fseeko` (Android's `fpos_t`/`fpos64_t` are
+    8-byte `off_t`, whereas glibc's are 16-byte structs; checked by `fposfixture.c` / `FposTest`). The Mac's
     `sendfile`, `accept4`, `getnameinfo`, `getifaddrs`, `mkostemp`, `lseek`'s SEEK_DATA and SEEK_HOLE, and a few names macOS lacks
     (`ftruncate64`, `pread64`, `pwrite64`, `preadv64`, `pwritev64`, `memalign`, `getrandom`, `eventfd_read`). An app's `fclose` or `freopen` of a standard stream
     leaves the process's own open. `hsearch` (macOS's `hdestroy` frees the app's keys), `popen` and `fopen` with "e"
