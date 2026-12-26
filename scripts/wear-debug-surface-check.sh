@@ -96,6 +96,11 @@ sent 'removing it again' 'result=1, data="Tile(s) removed."' "DEBUG_SURFACE --es
 sent 'one less' "result=2, data=\"show-tile failed. no tile at $((count - 1)): there are $((count - 1))\"" "DEBUG_SYSUI --es operation show-tile --ei index $((count - 1))"
 sent 'adding it again, where it was' "result=1, data=\"Index=[$index]\"" "DEBUG_SURFACE --es operation add-tile --ecn component $tile"
 # Removed while it is not on the screen: its service hears of it all the same, and `launcher tiles` does not lead to it.
+# By the other names a tile can have, which lead to the same one.
+for short in dev.apksim.wearapp/.CounterTile dev.apksim.wearapp/CounterTile; do
+  sent "removing $short" 'result=1, data="Tile(s) removed."' "DEBUG_SURFACE --es operation remove-tile --ecn component $short"
+  sent "adding $short" "result=1, data=\"Index=[$index]\"" "DEBUG_SURFACE --es operation add-tile --ecn component $short"
+done
 sent 'showing it again' 'result=1' "DEBUG_SYSUI --es operation show-tile --ei index $index"
 expect 'its events' '-> ok' 'wait until textContains=aelrae present 15000' 'launcher face'
 sent 'removing it unseen' 'result=1, data="Tile(s) removed."' "DEBUG_SURFACE --es operation remove-tile --ecn component $tile"
@@ -146,6 +151,18 @@ sent 'none to take away' 'result=2, data="unset-watchface failed. no watch face 
 sent 'a complication and its face' 'result=1' "$(complication ClockComplication PlainFace 101 4)"
 expect 'both' '.PlainFace shown' watchface
 expect 'both' '.ClockComplication LONG_TEXT' watchface
+# One that is taken away while it loads: neither of the two says that it is there.
+"$adb" -s "127.0.0.1:$adb_port" shell settings put global plain_face_loads_ms 3000
+for operation in "DEBUG_SURFACE --es operation set-watchface --ecn component $app/$app.PlainFace" "$(complication ClockComplication PlainFace 101 4)"; do
+  name="${operation#*operation }" name="${name%% *}"
+  drive 'watchface remove' >/dev/null
+  (until_it 'the face on its way' '.PlainFace loading' watchface; drive 'watchface remove' >/dev/null) &
+  meanwhile=$!
+  sent "$name of a face that is taken away" "result=2, data=\"$name failed. $app/.PlainFace did not stay the watch face while it was loading: no watch face\"" "$operation"
+  wait "$meanwhile"
+done
+sent 'one that takes its time' 'result=1' "$(complication ClockComplication PlainFace 101 4)"
+expect 'it is there' '.PlainFace shown' watchface
 rm "$out/tile-host.apk"
 drive quit >/dev/null
 stop

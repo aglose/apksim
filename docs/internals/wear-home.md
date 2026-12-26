@@ -74,9 +74,9 @@ emulator (API 37) answers. The words for 3 are the emulator's; after `OPERATION 
   (`--ecn component`, `--ecn watchface`, `--ei slot`, `--ei type`) and `unset-complication` (`--ecn component`). `DEBUG_SYSUI`: `show-tile` (`--ei index`) and `show-watchface`.
 - `version` is 2, which Studio asks of a watch for tiles, faces and complications (it warns below 3 for a complication). From 4 on it sends faces in the
   Watch Face Format by package name (`--es watchFaceId`). Those are refused here, as adb installs no second app.
-- The app's tiles are all beside the face already, so `add-tile` answers the tile's place among them, and is needed only after a `remove-tile`. A watch puts a new one first.
+- The app's tiles are all beside the face already, so `add-tile` answers the tile's place among them, and is needed only after a `remove-tile`. Both take the short names that `tile show` takes (`.CounterTile`). A watch puts a new one first.
 - `remove-tile` is `tile remove COMPONENT`: a tile that is not on the screen is bound once more, only to hear of it (`TileView.removeUnseen`).
-- `set-watchface` and `set-complication` answer once the face is loaded, or with what went wrong. Both bring the face to the front, and so does `unset-complication` for a face that is not loaded since a `restart`.
+- `set-watchface` and `set-complication` answer once the face is loaded, or with what went wrong. A face that is taken away or replaced while they wait is a failure, and a complication is never set on the one that replaced it. Both bring the face to the front, and so does `unset-complication` for a face that is not loaded since a `restart`.
 - Where that emulator answers otherwise: `version` is 4 there; `show-tile` with an index that no tile has is a success there and an error here, as nothing is shown;
   `set-watchface` adds the ids of the face and its runtime. It refuses the fixture's `PlainFace` ("Watch face package is not installed."), and so does
   Wear OS 6's, so its answers about complications were not seen.

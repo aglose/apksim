@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.provider.Settings
 import android.view.SurfaceHolder
 import androidx.wear.watchface.CanvasComplication
 import androidx.wear.watchface.CanvasComplicationFactory
@@ -40,12 +41,13 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
  * The time in the colour of the style, on that colour's dark shade: grey on black while ambient. A tap that is not on a complication turns
  * the bar at the top on and off, and says that ClockComplication has news. The bar is blue once the face has been told that it is hidden, and white, tapped or not, while ambient on a
- * display that asks for burn-in protection.
+ * display that asks for burn-in protection. The global setting plain_face_loads_ms has it take that long to load.
  */
 class PlainFace : WatchFaceService() {
   private val red = option("red")
@@ -79,6 +81,7 @@ class PlainFace : WatchFaceService() {
     complicationSlotsManager: ComplicationSlotsManager,
     currentUserStyleRepository: CurrentUserStyleRepository,
   ): WatchFace {
+    delay(Settings.Global.getInt(contentResolver, "plain_face_loads_ms", 0).toLong())
     val renderer = PlainRenderer(surfaceHolder, watchState, complicationSlotsManager, currentUserStyleRepository)
     CoroutineScope(Dispatchers.Main.immediate).launch { watchState.isVisible.collect { if (it == false) renderer.hidden = true } }
     return WatchFace(WatchFaceType.DIGITAL, renderer).setTapListener(object : WatchFace.TapListener {
