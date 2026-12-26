@@ -1049,10 +1049,16 @@ function onText(t) {
   else if (kind === "c") { mode = body === "vp9" || body === "h264" ? body : "jpeg"; log("stream: " + (mode === "vp9" ? "VP9" : mode === "h264" ? "H.264" : "JPEG")); }
   else if (kind === "t") {
     const [sent, server] = body.split(" ").map(Number), rtt = now() - sent;
-    if (rtt < bestRtt) {
-      bestRtt = rtt; clockOffset = server - (sent + rtt / 2);
-      // Ticket expiry follows wall time. The performance clock used for frames can pause during sleep.
-      ws.wallOffset = server + rtt / 2 - Date.now();
+    if (rtt < bestRtt) { bestRtt = rtt; clockOffset = server - (sent + rtt / 2); }
+    // For ticket expiry keep the fastest round trip on which both clocks advanced together. Allow
+    // for timer rounding, but ignore a reply across sleep even if it won on the performance clock.
+    const ping = ws.wallPing;
+    if (ping && ping.sent === sent) {
+      const elapsed = Date.now() - ping.wall;
+      if (elapsed >= 0 && Math.abs(elapsed - rtt) < 50 && rtt < (ws.wallRtt ?? Infinity)) {
+        ws.wallRtt = rtt;
+        ws.wallOffset = server - (ping.wall + elapsed / 2);
+      }
     }
   }
   else if (kind === "q") { $("permission").hidden = false; $("permText").textContent = "The app asks for: " + body; }
@@ -1156,7 +1162,11 @@ const drawnAt = [], frameLat = [], encodes = [], sizes = [], inputLat = [];
 let pendingInput = 0;
 // The server's clock minus this one's (frames carry the server's time): from the quickest of a few round trips.
 let clockOffset = 0, bestRtt = Infinity;
-function syncClock() { send("t " + now()); }
+function syncClock() {
+  const sent = now();
+  if (ws) ws.wallPing = {sent, wall: Date.now()};  // only the latest ping needs a wall timestamp
+  send("t " + sent);
+}
 function push(a, v, n) { a.push(v); if (a.length > n) a.shift(); }
 function median(a) { if (!a.length) return NaN; const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; }
 const received = [];  // [time, bytes] of the last second's frames

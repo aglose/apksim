@@ -16,7 +16,8 @@ const script = part("function log(line)", "function addApp(")
 const ticket = "v1.d" + "1".repeat(24) + "." + "a".repeat(64) + ".10005.synthetic";
 const noop = () => {};
 
-const samples = ["awake", "fastest before sleep", "fastest after sleep"];
+const samples = ["awake", "fastest before sleep", "fastest after sleep", "sleep during sync",
+  "sleep during first sync", "sleep during last sync"];
 function tab(serverSkew = 0, sample = "awake") {
   const nodes = {}, sockets = [], timers = new Set(), listeners = {};
   const $ = id => nodes[id] ||= {};
@@ -47,22 +48,30 @@ function tab(serverSkew = 0, sample = "awake") {
     resetPlayout: noop, socketClosed: noop, inWindow: noop, dropHold: noop, closeDecoder: noop,
     offerAppDevice: noop, fit: noop, pref: noop, getMacWait: noop };
   const api = vm.runInNewContext('"use strict"; let mode, onHome, shareKey, attaching;\n' + script +
-    '\n({openSocket, syncClock, restartOnServer, start, stop})', env);
+    '\n({openSocket, syncClock, restartOnServer, start, stop, frameRtt: () => bestRtt})', env);
   const last = () => sockets.at(-1);
   const query = () => new URL(last().url).searchParams;
   // Echo the page's real sync request with the server time at the midpoint. Only wall time advances in sleep.
-  function sync(rtt) {
+  function sync(rtt, pause = 0) {
     api.syncClock();
     assert.equal(last().sent, "t " + env.now());
     const server = time + serverSkew + rtt / 2;
-    time += rtt;
+    time += rtt + pause;
+    performanceLag += pause;
     last().message(last().sent + " " + server);
   }
   api.openSocket("wss://example.invalid/sim/ws?app=a", false);
-  sync(sample === "fastest after sleep" ? 40 : 20);
-  time += sleep;
-  performanceLag += sleep;
-  sync(sample === "fastest after sleep" ? 20 : 40);
+  if (sample.startsWith("sleep during")) {
+    if (sample !== "sleep during first sync") sync(20);
+    sync(10, sleep);
+    if (sample !== "sleep during last sync") sync(40);
+    assert.equal(api.frameRtt(), 10, "playout still uses the shortest performance-clock round trip");
+  } else {
+    sync(sample === "fastest after sleep" ? 40 : 20);
+    time += sleep;
+    performanceLag += sleep;
+    sync(sample === "fastest after sleep" ? 20 : 40);
+  }
   sockets.pop();  // count only fallback attempts below
   function fallback(t = ticket) {
     api.restartOnServer(new URLSearchParams({app: "a", open: "fixture://saved"}), "move failed " + t, t);
@@ -111,6 +120,12 @@ for (const cancel of [
   retry();
   assert.equal(t.sockets.length, n, "stale retry");
   assert.notEqual(t.$("overlayBtn").textContent, "Retry with saved data");
+}
+for (const sample of ["awake", "sleep during sync"]) {
+  const t = tab(0, sample), retry = t.offer();
+  t.advance(6000, false);
+  retry();
+  assert.equal(t.sockets.length, 1, "stale retry after " + sample);
 }
 for (const sample of samples) {
   const t = tab(0, sample), retry = t.offer();
