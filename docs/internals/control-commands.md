@@ -377,8 +377,9 @@ text field raises a drawn keyboard and the app gets real IME insets (imePadding/
 An explicit `keyboard show` holds only until the keyboard is up: the app's own hide, through either API, then takes it down
 for good (`scripts/check-soft-keyboard.py`, testapks/keyboard-fixture).
 While the keyboard is up the manager's visibility and the window's requested IME type are both set, however it was raised or
-brought back, so clearing either one dismisses it (issue 1269). So does its window's editor losing the focus (`hadEditor`,
-which says nothing about a window the keyboard returns to). A forced show works without an editor.
+brought back, so clearing either one dismisses it (issue 1269). The editor losing the focus does not, as on an Android 17 emulator
+(`clearFocus()`, or the focus on a label): an app that wants it gone asks, as React Native does on blur. A forced show
+works without an editor.
 If a transparent editor opens while the keyboard is up, `SoftKeyboard.tick` removes the IME source from
 the previous window and installs it on the new one. Tick, show and hide use the same focusable window search as
 keys, skipping `FLAG_ALT_FOCUSABLE_IM` too. A plain confirmation alert takes keys but leaves the keyboard
@@ -386,7 +387,7 @@ with the editor below it. When another window takes focus while it has the keybo
 to hide the keyboard and again to close the editor. The visible frame underneath should return to its previous height.
 Changing bars replaces the insets state, so the keyboard puts back its IME source. `SystemBars.notifyWindows` gives the
 resize the display frame Robolectric kept separately, or the bottom would be zero less the insets. `agent-controls-check.py`
-checks both ways of showing and hiding it, a field losing focus and the change to buttons. In a window it clicks Back there.
+checks both ways of showing and hiding it, that a field losing focus keeps it, the return from another activity and the change to buttons. In a window it clicks Back there.
 `rotary N [COUNT [INTERVAL_MS]]` (the crown, `SOURCE_ROTARY_ENCODER`/`AXIS_SCROLL`; the wheel sends it on a watch device).
 Each repeat is a separate event at display centre, at least 20 ms apart by default. The window's own input waits behind the
 turns, so a command whose turns take over two minutes is refused.

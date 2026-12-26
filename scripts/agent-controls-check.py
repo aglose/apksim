@@ -85,16 +85,21 @@ assert a("events off") == "ok" and b("events").startswith("error:")
 a("open apksim://dialogs?ime=1")
 until(b, "nodes", "Activity bottom 1734")
 a("keyboard soft on")
-# Either API can dismiss what the other showed. Losing the editor hides the keyboard too (issue 1269).
+# Either API can dismiss what the other showed (issue 1269).
 for show, hide in (("Show input", "Hide input"), ("Show input", "Hide insets"),
-                   ("Show insets", "Hide input"), ("Show insets", "Hide insets"), ("Show input", "Clear focus")):
+                   ("Show insets", "Hide input"), ("Show insets", "Hide insets")):
     a("tap-text " + show)
     until(b, "nodes", "Activity bottom 1140")
     a("tap-text " + hide)
     until(b, "nodes", "Activity bottom 1734")
     until(b, "keyboard", "hidden")
-a("tap-text Show input")
-until(b, "nodes", "Activity bottom 1140")
+# A field that only loses the focus keeps the keyboard, as on an Android 17 emulator.
+for lose in ("Clear focus", "Focus label"):
+    a("tap-text Show input")
+    until(b, "nodes", "Activity bottom 1140")
+    a("tap-text " + lose)
+    assert a("settle 10000 300").startswith("settled")
+    assert "Activity bottom 1140" in b("nodes") and "showing" in b("keyboard"), lose
 win = a("window")
 if win.startswith("visible"):
     # A tap on the handle over the keyboard must not reach the app underneath.
@@ -150,7 +155,12 @@ until(b, "nodes", "Activity bottom 1140")
 a("open apksim://dialogs")
 until(b, "nodes", "Behind the dialogs")
 until(b, "keyboard", "hidden")
+# Back in the window that had it, the keyboard returns, and stays: both of its requests are set again.
 a("back")
+until(b, "nodes", "Activity bottom 1140")
+assert a("settle 10000 300").startswith("settled")
+assert "showing" in b("keyboard")
+a("tap-text Hide input")
 until(b, "nodes", "Activity bottom 1734")
 a("keyboard soft off")
 a("network failures clear")

@@ -80,7 +80,7 @@ title: "Script and automate Android apps: control commands"
 | **Deterministic tests** | `settle [MAX_MS] [QUIET_MS] [HORIZON_MS]`, `restart [URL]`, `clock [ISO\|epoch-ms\|real]`, `diff GOLDEN ACTUAL [MAP] [DELTA]` |
 | **Performance &amp; misc** | `frames`, `fps`, `shaders`, `video [blank\|on]`, `maxfps [N]`, `stats`, `ping`, `quit` |
 
-With `keyboard soft on`, use `keyboard show` to bring up the keyboard. In the Mac window the keys span the screen above the gesture handle or navigation buttons. The keyboard hides when the app dismisses the IME or focus leaves the editor.
+With `keyboard soft on`, use `keyboard show` to bring up the keyboard. In the Mac window the keys span the screen above the gesture handle or navigation buttons. The keyboard hides when the app dismisses the IME. As on Android, it stays up when a field only loses focus.
 
 If a full-screen editor opens over the activity, the IME insets move to that window. A confirmation alert without an editor leaves them with the editor underneath. `getWindowVisibleDisplayFrame` reflects the space above the keyboard. Press Back once to hide it and again to dismiss the editor.
 

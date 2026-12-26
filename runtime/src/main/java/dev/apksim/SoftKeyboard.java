@@ -32,8 +32,6 @@ final class SoftKeyboard {
   private final Map<InsetsController, Boolean> hadKeyboard = new WeakHashMap<>();
   /** The window an explicit `keyboard show` (showSoftInput) asked for the keyboard: it asks until dismissed. */
   private InsetsController shownBy;
-  /** An editor had the focus in imeWindow at the last tick: only that window loses the keyboard with its editor. */
-  private boolean hadEditor;
   private int screenWidth, screenHeight, height;
 
   SoftKeyboard(Application app) {
@@ -92,8 +90,9 @@ final class SoftKeyboard {
     // Either API can raise the keyboard, and both say visible while it is up (apply sets the window's type, the show
     // below the manager's flag), so in the window that has it one of them saying hidden is the app's hide (issue 1269).
     // A window it returns to is not judged yet: `keyboard show` and the return may leave one of the two behind.
+    // The editor losing the focus is no hide: Android 17 keeps the keyboard up with nothing or a label focused.
     boolean insets = c != null && (c.getRequestedVisibleTypes() & WindowInsets.Type.ime()) != 0;
-    if (wanted && c == imeWindow && c != shownBy && (!input || !insets || hadEditor && !editorFocused(target))) {
+    if (wanted && c == imeWindow && c != shownBy && (!input || !insets)) {
       dismiss(roots);
       wanted = false;
     }
@@ -101,7 +100,6 @@ final class SoftKeyboard {
       View focus = target.findFocus();
       manager.showSoftInput(focus != null ? focus : target, 0);
     }
-    hadEditor = wanted && editorFocused(target);
     // A new editor can open over a window while the keyboard stays up. Move its insets
     // with it, and clear the original window even when Back hides it in the new one.
     if (imeWindow != null && (!wanted || imeWindow != c)) {
