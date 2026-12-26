@@ -1,0 +1,33 @@
+# Main only. No PR code, titles, logs, artifacts or credentials in the notification.
+name: main-triage
+on:
+  workflow_run:
+    workflows: [ci, startup-gate, release, main-commits, docs, corpus, windows-wrapper]
+    branches: [main]
+    types: [completed]
+
+permissions:
+  actions: read
+  checks: read
+  contents: read
+
+jobs:
+  triage:
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      contains(fromJSON('["failure","timed_out","startup_failure","action_required"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: main-triage
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+          sparse-checkout: scripts/main-triage.py
+          sparse-checkout-cone-mode: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          MAIN_TRIAGE_URL: ${{ secrets.MAIN_TRIAGE_URL }}
+        run: python3 -I scripts/main-triage.py --notify
