@@ -33,7 +33,8 @@ Usage: crawl-check.py [--apk APK] [--out DIR] [--quick] [--docker IMAGE] [-j N] 
    was launched again on an emptied slot, `relaunches`, for those two files), and with `--keep-app-state` it is not
    (what a walk did before: later captures saw what earlier taps had written).
 12. `--keep-data -j 2` from a slot prepared by a launch that tapped Write: the slot screen shows the prepared values,
-   the second instance is used, the prepared slot's files are unchanged and no copy is left (not with --docker).
+   the second instance is used, the prepared slot's files are unchanged and no copy is left. This check uses its own
+   temporary APKSIM_HOME for both preparation and the walk. Skipped with --docker and --part walk.
 13. A walk stopped with SIGTERM while it explores depth 1 exits 143 within 4 s with crawl.json written (`stopped`,
    `cut_by`, `unexplored` ids); `--seed` on it with `--only-file` of those ids ends with walk 1's screens and
    transitions, every screen captured.
@@ -51,7 +52,9 @@ Usage: crawl-check.py [--apk APK] [--out DIR] [--quick] [--docker IMAGE] [-j N] 
 --quick (CI, where the image is slow) walks to depth 2 and leaves out what only prints a time. --docker IMAGE runs crawl.py in the Linux image
 (`--entrypoint crawl.py`, OUT mounted at /work) as scripts/ci-smoke.sh does. Exit status 1 on any failed expectation.
 """
-import argparse, concurrent.futures, hashlib, json, os, re, shutil, signal, subprocess, sys, threading, time
+import argparse, concurrent.futures, hashlib, json, os, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time
+from contextlib import contextmanager
+from pathlib import Path
 import xml.etree.ElementTree as ET
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -91,7 +94,46 @@ class CrawlFailure(Exception):
     """Raised when a crawl subprocess exits unexpectedly or omits crawl.json."""
 
 
-def crawl(apk, out, *extra, expect=(0, 1), mounts=()):
+@contextmanager
+def defer_stop():
+    # Don't lose the child between fork and Popen returning its handle, or interrupt its reaping.
+    pending = []
+    saved = {s: signal.signal(s, lambda n, _f: pending.append(n)) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    try:
+        yield
+    finally:
+        for s, h in saved.items():
+            signal.signal(s, h)
+    if pending:
+        sys.exit(128 + pending[0])
+
+
+@contextmanager
+def keep_child(cmd, env, stdout):
+    """Check 12 only. Give the launch and the walk separate groups so a stop also reaches the walk's workers."""
+    proc = None
+    try:
+        with defer_stop():
+            proc = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=stdout, stderr=subprocess.STDOUT,
+                                    text=True, start_new_session=True)
+        yield proc
+    finally:
+        with defer_stop():
+            if proc is not None and proc.poll() is None:
+                for sig in (signal.SIGTERM, signal.SIGKILL):
+                    try:
+                        os.killpg(proc.pid, sig)
+                    except ProcessLookupError:
+                        pass
+                    try:
+                        proc.wait(timeout=5)
+                        break
+                    except subprocess.TimeoutExpired:
+                        if sig == signal.SIGKILL:
+                            raise
+
+
+def crawl(apk, out, *extra, expect=(0, 1), mounts=(), keep_env=None):
     """[mounts]: (host file, container path) pairs added with --docker (the image's state folder is /opt/apksim/work)."""
     if DOCKER:
         image, platform, work = DOCKER
@@ -105,7 +147,13 @@ def crawl(apk, out, *extra, expect=(0, 1), mounts=()):
     except OSError:
         pass
     t0 = time.time()
-    p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if keep_env is None:
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    else:
+        with tempfile.TemporaryFile(mode="w+") as log, keep_child(cmd, keep_env, log) as child:
+            code = child.wait(timeout=600)
+            log.seek(0)
+            p = subprocess.CompletedProcess(cmd, code, log.read())
     secs = time.time() - t0
     with _LOCK:
         print(f"     crawl {' '.join(extra)[:110]}: {secs:.0f} s, exit {p.returncode}", flush=True)
@@ -217,6 +265,56 @@ def walk_1(args, starts, matrix, opts, a_dir):
         with open(args.signal_after_timing, "w") as f:
             f.write("done\n")
     return doc, screens, secs_a, secs_g
+
+
+def prepare_slot(apk, env, prepared):
+    # A cold launch execs the JVM with the launcher's PID. Its own scratch folder gives the bound port.
+    cmd = [os.path.join(ROOT, "apksim"), "--headless", "--control", "auto", "--data-slots", "ckprep", apk]
+    with keep_child(cmd, env, subprocess.DEVNULL) as child:
+        def require_live():
+            if child.poll() is not None:
+                raise CrawlFailure(f"slot preparation exited early ({child.returncode})")
+
+        port_file = Path(env["APKSIM_HOME"], "tmp", str(child.pid), "control.port")
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline:
+            require_live()
+            try:
+                port = port_file.read_text().strip()
+            except FileNotFoundError:
+                port = ""
+            if port:
+                break
+            time.sleep(0.05)
+        else:
+            raise CrawlFailure("slot preparation did not publish its control port")
+        if not re.fullmatch(r"[0-9]{1,5}", port) or not 0 < int(port) <= 65535:
+            raise CrawlFailure("invalid slot preparation port")
+
+        # Never reconnect between identification and input, even if another instance takes the port.
+        with socket.create_connection(("127.0.0.1", int(port)), timeout=5) as sock, sock.makefile("rb") as replies:
+            sock.settimeout(30)
+
+            def send(command):
+                require_live()
+                sock.sendall((command + "\n").encode())
+
+            def ask(command):
+                send(command)
+                reply = replies.readline(65536)
+                if not reply.endswith(b"\n"):
+                    raise CrawlFailure(f"incomplete reply to {command}")
+                return reply.decode().strip()
+
+            if ask("ping") != "pong" or f" pid={child.pid} data={prepared} clockAheadMs=" not in ask("stats"):
+                raise CrawlFailure("control did not identify the preparation process and slot")
+            for command in ("open apksim://slot", "wait until text=Write timeout=15000", "tap-text Write",
+                            "wait until textContains=sdcard=written timeout=15000"):
+                if not ask("checked " + command).startswith("ok "):
+                    raise CrawlFailure(f"slot preparation failed at {command}")
+            send("quit")  # exits without a reply, flushing Settings
+        if child.wait(timeout=60) != 0:
+            raise CrawlFailure(f"slot preparation exited with {child.returncode}")
 
 
 def main():
@@ -763,21 +861,13 @@ def main():
         print(f"     walk with --record-deps {timings['deps']:.0f} s{without} ({timings['dscreens']} screens)")
 
     # 12: --keep-data with two instances (Mac only)
-    if not DOCKER and args.part != "walk":
-        ref = state_ref.get("ref")
-        state = snapshot.state_dir()
+    def task_keep_data(state):
+        # The preparation and both workers share only this new state. No standby or trainer can outlive it.
+        env = dict(os.environ, APKSIM_HOME=state, APKSIM_STANDBY="0", APKSIM_NO_TRAIN="1", APKSIM_APK_AOT="0",
+                   APKSIM_NO_DEFAULTS="1", APKSIM_DEVICE_PROFILE="")
         data = os.path.join(state, "cache", "data", "dev.apksim.composeapp")
         prepared = os.path.join(data, "ckprep-0")
-        prep = subprocess.Popen([os.path.join(ROOT, "apksim"), "--headless", "--fresh", "--control", "7487",
-                                 "--data-slots", "ckprep", args.apk], stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
-        drive = [sys.executable, os.path.join(ROOT, "scripts", "drive.py"), "7487"]
-        for _ in range(90):
-            if "pong" in subprocess.run(drive + ["ping"], capture_output=True, text=True).stdout:
-                break
-            time.sleep(1)
-        subprocess.run(drive + ["wait 1500", "open apksim://slot", "wait 2000", "tap-text Write", "wait 1500", "quit"],
-                       capture_output=True)
-        prep.wait(timeout=60)
+        prepare_slot(args.apk, env, prepared)
 
         def tree_sum():
             h = hashlib.sha256()
@@ -792,18 +882,34 @@ def main():
         before = tree_sum()
         kd_dir = os.path.join(args.out, "keep-data")
         doc19, timings["k"], _ = crawl(args.apk, kd_dir, "--start", "apksim://slot", "-j", "2", "--matrix", "appearance=light",
-                                       "--max-depth", "1", "--keep-data", "--", "--data-slots", "ckprep")
+                                       "--max-depth", "1", "--keep-data", "--", "--data-slots", "ckprep", keep_env=env)
         seen = root_capture(doc19, kd_dir)
+        ref = state_ref.get("ref")
+        written = "at app start: setting=written seed=null sdcard=written"
+        shown = any(s["path"] == {"start": "apksim://slot", "steps": []} and written in s.get("texts", [])
+                    for s in doc19["screens"])
         bad = [f for f in doc19["findings"] if f["kind"] in ("replay", "capture", "flaky")]
-        left = [n for n in os.listdir(data) if re.match(r"k[0-9a-f]{8}\d+-0(\.device)?$", n)]
-        logs = os.listdir(os.path.join(kd_dir, "logs"))
-        check(seen is not None and seen != ref and not bad and tree_sum() == before and not left
-              and any("instance-1." in n for n in logs),
+        left = sorted(set(os.listdir(data)) - {"ckprep-0", "ckprep-0.device"})
+        unchanged = tree_sum() == before
+        # The output directory may have logs from earlier runs. Look for this run's slot copies.
+        workers = {i for i in (0, 1) for log in Path(kd_dir, "logs").glob(f"*-instance-{i}.*.log")
+                   if f"[apksim] data slot {data}/k" in log.read_text(errors="replace")}
+        check(shown and seen is not None and ref is not None and seen != ref and not bad and unchanged and not left
+              and workers == {0, 1},
               "--keep-data -j 2: both instances start from copies of the prepared slot, which is left as it was",
-              f"prepared values shown: {seen != ref}, findings {[f['detail'][:80] for f in bad]}, prepared slot unchanged: "
-              f"{tree_sum() == before}, copies left {left}, second instance used: {any('instance-1.' in n for n in logs)}")
-        for d in (prepared, prepared + ".device"):
-            shutil.rmtree(d, ignore_errors=True)
+              f"prepared values shown: {shown}, findings {[f['detail'][:80] for f in bad]}, prepared slot unchanged: "
+              f"{unchanged}, copies left {left}, workers: {sorted(workers)}")
+
+    if not DOCKER and args.part != "walk":
+        handlers = {s: signal.signal(s, lambda n, _f: sys.exit(128 + n)) for s in (signal.SIGTERM, signal.SIGHUP)}
+        try:
+            with tempfile.TemporaryDirectory(prefix="crawl-keep-") as state:
+                task_keep_data(os.path.realpath(state))
+        except (CrawlFailure, OSError, UnicodeError, subprocess.TimeoutExpired) as e:
+            check(False, f"--keep-data: {e}")
+        finally:
+            for s, h in handlers.items():
+                signal.signal(s, h)
 
     if args.part != "sweep":
         print(f"timings: walk+captures {secs_a:.0f} s ({len(screens)} screens, {len(doc['edges'])} transitions), "
@@ -819,4 +925,5 @@ def main():
     print("crawl-check: all passed")
 
 
-main()
+if __name__ == "__main__":
+    main()
