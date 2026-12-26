@@ -96,7 +96,11 @@ ground truth (no emulator image was at hand).
 `adb push/pull` (and `ls`) see `/data/data/PKG` = `/data/user/0/PKG` (the app's persistent data folder),
 `/sdcard` = `/storage/emulated/0` (the data slot's external storage, kept across launches: `SlotDevice`; per test in
 test runs) and `/data/local/tmp` (this
-instance's scratch); anything else is refused. `pm clear PKG` fails with a pointer to `--fresh` / `ctl.py erase`
+instance's scratch); anything else is refused. Each sync SEND creates a unique hidden sibling with `CREATE_NEW`
+and the `.adbpush` suffix MediaStore skips. A fixed name could truncate an unrelated file or leave another writer
+on a file already published. On DONE, close, mark as pushed and set the unsigned timestamp before the atomic rename.
+A failed or interrupted transfer removes only its own staging file. The sender's mode is still ignored.
+`pm clear PKG` fails with a pointer to `--fresh` / `ctl.py erase`
 (here the instance is both the app's process and the device, and the app's open databases would outlive a delete).
 Tools with an on-device server work (checked with the Android CLI: `android layout`, `input tap|text|scroll|key`,
 `screen capture`): `adb install` (push + `pm install`, or `pm install-create/-write/-commit` as adblib streams it)
