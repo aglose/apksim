@@ -57,8 +57,8 @@ run skipped "$LOADER#aSkippedLibraryIsALinkErrorNamingItsEntry" -e skipLibrary t
 run fallthrough "$LOADER#theFallthroughSwitchBindsTheHostsFunctions" -- --jvm -Dapksim.nativeFallthrough=true
 clang -O2 "$ROOT/testapks/loader-fixture/tiocoutq.c" -o "$OUT/tiocoutq"
 "$OUT/tiocoutq" "$ROOT/work/runtime/libelfloader.dylib" || fail=1
-# Descriptors that go between Java and native code: who closes them.
-run descriptors "dev.apksim.composeapp.DescriptorOwnershipTest"
+# Descriptors that go between Java and native code: who closes them, and ART's FileDescriptor.descriptor field.
+run descriptors "dev.apksim.composeapp.DescriptorOwnershipTest,dev.apksim.composeapp.FileDescriptorFieldTest"
 # Os.chown, fchmod and the extended attributes, which on a Mac are the JDK's over macOS's own (FileAttributes).
 FRAMEWORK=dev.apksim.composeapp.FrameworkNativesTest
 run attributes "$FRAMEWORK#chownTakesOnlyTheAppsOwnIds,$FRAMEWORK#fchmodAppliesTheMode,$FRAMEWORK#extendedAttributesAreKeptWithTheFile,$FRAMEWORK#apksimsMarkOnAPushedFileIsNotTheApps"

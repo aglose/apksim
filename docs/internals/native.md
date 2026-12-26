@@ -76,6 +76,15 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `aNativeMethodsArrayDoesNotInitializeItsClass`, `findClassDoesNotWaitForAnotherThreadsInitializer` and
   `aSubclassIsNotUsableWhileItsBaseRegistersItsNatives` (`onloadfixture.c`), and `DexLoadingTest`'s
   `aLoadersLibraryPathIsLookedIn` and `aNativeMethodCalledByJniOnLoadFindsItsOwnLoadersClasses` (`pluginfixture.c`).
+- **`java.io.FileDescriptor.descriptor` in JNI** (`jnifields.h`, in both bridges): ART stores the native descriptor in
+  a private `int descriptor` field, whereas OpenJDK stores it in `int fd`. `s_get_field_id` wraps `table->GetFieldID`
+  and, when `sig` is `"I"`, `name` is `"descriptor"`, and `cls` is `java/io/FileDescriptor` (exact `IsSameObject` match
+  against a global ref cached at install time; `FileDescriptor` is `final`), delegates to HotSpot's `GetFieldID(env,
+  cls, "fd", "I")`. Every other lookup checks only `sig[0] == 'I' && sig[1] == '\0'` before falling through. Because
+  the returned `jfieldID` is HotSpot's real `fd` field ID, `GetIntField`, `SetIntField`, `ToReflectedField` and
+  `FromReflectedField` work natively on any thread (including attached native threads) without further interception.
+  Other `FileDescriptor` fields on ART (`ownerId`, `releaseLock`, `NO_OWNER`) have no OpenJDK counterpart and still
+  throw `NoSuchFieldError`. Checked by `fdfieldfixture.c` (`libfdfieldfixture.so`) / `FileDescriptorFieldTest`.
 - `System.load(path)` from the app's own code loads the file there when it is a library of this machine's and not one of
   the extracted ones; anything else is looked up in the APK by its file name, as all paths were before.
 - A native library calling `load` or `loadLibrary` on System or Runtime, or `System.mapLibraryName`, through JNI uses the same `Natives` entry
@@ -179,7 +188,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   nested class (`Outer$Inner`, `_00024` in the symbol) or any other such character was never bound
   (UnsatisfiedLinkError at its first call; issue 813). `loaderfixture.c` `overloaded` /
   `NativeLoaderTest.overloadedNativesWithANestedClassInTheSignatureAreBound`. JNI's own table is HotSpot's apart from the
-  varargs slots, RegisterNatives (`jnibridge.c`), FindClass and NewObjectArray (`jniclasses.h`), so
+  varargs slots, RegisterNatives (`jnibridge.c`), FindClass and NewObjectArray (`jniclasses.h`), GetFieldID (`jnifields.h`), and the library-load / ClassLoader.loadClass hooks (`jniload.h`, `jninames.h`), so
   `IsAssignableFrom(clazz1, clazz2)` is HotSpot's, and right: "can clazz1 be cast to clazz2", as ART's `c2->IsAssignableFrom(c1)` (issue 812 read it the other way round);
   `loaderfixture.c` `assignable` / `NativeLoaderTest.isAssignableFromFollowsTheJniSpec` pins it.
 - On the Mac every registered ELF method enters through `jnibridge.c`'s `jt_common`, including those with all

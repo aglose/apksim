@@ -15,6 +15,7 @@
 #include "criticalnative.h"
 #include "elfloader.h"
 #include "jniclasses.h"
+#include "jnifields.h"
 #include "jninames.h"
 #include "jniload.h"
 
@@ -475,6 +476,7 @@ static void install_table(JNIEnv *env, jclass cls) {
   copy->RegisterNatives = s_register_natives;
   jni_load_install(env, copy);
   jni_classes_install(env, cls, copy);
+  jni_fields_install(env, copy);
   (*jvmti)->SetJNIFunctionTable(jvmti, copy);
 }
 
