@@ -1430,7 +1430,22 @@ device_standby_and_pressure() {
   docker run --rm --init --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:/checks:ro" --entrypoint bash "$IMAGE" \
     /checks/check-memory-pressure.sh app.apk apksim
 }
-run_lanes "slot::device_slot" "net-cache-crossapp::device_net_cache_crossapp" "standby-pressure::device_standby_and_pressure" "notices-taps::device_notices_then_taps"
+device_vpn() {
+  # Live Linux TUN VpnService: ToyVpn-style packet loop, protect() bypass, foreign-rule refusal, restart/quit cleanup,
+  # and addDisallowedApplication(ownPackage) uidrange exclusion.
+  if [[ -e /dev/net/tun ]]; then
+    docker run --rm --init --cap-add=NET_ADMIN --device /dev/net/tun --platform "$PLATFORM" \
+      -v "$ROOT/testapks/vpn-fixture/vpn-fixture.apk:/work/vpn-fixture.apk:ro" \
+      -v "$ROOT/scripts:/checks:ro" --entrypoint bash "$IMAGE" \
+      /checks/vpn-live-check.sh /work/vpn-fixture.apk apksim
+  elif [[ -n "${CI:-}" ]]; then
+    echo "ci-smoke: /dev/net/tun is absent on this CI runner; cannot run live VPN check" >&2
+    exit 1
+  else
+    echo "ci-smoke: /dev/net/tun is absent on this host; live VPN check skipped" >&2
+  fi
+}
+run_lanes "slot::device_slot" "net-cache-crossapp::device_net_cache_crossapp" "standby-pressure::device_standby_and_pressure" "notices-taps::device_notices_then_taps" "vpn::device_vpn"
 fi  # device
 
 if part replay; then

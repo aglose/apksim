@@ -1,11 +1,12 @@
 package dev.apksim;
 
-import android.app.PendingIntent;
+import android.app.Application;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.IpPrefix;
+import android.net.LinkAddress;
 import android.net.Network;
-import android.net.ProxyInfo;
 import android.net.RouteInfo;
 import android.net.VpnService;
 import android.os.ParcelFileDescriptor;
@@ -32,25 +33,26 @@ import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
 import org.robolectric.shadows.ShadowVpnService;
+import org.robolectric.util.ReflectionHelpers;
 
 /**
  * Linux TUN implementation of {@link VpnService} for Docker / netns runs (requires {@code --cap-add=NET_ADMIN}
- * and {@code --device /dev/net/tun}).
+ * and {@code --device /dev/net/tun}; do not combine with {@code --network host}).
  *
  * <p>{@code VpnService.prepare()} returns {@code null} (pre-authorized). {@code VpnService.Builder.establish()}
- * opens {@code /dev/net/tun} ({@code IFF_TUN | IFF_NO_PI}), brings up the kernel TUN interface with the requested
- * addresses, MTU, routes, and DNS, installs Linux policy-routing rules so unmarked traffic routes into the TUN
- * while {@code VpnService.protect(fd)} marks outbound proxy sockets with {@code SO_MARK = 0x20000} so they bypass
- * the TUN via the {@code main} routing table, and returns a real {@link ParcelFileDescriptor} whose
+ * reads the real {@link VpnService.Builder} state, refuses to overwrite foreign tunnels or policy rules in the
+ * network namespace, opens {@code /dev/net/tun} ({@code IFF_TUN | IFF_NO_PI}), brings up the kernel TUN interface
+ * with the requested addresses, MTU, routes, and DNS, installs Linux policy-routing rules so unmarked traffic routes
+ * into the TUN while {@code VpnService.protect(fd)} marks outbound proxy sockets with {@code SO_MARK = 0x20000} so
+ * they bypass the TUN via the {@code main} routing table, and returns a real {@link ParcelFileDescriptor} whose
  * {@code detachFd()} hands the kernel TUN descriptor to the VPN engine.
  */
 public final class LinuxVpn {
@@ -73,17 +75,27 @@ public final class LinuxVpn {
   static final int VPN_BYPASS_MARK = 0x20000;
   static final int VPN_ROUTE_TABLE = 200;
   static final int RULE_PREF_BYPASS_MARK = 100;
+  static final int RULE_PREF_EXCLUDE_SELF_UID = 105;
   static final int RULE_PREF_LOOPBACK = 110;
   static final int RULE_PREF_MAIN_SPECIFIC = 120;
   static final int RULE_PREF_VPN_TABLE = 200;
+  static final Set<Integer> OWNED_RULE_PREFS = Set.of(
+      RULE_PREF_BYPASS_MARK,
+      RULE_PREF_EXCLUDE_SELF_UID,
+      RULE_PREF_LOOPBACK,
+      RULE_PREF_MAIN_SPECIFIC,
+      RULE_PREF_VPN_TABLE);
 
   private static final Path RESOLV_CONF = Path.of("/etc/resolv.conf");
+  private static final Path SYS_CLASS_NET = Path.of("/sys/class/net");
   private static final Object LOCK = new Object();
   private static final AtomicBoolean PROTECT_ERROR_LOGGED = new AtomicBoolean();
 
-  private static volatile boolean shutdownHookRegistered;
+  private static volatile boolean cleanupHooksRegistered;
   private static String activeInterface;
+  private static boolean activeHasIpv4Rules;
   private static boolean activeHasIpv6;
+  private static boolean activeExcludeSelf;
   private static byte[] savedResolvConf;
   private static boolean resolvConfModified;
 
@@ -91,6 +103,7 @@ public final class LinuxVpn {
   private static MethodHandle ioctlFn;
   private static MethodHandle setsockoptFn;
   private static MethodHandle closeFn;
+  private static MethodHandle getuidFn;
   private static StructLayout callStateLayout;
   private static VarHandle errnoHandle;
 
@@ -124,6 +137,15 @@ public final class LinuxVpn {
     }
   }
 
+  record Config(
+      int mtu,
+      boolean blocking,
+      List<Cidr> addresses,
+      List<Cidr> routes,
+      List<Cidr> excludedRoutes,
+      List<InetAddress> dnsServers,
+      boolean excludeSelf) {}
+
   static boolean isContainer() {
     return Files.exists(Path.of("/.dockerenv")) || Files.exists(Path.of("/run/.containerenv"));
   }
@@ -152,6 +174,19 @@ public final class LinuxVpn {
     }
   }
 
+  /**
+   * Returns the real Linux kernel UID via libc {@code getuid()} (not {@code /proc/self/status}, whose {@code Uid:}
+   * line is rewritten by {@code devicepaths.c} to the simulated Android app UID).
+   */
+  static int currentUid() {
+    initNative();
+    try {
+      return (int) getuidFn.invokeExact();
+    } catch (Throwable e) {
+      return -1;
+    }
+  }
+
   static boolean available() {
     String prop = System.getProperty("apksim.vpn");
     if (HostOs.MAC || Boolean.getBoolean("apksim.beamSandbox") || "false".equals(prop)) return false;
@@ -173,12 +208,53 @@ public final class LinuxVpn {
     return InetAddress.ofLiteral(address);
   }
 
+  /**
+   * Returns the first owned rule preference ({@code 100}, {@code 105}, {@code 110}, {@code 120}, {@code 200}) found
+   * in {@code ip rule show} output, or {@code -1} if none conflict.
+   */
+  static int findConflictingRulePref(String ruleOutput) {
+    if (ruleOutput == null || ruleOutput.isEmpty()) return -1;
+    for (String line : ruleOutput.split("\n")) {
+      String trimmed = line.trim();
+      int colon = trimmed.indexOf(':');
+      if (colon <= 0) continue;
+      try {
+        int pref = Integer.parseInt(trimmed.substring(0, colon));
+        if (OWNED_RULE_PREFS.contains(pref)) return pref;
+      } catch (NumberFormatException ignored) {
+      }
+    }
+    return -1;
+  }
+
+  static boolean hasNonEmptyLines(String output) {
+    return output != null && !output.trim().isEmpty();
+  }
+
+  /**
+   * Interprets {@code ip [-4|-6] route show table N}: exit 2 with {@code FIB table does not exist} means the table has
+   * never been created yet (empty), exit 0 with lines means foreign routes exist, and other errors return {@code null}
+   * (unknown / failed query).
+   */
+  static Boolean isRouteTablePopulated(int exitCode, String output) {
+    if (exitCode == 0) return hasNonEmptyLines(output);
+    if (output != null && output.contains("FIB table does not exist")) return Boolean.FALSE;
+    return null;
+  }
+
+  static boolean shouldExcludeSelf(String ownPackage, List<String> allowedApps, List<String> disallowedApps) {
+    if (ownPackage == null || ownPackage.isEmpty()) return false;
+    if (disallowedApps != null && disallowedApps.contains(ownPackage)) return true;
+    return allowedApps != null && !allowedApps.isEmpty() && !allowedApps.contains(ownPackage);
+  }
+
   static String buildV4Batch(
       String ifname,
       int mtu,
       List<Cidr> addresses,
       List<Cidr> routes,
-      List<Cidr> excludedRoutes) {
+      List<Cidr> excludedRoutes,
+      int excludeUid) {
     int effectiveMtu = mtu > 0 ? mtu : 1500;
     StringBuilder batch = new StringBuilder();
     batch.append("link set dev ").append(ifname).append(" mtu ").append(effectiveMtu).append(" up\n");
@@ -189,7 +265,6 @@ public final class LinuxVpn {
       }
     }
 
-    batch.append("route flush table ").append(VPN_ROUTE_TABLE).append('\n');
     boolean hasV4Route = false;
     for (Cidr r : routes) {
       if (r.isIpv4()) {
@@ -208,6 +283,10 @@ public final class LinuxVpn {
     if (hasV4Route) {
       batch.append("rule add pref ").append(RULE_PREF_BYPASS_MARK)
           .append(" fwmark ").append(VPN_BYPASS_MARK).append(" lookup main\n");
+      if (excludeUid >= 0) {
+        batch.append("rule add pref ").append(RULE_PREF_EXCLUDE_SELF_UID)
+            .append(" uidrange ").append(excludeUid).append('-').append(excludeUid).append(" lookup main\n");
+      }
       batch.append("rule add pref ").append(RULE_PREF_LOOPBACK)
           .append(" to 127.0.0.0/8 lookup main\n");
       batch.append("rule add pref ").append(RULE_PREF_MAIN_SPECIFIC)
@@ -222,7 +301,8 @@ public final class LinuxVpn {
       String ifname,
       List<Cidr> addresses,
       List<Cidr> routes,
-      List<Cidr> excludedRoutes) {
+      List<Cidr> excludedRoutes,
+      int excludeUid) {
     boolean hasV6Addr = false;
     boolean hasV6Route = false;
     for (Cidr c : addresses) {
@@ -239,7 +319,6 @@ public final class LinuxVpn {
         batch.append("addr replace ").append(c.format()).append(" dev ").append(ifname).append('\n');
       }
     }
-    batch.append("route flush table ").append(VPN_ROUTE_TABLE).append('\n');
     for (Cidr r : routes) {
       if (r.isIpv6()) {
         batch.append("route replace ").append(r.formatNetwork()).append(" dev ").append(ifname)
@@ -255,6 +334,10 @@ public final class LinuxVpn {
     if (hasV6Route) {
       batch.append("rule add pref ").append(RULE_PREF_BYPASS_MARK)
           .append(" fwmark ").append(VPN_BYPASS_MARK).append(" lookup main\n");
+      if (excludeUid >= 0) {
+        batch.append("rule add pref ").append(RULE_PREF_EXCLUDE_SELF_UID)
+            .append(" uidrange ").append(excludeUid).append('-').append(excludeUid).append(" lookup main\n");
+      }
       batch.append("rule add pref ").append(RULE_PREF_LOOPBACK)
           .append(" to ::1/128 lookup main\n");
       batch.append("rule add pref ").append(RULE_PREF_MAIN_SPECIFIC)
@@ -265,12 +348,27 @@ public final class LinuxVpn {
     return batch.toString();
   }
 
-  static String buildTeardownRules() {
-    return "rule del pref " + RULE_PREF_VPN_TABLE + "\n"
-        + "rule del pref " + RULE_PREF_MAIN_SPECIFIC + "\n"
-        + "rule del pref " + RULE_PREF_LOOPBACK + "\n"
-        + "rule del pref " + RULE_PREF_BYPASS_MARK + "\n"
-        + "route flush table " + VPN_ROUTE_TABLE + "\n";
+  static String buildV6RollbackBatch(String ifname, List<Cidr> addresses, boolean excludeSelf) {
+    StringBuilder batch = new StringBuilder(buildTeardownRules(excludeSelf));
+    for (Cidr c : addresses) {
+      if (c.isIpv6()) {
+        batch.append("addr del ").append(c.format()).append(" dev ").append(ifname).append('\n');
+      }
+    }
+    return batch.toString();
+  }
+
+  static String buildTeardownRules(boolean excludeSelf) {
+    StringBuilder sb = new StringBuilder();
+    sb.append("rule del pref ").append(RULE_PREF_VPN_TABLE).append('\n');
+    sb.append("rule del pref ").append(RULE_PREF_MAIN_SPECIFIC).append('\n');
+    sb.append("rule del pref ").append(RULE_PREF_LOOPBACK).append('\n');
+    if (excludeSelf) {
+      sb.append("rule del pref ").append(RULE_PREF_EXCLUDE_SELF_UID).append('\n');
+    }
+    sb.append("rule del pref ").append(RULE_PREF_BYPASS_MARK).append('\n');
+    sb.append("route flush table ").append(VPN_ROUTE_TABLE).append('\n');
+    return sb.toString();
   }
 
   static String formatResolvConf(List<InetAddress> dnsServers, boolean allowIpv6) {
@@ -306,6 +404,9 @@ public final class LinuxVpn {
     closeFn = linker.downcallHandle(
         linker.defaultLookup().find("close").orElseThrow(),
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
+    getuidFn = linker.downcallHandle(
+        linker.defaultLookup().find("getuid").orElseThrow(),
+        FunctionDescriptor.of(ValueLayout.JAVA_INT));
   }
 
   private static int errno(MemorySegment state) {
@@ -405,7 +506,112 @@ public final class LinuxVpn {
     return fd >= 0 && protectFd(fd);
   }
 
-  static ParcelFileDescriptor establish(ShadowSimVpnServiceBuilder builder) {
+  private static String findExistingTunInterface() {
+    if (!Files.isDirectory(SYS_CLASS_NET)) return null;
+    try (DirectoryStream<Path> dirs = Files.newDirectoryStream(SYS_CLASS_NET)) {
+      for (Path dir : dirs) {
+        if (Files.exists(dir.resolve("tun_flags"))) {
+          return dir.getFileName().toString();
+        }
+      }
+    } catch (IOException ignored) {
+    }
+    return null;
+  }
+
+  private record IpQuery(int exitCode, String output) {}
+
+  /**
+   * Checks whether another TUN interface, policy rule at our preferences, or route in table 200 already exists in this
+   * network namespace. Returns a human-readable conflict description, or {@code null} if the namespace is clean.
+   */
+  private static String detectForeignVpnConflict() {
+    String existingTun = findExistingTunInterface();
+    if (existingTun != null) {
+      return "TUN interface " + existingTun + " already exists";
+    }
+    IpQuery v4Rules = runIpQuery(List.of("ip", "-4", "rule", "show"));
+    if (v4Rules == null || v4Rules.exitCode() != 0) {
+      return "unable to query IPv4 policy rules (is iproute2 installed?)";
+    }
+    int v4Pref = findConflictingRulePref(v4Rules.output());
+    if (v4Pref >= 0) {
+      return "IPv4 policy rule at pref " + v4Pref + " already exists";
+    }
+    IpQuery v4Table = runIpQuery(List.of("ip", "-4", "route", "show", "table", String.valueOf(VPN_ROUTE_TABLE)));
+    Boolean v4Populated = v4Table == null ? null : isRouteTablePopulated(v4Table.exitCode(), v4Table.output());
+    if (v4Populated == null) {
+      return "unable to query IPv4 routing table " + VPN_ROUTE_TABLE;
+    }
+    if (v4Populated) {
+      return "IPv4 routing table " + VPN_ROUTE_TABLE + " is not empty";
+    }
+    IpQuery v6Rules = runIpQuery(List.of("ip", "-6", "rule", "show"));
+    if (v6Rules != null && v6Rules.exitCode() == 0) {
+      int v6Pref = findConflictingRulePref(v6Rules.output());
+      if (v6Pref >= 0) {
+        return "IPv6 policy rule at pref " + v6Pref + " already exists";
+      }
+    }
+    IpQuery v6Table = runIpQuery(List.of("ip", "-6", "route", "show", "table", String.valueOf(VPN_ROUTE_TABLE)));
+    if (v6Table != null && Boolean.TRUE.equals(isRouteTablePopulated(v6Table.exitCode(), v6Table.output()))) {
+      return "IPv6 routing table " + VPN_ROUTE_TABLE + " is not empty";
+    }
+    return null;
+  }
+
+  static Config readBuilderConfig(VpnService.Builder builder) {
+    Object vpnConfig = ReflectionHelpers.getField(builder, "mConfig");
+    List<LinkAddress> linkAddrs = ReflectionHelpers.getField(builder, "mAddresses");
+    List<RouteInfo> routeInfos = ReflectionHelpers.getField(builder, "mRoutes");
+
+    int mtu = vpnConfig != null ? ReflectionHelpers.getField(vpnConfig, "mtu") : 1500;
+    boolean blocking = vpnConfig != null && Boolean.TRUE.equals(ReflectionHelpers.getField(vpnConfig, "blocking"));
+    List<String> dnsStrings = vpnConfig != null ? ReflectionHelpers.getField(vpnConfig, "dnsServers") : null;
+    List<String> allowedApps = vpnConfig != null ? ReflectionHelpers.getField(vpnConfig, "allowedApplications") : null;
+    List<String> disallowedApps = vpnConfig != null
+        ? ReflectionHelpers.getField(vpnConfig, "disallowedApplications") : null;
+
+    List<Cidr> addresses = new ArrayList<>();
+    if (linkAddrs != null) {
+      for (LinkAddress la : linkAddrs) {
+        addresses.add(new Cidr(la.getAddress(), la.getPrefixLength()));
+      }
+    }
+
+    List<Cidr> routes = new ArrayList<>();
+    List<Cidr> excludedRoutes = new ArrayList<>();
+    if (routeInfos != null) {
+      for (RouteInfo ri : routeInfos) {
+        IpPrefix dst = ri.getDestination();
+        if (dst == null) continue;
+        Cidr c = new Cidr(dst.getAddress(), dst.getPrefixLength());
+        if (ri.getType() == RouteInfo.RTN_THROW) {
+          excludedRoutes.add(c);
+        } else {
+          routes.add(c);
+        }
+      }
+    }
+
+    List<InetAddress> dnsServers = new ArrayList<>();
+    if (dnsStrings != null) {
+      for (String s : dnsStrings) {
+        dnsServers.add(parseNumericAddress(s));
+      }
+    }
+
+    String ownPkg = null;
+    try {
+      Application app = RuntimeEnvironment.getApplication();
+      if (app != null) ownPkg = app.getPackageName();
+    } catch (Throwable ignored) {
+    }
+    boolean excludeSelf = shouldExcludeSelf(ownPkg, allowedApps, disallowedApps);
+    return new Config(mtu, blocking, addresses, routes, excludedRoutes, dnsServers, excludeSelf);
+  }
+
+  static ParcelFileDescriptor establish(VpnService.Builder builder) {
     if (!available()) {
       System.err.println("[apksim] vpn establish skipped: requires CAP_NET_ADMIN and " + TUN_DEVICE
           + " inside a container (pass --cap-add=NET_ADMIN --device /dev/net/tun, or -Dapksim.vpn=true in a netns)");
@@ -413,24 +619,31 @@ public final class LinuxVpn {
     }
     // Capture the container's original DNS in HostNetworks before modifying /etc/resolv.conf.
     HostNetworks.ensureInstalled();
-    int fd = openAndConfigureTun(builder);
+    Config config = readBuilderConfig(builder);
+    int fd = openAndConfigureTun(config);
     return fd >= 0 ? ParcelFileDescriptor.adoptFd(fd) : null;
   }
 
-  static int openAndConfigureTun(ShadowSimVpnServiceBuilder builder) {
+  static int openAndConfigureTun(Config config) {
     if (!available()) return -1;
     initNative();
 
     synchronized (LOCK) {
       teardownLocked();
-      ensureShutdownHook();
+      String conflict = detectForeignVpnConflict();
+      if (conflict != null) {
+        System.err.println("[apksim] vpn establish refused (" + conflict
+            + "); refusing to modify existing VPN or policy-routing state in this network namespace");
+        return -1;
+      }
+      ensureCleanupHooks();
 
       int fd = -1;
       String ifname = null;
       try (Arena arena = Arena.ofConfined()) {
         MemorySegment state = arena.allocate(callStateLayout);
         MemorySegment path = arena.allocateFrom(TUN_DEVICE);
-        int flags = O_RDWR | O_CLOEXEC | (builder.blocking ? 0 : O_NONBLOCK);
+        int flags = O_RDWR | O_CLOEXEC | (config.blocking() ? 0 : O_NONBLOCK);
         fd = (int) openFn.invokeExact(state, path, flags, 0);
         if (fd < 0) {
           System.err.println("[apksim] vpn open(" + TUN_DEVICE + ") failed: errno=" + errno(state));
@@ -458,22 +671,28 @@ public final class LinuxVpn {
         return -1;
       }
 
+      int excludeUid = config.excludeSelf() ? currentUid() : -1;
+      activeInterface = ifname;
+      activeExcludeSelf = excludeUid >= 0;
+      activeHasIpv4Rules = false;
+      activeHasIpv6 = false;
       try {
-        boolean hasIpv6 = configureInterface(ifname, builder);
-        activeInterface = ifname;
+        boolean hasV4Route = config.routes().stream().anyMatch(Cidr::isIpv4);
+        activeHasIpv4Rules = hasV4Route;
+        boolean hasIpv6 = configureInterface(ifname, config, excludeUid);
         activeHasIpv6 = hasIpv6;
-        configureResolvConf(builder.dnsServers, hasIpv6);
+        configureResolvConf(config.dnsServers(), hasIpv6);
         System.err.println("[apksim] vpn established " + ifname
             + " fd=" + fd
-            + " mtu=" + builder.mtu
-            + " addrs=" + builder.addresses.size()
-            + " routes=" + builder.routes.size()
-            + " dns=" + builder.dnsServers.size()
-            + " blocking=" + builder.blocking);
+            + " mtu=" + (config.mtu() > 0 ? config.mtu() : 1500)
+            + " addrs=" + config.addresses().size()
+            + " routes=" + config.routes().size()
+            + " dns=" + config.dnsServers().size()
+            + " blocking=" + config.blocking()
+            + (excludeUid >= 0 ? " excludeUid=" + excludeUid : ""));
         return fd;
       } catch (Throwable e) {
         System.err.println("[apksim] vpn configure " + ifname + " failed: " + e);
-        activeInterface = ifname;
         teardownLocked();
         closeQuietly(fd);
         return -1;
@@ -481,18 +700,21 @@ public final class LinuxVpn {
     }
   }
 
-  private static boolean configureInterface(String ifname, ShadowSimVpnServiceBuilder builder) {
-    // Sweep any stale policy rules left by a prior SIGKILL'd run in the same netns before adding fresh ones.
-    runIpBatch(false, buildTeardownRules(), false);
-    String v4Batch = buildV4Batch(ifname, builder.mtu, builder.addresses, builder.routes, builder.excludedRoutes);
+  private static boolean configureInterface(String ifname, Config config, int excludeUid) {
+    String v4Batch = buildV4Batch(
+        ifname, config.mtu(), config.addresses(), config.routes(), config.excludedRoutes(), excludeUid);
     runIpBatch(false, v4Batch, true);
     relaxRpFilter(ifname);
 
-    String v6Batch = buildV6Batch(ifname, builder.addresses, builder.routes, builder.excludedRoutes);
+    String v6Batch = buildV6Batch(
+        ifname, config.addresses(), config.routes(), config.excludedRoutes(), excludeUid);
     if (v6Batch.isEmpty()) return false;
-    // Best-effort IPv6: Docker containers often have IPv6 disabled.
-    runIpBatch(true, buildTeardownRules(), false);
-    return runIpBatch(true, v6Batch, false);
+    // Best-effort IPv6: Docker containers often have IPv6 disabled. Roll back any partial IPv6 state on failure.
+    if (runIpBatch(true, v6Batch, false)) {
+      return true;
+    }
+    runIpBatch(true, buildV6RollbackBatch(ifname, config.addresses(), excludeUid >= 0), false);
+    return false;
   }
 
   /** Loose reverse-path filtering prevents the kernel from dropping replies on eth0 for fwmark-routed sockets. */
@@ -538,6 +760,7 @@ public final class LinuxVpn {
     if (!resolvConfModified) return;
     resolvConfModified = false;
     byte[] original = savedResolvConf;
+    savedResolvConf = null;
     if (original == null) return;
     try {
       Files.write(RESOLV_CONF, original);
@@ -555,13 +778,21 @@ public final class LinuxVpn {
   private static void teardownLocked() {
     restoreResolvConfLocked();
     String ifname = activeInterface;
+    boolean hasV4Rules = activeHasIpv4Rules;
     boolean hasV6 = activeHasIpv6;
+    boolean excludeSelf = activeExcludeSelf;
     activeInterface = null;
+    activeHasIpv4Rules = false;
     activeHasIpv6 = false;
+    activeExcludeSelf = false;
     if (ifname == null) return;
 
-    String rulesDel = buildTeardownRules();
-    runIpBatch(false, rulesDel, false);
+    String rulesDel = buildTeardownRules(excludeSelf);
+    if (hasV4Rules) {
+      runIpBatch(false, rulesDel, false);
+    } else {
+      runIpBatch(false, "route flush table " + VPN_ROUTE_TABLE + "\n", false);
+    }
     if (hasV6) {
       runIpBatch(true, rulesDel, false);
     }
@@ -569,9 +800,11 @@ public final class LinuxVpn {
     System.err.println("[apksim] vpn torn down " + ifname);
   }
 
-  private static void ensureShutdownHook() {
-    if (shutdownHookRegistered) return;
-    shutdownHookRegistered = true;
+  private static void ensureCleanupHooks() {
+    if (cleanupHooksRegistered) return;
+    cleanupHooksRegistered = true;
+    // Standby.halt() and Standby.relaunch() bypass JVM shutdown hooks via Runtime.halt(), so register on both.
+    Standby.onHalt(LinuxVpn::teardown);
     Runtime.getRuntime().addShutdownHook(new Thread(LinuxVpn::teardown, "apksim-vpn-cleanup"));
   }
 
@@ -583,6 +816,18 @@ public final class LinuxVpn {
       String verb = add ? "addr replace " : "addr del ";
       return runIpBatch(address instanceof Inet6Address,
           verb + address.getHostAddress() + "/" + prefixLength + " dev " + activeInterface + "\n", false);
+    }
+  }
+
+  private static IpQuery runIpQuery(List<String> cmd) {
+    try {
+      Process proc = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+      String output = new String(proc.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+      int rc = proc.waitFor();
+      return new IpQuery(rc, output);
+    } catch (IOException | InterruptedException e) {
+      if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+      return null;
     }
   }
 
@@ -689,155 +934,20 @@ public final class LinuxVpn {
   public static class ShadowSimVpnServiceBuilder {
     @RealObject private VpnService.Builder realBuilder;
 
-    String session;
-    PendingIntent configureIntent;
-    int mtu = 1500;
-    ProxyInfo httpProxy;
-    boolean blocking = false;
-    boolean allowBypass = false;
-    boolean metered = true;
-    final List<Cidr> addresses = new ArrayList<>();
-    final List<Cidr> routes = new ArrayList<>();
-    final List<Cidr> excludedRoutes = new ArrayList<>();
-    final List<InetAddress> dnsServers = new ArrayList<>();
-    final List<String> searchDomains = new ArrayList<>();
-    final Set<String> allowedApplications = new LinkedHashSet<>();
-    final Set<String> disallowedApplications = new LinkedHashSet<>();
-
     @Implementation
-    protected VpnService.Builder setSession(String session) {
-      this.session = session;
-      return realBuilder;
-    }
-
-    @Implementation
-    protected VpnService.Builder setConfigureIntent(PendingIntent intent) {
-      this.configureIntent = intent;
-      return realBuilder;
-    }
-
-    @Implementation
-    protected VpnService.Builder setMtu(int mtu) {
-      if (mtu <= 0) throw new IllegalArgumentException("Bad mtu");
-      this.mtu = mtu;
-      return realBuilder;
-    }
-
-    @Implementation
-    protected VpnService.Builder setHttpProxy(ProxyInfo proxyInfo) {
-      this.httpProxy = proxyInfo;
-      return realBuilder;
-    }
-
-    @Implementation
-    protected VpnService.Builder addAddress(InetAddress address, int prefixLength) {
-      addresses.add(new Cidr(address, prefixLength));
-      return realBuilder;
-    }
-
-    @Implementation
-    protected VpnService.Builder addAddress(String address, int prefixLength) {
-      return addAddress(parseNumericAddress(address), prefixLength);
-    }
-
-    @Implementation
-    protected VpnService.Builder addRoute(InetAddress address, int prefixLength) {
-      routes.add(new Cidr(address, prefixLength));
-      return realBuilder;
-    }
-
-    @Implementation
-    protected VpnService.Builder addRoute(String address, int prefixLength) {
-      return addRoute(parseNumericAddress(address), prefixLength);
-    }
-
-    @Implementation
-    protected VpnService.Builder addRoute(IpPrefix prefix) {
-      if (prefix == null) throw new IllegalArgumentException("Null IpPrefix");
-      routes.add(new Cidr(prefix.getAddress(), prefix.getPrefixLength()));
-      return realBuilder;
-    }
-
-    @Implementation
-    protected VpnService.Builder excludeRoute(IpPrefix prefix) {
-      if (prefix == null) throw new IllegalArgumentException("Null IpPrefix");
-      excludedRoutes.add(new Cidr(prefix.getAddress(), prefix.getPrefixLength()));
-      return realBuilder;
-    }
-
-    @Implementation
-    protected List<RouteInfo> routes() {
-      List<RouteInfo> out = new ArrayList<>(routes.size() + excludedRoutes.size());
-      for (Cidr r : routes) {
-        out.add(new RouteInfo(new IpPrefix(r.address(), r.prefixLength()), null, null, RouteInfo.RTN_UNICAST));
+    protected void verifyApp(String packageName) throws PackageManager.NameNotFoundException {
+      if (packageName == null || packageName.isEmpty()) {
+        throw new PackageManager.NameNotFoundException(String.valueOf(packageName));
       }
-      for (Cidr e : excludedRoutes) {
-        out.add(new RouteInfo(new IpPrefix(e.address(), e.prefixLength()), null, null, RouteInfo.RTN_THROW));
+      Application app = RuntimeEnvironment.getApplication();
+      if (app != null) {
+        app.getPackageManager().getApplicationInfo(packageName, 0);
       }
-      return Collections.unmodifiableList(out);
-    }
-
-    @Implementation
-    protected VpnService.Builder addDnsServer(InetAddress address) {
-      if (address == null) throw new IllegalArgumentException("Null DNS address");
-      dnsServers.add(address);
-      return realBuilder;
-    }
-
-    @Implementation
-    protected VpnService.Builder addDnsServer(String address) {
-      return addDnsServer(parseNumericAddress(address));
-    }
-
-    @Implementation
-    protected VpnService.Builder addSearchDomain(String domain) {
-      if (domain != null) searchDomains.add(domain);
-      return realBuilder;
-    }
-
-    @Implementation
-    protected VpnService.Builder allowFamily(int family) {
-      return realBuilder;
-    }
-
-    @Implementation
-    protected VpnService.Builder addAllowedApplication(String packageName) {
-      if (packageName != null) allowedApplications.add(packageName);
-      return realBuilder;
-    }
-
-    @Implementation
-    protected VpnService.Builder addDisallowedApplication(String packageName) {
-      if (packageName != null) disallowedApplications.add(packageName);
-      return realBuilder;
-    }
-
-    @Implementation
-    protected VpnService.Builder allowBypass() {
-      this.allowBypass = true;
-      return realBuilder;
-    }
-
-    @Implementation
-    protected VpnService.Builder setBlocking(boolean blocking) {
-      this.blocking = blocking;
-      return realBuilder;
-    }
-
-    @Implementation
-    protected VpnService.Builder setUnderlyingNetworks(Network[] networks) {
-      return realBuilder;
-    }
-
-    @Implementation
-    protected VpnService.Builder setMetered(boolean isMetered) {
-      this.metered = isMetered;
-      return realBuilder;
     }
 
     @Implementation
     protected ParcelFileDescriptor establish() {
-      return LinuxVpn.establish(this);
+      return LinuxVpn.establish(realBuilder);
     }
   }
 }
