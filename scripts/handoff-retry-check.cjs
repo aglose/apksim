@@ -15,7 +15,8 @@ const script = part("function log(line)", "function addApp(")
 const ticket = "v1.d" + "1".repeat(24) + "." + "a".repeat(64) + ".10005.synthetic";
 const noop = () => {};
 
-function tab(clockOffset = 0) {
+// After sleep the performance clock can lag wall time. The old socket syncs the server against that clock.
+function tab(serverSkew = 0, performanceLag = 0) {
   const nodes = {}, sockets = [], timers = new Set(), listeners = {};
   const $ = id => nodes[id] ||= {};
   $("app").value = "a";
@@ -34,7 +35,8 @@ function tab(clockOffset = 0) {
   }
   const env = { $, URLSearchParams, WebSocket: Socket, location: {protocol: "https:", host: "example.invalid"},
     base: "/sim/", withToken: s => s, state: {app: "a"}, startedApp: "a", ws: null, ended: false,
-    clockOffset, bestRtt: Infinity, now: () => time, Date: {now: () => time},
+    clockOffset: serverSkew + performanceLag, bestRtt: Infinity,
+    now: () => time - performanceLag, Date: {now: () => time},
     setTimeout(fn, ms) { const job = {fn, at: time + ms}; timers.add(job); return job; },
     clearTimeout(job) { timers.delete(job); }, addEventListener(name, fn) { listeners[name] = fn; },
     viewer: null, params: new URLSearchParams(), beam: {ok: true}, appDefault: {app: "a"},
@@ -86,7 +88,7 @@ for (const cancel of [
   t => { t.$("runOn").value = "mac"; t.$("runOn").onchange(); },
   t => t.advance(6000),
 ]) {
-  const t = tab(), retry = t.offer();
+  const t = tab(0, 360000), retry = t.offer();
   cancel(t);
   const n = t.sockets.length;
   if (n > 1) assert(!t.query().has("restore"), "ordinary Start inherited the ticket");
@@ -94,10 +96,12 @@ for (const cancel of [
   assert.equal(t.sockets.length, n, "stale retry");
   assert.notEqual(t.$("overlayBtn").textContent, "Retry with saved data");
 }
-{
-  const t = tab(), retry = t.offer();
+for (const lag of [0, 360000]) {
+  const t = tab(0, lag), retry = t.offer();
   t.advance(4000);
   retry();
+  assert.equal(t.sockets.length, 2, "a fresh ticket must still work after sleep");
+  assert.equal(t.query().get("restore"), ticket);
   t.last().refuse();
   assert.equal(t.$("overlayBtn").textContent, "Retry with saved data");
   t.advance(2000, false); // a background tab's timer can be late
@@ -123,8 +127,8 @@ for (const reason of ["no-app", "error"]) {
   t.last().onclose();
   assert.equal(t.$("overlayBtn").textContent, "Start again", "disconnect is not a confirmed refusal");
 }
-{
-  const t = tab(3000);
+for (const lag of [0, 360000]) {
+  const t = tab(3000, lag);
   t.fallback();
   t.advance(2500);
   t.last().refuse();

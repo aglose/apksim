@@ -692,8 +692,9 @@ function restartOnServer(q, why, ticket) {
   }
   log((ticket ? why.replaceAll(ticket, "…") : why) + "; trying the server again" + (ticket ? "" : ", without what it had saved"));
   const rq = new URLSearchParams(q);
-  // BeamTicket's expiry is in server seconds. Use the old socket's clock estimate before openSocket resets it.
-  const until = ticket && Number(ticket.split(".")[3]) * 1000 - clockOffset;
+  // The old socket measures server time against now(), which can lag Date.now() after sleep. Convert the
+  // remaining lifetime to a wall-clock deadline once, before openSocket resets the offset.
+  const until = ticket && Date.now() + (Number(ticket.split(".")[3]) * 1000 - (now() + clockOffset));
   if (ticket) rq.set("restore", ticket);
   openSocket(serverSocketUrl(rq), false);
   ws.restoreUntil = until;
