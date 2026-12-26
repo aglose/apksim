@@ -68,6 +68,11 @@ final class Libc {
     return f.asSpreader(Object[].class, types.length + 1).asType(java.lang.invoke.MethodType.methodType(long.class, Object[].class));
   }
 
+  /** Looks up a symbol (function or global variable) in the process's C library. */
+  static MemorySegment symbol(String name) {
+    return find(Linker.nativeLinker(), name);
+  }
+
   /**
    * Linux's linker asks libc by its handle, which passes over what LD_PRELOAD put in front of it (devicepaths.c), so there
    * dlsym is asked for the process's own (RTLD_DEFAULT, 0). A Mac's interposing reaches a handle's too.
