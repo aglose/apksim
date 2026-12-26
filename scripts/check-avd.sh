@@ -1,7 +1,7 @@
 #!/bin/bash
 # apksim avd without Android Studio, an SDK or a JVM (CI quick check; scripts/avd-check.py is the Mac check with
 # Studio's own classes): scripts/avd.sh in a scratch HOME and Android folder, with a stand-in launcher that prints the
-# arguments it was started with. install's files and refusals, a write that fails before NAME.ini, the device names
+# arguments it was started with. install's files and refusals, retries across interrupted writes, the device names
 # against Device.java and Fold.java, `emulator` (what Studio's Start runs) turning Studio's flag sets into launcher
 # arguments, FATAL lines, Wipe Data as Studio does it (sdklib's isFoundationalAvdFile list), list, status, and
 # uninstall's refusals (another AVD, a folder not named like an AVD's, a running instance, a stale pid).
@@ -91,6 +91,49 @@ rmdir "$AVD_HOME/half.ini.tmp"
 AVD install --name half "$APK" >/dev/null 2>&1 || fail "install after a failed one"
 AVD uninstall half >/dev/null || fail "uninstall half"
 
+# Stop on either side of each rename (mv for files, perl for the folder). A retry must never ask to erase the slot.
+mkdir "$T/interrupt"
+cat > "$T/interrupt/mv" <<'EOF'
+#!/bin/bash
+set -e
+PATH="${PATH#*:}"
+tool="${0##*/}"
+dest="${!#}"
+if [[ "${dest##*/}" == "$STOP_AT" ]]; then
+  [[ "$STOP_WHEN" != after ]] || "$tool" "$@"
+  touch "$HOME/interrupted"
+  exit 1
+fi
+exec "$tool" "$@"
+EOF
+chmod 755 "$T/interrupt/mv"
+ln -s mv "$T/interrupt/perl"
+retry_install() {
+  AVD install --name retry "$APK" >/dev/null 2>&1 || fail "install after $1"
+  local out
+  out="$(AVD emulator -no-window -avd retry)" || fail "start after $1"
+  [[ "$out" == *"ARGV=--avd|retry|--avd-path|$AVD_HOME/retry.avd|--device|phone|--headless|$APK|" ]] ||
+    fail "start after $1: $out"
+  AVD uninstall retry >/dev/null || fail "uninstall after $1"
+}
+for file in apksim-emulator apksim-app-data apksim-avd.conf retry.avd config.ini user-settings.ini retry.ini; do
+  for when in before after; do
+    PATH="$T/interrupt:$PATH" STOP_AT="$file" STOP_WHEN="$when" AVD install --name retry "$APK" >/dev/null 2>&1 &&
+      fail "install succeeded despite interruption $when $file"
+    [[ -f "$HOME/interrupted" ]] || fail "did not interrupt $when $file"
+    rm "$HOME/interrupted"
+    if [[ -e "$AVD_HOME/retry.avd" ]]; then
+      [[ -f "$AVD_HOME/retry.avd/environments/apksim-avd.conf" && -f "$AVD_HOME/retry.avd/apksim-app-data" ]] ||
+        fail "partly initialized folder $when $file"
+    fi
+    retry_install "$when $file"
+  done
+done
+# Older installers could leave just the ownership file before writing apksim-app-data.
+mkdir -p "$AVD_HOME/retry.avd/environments"
+cp "$SUBDIR/apksim-avd.conf" "$AVD_HOME/retry.avd/environments/"
+retry_install "an interrupted older install"
+
 # --- list and status ------------------------------------------------------------------------------------------------
 [[ "$(AVD list)" == "apksim_test	phone	$APK	stopped" ]] || fail "list: $(AVD list)"
 AVD status apksim_test > "$T/out" || fail "status: $(cat "$T/out")"
@@ -144,11 +187,15 @@ one="$(start -avd apksim_test)"
 id="${BASH_REMATCH[1]}"
 [[ "$one" == *"ARGV=$base--avd-wipe|$id|$APK|" ]] || fail "the first start after Wipe Data: $one"
 [[ -f "$DIR/apksim-app-data" ]] || fail "the start did not write apksim-app-data"
+AVD install --name apksim_test "$APK" >/dev/null 2>&1 || fail "repair after Wipe Data"
 [[ "$(start -avd apksim_test)" == *"ARGV=$base--avd-wipe|$id|$APK|" ]] || fail "the second start after Wipe Data does not pass its id"
 # A repair keeps a pending wipe.
 rm "$DIR/apksim-app-data"
 AVD install --name apksim_test "$APK" >/dev/null 2>&1 || fail "repair"
 [[ ! -e "$DIR/apksim-app-data" ]] || fail "a repair dropped a pending Wipe Data"
+rm "$AVD_HOME/apksim_test.ini"
+AVD install --name apksim_test "$APK" >/dev/null 2>&1 || fail "repair missing registration"
+[[ ! -e "$DIR/apksim-app-data" ]] || fail "repairing NAME.ini dropped a pending Wipe Data"
 one="$(start -avd apksim_test)"
 [[ "$one" == *"|--avd-wipe|"* && "$one" != *"|$id|"* ]] || fail "the start after a second wipe and a repair has no new id: $one"
 # --config reaches the launcher.

@@ -227,7 +227,7 @@ install() {
   mkdir -p "$AVD_HOME"
   local home; home="$(cd -P "$AVD_HOME" && pwd)"
   # Studio compares the console's `avd path` with this path= exactly, so it is written once, physical, no trailing slash.
-  local dir="$home/$name.avd"
+  local dir="$home/$name.avd" new=""
   read_ini_path "$name"
   if [[ -f "$AVD_HOME/$name.ini" ]]; then
     read_conf "$AVD_PATH"
@@ -236,6 +236,8 @@ install() {
   elif [[ -e "$dir" ]]; then
     read_conf "$dir"
     [[ -n "$C_MARK" ]] || die "$dir exists and is not an apksim AVD: choose another --name"
+  else
+    new=1
   fi
   other_registration "$name" "$dir"
   [[ -z "$OTHER_INI" ]] || die "$dir is the folder of the AVD $OTHER_INI too: choose another --name"
@@ -250,9 +252,19 @@ install() {
   esac
 
   # NAME.ini last, each file through a .tmp (and `|| die`: bash 3.2's set -e misses a failed redirection): an interrupted install leaves no AVD that Studio lists and apksim disowns.
-  local new=""
-  [[ -f "$dir/$SUB/apksim-avd.conf" ]] || new=1
+  # Publish ownership and kept together. Either file alone would leave a retry guessing whether this is our
+  # folder or whether Studio deleted kept. An older interrupted install can have ownership alone, before
+  # config.ini and NAME.ini (both survive Studio's Wipe Data).
+  local final="$dir"
+  if [[ -n "$new" ]]; then
+    STAGE="$(mktemp -d "$home/.apksim-avd.XXXXXX")"
+    trap 'rm -rf "$STAGE"' EXIT
+    dir="$STAGE/$name.avd"
+  fi
   mkdir -p "$dir/$SUB/apksim-image"
+  if [[ -n "$new" || ( ! -e "$AVD_HOME/$name.ini" && ! -e "$dir/config.ini" && ! -e "$dir/$KEPT" ) ]]; then
+    write_kept "$dir" kept || die "cannot write in $dir"
+  fi
   {
     echo "apksim.avd=1"
     echo "apk=$apk"
@@ -262,6 +274,13 @@ install() {
     echo "version=$VERSION"
   } > "$dir/$SUB/apksim-avd.conf.tmp" || die "cannot write in $dir"
   mv -f "$dir/$SUB/apksim-avd.conf.tmp" "$dir/$SUB/apksim-avd.conf"
+  if [[ -n "$new" ]]; then
+    # Unlike mv, rename cannot put the staged files inside a competing install's folder.
+    perl -e 'exit 1 if -e $ARGV[1]; rename($ARGV[0], $ARGV[1]) or exit 1' "$dir" "$final" || die "cannot create $final"
+    rmdir "$STAGE"
+    trap - EXIT
+    dir="$final"
+  fi
   local q="'$LAUNCHER'"
   [[ "$LAUNCHER" == *"'"* ]] && printf -v q '%q' "$LAUNCHER"
   cat > "$dir/$SUB/apksim-emulator.tmp" <<EOF || die "cannot write in $dir"
@@ -275,8 +294,6 @@ EOF
   cat > "$dir/$SUB/apksim-image/README" <<EOF || die "cannot write in $dir"
 apksim runs this AVD (apksim avd install): there is no system image. Android Studio needs this folder to exist.
 EOF
-  # A new AVD starts with the app's data as it is; a repair leaves a pending Wipe Data (no $KEPT) pending.
-  [[ -z "$new" ]] || write_kept "$dir" kept || die "cannot write in $dir"
   lcd_for "$device"
   {
     echo "# Written by apksim avd install. Android Studio starts apksim for this AVD (user-settings.ini)."

@@ -279,8 +279,11 @@ Edit wizard does not write. `environments/` because Studio's Wipe Data (`AvdMana
 every entry of the folder but sdklib's `isFoundationalAvdFile` names (`config.ini`, `user-settings.ini`, `sdcard.img`,
 `userdata.img`, `boot.prop`, `environment.ini`, `environments`): anywhere else it took the shim and the marker, and
 the AVD could neither start nor be uninstalled. An AVD is apksim's only when `NAME.ini`'s folder holds that marker:
-`install` refuses another AVD's name, `uninstall` refuses another AVD. `install` writes each file through a `.tmp`
-and `NAME.ini` last, so an interrupted one leaves no AVD that Studio lists and apksim disowns; `--device` must be a
+`install` refuses another AVD's name, `uninstall` refuses another AVD. For a new AVD, `install` writes the marker
+and `apksim-app-data` (`kept`) under a private temporary folder beside `NAME.avd`, then renames the folder into
+place in one step. A retry either starts over or finds both files. Older installers could leave just the marker,
+so a retry supplies a missing `kept` when both `NAME.ini` and `config.ini` are absent (Studio keeps both on Wipe
+Data). `install` writes `NAME.ini` last, so Studio only lists the AVD once it has its shim. `--device` must be a
 name `Device.java` or `Fold.java` knows (`scripts/check-avd.sh` compares the lists) or a size, since the launcher's
 own error would not reach Studio as a `FATAL` line.
 
@@ -333,7 +336,7 @@ quick boot, cold boot and a snapshot; each of those command lines boots `emulato
 started pid, and `adb emu kill` and `ProcessHandle.destroy` each end it; Wipe Data done as `wipeUserData` does it
 (the probe's `wipe`, with sdklib's own `isFoundationalAvdFile` and `updateUserSettings`) leaves the AVD OK and the next
 start boots. `scripts/check-avd.sh` (CI quick check, no Studio, SDK or JVM: a stand-in launcher) covers `avd.sh`
-itself: the files, the refusals, the failed write, Studio's flag sets to launcher arguments, the FATAL lines, Wipe
+itself: the files, the refusals, retries before and after each rename, Studio's flag sets to launcher arguments, the FATAL lines, Wipe
 Data and uninstall's pid check. By hand, in a running Studio 2026.2.2: the Device Manager lists the AVD, a click on Start opens the app's window in
 front of Studio (`applyWindowMode` also calls `orderFrontRegardless`: macOS may refuse the activation, and the window
 then came up behind Studio's) and the row shows Virtual, running, with Stop; a click on Stop ends the instance (`exit 0:

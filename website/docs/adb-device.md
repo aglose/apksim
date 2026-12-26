@@ -103,8 +103,8 @@ What does not work, or works differently:
   up with. To change that one, run `apksim avd install --name NAME new.apk`. Debug (jdwp) and Apply Changes are not supported
   (see above; use `--debug`).
 - **Wipe Data** erases the app's data at the next Start, as `apksim --fresh app.apk` does. Two AVDs of the same app
-  share its data. **Cold Boot and
-  snapshots** do nothing: every Start is a fresh boot of the app with its data kept.
+  share its data. Retrying an interrupted `apksim avd install` keeps the data. Repairing an AVD still honors
+  a Wipe Data request. **Cold Boot and snapshots** do nothing: every Start is a fresh boot of the app with its data kept.
 - **The API level** is always 37, whatever Studio shows; network speed and latency settings are ignored, and so is a
   console port: the first free pair is taken.
 - **Other tools** see the AVD too (`emulator -list-avds`, Flutter): the emulator itself cannot start it.
