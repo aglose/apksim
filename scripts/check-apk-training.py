@@ -187,8 +187,10 @@ def launch():
 
 
 def check():
-    jdk = Path("work/jdk.path")
-    os.environ["JVM"] = str(Path(jdk.read_text().strip()).absolute() / "bin/java") if jdk.exists() else "java"
+    recorded = Path("work/jdk.path")
+    jdk = (recorded.read_text().strip() if recorded.exists() else
+           subprocess.check_output(["bash", "-c", 'ROOT=$PWD; source scripts/jdk.sh && printf %s "$JDK"'], text=True))
+    os.environ["JVM"] = str(Path(jdk).absolute() / "bin/java")
     debug = Path("testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk")
     os.environ["FIXTURE"] = str((debug if debug.exists() else Path("work/testapp.apk")).absolute())
     with tempfile.TemporaryDirectory() as tmp:
@@ -211,6 +213,13 @@ def check():
         for bad in ("../cache/data", "apkaot-1/slots-2", "apkaot-1/slots-1"):
             os.environ["APKSIM_APK_AOT_SLOTS"] = bad
             probe(ordinary, ordinary / "cache", "apkaot", "refuse")
+        # With an otherwise valid directory, only a cold launch in the training namespace is allowed.
+        (build / "slots-3").mkdir()
+        os.environ["APKSIM_APK_AOT_SLOTS"] = "apkaot-1/slots-3"
+        probe(ordinary, ordinary / "cache", "other", "refuse")
+        os.environ["APKSIM_STANDBY"] = "1"
+        probe(ordinary, ordinary / "cache", "apkaot", "refuse")
+        os.environ["APKSIM_STANDBY"] = "0"
         # The builder must replace this inherited value on each launch and drop it at create.
         (root / "apksim").symlink_to(Path(__file__).resolve())
         state = root / "training state"
