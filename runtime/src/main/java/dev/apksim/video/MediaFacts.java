@@ -5,11 +5,14 @@ import android.media.MediaMetadataRetriever;
 import java.io.Closeable;
 import java.io.IOException;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TimeZone;
+import java.util.function.UnaryOperator;
 
 /**
  * What a sound or video file says about itself, as MediaMetadataRetriever's keys: an MP4's from its boxes ({@link
@@ -135,14 +138,38 @@ public final class MediaFacts implements Closeable {
     return best;
   }
 
-  /** The [n]th picture in presentation order, or null. */
-  Bitmap frameAt(int n) {
+  /** The framework has already checked the range against the video frame count. Equal times keep decode order. */
+  List<Bitmap> framesAt(int index, int count, UnaryOperator<Bitmap> convert) {
     Mp4.Track t = mp4 == null ? null : mp4.first(true);
-    if (t == null || n < 0 || n >= t.count) return null;
+    if (t == null || index < 0 || index >= t.count || count > t.count - index) {
+      throw new IllegalStateException("No frame at index " + index);
+    }
     Integer[] order = new Integer[t.count];
     for (int i = 0; i < order.length; i++) order[i] = i;
     java.util.Arrays.sort(order, java.util.Comparator.comparingLong(i -> t.pts[i]));
-    return sample(t, order[n], 0, 0, false);
+    List<Bitmap> out = new ArrayList<>();
+    // A MediaDataSource can throw or change its answer on a repeated read. Preserve its calls too.
+    boolean reuse = count > 1 && !VideoToolbox.REORDERS && !in.callsApp();
+    try (Frames.Batch batch = reuse ? new Frames.Batch(mp4, t, order, index, count) : null) {
+      for (int i = index; i < index + count; i++) {
+        Bitmap b = batch == null ? sample(t, order[i], 0, 0, false) : batch.get(order[i]);
+        if (b == null) break;
+        Bitmap result = null;
+        try {
+          result = convert.apply(b);
+        } finally {
+          if (result != b) b.recycle();
+        }
+        if (result == null) break;
+        out.add(result);
+      }
+      if (out.size() == count) return out;
+    } catch (IOException ignored) {
+      // A short read, like a missing picture, fails at the first index we could not return.
+    } finally {
+      if (out.size() != count) for (Bitmap b : out) b.recycle();
+    }
+    throw new IllegalStateException("No frame at index " + (index + out.size()));
   }
 
   private Bitmap sample(Mp4.Track t, int index, int w, int h, boolean fit) {

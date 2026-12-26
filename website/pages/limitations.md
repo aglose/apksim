@@ -121,6 +121,10 @@ Redirects with caller-supplied headers or cookies are unsupported. The same form
 apply. Framework MediaPlayer reports size, duration and playback position without playing sound or
 drawing frames. `MediaSync` supports normal speed and pause with an AudioTrack and timestamped video.
 
+For consecutive pictures from an MP4, use `MediaMetadataRetriever.getFramesAtIndex`. On a Mac it shares
+the work of decoding from the preceding key frame within one call. Linux and sources that read through
+the app's `MediaDataSource` decode each picture separately. Each returned bitmap still needs its own memory.
+
 A video with a rotation, as phones record when held upright, is shown upright in a `TextureView` or `SurfaceView`
 by `MediaCodec` and the players built on it, such as ExoPlayer. In an `ImageReader` or a
 `SurfaceTexture` the app reads itself its pictures arrive as they are stored, and the texture's matrix does not say how to turn them.

@@ -225,7 +225,23 @@ tracks are left out; MediaMetadataRetriever and MediaPlayer know nothing of WebM
 a muxer keeps Robolectric's bare samples for WebM, Ogg and HEIF, and for AMR, H.263, AV1 and Opus tracks in an MP4;
 stderr says so once), encrypted samples,
 `getImageAtIndex`, embedded pictures. `MediaFilesTest` in the suite (tracks, samples, a round trip through the muxer, a
-frame); MediaStore's columns and thumbnails use the same code (`MediaFacts`; storage-and-device.md).
+frame). MediaStore's columns and thumbnails use the same code (`MediaFacts`, storage-and-device.md).
+
+`MediaMetadataRetriever.getFramesAtIndex` sorts the samples by presentation time once per call (ties keep decode
+order). On a Mac, `Frames.Batch` feeds VideoToolbox from the preceding key frame through the first requested
+sample, then continues from there. A different key frame starts a fresh decoder as for a single picture. With
+B-frames a later picture can come out first. The batch keeps only pictures the caller asked for, by sample
+number, and reports a missing one when its turn comes. A short read fails the picture that needed the read.
+The call releases the decoder, input buffer and any unreturned pictures. Single pictures, Linux (libavcodec
+can hold a picture until the decoder drains) and reads that still call the app's `MediaDataSource` (a repeat read
+can fail) keep decoding each picture separately. `MediaFilesTest` checks the picture numbers, rotated RGB_565
+pictures across a key frame against separate reads, a file cut short and a source that fails on a repeated read.
+
+Measured on a Mac (2026-12-26, headless, medians of four interleaved pairs). Reading frames 0 to 119 in tens
+from a synthetic 720p30 H.264 MP4 with B-frames took 1.88 s before and 0.32 s after with a key frame every 30,
+5.46 s and 0.63 s with one key frame in the clip. Sixteen separate `getFrameAtIndex` calls took 252 and 253 ms.
+Pixel hashes matched, including across a key frame, in a fragmented MP4 and with rotation and RGB_565. A cut
+sample and a sample replaced with zeros failed at the same respective indices as before.
 
 Recording and synchronisation (issue 940):
 - `ShadowSimMediaRecorder` writes MP4 or 3GP through `Mp4Writer`. A path or an open file descriptor works.
