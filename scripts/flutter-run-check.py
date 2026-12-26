@@ -10,9 +10,11 @@ Usage: flutter-run-check.py [APP.apk] [--port CONTROL] [--launcher PATH] [--out 
 Twice `flutter run --route /counter`: three taps, a source edit, `r` (the edit shows and the count stays), `R` (the count
 is gone), `q`. The second run is of the same build, which must start over too. Then `flutter attach` once.
 Needs the SDK in work/flutter-sdk (testapks/flutter-fixture/build.sh; FLUTTER_SDK_ROOT names another folder). Gradle may
-add missing parts to the Android SDK in ANDROID_HOME. A private adb server, no analytics; logs and pictures in DIR
-(work/flutter-run-check). By hand, on a Mac: one to three minutes, most of them Gradle's."""
-import argparse, fcntl, importlib.util, os, pty, re, select, shutil, socket, struct, subprocess, sys, termios, time
+add missing parts to the Android SDK in ANDROID_HOME. A private adb server, no analytics. Each run keeps
+its project, logs and pictures in a new work/flutter-run-check/run-* folder. Give --out a new or empty folder
+outside the fixture, with no symlinks in its path, to put them directly there.
+By hand, on a Mac: one to three minutes, most of them Gradle's."""
+import argparse, fcntl, importlib.util, os, pty, re, select, shutil, socket, struct, subprocess, sys, tempfile, termios, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -20,18 +22,58 @@ ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDe
 ap.add_argument("apk", nargs="?")
 ap.add_argument("--port", type=int, default=7641)
 ap.add_argument("--launcher", default=str(ROOT / "apksim"))
-ap.add_argument("--out", default=str(ROOT / "work/flutter-run-check"))
+ap.add_argument("--out", type=Path)
 args = ap.parse_args()
-out = Path(args.out).resolve()
 
-sys.argv = ["flutter-check.py"]
+fixture = ROOT / "testapks/flutter-fixture"
+VERSION = re.search(r"^VERSION=(\S+)", (fixture / "build.sh").read_text(), re.M).group(1)
+SDKS = Path(os.environ.get("FLUTTER_SDK_ROOT", ROOT / "work/flutter-sdk")).resolve()
+FLUTTER = SDKS / VERSION / "flutter/bin/flutter"
+
+
+def ignore_generated(directory, names):
+    ignored = {"build", ".dart_tool", ".gradle", "build.sh"}
+    # A link in the fixture could point back into the output tree.
+    for name in set(names) - ignored:
+        if (Path(directory) / name).is_symlink():
+            ap.error(f"symlink in fixture: {Path(directory) / name}")
+    return ignored
+
+
+if not FLUTTER.exists():
+    sys.exit(f"flutter-run-check.py: no {FLUTTER}: testapks/flutter-fixture/build.sh fetches it")
+if args.apk and not Path(args.apk).is_file():
+    ap.error(f"no such APK: {args.apk}")
+
+requested = args.out or ROOT / "work/flutter-run-check"
+out = Path(os.path.abspath(requested))
+try:
+    # Check the spelling before folding "..". A missing component would hide links after it from lstat.
+    for part in (*reversed(requested.parents), requested):
+        if part.is_symlink():
+            ap.error(f"output path contains a symlink: {part}")
+        if part.name == ".." and not part.is_dir():
+            ap.error(f"cannot traverse output path: {part}")
+    if any(p.exists() and p.samefile(fixture) for p in (out, *out.parents)):
+        ap.error(f"output must be outside {fixture}")
+    out.mkdir(parents=True, exist_ok=True)
+    if args.out is None:
+        out = Path(tempfile.mkdtemp(prefix="run-", dir=out))
+    elif any(out.iterdir()):
+        ap.error(f"output directory is not empty: {out}")
+    print(f"logs and pictures in {out}", flush=True)
+    project = out / "project"
+    source = project / "lib/main.dart"
+    # copytree claims the project directory before we open any logs, even if two runs saw an empty --out.
+    shutil.copytree(fixture, project, ignore=ignore_generated)
+except OSError as e:
+    ap.error(f"cannot prepare {out}: {e}")
+
+sys.argv = ["flutter-check.py", "--out", str(out)]
 spec = importlib.util.spec_from_file_location("flutter_check", ROOT / "scripts/flutter-check.py")
 flutter_check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(flutter_check)
 
-VERSION = re.search(r"^VERSION=(\S+)", (ROOT / "testapks/flutter-fixture/build.sh").read_text(), re.M).group(1)
-SDKS = Path(os.environ.get("FLUTTER_SDK_ROOT", ROOT / "work/flutter-sdk")).resolve()
-FLUTTER = SDKS / VERSION / "flutter/bin/flutter"
 ANDROID = Path(os.environ.get("ANDROID_HOME", os.path.expanduser("~/Library/Android/sdk")))
 SQUARE, EDITED = 0xFF00AA, 0x00AA44  # the counter's squares, one a tap: as committed, and as the edit makes them
 
@@ -49,8 +91,6 @@ env.setdefault("FIXTURE_NDK", max((p.name for p in (ANDROID / "ndk").glob("*")),
 if "JAVA_HOME" not in env:
     env["JAVA_HOME"] = subprocess.run(["/usr/libexec/java_home", "-v", "17+"], capture_output=True, text=True).stdout.strip()
 app = None
-project = out / "project"
-source = project / "lib/main.dart"
 
 
 class Failed(Exception):
@@ -65,7 +105,7 @@ def control(command):
 
 def squares(name):
     """How many squares of each colour the screen shows."""
-    shot = Path(os.path.realpath(ROOT / "work")) / f"flutter-run-check-{name}.png"  # where the sandbox lets it write
+    shot = flutter_check.shots / f"{name}.png"  # private temp folder the sandbox can write
     if not control(f"shot {shot}").startswith("ok"):
         raise Failed("no shot")
     shutil.move(shot, out / f"{name}.png")
@@ -188,10 +228,6 @@ def adb(*command):
     return subprocess.run([ANDROID / "platform-tools/adb", *command], capture_output=True, text=True, env=env, timeout=60).stdout
 
 
-if not FLUTTER.exists():
-    sys.exit(f"flutter-run-check.py: no {FLUTTER}: testapks/flutter-fixture/build.sh fetches it")
-shutil.rmtree(out, ignore_errors=True)
-shutil.copytree(ROOT / "testapks/flutter-fixture", project, ignore=shutil.ignore_patterns("build", ".dart_tool", ".gradle", "build.sh"))
 status = 1
 try:
     if not args.apk:
@@ -221,10 +257,16 @@ try:
 except Failed as e:
     print(f"FAIL  {e}\n      (logs and pictures in {out})")
 finally:
+    if app is not None:
+        try:
+            if app.poll() is None:
+                control("quit")
+            app.wait(10)
+        except (OSError, subprocess.TimeoutExpired):
+            app.kill()
+        adb("kill-server")
     try:
-        control("quit")
-        app.wait(10)
-    except (OSError, subprocess.TimeoutExpired):
-        app and app.kill()
-    adb("kill-server")
+        flutter_check.shots.rmdir()
+    except OSError:
+        pass  # leave a failed shot for inspection
 sys.exit(status)
