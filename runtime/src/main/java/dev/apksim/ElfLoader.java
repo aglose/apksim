@@ -686,7 +686,7 @@ final class ElfLoader {
   /** Space 0 marks the app's own libraries. */
   private static native long nativeLoad(String path, String searchDir, long space);
 
-  /** Runs JNI_OnLoad (the library's, else the first among those it needs) once for this library, resolving classes in {@code loader}. */
+  /** Runs JNI_OnLoad (the library's, else the first among those it needs) once for this library, resolving classes in {@code loader}; throws UnsatisfiedLinkError when it refused, now or before. */
   private static native void nativeOnLoad(long handle, ClassLoader loader);
 
   /** This library and its transitive DT_NEEDED dependencies, breadth first. */

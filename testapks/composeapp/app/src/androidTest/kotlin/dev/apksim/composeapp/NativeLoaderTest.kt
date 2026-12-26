@@ -59,6 +59,27 @@ class NativeLoaderTest {
     for (name in listOf("own", "mid", "near", "deep")) assertEquals(emptyList<String>(), OnLoadDepsFixture.load(name))
   }
 
+  // ART reads what JNI_OnLoad returns: a library that says no is not loaded, then or later, and an app with a fallback for
+  // that (or a loader helper that tries again) needs the UnsatisfiedLinkError. A version there is none of counts as no.
+  @Test fun aJniOnLoadThatFailsFailsTheLoad() {
+    for ((name, why) in listOf(
+      "err" to "JNI_ERR returned from JNI_OnLoad in ",
+      "version" to "Bad JNI version returned from JNI_OnLoad in ",
+      "throws" to "JNI_ERR returned from JNI_OnLoad in ",  // in place of its own exception
+    )) {
+      OnLoadResultFixture.runs = 0
+      val first = OnLoadResultFixture.load(name)
+      assertTrue("$name: $first", first is UnsatisfiedLinkError && first.message!!.startsWith(why))
+      val again = OnLoadResultFixture.load(name)
+      assertTrue("$name again: $again", again is UnsatisfiedLinkError && again.message!!.startsWith("JNI_OnLoad failed on a previous attempt"))
+      assertEquals("$name: runs", 1, OnLoadResultFixture.runs)
+    }
+    OnLoadResultFixture.runs = 0
+    assertEquals("from JNI_OnLoad", (OnLoadResultFixture.load("pending") as? IllegalStateException)?.message)
+    assertEquals("loaded all the same", null, OnLoadResultFixture.load("pending"))
+    assertEquals("pending: runs", 1, OnLoadResultFixture.runs)
+  }
+
   // Exported Java_* functions in direct and transitive DT_NEEDED dependencies are bound when their dependent library is
   // loaded (matching ART's FindNativeMethod -> bionic dlsym(handle)), with the loaded library taking precedence over its
   // dependencies. The child's JNI_OnLoad runs too, as the parent has none.

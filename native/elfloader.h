@@ -76,7 +76,8 @@ typedef struct Module {
   int missing_cap;
   // JNI_OnLoad, its own or the first one among its DT_NEEDEDs, has run: at the app's first System.load/loadLibrary of
   // this library, as ART runs it, whether or not it was already in the process as another's DT_NEEDED (the linker never runs it).
-  int jni_onload_done;
+  // One that refused (JNI_ERR, a version there is none of) makes every later load of it fail.
+  enum { ONLOAD_NOT_RUN, ONLOAD_RAN, ONLOAD_FAILED } jni_onload;
 } Module;
 
 // Bounds of the address range all loaded ELF code lives in; read by the JNI bridge's assembly.
