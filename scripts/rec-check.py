@@ -91,7 +91,8 @@ def avi(data):
 
 
 def launch(out, env, log, *extra):
-    p = subprocess.Popen([os.path.join(ROOT, "apksim"), "--headless", "--fresh", "--control", str(PORT), *extra, a.app],
+    p = subprocess.Popen([os.path.join(ROOT, "apksim"), "--headless", "--fresh", "--no-autofill",
+                          "--control", str(PORT), *extra, a.app],
                          stdout=open(os.path.join(out, log), "w"), stderr=subprocess.STDOUT, cwd=out, env=env)
     return p
 
@@ -111,10 +112,12 @@ def main():
         raise SystemExit(f"port {PORT} already has something on it; set RECCHECK_PORT")
     except OSError:
         pass
-    with tempfile.TemporaryDirectory(prefix="rec-check-") as home:
-        home = os.path.realpath(home)
-        env = dict(os.environ, HOME=home, TMPDIR=home, APKSIM_HOME=os.path.join(home, "state"),
-                   APKSIM_STANDBY="0", APKSIM_NO_TRAIN="1", APKSIM_NO_DEFAULTS="1")
+    # Keep HOME for the Mac sandbox's read and write restrictions. Skip the user's saved settings.
+    with tempfile.TemporaryDirectory(prefix="rec-check-") as scratch:
+        scratch = os.path.realpath(scratch)
+        env = dict(os.environ, TMPDIR=scratch, APKSIM_HOME=os.path.join(scratch, "state"),
+                   APKSIM_STANDBY="0", APKSIM_NO_TRAIN="1", APKSIM_NO_DEFAULTS="1", APKSIM_DEVICE_PROFILE="")
+        env.pop("APKSIM_SECRETS_KEY_FILE", None)
         run(out, env)
 
 
@@ -267,7 +270,7 @@ def run(out, env):
 
         print("== crash")
         # Exercise the default crash naming in a fresh state, even if a previous phase crashed.
-        env = dict(env, APKSIM_HOME=os.path.join(env["HOME"], "crash-state"))
+        env = dict(env, APKSIM_HOME=os.path.join(env["TMPDIR"], "crash-state"))
         started = int(time.time())
         app = launch(out, env, "crash.log", "--rec", "input,logcat,screen")
         d = Drive(PORT)

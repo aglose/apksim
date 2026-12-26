@@ -233,10 +233,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   fixture stopped, including comparisons at quiet and mid-touch cutoffs, a live tap after cancellation,
   the checkpoint boundary, invalid offsets, conflicting input mode and missing timestamps),
   `recording-isolation-check.py` (quick checks, stand-in launches and synthetic bundles). `rec-check.py` and
-  `replay-check.py --secrets` give their launches a temporary home and state. Explicit saves go under that state
-  for the Mac sandbox, then to OUT. The crash launch gets its own empty state for the default save in
-  `screenshots/`. The journal edit watches only that test's `APKSIM_HOME/replay`. Cleanup removes the temporary
-  folder without asking the launcher to forget recording IDs.
+  `replay-check.py --secrets` use private `TMPDIR` and `APKSIM_HOME`, skip saved defaults and device profiles,
+  and keep the caller's `HOME` for the Mac sandbox. Only `rec secrets` gets a temporary home. The three password
+  recordings set `apksim.rec.seal` to the test public key through `_JAVA_OPTIONS`, which HotSpot reads after the
+  launcher's options. The journal edit watches only the test's `APKSIM_HOME/replay`. Cleanup removes the temporary
+  folder without asking the launcher to forget IDs. Explicit saves go under the private state for the Mac sandbox,
+  then to OUT. The crash launch gets its own empty state for the default save in `screenshots/` so even a crash
+  from an earlier stage of the check cannot count.
 - `takeover-check.py` (ci-smoke serve leg, token, inspector and cutoff refusals, a saved session replayed into
   Trips and a live rename in all three network modes. It runs inside the second server's container with
   `--state /opt/apksim/work` to check cleanup, an APK mismatch, refused checkpoint sizes and journal commands.

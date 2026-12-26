@@ -17,8 +17,8 @@ with the fixture server stopped, so every answer must come from the bundle's HAR
   4. records a crash (apksim://crash?kind=post, which saves a crash bundle by itself) and replays it: exit 10, and
      the report says the app crashed;
      Also Back and text sent right after an `open`, all due at once in the replay, reach the new screen (issue 1178);
-  With --secrets only: passwords kept apart from a recording (apksim rec secrets), with a temporary home, state
-     folder and key file: typed again, matched exactly, in no report, log or journey; from a file; off; without the key.
+  With --secrets only: passwords kept apart from a recording (apksim rec secrets), with a temporary state folder
+     and key pair: typed again, matched exactly, in no report, log or journey; from a file; off; without the key.
   5. first records a password typed, a checkpoint, the sign-in sent and a 5 s window saved once the typing is older
      than it (the password must not be in the HAR); then records a session with a typed sign-in (apksim://network?signin=1: a user and a password typed into fields, a
      POST with both in its body, a GET with an id made at run time in its query, and a connect to a mapped host
@@ -576,11 +576,11 @@ def by_url(r, part):
 def secrets_checks(fport, stop):
     """Passwords kept apart from the recording (apksim rec secrets), on this Mac or a Linux host: no container's home."""
     print("== a sign-in whose password is kept for replays")
-    with tempfile.TemporaryDirectory(prefix="replay-check-") as home:
-        home = os.path.realpath(home)
-        env = dict(os.environ, HOME=home, TMPDIR=home, APKSIM_HOME=os.path.join(home, "state"),
-                   APKSIM_SECRETS_KEY_FILE=os.path.join(home, "secrets.key"),
-                   APKSIM_STANDBY="0", APKSIM_NO_TRAIN="1", APKSIM_NO_DEFAULTS="1")
+    with tempfile.TemporaryDirectory(prefix="replay-check-") as scratch:
+        scratch = os.path.realpath(scratch)
+        env = dict(os.environ, TMPDIR=scratch, APKSIM_HOME=os.path.join(scratch, "state"),
+                   APKSIM_SECRETS_KEY_FILE=os.path.join(scratch, "secrets.key"),
+                   APKSIM_STANDBY="0", APKSIM_NO_TRAIN="1", APKSIM_NO_DEFAULTS="1", APKSIM_DEVICE_PROFILE="")
         start = len(procs)
         try:
             check_passwords(fport, stop, env)
@@ -596,8 +596,11 @@ def check_passwords(fport, stop, env):
     apksim = os.path.join(ROOT, "apksim")
     state = Path(env["APKSIM_HOME"])
 
+    # Only the key management command gets a temporary HOME. The Mac sandbox protects the launcher's HOME.
+    key_env = dict(env, HOME=env["TMPDIR"])
+
     def secrets(command):
-        return subprocess.run([apksim, "rec", "secrets", command], capture_output=True, text=True, timeout=90, env=env)
+        return subprocess.run([apksim, "rec", "secrets", command], capture_output=True, text=True, timeout=90, env=key_env)
 
     on = secrets("on")
     if not check(on.returncode == 0 and on.stdout.startswith("on:") and env["APKSIM_SECRETS_KEY_FILE"] in on.stdout
@@ -606,9 +609,15 @@ def check_passwords(fport, stop, env):
     before = secrets("list")
     if not check(before.returncode == 0 and before.stdout.strip() == "none", "the private store starts empty"):
         return
+    # The launcher adds the user's public key after --jvm options. HotSpot reads _JAVA_OPTIONS last,
+    # so the three recorders use only the test key even if the user has enabled password recording.
+    public = Path(key_env["HOME"]) / ".apksim-secrets/public.key"
+    if '"' in str(public):
+        raise SystemExit('use a TMPDIR without double quotes')
+    record_env = dict(env, _JAVA_OPTIONS=f'-Dapksim.rec.seal="{public}"')
     host = ["--network-host", f"api.apksim.test=127.0.0.1:{fport}", "--network-trust", os.path.join(a.out, "fixture/cert.pem")]
     p, port = launch("secrets-rec", ["--headless", "--fresh", "--rec", "all", "--rec-checkpoint", "0",
-                                     "--feature", "dev.apksim.testapp.no_timings"] + host + [a.apk], "record-secrets.log", port=True, env=env)
+                                     "--feature", "dev.apksim.testapp.no_timings"] + host + [a.apk], "record-secrets.log", port=True, env=record_env)
     d = Drive(port, os.path.join(a.out, "record-secrets.log"))
     d("settle 20000")
     for _ in range(20):
@@ -650,7 +659,7 @@ def check_passwords(fport, stop, env):
 
     p, port = launch("secrets-paste", ["--headless", "--fresh", "--rec", "all", "--rec-checkpoint", "0",
                                        "--feature", "dev.apksim.testapp.no_timings"] + host + [a.apk],
-                     "record-paste.log", port=True, env=env)
+                     "record-paste.log", port=True, env=record_env)
     d = Drive(port, os.path.join(a.out, "record-paste.log"))
     d("settle 20000")
     d("open apksim://network?signin=1")
@@ -680,7 +689,7 @@ def check_passwords(fport, stop, env):
     check(not [n for n in z.namelist() if PASSWORD.encode() in z.read(n)], "a password pasted with Ctrl+V is nowhere in the bundle")
 
     p, port = launch("secrets-rec2", ["--headless", "--fresh", "--rec", "all", "--rec-checkpoint", "0",
-                                      "--feature", "dev.apksim.testapp.no_timings"] + host + [a.apk], "record-secrets2.log", port=True, env=env)
+                                      "--feature", "dev.apksim.testapp.no_timings"] + host + [a.apk], "record-secrets2.log", port=True, env=record_env)
     d = Drive(port, os.path.join(a.out, "record-secrets2.log"))
     d("settle 20000")
     for _ in range(20):
@@ -785,7 +794,7 @@ def check_passwords(fport, stop, env):
     check("input.jsonl changed after it was unpacked" in read(os.path.join(a.out, "secrets-tampered.log")) and not r.get("secretInput")
           and r.get("redactedInput", 0) >= len(PASSWORD), "no password was typed")
     # Another key: what is kept does not open, and the replay goes on with x.
-    missing = dict(env, APKSIM_SECRETS_KEY_FILE=os.path.join(env["HOME"], "none.key"))
+    missing = dict(env, APKSIM_SECRETS_KEY_FILE=os.path.join(env["TMPDIR"], "none.key"))
     r = replay("secrets-d", [], 0, "without the key", missing)
     check(r.get("redactedInput", 0) >= len(PASSWORD) and "x is typed" in read(os.path.join(a.out, "secrets-d.log")), "x was typed, and stderr says why")
 
