@@ -333,3 +333,31 @@ Castle first it works.
   interposes `kevent`/`close` to record each descriptor's filters and adds them to the new socket. Not UDP: the JDK
   later uses IPv6-level options on a DatagramChannel (disconnect fails on an IPv4 socket), so Java UDP to
   127.0.0.1 stays refused. The rest of 127/8 cannot be allowed (the profile language takes only `localhost`).
+
+## Linux TUN VpnService
+
+`LinuxVpn` (`runtime/src/main/java/dev/apksim/LinuxVpn.java`) shadows `android.net.VpnService` (extending
+`ShadowVpnService`) and `android.net.VpnService$Builder` on Linux containers (`/.dockerenv` or `/run/.containerenv`)
+when `/dev/net/tun` is present (and neither `apksim.beamSandbox` nor `-Dapksim.vpn=false` is set; pass
+`-Dapksim.vpn=true` to opt in inside a custom network namespace outside Docker/Podman). `SimRunner.addLazyShadows`
+inlines the presence check so `LinuxVpn` stays unloaded for apps that never touch `VpnService`, and `LinuxVpn.available`
+additionally checks `CAP_NET_ADMIN` in `/proc/self/status` (`CapEff` bit 12) before modifying routes or opening TUN.
+
+- **TUN and protect syscalls:** uses JDK 22 FFM (`open`, `ioctl(TUNSETIFF)`, `setsockopt(SOL_SOCKET, SO_MARK)`, `close`)
+  with no extra `.so`. `establish()` wraps the kernel fd with `ParcelFileDescriptor.adoptFd(fd)` so `detachFd()` hands
+  ownership cleanly to native VPN engines (e.g. Go/gomobile/WireGuard). `protect(Socket)` and `protect(DatagramSocket)`
+  resolve descriptors across plain sockets, `SocketChannel`, `DatagramSocket` delegates (`DatagramSocketAdaptor` /
+  `NetMulticastSocket`), and `DatagramChannel`.
+- **Policy routing (`ip -force -batch -` via `iproute2`):** sweeps any stale rules at prefs `100`–`200`, brings up
+  `tun%d` with MTU and addresses, installs masked network routes in table `200` (`throw` for `excludeRoute`), and adds
+  rules at prefs `100` (`fwmark 0x20000 lookup main` for protected sockets), `110` (`127.0.0.0/8` / `::1/128` to
+  `main`), `120` (`lookup main suppress_prefixlength 0` so container bridge subnets such as Docker's `eth0` and control
+  ports stay reachable), and `200` (`lookup 200`). Loose RPF (`rp_filter = 2`) is written best-effort on `all`,
+  `default`, `tun*`, and `eth*`/`en*` so replies on `eth0` for fwmark-routed sockets are not dropped.
+- **DNS and cleanup:** `HostNetworks.ensureInstalled()` runs before `/etc/resolv.conf` is updated with the Builder's DNS
+  servers so `ConnectivityManager` / `NetworkCallback` observers keep the container's original upstream DNS.
+  `VpnService.onDestroy()` (calling `super.onDestroy()` to keep `ShadowService` cleanup) and a JVM shutdown hook
+  (`apksim-vpn-cleanup`) remove the rules, flush table `200`, delete the TUN link, and restore `/etc/resolv.conf`.
+- Checked by `scripts/check-linux-vpn.sh` (prefix validation, host-bit masking, `CapEff` parsing, socket FD extraction,
+  route/rule/resolv.conf generation on every host, plus live TUN open/protect/teardown when run in a container with
+  `CAP_NET_ADMIN` and `/dev/net/tun`). Not done: per-app UID split tunneling, macOS `utun` support.

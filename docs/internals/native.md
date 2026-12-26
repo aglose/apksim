@@ -835,7 +835,7 @@ daemon on the Mac. In the image its screen shows an error: a raw `openat("/stora
 `devicepaths.c`, which only the C library's calls go through. Reading a 25 MB library's code for sites takes under 2 ms once in
 memory, and loading read all of it before too (for `mrs`).
 
-Not done: a WireGuard tunnel was not brought up (`VpnService`). On the Mac: Go's SIGURG preemption (a goroutine that loops without
+Not done: a WireGuard tunnel on macOS (`VpnService` on Linux Docker is supported with `--cap-add=NET_ADMIN --device /dev/net/tun`, see `docs/linux-docker.md` and `docs/internals/network.md`). On the Mac: Go's SIGURG preemption (a goroutine that loops without
 calls is not interrupted) and its profiler's timers; child processes (`clone` is ENOSYS) and a raw thread `exit`; futex
 operations other than WAIT, WAKE, their BITSET forms (Rust's thread parking, whose deadline is absolute: answered with ENOSYS, each idle
 tokio worker kept a core busy; the bits are not looked at, a wake reaches every waiter; `libcfixture.c` `futex`) and the PI locks (next section), so
