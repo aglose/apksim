@@ -44,8 +44,9 @@ scripts/crawl.py APK --out DIR [--base APK2] [--start URL]... [--max-screens N] 
   again from the prepared slot at each of its launches, so replays start from the prepared data as they would from an
   emptied slot, and the prepared slot's data is never written (only its `.lock` file, to see it is not in use). The
   copies keep its serial and ANDROID_ID (a slot's name gives them otherwise). The walk removes its copies when it
-  ends or stops. After a crash, the next `--keep-data` walk of that app removes unlocked copies unused for 6 hours
-  only when a crawler marker identifies both the slot and its `.device` folder. Older, unmarked copies stay in place.
+  ends or stops. A crash or a slot still in use can leave a copy behind. The next `--keep-data` walk of that app
+  removes unlocked copies (even unfinished ones) unused for 6 hours only when crawler markers identify the slot
+  and its `.device` folder. Older, unmarked copies stay in place.
   `--keep-data` also passes `--biometrics auto` unless `--biometrics` is set after `--`, so apps that unlock saved
   sessions or biometric-gated sections via `BiometricPrompt` stay unlocked across workers and relaunches. A prepared slot in use by a running instance stops the walk. An app that stored
   absolute paths into its data folder in its own files reads the prepared slot through them, from the copy.

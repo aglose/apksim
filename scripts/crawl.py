@@ -1506,10 +1506,45 @@ def directory_id(path):
     return f"{st.st_dev}-{st.st_ino}"
 
 
+def marker_prefix(folder):
+    return f".apksim-crawl-{os.path.basename(folder)}-{directory_id(folder)}-"
+
+
 def cleanup_marker(folder, companion):
     # Bind the marker to both directories. A copy of the marker cannot claim another slot or capture tree.
-    name = f".apksim-crawl-{os.path.basename(folder)}-{directory_id(folder)}-{directory_id(companion)}"
-    return os.path.join(folder, name)
+    return os.path.join(folder, marker_prefix(folder) + directory_id(companion))
+
+
+def slot_marker(dst):
+    device = dst + ".device"
+    if os.path.lexists(device):
+        marker = cleanup_marker(dst, device)
+        twin = os.path.join(device, os.path.basename(marker))
+        if not stat.S_ISREG(os.lstat(twin).st_mode):
+            return None
+    else:
+        # A stop after removing the device may leave only the lock and marker. In this state
+        # cleanup must never delete any payload, even if a companion is created later.
+        prefix = marker_prefix(dst)
+        names = set(os.listdir(dst)) - {".lock"}
+        if len(names) != 1:
+            return None
+        name = names.pop()
+        if not re.fullmatch(re.escape(prefix) + r"\d+-\d+", name):
+            return None
+        marker = os.path.join(dst, name)
+    return marker if stat.S_ISREG(os.lstat(marker).st_mode) else None
+
+
+def clear_copy(folder, keep):
+    """Remove payload first so a failed unlink or interrupted rmtree leaves the proof needed for a retry."""
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            if entry.name not in keep:
+                if entry.is_dir(follow_symlinks=False):
+                    shutil.rmtree(entry.path)
+                else:
+                    os.unlink(entry.path)
 
 
 class KeptSlot:
@@ -1550,7 +1585,7 @@ class KeptSlot:
             opts += ["--setting", f"secure:android_id={slot_android_id(self.source_name)}"]
         self.options = opts
         self.made = {}
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()  # stop can interrupt the main thread even while it snapshots made
 
     def check_unheld(self):
         """The prepared slot must not be in use (an instance holding it may be writing while it is copied)."""
@@ -1578,34 +1613,62 @@ class KeptSlot:
             if re.fullmatch(r"k[0-9a-f]{8}\d+(?:g\d+)?-0", n) and n != self.source_name:
                 self.remove_copy(os.path.join(self.data, n))
 
-    def remove_copy(self, dst, owned=None):
+    def remove_copy(self, dst, owned=None, deadline=0):
+        """Keep the lock and proof until all payload is gone. Only our own workers get a grace period."""
         import fcntl
+        device = dst + ".device"
+        lock = os.path.join(dst, ".lock")
         try:
-            marker = owned or cleanup_marker(dst, dst + ".device")
-            if not stat.S_ISREG(os.lstat(marker).st_mode) or os.path.samefile(dst, self.source):
-                return
-            if os.path.isdir(self.source + ".device") and os.path.samefile(dst + ".device", self.source + ".device"):
-                return
-            # Hold Storage.dataDir's lock through both removals. Recheck ownership under the lock, including
-            # the companion, in case a name was reused while a worker was retiring.
-            fd = os.open(os.path.join(dst, ".lock"), os.O_RDWR | os.O_NOFOLLOW)
+            marker = slot_marker(dst)
+            if not marker or (owned is not None and marker != owned):
+                return False
+            if os.path.samefile(dst, self.source):
+                return False
+            paired = os.path.lexists(device)
+            source_device = self.source + ".device"
+            if paired and os.path.isdir(source_device) and os.path.samefile(device, source_device):
+                return False
+            fd = os.open(lock, os.O_RDWR | os.O_NOFOLLOW)
             try:
-                fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                if cleanup_marker(dst, dst + ".device") != marker or not stat.S_ISREG(os.lstat(marker).st_mode):
-                    return
+                while True:
+                    try:
+                        fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except (BlockingIOError, PermissionError):  # lockf contention is EAGAIN or EACCES
+                        if time.monotonic() >= deadline:
+                            return False
+                        time.sleep(0.02)
+                if not os.path.samestat(os.fstat(fd), os.lstat(lock)) or slot_marker(dst) != marker:
+                    return False
+                if paired != os.path.lexists(device):
+                    return False
                 if owned is None:
-                    used = max(os.fstat(fd).st_mtime, os.lstat(marker).st_mtime,
-                               os.lstat(dst).st_mtime, os.lstat(dst + ".device").st_mtime)
+                    used = max(os.fstat(fd).st_mtime, os.lstat(marker).st_mtime, os.lstat(dst).st_mtime,
+                               os.lstat(device).st_mtime if paired else 0)
                     if time.time() - used < 6 * 3600:
-                        return
-                shutil.rmtree(dst + ".device")
-                shutil.rmtree(dst)
+                        return False
+                keep = {".lock", os.path.basename(marker)}
+                if paired:
+                    clear_copy(dst, keep)
+                    if slot_marker(dst) != marker:
+                        return False
+                    clear_copy(device, {os.path.basename(marker)})
+                    if slot_marker(dst) != marker or set(os.listdir(device)) != {os.path.basename(marker)}:
+                        return False
+                    os.unlink(os.path.join(device, os.path.basename(marker)))
+                    os.rmdir(device)
+                if slot_marker(dst) != marker or set(os.listdir(dst)) != keep:
+                    return False
+                os.unlink(marker)
+                os.unlink(lock)
+                os.rmdir(dst)
             finally:
                 os.close(fd)
         except OSError:
-            return  # not a copy, busy or already removed
+            return False  # keep the entry so final cleanup can retry
         if owned is None:
             log(f"--keep-data: removed {os.path.basename(dst)}, a copy an earlier crawl left")
+        return True
 
     def has_android_id(self):
         try:
@@ -1622,46 +1685,75 @@ class KeptSlot:
 
     def restore(self, i, gen=0):
         """Instance i's copy, made afresh from the prepared slot; the options that make its launch take it."""
+        import fcntl
         name = self.slot_name(i, gen)
         dst = self.slot(i, gen)
-        # Reserve both names exclusively before copying. A collision, even on just the device folder, is
-        # a launch failure. Never register a destination for cleanup until it is ours.
+        device = dst + ".device"
         created = {}
+        gate = threading.Lock()  # POSIX record locks exclude other processes, not our own cleanup threads
         try:
-            for d in (dst, dst + ".device"):
-                os.mkdir(d)
-                created[d] = directory_id(d)
-            marker = cleanup_marker(dst, dst + ".device")
-            copy_tree(self.source, dst)
-            if os.path.isdir(self.source + ".device"):
-                copy_tree(self.source + ".device", dst + ".device")
-            if cleanup_marker(dst, dst + ".device") != marker:
-                raise OSError(f"--keep-data: copy destination changed: {dst}")
-            with open(marker, "x"):
-                pass
+            with gate:
+                for d in (dst, device):
+                    os.mkdir(d)
+                    created[d] = directory_id(d)
+                marker = cleanup_marker(dst, device)
+                with open(os.path.join(dst, ".lock"), "xb") as lock:
+                    fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    for folder in (dst, device):
+                        with open(os.path.join(folder, os.path.basename(marker)), "x"):
+                            pass
+                    with self.lock:
+                        self.made[i, gen] = marker, gate
+                    # From the first byte, both stop and the next walk can identify this copy.
+                    for src, dest in ((self.source, dst), (self.source + ".device", device)):
+                        if STOPPING.is_set():
+                            raise InterruptedError("the walk was stopped")
+                        if slot_marker(dst) != marker:
+                            raise OSError(f"--keep-data: copy destination changed: {dst}")
+                        if dest == dst or os.path.isdir(src):
+                            copy_tree(src, dest)
+                    if slot_marker(dst) != marker:
+                        raise OSError(f"--keep-data: copy destination changed: {dst}")
         except BaseException:
-            for d, original in created.items():
-                try:
-                    if directory_id(d) == original:
-                        shutil.rmtree(d)
-                except OSError:
-                    pass
+            with self.lock:
+                entry = self.made.get((i, gen))
+            if entry and entry[1] is gate:
+                self.remove_one(i, gen)
+            else:
+                # A collision or an error before registration. There is no prepared content here yet.
+                for d, original in created.items():
+                    try:
+                        if directory_id(d) == original:
+                            os.rmdir(d)
+                    except OSError:
+                        pass
             raise
-        with self.lock:
-            self.made[i, gen] = marker
         return ["--data-slots", name]
 
-    def remove_one(self, i, gen=0):
+    def remove_one(self, i, gen=0, deadline=None):
         with self.lock:
-            marker = self.made.pop((i, gen), None)
-        if marker is not None:
-            self.remove_copy(self.slot(i, gen), marker)
+            entry = self.made.get((i, gen))
+        if entry is None:
+            return
+        marker, gate = entry
+        if deadline is None:
+            deadline = time.monotonic() + 0.5
+        if not gate.acquire(timeout=max(0, deadline - time.monotonic())):
+            return
+        try:
+            if self.remove_copy(self.slot(i, gen), marker, deadline):
+                with self.lock:
+                    if self.made.get((i, gen)) == entry:
+                        del self.made[i, gen]
+        finally:
+            gate.release()
 
     def remove(self):
         with self.lock:
-            made, self.made = self.made, {}
-        for (i, gen), marker in made.items():
-            self.remove_copy(self.slot(i, gen), marker)
+            made = list(self.made)
+        deadline = time.monotonic() + 0.5
+        for i, gen in made:
+            self.remove_one(i, gen, deadline)
 
 
 class NetFreeze:
@@ -1843,14 +1935,41 @@ NET = None  # --freeze-network: the walk's NetFreeze (main)
 
 
 def copy_tree(src, dst):
-    """Copy the contents into an exclusively created directory, using APFS clones or reflinks where possible."""
-    if sys.platform == "darwin":
-        if subprocess.run(["/bin/cp", "-cR", src + "/", dst], capture_output=True).returncode == 0:
+    """Stage under the marked directory. Even an orphaned cp cannot replace the live lock or marker."""
+    src = os.path.abspath(src)
+    identity = directory_id(dst)
+    cp = ["/bin/cp", "-cR", src + "/", "."] if sys.platform == "darwin" else ["cp", "-a", "--reflink=auto", src + "/.", "."]
+    # A relative target pins cp to its working directory even if the crawler exits during the copy.
+    # A failed cp may have copied some files. Give the Python fallback its own empty directory.
+    for clone in (True, False):
+        if clone and not shutil.which(cp[0]):
+            continue
+        if STOPPING.is_set():
+            raise InterruptedError("the walk was stopped")
+        with tempfile.TemporaryDirectory(dir=dst) as tmp:
+            if clone:
+                with subprocess.Popen(cp, cwd=tmp, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as proc:
+                    while True:
+                        try:
+                            proc.communicate(timeout=0.1)
+                            break
+                        except subprocess.TimeoutExpired:
+                            if STOPPING.is_set():
+                                proc.kill()
+                                raise InterruptedError("the walk was stopped")
+                    if proc.returncode:
+                        continue
+            else:
+                shutil.copytree(src, tmp, symlinks=True, dirs_exist_ok=True)
+            if directory_id(dst) != identity:
+                raise OSError(f"--keep-data: copy destination changed: {dst}")
+            for n in os.listdir(tmp):
+                if n != ".lock":
+                    target = os.path.join(dst, n)
+                    if os.path.lexists(target):
+                        raise FileExistsError(target)
+                    os.rename(os.path.join(tmp, n), target)
             return
-    elif shutil.which("cp"):
-        if subprocess.run(["cp", "-a", "--reflink=auto", src + "/.", dst], capture_output=True).returncode == 0:
-            return
-    shutil.copytree(src, dst, symlinks=True, dirs_exist_ok=True)
 
 
 class Explorer:
@@ -4807,14 +4926,25 @@ def clean_up(walks):
 
 
 def kill_instances(walks):
+    killed = []
     with SPAWN:
         for w in walks:
             for inst in w.instances:
                 try:
-                    if inst.proc is not None and inst.proc.poll() is None:
-                        inst.proc.kill()
+                    proc = inst.proc
+                    if proc is not None and proc.poll() is None:
+                        proc.kill()
+                        if w.kept:
+                            killed.append(proc)
                 except Exception:  # noqa: BLE001
                     pass
+    # A kill returns before the process has released its slot. Share one short wait across the pool.
+    deadline = time.monotonic() + 0.25
+    for proc in killed:
+        try:
+            proc.wait(timeout=max(0, deadline - time.monotonic()))
+        except (OSError, subprocess.TimeoutExpired):
+            pass
 
 
 def write_finished(out, doc):
@@ -4934,10 +5064,18 @@ def main():
             seed_marker = stage_seed(out)
             src_dir = os.path.dirname(seed_marker)
         else:
-            source = os.path.realpath(src_dir)
-            for folder in map(os.path.realpath, cleared):
-                if os.path.commonpath([source, folder]) == folder:
-                    fail(f"--seed: {src_dir} is inside an output folder this walk clears: {folder}")
+            # Compare directory identities as well as resolving links. On a case-insensitive volume the
+            # same ancestor can have different spellings in the two arguments.
+            ancestor = os.path.realpath(src_dir)
+            existing = [folder for folder in cleared if os.path.isdir(folder)]
+            while existing:
+                for folder in existing:
+                    if os.path.samefile(ancestor, folder):
+                        fail(f"--seed: {src_dir} is inside an output folder this walk clears: {folder}")
+                parent = os.path.dirname(ancestor)
+                if parent == ancestor:
+                    break
+                ancestor = parent
         if "start_deps" in seed and not args.record_deps:
             log("note: the seed recorded deps and this walk does not: screens walked again will have none (add --record-deps)")
     for folder in cleared:
