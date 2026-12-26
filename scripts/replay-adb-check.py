@@ -148,7 +148,7 @@ pkg = man["package"]
 data = "/data/data/" + pkg
 
 
-def replay(folder, *args, slot="full", how="direct", fault=None, build=False):
+def replay(folder, *args, slot="full", how="direct", fault=None, build=False, fail_cleanup=False):
     """Run the CLI against only the operations below. Failed transfers deliberately print nothing."""
     bundle = folder / "test.apkrec"
     with zipfile.ZipFile(bundle, "w") as z:
@@ -185,6 +185,8 @@ def replay(folder, *args, slot="full", how="direct", fault=None, build=False):
 
         def result(op, out=b"", status=0, err=b""):
             calls.append(op)
+            if fail_cleanup and op in ("cleanup", "remove movie"):
+                status = 1
             return subprocess.CompletedProcess(argv, 1 if fault == op else status, out, err)
 
         if cmd == "get-state":
@@ -269,6 +271,11 @@ def replay(folder, *args, slot="full", how="direct", fault=None, build=False):
             ra.main()
             ok = True
         except SystemExit as e:
+            if isinstance(e.code, str):
+                print(e.code, file=sys.stderr)  # what the CLI prints for an uncaught SystemExit
+            if fail_cleanup:
+                assert e.code == 1 or (fault == "stage" and str(e.code).startswith("adb push "))
+                assert (stage or movie) in err.getvalue()
             ok = e.code == 0
     return ok, calls, out.getvalue() + err.getvalue()
 
@@ -355,5 +362,30 @@ for fault in ("record", "movie", "short movie", "concurrent", None):
         else:
             check(ok and calls[-4:] == ["interrupt", "size", "movie", "remove movie"] and dest.read_bytes() == b"movie",
                   "remove only our own movie after a successful copy")
+
+for fault, primary in [(None, ""), ("stage", "adb push"), ("copy", "could not put the app's data back")]:
+    with tempfile.TemporaryDirectory() as d:
+        ok, calls, msg = replay(Path(d), "--yes", how="run-as", fault=fault, fail_cleanup=True)
+        check(not ok and calls[-1] == "cleanup" and "launch" not in calls and primary in msg and
+              "private app data" in msg and re.search("/data/local/tmp/apksim-replay-[a-f0-9]{32}", msg),
+              "staging cleanup failure stops playback and preserves the restore error (fault %s)" % fault)
+
+for fault in (None, "input", "launch"):
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        dest, log = root / "capture.mp4", root / "log"
+        ok, calls, msg = replay(root, "--yes", "--capture", str(dest), "--logcat", str(log),
+                                slot=None, fault=fault, fail_cleanup=True)
+        if fault == "launch":
+            reported = "could not launch" in msg
+        else:
+            report = json.JSONDecoder().raw_decode(msg)[0] if msg.startswith("{") else {}
+            failures = report.get("failed", [])
+            reported = (len(failures) == (2 if fault else 1) and "/sdcard/apksim-replay-" in failures[-1]
+                        and (not fault or "input keyevent 4" in failures[0]))
+        check(not ok and calls[-2:] == ["remove movie", "log-d"] and reported and
+              re.search("/sdcard/apksim-replay-[a-f0-9]{32}/screen.mp4", msg) and
+              dest.read_bytes() == b"movie" and log.read_bytes() == b"log",
+              "movie cleanup failure keeps the saved movie, log and replay outcome (fault %s)" % fault)
 
 sys.exit(1 if bad else 0)

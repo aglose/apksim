@@ -455,6 +455,20 @@ def back_up(adb, pkg, how, args, report):
     report.append("the app's previous data is saved in " + d)
 
 
+def cleanup(adb, line, warning, warn):
+    """Report leftovers even on a fatal path with no final report. Never replace the original failure."""
+    try:
+        ok, out = adb.try_sh(line)
+        if ok:
+            return True
+    except (OSError, subprocess.TimeoutExpired) as e:
+        out = str(e)
+    msg = warning + (": " + out if out else "")
+    print("replay-adb: " + msg, file=sys.stderr)
+    warn.append(msg)
+    return False
+
+
 def restore_data(adb, plan, z, report, warn, args):
     pkg = plan.pkg
     zin = zipfile.ZipFile(io.BytesIO(z.read("checkpoint/data.zip")))
@@ -537,11 +551,14 @@ def restore_data(adb, plan, z, report, warn, args):
                 adb.sh("chmod -R a+rX " + remote)
                 copy += " && cp -R %s/. ." % remote
             ok, out = adb.try_sh("run-as %s sh -c %s" % (pkg, shlex.quote(copy)))
+            if not ok:
+                fail("could not put the app's data back through run-as: " + out)
         finally:
             if remote:
-                adb.sh("rm -rf " + remote)
-        if not ok:
-            fail("could not put the app's data back through run-as: " + out)
+                cleaned = cleanup(adb, "rm -rf " + remote,
+                                  "could not clear staging, private app data may remain at " + remote, warn)
+        if remote and not cleaned:
+            sys.exit(1)  # even a successful restore must stop before launch if staging was left readable
         report.append("app data (%d files) copied in through run-as" % count)
 
 
@@ -630,7 +647,8 @@ def save_capture(adb, cap, pid, remote, dest, report, warn):
         warn.append(msg)
         return
     report.append("device screen recorded to " + dest)
-    adb.sh("rm " + remote + " && rmdir " + os.path.dirname(remote))
+    cleanup(adb, "rm " + remote + " && rmdir " + os.path.dirname(remote),
+            "movie saved locally, but device cleanup failed for " + remote, warn)
 
 
 def main():
