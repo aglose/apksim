@@ -1563,6 +1563,12 @@ crawl_lane_evidence() {
   # through --network-host, replayed on a base and a "fixed" launch, the one screen the change reaches walked against a map
   # of the base, and the Markdown with its pictures.
   python3 "$ROOT/scripts/pr-evidence-check.py" "$APK" "$OUT/pr-evidence" --image "$IMAGE" | tee "$OUT/pr-evidence-check.log"
+  # Two separately built APKs signed with the same key (issue 1025): offline recording on base, repeated verify on base
+  # and fixed, and full run/diff/comment on the changed Activity.
+  python3 "$ROOT/scripts/pr-evidence-two-apks-check.py" \
+    "$ROOT/testapks/replay-fix-fixture/replay-fix-base.apk" \
+    "$ROOT/testapks/replay-fix-fixture/replay-fix-fixed.apk" \
+    "$OUT/pr-evidence-two-apks" --image "$IMAGE" | tee "$OUT/pr-evidence-two-apks-check.log"
 }
 CRAWL_LANES=()
 if part crawl || part sweep; then CRAWL_LANES+=("crawl::crawl_lane_main"); fi

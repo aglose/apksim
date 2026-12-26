@@ -266,3 +266,11 @@ repository made for the check. It expects the verdict PASS with the first diverg
 recorded and asked on each build, exactly that screen selected and reported changed, the screen at the depth limit
 counted and left out, the README ignored, and the Markdown with its six pictures; then `--expect same`, an unchanged
 build that is not a fix (exit 1), and `--image-base`. About a minute on a Mac.
+
+To exercise two separately compiled APKs signed with the same key (rather than flags on one APK),
+`testapks/replay-fix-fixture/build.sh` compiles `replay-fix-base.apk` (`Total: 1.0`) and `replay-fix-fixed.apk`
+(`Total: 8.0`) with a throwaway debug keystore, and `scripts/pr-evidence-two-apks-check.py [BASE.apk FIXED.apk [OUT]]
+[--image IMAGE]` records an offline three-screen flow on the base APK, runs `pr-evidence.py verify` twice on both APKs
+(checking 0 differing pixels on base, first divergence at `end` inside the `Total: 1.0` bounds on fixed, identical
+repeats, and `--expect same` / unchanged controls), then runs `pr-evidence.py run` to confirm `ResultActivity.java`
+selects the changed screen and reports `Total: 1.0` -> `Total: 8.0`.

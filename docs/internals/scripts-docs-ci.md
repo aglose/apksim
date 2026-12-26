@@ -403,7 +403,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `--hermetic` (docs/ci-network-replay.md: unanswered requests or no network channel is INCONCLUSIVE, exit 2; a base that differs on a non-crash recording is labelled BASELINE NOT REPRODUCED; `redact` strips credentials and id-like path segments from what verify prints); `--base-option`/`--new-option` give one build its own launch options; `pr-evidence-check.py APP [OUT] [--image IMAGE]`
   checks it on the test app, the "fix" a `--feature android.hardware.bluetooth_le=false` launch whose line the Bluetooth
   screen shows, in `ci-smoke.sh`'s crawl part inside the image; a replay applies the flags a recording was made with
-  over its own, so the recording is made without that flag; `docs/skills/apksim-bug-to-pr/SKILL.md` is a Claude Code
+  over its own, so the recording is made without that flag; `pr-evidence-two-apks-check.py` (issue 1025, same lane) runs
+  the offline two-APK check on `testapks/replay-fix-fixture` (`replay-fix-base.apk` vs `replay-fix-fixed.apk`, same
+  throwaway signing key, distinct SHA-256), repeating `verify` twice and checking the diff region against the changed
+  TextView bounds plus full `run`; `docs/skills/apksim-bug-to-pr/SKILL.md` is a Claude Code
   skill a user's repository copies),
   `playout-check.cjs` (Node, CI quick-checks job via `run-quick-checks.py`, serve.html's decoded queue under simulated network jitter,
   startup and idle feedback, a slower display, delayed stills, a hidden tab, clock changes, resizing and teardown),
