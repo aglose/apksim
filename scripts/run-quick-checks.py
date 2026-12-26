@@ -73,6 +73,7 @@ CHECKS = [
     ("control channel gate check", ["scripts/check-control-auth.sh"]),
     ("control failures are marked", [sys.executable, "scripts/check-control-failures.py"]),
     ("control clients do not echo typed text", [sys.executable, "scripts/control-echo-check.py"]),
+    ("ctl.py erases only the selected package", [sys.executable, "scripts/ctl-erase-check.py"]),
     ("AndroidKeyStore entry API check", ["scripts/check-simkeystore.sh"]),
     ("virtual audio output check", ["scripts/check-virtual-out.sh"]),
     ("Opus packet check", ["scripts/check-opus-tap.sh"]),

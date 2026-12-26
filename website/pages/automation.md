@@ -37,6 +37,8 @@ title: "Script and automate Android apps: control commands"
     scripts/ctl.py erase com.example.app                                     # wipe app data
     ```
 
+    For `erase`, use the exact package name shown by `apps`, including case. Quit all instances of that package first.
+
 === "Many instances at once (`fleet.py`)"
 
     After building the test app’s debug APK, run this from the repository root to capture the Trips tab in 16 headless instances.
