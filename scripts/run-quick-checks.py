@@ -23,6 +23,7 @@ CHECKS = [
     ("Self-hosted runner hook check", [sys.executable, "scripts/runner-hook-check.py"]),
     ("Test suites file check", [sys.executable, "scripts/suites-check.py"]),
     ("network tap check", ["scripts/check-net-tap.sh"]),
+    ("Crash recordings on interrupted threads", [sys.executable, "scripts/crash-capture-check.py"]),
     ("h2 check", ["scripts/check-h2-tunnel.sh"]),
     ("Heap trim check", ["scripts/check-heap-trim.sh"]),
     ("device inspector check", ["scripts/check-device-proxy.sh", f"{DEBUG_APK}=yes"]),

@@ -229,7 +229,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `watch-round-check.py` (the device sensor loop in `ci-smoke.sh` compares default and raw watch screenshots pixel by pixel and checks identical phone PNGs),
   `skin-check.py` (`apksim skin` against a frame drawn with a known hole), `share-check.py` and `share-swarm.java` (a
   shared serve session's view-only link and many viewers at once, see "apksim serve"), `rec-check.py` (the flight recorder against the test app and the network fixture: every channel, a checkpoint read
-  back, the saved bundle, a crash bundle), `replay-check.py` (ci-smoke replay leg, the test app with the
+  back, the saved bundle, a crash bundle), `crash-capture-check.py` (CI quick check in disposable JVMs, no APK or
+  sockets, checks the last response in startup and running crash bundles and a standalone HAR, an earlier save
+  finishing before exit 10 and the interrupt surviving in log-only mode),
+  `replay-check.py` (ci-smoke replay leg, the test app with the
   fixture stopped, including comparisons at quiet and mid-touch cutoffs, a live tap after cancellation,
   the checkpoint boundary, invalid offsets, conflicting input mode and missing timestamps),
   `takeover-check.py` (ci-smoke serve leg, token, inspector and cutoff refusals, a saved session replayed into
