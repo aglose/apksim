@@ -17,7 +17,7 @@ import java.util.concurrent.CountDownLatch;
  */
 final class Control {
   /** A command waiting to run on the Android main thread. */
-  static final class Pending {
+  static class Pending {
     final String[] args;
     private final CountDownLatch done = new CountDownLatch(1);
     private String result = "ok";
