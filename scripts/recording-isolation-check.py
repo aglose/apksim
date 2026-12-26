@@ -33,14 +33,19 @@ def bundle(path, manifest):
 
 
 class Isolation(unittest.TestCase):
+    prefix = "driver-"
+
     def setUp(self):
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
-        self.root = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
+        self.root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix=self.prefix))).resolve()
+        # tempfile caches the parent on first use. Give the drivers an actual scratch path under this fixture.
+        stack.enter_context(patch.object(tempfile, "tempdir", str(self.root)))
         self.work = self.root / "work"
         self.out = self.root / "out"
         self.out.mkdir()
-        stack.enter_context(patch.dict(os.environ, HOME=str(self.root), APKSIM_HOME=str(self.root / "custom"),
+        stack.enter_context(patch.dict(os.environ, HOME=str(self.root), TMPDIR=str(self.root),
+                                       APKSIM_HOME=str(self.root / "custom"),
                                        APKSIM_DEVICE_PROFILE=str(self.root / "device.json"), APKSIM_NO_DEFAULTS="",
                                        APKSIM_SECRETS_KEY_FILE=str(self.root / "unused.key")))
         stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
@@ -59,10 +64,14 @@ class Isolation(unittest.TestCase):
         self.assertEqual(env["APKSIM_STANDBY"], "0")
         scratch = Path(env["TMPDIR"])
         self.assertNotEqual(scratch, self.root)
-        self.assertNotEqual(scratch, Path(tempfile.gettempdir()).resolve())
         state = self.state(env)
         self.assertEqual(state.parent, scratch)
         return state
+
+    def explicit_save(self, cmd, cwd):
+        # Control splits on whitespace. FlightRecorder takes one filename and Storage resolves it against user.dir.
+        self.assertEqual(len(cmd.split()), 4, cmd)
+        return cwd / cmd.split()[3]
 
     def test_secrets(self):
         self.secrets()
@@ -97,6 +106,7 @@ class Isolation(unittest.TestCase):
         journal = self.work / "replay/rp123456789abc/input.jsonl"
         lists = 0
         launches = []
+        cwd = None
         watcher = Mock()
 
         def run(cmd, env=os.environ, **kwargs):
@@ -121,6 +131,9 @@ class Isolation(unittest.TestCase):
             return subprocess.CompletedProcess(cmd, 2, "", "cannot be used with --network; x is typed for passwords (a live replay")
 
         def start(cmd, stdout, env, **kwargs):
+            nonlocal cwd
+            cwd = Path(kwargs["cwd"])
+            self.assertTrue(cwd.is_dir())
             self.assertIn("--headless", cmd)
             state = self.launch_state(env)
             launches.append(state)
@@ -136,7 +149,7 @@ class Isolation(unittest.TestCase):
         def control(cmd):
             if cmd.startswith("rec save "):
                 state = launches[-1]
-                path = Path(cmd.split(" ", 3)[3])
+                path = self.explicit_save(cmd, cwd)
                 self.assertEqual(path.parent, state)  # the Mac sandbox allows explicit saves here
                 (stored / peer).touch()
                 (state / "secrets").mkdir(exist_ok=True, parents=True)
@@ -194,6 +207,22 @@ class Isolation(unittest.TestCase):
         self.assertEqual(len(self.states), 1)
         self.assertFalse(self.states.pop().exists())
 
+    def test_saved_pair(self):
+        m = driver("rec-check", self.root)
+        folder = self.root / "screenshots"
+        folder.mkdir()
+        first, second = folder / "one.apkrec", folder / "two.apkrec"
+        outside = self.root / "unrelated.apkrec"
+        for path in (first, second, outside):
+            path.touch()
+        link = folder / "link.apkrec"
+        link.symlink_to(outside)
+        reply = f"saving {first} (20 s, from checkpoint #1)"
+        self.assertEqual(m.saved_pair(reply, f"saving {second} (20 s, no checkpoint)", folder), [first, second])
+        for path in (first, outside, link):
+            self.assertFalse(m.saved_pair(reply, f"saving {path} (20 s, no checkpoint)", folder))
+        self.assertFalse(m.saved_pair(reply, f"saving {second}", folder))
+
     def test_missing_crash(self):
         self.crash("missing")
 
@@ -216,15 +245,18 @@ class Isolation(unittest.TestCase):
         state = None
         checkpoints = ["first"]
         stages = []
+        cwd = None
 
         def start(cmd, stdout, env=os.environ, **kwargs):
-            nonlocal state
+            nonlocal state, cwd
             if cmd[0] == sys.executable:
                 stdout.write("ready 1234\n")
             else:
                 self.assertIn("--headless", cmd)
                 self.assertIn("--no-autofill", cmd)
                 self.assertNotIn("APKSIM_SECRETS_KEY_FILE", env)
+                cwd = Path(kwargs["cwd"])
+                self.assertTrue(cwd.is_dir())
                 state = self.launch_state(env)
                 stages.append(state)
                 if len(stages) == 1:
@@ -252,10 +284,11 @@ class Isolation(unittest.TestCase):
             nonlocal saves
             if cmd.startswith("rec save "):
                 saves += 1
-                path = state / f"screenshots/{saves}.apkrec" if cmd == "rec save 20" else Path(cmd.split(" ", 3)[3])
+                path = state / f"screenshots/{saves}.apkrec" if cmd == "rec save 20" else self.explicit_save(cmd, cwd)
                 self.assertEqual(path.parent, state / ("screenshots" if cmd == "rec save 20" else "bundles"))
                 bundle(path, manifest)
-                return f"saving {path} (20 s)"
+                info = "no checkpoint" if saves == 2 else "from checkpoint #1"
+                return f"saving {path} ({cmd.split()[2]} s, {info})"
             if cmd == "tap 130 1690" and saves == 5:
                 checkpoints.append("periodic")
             if cmd == "tap 300 1690" and "periodic" in checkpoints:
@@ -285,9 +318,14 @@ class Isolation(unittest.TestCase):
         self.assertTrue(old.exists())
         if mode != "missing":
             self.assertTrue(peer.exists())
-        self.assertTrue((self.out / "bundles/window.apkrec").exists())
+        for name in ("window", "cleared", "quit", "2", "3"):
+            self.assertTrue((self.out / "bundles" / (name + ".apkrec")).is_file(), name)
         files = list((self.out / "bundles").glob("*-crash.apkrec"))
         self.assertEqual([p.name for p in files], ["test-crash.apkrec"] if mode == "good" else [])
+
+
+class SpacedIsolation(Isolation):
+    prefix = "driver isolation "
 
 
 if __name__ == "__main__":

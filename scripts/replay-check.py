@@ -114,13 +114,13 @@ class Drive:
         return None
 
 
-def launch(name, args, log, port=None, pre="", detach=True, env=None):
+def launch(name, args, log, port=None, pre="", detach=True, env=None, cwd=None):
     """apksim ARGS on this Mac or in the image; returns (Popen, control port or None)."""
     logp = os.path.join(a.out, log)
     if not a.image:
         at = 1 if args[:1] == ["replay"] else 0  # options after the subcommand
         cmd = [os.path.join(ROOT, "apksim")] + args[:at] + (["--control", "auto"] if port is not None else []) + args[at:]
-        p = subprocess.Popen(cmd, stdout=open(logp, "w"), stderr=subprocess.STDOUT, cwd=a.out,
+        p = subprocess.Popen(cmd, stdout=open(logp, "w"), stderr=subprocess.STDOUT, cwd=cwd or a.out,
                              env=env if env is not None else dict(os.environ, APKSIM_STANDBY="0"))
         procs.append(p)
         if port is None:
@@ -614,10 +614,12 @@ def check_passwords(fport, stop, env):
     public = Path(key_env["HOME"]) / ".apksim-secrets/public.key"
     if '"' in str(public):
         raise SystemExit('use a TMPDIR without double quotes')
+    # Control splits at whitespace, so record from the private state folder and send only the filename.
+    state.mkdir(exist_ok=True)
     record_env = dict(env, _JAVA_OPTIONS=f'-Dapksim.rec.seal="{public}"')
     host = ["--network-host", f"api.apksim.test=127.0.0.1:{fport}", "--network-trust", os.path.join(a.out, "fixture/cert.pem")]
     p, port = launch("secrets-rec", ["--headless", "--fresh", "--rec", "all", "--rec-checkpoint", "0",
-                                     "--feature", "dev.apksim.testapp.no_timings"] + host + [a.apk], "record-secrets.log", port=True, env=record_env)
+                                     "--feature", "dev.apksim.testapp.no_timings"] + host + [a.apk], "record-secrets.log", port=True, env=record_env, cwd=state)
     d = Drive(port, os.path.join(a.out, "record-secrets.log"))
     d("settle 20000")
     for _ in range(20):
@@ -646,7 +648,7 @@ def check_passwords(fport, stop, env):
     time.sleep(2)
     # The Mac sandbox allows rec save under the private state. Keep the finished bundles beside the APK.
     cleared = str(state / "secrets-cleared.apkrec")
-    d("rec save 60 " + cleared)
+    d("rec save 60 " + os.path.basename(cleared))
     for _ in range(100):
         if "KB in" in d("rec"):
             break
@@ -659,7 +661,7 @@ def check_passwords(fport, stop, env):
 
     p, port = launch("secrets-paste", ["--headless", "--fresh", "--rec", "all", "--rec-checkpoint", "0",
                                        "--feature", "dev.apksim.testapp.no_timings"] + host + [a.apk],
-                     "record-paste.log", port=True, env=record_env)
+                     "record-paste.log", port=True, env=record_env, cwd=state)
     d = Drive(port, os.path.join(a.out, "record-paste.log"))
     d("settle 20000")
     d("open apksim://network?signin=1")
@@ -677,7 +679,7 @@ def check_passwords(fport, stop, env):
     check(r == "signin: 200 Welcome, ada", f"signed in with a pasted password: {r}")
     time.sleep(1)
     pasted = str(state / "secrets-pasted.apkrec")
-    d("rec save 60 " + pasted)
+    d("rec save 60 " + os.path.basename(pasted))
     for _ in range(100):
         if "KB in" in d("rec"):
             break
@@ -689,7 +691,7 @@ def check_passwords(fport, stop, env):
     check(not [n for n in z.namelist() if PASSWORD.encode() in z.read(n)], "a password pasted with Ctrl+V is nowhere in the bundle")
 
     p, port = launch("secrets-rec2", ["--headless", "--fresh", "--rec", "all", "--rec-checkpoint", "0",
-                                      "--feature", "dev.apksim.testapp.no_timings"] + host + [a.apk], "record-secrets2.log", port=True, env=record_env)
+                                      "--feature", "dev.apksim.testapp.no_timings"] + host + [a.apk], "record-secrets2.log", port=True, env=record_env, cwd=state)
     d = Drive(port, os.path.join(a.out, "record-secrets2.log"))
     d("settle 20000")
     for _ in range(20):
@@ -716,7 +718,7 @@ def check_passwords(fport, stop, env):
     still(d)
     time.sleep(3)  # (each replay's answers have as long to arrive)
     bundle = str(state / "secrets.apkrec")
-    d("rec save 60 " + bundle)
+    d("rec save 60 " + os.path.basename(bundle))
     for _ in range(100):
         if "KB in" in d("rec"):
             break
