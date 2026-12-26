@@ -116,17 +116,24 @@ retry_install() {
     fail "start after $1: $out"
   AVD uninstall retry >/dev/null || fail "uninstall after $1"
 }
+# A hard kill can leave a private staging folder. Handled failures must clean up only their own.
+leftover="$AVD_HOME/.apksim-avd.abcdef"
+mkdir -p "$leftover/retry.avd"
+echo untouched > "$leftover/retry.avd/apksim-app-data"
 for file in apksim-emulator apksim-app-data apksim-avd.conf retry.avd config.ini user-settings.ini retry.ini; do
   for when in before after; do
     PATH="$T/interrupt:$PATH" STOP_AT="$file" STOP_WHEN="$when" AVD install --name retry "$APK" >/dev/null 2>&1 &&
       fail "install succeeded despite interruption $when $file"
     [[ -f "$HOME/interrupted" ]] || fail "did not interrupt $when $file"
     rm "$HOME/interrupted"
+    stages=("$AVD_HOME"/.apksim-avd.*)
+    [[ ${#stages[@]} == 1 && "${stages[0]}" == "$leftover" ]] || fail "wrong staging folders $when $file"
     if [[ -e "$AVD_HOME/retry.avd" ]]; then
       [[ -f "$AVD_HOME/retry.avd/environments/apksim-avd.conf" && -f "$AVD_HOME/retry.avd/apksim-app-data" ]] ||
         fail "partly initialized folder $when $file"
     fi
     retry_install "$when $file"
+    grep -qx untouched "$leftover/retry.avd/apksim-app-data" || fail "changed a previous stage $when $file"
   done
 done
 # Older installers could leave just the ownership file before writing apksim-app-data.

@@ -95,6 +95,12 @@ Android SDK, in Studio or in Studio's settings changes, and the other AVDs still
 uninstall NAME` (or Delete in the Device Manager) removes both entries. Studio still needs the SDK's Android
 Emulator package (35.6.11 or later) to start any AVD; `install` warns when it is missing or older.
 
+**Interrupted installs.** You can retry a new `apksim avd install` without requesting a wipe. If an older
+installer was interrupted and you retried with that older version, **back up the app's data before Start**.
+If `NAME.avd/apksim-app-data` is missing, a repair restores it only when both `NAME.ini` and
+`NAME.avd/config.ini` are absent. If either exists, apksim cannot tell the interruption from Studio's
+Wipe Data request. The next Start can erase the app's shared data even after an upgrade and repair.
+
 What does not work, or works differently:
 
 - **Running Devices:** the device is not shown in Studio's Running Devices window, which needs the emulator's own
@@ -103,8 +109,8 @@ What does not work, or works differently:
   up with. To change that one, run `apksim avd install --name NAME new.apk`. Debug (jdwp) and Apply Changes are not supported
   (see above; use `--debug`).
 - **Wipe Data** erases the app's data at the next Start, as `apksim --fresh app.apk` does. Two AVDs of the same app
-  share its data. Retrying an interrupted `apksim avd install` keeps the data. Repairing an AVD still honors
-  a Wipe Data request. **Cold Boot and snapshots** do nothing: every Start is a fresh boot of the app with its data kept.
+  share its data. Repairing the AVD preserves a pending Wipe Data request. **Cold Boot and snapshots** have
+  no effect on the app's data.
 - **The API level** is always 37, whatever Studio shows; network speed and latency settings are ignored, and so is a
   console port: the first free pair is taken.
 - **Other tools** see the AVD too (`emulator -list-avds`, Flutter): the emulator itself cannot start it.
