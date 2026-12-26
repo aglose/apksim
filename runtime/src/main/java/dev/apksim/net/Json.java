@@ -141,6 +141,13 @@ final class Json {
     return b.append('\n').toString();
   }
 
+  /** A value as `write` has it `depth` levels down in what it writes, with nothing before or after it. */
+  static String write(Object v, int depth) {
+    StringBuilder b = new StringBuilder();
+    write(b, v, depth);
+    return b.toString();
+  }
+
   private static void indent(StringBuilder b, int n) {
     b.append('\n');
     for (int k = 0; k < n; k++) b.append("  ");

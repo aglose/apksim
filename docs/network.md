@@ -529,6 +529,9 @@ while `rec off net` has the capture paused.
 - `scripts/check-replay-match.sh` (`ReplayMatchCheck`; CI's quick checks): left-out input taken out of requests and the
   marked entry's match, loose query values and the option named for them, failed connects recorded and failed again, and
   the per-entry report `apksim replay` writes.
+- `scripts/check-har-save.sh` (`HarSaveCheck`; CI's quick checks): a save, which copies from the last file what it
+  already encoded, writes byte for byte what encoding everything gives, over random runs of exchanges, WebSocket messages
+  and saves, with the file cut short, written over, replaced or deleted by somebody else and with saves that fail.
 - `scripts/check-net-fetch.sh` (`FetchCheck`; CI's quick checks): `--network-unmatched fetch:OUT` against servers on the
   same machine: a request IN has answered from IN (the server never asked); ones it lacks fetched over plain HTTP and TLS
   (a POST body, gzip, chunked, a 404, a host looked up by its real name) and kept in OUT with Authorization and Set-Cookie

@@ -1,6 +1,8 @@
 package dev.apksim.net;
 
 import java.io.IOException;
+import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.ByteBuffer;
@@ -836,35 +838,157 @@ final class Recording {
     }
   }
 
+  /** Where an entry stands in the file saved last: its bytes with the line break and indent before them, no comma. */
+  private record Range(long at, long end) {}
+
+  /** The entries that never change again and are in the file saved last, and what that file was then ({@link #stamp}). */
+  private Map<Entry, Range> written = Map.of();
+  private Map<String, Object> writtenStamp;
+
+  /**
+   * Writes the file, byte for byte `Json.write(harRoot(...))` of everything held now. What the last save encoded is
+   * copied from the file it left, if that is still the very file it wrote, so a save costs the encoding of what is new
+   * (docs/internals/network.md "Saving a recording"). One call at a time: Net.saveLock. No FileChannel here: one closes
+   * under an interrupted thread, and an app that crashes on such a thread still has its last exchanges saved.
+   */
   void save() throws IOException {
     // Asked of the tap's thread before this recording is locked: that thread adds entries under the same lock.
     List<Entry> more = tapless ? List.of() : Tap.unfinished();
     List<Object> connections = tapless ? null : Tap.connections(w -> true);
-    String json;
+    List<Entry> all;
+    String frame;  // the file with no entries in it
     synchronized (this) {
-      List<Entry> all = new ArrayList<>(entries);
-      all.addAll(more);
-      all.sort(java.util.Comparator.comparingLong(e -> e.wallMs));
-      json = Json.write(harRoot(all, certificates, connections, null, null));
-      // Before the HAR: a reader that finds an entry finds its secrets.
-      if (tapless) {
-        try {
-          saveSecrets(all);
-        } catch (IOException e) {
-          // The recording is still worth writing: replayed without the file, its sign-in sets no cookie (and says so).
-          if (!secretsFailed) Net.log("network fetch: cannot write " + secretsPath(path) + ": " + e);
-          secretsFailed = true;
-        }
+      all = new ArrayList<>(entries);
+      frame = Json.write(harRoot(List.of(), certificates, connections, null, null));
+    }
+    all.addAll(more);
+    all.sort(java.util.Comparator.comparingLong(e -> e.wallMs));
+    // Before the HAR: a reader that finds an entry finds its secrets.
+    if (tapless) {
+      try {
+        saveSecrets(all);
+      } catch (IOException e) {
+        // The recording is still worth writing: replayed without the file, its sign-in sets no cookie (and says so).
+        if (!secretsFailed) Net.log("network fetch: cannot write " + secretsPath(path) + ": " + e);
+        secretsFailed = true;
       }
     }
     // A fixed name beside the file: the launcher's sandbox allows writing exactly these two paths (one recording
     // process per file).
     Path tmp = path.resolveSibling(path.getFileName() + ".apksim-tmp");
-    Files.writeString(tmp, json);
+    Map<Entry, Range> ranges = null;
+    if (!written.isEmpty() && writtenStamp.equals(stamp(path))) {
+      try (RandomAccessFile last = new RandomAccessFile(path.toFile(), "r")) {
+        ranges = write(tmp, all, frame, last);
+      } catch (IOException e) {
+        // cut short meanwhile, or the disk is full: all of it anew, which fails again if it must
+      }
+      if (!writtenStamp.equals(stamp(path))) ranges = null;  // somebody wrote to it while it was copied
+    }
+    if (ranges == null) ranges = write(tmp, all, frame, null);
+    Map<String, Object> made = stamp(tmp);
     Files.move(tmp, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+    Map<String, Object> now = stamp(path);
+    boolean ours = made != null && now != null;
+    // The rename itself may set the change time; anything else that differs is somebody else's file already.
+    if (ours) for (String k : made.keySet()) ours &= k.equals("ctime") || made.get(k).equals(now.get(k));
+    written = ours ? ranges : Map.of();
+    writtenStamp = now;
   }
 
-  private Map<String, Object> harRoot(List<Entry> some, Map<String, List<String>> certificates, List<Object> connections,
+  /** What tells whether a file is the one it was: any write, truncation or replacement changes one of these. Null: unreadable. */
+  private static Map<String, Object> stamp(Path p) {
+    try {
+      return Files.readAttributes(p, "unix:dev,ino,size,lastModifiedTime,ctime");
+    } catch (IOException e) {
+      return null;  // gone, or in a folder the sandbox lets no app read (Documents): saved whole each time
+    }
+  }
+
+  /** Writes the entries into `frame` at `tmp`, those `written` names copied from `last` (null: none); where each came to stand. */
+  private Map<Entry, Range> write(Path tmp, List<Entry> all, String frame, RandomAccessFile last) throws IOException {
+    Map<Entry, Range> ranges = new java.util.IdentityHashMap<>();
+    String list = "\"entries\": [";
+    int split = frame.indexOf(list) + list.length();
+    try (Out out = new Out(Files.newOutputStream(tmp))) {
+      long at = out.put(frame.substring(0, split));
+      long from = 0, to = -1;  // what is to be copied next: entries that follow each other there too go in one piece
+      for (int i = 0; i < all.size(); i++) {
+        Entry e = all.get(i);
+        Range r = last == null ? null : written.get(e);
+        if (r != null && r.at == to + 1) {  // the comma between them comes along
+          to = r.end;
+        } else {
+          out.copy(last, from, to);
+          to = -1;
+          if (i > 0) out.put(",");
+          if (r != null) {
+            from = r.at;
+            to = r.end;
+          }
+        }
+        if (i > 0) at++;
+        long end = at + (r != null ? r.end - r.at : out.put("\n      " + Json.write(toHar(e, null), 3)));
+        // Not one that will be written differently next time: WebSocket messages still come, and an unfinished one is a
+        // copy made for this save alone.
+        if (e.ws == null && !e.unfinished) ranges.put(e, new Range(at, end));
+        at = end;
+      }
+      out.copy(last, from, to);
+      out.put((all.isEmpty() ? "" : "\n    ") + frame.substring(split));
+    }
+    return ranges;
+  }
+
+  /** A file being written through one small buffer. */
+  private static final class Out implements java.io.Closeable {
+    private final OutputStream file;
+    private final byte[] buf = new byte[128 << 10];
+    private int used;
+
+    Out(OutputStream file) {
+      this.file = file;
+    }
+
+    /** Adds the text; how many bytes it is. */
+    int put(String s) throws IOException {
+      byte[] b = s.getBytes(StandardCharsets.UTF_8);
+      for (int off = 0; off < b.length; ) {
+        if (used == buf.length) flush();
+        int n = Math.min(buf.length - used, b.length - off);
+        System.arraycopy(b, off, buf, used, n);
+        used += n;
+        off += n;
+      }
+      return b.length;
+    }
+
+    /** Adds in[from, to). Read, not mapped (as transferTo does): a mapped file somebody truncates is a fault, not an exception. */
+    void copy(RandomAccessFile in, long from, long to) throws IOException {
+      if (from < to) in.seek(from);
+      while (from < to) {
+        if (used == buf.length) flush();
+        int n = in.read(buf, used, (int) Math.min(buf.length - used, to - from));
+        if (n <= 0) throw new java.io.EOFException();
+        used += n;
+        from += n;
+      }
+    }
+
+    private void flush() throws IOException {
+      file.write(buf, 0, used);
+      used = 0;
+    }
+
+    @Override
+    public void close() throws IOException {
+      try (file) {
+        flush();
+      }
+    }
+  }
+
+  Map<String, Object> harRoot(List<Entry> some, Map<String, List<String>> certificates, List<Object> connections,
       List<Typed> typed, int[] scrubbed) {
     List<Object> list = new ArrayList<>();
     for (Entry e : some) {
