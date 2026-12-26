@@ -217,6 +217,11 @@ public final class HarSaveCheck {
         boolean failed = fails(cut), kept = Thread.interrupted();
         check(!failed && kept && same(cut), "save " + (i + 1) + " on an interrupted thread writes the file and leaves the interrupt");
       }
+      cut.entries.get(0).statusText = "encoded again";
+      Thread.currentThread().interrupt();
+      boolean lost = fails(cut);
+      Thread.interrupted();
+      check(!lost && !Files.readString(cut.path).contains("encoded again"), "and copies what the save before it encoded");
 
       // ---- random runs, against the whole encoding
       int before = failures, open = descriptors(), runs = 30;
