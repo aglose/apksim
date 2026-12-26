@@ -24,7 +24,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   and check the pull against the device's folders and file sizes, or use `adb shell -T` for run-as tar's status
   and check both end blocks after the padded last member. apksim's own adb device exposes the slot directly
   without find, chown or restorecon. The backup excludes shared files and Settings. No automatic rollback.
-  `replay-adb-check.py` exercises the failure paths and per-run staging and capture with a stand-in adb.
+  Refuse `--capture` on apksim before install or force-stop. `AdbShell.screenrecord` waits for a time
+  limit or disconnect and its shell lacks PID expansion, kill, stat and rmdir. A disconnect gives no
+  confirmation of a finished movie. Try each display reset, capture and logcat independently on exit.
+  Publish a log only after a successful dump and local write. `replay-adb-check.py` exercises these
+  failures and per-run staging with a stand-in adb.
   The device path has only been run against apksim's own adb device, not a phone or emulator. Serve and beam give the instance `--rec-crash-id RID` (and serve `--rec-crash-dir`): a crash's bundle is then written as `RID.apkrec` in the session's recordings folder (a beam instance: its out folder's `rec/`, `BeamSandbox.recDir`), `Session.claimCrashBundle` makes it one of the session's recordings once the instance has gone, and the tab's end message carries `"rec":"RID"` (issue 516; `serve-check.py --crash-app ID --crash-rec`, by hand: not in CI; the beam side not run).
 - `ReplayPlan`, `Replay`: `apksim replay BUNDLE` (docs/replay.md): the checkpoint's slot, device and stack, `input.jsonl` fed to
   the Host loop at its offsets, the HAR answering, frames compared; exit 0/3 (diverged)/10; `scripts/replay-check.py`. `report.json`'s `requests`
