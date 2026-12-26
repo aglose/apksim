@@ -207,7 +207,9 @@ for another signer), told to the tab as `d {"kept":...}`. One session per key (`
 `GET`/`DELETE /api/kept/KEY`. `scripts/kept-check.py URL --state DIR` checks it.
 Only absent `meta.properties` means no commit. `KeptStore` reads it once per package per sweep, validating the
 pack, build identity and both timestamps before removing stray files or expiring data. A failed read skips that
-package and blocks replacement. `SlotPack` propagates directory open failures except for a missing optional
+package in the listing and sweep and blocks replacement. Even with a restored seed, `Session.prepareKept`
+checks the destination record before launch so it can report `failed` and disable saving without losing the seed.
+`SlotPack` propagates directory open failures except for a missing optional
 `.device` or a confirmed link below the slot or at the device path. `scripts/check-kept-store.sh` exercises
 failures, orphan cleanup and retention in temporary folders without a server.
 `scripts/serve-check.py URL [--token FILE]` drives it as a tab would and prints first-frame time, latency, fps and

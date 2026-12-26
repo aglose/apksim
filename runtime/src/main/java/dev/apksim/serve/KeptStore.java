@@ -249,11 +249,17 @@ final class KeptStore {
   }
 
   /** `id`'s kept packages and what each holds, for `GET /api/kept/KEY`. */
-  synchronized String describe(String id) throws IOException {
+  synchronized String describe(String id) {
     StringBuilder b = new StringBuilder("{\"inUse\":" + busy(id) + ",\"packages\":[");
     boolean first = true;
     for (String pkg : packages(dir.resolve(id))) {
-      Found f = find(id, pkg);
+      Found f;
+      try {
+        f = find(id, pkg);
+      } catch (IOException failure) {
+        System.err.println("[serve] could not list kept data for " + pkg + ": " + failure);
+        continue;
+      }
       if (f == null) continue;
       if (!first) b.append(',');
       first = false;

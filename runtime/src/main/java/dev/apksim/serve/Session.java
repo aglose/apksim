@@ -4213,7 +4213,7 @@ final class Session {
    * into it ("reopened": the same build; "copied": another build signed by the same key, as Android keeps an update's
    * data), else a new empty one ("new"). Another signer, or data that cannot be unpacked, starts it empty and keeps
    * nothing ("refused", "failed"), so what was kept stays as it was. Data restored from a hand-off (`restore=`) wins
-   * over what was kept, and is kept when it ends ("restored").
+   * over what was kept ("restored"). It still runs on that seed if the previous record cannot be read, but keeps nothing.
    */
   private void prepareKept(Path apk) {
     if (keepId == null) {
@@ -4236,7 +4236,8 @@ final class Session {
       } catch (IOException e) {
         launchSigners = List.of();  // only this build reopens it then
       }
-      KeptStore.Found f = seedSlot != null ? null : serve.kept.find(keepId, keepPkg);
+      // A restore already has its seed, but its save still needs a readable destination record.
+      KeptStore.Found f = serve.kept.find(keepId, keepPkg);
       if (seedSlot != null) state = "restored";
       else if (f == null) state = "new";
       else {
@@ -4256,7 +4257,9 @@ final class Session {
       }
     } catch (IOException | RuntimeException e) {
       state = "failed";
-      why = "its kept data could not be opened (" + e.getMessage() + "): it starts without it, and keeps nothing";
+      why = seedSlot != null
+          ? "it starts with the restored data, but changes will not be kept because the kept data could not be opened"
+          : "its kept data could not be opened (" + e.getMessage() + "): it starts without it, and keeps nothing";
       keepPkg = null;
     }
     if (keepPkg != null && seedSlot == null) {
