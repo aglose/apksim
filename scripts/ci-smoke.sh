@@ -955,6 +955,14 @@ documents 'text="folder: #1 primary:My Trips has [Made here/, new/, note (1).txt
   'tap-text Pick a folder' 'wait 500' 'pick /sdcard/My Trips'
 # (That restart left the screen alone in the task, where the last `back` would end the app.)
 drive restart 'wait 2000' >/dev/null
+# Jobs with enqueued work: a JobIntentService, which is no JobService (its binder is its engine's), and a JobService that takes
+# its work itself (JobRun, ShadowSimJobScheduler). Each item arrives once and in order, and the job ends without jobFinished.
+documents 'text="intent service: a#1 b#1 c#1"' "work enqueued for a JobIntentService" \
+  'open apksim://jobs' 'wait until text=Enqueue present 10000' 'tap-text Enqueue'
+documents 'text="job service: d#1 e#1"' "work enqueued for a JobService"
+documents 'jobs -> none' "jobs that ran out of work" 'wait 1000' jobs
+documents 'text="intent service: a#1 b#1 c#1 a#1 b#1 c#1"' "the same jobs enqueued again" 'tap-text Enqueue'
+drive back 'wait 1000' >/dev/null
 documents 'text="folder: none"' "the screen over the first one" 'open apksim://documents' 'wait until textContains=saved: none present 10000'
 documents 'pick cancel -> no picker is waiting' "a chooser whose activity is gone" 'tap-text Export report' 'wait 500' process-death 'wait 1000' 'pick cancel'
 drive back 'wait 1000' >/dev/null

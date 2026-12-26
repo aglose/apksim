@@ -370,6 +370,7 @@ file `/sdcard/apksim-slot-check.txt` as Application.onCreate saw them ("at app s
 first and the file, plus typed values (Global putInt, Secure putLong, System putFloat; "typed:" reads them back with the
 typed getters: the slot keeps text, as Android's provider does, and the getters parse it) (`scripts/slot-check.sh`
 drives it across launches, and checks `adb shell settings get` when adb is on PATH).
+`apksim://jobs` opens `JobsActivity`: "Enqueue" gives work to a `JobIntentService` and to a `JobService` that takes it itself, and lists what each got (control-commands.md; `ci-smoke.sh`).
 `apksim://uimode` opens `UiModeActivity`: UiModeManager's type and night mode and the device's touch screen and navigation, as
 Application.onCreate saw them and now, with the app's own `setNightMode` ("Night"); the end of `scripts/slot-check.sh` drives it.
 `apksim://camera[?mode=compatible]` opens `CameraActivity`: CameraX's Preview in a PreviewView (a SurfaceView; `compatible`:

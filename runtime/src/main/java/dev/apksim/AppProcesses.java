@@ -4,6 +4,7 @@ import android.app.ActivityManager;
 import android.app.Application;
 import android.app.PendingIntent;
 import android.app.job.JobInfo;
+import android.app.job.JobWorkItem;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
@@ -877,7 +878,10 @@ final class AppProcesses {
     private final Consumer<Boolean> done;
     private IBinder process;
 
-    JobRun(int number, Consumer<Boolean> done) {
+    final ShadowSimJobScheduler.Work work;
+
+    JobRun(int number, ShadowSimJobScheduler.Work work, Consumer<Boolean> done) {
+      this.work = work;
       this.number = number;
       this.done = done;
     }
@@ -901,18 +905,52 @@ final class AppProcesses {
   private static final Map<Integer, JobRun> JOB_RUNS = new ConcurrentHashMap<>();
   private static final AtomicInteger JOB_NUMBER = new AtomicInteger();
 
+  /** The scheduler owns the queue, including items enqueued after the service started. */
+  record JobQueue(IBinder scheduler, int number) {
+    JobWorkItem take(dev.apksim.JobRun run) throws RemoteException {
+      Parcel data = request();
+      data.writeInt(number);
+      Parcel reply = call(scheduler, TAKE, data);
+      try {
+        JobWorkItem item = reply.readTypedObject(JobWorkItem.CREATOR);
+        if (reply.readBoolean()) run.finish();
+        return item;
+      } finally {
+        reply.recycle();
+      }
+    }
+
+    boolean complete(int id) throws RemoteException {
+      Parcel data = request();
+      data.writeInt(number);
+      data.writeInt(id);
+      Parcel reply = call(scheduler, COMPLETE, data);
+      try {
+        return reply.readBoolean();
+      } finally {
+        reply.recycle();
+      }
+    }
+  }
+
   /** What a job's process calls with the run's number. One for all: a binder another process was given is kept for good. */
   private static final class JobEnds extends Binder {
     static final JobEnds ONE = new JobEnds();
 
     @Override
     protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
-      if (code != ENDED) return super.onTransact(code, data, reply, flags);
+      if (code != ENDED && code != TAKE && code != COMPLETE) return super.onTransact(code, data, reply, flags);
       enforceOwn(data);
       JobRun run = JOB_RUNS.get(data.readInt());
-      boolean finished = data.readInt() != 0;
-      if (run != null) run.end(finished);
       reply.writeNoException();
+      if (code == TAKE) {
+        reply.writeTypedObject(run == null ? null : ShadowSimJobScheduler.take(run.work), 0);
+        reply.writeBoolean(run == null || run.work.drained || run.work.gone);
+      } else if (code == COMPLETE) {
+        reply.writeBoolean(run == null || ShadowSimJobScheduler.complete(run.work, data.readInt()));
+      } else if (run != null) {
+        run.end(data.readInt() != 0);
+      }
       return true;
     }
   }
@@ -922,10 +960,10 @@ final class AppProcesses {
    * declares: false when that is this one. DONE hears on the main thread that it has finished, or false that its process
    * ended first or did not start, or that the job did not.
    */
-  static boolean runJob(JobInfo job, String namespace, Consumer<Boolean> done) {
+  static boolean runJob(JobInfo job, String namespace, ShadowSimJobScheduler.Work work, Consumer<Boolean> done) {
     Away a = away(new Intent().setComponent(job.getService()));
     if (a == null) return false;
-    JobRun run = new JobRun(JOB_NUMBER.incrementAndGet(), done);
+    JobRun run = new JobRun(JOB_NUMBER.incrementAndGet(), work, done);
     JOB_RUNS.put(run.number, run);
     calls(a.process).execute(() -> {
       try {
@@ -1716,7 +1754,7 @@ final class AppProcesses {
   /** To a {@link Bound}. */
   private static final int CONNECTED = 40, DISCONNECTED = 41, DIED = 42;
   /** To a {@link JobEnds}. */
-  private static final int ENDED = 50;
+  private static final int ENDED = 50, TAKE = 51, COMPLETE = 52;
 
   private static Node node;
 
@@ -1825,7 +1863,7 @@ final class AppProcesses {
           String namespace = data.readString();
           IBinder ends = data.readStrongBinder();
           int number = data.readInt();
-          main.post(() -> BackgroundWork.runForAnother(job, namespace, finished -> later(defaultName(), () -> {
+          main.post(() -> BackgroundWork.runForAnother(job, namespace, new JobQueue(ends, number), finished -> later(defaultName(), () -> {
             Parcel run = request();
             run.writeInt(number);
             run.writeInt(finished ? 1 : 0);
