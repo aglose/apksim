@@ -565,7 +565,7 @@ final class DeviceControls {
     if (now - slowTickNanos < 300_000_000L || now - createdNanos < 1_000_000_000L) return;
     slowTickNanos = now;
     if (location != null) location.tick();
-    if (notifications != null || LazySystemServices.isLoaded("notification")) notifications().tick();
+    if ((notifications != null || LazySystemServices.isLoaded("notification")) && !AppProcesses.other()) notifications().tick();
     followShowTaps();
     if (BackgroundWork.used(app) || LazySystemServices.isLoaded("jobscheduler")) background().tick();
     if (SimWindow.isHeadless()) return;
@@ -676,6 +676,15 @@ final class DeviceControls {
 
   /** Handles a control command, or returns null if it is not one of these. */
   String run(String[] a) {
+    if (!AppProcesses.on) return runHere(a);
+    String r = ProcessDevice.command(a);
+    if (r != null) return r;
+    r = runHere(a);
+    ProcessDevice.done(app, a, r);
+    return r;
+  }
+
+  private String runHere(String[] a) {
     Configuration before = new Configuration(app.getResources().getConfiguration());
     switch (a[0]) {
       case "appearance" -> {

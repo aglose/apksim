@@ -14,6 +14,7 @@ import android.content.pm.ResolveInfo;
 import android.os.SystemClock;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -40,6 +41,12 @@ final class BackgroundWork {
   private final Map<Integer, Long> firstSeen = new HashMap<>();  // job id -> uptime it was first seen
   private final Map<Integer, Long> lastRun = new HashMap<>();
   private final Map<Integer, ServiceController<? extends Service>> runningJobs = new HashMap<>();
+  /** Jobs of this process's scheduler that run in the process their service declares (--processes declared). */
+  private final Set<Integer> runningAway = new HashSet<>();
+  /** The reverse: another process's jobs that run here, and what to call once each has finished. */
+  private final Map<ServiceController<? extends Service>, Runnable> forOthers = new ConcurrentHashMap<>();
+  /** How often in a row a job's process ended before the job did. */
+  private final Map<Integer, Integer> failures = new HashMap<>();
   private int startId;
 
   private BackgroundWork(Application app) {
@@ -86,6 +93,11 @@ final class BackgroundWork {
   void tick() {
     if (!services.isEmpty()) BoundServices.of(app).inOrder(this::stoppedThemselves);
     if (LazySystemServices.isLoaded("jobscheduler")) runJobs(-1);
+    for (var c : List.copyOf(forOthers.keySet())) {
+      if (!shadowOf((JobService) c.get()).getIsJobFinished()) continue;
+      Runnable done = forOthers.remove(c);
+      if (done != null) ended(c, done);
+    }
   }
 
   /**
@@ -167,14 +179,16 @@ final class BackgroundWork {
   private String runJobs(int force) {
     JobScheduler js = app.getSystemService(JobScheduler.class);
     long now = SystemClock.uptimeMillis();
-    String result = force >= 0 ? Answers.failed("no pending job " + force) : null;
-    runningJobs.entrySet().removeIf(e -> {
-      if (!shadowOf((JobService) e.getValue().get()).getIsJobFinished()) return false;
+    String result = force >= 0 ? Answers.failed(NO_JOB + force) : null;
+    // Copies: a service made or destroyed runs what waits for the main looper, and that can be a job here (see run, endedAway).
+    for (var e : Map.copyOf(runningJobs).entrySet()) {
+      if (!shadowOf((JobService) e.getValue().get()).getIsJobFinished()) continue;
+      runningJobs.remove(e.getKey());
       finished(js, e.getKey(), e.getValue());
-      return true;
-    });
+    }
     for (JobInfo j : js.getAllPendingJobs()) {
-      if (runningJobs.containsKey(j.getId())) continue;
+      if (AppProcesses.on && js.getPendingJob(j.getId()) != j) continue;  // over, or replaced, since the list was made
+      if (runningJobs.containsKey(j.getId()) || runningAway.contains(j.getId())) continue;
       long seen = firstSeen.computeIfAbsent(j.getId(), id -> now);
       Long last = lastRun.get(j.getId());
       boolean due = j.isPeriodic() ? last == null || now - last >= j.getIntervalMillis() : last == null && now - seen >= j.getMinLatencyMillis();
@@ -187,15 +201,15 @@ final class BackgroundWork {
   }
 
   private String run(JobScheduler js, JobInfo j) {
-    try {
-      Class<? extends Service> cls = Class.forName(j.getService().getClassName(), true, app.getClassLoader()).asSubclass(Service.class);
-      ServiceController<? extends Service> c = Robolectric.buildService(cls).create();
-      JobParameters p = new JobParameters(null, null, j.getId(), j.getExtras(), j.getTransientExtras(), j.getClipData(), 0, false,
-          j.isExpedited(), j.isUserInitiated(), null, null, null);
+    if (AppProcesses.on && AppProcesses.runJob(j, done -> endedAway(js, j, done))) {
       lastRun.put(j.getId(), SystemClock.uptimeMillis());
-      System.err.println("[apksim] job " + j.getId() + " runs in " + j.getService().getShortClassName());
-      boolean more = ((JobService) c.get()).onStartJob(p);
-      if (more) {
+      runningAway.add(j.getId());
+      return "ran job " + j.getId();
+    }
+    try {
+      ServiceController<? extends Service> c = create(j);
+      lastRun.put(j.getId(), SystemClock.uptimeMillis());
+      if (startJob(c, j)) {
         runningJobs.put(j.getId(), c);
       } else {
         finished(js, j.getId(), c);
@@ -207,9 +221,80 @@ final class BackgroundWork {
     }
   }
 
+  private ServiceController<? extends Service> create(JobInfo j) throws ReflectiveOperationException {
+    Class<? extends Service> cls = Class.forName(j.getService().getClassName(), true, app.getClassLoader()).asSubclass(Service.class);
+    return Robolectric.buildService(cls).create();
+  }
+
+  /** onStartJob: whether the job goes on after it. */
+  private static boolean startJob(ServiceController<? extends Service> c, JobInfo j) {
+    JobParameters p = new JobParameters(null, null, j.getId(), j.getExtras(), j.getTransientExtras(), j.getClipData(), 0, false,
+        j.isExpedited(), j.isUserInitiated(), null, null, null);
+    System.err.println("[apksim] job " + j.getId() + " runs in " + j.getService().getShortClassName());
+    return ((JobService) c.get()).onStartJob(p);
+  }
+
+  /** A job of another process's scheduler whose service this one declares; DONE once it has finished. Main thread. */
+  static void runForAnother(JobInfo j, Runnable done) {
+    BackgroundWork w = of(RuntimeEnvironment.getApplication());
+    try {
+      ServiceController<? extends Service> c = w.create(j);
+      if (startJob(c, j)) w.forOthers.put(c, done);
+      else ended(c, done);
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      System.err.println("[apksim] job " + j.getId() + " failed: " + e);
+      done.run();
+    }
+  }
+
+  private static void ended(ServiceController<? extends Service> c, Runnable done) {
+    done.run();  // first: onDestroy may end the process
+    c.destroy();
+    SystemLimits.destroyed(c.get());
+  }
+
+  /** This process is about to end: the jobs of others that called jobFinished, which on a device has reached the system by then. */
+  static synchronized void tellFinished() {
+    if (current == null) return;
+    for (var c : List.copyOf(current.forOthers.keySet())) {
+      if (!shadowOf((JobService) c.get()).getIsJobFinished()) continue;
+      Runnable done = current.forOthers.remove(c);
+      if (done != null) done.run();
+    }
+  }
+
+  private void endedAway(JobScheduler js, JobInfo j, boolean finished) {
+    int id = j.getId();
+    runningAway.remove(id);
+    if (js.getPendingJob(id) != j) {  // cancelled meanwhile, or another job by now, which has yet to run
+      firstSeen.remove(id);
+      lastRun.remove(id);
+      failures.remove(id);
+    } else if (finished) {
+      failures.remove(id);
+      finished(js, id);
+    } else {
+      // As JobSchedulerService.getRescheduleJobForFailureLocked.
+      int n = failures.merge(id, 1, Integer::sum);
+      long wait = j.getInitialBackoffMillis();
+      wait = j.getBackoffPolicy() == JobInfo.BACKOFF_POLICY_LINEAR ? wait * n : (long) Math.scalb((double) wait, n - 1);
+      long again = SystemClock.uptimeMillis() + Math.min(wait, JobInfo.MAX_BACKOFF_DELAY_MILLIS);
+      if (j.isPeriodic()) {
+        lastRun.put(id, again - j.getIntervalMillis());
+      } else {
+        lastRun.remove(id);
+        firstSeen.put(id, again - j.getMinLatencyMillis());
+      }
+    }
+  }
+
   private void finished(JobScheduler js, int id, ServiceController<? extends Service> c) {
     c.destroy();
     SystemLimits.destroyed(c.get());
+    finished(js, id);
+  }
+
+  private void finished(JobScheduler js, int id) {
     JobInfo j = js.getPendingJob(id);
     if (j != null && !j.isPeriodic()) {
       js.cancel(id);  // a one-off job is done once it finishes
@@ -219,8 +304,34 @@ final class BackgroundWork {
     System.err.println("[apksim] job " + id + " finished");
   }
 
-  /** jobs | jobs run ID | services | alarms */
+  /** jobs | jobs run ID | services | alarms: this process's, and with --processes declared the others' after them. */
   String run(String[] a) {
+    String here = runHere(a);
+    if (!AppProcesses.on) return here;
+    if (a.length == 1) {
+      List<String> all = new ArrayList<>(here.equals("none") ? List.of() : List.of(here));
+      for (var e : AppProcesses.work(a, null).entrySet()) {
+        if (e.getValue().text().equals("none")) continue;
+        for (String one : e.getValue().text().split(" ; ")) all.add("[" + e.getKey() + "] " + one);
+      }
+      return all.isEmpty() ? "none" : String.join(" ; ", all);
+    }
+    String id = a[a.length - 1];
+    if (!here.equals(NO_JOB + id)) return here;  // it ran here, or cannot
+    // Only one's: two processes may each have a job with this id.
+    for (var e : AppProcesses.work(new String[] {"jobs"}, null).entrySet()) {
+      if (!(" ; " + e.getValue().text()).contains(" ; " + id + ": ")) continue;
+      AppProcesses.Answer r = AppProcesses.work(a, e.getKey()).get(e.getKey());
+      if (r == null) continue;
+      String answer = "[" + e.getKey() + "] " + r.text();
+      return r.failed() ? Answers.failed(answer) : answer;
+    }
+    return Answers.failed(here);
+  }
+
+  private static final String NO_JOB = "no pending job ";
+
+  String runHere(String[] a) {
     switch (a[0]) {
       case "jobs" -> {
         if (a.length > 2 && a[1].equals("run")) return runJobs(Integer.parseInt(a[2]));
@@ -229,7 +340,7 @@ final class BackgroundWork {
         for (JobInfo j : app.getSystemService(JobScheduler.class).getAllPendingJobs()) {
           out.add(j.getId() + ": " + j.getService().getShortClassName() + (j.isPeriodic() ? " every " + j.getIntervalMillis() / 1000 + " s" : "")
               + (j.isRequireCharging() || j.isRequireDeviceIdle() ? " (waits for charging/idle)" : "")
-              + (runningJobs.containsKey(j.getId()) ? " running" : ""));
+              + (runningJobs.containsKey(j.getId()) || runningAway.contains(j.getId()) ? " running" : ""));
         }
         return out.isEmpty() ? "none" : String.join(" ; ", out);
       }

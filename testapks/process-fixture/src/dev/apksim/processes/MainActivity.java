@@ -12,6 +12,9 @@ import android.content.ServiceConnection;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.IBinder;
+import android.app.Notification;
+import android.app.NotificationManager;
+import android.service.notification.StatusBarNotification;
 import android.os.Process;
 import android.util.Log;
 import android.widget.TextView;
@@ -176,6 +179,50 @@ public class MainActivity extends Activity {
       becomes("a service here that :remote starts", "from " + pkg + ":remote", () -> LocalService.started);
       becomes("an activity here that :remote starts", pkg, () -> OtherActivity.created);
       becomes("a broadcast :remote sends", "from " + pkg + ":remote", () -> back);
+      startService(new Intent(this, RemoteService.class).putExtra("text", "notify"));
+      becomes("the notifications :remote posts", "[7 Playing on, 8 Downloaded, 9 Kept]", () -> RemoteService.notifications(this));
+      NotificationManager notifications = getSystemService(NotificationManager.class);
+      same("its channel", NotificationManager.IMPORTANCE_HIGH, () -> notifications.getNotificationChannel("remote").getImportance());
+      for (StatusBarNotification n : notifications.getActiveNotifications()) {
+        if (n.getId() == 7) n.getNotification().contentIntent.send();
+      }
+      becomes("the PendingIntent of one, sent here", "tapped", () -> back);
+      notifications.cancel("done", 8);
+      notifications.notify(10, new Notification.Builder(this, "remote").setSmallIcon(android.R.drawable.ic_media_play)
+          .setContentTitle("Main").build());
+      becomes("what this process cancels and posts, there", "[10 Main, 7 Playing on, 9 Kept]", () -> remote.ask("notifications"));
+      Thread there = new Thread(() -> {
+        try {
+          remote.ask("race");
+        } catch (android.os.RemoteException e) {
+          Log.i(TAG, "FAIL the race", e);
+        }
+      });
+      there.start();
+      for (int n = 1; n < 200; n++) App.change(this, n);
+      there.join();
+      becomes("processes that change one notification at once end with the same", true, () -> {
+        Thread.sleep(300);
+        return RemoteService.notifications(this).equals(remote.ask("notifications"));
+      });
+      notifications.cancel(20);
+      becomes("and one cancelled last is gone", "[10 Main, 7 Playing on, 9 Kept]", () -> remote.ask("notifications"));
+      App.Observer observer = new App.Observer(this);
+      App.notifyChange(this, "here");
+      becomes("notifyChange here, observed there, whose own is observed here", "nested 2", () -> observer.heard + " " + observer.times);
+      same("and there", "nested 2", () -> remote.ask("observed"));
+      remote.ask("change");
+      becomes("notifyChange there, observed here", "there 3", () -> observer.heard + " " + observer.times);
+      same("and once there", "there 3", () -> remote.ask("observed"));
+      var jobs = getSystemService(android.app.job.JobScheduler.class);
+      job("scheduled");
+      becomes("a job runs in the process its service declares", pkg + ":remote scheduled 1", () -> remote.ask("job"));
+      becomes("and is over here", "[]", () -> jobs.getAllPendingJobs().toString());
+      job("slow");
+      becomes("a slow one", pkg + ":remote slow 2", () -> remote.ask("job"));
+      job("instead");
+      becomes("the one scheduled in its place meanwhile runs after it", pkg + ":remote instead 3", () -> remote.ask("job"));
+      becomes("once", "[]", () -> jobs.getAllPendingJobs().toString());
       same("stopService", true, () -> stopService(new Intent(this, RemoteService.class)));
       startService(new Intent(this, RemoteService.class).putExtra("text", "short"));
       same("stopService right after startService", true, () -> stopService(new Intent(this, RemoteService.class)));
@@ -204,6 +251,8 @@ public class MainActivity extends Activity {
       Link unbinds = new Link();
       bindService(new Intent(this, RemoteService.class).setAction("again"), unbinds, 0);
       unbinds.next();
+      startService(new Intent(this, RemoteService.class).putExtra("text", "notify"));
+      becomes("a foreground service again", "[10 Main, 7 Playing on, 8 Downloaded, 9 Kept]", () -> RemoteService.notifications(this));
       try {
         remote.ask("kill");
       } catch (android.os.DeadObjectException e) {
@@ -211,10 +260,12 @@ public class MainActivity extends Activity {
       }
       same("onServiceDisconnected", "disconnected", link::next);
       becomes("binderDied", 1, died::get);
+      becomes("the ended process's foreground notification goes", "[10 Main, 8 Downloaded, 9 Kept]", () -> RemoteService.notifications(this));
       same("the dead binder", false, binder::isBinderAlive);
       IRemote after = IRemote.Stub.asInterface((IBinder) link.next());
       same("BIND_AUTO_CREATE starts the process again", false, () -> after.ask("pid").equals(remotePid));
       same("on the same clock", true, () -> Math.abs(Long.parseLong(after.ask("time")) - System.currentTimeMillis()) < 1000);
+      same("the new one has the notifications from its start", "[10 Main, 8 Downloaded, 9 Kept]", () -> after.ask("notifications at start"));
       same("with its statics new", "none", () -> after.ask("started"));
       same("the provider answers from the new one", after.ask("pid"), () -> App.ask(this, "remote", "pid"));
       try {
@@ -228,6 +279,20 @@ public class MainActivity extends Activity {
       unbindService(link);
       Process.killProcess(newPid);
       becomes("killProcess ends another process of the app", false, () -> names().contains(pkg + ":remote"));
+      job("ends after");
+      becomes("a job that ends its process once it has finished", "[]", () -> jobs.getAllPendingJobs().toString());
+      job("ends its process");
+      Thread.sleep(5000);
+      same("one that ends it before is still to be done", 1, () -> jobs.getAllPendingJobs().size());
+      becomes("and is after its backoff", "[]", () -> jobs.getAllPendingJobs().toString());
+      var extras = new android.os.PersistableBundle();
+      extras.putString("text", "ends its process");
+      jobs.schedule(new android.app.job.JobInfo.Builder(6, new ComponentName(this, RemoteJob.class)).setExtras(extras)
+          .setPeriodic(24 * 3_600_000).setBackoffCriteria(10_000, android.app.job.JobInfo.BACKOFF_POLICY_LINEAR).build());
+      becomes("a daily job ends its process", true, () -> getFileStreamPath("ended").exists());
+      Thread.sleep(5000);
+      becomes("and runs again after its backoff, not a day later", false, () -> getFileStreamPath("ended").exists());
+      jobs.cancel(6);
     } catch (Throwable e) {
       total++;
       Log.i(TAG, "FAIL the checks ended", e);
@@ -238,20 +303,38 @@ public class MainActivity extends Activity {
     watch();
   }
 
-  /** Logs whether :remote holds the camera permission each time that changes: scripts/app-processes-check.sh changes it. */
+  /** Logs what :remote knows that scripts/app-processes-check.sh changes, each time it does, over that process's end too. */
   private void watch() {
     Link link = new Link();
     bindService(new Intent(this, RemoteService.class), link, BIND_AUTO_CREATE);
     try {
-      IRemote remote = IRemote.Stub.asInterface((IBinder) link.next());
-      for (String was = ""; ; Thread.sleep(50)) {
-        String now = "CAMERA in :remote " + remote.ask("camera");
-        if (!now.equals(was)) Log.i(TAG, now);
-        was = now;
+      while (true) {
+        IRemote remote = IRemote.Stub.asInterface((IBinder) link.next());
+        try {
+          remote.ask("schedule");
+          Log.i(TAG, "DEVICE at start " + remote.ask("device at start"));
+          for (String camera = "", device = ""; ; Thread.sleep(50)) {
+            String now = "CAMERA in :remote " + remote.ask("camera"), there = "DEVICE in :remote " + remote.ask("device");
+            if (!now.equals(camera)) Log.i(TAG, now);
+            if (!there.equals(device)) Log.i(TAG, there);
+            camera = now;
+            device = there;
+          }
+        } catch (android.os.DeadObjectException e) {
+          link.next();  // disconnected; it is connected again
+        }
       }
     } catch (android.os.RemoteException | InterruptedException e) {
-      Log.i(TAG, "FAIL the permission", e);
+      Log.i(TAG, "FAIL watching :remote", e);
     }
+  }
+
+  /** Job 5, of another process's service, now. */
+  private void job(String text) {
+    var extras = new android.os.PersistableBundle();
+    extras.putString("text", text);
+    getSystemService(android.app.job.JobScheduler.class).schedule(new android.app.job.JobInfo.Builder(5, new ComponentName(this, RemoteJob.class))
+        .setExtras(extras).setMinimumLatency(1).setBackoffCriteria(10_000, android.app.job.JobInfo.BACKOFF_POLICY_LINEAR).build());
   }
 
   private List<String> names() {

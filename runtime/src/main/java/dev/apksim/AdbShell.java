@@ -1623,7 +1623,7 @@ final class AdbShell {
     };
   }
 
-  private static void put(String ns, String key, String value) {
+  static void put(String ns, String key, String value) {
     android.content.ContentResolver cr = app().getContentResolver();
     Uri uri;
     switch (ns) {
@@ -1640,6 +1640,7 @@ final class AdbShell {
         uri = Settings.Secure.getUriFor(key);
       }
     }
+    if (AppProcesses.on) ProcessDevice.setting(ns, key, value);
     cr.notifyChange(uri, null);
   }
 
@@ -1777,6 +1778,7 @@ final class AdbShell {
       case "jobscheduler" -> {
         java.util.Set<Integer> running = new java.util.HashSet<>();
         for (String j : control("jobs").split(" ; ")) {
+          if (j.startsWith("[")) continue;  // another process's
           java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d+): .* running").matcher(j);
           if (m.find()) running.add(Integer.parseInt(m.group(1)));
         }
