@@ -129,9 +129,16 @@ public final class ApkAot {
     }
 
     long pid = ProcessHandle.current().pid();
-    Path tmp = Files.createDirectories(state.resolve("tmp"));
-    if (Files.isSymbolicLink(tmp)) throw new IOException("linked training scratch folder: " + tmp);
-    Path tmpDir = Files.createTempDirectory(tmp, "apkaot-");
+    Path tmpDir;
+    try {
+      Path tmp = Files.createDirectories(state.resolve("tmp"));
+      if (Files.isSymbolicLink(tmp)) throw new IOException("linked tmp directory");
+      tmpDir = Files.createTempDirectory(tmp, "apkaot-");
+    } catch (IOException e) {
+      System.err.println("[apksim] apk-aot: cannot create training scratch: " + e);
+      markFailed(failedPath, rtStat, 1);
+      return;
+    }
     Path jarTmp = cdsDir.resolve(key + ".jar.tmp." + pid);
     Path aotTmp = cdsDir.resolve(key + ".aot.tmp." + pid);
     Path stampTmp = cdsDir.resolve(key + ".stamp.tmp." + pid);
@@ -399,15 +406,6 @@ public final class ApkAot {
     if (!GLES.isEmpty()) cmd.addAll(List.of("--gles", GLES.equals("true") ? "on" : "off"));
     if (!SKIP.isEmpty()) cmd.addAll(List.of("--skip-library", SKIP));
     if (MOVE) cmd.add("--move-shared-data");
-    // Keep STATE for the sandbox, framework AOT and framed jar. Give each launch that can run app
-    // code its own cache root: even --fresh and a retry after a failed test see no existing slots.
-    // Only translated classes and startup hints must be shared with this builder and later launches.
-    if (!nocache) {
-      Path cache = Files.createTempDirectory(logFile.getParent(), "cache-");
-      Path classes = Files.createDirectories(state.resolve("cache/classes"));
-      Files.createSymbolicLink(cache.resolve("classes"), Storage.absolute(classes.toString()));
-      cmd.addAll(List.of("--jvm", "-Dapksim.cacheRoot=" + cache));
-    }
     cmd.addAll(launcherArgs);
     ProcessBuilder pb = new ProcessBuilder(cmd);
     Map<String, String> env = pb.environment();
@@ -424,8 +422,20 @@ public final class ApkAot {
     }
     if (nocache) {
       env.put("APKSIM_NOCACHE", "1");
+      env.remove(Storage.TRAINING_SLOTS);
     } else {
       env.remove("APKSIM_NOCACHE");
+      // Each prewarm, recording and retry owns its slots. Keep the real cache for framework
+      // resources, translated classes, load hints and hot fixes. _JAVA_OPTIONS can override -D
+      // arguments, so hand the slot directory to Storage in the cold child's environment.
+      Path build = logFile.getParent();
+      try {
+        Path slots = Files.createTempDirectory(build, "slots-");
+        env.put(Storage.TRAINING_SLOTS, build.getFileName() + "/" + slots.getFileName());
+      } catch (IOException e) {
+        System.err.println("[apksim] apk-aot: cannot create training slots: " + e);
+        return 2;
+      }
     }
     pb.redirectInput(ProcessBuilder.Redirect.from(new java.io.File("/dev/null")));
     pb.redirectErrorStream(true);
