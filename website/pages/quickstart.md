@@ -110,7 +110,9 @@ You can also toggle devices, foldables, dark mode, text size, location, biometri
     Each run uses a new folder. The script waits for the screen to settle before and after the tap,
     then checks the PNG signature before printing the screenshot path. An app that keeps animating may never settle.
 
-    The simulator can stay open even if the script fails. Use the printed quit command or close its window.
+    The simulator can keep running even if the script fails. To quit, click the stack icon in the Mac
+    menu bar and choose **Close** beside this instance. The red window button only hides it.
+    If the script connected, you can also use the quit command it printed.
     See [adb device](adb-device.md) for more commands.
 
 !!! note "Finding the helper scripts"
