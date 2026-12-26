@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.HexFormat;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -73,6 +74,8 @@ final class Recording {
     String error;
     /** Still going on when the recording was written (a stream that stays open): what there was of it by then. */
     boolean unfinished;
+    /** Shared by copies of one tapped exchange, if sampled unfinished. Never written to the HAR. */
+    Object snapshotId;
     /** The tap's connection it went over (0: through the engine) and the server's address. */
     int conn;
     String serverIp;
@@ -565,6 +568,18 @@ final class Recording {
     return entries.size();
   }
 
+  // The tap can finish a request after copying it but before we take the recording lock.
+  // Discard its pending copy only if this export selected the corresponding final entry.
+  private static void appendPending(List<Entry> selected, List<Entry> pending, java.util.function.LongPredicate keep) {
+    if (pending.isEmpty()) return;
+    var ids = new IdentityHashMap<Object, Boolean>(pending.size());
+    for (Entry e : pending) if (e.snapshotId != null) ids.put(e.snapshotId, true);
+    for (Entry e : selected) if (e.snapshotId != null) ids.remove(e.snapshotId);
+    for (Entry e : pending) {
+      if (keep.test(e.wallMs) && (e.snapshotId == null || ids.containsKey(e.snapshotId))) selected.add(e);
+    }
+  }
+
   /**
    * The entries whose start (epoch ms) `keep` accepts, chosen now, as a HAR file written when the result is called
    * (the flight recorder's bundle, on its save thread). Entries do not change once added.
@@ -573,7 +588,7 @@ final class Recording {
       List<Object> connections, List<Typed> typed, int[] scrubbed) {
     List<Entry> some = new ArrayList<>();
     for (Entry e : entries) if (keep.test(e.wallMs)) some.add(e);
-    for (Entry e : unfinished) if (keep.test(e.wallMs)) some.add(e);
+    appendPending(some, unfinished, keep);
     some.sort(java.util.Comparator.comparingLong(e -> e.wallMs));
     // Only the certificates of the hosts these exchanges went to, not every host the app has reached.
     Map<String, List<String>> certs = new LinkedHashMap<>();
@@ -861,7 +876,7 @@ final class Recording {
       all = new ArrayList<>(entries);
       frame = Json.write(harRoot(List.of(), certificates, connections, null, null));
     }
-    all.addAll(more);
+    appendPending(all, more, w -> true);
     all.sort(java.util.Comparator.comparingLong(e -> e.wallMs));
     // Before the HAR: a reader that finds an entry finds its secrets.
     if (tapless) {
