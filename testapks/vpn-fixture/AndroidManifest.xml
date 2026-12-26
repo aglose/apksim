@@ -20,6 +20,7 @@
     </activity>
     <service
         android:name=".FixtureVpnService"
+        android:process=":vpn"
         android:exported="false"
         android:permission="android.permission.BIND_VPN_SERVICE">
       <intent-filter>
