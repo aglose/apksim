@@ -297,11 +297,24 @@ def _stat_key(path):
 
 
 def _sqlite_generation(path):
-    """No caching during rollback journaling or when we cannot tell whether a sidecar exists."""
+    """A stable path key, or None on stat errors or signs of a pending rollback transaction."""
     try:
         main = _stat_key(path)
-        if main is not None and _stat_key(path + "-journal") is None:
-            return main, _stat_key(path + "-wal")
+        if main is None:
+            return None
+        wal = _stat_key(path + "-wal")
+        journal = _stat_key(path + "-journal")
+        if journal is not None:
+            if wal is not None:
+                return None
+            # TRUNCATE leaves an empty file. PERSIST zeroes the whole 28-byte header. A writer can
+            # leave the first 12 bytes zero while filling in the rest, so checking magic alone is unsafe.
+            size = journal[2]
+            if size:
+                with open(path + "-journal", "rb") as f:
+                    if size < 512 or f.read(28) != bytes(28):
+                        return None
+        return main, wal, journal
     except OSError:
         pass
     return None
@@ -383,6 +396,13 @@ def _sqlite_hash_table(con, t):
     return (cnt, s1, s2)
 
 
+def _sqlite_dirty_tables(page_to_table, wal_pages):
+    """None means an unknown owner, for example a write to a BLOB overflow page alone."""
+    if not wal_pages <= page_to_table.keys():
+        return None
+    return {page_to_table[p] for p in wal_pages} - {None}
+
+
 def _sqlite_build_base(path, ps, wal_pages, roots, out):
     """Map main DB B-tree pages to tables. Hashes read through the WAL need rechecking even after it disappears."""
     try:
@@ -392,22 +412,25 @@ def _sqlite_build_base(path, ps, wal_pages, roots, out):
         return None
     page_to_table = {}
     always_scan = set()
-    for name, rp in roots:
-        if name in SQLITE_BOOKKEEPING or name.startswith("sqlite_"):
-            continue
-        if not rp or rp < 1:
-            always_scan.add(name)
-            continue
-        pgs = _sqlite_btree_pages(buf, ps, rp)
+    for kind, name, owner, rp in roots:
+        # An index write invalidates its table too. Keep known bookkeeping pages (sqlite_sequence,
+        # Room, etc.) distinct from pages we could not place, including overflow pages.
+        table = name if kind == "table" else owner
+        if table not in out and table not in SQLITE_BOOKKEEPING and not table.startswith("sqlite_"):
+            return None
+        pgs = _sqlite_btree_pages(buf, ps, rp) if rp and rp > 0 else None
         if pgs is None:
-            always_scan.add(name)
+            if table in out:
+                always_scan.add(table)
             continue
         for p in pgs:
-            page_to_table[p] = name
-    if not wal_pages <= page_to_table.keys():
-        return None  # e.g. an overflow-only BLOB write has no entry in the B-tree map
-    always_scan.update(page_to_table[p] for p in wal_pages)
-    return (dict(out), page_to_table, frozenset(always_scan))
+            if p in page_to_table:
+                return None  # conflicting trees
+            page_to_table[p] = table if table in out else None
+    dirty = _sqlite_dirty_tables(page_to_table, wal_pages)
+    if dirty is None:
+        return None
+    return (dict(out), page_to_table, frozenset(always_scan | dirty))
 
 
 def _sqlite_main(path):
@@ -423,20 +446,38 @@ def _sqlite_main(path):
         return (65536 if ps == 1 else ps, digest.digest())
 
 
+def _sqlite_cache_path(path, key, out, main):
+    """Called under _SQLITE_LOCK."""
+    if len(_SQLITE_CACHE) > 256:
+        _SQLITE_CACHE.clear()
+    _SQLITE_CACHE[path] = (key, out, main)
+
+
 def sqlite_tables(path):
     """Reuse a stable path's hashes, or re-scan just the tables touched by a WAL on a known main file."""
     key = _sqlite_generation(path)
     if key is None:
         out = sqlite_tables_read(path)
         return None if out is _NOT_SQLITE else out
-    main_st, wal_st = key
+    main_st, wal_st, journal_st = key
     with _SQLITE_LOCK:
         hit = _SQLITE_CACHE.get(path)
     if hit and hit[0] == key:
         return hit[1]
+    if journal_st is not None:
+        # A leftover journal permits path reuse only. Never read or publish a shared base here.
+        out = sqlite_tables_read(path)
+        if out is None or out is _NOT_SQLITE:
+            return None
+        if _sqlite_generation(path) == key:
+            with _SQLITE_LOCK:
+                _sqlite_cache_path(path, key, out, None)
+            return out
+        out = sqlite_tables_read(path)
+        return None if out is _NOT_SQLITE else out
     # Keep the digest across WAL-only changes at this path.
     try:
-        main = hit[2] if hit and hit[0][0] == main_st else _sqlite_main(path)
+        main = hit[2] if hit and hit[2] and hit[0][0] == main_st else _sqlite_main(path)
     except OSError:
         return None
     if main is None:
@@ -453,8 +494,9 @@ def sqlite_tables(path):
             base = _SQLITE_BASE_CACHE.get(base_key)
         if base is not None:
             base_hashes, page_to_table, always_scan = base
-            if wal_pages <= page_to_table.keys():
-                dirty = always_scan.union(page_to_table[p] for p in wal_pages)
+            dirty = _sqlite_dirty_tables(page_to_table, wal_pages)
+            if dirty is not None:
+                dirty.update(always_scan)
                 out = dict(base_hashes)
                 if dirty:
                     try:
@@ -485,9 +527,7 @@ def sqlite_tables(path):
             if len(_SQLITE_BASE_CACHE) > 64:
                 _SQLITE_BASE_CACHE.clear()
             _SQLITE_BASE_CACHE[base_key] = new_base
-        if len(_SQLITE_CACHE) > 256:
-            _SQLITE_CACHE.clear()
-        _SQLITE_CACHE[path] = (key, out, main)
+        _sqlite_cache_path(path, key, out, main)
     return out
 
 
@@ -508,11 +548,12 @@ def sqlite_tables_read(path, with_roots=False):
         return (None, None) if with_roots else None
     try:
         out = {}
-        roots = con.execute("select name, rootpage from sqlite_master where type = 'table' order by name").fetchall()
+        roots = con.execute("select type, name, tbl_name, rootpage from sqlite_master "
+                            "where type in ('table', 'index') order by name").fetchall()
         # SQLite does not enforce UTF-8 in TEXT columns; reading them as bytes avoids OperationalError on raw bytes.
         con.text_factory = bytes
-        for t, _rp in roots:
-            if t in SQLITE_BOOKKEEPING or t.startswith("sqlite_"):
+        for kind, t, _owner, _rp in roots:
+            if kind != "table" or t in SQLITE_BOOKKEEPING or t.startswith("sqlite_"):
                 continue
             out[t] = _sqlite_hash_table(con, t)
         return (out, roots) if with_roots else out

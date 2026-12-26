@@ -158,6 +158,78 @@ with tempfile.TemporaryDirectory(prefix="crawl-data-check-") as d:
             assert crawl.Instance.changed_files(probe) == ["x.db#t"], phase
             assert crawl.sqlite_tables(path) == edited == crawl.sqlite_tables_read(path), phase
 
+    def scans(path):
+        expected = crawl.sqlite_tables_read(path)
+        assert isinstance(expected, dict)
+        with patch.object(crawl, "_sqlite_hash_table", wraps=crawl._sqlite_hash_table) as hashed:
+            assert crawl.sqlite_tables(path) == expected
+        return [call[0][1] for call in hashed.call_args_list]
+
+    # A finished rollback journal permits path hits only. Even an all-zero prefix can be a pending write.
+    for mode in ("truncate", "persist"):
+        path = slot(mode)
+        with closing(sqlite3.connect(path)) as db:
+            db.executescript(f"pragma journal_mode={mode}; create table t(x); insert into t values(1)")
+        journal = path + "-journal"
+        assert os.path.exists(journal) and (os.path.getsize(journal) == 0) == (mode == "truncate")
+        with patch.object(crawl, "_SQLITE_BASE_CACHE", {}):
+            assert scans(path) == ["t"] and scans(path) == [], mode
+            assert not crawl._SQLITE_BASE_CACHE
+            os.replace(journal, journal + ".old")
+            shutil.copy2(journal + ".old", journal)
+            assert scans(path) == ["t"], "replaced journal"
+            for header in (bytes(12), bytes(12) + b"pending" + bytes(493)):
+                with open(journal, "wb") as f:
+                    f.write(header)
+                assert scans(path) == scans(path) == ["t"], "ambiguous journal"
+            assert not crawl._SQLITE_BASE_CACHE
+
+    # An index entry and sqlite_sequence belong to known trees. Neither requires a scan of unrelated rows.
+    for kind, columns in (("indexed", "k text primary key"),
+                          ("auto", "id integer primary key autoincrement, k text unique")):
+        path = slot(kind)
+        with closing(sqlite3.connect(path)) as db:
+            db.executescript(f"""pragma journal_mode=wal; create table untouched(x);
+                                create table t({columns}); pragma wal_checkpoint(truncate);""")
+            assert scans(path) == ["t", "untouched"]
+            db.execute("insert into t(k) values('a')")
+            db.commit()
+            assert scans(path) == ["t"], kind
+
+    # A file swapped between digest and SQL must not publish the replacement's rows under the original digest.
+    victim = slot("swap")
+    shutil.copyfile(same, victim)
+    read = crawl.sqlite_tables_read
+
+    def swap_before_read(path, with_roots=False):
+        if with_roots:
+            os.replace(left, path)
+        return read(path, with_roots)
+
+    with patch.object(crawl, "_SQLITE_BASE_CACHE", {}), patch.object(crawl, "_SQLITE_CACHE", {}):
+        with patch.object(crawl, "sqlite_tables_read", swap_before_read):
+            assert crawl.sqlite_tables(victim) == b
+        assert not crawl._SQLITE_BASE_CACHE and not crawl._SQLITE_CACHE
+        assert crawl.sqlite_tables(same) == read(same) == a
+
+    # A stat or WAL reader failure must not turn edited rows into a reusable clean base.
+    path = slot("fault")
+
+    def fail_wal(name, *args, **kwargs):
+        if name == path + "-wal":
+            raise PermissionError(name)
+        return original(name, *args, **kwargs)
+
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript("""pragma journal_mode=wal; create table t(x); pragma wal_checkpoint(truncate);
+                            insert into t values(42);""")
+        for attr, original in (("_stat_key", crawl._stat_key), ("open", open)):
+            with patch.object(crawl, "_SQLITE_BASE_CACHE", {}), patch.object(crawl, "_SQLITE_CACHE", {}):
+                with patch.object(crawl, attr, fail_wal, create=True):
+                    assert scans(path) == ["t"]
+                assert not crawl._SQLITE_BASE_CACHE
+                assert crawl.sqlite_tables(path) == read(path)
+
     # Background startup-sync tables rewritten on >=3 distinct fresh launches at shallow depth stop triggering relaunches,
     # while tables only mutated by explicit user actions (never during shallow navigation) keep triggering relaunches.
     s_ctx = {"lock": threading.Lock(), "first_values": {}, "nav_values": {}, "startup_writes": {}}
