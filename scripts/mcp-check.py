@@ -66,9 +66,10 @@ def bench(folder):
             visit("Trips", "Italian vacation", "tap", text="Trips")
             visit("Note", "packing", "type", tap_text="Trip note", text="packing")
             visit("Settings", "Preferences", "tap", text="Settings")
-            # The shader draws pixels only. Its tab stays visible and the Settings content goes away.
-            if "Preferences" in visit("Shader", "Shader", "tap", text="Shader"):
-                raise SystemExit("still in Settings")
+            # The shader draws pixels only. Its tab label is also present on the other three screens.
+            shader = visit("Shader", "Shader", "tap", text="Shader")
+            if any(text in shader for text in ("Preferences", "Item ", "Italian vacation")):
+                raise SystemExit("did not reach Shader")
     except mcp.Fail as e:
         raise SystemExit(str(e))
     finally:
