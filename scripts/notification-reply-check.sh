@@ -27,9 +27,9 @@ for device in watch phone; do
     sleep 0.25
   done
   [[ -n "$answered" ]] || { echo "The $device never answered on the control channel" >&2; exit 1; }
-  # Numbered as they were posted: 1 the message, 2 with actions of its own for a watch, 3 whose reply is FLAG_IMMUTABLE,
+  # By their ids: 1 the message, 2 with actions of its own for a watch, 3 whose reply is FLAG_IMMUTABLE,
   # 4 whose reply is one of two choices and starts an activity, which brings the app back from the home screen.
-  # Once the message, the newest, is taken back, `last` is another one.
+  # Once the message, the newest, is taken back, `last` is the trip, posted after the others in one turn.
   drive 'wait until text=Notifications present 15000' 'settle 10000 300' 'notifications actions 1' 'notifications actions 2' \
     'notifications reply 1 See you at eight' 'settle 5000 300' notifications \
     'notifications reply last Later' 'settle 5000 300' notifications \
@@ -55,7 +55,7 @@ for device in watch phone; do
   hidden="$(grep -Eo 'hidden=[a-z]+' "$out/$device.txt" | tr '\n' ' ')"
   [[ "$hidden" == 'hidden=home hidden=none ' ]] || { echo "notification-reply-check, $device: a broadcast's reply leaves the app behind the home screen and an activity's brings it back, not: $hidden" >&2; exit 1; }
   last="$(grep -F 'actions last -> ' "$out/$device.txt")"
-  [[ "$(sed -n 1p <<<"$last")" == *'-> 1: Reply'* && "$(sed -n 2p <<<"$last")" == *'-> 1: '* && "$(sed -n 2p <<<"$last")" != *Reply* ]] \
+  [[ "$(sed -n 1p <<<"$last")" == *'-> 1: Reply'* && "$(sed -n 2p <<<"$last")" == *'-> 1: Note'* ]] \
     || { echo "notification-reply-check, $device: the last one, and that after it was taken back: $last" >&2; exit 1; }
   if grep -E 'control .*(eight|Later|Good)' "$out/$device.log"; then echo "notification-reply-check: the log has a reply's text" >&2; exit 1; fi
 done

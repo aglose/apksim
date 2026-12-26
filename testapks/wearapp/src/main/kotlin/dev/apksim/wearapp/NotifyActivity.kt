@@ -43,15 +43,16 @@ class NotifyActivity : Activity() {
       .addAction(action("Open on phone", PendingIntent.FLAG_IMMUTABLE).build())
       .extend(Notification.WearableExtender().addAction(action("Run again", PendingIntent.FLAG_IMMUTABLE).build()))
       .build())
-    manager().notify(3, builder(this).setContentTitle("Trip").setContentText("Day 3 of 14").setOngoing(true)
-      .addAction(action("Note", PendingIntent.FLAG_IMMUTABLE).addRemoteInput(RemoteInput.Builder("text").build()).build())
-      .build())
     // With an action: a reply's FLAG_RECEIVER_FOREGROUND is FLAG_ACTIVITY_NEW_TASK to an activity, and a start like the
     // task's first one only brings the task to the front.
     val answer = PendingIntent.getActivity(this, 4, Intent(this, NotifyActivity::class.java).setAction("answer"), PendingIntent.FLAG_MUTABLE)
     manager().notify(4, builder(this).setContentTitle("Survey").setContentText("How was it?")
       .addAction(Notification.Action.Builder(null, "Answer", answer)
         .addRemoteInput(RemoteInput.Builder("text").setChoices(arrayOf("Good", "Bad")).setAllowFreeFormInput(false).build()).build())
+      .build())
+    // Last, though not by its number: the newest.
+    manager().notify(3, builder(this).setContentTitle("Trip").setContentText("Day 3 of 14").setOngoing(true)
+      .addAction(action("Note", PendingIntent.FLAG_IMMUTABLE).addRemoteInput(RemoteInput.Builder("text").build()).build())
       .build())
   }
 

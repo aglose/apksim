@@ -175,6 +175,7 @@ def run(out, env):
         r2 = d.wait_text("urlconnection:")
         check(r2.startswith("urlconnection: 200"), f"HttpURLConnection fetch through the capture: {r2}")
         check(d("clipboard set a-secret-clipboard-value").startswith("ok"), "clipboard set")
+        d("notifications reply 1 a-secret-reply")  # kept whether or not there is one to reply to
         pasted = d("paste")
         print("  ..    " + pasted)
         check(d("rec off screen") == "screen: off", "screen off on the fly")
@@ -358,6 +359,7 @@ def check_bundle(path):
     check(any(c[:2] == ["open", "apksim://network"] for c in cmds) or cp.get("uptime", 0) > 0, f"device commands kept: {cmds}")
     raw = z.read("input.jsonl").decode()
     check("a-secret-clipboard-value" not in raw, "clipboard text left out of the input")
+    check("a-secret-reply" not in raw and ["notifications", "reply", "1", "<14 characters>"] in cmds, "a reply's text left out of the input")
     chars = [e for e in events if e.get("ev") == "char"]
     pasted = [e for e in chars if e.get("pasted")]
     check(all(e.get("redacted") and "v" not in e for e in pasted) and not [e for e in chars if "v" in e and e["v"] in map(ord, "a-secret")],

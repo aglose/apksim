@@ -541,22 +541,14 @@ final class Replay {
 
   private void runCommand(Item it, HostSide host) {
     String[] a = it.command;
-    switch (a[0]) {
-      case "paste" -> {
-        return;  // its characters are in the journal, as placeholders
-      }
-      case "clipboard" -> {
-        if (a.length > 2 && a[1].equals("set") && a[2].matches("<\\d+ characters>")) {
-          a = new String[] {"clipboard", "set", "x".repeat(Integer.parseInt(a[2].replaceAll("\\D", "")))};
-        }
-      }
-      default -> {
-      }
-    }
+    if (a[0].equals("paste")) return;  // its characters are in the journal, as placeholders
+    String[] recorded = a;
+    a = FlightRecorder.withPlaceholder(a);
     try {
       String r = host.run(a);
       commandsRun++;
-      if (r != null && r.startsWith("error")) notes.add("+" + (it.t - cpUptime) + " ms " + it.what + ": " + r);
+      if (r != null && r.startsWith("error")) notes.add("+" + (it.t - cpUptime) + " ms " + it.what + ": " + r
+          + (a != recorded ? " (the recording has only the length of its text, and x was given)" : ""));
     } catch (Crashes.AppCrash crash) {
       throw crash;
     } catch (Exception e) {
