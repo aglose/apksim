@@ -61,6 +61,7 @@ CHECKS = [
     ("picker types check", ["scripts/check-picker-types.sh"]),
     ("Resource id guard check", ["scripts/check-resource-ids.sh"]),
     ("locale settle with no slot", ["scripts/check-launch-locale.sh", "--settle-missing-slot"]),
+    ("Data slot namespaces", [sys.executable, "scripts/check-data-slots.py"]),
     ("Launch selection check", ["scripts/launch-priority-check.sh"]),
     ("serve pacing check", ["scripts/check-pacer.sh"]),
     ("App times of the window's touches", ["scripts/check-window-times.sh"]),
