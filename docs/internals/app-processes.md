@@ -42,7 +42,9 @@ Processes then call each other directly.
 
 **Checked.** `scripts/app-processes-check.sh` (ci-smoke's device leg) with `testapks/process-fixture`: what a device
 guarantees across processes, with a third process of a full name, a kill, and no process left behind. Not covered there: the limit of four ends within
-a minute, cookies, Health Connect and `--network replay`.
+a minute, cookies, Health Connect and `--network replay`. In the same leg, `scripts/vpn-live-check.sh` checks
+that `SHARED` carries `apksim.vpn=false` to the `vpn-fixture` app's `:vpn` service. Without it the child starts a real
+tunnel even when the launch disabled VPN support.
 
 **Cost.** With the option off, 12 interleaved cold launches of the test app on Linux took as long as main's in the same
 259 MB, and on a Mac mini M4 warm launches took 256 ms as main's did. Its cold launches took about 5 ms more of 675 (48

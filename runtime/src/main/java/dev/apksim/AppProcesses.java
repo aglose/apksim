@@ -295,7 +295,7 @@ final class AppProcesses {
       "skinsDir", "skinsShared", "appearance", "locale", "timezone", "fontScale", "permissions", "serial", "features",
       "skipLibraries", "bluetooth", "wifi", "cellular", "wifiSignal", "animScale", "nativeFallthrough", "logcat", "classCache",
       "baselineProfile", "compatTable", "providerFailures", "networkProfile", "networkHost", "networkTrust", "debugInfo",
-      "crashes", "network", "networkMatch", "networkUnmatched", "networkIgnoreQuery", "networkIgnoreHeader", "networkLoose",
+      "crashes", "vpn", "network", "networkMatch", "networkUnmatched", "networkIgnoreQuery", "networkIgnoreHeader", "networkLoose",
       "networkReplayTiming", "networkReplayMark", "networkRedact", "audio", "mute", "virtualAudio", "aaudio", "video", "camera",
       "cameraSizes", "mic", "location", "sensors", "ble", "biometricsEnrolled", "biometricsAutoMatch", "moveSharedData",
       "firstInstallTime", "systemLimits", "experimental.gmsLocation", "gles", "gles.dir", "gles.sdk", "gles.installed");

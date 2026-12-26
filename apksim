@@ -1925,6 +1925,10 @@ fi
 # In a folder the sandbox denies, getcwd fails with EPERM and the JVM ends up in its own hsperfdata_USER: the app starts
 # in /, its directory on a device, as on a warm launch (nativeChdir, native/standby.c). user.dir stays the launch's.
 if [[ -n "$CWD_DENIED" ]]; then EXTRA+=("-Duser.dir=$LAUNCH_DIR"); cd /; fi
+# LinuxVpn needs the underlying socket of a layered JDK SSLSocket for SO_MARK.
+if [[ "$OS" == Linux && -e /dev/net/tun && ( -e /.dockerenv || -e /run/.containerenv ) ]]; then
+  EXTRA+=(--add-opens=java.base/sun.security.ssl=ALL-UNNAMED)
+fi
 exec "${SANDBOX[@]+"${SANDBOX[@]}"}" "${ENVP[@]+"${ENVP[@]}"}" "$JAVA" "${NOCORE[@]+"${NOCORE[@]}"}" "${CRASHREPORT[@]+"${CRASHREPORT[@]}"}" \
   -XX:+UnlockDiagnosticVMOptions -XX:+UseSerialGC -XX:+UseCompressedOops "${HEAP_FLAGS[@]}" -XX:-BytecodeVerificationRemote \
   --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.reflect=ALL-UNNAMED \

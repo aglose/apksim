@@ -24,6 +24,7 @@ CHECKS = [
     ("Test suites file check", [sys.executable, "scripts/suites-check.py"]),
     ("network tap check", ["scripts/check-net-tap.sh"]),
     ("Crash recordings on interrupted threads", [sys.executable, "scripts/crash-capture-check.py"]),
+    ("Linux TUN VpnService check", ["scripts/check-linux-vpn.sh"]),
     ("h2 check", ["scripts/check-h2-tunnel.sh"]),
     ("Heap trim check", ["scripts/check-heap-trim.sh"]),
     ("device inspector check", ["scripts/check-device-proxy.sh", f"{DEBUG_APK}=yes"]),

@@ -518,6 +518,7 @@ public class SimRunner extends RobolectricTestRunner {
       if (isLoaded(loader, "dev.apksim.TimeZones$ShadowSimAlarmManager")) TimeZones.ShadowSimAlarmManager.resetSim();
       if (isLoaded(loader, "dev.apksim.SimServices")) SimServices.reset();
       if (isLoaded(loader, "dev.apksim.AppWidgets")) AppWidgets.reset();
+      if (isLoaded(loader, "dev.apksim.LinuxVpn")) LinuxVpn.reset();
       if (isLoaded(loader, "dev.apksim.ShadowSimJobScheduler")) ShadowSimJobScheduler.reset();
       if (isLoaded(loader, "dev.apksim.ShadowSimCookieManager")) ShadowSimCookieManager.reset();
       if (isLoaded(loader, "dev.apksim.webview.Mac")) dev.apksim.webview.Mac.reset();
@@ -625,6 +626,17 @@ public class SimRunner extends RobolectricTestRunner {
           "dev.apksim.ShadowKnownGaps$ShadowAnnouncedWebView", false);
       org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.webkit.WebViewFactory",
           "dev.apksim.webview.WebViewShadows$ShadowStandInWebViewFactory", false);
+    }
+    // Inline the check so LinuxVpn stays unloaded for apps that never use VpnService (and on macOS / host Linux).
+    String vpnProp = System.getProperty("apksim.vpn");
+    if (!HostOs.MAC && !Boolean.getBoolean("apksim.beamSandbox") && !"false".equals(vpnProp)
+        && java.nio.file.Files.exists(java.nio.file.Path.of("/dev/net/tun"))
+        && (java.nio.file.Files.exists(java.nio.file.Path.of("/.dockerenv"))
+            || java.nio.file.Files.exists(java.nio.file.Path.of("/run/.containerenv")))) {
+      org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.net.VpnService",
+          "dev.apksim.LinuxVpn$ShadowSimVpnService", false);
+      org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.net.VpnService$Builder",
+          "dev.apksim.LinuxVpn$ShadowSimVpnServiceBuilder", false);
     }
     boolean testRun = System.getProperty("apksim.instrument") != null;
     boolean realTimeClock = Boolean.getBoolean("apksim.realtimeClock");
