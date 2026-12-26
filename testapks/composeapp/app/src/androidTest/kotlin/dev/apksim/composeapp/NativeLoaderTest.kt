@@ -1174,6 +1174,16 @@ class NativeLoaderTest {
     assertTrue(others, others == "arm64" || others == "left 0, caught 42")
   }
 
+  // The first call after a library was loaded takes a lock, which a handler that calls too must not find held by its own thread.
+  @Test fun aSignalHandlerMayAskTheUnwinderWhileItLearnsOfALibrary() {
+    val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+    val dir = File(ctx.filesDir, "unwinder").apply { mkdirs() }
+    val library = File(ctx.applicationInfo.nativeLibraryDir, "libunwindruntime.so")
+    repeat(20) { library.copyTo(File(dir, "libcopy$it.so"), overwrite = true) }
+    val seen = UnwindFixture.handler(dir.path)
+    assertTrue(seen, seen == "arm64" || seen == "handled")
+  }
+
   // Loaders walking BaseDexClassLoader's systemNativeLibraryDirectories / java.library.path find valid 64-bit ELF
   // placeholders for Android's NDK system libraries, and loading them resolves through the bionic shim.
   @Test fun systemLibrariesAreFoundOnClassLoaderPathAndLoadAsSystem() {

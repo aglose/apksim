@@ -2,9 +2,13 @@
 // stack, and exceptions of its own that run the cleanups on their way, one of which raises another. NativeLoaderTest runs it.
 #include <dlfcn.h>
 #include <jni.h>
+#include <pthread.h>
 #include <setjmp.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 #include <unwind.h>
 
 #ifdef __x86_64__
@@ -61,6 +65,51 @@ static _Unwind_Reason_Code step(struct _Unwind_Context *context, void *arg) {
   if (_Unwind_FindEnclosingFunction(at) == (void *)walk) w->here = 1;
   return _URC_NO_REASON;
 }
+
+// A signal handler that asks the unwinder, as a profiler's does. By the kernel's own calls, as Go sets its handlers: one set
+// with sigaction never runs in apksim.
+enum { SIGNAL = 16 };  // SIGSTKFLT, which nobody else uses
+static _Atomic int handled, sending, stage;  // stage: 1 once it is over, 2 if it went wrong
+static char *_Atomic copies;
+static long kernel(long n, long a, long b, long c, long d) {
+  long r;
+  register long r10 __asm__("r10") = d;
+  __asm__ volatile("syscall" : "=a"(r) : "a"(n), "D"(a), "S"(b), "d"(c), "r"(r10) : "rcx", "r11", "memory");
+  return r;
+}
+__asm__(".text\n.type handler_done, @function\nhandler_done:\n  mov $15, %eax\n  syscall\n.size handler_done, .-handler_done\n");
+extern void handler_done(void) __attribute__((visibility("hidden")));
+static void on_signal(int signal) {
+  _Unwind_FindEnclosingFunction((char *)walk + 1);
+  atomic_fetch_add(&handled, 1);
+}
+static void *send(void *thread) {
+  while (!atomic_load(&stage))
+    if (atomic_load(&sending)) kernel(SYS_tgkill, getpid(), (long)thread, SIGNAL, 0);
+  return NULL;
+}
+// After each library loaded, the first call is the one that takes the unwinder's lock.
+static void *asks(void *arg) {
+  pthread_t sender;
+  pthread_create(&sender, NULL, send, (void *)(long)gettid());
+  char path[512];
+  for (int i = 0; i < 20; i++) {
+    snprintf(path, sizeof path, "%s/libcopy%d.so", atomic_load(&copies), i);
+    if (!dlopen(path, RTLD_NOW)) {
+      atomic_store(&stage, 2);
+      break;
+    }
+    int before = atomic_load(&handled);
+    atomic_store(&sending, 1);
+    _Unwind_FindEnclosingFunction((char *)walk + 1);
+    while (atomic_load(&handled) == before) {}
+    atomic_store(&sending, 0);
+  }
+  int going = 0;
+  atomic_compare_exchange_strong(&stage, &going, 1);
+  pthread_join(sender, NULL);
+  return NULL;
+}
 #endif
 
 JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_UnwindFixture_unwinder(JNIEnv *env, jobject self) {
@@ -77,6 +126,31 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_UnwindFixture_unwinder(JNIE
   int end = _Unwind_RaiseException(&unheard);
   _Unwind_DeleteException(&unheard);
   snprintf(text, sizeof text, "%s, cleaned %d, raised %d", !w.here ? "lost" : !knows ? "a later library lost" : w.frames > 1 ? "walked" : "one frame", cleaned, end);
+#endif
+  return (*env)->NewStringUTF(env, text);
+}
+
+// "handled" when a handler asked the unwinder during the first walk after each of the libraries [dir]/libcopy0.so to 19 was loaded.
+JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_UnwindFixture_handler(JNIEnv *env, jobject self, jstring dir) {
+  const char *text = "arm64";
+#ifdef __x86_64__
+  const char *path = (*env)->GetStringUTFChars(env, dir, NULL);
+  atomic_store(&copies, (char *)path);
+  _Unwind_FindEnclosingFunction((char *)walk + 1);  // libgcc sorts a library's functions once, with a lock of its own
+  struct { void (*handler)(int); unsigned long flags; void (*restorer)(void); unsigned long mask; } mine = {on_signal, 0x04000000, handler_done, 0}, old;
+  if (kernel(SYS_rt_sigaction, SIGNAL, (long)&mine, (long)&old, 8)) return (*env)->NewStringUTF(env, "no handler");
+  pthread_t thread;
+  pthread_create(&thread, NULL, asks, NULL);
+  for (int i = 0; i < 1000 && !atomic_load(&stage); i++) usleep(10000);
+  int end = atomic_load(&stage);
+  if (!end) {
+    atomic_store(&stage, 2);  // for the sender; what the thread that hangs uses is left to it
+    return (*env)->NewStringUTF(env, "hung");
+  }
+  pthread_join(thread, NULL);
+  kernel(SYS_rt_sigaction, SIGNAL, (long)&old, 0, 8);
+  (*env)->ReleaseStringUTFChars(env, dir, path);
+  text = end == 1 ? "handled" : "a copy was not loaded";
 #endif
   return (*env)->NewStringUTF(env, text);
 }

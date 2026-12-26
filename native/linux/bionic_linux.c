@@ -803,6 +803,12 @@ static void know_modules(void) {
   static Module *newest;  // a module is never unloaded once it has run, and a new one goes to the front
   Module *first = elf_modules();
   if (first == __atomic_load_n(&newest, __ATOMIC_ACQUIRE)) return;
+  // A handler that runs here and walks the stack (a library's own rt_sigaction reaches the kernel) would wait for the lock
+  // that its thread holds, or for libgcc's: it runs after. The JVM needs the faults.
+  sigset_t held, before;
+  sigfillset(&held);
+  sigdelset(&held, SIGSEGV), sigdelset(&held, SIGBUS), sigdelset(&held, SIGFPE), sigdelset(&held, SIGILL);
+  pthread_sigmask(SIG_BLOCK, &held, &before);
   pthread_mutex_lock(&lock);
   first = elf_modules();
   for (Module *m = first; m && m != newest; m = m->next) {
@@ -823,6 +829,7 @@ static void know_modules(void) {
   }
   __atomic_store_n(&newest, first, __ATOMIC_RELEASE);
   pthread_mutex_unlock(&lock);
+  pthread_sigmask(SIG_SETMASK, &before, NULL);
 }
 
 // The exceptions that this unwinder has raised on this thread and that are not over, the newest last: a cleanup may raise and
