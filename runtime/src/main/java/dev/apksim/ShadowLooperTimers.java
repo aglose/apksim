@@ -37,6 +37,45 @@ public class ShadowLooperTimers extends ShadowPausedMessageQueue {
   /** Whether a looper has asked for a shorter sleep since the loop last worked one out. */
   private static volatile boolean shorten;
 
+  /** The main looper's queue; Host's loop sets it, so it is null where none runs. */
+  private static volatile ShadowLooperTimers main;
+  /** Whether a message was posted to the main queue since {@link #begin}. */
+  private static volatile boolean mainPosted;
+  /** Held to ask for a shorter sleep and to take note of it, so that no such request ends the poll after the next. */
+  private static final Object ASKING = new Object();
+
+  /** The loop is about to look when its next message is due: from here on {@link #mainPosted} tells of a new one. Main thread. */
+  static void begin() {
+    if (main == null) main = Shadow.extract(Looper.getMainLooper().getQueue());
+    synchronized (ASKING) {
+      mainPosted = false;
+    }
+  }
+
+  /**
+   * Ends the loop's sleep, if it sleeps: something came for the main thread that Robolectric's poll may not see (a
+   * delayed message, a wake behind a sync barrier). Any thread; asks until the loop has woken, some 50 us, because one that
+   * is just about to poll does not notice.
+   */
+  static void endSleep() {
+    mainPosted = true;
+    while (sleepEnds != null) {
+      synchronized (ASKING) {
+        if (!mainPosted || sleepEnds == null) return;
+        main.removeSyncBarrier(0);
+      }
+      LockSupport.parkNanos(20_000);
+    }
+  }
+
+  /**
+   * Whether a message has come to the main queue since {@link #begin}. A delayed one ends Robolectric's poll but not the
+   * next, which looks only for one that is due. Main thread.
+   */
+  static boolean mainPosted() {
+    return mainPosted;
+  }
+
   /**
    * How long the loop may sleep, in ms: until {@code latest} ({@link System#nanoTime}) or the first message another
    * looper waits for. From here to {@link #awake} a looper that starts a shorter wait ends Robolectric's poll. The end is
@@ -44,14 +83,20 @@ public class ShadowLooperTimers extends ShadowPausedMessageQueue {
    * other. Main thread.
    */
   static long sleepMs(long latest) {
-    shorten = false;
-    sleepEnds = latest;
+    synchronized (ASKING) {
+      shorten = false;
+      sleepEnds = latest;
+    }
     long now = System.nanoTime(), end = latest;
     if (!WAITING.isEmpty()) {
-      long clockMs = clockMs();
+      long clockMs = clockMs(), behind = behindNanos(now);
       for (Due due : WAITING.values()) {
         // One the clock has reached is awake already, only still listed: it lists its next wait itself.
-        if (due.clockMs > clockMs && due.nanos - end < 0) end = due.nanos;
+        if (due.clockMs <= clockMs) continue;
+        // Later than it was listed for once the clock has dropped time (a launch, a long turn): it waits for the clock.
+        long at = now + (due.clockMs - clockMs) * 1_000_000L - behind;
+        if (at - due.nanos < 0) at = due.nanos;
+        if (at - end < 0) end = at;
       }
       if (end != latest) sleepEnds = end;
     }
@@ -72,19 +117,25 @@ public class ShadowLooperTimers extends ShadowPausedMessageQueue {
     return ApksimClock.uptimeNanos() / 1_000_000L;
   }
 
-  /** How far the clock, which stands still while the loop sleeps, is behind real time. */
-  private static long behindNanos() {
+  /** How far the clock, which stands still while the loop sleeps, is behind real time at {@code now}. */
+  private static long behindNanos(long now) {
     long clock = ApksimClock.uptimeNanos();
-    return FrameTimerClock.startNanos(clock) - clock;
+    return FrameTimerClock.startNanos(clock, now) - clock;
   }
 
   /**
    * A message posted while the loop sleeps got its time from a clock that stands still, so its delay counts from now, not
-   * from when the sleep began. Its time stays as it is.
+   * from when the sleep began. Its time stays as it is. One for the main queue ends the sleep ({@link #mainPosted}).
    */
   @Implementation
   @Override
   protected boolean enqueueMessage(Message msg, long when) {
+    if (this == main) {
+      mainPosted = true;  // before the post, which ends the poll going on
+      boolean queued = super.enqueueMessage(msg, when);
+      if (when > clockMs()) endSleep();  // one that is due, the poll sees
+      return queued;
+    }
     if (sleepEnds != null) {
       long clockMs = clockMs();
       Due before = posted;
@@ -93,6 +144,15 @@ public class ShadowLooperTimers extends ShadowPausedMessageQueue {
       }
     }
     return super.enqueueMessage(msg, when);
+  }
+
+  /** Ends the main queue's poll if the loop has not looked at the loopers since {@link #shorten} was set. */
+  private static boolean askAgain() {
+    synchronized (ASKING) {
+      if (!shorten || sleepEnds == null) return false;
+      main.removeSyncBarrier(0);
+      return true;
+    }
   }
 
   @Implementation
@@ -104,8 +164,9 @@ public class ShadowLooperTimers extends ShadowPausedMessageQueue {
     }
     long clockMs = clockMs() + timeoutMillis;
     Due fresh = posted;
+    long now = System.nanoTime();
     Due due = fresh != null && fresh.clockMs == clockMs ? fresh
-        : new Due(clockMs, System.nanoTime() + timeoutMillis * 1_000_000L - behindNanos());
+        : new Due(clockMs, now + timeoutMillis * 1_000_000L - behindNanos(now));
     WAITING.put(this, due);
     try {
       Long ends = sleepEnds;
@@ -113,11 +174,7 @@ public class ShadowLooperTimers extends ShadowPausedMessageQueue {
         shorten = true;
         // Tells the main queue's poll to return, with nothing queued: a message there would mean a turn of the loop.
         // Until the loop has looked again: told just before the poll begins, it would not notice.
-        ShadowLooperTimers main = Shadow.extract(Looper.getMainLooper().getQueue());
-        while (shorten && sleepEnds != null) {
-          main.removeSyncBarrier(0);
-          LockSupport.parkNanos(20_000);
-        }
+        while (askAgain()) LockSupport.parkNanos(20_000);
       }
       super.nativePollOnce(ptr, timeoutMillis);
     } finally {

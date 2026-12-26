@@ -63,12 +63,16 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   instances only), and one that starts a wait shorter than the sleep going on shortens it. Busy loopers, ones
   without a timer and ones that have quit are not listed. The clock stands still during a sleep, so a message
   posted then has a time that is too early by as much as the loop has slept: its delay is counted from the post, and
-  the sleep is shortened in place. A turn of the loop there would move the clock past the message's time: `Host.wake` ran a
+  the sleep is shortened in place, unless anything else came: a message for the main queue, due or not, or a wake takes
+  its turn (`mainPosted`). Robolectric's poll ends for a delayed one but does not see it when asked again, and a
+  HandlerThread that posted 16 ms to the main thread and then 100 ms to itself had the first come with the second. A turn of the loop there would move the clock past the message's time: `Host.wake` ran a
   20 ms message after 0.2 ms. Its time is left alone, so a turn for another reason in between still runs it early.
   Measured on a still screen (2026-12-25, 5 interleaved runs, medians): a HandlerThread's `postDelayed(5)` chain took 6.1 ms
   a step, before 252; `postDelayed(50)` 51.6 (252); one `postDelayed(20)` posted from a plain thread came after 22 ms (168).
   An idle app's CPU did not change with no timer, one 60 s away or one every second; 50 threads with a 1 s timer each
-  took 2.1% of a core (1.0%). `timer-check.py --looper-only` checks it (CI smoke). A 5 ms chain now costs what
+  took 2.1% of a core (1.0%). `timer-check.py --looper-only` checks it (CI smoke). The lost main message is too rare to
+  wait for (3 of 200 posts at best); `--hold-loop DEBUG_PORT` stops the loop where it decides to sleep on, and 9 of 30 came
+  after 115 ms, now none. A 5 ms chain now costs what
   its turns do: 1.8% of a core (0.5%). Not done: a delayed message a worker posts to the main queue during a sleep ends
   it and runs early by as much as the loop had slept (`postDelayed(50)`: median 0.2 to 0.5 ms, before this too).
   `Host.Memory`: once the screen has been still for 2 s and the footprint has grown by

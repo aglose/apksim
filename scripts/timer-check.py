@@ -3,7 +3,7 @@
 Activity.onUserInteraction, with the test app's apksim://timer page (TimerActivity). An app-wide inactivity timer is
 a CountDownTimer reset from onUserInteraction: it fires on time only if both hold.
 
-  scripts/timer-check.py CONTROL_PORT [--adb SERIAL] [--looper-only]
+  scripts/timer-check.py CONTROL_PORT [--adb SERIAL] [--looper-only [--hold-loop DEBUG_PORT]]
 
 CONTROL_PORT: an instance of the test app started with --control (and --adb PORT for --adb localhost:PORT). Takes
 about 70 s: the page's 60 s CountDownTimer must finish after 60 s of wall time, first idle, then with input arriving
@@ -14,6 +14,7 @@ port (as the Mac window's input, which takes the same dispatch) and from adb mus
 Exits non-zero with the reason on the first failure.
 """
 import argparse
+import atexit
 import os
 import re
 import socket
@@ -47,7 +48,7 @@ def page(ctl):
     """The page's texts: timer, drift, interactions, sleep."""
     out = {}
     for t in re.findall(r'text="([^"]*)"', ctl("nodes")):
-        for key in ("timer", "drift", "interactions", "sleep", "main sleep", "looper"):
+        for key in ("timer", "drift", "interactions", "sleep", "main sleep", "looper", "one-shot", "main post"):
             if t.startswith(key + ":"):
                 out[key] = t
     return out
@@ -85,24 +86,54 @@ def expect(ctl, before, interactions, touches, keys, how):
 
 def looper_timers(ctl):
     ctl("tap-text Looper timers")
-    deadline = time.time() + 15
-    while time.time() < deadline and "took" not in page(ctl).get("looper", ""):
-        time.sleep(0.5)
-    s = page(ctl).get("looper", "")
+    # Not `wait until`: while one is pending the loop sleeps for 100 ms at most, and nothing here goes wrong.
+    deadline = time.time() + 40
+    while time.time() < deadline and "took" not in page(ctl).get("main post", ""):
+        time.sleep(1.13)
+    texts = page(ctl)
+    s = texts.get("looper", "")
     m = re.search(r"30 x 5 ms took (\d+) ms", s)
     # 150 ms and some; asleep between the main queue's messages alone, the loop took 3 s and more.
     if not m or not 145 <= int(m.group(1)) <= 2000:
         fail(f"a HandlerThread's 5 ms timer: {s!r}")
     print(f"  {s}")
 
+    def sorted_ms(key):
+        found = re.search(r"took \[([\d, ]+)\] ms", texts.get(key, ""))
+        if not found:
+            fail(f"no times: {texts.get(key)!r}")
+        print(f"  {texts[key]}")
+        return [int(n) for n in found.group(1).split(",")]
+
+    # A turn of the loop during the 20 ms (the page's tick, the end of a sleep) runs one early: about one in eight.
+    # With each counted from when the sleep began, all of them come at once.
+    one_shot = sorted_ms("one-shot")
+    if sum(n >= 15 for n in one_shot) < 4 or one_shot[len(one_shot) // 2] >= 150:
+        fail(f"a plain thread's 20 ms message to a HandlerThread after a quiet half second: {one_shot}")
+    # The loop slept on past the message for the main thread, until the HandlerThread's own: about 100 ms, not 16.
+    main_post = sorted_ms("main post")
+    late = [n for n in main_post if n > 60]
+    if len(late) > len(main_post) // 10:
+        fail(f"a HandlerThread's 16 ms message to the main thread: {len(late)} of {len(main_post)} came after more than 60 ms")
+
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("port", type=int)
     ap.add_argument("--adb", metavar="SERIAL", help="also send input through adb (an instance started with --adb)")
-    ap.add_argument("--looper-only", action="store_true", help="only the HandlerThread's timer (about 5 s)")
+    ap.add_argument("--looper-only", action="store_true", help="only the HandlerThread's timer (about 15 s)")
+    ap.add_argument("--hold-loop", type=int, metavar="DEBUG_PORT", help="with --looper-only, on an instance started with "
+                    "--debug DEBUG_PORT: hold the loop where it decides to sleep on, so that every message to the main "
+                    "thread comes just then (scripts/jdi/HoldLoop.java)")
     a = ap.parse_args()
     ctl = Control(a.port)
+    if a.hold_loop:
+        java = os.path.join(os.environ["JAVA_HOME"], "bin/java") if os.environ.get("JAVA_HOME") else "java"
+        source = os.path.join(os.path.dirname(os.path.abspath(__file__)), "jdi/HoldLoop.java")
+        hold = subprocess.Popen([java, source, str(a.hold_loop), "10"], stdout=subprocess.PIPE, text=True)
+        atexit.register(hold.kill)
+        if hold.stdout.readline().strip() != "holding":
+            fail("the debugger did not attach")
     if a.looper_only:
         ctl("open apksim://timer")
         ctl("wait until textContains=looper: idle present 10000")
