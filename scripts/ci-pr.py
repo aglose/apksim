@@ -7,40 +7,43 @@ import subprocess
 import sys
 
 LEGS = "app timing serve replay crawl sweep suites options tools".split()
+# A failed sign-in replay on a change to crossapp-check.py showed up only on the first attempt.
+# Keep replay for every selection, including changes to the checks themselves.
+REQUIRED = {"app", "suites", "replay"}
 # Every subset keeps the whole device suite, app smoke, observer and the separate minified/Wear job.
 RULES = {
-    r"runtime/src/main/java/dev/apksim/(ble|health|wear|camera)/(?!ShadowSimPackageManager\.)\w+\.java": "options replay",
-    r"runtime/src/main/java/dev/apksim/skin/\w+\.java": "serve replay",
-    r"runtime/src/main/java/dev/apksim/rec/\w+\.java": "replay sweep options",
-    r"testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/\w+Test\.kt": "options tools replay",
-    r"testapks/wearapp/src/(main|androidTest)/.*\.(kt|xml)": "options replay",
+    r"runtime/src/main/java/dev/apksim/(ble|health|wear|camera)/(?!ShadowSimPackageManager\.)\w+\.java": "options",
+    r"runtime/src/main/java/dev/apksim/skin/\w+\.java": "serve",
+    r"runtime/src/main/java/dev/apksim/rec/\w+\.java": "sweep options",
+    r"testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/\w+Test\.kt": "options tools",
+    r"testapks/wearapp/src/(main|androidTest)/.*\.(kt|xml)": "options",
     r"scripts/health-services-check\.sh": "options",
-    r"runtime/src/main/java/dev/apksim/(AdbShell|Dumpsys|ShadowSimUiAutomation|LiveInstrumentation)\.java": "tools options replay",
+    r"runtime/src/main/java/dev/apksim/(AdbShell|Dumpsys|ShadowSimUiAutomation|LiveInstrumentation)\.java": "tools options",
     r"scripts/(adb|crossapp)-check\.py": "tools",
     r"testapks/composeapp/uiserver/src/main/java/dev/apksim/uiserver/UiServer\.java": "tools options",
     r"runtime/src/main/java/dev/apksim/(WearHome|WearTiles|Sensors|TimeZones|SystemFeatures)\.java": "timing options",
-    r"runtime/src/main/resources/dev/apksim/serve/(serve|trace-viewer)\.html": "serve replay",
+    r"runtime/src/main/resources/dev/apksim/serve/(serve|trace-viewer)\.html": "serve",
     r"scripts/(crawl|crawl-select|pr-evidence)\.py": "crawl sweep tools",
-    r"scripts/(replay-adb|replay-adb-check)\.py": "replay",
+    r"scripts/(replay-adb|replay-adb-check)\.py": "",
     r"scripts/(slot|apk-cache|network)-check\.sh": "tools",
     r"scripts/(ui-inspect|agent-controls|compat)-check\.py": "options",
     r"scripts/(instrument|capacity|suites|appmap|health-store|recording-isolation|crawl-data)-check\.py": "",
-    r"scripts/(rec|recording|journey-start|scene|bisect-rec)-check\.py": "replay sweep",
+    r"scripts/(rec|recording|journey-start|scene|bisect-rec)-check\.py": "sweep",
     r"scripts/(webview|permission-request|picture)-check\.py": "options",
     r"runtime/src/main/java/dev/apksim/webview/(PageScripts|PageTree)\.java": "options crawl sweep",
-    r"runtime/src/main/java/dev/apksim/(TestActivities|ActivityResults|ShadowSimBroadcastReceiver|ShadowSimActivityManager|ShadowSimWindowManagerImpl|AdbLog)\.java": "options tools replay",
+    r"runtime/src/main/java/dev/apksim/(TestActivities|ActivityResults|ShadowSimBroadcastReceiver|ShadowSimActivityManager|ShadowSimWindowManagerImpl|AdbLog)\.java": "options tools",
     r"runtime/src/main/java/dev/apksim/(MediaStoreProvider|DocumentChooser|ShadowSimImagesMedia)\.java": "tools options",
-    r"runtime/src/main/java/dev/apksim/(Replay|ReplayPlan|Journey|FlightRecorder)\.java": "replay sweep options serve",
+    r"runtime/src/main/java/dev/apksim/(Replay|ReplayPlan|Journey|FlightRecorder)\.java": "sweep options serve",
     r"scripts/(swipe|drag|video|viewport|still-frame|input-merge)-check\.py": "timing",
     r"scripts/(serve|serve-audio|serve-link|serve-skin|serve-standby|inspector|share)-check\.py": "serve",
-    r"scripts/(scene-check\.sh|journey-check\.py|replay-check\.py)": "replay",
+    r"scripts/(scene-check\.sh|journey-check\.py|replay-check\.py)": "",
     r"scripts/(crawl|pr-evidence)-check\.py": "crawl sweep",
     r"scripts/(ble-check\.py|wear(-home|-tile|-weather)?-check\.sh)": "",
 }
 
 
 def subset(paths):
-    keep = {"app", "suites"}
+    keep = REQUIRED.copy()
     matched = False
     for path in paths:
         if path.startswith(("docs/", "website/")) or path in {"README.md", "AGENTS.md"}:
@@ -77,7 +80,9 @@ def plan():
         files = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z",
                                          env["BASE"] + "..." + env["HEAD_SHA"]])
         proposed = subset(os.fsdecode(files).rstrip("\0").split("\0"))
-        if proposed != LEGS and env.get("INTERNAL") == "true" and env.get("FAST_PR_MODE") == "enabled":
+        # Re-running all jobs after a health change must recover full coverage even if main turns green again.
+        if (proposed != LEGS and env.get("INTERNAL") == "true" and env.get("FAST_PR_MODE") == "enabled"
+                and env.get("GITHUB_RUN_ATTEMPT") == "1"):
             try:
                 if healthy():
                     actual = proposed
