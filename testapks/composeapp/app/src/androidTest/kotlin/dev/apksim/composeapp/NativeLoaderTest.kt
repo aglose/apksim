@@ -141,6 +141,14 @@ class NativeLoaderTest {
     assertEquals(Array<IntArray>::class.java, OnLoadFixture.newArray(IntArray::class.java, 0, null).javaClass)
   }
 
+  // An ELF library that wraps JNIEnv->functions with an Android-compiled forwarding table must receive
+  // CallStaticObjectMethodA (jvalue[]) from FindClass and NewObjectArray, not host-ABI variadic calls.
+  @Test fun forwardedJniTableAvoidsVariadicCalls() {
+    OnLoadFixture.loadParentThenChild()
+    val expected = if (android.os.Build.FINGERPRINT == "robolectric") 2 else 0
+    assertEquals(expected, OnLoadFixture.forwardedJniCalls(OnLoadFixture))
+  }
+
   // Issue 1131's deadlock: one thread holds a lock and looks up a class, whose initializer runs on another and waits
   // for that lock (ReactNativeJniCommonSoLoader.staticInit, taken by NativeArray's and NativeMap's initializers).
   @Test fun findClassDoesNotWaitForAnotherThreadsInitializer() {

@@ -114,7 +114,8 @@ static HwBuffer *of_frame(JNIEnv *env, jobject frame, jlongArray d) {
   b->desc = (BufferDesc){(uint32_t)v[1], (uint32_t)v[2], (uint32_t)v[3], (uint32_t)v[4], (uint64_t)v[5], (uint32_t)v[1], 0, 0};
   b->id = (uint64_t)v[6];
   jbooleanArray order = (*env)->NewBooleanArray(env, 1);
-  jobject buffer = order ? (*env)->CallObjectMethod(env, frame, m_pixels, order) : NULL;
+  jvalue pixel_args[] = {{.l = order}};
+  jobject buffer = order ? (*env)->CallObjectMethodA(env, frame, m_pixels, pixel_args) : NULL;
   jboolean bgra = 0;
   if (!threw(env) && buffer) {
     (*env)->GetBooleanArrayRegion(env, order, 0, 1, &bgra);
@@ -131,7 +132,8 @@ static HwBuffer *of_frame(JNIEnv *env, jobject frame, jlongArray d) {
     return NULL;
   }
   b->magic = MAGIC;
-  jlong kept = (*env)->CallLongMethod(env, frame, m_peer, (jlong)(uintptr_t)b);
+  jvalue peer_args[] = {{.j = (jlong)(uintptr_t)b}};
+  jlong kept = (*env)->CallLongMethodA(env, frame, m_peer, peer_args);
   if (threw(env) || kept != (jlong)(uintptr_t)b) {  // another thread was first
     destroy(env, b);
     return (HwBuffer *)(uintptr_t)kept;
@@ -161,7 +163,8 @@ static HwBuffer *hb_from_java(JNIEnv *env, jobject buffer) {
   if (!env || !buffer || !env_for_call()) return NULL;
   jlongArray d = (*env)->NewLongArray(env, 7);
   if (!d) return threw(env), NULL;
-  jobject frame = (*env)->CallStaticObjectMethod(env, frames, m_describe, buffer, d);
+  jvalue args[] = {{.l = buffer}, {.l = d}};
+  jobject frame = (*env)->CallStaticObjectMethodA(env, frames, m_describe, args);
   HwBuffer *b = threw(env) || !frame ? NULL : of_frame(env, frame, d);
   if (frame) (*env)->DeleteLocalRef(env, frame);
   (*env)->DeleteLocalRef(env, d);
@@ -170,7 +173,7 @@ static HwBuffer *hb_from_java(JNIEnv *env, jobject buffer) {
 
 static jobject hb_to_java(JNIEnv *env, HwBuffer *b) {
   if (!env || !valid(b)) return NULL;
-  jobject java = (*env)->CallObjectMethod(env, b->frame, m_to_java);
+  jobject java = (*env)->CallObjectMethodA(env, b->frame, m_to_java, NULL);
   return threw(env) ? NULL : java;
 }
 
@@ -181,8 +184,9 @@ static int hb_allocate(const BufferDesc *d, HwBuffer **out) {
   if (!env) return -ENOMEM;
   jlongArray of = (*env)->NewLongArray(env, 7);
   if (!of) return threw(env), -ENOMEM;
-  jobject frame = (*env)->CallStaticObjectMethod(env, frames, m_allocated, (jint)d->width, (jint)d->height,
-                                                 (jint)d->layers, (jint)d->format, (jlong)d->usage, of);
+  jvalue args[] = {{.i = (jint)d->width}, {.i = (jint)d->height}, {.i = (jint)d->layers},
+                   {.i = (jint)d->format}, {.j = (jlong)d->usage}, {.l = of}};
+  jobject frame = (*env)->CallStaticObjectMethodA(env, frames, m_allocated, args);
   if (!threw(env) && frame) *out = of_frame(env, frame, of);
   if (frame) (*env)->DeleteLocalRef(env, frame);
   (*env)->DeleteLocalRef(env, of);
@@ -206,7 +210,7 @@ void hwbuffer_acquire(HwBuffer *b) {
   JNIEnv *env = env_for_call();
   if (!env || !valid(b)) return;
   jthrowable app = hold(env);
-  jobject same = (*env)->CallObjectMethod(env, b->frame, m_retain);
+  jobject same = (*env)->CallObjectMethodA(env, b->frame, m_retain, NULL);
   if (!threw(env) && same) (*env)->DeleteLocalRef(env, same);
   let_go(env, app);
 }
@@ -216,7 +220,7 @@ void hwbuffer_release(HwBuffer *b) {
   if (!env || !valid(b)) return;
   jthrowable app = hold(env);
   jobject frame = (*env)->NewLocalRef(env, b->frame);  // the call may free b
-  (*env)->CallVoidMethod(env, frame, m_release);
+  (*env)->CallVoidMethodA(env, frame, m_release, NULL);
   threw(env);
   (*env)->DeleteLocalRef(env, frame);
   let_go(env, app);
@@ -255,7 +259,7 @@ static int hb_lock(HwBuffer *b, uint64_t usage, int32_t fence, const void *rect,
   // Through Java, which keeps its own note of the order.
   static jmethodID rgba;
   if (!rgba) rgba = (*env)->GetMethodID(env, frames, "rgba", "()Ljava/nio/ByteBuffer;");
-  jobject view = rgba ? (*env)->CallObjectMethod(env, b->frame, rgba) : NULL;
+  jobject view = rgba ? (*env)->CallObjectMethodA(env, b->frame, rgba, NULL) : NULL;
   if (threw(env) || !view) return -EINVAL;
   (*env)->DeleteLocalRef(env, view);
   *out = b->pixels;
