@@ -294,6 +294,14 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     whatever `setFrameDelay` says: 66 fps for 118. Its DisplayEventReceiver shadow is capped at 36, and the capped
     class's methods are not found through a subclass either, so `ShadowSimDisplayEventReceiver` declares each again
     (and `nativeInit` with 37's arguments).
+  - The same shadow gives every receiver that asked its vsync. Robolectric has one next vsync for the process, and the
+    first receiver made, as a rule the main thread's, uses it up, asked or not. A Choreographer that misses the vsync it
+    asked for asks for no other, so with frames at vsyncs (running instances, `--realtime-clock`) one on another thread
+    had no frame at all: Google's Watch Face Format runtime drew one frame a second for a hand that sweeps at 15. An app
+    with such a frame loop now keeps the loop at its frame rate, as on a device: `settle` and the idle memory trim wait.
+    One that asks after a late frame may have the same vsync's time twice, as on a Wear OS 6 emulator (in 11 runs of 22).
+    Not done: until the first frame is drawn each vsync asked for moves the clock on at once (`Host`), now also for a loop
+    on another thread. `native-pace-check.py` has the pace in an instance. Checked by `ChoreographerThreadConformanceTest`.
   - `SimRunner.setUpApplicationState` turns 37's lock-free MessageQueue off (`setUseDeliQueue(false)`): it leaves
     `mMessages` empty, which `settle`, the crawler and `Host` read, so `settle` answered while a message was due.
   - `ShadowSimViewConfiguration`: the framework's own timeouts, and no permanent menu key.

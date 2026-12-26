@@ -6,6 +6,7 @@
   engine runs its tasks through a timerfd there, several for a frame);
 - AChoreographer's frame callbacks come one frame apart, soon after their vsync by CLOCK_MONOTONIC;
 - so do those of a thread native code made, which no Java call was made on;
+- so do those of Java's Choreographer on a HandlerThread;
 - the display reports 120 Hz, the rate frames are drawn at, to Java and to AChoreographer's refresh rate callback;
   under --max-fps the callbacks come at the cap and the display still says 120;
 - both keep to a viewer's display (`vsync`): 60 a second on a 60 Hz one, and still 120 on a 240 Hz one;
@@ -114,6 +115,8 @@ def frames(text, hz):
         check(m and abs(told - 8333) < 10, f"{who}: AChoreographer says the display's frame is {told} us")
         check(abs(interval - period) <= period // 8, f"{who}: its callbacks come {interval} us apart")
         check(m and late < 50_000, f"{who}: the latest ran {late} us after its vsync")
+    m = re.search(r"java thread median interval (\d+) us", text)
+    check(m and abs(int(m.group(1)) - period) <= period // 8, f"a Java Choreographer of another thread: its callbacks come {m.group(1) if m else '?'} us apart")
     check("display 120 Hz" in text, "the display reports 120 Hz")
 
 

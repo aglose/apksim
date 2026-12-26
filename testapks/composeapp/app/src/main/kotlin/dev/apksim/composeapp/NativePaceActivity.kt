@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.hardware.display.DisplayManager
 import android.os.Bundle
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.view.Choreographer
 import android.view.Display
@@ -48,14 +49,34 @@ class NativePaceActivity : Activity() {
       run("choreographerThread", "choreographerReport", "native thread") {
         run("looperLatencyStart", "looperLatency", "fd callback") {
           run("choreographerStart", "choreographerReport", "choreographer") {
-            said += "\nchecked ${LoaderFixture.check("choreographerResult")}"
-            animator.cancel()
-            val display = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
-            label.text = "$said\ndisplay ${display.refreshRate.toInt()} Hz"
+            javaThread {
+              said += "\nchecked ${LoaderFixture.check("choreographerResult")}"
+              animator.cancel()
+              val display = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+              label.text = "$said\ndisplay ${display.refreshRate.toInt()} Hz"
+            }
           }
         }
       }
     }, 1500)
+  }
+
+  /** How far apart the frames of Java's Choreographer on a thread of its own come. */
+  private fun javaThread(next: () -> Unit) {
+    val thread = HandlerThread("frames").apply { start() }
+    val times = ArrayList<Long>()
+    val frames = object : Choreographer.FrameCallback {
+      override fun doFrame(time: Long) {
+        times += System.nanoTime()
+        if (times.size < 60) return Choreographer.getInstance().postFrameCallback(this)
+        thread.quit()
+        handler.post {
+          said += "\njava thread median interval ${times.zipWithNext { a, b -> b - a }.sorted()[times.size / 2] / 1000} us"
+          next()
+        }
+      }
+    }
+    Handler(thread.looper).post { Choreographer.getInstance().postFrameCallback(frames) }
   }
 
   private fun throwing() {

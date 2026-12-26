@@ -1994,6 +1994,13 @@ public class Host {
     lastRoots = new ArrayList<>(roots);
     for (View r : roots) {
       if (before.contains(r)) continue;
+      // Another looper is still adding it: ViewRootImpl.setView asks for a frame, which wakes this loop, before the view
+      // has its parent. Nothing could be hidden yet, so it stays new, and this loop comes back for it soon.
+      if (r.getParent() == null) {
+        lastRoots.remove(r);
+        new android.os.Handler(Looper.getMainLooper()).postDelayed(() -> {}, 1);
+        continue;
+      }
       Activity a = TestActivities.activityOf(r);
       if (a == null || !isStopped(a) || a.getWindow() == null || a.getWindow().peekDecorView() == r) continue;
       if (r.getLayoutParams() instanceof WindowManager.LayoutParams lp && lp.type == 2005) continue;  // TYPE_TOAST (deprecated name)
