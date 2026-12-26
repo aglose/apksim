@@ -162,6 +162,119 @@ grep -q "emulatorBinary" "$T/out" || fail "status with no user-settings.ini: $(c
 AVD install --name apksim_test "$APK" >/dev/null 2>&1 && AVD status apksim_test >/dev/null || fail "install did not repair"
 
 # --- uninstall ------------------------------------------------------------------------------------------------------
+# Stop recursive cleanup after it has removed only the data marker. In place this looked exactly like Wipe Data.
+mkdir "$T/cleanup"
+cat > "$T/cleanup/rm" <<'EOF'
+#!/bin/bash
+set -eu
+[[ "$1" != -f || "$2" != "$HOME/.android/avd/remove.ini" ]] || exec /bin/rm "$@"
+home="$HOME/.android/avd"
+[[ "$1" == -rf && $# == 2 && ! -e "$home/remove.ini" ]] || exit 1
+[[ "$2" == "$home/remove.avd" || "$2" == "$home"/.apksim-uninstall.*/avd ]] || exit 1
+perl -e 'open(F, ">>&=9") or exit 1; my @a = stat(F); my @b = stat($ARGV[0]);
+  exit(@b && $a[0] == $b[0] && $a[1] == $b[1] ? 0 : 1)' "$2/apksim-start.lock"
+if [[ -n "${REPLACE:-}" ]]; then
+  mkdir "$home/remove.avd"
+  echo replacement > "$home/remove.avd/sentinel"
+  echo replacement > "$home/remove.ini"
+  exec /bin/rm "$@"
+fi
+/bin/rm "$2/apksim-app-data"
+echo "$2" > "$HOME/partial"
+exit 77
+EOF
+chmod 755 "$T/cleanup/rm"
+public="$AVD_HOME/remove.avd"
+ini="$AVD_HOME/remove.ini"
+reinstall() {
+  local out
+  AVD install --name remove "$APK" >/dev/null || fail "reinstall after $1"
+  out="$(AVD emulator -no-window -avd remove)" || fail "start after $1"
+  [[ "$out" == *"ARGV=--avd|remove|--avd-path|$public|--device|phone|--headless|$APK|" ]] ||
+    fail "start after $1: $out"
+  rm "$public/hardware-qemu.ini.lock"
+}
+AVD install --name remove "$APK" >/dev/null
+PATH="$T/cleanup:$PATH" AVD uninstall remove 2> "$T/err" && fail "partial cleanup succeeded"
+partial="$(cat "$HOME/partial")" || fail "did not interrupt cleanup"
+[[ ! -e "$ini" && -f "$partial/config.ini" && -f "$partial/environments/apksim-avd.conf" &&
+   ! -e "$partial/apksim-app-data" ]] || fail "wrong partial cleanup"
+reinstall "partial cleanup"
+[[ "$partial" != "$public" && -f "$partial/config.ini" ]] || fail "partial cleanup in place"
+grep -Fq "$partial" "$T/err" || fail "did not report the detached folder: $(cat "$T/err")"
+AVD uninstall remove >/dev/null
+reinstall "complete uninstall"
+PATH="$T/cleanup:$PATH" REPLACE=1 AVD uninstall remove >/dev/null || fail "cleanup beside a replacement"
+[[ "$(cat "$public/sentinel")" == replacement && "$(cat "$ini")" == replacement ]] || fail "replacement removed"
+rm "$public/sentinel" "$ini"; rmdir "$public"
+[[ -f "$partial/config.ini" ]] || fail "another uninstall swept up an earlier folder"
+
+# Make rename fail with a nonexistent destination parent after unregistering. The old folder stays intact,
+# including the distinction between kept, a pending Wipe Data, and an already issued wipe id.
+mkdir "$T/rename"
+cat > "$T/rename/perl" <<'EOF'
+#!/bin/bash
+PATH="${PATH#*:}"
+if [[ "${!#}" == */.apksim-uninstall.*/avd ]]; then
+  args=("$@")
+  args[$#-1]="${!#}/missing"
+  exec perl "${args[@]}"
+fi
+exec perl "$@"
+EOF
+chmod 755 "$T/rename/perl"
+rename_fails() {
+  PATH="$T/rename:$PATH" AVD uninstall remove 2> "$T/err" && fail "rename succeeded"
+  [[ ! -e "$ini" && -f "$1/config.ini" && -f "$1/environments/apksim-avd.conf" ]] || fail "failed detach of $1"
+  grep -Fq "cannot rename $1" "$T/err" || fail "missing path after rename failure: $(cat "$T/err")"
+}
+AVD install --name remove "$APK" >/dev/null
+rename_fails "$public"
+grep -qx kept "$public/apksim-app-data" || fail "failed rename lost kept"
+reinstall "failed rename"
+rm "$public/apksim-app-data"
+rename_fails "$public"
+for phase in pending issued; do
+  AVD install --name remove "$APK" >/dev/null
+  out="$(AVD emulator -no-window -avd remove)"
+  if [[ "$phase" == pending ]]; then
+    wipe="$(head -1 "$public/apksim-app-data")"
+    [[ "$wipe" =~ ^[0-9]+-[0-9]+$ ]] || fail "lost a pending wipe"
+  fi
+  [[ "$out" == *"ARGV=--avd|remove|--avd-path|$public|--device|phone|--headless|--avd-wipe|$wipe|$APK|" ]] ||
+    fail "$phase wipe after failed rename: $out"
+  rm "$public/hardware-qemu.ini.lock"
+  rename_fails "$public"
+done
+AVD uninstall remove >/dev/null || fail "retry uninstall without registration"
+
+# A moved AVD, a symlinked parent and a distinct folder at the default name.
+AVD install --name remove "$APK" >/dev/null
+mkdir "$T/elsewhere"; ln -s "$T/elsewhere" "$T/other location"
+moved="$T/other location/different name.avd"
+mv "$public" "$moved"; mkdir "$public"; touch "$public/sentinel"
+echo "path=$moved/" > "$ini"
+echo "path=$T/elsewhere/different name.avd" > "$AVD_HOME/duplicate.ini"
+AVD uninstall remove 2>/dev/null && fail "uninstall through another registration's alias"
+rm "$AVD_HOME/duplicate.ini"
+[[ -f "$ini" && -f "$moved/apksim-app-data" ]] || fail "refusal changed a moved AVD"
+ln -s "$moved" "$T/link.avd"
+for suffix in '' / //; do
+  echo "path=$T/link.avd$suffix" > "$ini"
+  AVD uninstall remove 2>/dev/null && fail "uninstall through a final symlink"
+  [[ -f "$ini" && -L "$T/link.avd" && -f "$moved/apksim-app-data" ]] || fail "changed a symlink or its target"
+done
+mkdir "$moved/registrations"
+echo "path=$moved" > "$moved/registrations/nested.ini"
+ANDROID_AVD_HOME="$moved/registrations" AVD uninstall nested 2>/dev/null && fail "removed registration folder"
+[[ -f "$moved/registrations/nested.ini" ]] || fail "removed nested registration"
+echo "path=$moved/" > "$ini"
+rename_fails "$moved"
+echo "path=$moved/" > "$ini"
+AVD uninstall remove >/dev/null || fail "uninstall of a moved AVD"
+[[ ! -e "$moved" && ! -e "$ini" && -f "$public/sentinel" ]] || fail "wrong folder removed"
+rm "$public/sentinel"; rmdir "$public"
+
 AVD uninstall other 2> "$T/err" && fail "uninstall of another AVD"
 grep -q "not an apksim AVD" "$T/err" || fail "uninstall other: $(cat "$T/err")"
 # NAME.ini naming a folder that is not an AVD's, holding a marker: refused, nothing removed.
