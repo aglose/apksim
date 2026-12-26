@@ -91,6 +91,10 @@ if [[ -n "${WEAR_HOME:-}" ]]; then
   # A swipe that leads nowhere is no tap for the face either.
   expect 'a swipe to the right' '-> ok' 'swipe 80 60 380 60 200' 'wait 500'
   looks swiped 400000 0000FF left bottom
+  # Nor is one of two events, down and up, with no move between them.
+  expect 'a finger down' '-> ok' 'touch down 150 120'
+  expect 'and up elsewhere' '-> ok' 'touch up 300 120' 'wait 500'
+  looks jumped 400000 0000FF left bottom
   # Covered by the watch's other screens, it stays as it is.
   expect 'a swipe up' 'launcher -> notifications' 'swipe 227 250 227 80 200' 'wait 500' launcher
   expect 'and back' 'launcher -> face' back 'wait 500' launcher
