@@ -378,8 +378,7 @@ public final class MediaStoreProvider extends ContentProvider {
           default -> null;
         };
       }
-      // getPathSegments drops a final empty segment. Never turn a bad item ID into a collection operation.
-      if (in != null && s.size() == idAt && !uri.getEncodedPath().endsWith("/")) return new Target(volume, in, -1);
+      if (in != null && s.size() == idAt) return new Target(volume, in, -1);
       if (in != null && s.size() == idAt + 1) {
         String id = s.get(idAt);
         for (int i = 0; i < id.length(); i++) {
@@ -393,6 +392,16 @@ public final class MediaStoreProvider extends ContentProvider {
       }
     }
     return new Target(volume, null, -1);
+  }
+
+  /** Only update and delete can turn an empty item ID (dropped by getPathSegments) into a bulk change. */
+  private static Target mutationTarget(Uri uri) {
+    Target t = target(uri);
+    if (t.in == null || !t.item() && uri.getEncodedPath().endsWith("/")) {
+      throw new IllegalArgumentException("Unknown URL " + uri);
+    }
+    checkVolume(t);
+    return t;
   }
 
   private static void checkVolume(Target t) {
@@ -809,9 +818,7 @@ public final class MediaStoreProvider extends ContentProvider {
 
   @Override
   public int update(Uri uri, ContentValues initial, Bundle extras) {
-    Target t = target(uri);
-    if (t.in == null) throw new IllegalArgumentException("Unknown URL " + uri);
-    checkVolume(t);
+    Target t = mutationTarget(uri);
     Bundle args = extras == null ? Bundle.EMPTY : extras;
     StrictMode.ThreadPolicy policy = StrictMode.allowThreadDiskWrites();
     Set<Uri> changed = new LinkedHashSet<>();
@@ -905,9 +912,7 @@ public final class MediaStoreProvider extends ContentProvider {
 
   @Override
   public int delete(Uri uri, Bundle extras) {
-    Target t = target(uri);
-    if (t.in == null) throw new IllegalArgumentException("Unknown URL " + uri);
-    checkVolume(t);
+    Target t = mutationTarget(uri);
     StrictMode.ThreadPolicy policy = StrictMode.allowThreadDiskWrites();
     Set<Uri> changed = new LinkedHashSet<>();
     List<Long> ids;
@@ -938,7 +943,8 @@ public final class MediaStoreProvider extends ContentProvider {
         args.getStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS), null, null, null)) {
       while (c.moveToNext()) ids.add(c.getLong(0));
     }
-    if (ids.isEmpty() && t.item() && t.in.type != null && row(d, t.id) != null && !owned(d, t.id)) throw refused(d, uri, t);
+    if (ids.isEmpty() && t.item() && t.in.type != null && !t.volume.equals(MediaStore.VOLUME_INTERNAL)
+        && row(d, t.id) != null && !owned(d, t.id)) throw refused(d, uri, t);
     return ids;
   }
 

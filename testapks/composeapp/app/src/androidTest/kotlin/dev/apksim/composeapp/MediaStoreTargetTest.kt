@@ -3,21 +3,28 @@ package dev.apksim.composeapp
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.ContentValues
+import android.content.Intent
 import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns
 import android.util.Size
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
 import java.io.FileNotFoundException
+import java.nio.ByteBuffer
+import java.nio.file.Files
+import java.nio.file.attribute.UserDefinedFileAttributeView
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeNotNull
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
@@ -47,7 +54,7 @@ class MediaStoreTargetTest {
     return uri
   }
 
-  private fun checkDownload(uri: Uri, name: String, contents: String) {
+  private fun checkItem(uri: Uri, name: String, contents: String) {
     resolver.query(uri, arrayOf(MediaColumns.DISPLAY_NAME), null, null, null)!!.use {
       assertEquals(1, it.count)
       assertTrue(it.moveToFirst())
@@ -66,11 +73,11 @@ class MediaStoreTargetTest {
     }
     resolver.registerContentObserver(downloads, true, observer)
     try {
-      for (id in listOf("-1", "missing", "9223372036854775808", "+${first.lastPathSegment}", "")) {
+      for (id in listOf("-1", "missing", "9223372036854775808", "+${first.lastPathSegment}")) {
         val uri = Uri.withAppendedPath(downloads, id)
         assertThrows(uri.toString(), IllegalArgumentException::class.java) { operation(uri) }
-        checkDownload(first, "first.txt", "first.txt")
-        checkDownload(second, "second.txt", "second.txt")
+        checkItem(first, "first.txt", "first.txt")
+        checkItem(second, "second.txt", "second.txt")
       }
       assertTrue(changes.toString(), changes.isEmpty())
       assertEquals(1, resolver.delete(first, null, null))
@@ -92,14 +99,45 @@ class MediaStoreTargetTest {
 
   @Test fun invalidItemDeleteWithBundle() = invalidItems { resolver.delete(it, args) }
 
+  private fun collectionWithSlash(collection: Uri, path: String, name: String, mime: String, type: String) {
+    val slash = Uri.withAppendedPath(collection, "")
+    val item = resolver.insert(slash, ContentValues().apply {
+      put(MediaColumns.DISPLAY_NAME, name)
+      put(MediaColumns.RELATIVE_PATH, path)
+      put(MediaColumns.MIME_TYPE, mime)
+    })!!
+    resolver.openOutputStream(item)!!.use { it.write(name.toByteArray()) }
+    assertEquals(type, resolver.getType(slash))
+    val paths = arrayOf(path)
+    for (uri in listOf(collection, slash)) {
+      resolver.query(uri, arrayOf(MediaColumns._ID), selection, paths, null)!!.use {
+        assertEquals(1, it.count)
+        assertTrue(it.moveToFirst())
+        assertEquals(ContentUris.parseId(item), it.getLong(0))
+      }
+    }
+    assertThrows(IllegalArgumentException::class.java) { resolver.update(slash, rename, selection, paths) }
+    assertThrows(IllegalArgumentException::class.java) { resolver.delete(slash, selection, paths) }
+    checkItem(item, name, name)
+  }
+
+  @Test fun downloadsWithSlash() = collectionWithSlash(
+    downloads, folder.single(), "sample.txt", "text/plain", MediaStore.Downloads.CONTENT_TYPE
+  )
+
+  @Test fun imagesWithSlash() = collectionWithSlash(
+    MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "Pictures/MediaStoreTargetTest/", "sample.png", "image/png",
+    MediaStore.Images.Media.CONTENT_TYPE
+  )
+
   @Test fun validItemsAndCollectionsKeepTheirScope() {
     val first = download("first.txt")
     val second = download("second.txt")
     assertEquals(1, resolver.update(first, rename, null, null))
-    checkDownload(first, "changed.txt", "first.txt")
-    checkDownload(second, "second.txt", "second.txt")
+    checkItem(first, "changed.txt", "first.txt")
+    checkItem(second, "second.txt", "second.txt")
     assertEquals(1, resolver.delete(first, null, null))
-    checkDownload(second, "second.txt", "second.txt")
+    checkItem(second, "second.txt", "second.txt")
     download("third.txt")
     assertEquals(2, resolver.query(downloads, null, args, null)!!.use { it.count })
     assertEquals(2, resolver.delete(downloads, args))
@@ -131,4 +169,21 @@ class MediaStoreTargetTest {
   @Test fun internalWrite() = internalPicture { resolver.openFileDescriptor(it, "wt")?.close() }
 
   @Test fun internalThumbnail() = internalPicture { resolver.loadThumbnail(it, Size(10, 10), null).recycle() }
+
+  @Test fun internalMutationsIgnoreOwnershipOfAnExternalPicture() {
+    val pictures = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
+    pictures.mkdirs()
+    val file = File.createTempFile("pushed", ".png", pictures)
+    file.writeText("untouched")
+    val attributes = Files.getFileAttributeView(file.toPath(), UserDefinedFileAttributeView::class.java)
+    assumeNotNull(attributes)
+    attributes.write("apksim.pushed", ByteBuffer.wrap(byteArrayOf(1)))
+    val scan = resolver.call(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "scan_file", file.path, null)!!
+    val external = scan.getParcelable(Intent.EXTRA_STREAM, Uri::class.java)!!
+    val internal = ContentUris.withAppendedId(MediaStore.Images.Media.INTERNAL_CONTENT_URI, ContentUris.parseId(external))
+    assertThrows(SecurityException::class.java) { resolver.delete(external, null, null) }
+    assertEquals(0, resolver.update(internal, rename, null, null))
+    assertEquals(0, resolver.delete(internal, null, null))
+    assertEquals("untouched", file.readText())
+  }
 }
