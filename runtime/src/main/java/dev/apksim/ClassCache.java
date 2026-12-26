@@ -88,7 +88,7 @@ final class ClassCache {
     }
 
     /** A pack that cannot be used holds nothing, but knows which file it was: looked at again only once that is replaced. */
-    static Pack open(Path path) {
+    static Pack open(Path path, boolean touch) {
       if (!Files.isRegularFile(path)) return NONE;
       Object file = null;
       long mtime = 0;
@@ -105,9 +105,9 @@ final class ClassCache {
         if (count < 0 || table < HEAD || (long) table + 8L * count != ch.size()) throw new IOException("not whole");
         // Touching the file marks it as in use for sweep(). Skip when already touched within TOUCH_SKIP_MS so warm
         // launches do not issue a filesystem write per DEX pack; capPacks() widens its 1 h guard by TOUCH_SKIP_MS.
-        // Not a beamed instance's (seed is read only).
+        // Not a beamed instance's, nor a pack of the seed (read only, and an earlier build's packs are never judged by it).
         long now = System.currentTimeMillis();
-        if (!BeamSandbox.ON && (mtime == 0 || now - mtime > TOUCH_SKIP_MS)) {
+        if (touch && (mtime == 0 || now - mtime > TOUCH_SKIP_MS)) {
           try {
             Files.setLastModifiedTime(path, FileTime.fromMillis(now));
           } catch (IOException e) {
@@ -361,8 +361,14 @@ final class ClassCache {
     runtime += dev.apksim.dex.Probes.cacheKey();  // test-impact recording: probed classes
     runtime += dev.apksim.dex.Coverage.cacheKey();  // coverage: classes with counters
     runtime += dev.apksim.dex.MethodCounts.cacheKey(keys);  // --record-profile: methods with counters
-    Path root = BeamSandbox.ON ? BeamSandbox.classCacheRoot() : Path.of(System.getProperty("apksim.cacheRoot"), "classes");
-    Path seed = BeamSandbox.ON ? BeamSandbox.classCacheSeed() : null;
+    // A maestro run (scripts/maestro.py, the launcher's APKSIM_MAESTRO_CLASSES): writes its own folder, kept between runs,
+    // and reads the launcher's classes (the seed) and never writes them. Its folder is one APK's, so no other APK's
+    // packs are read there.
+    String maestro = System.getProperty("apksim.maestroClasses"), maestroSeed = System.getProperty("apksim.maestroSeed");
+    Path root = BeamSandbox.ON ? BeamSandbox.classCacheRoot()
+        : maestro != null ? Path.of(maestro) : Path.of(System.getProperty("apksim.cacheRoot"), "classes");
+    Path seed = BeamSandbox.ON ? BeamSandbox.classCacheSeed()
+        : maestro != null && maestroSeed != null ? Path.of(maestroSeed) : null;
     List<Path> siblings = new java.util.ArrayList<>();
     if (BeamSandbox.ON) for (Path p : BeamSandbox.classCacheSiblings()) siblings.add(p.resolve(runtime));
     ClassCache cache = new ClassCache(root.resolve(runtime), seed == null ? null : seed.resolve(runtime), siblings, keys, hintName);
@@ -371,8 +377,16 @@ final class ClassCache {
     saver.setPriority(Thread.MIN_PRIORITY);
     saver.start();
     OPEN.add(cache);
+    if (maestro != null && !STOP_HOOK.getAndSet(true)) {
+      // A maestro run is stopped with SIGTERM (scripts/maestro.py), which ends the JVM without flush(): what it translated
+      // since the last idle save is saved here, within flush's hash budget.
+      Runtime.getRuntime().addShutdownHook(new Thread(ClassCache::flush, "apksim-class-cache-stop"));
+    }
     return cache;
   }
+
+  /** Whether a maestro run's shutdown hook is in place (once per process). */
+  private static final java.util.concurrent.atomic.AtomicBoolean STOP_HOOK = new java.util.concurrent.atomic.AtomicBoolean();
 
   /**
    * The caches of DEX files the app's class loaders open while it runs (DexLoading), by whether Kotlin's metadata is left
@@ -418,7 +432,7 @@ final class ClassCache {
 
   /** What the cached translation of a class was made from (its recorded questions), or null: there is none. */
   synchronized String[] owners(int dex, String name) {
-    if (loaded[dex] == null) PACKS.setRelease(loaded, dex, Pack.open(packFile(keys[dex] + ".pack")));
+    if (loaded[dex] == null) PACKS.setRelease(loaded, dex, openPack(packFile(keys[dex] + ".pack")));
     Entry e = loaded[dex].get(name);
     if (e == null && renewed(dex)) e = loaded[dex].get(name);
     Fresh f = fresh[dex].get(name);
@@ -450,6 +464,11 @@ final class ClassCache {
       }
     }
     return best;
+  }
+
+  /** Opens a pack; only a pack of this cache's own folder is touched (the seed and other folders are read only). */
+  private Pack openPack(Path p) {
+    return Pack.open(p, !BeamSandbox.ON && (seed == null || !p.startsWith(seed)));
   }
 
   /** A file of this cache to read: this process's own, else the seed's (a beamed instance's build cache). */
@@ -529,7 +548,7 @@ final class ClassCache {
   private static final long RECHECK_NANOS = 50_000_000L;
 
   private Entry valid(int dex, String name, ToIntFunction<String> answer) {
-    if (loaded[dex] == null) PACKS.setRelease(loaded, dex, Pack.open(packFile(keys[dex] + ".pack")));
+    if (loaded[dex] == null) PACKS.setRelease(loaded, dex, openPack(packFile(keys[dex] + ".pack")));
     Entry e = check(loaded[dex].get(name), answer);
     return e == null && renewed(dex) ? check(loaded[dex].get(name), answer) : e;
   }
@@ -546,7 +565,7 @@ final class ClassCache {
     checked[dex] = now;
     Path f = packFile(keys[dex] + ".pack");
     if (!loaded[dex].replaced(f)) return false;
-    PACKS.setRelease(loaded, dex, Pack.open(f));
+    PACKS.setRelease(loaded, dex, openPack(f));
     return true;
   }
 
@@ -570,7 +589,7 @@ final class ClassCache {
     if (key == null) key = siblingIndex().get(Hash.of(h));
     if (key == null || key.equals(keys[dex])) return null;
     Pack pack = otherPacks.get(key);
-    if (pack == null) otherPacks.put(key, pack = Pack.open(packFile(key + ".pack")));
+    if (pack == null) otherPacks.put(key, pack = openPack(packFile(key + ".pack")));
     Entry e = check(pack.get(name), answer);
     if (e == null) return null;
     byte[] bytes = new byte[e.length];
@@ -798,8 +817,8 @@ final class ClassCache {
         for (Map.Entry<Integer, Map<String, Fresh>> t : todo.entrySet()) {
           int dex = t.getKey();
           Path pack = dir.resolve(keys[dex] + ".pack");
-          written += write(pack, Pack.open(read(keys[dex] + ".pack")), t.getValue(), false);
-          Pack now = Pack.open(pack);
+          written += write(pack, openPack(read(keys[dex] + ".pack")), t.getValue(), false);
+          Pack now = openPack(pack);
           synchronized (this) {
             PACKS.setRelease(loaded, dex, now);
           }
@@ -970,7 +989,7 @@ final class ClassCache {
 
   /** Whether every class of this DEX file was translated into its pack ({@link #saveWhole}), as its file says now. */
   boolean whole(int dex) {
-    Pack p = Pack.open(packFile(keys[dex] + ".pack"));
+    Pack p = openPack(packFile(keys[dex] + ".pack"));
     synchronized (this) {
       PACKS.setRelease(loaded, dex, p);
     }
@@ -992,8 +1011,8 @@ final class ClassCache {
       Files.createDirectories(dir);
       try (Saving lock = Saving.take(dir)) {
         Path pack = dir.resolve(keys[dex] + ".pack");
-        write(pack, Pack.open(read(keys[dex] + ".pack")), add, all);
-        Pack now = Pack.open(pack);
+        write(pack, openPack(read(keys[dex] + ".pack")), add, all);
+        Pack now = openPack(pack);
         synchronized (this) {
           PACKS.setRelease(loaded, dex, now);
         }

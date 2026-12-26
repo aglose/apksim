@@ -132,7 +132,14 @@ apksim maestro app.apk flow.yaml
 
 The runner takes `maestro-client.jar` from the Maestro on PATH, else from `~/.maestro/lib`. For another installation
 pass `--client PATH` before the APK. It runs `maestro test` headless on a temporary device with its own app data.
-Each invocation starts clean and discards that device on exit. One invocation can take a flow directory. Use the default local adb server.
+Each invocation starts a new device and discards it on exit. One invocation can take a flow directory. Use the default local adb server.
+The translated classes of the APK are the one thing kept between invocations: a folder per APK, `cache/maestro-classes/<SHA-256 of the APK>/classes`
+under apksim's state folder (`work/` in a source checkout, `~/Library/Application Support/apksim` on a Mac, `$XDG_STATE_HOME/apksim` or
+`~/.local/state/apksim` on Linux, or `APKSIM_HOME`), so the next run translates nothing it already has. To delete them, remove
+`cache/maestro-classes` in that folder, or one APK's folder in it; nothing else is kept. A folder whose APK has not run for 14 days is
+removed at the next run, and when all the folders together pass 2 GB, the least recently run go first. A folder a run is in is never
+removed. The classes need no AOT cache: an `app.aot` that fits the build adds only the startup cache. A folder of split APKs, or a state
+folder that cannot be written, keeps nothing: the run translates its classes as before.
 The temporary adb and driver listeners are unauthenticated on loopback. Run on a trusted host.
 The runner replays Maestro's runtime permission commands after restart. Grants made only through an app
 dialog do not carry over.

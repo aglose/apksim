@@ -91,6 +91,55 @@ check "a beamed app reads the library in APKSIM_GLES_DIR" "$out" "angle: wrote"
 check "a beamed app reads nothing beside that" "$out" "beside: refused"
 check "a beamed app does not write that" "$out" "planted: refused"
 
+# A maestro run's translated classes (scripts/maestro.py): its own folder under cache/maestro-classes/<SHA-256>/classes is
+# written; the launcher's cache/classes (the seed) and another APK's folder are not; a folder of another shape gets no rule.
+MS="$HOME/Library/Application Support/apksim"
+# The folder's name is the SHA-256 of the APK (app.apk is empty here): the launcher refuses any other name.
+MA="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" MB="$(printf 'b%.0s' {1..64})"
+mkdir -p "$MS/cache/maestro-classes/$MA/classes" "$MS/cache/maestro-classes/$MB/classes" "$MS/cache/classes/rt1" "$T/maestro-home"
+echo pack > "$MS/cache/classes/rt1/Shared.pack"
+out="$(APKSIM_HOME="$T/maestro-home" APKSIM_MAESTRO_CLASSES="$MS/cache/maestro-classes/$MA/classes" \
+  APKSIM_MAESTRO_SEED="$MS/cache/classes" inside "$INST" \
+  own ": > \"$MS/cache/maestro-classes/$MA/classes/probe\"" \
+  seed ": > \"$MS/cache/classes/rt1/probe\"" \
+  seedpack ": > \"$MS/cache/classes/rt1/Shared.pack\"" \
+  other ": > \"$MS/cache/maestro-classes/$MB/classes/probe\"" \
+  launcher ": >> \"$INST/apksim\"" \
+  home ": > \"$HOME/probe\"")"
+check "a maestro run writes its own folder" "$out" "own: wrote"
+check "a maestro run does not write the launcher's cache/classes" "$out" "seed: refused"
+check "a maestro run does not change a pack in it" "$out" "seedpack: refused"
+check "a maestro run does not write another APK's folder" "$out" "other: refused"
+check "a maestro run is not given the launcher" "$out" "launcher: refused"
+check "a maestro run's home folder is not written" "$out" "home: refused"
+out="$(APKSIM_HOME="$T/maestro-home" APKSIM_MAESTRO_CLASSES="$MS/cache/classes" inside "$INST" \
+  wrong ": > \"$MS/cache/classes/rt1/probe2\"")"
+check "a folder of another shape gets no write rule" "$out" "wrong: refused"
+# The APK's folder replaced by a link to another APK's folder: the launcher follows no link, names no folder and gives
+# the run no write rule, so neither folder is written.
+rm -rf "$MS/cache/maestro-classes/$MA/classes" && ln -s "$MS/cache/maestro-classes/$MB/classes" "$MS/cache/maestro-classes/$MA/classes"
+out="$(APKSIM_HOME="$T/maestro-home" APKSIM_MAESTRO_CLASSES="$MS/cache/maestro-classes/$MA/classes" \
+  APKSIM_MAESTRO_SEED="$MS/cache/classes" inside "$INST" \
+  linked ": > \"$MS/cache/maestro-classes/$MA/classes/probe\"" \
+  other ": > \"$MS/cache/maestro-classes/$MB/classes/probe\"")"
+check "a linked APK folder is not written through the link" "$out" "linked: refused"
+check "a link to another APK's folder is not written" "$out" "other: refused"
+check "a linked APK folder is refused by name" "$out" "is not a maestro-classes/<sha256>/classes folder"
+# A normal launch (no maestro run) writes no maestro-classes folder: an app under test could otherwise plant packs for
+# another APK's maestro run. The folder of this APK is refused too (the same folder a maestro run would write).
+mkdir -p "$MS/cache/maestro-classes/$MA/classes"
+out="$(APKSIM_HOME="$MS" inside "$INST" \
+  plant ": > \"$MS/cache/maestro-classes/$MB/classes/planted\"" \
+  own ": > \"$MS/cache/maestro-classes/$MA/classes/planted\"")"
+check "a normal launch does not write another APK's maestro folder" "$out" "plant: refused"
+check "a normal launch does not write an APK's maestro folder" "$out" "own: refused"
+# A well-formed folder named with another APK's SHA-256 (app.apk is MA, the folder is MB): the launcher gives no rule.
+out="$(APKSIM_HOME="$MS" APKSIM_MAESTRO_CLASSES="$MS/cache/maestro-classes/$MB/classes" \
+  APKSIM_MAESTRO_SEED="$MS/cache/classes" inside "$INST" \
+  named ": > \"$MS/cache/maestro-classes/$MB/classes/probe\"")"
+check "a folder named with another APK's SHA-256 is refused" "$out" "is not a maestro-classes/<sha256>/classes folder"
+check "a folder named with another APK's SHA-256 is not written" "$out" "named: refused"
+
 # The real places other programs run from: only refusals are tried, and anything that got through is removed.
 for P in /opt/homebrew /usr/local /Applications; do
   [[ -d "$P" && -w "$P" ]] || continue

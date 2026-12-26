@@ -350,6 +350,11 @@ docker build -t apksim-maestro .
 docker run --rm --network none -v "$PWD:/work" apksim-maestro maestro app.apk flow.yaml
 ```
 
+The translated classes of each APK are kept under `cache/maestro-classes` in the container's state folder (`/opt/apksim/work`),
+so they survive `--rm` only with the cache volume of the next section: `-v CACHE:/opt/apksim/work/cache`, which must be
+writable. Without it, each run translates the app's classes again; a read-only cache volume does the same, with a line
+saying so.
+
 As another user than root, `adb` and Maestro need a home folder they can write:
 
 ```bash

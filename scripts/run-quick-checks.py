@@ -91,6 +91,8 @@ CHECKS = [
     ("ci-fetch-artifact.py check", [sys.executable, "scripts/ci-fetch-artifact.py", "--self-test"]),
     ("replay-adb.py check", [sys.executable, "scripts/replay-adb-check.py"]),
     ("maestro.py with the app stopped", [sys.executable, "scripts/maestro-link-check.py"]),
+    ("maestro.py translated classes", [sys.executable, "scripts/maestro-classes-check.py"]),
+    ("apksim maestro passes the startup cache", [sys.executable, "scripts/maestro-launcher-check.py"]),
     ("crawl.py replay check", [sys.executable, "scripts/crawl-replay-check.py"]),
     ("crawl-select.py and --diff-seed check", [sys.executable, "scripts/crawl-select-check.py"]),
     ("crawl.py --diff-seed gone screens", [sys.executable, "scripts/crawl-diff-seed-check.py"]),

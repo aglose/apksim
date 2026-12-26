@@ -2,6 +2,8 @@
 """Run a Maestro test against an isolated, headless apksim device. Requires grpcio, adb and Maestro 2.2.0."""
 import argparse
 import asyncio
+import fcntl
+import hashlib
 import os
 import signal
 from pathlib import Path
@@ -10,6 +12,7 @@ import shutil
 import struct
 import sys
 import tempfile
+import time
 import zipfile
 
 os.environ.setdefault("GRPC_ENABLE_FORK_SUPPORT", "0")
@@ -61,8 +64,9 @@ class Device(grpc.GenericRpcHandler if grpc else object):
     """The CLI keeps one gRPC channel and one adb transport for the entire flow.
     Only their upstreams change when Android would replace the app process."""
 
-    def __init__(self, apk, home):
+    def __init__(self, apk, home, classes=None):
         self.apk, self.home = apk, home
+        self.classes = classes  # (writable, seed) from classes_for, or None: the run translates its classes itself
         self.lock = asyncio.Lock()
         self.proc = self.serial = self.channel = self.driver = None
         self.package = None
@@ -128,6 +132,11 @@ class Device(grpc.GenericRpcHandler if grpc else object):
 
     async def _start(self, line, activity):
         env = dict(os.environ, APKSIM_HOME=str(self.home), APKSIM_STANDBY="0", APKSIM_APK_AOT="0", APKSIM_NO_TRAIN="1")
+        # Inherited from the caller, they would open folders this run shares nothing in.
+        env.pop("APKSIM_MAESTRO_CLASSES", None)
+        env.pop("APKSIM_MAESTRO_SEED", None)
+        if self.classes:  # the launcher reads the seed and writes only its folder (apksim's sandbox rules)
+            env["APKSIM_MAESTRO_CLASSES"], env["APKSIM_MAESTRO_SEED"] = map(str, self.classes)
         permissions = ",".join(op + name for name, op in self.permissions.items())
         # A pipe of our own, not asyncio's: Process.wait() can wait for that one's end, which a child of the app may hold.
         self.log, stderr = os.pipe()
@@ -446,6 +455,110 @@ async def transport(device, reader, writer):
         writer.close()
 
 
+KEPT_DAYS = 14  # a maestro-classes folder of an APK not run for this long is removed at the next run
+KEPT_MAX_BYTES = 2 << 30  # all of them together: past this, the least recently run go first (never a folder in use)
+RUN_LOCK = "run.lock"  # in each folder: a run holds it shared while it runs, so no run's folder is removed under it
+HELD = []  # this process's shared locks, kept until it ends (the kernel releases them then)
+
+
+def classes_for(apk, state):
+    """The translated classes of a maestro run of this APK: (writable, seed), or None when the run translates its own.
+    The seed is the launcher's cache/classes under the state folder, only read. The writable folder is one per APK (its
+    SHA-256) under cache/maestro-classes, so a volume on cache/ keeps it between runs and the next flow of the APK
+    translates nothing it already has. An APK's folder holds no other APK's packs. Nothing is kept for an APK that is a
+    folder (split APKs), a link is on the way, or the state folder cannot be written: the run goes on without it.
+    Where the cache lives and how to clear it: docs/internals/adb.md "Translated classes"."""
+    if not apk.is_file():  # a folder is a set of split APKs: they are translated in the run's own home
+        return None
+    root = state / "cache" / "maestro-classes"
+    try:
+        digest = hashlib.sha256()
+        with open(apk, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                digest.update(chunk)
+        name = digest.hexdigest()
+        writable = root / name / "classes"
+        # A link on the way (the APK's own folder is writable by the app under test, which could replace it with a link
+        # to another APK's folder) is never followed: None, and the run translates its classes in its own home.
+        if any(p.is_symlink() for p in (writable, writable.parent, root)):
+            return None
+        root.mkdir(parents=True, exist_ok=True)
+        # The root lock (exclusive) covers the prune and this run's shared lock: a prune by another run cannot select
+        # this run's folder between its start and its lock. It is released when the descriptor closes, after the lock.
+        root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fcntl.flock(root_fd, fcntl.LOCK_EX)
+            prune_kept(root, name)
+            writable.mkdir(parents=True, exist_ok=True)
+            os.utime(writable.parent)  # the mtime is the time of the last run: prune_kept reads it
+            # Held shared until the process ends: a prune by another run skips this folder. O_NOFOLLOW: a link is an error.
+            lock = os.open(writable.parent / RUN_LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o644)
+            fcntl.flock(lock, fcntl.LOCK_SH)
+            HELD.append(lock)
+        finally:
+            os.close(root_fd)
+        return writable.resolve(), (state / "cache" / "classes").resolve()
+    except OSError as e:
+        print(f"apksim maestro: the translated classes are not kept ({root}: {e.strerror}): the run translates them",
+              file=sys.stderr)
+        return None
+
+
+def claim(folder):
+    """An exclusive lock on a folder no run holds: its fd, -1 for a folder with no lock file (never run with one), or None
+    while a run holds it or the lock cannot be opened (a link: kept, as it is not this run's to remove)."""
+    try:
+        fd = os.open(folder / RUN_LOCK, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return -1
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return fd
+    except OSError:  # BlockingIOError: a run holds it
+        os.close(fd)
+        return None
+
+
+def tree_size(folder):
+    """The bytes of the files under folder (links counted as links, not followed)."""
+    total = 0
+    for dirpath, _, names in os.walk(folder):
+        for name in names:
+            try:
+                total += os.lstat(os.path.join(dirpath, name)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def prune_kept(root, keep, max_bytes=None):
+    """Removes the folders of other APKs that no run holds, whose last run is older than KEPT_DAYS, then, while all of them
+    are more than max_bytes (KEPT_MAX_BYTES), the least recently run. Only real folders named by a SHA-256 are removed, a
+    link is never followed (it is not a folder of the run's), and keep (this run's APK) is never removed."""
+    if not root.is_dir():
+        return
+    max_bytes = KEPT_MAX_BYTES if max_bytes is None else max_bytes
+    cutoff = time.time() - KEPT_DAYS * 86400
+    folders = [e for e in root.iterdir() if not e.is_symlink() and e.is_dir()]
+    sizes = {e: tree_size(e) for e in folders}
+    total = sum(sizes.values())
+    removable = []  # (last run, folder, lock fd) of the folders no run holds
+    for entry in folders:
+        if entry.name == keep or not re.fullmatch(r"[0-9a-f]{64}", entry.name):
+            continue
+        fd = claim(entry)
+        if fd is not None:
+            removable.append((entry.stat().st_mtime, entry, fd))
+    for last, entry, fd in sorted(removable, key=lambda r: r[0]):
+        if last < cutoff or total > max_bytes:
+            shutil.rmtree(entry, ignore_errors=True)
+            total -= sizes[entry]
+        if fd >= 0:
+            os.close(fd)  # also removed with its folder: the descriptor was the last reference to the file
+
+
 async def run(args):
     main = asyncio.current_task()
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, main.cancel)
@@ -458,7 +571,8 @@ async def run(args):
             for name in ("app.aot", "app.aot.root", "app.aot.release"):
                 if (args.startup_cache / name).exists():
                     (home / name).symlink_to((args.startup_cache / name).resolve())
-        device = Device(args.apk.resolve(), home)
+        state = args.state_folder or args.startup_cache  # the launcher's, kept whether or not its AOT cache fits
+        device = Device(args.apk.resolve(), home, classes_for(args.apk, state) if state else None)
         rpc = grpc.aio.server(options=[("grpc.max_receive_message_length", 64 << 20)])
         rpc.add_generic_rpc_handlers((device,))
         device.grpc_port = rpc.add_insecure_port(LOCAL + ":0")
@@ -518,7 +632,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(prog="apksim maestro", description=__doc__)
     parser.add_argument("--client", type=Path, help="maestro-client.jar (default: the one of the maestro on PATH, else "
                                                     "~/.maestro/lib/maestro-client.jar)")
-    parser.add_argument("--startup-cache", type=Path, help=argparse.SUPPRESS)  # the launcher's state folder
+    parser.add_argument("--startup-cache", type=Path, help=argparse.SUPPRESS)  # the launcher's state folder, with its AOT cache
+    parser.add_argument("--state-folder", type=Path, help=argparse.SUPPRESS)  # the launcher's state folder
     parser.add_argument("apk", type=Path)
     parser.add_argument("flow", nargs=argparse.REMAINDER, help="flows or a folder of them, and options of maestro test")
     args = parser.parse_args()

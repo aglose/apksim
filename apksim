@@ -396,6 +396,7 @@ EOF
     exec "$ROOT/work/runtime/apksim-shell" --root "$ROOT" --cache "$STATE/cache/shell" "$@" ;;
   # Its device has a state folder of its own, deleted at the end: the script links this install's startup cache into it.
   maestro) refuse_engine "$@"; shift; read_aot_root
+    set -- --state-folder "$STATE" "$@"  # the kept translated classes need no AOT cache
     if [[ "$AOT_ROOT" == "$ROOT" ]]; then set -- --startup-cache "$STATE" "$@"; fi
     exec python3 "$ROOT/scripts/maestro.py" "$@" ;;
   # An MCP server over stdio so AI agents can drive instances (docs/mcp.md): a stdlib Python script.
@@ -1418,6 +1419,37 @@ if [[ -n "${APKSIM_BEAM_SANDBOX:-}" && "${APKSIM_SANDBOXED:-}" == beam ]]; then
   mkdir -p "$STATE/beam" 2>/dev/null
   if ( : > "$STATE/beam/.sandbox-probe.$$" ) 2>/dev/null; then rm -f "$STATE/beam/.sandbox-probe.$$"; BEAM_INSIDE=""; fi
 fi
+# A maestro run's translated classes (scripts/maestro.py): the launcher's own cache/classes is only read (the seed), and the
+# run writes one folder of its own, cache/maestro-classes/<SHA-256 of the APK>/classes under the launcher's state folder
+# (kept between runs, pruned by scripts/maestro.py after 14 days unused). The sandbox allows that folder alone, and only when its path has that shape and no quote or backslash.
+MAESTRO_REAL="" MAESTRO_SEED=""
+if [[ "${APKSIM_MAESTRO_CLASSES:-}" == /* && -d "$APKSIM_MAESTRO_CLASSES" ]]; then
+  MAESTRO_REAL="$(cd "$APKSIM_MAESTRO_CLASSES" && pwd -P)"
+  MAESTRO_KEY="$(basename "$(dirname "$MAESTRO_REAL")")"
+  # The folder must be this APK's: its name is the APK's SHA-256. A link on the way is never followed (the app under test
+  # can replace its own folder with a link to another APK's, and the sandbox would allow the resolved one).
+  MAESTRO_LINK=""
+  for P in "$APKSIM_MAESTRO_CLASSES" "$(dirname "$APKSIM_MAESTRO_CLASSES")" "$(dirname "$(dirname "$APKSIM_MAESTRO_CLASSES")")"; do
+    [[ -L "$P" ]] && MAESTRO_LINK=1
+  done
+  if [[ -z "$MAESTRO_LINK" && -f "$APK" && "$(basename "$MAESTRO_REAL")" == classes \
+      && "$(basename "$(dirname "$(dirname "$MAESTRO_REAL")")")" == maestro-classes \
+      && ${#MAESTRO_KEY} == 64 && "$MAESTRO_KEY" != *[!0-9a-f]* && "$MAESTRO_REAL" != *[\"\\]* \
+      && "$MAESTRO_KEY" == "$({ shasum -a 256 "$APK" 2>/dev/null || sha256sum "$APK" 2>/dev/null; } | cut -c1-64)" ]]; then
+    EXTRA+=("-Dapksim.maestroClasses=$MAESTRO_REAL")
+  else
+    echo "[apksim] APKSIM_MAESTRO_CLASSES is not a maestro-classes/<sha256>/classes folder: the run translates its classes" >&2
+    MAESTRO_REAL=""
+  fi
+fi
+if [[ -n "$MAESTRO_REAL" && "${APKSIM_MAESTRO_SEED:-}" == /* && -d "$APKSIM_MAESTRO_SEED" ]]; then
+  MAESTRO_SEED="$(cd "$APKSIM_MAESTRO_SEED" && pwd -P)"
+  if [[ "$MAESTRO_SEED" == */cache/classes && "$MAESTRO_SEED" != *[\"\\]* ]]; then
+    EXTRA+=("-Dapksim.maestroSeed=$MAESTRO_SEED")
+  else
+    MAESTRO_SEED=""
+  fi
+fi
 WAS_SANDBOXED="${APKSIM_SANDBOXED:-}"
 if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}" && -z "$BEAM_INSIDE" \
       || -z "${APKSIM_BEAM_SANDBOX:-}" && -z "${APKSIM_NOCACHE:-}" && -z "${APKSIM_SANDBOXED:-}" ) ]]; then
@@ -1461,9 +1493,10 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
 (allow file-write* (literal \"$PROFILE_STARTUP_FILE\") (literal \"$PROFILE_STARTUP_FILE.apksim-tmp\"))}${NET_FETCH_FILE:+
 (allow file-write* (literal \"$NET_FETCH_FILE\") (literal \"$NET_FETCH_FILE.apksim-tmp\") (literal \"$NET_FETCH_FILE.secrets\") (literal \"$NET_FETCH_FILE.secrets.apksim-tmp\"))}${TEST_OUTPUTS:+
 (allow file-write* (subpath \"$TEST_OUTPUTS\"))}
-(deny file-write* (regex #\"^$RTQ/apksim-(rt-)?$X12\$\") (regex #\"^$RSQ/(app\\.aot|testapp[-.]|train[-.]|cache/cds(/|\$))\")
+(deny file-write* (regex #\"^$RTQ/apksim-(rt-)?$X12\$\") (regex #\"^$RSQ/(app\\.aot|testapp[-.]|train[-.]|cache/cds(/|\$)|cache/maestro-classes(/|\$))\")
   (regex #\"^$RRQ/work/(apksim\\.jar|lib|runtime|jre|jdk|site-venv|release|testapp|experimental)\")
-  (subpath \"$RR/apksim\") (subpath \"$RR/scripts\"))
+  (subpath \"$RR/apksim\") (subpath \"$RR/scripts\"))${MAESTRO_REAL:+
+(allow file-write* (subpath \"$MAESTRO_REAL\"))}
 (deny file-read*$NO_READ)"
   # The control token may be kept in one of those folders (~/.config): that one file is readable. A warm launch's
   # standby has the profile it was started with, so there such a file stops the launch with a line saying so.

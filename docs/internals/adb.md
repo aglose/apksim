@@ -429,8 +429,43 @@ and unauthenticated, like the worker's adb port. This local check needs Maestro 
 The temporary APKSIM_HOME has no startup cache, so the launcher passes its own state folder (`--startup-cache`, only
 when the cache there fits this install) and the script links `app.aot` and its two stamps. With no cache that fits, the
 starts go without: `APKSIM_NO_TRAIN=1` keeps an installed Mac release from training one in the folder that the end of the
-run deletes. (Not `APKSIM_NOCACHE`, which also leaves the sandbox off.) Translated classes are not shared: each run
-translates the app again.
+run deletes. (Not `APKSIM_NOCACHE`, which also leaves the sandbox off.)
+
+Translated classes: the launcher's own `cache/classes` is only read by a maestro run (`APKSIM_MAESTRO_SEED`, the
+seed, as beamed instances read their build's): `ClassCache` never writes it, and the sandbox refuses it. Each run writes
+its own folder, `cache/maestro-classes/<SHA-256 of the APK>/classes` under the state folder (`--state-folder`, given
+whether or not the AOT cache fits, so the folder is kept without it), which is kept between runs (`APKSIM_MAESTRO_CLASSES`,
+`-Dapksim.maestroClasses`). Under `cache/`, the Linux image keeps it on the cache volume (docs/linux-docker.md). Before
+a run uses it, `maestro.py` removes the folders of other APKs unused for 14 days (real folders named by a SHA-256 only), and then,
+while all the folders together are over `KEPT_MAX_BYTES` (2 GiB), the least recently run ones. A run holds its folder's
+`run.lock` shared until its process ends (`fcntl.flock`, `O_NOFOLLOW`), and a prune takes it exclusively, so a folder in use
+is never removed, at any age, and this run's own APK is never removed. The folder's mtime is the last run's start.
+Where it lives: the state folder above, under `cache/maestro-classes` (the Linux image: the cache volume). To clear it, remove
+`cache/maestro-classes` (or one APK's folder) while no run is going; a run that finds it gone translates again. Reuse depends
+on the build's runtime key (the jar), not on an `app.aot`: an `app.aot` that fits only adds `--startup-cache`, so a run without
+one still keeps and reuses its classes.
+A stop with SIGTERM (`Device.stop`) ends the JVM without `flush()`, so a maestro run registers a shutdown hook that saves what it
+translated since the last idle save (`apksim-class-cache-stop`, within flush's hash budget): a flow of 1.5 s keeps its classes.
+A read of the seed writes nothing: `Pack.open` touches only packs of the run's own folder (`ClassCacheSeedCheck` "look" and
+"stop", in `scripts/check-class-cache-hints.sh`, real ClassCache: the seed's bytes and times unchanged after a read).
+The sandbox allows that one folder (`MAESTRO_REAL` in the profile), only when its path has that shape, its name is the
+APK's SHA-256 (`shasum`, or `sha256sum` where there is none), and no link is on the way (the launcher and `maestro.py`
+never follow one: an APK under test can write its own folder, so it could replace it with a link to another APK's
+folder). An ordinary launch's sandbox refuses every `cache/maestro-classes` folder (`check-sandbox-writes.sh`), so an
+app under test cannot plant packs for another APK's run; the deny rule comes before the allow, which wins for that one
+folder. Otherwise the run gets no folder and translates into its own home: a folder of split APKs, a link on the way, or a
+state folder that cannot be written (a `--user` container) also prints one line and goes on. One folder per APK keeps an
+APK's packs from other APKs' runs. The trust is the APK's: code of an APK under test can change its own folder's packs,
+which only its own later flows load (the same code, so nothing it could not do already). Not done: the launcher's
+`cache/classes` is writable by any normal launch's sandbox (the state folder), so a normal app could still plant a pack
+there that a maestro run reads; that is the same for normal launches and not changed here. The APK is hashed in full at
+each run (launcher and `maestro.py`): a cache keyed by size and time would trust a rewritten file with the same size and
+time, so it stays. `scripts/maestro-classes-check.py` (CI quick check) runs the `maestro.py` side without Maestro (the
+pruning, a split folder, an unwritable state folder included, and a run's start racing another run's prune: the start waits
+for the prune, which holds the exclusive root lock in `cache/maestro-classes` until the run holds its own shared lock);
+`scripts/maestro-launcher-check.py` (CI quick check) checks the arguments the launcher's `maestro` case gives it (`--startup-cache` only with this install's AOT cache); `scripts/check-class-cache-hints.sh` (CI quick check) runs
+the launcher's side with a fake JVM and ClassCache's side in `ClassCacheMaestroCheck`; `check-sandbox-writes.sh` checks
+the sandbox's side on a Mac. The app's data, sdcard, logs and browser stay in the temporary home and are removed with it.
 
 Maestro's own device connection ignores `ANDROID_ADB_SERVER_PORT`: `maestro --device localhost:N` lists devices through
 the server on 5037, hard-coded in the CLI's dadb (`AndroidDeviceConnection`, `DEFAULT_ADB_SERVER_PORT`). A probe with a
