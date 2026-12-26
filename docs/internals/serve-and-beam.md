@@ -127,10 +127,10 @@ A claim per pack leaves other starts free while `Catalog.file` resolves the APK 
 and the pack unpacks. A failed restore leaves the pack for retry within the original ticket lifetime. The session
 takes the seed under its stop lock when the pack is removed. A later launch failure still ends that session as usual.
 In `serve.html`, only a fallback socket's `e` with reason `busy` before `i` offers a manual retry. `offerRestore` keeps
-the request in memory for that app and start generation. Before opening the fallback socket, the page uses the old
-socket's server time (`now() + clockOffset`) to convert the ticket's remaining lifetime to a `Date.now()` deadline.
-The two clocks can diverge during sleep. Each retry checks that same deadline on click because a background tab's
-timer can be late. A disconnect alone cannot establish whether the server took the data.
+the request in memory for that app and start generation. The fastest sync reply also gives that socket the server's
+offset from `Date.now()` for ticket expiry. The performance clock used for frames can pause during sleep, even after
+the fastest reply. Each retry checks the original wall-clock deadline on click because a background tab's timer can
+be late. The server checks the ticket itself. A disconnect alone cannot establish whether the server took the data.
 `--offer-install` (with `--allow-beam`, off by default; `Serve.offerInstall`, `/api/beam`'s `offerInstall`): the page's
 "Run it on your Mac" card (`getMac`, `getMacArm` from the first `draw` of a server session, `getMacFound` through the
 menu's `onchange` and `moveSession`) shows a Mac visitor with no agent the README's install commands and waits for the

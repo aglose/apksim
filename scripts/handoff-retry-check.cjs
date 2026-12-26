@@ -10,20 +10,23 @@ const part = (a, b) => page.slice(page.indexOf(a), page.indexOf(b, page.indexOf(
 const script = part("function log(line)", "function addApp(")
   + part("function refresh()", "// Issue 397: `shell ID")
   + part("function onText(t)", "function stats(s)")
+  + part("let clockOffset =", "function push(")
   + part("function macFallback(", "// ---- Getting apksim")
   + part('$("runOn").onchange = async', 'addEventListener("beforeunload"');
 const ticket = "v1.d" + "1".repeat(24) + "." + "a".repeat(64) + ".10005.synthetic";
 const noop = () => {};
 
-// After sleep the performance clock can lag wall time. The old socket syncs the server against that clock.
-function tab(serverSkew = 0, performanceLag = 0) {
+const samples = ["awake", "fastest before sleep", "fastest after sleep"];
+function tab(serverSkew = 0, sample = "awake") {
   const nodes = {}, sockets = [], timers = new Set(), listeners = {};
   const $ = id => nodes[id] ||= {};
   $("app").value = "a";
   $("runOn").value = "server";
-  let time = 10000000;
+  const sleep = sample === "awake" ? 0 : 360000;
+  let time = 10000000 - sleep, performanceLag = 0;
   class Socket {
     constructor(url) { this.url = url; this.readyState = 1; sockets.push(this); }
+    send(text) { this.sent = text; }
     message(data) { this.onmessage?.({data}); }
     close() { this.readyState = 3; }
     refuse(reason = "busy") {
@@ -35,7 +38,6 @@ function tab(serverSkew = 0, performanceLag = 0) {
   }
   const env = { $, URLSearchParams, WebSocket: Socket, location: {protocol: "https:", host: "example.invalid"},
     base: "/sim/", withToken: s => s, state: {app: "a"}, startedApp: "a", ws: null, ended: false,
-    clockOffset: serverSkew + performanceLag, bestRtt: Infinity,
     now: () => time - performanceLag, Date: {now: () => time},
     setTimeout(fn, ms) { const job = {fn, at: time + ms}; timers.add(job); return job; },
     clearTimeout(job) { timers.delete(job); }, addEventListener(name, fn) { listeners[name] = fn; },
@@ -45,9 +47,23 @@ function tab(serverSkew = 0, performanceLag = 0) {
     resetPlayout: noop, socketClosed: noop, inWindow: noop, dropHold: noop, closeDecoder: noop,
     offerAppDevice: noop, fit: noop, pref: noop, getMacWait: noop };
   const api = vm.runInNewContext('"use strict"; let mode, onHome, shareKey, attaching;\n' + script +
-    '\n({restartOnServer, start, stop})', env);
+    '\n({openSocket, syncClock, restartOnServer, start, stop})', env);
   const last = () => sockets.at(-1);
   const query = () => new URL(last().url).searchParams;
+  // Echo the page's real sync request with the server time at the midpoint. Only wall time advances in sleep.
+  function sync(rtt) {
+    api.syncClock();
+    assert.equal(last().sent, "t " + env.now());
+    const server = time + serverSkew + rtt / 2;
+    time += rtt;
+    last().message(last().sent + " " + server);
+  }
+  api.openSocket("wss://example.invalid/sim/ws?app=a", false);
+  sync(sample === "fastest after sleep" ? 40 : 20);
+  time += sleep;
+  performanceLag += sleep;
+  sync(sample === "fastest after sleep" ? 20 : 40);
+  sockets.pop();  // count only fallback attempts below
   function fallback(t = ticket) {
     api.restartOnServer(new URLSearchParams({app: "a", open: "fixture://saved"}), "move failed " + t, t);
   }
@@ -88,7 +104,7 @@ for (const cancel of [
   t => { t.$("runOn").value = "mac"; t.$("runOn").onchange(); },
   t => t.advance(6000),
 ]) {
-  const t = tab(0, 360000), retry = t.offer();
+  const t = tab(0, "fastest before sleep"), retry = t.offer();
   cancel(t);
   const n = t.sockets.length;
   if (n > 1) assert(!t.query().has("restore"), "ordinary Start inherited the ticket");
@@ -96,8 +112,8 @@ for (const cancel of [
   assert.equal(t.sockets.length, n, "stale retry");
   assert.notEqual(t.$("overlayBtn").textContent, "Retry with saved data");
 }
-for (const lag of [0, 360000]) {
-  const t = tab(0, lag), retry = t.offer();
+for (const sample of samples) {
+  const t = tab(0, sample), retry = t.offer();
   t.advance(4000);
   retry();
   assert.equal(t.sockets.length, 2, "a fresh ticket must still work after sleep");
@@ -107,6 +123,13 @@ for (const lag of [0, 360000]) {
   t.advance(2000, false); // a background tab's timer can be late
   t.$("overlayBtn").onclick();
   assert.equal(t.sockets.length, 2, "another refusal must not renew the ticket");
+}
+{
+  const t = tab(6000);
+  t.start(); // a new socket has no sync reply yet
+  t.fallback();
+  t.last().refuse();
+  assert.equal(t.$("overlayBtn").textContent, "Retry with saved data", "inherited an old socket's offset");
 }
 for (const reason of ["no-app", "error"]) {
   const t = tab();
@@ -127,8 +150,8 @@ for (const reason of ["no-app", "error"]) {
   t.last().onclose();
   assert.equal(t.$("overlayBtn").textContent, "Start again", "disconnect is not a confirmed refusal");
 }
-for (const lag of [0, 360000]) {
-  const t = tab(3000, lag);
+for (const sample of samples) {
+  const t = tab(3000, sample);
   t.fallback();
   t.advance(2500);
   t.last().refuse();

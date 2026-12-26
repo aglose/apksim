@@ -683,6 +683,8 @@ function handoff(sock) {
 // with its data when the hand-off's ticket is still good (`restore`: the server keeps the pack until then, and says in
 // an `r` line whether it could), else fresh.
 function restartOnServer(q, why, ticket) {
+  // Use the original server socket's wall clock estimate, or local time if no sync reply arrived.
+  const until = ticket && Number(ticket.split(".")[3]) * 1000 - (ws && ws.wallOffset || 0);
   if (ws) { socketClosed(ws); ws.onclose = null; ws.close(); ws = null; }
   if (ticket && (q.get("app") !== startedApp || state.app !== startedApp)) {
     ended = true;
@@ -692,9 +694,6 @@ function restartOnServer(q, why, ticket) {
   }
   log((ticket ? why.replaceAll(ticket, "…") : why) + "; trying the server again" + (ticket ? "" : ", without what it had saved"));
   const rq = new URLSearchParams(q);
-  // The old socket measures server time against now(), which can lag Date.now() after sleep. Convert the
-  // remaining lifetime to a wall-clock deadline once, before openSocket resets the offset.
-  const until = ticket && Date.now() + (Number(ticket.split(".")[3]) * 1000 - (now() + clockOffset));
   if (ticket) rq.set("restore", ticket);
   openSocket(serverSocketUrl(rq), false);
   ws.restoreUntil = until;
@@ -1050,7 +1049,11 @@ function onText(t) {
   else if (kind === "c") { mode = body === "vp9" || body === "h264" ? body : "jpeg"; log("stream: " + (mode === "vp9" ? "VP9" : mode === "h264" ? "H.264" : "JPEG")); }
   else if (kind === "t") {
     const [sent, server] = body.split(" ").map(Number), rtt = now() - sent;
-    if (rtt < bestRtt) { bestRtt = rtt; clockOffset = server - (sent + rtt / 2); }
+    if (rtt < bestRtt) {
+      bestRtt = rtt; clockOffset = server - (sent + rtt / 2);
+      // Ticket expiry follows wall time. The performance clock used for frames can pause during sleep.
+      ws.wallOffset = server + rtt / 2 - Date.now();
+    }
   }
   else if (kind === "q") { $("permission").hidden = false; $("permText").textContent = "The app asks for: " + body; }
   else if (kind === "x" && ws && macFallback(ws, body)) { /* on the server now */ }
