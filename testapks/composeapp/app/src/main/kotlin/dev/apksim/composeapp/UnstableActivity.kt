@@ -12,13 +12,13 @@ import java.net.Socket
 
 /**
  * apksim://unstable?mode=tick|fail: screens a crawl must not keep as a baseline (scripts/crawl.py, docs/crawl.md
- * "Unstable screens"). `tick`: a counter that changes every 100 ms, so two reads of the screen never agree. `fail`: a
+ * "Unstable screens"). `tick`: a counter that updates every 100 ms while the screen is open. `fail`: a
  * request that fails as the screen opens, and again on Retry (a connect to a loopback port nothing listens on), the screen
  * otherwise still.
  */
 class UnstableActivity : Activity() {
   private val main = Handler(Looper.getMainLooper())
-  // From a different number in every process, so two walks never read the same text (crawl-check step 15).
+  // Vary the starting number. Two walks can still sample the same value.
   private var ticks = (System.nanoTime() / 1_000_000 % 9000).toInt()
   private lateinit var tick: Runnable
 
