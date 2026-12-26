@@ -3580,9 +3580,9 @@ android.os.Debug	getKernelCmaUsageKb	()J	unshadowed	public
 android.os.Debug	getMemInfo	([J)V	unshadowed	public
 android.os.Debug	getMemoryInfo	(ILandroid/os/Debug$MemoryInfo;)Z	unshadowed	public
 android.os.Debug	getMemoryInfo	(Landroid/os/Debug$MemoryInfo;)V	unshadowed	public
-android.os.Debug	getNativeHeapAllocatedSize	()J	shadowed-by org.robolectric.shadows.ShadowDebug	public
-android.os.Debug	getNativeHeapFreeSize	()J	unshadowed	public
-android.os.Debug	getNativeHeapSize	()J	unshadowed	public
+android.os.Debug	getNativeHeapAllocatedSize	()J	shadowed-by dev.apksim.ShadowSimDebug	public
+android.os.Debug	getNativeHeapFreeSize	()J	shadowed-by dev.apksim.ShadowSimDebug	public
+android.os.Debug	getNativeHeapSize	()J	shadowed-by dev.apksim.ShadowSimDebug	public
 android.os.Debug	getPss	()J	unshadowed	public
 android.os.Debug	getPss	(I[J[J)J	unshadowed	public
 android.os.Debug	getRss	()J	unshadowed	public
