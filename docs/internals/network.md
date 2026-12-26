@@ -53,6 +53,12 @@ its certificate). Any option turns it on; without one, the hooks cost one static
   fail and the ones through the engine are accounted alike. Two requests failing on different addresses of one host at
   once merge into one. The same address failing again, or a connect later than that, is a request of its own. Not done:
   inspector rows and recordings stay per connect, as they happened.
+- A reply can arrive between `Tap.unfinished` and the recording's copy of completed entries. The first unfinished
+  copy gives the exchange (`Tap.Ex`) a token shared with later copies and the final entry. Two requests decoded
+  from one chunk can share even their start time. `Recording.appendPending` indexes the pending tokens and drops
+  a copy only if this save or flight recording includes its final entry. With nothing pending it skips the scan.
+  Both tap waits stay outside the recording lock. `HarSnapshotCheck` in `scripts/check-net-tap.sh` queues a reply
+  in that gap for both exports, including identical requests, partial HTTP/2 bodies and a reset.
 - Where it hooks (measured: the owner's R8 build has no `okhttp3/OkHttpClient$Builder`, R8 renamed OkHttp): the
   translator sends app calls to JDK APIs, which R8 never renames, to `dev.apksim.net.Net` (`MethodTranslator.NET_HOOKS`):
   `Socket.connect`, `Socket.getInputStream`/`getOutputStream` (the tap's seam: the stream is wrapped, never the

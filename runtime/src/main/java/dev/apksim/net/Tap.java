@@ -813,8 +813,8 @@ final class Tap {
     /** nanoTime: the request's first byte, its last, the answer's first byte. */
     long t0, tSent, tFirst;
     final boolean keep = keeping();
-    /** WebSocket messages after a 101, appended as they pass (the entry is added at the 101). */
-    Recording.Entry entry;
+    /** Allocated on the first unfinished copy. A token avoids retaining the exchange and its buffers. */
+    Object snapshotId;
   }
 
   /** Whether an exchange that begins now is kept by an in-memory capture (`rec off net` pauses it). */
@@ -826,6 +826,8 @@ final class Tap {
   /** The entry for an exchange: finished at `now`, or as it stands (`error`: why it has no whole answer). */
   static Recording.Entry entry(Ex x, long now, String error, boolean unfinished) {
     Recording.Entry e = new Recording.Entry();
+    if (unfinished && x.snapshotId == null) x.snapshotId = new Object();
+    e.snapshotId = x.snapshotId;
     e.wallMs = wall(x.t0);
     e.started = java.time.Instant.ofEpochMilli(e.wallMs).toString();
     e.keepAtStart = x.keep;

@@ -244,8 +244,9 @@ listed again as headers), and header names in lower case as they were sent. Each
 - `_apksimRedactedInput` on an entry of a flight recording: the request carried text the recorder leaves out of its
   input journal (a typed password), and its body and URL hold as many `x` instead (flight-recorder.md "Privacy").
   Replay answers a request with that method and URL from it even when the body differs.
-- `_apksimUnfinished` on an entry: still going on when the recording was written (a gRPC or event stream that stays
-  open): what there was of it by then.
+- `_apksimUnfinished` marks the part of a request or response captured so far (for example, a gRPC stream that
+  stays open). If the same snapshot includes the completed exchange or its error, only that final entry appears.
+  Two identical requests still have separate entries.
 - `response._apksimTrailers`: trailers after the body (gRPC's `grpc-status` and `grpc-message`).
 - `_webSocketMessages` on the entry of a `101` upgrade, as Chrome writes them: `{type: send|receive, time, opcode,
   data}` per message, the app's unmasked, permessage-deflate inflated; text as text, anything else base64. The newest
