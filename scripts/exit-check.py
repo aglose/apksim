@@ -60,10 +60,11 @@ def main():
             ("a failing test", [], FAILS, b"", {}, 1, QUICK, None),
             ("an Application that fails ahead of a class's fixtures", ["--jvm", "-Dharness.failOnCreate=true"],
              ["-e", "class", PKG + "ClassFixtureArgumentsTest"], b"", {}, 1, QUICK,
-             "[apksim] setting up the first test ahead of its class's fixtures failed: java.lang.IllegalStateException"),
+             ("\nINSTRUMENTATION_APKSIM_AHEAD: " + PKG + "ClassFixtureArgumentsTest\t", "\nINSTRUMENTATION_APKSIM_AHEAD:\n",
+              "[apksim] setting up the first test ahead of its class's fixtures failed: java.lang.IllegalStateException")),
             ("a class whose fixtures fail in the first test's environment, then another", [],
              ["-e", "failFixtures", "true", "-e", "class", PKG + "ClassFixtureArgumentsTest," + PKG + "RunnerListenersTest"], b"", {},
-             1, QUICK, "Failures: 1\n"),
+             1, QUICK, ("Failures: 1\n", "java.lang.IllegalStateException: on purpose\n")),
             ("a worker after two units", ["--test-worker"], [], units, {}, 0, QUICK, "APKSIM_UNIT: exitcheck 2 "),
             ("a worker given no unit", ["--test-worker"], [], b"", {}, 0, QUICK, None),
             ("a pooled process given no test", ["--pooled"], [], b"", {}, 0, QUICK, None),
@@ -88,10 +89,11 @@ def main():
                 problems.append(f"exit status {r.returncode}, not {status}")
             if left != [line]:
                 problems.append(f"expected {line!r}, got {left}")
-            if printed and printed not in out:
-                problems.append(f"no {printed!r} in the output")
-            elif printed and line == QUICK and not a.apksim and out.index(printed) > out.index(line):
-                problems.append(f"{printed!r} after the exit's line")
+            for p in printed if isinstance(printed, tuple) else (printed,) if printed else ():
+                if p not in out:
+                    problems.append(f"no {p!r} in the output")
+                elif line == QUICK and not a.apksim and out.index(p) > out.index(line):
+                    problems.append(f"{p!r} after the exit's line")
             if "JAVA_TOOL_OPTIONS" in env and conf in env["JAVA_TOOL_OPTIONS"] and not recorded(conf):
                 problems.append("no whole AOT configuration was written")
             if any(perf in o for o in options) and not (os.path.exists(perf) and os.path.getsize(perf)):

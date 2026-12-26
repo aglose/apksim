@@ -38,9 +38,13 @@ files, a kept applicationContext) reaches the fixtures and that test, with one A
 workers too. If that setup fails, a `[apksim] setting up the first test ahead` line says so, the fixtures still run, and
 the test fails with it; if the fixtures fail, the environment is torn down before the next class. Later tests, and
 classes, get environments of their own as ever. A request the Application makes in a setup ahead of the fixtures comes before the
-test's start, so `--network replay` does not fail the test for one it has no answer for (as in a `SimForeignRunner`); a
-process that dies there has no test to blame and fails the run as incomplete, and the Application's log lines there are not in
-that test's failure bundle.
+test's start, so `--network replay` does not fail the test for one it has no answer for (as in a `SimForeignRunner`), and
+the Application's log lines there are not in that test's failure bundle. In that first class Application.onCreate now runs
+before `@BeforeClass`, as on a device. JUnit has reported no test by then, so `Instrument.setUpAhead` names it on
+stdout, `INSTRUMENTATION_APKSIM_AHEAD: <class>\t<method>` (escaped as the `APKSIM_DEPS` lines are), and prints the same line
+without a name when the setup is over. `instrument.py` takes that test as the one running in between (`parse_all`): a
+process that dies or hangs there fails it, and the rest run in a new process. One that dies later, in the fixtures, has no
+test to blame, as ever (`instrument-check.py`, the *ahead* scenarios).
 `ClassFixtureArgumentsTest` (ci-tests.sh and `exit-check.py`), `scripts/manifest-fixture-check.sh`.
 Robolectric resets its providers before JUnit reports a test's end, so the Test Storage provider
 (`SimTestStorage`: test_outputfiles, test_runfiles, internal_use and testargs, files under `--test-outputs DIR`,

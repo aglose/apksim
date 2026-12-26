@@ -133,6 +133,25 @@ final class Instrument {
     for (Description d : tests) raw.listed(d, ignored && isIgnored(d));
   }
 
+  /** The run under way: its raw output. */
+  private static volatile RawListener running;
+
+  /**
+   * Runs [setup], the environment of [test] made ahead of its class's fixtures, before JUnit reports a test. The raw output names
+   * the test first ({@code INSTRUMENTATION_APKSIM_AHEAD: <class>\t<method>}, escaped as DepsListener's) and says when the setup is
+   * over (the same without a name), so that instrument.py can tell whose setup a process died or hung in. Other parsers
+   * of am instrument's output skip it: it is never inside a status block.
+   */
+  static void setUpAhead(Description test, Runnable setup) {
+    RawListener raw = running;
+    if (raw != null) raw.ahead(" " + DepsListener.escape(test.getClassName()) + "\t" + DepsListener.escape(test.getMethodName()));
+    try {
+      setup.run();
+    } finally {
+      if (raw != null) raw.ahead("");
+    }
+  }
+
   /** The run proper: [runner] under JUnitCore, heard by the raw output and the runner's listeners, then its exit status. */
   static int run(Runner runner, RawListener raw, PrintStream out, String instrumentation, AppClasses app, AppClasses tests) {
     Bundles.runStarted();
@@ -144,10 +163,12 @@ final class Instrument {
     core.addListener(TestRunnerSetup.LISTENERS);
     Result r;
     if (!Boolean.getBoolean("apksim.runnerStatusOnly")) TestRunnerSetup.reporter = raw;
+    running = raw;
     try {
       r = core.run(runner);
     } finally {
       TestRunnerSetup.reporter = null;
+      running = null;
     }
     SystemLimits.runEnded();
     if (dev.apksim.dex.Coverage.ON && System.getProperty("apksim.coverage.dir") != null) {
@@ -627,6 +648,11 @@ final class Instrument {
     /** A test can send a status from another thread. Keep each block together through its status code. */
     synchronized void report(String block) {
       if (TestRunnerSetup.reporter == this) out.print(block);  // the run can end while formatting a Bundle
+    }
+
+    private synchronized void ahead(String test) {
+      out.println("INSTRUMENTATION_APKSIM_AHEAD:" + test);
+      out.flush();  // (the process may end in the setup)
     }
 
     private synchronized void status(Description d, int statusCode, String stream, String stack) {
