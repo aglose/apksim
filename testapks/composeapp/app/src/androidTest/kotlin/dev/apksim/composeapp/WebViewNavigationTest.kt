@@ -389,6 +389,8 @@ class WebViewNavigationTest {
     for ((what, change) in changes) for (i in 1..3) {
       val (scripts, hears) = change
       load(web, start)
+      // A late picture of the initial page could otherwise settle a cancelled navigation.
+      waitFor("the initial page to be drawn", 3) { settled() }
       heard.clear()
       first.set(scripts.second)
       evaluate(web, scripts.first)

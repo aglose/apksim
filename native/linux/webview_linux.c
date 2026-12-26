@@ -1495,6 +1495,8 @@ static gboolean on_load_failed(WebKitWebView *wv, WebKitLoadEvent ev, const char
           v->download_mime ? v->download_mime : "");
     emit3(EV_ERROR, v->ident, 102, v->is_app_load ? 0 : v->cur_decision_of, 1,
           uri, "apksim.download", "");
+    v->force_frame = TRUE;
+    view_changed(v);
     g_free(uri);
     return TRUE;
   }
@@ -3785,6 +3787,9 @@ static void do_decide_ready(void *arg) {
         webkit_policy_decision_ignore(di->decision);
         g_hash_table_remove(v->decisions, &a->decision);
         emit3(EV_ERROR, v->ident, -999, dec_id, 1, url, "NSURLErrorDomain", "Cancelled");
+        // Java waits for a picture after cancellation even when the page hasn't changed.
+        v->force_frame = TRUE;
+        view_changed(v);
         free(url);
       } else if (a->allow) {
         if (di->is_main && !di->is_redirect) {

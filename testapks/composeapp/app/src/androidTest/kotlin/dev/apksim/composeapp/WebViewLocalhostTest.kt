@@ -450,9 +450,14 @@ class WebViewLocalhostTest {
     onMain { web.layout(0, 0, 300, 200) }
     waitFor("the first picture") { shows(Color.RED) }
     evaluate(web, "window.kept = 1")
+    val host = runCatching { Class.forName("dev.apksim.Host", false, WebView::class.java.classLoader) }.getOrNull()
+    val drawing = host?.getField("drawingElsewhere")
+    fun settled() = onMain { drawing?.get(null) == null }
     fun stays(after: String) = assertEquals(after, "1 page http://localhost/ 1", evaluate(web, "window.kept + ' ' + document.title") + " " + onMain { "${web.url} ${web.copyBackForwardList().size}" })
+    waitFor("the page to settle before the download") { settled() }
     onMain { web.loadUrl("$server/report.pdf") }
     waitFor("the file") { files.isNotEmpty() }
+    waitFor("the page to settle after the download") { settled() }
     stays("a file")
     loads(web, "$server/nothing")
     stays("204")
