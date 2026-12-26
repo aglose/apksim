@@ -216,6 +216,12 @@ Health permissions are runtime permissions (InstallState, `permission grant heal
 keeps the app's PackageInfo GRANTED flags for them in step with its grants, which AndroidX's getGrantedPermissions
 reads. `HealthConnectTest` (18; all but three apksim-only ones pass on an API 36 emulator), `apksim://health`
 (`HealthActivity`, ci-smoke.sh, with the week preset's stability across clocks).
+Only a ready store can queue a save. An empty `health add` does nothing, even before the first read. A failed
+read clears partial records and blocks access until `Health.reset`, so neither seed reconciliation nor a later
+write can replace the slot's file. A missing file or an incompatible version or framework still starts empty.
+`scripts/health-store-check.py` checks these cases, including a short change log and a relaunch after read access
+returns.
+
 `camera [pattern|image PATH|off]` (`Cameras`, see "Camera": what the simulated cameras see; alone, their state: source,
 open and streaming devices, frames, images, drops, outputs, then `manager: idLists N availabilityCallbacks N (registered N) announced N opens N open [...]`: what the app asked CameraManager, also logged as `[apksim] camera: ...` lines on stderr outside test runs).
 

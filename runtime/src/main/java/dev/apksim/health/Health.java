@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
@@ -48,8 +49,9 @@ public final class Health {
   final Object lock = new Object();
   /** The records: read through {@link #store()}, which reads the slot's file on first use. */
   private final Store store = new Store();
-  /** The slot's file has not been read yet ([file] may hold records). */
-  private boolean unread;
+  /** Only a ready store can replace the slot's file. A failed read blocks access until the next reset. */
+  private enum Load { UNREAD, READY, FAILED }
+  private Load load = Load.READY;
   /** The service's binder interface, made at the app's first getSystemService("healthconnect") ({@link #publish}). */
   private IHealthConnectService binder;
 
@@ -94,7 +96,7 @@ public final class Health {
       h.file = deviceDir == null ? null : deviceDir.resolve(FILE);
       // Read when something first asks (the app's first call, the health command, --health below): parsing a store of
       // a week's records is ~85 ms of a launch without the AOT cache, which an app that never asks need not pay.
-      h.unread = h.file != null;
+      h.load = h.file == null ? Load.READY : Load.UNREAD;
       List<String> seeds = new ArrayList<>();
       for (int i = 0; System.getProperty("apksim.health." + i) != null; i++) seeds.add(System.getProperty("apksim.health." + i));
       if (!seeds.isEmpty()) {
@@ -198,18 +200,27 @@ public final class Health {
 
   /** The store, the slot's file read into it on first use (under [lock]). */
   Store store() {
-    if (unread) {
-      unread = false;
-      if (Files.isRegularFile(file)) {
-        try (InputStream in = Files.newInputStream(file)) {
-          store.read(in);
-        } catch (IOException | RuntimeException e) {
-          System.err.println("[apksim] health: could not read " + file.getFileName() + ": " + e);
-          store.clear();
-        }
+    if (load == Load.UNREAD) {
+      try {
+        readSlot();
+        load = Load.READY;
+      } catch (IOException | RuntimeException e) {
+        store.clear();  // even a failure at the end of the change log must expose no partial records
+        load = Load.FAILED;
+        System.err.println("[apksim] health: could not read " + FILE + ": " + e);
       }
     }
+    if (load == Load.FAILED) throw new IllegalStateException("could not read " + FILE + "; relaunch to retry");
     return store;
+  }
+
+  private void readSlot() throws IOException {
+    // isRegularFile alone also returns false when the lookup failed. Only a missing file starts empty.
+    if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) return;
+    if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IOException("not a regular file");
+    try (InputStream in = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+      store.read(in);
+    }
   }
 
   /** The wall clock the app sees (SimClock: --clock and the clock command move it). */
@@ -256,7 +267,8 @@ public final class Health {
    * the caller (changes made meanwhile go in the same write), and at once by {@link #flush} on the way out.
    */
   void changed() {
-    if (file == null) return;
+    // An empty batch (including a binder insert or update) may never have called store().
+    if (file == null || load != Load.READY) return;
     dirty = true;
     if (writeQueued) return;
     writeQueued = true;
@@ -347,7 +359,7 @@ public final class Health {
             long now = h.now();
             List<RecordInternal<?>> rs = Seeds.load(spec, now);
             for (RecordInternal<?> r : rs) h.store().put(r, false, now);
-            h.changed();
+            if (!rs.isEmpty()) h.changed();
             return "ok (" + rs.size() + " records)";
           }
         }

@@ -148,10 +148,17 @@ final class Store {
   /** Reads what [write] wrote; a record the framework can no longer read is dropped with a line on stderr. */
   void read(InputStream is) throws IOException {
     DataInputStream in = new DataInputStream(is);
-    if (in.readInt() != VERSION) throw new IOException("unknown health store version");
-    String built = in.readUTF();
-    if (!built.equals(framework())) throw new IOException("written by another framework build (" + built + ")");
+    // An incompatible format deliberately starts empty. An I/O failure must reach Health instead.
     clear();
+    if (in.readInt() != VERSION) {
+      System.err.println("[apksim] health: unknown health store version");
+      return;
+    }
+    String built = in.readUTF();
+    if (!built.equals(framework())) {
+      System.err.println("[apksim] health: written by another framework build (" + built + ")");
+      return;
+    }
     seq = in.readLong();
     trimmed = in.readLong();
     int n = in.readInt();

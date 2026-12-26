@@ -104,12 +104,14 @@ seeded by the date), so a past day is the same at every launch and keeps its rec
   records do not load stops the launch, both with exit 2 (`[apksim] exit 2: bad --health`); in a test run every
   test's setup fails instead. The slot's file is written by a thread of its own shortly after each change (and at
   every way an instance ends), and read only when something first asks for Health Connect: an app that never does
-  pays nothing for it at launch. It is kept only for the framework build that wrote it (records are stored as that
-  build's parcels).
+  pays nothing for it at launch. An incompatible store version or framework build starts empty because records use
+  that build's parcel format. If reading the file fails, the simulator leaves it untouched. Calls that need the store
+  fail for the rest of that launch, including attempts to add records. Restore read access and relaunch to retry
+  with the same seeds.
 - `health`: records per type, the app's health permissions (granted and not), and the service calls made since the
   launch (a test's setup): `records: heart-rate 162, sleep-session 7, steps 107, ...; granted: READ_STEPS ...; not
   granted: READ_WEIGHT; calls: aggregateRecords 2, insertRecords 1, readRecords 4`.
-- `health add FILE|PRESET|JSON`: adds records now (inline JSON as above).
+- `health add FILE|PRESET|JSON`: adds records now (inline JSON as above). An empty list leaves the store untouched.
 - `health clear [TYPE]`: removes every record, or those of one type (as deletions, so change tokens see them).
 - `health list TYPE`: each record of a type, by start time, with its id (`seed` for the launch's seeds). A seed's id
   comes from its content, so two lists agree exactly where the records are the same.
@@ -172,6 +174,8 @@ class) is made at the app's first `getSystemService("healthconnect")`.
 
 ## Checks
 
+- `python3 scripts/health-store-check.py TEST_APP.apk` (Mac, without elevated privileges) checks records and change
+  history across headless launches in a temporary slot, including an empty add, failed reads and recovery.
 - `HealthConnectTest` in the test app's suite (18 tests): availability, the granted permissions the client reads,
   insert and read back (order, pages both ways, by id), update, which intervals a time filter takes, upserts by client
   id and an empty client id, heart-rate and weight aggregates, hourly groups, groups by period and a local-time filter,
