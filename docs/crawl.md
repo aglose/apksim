@@ -129,7 +129,9 @@ Three ways to walk what a signed-in user sees, from least to most set-up:
   it, and every instance runs on a copy of that slot (above). The copies keep the slot's serial and ANDROID_ID, which a
   server may have tied the session to. On the test app, `scripts/crawl-check.py` check 12 prepares a slot and
   runs two workers in a temporary state folder. It checks the saved values and that the walk left the slot
-  unchanged. The other checks use their usual state folders. Docker and `--part walk` skip check 12.
+  unchanged. On failure it prints the path to a private diagnostic summary. If it cannot confirm that the
+  workers stopped, it also leaves the state folder in place and prints its path. The other checks use their
+  usual state folders. Docker and `--part walk` skip check 12.
 - Fingerprint sign-in: an app that unlocks a saved session with `BiometricPrompt` (a "sign in with fingerprint" after
   the first password sign-in) stays unlocked with `--biometrics auto` (every prompt answered with a match), which
   `--keep-data` passes unless `--biometrics` is set after `--`. Prepare the slot as above, turn fingerprint sign-in on

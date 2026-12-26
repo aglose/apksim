@@ -37,14 +37,14 @@ class KeepData(unittest.TestCase):
         self.connect.return_value.__enter__.return_value = self.sock
         self.launch = stack.enter_context(patch.object(subprocess, "Popen", side_effect=self.start))
         stack.enter_context(patch.object(subprocess, "run", side_effect=self.other))
-        stack.enter_context(patch.object(os, "killpg", side_effect=lambda pid, sig: self.signals.append((pid, sig))))
+        stack.enter_context(patch.object(os, "killpg", side_effect=self.signal_group))
         stack.enter_context(patch.object(time, "sleep"))
-        stack.enter_context(patch.object(time, "monotonic", side_effect=iter(range(1000))))
+        stack.enter_context(patch.object(time, "monotonic", side_effect=iter(range(5000))))
         # Only run check 11, which supplies the reference picture, and check 12 after the pool.
         pool = stack.enter_context(patch.object(concurrent.futures, "ThreadPoolExecutor"))
         pool.return_value.__enter__.return_value.submit.side_effect = self.submit
         self.main = runpy.run_path(str(DRIVER))["main"]
-        stack.enter_context(patch.dict(self.main.__globals__, walk_1=lambda *a: ({"edges": []}, [], 0, 0)))
+        stack.enter_context(patch.dict(self.main.__globals__, child_exited=self.exited, walk_1=lambda *a: ({"edges": []}, [], 0, 0)))
         self.output = io.StringIO()
         stack.enter_context(redirect_stdout(self.output))
         stack.enter_context(redirect_stderr(self.output))
@@ -62,7 +62,47 @@ class KeepData(unittest.TestCase):
         (out / "crawl.json").write_text(json.dumps(dict(screens=[screen], findings=[], relaunches=int(out.name == "state"),
                                                        relaunch_files={"settings.properties": 1})))
 
+    def exited(self, proc):
+        self.assertIsNone(proc.returncode, "leader reaped before group shutdown")
+        if self.case == "lost child":
+            raise ChildProcessError
+        if proc.done:
+            return True
+        if proc.pid == 222:
+            if self.case == "walk interrupt":
+                self.case = "walk timeout"
+                raise KeyboardInterrupt
+            proc.done = self.case not in ("walk timeout", "descendant after TERM", "stuck group", "permission", "vanished")
+        elif self.commands[-1:] == ["quit"] and self.case != "quit timeout":
+            proc.done = True
+        return proc.done
+
+    def signal_group(self, pid, sig):
+        proc = self.proc
+        self.assertEqual(pid, proc.pid)
+        self.assertIsNone(proc.returncode, "never signal a reaped group")
+        self.assertTrue(self.state.exists())
+        self.signals.append((pid, sig))
+        if self.case == "permission":
+            raise PermissionError("group signal refused")
+        proc.done = self.case != "quit timeout" or sig == signal.SIGKILL
+        if self.case == "vanished":
+            raise ProcessLookupError
+        if self.case != "stuck group" and (self.case != "descendant after TERM" or sig == signal.SIGKILL):
+            proc.descendant = False
+
     def other(self, cmd, **kwargs):
+        if cmd[0] == "/bin/ps":
+            pid = self.proc.pid
+            self.assertEqual(cmd[cmd.index("-g") + 1], str(pid))
+            self.assertTrue(self.proc.done)
+            self.assertIsNone(self.proc.returncode)
+            if self.case == "lookup denied":
+                raise PermissionError("cannot inspect group")
+            rows = "" if self.case == "missing leader" else f"{pid} {pid} Z\n"
+            if self.proc.descendant:
+                rows += f"333 {pid} S\n"
+            return subprocess.CompletedProcess(cmd, 0, rows, "")
         if cmd[0] not in ("docker", "cp"):
             out = Path(cmd[cmd.index("--out") + 1])
             self.assertIn(out.name, ("state", "state-ref", "state-kept"))
@@ -80,20 +120,18 @@ class KeepData(unittest.TestCase):
         slot = state / DATA / "ckprep-0"
         self.assertEqual(cmd[cmd.index("--data-slots") + 1], "ckprep")
         walk = "--keep-data" in cmd
-        proc = Mock(pid=222 if walk else 111, returncode=None)
-        proc.poll.side_effect = lambda: proc.returncode
+        self.proc = proc = Mock(pid=222 if walk else 111, returncode=None, done=False)
+        proc.descendant = walk and self.case in ("exited leader", "descendant after TERM", "stuck group")
+        marker = b"[new] depth 1: 5 screens" if walk else b"[apksim] control port 34672"
+        os.write(kwargs["stdout"].fileno(), (b"secret-fixture " + marker + b"\n") * 600)
 
         def wait(timeout):
             self.assertGreater(timeout, 0)
-            if self.case == "walk interrupt" and walk and not self.signals:
-                raise KeyboardInterrupt
-            if ((self.case == "quit timeout" and not walk and len(self.signals) < 2)
-                    or (self.case == "walk timeout" and walk and not self.signals)):
-                raise subprocess.TimeoutExpired(cmd, timeout)
-            if not walk and self.case == "quit error":
-                proc.returncode = 1
-            else:
-                proc.returncode = 2 if walk and self.case == "crawl failure" else 0
+            self.assertTrue(proc.done)
+            self.assertFalse(proc.descendant)
+            proc.returncode = int(self.case in ("exited", "died", "quit error"))
+            if walk and self.case == "crawl failure":
+                proc.returncode = 2
             return proc.returncode
 
         proc.wait.side_effect = wait
@@ -108,7 +146,7 @@ class KeepData(unittest.TestCase):
             slot.mkdir(parents=True)
             slot.with_suffix(".device").mkdir()
             if self.case == "exited":
-                proc.returncode = 2
+                proc.done = True
             elif self.case != "no port":
                 port = state / "tmp/111/control.port"
                 port.parent.mkdir(parents=True)
@@ -146,13 +184,13 @@ class KeepData(unittest.TestCase):
             if self.case == "closed":
                 return b""
             if self.case == "died":
-                self.child.returncode = 1
+                self.child.done = True
             pid = 112 if self.case == "stale" else 111
             slot = "ckprep-1" if self.case == "fallback" else "ckprep-0"
             return f"frames=1 pid={pid} data={self.state / DATA / slot} clockAheadMs=1\n".encode()
         return b"failed not found\n" if self.case == "failed command" else b"ok result\n"
 
-    def exercise(self, case, status=1):
+    def exercise(self, case, status=1, retain=False):
         self.case = case
         args = [str(DRIVER), "--quick", "--parallel", "2", "--out", str(self.out), "--apk", "unused",
                 "--part", "walk" if case == "walk" else "sweep"]
@@ -172,8 +210,12 @@ class KeepData(unittest.TestCase):
         for path in self.sentinels:
             self.assertEqual(path.read_bytes(), b"unrelated")
         if self.state:
-            self.assertFalse(self.state.exists())
-            self.assertIsNotNone(self.child.returncode)
+            self.assertEqual(self.state.exists(), retain)
+            if retain:
+                self.assertIn("kept state", self.output.getvalue())
+            else:
+                self.assertIsNotNone(self.proc.returncode)
+        self.assertNotIn("secret-fixture", self.output.getvalue())
 
     def test_success(self):
         self.exercise("success", 0)
@@ -182,6 +224,7 @@ class KeepData(unittest.TestCase):
                                         "checked tap-text Write", "checked wait until textContains=sdcard=written timeout=15000", "quit"])
         self.assertEqual(self.launch.call_count, 2)
         self.assertEqual(self.signals, [])
+        self.assertFalse(list(self.out.parent.glob("crawl-keep-*.log")))
 
     def test_no_input_before_identification(self):
         for case in ("exited", "no port", "invalid port", "bad ping", "closed", "timeout", "stale", "fallback",
@@ -236,6 +279,58 @@ class KeepData(unittest.TestCase):
                 self.assertEqual(self.launch.call_count, 2)
                 self.reset()
                 self.out = self.out.with_name(case)
+
+    def test_external_reaper(self):
+        original = signal.getsignal
+        with patch.object(signal, "getsignal", side_effect=lambda s: signal.SIG_IGN if s == signal.SIGCHLD else original(s)):
+            self.exercise("external reaper")
+        self.launch.assert_not_called()
+        self.assertEqual(self.signals, [])
+
+    def test_exited_leader(self):
+        self.exercise("exited leader", 0)
+        self.assertEqual(self.signals, [(222, signal.SIGTERM)])
+        self.assertFalse(self.proc.descendant)
+
+    def test_descendant_ignores_term(self):
+        self.exercise("descendant after TERM")
+        self.assertEqual(self.signals, [(222, signal.SIGTERM), (222, signal.SIGKILL)])
+        self.assertFalse(self.proc.descendant)
+
+    def test_cannot_confirm_shutdown(self):
+        for case in ("permission", "lookup denied", "missing leader", "lost child", "stuck group"):
+            with self.subTest(case=case):
+                self.exercise(case, retain=True)
+                expected = {"permission": [signal.SIGTERM], "stuck group": [signal.SIGTERM, signal.SIGKILL]}
+                self.assertEqual(self.signals, [(222, sig) for sig in expected.get(case, [])])
+                self.reset()
+                self.out = self.out.with_name(case)
+
+    def test_group_disappears_before_term(self):
+        self.exercise("vanished")
+        self.assertEqual(self.signals, [(222, signal.SIGTERM)])
+
+    def test_unconfirmed_disappearance(self):
+        with patch.object(os, "killpg", side_effect=ProcessLookupError) as kill:
+            self.exercise("vanished", retain=True)
+        kill.assert_called_once_with(222, signal.SIGTERM)
+
+    def test_private_failure_notes(self):
+        existing = self.out.parent / "crawl-keep-old.log"
+        existing.write_text("untouched")
+        for case, marker in (("timeout", "[apksim] control port"), ("walk timeout", "[new] depth 1")):
+            self.exercise(case)
+            logs = set(self.out.parent.glob("crawl-keep-*.log")) - {existing}
+            self.assertEqual(len(logs), 1)
+            log = logs.pop()
+            self.assertEqual(log.stat().st_mode & 0o777, 0o600)
+            self.assertLess(log.stat().st_size, 2048)
+            self.assertIn(str(log), self.output.getvalue())
+            self.assertIn(marker, log.read_text())
+            self.assertNotIn("secret-fixture", log.read_text())
+            self.assertEqual(existing.read_text(), "untouched")
+            log.unlink()
+            self.reset()
 
     def test_walk_only(self):
         self.exercise("walk", 0)
