@@ -338,7 +338,16 @@ detach_avd() {  # DIR INI REGISTERED_PATH (empty if unregistered) DEST
       same($reg, $ini) or die "$ini changed\n";
       unlink($ini) or die "cannot remove $ini: $!\n";
     } elsif (lstat($ini) || !$!{ENOENT}) { die "$ini changed\n"; }
-    rename($dir, $dest) or die "cannot rename $dir: $!\n";
+    unless (rename($dir, $dest)) {
+      my $error = "cannot rename $dir: $!\n";
+      $error .= length($registered) ? "removed registration $ini\n" : "no registration at $ini\n";
+      same($folder, $dir) or die $error . "folder changed, check $dir before retrying\n";
+      my $default = $ini;
+      $default =~ s/\.ini$/.avd/;
+      $error .= "AVD folder remains at $dir\n";
+      die $error . (same($folder, $default) ? "fix the error and retry uninstall\n"
+          : "recover it manually. Retrying by name looks for $default\n");
+    }
     locked($dest) or die "AVD folder changed, check $dest\n";
   ' "$@"
 }
@@ -370,9 +379,13 @@ uninstall() {
     dir="$AVD_HOME/$name.avd"
     AVD_PATH=""
   fi
+  # A trailing slash would make -L inspect the target instead of the link.
+  local link="$dir"
+  while [[ "$link" == */ ]]; do link="${link%/}"; done
+  [[ ! -L "$link" ]] || die "$link is a symlink: leave the link and its target intact.${path:+ Verify ownership before removing only $ini by hand.}"
   # Only ever a folder named like an AVD's, whatever NAME.ini's path= says.
   [[ "$dir" == /*.avd && "${dir##*/}" != .avd ]] || die "$name's folder $dir is not an AVD folder: remove it by hand"
-  [[ ! -L "$dir" && -d "$dir" ]] || die "no AVD folder at $dir or it is a symlink"
+  [[ -d "$dir" ]] || die "no AVD folder at $dir"
   exec 8< "$dir" || die "cannot open $dir"
   check_uninstall_folder "$name" "$dir"
   # The registration folder must survive. Compare ancestors by identity, including through symlinked parents.
@@ -393,7 +406,7 @@ uninstall() {
   stage="$(cd -P "${dir%/*}/" && mktemp -d "$PWD/.apksim-uninstall.XXXXXX")" || die "cannot reserve a folder beside $dir"
   if ! detach_avd "$dir" "$ini" "$path" "$stage/avd"; then
     rmdir "$stage" 2>/dev/null || warn "check $stage"
-    die "could not detach $dir"
+    die "uninstall of $name stopped"
   fi
   rm -rf "$stage/avd" || die "unregistered $name but could not finish cleaning up $stage/avd"
   rmdir "$stage" || die "unregistered $name but could not remove $stage"
