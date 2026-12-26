@@ -425,8 +425,9 @@ has checkpoints to start a replay from, and is saved as one shareable `.apkrec` 
 Replay, or by itself when the app crashes ([the flight recorder guide](flight-recorder.md)).
 
 `scripts/replay-adb.py FILE.apkrec -s SERIAL --yes` plays a recording on a device over adb, to tell an app bug
-from a simulator one. It replaces the app's data, `/sdcard` files and Settings values on that device, hence `--yes`,
-and backs the app's current data up first. Look at the plan with `--dry-run` before.
+from a simulator one. Preview the plan with `--dry-run` and use a disposable device for live replay.
+By default the script backs up the app's own data before replacing it. It can also overwrite shared files
+under `/sdcard` and change or delete Settings values. Neither is backed up or restored afterward.
 
 ### Testing
 
