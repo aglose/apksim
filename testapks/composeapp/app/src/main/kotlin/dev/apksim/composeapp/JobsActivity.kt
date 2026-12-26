@@ -77,7 +77,11 @@ class InterruptedJobService : JobService() {
         val work = params.dequeueWork() ?: break
         interrupted += "${work.intent.action}#${work.deliveryCount}"
         when {
-          params.jobId == LEFT -> return@Thread jobFinished(params, false)  // its work goes with it
+          work.intent.action == "f" -> {  // its work goes with it, and what comes right after is another job's
+            jobFinished(params, false)
+            jobs.enqueue(interruptedJob(this, LEFT), JobWorkItem(Intent("k")))
+            return@Thread
+          }
           work.intent.action == "g" -> {  // so does a cancelled job's; the next job of that id is another
             jobs.cancel(CANCELLED)
             jobs.enqueue(interruptedJob(this, CANCELLED), JobWorkItem(Intent("h")))

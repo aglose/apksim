@@ -962,8 +962,9 @@ documents 'text="intent service: a#1 b#1 c#1"' "work enqueued for a JobIntentSer
 documents 'text="job service: d#1 e#1"' "work enqueued for a JobService"
 documents 'jobs -> none' "jobs that ran out of work" 'wait 1000' jobs
 documents 'text="intent service: a#1 b#1 c#1 a#1 b#1 c#1"' "the same jobs enqueued again" 'tap-text Enqueue'
-# A job that ends with work left, one cancelled and one replaced during its run: the first two lose their work, the last keeps it.
-documents 'text="interrupted: f#1 g#1 h#1 i#1 i#2"' "jobs that end before their work" 'tap-text Interrupt' 'wait 2000'
+# A job that ends with work left, one cancelled and one replaced during its run: the first two lose their work, not what is
+# enqueued right after, and the last keeps it.
+documents 'text="interrupted: f#1 g#1 h#1 i#1 i#2 k#1"' "jobs that end before their work" 'tap-text Interrupt' 'wait 2000'
 documents 'jobs -> none' "nothing left of them" jobs
 drive back 'wait 1000' >/dev/null
 documents 'text="folder: none"' "the screen over the first one" 'open apksim://documents' 'wait until textContains=saved: none present 10000'
