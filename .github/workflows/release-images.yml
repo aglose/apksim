@@ -48,6 +48,7 @@ jobs:
           # Of the commit the tag is on now, too: a tag that was moved has an older run with other images.
           [ "$event $branch $sha $GITHUB_REF" = "push v$V $GITHUB_SHA refs/tags/v$V" ] ||
             { echo "::error::run $RUN ($event, $branch, $sha) or this one ($GITHUB_REF, $GITHUB_SHA) is not tag v$V's"; exit 1; }
+          python3 scripts/release-gate.py "v$V" "$GITHUB_SHA" --release "$RUN"
           # Only while the release is a draft: a published version's tags never move.
           state=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"v$V\") | .draft")
           [ "$state" = true ] || { echo "::error::v$V has no single draft release (draft: ${state:-none})"; exit 1; }

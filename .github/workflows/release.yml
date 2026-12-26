@@ -13,8 +13,7 @@
 #   merge's (the docs are in neither the tarball nor the images; README.md, the one the tarball ships, is swapped in).
 #   `check` then runs the checks on each released image in parallel legs (scripts/ci-smoke.sh split by SMOKE_PARTS,
 #   and the test app's androidTest suite in shards through the image's own instrument.py). The
-#   legs no longer hold the draft back (until 0.82 the tag built everything and they gated the push: ~20 min from tag
-#   to draft, ~85 before 0.39); ci.yml's legs check every change before it lands.
+#   legs, the tag's full CI and startup runs all gate the draft and versioned tags, including local signing.
 #   Without a candidate (none built, its build failed, or the commits since change more than the docs), or when
 #   promoting fails, the tag builds and checks everything itself as before, and `push` and `draft` push
 #   ghcr.io/aglose/apksim:VERSION-amd64, VERSION-arm64 and VERSION (the two together, so a pull gets the host's own)
@@ -182,9 +181,27 @@ jobs:
           compression-level: 0
           retention-days: 2
 
+  # Keep signing parallel with the checks. A skipped dependency must never authorize a draft.
+  verified-release:
+    needs: [release-checks, check]
+    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 125
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          CHECKS: ${{ needs.release-checks.result }} ${{ needs.check.result }}
+        run: |
+          test "$CHECKS" = "success success"
+          python3 scripts/release-gate.py "$GITHUB_REF_NAME" "$GITHUB_SHA" --current "$GITHUB_RUN_ID" --wait
+
   promoted-draft:
-    needs: [promote, notarize]
-    if: ${{ !cancelled() && needs.notarize.result == 'success' && needs.promote.outputs.promoted == 'true' }}
+    needs: [promote, notarize, verified-release]
+    if: ${{ !cancelled() && needs.verified-release.result == 'success' && needs.notarize.result == 'success' && needs.promote.outputs.promoted == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -765,8 +782,8 @@ jobs:
   # Without a promotion: nothing is pushed until both images passed every leg and the Mac package passed notarization and verification. Each
   # image is pushed from a runner of its own architecture.
   push:
-    if: ${{ !cancelled() && github.event_name != 'release' && startsWith(github.ref, 'refs/tags/v') && needs.promote.outputs.promoted != 'true' && needs.check.result == 'success' && needs.package.result == 'success' && needs.notarize.result == 'success' }}
-    needs: [check, package, promote, notarize]
+    if: ${{ !cancelled() && github.event_name != 'release' && startsWith(github.ref, 'refs/tags/v') && needs.verified-release.result == 'success' && needs.promote.outputs.promoted != 'true' && needs.check.result == 'success' && needs.package.result == 'success' && needs.notarize.result == 'success' }}
+    needs: [check, package, promote, notarize, verified-release]
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 20
     strategy:
@@ -846,7 +863,20 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "apksim $V" \
             --generate-notes "dist/apksim-$V-macos-arm64.tar.gz" "dist/apksim-testapp-$V.apk" dist/SHA256SUMS
 
+  verified-publication:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release-gate.py "$GITHUB_REF_NAME" "$GITHUB_SHA"
+
   image-latest:
+    needs: verified-publication
     if: github.event_name == 'release'
     runs-on: ubuntu-latest
     permissions:
@@ -869,6 +899,7 @@ jobs:
 
   # With RELEASE_SIGNING=local, `scripts/release-local.sh tap VERSION` does this on the owner's Mac.
   tap:
+    needs: verified-publication
     if: github.event_name == 'release' && vars.RELEASE_SIGNING != 'local'
     permissions:
       contents: read

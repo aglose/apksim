@@ -116,6 +116,7 @@ CHECKS = [
     ("Bundle index", [sys.executable, "scripts/bundle-index-check.py"]),
     ("Coverage of changed lines", [sys.executable, "scripts/coverage-diff-check.py"]),
     ("Device profile converter", [sys.executable, "scripts/device-profile-json-check.py", "--converter-only"]),
+    ("Release gate", [sys.executable, "scripts/release-gate-check.py"]),
     ("Release promotion", [sys.executable, "scripts/promote-release-check.py"]),
     ("serve-audio-check self-test", [sys.executable, "scripts/serve-audio-check.py", "--self-test"]),
     ("What a failed quick check prints", [sys.executable, "scripts/run-quick-checks.py", "--self-test"]),
