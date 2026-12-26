@@ -1,17 +1,17 @@
 package dev.apksim.net;
 
 import java.io.IOException;
+import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.ByteBuffer;
-import java.nio.channels.FileChannel;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -848,7 +848,8 @@ final class Recording {
   /**
    * Writes the file, byte for byte `Json.write(harRoot(...))` of everything held now. What the last save encoded is
    * copied from the file it left, if that is still the very file it wrote, so a save costs the encoding of what is new
-   * (docs/internals/network.md "Saving a recording"). One call at a time: Net.saveLock.
+   * (docs/internals/network.md "Saving a recording"). One call at a time: Net.saveLock. No FileChannel here: one closes
+   * under an interrupted thread, and an app that crashes on such a thread still has its last exchanges saved.
    */
   void save() throws IOException {
     // Asked of the tap's thread before this recording is locked: that thread adds entries under the same lock.
@@ -877,7 +878,7 @@ final class Recording {
     Path tmp = path.resolveSibling(path.getFileName() + ".apksim-tmp");
     Map<Entry, Range> ranges = null;
     if (!written.isEmpty() && writtenStamp.equals(stamp(path))) {
-      try (FileChannel last = FileChannel.open(path)) {
+      try (RandomAccessFile last = new RandomAccessFile(path.toFile(), "r")) {
         ranges = write(tmp, all, frame, last);
       } catch (IOException e) {
         // cut short meanwhile, or the disk is full: all of it anew, which fails again if it must
@@ -905,11 +906,11 @@ final class Recording {
   }
 
   /** Writes the entries into `frame` at `tmp`, those `written` names copied from `last` (null: none); where each came to stand. */
-  private Map<Entry, Range> write(Path tmp, List<Entry> all, String frame, FileChannel last) throws IOException {
+  private Map<Entry, Range> write(Path tmp, List<Entry> all, String frame, RandomAccessFile last) throws IOException {
     Map<Entry, Range> ranges = new java.util.IdentityHashMap<>();
     String list = "\"entries\": [";
     int split = frame.indexOf(list) + list.length();
-    try (Out out = new Out(FileChannel.open(tmp, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE))) {
+    try (Out out = new Out(Files.newOutputStream(tmp))) {
       long at = out.put(frame.substring(0, split));
       long from = 0, to = -1;  // what is to be copied next: entries that follow each other there too go in one piece
       for (int i = 0; i < all.size(); i++) {
@@ -939,12 +940,13 @@ final class Recording {
     return ranges;
   }
 
-  /** A file being written through one small buffer: the JDK would keep a native one as large as the largest body. */
+  /** A file being written through one small buffer. */
   private static final class Out implements java.io.Closeable {
-    private final FileChannel file;
-    private final ByteBuffer buf = ByteBuffer.allocate(128 << 10);
+    private final OutputStream file;
+    private final byte[] buf = new byte[128 << 10];
+    private int used;
 
-    Out(FileChannel file) {
+    Out(OutputStream file) {
       this.file = file;
     }
 
@@ -952,30 +954,30 @@ final class Recording {
     int put(String s) throws IOException {
       byte[] b = s.getBytes(StandardCharsets.UTF_8);
       for (int off = 0; off < b.length; ) {
-        if (!buf.hasRemaining()) flush();
-        int n = Math.min(buf.remaining(), b.length - off);
-        buf.put(b, off, n);
+        if (used == buf.length) flush();
+        int n = Math.min(buf.length - used, b.length - off);
+        System.arraycopy(b, off, buf, used, n);
+        used += n;
         off += n;
       }
       return b.length;
     }
 
     /** Adds in[from, to). Read, not mapped (as transferTo does): a mapped file somebody truncates is a fault, not an exception. */
-    void copy(FileChannel in, long from, long to) throws IOException {
+    void copy(RandomAccessFile in, long from, long to) throws IOException {
+      if (from < to) in.seek(from);
       while (from < to) {
-        if (!buf.hasRemaining()) flush();
-        int limit = (int) Math.min(buf.capacity(), buf.position() + (to - from));
-        int n = in.read(buf.limit(limit), from);
-        buf.limit(buf.capacity());
+        if (used == buf.length) flush();
+        int n = in.read(buf, used, (int) Math.min(buf.length - used, to - from));
         if (n <= 0) throw new java.io.EOFException();
+        used += n;
         from += n;
       }
     }
 
     private void flush() throws IOException {
-      buf.flip();
-      while (buf.hasRemaining()) file.write(buf);
-      buf.clear();
+      file.write(buf, 0, used);
+      used = 0;
     }
 
     @Override

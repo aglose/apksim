@@ -164,7 +164,8 @@ its certificate). Any option turns it on; without one, the hooks cost one static
   file is trusted only while its device, inode, size and both times are what they were after the rename, looked at
   before the copy and after it: cut short, written over, replaced or deleted, everything is encoded again, as it is
   when a copy fails. It is opened for the copy alone, so no descriptor stays open, and read rather than mapped
-  (`transferTo` maps on the Mac, where a file cut short meanwhile is a fault). The recording's lock is held for the list
+  (`transferTo` maps on the Mac, where a file cut short meanwhile is a fault), and not through a `FileChannel`, which an
+  interrupted thread closes: an app that crashes on one still has its last exchanges saved. The recording's lock is held for the list
   of entries and the parts around them, not for the encoding, so the tap's `add` does not wait for a save. In a folder
   the sandbox lets no app read (Documents, Desktop) the file cannot be copied from, and each save encodes all of it. A
   write of the same length within the file system's clock tick after a save (a few ms on Linux) would go unseen.

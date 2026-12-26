@@ -134,6 +134,7 @@ public final class HarSaveCheck {
         case 14 -> Files.deleteIfExists(f);
         case 15 -> {  // spoiled while it is copied
           if (!Files.exists(f)) break;
+          Thread.sleep(10);  // as above: the save before it may be in the same tick
           try (FileChannel c = FileChannel.open(f, StandardOpenOption.WRITE)) {
             long wait = random.nextInt(3_000_000);
             Thread t = new Thread(() -> {
@@ -204,6 +205,18 @@ public final class HarSaveCheck {
       Files.delete(r.path);
       r.save();
       check(same(r), "with its file deleted, a save encodes all of it");
+
+      // ---- a thread the app interrupted (a crash on it saves on the way out) writes the file, whole and copied
+      Recording cut = recording(dir.resolve("interrupted.har"), true);
+      for (int i = 0; i < 3; i++) {
+        Recording.Entry e = entry(i);
+        e.ws = null;
+        e.unfinished = false;
+        cut.add(e);
+        Thread.currentThread().interrupt();
+        boolean failed = fails(cut), kept = Thread.interrupted();
+        check(!failed && kept && same(cut), "save " + (i + 1) + " on an interrupted thread writes the file and leaves the interrupt");
+      }
 
       // ---- random runs, against the whole encoding
       int before = failures, open = descriptors(), runs = 30;
