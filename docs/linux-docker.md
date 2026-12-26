@@ -385,8 +385,8 @@ content therefore runs unsandboxed inside the container; treat the container its
 ## VPN (`VpnService` on Linux TUN)
 
 An app that opens a layer-3 VPN tunnel through `android.net.VpnService` (such as WireGuard or other Go/native TUN
-engines) can run a real tunnel inside the Linux container when started with `--cap-add=NET_ADMIN --device /dev/net/tun`
-(`--privileged` is not needed, and changes stay inside the container's network namespace):
+engines, or a Java packet loop using `setBlocking(true)`) can run a real tunnel inside a Linux container with its own
+network namespace when started with `--cap-add=NET_ADMIN --device /dev/net/tun` (`--privileged` is not needed):
 
 ```bash
 docker run --rm -d --name vpn-sim \
@@ -394,19 +394,29 @@ docker run --rm -d --name vpn-sim \
   -v "$PWD:/work" apksim:latest --control 7400 /work/app.apk
 ```
 
+Do not combine this with `--network host`: with `--network host` the container shares the host's network namespace, so
+policy-routing rules, routes, and `/etc/resolv.conf` changes affect the host itself. Run at most one VPN-using `apksim`
+instance per network namespace; `establish()` refuses rather than overwriting an existing TUN interface, routes in
+table `200`, or policy rules at preferences `100`, `105`, `110`, `120`, or `200`.
+
 When running inside a container with `/dev/net/tun` and `CAP_NET_ADMIN` (and not in `--beam-sandbox` or
 `--jvm -Dapksim.vpn=false`; pass `--jvm -Dapksim.vpn=true` to opt in inside a custom network namespace on a Linux host):
 
 - `VpnService.prepare()` returns `null` (pre-authorized, no system consent dialog).
 - `VpnService.Builder.establish()` opens `/dev/net/tun` (`IFF_TUN | IFF_NO_PI`), brings up `tun0` with the requested
   addresses, MTU, routes (`table 200`), excluded routes (`throw`), and DNS servers (`/etc/resolv.conf`, restored on
-  `VpnService.onDestroy()` and JVM exit), and returns a real `ParcelFileDescriptor` whose `detachFd()` passes the kernel
-  TUN descriptor to the app's VPN engine.
+  `VpnService.onDestroy()`, `quit`, process restart via `Standby.onHalt`, and `SIGTERM`), and returns a real
+  `ParcelFileDescriptor` whose `detachFd()` passes the kernel TUN descriptor to the app's VPN engine.
 - `VpnService.protect(int|Socket|DatagramSocket)` sets `SO_MARK = 0x20000` on the socket so Linux policy routing sends
   protected tunnel sockets through the `main` table (`eth0`) without routing loops, while unmarked container traffic
   enters `tun0`.
+- `addDisallowedApplication` with the app's own package name (or `addAllowedApplication` omitting it) adds a
+  `uidrange <uid>-<uid> lookup main` rule at preference `105` so the engine's own sockets bypass `tun0` instead of
+  looping, matching Android; per-app filtering for other package names is not enforced in a single-app container.
 
 Without `--device /dev/net/tun` and `--cap-add=NET_ADMIN`, or outside a container without `-Dapksim.vpn=true`,
 `VpnService` falls back to Robolectric's default stand-in, so ordinary containers and bare-metal Linux hosts are
-unaffected. Limits: per-app UID filtering (`addAllowedApplication`, `addDisallowedApplication`) is accepted but not
-enforced inside a single-app container; macOS is unchanged.
+unaffected. Limits: with Android's default `setBlocking(false)` (`O_NONBLOCK`), native engines (`detachFd()`/`getFd()`)
+work as on a device, whereas OpenJDK's `FileInputStream.read()` throws `IOException: Resource temporarily unavailable`
+(`EAGAIN`) when no packet is waiting instead of returning `0` as Android's `IoBridge` does—Java packet loops should
+call `VpnService.Builder.setBlocking(true)` (or catch `EAGAIN` / use `Os.read()`). macOS is unchanged.

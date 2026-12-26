@@ -1,7 +1,7 @@
 #!/bin/bash
-# Unit check for dev.apksim.LinuxVpn (prefix validation, host-bit masking, capability parsing, socket FD extraction,
-# iproute2 batch & teardown generation, resolv.conf formatting), plus a live TUN/protect/teardown check when run
-# inside a Linux container with CAP_NET_ADMIN and /dev/net/tun.
+# Unit check for dev.apksim.LinuxVpn (prefix validation, host-bit masking, capability & UID parsing, conflict detection,
+# socket FD extraction, iproute2 batch / IPv6 rollback / teardown generation, resolv.conf formatting), plus a live
+# TUN/protect/conflict-refusal/teardown check when run inside a Linux container with CAP_NET_ADMIN and /dev/net/tun.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "$ROOT/scripts/jdk.sh"
@@ -67,6 +67,36 @@ public final class LinuxVpnCheck {
     check(LinuxVpn.parseCapNetAdmin("Name:\tjava\nCapEff:\t0000000000001000\n"), "parseCapNetAdmin true on bit 12");
     check(LinuxVpn.parseCapNetAdmin("Name:\tjava\nCapEff:\tffffffffffffffff\n"), "parseCapNetAdmin handles unsigned 64-bit");
 
+    check(LinuxVpn.currentUid() >= 0, "currentUid returns non-negative kernel UID");
+
+    check(LinuxVpn.findConflictingRulePref("0:\tfrom all lookup local\n32766:\tfrom all lookup main\n32767:\tfrom all lookup default\n") == -1,
+        "findConflictingRulePref ignores standard Linux rules");
+    check(LinuxVpn.findConflictingRulePref("0:\tfrom all lookup local\n100:\tfrom all fwmark 0x20000 lookup main\n") == 100,
+        "findConflictingRulePref detects pref 100");
+    check(LinuxVpn.findConflictingRulePref("105:\tfrom all uidrange 0-0 lookup main\n") == 105,
+        "findConflictingRulePref detects pref 105");
+    check(LinuxVpn.findConflictingRulePref("200:\tfrom all lookup 200\n") == 200,
+        "findConflictingRulePref detects pref 200");
+    check(!LinuxVpn.hasNonEmptyLines("  \n\t\n") && LinuxVpn.hasNonEmptyLines("default dev tun0\n"),
+        "hasNonEmptyLines detects table routes");
+    check(Boolean.FALSE.equals(LinuxVpn.isRouteTablePopulated(2, "Error: ipv4: FIB table does not exist.\nDump terminated\n")),
+        "isRouteTablePopulated treats absent FIB table as empty");
+    check(Boolean.FALSE.equals(LinuxVpn.isRouteTablePopulated(0, "")),
+        "isRouteTablePopulated treats empty exit-0 output as empty");
+    check(Boolean.TRUE.equals(LinuxVpn.isRouteTablePopulated(0, "default dev tun0 scope link\n")),
+        "isRouteTablePopulated detects existing table routes");
+    check(LinuxVpn.isRouteTablePopulated(1, "Permission denied") == null,
+        "isRouteTablePopulated returns null on unexpected ip error");
+
+    check(LinuxVpn.shouldExcludeSelf("com.example.vpn", null, List.of("com.example.vpn")),
+        "shouldExcludeSelf true when own package disallowed");
+    check(!LinuxVpn.shouldExcludeSelf("com.example.vpn", null, List.of("com.other.app")),
+        "shouldExcludeSelf false when only other package disallowed");
+    check(LinuxVpn.shouldExcludeSelf("com.example.vpn", List.of("com.other.app"), null),
+        "shouldExcludeSelf true when allowlist omits own package");
+    check(!LinuxVpn.shouldExcludeSelf("com.example.vpn", List.of("com.example.vpn"), null),
+        "shouldExcludeSelf false when allowlist includes own package");
+
     var addrs = List.of(new LinuxVpn.Cidr(v4Addr, 30), new LinuxVpn.Cidr(v6Addr, 126));
     var routes = List.of(
         new LinuxVpn.Cidr(LinuxVpn.parseNumericAddress("0.0.0.0"), 0),
@@ -77,32 +107,47 @@ public final class LinuxVpnCheck {
         new LinuxVpn.Cidr(LinuxVpn.parseNumericAddress("10.0.0.5"), 8),
         new LinuxVpn.Cidr(LinuxVpn.parseNumericAddress("fd00::1"), 8));
 
-    String v4 = LinuxVpn.buildV4Batch("tun0", 1200, addrs, routes, excluded);
+    String v4 = LinuxVpn.buildV4Batch("tun0", 1200, addrs, routes, excluded, -1);
     check(v4.contains("link set dev tun0 mtu 1200 up\n"), "v4 batch sets mtu and brings link up");
     check(v4.contains("addr replace 172.19.0.1/30 dev tun0\n"), "v4 batch adds IPv4 address");
     check(!v4.contains("fdfe:dcba:9876"), "v4 batch omits IPv6 addresses");
+    check(!v4.contains("route flush"), "v4 setup batch does not flush foreign table 200");
     check(v4.contains("route replace 0.0.0.0/0 dev tun0 table 200\n"), "v4 batch installs default route in table 200");
     check(v4.contains("route replace 192.168.1.0/24 dev tun0 table 200\n"), "v4 batch masks route host bits");
     check(v4.contains("route replace throw 10.0.0.0/8 table 200\n"), "v4 batch installs masked throw exclusion");
     check(v4.contains("rule add pref 100 fwmark " + LinuxVpn.VPN_BYPASS_MARK + " lookup main\n"), "v4 batch adds fwmark bypass rule");
+    check(!v4.contains("pref 105"), "v4 batch omits uidrange when excludeUid < 0");
     check(v4.contains("rule add pref 110 to 127.0.0.0/8 lookup main\n"), "v4 batch preserves loopback");
     check(v4.contains("rule add pref 120 lookup main suppress_prefixlength 0\n"), "v4 batch preserves local subnets");
     check(v4.contains("rule add pref 200 lookup 200\n"), "v4 batch directs traffic to table 200");
 
-    String v4NoRoutes = LinuxVpn.buildV4Batch("tun0", 0, List.of(new LinuxVpn.Cidr(v4Addr, 30)), List.of(), List.of());
+    String v4Self = LinuxVpn.buildV4Batch("tun0", 1400, addrs, routes, excluded, 0);
+    check(v4Self.contains("rule add pref 105 uidrange 0-0 lookup main\n"), "v4 batch adds uidrange rule when own package excluded");
+
+    String v4NoRoutes = LinuxVpn.buildV4Batch("tun0", 0, List.of(new LinuxVpn.Cidr(v4Addr, 30)), List.of(), List.of(), -1);
     check(v4NoRoutes.contains("mtu 1500 up\n"), "v4 batch defaults non-positive mtu to 1500");
     check(!v4NoRoutes.contains("rule add"), "v4 batch skips ip rules when no IPv4 routes");
 
-    String v6 = LinuxVpn.buildV6Batch("tun0", addrs, routes, excluded);
+    String v6 = LinuxVpn.buildV6Batch("tun0", addrs, routes, excluded, 1000);
     check(v6.contains("addr replace "), "v6 batch adds IPv6 address");
+    check(!v6.contains("route flush"), "v6 setup batch does not flush foreign table 200");
     check(v6.contains("route replace throw fd00:0:0:0:0:0:0:0/8 table 200\n"), "v6 batch adds masked IPv6 throw exclusion");
+    check(v6.contains("rule add pref 105 uidrange 1000-1000 lookup main\n"), "v6 batch adds uidrange rule when own package excluded");
     check(v6.contains("rule add pref 110 to ::1/128 lookup main\n"), "v6 batch preserves ::1");
-    check("".equals(LinuxVpn.buildV6Batch("tun0", List.of(new LinuxVpn.Cidr(v4Addr, 30)), List.of(), List.of())),
+    check("".equals(LinuxVpn.buildV6Batch("tun0", List.of(new LinuxVpn.Cidr(v4Addr, 30)), List.of(), List.of(), -1)),
         "v6 batch empty when no IPv6 addresses or routes");
 
-    String teardown = LinuxVpn.buildTeardownRules();
+    String v6Rollback = LinuxVpn.buildV6RollbackBatch("tun0", addrs, true);
+    check(v6Rollback.contains("rule del pref 200\n") && v6Rollback.contains("rule del pref 105\n")
+        && v6Rollback.contains("route flush table 200\n") && v6Rollback.contains("addr del "),
+        "v6 rollback removes partial IPv6 rules, routes, and addresses");
+
+    String teardown = LinuxVpn.buildTeardownRules(false);
     check(teardown.contains("rule del pref 200\n") && teardown.contains("rule del pref 100\n")
-        && teardown.contains("route flush table 200\n"), "teardown deletes rules and flushes table 200");
+        && !teardown.contains("pref 105") && teardown.contains("route flush table 200\n"),
+        "teardown without excludeSelf deletes owned rules and flushes table 200");
+    check(LinuxVpn.buildTeardownRules(true).contains("rule del pref 105\n"),
+        "teardown with excludeSelf deletes pref 105");
 
     check("nameserver 172.19.0.2\n".equals(LinuxVpn.formatResolvConf(List.of(v4Dns, v6Dns), false)),
         "resolv.conf omits IPv6 DNS when IPv6 inactive");
@@ -129,11 +174,15 @@ public final class LinuxVpnCheck {
         check(LinuxVpn.protectSocket(s), "live protectSocket sets SO_MARK");
         check(LinuxVpn.protectDatagramSocket(ds), "live protectDatagramSocket sets SO_MARK");
       }
-      var builder = new LinuxVpn.ShadowSimVpnServiceBuilder();
-      builder.mtu = 1280;
-      builder.addresses.add(new LinuxVpn.Cidr(v4Addr, 30));
-      builder.routes.add(new LinuxVpn.Cidr(LinuxVpn.parseNumericAddress("198.51.100.1"), 24));
-      int fd = LinuxVpn.openAndConfigureTun(builder);
+      var cfg = new LinuxVpn.Config(
+          1280,
+          true,
+          List.of(new LinuxVpn.Cidr(v4Addr, 30)),
+          List.of(new LinuxVpn.Cidr(LinuxVpn.parseNumericAddress("198.51.100.0"), 24)),
+          List.of(),
+          List.of(),
+          false);
+      int fd = LinuxVpn.openAndConfigureTun(cfg);
       check(fd >= 0, "live openAndConfigureTun opens TUN fd and configures interface");
       if (fd >= 0) LinuxVpn.closeQuietly(fd);
       LinuxVpn.teardown();
