@@ -102,7 +102,8 @@ def train(state, key):
         lists.mkdir(parents=True)
         (lists / "one").write_text("10 Test#method\n" + CLASS + "\n")
         args.append(apk)
-    env = dict(os.environ, KEY=key, _JAVA_OPTIONS=OPTIONS)
+    # Training must force a cold child even when its caller (including a nested run) opts into standbys.
+    env = dict(os.environ, KEY=key, _JAVA_OPTIONS=OPTIONS, APKSIM_STANDBY="1")
     if key == "pair":
         env["_JAVA_OPTIONS"] += f' -Dapksim.testOutputs="{state / "reports"}"'
     if key == "interrupt":
@@ -237,8 +238,7 @@ def check():
         probe(ordinary, ordinary / "cache", "other", "refuse")
         os.environ["APKSIM_STANDBY"] = "1"
         probe(ordinary, ordinary / "cache", "apkaot", "refuse")
-        os.environ["APKSIM_STANDBY"] = "0"
-        # The builder must replace this inherited value on each launch and drop it at create.
+        # The builder must replace the inherited stage on each launch and drop it at create.
         (root / "apksim").symlink_to(Path(__file__).resolve())
         state = root / "training state"
         apk = Path(os.environ["FIXTURE"]).stat()
