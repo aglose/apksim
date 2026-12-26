@@ -516,6 +516,9 @@ replaced`). Not in `--instrument` runs (no Host loop). `drive.py`/`ctl.py` sleep
 beside a spinning ProgressBar, a node after 1.5 s and a label going away (`apksim://faults?load=MS`), a timeout.
 `ctl.py apps|container PKG|erase PKG` lists, locates and deletes app data (erase refuses while an instance holds it),
 erase with each slot's `<slot>.device/` (its /sdcard and Settings values, `SlotDevice`).
+Before probing any slot lock, erase checks the package syntax and exact directory entry under `cache/data`
+(including case on a Mac) and refuses links along the path to the locks. `scripts/ctl-erase-check.py` (CI quick
+check) uses temporary slots and holds a lock across processes in checkout, installed and `APKSIM_HOME` layouts.
 `scripts/ctl.py list` / `ctl.py [@PID|@PORT|@APKNAME] CMD [ARGS] [';' CMD...]` finds running instances by themselves
 (each writes `work/tmp/<pid>/control.port`, and `launch.info` with APK, device and launch owner); `--control auto` takes a free port.
 `ctl.py` (for a chain of commands) and `drive.py` print the length instead of the text of `type`, `type64`, `autofill fill`,
