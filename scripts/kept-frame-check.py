@@ -191,6 +191,24 @@ def main():
         got = app.shot("again")
         check(got == colour(last) and app.stats()[3] == s2[3], f"shot again: the same frame, not read again; got {got}")
 
+        last = app.go("draw")
+        before = app.stats()
+        app.go("bitmap")
+        pixel = int(re.findall(r"glframefixture: bitmap=(\d+)", app.text())[-1])
+        after = app.stats()
+        got = app.shot("after-bitmap")
+        check(pixel == int.from_bytes(bytes(colour(last)), "big") and got == colour(last)
+              and after[3] == before[3] + 1 and app.stats()[3] == after[3],
+              f"getBitmap then shot: both show frame {last} after one read, got {pixel:#08x} and {got}")
+
+        last = app.go("replace-context")
+        error = int(re.findall(r"glframefixture: error=(\d+)", app.text())[-1])
+        got = app.shot("new-context")
+        check(error == 0x500 and got == colour(last), f"unshared context, same window: frame {last}, got {got}, GL error {error:#x}")
+        last = app.go("draw")
+        got = app.shot("new-context-again")
+        check(got == colour(last), f"next frame in the new context: frame {last}, got {got}")
+
         app.go("run")
         app.undrawn("a moving view", True)
         since = app.go("frame")
@@ -333,6 +351,9 @@ def main():
         check(got == colour(last) and b[1] - a[1] == 3 and b[2] == a[2],
               f"OpenGL ES 1: each frame is read as it is swapped ({b[1] - a[1]} read, {b[2] - a[2]} kept), frame {last}, got {frame_of(got, 0, last, 0)}")
         app.go("es3")
+        app.go("transparent")
+        got = app.shot("alpha")
+        check(got == (255, 255, 255), f"ES 3 with an RGB draw framebuffer: transparent window over white, got {got}")
         a = app.stats()
         last = app.go("draw&n=3")
         b = app.stats()

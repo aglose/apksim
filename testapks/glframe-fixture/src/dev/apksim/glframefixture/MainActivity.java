@@ -2,6 +2,7 @@ package dev.apksim.glframefixture;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.graphics.SurfaceTexture;
 import android.opengl.EGL14;
 import android.opengl.EGLConfig;
@@ -23,6 +24,8 @@ import android.widget.FrameLayout;
  *
  * <p>Steps: draw (N frames), run and stop (a frame every 14 ms or so), frame (which one is it), resize (the view's other
  * size), preserved (EGL_BUFFER_PRESERVED: from then on a frame paints one quarter of the window, K % 4, over the last),
+ * bitmap (read the view), transparent (swap with an RGB draw target),
+ * replace-context (keep the surface and draw in an unshared context),
  * close (the surface), close-context (the context, then the surface), open, es1, es2, es3 (a new context and surface).
  */
 public class MainActivity extends Activity implements TextureView.SurfaceTextureListener {
@@ -79,6 +82,15 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     String what = intent.getData().getQueryParameter("do");
     String n = intent.getData().getQueryParameter("n");
     int count = n == null ? 1 : Integer.parseInt(n);
+    if (what.equals("transparent")) view.setOpaque(false);
+    if (what.equals("bitmap")) {
+      Bitmap b = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
+      view.getBitmap(b);
+      System.out.println("glframefixture: bitmap=" + (b.getPixel(0, 0) & 0xffffff));
+      b.recycle();
+      shown(what);
+      return;
+    }
     if (what.equals("resize")) {
       small = !small;
       view.setLayoutParams(place());
@@ -107,6 +119,37 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         case "preserved" -> {
           EGL14.eglSurfaceAttrib(display, surface, EGL14.EGL_SWAP_BEHAVIOR, EGL14.EGL_BUFFER_PRESERVED);
           preserved = true;
+        }
+        case "transparent" -> {
+          // First ES 3 swap. A different, RGB-only draw target must not hide the window's alpha.
+          GLES20.glClearColor(0, 0, 0, 0);
+          GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+          int target = 0x8CA9;  // GL_DRAW_FRAMEBUFFER
+          int[] fbo = new int[1], rgb = new int[1], bound = new int[1];
+          GLES20.glGenFramebuffers(1, fbo, 0);
+          GLES20.glBindFramebuffer(target, fbo[0]);
+          GLES20.glGenRenderbuffers(1, rgb, 0);
+          GLES20.glBindRenderbuffer(GLES20.GL_RENDERBUFFER, rgb[0]);
+          GLES20.glRenderbufferStorage(GLES20.GL_RENDERBUFFER, GLES20.GL_RGB565, 4, 4);
+          GLES20.glFramebufferRenderbuffer(target, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_RENDERBUFFER, rgb[0]);
+          if (GLES20.glCheckFramebufferStatus(target) != GLES20.GL_FRAMEBUFFER_COMPLETE) throw new IllegalStateException("RGB target");
+          EGL14.eglSwapBuffers(display, surface);
+          GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, bound, 0);
+          if (bound[0] != fbo[0] || GLES20.glGetError() != 0) throw new IllegalStateException("draw framebuffer changed");
+          GLES20.glBindFramebuffer(target, 0);
+          GLES20.glDeleteFramebuffers(1, fbo, 0);
+          GLES20.glDeleteRenderbuffers(1, rgb, 0);
+        }
+        case "replace-context" -> {
+          // Leave the window alive. EGL can give the new, unshared context the very same handle.
+          EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT);
+          EGL14.eglDestroyContext(display, context);
+          context = EGL14.eglCreateContext(display, config, EGL14.EGL_NO_CONTEXT,
+              new int[] {EGL14.EGL_CONTEXT_CLIENT_VERSION, version, EGL14.EGL_NONE}, 0);
+          if (!EGL14.eglMakeCurrent(display, surface, surface, context)) throw new IllegalStateException("replace context");
+          GLES20.glEnable(-1);  // the app's GL_INVALID_ENUM must survive the swap
+          draw();
+          System.out.println("glframefixture: error=" + GLES20.glGetError());
         }
         case "close" -> close(false);
         case "close-context" -> close(true);

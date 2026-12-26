@@ -276,13 +276,13 @@ public final class EglWindow {
    */
   private boolean keep(boolean opaque) {
     long context = address(Gl.call("eglGetCurrentContext", "P"));
-    boolean fresh = kept == 0 || keptWidth != width || keptHeight != height;
-    if (!fresh && context != keptContext && ((int) Gl.call("glIsTexture", "II", kept) & 0xff) == 0) fresh = true;  // not one that shares it
+    // EGL can reuse the handle of a destroyed context. Only the texture tells us whether this one shares it.
+    boolean shared = kept != 0 && ((int) Gl.call("glIsTexture", "II", kept) & 0xff) != 0;
+    boolean fresh = !shared || keptWidth != width || keptHeight != height;
     boolean es3 = keptEs3;
     if (fresh || context != keptContext) {
       String version = Gl.string(Gl.call("glGetString", "PI", 0x1F02 /* GL_VERSION */));
-      // OpenGL ES 1 has no framebuffer objects to read a texture with, and a multisampled buffer is not copied into one.
-      if (version == null || version.startsWith("OpenGL ES-") || get(0x80A8 /* GL_SAMPLE_BUFFERS */) != 0) {
+      if (version == null || version.startsWith("OpenGL ES-")) {
         readEach = true;
         return false;
       }
@@ -292,36 +292,46 @@ public final class EglWindow {
     int framebuffer = get(es3 ? 0x8CAA /* GL_READ_FRAMEBUFFER_BINDING */ : 0x8CA6 /* GL_FRAMEBUFFER_BINDING */);
     if (framebuffer != 0) Gl.call("glBindFramebuffer", "VII", target, 0);
     int source = es3 ? get(0x0C02 /* GL_READ_BUFFER */) : GL_BACK;
-    if (source != GL_BACK) Gl.call("glReadBuffer", "VI", GL_BACK);
     int bound = get(0x8069 /* GL_TEXTURE_BINDING_2D */);
-    boolean failed = false;
+    if (source != GL_BACK) Gl.call("glReadBuffer", "VI", GL_BACK);
     forget();
-    if (fresh) {
-      // The same texture again for a window that changed its size; a new one in a context that does not have it.
-      int name = kept != 0 && ((int) Gl.call("glIsTexture", "II", kept) & 0xff) != 0 ? kept : KEPT_NAMES.incrementAndGet();
-      Gl.call("glBindTexture", "VII", 0x0DE1 /* GL_TEXTURE_2D */, name);
-      // No mipmaps, so that the texture is complete whatever its size (it is only ever a framebuffer's attachment).
-      Gl.call("glTexParameteri", "VIII", 0x0DE1, 0x2801 /* GL_TEXTURE_MIN_FILTER */, 0x2600 /* GL_NEAREST */);
-      Gl.call("glCopyTexImage2D", "VIIIIIIII", 0x0DE1, 0, get(0x0D55 /* GL_ALPHA_BITS */) > 0 ? 0x1908 /* GL_RGBA */ : 0x1907 /* GL_RGB */,
-          0, 0, width, height, 0);
-      kept = name;
-      keptWidth = width;
-      keptHeight = height;
-      keptEs3 = es3;
-      proven = false;
-      failed = (int) Gl.call("glGetError", "I") != 0;  // no texture with a made-up name here, or none of this format
-    } else {
-      Gl.call("glBindTexture", "VII", 0x0DE1, kept);
-      Gl.call("glCopyTexSubImage2D", "VIIIIIIII", 0x0DE1, 0, 0, 0, 0, 0, width, height);
+    try {
+      if (fresh) {
+        // These queries describe the draw framebuffer, which on ES 3 can differ from the read framebuffer.
+        int draw = es3 ? get(0x8CA6 /* GL_DRAW_FRAMEBUFFER_BINDING */) : 0;
+        if (draw != 0) Gl.call("glBindFramebuffer", "VII", 0x8CA9 /* GL_DRAW_FRAMEBUFFER */, 0);
+        boolean multisampled = get(0x80A8 /* GL_SAMPLE_BUFFERS */) != 0;
+        int format = get(0x0D55 /* GL_ALPHA_BITS */) > 0 ? 0x1908 /* GL_RGBA */ : 0x1907 /* GL_RGB */;
+        if (draw != 0) Gl.call("glBindFramebuffer", "VII", 0x8CA9, draw);
+        if (multisampled) {
+          readEach = true;
+          return false;
+        }
+        int name = shared ? kept : KEPT_NAMES.incrementAndGet();
+        Gl.call("glBindTexture", "VII", 0x0DE1 /* GL_TEXTURE_2D */, name);
+        // Leave the app's pending GL errors alone. The reader checks the attachment and proves the first copy.
+        if (get(0x8069 /* GL_TEXTURE_BINDING_2D */) != name) {
+          readEach = true;
+          return false;
+        }
+        // No mipmaps, so that the texture is complete whatever its size.
+        Gl.call("glTexParameteri", "VIII", 0x0DE1, 0x2801 /* GL_TEXTURE_MIN_FILTER */, 0x2600 /* GL_NEAREST */);
+        Gl.call("glCopyTexImage2D", "VIIIIIIII", 0x0DE1, 0, format, 0, 0, width, height, 0);
+        kept = name;
+        keptWidth = width;
+        keptHeight = height;
+        proven = false;
+      } else {
+        Gl.call("glBindTexture", "VII", 0x0DE1, kept);
+        Gl.call("glCopyTexSubImage2D", "VIIIIIIII", 0x0DE1, 0, 0, 0, 0, 0, width, height);
+      }
+    } finally {
+      Gl.call("glBindTexture", "VII", 0x0DE1, bound);
+      if (source != GL_BACK) Gl.call("glReadBuffer", "VI", source);
+      if (framebuffer != 0) Gl.call("glBindFramebuffer", "VII", target, framebuffer);
     }
-    Gl.call("glBindTexture", "VII", 0x0DE1, bound);
-    if (source != GL_BACK) Gl.call("glReadBuffer", "VI", source);
-    if (framebuffer != 0) Gl.call("glBindFramebuffer", "VII", target, framebuffer);
+    keptEs3 = es3;
     keptContext = context;
-    if (failed) {
-      readEach = true;
-      return false;
-    }
     // Another context reads the texture: it sees only what this one has handed to the GPU.
     Gl.call("glFlush", "V");
     keptOpaque = opaque;

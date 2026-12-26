@@ -3411,14 +3411,14 @@ public class Host {
   }
 
   /**
-   * -Dapksim.lazyRaster=true, and nothing shows the screen now: no window, stream, recording (`record`, a flight
+   * -Dapksim.lazyRaster=true, and nothing shows the screen now: no window, stream, framewatch, recording (`record`, a flight
    * recording's screen) or shared surface, which are all that take the frames HwRenderer presents. Frames are then
    * recorded and not drawn; what asks for pixels (`shot`, a screenshot, a new stream) draws the last one then
    * ({@link #flushRaster}).
    */
   private boolean deferRaster() {
-    return !firstFrame && Boolean.getBoolean("apksim.lazyRaster")
-        && !SimWindow.displayAvailable() && !FrameStream.active() && !FlightRecorder.screen && !MjpegRecorder.recording()
+    return !firstFrame && Boolean.getBoolean("apksim.lazyRaster") && !MjpegRecorder.recording()
+        && !SimWindow.displayAvailable() && !FrameStream.active() && !FlightRecorder.screen
         && !SharedSurface.active();
   }
 

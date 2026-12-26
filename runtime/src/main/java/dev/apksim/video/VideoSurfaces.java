@@ -27,6 +27,8 @@ public final class VideoSurfaces {
     volatile java.util.function.Supplier<Bitmap> unread;
     /** Counts the unread pictures: one that comes while another is read stays unread. Guarded by readers. */
     long unreadCount;
+    /** A read can update the bitmap without updating the display list (getBitmap, a software draw). Guarded by readers. */
+    boolean redraw;
     /** The picture's {@link #turn()}. Guarded by readers. */
     long turn;
     // HWUI can rasterize the preceding display list while the main thread records its successor.
@@ -163,6 +165,7 @@ public final class VideoSurfaces {
 
   private static void forget(Entry e) {
     if (e == null) return;
+    e.unread = null;  // discard any read still in flight
     unpin(e.picture);
     unpin(e.recorded);
     unpin(e.previous);
@@ -266,23 +269,29 @@ public final class VideoSurfaces {
     tell(surface, e);
   }
 
-  /** Reads the picture [e]'s producer left unread, if any. Any thread; never with the lock held, as the read can take a while. */
+  /** Serialize taking and installing this surface's picture. Never hold the shared pin lock through a GPU read. */
   private static void read(Entry e) {
-    java.util.function.Supplier<Bitmap> source = e == null ? null : e.unread;
-    if (source == null) return;
-    long count;
-    synchronized (readers) {
-      count = e.unreadCount;
-    }
-    Bitmap picture = source.get();
-    synchronized (readers) {
-      if (e.unread != source) return;  // a picture published since is the newer one
-      if (e.unreadCount == count) e.unread = null;
-      if (picture == null) return;
-      pin(picture);
-      Bitmap old = e.picture;
-      e.picture = picture;
-      unpin(old);
+    if (e == null || e.unread == null) return;
+    synchronized (e) {
+      java.util.function.Supplier<Bitmap> source;
+      long count;
+      synchronized (readers) {
+        source = e.unread;
+        if (source == null) return;
+        count = e.unreadCount;
+      }
+      Bitmap picture = source.get();
+      synchronized (readers) {
+        if (e.unread != source) return;  // a picture published since is the newer one
+        if (picture != null) {
+          pin(picture);
+          Bitmap old = e.picture;
+          e.picture = picture;
+          unpin(old);
+          e.redraw = true;
+        }
+        if (e.unreadCount == count) e.unread = null;
+      }
     }
   }
 
@@ -292,8 +301,11 @@ public final class VideoSurfaces {
    */
   public static void readAll() {
     for (Entry e : ENTRIES.values()) {
-      if (e.unread == null) continue;
       read(e);
+      synchronized (readers) {
+        if (!e.redraw) continue;
+        e.redraw = false;
+      }
       if (e.view instanceof TextureView view) PictureFrames.arrived(view, e.picture);
       else e.view.invalidate();
       if (e.view.isDirty()) dev.apksim.Host.displayListLost(e.view.getRootView());
