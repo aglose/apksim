@@ -957,22 +957,27 @@ and reports a real failure alongside a cancellation. It leaves out aggregate gat
 A category directs investigation, never a reason to change code or retry by itself. No model reads the logs for
 routing. `scripts/main-triage-check.py` checks the selection and payload with fake Actions responses.
 
-## Linux PR pilot
+## Targeted Linux PR checks
 
 `scripts/ci-pr.py plan` in the build selects a subset of the nine Linux legs for narrow changes, taking the union
 over paths (including both sides of a rename). Every other job stays, including privacy, quick checks, the minified
-app, startup and release checks. All subsets keep app smoke, the observer and the whole device suite. Unknown paths,
+app, startup and release checks. All subsets keep app smoke, the observer, replay and the whole device suite. Unknown paths,
 mixed changes outside the list, native, translator, sandbox and startup internals keep all nine. A bad diff fails the
 build. `scripts/ci-leg.sh --check` gets the complete list from the selector.
 
-By default nothing is dropped. For eligible runs the linux-smoke summary compares completion times of the subset's
-dependencies and all dependencies, and flags a missed failure. This estimates time saved on Linux only, without
-predicting runner contention or other workflows. Review at least a week of summaries and investigate every miss before
-setting the repository variable `FAST_PR_MODE=enabled`. Only same-repository PRs may then omit legs. The build checks
-the last completed, non-cancelled push for ci, main-commits, startup-gate and release on main. Failure or no evidence
-keeps all legs. A reduced run checks again at linux-smoke and blocks if health has changed. Re-run **all** jobs for a
-fresh selection. Unset the variable for full coverage on the next run. Main, tags and manual runs always select all legs.
-The release gate also checks the full list independently. Offline coverage in `scripts/ci-pr-check.py`.
+Set the repository variable `FAST_PR_MODE=enabled` to allow a smaller set on the first attempt of a same-repository
+PR. The build checks the last completed, non-cancelled push for ci, main-commits, startup-gate and release on main.
+Failure or no evidence keeps all legs. A reduced run checks again at linux-smoke and blocks if health has changed.
+Re-run **all** jobs to restore the full matrix. Unset the variable to turn off selection for new runs. Forks, main,
+tags and manual runs always select all legs. The release gate checks the full list independently.
+
+When all legs run on an eligible diff, linux-smoke compares the completion times of the proposed and full sets of
+dependencies and flags a missed failure. This estimates Linux time only, without predicting runner contention.
+Before widening the list, replay the paths against recent PR runs and check failed jobs across **all** attempts,
+including cancelled runs. Compare timings only for matching job layouts. The Dec 19–26, 2026 replay found 32
+eligible runs out of 674 internal runs. One failed sign-in replay on a change to crossapp-check.py passed on retry,
+so every subset keeps replay. The 12 completed runs with the current layout showed a median finish advantage of
+zero seconds. Fewer jobs can free runners even when the same job finishes last. Offline tests in `scripts/ci-pr-check.py`.
 
 ## How long a pull request waits
 

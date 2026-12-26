@@ -15,7 +15,7 @@ java = "runtime/src/main/java/dev/apksim/"
 class Selection(unittest.TestCase):
     def test_selection(self):
         paths = ["scripts/swipe-check.py", "scripts/serve-check.py", "docs/beam.md"]
-        self.assertEqual(pr["subset"](paths), ["app", "timing", "serve", "suites"])
+        self.assertEqual(pr["subset"](paths), ["app", "timing", "serve", "replay", "suites"])
         for path in ("native/elfloader.c", "apksim", ".github/workflows/release.yml", java + "Main.java",
                      java + "dex/Probes.java", java + "health/ShadowSimPackageManager.java", "unknown",
                      "scripts/swipe-check.py\nother"):
@@ -23,6 +23,9 @@ class Selection(unittest.TestCase):
         self.assertEqual(pr["subset"]([]), all_legs)
 
     def test_cross_subsystem_checks(self):
+        # The first attempt of run 51100803775 failed replay on this diff. Its retry passed.
+        self.assertEqual(pr["subset"](["scripts/crossapp-check.py"]), ["app", "replay", "suites", "tools"])
+        self.assertEqual(pr["subset"](["scripts/instrument-check.py"]), ["app", "replay", "suites"])
         for path in ("ble/Ble.java", "wear/HealthServices.java", "health/Store.java", "camera/FakeCamera.java"):
             self.assertIn("replay", pr["subset"]([java + path]))  # scene-check.sh across devices
         for test in ("Bluetooth", "NullBinding", "Thermal"):
@@ -43,26 +46,40 @@ class Selection(unittest.TestCase):
     def test_opt_in(self):
         with tempfile.TemporaryDirectory() as d:
             out = Path(d) / "out"
-            def plan(event="pull_request", mode="enabled", internal="true", health=True):
+            def plan(event="pull_request", mode="enabled", internal="true", health=True, attempt="1"):
                 out.write_text("")
                 with patch.dict(os.environ, GITHUB_OUTPUT=str(out), GITHUB_EVENT_NAME=event, FAST_PR_MODE=mode,
-                                BASE="base", HEAD_SHA="head", INTERNAL=internal), patch.dict(
+                                BASE="base", HEAD_SHA="head", INTERNAL=internal, GITHUB_RUN_ATTEMPT=attempt), patch.dict(
                                     pr["plan"].__globals__, healthy=lambda: health), patch(
                                         "subprocess.check_output", return_value=b"scripts/swipe-check.py\0"):
                     pr["plan"]()
                 return dict(line.split("=", 1) for line in out.read_text().splitlines())
 
-            self.assertEqual(json.loads(plan()["legs"]), ["app", "timing", "suites"])
+            self.assertEqual(json.loads(plan()["legs"]), ["app", "timing", "replay", "suites"])
             self.assertEqual(plan(mode="")["pilot"], "true")
-            for case in (plan(mode=""), plan(internal="false"), plan(health=False), plan("push"), plan("workflow_dispatch")):
+            for case in (plan(attempt="2"), plan(mode=""), plan(internal="false"), plan(health=False),
+                         plan("push"), plan("workflow_dispatch")):
                 self.assertEqual(json.loads(case["legs"]), all_legs)
+
+    def test_recheck(self):
+        with tempfile.TemporaryDirectory() as d:
+            summary = Path(d) / "summary"
+            legs = json.dumps(pr["subset"](["scripts/crossapp-check.py"]))
+            with patch.dict(os.environ, LEGS=legs, PROPOSED=legs, GITHUB_STEP_SUMMARY=str(summary)):
+                with patch.dict(pr["report"].__globals__, healthy=lambda: False):
+                    with self.assertRaisesRegex(SystemExit, "Main health changed"):
+                        pr["report"]()
+                    self.assertFalse(summary.exists())
+                with patch.dict(pr["report"].__globals__, healthy=lambda: True):
+                    pr["report"]()
+                    self.assertIn("Reduced Linux matrix: app, replay, suites, tools", summary.read_text())
 
     def test_shadow(self):
         jobs = [dict(name=x, conclusion="success", completed_at="2026-12-20T10:00:00Z")
                 for x in ("changes", "build", "instrument-checks", "quick-checks", "minified",
-                          "linux-minified", "linux (app)", "linux (suites)", "linux (tools)")]
+                          "linux-minified", "linux (app)", "linux (replay)", "linux (suites)", "linux (tools)")]
         def report():
-            return pr["comparison"](jobs, ["app", "suites"], ["app", "suites", "tools"])
+            return pr["comparison"](jobs, ["app", "replay", "suites"], ["app", "replay", "suites", "tools"])
         with patch.dict(os.environ, AFFECTED="false"):
             jobs[-1]["completed_at"] = "2026-12-20T10:03:00Z"
             self.assertIn("180s earlier", report())
