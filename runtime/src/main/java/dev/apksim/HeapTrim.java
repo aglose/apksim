@@ -4,7 +4,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Gives the Java heap's unused pages back to the system while an instance (or a standby) is idle. HotSpot's serial
- * collector keeps every page it has touched: the 64 MB young generation is dirty for good after its first fill, empty
+ * collector keeps every page it has touched: the young generation stays dirty after its first fill, empty
  * or not, and the old generation keeps what it held before a full collection shrank it. None of it is in use between
  * frames of a still screen, which is where an instance spends most of its life (~45-60 MB of an idle instance).
  *
@@ -12,8 +12,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * and runs one young collection; {@link #trim} with a full one is for a standby that has just warmed up and for memory
  * pressure. While armed, the end of every collection replaces the free part of each heap space with fresh pages,
  * inside the collection's pause, so no thread can be allocating there. {@link #busy} (the next frame or input, a launch
- * handed to the standby) disarms it: a running app's collections cost what they did, and the young generation is
- * written again as the app allocates, a page fault per 16 KB, once.
+ * handed to the standby) disarms idle trimming. A forced young collection still returns eden's free pages, which
+ * fault back in as the app allocates. Ordinary young collections while busy leave those pages alone.
  *
  * <p>Off with {@code -Dapksim.heapTrim=false} or {@code APKSIM_HEAP_TRIM=0}, with another collector than the serial one, and on a JDK whose
  * structure table lacks the names read (see heaptrim.c). {@code -Dapksim.heapTrim.log=true} prints each trim.
@@ -165,7 +165,7 @@ public final class HeapTrim {
     }
   }
 
-  /** The instance is in use again: collections stop trimming. */
+  /** The instance is in use again: stop idle trimming. */
   static void busy() {
     wanted = false;
     if (state > 0) nativeArm(false);
@@ -173,7 +173,8 @@ public final class HeapTrim {
 
   /**
    * Fills what is left of eden with garbage, which makes the next allocation collect the young generation: the JVM
-   * has no call for a young collection alone, and a full one stops the app for 100 ms and more. Also NativeMemory's.
+   * has no call for a young collection alone, and a full one stops the app for 100 ms and more. Even when
+   * NativeMemory calls this during a scroll, the collection gives back the pages the filler just dirtied.
    * False when the heap's spaces are unknown: a full collection ran instead.
    */
   static boolean youngCollection() {
@@ -182,11 +183,18 @@ public final class HeapTrim {
       System.gc();
       return false;
     }
-    long start = nativeCollections();
-    long chunks = nativeEdenBytes() / CHUNK + 8;
-    for (long i = 0; i < chunks && nativeCollections() == start; i++) sink = new byte[CHUNK];
-    sink = null;
-    return true;
+    nativeFilling(true);
+    try {
+      long start = nativeCollections();
+      long chunks = nativeEdenBytes() / CHUNK + 8;
+      for (long i = 0; i < chunks && nativeCollections() == start; i++) {
+        sink = new byte[CHUNK];
+        sink = null;  // the next allocation can collect: do not carry a megabyte of filler into a survivor space
+      }
+      return true;
+    } finally {
+      nativeFilling(false);
+    }
   }
 
   private static final int CHUNK = 1 << 20;
@@ -243,6 +251,8 @@ public final class HeapTrim {
     }
     return libLoaded;
   }
+
+  private static native void nativeFilling(boolean start);
 
   private static native long nativeEdenBytes();
 

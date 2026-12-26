@@ -8,7 +8,8 @@
 // and commits a range (mmap MAP_FIXED over it; madvise MADV_DONTNEED on Linux). It runs in JVMTI's
 // GarbageCollectionFinish callback, which the VM thread calls inside the collection's pause: every Java thread is
 // stopped and holds no allocation buffer, so nothing can allocate in the range meanwhile. The pages come back, zeroed,
-// as the app allocates again.
+// as the app allocates again. A forced young collection also returns free eden pages while busy, just during
+// the fill that triggers it. Ordinary young collections while busy leave those pages alone.
 //
 // The spaces are found as the JDK's serviceability agent finds them: libjvm exports a table describing its own
 // structures (gHotSpotVMStructs), read here by name, so a JDK without those names (or another collector) turns this
@@ -41,6 +42,8 @@ static uintptr_t young_bytes;
 // or is fresh already). Only the VM thread reads and writes them, in the callbacks below.
 static uintptr_t eden_mark, old_mark, old_top_at_start;
 static atomic_int armed;
+// An idle trim and a collection for native pixels can be filling eden at the same time.
+static atomic_int fills;
 static atomic_long collections;
 static int ready;
 
@@ -118,7 +121,14 @@ static void JNICALL gc_finish(jvmtiEnv *jvmti) {
   if (reached > old_mark) old_mark = reached;
   if (*old.top > old_mark) old_mark = *old.top;
   if (*eden.top > eden_mark) eden_mark = *eden.top;
-  if (!atomic_load(&armed)) {
+  int idle = atomic_load(&armed);
+  // NativeMemory fills eden just to start a young collection. Return those pages even during a scroll,
+  // without arming idle trims for later collections.
+  if (idle || atomic_load(&fills)) {
+    discard(*eden.top, written_end(eden_mark, *eden.end));
+    eden_mark = *eden.top;
+  }
+  if (!idle) {
     // Only when this collection actually shrank Tenured (*old.top < old_top_at_start, i.e. a full GC), return freed
     // tail pages (>1 MB) at once rather than holding empty dirty pages during animations.
     if (*old.top < old_top_at_start && *old.top + (1u << 20) < old_mark) {
@@ -127,8 +137,6 @@ static void JNICALL gc_finish(jvmtiEnv *jvmti) {
     }
     return;
   }
-  discard(*eden.top, written_end(eden_mark, *eden.end));
-  eden_mark = *eden.top;
   discard(*from.top, *from.end);  // the survivor spaces are small and change roles: their whole free part
   discard(*to.top, *to.end);
   discard(*old.top, written_end(old_mark, *old.end));
@@ -201,6 +209,10 @@ JNIEXPORT void JNICALL Java_dev_apksim_HeapTrim_nativeArm(JNIEnv *env, jclass cl
 
 JNIEXPORT jlong JNICALL Java_dev_apksim_HeapTrim_nativeCollections(JNIEnv *env, jclass cls) {
   return atomic_load(&collections);
+}
+
+JNIEXPORT void JNICALL Java_dev_apksim_HeapTrim_nativeFilling(JNIEnv *env, jclass cls, jboolean start) {
+  atomic_fetch_add(&fills, start ? 1 : -1);
 }
 
 // Eden's size: how much garbage fills it, for HeapTrim's own young collection.

@@ -130,6 +130,28 @@ public final class HeapTrimCheck {
           + (before >> 20) + " -> " + (after >> 20) + " MB)");
     }
 
+    // Exercise both policies on either host. Successful early collections keep the shorter allowance, never
+    // halve it further. Live growth restores the original allowance and then backs off as before.
+    long normal = NativeMemory.THRESHOLD;
+    long early = NativeMemory.nextThreshold(normal, normal / 2, false, true);
+    if (early != normal / 2 || NativeMemory.nextThreshold(early, early, false, true) != early
+        || NativeMemory.nextThreshold(early, 0, false, true) != normal
+        || NativeMemory.nextThreshold(normal, 0, false, true) != normal * 2
+        || NativeMemory.nextThreshold(normal * 8, 0, false, true) != normal * 8
+        || NativeMemory.nextThreshold(normal, normal, true, true) != normal
+        || NativeMemory.nextThreshold(normal, normal, false, false) != normal) {
+      fail("wrong growth allowance after collecting native allocations");
+    }
+
+    // A burst of native allocations needs a young collection while the app is busy. Its own filler must
+    // not leave a whole dirty eden behind until the next idle trim. Allow for one last chunk and VM noise.
+    long start = HeapTrim.collections();
+    if (!HeapTrim.youngCollection() || HeapTrim.collections() == start) fail("no young collection on demand");
+    long filled = Footprint.bytes();
+    if (filled < 0 || filled - after > eden / 2) {
+      fail("a forced collection left " + ((filled - after) >> 20) + " MB of a " + (eden >> 20) + " MB eden dirty");
+    }
+
     // Up to ~40% of the heap live (each slot's block and its copy of the one before, ~16 KB), so the old generation
     // fills and full collections happen by themselves.
     int threads = 3;

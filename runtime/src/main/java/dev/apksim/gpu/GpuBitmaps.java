@@ -36,8 +36,11 @@ public final class GpuBitmaps {
       && System.getProperty("apksim.instrument") == null;
   private static final int MIN_PIXELS = 64 * 64;
   private static final long BUDGET_BYTES = 32L << 20;
-  /** Frames a copy or an uploaded source survives without being drawn. */
+  /** Frames a reused copy or an uploaded source survives without being drawn. */
   private static final int KEEP_FRAMES = 120;
+  // A recording holds its own reference to the pixels. Keep a first copy only long enough for adjacent
+  // recordings (including a tile alternating between two rounded widths) to show that it is worth caching.
+  private static final int FIRST_FRAMES = 2;
   /** A size asked for again within this many frames gets a copy. */
   private static final int REPEAT_FRAMES = 8;
 
@@ -51,6 +54,7 @@ public final class GpuBitmaps {
   private static final class Entry {
     final Bitmap scaled;
     long used;
+    boolean reused;
 
     Entry(Bitmap scaled) {
       this.scaled = scaled;
@@ -71,7 +75,7 @@ public final class GpuBitmaps {
   }
 
   private static final Map<Key, Entry> SCALED = new HashMap<>();
-  /** Sizes asked for and not made yet, with the frame they were last asked for. */
+  /** Last frame in which another request for this size and content qualifies for a cached copy. */
   private static final Map<Key, Long> SEEN = new HashMap<>();
   /**
    * Every bitmap asked for: {the frame it was first asked for, the frame it was last asked for} (at any size or
@@ -131,12 +135,14 @@ public final class GpuBitmaps {
     Entry e = SCALED.get(key);
     if (e != null) {
       e.used = frame;
+      e.reused = true;
       hits++;
       return e.scaled;
     }
-    Long seen = SEEN.put(key, frame);
     boolean firstOfBitmap = drawn[0] == frame;
-    if (!firstOfBitmap && (seen == null || seen < frame - REPEAT_FRAMES)) {
+    Long until = SEEN.put(key, frame + REPEAT_FRAMES);
+    boolean repeated = until != null && until >= frame;
+    if (!firstOfBitmap && !repeated) {
       return Reason.bitmapNew.reject();
     }
     if (bytes + (long) w * h * 4 > BUDGET_BYTES && !makeRoom((long) w * h * 4)) {
@@ -166,6 +172,7 @@ public final class GpuBitmaps {
     scaled.setHasAlpha(b.hasAlpha());
     e = new Entry(scaled);
     e.used = frame;
+    e.reused = repeated;
     SCALED.put(key, e);
     SEEN.remove(key);
     bytes += (long) w * h * 4;
@@ -297,15 +304,20 @@ public final class GpuBitmaps {
   /** Lets go of copies and sources last drawn before frame {@code stale}. */
   private static void release(long stale) {
     if (SCALED.isEmpty() && SEEN.isEmpty() && DRAWN.isEmpty() && SOURCES.isEmpty()) return;
-    for (Iterator<Entry> i = SCALED.values().iterator(); i.hasNext(); ) {
-      Entry e = i.next();
-      if (e.used < stale) {
-        bytes -= e.scaled.getByteCount();
-        e.scaled.recycle();
-        i.remove();
+    for (Iterator<Map.Entry<Key, Entry>> i = SCALED.entrySet().iterator(); i.hasNext(); ) {
+      Map.Entry<Key, Entry> copy = i.next();
+      Entry e = copy.getValue();
+      if (e.used >= stale) {
+        if (e.reused || e.used >= frame - FIRST_FRAMES) continue;
+        // Remember just the key until the old eviction deadline. Even a View invalidated infrequently
+        // gets the fast blit again when it records the same pixels at the same size.
+        SEEN.put(copy.getKey(), e.used + KEEP_FRAMES);
       }
+      bytes -= e.scaled.getByteCount();
+      e.scaled.recycle();
+      i.remove();
     }
-    SEEN.values().removeIf(f -> f < frame - REPEAT_FRAMES);
+    SEEN.values().removeIf(until -> until < frame);
     DRAWN.values().removeIf(f -> f[1] < stale);
     for (Iterator<Source> i = SOURCES.values().iterator(); i.hasNext(); ) {
       Source s = i.next();
@@ -324,6 +336,7 @@ public final class GpuBitmaps {
   public static void trim() {
     TrackedRuntimeShader.trimIdle();
     release(frame);
+    SEEN.clear();
     freeScratch();
     GpuNative.trimPools();
   }
