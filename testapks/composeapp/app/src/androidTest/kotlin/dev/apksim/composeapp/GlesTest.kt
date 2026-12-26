@@ -4,20 +4,30 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.graphics.SurfaceTexture
+import android.media.ImageReader
 import android.opengl.EGL14
 import android.opengl.EGLConfig
 import android.opengl.EGLContext
+import android.opengl.EGLExt
 import android.opengl.EGLSurface
 import android.opengl.GLES20
 import android.opengl.GLES30
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.view.Surface
 import android.view.TextureView
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.nio.ByteBuffer
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import javax.microedition.khronos.egl.EGL10
 import javax.microedition.khronos.egl.EGLConfig as EGLConfig10
 import javax.microedition.khronos.egl.EGLContext as EGLContext10
@@ -455,6 +465,11 @@ class GlesTest {
       assertNotEquals("eglCreateContext: ${egl.eglGetError()}", EGL10.EGL_NO_CONTEXT, ctx)
       val surface = egl.eglCreateWindowSurface(dpy, configs[0], texture, null)
       assertNotEquals("eglCreateWindowSurface: ${egl.eglGetError()}", EGL10.EGL_NO_SURFACE, surface)
+      val size = IntArray(2)
+      assertTrue(egl.eglQuerySurface(dpy, surface, EGL10.EGL_WIDTH, size))
+      assertEquals("EGL10 SurfaceTexture width", 64, size[0])
+      assertTrue(egl.eglQuerySurface(dpy, surface, EGL10.EGL_HEIGHT, size))
+      assertEquals("EGL10 SurfaceTexture height", 64, size[0])
       assertTrue(egl.eglMakeCurrent(dpy, surface, surface, ctx))
       try {
         assertEquals(ctx, egl.eglGetCurrentContext())
@@ -473,6 +488,330 @@ class GlesTest {
     } finally {
       texture.release()
       egl.eglTerminate(dpy)
+    }
+  }
+
+  /**
+   * Java EGL14 drawing into ImageReader.getSurface() (issue 1146): buffer size matches the reader,
+   * OnImageAvailableListener fires on swap, pixels arrive right-side-up with format alpha rules, and
+   * eglPresentationTimeANDROID sets the image timestamp.
+   */
+  @Test
+  fun javaEglDrawsIntoAnImageReader() {
+    val ht = HandlerThread("gles-reader").apply { start() }
+    val reader = ImageReader.newInstance(64, 48, PixelFormat.RGBA_8888, 3)
+    val rgbx = ImageReader.newInstance(32, 24, PixelFormat.RGBX_8888, 2)
+    val rgb565 = ImageReader.newInstance(32, 24, PixelFormat.RGB_565, 2)
+    val direct = ImageReader.newInstance(16, 16, PixelFormat.RGBA_8888, 2)
+    val dpy = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+    val version = IntArray(2)
+    assertTrue(EGL14.eglInitialize(dpy, version, 0, version, 1))
+    try {
+      val configs = arrayOfNulls<EGLConfig>(1)
+      val count = IntArray(1)
+      val attribs = intArrayOf(
+        EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
+        EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT, EGL14.EGL_NONE)
+      assertTrue(EGL14.eglChooseConfig(dpy, attribs, 0, configs, 0, 1, count, 0))
+      val ctx = EGL14.eglCreateContext(dpy, configs[0], EGL14.EGL_NO_CONTEXT,
+        intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE), 0)
+      try {
+        val arrived = CountDownLatch(1)
+        val heard = AtomicInteger()
+        reader.setOnImageAvailableListener({
+          heard.incrementAndGet()
+          arrived.countDown()
+        }, Handler(ht.looper))
+
+        val s = EGL14.eglCreateWindowSurface(dpy, configs[0], reader.surface, intArrayOf(EGL14.EGL_NONE), 0)
+        assertNotEquals(EGL14.EGL_NO_SURFACE, s)
+        try {
+          assertEquals(64 to 48, querySize(dpy, s))
+          assertTrue(EGL14.eglMakeCurrent(dpy, s, s, ctx))
+          // Premultiplied blue with 0.5 alpha background, red opaque top-left quarter (GL y=24..48 is top half).
+          GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+          GLES20.glClearColor(0f, 0f, 0.5f, 0.5f)
+          GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+          GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
+          GLES20.glScissor(0, 24, 32, 24)
+          GLES20.glClearColor(1f, 0f, 0f, 1f)
+          GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+          GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+          assertTrue(EGLExt.eglPresentationTimeANDROID(dpy, s, 123_456_789L))
+          assertTrue(EGL14.eglSwapBuffers(dpy, s))
+
+          assertTrue("OnImageAvailableListener never fired", arrived.await(10, TimeUnit.SECONDS))
+          assertTrue("heard=$heard", heard.get() >= 1)
+          reader.acquireNextImage().use { img ->
+            assertTrue("acquireNextImage returned null", img != null)
+            assertEquals(64, img!!.width)
+            assertEquals(48, img.height)
+            assertEquals(123_456_789L, img.timestamp)
+            val bmp = imageToBitmap(img)
+            try {
+              assertEquals("top-left red", Color.RED, bmp.getPixel(8, 6))
+              val br = bmp.getPixel(56, 42)
+              assertEquals("bottom-right blue", Color.BLUE and 0x00ffffff, br and 0x00ffffff)
+              val alpha = Color.alpha(br)
+              assertTrue("bottom-right alpha preserved (~128), got $alpha", alpha in 126..130)
+            } finally {
+              bmp.recycle()
+            }
+          }
+
+          // Closing the reader stops further swaps from crashing or failing.
+          reader.close()
+          assertTrue(EGL14.eglSwapBuffers(dpy, s))
+        } finally {
+          EGL14.eglMakeCurrent(dpy, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+          EGL14.eglDestroySurface(dpy, s)
+        }
+
+        // RGBX_8888 forces opaque alpha even with an alpha EGLConfig.
+        val sRgbx = EGL14.eglCreateWindowSurface(dpy, configs[0], rgbx.surface, intArrayOf(EGL14.EGL_NONE), 0)
+        try {
+          assertEquals(32 to 24, querySize(dpy, sRgbx))
+          assertTrue(EGL14.eglMakeCurrent(dpy, sRgbx, sRgbx, ctx))
+          GLES20.glClearColor(0f, 1f, 0f, 0.25f)
+          GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+          assertTrue(EGLExt.eglPresentationTimeANDROID(dpy, sRgbx, 555_000L))
+          assertTrue(EGL14.eglSwapBuffers(dpy, sRgbx))
+          rgbx.acquireNextImage().use { img ->
+            assertTrue("RGBX image null", img != null)
+            assertEquals(555_000L, img!!.timestamp)
+            val bmp = imageToBitmap(img)
+            try {
+              assertEquals("RGBX green opaque", Color.GREEN, bmp.getPixel(4, 4))
+            } finally {
+              bmp.recycle()
+            }
+          }
+        } finally {
+          EGL14.eglMakeCurrent(dpy, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+          EGL14.eglDestroySurface(dpy, sRgbx)
+        }
+
+        // RGB_565 delivers a 2-byte-per-pixel image.
+        val s565 = EGL14.eglCreateWindowSurface(dpy, configs[0], rgb565.surface, intArrayOf(EGL14.EGL_NONE), 0)
+        try {
+          assertEquals(32 to 24, querySize(dpy, s565))
+          assertTrue(EGL14.eglMakeCurrent(dpy, s565, s565, ctx))
+          GLES20.glClearColor(0f, 1f, 0f, 1f)
+          GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+          assertTrue(EGL14.eglSwapBuffers(dpy, s565))
+          rgb565.acquireNextImage().use { img ->
+            assertTrue("RGB_565 image null", img != null)
+            assertEquals(32, img!!.width)
+            assertEquals(24, img.height)
+            assertEquals(2, img.planes[0].pixelStride)
+          }
+        } finally {
+          EGL14.eglMakeCurrent(dpy, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+          EGL14.eglDestroySurface(dpy, s565)
+        }
+
+        // Listener destroying the EGLSurface from its handler thread must not deadlock with eglSwapBuffers.
+        val sDirect = EGL14.eglCreateWindowSurface(dpy, configs[0], direct.surface, intArrayOf(EGL14.EGL_NONE), 0)
+        val destroyed = CountDownLatch(1)
+        direct.setOnImageAvailableListener({ r ->
+          r.acquireNextImage()?.close()
+          EGL14.eglDestroySurface(dpy, sDirect)
+          destroyed.countDown()
+        }, Handler(ht.looper))
+        assertTrue(EGL14.eglMakeCurrent(dpy, sDirect, sDirect, ctx))
+        GLES20.glClearColor(1f, 1f, 0f, 1f)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        assertTrue(EGL14.eglSwapBuffers(dpy, sDirect))
+        EGL14.eglMakeCurrent(dpy, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+        assertTrue("listener deadlocked on eglDestroySurface", destroyed.await(5, TimeUnit.SECONDS))
+      } finally {
+        EGL14.eglDestroyContext(dpy, ctx)
+      }
+    } finally {
+      reader.close()
+      rgbx.close()
+      rgb565.close()
+      direct.close()
+      ht.quitSafely()
+      EGL14.eglTerminate(dpy)
+    }
+  }
+
+  /**
+   * Java EGL14 drawing into a standalone SurfaceTexture read with updateTexImage (issue 1146):
+   * buffer size follows setDefaultBufferSize (including resize between swaps), OnFrameAvailableListener
+   * fires, timestamp comes from eglPresentationTimeANDROID, and sampling via samplerExternalOES returns
+   * the drawn pixels right-side-up.
+   */
+  @Test
+  fun javaEglDrawsIntoAStandaloneSurfaceTexture() {
+    val ht = HandlerThread("gles-st").apply { start() }
+    val texture = SurfaceTexture(false)
+    texture.setDefaultBufferSize(64, 48)
+    val producerSurface = Surface(texture)
+    val dpy = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+    val version = IntArray(2)
+    assertTrue(EGL14.eglInitialize(dpy, version, 0, version, 1))
+    try {
+      val configs = arrayOfNulls<EGLConfig>(1)
+      val count = IntArray(1)
+      val attribs = intArrayOf(
+        EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
+        EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT, EGL14.EGL_NONE)
+      assertTrue(EGL14.eglChooseConfig(dpy, attribs, 0, configs, 0, 1, count, 0))
+
+      val firstFrame = CountDownLatch(1)
+      val proceed = CountDownLatch(1)
+      val allFrames = CountDownLatch(3) // 1st draw + resize trigger swap + 2nd draw at new size
+      val heard = AtomicInteger()
+      texture.setOnFrameAvailableListener({
+        heard.incrementAndGet()
+        firstFrame.countDown()
+        allFrames.countDown()
+      }, Handler(ht.looper))
+
+      // Producer draws on its own thread & context into new Surface(texture).
+      var producerWinSize1 = 0 to 0
+      var producerWinSize2 = 0 to 0
+      val producerError = arrayOfNulls<Throwable>(1)
+      val producer = Thread {
+        try {
+          val pCtx = EGL14.eglCreateContext(dpy, configs[0], EGL14.EGL_NO_CONTEXT,
+            intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE), 0)
+          val s = EGL14.eglCreateWindowSurface(dpy, configs[0], producerSurface, intArrayOf(EGL14.EGL_NONE), 0)
+          try {
+            producerWinSize1 = querySize(dpy, s)
+            check(EGL14.eglMakeCurrent(dpy, s, s, pCtx))
+            GLES20.glClearColor(0f, 0f, 1f, 1f)
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+            GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
+            GLES20.glScissor(0, 24, 32, 24)
+            GLES20.glClearColor(1f, 0f, 0f, 1f)
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+            GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+            check(EGLExt.eglPresentationTimeANDROID(dpy, s, 987_654_321L))
+            check(EGL14.eglSwapBuffers(dpy, s))
+
+            check(proceed.await(10, TimeUnit.SECONDS))
+            // Resize via setDefaultBufferSize: takes effect after the next swap.
+            texture.setDefaultBufferSize(32, 24)
+            check(EGL14.eglSwapBuffers(dpy, s))
+            producerWinSize2 = querySize(dpy, s)
+            GLES20.glClearColor(0f, 1f, 0f, 1f)
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+            check(EGLExt.eglPresentationTimeANDROID(dpy, s, 1_111_222_333L))
+            check(EGL14.eglSwapBuffers(dpy, s))
+          } finally {
+            EGL14.eglMakeCurrent(dpy, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+            EGL14.eglDestroySurface(dpy, s)
+            EGL14.eglDestroyContext(dpy, pCtx)
+          }
+        } catch (t: Throwable) {
+          producerError[0] = t
+        }
+      }
+      producer.start()
+      assertTrue("OnFrameAvailableListener never fired", firstFrame.await(10, TimeUnit.SECONDS))
+
+      // Consumer reads the SurfaceTexture in its own GL context and samples it via samplerExternalOES.
+      val cCtx = EGL14.eglCreateContext(dpy, configs[0], EGL14.EGL_NO_CONTEXT,
+        intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE), 0)
+      val pbuf = EGL14.eglCreatePbufferSurface(dpy, configs[0],
+        intArrayOf(EGL14.EGL_WIDTH, 16, EGL14.EGL_HEIGHT, 16, EGL14.EGL_NONE), 0)
+      try {
+        assertTrue(EGL14.eglMakeCurrent(dpy, pbuf, pbuf, cCtx))
+        val exts = " " + (GLES20.glGetString(GLES20.GL_EXTENSIONS) ?: "") + " "
+        assertTrue("GL_OES_EGL_image_external missing: $exts", exts.contains(" GL_OES_EGL_image_external "))
+        val tex = IntArray(1)
+        GLES20.glGenTextures(1, tex, 0)
+        texture.attachToGLContext(tex[0])
+        texture.updateTexImage()
+        assertEquals(987_654_321L, texture.timestamp)
+
+        val program = externalSampleProgram()
+        val quarters1 = sampleQuarters(program, texture)
+        assertEquals("top-left red", Color.RED, quarters1[0])
+        assertEquals("top-right blue", Color.BLUE, quarters1[1])
+        assertEquals("bottom-left blue", Color.BLUE, quarters1[2])
+        assertEquals("bottom-right blue", Color.BLUE, quarters1[3])
+
+        proceed.countDown()
+        producer.join(10_000)
+        producerError[0]?.let { throw AssertionError("producer failed", it) }
+        assertTrue("expected all 3 frames", allFrames.await(10, TimeUnit.SECONDS))
+        assertEquals(64 to 48, producerWinSize1)
+        assertEquals(32 to 24, producerWinSize2)
+
+        // Drain the resize-trigger frame, then read the resized green frame.
+        texture.updateTexImage()
+        texture.updateTexImage()
+        assertEquals(1_111_222_333L, texture.timestamp)
+        val quarters2 = sampleQuarters(program, texture)
+        assertTrue("resized green frame: $quarters2", quarters2.all { it == Color.GREEN })
+        GLES20.glDeleteProgram(program)
+        texture.detachFromGLContext()
+      } finally {
+        EGL14.eglMakeCurrent(dpy, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+        EGL14.eglDestroySurface(dpy, pbuf)
+        EGL14.eglDestroyContext(dpy, cCtx)
+      }
+    } finally {
+      producerSurface.release()
+      texture.release()
+      ht.quitSafely()
+      EGL14.eglTerminate(dpy)
+    }
+  }
+
+  private fun imageToBitmap(image: android.media.Image): Bitmap {
+    val plane = image.planes[0]
+    val rows = ByteBuffer.allocate(plane.rowStride * image.height).apply { put(plane.buffer); rewind() }
+    val padded = Bitmap.createBitmap(plane.rowStride / plane.pixelStride, image.height, Bitmap.Config.ARGB_8888)
+    padded.copyPixelsFromBuffer(rows)
+    if (padded.width == image.width) return padded
+    val cropped = Bitmap.createBitmap(padded, 0, 0, image.width, image.height)
+    padded.recycle()
+    return cropped
+  }
+
+  private fun querySize(dpy: android.opengl.EGLDisplay, s: EGLSurface): Pair<Int, Int> {
+    val w = IntArray(1)
+    val h = IntArray(1)
+    assertTrue(EGL14.eglQuerySurface(dpy, s, EGL14.EGL_WIDTH, w, 0))
+    assertTrue(EGL14.eglQuerySurface(dpy, s, EGL14.EGL_HEIGHT, h, 0))
+    return w[0] to h[0]
+  }
+
+  private fun externalSampleProgram(): Int {
+    val program = GLES20.glCreateProgram()
+    GLES20.glAttachShader(program, shader(GLES20.GL_VERTEX_SHADER,
+      "attribute vec2 position; varying vec2 at; uniform mat4 matrix;\n" +
+        "void main() { gl_Position = vec4(position, 0.0, 1.0); at = (matrix * vec4(position * 0.5 + 0.5, 0.0, 1.0)).xy; }"))
+    GLES20.glAttachShader(program, shader(GLES20.GL_FRAGMENT_SHADER,
+      "#extension GL_OES_EGL_image_external : require\n" +
+        "precision mediump float; varying vec2 at; uniform samplerExternalOES image; void main() { gl_FragColor = texture2D(image, at); }"))
+    GLES20.glBindAttribLocation(program, 0, "position")
+    GLES20.glLinkProgram(program)
+    val ok = IntArray(1)
+    GLES20.glGetProgramiv(program, GLES20.GL_LINK_STATUS, ok, 0)
+    assertEquals(GLES20.glGetProgramInfoLog(program), GLES20.GL_TRUE, ok[0])
+    return program
+  }
+
+  private fun sampleQuarters(program: Int, texture: SurfaceTexture): List<Int> {
+    GLES20.glUseProgram(program)
+    val matrix = FloatArray(16).also { texture.getTransformMatrix(it) }
+    GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "matrix"), 1, false, matrix, 0)
+    val corners = ByteBuffer.allocateDirect(24).order(ByteOrder.nativeOrder()).asFloatBuffer()
+    corners.put(floatArrayOf(-1f, -1f, 3f, -1f, -1f, 3f)).rewind()
+    GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, corners)
+    GLES20.glEnableVertexAttribArray(0)
+    GLES20.glViewport(0, 0, 16, 16)
+    GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 3)
+    return listOf(3 to 12, 12 to 12, 3 to 3, 12 to 3).map { (x, y) ->
+      val p = ByteBuffer.allocateDirect(4)
+      GLES20.glReadPixels(x, y, 1, 1, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, p)
+      Color.rgb(p[0].toInt() and 0xff, p[1].toInt() and 0xff, p[2].toInt() and 0xff)
     }
   }
 

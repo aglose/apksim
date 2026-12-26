@@ -84,9 +84,18 @@ public record SurfaceTarget(ImageReader reader, SurfaceTexture texture) {
       picture.recycle();
       return;
     }
-    if (timestamp == InputSurface.NOW) timestamp = System.nanoTime();
-    GraphicFrame frame = GraphicFrame.of(pixels, width, height,
+    post(frame(pixels, width, height), timestamp);
+  }
+
+  /** Copies [width] x [height] pixels in a Bitmap's byte order into a GraphicFrame with this target's usage flags. */
+  GraphicFrame frame(ByteBuffer pixels, int width, int height) {
+    return GraphicFrame.of(pixels, width, height,
         reader != null ? ShadowSimImageReader.usage(reader) : HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE);
+  }
+
+  /** Delivers an already-copied [frame] to this non-view, non-encoder target and notifies its listener. */
+  void post(GraphicFrame frame, long timestamp) {
+    if (timestamp == InputSurface.NOW) timestamp = System.nanoTime();
     if (reader != null) ShadowSimImageReader.offer(reader, frame, timestamp);
     else VideoSurfaces.queue(texture, frame, timestamp);
   }

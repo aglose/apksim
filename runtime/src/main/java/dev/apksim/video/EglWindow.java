@@ -1,7 +1,7 @@
 package dev.apksim.video;
 
 import android.graphics.Bitmap;
-import android.graphics.SurfaceTexture;
+import android.graphics.PixelFormat;
 import android.view.SurfaceView;
 import android.view.View;
 import dev.apksim.DirectBuffers;
@@ -18,10 +18,12 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * An EGL window surface on a TextureView or a SurfaceView, or on an encoder's input Surface ({@link InputSurface}). EGL has no
- * window to draw into here, so the surface is a pbuffer (ShadowSimEGL14), and each swap reads it back and publishes it to the
- * view or the encoder ({@link VideoSurfaces}), as the display would take the buffer on a device (issue 900). A window whose view changed size gets a pbuffer of the new size after
- * a swap, under the handle the app has.
+ * An EGL window surface on a {@link SurfaceTarget}: a TextureView or SurfaceView, an encoder's input Surface
+ * ({@link InputSurface}), an ImageReader, or a standalone SurfaceTexture read with updateTexImage. EGL has no window to
+ * draw into here, so the surface is a pbuffer (ShadowSimEGL14), and each swap reads it back and publishes it to its
+ * consumer ({@link VideoSurfaces} or {@link SurfaceTarget}), as the display or BufferQueue would take the buffer on a
+ * device (issues 900 and 1146). A window whose consumer changed size gets a pbuffer of the new size after a swap, under
+ * the handle the app has.
  *
  * <p>While nothing shows the screen ({@link Host#unseen}) a view's frame is not read: the swap copies it into a texture, on the
  * GPU, and what asks for the view's picture later has the last one read from there ({@link #latest}). An animation that
@@ -36,7 +38,7 @@ public final class EglWindow {
   /** Open windows, by the handle the app has. */
   private static final Map<Long, EglWindow> WINDOWS = new ConcurrentHashMap<>();
 
-  private final SurfaceTexture texture;
+  private final SurfaceTarget target;
   private final long display;
   private final long config;
   private final boolean noAlpha;
@@ -93,8 +95,10 @@ public final class EglWindow {
   /** eglPresentationTimeANDROID's, in nanoseconds: for every swap from then on, as on a device. */
   private volatile long time = InputSurface.NOW;
 
-  private EglWindow(SurfaceTexture texture, long display, long config, boolean noAlpha, long handle, int[] size) {
-    this.texture = texture;
+  private record Delivery(GraphicFrame frame, long time) {}
+
+  private EglWindow(SurfaceTarget target, long display, long config, boolean noAlpha, long handle, int[] size) {
+    this.target = target;
     this.display = display;
     this.config = config;
     this.noAlpha = noAlpha;
@@ -104,16 +108,24 @@ public final class EglWindow {
     height = size[1];
   }
 
-  /** The size of the buffers a producer gets from a view's or an encoder's [texture], {width, height}, or null while no view with a size shows it. */
-  public static int[] size(SurfaceTexture texture) {
-    int[] size = VideoSurfaces.bufferSize(texture);
-    if (size == null) size = VideoSurfaces.viewSize(texture);
-    return size == null || size[1] <= 0 ? null : size;
+  /**
+   * The size of the buffers a producer gets from [target], {width, height}, or null while no view with a size shows a
+   * view's texture. An ImageReader gives its own size; a standalone SurfaceTexture its default buffer size (or 1x1).
+   */
+  public static int[] size(SurfaceTarget target) {
+    if (target == null) return null;
+    if (target.view() != null) {
+      int[] size = VideoSurfaces.bufferSize(target.texture());
+      if (size == null) size = VideoSurfaces.viewSize(target.texture());
+      return size == null || size[1] <= 0 ? null : size;
+    }
+    int[] size = target.size();
+    return size[0] <= 0 || size[1] <= 0 ? null : size;
   }
 
-  /** Pbuffer [handle] of [size] is a window on [texture]'s view. [noAlpha]: the app chose a config without alpha. */
-  public static void open(SurfaceTexture texture, long display, long config, boolean noAlpha, long handle, int[] size) {
-    EglWindow w = new EglWindow(texture, display, config, noAlpha, handle, size);
+  /** Pbuffer [handle] of [size] is a window on [target]. [noAlpha]: the app chose a config without alpha. */
+  public static void open(SurfaceTarget target, long display, long config, boolean noAlpha, long handle, int[] size) {
+    EglWindow w = new EglWindow(target, display, config, noAlpha, handle, size);
     w.makePixels(handle);
     EglWindow gone = WINDOWS.put(handle, w);
     if (gone != null) gone.free(true);  // closed with its display by now, unless that call failed or came between: its address is this one's
@@ -169,7 +181,7 @@ public final class EglWindow {
   public static long beforeSwap(long handle) {
     awaitDisplay(handle);
     EglWindow w = WINDOWS.get(handle);
-    InputSurface input = w == null ? null : InputSurface.of(w.texture);
+    InputSurface input = w == null ? null : InputSurface.of(w.target.texture());
     if (input != null) input.awaitRoom();
     return w == null ? handle : w.pbuffer;
   }
@@ -180,7 +192,11 @@ public final class EglWindow {
    */
   public static void swapped(long handle) {
     EglWindow w = WINDOWS.get(handle);
-    if (w != null) w.present();
+    if (w == null) return;
+    Delivery delivery = w.present();
+    // Deliver to ImageReader / standalone SurfaceTexture outside this window's lock so a direct-executor listener cannot
+    // deadlock or mutate window state reentrantly during present().
+    if (delivery != null) w.target.post(delivery.frame, delivery.time);
   }
 
   /** Native EGL may be destroying a pbuffer or passing the wrong display. Only our own window needs closing. */
@@ -235,14 +251,29 @@ public final class EglWindow {
     pictures.retire();
   }
 
-  private synchronized void present() {
-    View view = VideoSurfaces.viewOf(texture);
-    boolean encoded = view == null && InputSurface.of(texture) != null;
-    if (closed || view == null && !encoded) return;
+  private synchronized Delivery present() {
+    View view = target.view();
+    boolean encoded = view == null && InputSurface.of(target.texture()) != null;
+    if (closed || !target.open() || !target.drawable()) return null;
     long draw = pbuffer;
-    if (current(EGL_DRAW) != draw) return;
+    if (current(EGL_DRAW) != draw) return null;
     long read = current(EGL_READ);
-    boolean opaque = noAlpha || encoded || (view instanceof SurfaceView s ? !ShadowSimSurfaceView.translucent(s) : view.isOpaque());
+    boolean opaque = noAlpha || encoded
+        || (view != null ? (view instanceof SurfaceView s ? !ShadowSimSurfaceView.translucent(s) : view.isOpaque())
+            : target.reader() != null && target.reader().getImageFormat() == PixelFormat.RGBX_8888);
+    if (view == null && !encoded) {
+      if (read != draw && !makeCurrent(draw, draw)) return null;
+      MemorySegment px = pixels(width, height);
+      Delivery delivery = null;
+      if (readPixels(px, width, height)) {
+        toBitmapOrder(width, height, opaque);
+        delivery = new Delivery(target.frame(pixels, width, height), time);
+      }
+      int[] size = size(target);
+      if (size != null && (size[0] != width || size[1] != height)) resize(size);
+      if (read != draw) makeCurrent(pbuffer, read);
+      return delivery;
+    }
     Bitmap picture = null;
     boolean keep = view != null && !readEach && read == draw && Host.unseen() && keep(opaque);
     if (keep && !proven) {  // the first one is read at once
@@ -260,11 +291,11 @@ public final class EglWindow {
     }
     if (keep) {
       KEPT.incrementAndGet();
-      VideoSurfaces.unread(texture, source);
+      VideoSurfaces.unread(target.texture(), source);
     } else {
       if (picture == null) {
         // glReadPixels reads the context's read surface, which the app may have made another one.
-        if (read != draw && !makeCurrent(draw, draw)) return;
+        if (read != draw && !makeCurrent(draw, draw)) return null;
         forgetPicture();  // this frame is newer than a kept one
         MemorySegment px = pixels(width, height);
         picture = readPixels(px, width, height) ? picture(width, height, opaque) : null;
@@ -272,11 +303,12 @@ public final class EglWindow {
       } else {
         KEPT.incrementAndGet();  // the proof
       }
-      if (picture != null) VideoSurfaces.publish(texture, picture, time);
+      if (picture != null) VideoSurfaces.publish(target.texture(), picture, time);
     }
-    int[] size = size(texture);
+    int[] size = size(target);
     if (size != null && (size[0] != width || size[1] != height)) resize(size);
     if (read != draw) makeCurrent(pbuffer, read);
+    return null;
   }
 
   /**
@@ -516,6 +548,14 @@ public final class EglWindow {
    * premultiplied by its alpha, as a Bitmap's are. GL's first row is the bottom one.
    */
   private Bitmap picture(int width, int height, boolean opaque) {
+    toBitmapOrder(width, height, opaque);
+    Bitmap b = pictures.spare(width, height);
+    b.copyPixelsFromBuffer(pixels);
+    return b;
+  }
+
+  /** Flips {@link #pixels} in place to top-row-first Bitmap byte order, forcing opaque alpha when [opaque] is set. */
+  private void toBitmapOrder(int width, int height, boolean opaque) {
     MemorySegment px = MemorySegment.ofBuffer(pixels.clear());
     int alpha = opaque ? 0xff000000 : 0;
     int[] top = new int[width];
@@ -530,9 +570,6 @@ public final class EglWindow {
       MemorySegment.copy(top, 0, px, ValueLayout.JAVA_INT, up, width);
       MemorySegment.copy(bottom, 0, px, ValueLayout.JAVA_INT, down, width);
     }
-    Bitmap b = pictures.spare(width, height);
-    b.copyPixelsFromBuffer(pixels);
-    return b;
   }
 
   /** A row of GL's R, G, B, A bytes to the order a Bitmap holds here, with [alpha] added. */

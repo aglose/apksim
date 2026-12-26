@@ -8,7 +8,7 @@ import android.opengl.EGLObjectHandle;
 import android.opengl.EGLSurface;
 import dev.apksim.video.EglWindow;
 import dev.apksim.video.InputSurface;
-import dev.apksim.video.VideoSurfaces;
+import dev.apksim.video.SurfaceTarget;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
@@ -21,7 +21,8 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter;
 /**
  * android.opengl.EGL14 on a real EGL (see {@link Gl}); Robolectric's stand-ins where there is none. Handles are the
  * native pointers, as on a device, and the EGL_NO_* objects have handle 0. A window surface (there is no GLES
- * window to draw into here) is a pbuffer of the same size, whose frames a view shows or an encoder takes ({@link EglWindow}).
+ * window to draw into here) is a pbuffer of the same size, whose frames go to its view, encoder, ImageReader or
+ * SurfaceTexture ({@link EglWindow}).
  */
 @Implements(EGL14.class)
 public class ShadowSimEGL14 extends ShadowEGL14 {
@@ -354,23 +355,24 @@ public class ShadowSimEGL14 extends ShadowEGL14 {
   /** Whether the display takes a window's frames: not a video encoder's, an ImageReader's or a lone SurfaceTexture's. */
   private static boolean shown(Object win) {
     if (win instanceof android.view.SurfaceView || win instanceof android.view.SurfaceHolder) return true;
-    return VideoSurfaces.viewOf(textureOf(win)) != null;
+    SurfaceTarget target = targetOf(win);
+    return target != null && target.view() != null;
   }
 
-  /** The SurfaceTexture that names a window's surface ({@link VideoSurfaces}), or null when it has none. */
-  private static android.graphics.SurfaceTexture textureOf(Object win) {
-    if (win instanceof android.graphics.SurfaceTexture t) return t;
+  /** The consumer behind a window's native surface ({@link SurfaceTarget}), or null when it has none. */
+  private static SurfaceTarget targetOf(Object win) {
+    if (win instanceof android.graphics.SurfaceTexture t) return new SurfaceTarget(null, t);
     if (win instanceof android.view.SurfaceView v) win = v.getHolder();
     if (win instanceof android.view.SurfaceHolder h) win = h.getSurface();
-    return win instanceof android.view.Surface s ? VideoSurfaces.textureOf(s) : null;
+    return win instanceof android.view.Surface s ? SurfaceTarget.of(s) : null;
   }
 
-  /** A pbuffer of the window's size (512 square when that is unknown); a view's shows its frames. */
+  /** A pbuffer of the window's size (512 square when that is unknown); a consumer's receives its frames. */
   private static EGLSurface windowPbuffer(EGLDisplay dpy, EGLConfig config, Object win) {
     int w = 512;
     int h = 512;
-    android.graphics.SurfaceTexture texture = textureOf(win);
-    int[] size = EglWindow.size(texture);
+    SurfaceTarget target = targetOf(win);
+    int[] size = EglWindow.size(target);
     if (size != null) {
       w = size[0];
       h = size[1];
@@ -386,7 +388,7 @@ public class ShadowSimEGL14 extends ShadowEGL14 {
       int[] alpha = {1};
       eglGetConfigAttrib(dpy, config, EGL14.EGL_ALPHA_SIZE, alpha, 0);
       Gl.watchWindows();
-      EglWindow.open(texture, dpy.getNativeHandle(), config.getNativeHandle(), alpha[0] == 0, s.getNativeHandle(), size);
+      EglWindow.open(target, dpy.getNativeHandle(), config.getNativeHandle(), alpha[0] == 0, s.getNativeHandle(), size);
     }
     return s;
   }
