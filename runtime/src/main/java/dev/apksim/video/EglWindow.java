@@ -68,14 +68,12 @@ public final class EglWindow {
    */
   private long reader;
   private long readerSurface;
-  /** The texture [reader] was made for. */
-  private int readerKept;
   /** The last frame of a window that is closing, read as it closed, for whoever asks for the view's picture later. */
   private Bitmap settled;
   /** Keeping failed for this window (OpenGL ES 1, a multisampled buffer, no context that shares the texture): each swap is read. */
   private boolean readEach;
   /** Reads [kept] for whoever wants the view's picture. One object, so that {@link VideoSurfaces} can tell whose frame is waiting. */
-  private final java.util.function.Supplier<Bitmap> source = this::latest;
+  private final java.util.function.Supplier<Bitmap> source = this::takePinned;
   private static final java.util.concurrent.atomic.AtomicInteger KEPT_NAMES = new java.util.concurrent.atomic.AtomicInteger(0x7A5B0000);
   /** Views' frames since launch: read as they were swapped, kept, and of those read later. */
   private static final java.util.concurrent.atomic.AtomicLong READ = new java.util.concurrent.atomic.AtomicLong();
@@ -193,7 +191,6 @@ public final class EglWindow {
     SWAPPED.remove(handle);
     EglWindow w = WINDOWS.remove(handle);
     if (w == null) return;
-    w.settle();
     w.free(false);
     if (w.pbuffer != handle) w.destroy(w.pbuffer);
   }
@@ -220,10 +217,11 @@ public final class EglWindow {
 
   /** [ended]: the display went, and the reader's context and surface with it. */
   private synchronized void free(boolean ended) {
+    if (!ended) settle();  // no swap between settling the last picture and closing
     closed = true;
     unread = false;
     if (!ended) {
-      if (reader != 0) Gl.call("eglDestroyContext", "IPP", Gl.address(display), Gl.address(reader));
+      releaseReader();
       if (readerSurface != 0) destroy(readerSurface);
     }
     reader = 0;
@@ -247,6 +245,13 @@ public final class EglWindow {
       picture = latest();
       proven = picture != null;
       readEach = !proven;
+      if (!proven) {
+        // Reader setup itself can fail. The producer still has the owning context current here.
+        try (Arena a = Arena.ofConfined()) {
+          deleteKept(a);
+        }
+        releaseReader();
+      }
       keep = false;
     }
     if (keep) {
@@ -278,6 +283,7 @@ public final class EglWindow {
     long context = address(Gl.call("eglGetCurrentContext", "P"));
     // EGL can reuse the handle of a destroyed context. Only the texture tells us whether this one shares it.
     boolean shared = kept != 0 && ((int) Gl.call("glIsTexture", "II", kept) & 0xff) != 0;
+    if (!shared && kept != 0) releaseReader();  // the old reader still belongs to the old share group
     boolean fresh = !shared || keptWidth != width || keptHeight != height;
     boolean es3 = keptEs3;
     if (fresh || context != keptContext) {
@@ -351,19 +357,44 @@ public final class EglWindow {
     }
     if (closed || !unread) return null;
     unread = false;
+    if (!withReader(pixels(keptWidth, keptHeight))) {
+      readEach = true;  // this frame is lost; the next ones are read as they are swapped
+      return null;
+    }
+    LATER.incrementAndGet();
+    return picture(keptWidth, keptHeight, keptOpaque);
+  }
+
+  /** Keep the pool from recycling the result between latest() and the view taking ownership. */
+  private synchronized Bitmap takePinned() {
+    return VideoSurfaces.pinForRead(latest());
+  }
+
+  /** With a context in the texture's share group current. */
+  private void deleteKept(Arena a) {
+    Gl.call("glDeleteTextures", "VIP", 1, a.allocateFrom(ValueLayout.JAVA_INT, kept));
+    kept = 0;
+  }
+
+  private void releaseReader() {
+    if (reader != 0) {
+      if (kept != 0) withReader(null);
+      Gl.call("eglDestroyContext", "IPP", Gl.address(display), Gl.address(reader));
+      reader = 0;
+    }
+    kept = 0;
+    proven = false;
+  }
+
+  /** Read the texture into [px], or delete it before dropping its last known sharing context. */
+  private boolean withReader(MemorySegment px) {
     boolean[] read = {false};
-    MemorySegment px = pixels(keptWidth, keptHeight);
     CompletableFuture.runAsync(() -> {
       try (Arena a = Arena.ofConfined()) {
-        MemorySegment d = Gl.address(display), none = MemorySegment.NULL;
-        if (reader != 0 && readerKept != kept) {  // the texture of a context that shares nothing with the one before
-          Gl.call("eglDestroyContext", "IPP", d, Gl.address(reader));
-          reader = 0;
-        }
+        MemorySegment d = Gl.address(display);
         if (reader == 0) {
           MemorySegment version = a.allocateFrom(ValueLayout.JAVA_INT, 0x3098 /* EGL_CONTEXT_CLIENT_VERSION */, keptEs3 ? 3 : 2, 0x3038 /* EGL_NONE */);
           reader = address(Gl.call("eglCreateContext", "PPPPP", d, Gl.address(config), Gl.address(keptContext), version));
-          readerKept = kept;
         }
         if (readerSurface == 0) {
           MemorySegment one = a.allocateFrom(ValueLayout.JAVA_INT, 0x3057 /* EGL_WIDTH */, 1, 0x3056 /* EGL_HEIGHT */, 1, 0x3038 /* EGL_NONE */);
@@ -371,26 +402,26 @@ public final class EglWindow {
         }
         MemorySegment surface = Gl.address(readerSurface);
         if (reader != 0 && readerSurface != 0 && (int) Gl.call("eglMakeCurrent", "IPPPP", d, surface, surface, Gl.address(reader)) != 0) {
-          MemorySegment name = a.allocate(ValueLayout.JAVA_INT);
-          Gl.call("glGenFramebuffers", "VIP", 1, name);
-          Gl.call("glBindFramebuffer", "VII", 0x8D40 /* GL_FRAMEBUFFER */, name.get(ValueLayout.JAVA_INT, 0));
-          Gl.call("glFramebufferTexture2D", "VIIIII", 0x8D40, 0x8CE0 /* GL_COLOR_ATTACHMENT0 */, 0x0DE1 /* GL_TEXTURE_2D */, kept, 0);
-          if ((int) Gl.call("glCheckFramebufferStatus", "II", 0x8D40) == 0x8CD5 /* GL_FRAMEBUFFER_COMPLETE */) {
-            Gl.call("glReadPixels", "VIIIIIIP", 0, 0, keptWidth, keptHeight, 0x1908 /* GL_RGBA */, 0x1401 /* GL_UNSIGNED_BYTE */, px);
-            read[0] = (int) Gl.call("glGetError", "I") == 0;
+          if (px == null) {
+            deleteKept(a);
+          } else {
+            MemorySegment name = a.allocate(ValueLayout.JAVA_INT);
+            Gl.call("glGenFramebuffers", "VIP", 1, name);
+            Gl.call("glBindFramebuffer", "VII", 0x8D40 /* GL_FRAMEBUFFER */, name.get(ValueLayout.JAVA_INT, 0));
+            Gl.call("glFramebufferTexture2D", "VIIIII", 0x8D40, 0x8CE0 /* GL_COLOR_ATTACHMENT0 */, 0x0DE1 /* GL_TEXTURE_2D */, kept, 0);
+            if ((int) Gl.call("glCheckFramebufferStatus", "II", 0x8D40) == 0x8CD5 /* GL_FRAMEBUFFER_COMPLETE */) {
+              Gl.call("glReadPixels", "VIIIIIIP", 0, 0, keptWidth, keptHeight, 0x1908 /* GL_RGBA */, 0x1401 /* GL_UNSIGNED_BYTE */, px);
+              read[0] = (int) Gl.call("glGetError", "I") == 0;
+            }
+            Gl.call("glBindFramebuffer", "VII", 0x8D40, 0);
+            Gl.call("glDeleteFramebuffers", "VIP", 1, name);
           }
-          Gl.call("glBindFramebuffer", "VII", 0x8D40, 0);
-          Gl.call("glDeleteFramebuffers", "VIP", 1, name);
         }
+      } finally {
         Gl.call("eglReleaseThread", "I");
       }
     }, r -> new Thread(r, "apksim-egl-window").start()).join();
-    if (!read[0]) {
-      readEach = true;  // this frame is lost; the next ones are read as they are swapped
-      return null;
-    }
-    LATER.incrementAndGet();
-    return picture(keptWidth, keptHeight, keptOpaque);
+    return read[0];
   }
 
   /**

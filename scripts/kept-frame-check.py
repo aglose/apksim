@@ -201,6 +201,16 @@ def main():
               and after[3] == before[3] + 1 and app.stats()[3] == after[3],
               f"getBitmap then shot: both show frame {last} after one read, got {pixel:#08x} and {got}")
 
+        last = app.go("recreate&n=12")
+        leaked = int(re.findall(r"glframefixture: leaked=(\d+)", app.text())[-1])
+        got = app.shot("recreated")
+        check(leaked == 0 and got == colour(last),
+              f"getBitmap racing close, 12 surfaces in one context: {leaked} textures left, frame {last}, got {got}")
+        last = app.go("switch-context")
+        got = app.shot("switched")
+        check("glframefixture: oldTexture=false" in app.text() and got == colour(last),
+              f"old texture gone with both contexts alive, frame {last}, got {got}")
+        app.go("draw")  # put a kept texture in the original context before destroying it
         last = app.go("replace-context")
         error = int(re.findall(r"glframefixture: error=(\d+)", app.text())[-1])
         got = app.shot("new-context")

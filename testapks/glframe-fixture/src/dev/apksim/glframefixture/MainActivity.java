@@ -25,6 +25,7 @@ import android.widget.FrameLayout;
  * <p>Steps: draw (N frames), run and stop (a frame every 14 ms or so), frame (which one is it), resize (the view's other
  * size), preserved (EGL_BUFFER_PRESERVED: from then on a frame paints one quarter of the window, K % 4, over the last),
  * bitmap (read the view), transparent (swap with an RGB draw target),
+ * recreate (race getBitmap with close, then reopen in the same context), switch-context (swap from a second context),
  * replace-context (keep the surface and draw in an unshared context),
  * close (the surface), close-context (the context, then the surface), open, es1, es2, es3 (a new context and surface).
  */
@@ -140,6 +141,44 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
           GLES20.glDeleteFramebuffers(1, fbo, 0);
           GLES20.glDeleteRenderbuffers(1, rgb, 0);
         }
+        case "recreate" -> {
+          int leaked = 0;
+          for (int i = 0; i < count; i++) {
+            draw();
+            draw();  // an unread frame even on a new surface
+            int expected = frame;
+            int name = keptTexture();
+            java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(1);
+            java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+            view.post(() -> {
+              Bitmap b = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
+              started.countDown();
+              view.getBitmap(b);
+              int[] c = colour(expected);
+              if ((b.getPixel(0, 0) & 0xffffff) != (c[0] << 16 | c[1] << 8 | c[2])) throw new IllegalStateException("stale bitmap");
+              b.recycle();
+              done.countDown();
+            });
+            await(started);
+            close(false);
+            await(done);
+            open();
+            if (GLES20.glIsTexture(name)) leaked++;
+          }
+          System.out.println("glframefixture: leaked=" + leaked);
+        }
+        case "switch-context" -> {
+          // Keep both share groups alive so the original can tell us whether the reader deleted its texture.
+          draw();
+          int name = keptTexture();
+          EGLContext other = EGL14.eglCreateContext(display, config, EGL14.EGL_NO_CONTEXT,
+              new int[] {EGL14.EGL_CONTEXT_CLIENT_VERSION, version, EGL14.EGL_NONE}, 0);
+          if (!EGL14.eglMakeCurrent(display, surface, surface, other)) throw new IllegalStateException("switch context");
+          draw();
+          if (!EGL14.eglMakeCurrent(display, surface, surface, context)) throw new IllegalStateException("restore context");
+          System.out.println("glframefixture: oldTexture=" + GLES20.glIsTexture(name));
+          EGL14.eglDestroyContext(display, other);
+        }
         case "replace-context" -> {
           // Leave the window alive. EGL can give the new, unshared context the very same handle.
           EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT);
@@ -172,6 +211,23 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
       view.getLocationOnScreen(at);
       System.out.println("glframefixture: shown " + what + " frame=" + k + " at=" + at[0] + "," + at[1] + "," + view.getWidth() + "," + view.getHeight());
     }, 100);
+  }
+
+  private static void await(java.util.concurrent.CountDownLatch latch) {
+    try {
+      if (!latch.await(5, java.util.concurrent.TimeUnit.SECONDS)) throw new IllegalStateException("bitmap timeout");
+    } catch (InterruptedException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  // The fixture creates no textures of its own. Probe the reserved names EglWindow has issued in this run.
+  private static int keptTexture() {
+    for (int i = 64; i > 0; i--) {
+      int name = 0x7A5B0000 + i;
+      if (GLES20.glIsTexture(name)) return name;
+    }
+    throw new IllegalStateException("no kept texture");
   }
 
   private void next() {

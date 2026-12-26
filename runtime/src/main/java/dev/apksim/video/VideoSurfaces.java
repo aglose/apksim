@@ -50,6 +50,8 @@ public final class VideoSurfaces {
     }
   }
 
+  /** Set by a deferred swap. The ordinary visible draw need not visit any surfaces. */
+  private static volatile boolean deferred;
   private static final Map<SurfaceTexture, Entry> ENTRIES = new ConcurrentHashMap<>();
   private static final java.util.concurrent.atomic.AtomicLong published = new java.util.concurrent.atomic.AtomicLong();
 
@@ -180,6 +182,14 @@ public final class VideoSurfaces {
 
   private static final Map<Bitmap, Pins> readers = new IdentityHashMap<>();
 
+  /** Take a pin before releasing the producer's lock. read() transfers it to the entry or drops it. */
+  static Bitmap pinForRead(Bitmap frame) {
+    synchronized (readers) {
+      pin(frame);
+      return frame;
+    }
+  }
+
   private static void pin(Bitmap frame) {
     if (frame != null) readers.computeIfAbsent(frame, ignored -> new Pins()).count++;
   }
@@ -251,7 +261,7 @@ public final class VideoSurfaces {
 
   /**
    * [surface]'s producer has a new picture and did not read it, as nothing shows the screen ({@link dev.apksim.Host#unseen},
-   * EglWindow): [source] reads it, once, when something wants the view's picture, and answers null when it has none (any
+   * EglWindow): [source] returns it pinned, once, when something wants the view's picture, and answers null when it has none (any
    * more). The view and its listener hear of it as of any other picture.
    */
   static void unread(SurfaceTexture surface, java.util.function.Supplier<Bitmap> source) {
@@ -262,6 +272,7 @@ public final class VideoSurfaces {
       e.turn = turn();
       e.unread = source;
       e.unreadCount++;
+      deferred = true;
     }
     published.incrementAndGet();
     e.pictures.incrementAndGet();
@@ -282,9 +293,11 @@ public final class VideoSurfaces {
       }
       Bitmap picture = source.get();
       synchronized (readers) {
-        if (e.unread != source) return;  // a picture published since is the newer one
-        if (picture != null) {
-          pin(picture);
+        if (e.unread != source) {
+          unpin(picture);  // detached, or superseded by another producer
+          return;
+        }
+        if (picture != null) {  // keep the producer's pin as the current picture's
           Bitmap old = e.picture;
           e.picture = picture;
           unpin(old);
@@ -300,6 +313,9 @@ public final class VideoSurfaces {
    * again. Main thread.
    */
   public static void readAll() {
+    // Clear before scanning so a swap during the scan still asks for the next one.
+    if (!deferred) return;
+    deferred = false;
     for (Entry e : ENTRIES.values()) {
       read(e);
       synchronized (readers) {

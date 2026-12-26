@@ -342,11 +342,16 @@ way to swap (a library's own `eglSwapBuffers`) can end there too. Windows native
   difference; two buffers swapped in turn would not do for it. What wants the view's picture (`VideoSurfaces.picture` and
   `withPicture`: `TextureView.getBitmap`, a software draw, and `readAll` before any frame that is drawn) has the last frame
   read then (`latest`). A read by the app still leaves the recorded view due for a redraw before the screen is shown.
-  Readers of one surface take turns fetching and installing its bitmap. The read runs in a context of the window's own, which shares the app's textures, on a thread of its own, so the
+  Only a deferred swap sets the flag that asks `readAll` to visit the surfaces. Readers of one surface take turns fetching
+  and installing its bitmap. The window pins it before letting go of its lock, so closing the window cannot recycle it
+  before the view takes that pin or drops it. The read runs in a context of the window's own, which shares the app's
+  textures, on a thread of its own, so the
   app's thread and context are not needed. That context lives until the window closes, so the last frame outlives the
   app's context; a window that closes, or whose display may end (`on`, before an `eglTerminate`), has it read first
   (`settle`). The texture's name is one no `glGenTextures` gives out, so another context that swaps the window has it
-  only if it shares it (`glIsTexture` on every swap, as handles can be reused), and gets one of its own otherwise. The first frame kept is read at once: if that
+  only if it shares it (`glIsTexture` on every swap, as handles can be reused), and gets one of its own otherwise.
+  Before closing or changing share groups the reader deletes the old texture in its own context. If the first read
+  fails, the producer deletes it while still current, as the reader may not have a context. The first frame kept is read at once: if that
   fails, or the context is OpenGL ES 1, or the buffer is multisampled, or binding the texture failed, the
   window's frames are read at each swap as before (`readEach`). `stats` says what became of the frames
   (`glFrames=READ/KEPT/LATER`: read at their swap, kept, and of those read later) and how many frames HWUI drew (`drawn=`);
