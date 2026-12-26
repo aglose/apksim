@@ -627,6 +627,11 @@ of a view), `InspectCompose` (layout nodes by reflection, the accessibility stan
   request waiting. `rev` is frames drawn plus `Inspect.bump()`s (a window or activity change is a frame; counts and
   switches bump). Not a push channel: a poll of a still screen never reaches the main thread, a changed tree is
   cheaper to send whole than to diff (1 ms for 140 KB), and a client cannot miss an update.
+- **File exports.** `Inspect.Tree.reply` runs outside the JSON cache lock, on a connection or the main thread.
+  Each writer opens its own sibling with `CREATE_NEW` and `Storage.tmpTag()`, keeping ordinary file permissions.
+  A fixed `FILE.part` could truncate a neighbour or a link target even when the rename failed. Close before the
+  atomic move, fall back to replacement only when atomic moves are unsupported, and clean up on failure only
+  after the open succeeded. `ui-inspect-check.py --file` checks the sibling, a refused rename and four clients.
 - **Views** come from `Host.rootViews()` bottom to top, bounds from `getBoundsOnScreen`, ids from `WeakIds` (not the
   accessibility view id: every window's root has `ROOT_ITEM_ID`). A window that is not shown is listed without its
   views unless `all` (a stopped activity under the top one cost as much as the screen). The XML a view came from is

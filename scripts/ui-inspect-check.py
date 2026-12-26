@@ -14,7 +14,9 @@ and LOCAL the same file from here.
 names: the tree must still come, with the Compose content read from accessibility and `unavailable` saying so, and
 names and counts must answer that they are unavailable rather than fail.
 """
-import argparse, json, re, socket, sys, time
+import argparse, json, re, socket, sys, tempfile, threading, time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 ap = argparse.ArgumentParser()
 ap.add_argument("port", type=int)
@@ -315,6 +317,53 @@ def dynamic_spinner():
     settle()
 
 
+def file_exports(remote, local):
+    # Both paths name the same mounted folder in CI. Keep the collision fixtures in a new directory.
+    with tempfile.TemporaryDirectory(dir=Path(local).parent) as tmp:
+        root = Path(tmp)
+        out = Path(remote).parent / root.name
+        part = root / "tree.part"
+        part.write_bytes(b"unrelated")
+        (root / "tree").write_bytes(b"old")
+        reply = ask(f"ui tree {out}/tree")
+        body = (root / "tree").read_bytes()
+        check(reply["bytes"] == len(body) and json.loads(body)["rev"] == reply["rev"]
+              and part.is_file() and part.read_bytes() == b"unrelated", "replacement preserves a .part sibling")
+
+        blocked = root / "blocked"
+        blocked.mkdir()
+        (blocked / "keep").write_bytes(b"keep")
+        link = root / "blocked.part"
+        link.symlink_to("blocked/keep")
+        before = set(root.iterdir())
+        check(say(f"ui tree {out}/blocked").startswith("error:") and set(root.iterdir()) == before
+              and link.is_symlink() and (blocked / "keep").read_bytes() == b"keep",
+              "a failed replacement leaves the directory, linked sibling and its target alone, with no temporary file")
+
+        # Each control connection can export the same snapshot at the same time.
+        shared = root / "shared.part"
+        shared.symlink_to("blocked/keep")
+        before = set(root.iterdir())
+        start = threading.Barrier(4, timeout=10)
+
+        def export():
+            with socket.create_connection(("127.0.0.1", args.port), timeout=15) as client, client.makefile("rb") as reader:
+                start.wait()
+                client.sendall(f"ui tree {out}/shared\n".encode())
+                return reader.readline()
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            replies = [pool.submit(export) for _ in range(4)]
+            results = [job.result() for job in replies]
+        body = (root / "shared").read_bytes()
+        tree = json.loads(body)
+        expected = {"rev": tree["rev"], "nodes": tree["nodes"], "bytes": len(body), "file": str(out / "shared")}
+        check(all(r.startswith(b"{") for r in results) and expected in [json.loads(r) for r in results]
+              and set(root.iterdir()) == before | {root / "shared"}
+              and shared.is_symlink() and (blocked / "keep").read_bytes() == b"keep",
+              "concurrent exports all succeed and leave one complete tree")
+
+
 def main():
     say("restart apksim://inspect?cells=8&depth=40")
     settle()
@@ -426,6 +475,7 @@ def main():
             body = fh.read()
         check(reply.get("file") == args.file[0] and reply.get("bytes") == len(body.encode()) and json.loads(body)["rev"] == reply["rev"],
               "the FILE form writes the same tree and answers its size")
+        file_exports(*args.file)
 
     # Names and call sites: on, then the screen composed again.
     on = ask("ui names on")
