@@ -51,6 +51,9 @@ public final class EglWindow {
    * context: so a context that has a texture of this name shares it, and no texture of the app's is ever taken for it.
    */
   private int kept;
+  /** Completion of the newest copy on this display. Zero after a read, or when the producer finished it itself. */
+  private long fence;
+  private Boolean fences;
   /** The context [kept] was made in. Another one that swaps the window has it too if they share their textures. */
   private long keptContext;
   private int keptWidth;
@@ -224,6 +227,7 @@ public final class EglWindow {
       releaseReader();
       if (readerSurface != 0) destroy(readerSurface);
     }
+    fence = 0;  // eglTerminate also destroyed the display’s sync objects
     reader = 0;
     readerSurface = 0;
     DirectBuffers.free(pixels);
@@ -284,6 +288,11 @@ public final class EglWindow {
     // EGL can reuse the handle of a destroyed context. Only the texture tells us whether this one shares it.
     boolean shared = kept != 0 && ((int) Gl.call("glIsTexture", "II", kept) & 0xff) != 0;
     if (!shared && kept != 0) releaseReader();  // the old reader still belongs to the old share group
+    // The same producer's copies are ordered already. A different producer must not overwrite a copy still in flight.
+    if (shared && context != keptContext && !awaitCopy()) {
+      readEach = true;
+      return false;
+    }
     boolean fresh = !shared || keptWidth != width || keptHeight != height;
     boolean es3 = keptEs3;
     if (fresh || context != keptContext) {
@@ -338,11 +347,27 @@ public final class EglWindow {
     }
     keptEs3 = es3;
     keptContext = context;
-    // Another context reads the texture: it sees only what this one has handed to the GPU.
-    Gl.call("glFlush", "V");
+    // Flush submits the fence, not necessarily the completed copy. Only the reader normally waits.
+    if (fences == null) fences = Gl.fenceSync(display);
+    if (fences) fence = address(Gl.call("eglCreateSync", "PPIP", Gl.address(display), 0x30F9 /* EGL_SYNC_FENCE */, MemorySegment.NULL));
+    if (fence != 0) Gl.call("glFlush", "V");
+    else Gl.call("glFinish", "V");  // no sync support or fence creation failed
     keptOpaque = opaque;
     unread = true;
     return true;
+  }
+
+  private void dropFence() {
+    if (fence == 0) return;
+    Gl.call("eglDestroySync", "IPP", Gl.address(display), Gl.address(fence));
+    fence = 0;
+  }
+
+  /** Wait before attaching the shared texture, so the attachment sees the completed copy. */
+  private boolean awaitCopy() {
+    if (fence == 0) return true;
+    int result = (int) Gl.call("eglClientWaitSync", "IPPIJ", Gl.address(display), Gl.address(fence), 0, -1L /* EGL_FOREVER */);
+    return result == 0x30F6 /* EGL_CONDITION_SATISFIED */;
   }
 
   /**
@@ -357,9 +382,13 @@ public final class EglWindow {
     }
     if (closed || !unread) return null;
     unread = false;
-    if (!withReader(pixels(keptWidth, keptHeight))) {
-      readEach = true;  // this frame is lost; the next ones are read as they are swapped
-      return null;
+    try {
+      if (!withReader(pixels(keptWidth, keptHeight))) {
+        readEach = true;  // this frame is lost; the next ones are read as they are swapped
+        return null;
+      }
+    } finally {
+      dropFence();  // also when the reader could not be made current
     }
     LATER.incrementAndGet();
     return picture(keptWidth, keptHeight, keptOpaque);
@@ -377,6 +406,7 @@ public final class EglWindow {
   }
 
   private void releaseReader() {
+    dropFence();
     if (reader != 0) {
       if (kept != 0) withReader(null);
       Gl.call("eglDestroyContext", "IPP", Gl.address(display), Gl.address(reader));
@@ -404,7 +434,7 @@ public final class EglWindow {
         if (reader != 0 && readerSurface != 0 && (int) Gl.call("eglMakeCurrent", "IPPPP", d, surface, surface, Gl.address(reader)) != 0) {
           if (px == null) {
             deleteKept(a);
-          } else {
+          } else if (awaitCopy()) {
             MemorySegment name = a.allocate(ValueLayout.JAVA_INT);
             Gl.call("glGenFramebuffers", "VIP", 1, name);
             Gl.call("glBindFramebuffer", "VII", 0x8D40 /* GL_FRAMEBUFFER */, name.get(ValueLayout.JAVA_INT, 0));
@@ -435,6 +465,7 @@ public final class EglWindow {
 
   /** A newer frame is here: the one kept before it is of no use to anyone. */
   private void forget() {
+    dropFence();
     unread = false;
     if (settled != null) settled.recycle();
     settled = null;

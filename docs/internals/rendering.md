@@ -226,7 +226,7 @@ one that native code made current alone.
   of the register as it was, and packs stack arguments, where Android gives each eight bytes (`glTexSubImage3D`'s eleven,
   `glBlitFramebuffer`'s ten). `native/gles_abi.h` lists the functions this is about, from the NDK's headers
   (`scripts/gen-ndk-returns.py`).
-- *The lock on a Mac* is Java's and native code's together, with the exceptions for `glFinish` and `glClientWaitSync` on both sides, and for native code `eglWaitClient`, `eglWaitGL` and `eglClientWaitSync` too. A
+- *The lock on a Mac* is Java's and native code's together, with the exceptions for `glFinish` and `glClientWaitSync` on both sides, for native code `eglWaitClient`, `eglWaitGL` and `eglClientWaitSync`, and for Java’s `eglClientWaitSync` without a flush. A
   native call waits 2 s for it and then goes ahead: inside `GetPrimitiveArrayCritical` it holds off the garbage
   collection that the lock's holder, in Java, may be waiting for.
 - *With the stand-in* (Java chose it first, `--gles off`, or no library) native code gets no extensions, no error and NULL (with native EGL, functions that need a context of its own), as Java does, and a
@@ -337,7 +337,11 @@ way to swap (a library's own `eglSwapBuffers`) can end there too. Windows native
   at a cap of 60.
 - *While nothing shows the screen* (`Host.unseen`: `-Dapksim.lazyRaster=true`, also enabled by ordinary `crawl.py` walks,
   headless with no stream, framewatch, recording or shared surface) a view's frame is kept and not read. `keep` copies it at the swap into a texture of the app's context, on the
-  GPU (`glCopyTexSubImage2D`, then `glFlush`), with the read framebuffer, read buffer and texture binding put back. The window's
+  GPU (`glCopyTexSubImage2D`), with the read framebuffer, read buffer and texture binding put back. On EGL 1.5 the producer
+  inserts a fence after the copy and flushes it. A later swap by the same producer drops the superseded fence without
+  waiting. The reader waits for the newest fence before attaching the texture, then releases the fence even if the read
+  failed. A different producer sharing the texture also waits before overwriting it. Without fence support, or if fence
+  creation fails, the producer calls `glFinish` instead. The window's
   own buffer stays as it is, so an app that draws over its last frame (`EGL_SWAP_BEHAVIOR` `EGL_BUFFER_PRESERVED`) sees no
   difference; two buffers swapped in turn would not do for it. What wants the view's picture (`VideoSurfaces.picture` and
   `withPicture`: `TextureView.getBitmap`, a software draw, and `readAll` before any frame that is drawn) has the last frame

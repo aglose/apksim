@@ -24,7 +24,7 @@ import android.widget.FrameLayout;
  *
  * <p>Steps: draw (N frames), run and stop (a frame every 14 ms or so), frame (which one is it), resize (the view's other
  * size), preserved (EGL_BUFFER_PRESERVED: from then on a frame paints one quarter of the window, K % 4, over the last),
- * bitmap (read the view), transparent (swap with an RGB draw target),
+ * bitmap (read the view), burst (read immediately after each set of five swaps), transparent (swap with an RGB draw target),
  * recreate (race getBitmap with close, then reopen in the same context), switch-context (swap from a second context),
  * replace-context (keep the surface and draw in an unshared context),
  * close (the surface), close-context (the context, then the surface), open, es1, es2, es3 (a new context and surface).
@@ -141,6 +141,18 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
           GLES20.glDeleteFramebuffers(1, fbo, 0);
           GLES20.glDeleteRenderbuffers(1, rgb, 0);
         }
+        case "burst" -> {
+          for (int i = 0; i < count; i++) {
+            java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+            for (int j = 0; j < 5; j++) draw();
+            // No delay for shown() or another intent. No further swap can rescue a stale read.
+            view.post(() -> {
+              checkBitmap(frame, null);
+              done.countDown();
+            });
+            await(done);
+          }
+        }
         case "recreate" -> {
           int leaked = 0;
           for (int i = 0; i < count; i++) {
@@ -151,12 +163,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(1);
             java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
             view.post(() -> {
-              Bitmap b = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
-              started.countDown();
-              view.getBitmap(b);
-              int[] c = colour(expected);
-              if ((b.getPixel(0, 0) & 0xffffff) != (c[0] << 16 | c[1] << 8 | c[2])) throw new IllegalStateException("stale bitmap");
-              b.recycle();
+              checkBitmap(expected, started);
               done.countDown();
             });
             await(started);
@@ -211,6 +218,15 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
       view.getLocationOnScreen(at);
       System.out.println("glframefixture: shown " + what + " frame=" + k + " at=" + at[0] + "," + at[1] + "," + view.getWidth() + "," + view.getHeight());
     }, 100);
+  }
+
+  private void checkBitmap(int expected, java.util.concurrent.CountDownLatch started) {
+    Bitmap b = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
+    if (started != null) started.countDown();
+    view.getBitmap(b);
+    int[] c = colour(expected);
+    if ((b.getPixel(0, 0) & 0xffffff) != (c[0] << 16 | c[1] << 8 | c[2])) throw new IllegalStateException("stale bitmap at " + expected);
+    b.recycle();
   }
 
   private static void await(java.util.concurrent.CountDownLatch latch) {

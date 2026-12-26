@@ -201,6 +201,13 @@ def main():
               and after[3] == before[3] + 1 and app.stats()[3] == after[3],
               f"getBitmap then shot: both show frame {last} after one read, got {pixel:#08x} and {got}")
 
+        before = app.stats()
+        last = app.go("burst&n=20")
+        after = app.stats()
+        got = app.shot("burst")
+        check(after[2] - before[2] == 100 and after[3] - before[3] == 20 and got == colour(last),
+              f"immediate getBitmap after each of 20 five-swap bursts: frame {last}, got {got}, {after} from {before}")
+
         last = app.go("recreate&n=12")
         leaked = int(re.findall(r"glframefixture: leaked=(\d+)", app.text())[-1])
         got = app.shot("recreated")
