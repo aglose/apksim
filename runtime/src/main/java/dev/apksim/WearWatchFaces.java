@@ -108,7 +108,9 @@ final class WearWatchFaces {
           case "style" -> a.length > 3 ? usage() : current.style(a.length > 2 ? a[2] : null);
           default -> {
             CHOSEN.remove(current.face);
-            current.finish();
+            FaceActivity gone = current;
+            current = null;  // now, not as it is destroyed: a command until then has no choices to change
+            gone.finish();
             yield "ok";
           }
         };
