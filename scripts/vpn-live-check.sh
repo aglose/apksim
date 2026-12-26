@@ -1,6 +1,7 @@
 #!/bin/bash
 # Live Linux TUN VpnService end-to-end check inside a container started with --cap-add=NET_ADMIN --device /dev/net/tun.
 # Verifies:
+#   0. A service in a declared secondary process inherits the launch's VPN opt-out.
 #   1. VpnService.Builder real framework validation (host bits rejected on addRoute) and establish() on Linux TUN.
 #   2. Real packet flow through tun0 -> Java ToyVpn FileInputStream/FileOutputStream loop -> protect(DatagramSocket)
 #      upstream relay to a local echo server -> tun0 -> client UDP socket. Check the sending socket's mark with ss.
@@ -28,6 +29,7 @@ LOG2="$WORK/apksim2.log"
 LOG3="$WORK/apksim3.log"
 LOG4="$WORK/apksim4.log"
 WARM_LOG="$WORK/warm.log"
+OPT_OUT_LOG="$WORK/opt-out.log"
 ORIG_RESOLV="$WORK/resolv.orig"
 cp /etc/resolv.conf "$ORIG_RESOLV"
 snapshot_rpf() {
@@ -46,7 +48,7 @@ trap cleanup EXIT
 
 fail() {
   echo "vpn-live-check: FAIL: $1" >&2
-  for f in "$LOG1" "$LOG2" "$LOG3" "$LOG4" "$WARM_LOG"; do
+  for f in "$LOG1" "$LOG2" "$LOG3" "$LOG4" "$WARM_LOG" "$OPT_OUT_LOG"; do
     if [[ -s "$f" ]]; then
       echo "--- tail $f ---" >&2
       tail -25 "$f" >&2
@@ -139,6 +141,19 @@ PY
 
 # Precondition check: container starts with a clean network namespace.
 assert_clean_netns "initial"
+
+# 0. The child launches with --no-defaults. Require a reply from the service in :vpn
+# so a failed launch or a service running in the default process cannot pass this check.
+"$APKSIM" --headless --control "$PORT" --processes declared --jvm -Dapksim.vpn=false "$APK" >"$OPT_OUT_LOG" 2>&1 &
+OPT_OUT_PID=$!
+PIDS+=("$OPT_OUT_PID")
+wait_ctl "$PORT" 30 || fail "opt-out control port did not become ready"
+ctl "$PORT" "open vpnfixture://start" >/dev/null || fail "opt-out start failed"
+wait_log "$OPT_OUT_LOG" '^\[:vpn\] \[vpn-fixture\] prepare returned consent intent' 60 \
+  || fail "secondary VPN service did not honor -Dapksim.vpn=false"
+assert_clean_netns "while :vpn is opted out"
+ctl "$PORT" quit >/dev/null || fail "opt-out quit failed"
+wait_pid_exit "$OPT_OUT_PID" || fail "opt-out process did not exit"
 
 # Find the container's eth0 IPv4 address for the upstream UDP echo server.
 ETH0_IP="$(ip -4 -o addr show dev eth0 | awk '{print $4}' | cut -d/ -f1 | head -n 1)"

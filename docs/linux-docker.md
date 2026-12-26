@@ -402,6 +402,7 @@ routes in table `200`, or policy rules at preferences `100`, `105`, `110`, `120`
 apksim leaves `rp_filter` unchanged. Strict reverse-path filtering can drop replies to protected sockets.
 
 TUN support requires the device and `CAP_NET_ADMIN`. Both `--beam-sandbox` and `--jvm -Dapksim.vpn=false` disable it.
+With `--processes declared`, the VPN opt-out also applies to services running in other app processes.
 
 - `VpnService.prepare()` returns `null` (pre-authorized, no system consent dialog).
 - `VpnService.Builder.establish()` opens `/dev/net/tun` (`IFF_TUN | IFF_NO_PI`), brings up `tun0` with the requested
