@@ -953,7 +953,7 @@ final class AdbServer {
               file = Files.newOutputStream(candidate, StandardOpenOption.CREATE_NEW);
               tmp = candidate;  // Only clean up a file we created.
             } catch (IOException e) {
-              error = target + ": " + e.getMessage();
+              error = pushError(target, e);
             }
           }
           // As adbd does: a failure is reported at once, and the DATA chunks the client sends anyway are read to DONE.
@@ -982,10 +982,9 @@ final class AdbServer {
                 try {
                   file.write(data);
                 } catch (IOException e) {
-                  error = target + ": " + e.getMessage();
-                  file.close();
+                  error = pushError(target, e);
+                  discardPush(file, tmp);
                   file = null;
-                  Files.deleteIfExists(tmp);
                   tmp = null;
                 }
               }
@@ -1000,15 +999,11 @@ final class AdbServer {
                 Files.move(tmp, p, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
                 tmp = null;
               } catch (IOException e) {
-                error = target + ": " + e.getMessage();
+                error = pushError(target, e);
               }
             }
           } finally {
-            try {
-              if (file != null) file.close();
-            } finally {
-              if (tmp != null) Files.deleteIfExists(tmp);
-            }
+            if (tmp != null) discardPush(file, tmp);
           }
           if (reported) continue;
           if (error != null) fail(s.out, error);
@@ -1037,6 +1032,26 @@ final class AdbServer {
         }
       }
       s.out.flush();
+    }
+  }
+
+  private static String pushError(String target, IOException error) {
+    // FileSystemException's message also names the host paths, including the private staging file.
+    String reason = error instanceof java.nio.file.FileSystemException e ? e.getReason() : error.getMessage();
+    return target + ": " + (reason == null ? error.getClass().getSimpleName() : reason);
+  }
+
+  /** Only for an already failed SEND. Neither cleanup attempt may replace its FAIL or disconnect. */
+  private static void discardPush(OutputStream file, Path tmp) {
+    try {
+      if (file != null) file.close();
+    } catch (IOException ignored) {
+      // Still try to remove the partial file.
+    }
+    try {
+      Files.deleteIfExists(tmp);
+    } catch (IOException | SecurityException ignored) {
+      // The parent may have moved. Never search for a replacement by name.
     }
   }
 
