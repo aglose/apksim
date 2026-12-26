@@ -390,6 +390,14 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     device's hidden-API policy lets an app reach those was not checked. Nor calls of `getDeclaredField` made through
     `Method.invoke` or a method handle; a write by framework code with the app's Field; ART's refusal of a record's
     final fields (translated records carry no `Record` attribute, so the JDK lets them be set).
+  - **`java.io.FileDescriptor.descriptor`:** `ArtAccess.getDeclaredField` also maps `(FileDescriptor.class,
+    "descriptor")` to `FileDescriptor.class.getDeclaredField("fd")`, since ART names the private `int` field
+    `descriptor` while OpenJDK names it `fd` (the launcher already opens `java.base/java.io` to unnamed modules, so
+    `setAccessible(true)` followed by `getInt`/`setInt` works as on ART, while access without `setAccessible` stays
+    refused). `FileDescriptor.class.getDeclaredFields()` is left unchanged so code inspecting the JDK's fields (and
+    `ArtAccess.copy`) still sees HotSpot's real fields. Native `GetFieldID` has the matching map in `native/jnifields.h`
+    (native.md). Checked by `FileDescriptorFieldTest` (with `fdfieldfixture.c`). Other ART-only `FileDescriptor` fields
+    (`ownerId`, `releaseLock`, `NO_OWNER`) stay `NoSuchFieldException`.
   - **Checks:** `fixture.FinalFields` in the translator fixture, run for targets 36 and 37 (Expo's sequence, every
     primitive type, not accessible, refused, a class first initialized by the write), and `FinalFieldTest` in the test
     app (its `-Papksim.targetSdk=37` build too). Expo's own `setProtectedDeclaredField`, from the corpus's syncup, throws before and writes the field after.

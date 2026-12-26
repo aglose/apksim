@@ -1,5 +1,6 @@
 package dev.apksim.dex;
 
+import java.io.FileDescriptor;
 import java.lang.reflect.AccessibleObject;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -54,11 +55,17 @@ public final class ArtAccess {
   /** Whether the app has had ART's Field.accessFlags: only then can a Field's modifiers differ from its field's. */
   private static volatile boolean flagsGiven;
 
-  /** App code's {@code Class.getDeclaredField}: Field's own {@code accessFlags} is there, as on ART ({@link ArtFields}). */
+  /**
+   * App code's {@code Class.getDeclaredField}: Field's own {@code accessFlags} ({@link ArtFields}) and
+   * {@code FileDescriptor.descriptor} (OpenJDK's {@code fd}) are resolved as on ART.
+   */
   public static Field getDeclaredField(Class<?> c, String name) throws NoSuchFieldException {
     if (c == Field.class && "accessFlags".equals(name)) {
       Field flags = accessFlags();
       if (flags != null) return flags;
+    }
+    if (c == FileDescriptor.class && "descriptor".equals(name)) {
+      return FileDescriptor.class.getDeclaredField("fd");
     }
     return c.getDeclaredField(name);
   }

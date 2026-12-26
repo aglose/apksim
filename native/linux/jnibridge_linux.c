@@ -11,6 +11,7 @@
 
 #include "../elfloader.h"
 #include "../jniclasses.h"
+#include "../jnifields.h"
 #include "../jninames.h"
 #include "../jniload.h"
 
@@ -406,6 +407,7 @@ static void install_class_lookup(JNIEnv *env, jclass cls) {
     table->CallNonvirtualVoidMethodV = guest_NonvirtualVoidV;
     table->CallNonvirtualVoidMethod = guest_NonvirtualVoid_args;
     jni_classes_install(env, cls, table);
+    jni_fields_install(env, table);
     call_object_method_a = table->CallObjectMethodA;
     table->CallObjectMethodA = s_call_object_method_a;
     call_object_method_v = table->CallObjectMethodV;
