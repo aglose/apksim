@@ -37,6 +37,8 @@ This installs the release into `~/.local/share/apksim` and links `~/.local/bin/a
 
 Quit running simulators before upgrading. The first launch of an installed release moves app data, caches and
 screenshots from `~/.apksim` to `~/Library/Application Support/apksim` on a Mac. It leaves droidsim's files in place.
+If a move fails, apksim warns and retries on the next launch. If the new folder already has an entry with the
+same name, apksim keeps both copies in their respective folders and uses the new one.
 If you set `APKSIM_HOME`, apksim keeps using that folder and skips the move. Older versions selected with
 `apksim use` still look in the old folder by default.
 

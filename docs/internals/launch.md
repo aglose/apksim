@@ -42,9 +42,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   with single quotes (it runs under `sh -c`; paths with other odd characters still get no hook). The launch that finds
   `~/.apksim` and no `STATE/.migrated` runs `scripts/migrate-state.sh` once (one fork: the hot path
   has only the two `[[ ]]` tests, and none of them forks once `~/.apksim` is gone or marked): it renames every apksim
-  entry of `~/.apksim` into `STATE` (a name already there wins and the old one stays; `tmp/`'s folders of live PIDs stay,
-  the dead ones' go), leaves droidsim's `run/` and `cache/webview/`, removes `~/.apksim` when nothing is left in it, and
-  writes the mark last (`.migrating` is its lock; another launch waits up to 60 s). A migration killed half way leaves its lock: the next launch waits, then takes it and moves the rest. It can move files from under an older instance still running (only `tmp/PID` of live ones is spared), so upgrade with none open. Never inside a sandbox
+  entry of `~/.apksim` into `STATE` (a name already there wins and the old one stays), leaves droidsim's `run/` and
+  `cache/webview/`, and cleans stale scratch only in a real `tmp/` directory, skipping links at `tmp` and live PIDs.
+  It removes an empty `~/.apksim` and writes its own mark last. A failed cache directory creation or move warns and
+  leaves the mark unset for retry (`scripts/check-migrate-state.sh` tests both failures and linked scratch directly).
+  Another launch waits up to 60 s for the `.migrating` lock. A migration killed half way leaves its lock: the next launch waits, then takes it and moves the rest. It can move files from under an older instance still running (only `tmp/PID` of live ones is spared), so upgrade with none open. Never inside a sandbox
   (`APKSIM_SANDBOXED`) or for a link. A pinned older release (`apksim use`) still uses `~/.apksim`, so it starts with an empty cache
   and keeps its own files there. The sandbox no longer lets an app write `~/.apksim` (droidsim's folder). The skin store
   follows: `STATE/skins` for an installed release (the launcher exports `APKSIM_SKINS_DIR` when unset, so `apksim skin`, serve and instances agree; checked by `check-state-folders.sh`), `~/.apksim/skins` otherwise.
