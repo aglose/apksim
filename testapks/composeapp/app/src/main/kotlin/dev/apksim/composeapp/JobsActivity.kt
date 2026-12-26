@@ -6,6 +6,7 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.app.job.JobWorkItem
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -23,6 +24,7 @@ import androidx.compose.ui.unit.dp
 /** What each service was given, as NAME#DELIVERY: item a delivered for the first time is a#1. */
 private val byIntentService = mutableStateListOf<String>()
 private val byJobService = mutableStateListOf<String>()
+private val interrupted = mutableStateListOf<String>()
 
 /** apksim://jobs: work enqueued (JobScheduler.enqueue) for a JobIntentService and for a JobService. */
 class JobsActivity : ComponentActivity() {
@@ -36,6 +38,8 @@ class JobsActivity : ComponentActivity() {
             Button({ enqueue() }) { Text("Enqueue") }
             Text("intent service: ${byIntentService.joinToString(" ")}")
             Text("job service: ${byJobService.joinToString(" ")}")
+            Button({ interrupt() }) { Text("Interrupt") }
+            Text("interrupted: ${interrupted.sorted().joinToString(" ")}")
           }
         }
       }
@@ -50,6 +54,43 @@ class JobsActivity : ComponentActivity() {
     val job = JobInfo.Builder(72, ComponentName(this, WorkJobService::class.java)).setOverrideDeadline(0).build()
     for (name in listOf("d", "e")) getSystemService(JobScheduler::class.java).enqueue(job, JobWorkItem(Intent(name)))
   }
+}
+
+/** The jobs of InterruptedJobService: one is left unfinished, one cancelled and one replaced while an item of it is out. */
+private const val LEFT = 73
+private const val CANCELLED = 74
+private const val REPLACED = 75
+
+private fun interruptedJob(c: Context, id: Int) = JobInfo.Builder(id, ComponentName(c, InterruptedJobService::class.java)).setOverrideDeadline(0).build()
+
+private fun Context.interrupt() {
+  val jobs = getSystemService(JobScheduler::class.java)
+  for ((id, name) in listOf(LEFT to "f", LEFT to "never", CANCELLED to "g", REPLACED to "i")) jobs.enqueue(interruptedJob(this, id), JobWorkItem(Intent(name)))
+}
+
+/** What a device does with the work of a job that ends before all of it is completed: apksim://jobs, "Interrupt". */
+class InterruptedJobService : JobService() {
+  override fun onStartJob(params: JobParameters): Boolean {
+    val jobs = getSystemService(JobScheduler::class.java)
+    Thread {
+      while (true) {
+        val work = params.dequeueWork() ?: break
+        interrupted += "${work.intent.action}#${work.deliveryCount}"
+        when {
+          params.jobId == LEFT -> return@Thread jobFinished(params, false)  // its work goes with it
+          work.intent.action == "g" -> {  // so does a cancelled job's; the next job of that id is another
+            jobs.cancel(CANCELLED)
+            jobs.enqueue(interruptedJob(this, CANCELLED), JobWorkItem(Intent("h")))
+          }
+          work.intent.action == "i" && work.deliveryCount == 1 -> jobs.schedule(interruptedJob(this, REPLACED))  // which gets it again
+        }
+        params.completeWork(work)
+      }
+    }.start()
+    return true
+  }
+
+  override fun onStopJob(params: JobParameters) = false
 }
 
 /** A plain Service whose binder is a JobServiceEngine's, which libraries still ship. */
