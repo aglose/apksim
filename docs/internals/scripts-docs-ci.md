@@ -312,7 +312,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   The inspector steps through the cluster in walk order or, with inline thumbnails, by greatest difference from the closest picture
   already seen (9 by 16 samples, highlighted first in Changes). The order never moves a screen on the graph. Checked zoom frame
   by frame in headless Chrome on the sample comparison and a 587-screen walk, opening all 18 clusters on the latter. A site's
-  pictures are named by content, so a cached one never shows for another screen. `appmap-check.py`, a CI quick check, has made-up crawls and headless
+  pictures are named by content, so a cached one never shows for another screen.
+  `write_page` creates a random sibling with `open(..., "x")` (ordinary file permissions under the umask), closes it and
+  atomically replaces the HTML. The old fixed `.part` could overwrite a file or a link's target.
+  `appmap-check.py` checks both, a name collision, write and replace failures and two overlapping writers.
+  Site assets are written separately. The same CI quick check has made-up crawls and headless
   Chrome: focus, history, phone, tablet and foldable pictures, a missing base capture, every control reachable
   at eight window sizes, fingers, an embedded map's scrolling and focus, the time of a frame at 600 screens
   and finding one change in 3,200 states. A stop while the page is made leaves the finished crawl.json (`write_finished`).

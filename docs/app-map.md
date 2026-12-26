@@ -26,6 +26,10 @@ apksim map crawl/ --file app-map.html    # one file with everything in it, to se
 apksim map crawl/ --site public/         # a folder for any static host
 ```
 
+The map replaces the HTML file only after the new page has been written and closed. If writing or replacing it
+fails, the previous page stays in place. Use a separate `--site` folder for each concurrent export because
+the pictures and `embed.js` are written separately.
+
 | Option | What it does |
 |---|---|
 | `--title TEXT` | The name at the top (default: the APK's file name) |
