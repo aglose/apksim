@@ -24,7 +24,7 @@ function tab(serverSkew = 0, sample = "awake") {
   $("app").value = "a";
   $("runOn").value = "server";
   const sleep = sample === "awake" ? 0 : 360000;
-  let time = 10000000 - sleep, performanceLag = 0;
+  let time = 10000000 - sleep, performanceLag = 0, wallShift = 0;
   class Socket {
     constructor(url) { this.url = url; this.readyState = 1; sockets.push(this); }
     send(text) { this.sent = text; }
@@ -39,7 +39,7 @@ function tab(serverSkew = 0, sample = "awake") {
   }
   const env = { $, URLSearchParams, WebSocket: Socket, location: {protocol: "https:", host: "example.invalid"},
     base: "/sim/", withToken: s => s, state: {app: "a"}, startedApp: "a", ws: null, ended: false,
-    now: () => time - performanceLag, Date: {now: () => time},
+    now: () => time - performanceLag, Date: {now: () => time + wallShift},
     setTimeout(fn, ms) { const job = {fn, at: time + ms}; timers.add(job); return job; },
     clearTimeout(job) { timers.delete(job); }, addEventListener(name, fn) { listeners[name] = fn; },
     viewer: null, params: new URLSearchParams(), beam: {ok: true}, appDefault: {app: "a"},
@@ -51,17 +51,20 @@ function tab(serverSkew = 0, sample = "awake") {
     '\n({openSocket, syncClock, restartOnServer, start, stop, frameRtt: () => bestRtt})', env);
   const last = () => sockets.at(-1);
   const query = () => new URL(last().url).searchParams;
-  // Echo the page's real sync request with the server time at the midpoint. Only wall time advances in sleep.
+  // Echo the page's real sync request with the server time at the midpoint, before any delayed delivery.
   function sync(rtt, pause = 0) {
     api.syncClock();
     assert.equal(last().sent, "t " + env.now());
     const server = time + serverSkew + rtt / 2;
     time += rtt + pause;
-    performanceLag += pause;
+    if (sample !== "both clocks advance") performanceLag += pause;
     last().message(last().sent + " " + server);
   }
   api.openSocket("wss://example.invalid/sim/ws?app=a", false);
-  if (sample.startsWith("sleep during")) {
+  if (sample === "both clocks advance") {
+    sync(10, sleep);
+    assert.equal(api.frameRtt(), sleep + 10, "a long reply still counts for playout");
+  } else if (sample.startsWith("sleep during")) {
     if (sample !== "sleep during first sync") sync(20);
     sync(10, sleep);
     if (sample !== "sleep during last sync") sync(40);
@@ -88,7 +91,7 @@ function tab(serverSkew = 0, sample = "awake") {
     assert.equal(sockets.length, 1, "no automatic retry");
     return $("overlayBtn").onclick;
   }
-  return { $, sockets, last, query, fallback, advance, offer, listeners, ...api };
+  return { $, sockets, last, query, fallback, advance, shiftWall: ms => wallShift += ms, offer, listeners, ...api };
 }
 
 for (const outcome of ["its data is back", "could not restore its data"]) {
@@ -121,13 +124,38 @@ for (const cancel of [
   assert.equal(t.sockets.length, n, "stale retry");
   assert.notEqual(t.$("overlayBtn").textContent, "Retry with saved data");
 }
-for (const sample of ["awake", "sleep during sync"]) {
+for (const [elapsed, shift] of [[6000, -3000], [3000, 3000]]) {
+  const t = tab(), retry = t.offer();
+  t.shiftWall(shift);
+  t.advance(elapsed, false);
+  retry();
+  assert.equal(t.sockets.length, 1, "stale retry after wall clock change " + shift);
+  const pending = tab();
+  pending.fallback();
+  pending.shiftWall(shift);
+  pending.advance(elapsed, false);
+  pending.last().refuse();
+  assert.equal(pending.$("overlayBtn").textContent, "Start again", "expired while awaiting refusal");
+}
+{
+  const t = tab(), retry = t.offer();
+  t.advance(4000);
+  t.shiftWall(-3000);
+  retry();
+  assert.equal(t.sockets.length, 2, "still valid on both clocks");
+  t.last().refuse();
+  assert.equal(t.$("overlayBtn").textContent, "Retry with saved data");
+  t.advance(2000, false);
+  t.$("overlayBtn").onclick();
+  assert.equal(t.sockets.length, 2, "another refusal must not reset the elapsed time limit");
+}
+for (const sample of ["awake", "sleep during sync", "both clocks advance"]) {
   const t = tab(0, sample), retry = t.offer();
   t.advance(6000, false);
   retry();
   assert.equal(t.sockets.length, 1, "stale retry after " + sample);
 }
-for (const sample of samples) {
+for (const sample of [...samples, "both clocks advance"]) {
   const t = tab(0, sample), retry = t.offer();
   t.advance(4000);
   retry();

@@ -683,8 +683,9 @@ function handoff(sock) {
 // with its data when the hand-off's ticket is still good (`restore`: the server keeps the pack until then, and says in
 // an `r` line whether it could), else fresh.
 function restartOnServer(q, why, ticket) {
-  // Use the original server socket's wall clock estimate, or local time if no sync reply arrived.
-  const until = ticket && Number(ticket.split(".")[3]) * 1000 - (ws && ws.wallOffset || 0);
+  // Use the original socket's wall clock estimate, or local time without a usable sync reply.
+  const wall = ticket && Number(ticket.split(".")[3]) * 1000 - (ws && ws.wallOffset || 0);
+  const until = ticket && {wall, monotonic: now() + (wall - Date.now())};
   if (ws) { socketClosed(ws); ws.onclose = null; ws.close(); ws = null; }
   if (ticket && (q.get("app") !== startedApp || state.app !== startedApp)) {
     ended = true;
@@ -702,14 +703,18 @@ function restartOnServer(q, why, ticket) {
 // Only an explicit pre-admission refusal leaves the move safe to retry. Keep its exact request in this tab
 // until the original deadline. Start makes a new session and never inherits it, even for the same app.
 let restoreRetry = null;
+function restoreLeft(until) {
+  // The performance clock can pause during sleep and the wall clock can be set back.
+  return until ? Math.min(until.wall - Date.now(), until.monotonic - now()) : 0;
+}
 function cancelRestore() {
-  if (ws) ws.restoreUntil = 0;
+  if (ws) ws.restoreUntil = null;
   const r = restoreRetry;
   if (!r) return;
   restoreRetry = null;
   clearTimeout(r.timer);
   r.url = null;
-  if ($("overlayBtn").onclick === r.retry) overAgain(Date.now() >= r.until ? "The saved data ticket expired." : "Restore cancelled.");
+  if ($("overlayBtn").onclick === r.retry) overAgain(restoreLeft(r.until) <= 0 ? "The saved data ticket expired." : "Restore cancelled.");
 }
 function offerRestore() {
   const r = restoreRetry = { url: ws.url, until: ws.restoreUntil, app: startedApp, gen: startGen };
@@ -719,14 +724,14 @@ function offerRestore() {
     if (restoreRetry !== r) return;
     const url = r.url;
     cancelRestore();
-    if (ws || r.gen !== startGen || r.app !== state.app || $("runOn").value !== "server" || Date.now() >= r.until) return;
+    if (ws || r.gen !== startGen || r.app !== state.app || $("runOn").value !== "server" || restoreLeft(r.until) <= 0) return;
     startGen++; ended = false; onHome = false; frameW = frameH = 0; sessionId = "";
     overlay("Restoring saved data…");
     openSocket(url, false);
     ws.restoreUntil = r.until;
     refresh();
   };
-  r.timer = setTimeout(() => { if (restoreRetry === r) cancelRestore(); }, r.until - Date.now());
+  r.timer = setTimeout(() => { if (restoreRetry === r) cancelRestore(); }, restoreLeft(r.until));
   overlay("The server is busy. Start skips the saved data.", "Retry with saved data", r.retry);
   refresh();
 }
@@ -950,10 +955,10 @@ $("shellLine").onkeydown = e => { e.stopPropagation(); if (e.key === "Enter") ru
 function onText(t) {
   const kind = t[0], body = t.slice(2);
   if (kind === "p") { if (!frameW) overlay(body.charAt(0).toUpperCase() + body.slice(1) + "…"); log(body); }
-  else if (kind === "e" && ws && !ended && !ws.greeted && ws.gen === startGen && ws.restoreUntil > Date.now()
+  else if (kind === "e" && ws && !ended && !ws.greeted && ws.gen === startGen && restoreLeft(ws.restoreUntil) > 0
       && JSON.parse(body).reason === "busy") offerRestore();
   else if (kind === "i") {
-    if (ws) ws.restoreUntil = 0;
+    if (ws) ws.restoreUntil = null;
     const i = JSON.parse(body); log("session " + i.id + ": " + i.app); if (i.device) setDevice(i.device);
     // --allow-share: this session's view-only link, for its own tab.
     // Issue 532: a view-only link gets no sound, nor a session whose instance has none to copy; a session taken back
@@ -1050,12 +1055,12 @@ function onText(t) {
   else if (kind === "t") {
     const [sent, server] = body.split(" ").map(Number), rtt = now() - sent;
     if (rtt < bestRtt) { bestRtt = rtt; clockOffset = server - (sent + rtt / 2); }
-    // For ticket expiry keep the fastest round trip on which both clocks advanced together. Allow
-    // for timer rounding, but ignore a reply across sleep even if it won on the performance clock.
+    // For ticket expiry allow for timer rounding but skip long delays even when both clocks ran
+    // through sleep. A one-second round trip limits midpoint error to half a second.
     const ping = ws.wallPing;
     if (ping && ping.sent === sent) {
       const elapsed = Date.now() - ping.wall;
-      if (elapsed >= 0 && Math.abs(elapsed - rtt) < 50 && rtt < (ws.wallRtt ?? Infinity)) {
+      if (elapsed >= 0 && elapsed <= 1000 && Math.abs(elapsed - rtt) < 50 && rtt < (ws.wallRtt ?? Infinity)) {
         ws.wallRtt = rtt;
         ws.wallOffset = server - (ping.wall + elapsed / 2);
       }

@@ -128,9 +128,12 @@ and the pack unpacks. A failed restore leaves the pack for retry within the orig
 takes the seed under its stop lock when the pack is removed. A later launch failure still ends that session as usual.
 In `serve.html`, only a fallback socket's `e` with reason `busy` before `i` offers a manual retry. `offerRestore` keeps
 the request in memory for that app and start generation. For ticket expiry the socket measures the server's offset
-from `Date.now()` on its fastest valid sync. It keeps the latest ping's wall time and ignores a sample if the frame
-clock paused during the round trip. Each retry checks the original deadline on click because a background tab's
-timer can be late. The server checks the ticket itself. A disconnect alone cannot tell if the server took the data.
+from `Date.now()` on its fastest valid sync. It keeps the latest ping's wall time and ignores a round trip over a
+second or one where the clocks disagree by 50 ms or more. Before a usable reply it assumes local time. At fallback
+the page also records the remaining lifetime on the monotonic clock. A refusal or click must beat both original
+deadlines since the monotonic clock can pause during sleep, the wall clock can go back and timers can run late.
+Clock skew and network delay can still affect the estimate. The server checks the ticket itself. A disconnect
+alone cannot tell if the server took the data.
 `--offer-install` (with `--allow-beam`, off by default; `Serve.offerInstall`, `/api/beam`'s `offerInstall`): the page's
 "Run it on your Mac" card (`getMac`, `getMacArm` from the first `draw` of a server session, `getMacFound` through the
 menu's `onchange` and `moveSession`) shows a Mac visitor with no agent the README's install commands and waits for the
