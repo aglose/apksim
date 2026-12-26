@@ -109,6 +109,17 @@ for own in time date day-of-week day-and-date world-clock; do
   expect "the $own" '-> ok' "watchface set 102 $own"
   until_it "its text" "$own SHORT_TEXT shown text=" watchface
 done
+# The user's 12 or 24 hours, changed while the slot shows the time: 1:05PM, 13:05.
+hours() { drive "tabshell full $(printf 'settings put system time_12_24 %s' "$1" | base64)"; }
+expect 'the time' '-> ok' 'watchface set 102 time'
+hours 24 >>"$out/control.log"
+for n in $(seq 1 61); do
+  drive watchface | tee -a "$out/control.log" | grep -Eq 'time SHORT_TEXT shown text="[0-9:]+"' && break
+  [[ $n -le 60 ]] || { echo "wear-watch-face-check: the time did not follow a change to 24 hours" >&2; exit 1; }
+  sleep 0.25
+done
+hours 12 >>"$out/control.log"
+until_it 'the time in 12 hours' 'M" title=' watchface
 looks both 004000 00FF00 left right bottom
 # A tap on a complication is what its source asked for, here one more on its count, which it then tells the watch, and a notification.
 expect 'a tap on it' '-> ok' 'watchface set 102 notifications' 'tap 150 340'
@@ -161,6 +172,23 @@ expect 'ambient' '-> ok' 'ambient on'
 looks format-ambient 000000 00FFFF
 expect 'active' '-> ok' 'ambient off' recreate
 looks format-again 000040 00FFFF
+# Built again with another colour, and with the size and the time of the file before.
+python3 - "$out/format.apk" <<'PY'
+import os, struct, sys, zipfile, zlib
+apk = sys.argv[1]
+was = os.stat(apk)
+old = zipfile.ZipFile(apk).read("resources.arsc")  # stored, not compressed
+new = old.replace(struct.pack("<I", 0xFF00FFFF), struct.pack("<I", 0xFFFF8000))
+data = open(apk, "rb").read()
+crc = [struct.pack("<I", zlib.crc32(x)) for x in (old, new)]
+if new == old or data.count(old) != 1 or crc[0] not in data: sys.exit("the bar's colour is not where it was in " + apk)
+open(apk, "wb").write(data.replace(old, new).replace(*crc))
+os.utime(apk, ns=(was.st_atime_ns, was.st_mtime_ns))
+now = os.stat(apk)
+assert (was.st_size, was.st_mtime_ns) == (now.st_size, now.st_mtime_ns)
+PY
+expect 'the same file, other contents' '-> ok dev.apksim.formatface' "watchface show $shots/format.apk"
+looks format-rebuilt 000040 FF8000
 expect 'the other face' '-> ok' 'watchface show .PlainFace'
 looks last 400000 400000 left bottom
 drive quit >/dev/null
