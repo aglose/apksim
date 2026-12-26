@@ -74,14 +74,31 @@ You can also toggle devices, foldables, dark mode, text size, location, biometri
 
 === "adb device"
 
+    `--adb auto` picks a free port. This example waits for the new simulator and uses `-s` to send the tap and screenshot request only to that device.
+
     ```bash
-    apksim --adb 5600 app-debug.apk &
-    adb connect localhost:5600
-    adb shell input tap 733 1533
-    adb exec-out screencap -p > shot.png
+    (
+      dir=$(mktemp -d ./apksim.XXXXXX) || exit 1
+      apksim --adb auto app-debug.apk 2>"$dir/launch.log" &
+      for attempt in {1..30}; do
+        if [[ -s "$dir/launch.log" ]] &&
+           serial=$(awk '/^\[apksim\] adb device on localhost:[0-9]+ / {print $5; exit}' "$dir/launch.log") &&
+           [[ -n $serial ]] && reply=$(adb connect "$serial") &&
+           [[ $reply = "connected to $serial" || $reply = "already connected to $serial" ]] &&
+           state=$(adb -s "$serial" get-state) && [[ $state = device ]]; then
+          adb -s "$serial" shell input tap 733 1533 &&
+            adb -s "$serial" exec-out screencap -p > "$dir/shot.png" &&
+            test -s "$dir/shot.png" && echo "$dir/shot.png"
+          exit
+        fi
+        sleep 1
+      done
+      echo "Could not connect. Check $dir/launch.log" >&2
+      exit 1
+    )
     ```
 
-    Standard `adb` tooling works out of the box. See [adb device](adb-device.md).
+    Each run saves its log and screenshot in a new folder and prints the screenshot path on success. See [adb device](adb-device.md).
 
 !!! note "Finding the helper scripts"
 
