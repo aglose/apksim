@@ -1088,8 +1088,8 @@ ffsll	c	host-same	host-same
 fgetc	c	shim	shim
 fgetc_unlocked	c	missing	host-same
 fgetln	c	shim	missing
-fgetpos	c	shim	host-differs	arm64: int (__sFILE*, long*) against int (_IO_FILE*, _G_fpos_t*); x86_64: int (__sFILE*, long*) against int (_IO_FILE*, _G_fpos_t*)	Linux: fpos_t is 16 bytes in glibc, 8 there: past the end of the app's
-fgetpos64	c	missing	host-differs	arm64: int (__sFILE*, long*) against int (_IO_FILE*, _G_fpos64_t*); x86_64: int (__sFILE*, long*) against int (_IO_FILE*, _G_fpos64_t*)	fpos_t is 16 bytes in glibc, 8 there: past the end of the app's
+fgetpos	c	shim	shim
+fgetpos64	c	shim	shim
 fgets	c	shim	shim
 fgets_unlocked	c	missing	host-same
 fgetwc	c	shim	shim
@@ -1148,8 +1148,8 @@ fscanf	c	shim	shim
 fseek	c	shim	shim
 fseeko	c	shim	shim
 fseeko64	c	shim	shim
-fsetpos	c	shim	host-differs	arm64: int (__sFILE*, long const*) against int (_IO_FILE*, _G_fpos_t const*); x86_64: int (__sFILE*, long const*) against int (_IO_FILE*, _G_fpos_t const*)	Linux: fpos_t is 16 bytes in glibc, 8 there: past the end of the app's
-fsetpos64	c	missing	host-differs	arm64: int (__sFILE*, long const*) against int (_IO_FILE*, _G_fpos64_t const*); x86_64: int (__sFILE*, long const*) against int (_IO_FILE*, _G_fpos64_t const*)	fpos_t is 16 bytes in glibc, 8 there: past the end of the app's
+fsetpos	c	shim	shim
+fsetpos64	c	shim	shim
 fsetxattr	c	shim	host-same	mac: int (int, char const*, void const*, unsigned long, int) against int (int, char const*, void const*, unsigned long, unsigned int, int), XATTR_CREATE 1/2, XATTR_REPLACE 2/4	Mac: macOS has more arguments (a position, options)
 fstat	c	shim	host-same	arm64: stat.__unused4 (4 bytes at 120 against __glibc_reserved, 8 at 120)	arm64 Linux: the kernel's struct (statvfs: the fields both have); only reserved fields differ
 fstat64	c	shim	host-same	arm64: stat64.__unused4 (4 bytes at 120 against __glibc_reserved, 8 at 120)	arm64 Linux: the kernel's struct (statvfs: the fields both have); only reserved fields differ

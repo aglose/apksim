@@ -60,6 +60,30 @@ static char *l_fgets(char *s, int n, FILE *f) { return fgets(s, n, F); }
 static wchar_t *l_fgetws(wchar_t *s, int n, FILE *f) WIDE(wchar_t *, fgetws(s, n, F))
 static int l_fseek(FILE *f, long at, int whence) { return fseek(F, at, whence); }
 static long l_ftell(FILE *f) { return ftell(F); }
+// Android's fpos_t and fpos64_t are 8-byte off_t (glibc's is a 16-byte struct), so both hosts use ftello/fseeko.
+_Static_assert(sizeof(off_t) == sizeof(int64_t), "off_t");
+static int l_fgetpos(FILE *f, int64_t *at) {
+  if (!at) {
+    bionic_set_errno(EINVAL);
+    return -1;
+  }
+  off_t pos = ftello(F);
+  if (pos < 0) {
+    bionic_set_errno(errno);
+    return -1;
+  }
+  *at = (int64_t)pos;
+  return 0;
+}
+static int l_fsetpos(FILE *f, const int64_t *at) {
+  if (!at) {
+    bionic_set_errno(EINVAL);
+    return -1;
+  }
+  int r = fseeko(F, (off_t)*at, SEEK_SET);
+  if (r < 0) bionic_set_errno(errno);
+  return r;
+}
 static wint_t l_fgetwc(FILE *f) WIDE(wint_t, fgetwc(F))
 static int l_fileno(FILE *f) { return fileno(F); }
 static wint_t l_fputwc(wchar_t c, FILE *f) WIDE(wint_t, fputwc(c, F))
@@ -86,8 +110,6 @@ static FILE *l_freopen(const char *path, const char *mode, FILE *f) {
   return path ? fopen(path, mode) : F;  // an app's stdout sent to a file would take apksim's log along
 }
 #ifdef __APPLE__
-static int l_fgetpos(FILE *f, fpos_t *at) { return fgetpos(F, at); }
-static int l_fsetpos(FILE *f, const fpos_t *at) { return fsetpos(F, at); }
 static char *l_fgetln(FILE *f, size_t *n) { return fgetln(F, n); }
 static int l_fpurge(FILE *f) { return fpurge(F); }
 // macOS takes fopen's "e" (close on exec) and does nothing for it, and popen refuses it.
@@ -634,7 +656,9 @@ void *libc_lookup(const char *name) {
       E("setbuf", l_setbuf), E("setbuffer", l_setbuffer), E("setlinebuf", l_setlinebuf), E("setvbuf", l_setvbuf),
       E("ungetc", l_ungetc), E("ungetwc", l_ungetwc), E("flockfile", l_flockfile), E("funlockfile", l_funlockfile),
       E("ftrylockfile", l_ftrylockfile), E("rewind", l_rewind), E("fseek", l_fseek), E("fseeko", l_fseek), E("fseeko64", l_fseek),
-      E("ftell", l_ftell), E("ftello", l_ftell), E("ftello64", l_ftell), E("freopen", l_freopen), E("freopen64", l_freopen),
+      E("ftell", l_ftell), E("ftello", l_ftell), E("ftello64", l_ftell),
+      E("fgetpos", l_fgetpos), E("fgetpos64", l_fgetpos), E("fsetpos", l_fsetpos), E("fsetpos64", l_fsetpos),
+      E("freopen", l_freopen), E("freopen64", l_freopen),
       E("strerror_r", l_strerror_r), E("pathconf", l_pathconf), E("fpathconf", l_fpathconf), E("isatty", l_isatty), E("localeconv", l_localeconv),
       E("nl_langinfo", l_nl_langinfo), E("nl_langinfo_l", l_nl_langinfo_l), E("glob", l_glob), E("nftw", l_nftw), E("nftw64", l_nftw), E("ftw", l_ftw), E("ftw64", l_ftw), E("fwide", l_fwide),
       E("getpwuid", l_getpwuid), E("getpwuid_r", l_getpwuid_r), E("getpwnam", l_getpwnam), E("getpwnam_r", l_getpwnam_r),
@@ -649,7 +673,7 @@ void *libc_lookup(const char *name) {
 #endif
 #ifdef __APPLE__
       E("strerror", l_strerror), E("strerror_l", l_strerror),
-      E("fgetpos", l_fgetpos), E("fsetpos", l_fsetpos), E("fgetln", l_fgetln), E("fpurge", l_fpurge), E("fopen", l_fopen), E("popen", l_popen),
+      E("fgetln", l_fgetln), E("fpurge", l_fpurge), E("fopen", l_fopen), E("popen", l_popen),
       E("gethostname", l_gethostname), E("hsearch", l_hsearch), E("strchrnul", l_strchrnul), E("get_crc_table", l_get_crc_table),
       E("sched_get_priority_max", l_sched_get_priority_max), E("sched_get_priority_min", l_sched_get_priority_min),
       E("sched_getscheduler", l_sched_getscheduler), E("memalign", l_memalign), E("memrchr", l_memrchr), E("reallocarray", l_reallocarray),
