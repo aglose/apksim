@@ -28,6 +28,7 @@ import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.Collections
+import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -105,7 +106,7 @@ class BleTest {
   }
 
   private class Scan : ScanCallback() {
-    val results: MutableList<Pair<Int, ScanResult>> = Collections.synchronizedList(mutableListOf())
+    val results = CopyOnWriteArrayList<Pair<Int, ScanResult>>()
     val batches: MutableList<List<ScanResult>> = Collections.synchronizedList(mutableListOf())
     @Volatile var failed = 0
     @Volatile var onMain = true
@@ -122,10 +123,11 @@ class BleTest {
 
   /** Records every GATT callback (API 33 signatures) as a line, and the thread each came on. */
   private open class Recorder : BluetoothGattCallback() {
-    val events: MutableList<String> = Collections.synchronizedList(mutableListOf())
+    // Callbacks add to it while a test reads it: a synchronizedList's any and filter then throw, as they walk it unlocked.
+    val events = CopyOnWriteArrayList<String>()
     @Volatile var thread: Thread? = null
-    fun has(prefix: String) = synchronized(events) { events.any { it.startsWith(prefix) } }
-    fun count(prefix: String) = synchronized(events) { events.count { it.startsWith(prefix) } }
+    fun has(prefix: String) = events.any { it.startsWith(prefix) }
+    fun count(prefix: String) = events.count { it.startsWith(prefix) }
     private fun add(e: String) { thread = Thread.currentThread(); events += e }
     override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) = add("state $status $newState")
     override fun onServicesDiscovered(g: BluetoothGatt, status: Int) = add("discovered $status ${g.services.size}")
@@ -327,7 +329,7 @@ class BleTest {
   @Test
   fun b_cTheDeprecatedCallbacksAndAHandler() {
     shell("apksim ble add heart-rate")
-    val events = Collections.synchronizedList(mutableListOf<String>())
+    val events = CopyOnWriteArrayList<String>()
     var mainOnly = true
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     val cb = object : BluetoothGattCallback() {
