@@ -708,52 +708,59 @@ class GlesTest {
           }
         } catch (t: Throwable) {
           producerError[0] = t
+          firstFrame.countDown()
         }
       }
       producer.start()
-      assertTrue("OnFrameAvailableListener never fired", firstFrame.await(10, TimeUnit.SECONDS))
-
-      // Consumer reads the SurfaceTexture in its own GL context and samples it via samplerExternalOES.
-      val cCtx = EGL14.eglCreateContext(dpy, configs[0], EGL14.EGL_NO_CONTEXT,
-        intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE), 0)
-      val pbuf = EGL14.eglCreatePbufferSurface(dpy, configs[0],
-        intArrayOf(EGL14.EGL_WIDTH, 16, EGL14.EGL_HEIGHT, 16, EGL14.EGL_NONE), 0)
       try {
-        assertTrue(EGL14.eglMakeCurrent(dpy, pbuf, pbuf, cCtx))
-        val exts = " " + (GLES20.glGetString(GLES20.GL_EXTENSIONS) ?: "") + " "
-        assertTrue("GL_OES_EGL_image_external missing: $exts", exts.contains(" GL_OES_EGL_image_external "))
-        val tex = IntArray(1)
-        GLES20.glGenTextures(1, tex, 0)
-        texture.attachToGLContext(tex[0])
-        texture.updateTexImage()
-        assertEquals(987_654_321L, texture.timestamp)
+        assertTrue("OnFrameAvailableListener never fired", firstFrame.await(10, TimeUnit.SECONDS))
+        producerError[0]?.let { throw AssertionError("producer failed", it) }
 
-        val program = externalSampleProgram()
-        val quarters1 = sampleQuarters(program, texture)
-        assertEquals("top-left red", Color.RED, quarters1[0])
-        assertEquals("top-right blue", Color.BLUE, quarters1[1])
-        assertEquals("bottom-left blue", Color.BLUE, quarters1[2])
-        assertEquals("bottom-right blue", Color.BLUE, quarters1[3])
+        // Consumer reads the SurfaceTexture in its own GL context and samples it via samplerExternalOES.
+        val cCtx = EGL14.eglCreateContext(dpy, configs[0], EGL14.EGL_NO_CONTEXT,
+          intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE), 0)
+        val pbuf = EGL14.eglCreatePbufferSurface(dpy, configs[0],
+          intArrayOf(EGL14.EGL_WIDTH, 16, EGL14.EGL_HEIGHT, 16, EGL14.EGL_NONE), 0)
+        try {
+          assertTrue(EGL14.eglMakeCurrent(dpy, pbuf, pbuf, cCtx))
+          val exts = " " + (GLES20.glGetString(GLES20.GL_EXTENSIONS) ?: "") + " "
+          assertTrue("GL_OES_EGL_image_external missing: $exts", exts.contains(" GL_OES_EGL_image_external "))
+          val tex = IntArray(1)
+          GLES20.glGenTextures(1, tex, 0)
+          texture.attachToGLContext(tex[0])
+          texture.updateTexImage()
+          assertEquals(987_654_321L, texture.timestamp)
 
+          val program = externalSampleProgram()
+          val quarters1 = sampleQuarters(program, texture)
+          assertEquals("top-left red", Color.RED, quarters1[0])
+          assertEquals("top-right blue", Color.BLUE, quarters1[1])
+          assertEquals("bottom-left blue", Color.BLUE, quarters1[2])
+          assertEquals("bottom-right blue", Color.BLUE, quarters1[3])
+
+          proceed.countDown()
+          producer.join(10_000)
+          producerError[0]?.let { throw AssertionError("producer failed", it) }
+          assertTrue("expected all 3 frames", allFrames.await(10, TimeUnit.SECONDS))
+          assertEquals(64 to 48, producerWinSize1)
+          assertEquals(32 to 24, producerWinSize2)
+
+          // Drain the resize-trigger frame, then read the resized green frame.
+          texture.updateTexImage()
+          texture.updateTexImage()
+          assertEquals(1_111_222_333L, texture.timestamp)
+          val quarters2 = sampleQuarters(program, texture)
+          assertTrue("resized green frame: $quarters2", quarters2.all { it == Color.GREEN })
+          GLES20.glDeleteProgram(program)
+          texture.detachFromGLContext()
+        } finally {
+          EGL14.eglMakeCurrent(dpy, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+          EGL14.eglDestroySurface(dpy, pbuf)
+          EGL14.eglDestroyContext(dpy, cCtx)
+        }
+      } finally {
         proceed.countDown()
         producer.join(10_000)
-        producerError[0]?.let { throw AssertionError("producer failed", it) }
-        assertTrue("expected all 3 frames", allFrames.await(10, TimeUnit.SECONDS))
-        assertEquals(64 to 48, producerWinSize1)
-        assertEquals(32 to 24, producerWinSize2)
-
-        // Drain the resize-trigger frame, then read the resized green frame.
-        texture.updateTexImage()
-        texture.updateTexImage()
-        assertEquals(1_111_222_333L, texture.timestamp)
-        val quarters2 = sampleQuarters(program, texture)
-        assertTrue("resized green frame: $quarters2", quarters2.all { it == Color.GREEN })
-        GLES20.glDeleteProgram(program)
-        texture.detachFromGLContext()
-      } finally {
-        EGL14.eglMakeCurrent(dpy, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
-        EGL14.eglDestroySurface(dpy, pbuf)
-        EGL14.eglDestroyContext(dpy, cCtx)
       }
     } finally {
       producerSurface.release()

@@ -72,7 +72,8 @@ run statvfs "$OS.OsFilesTest#statvfsTellsOfTheFileSystem" -- --jvm -Dapksim.beam
 # Native EGL and windows, on ANGLE (dev.apksim.gl.Gl.libraryDir's folders).
 # With GlesTest's case for what msaaresolve.c works around in Java's calls: Linux's run of that class has another library.
 GLES="$("$ROOT/scripts/gles.sh" "$ROOT" dir || true)"
-run egl "dev.apksim.composeapp.NativeEglTest${GLES:+,dev.apksim.composeapp.GlesTest#aMultisampledFramebufferKeepsWhatIsDrawn}"
+GLES_TESTS="dev.apksim.composeapp.GlesTest#aMultisampledFramebufferKeepsWhatIsDrawn,dev.apksim.composeapp.GlesTest#javaEglDrawsIntoAnImageReader,dev.apksim.composeapp.GlesTest#javaEglDrawsIntoAStandaloneSurfaceTexture,dev.apksim.composeapp.GlesTest#egl10RendersIntoAWindowSurfaceOfASurfaceTexture"
+run egl "dev.apksim.composeapp.NativeEglTest${GLES:+,$GLES_TESTS}"
 echo "native EGL: ${GLES:-no GLES library on this Mac, so NativeEglTest was skipped}"
 if [[ -n "$GLES" ]]; then  # msaaresolve.c does its work for one build only, whose hash it has
   build="$(LC_ALL=C grep -aoE '[0-9][0-9.]* git hash: [0-9a-f]+' "$GLES/libGLESv2.dylib" | sort -u || true)"

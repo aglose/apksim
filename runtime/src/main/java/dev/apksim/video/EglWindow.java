@@ -39,6 +39,8 @@ public final class EglWindow {
   private static final Map<Long, EglWindow> WINDOWS = new ConcurrentHashMap<>();
 
   private final SurfaceTarget target;
+  /** Opened on a view's SurfaceTexture: once detached, keep ignoring swaps instead of treating it as standalone. */
+  private final boolean forView;
   private final long display;
   private final long config;
   private final boolean noAlpha;
@@ -99,6 +101,7 @@ public final class EglWindow {
 
   private EglWindow(SurfaceTarget target, long display, long config, boolean noAlpha, long handle, int[] size) {
     this.target = target;
+    this.forView = target.view() != null;
     this.display = display;
     this.config = config;
     this.noAlpha = noAlpha;
@@ -254,7 +257,7 @@ public final class EglWindow {
   private synchronized Delivery present() {
     View view = target.view();
     boolean encoded = view == null && InputSurface.of(target.texture()) != null;
-    if (closed || !target.open() || !target.drawable()) return null;
+    if (closed || (forView && view == null) || !target.open() || !target.drawable()) return null;
     long draw = pbuffer;
     if (current(EGL_DRAW) != draw) return null;
     long read = current(EGL_READ);
