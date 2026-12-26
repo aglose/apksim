@@ -73,7 +73,13 @@ def fake():
             time.sleep(0.1)
             busy("-")  # (booted: the slot it booted on is free again)
             print("[apksim] pool: ready, 100 ms after the JVM started", file=sys.stderr, flush=True)
-        data = sys.stdin.buffer.read()
+        if sc == "interrupt-pool":
+            # A shared lock only while waiting for a handover. A PID in "pooled" could already have run.
+            with open(os.path.join(state, "waiting"), "a") as f:
+                fcntl.flock(f, fcntl.LOCK_SH)
+                data = sys.stdin.buffer.read()
+        else:
+            data = sys.stdin.buffer.read()
         if sc.startswith("jobs") and data:
             busy("+")
         if not data:  # not needed: gone without a word, as TestPool does
@@ -295,6 +301,12 @@ def fake_run(args, e, sc, state, worker=False):
             continue
         with open(os.path.join(state, "ran"), "a") as f:
             f.write(f"{c}#{m}\n")
+        if sc == "interrupt-pool" and (c, m) == ("p.C000", "m0"):
+            # Hold the other slot too, or it can consume the whole pool while m1 hangs.
+            with open(os.path.join(state, "held"), "w") as f:
+                f.write(f"{os.getpid()}\n")
+            time.sleep(400)  # beyond both the readiness and exit deadlines
+            sys.exit("not interrupted")
         if sc.startswith(("hang", "interrupt", "docker", "cidfile-hang", "workers-hang", "workers-interrupt")) and (c, m) == ("p.C000", "m1") and ran_before(state, f"{c}#{m}"):
             hang(state, c, m)
         if sc == "interrupt-parallel":  # shard 0 dies in its first test (C001#m1), and the other two hang in theirs
@@ -574,7 +586,7 @@ SCENARIOS = {
     "pool-off": (0, 10, 9, []),
     "pool-docker": (0, 10, 9, []),
     "pool-deep": (0, 10, 9, []),
-    "interrupt-pool": (130, tuple(range(2, 11)), 0, []),
+    "interrupt-pool": (130, 3, 0, []),  # the listing and the two occupied slots
     # The same with the SIGINT taken by another thread, so that it does not end the main thread's wait: what a signal
     # that comes just before that wait begins does (issue 1284).
     "interrupt-pool-missed": (130, tuple(range(2, 11)), 0, []),
@@ -1077,6 +1089,36 @@ def check_shares():
     return problems
 
 
+def interrupt_pool(p, d):
+    """Interrupt only with both slots occupied, the hung test's child and a spare waiting on stdin."""
+    deadline = time.monotonic() + 120
+    while True:
+        held = read(os.path.join(d, "held")).split()
+        hung = read(os.path.join(d, "pids")).split()
+        pooled = read(os.path.join(d, "pooled")).split()
+        active = False
+        if (len(held) == 1 and len(hung) == 2 and len(set(held + hung)) == 3
+                and held[0] in pooled and hung[0] in pooled):
+            m0, m1, child = map(int, held + hung)
+            with contextlib.suppress(ProcessLookupError):
+                active = os.getpgid(m0) == m0 and os.getpgid(m1) == os.getpgid(child) == m1
+        with open(os.path.join(d, "waiting"), "a") as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                spare = False
+            except BlockingIOError:
+                spare = True
+        if p.poll() is not None or time.monotonic() >= deadline:
+            why = "runner exited" if p.returncode is not None else "timed out after 120 s"
+            return (f"{why} before SIGINT: m0={held}, m1 and child={hung}, active={active}, "
+                    f"pooled={len(pooled)}/6, spare waiting={spare}")
+        # Count the initial pool (twice -j) and both replacements, so cleanup checks all six.
+        if active and spare and len(set(pooled)) == 6:
+            p.send_signal(signal.SIGINT)
+            return None
+        time.sleep(0.02)
+
+
 def run_scenario(item):
     sc, (status, processes, entries, failed) = item
     with tempfile.TemporaryDirectory() as d:
@@ -1128,7 +1170,10 @@ def run_scenario(item):
                                      env=dict(env, CHECK_DIR=os.path.join(d, "other")), stdout=subprocess.DEVNULL,
                                      stderr=subprocess.DEVNULL)
         p = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        if sc.startswith("interrupt") or sc == "workers-interrupt":
+        problem = None
+        if sc == "interrupt-pool":
+            problem = interrupt_pool(p, d)
+        elif sc.startswith("interrupt") or sc == "workers-interrupt":
             ready = INTERRUPT_WHEN.get(sc, lambda d: os.path.exists(os.path.join(d, "pids")))
             while p.poll() is None and not ready(d) and time.time() - start < 120:
                 time.sleep(0.02)
@@ -1149,15 +1194,25 @@ def run_scenario(item):
             for slot in others:
                 slot.release()
         try:
-            out, err = p.communicate(timeout=240)
+            if not problem:
+                out, err = p.communicate(timeout=240)
         except subprocess.TimeoutExpired:  # (a hang that was not killed: end what it left, and say so)
+            problem = ("runner timed out 240 s after SIGINT with both slots occupied and a spare"
+                       if sc == "interrupt-pool" else "runner timed out after 240 s")
+        if problem:
             p.kill()
-            for n in (open(os.path.join(d, "pids")).read().split() if os.path.exists(os.path.join(d, "pids")) else []):
+            # Even without the hang record, the pool's group leaders cover both slots and the child.
+            groups = "pooled" if sc == "interrupt-pool" else "pids"
+            for n in read(os.path.join(d, groups)).split():
                 try:
                     os.killpg(int(n), signal.SIGKILL)
                 except OSError:
                     pass
-            out, err = p.communicate()
+            try:
+                out, err = p.communicate(timeout=5 if sc == "interrupt-pool" else None)
+            except subprocess.TimeoutExpired:
+                problem += ", output pipes still open 5 s after cleanup"
+                out = err = ""
         r = subprocess.CompletedProcess(p.args, p.returncode, out, err)
         took = time.time() - start
         for slot in others:
@@ -1201,14 +1256,13 @@ def run_scenario(item):
         elif sc == "hang-long-chars":
             wanted = TIMED_OUT[:1] + ["more lines of this stack]"]
         missing = [w for t in hung for w in (wanted if t == "p.C000#m1" else wanted[:1]) if w not in texts.get(t, "")]
-        pids_file = os.path.join(d, "pids")
-        pids = [int(n) for n in open(pids_file).read().split()] if os.path.exists(pids_file) else []
+        hang_pids = [int(n) for n in read(os.path.join(d, "pids")).split()]
         pooled = [int(n) for n in read(os.path.join(d, "pooled")).split()]
         unused = read(os.path.join(d, "pool-unused")).split()
         isolated = "--isolate" in xargs and ("off" not in xargs or sc == "prepare-off")
         prepared = read(os.path.join(d, "prepared")).split()
         pooled_or_worker = pooled + [int(n) for n in read(os.path.join(d, "workers")).split()]
-        pids += [n for n in pooled_or_worker if n not in pids]  # (every pooled process must be gone too, used or not)
+        pids = hang_pids + [n for n in pooled_or_worker if n not in hang_pids]  # every process, used or not
         alive = [n for n in pids if still_alive(n)]
         for n in alive:  # (a failure: end them, here only)
             try:
@@ -1266,7 +1320,9 @@ def run_scenario(item):
                       float(values["p.C001#m2"]["apksim.peak_rss_mb"]) > 90 > float(values["p.C000#m2"]["apksim.peak_rss_mb"]))),
             (f"a limit named for a run this short: {run.get('apksim.run.limit')}", "apksim.run.limit" in run
              and float(run["apksim.run.wall_seconds"]) < 10),  # (an overloaded machine can make it a long one)
+            (problem, bool(problem)),
             (f"exit {r.returncode}, expected {status}", r.returncode != status),
+            ("wrote XML despite the interrupt", sc == "interrupt-pool" and os.path.exists(xml)),
             (f"{len(calls) // 2} processes, expected {processes}", processes is not None and len(calls) // 2 not in (processes if isinstance(processes, (tuple, range)) else (processes,))),
             (f"{len(cases)} entries, expected {entries}", entries is not None and len(cases) != entries),
             ("an entry twice", len(set(names)) != len(names)),
@@ -1281,7 +1337,7 @@ def run_scenario(item):
             ("the first thread's text over 30,000 characters", sc == "hang-long-chars"
              and len(texts["p.C000#m1"].split("\n\nthe end of the process")[0]) > 31_000),
             (f"processes left running: {alive}", bool(alive)),
-            ("no process that hung", sc.startswith(("hang", "interrupt", "docker", "cidfile-hang")) and not pids),
+            ("no process that hung", sc.startswith(("hang", "interrupt", "docker", "cidfile-hang")) and not hang_pids),
             ("no container ID in the user's --cidfile", sc.startswith("cidfile")
              and not read(os.path.join(d, "user.cid")).strip().isdigit()),
             ("not ended by docker rm -f", ("docker" in sc and not sc.startswith(("pool-docker", "workers-docker", "exec-docker")) or sc == "cidfile-hang") and not os.path.exists(os.path.join(d, "docker-kills"))),
@@ -1301,7 +1357,7 @@ def run_scenario(item):
              and os.path.exists(os.path.join(d, "ignored-ran"))),
             ("no process for each @Ignore'd test", sc == "isolate-ignored-run"
              and len(read(os.path.join(d, "ignored-ran")).split()) != 4),
-            ("no teardown that hung", sc == "reap-early-hang" and len(pids) < 18),
+            ("no teardown that hung", sc == "reap-early-hang" and len(hang_pids) < 18),
             (f"took {took:.0f} s", took > 240),  # (what hangs does so for 300 s or for ever; an overloaded machine is slow)
             ("a pooled process with --prewarm off", sc == "pool-off" and bool(pooled)),
             (f"{len(pooled) - len(unused)} pooled processes given a test, expected one a test",
