@@ -81,11 +81,12 @@ wait_health() {  # wait_health PORT TOKEN_FILE [MAX_TRIES=240]
   return 1
 }
 
-start_session() {  # start_session LABEL PORT: this lane's instance (NAME, PORT, ADB_PORT for the checks below)
+start_session() {  # start_session LABEL PORT [DOCKER_OPTIONS...]: this lane's instance (NAME, PORT, ADB_PORT for the checks below)
   NAME="$NAME-$1" PORT="$2" ADB_PORT="$(($2 + 1))"
   SESSION_LOG="$OUT/run-$1.log"
+  shift 2
   docker run -d --name "$NAME" --platform "$PLATFORM" -p "127.0.0.1:$PORT:$PORT" -p "127.0.0.1:$ADB_PORT:$ADB_PORT" \
-    -v "$OUT:/work" "$IMAGE" --control "$PORT" --adb "$ADB_PORT" --control-bind 0.0.0.0 \
+    "$@" -v "$OUT:/work" "$IMAGE" --control "$PORT" --adb "$ADB_PORT" --control-bind 0.0.0.0 \
     --timezone America/New_York --sensor light=75 --jvm -Dapksim.caretBlink=true app.apk >/dev/null
   trap 'docker logs "$NAME" > "$SESSION_LOG" 2>&1 || true; docker rm -f "$NAME" >/dev/null 2>&1 || true' EXIT
   # Docker's port proxy accepts before the app listens, so wait for an answer rather than a connection.
@@ -231,7 +232,7 @@ run_lanes "first::app_first_checks" "splits::app_split_and_overlay" "manifest::a
 # ends with `session_gaps`. A new check goes into the session whose subject it fits, or the shortest; one that compares times
 # or counts pictures goes into `timing`, which has the machine to itself.
 app_session_inspect() {
-start_session inspect 7420
+start_session inspect 7420 -v "$ROOT/scripts/xvfb-check.sh:/usr/local/bin/Xvfb:ro"
 python3 "$ROOT/scripts/gpu-check.py" "$PORT"
 python3 "$ROOT/scripts/agent-controls-check.py" "$PORT"
 # The `ui` inspection (docs/ui-inspection.md): the tree of views and Compose layout nodes, XML provenance, ids, `since`,
@@ -295,6 +296,10 @@ drive 'back' 'wait 800' >/dev/null
 # and draws the expected corner and centre colours into screenshots after settle.
 wv_settled="$(drive 'open apksim://webview' 'settle 20000' 'shot /work/webview.png')"
 wv_nodes="$(drive nodes)"
+# The private server failed once, then wrote its whole reply. Include diagnostics in the CI log on failure.
+docker logs "$NAME" > "$SESSION_LOG" 2>&1
+grep -Fq 'Xvfb stderr: injected Xvfb startup failure' "$SESSION_LOG" && docker exec "$NAME" test -f /tmp/xvfb-reply-complete \
+  || { tail -60 "$SESSION_LOG" >&2; exit 1; }
 drive 'back' 'wait 500' >/dev/null
 python3 - "$ROOT" "$OUT/webview.png" "$wv_settled" "$wv_nodes" <<'EOF'
 import re, sys

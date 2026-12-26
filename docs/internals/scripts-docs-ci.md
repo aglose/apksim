@@ -391,6 +391,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `known-gaps-check.py` (`--static` a CI quick check, the launches in ci-smoke's app leg and on the Mac: `testapks/gaps-fixture`'s
   ignored manifest declarations, first WebView page, SMS and recording, and native crashes say so, word for word as
   `apksim compat` does, and an app that meets none says nothing; a startup that ends on one suggests `--engine droidsim`; robolectric-overrides.md "Known gaps"),
+  `xvfb-check.sh` (Linux, mounted as Xvfb only in the app leg's inspect container: one incomplete display
+  number, then the real server's reply split before its newline. Check the diagnostic and that the newline got
+  through, then the WebView callbacks and screenshot pixels as usual. The androidTest suites use Xvfb directly),
   `webview-check.py` (on a Mac only, not in CI: a page from memory and from an address in a WebView (`webview-fixture.py`: the servers, on this machine), its callbacks, script, bridge and pixels,
   cold and warm, its memory, where a page goes and what the app is asked and answers itself, loads that hang or replace each other,
   touches, scrolling, keys and typing in it by control commands, with the Mac's clipboard and

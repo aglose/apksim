@@ -27,6 +27,7 @@
 #include <fcntl.h>
 #include <jni.h>
 #include <math.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
@@ -39,6 +40,7 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 enum {
@@ -232,7 +234,6 @@ static void on_gtk(WorkFn fn, void *arg) {
 
 // ---------------------------------------------------------------- global state (GTK thread only unless noted)
 
-static pid_t xvfb_pid = -1;
 static pthread_t gtk_thread;
 static pthread_mutex_t init_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t init_cv = PTHREAD_COND_INITIALIZER;
@@ -2179,49 +2180,106 @@ static void after_page(SimView *v, const char *how, InputItem *item, const char 
 
 // ---------------------------------------------------------------- GTK thread main & Xvfb
 
-static gboolean ensure_display(void) {
-  const char *disp = getenv("DISPLAY");
-  if (disp && disp[0]) return TRUE;
+// Xvfb writes the digits and the newline separately. Closing after just the digits can
+// make the second write fail with EPIPE, a fatal error for the server.
+static gboolean read_display(int fd, char *display, size_t size) {
+  // The main thread waits for us. Leave room for both attempts and GTK under the 5 s watchdog.
+  gint64 deadline = g_get_monotonic_time() + 1500 * G_TIME_SPAN_MILLISECOND;
+  struct pollfd p = { .fd = fd, .events = POLLIN };
+  size_t used = 0;
+  while (used < size) {
+    gint64 left = deadline - g_get_monotonic_time();
+    int rc = left > 0 ? poll(&p, 1, (left + 999) / 1000) : 0;
+    if (rc < 0 && errno == EINTR) continue;
+    if (rc <= 0) {
+      fprintf(stderr, "[apksim] webview: waiting for Xvfb: %s\n", rc ? strerror(errno) : "timeout");
+      return FALSE;
+    }
+    ssize_t n = read(fd, display + used, size - used);
+    if (n < 0 && errno == EINTR) continue;
+    if (n < 0) {
+      fprintf(stderr, "[apksim] webview: reading Xvfb display number: %s\n", strerror(errno));
+      return FALSE;
+    }
+    if (!n) break;
+    used += n;
+    if (display[used - 1] == '\n') {
+      display[used - 1] = 0;
+      if (used > 1 && strspn(display, "0123456789") == used - 1) return TRUE;
+      break;
+    }
+  }
+  fprintf(stderr, "[apksim] webview: incomplete or invalid Xvfb display number\n");
+  return FALSE;
+}
+
+static gboolean start_xvfb(void) {
   int fds[2];
-  if (pipe(fds) != 0) return FALSE;
-  pid_t pid = fork();
-  if (pid < 0) {
-    close(fds[0]);
-    close(fds[1]);
+  if (pipe2(fds, O_CLOEXEC) != 0) {
+    fprintf(stderr, "[apksim] webview: Xvfb pipe: %s\n", strerror(errno));
     return FALSE;
   }
+  // Keep xkbcomp's routine warnings out of successful runs. Fall back to inherited stderr.
+  int log = memfd_create("apksim-xvfb", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+  char fdstr[16];
+  snprintf(fdstr, sizeof fdstr, "%d", fds[1]);
+  pid_t pid = fork();
   if (pid == 0) {
-    prctl(PR_SET_PDEATHSIG, SIGTERM);
     close(fds[0]);
-    int dn = open("/dev/null", O_WRONLY);
-    if (dn >= 0) {
-      dup2(dn, STDOUT_FILENO);
-      dup2(dn, STDERR_FILENO);
-      close(dn);
-    }
-    char fdstr[16];
-    snprintf(fdstr, sizeof fdstr, "%d", fds[1]);
-    execlp("Xvfb", "Xvfb", "-displayfd", fdstr, "-screen", "0", "4096x4096x24", "-nolisten", "tcp", (char *)NULL);
+    if (log >= 0) dup2(log, STDERR_FILENO);
+    if (prctl(PR_SET_PDEATHSIG, SIGTERM) == 0 && fcntl(fds[1], F_SETFD, 0) == 0)
+      execlp("Xvfb", "Xvfb", "-displayfd", fdstr, "-screen", "0", "4096x4096x24", "-nolisten", "tcp", (char *)NULL);
+    static const char error[] = "could not launch Xvfb\n";
+    ssize_t ignored = write(STDERR_FILENO, error, sizeof error - 1);
+    (void)ignored;
     _exit(127);
   }
+  if (pid < 0) fprintf(stderr, "[apksim] webview: Xvfb fork: %s\n", strerror(errno));
   close(fds[1]);
-  char buf[32] = {0};
-  ssize_t n = read(fds[0], buf, sizeof(buf) - 1);
+  char display[32] = ":";
+  gboolean ok = pid > 0 && read_display(fds[0], display + 1, sizeof display - 1);
   close(fds[0]);
-  if (n <= 0) {
-    kill(pid, SIGTERM);
+  if (ok) {
+    if (setenv("DISPLAY", display, 1) != 0) {
+      fprintf(stderr, "[apksim] webview: setting DISPLAY: %s\n", strerror(errno));
+      ok = FALSE;
+    } else if (!gtk_init_check(NULL, NULL)) {
+      fprintf(stderr, "[apksim] webview: GTK could not open Xvfb display %s\n", display);
+      unsetenv("DISPLAY");
+      ok = FALSE;
+    }
+  }
+  // Only reap failed attempts. Killing a connected server at exit triggers Xlib's
+  // XIOError during System.exit(0); PR_SET_PDEATHSIG handles the successful one.
+  if (!ok && pid > 0) {
+    kill(pid, SIGKILL);
+    while (waitpid(pid, NULL, 0) == -1 && errno == EINTR) {}
+    if (log >= 0) {
+      char tail[2048];
+      off_t end = lseek(log, 0, SEEK_END);
+      ssize_t n = pread(log, tail, sizeof tail, MAX(0, end - (off_t)sizeof tail));
+      if (n > 0) fprintf(stderr, "[apksim] webview: Xvfb stderr: %.*s%s", (int)n, tail, tail[n - 1] == '\n' ? "" : "\n");
+    }
+  }
+  if (log >= 0) {
+    // The child keeps stderr for its lifetime. Retain no output after startup.
+    fcntl(log, F_ADD_SEALS, F_SEAL_GROW);
+    close(log);
+  }
+  return ok;
+}
+
+static gboolean init_gtk(void) {
+  gtk_disable_setlocale();
+  const char *disp = getenv("DISPLAY");
+  if (disp && disp[0]) {
+    if (gtk_init_check(NULL, NULL)) return TRUE;
+    fprintf(stderr, "[apksim] webview: GTK could not open the supplied DISPLAY\n");
     return FALSE;
   }
-  char *nl = strchr(buf, '\n');
-  if (nl) *nl = '\0';
-  char dstr[48];
-  snprintf(dstr, sizeof dstr, ":%s", buf);
-  setenv("DISPLAY", dstr, 1);
-  xvfb_pid = pid;
-  // Do NOT install atexit(kill_xvfb): killing Xvfb while gtk_thread is still connected to X11
-  // triggers libX11's XIOError handler (_exit(1)) during clean System.exit(0).
-  // PR_SET_PDEATHSIG(SIGTERM) guarantees the kernel terminates Xvfb as soon as this process exits.
-  return TRUE;
+  if (start_xvfb()) return TRUE;
+  fprintf(stderr, "[apksim] webview: retrying private Xvfb startup\n");
+  return start_xvfb();
 }
 
 static void collect_clipboard(int64_t view_id);
@@ -2268,18 +2326,7 @@ static void *gtk_thread_main(void *arg) {
   setenv("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1", 0);
   setenv("LIBGL_ALWAYS_SOFTWARE", "1", 0);
 
-  if (!ensure_display()) {
-    pthread_mutex_lock(&init_mu);
-    init_state = -1;
-    pthread_cond_signal(&init_cv);
-    pthread_mutex_unlock(&init_mu);
-    return NULL;
-  }
-
-  gtk_disable_setlocale();
-  int argc = 0;
-  char **argv = NULL;
-  if (!gtk_init_check(&argc, &argv)) {
+  if (!init_gtk()) {
     pthread_mutex_lock(&init_mu);
     init_state = -1;
     pthread_cond_signal(&init_cv);
@@ -2323,7 +2370,11 @@ JNIEXPORT jboolean JNICALL Java_dev_apksim_webview_Mac_nativeInit(
     g_free(dir);
   }
 
-  pthread_create(&gtk_thread, NULL, gtk_thread_main, NULL);
+  int err = pthread_create(&gtk_thread, NULL, gtk_thread_main, NULL);
+  if (err) {
+    fprintf(stderr, "[apksim] webview: starting GTK thread: %s\n", strerror(err));
+    return JNI_FALSE;
+  }
   pthread_mutex_lock(&init_mu);
   while (init_state == 0) pthread_cond_wait(&init_cv, &init_mu);
   int ok = (init_state == 1);

@@ -363,6 +363,12 @@ The rest of the command is on [the adb device page](https://apksim.dev/latest/ad
 `apksim use`, `gles`, `finder`, `avd`, `emulator`, `os`, `beam install` and `beam uninstall` refuse in the image, with exit code 2.
 A beamed instance does not start there either, because its sandbox is macOS's.
 
+## WebView display startup
+
+With no `DISPLAY`, the first page starts a private Xvfb server. If startup fails, apksim logs the failed step
+and any Xvfb error to standard error, then tries once more. If you set `DISPLAY`, apksim uses only that display.
+If GTK cannot open it, check that the server is reachable from the container or unset `DISPLAY` and restart.
+
 ## WebView sandboxing in the container
 
 When an app uses `WebView` in the Linux image, WebKitGTK runs with `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1` because
