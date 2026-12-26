@@ -2,7 +2,9 @@
 """Checks crawl.py's data comparison without an app (docs/crawl.md): a SQLite database is its tables' content, not its
 files (a changed -wal or a Room bookkeeping row is no change; a row in a user table is, and names the table), a file that
 is not a database is None, and --data-ignore patterns match a file, a file#table or a file#key."""
-import os, shutil, sqlite3, sys, tempfile, types
+import os, shutil, sqlite3, sys, tempfile, threading, types
+from contextlib import closing
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import crawl
@@ -106,9 +108,58 @@ with tempfile.TemporaryDirectory(prefix="crawl-data-check-") as d:
         assert crawl.sqlite_tables(clone_p) == crawl.sqlite_tables_read(clone_p)
     finally:
         cc.close()
+    # Equal names, sizes and first pages do not identify a database, even after copying a prepared slot.
+    def slot(name):
+        folder = os.path.join(d, name)
+        os.mkdir(folder)
+        return os.path.join(folder, "x.db")
+
+    left, right, same = slot("left"), slot("right"), slot("same")
+    for path, value in ((left, 10), (right, 20)):
+        with closing(sqlite3.connect(path)) as db:
+            db.executescript(f"pragma page_size=4096; create table t(x); insert into t values({value})")
+    with open(left, "rb") as f, open(right, "rb") as g:
+        assert f.read(4096) == g.read(4096) and f.read() != g.read()
+    shutil.copyfile(left, same)
+    a, b = crawl.sqlite_tables_read(left), crawl.sqlite_tables_read(right)
+    assert a != b and crawl.sqlite_tables(left) == a
+    with patch.object(crawl, "_sqlite_hash_table", side_effect=AssertionError("rescanned a true clone")):
+        assert crawl.sqlite_tables(same) == a
+    assert crawl.sqlite_tables(right) == b, "different slot with the same first page"
+    old = os.stat(left)
+    os.utime(right, ns=(old.st_atime_ns, old.st_mtime_ns))
+    os.replace(right, left)
+    assert crawl.sqlite_tables(left) == b, "replacement with preserved size and mtime"
+
+    # An incremental BLOB write can touch only an overflow page. A checkpoint then changes only the
+    # main file's tail. Both states must cause the same replay decision as a full read.
+    path = slot("blob")
+    probe = types.SimpleNamespace(ctx={"lock": threading.Lock(), "data_ignore": ["<permission>"]},
+                                  slot_dirs=lambda: [os.path.dirname(path)])
+    probe.data_state = crawl.Instance.data_state.__get__(probe)
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript("""pragma page_size=4096; pragma journal_mode=wal;
+                            create table t(x blob); insert into t values(zeroblob(16384));
+                            pragma wal_checkpoint(truncate);""")
+        probe.baseline = probe.data_state()
+        if hasattr(db, "blobopen"):  # Python 3.11+
+            with db.blobopen("t", "x", 1) as blob:
+                blob.seek(12000)
+                blob.write(b"X")
+        else:
+            db.execute("update t set x=?", (bytes(12000) + b"X" + bytes(4383),))
+        db.commit()
+        edited = crawl.sqlite_tables_read(path)
+        assert edited != probe.baseline["x.db"]
+        for phase in ("overflow WAL", "checkpoint"):
+            if phase == "checkpoint":
+                assert db.execute("pragma wal_checkpoint(truncate)").fetchone()[0] == 0
+            probe._cached_data_state = None
+            assert crawl.Instance.changed_files(probe) == ["x.db#t"], phase
+            assert crawl.sqlite_tables(path) == edited == crawl.sqlite_tables_read(path), phase
+
     # Background startup-sync tables rewritten on >=3 distinct fresh launches at shallow depth stop triggering relaunches,
     # while tables only mutated by explicit user actions (never during shallow navigation) keep triggering relaunches.
-    import threading
     s_ctx = {"lock": threading.Lock(), "first_values": {}, "nav_values": {}, "startup_writes": {}}
     base = {"databases/app.db": {"sync_cache": "v0", "user_items": "u0"}}
     fake_now = {"databases/app.db": {"sync_cache": "v1", "user_items": "u0"}}
