@@ -41,6 +41,119 @@ def run(d, lines, *args, local=False):
     return r.returncode, r.stdout, r.stderr, calls
 
 
+def check_bundle_index(d, good):
+    """The parent writes only its own index. Unrelated files must survive even when no child can run."""
+    import suites
+    from contextlib import ExitStack
+    from pathlib import Path
+    from unittest.mock import patch
+
+    root = Path(d) / "mounted"
+    root.mkdir()
+    page = root / "index.html"
+    xml = Path(d) / "prior.xml"
+    sentinel = Path(d) / "target"
+    sentinel.write_text("keep")
+    args = ["-j", "1", "--bundles", "remote", "--bundles-local", str(root)]
+
+    def refused(*options):
+        status, _, err, calls = run(d, good, *options)
+        return status == 2 and not calls and "Traceback" not in err
+
+    for kind in ("regular", "symlink", "hardlink", "directory", "refused child"):
+        if kind == "symlink":
+            page.symlink_to(sentinel)
+        elif kind == "hardlink":
+            os.link(sentinel, page)
+        elif kind == "directory":
+            page.mkdir()
+        else:
+            page.write_text("keep")
+        if kind == "refused child":
+            (root / "passes").mkdir(exist_ok=True)
+            (root / "passes/notes").write_text("keep")
+        xml.write_text("previous report")
+        before = page.lstat()
+        check(f"{kind}: refuse an unowned suite index before launching or clearing XML",
+              refused(*args, "--xml", str(xml), "--only", "passes") and xml.read_text() == "previous report"
+              and os.path.samestat(before, page.lstat()) and sentinel.read_text() == "keep"
+              and (kind == "directory" or page.read_text() == "keep"), True)
+        if kind == "directory":
+            page.rmdir()
+        else:
+            page.unlink()
+    root.rename(Path(d) / "unowned")
+    outside = Path(d) / "outside"
+    outside.mkdir()
+    root.symlink_to(outside)
+    check("refuse linked local and mounted roots", refused("-j", "1", "--bundles", str(root) + "/")
+          and refused(*args) and not list(outside.iterdir()), True)
+    root.unlink()
+    root.mkdir()
+    unrelated = (".apksim-instrument", ".DS_Store", "index.html.tmp", "notes")
+    for name in unrelated:
+        (root / name).write_text("keep")
+    with ExitStack() as stack:
+        index = suites.BundleIndex(str(root), stack)
+        link = os.link
+
+        def concurrent_write(*args, **kwargs):
+            page.write_text("late")
+            link(*args, **kwargs)
+
+        with patch.object(os, "link", concurrent_write):
+            try:
+                index.publish("new")
+            except FileExistsError:
+                pass
+        check("a new page at publication wins", page.read_text() == "late", True)
+        page.unlink()
+    status, _, _, calls = run(d, good, *args)
+    check("a mounted index links both current suites", status == 1 and bool(calls) and not (Path(d) / "remote").exists()
+          and all(f'href="{name}/index.html"' in page.read_text() for name in ("passes", "fails")), True)
+    first = page.stat()
+    status, _, _, _ = run(d, good, *args, "--only", "passes")
+    check("repeat with a subset replaces just the owned page", status == 0 and not os.path.samestat(first, page.stat())
+          and 'href="passes/index.html"' in page.read_text() and "fails/index.html" not in page.read_text()
+          and all((root / n).read_text() == "keep" for n in unrelated), True)
+    previous = page.read_bytes()
+    check("XML cannot use the suite index", refused(*args, "--xml", str(page)) and page.read_bytes() == previous, True)
+    status, _, err, calls = run(d, [good[1]], *args, "--record-deps", str(page))
+    check("a suite output cannot use the parent index", status == 2 and "already the suite index" in err
+          and not calls and page.read_bytes() == previous, True)
+    with ExitStack() as stack:
+        index = suites.BundleIndex(str(root), stack)
+        check("a second suite run cannot take the locked directory", refused(*args), True)
+        collision = root / ".index-taken.tmp"
+        collision.symlink_to(sentinel)
+        with patch.object(suites.secrets, "token_hex", return_value="taken"):
+            try:
+                index.publish("new")
+            except FileExistsError:
+                pass
+        check("a temporary name collision leaves both files intact", collision.is_symlink()
+              and sentinel.read_text() == "keep" and page.read_bytes() == previous, True)
+        names = set(root.iterdir())
+        with patch.object(os, "replace", side_effect=PermissionError("denied")):
+            try:
+                index.publish("new")
+            except PermissionError:
+                pass
+        check("failed publication leaves the old page and no temporary", page.read_bytes() == previous
+              and set(root.iterdir()) == names, True)
+        page.write_bytes(previous + b"edit")
+        try:
+            index.publish("new")
+        except suites.Wrong:
+            pass
+        check("preserve an edit made during the run", page.read_bytes() == previous + b"edit"
+              and set(root.iterdir()) == names, True)
+    check("refuse an edited page before the next run", refused(*args), True)
+    page.rename(root / "edited")
+    page.write_bytes(previous)
+    check("refuse a copy even with the original receipt", refused(*args), True)
+
+
 def main():
     with tempfile.TemporaryDirectory() as d:
         app, test = os.path.join(d, "app.apk"), os.path.join(d, "test.apk")
@@ -88,6 +201,7 @@ def main():
         check("link only the suite with a current report, even when its tests failed",
               (status, "exit status 2 and no report" in out, os.path.isfile(f"{d}/bundles/passes/index.html"),
                'href="passes/index.html"' in page, 'href="fails/index.html"' in page), (1, True, True, False, True))
+        check_bundle_index(d, good)
         status, _, err, _ = run(d, [good[1] + " -- --no-such"], local=True)
         check("unknown launcher option", (status, "suites.txt:1:" in err, "after --" in err), (2, True, True))
         with open(os.path.join(d, "bad.xml"), "w") as f:

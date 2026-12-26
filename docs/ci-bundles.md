@@ -19,8 +19,14 @@ this check. Choose fresh directories and keep the old evidence for inspection.
 On persistent CI workers, use a unique path per job so an upload after a refused run cannot pick up old evidence.
 
 The runner leaves regular `.DS_Store` files at the root and in class folders in place. A `.DS_Store` inside a
-test's bundle prevents reuse because the runtime empties the bundle on capture. Unfinished coverage writes
+test's bundle prevents reuse because the runtime empties the bundle on capture. If that is the only change,
+moving the file outside the bundle restores reuse. Unfinished coverage writes
 (`.cov.*.tmp`) stay on disk and contribute no counts. Links never qualify for these exceptions.
+
+With `--suites`, each suite has its own directory and receipt. The top-level `index.html` carries its own
+receipt in an HTML comment. A rerun needs the original, unchanged page or a free name, a directory that
+supports locking and, for a new page, support for hard links. A suite that leaves no report gets no link
+to its previous evidence.
 
 ## The index
 

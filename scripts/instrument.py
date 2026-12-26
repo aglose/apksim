@@ -2023,7 +2023,7 @@ def run(stack):
     global TEST_TIMEOUT, REAP_EARLY, EXIT_MARKS
     argv, passthrough = split_arguments(sys.argv[1:])
     if any(x.split("=")[0] == "--suites" for x in argv):
-        sys.exit(suites.main(sys.modules[__name__], argv, passthrough))
+        sys.exit(suites.main(sys.modules[__name__], argv, passthrough, stack))
     p = options()
     a = p.parse_args(argv)
     remembers = timings_given(a, p.error)

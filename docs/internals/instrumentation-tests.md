@@ -144,8 +144,11 @@ existing `capacity.Gate` is the shared budget, and `--suite-report FILE` (hidden
 tests, units and `Account.figures()` there instead of printing what bounded it; `Account.absorb` adds them up. The merged
 XML is put together as text (a failure's message may hold what a parser refuses), with bundle and recording paths made
 relative to the merged file. `prepare_reports` checks generated names and clears stale XML before starting children.
-The suites index links a bundle page only for a suite that returned a report this time. A refused child can leave
-an older page on disk.
+`BundleIndex` locks the local bundle root before XML cleanup and checks just its own `index.html`. The HTML comment
+binds a digest of the page to the directory and file identities and file mode. The check catches edits and copies.
+It assumes cooperating writers. Publication rechecks the destination, then links an exclusive sibling into a free
+name or atomically replaces a verified page. A failure to publish fails the run. The suites index links a bundle
+page only for a suite that returned a report this time. A refused child can leave an older page on disk.
 Remembered times can order suites but may be partial, so only explicit timings can limit their width. `suites-check.py` checks it against instrument-check.py's stand-in.
 
 `scripts/flake-hunt.py` reruns chosen tests under shuffled order (`-e apksimOrder`), isolation, CPU load and
