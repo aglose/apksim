@@ -21,8 +21,8 @@ played as device input, and the report says what could not be.
      keys and Back as keyevents, typed characters as `input text`, device commands (rotate, appearance, locale,
      fontscale, animscale, open, home) as `settings` / `cmd` / `am` calls. Anything else (two fingers, location,
      push, biometrics...) is skipped and listed.
-  6. --capture FILE records the device's screen (screenrecord, 3 minutes at most) next to the bundle's screen.avi,
-     and --logcat FILE writes the device's log of the replay.
+  6. --capture FILE records the Android device's screen (screenrecord, 3 minutes at most, unavailable on apksim's
+     own adb device), and --logcat FILE writes the device's log of the replay.
 
 The network is live: a device cannot be handed network.har's answers, so the app talks to its real servers, and the
 report says so. Typed characters that were left out of the recording (password fields, pasted text) are replayed as "x".
@@ -305,7 +305,7 @@ def fail(msg):
     sys.exit(1)
 
 
-def prepare(adb, plan, z, args, report, warn):
+def prepare(adb, plan, z, args, report, warn, resets):
     pkg = plan.pkg
     want = plan.man.get("apkSha256")
     if args.apk:
@@ -357,11 +357,12 @@ def prepare(adb, plan, z, args, report, warn):
         (report if ok else warn).append("locale %s %s" % (tag, "set" if ok else "NOT set: " + out))
     scale = (1.0, 1.0)
     if w and h and not args.scale_coordinates:
-        state["display"] = True
+        resets.append("size")
         adb.sh("wm size %dx%d" % (w, h))
         if dens:
+            resets.append("density")
             adb.sh("wm density %d" % round(dens * 160))
-        report.append("display set to %dx%d at %d dpi (reset at the end)" % (w, h, round((dens or 2) * 160)))
+        report.append("display set to %dx%d" % (w, h) + (" at %d dpi" % round(dens * 160) if dens else ""))
     elif w and h:
         out = adb.sh("wm size")
         # With an override, `wm size` prints the physical size first and the override second: the override is in effect.
@@ -372,7 +373,6 @@ def prepare(adb, plan, z, args, report, warn):
     return scale
 
 
-state = {"display": False}
 IDENTITY = {"secure/android_id", "global/device_name", "secure/bluetooth_address", "secure/bluetooth_name",
             "global/device_provisioned", "secure/user_setup_complete"}
 APP_DIRS = ("files", "databases", "shared_prefs", "cache", "code_cache", "no_backup")
@@ -455,17 +455,21 @@ def back_up(adb, pkg, how, args, report):
     report.append("the app's previous data is saved in " + d)
 
 
+def finalizer_warning(warn, msg):
+    # A fatal launch or restore exits without printing the final report.
+    print("replay-adb: " + msg, file=sys.stderr)
+    warn.append(msg)
+
+
 def cleanup(adb, line, warning, warn):
-    """Report leftovers even on a fatal path with no final report. Never replace the original failure."""
+    """Report leftovers without replacing the original failure."""
     try:
         ok, out = adb.try_sh(line)
         if ok:
             return True
     except (OSError, subprocess.TimeoutExpired) as e:
         out = str(e)
-    msg = warning + (": " + out if out else "")
-    print("replay-adb: " + msg, file=sys.stderr)
-    warn.append(msg)
+    finalizer_warning(warn, warning + (": " + out if out else ""))
     return False
 
 
@@ -639,16 +643,34 @@ def save_capture(adb, cap, pid, remote, dest, report, warn):
                 raise ValueError("incomplete movie")
             os.link(tmp, dest)  # publish without replacing a file created while the replay ran
     except (OSError, ValueError, subprocess.TimeoutExpired, SystemExit) as e:
-        if cap.poll() is None:
-            cap.kill()
-            cap.wait()
-        msg = "could not save the screen capture (%s). Check the device at %s" % (e, remote)
-        print(msg, file=sys.stderr)  # the replay itself may have failed before it can print its report
-        warn.append(msg)
+        finalizer_warning(warn, "could not save the screen capture (%s). Check the device at %s" % (e, remote))
+        try:
+            if cap.poll() is None:
+                cap.kill()
+                cap.wait(timeout=10)
+        except (OSError, subprocess.TimeoutExpired) as stop_error:
+            finalizer_warning(warn, "could not stop the capture client: " + str(stop_error))
         return
     report.append("device screen recorded to " + dest)
     cleanup(adb, "rm " + remote + " && rmdir " + os.path.dirname(remote),
             "movie saved locally, but device cleanup failed for " + remote, warn)
+
+
+def save_logcat(adb, dest, report, warn):
+    """Keep even a partial log out of diagnostics and publish only a completed dump."""
+    try:
+        # Adb.run includes stdout in its failure message. A failed dump can contain private log lines.
+        dump = subprocess.run(adb.base + ["logcat", "-d"], capture_output=True, timeout=300)
+        dump.check_returncode()
+        with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(dest))) as d:
+            tmp = os.path.join(d, "logcat")
+            with open(tmp, "xb") as f:
+                f.write(dump.stdout)
+            os.link(tmp, dest)  # a concurrent writer keeps its file
+    except (OSError, subprocess.SubprocessError) as e:
+        finalizer_warning(warn, "could not save logcat to %s: %s" % (dest, e))
+        return
+    report.append("device log written to " + dest)
 
 
 def main():
@@ -697,11 +719,15 @@ def main():
             fail("--capture and --logcat need separate files")
         adb = Adb(args.serial)
         adb.run("get-state")
+        # AdbShell has a timed screenrecord but no recorder PID, kill, stat or rmdir.
+        if args.capture and adb.sh("getprop apksim.package").strip():
+            fail("--capture is unavailable on apksim's adb device. Replay without --capture")
+        resets = []
         logging = False
         cap = None
         capture_pid = ""
         try:
-            scale = prepare(adb, plan, z, args, report, warn)
+            scale = prepare(adb, plan, z, args, report, warn, resets)
             if args.logcat:
                 adb.run("logcat", "-c")
                 logging = True
@@ -725,15 +751,12 @@ def main():
             time.sleep(2)
             played = play(adb, plan, scale, args, warn)
         finally:
-            if state["display"]:
-                adb.sh("wm size reset; wm density reset", check=False)
+            for setting in resets:
+                cleanup(adb, "wm %s reset" % setting, "could not reset display " + setting, warn)
             if cap is not None:
                 save_capture(adb, cap, capture_pid, remote, args.capture, report, warn)
             if logging:
-                contents = adb.run("logcat", "-d")
-                with open(args.logcat, "x") as f:
-                    f.write(contents)
-                report.append("device log written to " + args.logcat)
+                save_logcat(adb, args.logcat, report, warn)
     result = {
         "package": plan.pkg,
         "bundle": os.path.basename(args.bundle),

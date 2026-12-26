@@ -13,7 +13,7 @@ import sys
 import tarfile
 import tempfile
 import zipfile
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -148,11 +148,14 @@ pkg = man["package"]
 data = "/data/data/" + pkg
 
 
-def replay(folder, *args, slot="full", how="direct", fault=None, build=False, fail_cleanup=False):
+def replay(folder, *args, slot="full", how="direct", fault=None, build=False, fail_cleanup=False,
+           display=False, errors=None):
     """Run the CLI against only the operations below. Failed transfers deliberately print nothing."""
     bundle = folder / "test.apkrec"
     with zipfile.ZipFile(bundle, "w") as z:
         manifest = dict(man, checkpoint={"device": {"fontScale": 1}})
+        if display:
+            manifest["checkpoint"]["device"].update(width=400, height=600, density=2)
         if build:
             manifest["apkSha256"] = ra.sha256(b"synthetic")
         z.writestr("manifest.json", json.dumps(manifest))
@@ -175,6 +178,9 @@ def replay(folder, *args, slot="full", how="direct", fault=None, build=False, fa
         cap = Mock(stdout=io.StringIO("2345\n"))
         cap.poll.return_value = 1 if fault == "record" else None
         cap.wait.return_value = 1 if fault == "record" else 0
+        if errors and errors.get("client") == "stuck":
+            cap.wait.side_effect = subprocess.TimeoutExpired(argv, 10)
+            cap.kill.side_effect = OSError("cannot stop client")
         return cap
 
     def run(argv, **kw):
@@ -185,6 +191,15 @@ def replay(folder, *args, slot="full", how="direct", fault=None, build=False, fa
 
         def result(op, out=b"", status=0, err=b""):
             calls.append(op)
+            error = (errors or {}).get(op)
+            if error == "timeout":
+                raise subprocess.TimeoutExpired(argv, 300)
+            if error == "unavailable":
+                raise FileNotFoundError("adb unavailable")
+            if error == "disconnect":
+                status, out, err = 1, b"private partial output", b"device offline"
+            if error == "race":
+                (folder / "log").write_bytes(b"prior")
             if fail_cleanup and op in ("cleanup", "remove movie"):
                 status = 1
             return subprocess.CompletedProcess(argv, 1 if fault == op else status, out, err)
@@ -247,6 +262,10 @@ def replay(folder, *args, slot="full", how="direct", fault=None, build=False, fa
             "run-as %s true" % pkg: "run-as",
             "settings put system test 1": "settings",
             "settings put system font_scale 1": "font",
+            "wm size 400x600": "set size",
+            "wm density 320": "set density",
+            "wm size reset": "reset size",
+            "wm density reset": "reset density",
             "rm -rf " + " ".join(data + "/" + d for d in app_dirs) + " && mkdir -p " + data: "clear",
             "u=$(stat -c %%u %s) && chown -R $u:$u %s" % (data, data): "owner",
             "restorecon -R " + data: "label",
@@ -273,6 +292,8 @@ def replay(folder, *args, slot="full", how="direct", fault=None, build=False, fa
         except SystemExit as e:
             if isinstance(e.code, str):
                 print(e.code, file=sys.stderr)  # what the CLI prints for an uncaught SystemExit
+            if errors:
+                assert e.code == 1
             if fail_cleanup:
                 assert e.code == 1 or (fault == "stage" and str(e.code).startswith("adb push "))
                 assert (stage or movie) in err.getvalue()
@@ -387,5 +408,68 @@ for fault in (None, "input", "launch"):
               re.search("/sdcard/apksim-replay-[a-f0-9]{32}/screen.mp4", msg) and
               dest.read_bytes() == b"movie" and log.read_bytes() == b"log",
               "movie cleanup failure keeps the saved movie, log and replay outcome (fault %s)" % fault)
+
+with tempfile.TemporaryDirectory() as d:
+    root = Path(d)
+    apk = root / "test.apk"
+    apk.write_bytes(b"synthetic")
+    ok, calls, msg = replay(root, "--yes", "--apk", str(apk), "--capture", str(root / "movie"), how="sim")
+    check(not ok and calls == ["state", "prop"] and "--capture" in msg,
+          "refuse unsupported simulator capture before installation or any other device change")
+
+for op, error in [("reset size", "timeout"), ("reset density", "unavailable"), ("size", "timeout"),
+                  ("log-d", "disconnect"), ("log-d", "timeout"), ("log-d", "unavailable"),
+                  ("log-d", "race"), ("log-d", "missing parent"), (None, None)]:
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        movie = root / "capture.mp4"
+        log = root / ("missing/log" if error == "missing parent" else "log")
+        ok, calls, msg = replay(root, "--yes", "--capture", str(movie), "--logcat", str(log),
+                                slot=None, display=True, errors={op: error})
+        report = json.JSONDecoder().raw_decode(msg)[0] if msg.startswith("{") else {}
+        expected = b"prior" if error == "race" else None if op == "log-d" else b"log"
+        check(ok == (op is None) and report.get("played") == 1 and len(report["failed"]) == int(op is not None)
+              and calls[calls.index("input") + 1:][:3] == ["reset size", "reset density", "interrupt"]
+              and calls[-1] == "log-d" and "private partial output" not in msg
+              and ("device log written" in msg) == (op != "log-d")
+              and (log.read_bytes() if log.exists() else None) == expected
+              and (not movie.exists() if op == "size" else movie.read_bytes() == b"movie"),
+              "reset, capture and logcat finish independently (%s, %s)" % (op, error))
+
+
+@contextmanager
+def failed_log_write(path, mode):
+    with open(path, mode) as f:
+        yield f
+    raise OSError("log flush failed")
+
+
+with tempfile.TemporaryDirectory() as d:
+    root = Path(d)
+    log = root / "log"
+    with patch.object(ra, "open", failed_log_write, create=True):
+        ok, calls, msg = replay(root, "--yes", "--logcat", str(log), slot=None)
+    check(not ok and not log.exists() and "log flush failed" in json.JSONDecoder().raw_decode(msg)[0]["failed"][0],
+          "a local write failure after the dump leaves no published log")
+    ok, calls, msg = replay(root, "--yes", "--capture", str(root / "movie"), "--logcat", str(log),
+                            slot=None, errors={"client": "stuck"})
+    check(not ok and calls[-1] == "log-d" and log.read_bytes() == b"log" and "cannot stop client" in msg,
+          "failure to stop a stuck capture client still allows log collection")
+
+for fault in ("input", "launch"):
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        ok, calls, msg = replay(root, "--yes", "--capture", str(root / "movie"), "--logcat", str(root / "log"),
+                                slot=None, display=True, fault=fault,
+                                errors={"reset size": "timeout", "size": "unavailable", "log-d": "disconnect"})
+        if fault == "input":
+            failures = json.JSONDecoder().raw_decode(msg)[0]["failed"]
+            primary = len(failures) == 4 and "input keyevent 4" in failures[0]
+        else:
+            primary = "could not launch" in msg
+        check(not ok and primary and "reset density" in calls and calls[-1] == "log-d"
+              and "reset" in msg and "screen capture" in msg and "logcat" in msg
+              and not (root / "movie").exists() and not (root / "log").exists(),
+              "multiple finalizer failures preserve the %s error" % fault)
 
 sys.exit(1 if bad else 0)

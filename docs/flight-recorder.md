@@ -221,8 +221,17 @@ its folders. An empty snapshot clears those folders. The backup goes to `./repla
 `--backup-dir DIR`, in a fresh subfolder if the directory already exists. Keep it private. `--no-backup`
 skips this safeguard. **The backup covers only app data.** Replay can overwrite matching shared files under
 `/sdcard` and set or delete Settings values. It does not back those up or undo changes after a failure.
-A failed transfer can leave a partial restore. Use new filenames for `--capture` and `--logcat`. The latter
-clears the device's log buffer before recording.
+A failed backup stops replay before it clears the app's folders. It can leave a partial backup in the
+destination directory. Treat that copy as private and incomplete. A failed restore can leave partial changes.
+
+Use new filenames for `--capture` and `--logcat`. The latter clears the device's log buffer before recording.
+Replay refuses `--capture` on apksim's own adb device before making changes. Its shell supports timed
+`screenrecord` but lacks the commands replay needs to stop the recorder and verify the file.
+
+If replay is interrupted or cleanup fails, private app files can remain under
+`/data/local/tmp/apksim-replay-…` and a movie can remain under `/sdcard/apksim-replay-…`. Check the
+paths in the warnings. Recover any movie you need and remove only this run's files. A failed display
+reset can also leave a size or density override in place.
 
 The script checks the installed APK against `apkSha256` (`--apk` installs a file after checking it against the same hash),
 stops the app, puts the checkpoint's data back (`data.zip`'s app folder through `run-as`, so the build must be
