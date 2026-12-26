@@ -1008,6 +1008,7 @@ final class SimWebView {
       }
       case Mac.EV_STARTED -> {  // the app hears of it once the page is there, or has failed
         if (n[2] == 0 && n[3] != loads) return;  // another load since
+        if (n[2] > 0 && n[2] < comingAs) return;  // already allowed a later link: this one's error must leave it loading
         boolean first = !started;
         loading = undrawn = started = true;
         coming = s[0];

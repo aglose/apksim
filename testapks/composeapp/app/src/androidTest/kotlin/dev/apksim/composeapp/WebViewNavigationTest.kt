@@ -631,7 +631,8 @@ class WebViewNavigationTest {
     needsSlowPages()
     onScreen { web ->
       val seconds = mapOf(TWO to "title Two", "about:blank" to null, "$TEST://page/two?ms=300" to "title /two", HANGS to null)
-      for ((to, title) in seconds) for (after in listOf(60L, 300L)) {
+      // Issue 1303: replace an allowed link even before WebKit starts its provisional load.
+      for ((to, title) in seconds) for (after in listOf(0L, 60L, 300L)) {
         load(web, start)
         heard.clear()
         evaluate(web, go(HANGS))

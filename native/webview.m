@@ -891,6 +891,17 @@ typedef void (^Answer)(NSString *answer);
 }
 @end
 
+// A main-frame navigation the page asked for and Java allowed. WebKit need not keep the WKNavigation until it starts.
+@interface PageLink : NSObject {
+ @public
+  long long decision;
+  NSString *address;
+  BOOL skipped;
+}
+@end
+@implementation PageLink
+@end
+
 @implementation SimWebView {
  @public
   long long ident;
@@ -903,7 +914,9 @@ typedef void (^Answer)(NSString *answer);
   float density;
   BOOL javaScript, destroyed;
   NSMapTable<WKNavigation *, NSString *> *appLoads;  // the app's own loads WebKit still has (weak), and their addresses
-  NSMapTable<WKNavigation *, NSNumber *> *pageLoads;  // where the page went itself, and Java's decision on it
+  NSMapTable<WKNavigation *, PageLink *> *pageLoads;  // where the page went itself, and Java's decision on it
+  long long lastLink;  // the last link the app was asked about, even while it is answering the one before
+  NSMutableArray<PageLink *> *waitingLinks;  // in the order allowed, until WebKit starts or refuses them
   __weak WKNavigation *newest;  // the last of them
   void (^appLoad)(SimWebView *v);  // loads it; nil once it is there
   int drops;                       // how often WebKit has let go of it since the page last asked to go somewhere
@@ -1036,6 +1049,7 @@ typedef void (^Answer)(NSString *answer);
   web.allowsMagnification = NO;
   appLoads = [NSMapTable weakToStrongObjectsMapTable];
   pageLoads = [NSMapTable weakToStrongObjectsMapTable];
+  waitingLinks = [NSMutableArray array];
   decisions = [NSMutableDictionary dictionary];
   forms = [NSMutableDictionary dictionary];
   formOrder = [NSMutableArray array];
@@ -1270,6 +1284,7 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
   SEL s = NSSelectorFromString(@"_mainFrameNavigation");
   WKNavigation *navigation = main && [action respondsToSelector:s] ? ((WKNavigation * (*)(id, SEL))objc_msgSend)(action, s) : nil;
   long long decision = nextCall++;
+  if (main && !redirect) lastLink = decision;
   __weak SimWebView *me = self;  // which keeps the block
   decisions[@(decision)] = ^(BOOL allow) {
     BOOL bar = allow && barred(url);
@@ -1286,7 +1301,16 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
     SimWebView *v = main && !redirect ? me : nil;
     if (v) {
       [v over];
-      if (navigation) [v->pageLoads setObject:@(decision) forKey:navigation];
+      if (navigation) {
+        PageLink *link = [PageLink new];
+        link->decision = decision;
+        [v->pageLoads setObject:link forKey:navigation];
+        // A page that changed its mind while Java was still deciding never left for the first link.
+        if (v->lastLink == decision) {
+          link->address = urlString(url);
+          [v->waitingLinks addObject:link];
+        }
+      }
       v->withHeaders = nil;
       [v comes:navigation];
     }
@@ -1339,8 +1363,26 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
 // Which one it is, for Java: the decision that let it go, 0 for a load of the app's, -1 where nobody can say.
 - (long long)of:(WKNavigation *)navigation {
   if (!navigation) return -1;
-  NSNumber *decision = [pageLoads objectForKey:navigation];
-  return [appLoads objectForKey:navigation] ? 0 : decision ? decision.longLongValue : -1;
+  PageLink *link = [pageLoads objectForKey:navigation];
+  return [appLoads objectForKey:navigation] ? 0 : link ? link->decision : -1;
+}
+
+// A later link can start without WebKit ever starting or failing one it replaced (issue 1303). End those first.
+// A link that did start has its own failure. Keep a late callback from ending the same link twice.
+- (BOOL)reports:(WKNavigation *)navigation {
+  PageLink *link = navigation ? [pageLoads objectForKey:navigation] : nil;
+  if (!link) return YES;
+  if (link->skipped) return NO;
+  while (waitingLinks.count && waitingLinks.firstObject->decision <= link->decision) {
+    PageLink *first = waitingLinks.firstObject;
+    [waitingLinks removeObjectAtIndex:0];
+    if (first != link) {
+      first->skipped = YES;
+      [self failed:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil] of:first->decision at:first->address before:YES];
+    }
+    first->address = nil;
+  }
+  return YES;
 }
 
 // A load of the app's, for `dropped` and `superseded:` to know.
@@ -1412,6 +1454,7 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
           return;
         }
         BOOL last = !v->held;
+        if (![v reports:navigation]) return;
         [v settled];
         if (last) [v failed:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil] of:[v of:navigation] at:urlString(url) before:YES];
       });
@@ -1442,6 +1485,7 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
 // same. The last one held counts.
 - (void)load:(dispatch_block_t)next {
   [self decideAll];  // what the page before still asks for
+  [waitingLinks removeAllObjects];  // Java waits for the app's load or stop instead
   if (!starting) {
     next();
     return;
@@ -1649,9 +1693,12 @@ static NSString *methodOf(id load) {
 }
 
 - (void)webView:(WKWebView *)w didStartProvisionalNavigation:(WKNavigation *)navigation {
+  if (![self reports:navigation]) return;
+  long long which = [self of:navigation];
+  if (starting && which > 0 && which < [self of:coming]) return;  // still waiting for a later link
   if (!starting || navigation != coming) [self comes:navigation];
   begun = YES;
-  if (![self superseded:navigation]) emit(EV_STARTED, ident, [self of:navigation], loadToken, 0, @[place && [appLoads objectForKey:navigation] ? address : urlString(w.URL)]);
+  if (![self superseded:navigation]) emit(EV_STARTED, ident, which, loadToken, 0, @[place && [appLoads objectForKey:navigation] ? address : urlString(w.URL)]);
   if (!held) return;
   long long view = ident;
   onMain(^{  // not from within WebKit's own call
@@ -1722,6 +1769,7 @@ static NSString *methodOf(id load) {
 }
 
 - (void)webView:(WKWebView *)w didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+  if (![self reports:navigation]) return;
   BOOL old = [self superseded:navigation];
   if (navigation == coming || !coming) [self settled];
   NSURLResponse *file = error.code == 102 ? download : nil;
