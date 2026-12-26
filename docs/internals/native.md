@@ -374,7 +374,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     launcher's list) after that.
   - *Functions added with it* (`bionic_libc.c`, both hosts; `hostfixture.c`): `strerror` and `strerror_r` (error numbers;
     glibc's symbol is the GNU one), `strtold`, `strtold_l`, `wcstold` (Android's long double is an IEEE quad in a vector
-    register, with a double's precision on the Mac), `ilogb`, `fegetround`/`fesetround`, `pathconf`, `localeconv`, `isatty` (never), regex, `fnmatch`,
+    register, with a double's precision on the Mac), `lroundl`/`llroundl`, `sqrtl` (bit-exact IEEE-754 binary128 in
+    integer arithmetic on the Mac, `sqrtf128` on x86_64 Linux, host `sqrtl` on arm64 Linux; needed by libraries such as
+    ML Kit's `libbarhopper_v3.so`), `ilogb`, `fegetround`/`fesetround`, `pathconf`, `localeconv`, `isatty` (never), regex, `fnmatch`,
     `basename`/`dirname` (Linux), `glob` (above; macOS's `gl_matchc` is an int), `nl_langinfo`
     (other item numbers; its stub's NULL crashed the usual `strcmp(nl_langinfo(CODESET), "UTF-8")`), `getpwuid`, `getgrgid`
     and their kin (the app's user and group, not the Mac's or the image's), `gethostname` (Mac: "localhost"), and every stdio function that
@@ -399,7 +401,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     `setitimer` (Luanti's Lua profiler: its signal would end the process, no handler being installed) and `__libc_init` (WireGuard's
     command-line programs). Each app's 12 s on the Mac ended as before.
   - *Not done*: `glob` with `GLOB_ALTDIRFUNC` on the Mac (the app's `readdir` gives Android's structs: it fails with ENOSYS); `%Lf` of an x86_64 app prints
-    the x87's number on Linux; the rest of the long double functions on the Mac (`sqrtl`, `fmodl`, ...) and x86_64 Linux are refused.
+    the x87's number on Linux; the rest of the long double functions on the Mac (`fmodl`, `sinl`, ...) and x86_64 Linux are refused.
 - **Flutter** (on an Apple Silicon Mac and in the Linux image: "On Linux" below; the figures are the Mac's): the engine in the APK runs, and draws with Impeller on GLES ("Native
   EGL" below), a plugin's textures and Android views among its own ("External textures"). The corpus's four (LocalSend, Trudido, TU Expense, Sossoldi) reach their first screen, and a tap changes it
   (screenshots looked at, 2026-12-21).

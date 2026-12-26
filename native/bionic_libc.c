@@ -426,6 +426,68 @@ static long l_lroundl(Quad q) {
   if (exp == 63 && !(negative && n == 1ull << 63)) return LONG_MAX;
   return n > (uint64_t)LONG_MAX ? (negative && n == 1ull << 63 ? LONG_MIN : LONG_MAX) : negative ? -(long)n : (long)n;
 }
+// Exact IEEE-754 binary128 square root (113-bit significand, all four rounding modes).
+static Quad l_sqrtl(Quad q) {
+  uint64_t hi = q[1], lo = q[0];
+  uint64_t exp = hi >> 48 & 0x7fff;
+  uint64_t hi_frac = hi & ((1ull << 48) - 1);
+  if (exp == 0x7fff) {
+    if (hi_frac || lo) {  // NaN: quiet an sNaN, keep payload
+      if (!(hi & (1ull << 47))) feraiseexcept(FE_INVALID);
+      return (Quad){lo, hi | (1ull << 47)};
+    }
+    if (!(hi >> 63)) return q;  // +Inf
+    feraiseexcept(FE_INVALID);
+    return (Quad){0, 0x7fff800000000000ull};  // -Inf -> qNaN
+  }
+  if (!exp && !hi_frac && !lo) return q;  // +0.0 -> +0.0, -0.0 -> -0.0
+  if (hi >> 63) {  // negative finite -> qNaN
+    feraiseexcept(FE_INVALID);
+    return (Quad){0, 0x7fff800000000000ull};
+  }
+  unsigned __int128 m = ((unsigned __int128)hi_frac << 64) | lo;
+  int e;
+  if (exp) {
+    m |= (unsigned __int128)1 << 112;
+    e = (int)exp - 16383;
+  } else {  // positive subnormal: normalise into [2^112, 2^113)
+    int shift = hi_frac ? __builtin_clzll(hi_frac) - 15 : 49 + __builtin_clzll(lo);
+    m <<= shift;
+    e = -16382 - shift;
+  }
+  if (e & 1) {
+    m <<= 1;
+    e--;
+  }
+  // Binary restoring sqrt of m * 2^114: root = floor(sqrt(m * 2^114)) in [2^113, 2^114).
+  // Bit 0 is the round bit (exact midpoints cannot occur: an odd square cannot equal m * 2^114);
+  // rem is nonzero iff the exact root is strictly above root / 2.
+  unsigned __int128 root = 0, rem = 0;
+  for (int k = 0; k < 114; k++) {
+    unsigned pair = k <= 56 ? (unsigned)((m >> (112 - 2 * k)) & 3) : 0;
+    rem = (rem << 2) | pair;
+    unsigned __int128 trial = (root << 2) | 1;
+    root <<= 1;
+    if (rem >= trial) {
+      rem -= trial;
+      root |= 1;
+    }
+  }
+  unsigned __int128 sig = root >> 1;
+  int round_bit = (int)(root & 1);
+  int inexact = round_bit || rem != 0;
+  int out_exp = e / 2 + 16383;
+  int rmode = fegetround();
+  if ((rmode == FE_TONEAREST && round_bit) || (rmode == FE_UPWARD && inexact)) {
+    sig++;
+    if (sig == ((unsigned __int128)1 << 113)) {
+      sig >>= 1;
+      out_exp++;
+    }
+  }
+  if (inexact) feraiseexcept(FE_INEXACT);
+  return (Quad){(uint64_t)sig, ((uint64_t)out_exp << 48) | ((uint64_t)(sig >> 64) & ((1ull << 48) - 1))};
+}
 static Quad l_strtold(const char *s, char **end) { return quad(strtod(s, end)); }
 static Quad l_strtold_l(const char *s, char **end, locale_t l) { return quad(strtod(s, end)); }
 static Quad l_wcstold(const wchar_t *s, wchar_t **end) { return quad(wcstod(s, end)); }
@@ -551,6 +613,7 @@ static size_t l_regerror(int e, const ARegex *a, char *buf, size_t n) { return r
 #ifdef __x86_64__
 // Android's long double is an IEEE quad on x86_64 too, returned in xmm0; glibc's is the x87's.
 static long l_lroundl(_Float128 x) { return x > -0x1p63Q - 0.5Q && x < 0x1p63Q - 0.5Q ? lroundf128(x) : LONG_MAX; }
+static _Float128 l_sqrtl(_Float128 x) { return sqrtf128(x); }
 static _Float128 l_strtold(const char *s, char **end) { return strtof128(s, end); }
 static _Float128 l_strtold_l(const char *s, char **end, void *l) { return strtof128(s, end); }  // a locale is ignored, as in bionic_wchar.c
 static _Float128 l_wcstold(const wchar_t *s, wchar_t **end) { return wcstof128(s, end); }
@@ -581,7 +644,7 @@ void *libc_lookup(const char *name) {
       E("fegetround", l_fegetround), E("fesetround", l_fesetround),
 #endif
 #if defined __APPLE__ || defined __x86_64__
-      E("lroundl", l_lroundl), E("llroundl", l_lroundl), E("ilogb", l_ilogb), E("ilogbf", l_ilogbf),
+      E("lroundl", l_lroundl), E("llroundl", l_lroundl), E("sqrtl", l_sqrtl), E("ilogb", l_ilogb), E("ilogbf", l_ilogbf),
       E("strtold", l_strtold), E("strtold_l", l_strtold_l), E("wcstold", l_wcstold), E("wcstold_l", l_wcstold_l),
 #endif
 #ifdef __APPLE__
