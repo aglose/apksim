@@ -193,7 +193,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     below a targetSdk of 33); everything with all-files access. Writing to another's throws RecoverableSecurityException
     where the app may read it, SecurityException else. Others' means put there from outside the app (`adb push`,
     `--sdcard-file`, a file pushed from a shared tab: `markPushed`, an extended attribute, so a file system without those makes it the app's).
-  - The files are the truth (`sync`): each answer first walks `/sdcard` (not `Android/`), adds what the app wrote with
+  - The files are the truth (`sync`): each answer but one item's (below) first walks `/sdcard` (not `Android/`), adds what the app wrote with
     `File` or adb pushed, reads again what changed and drops what is gone. A device's scanner does that on its own a moment
     later, so here a row is never late. A file behind a dot or a `.nomedia` is a row of no media type.
     Size and dates always; WIDTH, HEIGHT, DURATION, ORIENTATION, BITRATE, tags from the file (`MediaFacts`, `BitmapFactory`
@@ -223,7 +223,18 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     `getCacheSizeBytes` (the real size of the app's cache) and `getAllocatableBytes` (what `StatFs` says is available, less
     the 5%, at most 500 MB, the system keeps).
   - There is no index kept up behind the app's back: each call compares the rows with the files. With 3,000 pictures
-    (M-series Mac) the first query after they arrive reads them all in 1.1 s, and each later one takes about 27 ms.
+    (M-series Mac) the first query after they arrive reads them all in about 1 s, and each later list query takes about 25 ms.
+    One item, opened, asked for a thumbnail or queried by its Uri without a selection, is answered from its row without the walk
+    while that row agrees with its own file (`agrees`): seen before, a regular file, the same size and time, and its real
+    path the row's to the letter. The last tells a rename of only the case (where the file system ignores case; where it
+    does not, the old path is gone) and a folder replaced by a link, which the walk does not follow. Anything else takes
+    the walk. Opening one of 3,000 pictures went from 25 ms to 0.4, its query from 25 to 0.2, a 64x64 thumbnail from 27 to
+    1.2, and 200 opens by 8 threads from 5.7 s to 0.04; `insert`, `update`, `delete` and list queries walk as before.
+    So opening an item does not find an unrelated change made by path: its row, its generation and the call to
+    observers come with the next answer that walks (a list query, `getGeneration`, a scan). A device's open scans nothing
+    either. A `.nomedia` added beside a listed file changes that file's row in neither case.
+    Known limit: on a Linux host whose `/sdcard` is a bind mount of a file system that ignores case (a Mac folder in Docker), `realpath`
+    answers the case it was asked for, so an item renamed only in case keeps its old name until the next walk.
   - What tells a pushed file from the app's own is the extended attribute `user.apksim.pushed`, which the app's own calls do not show or remove (robolectric-overrides.md). A file system without user attributes
     keeps none: the file is then listed without READ_MEDIA_*, and the log says so once.
   - `MediaStoreTest` in the suite states a device's behaviour; `scripts/slot-check.sh` has the download that outlives its
