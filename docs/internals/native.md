@@ -219,6 +219,20 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `loaderfixture.c` `overflowStack` recurses with 4 KB frames) on a Java thread and on a library thread; both ended 132
   before. Not covered: a thread apksim's own native code starts and runs ELF callbacks on (they take no alternate
   stack), and Linux (no trampolines there; not changed or checked).
+- **`@CriticalNative`** (`native/criticalnative.h`, `linux/criticalthunk.h`): ART calls such a method's function without JNIEnv* and the
+  class. HotSpot has no such call, so the function took those two for its first arguments: MapLibre's `allocate(size)` in StreetComplete
+  65.1 was asked for a JNIEnv* of bytes ("cannot allocate 4100 bytes of native memory"). The annotation is one of the DEX file's
+  that the translator drops, as reflection does not give it, so `AppClasses.criticalNatives` reads it there when a library
+  registers natives of the class (`RegisterNatives` or an exported `Java_...` name): one upcall for each registration, which ends at a
+  search of the DEX file's types when the app has no such method. Then the call goes through code that drops the two and moves the
+  others down: on Linux a few instructions made for the method (a jump, or a small frame when arguments stay on the stack), on the Mac the
+  trampoline that rebuilds stack arguments. On ART these calls are the quickest there are; here they are
+  not. On Linux they cost those few instructions more than another native method's. On the Mac each takes the trampoline's longer path,
+  which saves and restores the argument registers, where a method whose arguments all fit in registers jumps straight to its function.
+  A method ART would not allow (not static, or with an object) is called as it was. Tests: `criticalfixture.c` /
+  `NativeLoaderTest.criticalNativesGetTheirArgumentsAlone`; `scripts/critical-thunk-check.sh` for both architectures of Linux.
+  Not done: classes of an instrumentation installed over adb (`LiveInstrumentation`), and natives registered without a
+  signature that matches the DEX file's, which fail anyway.
 - `ioctl` (Mac only; Linux has glibc's) translates Linux request numbers: TIOCOUTQ/SIOCOUTQ
   (0x5411, SO_NWRITE on sockets and host TIOCOUTQ on other descriptors, checked on TCP and a pseudo-terminal by `tiocoutq.c`), FIONBIO, FIONREAD, FIOASYNC, and FIOCLEX/
   FIONCLEX as `fcntl(F_SETFD)` without reading the third argument, which those two do not take (libuv's `uv__cloexec`

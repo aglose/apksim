@@ -281,6 +281,34 @@ final class AppClasses {
     return false;
   }
 
+  /**
+   * The {@code @CriticalNative} methods of an app's class, a line each of the name and descriptor, or null: static ones
+   * that take and give no objects, as ART asks of them. Read in the DEX file that has the class for its loader.
+   */
+  static String criticalNatives(Class<?> c) {
+    ClassLoader of = c.getClassLoader();
+    if (of == null) return null;
+    List<AppClasses> all = LOADED_BY.get(of);
+    if (of == ClassLoader.getSystemClassLoader()) {
+      all = AppLoader.withAdded(INSTALLED);
+    }
+    if (all == null) return null;
+    String name = c.getName().replace('.', '/');
+    for (AppClasses a : all) {
+      int[] at = a.find(name);
+      if (at == null) continue;
+      DexFile dex = a.dexView(at[0]);
+      StringBuilder b = new StringBuilder();
+      for (DexFile.MethodRef m : dex.methodsAnnotated(at[1], "dalvik/annotation/optimization/CriticalNative")) {
+        String d = m.descriptor();
+        if (d.indexOf('L') >= 0 || d.indexOf('[') >= 0 || (dex.methodAccess(at[1], m.name(), d) & 0x8) == 0) continue;
+        b.append(m.name()).append(d).append('\n');
+      }
+      return b.isEmpty() ? null : b.toString();
+    }
+    return null;
+  }
+
   private static dev.apksim.dex.Hierarchy.Shape installedShape(String cls, String name, String desc) {
     for (AppClasses a : INSTALLED) {
       if (a.find(cls) != null) return a.shape(cls, name, desc);
