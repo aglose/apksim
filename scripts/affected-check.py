@@ -131,9 +131,10 @@ def main():
     check(code == 0, "the suite passes while recording")
     base = cases(work + "/base.xml")
     doc = affected.read_deps(work + "/deps.json.gz")
-    # The test app's @Ignore'd tests (IgnoredTest.kt) never start, so no code of theirs runs and they have no record:
+    # The test app's @Ignore'd tests never start, so no code of theirs runs and they have no record:
     # selection always picks them, which costs nothing (instrument.py --isolate reports them without a process).
-    ignored = {("dev.apksim.composeapp.IgnoredTest", "ignoredOnItsMethod"), ("dev.apksim.composeapp.IgnoredClassTest", "null")}
+    ignored = {("dev.apksim.composeapp.IgnoredTest", "ignoredOnItsMethod"), ("dev.apksim.composeapp.IgnoredClassTest", "null"),
+               ("dev.apksim.composeapp.ClassFixtureArgumentsTest", "a_ignored")}
     check(ignored <= set(base) and not {f"{c}#{m}" for c, m in ignored} & set(doc["tests"]),
           "the @Ignore'd tests are listed and have no record")
     every = sorted(set(base) - ignored)

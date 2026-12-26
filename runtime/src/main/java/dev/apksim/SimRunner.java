@@ -157,7 +157,7 @@ public class SimRunner extends RobolectricTestRunner {
    */
   private void setUpAhead(org.robolectric.internal.bytecode.Sandbox sandbox, FrameworkMethod method) {
     setUpAhead = false;
-    sandbox.runOnMainThreadWithClassLoader(() -> {
+    Instrument.setUpAhead(describeChild(method), () -> sandbox.runOnMainThreadWithClassLoader(() -> {
       try {
         super.beforeTest(sandbox, method, getBootstrappedMethod(sandbox, method));
       } catch (Throwable t) {
@@ -165,7 +165,7 @@ public class SimRunner extends RobolectricTestRunner {
         logAhead("setting up the first test ahead of its class's fixtures failed: ", t);
         aheadFailure = t;
       }
-    });
+    }));
     ahead = method;
     aheadSandbox = sandbox;
   }
