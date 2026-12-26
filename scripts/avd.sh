@@ -317,29 +317,86 @@ EOF
 EOF
 }
 
+# Unregister first so a failed rename leaves an intact folder, never a registration pointing nowhere.
+# Use rename, not mv (which can copy and delete). Only clean a folder that still has the identities we
+# opened before waiting and locked. A replacement at the public name gets its own lock.
+detach_avd() {  # DIR INI REGISTERED_PATH (empty if unregistered) DEST
+  perl -e '
+    use strict;
+    sub same {
+      my ($handle, $path) = @_;
+      my @a = stat($handle); my @b = lstat($path);
+      return @a && @b && $a[0] == $b[0] && $a[1] == $b[1];
+    }
+    my ($dir, $ini, $registered, $dest) = @ARGV;
+    open(my $folder, "<&=8") or die "$dir: $!\n";
+    open(my $lock, ">>&=9") or die "lock: $!\n";
+    sub locked { same($folder, $_[0]) && same($lock, "$_[0]/apksim-start.lock") }
+    locked($dir) && !lstat($dest) or die "AVD folder changed\n";
+    if (length $registered) {
+      open(my $reg, "<&=7") or die "$ini: $!\n";
+      same($reg, $ini) or die "$ini changed\n";
+      unlink($ini) or die "cannot remove $ini: $!\n";
+    } elsif (lstat($ini) || !$!{ENOENT}) { die "$ini changed\n"; }
+    rename($dir, $dest) or die "cannot rename $dir: $!\n";
+    locked($dest) or die "AVD folder changed, check $dest\n";
+  ' "$@"
+}
+
+check_uninstall_folder() {  # NAME DIR, before and after waiting for the lock
+  [[ ! -L "$2" && ! -L "$2/$SUB" && ! -L "$2/$SUB/apksim-avd.conf" && ! -L "$2/apksim-start.lock" ]] ||
+    die "refusing to uninstall through a symlink: $2"
+  read_conf "$2"
+  [[ -n "$C_MARK" ]] || die "$1 is not an apksim AVD: remove it in Android Studio's Device Manager"
+  other_registration "$1" "$2"
+  [[ -z "$OTHER_INI" ]] || die "$2 is the folder of the AVD $OTHER_INI too: remove $AVD_HOME/$1.ini or $OTHER_INI.ini by hand"
+}
+
 uninstall() {
   [[ $# -eq 1 ]] || die "usage: apksim avd uninstall NAME"
   local name="$1"
   [[ "$name" =~ $NAME_RE ]] || die "no AVD named $name"
-  read_ini_path "$name"
-  local dir="${AVD_PATH%/}"
-  if [[ -z "$dir" ]]; then
+  local ini="$AVD_HOME/$name.ini" dir path=""
+  [[ ! -L "$ini" ]] || die "refusing to uninstall through a symlink: $ini"
+  if [[ -f "$ini" ]]; then
+    exec 7< "$ini" || die "cannot open $ini"
+    read_ini_path "$name"
+    path="$AVD_PATH"
+    dir="${path%/}"
+    [[ -n "$dir" ]] || die "$name is not an apksim AVD ($name.ini has no path=): remove it in Android Studio's Device Manager"
+  else
     # A folder with no NAME.ini (an interrupted install) is NAME's; one whose NAME.ini names no folder may not be.
-    [[ ! -e "$AVD_HOME/$name.ini" ]] || die "$name is not an apksim AVD ($name.ini has no path=): remove it in Android Studio's Device Manager"
-    [[ -d "$AVD_HOME/$name.avd" ]] || die "no AVD named $name in $AVD_HOME"
+    [[ ! -e "$ini" ]] || die "cannot read $ini"
     dir="$AVD_HOME/$name.avd"
+    AVD_PATH=""
   fi
-  read_conf "$dir"
-  [[ -n "$C_MARK" ]] || die "$name is not an apksim AVD: remove it in Android Studio's Device Manager"
   # Only ever a folder named like an AVD's, whatever NAME.ini's path= says.
   [[ "$dir" == /*.avd && "${dir##*/}" != .avd ]] || die "$name's folder $dir is not an AVD folder: remove it by hand"
-  other_registration "$name" "$dir"
-  [[ -z "$OTHER_INI" ]] || die "$dir is the folder of the AVD $OTHER_INI too: remove $AVD_HOME/$name.ini or $OTHER_INI.ini by hand"
+  [[ ! -L "$dir" && -d "$dir" ]] || die "no AVD folder at $dir or it is a symlink"
+  exec 8< "$dir" || die "cannot open $dir"
+  check_uninstall_folder "$name" "$dir"
+  # The registration folder must survive. Compare ancestors by identity, including through symlinked parents.
+  local ancestor
+  ancestor="$(cd -P "$AVD_HOME" && pwd)" || die "cannot find $AVD_HOME"
+  while [[ -n "$ancestor" ]]; do
+    [[ ! "$ancestor" -ef "$dir" ]] || die "$dir contains the AVD registrations"
+    ancestor="${ancestor%/*}"
+  done
   lock_avd "$dir" || die "cannot lock $dir (is $name starting?)"  # until this process ends
+  read_ini_path "$name"
+  [[ "$AVD_PATH" == "$path" ]] || die "$name changed while waiting for the lock"
+  check_uninstall_folder "$name" "$dir"
   running_pid "$dir" "$name"
   [[ -z "$RUNNING_PID" ]] || die "$name is running (pid $RUNNING_PID): stop it first (Stop in the Device Manager, or adb emu kill)"
-  rm -f "$AVD_HOME/$name.ini"
-  rm -rf "$dir"
+  # Never partly delete a discoverable AVD. Losing just $KEPT would request a wipe on repair and Start.
+  local stage
+  stage="$(cd -P "${dir%/*}/" && mktemp -d "$PWD/.apksim-uninstall.XXXXXX")" || die "cannot reserve a folder beside $dir"
+  if ! detach_avd "$dir" "$ini" "$path" "$stage/avd"; then
+    rmdir "$stage" 2>/dev/null || warn "check $stage"
+    die "could not detach $dir"
+  fi
+  rm -rf "$stage/avd" || die "unregistered $name but could not finish cleaning up $stage/avd"
+  rmdir "$stage" || die "unregistered $name but could not remove $stage"
   echo "removed the AVD $name"
 }
 

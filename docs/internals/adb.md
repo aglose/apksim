@@ -325,6 +325,16 @@ alive and its command line names this AVD, so a pid the system has handed to ano
 instance included) blocks neither `uninstall` nor a start. `install` and `uninstall` refuse a folder that another
 `NAME.ini` names too (by `path=` or `path.rel=`), and `uninstall` a `NAME.ini` with no `path=`.
 
+**Uninstall.** Removing just `apksim-app-data` while leaving the ownership marker and `config.ini` looks
+like Studio's Wipe Data, even after repair. Under the Start lock, reserve a private sibling of the registered
+folder, unlink the registration, then rename the folder into that sibling in one step. Never copy or delete
+in place. Check the open registration, folder and lock by device and inode before removal, and the folder
+and lock again after the move. Refuse a symlink for the folder itself or a folder containing the AVD home.
+Only the detached tree gets recursive cleanup. A failed rename leaves the original folder unregistered.
+A cleanup error reports the private path. A hard stop can leave a hidden `.apksim-uninstall.*` folder.
+There is no sweep or serialization with concurrent installs. `scripts/check-avd.sh` injects both failures
+and checks the next Start with a stand-in launcher, including pending and issued wipes.
+
 **Measured** (`scripts/avd-check.py`, Android Studio 2026.2.2 with SDK emulator 37.1.11, on clones in a scratch HOME,
 with a private adb server): sdklib's `AvdManager.getAllAvds()` gives the AVD status OK, API 37 and the shim as
 `emulatorBinary`, and leaves `config.ini` alone; `EmulatorCommandBuilder.build()` runs the shim for the tool window,

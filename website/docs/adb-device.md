@@ -127,6 +127,12 @@ What does not work, or works differently:
 - **Edit in the Device Manager** may drop the setting that runs apksim. `apksim avd status` says so, and `apksim avd
   install` again repairs it. `install` again also takes a moved APK or launcher.
 
+**If uninstall fails.** `apksim avd uninstall` removes the registration, then moves the AVD folder aside
+before deleting its contents. If the move fails, the original folder stays intact. For the usual
+`NAME.avd` location, retry uninstall. For a moved AVD, check the path in the error first. If cleanup
+fails after the move, the error names the private folder left behind. Do not move those files back into
+place. A partially deleted AVD can look like a Wipe Data request at the next Start.
+
 Checked with Android Studio 2026.2.2: Start and Stop clicked in its Device Manager, and Studio's own classes run
 against the AVD (`scripts/avd-check.py`).
 
