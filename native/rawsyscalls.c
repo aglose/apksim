@@ -7,8 +7,9 @@
 //   read-only page other libraries see, which all their threads share.
 // - `svc #0` (macOS) keeps every register but x0, as the kernel does, and runs linux_syscall on a stack of ours: a
 //   goroutine's has a few hundred bytes left. macOS would take another call's number from x16, or end the process.
-// - On Linux the kernel answers the system calls itself, all but one: a dup3 over 1 or 2 is not done, as the shim's
-//   is not (bionic_common.c's bionic_keeps_output).
+// - On Linux the kernel answers most system calls itself, except `dup3` over 1 or 2 (skipped here as in
+//   bionic_common.c's `bionic_keeps_output`) and, when the Linux main-thread TID swap is active, TID-bearing calls,
+//   PI `futex` operations, and `/proc` `openat`/`readlinkat` dispatched through `raw_linux_svc` / `raw_linux_dispatch`.
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -21,6 +22,9 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
+#ifndef __APPLE__
+#include <signal.h>
+#endif
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -41,7 +45,7 @@ typedef struct {
   uint64_t slot[32];   // tp: TLS_SLOT_APP is 2, TLS_SLOT_STACK_GUARD 5
   uint64_t x[16];      // 256: x0 to x15 at the system call
   uint64_t x19, x30, nzcv, sp, stack, back;  // 384; stack: where linux_syscall's begins, back: the thunk's end
-  uint64_t in_call, pad;  // in raw_syscall: `back` says where the call was made
+  uint64_t in_call, pad;  // in raw_syscall (`back` says where) or Linux raw_linux_svc; a signal handler leaving an outer call via longjmp leaves in_call at 1 so later raw calls on that thread run on the caller's stack
   __uint128_t q[32];   // 448
 } Block;
 #define TP_OFFSET 128
@@ -55,7 +59,8 @@ static pthread_key_t key;
 static pthread_once_t once = PTHREAD_ONCE_INIT;
 static int usable;         // the thunks can find the block
 #ifndef __APPLE__
-__attribute__((visibility("hidden"))) int raw_own_pid;  // raw_dup3's
+__attribute__((visibility("hidden"))) int raw_own_pid;  // raw_linux_svc's
+__attribute__((visibility("hidden"))) uint64_t raw_tp_offset;  // byte offset of thread's Block* from tpidr_el0
 #endif
 static unsigned tp_slot;   // in units of 8 bytes from the host's thread pointer
 static uintptr_t host_tp(void) {
@@ -97,6 +102,7 @@ static void init(void) {
   raw_own_pid = getpid();
   intptr_t off = (intptr_t)slot() - (intptr_t)host_tp();
   tp_slot = (unsigned)(off / 8);
+  raw_tp_offset = (uint64_t)off;
   usable = off >= 0 && off % 8 == 0 && off / 8 < 4096;
 #endif
 }
@@ -191,17 +197,255 @@ uintptr_t raw_caller_pc(uintptr_t *lr_out) {
 #endif
 
 #ifndef __APPLE__
-// A dup3 of the code's own: to x17 for the kernel to do it, 12 bytes after it when it has its answer, which over 1 and 2
-// in this process is "done" (bionic_keeps_output). Not in a child Go has cloned, whose output the two are, nor for an fd
-// that is not open or the same one, whose errors are the kernel's. Uses x16 and 32 bytes of the code's stack, no flags.
-void raw_dup3(void);
-__asm__(".text\n.globl raw_dup3\n.hidden raw_dup3\n.type raw_dup3, %function\n.p2align 2\nraw_dup3:\n"
-    "  sub w16, w1, #1\n  lsr w16, w16, #1\n  cbnz w16, 1f\n  sub w16, w0, w1\n  cbz w16, 1f\n"
-    "  stp x0, x8, [sp, #-32]!\n  str x1, [sp, #16]\n  mov x8, #172\n  svc #0\n"  // getpid
-    "  adrp x16, raw_own_pid\n  ldr w16, [x16, :lo12:raw_own_pid]\n  sub w16, w16, w0\n  cbnz w16, 2f\n"
-    "  ldr x0, [sp]\n  mov x1, #1\n  mov x8, #25\n  svc #0\n  lsr w16, w0, #31\n"  // fcntl(F_GETFD)
-    "2:\n  ldr x1, [sp, #16]\n  ldp x0, x8, [sp], #32\n"
-    "  cbnz w16, 1f\n  mov w0, w1\n  add x17, x17, #12\n1:\n  br x17\n");
+static inline long linux_raw_svc6(long n, long a, long b, long c, long d, long e, long f) {
+  register long x8 __asm__("x8") = n;
+  register long x0 __asm__("x0") = a;
+  register long x1 __asm__("x1") = b;
+  register long x2 __asm__("x2") = c;
+  register long x3 __asm__("x3") = d;
+  register long x4 __asm__("x4") = e;
+  register long x5 __asm__("x5") = f;
+  __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3), "r"(x4), "r"(x5) : "memory", "cc");
+  return x0;
+}
+
+static int is_proc_candidate(int dirfd, const char *p) {
+  if (!p || !*p) return 0;
+  if (p[0] == '/') return !strncmp(p, "/proc", 5) && (p[5] == 0 || p[5] == '/');
+  if (dirfd == AT_FDCWD) {
+    char cwd[256];
+    return linux_raw_svc6(17 /* getcwd */, (long)cwd, sizeof cwd, 0, 0, 0, 0) > 0 &&
+           !strncmp(cwd, "/proc", 5) && (cwd[5] == 0 || cwd[5] == '/');
+  }
+  if (dirfd >= 0) {
+    char link[48], target[16];
+    snprintf(link, sizeof link, "/proc/self/fd/%d", dirfd);
+    ssize_t n = linux_raw_svc6(78 /* readlinkat */, AT_FDCWD, (long)link, (long)target, sizeof target - 1, 0, 0);
+    if (n >= 5) {
+      target[n] = 0;
+      return !strncmp(target, "/proc", 5) && (n == 5 || target[5] == '/');
+    }
+  }
+  return 0;
+}
+
+// Handles intercepted arm64 Linux raw syscalls on a stack-allocated register frame (x[0..15]) without touching
+// errno or other registers: dup3 (24, keeps 1/2), fcntl F_SETOWN_EX/F_GETOWN_EX (25), /proc openat/readlinkat
+// (56, 78), PI futex (98, virtual-tid userspace handler when swap is active), timer_create (107), perf_event_open
+// (241), and TID-bearing syscalls (gettid, set_tid_address, tkill, tgkill, rt_tgsigqueueinfo, sched_*,
+// setpriority/getpriority, ioprio_*). Reentrant across signal handlers on the same thread.
+__attribute__((visibility("hidden"), used)) void raw_linux_dispatch(uint64_t *x) {
+  int saved = errno;
+  long n = (long)x[8];
+  pid_t cur_pid = (pid_t)linux_raw_svc6(172, 0, 0, 0, 0, 0, 0);
+  int swap_on = cur_pid == raw_own_pid && bionic_tid_swap(cur_pid) != cur_pid;
+  long r;
+  switch (n) {
+    case 24:  // dup3
+      if (cur_pid == raw_own_pid && bionic_keeps_output((int)x[0], (int)x[1])) r = (long)(int)x[1];
+      else r = linux_raw_svc6(24, (long)x[0], (long)x[1], (long)x[2], 0, 0, 0);
+      break;
+    case 25: {  // fcntl (F_SETOWN_EX / F_GETOWN_EX)
+      int cmd = (int)x[1];
+      if (cmd == F_SETOWN_EX && x[2]) {
+        const struct f_owner_ex *ex = (const struct f_owner_ex *)x[2];
+        if (ex->type == F_OWNER_TID && ex->pid > 0) {
+          struct f_owner_ex copy = *ex;
+          copy.pid = bionic_tid_swap(copy.pid);
+          r = linux_raw_svc6(25, (long)x[0], (long)cmd, (long)&copy, 0, 0, 0);
+          break;
+        }
+      }
+      r = linux_raw_svc6(25, (long)x[0], (long)x[1], (long)x[2], 0, 0, 0);
+      if (r == 0 && cmd == F_GETOWN_EX && x[2]) {
+        struct f_owner_ex *ex = (struct f_owner_ex *)x[2];
+        if (ex->type == F_OWNER_TID && ex->pid > 0) ex->pid = bionic_tid_swap(ex->pid);
+      }
+      break;
+    }
+    case 56:  // openat
+      if (swap_on && is_proc_candidate((int)x[0], (const char *)x[1])) {
+        int fd = openat((int)x[0], (const char *)x[1], (int)x[2], (mode_t)x[3]);
+        r = fd < 0 ? -errno : fd;
+      } else {
+        r = linux_raw_svc6(56, (long)x[0], (long)x[1], (long)x[2], (long)x[3], 0, 0);
+      }
+      break;
+    case 78:  // readlinkat
+      if (swap_on && is_proc_candidate((int)x[0], (const char *)x[1])) {
+        ssize_t got = readlinkat((int)x[0], (const char *)x[1], (char *)x[2], (size_t)x[3]);
+        r = got < 0 ? -errno : got;
+      } else {
+        r = linux_raw_svc6(78, (long)x[0], (long)x[1], (long)x[2], (long)x[3], 0, 0);
+      }
+      break;
+    case 98: {  // futex (only PI ops reach here)
+      int op = (int)x[1] & 0x7f;
+      if (((op >= 6 && op <= 8) || op == 13) && swap_on) {
+        r = bionic_linux_futex_pi((uint32_t *)x[0], (int)x[1], (const struct timespec *)x[3]);
+      } else {
+        r = linux_raw_svc6(98, (long)x[0], (long)x[1], (long)x[2], (long)x[3], (long)x[4], (long)x[5]);
+      }
+      break;
+    }
+    case 107: {  // timer_create
+      const struct sigevent *sev = (const struct sigevent *)x[1];
+      if (sev && sev->sigev_notify == SIGEV_THREAD_ID && sev->_sigev_un._tid > 0) {
+        struct sigevent copy = *sev;
+        copy._sigev_un._tid = bionic_tid_swap(copy._sigev_un._tid);
+        r = linux_raw_svc6(107, (long)x[0], (long)&copy, (long)x[2], 0, 0, 0);
+      } else {
+        r = linux_raw_svc6(107, (long)x[0], (long)x[1], (long)x[2], 0, 0, 0);
+      }
+      break;
+    }
+    case 178:  // gettid
+      r = linux_raw_svc6(178, 0, 0, 0, 0, 0, 0);
+      if (r > 0) r = bionic_tid_swap((pid_t)r);
+      break;
+    case 96:  // set_tid_address
+      r = linux_raw_svc6(96, (long)x[0], 0, 0, 0, 0, 0);
+      if (r > 0) r = bionic_tid_swap((pid_t)r);
+      break;
+    case 130:  // tkill
+      r = linux_raw_svc6(130, (pid_t)x[0] > 0 ? bionic_tid_swap((pid_t)x[0]) : (long)x[0], (long)x[1], 0, 0, 0, 0);
+      break;
+    case 131:  // tgkill
+      r = linux_raw_svc6(131, (long)x[0], ((pid_t)x[0] == cur_pid && (pid_t)x[1] > 0) ? bionic_tid_swap((pid_t)x[1]) : (long)x[1], (long)x[2], 0, 0, 0);
+      break;
+    case 240:  // rt_tgsigqueueinfo
+      r = linux_raw_svc6(240, (long)x[0], ((pid_t)x[0] == cur_pid && (pid_t)x[1] > 0) ? bionic_tid_swap((pid_t)x[1]) : (long)x[1], (long)x[2], (long)x[3], 0, 0);
+      break;
+    case 241: {  // perf_event_open
+      long pid = (!(x[4] & 4 /* PERF_FLAG_PID_CGROUP */) && (pid_t)x[1] > 0) ? bionic_tid_swap((pid_t)x[1]) : (long)x[1];
+      r = linux_raw_svc6(241, (long)x[0], pid, (long)x[2], (long)x[3], (long)x[4], 0);
+      break;
+    }
+    case 118: case 119: case 120: case 121: case 122: case 123: case 127: case 274: case 275: {
+      // sched_{setparam,setscheduler,getscheduler,getparam,setaffinity,getaffinity,rr_get_interval,setattr,getattr}
+      long pid = (pid_t)x[0] > 0 ? bionic_tid_swap((pid_t)x[0]) : (long)x[0];
+      r = linux_raw_svc6(n, pid, (long)x[1], (long)x[2], (long)x[3], (long)x[4], (long)x[5]);
+      break;
+    }
+    case 140: case 141: {  // setpriority, getpriority
+      long who = ((int)x[0] == 0 /* PRIO_PROCESS */ && (pid_t)x[1] > 0) ? bionic_tid_swap((pid_t)x[1]) : (long)x[1];
+      r = linux_raw_svc6(n, (long)x[0], who, (long)x[2], 0, 0, 0);
+      break;
+    }
+    case 30: case 31: {  // ioprio_set, ioprio_get
+      long who = ((int)x[0] == 1 /* IOPRIO_WHO_PROCESS */ && (pid_t)x[1] > 0) ? bionic_tid_swap((pid_t)x[1]) : (long)x[1];
+      r = linux_raw_svc6(n, (long)x[0], who, (long)x[2], 0, 0, 0);
+      break;
+    }
+    default:
+      r = linux_raw_svc6(n, (long)x[0], (long)x[1], (long)x[2], (long)x[3], (long)x[4], (long)x[5]);
+      break;
+  }
+  x[0] = (uint64_t)r;
+  errno = saved;
+}
+
+// Fast-path filter for raw syscalls on arm64 Linux. Non-intercepted calls return straight to x17 (the original svc #0)
+// without touching stack, other registers, or NZCV. Intercepted calls allocate a 688-byte register frame on the
+// thread's Block stack (outer call, marking Block.in_call = 1 before switching sp and clearing it after restoring sp)
+// or directly below the current sp (nested call from a signal handler while Block.in_call != 0), preserving every
+// register and NZCV, then return to x17 + 12 (answered).
+void raw_linux_svc(void);
+__asm__(".text\n.globl raw_linux_svc\n.hidden raw_linux_svc\n.type raw_linux_svc, %function\n.p2align 2\nraw_linux_svc:\n"
+    "  sub x16, x8, #24\n  cbz x16, .Lraw_linux_enter\n"
+    "  sub x16, x8, #25\n  cbnz x16, 2f\n"
+    "  sub w16, w1, #15\n  lsr w16, w16, #1\n  cbz w16, .Lraw_linux_enter\n"
+    "  br x17\n"
+    "2:\n"
+    "  sub x16, x8, #98\n  cbnz x16, 1f\n"
+    "  and x16, x1, #0x7f\n"
+    "  sub x16, x16, #6\n  cbz x16, .Lraw_linux_enter\n"
+    "  sub x16, x16, #1\n  cbz x16, .Lraw_linux_enter\n"
+    "  sub x16, x16, #1\n  cbz x16, .Lraw_linux_enter\n"
+    "  sub x16, x16, #5\n  cbz x16, .Lraw_linux_enter\n"
+    "  br x17\n"
+    "1:\n"
+    "  sub x16, x8, #56\n  cbz x16, .Lraw_linux_enter\n"
+    "  sub x16, x8, #78\n  cbz x16, .Lraw_linux_enter\n"
+    "  sub x16, x8, #107\n  cbz x16, .Lraw_linux_enter\n"
+    "  sub x16, x8, #178\n  cbz x16, .Lraw_linux_enter\n"
+    "  sub x16, x8, #130\n  lsr x16, x16, #1\n  cbz x16, .Lraw_linux_enter\n"
+    "  sub x16, x8, #96\n  cbz x16, .Lraw_linux_enter\n"
+    "  sub x16, x8, #118\n  cbz x16, .Lraw_linux_enter\n"
+    "  sub x16, x16, #1\n  cbz x16, .Lraw_linux_enter\n"
+    "  sub x16, x16, #1\n  cbz x16, .Lraw_linux_enter\n"
+    "  sub x16, x16, #1\n  cbz x16, .Lraw_linux_enter\n"
+    "  sub x16, x16, #1\n  cbz x16, .Lraw_linux_enter\n"
+    "  sub x16, x16, #1\n  cbz x16, .Lraw_linux_enter\n"
+    "  sub x16, x8, #127\n  cbz x16, .Lraw_linux_enter\n"
+    "  sub x16, x8, #140\n  lsr x16, x16, #1\n  cbz x16, .Lraw_linux_enter\n"
+    "  sub x16, x8, #30\n  lsr x16, x16, #1\n  cbz x16, .Lraw_linux_enter\n"
+    "  sub x16, x8, #240\n  lsr x16, x16, #1\n  cbz x16, .Lraw_linux_enter\n"
+    "  sub x16, x8, #274\n  lsr x16, x16, #1\n  cbz x16, .Lraw_linux_enter\n"
+    "  br x17\n"
+    ".Lraw_linux_enter:\n"
+    "  stp x17, x0, [sp, #-16]!\n"
+    ".Lraw_linux_retry:\n"
+    "  mrs x16, tpidr_el0\n"
+    "  adrp x17, raw_tp_offset\n"
+    "  ldr x17, [x17, :lo12:raw_tp_offset]\n"
+    "  ldr x16, [x16, x17]\n"
+    "  cbnz x16, .Lraw_linux_have_block\n"
+    "  ldr x0, [sp, #8]\n"
+    "  str x30, [sp, #-16]!\n"
+    "  bl raw_first_use\n"
+    "  ldr x30, [sp], #16\n"
+    "  b .Lraw_linux_retry\n"
+    ".Lraw_linux_have_block:\n"
+    "  ldr x17, [x16, #432]\n"
+    "  cbnz x17, .Lraw_linux_nested\n"
+    "  mov x17, #1\n"
+    "  str x17, [x16, #432]\n"
+    "  ldr x0, [x16, #416]\n"
+    "  sub x0, x0, #688\n"
+    "  mov x17, sp\n"
+    "  mov sp, x0\n"
+    "  str x16, [sp, #168]\n"
+    "  ldp x16, x0, [x17]\n"
+    "  add x16, x16, #12\n"
+    "  add x17, x17, #16\n"
+    "  b .Lraw_linux_save\n"
+    ".Lraw_linux_nested:\n"
+    "  ldp x16, x0, [sp], #16\n"
+    "  add x16, x16, #12\n"
+    "  mov x17, sp\n"
+    "  sub sp, sp, #688\n"
+    "  str xzr, [sp, #168]\n"
+    ".Lraw_linux_save:\n"
+    "  stp x0, x1, [sp, #0]\n  stp x2, x3, [sp, #16]\n  stp x4, x5, [sp, #32]\n  stp x6, x7, [sp, #48]\n"
+    "  stp x8, x9, [sp, #64]\n  stp x10, x11, [sp, #80]\n  stp x12, x13, [sp, #96]\n  stp x14, x15, [sp, #112]\n"
+    "  stp x19, x30, [sp, #128]\n"
+    "  mrs x0, nzcv\n"
+    "  stp x0, x17, [sp, #144]\n"
+    "  str x16, [sp, #160]\n"
+    "  add x17, sp, #176\n" SAVE_Q("stp", "x17")
+    "  mov x0, sp\n"
+    "  bl raw_linux_dispatch\n"
+    "  add x17, sp, #176\n" SAVE_Q("ldp", "x17")
+    "  ldp x19, x30, [sp, #128]\n"
+    "  ldp x14, x15, [sp, #112]\n  ldp x12, x13, [sp, #96]\n  ldp x10, x11, [sp, #80]\n  ldp x8, x9, [sp, #64]\n"
+    "  ldp x6, x7, [sp, #48]\n  ldp x4, x5, [sp, #32]\n  ldp x2, x3, [sp, #16]\n"
+    "  ldr x16, [sp, #144]\n"
+    "  msr nzcv, x16\n"
+    "  ldr x16, [sp, #168]\n"
+    "  cbz x16, .Lraw_linux_ret_nested\n"
+    "  ldr x17, [sp, #152]\n"
+    "  mov x0, sp\n"
+    "  mov sp, x17\n"
+    "  ldr x17, [x0, #160]\n"
+    "  ldp x0, x1, [x0, #0]\n"
+    "  str xzr, [x16, #432]\n"
+    "  br x17\n"
+    ".Lraw_linux_ret_nested:\n"
+    "  ldr x17, [sp, #160]\n"
+    "  ldp x0, x1, [sp, #0]\n"
+    "  add sp, sp, #688\n"
+    "  br x17\n");
 #endif
 
 // ---------------------------------------------------------------- rewriting a library
@@ -299,17 +543,15 @@ int raw_patch(uint8_t *start, size_t size, uint32_t **thunks, uint32_t *limit) {
 #ifndef __APPLE__
     else {  // every register but x0 stays, and sp at the svc is the code's (rt_sigreturn, clone)
       *t++ = 0xa9bf47f0u;                                         // stp x16, x17, [sp, #-16]!
-      *t++ = 0xd1006110u;                                         // sub x16, x8, #24: dup3
-      *t++ = 0xb5000000u | 4 << 5 | 16;                           // cbnz x16, the call below
       *t++ = 0x10000071u;                                         // adr x17, the call below (3 on)
       *t = load_literal(16, (int)(end - 2 - t)), t++;
-      *t++ = 0xd61f0200u;                                         // br x16: raw_dup3, back at x17 or 12 bytes after it
+      *t++ = 0xd61f0200u;                                         // br x16: raw_linux_svc, back at x17 or 12 bytes after it
       *t++ = 0xa8c147f0u;                                         // the call: ldp x16, x17, [sp], #16
       *t++ = 0xd4000001u;                                         // svc #0
       *t = branch(t, next), t++;
       *t++ = 0xa8c147f0u;                                         // answered: ldp x16, x17, [sp], #16
       *t = branch(t, next), t++;
-      first = (uint64_t)&raw_dup3;
+      first = (uint64_t)&raw_linux_svc;
     }
 #endif
     memcpy(end - 2, &first, 8);

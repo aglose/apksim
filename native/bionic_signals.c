@@ -506,7 +506,7 @@ static int offer_tid(const ASiginfo *i, long tid) {
   release();
   if (t || !(ARTS & BIT(i->signo))) return kept;
 #ifdef __linux__
-  if (syscall(SYS_tgkill, getpid(), tid, 0)) return -errno;
+  if (syscall(SYS_tgkill, getpid(), bionic_tid_swap((pid_t)tid), 0)) return -errno;
 #endif
   return 1;
 }
@@ -561,7 +561,10 @@ static int to_tid(int tgid, int tid, const ASiginfo *i) {
     if (kept) return kept < 0 ? fail(-kept) : 0;
   }
 #ifdef __linux__
-  if (tgid != getpid() || !dropped(s)) return result((int)syscall(SYS_tgkill, tgid, tid, s));
+  if (tgid != getpid() || !dropped(s)) {
+    int real_tid = tgid == getpid() ? (int)bionic_tid_swap((pid_t)tid) : tid;
+    return result((int)syscall(SYS_tgkill, tgid, real_tid, s));
+  }
 #endif
   return 0;
 }

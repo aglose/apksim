@@ -3,12 +3,14 @@
 // A library of its own, as the loader rewrites only libraries that contain `svc`: libloaderfixture.so must stay one
 // that does not. Written from the kernel's and bionic's documented behaviour; not compared with a device yet.
 #include <android/log.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <jni.h>
 #include <linux/futex.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -73,17 +75,17 @@ static const char *ids(void) {
 }
 
 #ifdef __aarch64__
-// getpid with a known value in every register but the number's and x18 (the platform's), on a stack with `room` bytes
+// A syscall (`nr`) with a known value in every register but the number's and x18 (the platform's), on a stack with `room` bytes
 // above an unreadable page. Returns a bit per register that changed; *result is the call's.
-uint64_t raw_registers(void *stack, long *result);
+uint64_t raw_registers(void *stack, long *result, long nr);
 __asm__(".text\n.p2align 2\n.globl raw_registers\n.hidden raw_registers\n.type raw_registers, %function\nraw_registers:\n"
     "  stp x29, x30, [sp, #-160]!\n  stp x19, x20, [sp, #16]\n  stp x21, x22, [sp, #32]\n  stp x23, x24, [sp, #48]\n"
     "  stp x25, x26, [sp, #64]\n  stp x27, x28, [sp, #80]\n  stp d8, d9, [sp, #96]\n  stp d10, d11, [sp, #112]\n"
     "  stp d12, d13, [sp, #128]\n  stp d14, d15, [sp, #144]\n"
+    "  mov x8, x2\n"
     "  mov x9, sp\n  stp x9, x1, [x0, #-16]!\n  mov sp, x0\n"
     ".irp r, 0,1,2,3,4,5,6,7,9,10,11,12,13,14,15,16,17,19,20,21,22,23,24,25,26,27,28,29,30\n  mov x\\r, #(0x1230 + \\r)\n.endr\n"
     ".irp r, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31\n  movi v\\r\\().16b, #(0x40 + \\r)\n.endr\n"
-    "  mov x8, #172\n"
     "  cmp x1, x1\n"  // Z and C
     "  svc #0\n"
     "  mov x8, #0\n  b.ne 1f\n  b.cc 1f\n  b 2f\n1:\n  orr x8, x8, #1\n2:\n"
@@ -118,10 +120,13 @@ static const char *registers(void) {
   CHECK(p != MAP_FAILED && !mprotect(p, page, PROT_NONE));
   thread_guard();  // a goroutine runs on a thread that has been in the library before
   for (int i = 0; i < 1000; i++) {
-    long pid = 0;
-    uint64_t changed = raw_registers(p + page + 128, &pid);
-    if (changed) FAIL("registers changed: x/flags 0x%x, v 0x%x", (unsigned)changed, (unsigned)(changed >> 32));
+    long pid = 0, tid = 0;
+    uint64_t changed = raw_registers(p + page + 128, &pid, __NR_getpid);
+    if (changed) FAIL("getpid registers changed: x/flags 0x%x, v 0x%x", (unsigned)changed, (unsigned)(changed >> 32));
     CHECK(pid == getpid());
+    changed = raw_registers(p + page + 128, &tid, __NR_gettid);
+    if (changed) FAIL("gettid registers changed: x/flags 0x%x, v 0x%x", (unsigned)changed, (unsigned)(changed >> 32));
+    CHECK(tid == gettid());
   }
   munmap(p, 2 * page);
 #endif
@@ -374,6 +379,341 @@ __attribute__((noinline, aligned(16384))) static const char *mprotect_self(void)
   return "ok";
 }
 
+#ifndef FUTEX_LOCK_PI2
+#define FUTEX_LOCK_PI2 13
+#endif
+static struct { _Atomic uint32_t lock; _Atomic uint32_t done; const char *err; } raw_pi;
+static void *raw_pi_waiter(void *arg) {
+  (void)arg;
+  uint32_t self = (uint32_t)RAW(__NR_gettid);
+  struct timespec deadline;
+  clock_gettime(CLOCK_REALTIME, &deadline);
+  deadline.tv_sec += 5;
+  long r = RAW(__NR_futex, &raw_pi.lock, FUTEX_LOCK_PI | FUTEX_PRIVATE_FLAG, 0, &deadline, 0, 0);
+  if (r != 0) {
+    raw_pi.err = "raw FUTEX_LOCK_PI failed in waiter";
+    atomic_store(&raw_pi.done, 1);
+    return NULL;
+  }
+  uint32_t w = atomic_load(&raw_pi.lock);
+  if ((w & FUTEX_TID_MASK) != self) {
+    raw_pi.err = "raw FUTEX_LOCK_PI handed wrong tid to waiter";
+  }
+  long ur = RAW(__NR_futex, &raw_pi.lock, FUTEX_UNLOCK_PI | FUTEX_PRIVATE_FLAG, 0, 0, 0, 0);
+  if (ur != 0 && !raw_pi.err) raw_pi.err = "raw FUTEX_UNLOCK_PI failed in waiter";
+  atomic_store(&raw_pi.done, 1);
+  return NULL;
+}
+
+// Raw PI futex with userspace fast-path acquisition: acquiring the lock word with RAW(__NR_gettid) and unlocking via
+// raw FUTEX_UNLOCK_PI must work on the Android main thread (where arm64 Linux swaps tid with pid) and wake a waiter.
+static const char *piFutex(void) {
+  uint32_t self = (uint32_t)RAW(__NR_gettid);
+  CHECK(self != 0);
+  // Direct raw lock + unlock cycle.
+  atomic_store(&raw_pi.lock, 0);
+  CHECK(RAW(__NR_futex, &raw_pi.lock, FUTEX_LOCK_PI | FUTEX_PRIVATE_FLAG, 0, 0, 0, 0) == 0);
+  CHECK((atomic_load(&raw_pi.lock) & FUTEX_TID_MASK) == self);
+  CHECK(RAW(__NR_futex, &raw_pi.lock, FUTEX_UNLOCK_PI | FUTEX_PRIVATE_FLAG, 0, 0, 0, 0) == 0);
+  CHECK(atomic_load(&raw_pi.lock) == 0);
+  // Userspace fast-path acquire (puts virtual tid in lock word) + contended raw unlock to a waiting thread.
+  atomic_store(&raw_pi.lock, self);
+  atomic_store(&raw_pi.done, 0);
+  raw_pi.err = NULL;
+  pthread_t t;
+  CHECK(!pthread_create(&t, NULL, raw_pi_waiter, NULL));
+  for (int i = 0; i < 5000 && !(atomic_load(&raw_pi.lock) & FUTEX_WAITERS) && !atomic_load(&raw_pi.done); i++) usleep(1000);
+  CHECK(atomic_load(&raw_pi.lock) & FUTEX_WAITERS);
+  long ur = RAW(__NR_futex, &raw_pi.lock, FUTEX_UNLOCK_PI | FUTEX_PRIVATE_FLAG, 0, 0, 0, 0);
+  pthread_join(t, NULL);
+  if (ur != 0) FAIL("raw FUTEX_UNLOCK_PI after userspace fast-path lock returned %ld (tid %u)", ur, self);
+  if (raw_pi.err) FAIL("%s", raw_pi.err);
+  CHECK(atomic_load(&raw_pi.lock) == 0);
+  // Raw scheduler/tgkill calls with raw gettid must also succeed.
+  CHECK(RAW(__NR_tgkill, RAW(__NR_getpid), self, 0) == 0);
+  uint64_t cpus[16] = {0};
+  long an = RAW(__NR_sched_getaffinity, self, sizeof cpus, cpus);
+  CHECK(an >= 8 && an <= (long)sizeof cpus && cpus[0]);
+#ifdef __aarch64__
+  // On arm64 Linux, raw openat/readlinkat on /proc must agree with raw gettid on the Android main thread.
+  if (!access("/proc/thread-self/stat", R_OK)) {
+    char pbuf[128], main_comm[64] = "", raw_comm[64] = "", stat_buf[256] = "", want[64];
+    snprintf(pbuf, sizeof pbuf, "/proc/self/task/%u/comm", self);
+    FILE *cf = fopen(pbuf, "re");
+    CHECK(cf != NULL);
+    size_t cn = fread(main_comm, 1, sizeof main_comm - 1, cf);
+    fclose(cf);
+    main_comm[cn] = 0;
+    long rfd = RAW(__NR_openat, AT_FDCWD, pbuf, O_RDONLY | O_CLOEXEC, 0);
+    CHECK(rfd >= 0);
+    long rrn = RAW(__NR_read, rfd, raw_comm, sizeof raw_comm - 1);
+    RAW(__NR_close, rfd);
+    CHECK(rrn > 0);
+    raw_comm[rrn] = 0;
+    if (strcmp(raw_comm, main_comm)) FAIL("raw openat(%s) gave \"%s\", want \"%s\"", pbuf, raw_comm, main_comm);
+
+    snprintf(pbuf, sizeof pbuf, "/proc/self/task/%u/stat", self);
+    rfd = RAW(__NR_openat, AT_FDCWD, pbuf, O_RDONLY | O_CLOEXEC, 0);
+    CHECK(rfd >= 0);
+    rrn = RAW(__NR_read, rfd, stat_buf, sizeof stat_buf - 1);
+    RAW(__NR_close, rfd);
+    CHECK(rrn > 0);
+    stat_buf[rrn] = 0;
+    snprintf(want, sizeof want, "%u (", self);
+    if (strncmp(stat_buf, want, strlen(want))) FAIL("raw openat(%s) gave \"%.40s\"", pbuf, stat_buf);
+
+    char link_buf[64] = "";
+    long rl = RAW(__NR_readlinkat, AT_FDCWD, "/proc/thread-self", link_buf, sizeof link_buf - 1);
+    snprintf(want, sizeof want, "%u/task/%u", self, self);
+    CHECK(rl == (long)strlen(want));
+    link_buf[rl] = 0;
+    if (strcmp(link_buf, want)) FAIL("raw readlinkat(/proc/thread-self) gave \"%s\", want \"%s\"", link_buf, want);
+  }
+#endif
+  return "ok";
+}
+
+#ifdef __x86_64__
+#ifndef SA_RESTORER
+#define SA_RESTORER 0x04000000
+#endif
+void raw_sigreturn_trampoline(void);
+__asm__(".text\n.p2align 4\n.globl raw_sigreturn_trampoline\n.hidden raw_sigreturn_trampoline\n"
+    ".type raw_sigreturn_trampoline, %function\nraw_sigreturn_trampoline:\n  movq $15, %rax\n  syscall\n"
+    ".size raw_sigreturn_trampoline, .-raw_sigreturn_trampoline\n");
+#endif
+
+static __thread int sig_is_main_tls;
+static _Atomic int sig_hits, sig_was_main;
+static _Atomic long sig_raw_tid;
+static void on_timer_sig(int signo) {
+  (void)signo;
+  atomic_store(&sig_was_main, sig_is_main_tls);
+  atomic_store(&sig_raw_tid, RAW(__NR_gettid));
+  atomic_fetch_add(&sig_hits, 1);
+}
+
+// Verifies on Linux that timer_create (libc, syscall, and arm64 raw svc) with SIGEV_THREAD_ID and fcntl(F_SETOWN_EX)
+// with F_OWNER_TID deliver signals to the Android main thread rather than the JVM's initial launcher thread.
+static const char *timerTid(void) {
+  int (*fn_timer_create)(clockid_t, struct sigevent *, timer_t *) = dlsym(RTLD_DEFAULT, "timer_create");
+  int (*fn_timer_settime)(timer_t, int, const struct itimerspec *, struct itimerspec *) = dlsym(RTLD_DEFAULT, "timer_settime");
+  int (*fn_timer_delete)(timer_t) = dlsym(RTLD_DEFAULT, "timer_delete");
+  if (!fn_timer_create || !fn_timer_settime || !fn_timer_delete) FAIL("missing timer_* symbols");
+
+  pid_t pid = getpid();
+  pid_t tid = gettid();
+  CHECK(tid == pid);
+
+  uint64_t urg_bit = 1ull << (SIGURG - 1), old_mask = 0;
+  CHECK(RAW(__NR_rt_sigprocmask, SIG_UNBLOCK, &urg_bit, &old_mask, 8) == 0);
+  struct { void *handler; unsigned long flags; void *restorer; uint64_t mask; } act = {
+      on_timer_sig,
+#ifdef __x86_64__
+      SA_RESTART | SA_RESTORER, raw_sigreturn_trampoline,
+#else
+      SA_RESTART, NULL,
+#endif
+      0}, old_act = {0};
+  CHECK(RAW(__NR_rt_sigaction, SIGURG, &act, &old_act, 8) == 0);
+  sig_is_main_tls = 1;
+
+  struct itimerspec one_ms = {.it_value = {0, 1000000}};
+  const char *bad = NULL;
+
+  // 1. libc timer_create with SIGEV_THREAD_ID.
+  atomic_store(&sig_hits, 0), atomic_store(&sig_was_main, 0), atomic_store(&sig_raw_tid, 0);
+  struct sigevent sev = {0};
+  sev.sigev_notify = SIGEV_THREAD_ID;
+  sev.sigev_signo = SIGURG;
+  sev.sigev_notify_thread_id = tid;
+  timer_t tmr = 0;
+  if (fn_timer_create(CLOCK_MONOTONIC, &sev, &tmr) != 0) bad = "libc timer_create failed";
+  else {
+    if (fn_timer_settime(tmr, 0, &one_ms, NULL) != 0) bad = "libc timer_settime failed";
+    else {
+      for (int i = 0; i < 2000 && atomic_load(&sig_hits) == 0; i++) usleep(1000);
+      if (atomic_load(&sig_hits) == 0) bad = "libc timer_create signal never arrived";
+      else if (atomic_load(&sig_was_main) != 1) bad = "libc timer_create signal landed on wrong thread";
+#ifdef __aarch64__
+      else if (atomic_load(&sig_raw_tid) != pid) bad = "libc timer_create handler saw wrong raw gettid";
+#endif
+    }
+    fn_timer_delete(tmr);
+  }
+
+  // 2. syscall(__NR_timer_create) with SIGEV_THREAD_ID.
+  if (!bad) {
+    atomic_store(&sig_hits, 0), atomic_store(&sig_was_main, 0), atomic_store(&sig_raw_tid, 0);
+    int ktmr = -1;
+    if (syscall(__NR_timer_create, CLOCK_MONOTONIC, &sev, &ktmr) != 0) bad = "SYS_timer_create failed";
+    else {
+      if (syscall(__NR_timer_settime, ktmr, 0, &one_ms, NULL) != 0) bad = "SYS_timer_settime failed";
+      else {
+        for (int i = 0; i < 2000 && atomic_load(&sig_hits) == 0; i++) usleep(1000);
+        if (atomic_load(&sig_hits) == 0) bad = "SYS_timer_create signal never arrived";
+        else if (atomic_load(&sig_was_main) != 1) bad = "SYS_timer_create signal landed on wrong thread";
+#ifdef __aarch64__
+        else if (atomic_load(&sig_raw_tid) != pid) bad = "SYS_timer_create handler saw wrong raw gettid";
+#endif
+      }
+      (void)syscall(__NR_timer_delete, ktmr);
+    }
+  }
+
+#ifdef __aarch64__
+  // 3. arm64 raw svc #0 __NR_timer_create (107) with SIGEV_THREAD_ID.
+  if (!bad) {
+    atomic_store(&sig_hits, 0), atomic_store(&sig_was_main, 0), atomic_store(&sig_raw_tid, 0);
+    struct sigevent rsev = {0};
+    rsev.sigev_notify = SIGEV_THREAD_ID;
+    rsev.sigev_signo = SIGURG;
+    rsev.sigev_notify_thread_id = (pid_t)RAW(__NR_gettid);
+    int ktmr = -1;
+    if (RAW(__NR_timer_create, CLOCK_MONOTONIC, &rsev, &ktmr) != 0) bad = "raw timer_create failed";
+    else {
+      if (RAW(__NR_timer_settime, ktmr, 0, &one_ms, 0) != 0) bad = "raw timer_settime failed";
+      else {
+        for (int i = 0; i < 2000 && atomic_load(&sig_hits) == 0; i++) usleep(1000);
+        if (atomic_load(&sig_hits) == 0) bad = "raw timer_create signal never arrived";
+        else if (atomic_load(&sig_was_main) != 1) bad = "raw timer_create signal landed on wrong thread";
+        else if (atomic_load(&sig_raw_tid) != pid) bad = "raw timer_create handler saw wrong raw gettid";
+      }
+      RAW(__NR_timer_delete, ktmr);
+    }
+  }
+#endif
+
+  // 4. fcntl(F_SETOWN_EX) with F_OWNER_TID + F_SETSIG(SIGURG) + O_ASYNC on a pipe (libc, syscall, and arm64 raw).
+  for (int mode = 0; mode < 3 && !bad; mode++) {
+#ifndef __aarch64__
+    if (mode == 2) continue;
+#endif
+    int p[2];
+    if (pipe(p) != 0) { bad = "pipe failed for F_SETOWN_EX"; break; }
+    struct f_owner_ex ex = {.type = F_OWNER_TID, .pid = mode == 2 ? (pid_t)RAW(__NR_gettid) : tid};
+    struct f_owner_ex got = {.type = -1, .pid = -1};
+    long sr = mode == 0 ? fcntl(p[0], F_SETOWN_EX, &ex)
+            : mode == 1 ? syscall(__NR_fcntl, p[0], F_SETOWN_EX, &ex)
+            : RAW(__NR_fcntl, p[0], F_SETOWN_EX, &ex);
+    long gr = mode == 0 ? fcntl(p[0], F_GETOWN_EX, &got)
+            : mode == 1 ? syscall(__NR_fcntl, p[0], F_GETOWN_EX, &got)
+            : RAW(__NR_fcntl, p[0], F_GETOWN_EX, &got);
+    if (sr != 0 || gr != 0 || got.type != F_OWNER_TID || got.pid != tid) {
+      bad = mode == 0 ? "libc F_SETOWN_EX/F_GETOWN_EX mismatch"
+          : mode == 1 ? "SYS_fcntl F_SETOWN_EX/F_GETOWN_EX mismatch"
+          : "raw fcntl F_SETOWN_EX/F_GETOWN_EX mismatch";
+    } else if (fcntl(p[0], F_SETSIG, SIGURG) != 0 || fcntl(p[0], F_SETFL, fcntl(p[0], F_GETFL) | O_ASYNC) != 0) {
+      bad = "F_SETSIG/O_ASYNC setup failed";
+    } else {
+      atomic_store(&sig_hits, 0), atomic_store(&sig_was_main, 0), atomic_store(&sig_raw_tid, 0);
+      if (write(p[1], "x", 1) != 1) bad = "pipe write for F_SETOWN_EX failed";
+      else {
+        for (int i = 0; i < 2000 && atomic_load(&sig_hits) == 0; i++) usleep(1000);
+        if (atomic_load(&sig_hits) == 0) bad = "F_SETOWN_EX signal never arrived";
+        else if (atomic_load(&sig_was_main) != 1) bad = "F_SETOWN_EX signal landed on wrong thread";
+      }
+    }
+    close(p[0]), close(p[1]);
+  }
+
+  sig_is_main_tls = 0;
+  RAW(__NR_rt_sigaction, SIGURG, &old_act, 0, 8);
+  RAW(__NR_rt_sigprocmask, SIG_SETMASK, &old_mask, 0, 8);
+  return bad ? bad : "ok";
+}
+
+#ifdef __aarch64__
+static struct {
+  _Atomic uint32_t lock;
+  _Atomic int hits, bad, release;
+  long want_tid, pid;
+} reent;
+
+static void on_reent_sig(int signo) {
+  (void)signo;
+  long t = RAW(__NR_gettid);
+  long r = RAW(__NR_tgkill, reent.pid, t, 0);
+  if (sig_is_main_tls != 1 || t != reent.want_tid || r != 0) atomic_store(&reent.bad, 1);
+  atomic_fetch_add(&reent.hits, 1);
+}
+
+static void *reent_holder(void *arg) {
+  (void)arg;
+  if (RAW(__NR_futex, &reent.lock, FUTEX_LOCK_PI | FUTEX_PRIVATE_FLAG, 0, 0, 0, 0) != 0) {
+    atomic_store(&reent.bad, 2);
+    return NULL;
+  }
+  atomic_store(&reent.release, 1);
+  // Wait for the main thread to block inside raw FUTEX_LOCK_PI (setting FUTEX_WAITERS).
+  for (int i = 0; i < 5000 && !(atomic_load(&reent.lock) & FUTEX_WAITERS); i++) usleep(1000);
+  if (!(atomic_load(&reent.lock) & FUTEX_WAITERS)) {
+    atomic_store(&reent.bad, 3);
+  } else {
+    for (int round = 1; round <= 5; round++) {
+      if (RAW(__NR_tgkill, reent.pid, reent.want_tid, SIGURG) != 0) {
+        atomic_store(&reent.bad, 4);
+        break;
+      }
+      for (int i = 0; i < 2000 && atomic_load(&reent.hits) < round; i++) usleep(1000);
+      if (atomic_load(&reent.hits) < round) {
+        atomic_store(&reent.bad, 5);
+        break;
+      }
+    }
+  }
+  if (RAW(__NR_futex, &reent.lock, FUTEX_UNLOCK_PI | FUTEX_PRIVATE_FLAG, 0, 0, 0, 0) != 0) {
+    atomic_store(&reent.bad, 6);
+  }
+  return NULL;
+}
+
+// Reentrancy of the arm64 raw dispatcher: while the Android main thread is blocked inside an intercepted raw PI futex,
+// a signal handler on the same thread invokes raw gettid and raw tgkill without clobbering the outer call's frame.
+static const char *reentrant(void) {
+  long pid = RAW(__NR_getpid), self = RAW(__NR_gettid);
+  CHECK(pid > 0 && self == pid);
+  atomic_store(&reent.lock, 0);
+  atomic_store(&reent.hits, 0);
+  atomic_store(&reent.bad, 0);
+  atomic_store(&reent.release, 0);
+  reent.want_tid = self;
+  reent.pid = pid;
+
+  uint64_t urg_bit = 1ull << (SIGURG - 1), old_mask = 0;
+  CHECK(RAW(__NR_rt_sigprocmask, SIG_UNBLOCK, &urg_bit, &old_mask, 8) == 0);
+  struct { void *handler; unsigned long flags; void *restorer; uint64_t mask; } act = {on_reent_sig, SA_RESTART, NULL, 0}, old_act = {0};
+  CHECK(RAW(__NR_rt_sigaction, SIGURG, &act, &old_act, 8) == 0);
+  sig_is_main_tls = 1;
+
+  pthread_t t;
+  const char *bad = NULL;
+  if (pthread_create(&t, NULL, reent_holder, NULL) != 0) {
+    bad = "pthread_create failed";
+  } else {
+    for (int i = 0; i < 5000 && !atomic_load(&reent.release) && !atomic_load(&reent.bad); i++) usleep(1000);
+    struct timespec deadline;
+    clock_gettime(CLOCK_REALTIME, &deadline);
+    deadline.tv_sec += 5;
+    long r = RAW(__NR_futex, &reent.lock, FUTEX_LOCK_PI | FUTEX_PRIVATE_FLAG, 0, &deadline, 0, 0);
+    pthread_join(t, NULL);
+    if (r != 0) bad = "outer raw FUTEX_LOCK_PI failed after nested signal";
+    else if ((atomic_load(&reent.lock) & FUTEX_TID_MASK) != (uint32_t)self) bad = "outer raw FUTEX_LOCK_PI got wrong owner tid";
+    else if (RAW(__NR_futex, &reent.lock, FUTEX_UNLOCK_PI | FUTEX_PRIVATE_FLAG, 0, 0, 0, 0) != 0) bad = "outer raw FUTEX_UNLOCK_PI failed";
+    else if (atomic_load(&reent.bad) != 0) bad = "nested signal handler or helper reported failure";
+    else if (atomic_load(&reent.hits) != 5) bad = "nested signal handler did not run 5 times";
+  }
+
+  sig_is_main_tls = 0;
+  RAW(__NR_rt_sigaction, SIGURG, &old_act, 0, 8);
+  RAW(__NR_rt_sigprocmask, SIG_SETMASK, &old_mask, 0, 8);
+  if (bad) FAIL("%s (hits=%d bad=%d)", bad, atomic_load(&reent.hits), atomic_load(&reent.bad));
+  return "ok";
+}
+#else
+static const char *reentrant(void) { return "ok"; }
+#endif
+
 JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_RawFixture_check(JNIEnv *env, jobject self, jstring jname, jstring jdir) {
   (void)self;
   const char *name = (*env)->GetStringUTFChars(env, jname, NULL), *dir = (*env)->GetStringUTFChars(env, jdir, NULL);
@@ -382,6 +722,9 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_RawFixture_check(JNIEnv *en
   if (!strcmp(name, "registers")) r = registers();
   if (!strcmp(name, "threadSlot")) r = threadSlot();
   if (!strcmp(name, "futex")) r = futex();
+  if (!strcmp(name, "piFutex")) r = piFutex();
+  if (!strcmp(name, "timerTid")) r = timerTid();
+  if (!strcmp(name, "reentrant")) r = reentrant();
   if (!strcmp(name, "files")) r = files(dir);
   if (!strcmp(name, "kernel")) r = kernel();
   if (!strcmp(name, "fault")) r = fault(0);

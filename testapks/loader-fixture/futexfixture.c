@@ -1,7 +1,9 @@
 // Part of libloaderfixture.so: the futex system call's locks that name their owner (FUTEX_LOCK_PI and its kin), as libdispatch has them under Swift:
 // uncontended, a thread puts its gettid in the word and takes it out again without a call. What is asked here is what
-// Linux's kernel/futex/pi.c answers; in the Linux image, and on a device, the kernel itself does. NativeLoaderTest runs it.
+// Linux's kernel/futex/pi.c answers; on a device (and on Linux when the main-thread TID swap is inactive) the kernel
+// itself does, while on macOS and on Linux with the TID swap active apksim handles PI futexes in userspace. NativeLoaderTest runs it.
 #define _GNU_SOURCE
+#include <android/sharedmem.h>
 #include <errno.h>
 #include <linux/futex.h>
 #include <pthread.h>
@@ -10,6 +12,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
@@ -226,5 +229,70 @@ const char *check_pi_futex_contended(void) {
   }
   if (counted != turns) FAIL("%ld turns under the locks, %ld counted: two threads were in at once", turns, counted);
   if (atomic_load(&calls) < THREADS) FAIL("only %ld of %ld turns had to wait: this showed nothing", atomic_load(&calls), turns);
+  return "ok";
+}
+
+// Shared PI futex (without FUTEX_PRIVATE_FLAG) across two distinct MAP_SHARED mappings of the same shared-memory
+// object at different page offsets: unlocking through mapping A must wake a waiter sleeping on mapping B.
+static long pi_shared(Lock *l, int op, const struct timespec *until) {
+  errno = 0;
+  long r = syscall(SYS_futex, l, op, 0, until, NULL, 0);
+  return r == -1 ? -errno : r;
+}
+static struct { Lock *lockB; _Atomic int done; const char *err; } alias_pi;
+static void *alias_waiter(void *arg) {
+  (void)arg;
+  uint32_t self = me();
+  struct timespec far = in_ms(CLOCK_REALTIME, 5000);
+  long r = pi_shared(alias_pi.lockB, FUTEX_LOCK_PI, &far);
+  if (r != 0) {
+    alias_pi.err = r == -ETIMEDOUT ? "waiter on alias mapping B timed out when owner unlocked mapping A" : "waiter FUTEX_LOCK_PI failed";
+  } else if ((atomic_load(alias_pi.lockB) & FUTEX_TID_MASK) != self) {
+    alias_pi.err = "waiter on alias mapping B got wrong owner tid";
+  } else if (pi_shared(alias_pi.lockB, FUTEX_UNLOCK_PI, NULL) != 0) {
+    alias_pi.err = "waiter FUTEX_UNLOCK_PI on mapping B failed";
+  }
+  atomic_store(&alias_pi.done, 1);
+  return NULL;
+}
+const char *check_pi_futex_shared(void) {
+  long page = sysconf(_SC_PAGESIZE);
+  int fd = ASharedMemory_create("pi-alias", (size_t)(2 * page));
+  if (fd < 0) FAIL("ASharedMemory_create: errno %d", errno);
+  char *mapA = mmap(NULL, (size_t)(2 * page), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  char *mapB = mmap(NULL, (size_t)page, PROT_READ | PROT_WRITE, MAP_SHARED, fd, page);
+  close(fd);
+  if (mapA == MAP_FAILED || mapB == MAP_FAILED) {
+    if (mapA != MAP_FAILED) munmap(mapA, (size_t)(2 * page));
+    if (mapB != MAP_FAILED) munmap(mapB, (size_t)page);
+    FAIL("mmap: errno %d", errno);
+  }
+  Lock *lockA = (Lock *)(mapA + page + 64);
+  Lock *lockB = (Lock *)(mapB + 64);
+  if (lockA == lockB) {
+    munmap(mapA, (size_t)(2 * page)), munmap(mapB, (size_t)page);
+    FAIL("aliased mappings returned identical address");
+  }
+  atomic_store(lockA, me());
+  if (atomic_load(lockB) != me()) {
+    munmap(mapA, (size_t)(2 * page)), munmap(mapB, (size_t)page);
+    FAIL("aliased mappings do not share memory");
+  }
+  alias_pi.lockB = lockB;
+  atomic_store(&alias_pi.done, 0);
+  alias_pi.err = NULL;
+  pthread_t t;
+  if (pthread_create(&t, NULL, alias_waiter, NULL)) {
+    munmap(mapA, (size_t)(2 * page)), munmap(mapB, (size_t)page);
+    FAIL("pthread_create failed");
+  }
+  for (int i = 0; i < 5000 && !(atomic_load(lockA) & FUTEX_WAITERS) && !atomic_load(&alias_pi.done); i++) usleep(1000);
+  long ur = pi_shared(lockA, FUTEX_UNLOCK_PI, NULL);
+  pthread_join(t, NULL);
+  uint32_t leftover = atomic_load(lockA);
+  munmap(mapA, (size_t)(2 * page)), munmap(mapB, (size_t)page);
+  if (ur != 0) FAIL("shared FUTEX_UNLOCK_PI on mapping A returned %ld", ur);
+  if (alias_pi.err) return alias_pi.err;
+  if (leftover != 0) FAIL("shared alias lock left at %#x", leftover);
   return "ok";
 }

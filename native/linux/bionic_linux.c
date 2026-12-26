@@ -11,10 +11,12 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <link.h>
+#include <linux/futex.h>
 #include <locale.h>
 #include <netdb.h>
 #include <poll.h>
 #include <pthread.h>
+#include <sched.h>
 #include <semaphore.h>
 #include <setjmp.h>
 #include <signal.h>
@@ -55,14 +57,60 @@ static char *s_gnu_strerror_r(int errnum, char *buf, size_t len) {
 // Not over 1 and 2 (bionic_common.c). A library's own dup3: rawsyscalls.c.
 static int s_dup2(int from, int to) { return bionic_keeps_output(from, to) ? to : dup2(from, to); }
 static int s_dup3(int from, int to, int flags) { return bionic_keeps_output(from, to) ? to : dup3(from, to, flags); }
+// As Process.myTid and /proc/self/task have it (devicepaths.c): on Linux the Android main thread's kernel tid is
+// swapped with pid as an involution.
+static long (*thread_number)(void);
+static long (*tid_swapper)(long);
+__attribute__((constructor)) static void find_thread_number(void) {
+  thread_number = (long (*)(void))dlsym(RTLD_DEFAULT, "apksim_thread_id");
+  tid_swapper = (long (*)(long))dlsym(RTLD_DEFAULT, "apksim_tid_swap");
+}
+long bionic_gettid(void) { return thread_number ? thread_number() : syscall(SYS_gettid); }
+pid_t bionic_tid_swap(pid_t tid) { return tid_swapper ? (pid_t)tid_swapper((long)tid) : tid; }
+
 // A container's process may not raise a thread's priority, as Android lets an app: that is accepted and changes nothing,
 // as on a Mac. Flutter's engine logs an error for each thread otherwise. Lowering one works.
 static int s_setpriority(int which, id_t who, int priority) {
+  if (which == PRIO_PROCESS && (pid_t)who > 0) who = (id_t)bionic_tid_swap((pid_t)who);
   int before = errno;
   if (!setpriority(which, who, priority)) return 0;
   if (errno != EACCES && errno != EPERM) return -1;
   errno = before;
   return 0;
+}
+static int s_getpriority(int which, id_t who) {
+  if (which == PRIO_PROCESS && (pid_t)who > 0) who = (id_t)bionic_tid_swap((pid_t)who);
+  return getpriority(which, who);
+}
+static int s_sched_getaffinity(pid_t pid, size_t size, cpu_set_t *mask) {
+  return sched_getaffinity(pid > 0 ? bionic_tid_swap(pid) : pid, size, mask);
+}
+static int s_sched_setaffinity(pid_t pid, size_t size, const cpu_set_t *mask) {
+  return sched_setaffinity(pid > 0 ? bionic_tid_swap(pid) : pid, size, mask);
+}
+static int s_sched_getparam(pid_t pid, struct sched_param *param) {
+  return sched_getparam(pid > 0 ? bionic_tid_swap(pid) : pid, param);
+}
+static int s_sched_setparam(pid_t pid, const struct sched_param *param) {
+  return sched_setparam(pid > 0 ? bionic_tid_swap(pid) : pid, param);
+}
+static int s_sched_getscheduler(pid_t pid) {
+  return sched_getscheduler(pid > 0 ? bionic_tid_swap(pid) : pid);
+}
+static int s_sched_setscheduler(pid_t pid, int policy, const struct sched_param *param) {
+  return sched_setscheduler(pid > 0 ? bionic_tid_swap(pid) : pid, policy, param);
+}
+static int s_sched_rr_get_interval(pid_t pid, struct timespec *tp) {
+  return sched_rr_get_interval(pid > 0 ? bionic_tid_swap(pid) : pid, tp);
+}
+static int s_timer_create(clockid_t clockid, struct sigevent *sevp, timer_t *timerid) {
+  struct sigevent copy;
+  if (sevp && sevp->sigev_notify == SIGEV_THREAD_ID && sevp->_sigev_un._tid > 0) {
+    copy = *sevp;
+    copy._sigev_un._tid = bionic_tid_swap(copy._sigev_un._tid);
+    sevp = &copy;
+  }
+  return timer_create(clockid, sevp, timerid);
 }
 static int s_api_level(void) { return 37; }
 static void s_set_abort_message(const char *m) { dprintf(bionic_log_fd(), "F/libc: %s\n", m); }
@@ -241,21 +289,300 @@ static void s_fd_set_chk(int fd, fd_set *s, size_t c) { FD_SET(fd, s); }
 static void s_fd_clr_chk(int fd, fd_set *s, size_t c) { FD_CLR(fd, s); }
 static int s_fd_isset_chk(int fd, const fd_set *s, size_t c) { return FD_ISSET(fd, s); }
 static void *s_memcpy_chk(void *d, const void *s, size_t n, size_t c) { return memcpy(d, s, n); }
-static long s_gettid(void) { return syscall(SYS_gettid); }
-// The kernel's, or the seals of a region of shared memory (../sharedmem.c).
+static long s_gettid(void) { return bionic_gettid(); }
+
+// PI futexes (FUTEX_LOCK_PI / FUTEX_UNLOCK_PI / FUTEX_TRYLOCK_PI / FUTEX_LOCK_PI2) store the owner's tid in the
+// userspace lock word, which apps (e.g. libdispatch) compare against gettid(). When the Android main thread's tid is
+// virtualized to pid (main_thread != pid), kernel PI futexes would write the real kernel tid and fail EPERM on unlock
+// when userspace wrote pid. Handle PI futexes in userspace in virtual tid space (matching ../rawsyscalls.c on macOS).
+// Private PI futexes key by virtual address; shared PI futexes (without FUTEX_PRIVATE_FLAG) resolve MAP_SHARED backing
+// identity (dev, inode, file offset) from /proc/self/maps so aliased mappings share one waiter queue as the kernel does.
+#ifndef FUTEX_LOCK_PI2
+#define FUTEX_LOCK_PI2 13
+#endif
+typedef struct {
+  uint64_t a, b, c;  // private: a = (uintptr_t)addr; shared MAP_SHARED: a = dev, b = ino, c = file_offset
+  int shared;
+} PiKey;
+typedef struct PiWaiter {
+  struct PiWaiter *next;
+  PiKey key;
+  uint32_t tid, owner;
+  _Atomic uint32_t mine;
+} PiWaiter;
+typedef struct { pthread_mutex_t lock; PiWaiter *first; } PiWaiters;
+static PiWaiters pi_waiters[64];
+static pthread_once_t pi_once = PTHREAD_ONCE_INIT;
+static void pi_init(void) {
+  for (int i = 0; i < 64; i++) pthread_mutex_init(&pi_waiters[i].lock, NULL);
+}
+static int pi_key_eq(const PiKey *x, const PiKey *y) {
+  return x->shared == y->shared && x->a == y->a && x->b == y->b && x->c == y->c;
+}
+static PiKey pi_key_for(const void *addr, int operation) {
+  PiKey key = {.a = (uintptr_t)addr, .b = 0, .c = 0, .shared = 0};
+  if (operation & FUTEX_PRIVATE_FLAG) return key;
+  int saved = errno;
+  int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
+  if (fd < 0) { errno = saved; return key; }
+  uintptr_t uaddr = (uintptr_t)addr;
+  char buf[4096];
+  size_t used = 0;
+  int done = 0, skipping = 0;
+  while (!done) {
+    ssize_t got = read(fd, buf + used, sizeof buf - 1 - used);
+    if (got <= 0) {
+      if (got < 0 && errno == EINTR) continue;
+      if (used == 0) break;
+      buf[used] = '\n';
+      used++;
+      done = 1;
+    } else {
+      used += (size_t)got;
+    }
+    char *line = buf;
+    for (;;) {
+      char *nl = memchr(line, '\n', (size_t)(buf + used - line));
+      if (!nl) {
+        size_t rem = (size_t)(buf + used - line);
+        if (rem >= sizeof buf - 1) {
+          // Overlong line (e.g. huge pathname): parse the leading fields once, then discard until '\n'.
+          if (!skipping) {
+            buf[sizeof buf - 1] = 0;
+            unsigned long long start = 0, end = 0, off = 0, maj = 0, min = 0, ino = 0;
+            char perms[8] = "";
+            if (sscanf(line, "%llx-%llx %7s %llx %llx:%llx %llu", &start, &end, perms, &off, &maj, &min, &ino) >= 7) {
+              if (uaddr < start) { done = 1; break; }
+              if (uaddr < end) {
+                if (strlen(perms) >= 4 && perms[3] == 's' && ino != 0) {
+                  key.shared = 1;
+                  key.a = (maj << 32) | (min & 0xffffffffull);
+                  key.b = ino;
+                  key.c = off + (uaddr - start);
+                }
+                done = 1;
+                break;
+              }
+            }
+            skipping = 1;
+          }
+          used = 0;
+        } else if (line != buf) {
+          memmove(buf, line, rem);
+          used = rem;
+        }
+        break;
+      }
+      *nl = 0;
+      if (skipping) {
+        skipping = 0;
+      } else {
+        unsigned long long start = 0, end = 0, off = 0, maj = 0, min = 0, ino = 0;
+        char perms[8] = "";
+        if (sscanf(line, "%llx-%llx %7s %llx %llx:%llx %llu", &start, &end, perms, &off, &maj, &min, &ino) >= 7) {
+          if (uaddr < start) { done = 1; break; }
+          if (uaddr < end) {
+            if (strlen(perms) >= 4 && perms[3] == 's' && ino != 0) {
+              key.shared = 1;
+              key.a = (maj << 32) | (min & 0xffffffffull);
+              key.b = ino;
+              key.c = off + (uaddr - start);
+            }
+            done = 1;
+            break;
+          }
+        }
+      }
+      line = nl + 1;
+    }
+  }
+  close(fd);
+  errno = saved;
+  return key;
+}
+static PiWaiters *pi_queue(const PiKey *key) {
+  pthread_once(&pi_once, pi_init);
+  uint64_t h = key->a ^ (key->a >> 2) ^ (key->a >> 12) ^ (key->b * 0x9e3779b97f4a7c15ull) ^ (key->c >> 2) ^ (key->c >> 12) ^ (uint64_t)key->shared;
+  return &pi_waiters[(size_t)((h ^ (h >> 16) ^ (h >> 32)) % 64)];
+}
+static PiWaiter **pi_top(PiWaiters *q, const PiKey *key) {
+  PiWaiter **at = &q->first;
+  while (*at && !pi_key_eq(&(*at)->key, key)) at = &(*at)->next;
+  return at;
+}
+static void pi_gets(PiWaiters *q, PiWaiter *w) {
+  for (PiWaiter **at = &q->first; *at;) {
+    if (*at == w) { *at = w->next; continue; }
+    if (pi_key_eq(&(*at)->key, &w->key)) (*at)->owner = w->tid;
+    at = &(*at)->next;
+  }
+}
+static int pi_is_time(const struct timespec *t) { return t->tv_sec >= 0 && t->tv_nsec >= 0 && t->tv_nsec < 1000000000; }
+static int64_t pi_nanos_until(const struct timespec *t, clockid_t clock) {
+  struct timespec now;
+  clock_gettime(clock, &now);
+  int64_t s = t->tv_sec - now.tv_sec, n = t->tv_nsec - now.tv_nsec;
+  return s > 1000000000 ? 1000000000000000000LL : s < -1000000000 ? -1 : s * 1000000000LL + n;
+}
+static int pi_thread_lives(uint32_t tid) {
+  if (!tid) return 0;
+  int saved = errno;
+  long r = syscall(SYS_tgkill, getpid(), bionic_tid_swap((pid_t)tid), 0);
+  int alive = (r == 0 || errno != ESRCH);
+  errno = saved;
+  return alive;
+}
+static long pi_lock(_Atomic uint32_t *word, const PiKey *key, uint32_t me, int try_only, const struct timespec *until, clockid_t clock) {
+  PiWaiters *q = pi_queue(key);
+  PiWaiter w = {.key = *key, .tid = me}, **top;
+  pthread_mutex_lock(&q->lock);
+  long r = 1;
+  for (uint32_t v = atomic_load(word); r == 1;) {
+    w.owner = v & FUTEX_TID_MASK;
+    if (w.owner == me) r = -EDEADLK;
+    else if (*(top = pi_top(q, key))) {
+      if (w.owner == (*top)->owner || (!w.owner && (v & FUTEX_OWNER_DIED))) { w.owner = (*top)->owner; break; }
+      r = -EINVAL;
+    } else if (!w.owner) {
+      if (atomic_compare_exchange_strong(word, &v, (v & FUTEX_OWNER_DIED) | me)) r = 0;
+    } else if (atomic_compare_exchange_strong(word, &v, v | FUTEX_WAITERS)) {
+      if (pi_thread_lives(w.owner)) break;
+      uint32_t was = v | FUTEX_WAITERS;
+      if ((v = atomic_load(word)) == was) r = -ESRCH;
+    }
+  }
+  if (r == 1 && try_only) r = -EAGAIN;
+  if (r == 1) {
+    for (top = &q->first; *top; top = &(*top)->next) {}
+    *top = &w;
+  }
+  pthread_mutex_unlock(&q->lock);
+  while (r == 1) {
+    int64_t slice = 500000000LL, left = until ? pi_nanos_until(until, clock) : slice;
+    int looks = 0;
+    if (left <= 0) {
+      looks = 1;
+    } else {
+      int64_t wait_ns = left < slice ? left : slice;
+      struct timespec rel = {.tv_sec = wait_ns / 1000000000LL, .tv_nsec = wait_ns % 1000000000LL};
+      int saved = errno;
+      long fr = syscall(SYS_futex, &w.mine, FUTEX_WAIT | FUTEX_PRIVATE_FLAG, 0, &rel, NULL, 0);
+      looks = (fr < 0 && errno == ETIMEDOUT);
+      errno = saved;
+    }
+    if (atomic_load(&w.mine)) return 0;
+    if (!looks) continue;
+    pthread_mutex_lock(&q->lock);
+    if (atomic_load(&w.mine)) r = 0;
+    else if (left <= 0) {
+      for (top = &q->first; *top != &w; top = &(*top)->next) {}
+      *top = w.next;
+      r = -ETIMEDOUT;
+    } else if (*pi_top(q, key) == &w && !pi_thread_lives(w.owner)) {
+      pi_gets(q, &w);
+      atomic_store(word, me | FUTEX_WAITERS | FUTEX_OWNER_DIED);
+      r = 0;
+    }
+    pthread_mutex_unlock(&q->lock);
+  }
+  return r;
+}
+static long pi_unlock(_Atomic uint32_t *word, const PiKey *key, uint32_t me) {
+  PiWaiters *q = pi_queue(key);
+  pthread_mutex_lock(&q->lock);
+  PiWaiter *top = *pi_top(q, key);
+  uint32_t v = atomic_load(word);
+  long r = -EPERM;
+  while (r && (v & FUTEX_TID_MASK) == me) {
+    if (top && top->owner != me) { r = -EINVAL; break; }
+    if (atomic_compare_exchange_strong(word, &v, top ? top->tid | FUTEX_WAITERS : 0)) r = 0;
+  }
+  _Atomic uint32_t *wake = !r && top ? &top->mine : NULL;
+  if (wake) pi_gets(q, top), atomic_store(wake, 1);
+  pthread_mutex_unlock(&q->lock);
+  if (wake) {
+    int saved = errno;
+    syscall(SYS_futex, wake, FUTEX_WAKE | FUTEX_PRIVATE_FLAG, 1, NULL, NULL, 0);
+    errno = saved;
+  }
+  return r;
+}
+__attribute__((visibility("hidden"))) long bionic_linux_futex_pi(uint32_t *addr, int operation, const struct timespec *until) {
+  int op = operation & FUTEX_CMD_MASK, realtime = (operation & FUTEX_CLOCK_REALTIME) != 0;
+  if (realtime && op != FUTEX_LOCK_PI2) return -ENOSYS;
+  int waits = op == FUTEX_LOCK_PI || op == FUTEX_LOCK_PI2;
+  if (((uintptr_t)addr & 3) || (waits && until && !pi_is_time(until))) return -EINVAL;
+  PiKey key = pi_key_for(addr, operation);
+  uint32_t me = (uint32_t)bionic_gettid() & FUTEX_TID_MASK;
+  if (op == FUTEX_UNLOCK_PI) return pi_unlock((_Atomic uint32_t *)addr, &key, me);
+  clockid_t clock = (op == FUTEX_LOCK_PI || realtime) ? CLOCK_REALTIME : CLOCK_MONOTONIC;
+  return pi_lock((_Atomic uint32_t *)addr, &key, me, !waits, waits ? until : NULL, clock);
+}
+
+// The kernel's, or the seals of a region of shared memory (../sharedmem.c), plus F_OWNER_TID translation.
 static int s_fcntl(int fd, int cmd, long arg) {
   if (cmd == 1034 /* F_GET_SEALS */) {
     int saved = errno, seals = sharedmem_seals(fd);
     if (seals >= 0) return errno = saved, seals;
     errno = saved;
   }
-  return fcntl(fd, cmd, arg);
+  if (cmd == F_SETOWN_EX && arg) {
+    const struct f_owner_ex *ex = (const struct f_owner_ex *)arg;
+    if (ex->type == F_OWNER_TID && ex->pid > 0) {
+      struct f_owner_ex copy = *ex;
+      copy.pid = bionic_tid_swap(copy.pid);
+      return fcntl(fd, cmd, &copy);
+    }
+  }
+  int r = fcntl(fd, cmd, arg);
+  if (r == 0 && cmd == F_GETOWN_EX && arg) {
+    struct f_owner_ex *ex = (struct f_owner_ex *)arg;
+    if (ex->type == F_OWNER_TID && ex->pid > 0) ex->pid = bionic_tid_swap(ex->pid);
+  }
+  return r;
 }
-// The kernel's, but for signals and masks (../bionic_signals.c) and F_GET_SEALS. A library's own system calls do not come here.
+// The kernel's, but for signals and masks (../bionic_signals.c), tid-aligned calls, and F_GET_SEALS.
 static long s_syscall(long n, long a, long b, long c, long d, long e, long f) {
   long r;
   if (signal_syscall(n, a, b, c, d, &r)) return r < 0 ? -1 : r;
-  if (n == SYS_fcntl && b == 1034 /* F_GET_SEALS */) return s_fcntl((int)a, (int)b, c);
+  if (n == SYS_gettid) return bionic_gettid();
+  if (n == SYS_set_tid_address) {
+    r = syscall(SYS_set_tid_address, a);
+    return r > 0 ? bionic_tid_swap((pid_t)r) : r;
+  }
+  if (n == SYS_fcntl && (b == 1034 /* F_GET_SEALS */ || b == F_SETOWN_EX || b == F_GETOWN_EX)) return s_fcntl((int)a, (int)b, c);
+  if (n == SYS_timer_create && b) {
+    const struct sigevent *sev = (const struct sigevent *)b;
+    if (sev->sigev_notify == SIGEV_THREAD_ID && sev->_sigev_un._tid > 0) {
+      struct sigevent copy = *sev;
+      copy._sigev_un._tid = bionic_tid_swap(copy._sigev_un._tid);
+      return syscall(n, a, (long)&copy, c, d, e, f);
+    }
+  }
+#ifdef SYS_perf_event_open
+  if (n == SYS_perf_event_open && !(e & 4 /* PERF_FLAG_PID_CGROUP */) && (pid_t)b > 0) b = bionic_tid_swap((pid_t)b);
+#endif
+  if ((n == SYS_setpriority || n == SYS_getpriority) && a == PRIO_PROCESS && (pid_t)b > 0) b = bionic_tid_swap((pid_t)b);
+#ifdef SYS_ioprio_set
+  if ((n == SYS_ioprio_set || n == SYS_ioprio_get) && a == 1 /* IOPRIO_WHO_PROCESS */ && (pid_t)b > 0) b = bionic_tid_swap((pid_t)b);
+#endif
+  if ((n == SYS_sched_setaffinity || n == SYS_sched_getaffinity || n == SYS_sched_getparam || n == SYS_sched_setparam ||
+       n == SYS_sched_getscheduler || n == SYS_sched_setscheduler || n == SYS_sched_rr_get_interval
+#ifdef SYS_sched_setattr
+       || n == SYS_sched_setattr
+#endif
+#ifdef SYS_sched_getattr
+       || n == SYS_sched_getattr
+#endif
+      ) && (pid_t)a > 0) a = bionic_tid_swap((pid_t)a);
+  if (n == SYS_futex) {
+    int op = (int)b & FUTEX_CMD_MASK;
+    if (((op >= FUTEX_LOCK_PI && op <= FUTEX_TRYLOCK_PI) || op == FUTEX_LOCK_PI2) && bionic_tid_swap(getpid()) != getpid()) {
+      r = bionic_linux_futex_pi((uint32_t *)a, (int)b, (const struct timespec *)d);
+      if (r < 0) { errno = (int)-r; return -1; }
+      return r;
+    }
+  }
   return syscall(n, a, b, c, d, e, f);
 }
 
@@ -1024,7 +1351,12 @@ static const Entry table[] = {
     E("ppoll64", ppoll), E("__ppoll64_chk", s_ppoll64_chk),
     E("__pwrite_chk", s_pwrite_chk), E("__write_chk", s_write_chk), E("__readlink_chk", s_readlink_chk), E("__assert2", s_assert2), E("__get_h_errno", s_get_h_errno),
     E("__cxa_atexit", s_cxa_atexit), E("__cxa_finalize", s_cxa_finalize), E("__cxa_thread_atexit_impl", s_cxa_atexit),
-    E("dladdr", s_dladdr), E("setpriority", s_setpriority),
+    E("dladdr", s_dladdr), E("setpriority", s_setpriority), E("getpriority", s_getpriority),
+    E("sched_getaffinity", s_sched_getaffinity), E("sched_setaffinity", s_sched_setaffinity),
+    E("sched_getparam", s_sched_getparam), E("sched_setparam", s_sched_setparam),
+    E("sched_getscheduler", s_sched_getscheduler), E("sched_setscheduler", s_sched_setscheduler),
+    E("sched_rr_get_interval", s_sched_rr_get_interval),
+    E("timer_create", s_timer_create),
     E("dl_iterate_phdr", s_dl_iterate_phdr),
 };
 

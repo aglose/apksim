@@ -367,11 +367,52 @@ class ProcFilesTest {
   @Test
   fun theMainThreadHasTheProcesssId() {
     var main = 0
-    InstrumentationRegistry.getInstrumentation().runOnMainSync { main = Process.myTid() }
+    var mainOs = 0
+    var nativeCheck = ""
+    var threadSelfLink: String? = null
+    var threadSelfCanon: String? = null
+    var threadSelfStat: String? = null
+    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+      main = Process.myTid()
+      mainOs = Os.gettid()
+      nativeCheck = LoaderFixture.checkLibc("mainTid", context.cacheDir.path)
+      if (File("/proc/thread-self").exists()) {
+        threadSelfLink = Os.readlink("/proc/thread-self")
+        threadSelfCanon = File("/proc/thread-self").canonicalPath
+        threadSelfStat = File("/proc/thread-self/stat").readText()
+      }
+    }
     assertEquals(Process.myTid(), Os.gettid())
-    if (apksim && !mac) return  // in the Linux image the process's first thread is the JVM's launcher
     assertEquals(pid, main)
+    assertEquals(pid, mainOs)
+    assertEquals("ok", nativeCheck)
+    val listed = File("/proc/self/task").list()!!.map { it.toInt() }
+    assertTrue("pid $pid not in $listed", pid in listed)
+    assertEquals("duplicate tids in $listed", listed.size, listed.toSet().size)
+    // Every live entry in /proc/self/task (including the JVM's initial thread on Linux, whose virtual tid is swapped
+    // with the Android main thread's) must agree on its own tid in stat and status with no collision or lost thread.
+    for (t in listed) {
+      val tStat = try { File("/proc/self/task/$t/stat").readText() } catch (_: IOException) { continue }
+      val tStatus = try {
+        File("/proc/self/task/$t/status").readLines().filter { ':' in it }
+          .associate { it.substringBefore(':') to it.substringAfter(':').trim() }
+      } catch (_: IOException) { continue }
+      assertTrue("task/$t/stat: $tStat", tStat.startsWith("$t ("))
+      assertEquals("task/$t/status", listOf("$t", "$pid"), listOf(tStatus["Pid"], tStatus["Tgid"]))
+      val ownStat = try { File("/proc/$t/stat").readText() } catch (_: IOException) { continue }
+      assertTrue("/proc/$t/stat: $ownStat", ownStat.startsWith("$t ("))
+    }
     assertTrue(File("/proc/self/task/$pid/stat").readText().startsWith("$pid ($comm) "))
+    assertEquals(comm, File("/proc/self/task/$pid/comm").readText().trim())
+    val status = File("/proc/self/task/$pid/status").readLines().filter { ':' in it }
+      .associate { it.substringBefore(':') to it.substringAfter(':').trim() }
+    assertEquals(listOf("$pid", "$pid", comm), listOf(status["Pid"], status["Tgid"], status["Name"]))
+    assertEquals("/proc/$pid/task/$pid/stat", File("/proc/self/task/$pid/stat").canonicalPath)
+    if (threadSelfLink != null) {
+      assertEquals("$pid/task/$pid", threadSelfLink)
+      assertEquals("/proc/$pid/task/$pid", threadSelfCanon)
+      assertTrue(threadSelfStat!!, threadSelfStat!!.startsWith("$pid ($comm) "))
+    }
   }
 
   /** No thread has the number 0: reading it as "the whole process" gave the process's own files under that name. */

@@ -1212,9 +1212,60 @@ class NativeLoaderTest {
 
   @Test fun rawFutexesWaitAndWake() = raw("futex")
 
+  // Raw PI futexes with userspace fast-path acquisition must agree with raw gettid on the Android main thread.
+  @Test fun rawPiFutexesAgreeWithMainThreadTid() {
+    var said = ""
+    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+      said = RawFixture.check("piFutex", InstrumentationRegistry.getInstrumentation().targetContext.cacheDir.path)
+    }
+    assertEquals("ok", said)
+  }
+
+  // timer_create(SIGEV_THREAD_ID) (libc, syscall, and arm64 raw svc) and fcntl(F_SETOWN_EX) with F_OWNER_TID must
+  // deliver signals to the Android main thread rather than the JVM's initial launcher thread.
+  @Test fun timerCreateAndFcntlSetownExDeliverToMainThread() {
+    assumeTrue(!mac)
+    var said = ""
+    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+      said = RawFixture.check("timerTid", InstrumentationRegistry.getInstrumentation().targetContext.cacheDir.path)
+    }
+    assertEquals("ok", said)
+  }
+
+  // On arm64 Linux, a signal handler interrupting an intercepted raw syscall (such as a waiting raw PI futex) may
+  // execute raw syscalls of its own without overwriting the outer call's saved registers or stack frame.
+  @Test fun rawSyscallDispatcherIsReentrantAcrossSignals() {
+    assumeTrue(!mac)
+    var said = ""
+    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+      said = RawFixture.check("reentrant", InstrumentationRegistry.getInstrumentation().targetContext.cacheDir.path)
+    }
+    assertEquals("ok", said)
+  }
+
+  // Shared PI futexes (without FUTEX_PRIVATE_FLAG) must match across aliased MAP_SHARED mappings of the same backing object.
+  @Test fun sharedPiFutexesMatchAcrossAliasedMappings() {
+    assumeTrue(!mac)
+    var said = ""
+    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+      said = LoaderFixture.checkLibc("piFutexShared", InstrumentationRegistry.getInstrumentation().targetContext.cacheDir.path)
+    }
+    assertEquals("ok", said)
+  }
+
   @Test fun rawFileCallsAnswerAsTheKernel() = raw("files")
 
-  @Test fun rawCallsAnswerAsTheKernelNotTheCLibrary() = raw("kernel")
+  // On Linux x86_64 raw `syscall` instructions are not rewritten, so on the Android main thread RAW(__NR_gettid)
+  // sees the kernel's tid while gettid() reports pid; run on a worker thread there (as AndroidJUnitRunner does on a device).
+  @Test fun rawCallsAnswerAsTheKernelNotTheCLibrary() {
+    if (!mac && System.getProperty("os.arch") == "amd64" && System.getProperties().stringPropertyNames().any { it.startsWith("apksim.") }) {
+      var said = ""
+      kotlin.concurrent.thread { said = RawFixture.check("kernel", InstrumentationRegistry.getInstrumentation().targetContext.cacheDir.path) }.join()
+      assertEquals("ok", said)
+    } else {
+      raw("kernel")
+    }
+  }
 
   // Go recovers from a nil dereference by its SIGSEGV handler (fmt prints <nil> for one that way): it must run for a
   // fault in the library's own code, and only for that, as the JVM's implicit null checks are faults too. The Linux

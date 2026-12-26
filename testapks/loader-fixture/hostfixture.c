@@ -888,6 +888,211 @@ const char *check_proc_lists(const char *folder) {
   return bad ? bad : "ok";
 }
 
+struct main_tid_worker { pthread_t main_t; pid_t pid; const char *err; };
+static void *main_tid_worker_fn(void *arg) {
+  struct main_tid_worker *w = arg;
+  pid_t tid = gettid();
+  long sys_tid = syscall(__NR_gettid);
+  int self_np = pthread_gettid_np(pthread_self());
+  int main_np = pthread_gettid_np(w->main_t);
+  if (tid == w->pid) w->err = "worker gettid equals pid";
+  else if (tid != sys_tid) w->err = "worker gettid != syscall(__NR_gettid)";
+  else if (self_np != tid) w->err = "worker pthread_gettid_np(self) != gettid";
+  else if (main_np != w->pid) w->err = "worker pthread_gettid_np(main) != pid";
+  else if (lists("/proc/self/task", tid) != 1) w->err = "worker tid missing from /proc/self/task";
+  else if (tgkill(w->pid, w->pid, 0) != 0) w->err = "tgkill(pid, pid, 0) from worker failed";
+  return NULL;
+}
+
+// Run on the Android main thread: gettid(), syscall(__NR_gettid), pthread_gettid_np(), tgkill/tkill, /proc/self/task,
+// and /proc/thread-self (when present) must all agree that the Android main thread's tid is pid.
+const char *check_main_tid(void) {
+  pid_t pid = getpid();
+  pid_t tid = gettid();
+  long sys_tid = syscall(__NR_gettid);
+  int self_np = pthread_gettid_np(pthread_self());
+  if (tid != pid) FAIL("gettid() is %d, pid is %d", tid, pid);
+  if (sys_tid != pid) FAIL("syscall(__NR_gettid) is %ld, pid is %d", sys_tid, pid);
+  if (self_np != pid) FAIL("pthread_gettid_np(self) is %d, pid is %d", self_np, pid);
+  if (tgkill(pid, tid, 0)) FAIL("tgkill(pid, gettid(), 0): errno %d", errno);
+  if (syscall(__NR_tkill, tid, 0)) FAIL("syscall(__NR_tkill, gettid(), 0): errno %d", errno);
+  if (lists("/proc/self/task", pid) != 1) FAIL("/proc/self/task does not list pid %d", pid);
+
+  char path[96], buf[512] = "", want[32];
+  snprintf(path, sizeof path, "/proc/self/task/%d/stat", pid);
+  FILE *f = fopen(path, "re");
+  if (!f) FAIL("fopen %s: errno %d", path, errno);
+  size_t n = fread(buf, 1, sizeof buf - 1, f);
+  fclose(f);
+  buf[n] = 0;
+  snprintf(want, sizeof want, "%d (", pid);
+  if (strncmp(buf, want, strlen(want))) FAIL("%s is %s", path, buf);
+
+  snprintf(path, sizeof path, "/proc/self/task/%d/status", pid);
+  f = fopen(path, "re");
+  if (!f) FAIL("fopen %s: errno %d", path, errno);
+  int spid = 0, stgid = 0;
+  char line[256];
+  while (fgets(line, sizeof line, f)) {
+    sscanf(line, "Pid: %d", &spid);
+    sscanf(line, "Tgid: %d", &stgid);
+  }
+  fclose(f);
+  if (spid != pid || stgid != pid) FAIL("%s has Pid %d Tgid %d (want %d)", path, spid, stgid, pid);
+
+  if (!access("/proc/thread-self/stat", R_OK)) {
+    char target[64];
+    memset(target, 'Z', sizeof target - 1);
+    target[sizeof target - 1] = 0;
+    ssize_t rl = readlink("/proc/thread-self", target, sizeof target - 1);
+    snprintf(want, sizeof want, "%d/task/%d", pid, pid);
+    if (rl <= 0 || rl != (ssize_t)strlen(want)) FAIL("readlink(/proc/thread-self) len %zd, want %zu", rl, strlen(want));
+    if (target[rl] != 'Z') FAIL("readlink(/proc/thread-self) wrote past returned length %zd", rl);
+    target[rl] = 0;
+    if (strcmp(target, want)) FAIL("readlink(/proc/thread-self) is \"%s\", want \"%s\"", target, want);
+    f = fopen("/proc/thread-self/stat", "re");
+    if (!f) FAIL("fopen /proc/thread-self/stat: errno %d", errno);
+    n = fread(buf, 1, sizeof buf - 1, f);
+    fclose(f);
+    buf[n] = 0;
+    snprintf(want, sizeof want, "%d (", pid);
+    if (strncmp(buf, want, strlen(want))) FAIL("/proc/thread-self/stat is %s", buf);
+
+    // Dirfd-relative /proc accesses: from /proc, from /proc/self/task, and from an already-mapped task/<pid> dirfd.
+    int proc_fd = open("/proc", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (proc_fd < 0) FAIL("open /proc: errno %d", errno);
+    memset(target, 'Z', sizeof target - 1);
+    rl = readlinkat(proc_fd, "thread-self", target, sizeof target - 1);
+    snprintf(want, sizeof want, "%d/task/%d", pid, pid);
+    if (rl <= 0 || rl != (ssize_t)strlen(want) || target[rl] != 'Z' || memcmp(target, want, (size_t)rl)) {
+      close(proc_fd);
+      FAIL("readlinkat(/proc, thread-self) len=%zd", rl);
+    }
+    int ts_fd = openat(proc_fd, "thread-self/stat", O_RDONLY | O_CLOEXEC);
+    close(proc_fd);
+    if (ts_fd < 0) FAIL("openat(/proc, thread-self/stat): errno %d", errno);
+    ssize_t rn = read(ts_fd, buf, sizeof buf - 1);
+    close(ts_fd);
+    if (rn <= 0) FAIL("read thread-self/stat failed");
+    buf[rn] = 0;
+    snprintf(want, sizeof want, "%d (", pid);
+    if (strncmp(buf, want, strlen(want))) FAIL("openat(/proc, thread-self/stat) is %s", buf);
+
+    char main_comm[64] = "", rel_comm[64] = "";
+    snprintf(path, sizeof path, "/proc/self/task/%d/comm", pid);
+    f = fopen(path, "re");
+    if (!f) FAIL("fopen %s: errno %d", path, errno);
+    n = fread(main_comm, 1, sizeof main_comm - 1, f);
+    fclose(f);
+    main_comm[n] = 0;
+
+    int task_fd = open("/proc/self/task", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (task_fd < 0) FAIL("open /proc/self/task: errno %d", errno);
+    snprintf(path, sizeof path, "%d/comm", pid);
+    int cfd = openat(task_fd, path, O_RDONLY | O_CLOEXEC);
+    if (cfd < 0) { close(task_fd); FAIL("openat(task, %s): errno %d", path, errno); }
+    rn = read(cfd, rel_comm, sizeof rel_comm - 1);
+    close(cfd);
+    if (rn <= 0) { close(task_fd); FAIL("read openat(task, %s) failed", path); }
+    rel_comm[rn] = 0;
+    if (strcmp(rel_comm, main_comm)) { close(task_fd); FAIL("openat(task, %s) is \"%s\", want \"%s\"", path, rel_comm, main_comm); }
+
+    snprintf(path, sizeof path, "%d", pid);
+    int main_fd = openat(task_fd, path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    close(task_fd);
+    if (main_fd < 0) FAIL("openat(task, %s): errno %d", path, errno);
+    int sfd = openat(main_fd, "stat", O_RDONLY | O_CLOEXEC);
+    if (sfd < 0) { close(main_fd); FAIL("openat(task/%d, stat): errno %d", pid, errno); }
+    rn = read(sfd, buf, sizeof buf - 1);
+    close(sfd);
+    if (rn <= 0) { close(main_fd); FAIL("read openat(task/%d, stat) failed", pid); }
+    buf[rn] = 0;
+    if (strncmp(buf, want, strlen(want))) { close(main_fd); FAIL("openat(task/%d, stat) is %s", pid, buf); }
+    cfd = openat(main_fd, "comm", O_RDONLY | O_CLOEXEC);
+    close(main_fd);
+    if (cfd < 0) FAIL("openat(task/%d, comm): errno %d", pid, errno);
+    rn = read(cfd, rel_comm, sizeof rel_comm - 1);
+    close(cfd);
+    if (rn <= 0) FAIL("read openat(task/%d, comm) failed", pid);
+    rel_comm[rn] = 0;
+    if (strcmp(rel_comm, main_comm)) FAIL("openat(task/%d, comm) is \"%s\", want \"%s\"", pid, rel_comm, main_comm);
+
+    // Non-affinity scheduler APIs and their syscall forms (looked up via dlsym so macOS keeps zero missing imports).
+    int (*fn_getsched)(pid_t) = dlsym(RTLD_DEFAULT, "sched_getscheduler");
+    int (*fn_setsched)(pid_t, int, const struct sched_param *) = dlsym(RTLD_DEFAULT, "sched_setscheduler");
+    int (*fn_getparam)(pid_t, struct sched_param *) = dlsym(RTLD_DEFAULT, "sched_getparam");
+    int (*fn_setparam)(pid_t, const struct sched_param *) = dlsym(RTLD_DEFAULT, "sched_setparam");
+    int (*fn_rr)(pid_t, struct timespec *) = dlsym(RTLD_DEFAULT, "sched_rr_get_interval");
+    if (!fn_getsched || !fn_setsched || !fn_getparam || !fn_setparam || !fn_rr) FAIL("missing sched_* symbol");
+    int pol0 = fn_getsched(0), pol_tid = fn_getsched(tid);
+    if (pol0 < 0 || pol_tid != pol0) FAIL("sched_getscheduler(0)=%d, (tid)=%d", pol0, pol_tid);
+    if (syscall(__NR_sched_getscheduler, tid) != pol0) FAIL("SYS_sched_getscheduler(tid) != %d", pol0);
+    struct sched_param sp = {0};
+    if (fn_getparam(tid, &sp) != 0 || fn_setparam(tid, &sp) != 0) FAIL("sched_{get,set}param(tid): errno %d", errno);
+    if (syscall(__NR_sched_getparam, tid, &sp) != 0 || syscall(__NR_sched_setparam, tid, &sp) != 0) FAIL("SYS_sched_{get,set}param: errno %d", errno);
+    struct timespec rr = {0};
+    if (fn_rr(tid, &rr) != 0 || syscall(__NR_sched_rr_get_interval, tid, &rr) != 0) FAIL("sched_rr_get_interval(tid): errno %d", errno);
+    // Changing policy via tid (SCHED_BATCH is unprivileged on Linux) must be observed via 0 on the Android main thread.
+    if (pol0 == SCHED_OTHER && fn_setsched(tid, SCHED_BATCH, &sp) == 0) {
+      int now0 = fn_getsched(0);
+      int now_tid = fn_getsched(tid);
+      (void)fn_setsched(tid, pol0, &sp);
+      if (now0 != SCHED_BATCH || now_tid != SCHED_BATCH) {
+        FAIL("sched_setscheduler(gettid(), SCHED_BATCH) left sched_getscheduler(0)=%d, (tid)=%d", now0, now_tid);
+      }
+      if (syscall(__NR_sched_setscheduler, tid, SCHED_BATCH, &sp) == 0) {
+        now0 = (int)syscall(__NR_sched_getscheduler, 0);
+        (void)syscall(__NR_sched_setscheduler, tid, pol0, &sp);
+        if (now0 != SCHED_BATCH) FAIL("SYS_sched_setscheduler(gettid(), SCHED_BATCH) left (0)=%d", now0);
+      }
+    } else if (fn_setsched(tid, pol0, &sp) != 0) {
+      FAIL("sched_setscheduler(tid, %d): errno %d", pol0, errno);
+    }
+
+    // fcntl(F_SETOWN_EX / F_GETOWN_EX) with F_OWNER_TID (libc and syscall forms).
+    int pfds[2];
+    if (pipe(pfds) != 0) FAIL("pipe for F_SETOWN_EX: errno %d", errno);
+    struct f_owner_ex own = {.type = F_OWNER_TID, .pid = tid}, got = {.type = -1, .pid = -1};
+    if (fcntl(pfds[0], F_SETOWN_EX, &own) != 0 || fcntl(pfds[0], F_GETOWN_EX, &got) != 0 ||
+        got.type != F_OWNER_TID || got.pid != tid) {
+      int e = errno;
+      close(pfds[0]), close(pfds[1]);
+      FAIL("fcntl(F_SETOWN_EX/F_GETOWN_EX): type=%d pid=%d want %d (errno %d)", got.type, got.pid, tid, e);
+    }
+    got.type = -1;
+    got.pid = -1;
+    if (syscall(__NR_fcntl, pfds[0], F_SETOWN_EX, &own) != 0 || syscall(__NR_fcntl, pfds[0], F_GETOWN_EX, &got) != 0 ||
+        got.type != F_OWNER_TID || got.pid != tid) {
+      int e = errno;
+      close(pfds[0]), close(pfds[1]);
+      FAIL("SYS_fcntl(F_SETOWN_EX/F_GETOWN_EX): type=%d pid=%d want %d (errno %d)", got.type, got.pid, tid, e);
+    }
+    close(pfds[0]), close(pfds[1]);
+
+    // timer_create with SIGEV_THREAD_ID (looked up via dlsym so macOS keeps zero missing imports; delivery verified in rawfixture.c).
+    int (*fn_timer_create)(clockid_t, struct sigevent *, timer_t *) = dlsym(RTLD_DEFAULT, "timer_create");
+    int (*fn_timer_delete)(timer_t) = dlsym(RTLD_DEFAULT, "timer_delete");
+    if (!fn_timer_create || !fn_timer_delete) FAIL("missing timer_create/timer_delete symbol");
+    struct sigevent sev = {0};
+    sev.sigev_notify = SIGEV_THREAD_ID;
+    sev.sigev_signo = SIGURG;
+    sev.sigev_notify_thread_id = tid;
+    timer_t tmr = 0;
+    if (fn_timer_create(CLOCK_MONOTONIC, &sev, &tmr) != 0) FAIL("timer_create(SIGEV_THREAD_ID): errno %d", errno);
+    fn_timer_delete(tmr);
+    int ktmr = -1;
+    if (syscall(__NR_timer_create, CLOCK_MONOTONIC, &sev, &ktmr) != 0) FAIL("SYS_timer_create(SIGEV_THREAD_ID): errno %d", errno);
+    (void)syscall(__NR_timer_delete, ktmr);
+  }
+
+  struct main_tid_worker w = {.main_t = pthread_self(), .pid = pid, .err = NULL};
+  pthread_t t;
+  if (pthread_create(&t, NULL, main_tid_worker_fn, &w)) FAIL("pthread_create failed");
+  pthread_join(t, NULL);
+  if (w.err) return w.err;
+  return "ok";
+}
+
 // Character-device poll/ppoll on macOS: XNU reports POLLNVAL on /dev/urandom, /dev/random, /dev/null and /dev/zero,
 // while Linux answers DEFAULT_POLLMASK or random_poll (POLLIN | POLLRDNORM when read-only).
 static void *delayed_pipe_writer(void *arg) {

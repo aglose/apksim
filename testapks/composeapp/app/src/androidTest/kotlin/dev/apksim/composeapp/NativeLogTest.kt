@@ -54,8 +54,9 @@ class NativeLogTest {
       CodeFixture.check("logLines", tag)
       Log.i(tag, "java on the main thread")
     }
-    var main = ""  // the process's id, but in the Linux image (ProcFilesTest)
+    var main = ""
     InstrumentationRegistry.getInstrumentation().runOnMainSync { main = android.os.Process.myTid().toString() }
+    assertEquals(android.os.Process.myPid().toString(), main)
     val threads = lines(tag, "threadtime", "java on the main thread").associate {
       it.substringAfter("$tag: ") to it.trim().split(Regex("\\s+"))[3]
     }

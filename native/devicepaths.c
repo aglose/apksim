@@ -55,6 +55,7 @@
 #include <utime.h>
 #include <stdint.h>
 #include <sys/inotify.h>
+#include <sys/prctl.h>
 #endif
 
 // Device paths that name external storage itself (aliases of DEVICE_ROOT on a device), and the root they all live under.
@@ -74,10 +75,12 @@ static volatile int active;
 // /proc on a Mac: a folder with proc/self and its files, empty, for what only looks (map_proc), and beside it
 // sys/devices/system/cpu and system/bin; "" before the first look.
 static volatile int proc_on;
+#ifdef __APPLE__
 static char proc_root[PATH_MAX];
 static size_t proc_root_len;
 static char proc_root_real[PATH_MAX];
 static size_t proc_root_real_len;
+#endif
 
 // The system's fonts, which every device has: /system/fonts and their list, /system/etc/fonts.xml, are the runtime's
 // fonts folder. Native code reads them itself (Skia's Android font manager, in a Flutter engine: the list, then each
@@ -109,16 +112,19 @@ static int device_path(const char *p) {
 static int kernels(const char *p) { return under(p, "/proc") || under(p, CPU_DIR) || under(p, BIN_DIR); }
 #endif
 
-/** Whether this call's path is one of the kernel's that is served here: none on Linux, which has its own. */
+/** Whether this call's path is one of the kernel's that is served or mapped here. */
 static int proc_path(const char *p) {
 #ifdef __APPLE__
   return proc_on && p && p[0] == '/' && kernels(p);
 #else
-  (void)p;
-  return 0;
+  return proc_on && p && p[0] == '/' && p[1] == 'p' && under(p, "/proc") && (strstr(p, "task") || strstr(p, "thread-self"));
 #endif
 }
 static const char *map_proc(const char *p, char *buf);
+#ifndef __APPLE__
+static int linux_unmap_proc(char *out);
+static const char *map_proc_relative(int fd, const char *p, char *buf, char *virt, const char **vp);
+#endif
 
 /** Whether [p] is one of the system's fonts, or their list. */
 static int font_path(const char *p) { return fonts_on && p && p[0] == '/' && p[1] == 's' && (under(p, FONTS) || !strcmp(p, FONTS_XML)); }
@@ -199,6 +205,13 @@ static int join(char *buf, const char *base, size_t base_len, const char *rest) 
  */
 static const char *map(const char *p, char *buf) {
   if (proc_path(p)) return map_proc(p, buf);
+#ifndef __APPLE__
+  if (proc_on && p && *p && p[0] != '/') {
+    char virt[PATH_MAX];
+    const char *vp = NULL;
+    return map_proc_relative(AT_FDCWD, p, buf, virt, &vp);
+  }
+#endif
   if (font_path(p)) return join(buf, fonts, fonts_len, under(p, FONTS) ? p + strlen(FONTS) : "/fonts.xml") ? buf : p;
   if (ca_path(p)) return ca_ready() && join(buf, ca, ca_len, p + strlen(under(p, CACERTS) ? CACERTS : CACERTS_OLD)) ? buf : p;
   if (tz_path(p)) return tz_ready() && join(buf, tz, tz_len, "") ? buf : p;
@@ -233,7 +246,11 @@ static int swap_prefix(char *out, const char *base, size_t len, const char *put)
 /** A host path a call answered ([out], PATH_MAX long) back as the device path it stands for, when it is one. */
 static void unmap(char *out) {
   if (!out) return;
+#ifdef __APPLE__
   if (proc_on && (swap_prefix(out, proc_root_real, proc_root_real_len, "") || swap_prefix(out, proc_root, proc_root_len, ""))) return;
+#else
+  if (proc_on && out[0] == '/' && out[1] == 'p' && linux_unmap_proc(out)) return;
+#endif
   if (fonts_on && (swap_prefix(out, fonts_real, fonts_real_len, FONTS) || swap_prefix(out, fonts, fonts_len, FONTS))) return;
   if (ca_len && (swap_prefix(out, ca_real, ca_real_len, CACERTS) || swap_prefix(out, ca, ca_len, CACERTS))) return;
   if (tz_len && (swap_prefix(out, tz_real, tz_real_len, TZDATA) || swap_prefix(out, tz, tz_len, TZDATA))) return;
@@ -357,6 +374,33 @@ static long long proc_start_native;  // the same moment on the clock the app's n
 static long long mem_total_kb, mem_available_kb, mem_free_kb;
 static int proc_cpus;                // Runtime.availableProcessors()
 static volatile uint64_t main_thread;  // macOS's id of the Android main thread, whose Linux id is the process's
+#else
+// On Linux the JVM's initial thread has real kernel tid == pid while Robolectric's Android main thread is a child
+// thread (real kernel tid == apksim_main_thread != pid). Swap the two tids as an involution (apksim_main_thread <-> pid)
+// across Java, bionic, and /proc so the Android main thread reports pid without colliding with or losing the initial thread.
+__attribute__((visibility("default"))) volatile long apksim_main_thread;
+static volatile pid_t main_pid;
+
+static int linux_swap_active(pid_t *out_pid, long *out_main) {
+  long m = __atomic_load_n(&apksim_main_thread, __ATOMIC_ACQUIRE);
+  pid_t p = __atomic_load_n(&main_pid, __ATOMIC_ACQUIRE);
+  if (!m || m == p || getpid() != p) return 0;
+  if (out_pid) *out_pid = p;
+  if (out_main) *out_main = m;
+  return 1;
+}
+static long swap_tid(long t) {
+  pid_t p;
+  long m;
+  if (!linux_swap_active(&p, &m)) return t;
+  if (t == m) return (long)p;
+  if (t == (long)p) return m;
+  return t;
+}
+/** Involution mapping between kernel tid and app-visible tid on Linux (apksim_main_thread <-> pid). */
+__attribute__((visibility("default"))) long apksim_tid_swap(long tid) {
+  return swap_tid(tid);
+}
 #endif
 #define PROC_MAX 32768
 static char proc_buf[PROC_MAX];  // under proc_lock: on the stack it would be in the frame of every open
@@ -409,14 +453,14 @@ __attribute__((visibility("default"))) int apksim_name_thread(pthread_t t, const
 }
 #endif
 
-/** The number the calling thread has for the app, in gettid, Process.myTid and /proc/self/task: on Linux the kernel's. */
+/** The number the calling thread has for the app, in gettid, Process.myTid and /proc/self/task. */
 __attribute__((visibility("default"))) long apksim_thread_id(void) {
 #ifdef __APPLE__
   uint64_t id = 0;
   pthread_threadid_np(NULL, &id);
   return id == main_thread ? (long)getpid() : (long)id;
 #else
-  return syscall(SYS_gettid);
+  return swap_tid(syscall(SYS_gettid));
 #endif
 }
 #ifdef __APPLE__
@@ -431,7 +475,6 @@ __attribute__((visibility("default"))) long apksim_thread_id_of(pthread_t t) {
 // P_OWN_STAT: /proc/TID/stat, which has the thread's id, name and state with the process's times, as /proc/self/task/TID/stat has not.
 enum { P_NONE, P_STAT, P_OWN_STAT, P_STATUS, P_COMM, P_STATM, P_CMDLINE, P_MEMINFO, P_CPUINFO, P_LIMITS, P_IO };
 
-#ifdef __APPLE__
 /** [s] as a number written the way the kernel names a folder by it, up to its end or a '/' ([rest]); -1 when it is none. */
 static long long folder_number(const char *s, const char **rest) {
   if (*s < '0' || *s > '9' || (*s == '0' && s[1] >= '0' && s[1] <= '9')) return -1;
@@ -440,6 +483,8 @@ static long long folder_number(const char *s, const char **rest) {
   *rest = s;
   return *s && *s != '/' ? -1 : n;
 }
+
+#ifdef __APPLE__
 /** What follows /proc/self/ or /proc/PID/ in [f] (folded), or NULL. */
 static const char *proc_own(const char *f) {
   if (!strncmp(f, "/proc/self/", 11)) return f + 11;
@@ -500,27 +545,18 @@ static int fold_proc(const char *p, char *f, long long *tid) {
 }
 #endif
 
+#ifdef __APPLE__
 /** Which served file [p] is. [tid] is the thread it is about, 0 for the whole process. */
 static int proc_file(const char *p, long long *tid) {
   *tid = 0;
   if (!proc_on || !p || strncmp(p, "/proc", 5) != 0) return P_NONE;
   char f[PATH_MAX];
-#ifdef __APPLE__
   if (!fold_proc(p, f, tid)) return P_NONE;
   const char *r = proc_own(f);
-#else
-  if (!fold(p, f)) return P_NONE;
-  const char *r = NULL;
-  char me[32];
-  size_t n = (size_t)snprintf(me, sizeof me, "/proc/%d/", (int)getpid());
-  if (!strncmp(f, "/proc/self/", 11)) r = f + 11;
-  else if (!strncmp(f, me, n)) r = f + n;
-#endif
   if (r) {
     if (!strcmp(r, "stat")) return *tid ? P_OWN_STAT : P_STAT;
     if (!strcmp(r, "status")) return P_STATUS;
     if (!strcmp(r, "comm")) return P_COMM;
-#ifdef __APPLE__
     if (!strcmp(r, "statm")) return P_STATM;
     if (!strcmp(r, "cmdline")) return P_CMDLINE;
     if (!strcmp(r, "limits")) return P_LIMITS;
@@ -532,10 +568,10 @@ static int proc_file(const char *p, long long *tid) {
     return P_MEMINFO;
   } else if (!strcmp(f, "/proc/cpuinfo")) {
     return P_CPUINFO;
-#endif
   }
   return P_NONE;
 }
+#endif
 
 #ifdef __APPLE__
 /** The limits as Linux prints them, and bionic_sys.c's getrlimit answers them: those macOS lacks have none. */
@@ -1168,17 +1204,201 @@ static int proc_fopen(const char *p, const char *mode, FILE **out) {
   return 1;
 }
 #else
-static const char *map_proc(const char *p, char *buf) { (void)buf; return p; }
+NEXT(int, open, const char *, int, ...)
+NEXT(char *, getcwd, char *, size_t)
+NEXT(ssize_t, readlink, const char *, char *, size_t)
+NEXT(ssize_t, readlinkat, int, const char *, char *, size_t)
 
-/** What the kernel says in [k] ([n] bytes, ended by a 0) as the app's process has it, into [o] (PROC_MAX); its length. */
-static size_t proc_text(int file, const char *k, size_t n, char *o) {
+/** Swaps the tid component in /proc/{self|<num>}/task/<pid|main>[/...] as an involution; returns 1 when rewritten. */
+static int linux_swap_task_path(const char *f, char *out, pid_t pid, long m) {
+  if (strncmp(f, "/proc/", 6) != 0) return 0;
+  const char *rest = NULL;
+  if (!strncmp(f + 6, "self/", 5)) {
+    rest = f + 11;
+  } else {
+    const char *slash = NULL;
+    long long dir_num = folder_number(f + 6, &slash);
+    if (dir_num <= 0 || !slash || *slash != '/') return 0;
+    rest = slash + 1;
+  }
+  if (strncmp(rest, "task/", 5) != 0) return 0;
+  const char *tail = NULL;
+  long long tid = folder_number(rest + 5, &tail);
+  if ((tid != (long long)pid && tid != m) || !tail) return 0;
+  long long swapped = tid == (long long)pid ? m : (long long)pid;
+  size_t prefix = (size_t)((rest + 5) - f);
+  int r = snprintf(out, PATH_MAX, "%.*s%lld%s", (int)prefix, f, swapped, tail);
+  return r > 0 && r < PATH_MAX;
+}
+
+static const char *map_proc(const char *p, char *buf) {
+  pid_t pid;
+  long m;
+  if (!linux_swap_active(&pid, &m)) return p;
+  char f[PATH_MAX];
+  if (!fold(p, f)) return p;
+  return linux_swap_task_path(f, buf, pid, m) ? buf : p;
+}
+
+static int linux_unmap_proc(char *out) {
+  pid_t pid;
+  long m;
+  char tmp[PATH_MAX];
+  if (!linux_swap_active(&pid, &m) || !linux_swap_task_path(out, tmp, pid, m)) return 0;
+  memcpy(out, tmp, strlen(tmp) + 1);
+  return 1;
+}
+
+/**
+ * Resolves (fd, p) into a folded virtual /proc path in [virt]; returns 1 when under /proc, 0 otherwise.
+ * For relative paths against a dirfd (or AT_FDCWD), queries the kernel path of fd/cwd and unmaps any swapped
+ * /proc/<pid>/task/<main_thread> prefix back to virtual tid space before joining [p].
+ */
+static int linux_resolve_proc_at(int fd, const char *p, char *virt) {
+  if (!proc_on || !p || !*p) return 0;
+  if (p[0] == '/') {
+    if (p[1] != 'p' || !under(p, "/proc")) return 0;
+    return fold(p, virt) && under(virt, "/proc");
+  }
+  int saved = errno;
+  char dir[PATH_MAX];
+  int ok = 0;
+  if (fd == AT_FDCWD) {
+    ok = real_getcwd()(dir, sizeof dir) != NULL;
+  } else if (fd >= 0) {
+    char link[48];
+    snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+    ssize_t n = real_readlink()(link, dir, sizeof dir - 1);
+    if (n > 0) {
+      dir[n] = 0;
+      ok = 1;
+    }
+  }
+  errno = saved;
+  if (!ok || dir[0] != '/' || dir[1] != 'p' || !under(dir, "/proc")) return 0;
+  linux_unmap_proc(dir);
+  size_t dlen = strlen(dir), plen = strlen(p);
+  if (dlen + 1 + plen + 1 > PATH_MAX) return 0;
+  char joined[PATH_MAX];
+  memcpy(joined, dir, dlen);
+  joined[dlen] = '/';
+  memcpy(joined + dlen + 1, p, plen + 1);
+  return fold(joined, virt) && under(virt, "/proc");
+}
+
+static const char *map_proc_relative(int fd, const char *p, char *buf, char *virt, const char **vp) {
+  *vp = NULL;
+  if (!linux_resolve_proc_at(fd, p, virt)) return p;
+  *vp = virt;
+  pid_t pid;
+  long m;
+  if (linux_swap_active(&pid, &m) && linux_swap_task_path(virt, buf, pid, m)) return buf;
+  return p;
+}
+
+static const char *map_at_virt(int fd, const char *p, char *buf, char *virt, const char **vp) {
+  *vp = NULL;
+  if (!p || !*p) return p;
+  if (p[0] == '/') {
+    if (proc_on && p[1] == 'p' && under(p, "/proc") && fold(p, virt) && under(virt, "/proc")) {
+      *vp = virt;
+      pid_t pid;
+      long m;
+      if (linux_swap_active(&pid, &m) && linux_swap_task_path(virt, buf, pid, m)) return buf;
+      return p;
+    }
+    return map(p, buf);
+  }
+  if (proc_on) return map_proc_relative(fd, p, buf, virt, vp);
+  return p;
+}
+
+static const char *map_at(int fd, const char *p, char *buf) {
+  char virt[PATH_MAX];
+  const char *vp = NULL;
+  return map_at_virt(fd, p, buf, virt, &vp);
+}
+
+/**
+ * Classifies a folded virtual Linux /proc path [f] for content rewriting:
+ * - tid == 0: process-level /proc/self/{stat,status,comm} or /proc/<pid>/{stat,status,comm} (rewritten for Java only).
+ * - tid > 0:  swapped thread-level file (virtual tid is pid or main_thread; rewritten for both Java and native).
+ * - reopen_pid_file == 1: /proc/<main_thread>/{stat,status,comm}, backed by /proc/<pid>/{stat,status,comm}.
+ */
+static int proc_file_linux_virt(const char *f, long long *tid, int *reopen_pid_file) {
+  *tid = 0;
+  *reopen_pid_file = 0;
+  if (!proc_on || !f || strncmp(f, "/proc", 5) != 0) return P_NONE;
+  pid_t pid = 0;
+  long m = 0;
+  int swap = linux_swap_active(&pid, &m);
+  if (swap && !strncmp(f, "/proc/thread-self/", 18)) {
+    long me = syscall(SYS_gettid);
+    if (me != m && me != (long)pid) return P_NONE;
+    const char *r = f + 18;
+    *tid = me == m ? (long long)pid : (long long)m;
+    return !strcmp(r, "stat") ? P_STAT : !strcmp(r, "status") ? P_STATUS : P_NONE;
+  }
+  const char *r = NULL;
+  long long dir_num = 0;
+  if (!strncmp(f, "/proc/self/", 11)) {
+    r = f + 11;
+    dir_num = (long long)getpid();
+  } else if (!strncmp(f, "/proc/", 6)) {
+    const char *slash = NULL;
+    long long n = folder_number(f + 6, &slash);
+    if (n > 0 && slash && *slash == '/') {
+      dir_num = n;
+      r = slash + 1;
+    }
+  }
+  if (!r) return P_NONE;
+  if (swap && !strncmp(r, "task/", 5)) {
+    const char *tail = NULL;
+    long long t = folder_number(r + 5, &tail);
+    if ((t == (long long)pid || t == m) && tail) {
+      *tid = t;
+      return !strcmp(tail, "/stat") ? P_STAT : !strcmp(tail, "/status") ? P_STATUS : P_NONE;
+    }
+    return P_NONE;
+  }
+  if (dir_num == (long long)getpid()) {
+    return !strcmp(r, "stat") ? P_STAT : !strcmp(r, "status") ? P_STATUS : !strcmp(r, "comm") ? P_COMM : P_NONE;
+  }
+  if (swap && dir_num == m) {
+    int kind = !strcmp(r, "stat") ? P_STAT : !strcmp(r, "status") ? P_STATUS : !strcmp(r, "comm") ? P_COMM : P_NONE;
+    if (kind != P_NONE) {
+      *tid = m;
+      *reopen_pid_file = 1;
+    }
+    return kind;
+  }
+  return P_NONE;
+}
+
+/** What the kernel says in [k] ([n] bytes, ended by a 0) as the app's process or swapped thread has it, into [o] (PROC_MAX); its length. */
+static size_t proc_text(int file, long long tid, int java, const char *k, size_t n, char *o) {
   size_t w = 0;
   if (file == P_COMM) return (size_t)snprintf(o, PROC_MAX, "%s\n", app_comm);
   if (file == P_STAT) {
-    const char *open = strchr(k, '('), *after = strrchr(k, ')'), *at = after;
+    const char *open = strchr(k, '('), *after = strrchr(k, ')');
+    if (!open || !after) return 0;
+    if (tid) {
+      if (java && tid == (long long)main_pid) {
+        const char *at = after;
+        for (int field = 2; at && field < 22; field++) at = strchr(at + 1, ' ');
+        const char *rest = at ? strchr(at + 1, ' ') : NULL;
+        if (!rest) return 0;
+        int r = snprintf(o, PROC_MAX, "%lld %.*s%.*s %lld%s", tid, (int)(after - open), open, (int)(at - after), after, proc_start, rest);
+        return r < 0 || r >= PROC_MAX ? 0 : (size_t)r;
+      }
+      int r = snprintf(o, PROC_MAX, "%lld %s", tid, open);
+      return r < 0 || r >= PROC_MAX ? 0 : (size_t)r;
+    }
+    const char *at = after;
     for (int field = 2; at && field < 22; field++) at = strchr(at + 1, ' ');  // at the space before field 22, the start
     const char *rest = at ? strchr(at + 1, ' ') : NULL;
-    if (!open || !rest) return 0;
+    if (!rest) return 0;
     int r = snprintf(o, PROC_MAX, "%.*s(%s%.*s %lld%s", (int)(open - k), k, app_comm, (int)(at - after), after, proc_start, rest);
     return r < 0 || r >= PROC_MAX ? 0 : (size_t)r;
   }
@@ -1187,8 +1407,9 @@ static size_t proc_text(int file, const char *k, size_t n, char *o) {
     size_t len = e ? (size_t)(e - l) + 1 : strlen(l);
     if (!len) break;
     int r;
-    if (!strncmp(l, "Name:", 5)) r = snprintf(o + w, PROC_MAX - w, "Name:\t%s\n", app_comm);
-    else if (!strncmp(l, "Uid:", 4) || !strncmp(l, "Gid:", 4))
+    if (tid && !strncmp(l, "Pid:", 4)) r = snprintf(o + w, PROC_MAX - w, "Pid:\t%lld\n", tid);
+    else if (!tid && !strncmp(l, "Name:", 5)) r = snprintf(o + w, PROC_MAX - w, "Name:\t%s\n", app_comm);
+    else if (java && (!strncmp(l, "Uid:", 4) || !strncmp(l, "Gid:", 4)))
       r = snprintf(o + w, PROC_MAX - w, "%.4s\t%d\t%d\t%d\t%d\n", l, app_uid, app_uid, app_uid, app_uid);
     else r = snprintf(o + w, PROC_MAX - w, "%.*s", (int)len, l);
     if (r < 0 || (size_t)r >= PROC_MAX - w) return 0;
@@ -1198,18 +1419,34 @@ static size_t proc_text(int file, const char *k, size_t n, char *o) {
   return w;
 }
 
-/** [fd], the kernel's own answer to opening [p], or in its place, for Java, a descriptor on what the app is told. */
-static int proc_served(int fd, const char *p, int flags, const void *caller) {
-  if (!proc_on || fd < 0 || (flags & O_ACCMODE) != O_RDONLY || (flags & (O_DIRECTORY | O_PATH)) != 0) return fd;
+/** [fd], the kernel's own answer to opening virtual path [vp], or in its place a memfd on what the app is told. */
+static int proc_served_virt(int fd, const char *vp, int flags, const void *caller) {
+  if (!proc_on || !vp || fd < 0 || (flags & O_ACCMODE) != O_RDONLY || (flags & (O_DIRECTORY | O_PATH)) != 0) return fd;
   long long tid;
-  int file = proc_file(p, &tid);
-  if (!file || !from_java(caller)) return fd;
+  int reopen = 0;
+  int file = proc_file_linux_virt(vp, &tid, &reopen);
+  int java = file ? from_java(caller) : 0;
+  if (!file || (!tid && !java)) return fd;
+  int src = fd;
+  if (reopen) {
+    char alt[64];
+    const char *leaf = file == P_STAT ? "stat" : file == P_STATUS ? "status" : "comm";
+    snprintf(alt, sizeof alt, "/proc/%d/%s", (int)getpid(), leaf);
+    int pfd = real_open()(alt, O_RDONLY | (flags & O_CLOEXEC), 0);
+    if (pfd < 0) return fd;
+    if (file == P_COMM) {
+      close(fd);
+      return pfd;
+    }
+    src = pfd;
+  }
   static char k[PROC_MAX];
   size_t n = 0;
   pthread_mutex_lock(&proc_lock);
-  for (ssize_t r; n < sizeof k - 1 && (r = read(fd, k + n, sizeof k - 1 - n)) > 0;) n += (size_t)r;
+  for (ssize_t r; n < sizeof k - 1 && (r = read(src, k + n, sizeof k - 1 - n)) > 0;) n += (size_t)r;
   k[n] = 0;
-  size_t len = proc_text(file, k, n, proc_buf);
+  if (src != fd) close(src);
+  size_t len = proc_text(file, tid, java, k, n, proc_buf);
   int m = len ? memfd_create("proc", flags & O_CLOEXEC ? MFD_CLOEXEC : 0) : -1;
   int ok = m >= 0 && write(m, proc_buf, len) == (ssize_t)len && lseek(m, 0, SEEK_SET) == 0;
   pthread_mutex_unlock(&proc_lock);
@@ -1220,6 +1457,25 @@ static int proc_served(int fd, const char *p, int flags, const void *caller) {
   if (m >= 0) close(m);
   lseek(fd, 0, SEEK_SET);
   return fd;
+}
+
+/** Whether fopen of [p] on Linux is answered via proc_served_virt (swapped thread files only, leaving ProcessHandle untouched). */
+static int proc_fopen_linux(const char *p, const char *mode, const void *caller, FILE **out) {
+  if (!proc_on || !mode || mode[0] != 'r' || strchr(mode, '+') || !p || !*p) return 0;
+  char b[PATH_MAX], virt[PATH_MAX];
+  const char *vp = NULL;
+  const char *mapped = map_at_virt(AT_FDCWD, p, b, virt, &vp);
+  if (!vp) return 0;
+  long long tid;
+  int reopen = 0;
+  int file = proc_file_linux_virt(vp, &tid, &reopen);
+  if (!file || !tid) return 0;
+  int flags = O_RDONLY | (strchr(mode, 'e') ? O_CLOEXEC : 0);
+  int fd = real_open()(mapped, flags, 0);
+  if (fd >= 0) fd = proc_served_virt(fd, vp, flags, caller);
+  *out = fd < 0 ? NULL : fdopen(fd, mode);
+  if (fd >= 0 && !*out) close(fd);
+  return 1;
 }
 #endif
 
@@ -1608,7 +1864,6 @@ static int dp_clonefile(const char *p, const char *q, uint32_t f) {
 INTERPOSE(dp_clonefile, clonefile)
 #else
 // Linux (glibc). The 64-bit and fortified variants are separate symbols, and glibc before 2.33 has stat as __xstat.
-NEXT(int, open, const char *, int, ...)
 int open(const char *p, int flags, ...) {
   mode_t mode = 0;
   if ((flags & O_CREAT) || (flags & O_TMPFILE) == O_TMPFILE) {
@@ -1617,8 +1872,10 @@ int open(const char *p, int flags, ...) {
     mode = (mode_t)va_arg(ap, int);
     va_end(ap);
   }
-  char b[PATH_MAX];
-  return proc_served(real_open()(map(p, b), flags, mode), p, flags, __builtin_return_address(0));
+  char b[PATH_MAX], virt[PATH_MAX];
+  const char *vp = NULL;
+  const char *mapped = map_at_virt(AT_FDCWD, p, b, virt, &vp);
+  return proc_served_virt(real_open()(mapped, flags, mode), vp, flags, __builtin_return_address(0));
 }
 NEXT(int, open64, const char *, int, ...)
 int open64(const char *p, int flags, ...) {
@@ -1629,8 +1886,10 @@ int open64(const char *p, int flags, ...) {
     mode = (mode_t)va_arg(ap, int);
     va_end(ap);
   }
-  char b[PATH_MAX];
-  return proc_served(real_open64()(map(p, b), flags, mode), p, flags, __builtin_return_address(0));
+  char b[PATH_MAX], virt[PATH_MAX];
+  const char *vp = NULL;
+  const char *mapped = map_at_virt(AT_FDCWD, p, b, virt, &vp);
+  return proc_served_virt(real_open64()(mapped, flags, mode), vp, flags, __builtin_return_address(0));
 }
 NEXT(int, openat, int, const char *, int, ...)
 int openat(int fd, const char *p, int flags, ...) {
@@ -1641,8 +1900,10 @@ int openat(int fd, const char *p, int flags, ...) {
     mode = (mode_t)va_arg(ap, int);
     va_end(ap);
   }
-  char b[PATH_MAX];
-  return proc_served(real_openat()(fd, map(p, b), flags, mode), p, flags, __builtin_return_address(0));
+  char b[PATH_MAX], virt[PATH_MAX];
+  const char *vp = NULL;
+  const char *mapped = map_at_virt(fd, p, b, virt, &vp);
+  return proc_served_virt(real_openat()(fd, mapped, flags, mode), vp, flags, __builtin_return_address(0));
 }
 NEXT(int, openat64, int, const char *, int, ...)
 int openat64(int fd, const char *p, int flags, ...) {
@@ -1653,22 +1914,46 @@ int openat64(int fd, const char *p, int flags, ...) {
     mode = (mode_t)va_arg(ap, int);
     va_end(ap);
   }
-  char b[PATH_MAX];
-  return proc_served(real_openat64()(fd, map(p, b), flags, mode), p, flags, __builtin_return_address(0));
+  char b[PATH_MAX], virt[PATH_MAX];
+  const char *vp = NULL;
+  const char *mapped = map_at_virt(fd, p, b, virt, &vp);
+  return proc_served_virt(real_openat64()(fd, mapped, flags, mode), vp, flags, __builtin_return_address(0));
 }
 NEXT(int, __open_2, const char *, int)
-int __open_2(const char *p, int f) { char b[PATH_MAX]; return proc_served(real___open_2()(map(p, b), f), p, f, __builtin_return_address(0)); }
+int __open_2(const char *p, int f) {
+  char b[PATH_MAX], virt[PATH_MAX];
+  const char *vp = NULL;
+  const char *mapped = map_at_virt(AT_FDCWD, p, b, virt, &vp);
+  return proc_served_virt(real___open_2()(mapped, f), vp, f, __builtin_return_address(0));
+}
 NEXT(int, __open64_2, const char *, int)
-int __open64_2(const char *p, int f) { char b[PATH_MAX]; return proc_served(real___open64_2()(map(p, b), f), p, f, __builtin_return_address(0)); }
+int __open64_2(const char *p, int f) {
+  char b[PATH_MAX], virt[PATH_MAX];
+  const char *vp = NULL;
+  const char *mapped = map_at_virt(AT_FDCWD, p, b, virt, &vp);
+  return proc_served_virt(real___open64_2()(mapped, f), vp, f, __builtin_return_address(0));
+}
 NEXT(int, __openat_2, int, const char *, int)
-int __openat_2(int fd, const char *p, int f) { char b[PATH_MAX]; return proc_served(real___openat_2()(fd, map(p, b), f), p, f, __builtin_return_address(0)); }
+int __openat_2(int fd, const char *p, int f) {
+  char b[PATH_MAX], virt[PATH_MAX];
+  const char *vp = NULL;
+  const char *mapped = map_at_virt(fd, p, b, virt, &vp);
+  return proc_served_virt(real___openat_2()(fd, mapped, f), vp, f, __builtin_return_address(0));
+}
 NEXT(int, __openat64_2, int, const char *, int)
-int __openat64_2(int fd, const char *p, int f) { char b[PATH_MAX]; return proc_served(real___openat64_2()(fd, map(p, b), f), p, f, __builtin_return_address(0)); }
+int __openat64_2(int fd, const char *p, int f) {
+  char b[PATH_MAX], virt[PATH_MAX];
+  const char *vp = NULL;
+  const char *mapped = map_at_virt(fd, p, b, virt, &vp);
+  return proc_served_virt(real___openat64_2()(fd, mapped, f), vp, f, __builtin_return_address(0));
+}
 NEXT(char *, realpath, const char *, char *)
 char *realpath(const char *p, char *out) {
-  char b[PATH_MAX];
-  int device = answers_device(p);
-  char *r = real_realpath()(map(p, b), out);
+  char b[PATH_MAX], virt[PATH_MAX];
+  const char *vp = NULL;
+  const char *mapped = map_at_virt(AT_FDCWD, p, b, virt, &vp);
+  int device = answers_device(p) || (vp && proc_path(vp)) || mapped != p;
+  char *r = real_realpath()(mapped, out);
   if (r && device && !out) {
     char *big = realloc(r, PATH_MAX);  // allocated to fit the host path: room for the device one
     if (!big) return r;
@@ -1679,19 +1964,20 @@ char *realpath(const char *p, char *out) {
 }
 NEXT(char *, canonicalize_file_name, const char *)
 char *canonicalize_file_name(const char *p) {
-  char b[PATH_MAX];
-  int device = answers_device(p);
-  char *r = real_canonicalize_file_name()(map(p, b));
+  char b[PATH_MAX], virt[PATH_MAX];
+  const char *vp = NULL;
+  const char *mapped = map_at_virt(AT_FDCWD, p, b, virt, &vp);
+  int device = answers_device(p) || (vp && proc_path(vp)) || mapped != p;
+  char *r = real_canonicalize_file_name()(mapped);
   if (r && device) {
     char *big = realloc(r, PATH_MAX);  // room to put the device prefix back
     if (big) unmap(r = big);
   }
   return r;
 }
-NEXT(char *, getcwd, char *, size_t)
 char *getcwd(char *buf, size_t size) {
   char t[PATH_MAX];
-  if (!active || !real_getcwd()(t, sizeof t)) return real_getcwd()(buf, size);
+  if ((!active && !proc_on) || !real_getcwd()(t, sizeof t)) return real_getcwd()(buf, size);
   unmap(t);
   size_t n = strlen(t) + 1;
   if (buf && !size) return errno = EINVAL, (char *)NULL;
@@ -1734,7 +2020,7 @@ int __lxstat64(int v, const char *p, struct stat64 *s) { (void)v; return lstat64
 NEXT(int, fstatat, int, const char *, struct stat *, int)
 int fstatat(int fd, const char *p, struct stat *s, int f) {
   char b[PATH_MAX];
-  p = map(p, b);
+  p = map_at(fd, p, b);
   if (real_fstatat()) return real_fstatat()(fd, p, s, f);
   static int (*x)(int, int, const char *, struct stat *, int);
   if (!x) x = (int (*)(int, int, const char *, struct stat *, int))dlsym(RTLD_NEXT, "__fxstatat");
@@ -1743,7 +2029,7 @@ int fstatat(int fd, const char *p, struct stat *s, int f) {
 NEXT(int, fstatat64, int, const char *, struct stat64 *, int)
 int fstatat64(int fd, const char *p, struct stat64 *s, int f) {
   char b[PATH_MAX];
-  p = map(p, b);
+  p = map_at(fd, p, b);
   if (real_fstatat64()) return real_fstatat64()(fd, p, s, f);
   static int (*x)(int, int, const char *, struct stat64 *, int);
   if (!x) x = (int (*)(int, int, const char *, struct stat64 *, int))dlsym(RTLD_NEXT, "__fxstatat64");
@@ -1754,49 +2040,93 @@ int __fxstatat64(int v, int fd, const char *p, struct stat64 *s, int f) { (void)
 NEXT(int, statx, int, const char *, int, unsigned int, struct statx *)
 int statx(int fd, const char *p, int f, unsigned int m, struct statx *s) {
   char b[PATH_MAX];
-  return real_statx() ? real_statx()(fd, map(p, b), f, m, s) : (errno = ENOSYS, -1);  // glibc 2.28 on
+  return real_statx() ? real_statx()(fd, map_at(fd, p, b), f, m, s) : (errno = ENOSYS, -1);  // glibc 2.28 on
 }
 WRAP1(int, access, (const char *p, int m), (p, m), const char *, int)
 NEXT(int, faccessat, int, const char *, int, int)
-int faccessat(int fd, const char *p, int m, int f) { char b[PATH_MAX]; return real_faccessat()(fd, map(p, b), m, f); }
+int faccessat(int fd, const char *p, int m, int f) { char b[PATH_MAX]; return real_faccessat()(fd, map_at(fd, p, b), m, f); }
 WRAP1(int, euidaccess, (const char *p, int m), (p, m), const char *, int)
 WRAP1(int, mkdir, (const char *p, mode_t m), (p, m), const char *, mode_t)
 NEXT(int, mkdirat, int, const char *, mode_t)
-int mkdirat(int fd, const char *p, mode_t m) { char b[PATH_MAX]; return real_mkdirat()(fd, map(p, b), m); }
+int mkdirat(int fd, const char *p, mode_t m) { char b[PATH_MAX]; return real_mkdirat()(fd, map_at(fd, p, b), m); }
 WRAP1(int, rmdir, (const char *p), (p), const char *)
 WRAP1(int, unlink, (const char *p), (p), const char *)
 NEXT(int, unlinkat, int, const char *, int)
-int unlinkat(int fd, const char *p, int f) { char b[PATH_MAX]; return real_unlinkat()(fd, map(p, b), f); }
+int unlinkat(int fd, const char *p, int f) { char b[PATH_MAX]; return real_unlinkat()(fd, map_at(fd, p, b), f); }
 WRAP1(DIR *, opendir, (const char *p), (p), const char *)
 WRAP1(int, chmod, (const char *p, mode_t m), (p, m), const char *, mode_t)
 NEXT(int, fchmodat, int, const char *, mode_t, int)
-int fchmodat(int fd, const char *p, mode_t m, int f) { char b[PATH_MAX]; return real_fchmodat()(fd, map(p, b), m, f); }
+int fchmodat(int fd, const char *p, mode_t m, int f) { char b[PATH_MAX]; return real_fchmodat()(fd, map_at(fd, p, b), m, f); }
 WRAP1(int, chown, (const char *p, uid_t u, gid_t g), (p, u, g), const char *, uid_t, gid_t)
 WRAP1(int, lchown, (const char *p, uid_t u, gid_t g), (p, u, g), const char *, uid_t, gid_t)
 NEXT(int, fchownat, int, const char *, uid_t, gid_t, int)
-int fchownat(int fd, const char *p, uid_t u, gid_t g, int f) { char b[PATH_MAX]; return real_fchownat()(fd, map(p, b), u, g, f); }
+int fchownat(int fd, const char *p, uid_t u, gid_t g, int f) { char b[PATH_MAX]; return real_fchownat()(fd, map_at(fd, p, b), u, g, f); }
 WRAP1(int, utime, (const char *p, const struct utimbuf *t), (p, t), const char *, const struct utimbuf *)
 WRAP1(int, utimes, (const char *p, const struct timeval t[2]), (p, t), const char *, const struct timeval *)
 WRAP1(int, lutimes, (const char *p, const struct timeval t[2]), (p, t), const char *, const struct timeval *)
 NEXT(int, utimensat, int, const char *, const struct timespec *, int)
-int utimensat(int fd, const char *p, const struct timespec t[2], int f) { char b[PATH_MAX]; return real_utimensat()(fd, map(p, b), t, f); }
+int utimensat(int fd, const char *p, const struct timespec t[2], int f) { char b[PATH_MAX]; return real_utimensat()(fd, map_at(fd, p, b), t, f); }
 WRAP1(int, statfs, (const char *p, struct statfs *s), (p, s), const char *, struct statfs *)
 WRAP1(int, statfs64, (const char *p, struct statfs64 *s), (p, s), const char *, struct statfs64 *)
 WRAP1(int, statvfs, (const char *p, struct statvfs *s), (p, s), const char *, struct statvfs *)
 WRAP1(int, statvfs64, (const char *p, struct statvfs64 *s), (p, s), const char *, struct statvfs64 *)
 WRAP1(int, truncate, (const char *p, off_t n), (p, n), const char *, off_t)
 WRAP1(int, truncate64, (const char *p, off64_t n), (p, n), const char *, off64_t)
-WRAP1(ssize_t, readlink, (const char *p, char *o, size_t n), (p, o, n), const char *, char *, size_t)
-NEXT(ssize_t, readlinkat, int, const char *, char *, size_t)
-ssize_t readlinkat(int fd, const char *p, char *o, size_t n) { char b[PATH_MAX]; return real_readlinkat()(fd, map(p, b), o, n); }
+/**
+ * Reads symlink (fd, p) on Linux, rewriting /proc/thread-self via main_thread <-> pid into a stack buffer first
+ * so the caller's output buffer is never written past the returned byte count (e.g. when pid has fewer digits than main_thread).
+ */
+static ssize_t linux_readlink_at(int fd, const char *p, char *o, size_t n) {
+  pid_t pid;
+  long m;
+  char virt[PATH_MAX];
+  if (proc_on && o && n > 0 && linux_swap_active(&pid, &m) && linux_resolve_proc_at(fd, p, virt) && !strcmp(virt, "/proc/thread-self")) {
+    char raw[64], a[64], b[64];
+    ssize_t full = real_readlink()("/proc/thread-self", raw, sizeof raw - 1);
+    if (full <= 0) return full;
+    raw[full] = 0;
+    snprintf(a, sizeof a, "%d/task/%ld", (int)pid, m);
+    snprintf(b, sizeof b, "%d/task/%d", (int)pid, (int)pid);
+    const char *ans = !strcmp(raw, a) ? b : !strcmp(raw, b) ? a : raw;
+    size_t len = strlen(ans), copy = len < n ? len : n;
+    memcpy(o, ans, copy);
+    return (ssize_t)copy;
+  }
+  char b[PATH_MAX];
+  const char *mapped = map_at(fd, p, b);
+  return fd == AT_FDCWD ? real_readlink()(mapped, o, n) : real_readlinkat()(fd, mapped, o, n);
+}
+ssize_t readlink(const char *p, char *o, size_t n) {
+  return linux_readlink_at(AT_FDCWD, p, o, n);
+}
+ssize_t readlinkat(int fd, const char *p, char *o, size_t n) {
+  return linux_readlink_at(fd, p, o, n);
+}
+NEXT(ssize_t, __readlinkat_chk, int, const char *, char *, size_t, size_t)
+ssize_t __readlinkat_chk(int fd, const char *p, char *o, size_t n, size_t buflen) {
+  if (n > buflen) return real___readlinkat_chk()(fd, p, o, n, buflen);
+  return readlinkat(fd, p, o, n);
+}
 WRAP1(long, pathconf, (const char *p, int n), (p, n), const char *, int)
 WRAP1(int, chdir, (const char *p), (p), const char *)
 WRAP1(int, mknod, (const char *p, mode_t m, dev_t d), (p, m, d), const char *, mode_t, dev_t)
 WRAP1(int, mkfifo, (const char *p, mode_t m), (p, m), const char *, mode_t)
 WRAP1(int, creat, (const char *p, mode_t m), (p, m), const char *, mode_t)
 WRAP1(int, creat64, (const char *p, mode_t m), (p, m), const char *, mode_t)
-WRAP1(FILE *, fopen, (const char *p, const char *m), (p, m), const char *, const char *)
-WRAP1(FILE *, fopen64, (const char *p, const char *m), (p, m), const char *, const char *)
+NEXT(FILE *, fopen, const char *, const char *)
+FILE *fopen(const char *p, const char *m) {
+  char b[PATH_MAX];
+  FILE *served;
+  if (proc_fopen_linux(p, m, __builtin_return_address(0), &served)) return served;
+  return real_fopen()(map(p, b), m);
+}
+NEXT(FILE *, fopen64, const char *, const char *)
+FILE *fopen64(const char *p, const char *m) {
+  char b[PATH_MAX];
+  FILE *served;
+  if (proc_fopen_linux(p, m, __builtin_return_address(0), &served)) return served;
+  return real_fopen64()(map(p, b), m);
+}
 WRAP1(FILE *, freopen, (const char *p, const char *m, FILE *f), (p, m, f), const char *, const char *, FILE *)
 WRAP1(FILE *, freopen64, (const char *p, const char *m, FILE *f), (p, m, f), const char *, const char *, FILE *)
 WRAP1(ssize_t, getxattr, (const char *p, const char *k, void *v, size_t n), (p, k, v, n), const char *, const char *, void *, size_t)
@@ -1890,23 +2220,23 @@ WRAP2(int, symlink, (const char *p, const char *q), (p, q), const char *, const 
 NEXT(int, renameat, int, const char *, int, const char *)
 int renameat(int f1, const char *p, int f2, const char *q) {
   char b1[PATH_MAX], b2[PATH_MAX];
-  return real_renameat()(f1, map(p, b1), f2, map(q, b2));
+  return real_renameat()(f1, map_at(f1, p, b1), f2, map_at(f2, q, b2));
 }
 NEXT(int, renameat2, int, const char *, int, const char *, unsigned int)
 int renameat2(int f1, const char *p, int f2, const char *q, unsigned int fl) {
   char b1[PATH_MAX], b2[PATH_MAX];
   if (!real_renameat2()) return errno = ENOSYS, -1;  // glibc 2.28 on
-  return real_renameat2()(f1, map(p, b1), f2, map(q, b2), fl);
+  return real_renameat2()(f1, map_at(f1, p, b1), f2, map_at(f2, q, b2), fl);
 }
 NEXT(int, linkat, int, const char *, int, const char *, int)
 int linkat(int f1, const char *p, int f2, const char *q, int fl) {
   char b1[PATH_MAX], b2[PATH_MAX];
-  return real_linkat()(f1, map(p, b1), f2, map(q, b2), fl);
+  return real_linkat()(f1, map_at(f1, p, b1), f2, map_at(f2, q, b2), fl);
 }
 NEXT(int, symlinkat, const char *, int, const char *)
 int symlinkat(const char *p, int fd, const char *q) {
   char b1[PATH_MAX], b2[PATH_MAX];
-  return real_symlinkat()(map(p, b1), fd, map(q, b2));
+  return real_symlinkat()(map(p, b1), fd, map_at(fd, q, b2));
 }
 #endif
 
@@ -2076,7 +2406,16 @@ JNIEXPORT void JNICALL Java_dev_apksim_DevicePaths_nativeProcess(JNIEnv *env, jc
     }
     int ready = proc_root_len > 0;
 #else
-    (void)starts, (void)total, (void)available, (void)mfree, (void)cpus;
+    (void)total, (void)available, (void)mfree, (void)cpus;
+    long me = syscall(SYS_gettid);
+    pid_t pid = getpid();
+    if (starts || !apksim_main_thread || main_pid != pid) {
+      __atomic_store_n(&main_pid, pid, __ATOMIC_RELEASE);
+      __atomic_store_n(&apksim_main_thread, me, __ATOMIC_RELEASE);
+    }
+    if (me == apksim_main_thread && pid == main_pid) {
+      prctl(PR_SET_NAME, app_comm, 0, 0, 0);
+    }
     int ready = 1;
 #endif
     pthread_mutex_unlock(&proc_lock);

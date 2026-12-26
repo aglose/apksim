@@ -94,6 +94,9 @@ ran = {name(c) for c in cases if c.find("skipped") is None}
 never = {name(c) for c in cases} - ran - {
     "NativeLoaderTest.nativeStackOverflowIsReported",  # native-overflow-check.sh's
     "NativeLoaderTest.aLibrarysUninitialisedDataIsZeroAfterMadvise",  # Linux only: macOS zeroes no memory for MADV_DONTNEED
+    "NativeLoaderTest.timerCreateAndFcntlSetownExDeliverToMainThread",  # Linux only: tests Linux timer_create(SIGEV_THREAD_ID) and fcntl(F_SETOWN_EX) TID swap
+    "NativeLoaderTest.rawSyscallDispatcherIsReentrantAcrossSignals",  # Linux only: tests Linux arm64 raw_linux_svc reentrancy across signals
+    "NativeLoaderTest.sharedPiFutexesMatchAcrossAliasedMappings",  # Linux only: macOS futex_pi keys by virtual address
 }
 if not sys.argv[2]:
     never = {n for n in never if not n.startswith("NativeEglTest.")}

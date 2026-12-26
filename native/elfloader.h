@@ -128,8 +128,14 @@ int elf_system_lib(const char *basename);
 
 // bionic.c: the Android C library as seen by loaded code.
 void *bionic_lookup(const char *name);
-long bionic_gettid(void);              // the thread's number as Java and /proc have it (macOS)
+long bionic_gettid(void);              // the thread's number as Java and /proc have it
 long bionic_gettid_of(pthread_t t);    // another's; -1: there is none (macOS)
+#ifdef __linux__
+#include <sys/types.h>
+struct timespec;
+pid_t bionic_tid_swap(pid_t tid);      // involution swapping the Android main thread's kernel tid with pid
+long bionic_linux_futex_pi(uint32_t *addr, int operation, const struct timespec *until);
+#endif
 void bionic_pthread_exit(void *value);  // runs what the thread has pushed
 #ifdef __linux__
 void leave_thread(void *value);         // linux/bionic_linux.c: ends a thread of the app's; returns for another's

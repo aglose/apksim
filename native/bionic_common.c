@@ -392,11 +392,7 @@ static pthread_mutex_t log_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t log_came = PTHREAD_COND_INITIALIZER;
 
 static int64_t log_thread(void) {
-#ifdef __APPLE__
   return bionic_gettid();
-#else
-  return syscall(SYS_gettid);
-#endif
 }
 
 int bionic_log(int priority, const char *tag, const char *message) {
@@ -513,10 +509,10 @@ static int s_pthread_gettid_np(pthread_t t) {
 #ifdef __APPLE__
   return (int)bionic_gettid_of(t);
 #else
-  if (pthread_equal(t, pthread_self())) return (int)syscall(SYS_gettid);
+  if (pthread_equal(t, pthread_self())) return (int)bionic_gettid();
   // The kernel's clock of a thread has its number in it: ~number << 3, and the kind of clock.
   clockid_t clock;
-  return pthread_getcpuclockid(t, &clock) ? -1 : (int)~(clock >> 3);
+  return pthread_getcpuclockid(t, &clock) ? -1 : (int)bionic_tid_swap((pid_t)~(clock >> 3));
 #endif
 }
 
