@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.os.SystemClock
 import android.text.InputType
 import android.view.InputDevice
@@ -463,6 +464,48 @@ class WebViewInputTest {
     agree("stopped")
     assertTrue("not at the end yet", onMain { web.canScrollVertically(1) })
     assertEquals("no tap", "", log())
+  }
+
+  /** Continuous >60 Hz scrolling must not starve the 60 Hz snapshot timer and freeze the picture until scrolling stops. */
+  @Test fun aPageStillDrawsDuringFastScrolling() = page(
+      "<div style='height:400px;background:#ff0000'></div><div style='height:5000px;background:#0000ff'></div>") {
+    val bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+    fun sample(): Int = onMain {
+      val sampleY = minOf((100 * density).toInt(), web.height / 2)
+      val canvas = Canvas(bitmap)
+      canvas.translate(-(web.scrollX + web.width / 2).toFloat(), -(web.scrollY + sampleY).toFloat())
+      web.draw(canvas)
+      bitmap.getPixel(0, 0)
+    }
+    try {
+      waitFor("initial red frame") {
+        val c = sample()
+        Color.red(c) > 220 && Color.blue(c) < 30
+      }
+      var sawBlue = false
+      var last = 0
+      val deadline = System.nanoTime() + 2_000_000_000L
+      var step = 0
+      while (System.nanoTime() < deadline) {
+        val y = ((500 + (step++ % 150) * 8) * density).toInt()
+        last = onMain {
+          web.scrollTo(0, y)
+          val sampleY = minOf((100 * density).toInt(), web.height / 2)
+          val canvas = Canvas(bitmap)
+          canvas.translate(-(web.scrollX + web.width / 2).toFloat(), -(web.scrollY + sampleY).toFloat())
+          web.draw(canvas)
+          bitmap.getPixel(0, 0)
+        }
+        if (Color.blue(last) > 220 && Color.red(last) < 30) {
+          sawBlue = true
+          break
+        }
+        Thread.sleep(6)
+      }
+      assertTrue("picture stayed frozen while scrolling faster than 60 Hz (last rgb=${Color.red(last)},${Color.green(last)},${Color.blue(last)} after $step steps)", sawBlue)
+    } finally {
+      bitmap.recycle()
+    }
   }
 
   private fun rest(read: () -> Double): Double {

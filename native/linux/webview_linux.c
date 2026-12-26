@@ -522,6 +522,7 @@ struct SimView {
   gboolean timer_armed;
   gboolean force_frame;
   double changed_at;
+  double look_at;
   uint64_t last_hash;
   uint64_t look_turn;
   uint64_t frames;
@@ -756,11 +757,15 @@ static gboolean snapshot_timer_cb(gpointer data) {
   return G_SOURCE_REMOVE;
 }
 
+static const guint FAST_POLL_MS = 16;
+
 static void view_schedule(SimView *v) {
   if (!v || v->destroyed || !v->shown || v->timer_armed) return;
   v->timer_armed = TRUE;
-  double still = now_sec() - v->changed_at;
-  guint ms = still < 0.6 ? 16 : still < 5.0 ? 250 : 1000;
+  double now = now_sec();
+  double still = now - v->changed_at;
+  guint ms = still < 0.6 ? FAST_POLL_MS : still < 5.0 ? 250 : 1000;
+  v->look_at = now + ms / 1000.0;
   TurnArg *a = malloc(sizeof(TurnArg));
   a->view_id = v->ident;
   a->turn = ++look_turns;
@@ -770,7 +775,10 @@ static void view_schedule(SimView *v) {
 
 static void view_changed(SimView *v) {
   if (!v || v->destroyed) return;
-  v->changed_at = now_sec();
+  double now = now_sec();
+  v->changed_at = now;
+  if (!v->shown) return;
+  if (v->timer_armed && v->look_at <= now + FAST_POLL_MS / 1000.0) return;
   v->timer_armed = FALSE;
   view_schedule(v);
 }
