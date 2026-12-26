@@ -250,7 +250,8 @@ listed again as headers), and header names in lower case as they were sent. Each
 - `response._apksimTrailers`: trailers after the body (gRPC's `grpc-status` and `grpc-message`).
 - `_webSocketMessages` on the entry of a `101` upgrade, as Chrome writes them: `{type: send|receive, time, opcode,
   data}` per message, the app's unmasked, permessage-deflate inflated; text as text, anything else base64. The newest
-  2000 messages, 4 MB in all, 1 MB of each (`_apksimSize` on one that was cut).
+  2000 messages, 4 MB in all, 1 MB of each (`_apksimSize` on one that was cut). Messages share the 300 ms
+  save window with HTTP exchanges, even if the app makes no further requests.
 
 - `log._apksimCertificates`: each host's certificate chain as the server sent it (base64 DER), so a replayed TLS
   session presents the real certificates: hostname verification and OkHttp `CertificatePinner` pins pass as they did

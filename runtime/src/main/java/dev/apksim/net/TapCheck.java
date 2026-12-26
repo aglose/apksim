@@ -218,6 +218,10 @@ public final class TapCheck {
 
   public static void main(String[] args) throws Exception {
     Path dir = Files.createTempDirectory("tapcheck");
+    if (args.length == 1 && args[0].equals("websocket-save")) {
+      webSocketSave(dir.resolve("socket.har"));
+      System.exit(failures == 0 ? 0 : 1);
+    }
     Path ks = dir.resolve("ks.p12");
     new ProcessBuilder(System.getProperty("java.home") + "/bin/keytool", "-genkeypair", "-alias", "s", "-keyalg", "RSA", "-dname",
         "CN=localhost", "-keystore", ks.toString(), "-storepass", "changeit", "-storetype", "PKCS12", "-validity", "2")
@@ -496,6 +500,48 @@ public final class TapCheck {
       check(((Number) m3.get("opcode")).intValue() == 2 && "AQID".equals(m3.get("data")), "a binary message from two frames");
       check(((Number) m4.get("opcode")).intValue() == 8, "the close frame");
     }
+  }
+
+  /** One upgrade, no further requests. Feed the tap's queue directly, with no server or network timing involved. */
+  private static void webSocketSave(Path file) throws Exception {
+    System.setProperty("apksim.network", "record:" + file);
+    Net.configure();
+    try (Socket socket = new Socket()) {
+      Tap.Conn c = new Tap.Conn(socket, "ws.test", 80, false, 0);
+      byte[] request = ascii("GET /socket HTTP/1.1\r\nHost: ws.test\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n");
+      byte[] reply = cat(ascii("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n"),
+          new byte[] {(byte) 0x81, 1, 'a'});
+      c.feed(true, request, 0, request.length);
+      c.feed(false, reply, 0, reply.length);
+      check(awaitMessages(file, 1).equals(List.of("a")), "the first save has the message behind the 101");
+
+      byte[] late = {1, 1, 'b', (byte) 0x80, 1, 'c'};
+      c.feed(false, late, 0, late.length);
+      check(awaitMessages(file, 2).equals(List.of("a", "bc")), "a later message is saved while the socket stays open");
+
+      byte[] sent = {(byte) 0x81, (byte) 0x81, 1, 2, 3, 4, 'd' ^ 1};
+      c.feed(true, sent, 0, sent.length);
+      c.end(true, null);
+      Net.flush();  // as on exit, without a network save command
+      check(savedMessages(file).equals(List.of("a", "bc", "d")), "the exit flush keeps the last send");
+    }
+  }
+
+  private static List<?> awaitMessages(Path file, int count) throws Exception {
+    long deadline = System.nanoTime() + 5_000_000_000L;
+    while (System.nanoTime() < deadline) {
+      if (Files.exists(file) && savedMessages(file).size() >= count) break;
+      Thread.sleep(20);
+    }
+    return savedMessages(file);
+  }
+
+  private static List<?> savedMessages(Path file) throws IOException {
+    Map<?, ?> log = (Map<?, ?>) ((Map<?, ?>) Json.parse(Files.readString(file))).get("log");
+    List<?> entries = (List<?>) log.get("entries");
+    if (entries.size() != 1) throw new AssertionError("expected just the upgrade, got " + entries.size() + " entries");
+    List<?> messages = (List<?>) ((Map<?, ?>) entries.getFirst()).get("_webSocketMessages");
+    return messages.stream().map(m -> ((Map<?, ?>) m).get("data")).toList();
   }
 
   private static void failures() throws Exception {

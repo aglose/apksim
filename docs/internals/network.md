@@ -44,6 +44,10 @@ its certificate). Any option turns it on; without one, the hooks cost one static
   changes the route of (`Net.rulesChanged`), as conditions do when they begin; `network reconnect` closes all.
   `rec on net` in a running app closes nothing: connections already open stay unread (HPACK needs a connection
   from its first block) and the answer says how many.
+- The tap emits a WebSocket upgrade once, at the 101. Its entry shares `TapWebSocket.messages` with the decoder.
+  After appending a complete message and trimming the list, `TapWebSocket.add` calls `Net.changed` in live mode.
+  Otherwise a message after the previous save could stay in memory even on exit. `TapCheck websocket-save`
+  reads the HAR after two automatic saves and the exit flush, with just that one request.
 - `network failures` counts a failed connect per request, not per address (`NetFailures.attempt`/`connected`/`failed`,
   issue 740: on a host with no IPv6 route every dual-stack request listed its AAAA address while IPv4 worked). The
   socket layer sees one connect per address, so a failure is held until nothing can take it back: another address of

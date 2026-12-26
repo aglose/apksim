@@ -173,5 +173,7 @@ final class TapWebSocket {
     synchronized (messages) {
       while (messages.size() > MAX_MESSAGES || (kept > MAX_BYTES && messages.size() > 1)) kept -= messages.remove(0).data().length + 64;
     }
+    // The 101 may already be on disk. Its later messages share the usual delayed save with HTTP exchanges.
+    if (Net.mode == Net.Mode.LIVE) Net.changed();
   }
 }

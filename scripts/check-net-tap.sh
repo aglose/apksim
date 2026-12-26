@@ -6,6 +6,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "$ROOT/scripts/jdk.sh"
+"$JDK/bin/java" -cp "$ROOT/work/apksim.jar" dev.apksim.net.TapCheck websocket-save
 "$JDK/bin/java" --add-opens java.net.http/jdk.internal.net.http.hpack=ALL-UNNAMED -Dapksim.netCheckLoopback=true \
   -cp "$ROOT/work/apksim.jar" dev.apksim.net.TapCheck
 "$JDK/bin/java" -cp "$ROOT/work/apksim.jar" dev.apksim.net.HarSnapshotCheck
