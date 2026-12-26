@@ -70,7 +70,7 @@ every rounded button was square.
 ## Not done
 - The Mac app, the Linux image and the releases do not ship the tile host: it needs a source checkout and an Android SDK.
 - Health data for a tile's dynamic values (heart rate, steps), `onRecentInteractionEvents` in batches (the library makes
-  them of enter and leave), the ambient state, tile previews, Wear widgets, complications.
+  them of enter and leave), the ambient state, tile previews, Wear widgets.
 - There is one stack, and the tile's screen is on it, where a watch has it in another app's task. So an activity the tile
   opens that is `singleTask`, or started with `CLEAR_TOP` or `CLEAR_TASK`, and already runs below the tile closes the tile
   on its way to the top, as it does any activity above it (`Host.deliverToRunning`): Back does not return to the tile, and

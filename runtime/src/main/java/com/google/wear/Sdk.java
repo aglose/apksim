@@ -3,9 +3,10 @@ package com.google.wear;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import com.google.wear.services.ambient.AmbientManager;
+import com.google.wear.services.complications.ComplicationsManager;
 import org.robolectric.RuntimeEnvironment;
 
-/** The activity ambient part of the optional wear-sdk library. */
+/** The parts of the optional wear-sdk library for an activity's ambient mode and for updating complications. */
 public final class Sdk {
   private Sdk() {}
 
@@ -37,10 +38,10 @@ public final class Sdk {
   }
 
   public static <T> T getWearManager(Context context, Class<T> type) {
-    if (type != AmbientManager.class || !context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_WATCH)) {
-      return null;
-    }
-    return type.cast(AmbientManager.INSTANCE);
+    if (!context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_WATCH)) return null;
+    if (type == AmbientManager.class) return type.cast(AmbientManager.INSTANCE);
+    if (type == ComplicationsManager.class) return type.cast(ComplicationsManager.INSTANCE);
+    return null;
   }
 
   public static <T> T getWearManager(Class<T> type) {
