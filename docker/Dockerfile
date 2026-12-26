@@ -236,7 +236,7 @@ RUN : "apt-cache-week=$APT_CACHE_WEEK" && \
       rm -rf /var/lib/apt/lists/* && \
       apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true update && \
       DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true install -y --no-install-recommends \
-        libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri python3 libopenh264-7 libvpx9 libopus0 libexpat1 tini tzdata-legacy \
+        libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri python3 libopenh264-7 libvpx9 libopus0 libexpat1 tini tzdata-legacy iproute2 \
         $([ "$ENABLE_X264" = 1 ] && echo libx264-164) \
         $([ "$ENABLE_WEBVIEW" = 1 ] && echo libwebkit2gtk-4.1-0 xvfb libxtst6 fonts-dejavu-core ca-certificates) && break; \
       [ "$i" -lt 6 ] || exit 1; \

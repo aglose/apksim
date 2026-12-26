@@ -1,0 +1,158 @@
+#!/bin/bash
+# Unit check for dev.apksim.LinuxVpn (prefix validation, host-bit masking, capability parsing, socket FD extraction,
+# iproute2 batch & teardown generation, resolv.conf formatting), plus a live TUN/protect/teardown check when run
+# inside a Linux container with CAP_NET_ADMIN and /dev/net/tun.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+source "$ROOT/scripts/jdk.sh"
+CP="$ROOT/work/apksim.jar:$(ls "$ROOT"/work/runtime/lib/*.jar | tr '\n' ':')"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/apksim-vpn-check.XXXXXX")"
+trap 'rm -rf "$TMP"' EXIT
+cat > "$TMP/LinuxVpnCheck.java" <<'JAVA'
+package dev.apksim;
+
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.net.Socket;
+import java.nio.channels.DatagramChannel;
+import java.nio.channels.SocketChannel;
+import java.util.List;
+
+public final class LinuxVpnCheck {
+  private static int failures;
+
+  private static void check(boolean cond, String label) {
+    System.out.println((cond ? "ok   " : "FAIL ") + label);
+    if (!cond) failures++;
+  }
+
+  private static void checkThrows(Runnable fn, String label) {
+    try {
+      fn.run();
+      check(false, label + " (did not throw)");
+    } catch (IllegalArgumentException expected) {
+      check(true, label);
+    }
+  }
+
+  public static void main(String[] args) throws Exception {
+    InetAddress v4Addr = LinuxVpn.parseNumericAddress("172.19.0.1");
+    InetAddress v4Dns = LinuxVpn.parseNumericAddress("172.19.0.2");
+    InetAddress v6Addr = LinuxVpn.parseNumericAddress("fdfe:dcba:9876::1");
+    InetAddress v6Dns = LinuxVpn.parseNumericAddress("fdfe:dcba:9876::2");
+
+    check("172.19.0.1".equals(v4Addr.getHostAddress()), "parseNumericAddress IPv4");
+    check(v6Addr.getHostAddress().startsWith("fdfe:dcba:9876"), "parseNumericAddress IPv6");
+    checkThrows(() -> LinuxVpn.parseNumericAddress(""), "parseNumericAddress rejects empty");
+    checkThrows(() -> LinuxVpn.parseNumericAddress("localhost"), "parseNumericAddress rejects hostname without DNS");
+
+    LinuxVpn.checkPrefix(v4Addr, 0);
+    LinuxVpn.checkPrefix(v4Addr, 32);
+    LinuxVpn.checkPrefix(v6Addr, 0);
+    LinuxVpn.checkPrefix(v6Addr, 128);
+    check(true, "checkPrefix accepts boundary lengths");
+    checkThrows(() -> LinuxVpn.checkPrefix(v4Addr, -1), "checkPrefix rejects IPv4 < 0");
+    checkThrows(() -> LinuxVpn.checkPrefix(v4Addr, 33), "checkPrefix rejects IPv4 > 32");
+    checkThrows(() -> LinuxVpn.checkPrefix(v6Addr, -1), "checkPrefix rejects IPv6 < 0");
+    checkThrows(() -> LinuxVpn.checkPrefix(v6Addr, 129), "checkPrefix rejects IPv6 > 128");
+
+    check("172.19.0.1/30".equals(new LinuxVpn.Cidr(v4Addr, 30).format()), "Cidr.format keeps host bits");
+    check("172.19.0.0/30".equals(new LinuxVpn.Cidr(v4Addr, 30).formatNetwork()), "Cidr.formatNetwork masks IPv4 host bits");
+    check("10.128.0.0/9".equals(new LinuxVpn.Cidr(LinuxVpn.parseNumericAddress("10.255.0.1"), 9).formatNetwork()),
+        "Cidr.formatNetwork masks non-octet IPv4 boundary");
+    check("fdfe:dcba:9876:0:0:0:0:0/64".equals(new LinuxVpn.Cidr(v6Addr, 64).formatNetwork()),
+        "Cidr.formatNetwork masks IPv6 host bits");
+
+    check(!LinuxVpn.parseCapNetAdmin("Name:\tjava\nCapEff:\t0000000000000000\n"), "parseCapNetAdmin false on zero");
+    check(LinuxVpn.parseCapNetAdmin("Name:\tjava\nCapEff:\t0000000000001000\n"), "parseCapNetAdmin true on bit 12");
+    check(LinuxVpn.parseCapNetAdmin("Name:\tjava\nCapEff:\tffffffffffffffff\n"), "parseCapNetAdmin handles unsigned 64-bit");
+
+    var addrs = List.of(new LinuxVpn.Cidr(v4Addr, 30), new LinuxVpn.Cidr(v6Addr, 126));
+    var routes = List.of(
+        new LinuxVpn.Cidr(LinuxVpn.parseNumericAddress("0.0.0.0"), 0),
+        new LinuxVpn.Cidr(LinuxVpn.parseNumericAddress("192.168.1.5"), 24),
+        new LinuxVpn.Cidr(v4Dns, 32),
+        new LinuxVpn.Cidr(LinuxVpn.parseNumericAddress("::"), 0));
+    var excluded = List.of(
+        new LinuxVpn.Cidr(LinuxVpn.parseNumericAddress("10.0.0.5"), 8),
+        new LinuxVpn.Cidr(LinuxVpn.parseNumericAddress("fd00::1"), 8));
+
+    String v4 = LinuxVpn.buildV4Batch("tun0", 1200, addrs, routes, excluded);
+    check(v4.contains("link set dev tun0 mtu 1200 up\n"), "v4 batch sets mtu and brings link up");
+    check(v4.contains("addr replace 172.19.0.1/30 dev tun0\n"), "v4 batch adds IPv4 address");
+    check(!v4.contains("fdfe:dcba:9876"), "v4 batch omits IPv6 addresses");
+    check(v4.contains("route replace 0.0.0.0/0 dev tun0 table 200\n"), "v4 batch installs default route in table 200");
+    check(v4.contains("route replace 192.168.1.0/24 dev tun0 table 200\n"), "v4 batch masks route host bits");
+    check(v4.contains("route replace throw 10.0.0.0/8 table 200\n"), "v4 batch installs masked throw exclusion");
+    check(v4.contains("rule add pref 100 fwmark " + LinuxVpn.VPN_BYPASS_MARK + " lookup main\n"), "v4 batch adds fwmark bypass rule");
+    check(v4.contains("rule add pref 110 to 127.0.0.0/8 lookup main\n"), "v4 batch preserves loopback");
+    check(v4.contains("rule add pref 120 lookup main suppress_prefixlength 0\n"), "v4 batch preserves local subnets");
+    check(v4.contains("rule add pref 200 lookup 200\n"), "v4 batch directs traffic to table 200");
+
+    String v4NoRoutes = LinuxVpn.buildV4Batch("tun0", 0, List.of(new LinuxVpn.Cidr(v4Addr, 30)), List.of(), List.of());
+    check(v4NoRoutes.contains("mtu 1500 up\n"), "v4 batch defaults non-positive mtu to 1500");
+    check(!v4NoRoutes.contains("rule add"), "v4 batch skips ip rules when no IPv4 routes");
+
+    String v6 = LinuxVpn.buildV6Batch("tun0", addrs, routes, excluded);
+    check(v6.contains("addr replace "), "v6 batch adds IPv6 address");
+    check(v6.contains("route replace throw fd00:0:0:0:0:0:0:0/8 table 200\n"), "v6 batch adds masked IPv6 throw exclusion");
+    check(v6.contains("rule add pref 110 to ::1/128 lookup main\n"), "v6 batch preserves ::1");
+    check("".equals(LinuxVpn.buildV6Batch("tun0", List.of(new LinuxVpn.Cidr(v4Addr, 30)), List.of(), List.of())),
+        "v6 batch empty when no IPv6 addresses or routes");
+
+    String teardown = LinuxVpn.buildTeardownRules();
+    check(teardown.contains("rule del pref 200\n") && teardown.contains("rule del pref 100\n")
+        && teardown.contains("route flush table 200\n"), "teardown deletes rules and flushes table 200");
+
+    check("nameserver 172.19.0.2\n".equals(LinuxVpn.formatResolvConf(List.of(v4Dns, v6Dns), false)),
+        "resolv.conf omits IPv6 DNS when IPv6 inactive");
+    check(LinuxVpn.formatResolvConf(List.of(v4Dns, v6Dns), true).contains("nameserver 172.19.0.2\n")
+        && LinuxVpn.formatResolvConf(List.of(v4Dns, v6Dns), true).contains("fdfe:dcba:9876"),
+        "resolv.conf includes IPv6 DNS when IPv6 active");
+
+    try (Socket s = new Socket()) {
+      check(LinuxVpn.socketFd(s) >= 0, "socketFd extracts fd from plain Socket");
+    }
+    try (SocketChannel sc = SocketChannel.open()) {
+      check(LinuxVpn.socketFd(sc.socket()) >= 0, "socketFd extracts fd from SocketChannel.socket()");
+    }
+    try (DatagramSocket ds = new DatagramSocket()) {
+      check(LinuxVpn.datagramSocketFd(ds) >= 0, "datagramSocketFd extracts fd from plain DatagramSocket");
+    }
+    try (DatagramChannel dc = DatagramChannel.open()) {
+      check(LinuxVpn.datagramSocketFd(dc.socket()) >= 0, "datagramSocketFd extracts fd from DatagramChannel.socket()");
+    }
+    check(LinuxVpn.socketFd(null) == -1 && LinuxVpn.datagramSocketFd(null) == -1, "socketFd helpers reject null");
+
+    if (LinuxVpn.available()) {
+      try (Socket s = new Socket(); DatagramSocket ds = new DatagramSocket()) {
+        check(LinuxVpn.protectSocket(s), "live protectSocket sets SO_MARK");
+        check(LinuxVpn.protectDatagramSocket(ds), "live protectDatagramSocket sets SO_MARK");
+      }
+      var builder = new LinuxVpn.ShadowSimVpnServiceBuilder();
+      builder.mtu = 1280;
+      builder.addresses.add(new LinuxVpn.Cidr(v4Addr, 30));
+      builder.routes.add(new LinuxVpn.Cidr(LinuxVpn.parseNumericAddress("198.51.100.1"), 24));
+      int fd = LinuxVpn.openAndConfigureTun(builder);
+      check(fd >= 0, "live openAndConfigureTun opens TUN fd and configures interface");
+      if (fd >= 0) LinuxVpn.closeQuietly(fd);
+      LinuxVpn.teardown();
+      check(true, "live teardown completes cleanly");
+    } else {
+      System.out.println("skip live TUN/protect check (requires Linux container with CAP_NET_ADMIN and /dev/net/tun)");
+    }
+
+    if (failures > 0) {
+      System.err.println("LinuxVpnCheck: " + failures + " failure(s)");
+      System.exit(1);
+    }
+    System.out.println("LinuxVpnCheck: all checks pass");
+  }
+}
+JAVA
+"$JDK/bin/javac" --release 22 -cp "$CP" -d "$TMP" "$TMP/LinuxVpnCheck.java"
+"$JDK/bin/java" --enable-native-access=ALL-UNNAMED \
+  --add-opens=java.base/java.io=ALL-UNNAMED \
+  --add-opens=java.base/java.net=ALL-UNNAMED \
+  --add-opens=java.base/sun.nio.ch=ALL-UNNAMED \
+  -cp "$TMP:$CP" dev.apksim.LinuxVpnCheck
