@@ -274,7 +274,19 @@ stays headless). Checked: `scripts/observer-gate.py --window background` on the 
 two tests ending on different screens (Home, Trips) left different pictures and that most pictures differ (a frozen
 window fails), and that neither a saved `--window` nor one typed as an argument's value opens the window. Not done: a window in `instrument.py`'s shards (each shard would
 open one).
-`instrument.py` also writes `DIR/index.json` (`write_index_json`: keyed by test, shard label and attempt, file links, `partial`/`missing` for a process that died, messages redacted; `scripts/bundle-index.py` merges shards', docs/ci-bundles.md, `scripts/bundle-index-check.py`) and removes an earlier run's bundles from DIR first, adds `process.txt` for a test whose process died, links bundles from the XML (a property, and
+
+**Output reuse** (`instrument.py`, docs/ci-bundles.md). Before any process starts, `prepare_outputs` locks every
+local bundle, recording and coverage directory and checks all of them before clearing any. The JVM itself empties
+a test's old bundle, and an old movie or coverage file can enter the new reports even if nothing overwrites it.
+Use a dedicated empty directory or the unchanged output of a completed run. `finish_outputs` records a digest in
+`.apksim-instrument` of the directory identity, output types and generated entries (names, identity, mode, size and
+change and modification times, without reading movie bytes). Only known files for this run's tests and coverage
+outputs qualify. No paths come from the receipt. Cleanup rechecks entries relative to open directories without
+following links. A missing or changed receipt, extra files or an interrupted run with partial output require a new
+directory. The lock is advisory and coordinates cooperating runners. `scripts/bundle-index-check.py` uses a stand-in to
+check reuse after failed and passing runs, mounted paths, interruption, links, a busy folder and unrelated files.
+
+`instrument.py` also writes `DIR/index.json` (`write_index_json`: keyed by test, shard label and attempt, file links, `partial`/`missing` for a process that died, messages redacted; `scripts/bundle-index.py` merges shards', docs/ci-bundles.md, `scripts/bundle-index-check.py`), adds `process.txt` for a test whose process died, links bundles from the XML (a property, and
 `[[ATTACHMENT|...]]` in `system-out`) and writes `DIR/index.html`; with `--apksim` it reads them from
 `--bundles-local`. The sandbox allows writes to DIR. As root (the image) the folders are made writable by everyone,
 for the host's `instrument.py`. `scripts/bundle-check.py` (CI) checks it with the test app's `FailureBundle*Test`

@@ -8,7 +8,7 @@ Runs FailureBundleTest (three tests that fail on purpose with `-e failOnPurpose 
 the passing one (failed), one for every test that showed a window (all), each a well-formed Motion-JPEG AVI (RIFF
 header, MJPG, an index with as many entries as the header's frame count, at least one frame) no bigger than
 --record-size and at the --record-fps rate in its header, the JUnit XML's property and attachment, and that a movie
-left by an earlier run is removed first. Then one camera test with every capture slowed to 150 ms (issue 360):
+in an unowned folder survives. Then one camera test with every capture slowed to 150 ms (issue 360):
 it must pass and the captures must leave the main thread most of its time. OUT (default work/record-check) is emptied first.
 `--record-format mp4` (issue 454) is checked too: H.264 MP4s with moov before mdat, a sidecar .json with the wall-clock
 start, and the XML property; where no encoder opens it expects the documented AVI fallback.
@@ -92,13 +92,17 @@ def main():
     stale = os.path.join(a.out, "failed", CLS)
     os.makedirs(stale)
     open(os.path.join(stale, "a_passes-00000000.avi"), "w").write("an earlier run's movie\n")
+    refused, _, rec = run(a.out, "failed", "--record", "failed")
+    check(refused.returncode == 2 and os.path.isfile(os.path.join(stale, "a_passes-00000000.avi")),
+          "an unowned movie survives")
+    os.rename(rec, os.path.join(a.out, "unowned"))
     r, xml, rec = run(a.out, "failed", "--isolate", "-j", "2", "--record", "failed", "--record-size", "320x320",
                       "--record-fps", "10")
     check(r.returncode == 1, f"the run fails (exit {r.returncode})")
     got = movies(rec)
     names = sorted(re.sub(r"-[0-9a-f]{8}\.avi$", "", f) for f in got)
     print("        movies:", names)
-    check("a_passes" not in names, "no movie for the passing test (the earlier run's is removed)")
+    check("a_passes" not in names, "no movie for the passing test")
     check(len(names) >= 2, "a movie for the failed tests that showed a window")
     for f, path in got.items():
         v = avi(path)

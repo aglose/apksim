@@ -35,7 +35,9 @@ scripts/coverage.py cov --mapping mapping.txt --out report                      
 - `coverage.py` adds the files up. Shards, isolated processes and reruns need no other bookkeeping: a rerun of a
   crashed process's tests writes files of its own. Counts are what the processes did (an isolated run counts startup
   code once per test), so compare *covered* methods and lines across ways of running a suite, not counts.
-  `instrument.py` removes the earlier run's `cov-*.cov` first and merges at the end.
+  Give `instrument.py` a separate, empty coverage directory. It clears [verified outputs from a completed
+  run](ci-bundles.md#reusing-output-directories) before reuse and merges at the end. For older, interrupted or
+  edited results, choose a new directory.
 - Counters are plain `int` increments shared by all threads: two threads hitting the same line at once can lose a
   count, so counts of busy lines are approximate; a covered method or line never reads 0, which is what the reports
   and the merge check rely on. Overflow at 2^31 hits per process is not handled.

@@ -5,6 +5,18 @@ A failed test's evidence (screen, UI tree, log, thread dump, recording, repro co
 spread over many jobs. This page is the workflow that gets every shard's bundles up even when its tests failed, the
 index that a dashboard links through, and what to do about secrets, permissions and expiry.
 
+## Reusing output directories
+
+Give each job empty directories for `instrument.py --bundles`, `--record-dir` and `--coverage`. Bundles and movies can
+share one directory. Keep the JUnit XML and other files outside those directories. With a container, each
+`--bundles-local`, `--record-local` or `--coverage-local` path must name the same directory on the host.
+
+A completed run, even one with test failures, marks each nonempty output directory with `.apksim-instrument`.
+The next run can clear and reuse those directories if their contents and output types are unchanged. If the runner
+leaves partial output, another job holds the directory, or a folder contains older, edited or unrecognized files, it
+refuses reuse before starting tests (exit 2). Choose fresh directories and keep the old evidence for inspection.
+On persistent CI workers, use a unique path per job so an upload after a refused run cannot pick up old evidence.
+
 ## The index
 
 `instrument.py --bundles DIR` writes `DIR/index.json` beside `index.html` (name the machine with `--shard-label NAME`;

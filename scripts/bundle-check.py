@@ -66,7 +66,7 @@ def main():
     print("tests that fail on purpose, with --bundles:")
     bdir, local = os.path.join(a.out, "bundles"), os.path.join(out, "bundles")
     xml = os.path.join(out, "junit.xml")
-    # An earlier run's bundle for a test that passes now: instrument.py must remove it before this run.
+    # A plausible old bundle without proof of ownership must survive, even for a test we are about to run.
     stale = os.path.join(local, folder(PKG + "FailureBundleTest", "a_passes"))
     os.makedirs(stale)
     open(os.path.join(stale, "failure.txt"), "w").write("an earlier run's failure\n")
@@ -75,6 +75,10 @@ def main():
     os.makedirs(outside)
     open(os.path.join(outside, "failure.txt"), "w").write("not this run's\n")
     os.symlink(os.path.abspath(os.path.dirname(outside)), os.path.join(local, "linked.Class"))
+    refused = instrument(a, xml, bdir, local, "-e", "class", FAIL[0])
+    check(refused.returncode == 2 and os.path.isfile(os.path.join(stale, "failure.txt"))
+          and os.path.islink(os.path.join(local, "linked.Class")), "unowned bundles and links are left alone")
+    os.rename(local, os.path.join(out, "unowned"))
     r = instrument(a, xml, bdir, local, "-e", "failOnPurpose", "true", "-e", "class", ",".join(FAIL), "-e", "bundleDir", bdir)
     check(r.returncode == 1, f"the run fails (exit {r.returncode})")
     expect = {  # (class, method): (captured by, screen and tree expected, text the tree must hold)
