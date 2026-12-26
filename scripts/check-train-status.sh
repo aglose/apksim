@@ -4,8 +4,11 @@
 # use, stays quiet. A stand-in install whose `java` writes a cache, or fails as dev.apksim.ApkAot does; no JVM. About ten
 # seconds. Usage: scripts/check-train-status.sh
 set -euo pipefail
+unset CDPATH
 cd "$(dirname "$0")/.."
-T="$(cd "$(mktemp -d)" && pwd -P)"
+# Check mktemp separately: cd "" can succeed and make the current directory the cleanup target.
+T="$(mktemp -d)"
+T="$(cd -P -- "${T:?}" && pwd -P)"
 OTHER=""
 trap '[[ -z "$OTHER" ]] || kill "$OTHER" 2>/dev/null || true; chmod -R u+w "$T"; rm -rf "$T"' EXIT
 fails=0

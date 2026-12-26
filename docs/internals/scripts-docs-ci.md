@@ -4,6 +4,13 @@ Agent reference notes, moved out of AGENTS.md so they are read only when needed.
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
 ## Layout notes
+- `python3 scripts/check-temp-cleanup.py` (by hand) checks the EXIT traps in `check-train-status.sh`,
+  `check-state-folders.sh`, `check-migrate-state.sh` and `check-sandbox-writes.sh`. Keep `mktemp -d` in its own assignment under `set -e`
+  and reject an empty result before `cd`. Bash can succeed at `cd ""`, making the checkout the target of
+  `rm -rf`. The check copies only setup through the first trap into a disposable tree and records cleanup
+  arguments with a stand-in `rm`. Failed, empty and missing paths must stop before cleanup. A link must
+  resolve to its physical directory even with a conflicting `CDPATH`. Use `cd -P` as well as `pwd -P` so a
+  `..` after a link follows the same path as `mktemp`.
 - `scripts/check-linux-vpn.sh` checks routing batches, validation, JDK and Conscrypt socket descriptors and, with
   TUN and NET_ADMIN, test reset. `scripts/vpn-live-check.sh` runs the VPN fixture in the Linux `device` lane,
   checking the relay's socket mark, DNS, routing, restart, warm launcher disconnect and reconnection (network.md).
