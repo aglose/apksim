@@ -832,6 +832,28 @@ REQUEUE, CMP_REQUEUE and WAKE_OP; inotify, netlink (Go lists no network interfac
 later); a bad pointer is a crash where the kernel says EFAULT. `svc` with another number than 0, or in code made at run time, still ends with
 SIGSYS (host.md "Fatal signals"; `gaps-fixture`). A 4 KB-aligned library of this kind under `--move-shared-data` was not tried. On x86_64 Linux nothing is rewritten (next section).
 
+### Libraries that check their own code
+A library that compares its code in memory with a checksum from its build, or with its file, finds a difference (issue 1301) and may take it for tampering. Code that protects
+itself does this. On a device the linker writes relocations into data only; here, on arm64, the loader also changes these instructions in memory, never in the file:
+
+| In the library's code | becomes | in |
+|---|---|---|
+| `svc #0` | a branch to its thunk | a library that has one, both hosts (`raw_patch`) |
+| `mrs xN, tpidr_el0` | a branch to its thunk | a library with an `svc #0`, both hosts (`raw_patch`) |
+| `mrs xN, tpidr_el0` | an `adrp` of the module's page | every other library, both hosts (`patch_thread_pointer`) |
+| `mrs xN, ctr_el0` | a `mov` of the line sizes | every library, Mac (`raw_patch_cache_type`) |
+| the first 16 bytes of `__clear_cache` and `__aarch64_sync_cache_range` | a jump to `sys_icache_invalidate` | a library with these symbols, Mac (`patch_clear_cache`) |
+
+`--move-shared-data` (Mac, only when asked for) also changes the instructions that refer to the data it moves. On x86_64 Linux none of this is done.
+
+- *What it looks like*: whatever the library does about tampering. The issue's ends the process with a system call of its own, which on the Mac reads
+  `[apksim] exit 127: native code ended the process (the exit_group system call)`; the number is the library's. Another may crash on purpose or refuse to work, and nothing in the log names the check.
+- *Why the code is not left as it is*: the Mac has no Linux kernel to answer the call. macOS takes the number of an `svc` from x16, where Linux has it in x8, so the call either is another one of macOS's or ends in
+  SIGSYS: a SIGSYS handler would miss the first kind. The thread pointer has no trap to answer at all: the instruction reads the host's own (Linux) or not bionic's (Mac), and the stack guard would come from there.
+- *Checked* on a Mac and an API 37 emulator with two small libraries, with and without an `svc #0`, that print their own instructions: each row above changes here and none there (of the last row, `__clear_cache` alone was run).
+  The issue's app ends as quoted here and goes on there. arm64 Linux was read from the code, not run.
+- *Not done*: showing such a library its original bytes. A read of its own code is an ordinary load, which nothing here sees. For one app's library, compare its file with memory at the sites above before looking for another cause.
+
 ### Go on x86_64 Linux
 `bionic_is_go_asking` (`linux/bionic_linux.c`), for a library that defines runtime/cgo's `x_cgo_inittls`. Status (React Native, with a gomobile library) crashed at the library's first call, then hung.
 - *The slot*: Go takes TLS_SLOT_APP, `%fs:0x10`, if `dlsym` finds `android_get_device_api_level`; glibc has a pointer to the thread there. Told that the function is missing, Go makes a pthread key and looks for its value in the 384 words from `%fs:0`, as it does before Android 10. glibc has its first 32 keys there and the rest elsewhere, so
