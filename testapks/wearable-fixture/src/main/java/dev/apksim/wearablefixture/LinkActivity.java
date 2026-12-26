@@ -17,7 +17,10 @@ public final class LinkActivity extends Activity {
         finish();
     }
 
-    /** With no node, a watch's phone or all of a phone's watches. */
+    /**
+     * With no node, a watch's phone or all of a phone's watches. The extra is to be lost on the way: only the link and
+     * its categories cross.
+     */
     static ListenableFuture<Void> openOn(Context context, String node, String link) {
         Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(link)).addCategory(Intent.CATEGORY_BROWSABLE);
         return new RemoteActivityHelper(context).startRemoteActivity(intent.putExtra("extra", "and more"), node);

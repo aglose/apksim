@@ -80,11 +80,11 @@ as guesses are those android-simulator does not settle either.
 ## Activities on the other node
 `WearableActivities` is `RemoteActivityHelper.startRemoteActivity` of androidx.wear's remote-interactions ("open on phone"). That
 library is no Play services client: it broadcasts `REMOTE_INTENT`, with the intent and a `ResultReceiver`, to the companion app, on a
-phone the one `getCompanionPackageForNode` names. The app is not installed here, so the pilot takes the broadcast and sends the
-intent (`ACT`); the other node starts it as another app would, and its answer (`OPENED`) completes the helper's future.
+phone the one `getCompanionPackageForNode` names. The app is not installed here, so the pilot takes the broadcast and sends its
+link and categories (`ACT`), which is all that crosses by the helper's documentation: no extras, package or component. The other node starts it as another app would, and its answer (`OPENED`) completes the helper's future.
 - **Which node:** the one named. Without one, a watch's first peer; a phone's helper asks for each watch by itself.
-- **What fails:** a node that is not connected or leaves before it answers, and an intent that no activity there takes or only one that
-  is not exported. Web and Play Store links with no activity of the app succeed, as a device has a browser and a Play Store.
+- **What fails:** a node that is not connected or leaves before it answers, and a link that no activity there takes (with `CATEGORY_DEFAULT`) or only
+  one that is not exported. Web and Play Store links with no activity of the app succeed, as a device has a browser and a Play Store.
 - `availabilityStatus` is `STATUS_UNKNOWN`: a watch's comes from the Wear SDK, whose version is 0 here.
 - **Not done:** the other instance's window is not brought to the front. None of it has been compared with a device.
 

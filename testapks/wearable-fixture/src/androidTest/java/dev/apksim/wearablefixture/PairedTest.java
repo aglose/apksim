@@ -130,13 +130,14 @@ public final class PairedTest {
         SyncService.events.clear();
         for (String node : new String[] {peer, null}) {
             opened(LinkActivity.openOn(context, node, "wearable-fixture://show/7?a=b c"));
-            assertEquals("LinkActivity wearable-fixture://show/7?a=b c and more", onPeer("events", "1"));
+            assertEquals("LinkActivity wearable-fixture://show/7?a=b c null", onPeer("events", "1"));
         }
         assertEquals("opened", onPeer("open", "wearable-fixture://watch"));
-        Events.await(SyncService.events, "LinkActivity wearable-fixture://watch and more");
+        Events.await(SyncService.events, "LinkActivity wearable-fixture://watch null");
 
         assertFails(LinkActivity.openOn(context, peer, "nobody-has-this:x"));
         assertFails(LinkActivity.openOn(context, peer, "wearable-fixture-hidden:x"));
+        assertFails(LinkActivity.openOn(context, peer, "no-scheme"));
         assertFails(LinkActivity.openOn(context, "no-such-node", "wearable-fixture://show"));
         assertEquals("", onPeer("events", "0"));
     }

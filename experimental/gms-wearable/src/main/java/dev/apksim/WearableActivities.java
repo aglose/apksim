@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.os.Handler;
 import android.os.Looper;
@@ -79,8 +80,15 @@ final class WearableActivities {
     String id = String.valueOf(nextId.getAndIncrement());
     waiting.put(id, new Request(target, receiver));
     boolean sent = pilot.sendToNode(target, "ACT " + target + " " + pilot.nodeId() + " " + id + " "
-        + WearablePilot.text(intent.toUri(Intent.URI_INTENT_SCHEME)));
+        + WearablePilot.text(link(intent).toUri(Intent.URI_INTENT_SCHEME)));
     if (!sent || !pilot.peerIds().contains(target)) finish(id, target, FAILED);
+  }
+
+  /** What crosses: the helper's documentation has the extras, the package and the component stripped. */
+  private static Intent link(Intent intent) {
+    Intent link = new Intent(intent.getAction(), intent.getData());
+    if (intent.getCategories() != null) intent.getCategories().forEach(link::addCategory);
+    return link;
   }
 
   /** ACT target source id intent, answered by OPENED target source id code. */
@@ -97,13 +105,14 @@ final class WearableActivities {
   private int open(String uri) {
     try {
       Intent intent = Intent.parseUri(uri, Intent.URI_INTENT_SCHEME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-      ResolveInfo found = app.getPackageManager().resolveActivity(intent, 0);
-      if (found == null ? !SYSTEM_SCHEMES.contains(intent.getScheme()) : !found.activityInfo.exported) {
+      ResolveInfo found = app.getPackageManager().resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY);
+      String scheme = String.valueOf(intent.getScheme());
+      if (found == null ? !SYSTEM_SCHEMES.contains(scheme) : !found.activityInfo.exported) {
         throw new ActivityNotFoundException("no activity that another app may start");
       }
       app.startActivity(intent);
       return OK;
-    } catch (ActivityNotFoundException | URISyntaxException e) {
+    } catch (ActivityNotFoundException | SecurityException | URISyntaxException e) {
       System.err.println("[wearable-pilot] nothing here opens " + uri + ": " + e.getMessage());
       return FAILED;
     }
