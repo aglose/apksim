@@ -92,7 +92,8 @@ def parse_nodes(raw):
         attrs = {k: unquote(v) for k, v in ATTR.findall(m.group(6).strip())}
         out.append({"b": tuple(map(int, m.group(1, 2, 3, 4))), "field": "field" in flags or "password-field" in flags,
                     "click": "clickable" in flags, "text": attrs.get("text", ""), "hint": attrs.get("hint", ""),
-                    "desc": attrs.get("desc", ""), "pw": "password-field" in flags})
+                    "desc": attrs.get("desc", ""), "pw": "password-field" in flags,
+                    "id": attrs.get("id", ""), "role": attrs.get("role", "")})
     labelled = [n for n in out if n["text"] or n["desc"] or n["hint"]]
     drop = set()
     for i, n in enumerate(out):
@@ -102,6 +103,8 @@ def parse_nodes(raw):
             if len(inside) == 1 and not inside[0]["click"]:
                 inside[0]["click"], inside[0]["tap"], inside[0]["box"] = True, ((l + r) // 2, (t + b) // 2), n["b"]
                 inside[0]["field"] = inside[0]["field"] or n["field"]
+                inside[0]["pw"] = inside[0]["pw"] or n["pw"]
+                inside[0]["box_id"] = n["id"]
                 drop.add(i)
     return [n for i, n in enumerate(out) if i not in drop]
 
@@ -160,6 +163,17 @@ def center(n):
     return n.get("tap") or ((n["b"][0] + n["b"][2]) // 2, (n["b"][1] + n["b"][3]) // 2)
 
 
+def identity(n):
+    """Include the tapping box's id: repeated icons may differ only in their parents' test tags."""
+    return n["id"], n.get("box_id"), n["role"], n["click"], n["field"], n["pw"]
+
+
+def contains(n, point):
+    x, y = point
+    l, t, r, b = n.get("box", n["b"])
+    return l <= x < r and t <= y < b
+
+
 def valid_tap_target(target):
     if not isinstance(target, dict):
         return False
@@ -191,7 +205,7 @@ class Tree:
                 continue
             for i in free:
                 o = old[i]
-                if label(o) == label(n) and o["field"] == n["field"]:
+                if label(o) == label(n) and identity(o) == identity(n):
                     n["ref"] = o["ref"]
                     n["_from"] = o
                     free.remove(i)
@@ -202,7 +216,7 @@ class Tree:
                 continue
             for i in free:
                 o = old[i]
-                if o["b"][:2] == n["b"][:2] and o["field"] == n["field"] and o["click"] == n["click"] and (
+                if o["b"][:2] == n["b"][:2] and identity(o) == identity(n) and (
                         label(o) or not label(n)):
                     n["ref"], n["_from"] = o["ref"], o
                     free.remove(i)
@@ -212,7 +226,7 @@ class Tree:
             if n["ref"]:
                 continue
             for i in free:
-                if old[i]["b"] == n["b"] and not label(old[i]) and not label(n):
+                if old[i]["b"] == n["b"] and identity(old[i]) == identity(n) and not label(old[i]) and not label(n):
                     n["ref"], n["_from"] = old[i]["ref"], old[i]
                     free.remove(i)
                     break
@@ -681,11 +695,48 @@ class Server:
         if not old:
             raise Fail("%s is not on screen: call nodes" % ref)
         fresh = self.nodes(i)
-        same = [n for n in fresh if (label(n) == label(old) and n["field"] == old["field"]) and (
-            label(old) or n["b"] == old["b"])]
-        if not same:
-            raise Fail("%s is no longer on screen: call nodes" % ref)
-        return min(same, key=lambda n: abs(n["b"][0] - old["b"][0]) + abs(n["b"][1] - old["b"][1]))
+
+        def matches(n):
+            return identity(n) == identity(old) and label(n) == label(old)
+
+        def hint(n):
+            if n["field"]:
+                return "field"
+            return json.dumps(label(n)[:60], ensure_ascii=False) if label(n) else "button"
+
+        # Never chase the nearest of several identical labels after the list moves or one row disappears.
+        same = [n for n in fresh if matches(n)]
+        if same:
+            previous = [n for n in i.tree.nodes if matches(n)]
+            if len(previous) > 1 or len(same) > 1:
+                here = [n for n in same if center(n) == center(old)]
+                if len(here) != 1 or sorted(map(center, previous)) != sorted(map(center, same)):
+                    raise Fail("%s is ambiguous after the screen changed: call nodes or use a unique selector" % ref)
+                same = here
+            elif not (label(old) or old["id"] or old.get("box_id")) and old["b"] != same[0]["b"]:
+                same = []
+
+        # A dialog can leave the original node in the dump. Refuse a new control at the tap point,
+        # even when the old node still matches. A clickable row around a label can already be there.
+        target = same[0] if same else None
+        underneath = collections.Counter((identity(n), label(n)) for n in i.tree.nodes
+                                          if n is not old and contains(n, center(old)))
+        point = center(target or old)
+        blockers = []
+        for n in fresh:
+            if n is target or not (n["click"] or n["field"]) or not contains(n, point):
+                continue
+            key = identity(n), label(n)
+            if underneath[key] <= 0:
+                blockers.append(hint(n))
+            underneath[key] -= 1
+        if blockers:
+            raise Fail("%s: %d,%d is now occupied by %s: call nodes" % (ref, *point, ", ".join(blockers[:3])))
+        if target:
+            return target
+        known = {label(n) for n in i.tree.nodes}
+        new = [hint(n) for n in fresh if label(n) and label(n) not in known and not n["field"]]
+        raise Fail("%s is no longer on screen%s: call nodes" % (ref, " (new: " + ", ".join(new[:3]) + ")" if new else ""))
 
     def select(self, i, sel):
         """The on-screen nodes a selector names (the instance's `ui find`), each with its ref where the last answer has one."""
@@ -804,6 +855,7 @@ class Server:
                 raise Fail("count needs one ref, text, selector, or integer x and y")
 
         before = self.prepare(i)
+        shifts = []
         for k in range(count):
             try:
                 pause = delay / 1000 if k else 0
@@ -816,13 +868,20 @@ class Server:
                 if sequence or not k:
                     if k and "x" not in sequence[k]:
                         self.drawn(i)
-                    x, y = self.tap_point(i, sequence[k] if sequence else a)
+                    target = sequence[k] if sequence else a
+                    x, y = self.tap_point(i, target)
+                    if target.get("ref"):
+                        old = next(n for n in i.tree.nodes if n["ref"] == target["ref"])
+                        if center(old) != (x, y):
+                            shifts.append("%s shifted from %d,%d to %d,%d" % (old["ref"], *center(old), x, y))
                 r = self.act(i, "tap %d %d" % (x, y))
             except Fail as e:
                 if count == 1:
                     raise
                 raise Fail("tap %d of %d failed (%d confirmed, do not repeat): %s" % (k + 1, count, k, e))
         head = "tap %d,%d %s" % (x, y, r) if count == 1 else "tap x%d %s" % (count, r)
+        if shifts:
+            head += " (" + ", ".join(shifts) + ")"
         return self.finish_action(i, head, before, a)
 
     def t_type(self, a):

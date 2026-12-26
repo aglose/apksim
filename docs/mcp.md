@@ -195,11 +195,17 @@ tap 734,1486 ok | MainActivity
 ```
 
 By default the server waits for `settle`, reads `nodes`, and lists `+` added, `-` removed and `~` changed
-nodes against the last answer. A reference (`e1`) is never reused and stays with a node while it is on screen (the same
-text, or the same place with other text). A text-less clickable box holding one text node is folded into it, so a
+nodes against the last answer. A reference (`e1`) stays with a node of the same kind and id while it is on screen
+(the same text, or the same place with other text). A text-less clickable box holding one text node is folded into it, so a
 nav item or list row is one line; the answer lists changed, then added, then removed nodes, and more than 30 end with a pointer to `nodes` (so on a
 new screen it is what went that is cut, not what came). A node line is
 `ref "label" click|field`.
+
+Before acting on a ref, MCP checks the live screen again. A tap follows a matching label that moved
+and reports the old and new coordinates. If a label changed between calls, identical rows moved,
+or another clickable control appeared over the target, MCP refuses the input. The error can name
+the new control or show up to three new labels. Call `nodes` for fresh refs. For lists that can
+reorder, prefer a unique test tag. Identical rows can swap places without changing the screen dump.
 
 ### Selectors
 

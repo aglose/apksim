@@ -366,6 +366,48 @@ conn.rf.readline.return_value = "ok\n"
 with patch.object(mcp, "left", return_value=0.05):
     mcp.Instance.cmd(conn, "tap 3 4")
 check(conn.sock.settimeout.call_args[0] == (0.05,), "a late tap gets only the remaining 50 ms")
+
+# Change the screen between handing out refs and dispatching input. Keep the real parsing and diff.
+def changed_screen(before, after):
+    server = mcp.Server.__new__(mcp.Server)
+    inst = Mock(id="a1", tree=mcp.Tree())
+    server.inst = {inst.id: inst}
+    inst.tree.update(mcp.parse_nodes(before))
+    commands = []
+
+    def cmd(text):
+        commands.append(text)
+        return {"nodes": after, "activity": "x.Main", "settle 2500 150": "settled"}.get(text, "ok")
+
+    inst.cmd = cmd
+    try:
+        reply = server.t_tap({"ref": "e1"})
+    except mcp.Fail as error:
+        reply = str(error)
+    return reply, [c for c in commands if c.startswith("tap ")]
+
+
+def rename(y, tag):
+    return '[0,%d,40,%d] clickable id="%s" ; [2,%d,10,%d] desc="Rename" ; ' % (y, y + 20, tag, y, y + 10)
+
+
+first, second = rename(0, "row-1"), rename(40, "row-2")
+t, taps = changed_screen(first + second, rename(0, "row-2") + rename(40, "row-1"))
+check(taps == ["tap 20 50"] and "e1 shifted from 20,10 to 20,50" in t and "no change" in t,
+      "the ref follows its folded box's id when two identical icons trade places")
+t, taps = changed_screen(first, rename(0, "row-2"))
+check(not taps and "occupied" in t, "a replacement icon with the same label and position gets no tap")
+t, taps = changed_screen(first, first + '[0,0,50,35] clickable text="Confirm" ; ')
+check(not taps and "occupied" in t and "Confirm" in t, "a new control overlapping a still visible target blocks input")
+duplicates = rename(0, "") + rename(40, "")
+t, taps = changed_screen(duplicates, duplicates)
+check(taps == ["tap 20 10"], "two rows with the same label stay tappable on an unchanged screen")
+t, taps = changed_screen(duplicates, rename(40, ""))
+check(not taps and "ambiguous" in t, "a vanished row does not redirect a tap to its sibling")
+t, taps = changed_screen(first, '[0,60,20,80] text="Closed" ; [0,80,20,90] field text="draft" ; ')
+check(not taps and "no longer on screen" in t and "Closed" in t and "draft" not in t,
+      "a missing target reports fresh labels without field contents")
+
 # --- an instance's `error:` answer is the tool's error; a targeted swipe names one node; a fractional density passes
 q, qc = stuck("err", 5)
 qc.ok("launch", apk=apk)
