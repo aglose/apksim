@@ -358,6 +358,61 @@ class MediaStoreTest {
     assertEquals("by path", resolver.openInputStream(scanned.single()!!)!!.use { it.readBytes().decodeToString() })
   }
 
+  /** Saves [name] and opens it, so that its row and its file are known to agree. */
+  private fun savedAndOpened(name: String): Pair<Uri, File> {
+    val uri = resolver.insert(downloads, values(name, "text/plain"))!!
+    save(uri, "first".toByteArray())
+    InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+    assertEquals("5", row(uri, MediaColumns.SIZE)[MediaColumns.SIZE])
+    assertEquals("first", resolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() })
+    return uri to File(row(uri, MediaColumns.DATA)[MediaColumns.DATA]!!)
+  }
+
+  /** A device's scan of a file written by path may come a moment after the write. */
+  private fun waitUntil(what: String, met: () -> Boolean) {
+    val deadline = System.nanoTime() + 10_000_000_000
+    while (!met()) {
+      assertTrue(what, System.nanoTime() < deadline)
+      SystemClock.sleep(20)
+    }
+  }
+
+  @Test
+  fun anItemWhoseFileWasRewrittenByPathIsReadAgain() {
+    val (uri, file) = savedAndOpened("rewritten.txt")
+    file.writeText("second, longer")
+    assertEquals("second, longer", resolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() })
+    waitUntil("the row has the new size") { row(uri, MediaColumns.SIZE)[MediaColumns.SIZE] == "14" }
+    assertEquals(listOf("rewritten.txt"), names(downloads))
+  }
+
+  /** Shared storage ignores case, so the old path still opens the file: only its name on disk tells. */
+  @Test
+  fun anItemWhoseFileWasRenamedInCaseByPathHasTheNewName() {
+    val (uri, file) = savedAndOpened("case.txt")
+    assertTrue(file.renameTo(File(file.parentFile, "Case.txt")))
+    waitUntil("the row has the new name") { row(uri, MediaColumns.DISPLAY_NAME)[MediaColumns.DISPLAY_NAME] == "Case.txt" }
+    assertEquals("first", resolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() })
+  }
+
+  @Test
+  fun anItemWhoseFileWasDeletedByPathIsGone() {
+    val (uri, file) = savedAndOpened("deleted.txt")
+    assertTrue(file.delete())
+    assertThrows(FileNotFoundException::class.java) { resolver.openInputStream(uri) }
+    assertEquals(0, resolver.query(uri, null, null, null, null)!!.use { it.count })
+    assertEquals(emptyList<String>(), names(downloads))
+  }
+
+  @Test
+  fun aFileAddedByPathIsListedAlsoAfterAnotherItemWasOpened() {
+    val (uri, file) = savedAndOpened("there.txt")
+    File(file.parentFile, "added.txt").writeText("by path")
+    assertEquals("first", resolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() })
+    assertEquals("5", row(uri, MediaColumns.SIZE)[MediaColumns.SIZE])
+    waitUntil("the added file is listed") { names(downloads).toSet() == setOf("there.txt", "added.txt") }
+  }
+
   @Test
   fun aTrashedItemIsHiddenButNotGone() {
     val uri = resolver.insert(downloads, values("old.txt", "text/plain"))!!

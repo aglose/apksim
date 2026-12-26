@@ -45,6 +45,7 @@ import java.lang.reflect.Modifier;
 import java.nio.ByteBuffer;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -76,7 +77,8 @@ import org.robolectric.shadows.ShadowEnvironment;
  * <p>The table is a SQLite database: media.db in the slot's device folder for a running instance (a saved picture is
  * still listed at the next launch), in memory for a test, as each test starts with an empty /sdcard. The files are the
  * truth: before every answer the folder is looked over ({@link #sync}), so what the app wrote with java.io.File or adb
- * pushed is listed and what was deleted is not, without the scan a device runs on its own.
+ * pushed is listed and what was deleted is not, without the scan a device runs on its own. Only one item, opened or
+ * asked for by its Uri, is answered without that while its row agrees with its own file ({@link #agrees}).
  */
 public final class MediaStoreProvider extends ContentProvider {
   static final String AUTHORITY = MediaStore.AUTHORITY;
@@ -468,7 +470,7 @@ public final class MediaStoreProvider extends ContentProvider {
     try {
       synchronized (this) {
         SQLiteDatabase d = db();
-        sync(d);
+        if (!oneRow(t, args) || !agrees(d, t.id)) sync(d);
         SQLiteQueryBuilder qb = builder(uri, t, args, false);
         List<String> honored = new ArrayList<>();
         String selection = args.getString(ContentResolver.QUERY_ARG_SQL_SELECTION);
@@ -504,6 +506,12 @@ public final class MediaStoreProvider extends ContentProvider {
     } finally {
       StrictMode.setThreadPolicy(policy);
     }
+  }
+
+  /** Whether the answer is of one item's row alone: a selection may hold a subquery over the others. */
+  private static boolean oneRow(Target t, Bundle args) {
+    return t.item() && args.getString(ContentResolver.QUERY_ARG_SQL_SELECTION) == null
+        && args.getString(ContentResolver.QUERY_ARG_SQL_HAVING) == null;
   }
 
   private static String order(Bundle args, String[] sortColumns, List<String> honored) {
@@ -1081,6 +1089,26 @@ public final class MediaStoreProvider extends ContentProvider {
     });
   }
 
+  /**
+   * Whether {@link #sync} would leave the item's row as it is, found out from its own file: a regular one, of the size
+   * and time last seen, whose path is the row's to the letter. The real path tells a rename that changed only the case
+   * and a folder replaced by a link, which sync does not follow. Then an item is opened without a walk of /sdcard; what
+   * else changed there is found, and told, at the next answer that lists a collection.
+   */
+  private static boolean agrees(SQLiteDatabase d, long id) {
+    Row r = row(d, id);
+    if (r == null || r.seen == null) return false;
+    Path file = r.file.toPath(), root = root().toPath();
+    if (!file.startsWith(root)) return false;
+    try {
+      BasicFileAttributes a = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+      return a.isRegularFile() && stamp(a).equals(r.seen)
+          && file.toRealPath().equals(root.toRealPath().resolve(root.relativize(file)));
+    } catch (IOException e) {
+      return false;
+    }
+  }
+
   /** A row as {@link #sync} compares it, and a file. */
   private record Known(long id, String path, String seen) {}
 
@@ -1253,7 +1281,7 @@ public final class MediaStoreProvider extends ContentProvider {
       File file;
       synchronized (this) {
         SQLiteDatabase d = db();
-        sync(d);
+        if (!agrees(d, t.id)) sync(d);
         Row r = row(d, t.id);
         if (r == null || t.in.rows() != null && !is(d, t.id, t.in.rows())) throw new FileNotFoundException("No item at " + uri);
         if (write ? !owned(d, t.id) : !is(d, t.id, readable())) throw refused(d, uri, t);
