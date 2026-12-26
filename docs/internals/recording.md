@@ -46,6 +46,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   cold launch; not a here-string, which bash 3.2 writes to the temp folder); `Replay` types the run's final text over its events, only into a password field, and `NetEngine.blanked` makes the request that is matched, logged and reported. `scripts/check-secrets.sh` (CI), `scripts/replay-check.py --secrets` (by hand); an unmatched request that differs only in query values names `--network-ignore-query NAME`, and
   `apksim replay --loose` (`--network-loose`) answers it from the closest such entry, marked in the report.
   `scripts/bisect-rec.py BUNDLE BUILD...`: the first build whose replay diverges, an HTML report (`bisect-rec-check.py`).
+  `bisect-rec-check.py APP.apk [OUT]` used to clear OUT even for a missing APK. It checks the inputs first,
+  refuses symlinks in the output path and takes only a new or empty explicit OUT (as in CI). With OUT omitted
+  it prints and keeps a fresh `work/bisect-check/run-*` directory each time. `python3 scripts/bisect-rec-output-check.py`
+  checks refusals, staging and reruns with stand-ins for recording, Docker and the bisect.
   `apksim replay --journey` writes journey.json (taps resolved to nodes: `Journey`), run by `scripts/journey.py` (JUnit XML; `journey-start-check.py`: its start and steps' timing, against a stand-in apksim; `check-journey.sh`: `JourneyCheck`, which texts it may expect and how taps and presses become steps, on a stand-in screen).
   Handwritten `expect` entries may match `desc` via `nodes` or a visible `view` class via `ui tree`.
   `home-resume` checks `stack` before and after Home and requires the original class resumed and `stats`

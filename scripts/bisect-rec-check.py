@@ -3,6 +3,9 @@
 
 Usage: bisect-rec-check.py APP.apk [OUT] [--image IMAGE] [--bundle BUNDLE] [--changed APK]
 
+Give a new or empty directory for OUT, without symlinks in its path. Omit OUT to keep each run in a fresh
+directory under work/bisect-check.
+
 Records the Trips rename with `--rec all` (or takes --bundle), then bisects it over six builds, oldest first:
 
   1, 2  the app                                  good
@@ -18,7 +21,8 @@ index.html shows the recorded frame, the last good and first bad builds' frames 
 the changed build must be the first bad one. Then [app, app, app]: no build diverges, and the last good one is the
 newest replayed (3), not the oldest. --image replays in the Linux image.
 """
-import argparse, json, os, re, shutil, socket, subprocess, sys, time, zipfile
+import argparse, json, os, re, shutil, socket, subprocess, sys, tempfile, time, zipfile
+from pathlib import Path
 
 ROOT = os.path.abspath(os.path.dirname(os.path.abspath(sys.argv[0])) + "/..")
 PORT = int(os.environ.get("BISECTCHECK_PORT", "7612"))
@@ -132,20 +136,40 @@ def bisect(a, bundle, out, builds_file=None, builds=()):
     return r.returncode, data, took
 
 
+def output_dir(a):
+    out = Path(ROOT, "work/bisect-check") if a.out is None else Path(a.out).absolute()
+    for part in (*reversed(out.parents), out):
+        if part.is_symlink():
+            sys.exit(f"bisect-rec-check: OUT goes through a symlink ({part}), use the real path")
+    out = out.resolve()
+    for f in (a.app, a.bundle, a.changed):
+        if f is None:
+            continue
+        if not os.path.isfile(f):
+            sys.exit(f"bisect-rec-check: no input file at {f}")
+        if out in Path(f).resolve().parents:
+            sys.exit(f"bisect-rec-check: {f} is inside OUT ({out}), pass another OUT")
+    out.mkdir(parents=True, exist_ok=True)
+    if a.out is None:
+        return tempfile.mkdtemp(dir=str(out), prefix="run-")
+    if any(out.iterdir()):
+        sys.exit(f"bisect-rec-check: OUT ({out}) is not empty, pass a new or empty directory")
+    return str(out)
+
+
 def main():
     ap = argparse.ArgumentParser(usage=__doc__)
     ap.add_argument("app")
-    ap.add_argument("out", nargs="?", default=os.path.join(ROOT, "work/bisect-check"))
+    ap.add_argument("out", nargs="?")
     ap.add_argument("--image")
     ap.add_argument("--bundle")
     ap.add_argument("--changed")
     a = ap.parse_args()
-    a.out = os.path.abspath(a.out)
-    for f in [a.app, a.bundle, a.changed]:
-        if f and os.path.realpath(f).startswith(os.path.realpath(a.out) + os.sep):
-            sys.exit(f"bisect-rec-check: {f} is inside OUT ({a.out}), which is emptied first; pass another OUT")
-    shutil.rmtree(a.out, ignore_errors=True)
-    os.makedirs(a.out)
+    try:
+        a.out = output_dir(a)
+    except OSError as e:
+        sys.exit(f"bisect-rec-check: cannot prepare OUT: {e}")
+    print("bisect-rec-check: output " + a.out)
     shutil.copy(a.app, os.path.join(a.out, "app.apk"))
     a.app = os.path.join(a.out, "app.apk")
     if a.image:
