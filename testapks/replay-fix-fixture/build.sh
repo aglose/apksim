@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds two separately compiled APKs signed with the same throwaway key (issue 1025):
-# - replay-fix-base.apk:  CalcActivity displays "Total: 1.0" after tapping Calculate
-# - replay-fix-fixed.apk: CalcActivity displays "Total: 8.0" after tapping Calculate
+# - replay-fix-base.apk:  ResultActivity displays "Total: 1.0" after tapping Open Calculator -> Calculate
+# - replay-fix-fixed.apk: ResultActivity displays "Total: 8.0" after tapping Open Calculator -> Calculate
 # Committed so scripts/pr-evidence-two-apks-check.py runs in CI without the Android SDK; any
 # contributor with the Android SDK can rebuild both from source with this script.
 set -euo pipefail
@@ -11,6 +11,10 @@ BT="$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)"
 ANDROID_JAR="$SDK/platforms/android-36/android.jar"
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
+
+sha256() {
+  if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$@"; else sha256sum "$@"; fi
+}
 
 KEYSTORE="$OUT/throwaway-debug.jks"
 keytool -genkeypair -keystore "$KEYSTORE" -storepass android -keypass android \
@@ -45,8 +49,8 @@ PY
 build_one base "Total: 1.0"
 build_one fixed "Total: 8.0"
 
-base_sha=$(sha256sum "$HERE/replay-fix-base.apk" | awk '{print $1}')
-fixed_sha=$(sha256sum "$HERE/replay-fix-fixed.apk" | awk '{print $1}')
+base_sha=$(sha256 "$HERE/replay-fix-base.apk" | awk '{print $1}')
+fixed_sha=$(sha256 "$HERE/replay-fix-fixed.apk" | awk '{print $1}')
 test "$base_sha" != "$fixed_sha"
 cert_base=$("$BT/apksigner" verify --print-certs "$HERE/replay-fix-base.apk" | grep "SHA-256 digest" | head -1)
 cert_fixed=$("$BT/apksigner" verify --print-certs "$HERE/replay-fix-fixed.apk" | grep "SHA-256 digest" | head -1)

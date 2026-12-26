@@ -8,8 +8,8 @@ testapks/replay-fix-fixture/build.sh, same signing key, distinct SHA-256).
 
 1. Confirms BASE.apk and FIXED.apk have distinct SHA-256 digests.
 2. Records an offline task on BASE.apk (`--rec all --rec-checkpoint 0 --no-network`):
-   Home ("Step 1: Home") -> checkpoint -> tap "Open Calculator" -> CalcActivity ("Total: pending") -> tap "Calculate"
-   -> "Total: 1.0", capturing the "Total: 1.0" TextView's bounds.
+   Home ("Step 1: Home") -> checkpoint -> tap "Open Calculator" -> CalcActivity ("Order Summary") -> tap "Calculate"
+   -> ResultActivity ("Total: 1.0"), capturing the "Total: 1.0" TextView's bounds.
 3. Runs `pr-evidence.py verify` twice (initial + repeat) against BASE.apk and FIXED.apk:
    - Both runs exit 0 (**PASS**);
    - BASE.apk matches at every point with 0 differing pixels (no unrelated differences);
@@ -18,10 +18,11 @@ testapks/replay-fix-fixture/build.sh, same signing key, distinct SHA-256).
    - Both runs report the same divergence point and pixel count.
 4. Confirms `verify --expect same` on BASE.apk vs BASE.apk exits 0, and `verify` (expecting fix) on BASE.apk vs BASE.apk
    exits 1.
-5. Runs `pr-evidence.py run` with a temporary git repo whose commit edits CalcActivity.java ("Total: 1.0" -> "Total: 8.0")
-   and checks baseline, verify, diff (CalcActivity selected, text change reported), and comment (PASS + copied images).
+5. Runs `pr-evidence.py run` with a temporary git repo whose commit edits ResultActivity.java ("Total: 1.0" -> "Total: 8.0")
+   and checks baseline, verify, diff (ResultActivity selected, text change reported), and comment (PASS + all 6 images).
 
---image IMAGE runs inside the Linux image. OUT (default work/pr-evidence-two-apks-check) is emptied first.
+--image IMAGE runs inside the Linux image. Each run writes into a fresh `run-*` subdirectory under OUT (default
+work/pr-evidence-two-apks-check), leaving any existing files in OUT untouched.
 """
 import argparse, hashlib, json, os, re, shutil, socket, subprocess, sys, time
 
@@ -57,17 +58,44 @@ def check(ok, what, detail=""):
 
 class Drive:
     def __init__(self, port, log):
+        self.s = None
+        self.f = None
         for _ in range(900):
+            s = None
+            f = None
             try:
-                self.s = socket.create_connection(("127.0.0.1", port), timeout=1)
-                self.s.settimeout(60)
-                self.f = self.s.makefile("rw")
+                s = socket.create_connection(("127.0.0.1", port), timeout=1)
+                s.settimeout(60)
+                f = s.makefile("rw")
+                self.s, self.f = s, f
                 if self("ping") == "pong":
                     return
+                self.close()
             except OSError:
-                pass
+                if f is not None:
+                    try:
+                        f.close()
+                    except OSError:
+                        pass
+                if s is not None:
+                    try:
+                        s.close()
+                    except OSError:
+                        pass
+                self.s = None
+                self.f = None
             time.sleep(0.2)
         raise SystemExit("the app never answered on its control port: " + read(log)[-3000:])
+
+    def close(self):
+        for h in (self.f, self.s):
+            if h is not None:
+                try:
+                    h.close()
+                except OSError:
+                    pass
+        self.f = None
+        self.s = None
 
     def __call__(self, cmd):
         self.f.write(cmd + "\n")
@@ -77,6 +105,15 @@ class Drive:
     def nodes(self):
         return [(tuple(map(int, m.groups()[:4])), m.group(5))
                 for m in re.finditer(r'\[(\d+),(\d+),(\d+),(\d+)\][^;]*?\stext="((?:[^"\\]|\\.)*)"', self("nodes"))]
+
+    def screen_size(self):
+        for rec in self("nodes tree").split("\x1e"):
+            cols = rec.split("\t")
+            if len(cols) >= 5 and cols[0] == "0":
+                m = re.fullmatch(r"0,0,(\d+),(\d+)", cols[4])
+                if m:
+                    return int(m.group(1)), int(m.group(2))
+        return (822, 1782)
 
     def texts(self):
         return [t for _, t in self.nodes()]
@@ -112,63 +149,68 @@ def evidence():
 def record(out, base_apk):
     print("== record the bug on base APK")
     log = os.path.join(out, "record.log")
-    p = subprocess.Popen(
-        [apksim(), "--control", "auto", "--headless", "--fresh", "--data-slots", "twoapkcheck",
-         "--rec", "all", "--rec-checkpoint", "0", "--no-network", base_apk],
-        stdout=open(log, "w"), stderr=subprocess.STDOUT, cwd=out, env=dict(os.environ, APKSIM_STANDBY="0"))
     result_box = None
     screen_size = (822, 1782)
-    try:
-        port = None
-        for _ in range(1200):
-            m = re.search(r"\[apksim\] control port (\d+)", read(log))
-            if m:
-                port = int(m.group(1))
-                break
-            if p.poll() is not None:
-                break
-            time.sleep(0.1)
-        if port is None:
-            raise SystemExit("record: no control port: " + read(log)[-3000:])
-        d = Drive(port, log)
-        d("settle 20000")
-        # Read actual device screen size from the root view bounds if available.
-        m_root = re.search(r"\[0,0,(\d+),(\d+)\]", d("nodes"))
-        if m_root:
-            screen_size = (int(m_root.group(1)), int(m_root.group(2)))
-        check(d.find_bounds("Step 1: Home", 20) is not None, "home screen visible before checkpoint", str(d.texts()))
-        cp = ""
-        for _ in range(20):
-            cp = d("rec checkpoint now")
-            if cp.startswith("checkpoint #"):
-                break
-            time.sleep(0.5)
-        check(cp.startswith("checkpoint #"), f"checkpoint taken: {cp}")
-        time.sleep(1.0)
-        d.tap_text("Open Calculator")
-        d("settle 10000")
-        check(d.find_bounds("Order Summary", 20) is not None, "CalcActivity shows 'Order Summary' before Calculate", str(d.texts()))
-        time.sleep(1.0)
-        d.tap_text("Calculate")
-        d("settle 10000")
-        result_box = d.find_bounds(BUG, 20)
-        check(result_box is not None, f"ResultActivity shows bug '{BUG}' at {result_box}", str(d.texts()))
-        time.sleep(1.0)
-        bundle = os.path.join(out, "bug.apkrec")
-        s = d("rec save 60 " + bundle)
-        check(s.startswith("saving"), f"saved recording: {s}")
-        for _ in range(100):
-            if "KB in" in d("rec"):
-                break
-            time.sleep(0.2)
-        d("quit")
+    with open(log, "w") as lf:
+        p = subprocess.Popen(
+            [apksim(), "--control", "auto", "--headless", "--fresh", "--data-slots", "twoapkcheck",
+             "--rec", "all", "--rec-checkpoint", "0", "--no-network", base_apk],
+            stdout=lf, stderr=subprocess.STDOUT, cwd=out, env=dict(os.environ, APKSIM_STANDBY="0"))
+        d = None
         try:
-            p.wait(timeout=60)
-        except subprocess.TimeoutExpired:
-            pass
-    finally:
-        if p.poll() is None:
-            p.kill()
+            port = None
+            for _ in range(1200):
+                m = re.search(r"\[apksim\] control port (\d+)", read(log))
+                if m:
+                    port = int(m.group(1))
+                    break
+                if p.poll() is not None:
+                    break
+                time.sleep(0.1)
+            if port is None:
+                raise SystemExit("record: no control port: " + read(log)[-3000:])
+            d = Drive(port, log)
+            d("settle 20000")
+            screen_size = d.screen_size()
+            check(d.find_bounds("Step 1: Home", 20) is not None, "home screen visible before checkpoint", str(d.texts()))
+            cp = ""
+            for _ in range(20):
+                cp = d("rec checkpoint now")
+                if cp.startswith("checkpoint #"):
+                    break
+                time.sleep(0.5)
+            check(cp.startswith("checkpoint #"), f"checkpoint taken: {cp}")
+            time.sleep(1.0)
+            d.tap_text("Open Calculator")
+            d("settle 10000")
+            check(d.find_bounds("Order Summary", 20) is not None, "CalcActivity shows 'Order Summary' before Calculate", str(d.texts()))
+            time.sleep(1.0)
+            d.tap_text("Calculate")
+            d("settle 10000")
+            result_box = d.find_bounds(BUG, 20)
+            check(result_box is not None, f"ResultActivity shows bug '{BUG}' at {result_box}", str(d.texts()))
+            time.sleep(1.0)
+            bundle = os.path.join(out, "bug.apkrec")
+            s = d("rec save 60 " + bundle)
+            check(s.startswith("saving"), f"saved recording: {s}")
+            for _ in range(100):
+                if "KB in" in d("rec"):
+                    break
+                time.sleep(0.2)
+            d("quit")
+            try:
+                p.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                pass
+        finally:
+            if d is not None:
+                d.close()
+            if p.poll() is None:
+                p.kill()
+                try:
+                    p.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    pass
     return bundle, result_box, screen_size
 
 
@@ -285,6 +327,9 @@ def inside(base_apk, fixed_apk, out):
     check("**PASS**" in md and FIXED in md and "→" in md, "comment has PASS verdict and text diff", md[:800])
     check({"replay-recorded.jpg", "replay-new.jpg", "replay-diff.png"} <= set(names),
           f"comment copied replay pictures: {names}")
+    stems = [x for x in names if x.startswith("screen-")]
+    check(len(stems) == 3 and all(any(x.endswith(e) for x in stems) for e in ("-before.png", "-after.png", "-diff.png")),
+          f"comment copied screen before/after/diff pictures: {stems}")
 
     print()
     if problems:
