@@ -66,6 +66,16 @@ final class TapSpots {
     }
   }
 
+  /** An event while the app is hidden, which reaches no app: a finger that was down before still takes its spot along when it lifts. */
+  static void lift(SimWindow.Event e) {
+    switch (e.type()) {
+      case SimWindow.UP, SimWindow.CANCEL, SimWindow.SECOND_UP -> event(e);
+      case SimWindow.TOUCH2_UP -> two(e.type(), e.x(), e.y(), Float.NaN, Float.NaN);
+      default -> {
+      }
+    }
+  }
+
   /** Both fingers of a two-finger gesture (TOUCH2_DOWN, MOVE or UP), where Host has worked out the second one. */
   static void two(int type, float x1, float y1, float x2, float y2) {
     boolean down = type != SimWindow.TOUCH2_UP;

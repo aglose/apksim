@@ -360,11 +360,10 @@ public class Host {
                 if (cursorOn() && !TapSpots.on) SimWindow.cursor(up);
                 closed = dispatch(up, swipe.at, List.of());
               }
-            } else if (e.type() == SimWindow.UP) {
-              if (TapSpots.on) TapSpots.event(e);  // lifts a spot of a touch the app had before it went away
-              controls.show();  // a click on the home or lock screen brings the app back
             } else {
-              closed = e.type() == SimWindow.CLOSE;
+              if (TapSpots.on) TapSpots.lift(e);  // of a touch the app had before it went away
+              if (e.type() == SimWindow.UP) controls.show();  // a click on the home or lock screen brings the app back
+              else closed = e.type() == SimWindow.CLOSE;
             }
           }
         }
@@ -2577,7 +2576,8 @@ public class Host {
     settledTreeRev = -1;
     FlightRecorder.input(e, now, missed);
     if (Updates.stopAsked && !stack.isEmpty() && e.type() != SimWindow.MOVE && e.type() != SimWindow.UP) Updates.stopAsked = false;  // the app is in use again
-    if (TapSpots.on) TapSpots.event(e);  // Show taps: drawn above the app, the event goes on unchanged
+    // Show taps: drawn above the app, the event goes on unchanged. A move of a further finger that is not down goes nowhere (below).
+    if (TapSpots.on && (e.type() != SimWindow.SECOND_MOVE || fingers.containsKey(fingerId(e)))) TapSpots.event(e);
     switch (e.type()) {
       case SimWindow.DOWN, SimWindow.MOVE, SimWindow.UP, SimWindow.CANCEL -> {
         dispatchTouch(e, now, missed);

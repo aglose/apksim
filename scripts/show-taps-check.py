@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Show taps (TapSpots: `debug taps`, Debug > Show Taps) against the test app's apksim://taps.
 
-Usage: show-taps-check.py APK [--window]
+Usage: show-taps-check.py APK [--window] [--apksim COMMAND]
 
 Headless, always:
 - a fresh launch has the option off and show_touches unset, as a device that never used it;
@@ -13,12 +13,16 @@ Headless, always:
 --window, on a Mac: a window in the background. With a finger held on the blank part of the screen, `wshot` shows a spot
 there with the option on and nothing with it off, `shot` never has it, and the spot is gone after the release.
 A second finger gets its own spot that follows it, releasing the first one takes both away, and a one-finger tap after
-that shows no spot where the second finger was.
+that shows no spot where the second finger was. A finger that lifts while the app is in the background takes its spot
+away, however it lifts, and a move of a second finger that is not down draws none.
+--apksim COMMAND: how to start apksim (default ./apksim of this checkout); CI runs the headless part inside the Linux
+image with it (ci-smoke.sh's `device` part).
 
 Uses its own data slots (--data-slots showtaps) and ports. Exit 0 when everything passes, 1 otherwise.
 """
 import os
 import re
+import shlex
 import socket
 import subprocess
 import sys
@@ -27,6 +31,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 failures = []
+apksim = [os.path.join(ROOT, "apksim")]
 
 
 def check(ok, what):
@@ -48,7 +53,7 @@ class Instance:
         self.port = free_port()
         self.log_path = os.path.join(out, f"run-{self.port}.log")
         self.log = open(self.log_path, "w")
-        cmd = [os.path.join(ROOT, "apksim"), "--control", str(self.port), "--data-slots", "showtaps", *options, apk]
+        cmd = [*apksim, "--control", str(self.port), "--data-slots", "showtaps", *options, apk]
         self.proc = subprocess.Popen(cmd, stdout=self.log, stderr=subprocess.STDOUT, cwd=ROOT)
         deadline = time.time() + 90
         while time.time() < deadline:
@@ -209,18 +214,29 @@ def window(apk, out):
     inst = Instance(apk, out, "--window", "background", "--fresh")
     try:
         open_taps(inst)
-        # A new window grows to its size, pausing on the way: compare captures only once one is as wide as the
-        # content `window` reports (points times pixels per point).
-        m = re.search(r"content (\d+)x\d+ pt, ([\d.]+) px/pt", inst.say("window"))
-        wide = round(int(m.group(1)) * float(m.group(2))) if m else 0
+        # A new window grows to its size, pausing on the way: compare captures only once one is as wide as the content
+        # `window` reports (its points, times the display's 1 or 2 pixels each) and stays so for 1.5 s.
         probe = os.path.join(out, "probe.ppm")
+        wide = same = 0
         for _ in range(80):
+            m = re.search(r"content (\d+)x\d+ pt", inst.say("window"))
+            points = int(m.group(1)) if m else 0
             inst.say(f"wshot {probe}")
-            if ppm(probe)[0] == wide:
+            was, wide = wide, ppm(probe)[0]
+            same = same + 1 if wide == was and min(abs(wide - points), abs(wide - 2 * points)) <= 2 else 0
+            if same == 6:
                 break
             time.sleep(0.25)
-        check(ppm(probe)[0] == wide, f"the window reaches its size ({ppm(probe)[0]} px wide, {wide} wanted)")
+        check(same == 6, f"the window reaches its size ({wide} px wide, for {points} points)")
         time.sleep(0.5)
+        def capture(path):
+            """A `wshot`, taken again while the system shows the window at another size (Mission Control, say)."""
+            for _ in range(20):
+                inst.say(f"wshot {path}")
+                if ppm(path)[0] == wide:
+                    break
+                time.sleep(0.25)
+
         x, y = 411, 260  # the blank top of the screen: nothing there reacts to a touch
 
         def held(name):
@@ -228,7 +244,7 @@ def window(apk, out):
             time.sleep(0.4)
             w = os.path.join(out, name + ".ppm")
             s = os.path.join(out, name + ".png")
-            inst.say(f"wshot {w}")
+            capture(w)
             inst.say(f"shot {s}")
             inst.say(f"touch up {x} {y}")
             time.sleep(0.6)  # the spot fades in 0.15 s
@@ -240,7 +256,7 @@ def window(apk, out):
         on_window, on_shot = held("held-on")
         after = os.path.join(out, "after.ppm")
         after_shot = os.path.join(out, "after.png")
-        inst.say(f"wshot {after}")
+        capture(after)
         inst.say(f"shot {after_shot}")
         after_window = ppm(after)
         spot = differing(off_window, on_window, 0.08, 0.30)
@@ -258,11 +274,11 @@ def window(apk, out):
         inst.say(f"touch second-down {x2} {y2}")
         time.sleep(0.4)
         two = os.path.join(out, "two.ppm")
-        inst.say(f"wshot {two}")
+        capture(two)
         inst.say(f"touch up {x} {y}")
         time.sleep(0.6)
         gone = os.path.join(out, "two-after.ppm")
-        inst.say(f"wshot {gone}")
+        capture(gone)
         both = differing(off_window, ppm(two), 0.08, 0.30)
         check(spot > 0 and both > spot * 1.5, f"a second finger gets its own spot ({both} pixels differ, one spot was {spot})")
         left = differing(off_window, ppm(gone), 0.08, 0.30)
@@ -276,7 +292,7 @@ def window(apk, out):
         inst.say(f"touch move {x} {y} 1 {x2} {low}")
         time.sleep(0.4)
         moved = os.path.join(out, "moved.ppm")
-        inst.say(f"wshot {moved}")
+        capture(moved)
         inst.say(f"touch up {x} {y}")
         time.sleep(0.6)
         below = differing(off_window, ppm(moved), 0.75, 0.95)
@@ -299,6 +315,47 @@ def window(apk, out):
                 break
         check(own > 0 and ghost == 0,
               f"a later one-finger tap shows no spot of a finger already lifted ({ghost} pixels differ there, {own} fading at the tap)")
+
+        # A second finger that is not down moves: the app gets no such event, so no spot either.
+        inst.say(f"touch down {x} {y}")
+        inst.say(f"touch move {x} {y} 1 {x2} {low}")
+        time.sleep(0.4)
+        stray = os.path.join(out, "stray.ppm")
+        capture(stray)
+        inst.say(f"touch up {x} {y}")
+        time.sleep(0.6)
+        below = differing(off_window, ppm(stray), 0.75, 0.95)
+        check(below == 0, f"a move of a second finger that is not down shows no spot ({below} pixels differ there)")
+
+        # Fingers that lift while the app is in the background take their spots away: the home screen is then the one
+        # captured with no finger. Each is held first, to see that its spot was there to be left behind.
+        home = os.path.join(out, "home.ppm")
+        inst.say("home")
+        time.sleep(1.0)
+        capture(home)
+        inst.say("resume")
+        time.sleep(1.0)
+        for what, second, lift, (top, bottom) in (
+                ("a cancelled touch", False, f"touch cancel {x} {y}", (0.08, 0.30)),
+                ("a second finger's release", True, f"touch second-up {x2} {low}", (0.75, 0.95))):
+            inst.say(f"touch down {x} {y}")
+            if second:
+                inst.say(f"touch second-down {x2} {low}")
+            time.sleep(0.4)
+            inst.say("home")
+            time.sleep(1.0)
+            held_home, lifted = os.path.join(out, "home-held.ppm"), os.path.join(out, "home-lifted.ppm")
+            capture(held_home)
+            inst.say(lift)
+            time.sleep(0.6)
+            capture(lifted)
+            was = differing(ppm(home), ppm(held_home), top, bottom)
+            left = differing(ppm(home), ppm(lifted), top, bottom)
+            check(was > 50 and left == 0,
+                  f"{what} while the app is in the background takes its spot away ({was} pixels differ before it, {left} after)")
+            inst.say(f"touch cancel {x} {y}")
+            inst.say("resume")
+            time.sleep(1.0)
     finally:
         inst.quit()
 
@@ -306,6 +363,8 @@ def window(apk, out):
 def main():
     if len(sys.argv) < 2 or sys.argv[1].startswith("-"):
         sys.exit(__doc__.strip().splitlines()[2])
+    if "--apksim" in sys.argv[2:-1]:
+        apksim[:] = shlex.split(sys.argv[sys.argv.index("--apksim") + 1])
     apk = os.path.abspath(sys.argv[1])
     out = tempfile.mkdtemp(prefix="show-taps-")
     headless(apk, out)
