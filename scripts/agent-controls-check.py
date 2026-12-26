@@ -112,7 +112,19 @@ assert a("settle 10000 300").startswith("settled")
 assert "Dialog bottom 1140" in b("nodes")
 a("back")
 until(b, "nodes", "Dialog bottom 1734")
+until(b, "keyboard", "hidden")
 a("back")
+# The activity had the keyboard when the editor opened. Its full height can appear
+# briefly on return, before the next keyboard tick restores the IME.
+assert a("settle 10000 300").startswith("settled")
+tree = b("nodes")
+assert "Activity bottom 1140" in tree and "Close editor" not in tree, tree
+keyboard = b("keyboard")
+assert "showing (642 px)" in keyboard, keyboard
+a("back")
+assert a("settle 10000 300").startswith("settled")
+keyboard = b("keyboard")
+assert "hidden" in keyboard, keyboard
 until(b, "nodes", "Activity bottom 1734")
 a("keyboard soft off")
 a("network failures clear")
