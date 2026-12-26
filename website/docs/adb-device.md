@@ -5,13 +5,27 @@ title: "adb device: use adb tools without an emulator"
 
 # adb device
 
+Start the simulator in one terminal and wait for the line that says `adb device on localhost:PORT`.
+
 ```bash
-apksim --adb 5600 app.apk &
-adb connect localhost:5600
-adb shell input tap 733 1533
-adb exec-out screencap -p > shot.png
-adb exec-out uiautomator dump /dev/tty
-adb logcat -s MyTag
+apksim --adb auto app.apk
+```
+
+In another terminal, replace `PORT` with the number from that launch. Keep `-s` on each device
+command even if you have only one phone attached. A failed connection can leave the phone as the
+default target. For a script that also taps the screen and saves a screenshot, see the
+[quick start](quickstart.md).
+
+```bash
+serial=localhost:PORT
+if [[ $serial =~ ^localhost:[0-9]+$ ]] && reply=$(adb connect "$serial") &&
+   [[ $reply = "connected to $serial" || $reply = "already connected to $serial" ]] &&
+   state=$(adb -s "$serial" get-state) && [[ $state = device ]]; then
+  adb -s "$serial" exec-out uiautomator dump /dev/tty
+  adb -s "$serial" logcat -s MyTag
+else
+  echo "Check the simulator port and try again." >&2
+fi
 ```
 
 The instance appears in `adb devices` as `apksim_phone`. It speaks adb's transport and sync protocols, so standard
@@ -34,13 +48,15 @@ The log holds the latest 20,000 lines. Use `adb logcat -t 16` to print the last 
 
 ## As an emulator: `adb emu`
 
+Run `apksim --adb emulator app.apk` in one terminal. In another, replace `emulator-N` with the
+serial printed by that launch. The first emulator listed by `adb devices` may belong to another app.
+
 ```bash
-apksim --adb emulator app.apk &
-adb devices                     # emulator-5554   device
-adb -s emulator-5554 shell getprop sys.boot_completed
-adb emu status                  # the package, its top activity, the uptime
-adb emu kill                    # quits the instance: [apksim] exit 0: adb emu kill
+adb -s emulator-N shell getprop sys.boot_completed
+adb -s emulator-N emu status
 ```
+
+To quit that instance, use `adb -s emulator-N emu kill` with the same serial.
 
 `adb emu` does not go through the adb device at all: adb's client sends it to an emulator's console, on port N for
 the serial `emulator-N` (or for the only emulator `adb devices` lists), so it cannot reach an instance added with
