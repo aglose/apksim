@@ -25,6 +25,11 @@ On a second review of the same PR, look at what changed since the first and whet
   notes" says which) before judging it: most of the project's non-obvious constraints are written there (the clock
   rules, what may run before the sandbox exists, what code may reference org.webrtc or OkHttp, thread naming,
   test-run vs running-instance behaviour, Mac vs Linux paths).
+- Read independent context in parallel when possible. If shell calls would run one at a time, group the short
+  ranges you already know you need at the same review commit in one call that fits the output limit.
+  Label each path and range and check each read for failure (use `pipefail` when piping `git show` to `sed`).
+  Distinguish a missing file from an empty range. Retry truncated output in smaller pieces. Still read the full
+  diff and follow up on any missing context.
 
 ## What to look for, most important first
 1. **Correctness bugs**: wrong logic, off-by-one, null/empty cases, error paths that swallow or mis-report, resources
