@@ -208,6 +208,14 @@ def main():
         check(after[2] - before[2] == 100 and after[3] - before[3] == 20 and got == colour(last),
               f"immediate getBitmap after each of 20 five-swap bursts: frame {last}, got {got}, {after} from {before}")
 
+        before = app.stats()
+        last = app.go("shared-direct")
+        after = app.stats()
+        got = app.shot("shared-direct")
+        check(after[1:] == (before[1] + 1, before[2] + 2, before[3]) and app.stats()[3] == after[3] + 1
+              and got == colour(last),
+              f"shared contexts, direct read between two kept frames: frame {last}, got {got}, {after} from {before}")
+
         last = app.go("recreate&n=12")
         leaked = int(re.findall(r"glframefixture: leaked=(\d+)", app.text())[-1])
         got = app.shot("recreated")

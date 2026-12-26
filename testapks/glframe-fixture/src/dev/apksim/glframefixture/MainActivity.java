@@ -25,6 +25,7 @@ import android.widget.FrameLayout;
  * <p>Steps: draw (N frames), run and stop (a frame every 14 ms or so), frame (which one is it), resize (the view's other
  * size), preserved (EGL_BUFFER_PRESERVED: from then on a frame paints one quarter of the window, K % 4, over the last),
  * bitmap (read the view), burst (read immediately after each set of five swaps), transparent (swap with an RGB draw target),
+ * shared-direct (a separate read surface between kept frames in two sharing contexts),
  * recreate (race getBitmap with close, then reopen in the same context), switch-context (swap from a second context),
  * replace-context (keep the surface and draw in an unshared context),
  * close (the surface), close-context (the context, then the surface), open, es1, es2, es3 (a new context and surface).
@@ -173,6 +174,24 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             if (GLES20.glIsTexture(name)) leaked++;
           }
           System.out.println("glframefixture: leaked=" + leaked);
+        }
+        case "shared-direct" -> {
+          EGLContext other = EGL14.eglCreateContext(display, config, context,
+              new int[] {EGL14.EGL_CONTEXT_CLIENT_VERSION, version, EGL14.EGL_NONE}, 0);
+          EGLSurface read = EGL14.eglCreatePbufferSurface(display, config,
+              new int[] {EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE}, 0);
+          try {
+            draw();  // A leaves a copy in flight on the already proven texture.
+            if (!EGL14.eglMakeCurrent(display, surface, read, other)) throw new IllegalStateException("separate read surface");
+            draw();  // B reads directly. The texture still holds A's copy.
+            if (!read.equals(EGL14.eglGetCurrentSurface(EGL14.EGL_READ))) throw new IllegalStateException("read surface changed");
+            if (!EGL14.eglMakeCurrent(display, surface, surface, other)) throw new IllegalStateException("shared context");
+            draw();  // B must wait for A before overwriting the shared texture.
+          } finally {
+            if (!EGL14.eglMakeCurrent(display, surface, surface, context)) throw new IllegalStateException("restore context");
+            EGL14.eglDestroySurface(display, read);
+            EGL14.eglDestroyContext(display, other);
+          }
         }
         case "switch-context" -> {
           // Keep both share groups alive so the original can tell us whether the reader deleted its texture.

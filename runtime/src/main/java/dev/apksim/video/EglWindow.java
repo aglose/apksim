@@ -265,7 +265,7 @@ public final class EglWindow {
       if (picture == null) {
         // glReadPixels reads the context's read surface, which the app may have made another one.
         if (read != draw && !makeCurrent(draw, draw)) return;
-        forget();  // this frame is newer than a kept one
+        forgetPicture();  // this frame is newer than a kept one
         MemorySegment px = pixels(width, height);
         picture = readPixels(px, width, height) ? picture(width, height, opaque) : null;
         if (picture != null && view != null) READ.incrementAndGet();
@@ -309,7 +309,7 @@ public final class EglWindow {
     int source = es3 ? get(0x0C02 /* GL_READ_BUFFER */) : GL_BACK;
     int bound = get(0x8069 /* GL_TEXTURE_BINDING_2D */);
     if (source != GL_BACK) Gl.call("glReadBuffer", "VI", GL_BACK);
-    forget();
+    forgetPicture();
     try {
       if (fresh) {
         // These queries describe the draw framebuffer, which on ES 3 can differ from the read framebuffer.
@@ -345,6 +345,8 @@ public final class EglWindow {
       if (source != GL_BACK) Gl.call("glReadBuffer", "VI", source);
       if (framebuffer != 0) Gl.call("glBindFramebuffer", "VII", target, framebuffer);
     }
+    // The new copy supersedes the previous write, ordered in this context or by awaitCopy above.
+    dropFence();
     keptEs3 = es3;
     keptContext = context;
     // Flush submits the fence, not necessarily the completed copy. Only the reader normally waits.
@@ -463,9 +465,8 @@ public final class EglWindow {
     if (last != null) settled = last.copy(Bitmap.Config.ARGB_8888, false);
   }
 
-  /** A newer frame is here: the one kept before it is of no use to anyone. */
-  private void forget() {
-    dropFence();
+  /** A direct read supersedes the picture, but the last write to the shared texture can still be in flight. */
+  private void forgetPicture() {
     unread = false;
     if (settled != null) settled.recycle();
     settled = null;

@@ -340,7 +340,8 @@ way to swap (a library's own `eglSwapBuffers`) can end there too. Windows native
   GPU (`glCopyTexSubImage2D`), with the read framebuffer, read buffer and texture binding put back. On EGL 1.5 the producer
   inserts a fence after the copy and flushes it. A later swap by the same producer drops the superseded fence without
   waiting. The reader waits for the newest fence before attaching the texture, then releases the fence even if the read
-  failed. A different producer sharing the texture also waits before overwriting it. Without fence support, or if fence
+  failed. A different producer sharing the texture also waits before overwriting it. A direct read of the window between
+  copies replaces the picture but leaves the fence in place, since it does not touch the texture. Without fence support, or if fence
   creation fails, the producer calls `glFinish` instead. The window's
   own buffer stays as it is, so an app that draws over its last frame (`EGL_SWAP_BEHAVIOR` `EGL_BUFFER_PRESERVED`) sees no
   difference; two buffers swapped in turn would not do for it. What wants the view's picture (`VideoSurfaces.picture` and
