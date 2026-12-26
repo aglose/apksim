@@ -17,6 +17,11 @@ Both sides use the image and the test app that `ci.yml`'s `build` job made, afte
    `changes/SCREEN/COMBINATION-{baseline,candidate,diff}.png`. The `visual-diff` artifact holds only that, plus the
    run's full HTML report.
 
+For a local run, use separate folders, for example `visual-diff.py report cand/run --out visual-diff`.
+Each report clears `--out`'s `changes/` and rewrites `report.md` and `summary.json`. The command exits 2 before
+cleanup if the folders overlap, an input points into the report, either summary is linked, or `changes/` is
+or contains a symlink. A symlink to a separate report folder is fine.
+
 Both revisions run in the image with the same spec (the pull request's, so a change to the spec is not a regression): the same screens, devices, locales,
 font scales and appearances (`matrix`), a fixed `clock` and `timezone`, and `--snapshot`'s deterministic drawing
 (CPU only, no blinking carets, animations off). Captures are told apart:
@@ -50,7 +55,8 @@ spec, until it is.
 
 ## What was checked
 
-- `scripts/visual-diff-check.py` (CI quick checks): an unchanged run, a layout change, a missing baseline, the
+- `scripts/visual-diff-check.py` (CI quick checks): overlapping and linked paths, a rerun that clears stale pictures,
+  an unchanged run, a layout change, a missing baseline, the
   threshold, `main`, `master` and a custom origin HEAD, and the goldens guard, on a stand-in run.
 - `scripts/ci-smoke.sh` (the `bisect` part) runs the report on the real snapshot runs it already makes: the unchanged
   rerun reports no change and passes a threshold of 0; the spec whose home screen differs reports exactly the home

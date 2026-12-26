@@ -8,7 +8,7 @@ Usage:
 
 `report`: RUN_DIR is a `snapshot.py` run's output folder (results.json, actual/, golden/, diff/) made by the candidate
 build against goldens recorded from the default branch's build with the same spec (scripts/ci-visual-diff.sh, for
-ci.yml's `visual-diff` job, does both in the Linux image). Writes DIR/report.md (the compact summary: counts,
+ci.yml's `visual-diff` job, does both in the Linux image). Keep DIR and RUN_DIR separate. Writes DIR/report.md (counts,
 then one line per changed capture) and DIR/summary.json, and copies, for each capture that differs, the baseline, the
 candidate and the difference map into DIR/changes/SCREEN/COMBINATION-{baseline,candidate,diff}.png, so DIR is all a
 reviewer downloads. Captures are told apart:
@@ -29,7 +29,9 @@ the report compares against is never committed, so goldens only change in a pull
 """
 import json
 import os
+from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 
@@ -70,6 +72,55 @@ def copy_in(src, dst):
     return False
 
 
+def under(path, root):
+    # Check both the link and its target. Compare identities for case aliases on a Mac.
+    try:
+        target = root.stat()
+    except FileNotFoundError:
+        return False
+    for p in {Path(os.path.abspath(path)), path.resolve()}:
+        for d in (p, *p.parents):
+            try:
+                if os.path.samestat(d.stat(), target):
+                    return True
+            except FileNotFoundError:
+                continue
+    return False
+
+
+def check_output(run, out, results):
+    """Check all the report's writes before removing even one old picture."""
+    if under(out, run) or under(run, out):
+        fail(f"--out {out} overlaps the run {run}: use a separate folder")
+    # The index or individual pictures can be links into the tree we are about to replace.
+    inputs = [run / "results.json"]
+    for r in results:
+        inputs.extend(run / key / r[key] for key in ("golden", "actual", "diff") if r.get(key))
+        if classify(r) in ("regression", "missing"):
+            for key in ("screen", "combo"):
+                part = Path(r[key])
+                if part.anchor or ".." in part.parts:
+                    fail(f"unsafe {key} for --out: {r[key]!r}")
+    for src in inputs:
+        if under(src, out):
+            fail(f"--out {out} contains input {src}")
+    for name in ("report.md", "summary.json"):
+        dst = out / name
+        try:
+            info = dst.lstat()
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink > 1:
+            fail(f"--out cannot overwrite linked or special file {dst}")
+    changes = out / "changes"
+    # A link here can be an intermediate hop between two paths outside the report.
+    # Reports only generate ordinary directories and files.
+    if changes.is_symlink() or (changes.exists() and not changes.is_dir()):
+        fail(f"--out needs a directory at {changes}, not a file or link")
+    if any(p.is_symlink() for p in changes.rglob("*")):
+        fail(f"--out contains a symbolic link under {changes}")
+
+
 def cmd_report(args):
     opts = {"out": None, "threshold": None, "missing": False, "title": "Visual diff"}
     rest = []
@@ -94,9 +145,15 @@ def cmd_report(args):
         sys.exit(__doc__)
     run = rest[0]
     results = load(run)
-    out = opts["out"]
-    shutil.rmtree(os.path.join(out, "changes"), ignore_errors=True)
-    os.makedirs(out, exist_ok=True)
+    try:
+        out = Path(opts["out"])
+        # mkdir can make a previously missing path such as DIR/new/.. refer to an existing DIR.
+        check_output(Path(run), out.resolve(), results)
+        out.mkdir(parents=True, exist_ok=True)
+        if (out / "changes").exists():
+            shutil.rmtree(out / "changes")
+    except (OSError, RuntimeError) as e:
+        fail(f"cannot prepare --out: {e}")
     groups = {"regression": [], "missing": [], "error": [], "same": [], "new": [], "updated": []}
     for r in results:
         groups[classify(r)].append(r)
