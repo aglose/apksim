@@ -180,6 +180,8 @@ dependencies {
   androidTestUtil(libs.androidx.test.services)
   androidTestImplementation(libs.androidx.test.espresso.core)
   androidTestImplementation(libs.androidx.test.uiautomator)
+  // WebViewProviderTest: what the library says WebView has, it can call (issue 1326).
+  androidTestImplementation(libs.androidx.webkit)
   androidTestImplementation(libs.mockito.android)
   // MockK: inline, object, static and constructor mocks, which on the JVM need Byte Buddy's agent (MockkTest).
   androidTestImplementation(libs.mockk.android)

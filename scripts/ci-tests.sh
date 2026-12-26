@@ -293,7 +293,7 @@ EOF
   python3 - tests/junit-webview.xml tests/junit-webview-web.xml <<'EOF'
 import sys, xml.etree.ElementTree as ET
 total_ran = total_all = 0
-for f, min_ran in zip(sys.argv[1:], (101, 39)):
+for f, min_ran in zip(sys.argv[1:], (106, 39)):
     cases = list(ET.parse(f).iter("testcase"))
     ran = [c for c in cases if c.find("skipped") is None]
     failed = [c.get("name") for c in cases if c.find("failure") is not None]

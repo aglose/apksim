@@ -72,7 +72,7 @@ final class SimWebView {
   private final WebView webView;
   private final WebView.PrivateAccess view;
   private final float density;
-  private final WebSettings settings = new RoboWebSettings();
+  private final WebSettings settings = new KeptWebSettings();
   final JsBridge bridge = new JsBridge();
   final Handler handler = new Handler(Looper.getMainLooper());
   private final PageInput input;
@@ -214,7 +214,7 @@ final class SimWebView {
     return null;
   }
 
-  private static void once(String line) {
+  static void once(String line) {
     if (SAID.add(line)) System.err.println("[apksim] webview: " + line);
   }
 
