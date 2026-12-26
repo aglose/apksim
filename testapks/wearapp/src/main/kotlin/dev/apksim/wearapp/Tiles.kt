@@ -127,14 +127,19 @@ class ClockTile : TileService() {
   override fun onTileResourcesRequest(request: RequestBuilders.ResourcesRequest) = noResources(request)
 }
 
-/** Asks for an update of itself in every request, before it answers. */
+/** Asks for an update of itself in every request, before it answers. All of it is one button, and it says so once that was clicked. */
 class EagerTile : TileService() {
   private var asked = 0
+  private var clicked = ""
 
   override fun onTileRequest(request: RequestBuilders.TileRequest): ListenableFuture<Tile> {
     getUpdater(this).requestUpdate(EagerTile::class.java)
+    if (request.currentState.lastClickableId == "all") clicked = " clicked"
+    val click = Clickable.Builder().setId("all").setOnClick(ActionBuilders.LoadAction.Builder().build()).build()
+    val all = Box.Builder().setWidth(expand()).setHeight(expand()).addContent(text("Eager ${++asked}$clicked"))
+      .setModifiers(Modifiers.Builder().setClickable(click).build()).build()
     return Futures.immediateFuture(
-      Tile.Builder().setResourcesVersion("1").setTileTimeline(Timeline.fromLayoutElement(text("Eager ${++asked}"))).build())
+      Tile.Builder().setResourcesVersion("1").setTileTimeline(Timeline.fromLayoutElement(all)).build())
   }
 
   override fun onTileResourcesRequest(request: RequestBuilders.ResourcesRequest) = noResources(request)

@@ -412,8 +412,8 @@ already covers the SDK classes outside `dev/apksim`. `--device watch|watch-small
 streamed frames and default `shot` / first-frame `--shot` captures (unless `shot --raw`). Not done: a round mask in the Mac window, complications.
 `tile [status|list|show COMPONENT|refresh|remove]` (`WearTiles`): a Wear OS tile of the app's, bound and drawn as a watch does; see wear-tiles.md. `show` takes a
 component as `--activity` does and answers at once; `tile` then says `loading`, `shown requests=N renders=N` or `error: WHY`.
-`launcher [status|face|apps]` (`WearHome`, on a watch started with `--launcher`): the watch face or the list of apps, in front of the
-stopped app; `launcher` answers `app`, `face` or `apps`. See wear-home.md.
+`launcher [status|face|apps|tiles]` (`WearHome`, on a watch started with `--launcher`): the watch face, the list of apps or the tiles, in front of the
+stopped app; `launcher` answers `app` or one of them. See wear-home.md.
 `watch [step-goal N]` (`dev.apksim.wear.WatchState`): on a watch, whether it is worn, the heart rate, the steps of the
 step goal, and ambient or interactive. `sensor` and `ambient` set those; the step goal, which nothing else has, is set here
 (10000 at launch and in each test). `WatchState` is for what the system draws from them, a watch face or a complication; the

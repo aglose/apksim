@@ -1274,6 +1274,7 @@ if [[ -f "$wear" || "${SMOKE_WEAR:-}" == required ]]; then  # CI: a lost artifac
   [[ -f "$tiles" ]] || tiles="$ROOT/work/runtime/wear-tile-host.apk"
   if [[ -f "$tiles" || "${SMOKE_WEAR:-}" == required ]]; then
     WEAR_TILE_HOST="$tiles" "$ROOT/scripts/wear-tile-check.sh" "$wear" "$OUT/wear-tile" "$IMAGE"
+    WEAR_TILES=1 WEAR_TILE_HOST="$tiles" "$ROOT/scripts/wear-home-check.sh" "$wear" "$OUT/wear-home-tiles" "$IMAGE"
   else
     echo "wear-tile-check: skipped (no $tiles: scripts/build-tile-host.sh builds it)"
   fi

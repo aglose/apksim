@@ -12,6 +12,7 @@ import android.util.TypedValue;
 import android.view.ContextThemeWrapper;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
@@ -24,8 +25,8 @@ import java.util.List;
 import java.util.function.Consumer;
 
 /**
- * What a watch shows when no app is in front ({@code --launcher}): a watch face with the time, and the list of the app's
- * launcher activities. Nothing here is loaded without the option, or before the app is left.
+ * What a watch shows when no app is in front ({@code --launcher}): a watch face with the time, the list of the app's
+ * launcher activities, and its tiles ({@link WearTiles}). Nothing here is loaded without the option, or before the app is left.
  *
  * <p>It is a window, not an activity: the app's activities are stopped below it, as they are for `home` without the option,
  * and the app's lifecycle callbacks see nothing of it. Host draws it and sends it input as it does any window, so `tap`,
@@ -34,12 +35,16 @@ import java.util.function.Consumer;
 final class WearHome {
   static final String FACE = "face";
   static final String APPS = "apps";
+  static final String TILES = "tiles";
 
   private final Application app;
   private final Consumer<Intent> start;
   private final Context context;
   private View window;
   private String screen;
+  /** The tile on the screen, and the one {@link #TILES} leads to: the last one shown, or null for the first. */
+  private WearTiles.Shown tile;
+  private ComponentName lastTile;
 
   /** {@code start}: what a tap on an app in the list does with its launcher intent. */
   WearHome(Application app, Consumer<Intent> start) {
@@ -59,24 +64,64 @@ final class WearHome {
     };
   }
 
-  /** The screen shown: {@link #FACE} or {@link #APPS}. */
+  /** The screen shown: {@link #FACE}, {@link #APPS} or {@link #TILES}. */
   String screen() {
     return screen;
   }
 
+  /** The tile on the screen, or null. */
+  ComponentName tile() {
+    return tile == null ? null : tile.tile;
+  }
+
+  /** One of the app's tiles. */
+  void show(ComponentName which) {
+    lastTile = which;
+    show(TILES);
+  }
+
+  /** The tile {@code by} places from the one shown, or from the face: before the first one is the face, after the last one nothing. */
+  private void swipe(int by) {
+    List<ComponentName> tiles = WearTiles.carousel(app);
+    int to = (tile == null ? -1 : tiles.indexOf(tile.tile)) + by;
+    if (to < 0) show(FACE);
+    else if (to < tiles.size()) show(tiles.get(to));
+  }
+
   void show(String which) {
-    View next = new Root(context, which.equals(APPS) ? apps() : face());
+    if (tile != null) tile.close();
+    tile = null;
+    // `tile show` brings one back that was taken away.
+    if (which.equals(TILES) && lastTile == null) lastTile = WearTiles.carousel(app).stream().findFirst().orElse(null);
+    if (which.equals(TILES) && lastTile == null) which = FACE;
+    View next = new Root(context, switch (which) {
+      case APPS -> apps();
+      case TILES -> new FrameLayout(context);
+      default -> face();
+    });
     WindowManager.LayoutParams lp = new WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT,
         WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
         WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED, PixelFormat.OPAQUE);
-    lp.setTitle(which.equals(APPS) ? "Apps" : "Watch face");
+    lp.setTitle(which.equals(APPS) ? "Apps" : which.equals(TILES) ? "Tile" : "Watch face");
     app.getSystemService(WindowManager.class).addView(next, lp);
     close();
     window = next;
     screen = which;
+    if (!which.equals(TILES)) return;
+    FrameLayout place = (FrameLayout) ((Root) next).getChildAt(0);
+    tile = new WearTiles.Shown(context, lastTile, v -> {
+      place.removeAllViews();
+      place.addView(v);
+    }, () -> {
+      lastTile = null;
+      show(FACE);
+    });
+    tile.open(true);
   }
 
   void close() {
+    if (tile != null) tile.close();
+    tile = null;
     if (window != null) app.getSystemService(WindowManager.class).removeViewImmediate(window);
     window = null;
   }
@@ -165,8 +210,10 @@ final class WearHome {
     return Math.round(n * app.getResources().getDisplayMetrics().density);
   }
 
-  /** The window's view: Back goes from the apps to the face, and nowhere from there. */
+  /** The window's view: Back goes to the face, and nowhere from there. */
   private final class Root extends FrameLayout {
+    private float downX, downY;
+
     Root(Context c, View content) {
       super(c);
       setBackgroundColor(Color.BLACK);
@@ -175,10 +222,37 @@ final class WearHome {
     }
 
     @Override
+    public boolean dispatchTouchEvent(MotionEvent e) {
+      int what = e.getActionMasked();
+      if (what == MotionEvent.ACTION_DOWN) {
+        downX = e.getX();
+        downY = e.getY();
+      } else if (what == MotionEvent.ACTION_UP && swiped(e.getX() - downX, e.getY() - downY)) {
+        // Seen here, so also when it starts on something to tap, which must not take it for a tap.
+        MotionEvent none = MotionEvent.obtain(e);
+        none.setAction(MotionEvent.ACTION_CANCEL);
+        super.dispatchTouchEvent(none);
+        none.recycle();
+        return true;
+      }
+      return super.dispatchTouchEvent(e);
+    }
+
+    /** As on a Pixel Watch: the tiles are to the right of the face. */
+    private boolean swiped(float x, float y) {
+      if (Math.max(Math.abs(x), Math.abs(y)) < dp(40)) return false;
+      if (Math.abs(x) <= Math.abs(y) || !screen.equals(TILES) && !(screen.equals(FACE) && x < 0)) return false;
+      post(() -> {
+        if (window == this) swipe(x < 0 ? 1 : -1);
+      });
+      return true;
+    }
+
+    @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
       if (super.dispatchKeyEvent(e)) return true;
       if (e.getKeyCode() != KeyEvent.KEYCODE_BACK) return false;
-      if (e.getAction() == KeyEvent.ACTION_UP && screen.equals(APPS)) post(() -> {
+      if (e.getAction() == KeyEvent.ACTION_UP && !screen.equals(FACE)) post(() -> {
         if (window == this) show(FACE);
       });
       return true;

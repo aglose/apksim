@@ -1045,6 +1045,7 @@ public class Host {
     if (dev.apksim.dex.Probes.ON) dev.apksim.dex.Probes.command(new String[] {"deps", "reset"});
     settledTreeRev = -1;
     start(name, intent);
+    controls.startedAnew();  // after start, which leaves a tile that is shown as if the tile had started it
     if (gridHz() < 120) postInputFrames = 4;
     if (Boolean.getBoolean("apksim.fastTransitions")) fastTransitionMs = 220;
     return "ok, " + AppInfo.activityClass(name);
