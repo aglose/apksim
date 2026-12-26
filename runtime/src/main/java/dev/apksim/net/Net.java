@@ -496,16 +496,21 @@ public final class Net {
 
   static void flushNow() {
     Recording r = saved();
-    if (r == null) return;
+    if (r != null) save(r, false);
+  }
+
+  /** A command always writes its own snapshot and gets that attempt's answer. Automatic saves need no reply. */
+  private static String save(Recording r, boolean explicit) {
     synchronized (saveLock) {
+      if (!explicit && !dirty && java.nio.file.Files.exists(r.path)) return null;
+      dirty = false;  // an exchange that arrives during the write sets it again
       try {
-        if (dirty || !java.nio.file.Files.exists(r.path)) {
-          dirty = false;
-          r.save();
-        }
+        int count = r.save();
+        return explicit ? "saved " + count + " entries to " + r.path : null;
       } catch (IOException e) {
         dirty = true;  // still unsaved: the next save (a later exchange, `network save`, the way out) tries again
         log("network record: cannot write " + r.path + ": " + e);
+        return explicit ? Answers.failed("error: cannot write " + r.path + ": " + e) : null;
       }
     }
   }
@@ -784,9 +789,7 @@ public final class Net {
         Recording r = saved();
         if (r == null) return Answers.failed("error: not recording to a file");
         drain(500);
-        dirty = true;
-        flushNow();
-        return "saved " + r.size() + " entries to " + r.path;
+        return save(r, true);
       }
       case "reconnect" -> {
         int n = reconnect();

@@ -171,6 +171,9 @@ network wifi signal DBM      Wi-Fi's signal in dBm, or `signal level N` (0-4)
 network cellular [on|off|toggle]  mobile data's switch (`mobile` and `data` work too)
 ```
 
+`network save` reports how many entries it wrote to the HAR, including unfinished requests in that snapshot.
+If the write or rename fails, it returns an error and keeps the recording for the next save or exit.
+
 The status line (`network` alone) ends with the radios: `wifi on, connected, -50 dBm (level 4 of 4); mobile data off`.
 The Features > Network menu has Wi-Fi and Mobile Data items (checked while on), and adb has `svc wifi
 enable|disable`, `svc data enable|disable`, `cmd wifi set-wifi-enabled enabled|disabled`, `cmd wifi status` and `cmd
