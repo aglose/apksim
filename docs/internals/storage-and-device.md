@@ -6,6 +6,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 ## Code notes
 - `Storage`: per-PID scratch under `work/tmp` (swept on next launch) and persistent app data under
   `work/cache/data/<pkg>/default` (or `instance-N` when several run); `--fresh` empties the slot it takes first.
+  `--data-slots NAME` takes `NAME-0`, `NAME-1`, ... instead. The launcher and `Storage.slotError` reserve
+  `instance`: with `instance-0` held, a second named launch could clear an ordinary launch's `instance-1` and
+  `instance-1.device`. Both `peekDataDir` (the early locale read) and `dataDir` check the name and the exact slot
+  a restart hands back. Ordinary restarts take `default` or `instance-N` from 1 up, never an old `instance-0`.
+  No folders move. `scripts/check-data-slots.py` holds the first slots from another process (CI quick checks).
   `work/` is a checkout's state folder; an installed release's is `~/Library/Application Support/apksim` (a space in
   the path; launch.md "State folders"), and data slots and their `.device/` folders are under its `cache/data` the same way.
   `SlotDevice`: what a device keeps outside the app's data, beside the slot in `<slot>.device/`, taken with the slot

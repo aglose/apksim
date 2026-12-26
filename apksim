@@ -940,7 +940,10 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     --no-autofill) EXTRA+=("-Dapksim.noAutofill=true"); shift ;;
     --no-relaunch-on-exit) NO_RELAUNCH=1; shift ;;
     # App data in slots NAME-0, NAME-1... instead of default, instance-N (apksim serve: never the owner's own data).
-    --data-slots) EXTRA+=("-Dapksim.dataSlots=$2"); shift 2 ;;
+    --data-slots)
+      [[ "$2" != instance ]] || { echo "--data-slots: instance is reserved for ordinary launches" >&2; exit 2; }
+      [[ "$2" =~ ^[a-z][a-z0-9]{0,15}$ ]] || { echo "bad --data-slots name: $2" >&2; exit 2; }
+      EXTRA+=("-Dapksim.dataSlots=$2"); shift 2 ;;
     # Set by `apksim replay` (ReplayPlan): the unpacked bundle, and where its report goes.
     # The descriptor `apksim replay` left a pipe open on, with the passwords to type (read once; a cold launch, since a
     # standby gets only stdin, stdout and stderr).

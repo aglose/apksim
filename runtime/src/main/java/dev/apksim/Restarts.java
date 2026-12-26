@@ -215,12 +215,6 @@ final class Restarts {
     return null;
   }
 
-  /** The data slot the app restarted in ({@code default}, {@code instance-2}, {@code serve-0}), or null. */
-  static String slot() {
-    String s = handed("slot");
-    return s != null && s.matches("default|instance-[0-9]{1,6}|[a-z][a-z0-9]{0,15}-[0-9]{1,6}") ? s : null;
-  }
-
   /** The control port the restarting instance listened on, for a launch that takes any ({@code --control auto}), or 0. */
   static int controlPort() {
     return port("control");

@@ -145,6 +145,19 @@ final class Storage {
     for (Path p : paths) Files.delete(p);  // walking does not follow links, so a link is removed, not its target
   }
 
+  // Check before even reading a slot's locale. Ordinary launches use instance-1 and up, never instance-0
+  // (which an older --data-slots instance launch could have left behind).
+  private static String slotError(String name, String kept) {
+    if ("instance".equals(name)) return "--data-slots: instance is reserved for ordinary launches";
+    if (name != null && !name.matches("[a-z][a-z0-9]{0,15}")) return "bad --data-slots name: " + name;
+    if (kept != null) {
+      boolean ours = name == null ? kept.matches("default|instance-[1-9][0-9]{0,5}")
+          : kept.matches(name + "-(0|[1-9][0-9]{0,5})");
+      if (!ours) return "the restarted app's data slot " + kept + " is not one of this launch's";
+    }
+    return null;
+  }
+
   /**
    * The slot {@link #dataDir} takes for the app, found without taking it: the one a restarted app comes back to, else
    * the first slot no instance holds (one not made yet counts). Its lock is tested and released, never kept. For
@@ -152,8 +165,8 @@ final class Storage {
    */
   static Path peekDataDir(Path root, String pkg) throws IOException {
     String name = System.getProperty("apksim.dataSlots");
-    if (name != null && !name.matches("[a-z][a-z0-9]{0,15}")) return null;
-    String kept = Restarts.slot();
+    String kept = Restarts.handed("slot");
+    if (slotError(name, kept) != null) return null;
     if (kept != null) return root.resolve("data").resolve(pkg).resolve(kept);
     for (int slot = 0; ; slot++) {
       String slotName = name != null ? name + "-" + slot : slot == 0 ? "default" : "instance-" + slot;
@@ -176,13 +189,12 @@ final class Storage {
    */
   static Path dataDir(Path root, String pkg) throws IOException {
     String name = System.getProperty("apksim.dataSlots");
-    if (name != null && !name.matches("[a-z][a-z0-9]{0,15}")) throw new IOException("bad --data-slots name: " + name);
+    String kept = Restarts.handed("slot");
+    String error = slotError(name, kept);
+    if (error != null) throw new IOException(error);
     // An app that restarted its process comes back in the slot it left (Restarts), and in no other: the instance that
     // held it is ending (a session starts the next one as soon as the launcher's client has gone), so it is waited for.
-    String kept = Restarts.slot();
     if (kept != null) {
-      boolean ours = name != null ? kept.startsWith(name + "-") : kept.equals("default") || kept.startsWith("instance-");
-      if (!ours) throw new IOException("the restarted app's data slot " + kept + " is not one of this launch's");
       Path dir = root.resolve("data").resolve(pkg).resolve(kept);
       Files.createDirectories(dir);
       for (long until = System.nanoTime() + 10_000_000_000L; ; ) {
