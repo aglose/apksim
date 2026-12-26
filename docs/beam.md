@@ -194,8 +194,9 @@ keeping a session to use later is the visitor's choice.
   - `apksim beam forget ID`: erases its data; its build then gets the ordinary `keep-days` hold from now.
   - `apksim beam forget --all [--site ORIGIN] [--app PREFIX] [--builds]` (issue 382): every saved session, or those of
     one site, or whose app name starts with PREFIX. It prints what it erased; one a tab or `run` has open is skipped
-    (exit 1). The builds get the `keep-days` hold as with `forget ID`; `--builds` (only while no agent runs, which is
-    what knows the sessions' builds) also removes, now, every build no saved session keeps.
+    (exit 1). The builds get the `keep-days` hold as with `forget ID`. With the agent stopped, `--builds` also
+    removes unheld builds across **all sites**, even when no saved session matches. Saves outside the filters
+    keep their data and builds until forgotten or expired by the agent or `apksim beam sweep`.
   - From a page, a site's own saves only (issue 382): `DELETE /beam/saved/ID` erases one and `DELETE /beam/saved` all of
     them, answering `{"erased":[ids],"skipped":[{"id","why"}]}` (a session open in a tab is skipped; another site's id is
     404). Like a start, it asks on the Mac unless the site is trusted (a dialog with Delete / Don't Delete, no answer is

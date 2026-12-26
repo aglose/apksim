@@ -707,6 +707,9 @@ deadline and stops on the first error. The check counts taps across a timeout an
   when a page asks, `--launchd` taking the socket on stdin; `SlotPack`: a session's data slot and `.device` folder
   zipped by the server (`handoff`) and unpacked by the agent into a `bm<12 hex>-0` slot, docs/beam.md phase 5; the page is
   `resources/dev/apksim/serve/serve.html`). Runs on a plain JVM with only apksim.jar: no Robolectric or Android there.
+- `BeamStore.sweep` (agent and `beam sweep`) expires saved sessions before `sweepBuilds` reads the remaining
+  holds. `beam forget --all --builds` calls `sweepBuilds` directly after the filtered pass. Calling the full sweep
+  here used to erase unrelated saves due for expiry even when the command reported zero matches.
 - **Hashing uploads** (2026-12-03): the agent hashes every build a page sends (SHA-256, as it is received:
   `Catalog.store`) and reads its v2/v3 signers, which digests the whole APK again (`ApkSigners`: SHA-256 of each 1 MB
   chunk, then of the chunks' digests), for the build's identity and its siblings' caches (`Serve.beamSiblings`). The
