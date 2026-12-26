@@ -321,6 +321,15 @@ final class SystemBars {
   static void notifyWindows() {
     Object session = ReflectionHelpers.callStaticMethod(robolectric("ShadowWindowManagerGlobal"), "getWindowSessionDelegate");
     if (session == null) return;
+    // Robolectric fills WindowInfo.displayFrame but sends frames on a resize. Share the rectangle as it
+    // already does for frame, or a change of bars leaves getWindowVisibleDisplayFrame with a zero display.
+    if (android.os.Build.VERSION.SDK_INT >= 31) {
+      java.util.Map<?, ?> windows = ReflectionHelpers.getField(session, "windows");
+      for (Object window : windows.values()) {
+        android.window.ClientWindowFrames frames = ReflectionHelpers.getField(window, "frames");
+        if (frames.displayFrame.isEmpty()) frames.displayFrame = ReflectionHelpers.getField(window, "displayFrame");
+      }
+    }
     Object ui = systemUi();
     for (String bar : new String[] {"getStatusBar", "getNavigationBar"}) {
       int id = ReflectionHelpers.callInstanceMethod(ReflectionHelpers.callInstanceMethod(ui, bar), "getId");

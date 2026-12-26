@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Two control clients on the headless test app. Usage: agent-controls-check.py PORT"""
+"""Two control clients on the phone test app, headless or in a window. Usage: agent-controls-check.py PORT"""
 import json
+import re
 import socket
 import sys
 import time
@@ -84,6 +85,40 @@ assert a("events off") == "ok" and b("events").startswith("error:")
 a("open apksim://dialogs?ime=1")
 until(b, "nodes", "Activity bottom 1734")
 a("keyboard soft on")
+# Either API can dismiss what the other showed (issue 1269).
+for show, hide in (("Show input", "Hide input"), ("Show input", "Hide insets"),
+                   ("Show insets", "Hide input"), ("Show insets", "Hide insets")):
+    a("tap-text " + show)
+    until(b, "nodes", "Activity bottom 1140")
+    a("tap-text " + hide)
+    until(b, "nodes", "Activity bottom 1734")
+    until(b, "keyboard", "hidden")
+# A field that only loses the focus keeps the keyboard, as on an Android 17 emulator.
+for lose in ("Clear focus", "Focus label"):
+    a("tap-text Show input")
+    until(b, "nodes", "Activity bottom 1140")
+    a("tap-text " + lose)
+    assert a("settle 10000 300").startswith("settled")
+    assert "Activity bottom 1140" in b("nodes") and "showing" in b("keyboard"), lose
+win = a("window")
+if win.startswith("visible"):
+    # A tap on the handle over the keyboard must not reach the app underneath.
+    scale = float(re.search(r"([\d.]+) px/pt", win)[1])
+    down = re.search(r"lastDown=\S+", b("stats"))[0]
+    assert a(f"window click {411 / scale:.2f} {1758 / scale:.2f}") == "ok"
+    assert a("settle 10000 300").startswith("settled")
+    assert re.search(r"lastDown=\S+", b("stats"))[0] == down
+a("bars nav buttons")
+assert a("settle 10000 300").startswith("settled")
+assert "Activity bottom 1140" in b("nodes")
+if win.startswith("visible"):
+    # Click Back in the window. A keyboard that covers the bar would eat this click.
+    assert a(f"window click {246 / scale:.2f} {1734 / scale:.2f}") == "ok"
+else:
+    a("keyboard hide")
+until(b, "nodes", "Activity bottom 1686")
+a("bars nav gesture")
+until(b, "nodes", "Activity bottom 1734")
 a("keyboard show")
 until(b, "nodes", "Activity bottom 1140")
 a("rotate landscape")
@@ -113,6 +148,48 @@ assert "Dialog bottom 1140" in b("nodes")
 a("back")
 until(b, "nodes", "Dialog bottom 1734")
 a("back")
+until(b, "nodes", "Activity bottom 1734")
+# A window that hides the keyboard and opens another at once does not get it back.
+a("tap-text Show input")
+until(b, "nodes", "Activity bottom 1140")
+a("tap-text Hide and open")
+until(b, "nodes", "Dialog bottom 1734")
+a("tap-text Close editor")
+until(b, "nodes", "Activity bottom 1734")
+assert a("settle 10000 300").startswith("settled")
+until(b, "keyboard", "hidden")
+# The window with the keyboard starts refusing it. As on an Android 17 emulator the keyboard stays, Back puts it away and
+# the next Back is the activity's. `keyboard hide` and the app's own hide work there too.
+a("open apksim://dialogs")
+until(b, "nodes", "Behind the dialogs")
+a("open apksim://dialogs?ime=1")
+until(b, "nodes", "Activity bottom 1734")
+for hide in ("tap-text Hide input", "keyboard hide", "back"):
+    a("tap-text Accept IME")
+    a("tap-text Show input")
+    until(b, "nodes", "Activity bottom 1140")
+    a("tap-text Refuse IME")
+    assert a("settle 10000 300").startswith("settled")
+    assert "showing" in b("keyboard")
+    a(hide)
+    until(b, "keyboard", "hidden")
+    until(b, "nodes", "Activity bottom 1734")
+a("back")
+until(b, "nodes", "Behind the dialogs")
+a("back")
+until(b, "nodes", "Activity bottom 1734")
+# A new activity without an editor must not inherit the previous one's request.
+a("tap-text Show insets")
+until(b, "nodes", "Activity bottom 1140")
+a("open apksim://dialogs")
+until(b, "nodes", "Behind the dialogs")
+until(b, "keyboard", "hidden")
+# Back in the window that had it, the keyboard returns, and stays: both of its requests are set again.
+a("back")
+until(b, "nodes", "Activity bottom 1140")
+assert a("settle 10000 300").startswith("settled")
+assert "showing" in b("keyboard")
+a("tap-text Hide input")
 until(b, "nodes", "Activity bottom 1734")
 a("keyboard soft off")
 a("network failures clear")

@@ -65,10 +65,25 @@ final class SoftKeyboard {
     return focus != null && focus.onCheckIsTextEditor();
   }
 
+  /**
+   * With no window to give the keyboard to, its owner keeps it for as long as it asks. Between two activities a turn can
+   * find no window laid out yet: with the owner forgotten, a new activity without an editor would take over the request
+   * the manager still has. And an owner that sets FLAG_ALT_FOCUSABLE_IM keeps it on Android 17, until Back or a hide.
+   * Not under another window that takes keys and refuses the keyboard.
+   */
+  private boolean holds(List<View> roots) {
+    if (imeWindow == null) return false;
+    View keys = Host.focusableWindow(roots, 0);
+    return (keys == null || keys == imeRoot)
+        && shadowOf(app.getSystemService(InputMethodManager.class)).isSoftInputVisible()
+        && (imeWindow.getRequestedVisibleTypes() & WindowInsets.Type.ime()) != 0;
+  }
+
   /** Follows what the app asked for: InputMethodManager.showSoftInput, or WindowInsetsController.show(ime()). */
   void tick(List<View> roots, int w, int h) {
     View target = imeTarget(roots);
     InsetsController c = controller(target);
+    if (enabled && c == null && holds(roots)) return;
     // showSoftInput sets no requested insets type, so the window it was called for counts as asking too.
     boolean asks = c != null && ((c.getRequestedVisibleTypes() & WindowInsets.Type.ime()) != 0 || c == shownBy);
     // A device shows the keyboard for the focused window only while that window asks for it. When another window took
@@ -80,12 +95,28 @@ final class SoftKeyboard {
     boolean had = (c != null && hadKeyboard.containsKey(c)) || recreatedOwner(target, ownerGone);
     boolean takenOver = imeWindow != null && c != null && c != imeWindow;
     boolean handedOff = !had && takenOver && !asks && (ownerGone || !editorFocused(target));
-    if (takenOver && !ownerGone) hadKeyboard.put(imeWindow, true);
+    InputMethodManager manager = app.getSystemService(InputMethodManager.class);
+    // Not one that hid it through either API and opened the other window at once, before a tick could see the hide.
+    if (takenOver && !ownerGone && shadowOf(manager).isSoftInputVisible()
+        && (imeWindow.getRequestedVisibleTypes() & WindowInsets.Type.ime()) != 0) hadKeyboard.put(imeWindow, true);
     if (handedOff) dismiss(roots);
-    boolean requested = had
-        || (!handedOff && (shadowOf(app.getSystemService(InputMethodManager.class)).isSoftInputVisible() || asks));
+    boolean input = shadowOf(manager).isSoftInputVisible();
+    boolean requested = had || (!handedOff && (input || asks));
     if (had) hadKeyboard.remove(c);  // the return is decided
     boolean wanted = enabled && c != null && requested;
+    // Either API can raise the keyboard, and both say visible while it is up (apply sets the window's type, the show
+    // below the manager's flag), so in the window that has it one of them saying hidden is the app's hide (issue 1269).
+    // A window it returns to is not judged yet: `keyboard show` and the return may leave one of the two behind.
+    // The editor losing the focus is no hide: Android 17 keeps the keyboard up with nothing or a label focused.
+    boolean insets = c != null && (c.getRequestedVisibleTypes() & WindowInsets.Type.ime()) != 0;
+    if (wanted && c == imeWindow && c != shownBy && (!input || !insets)) {
+      dismiss(roots);
+      wanted = false;
+    }
+    if (wanted && !input) {
+      View focus = target.findFocus();
+      manager.showSoftInput(focus != null ? focus : target, 0);
+    }
     // A new editor can open over a window while the keyboard stays up. Move its insets
     // with it, and clear the original window even when Back hides it in the new one.
     if (imeWindow != null && (!wanted || imeWindow != c)) {
@@ -101,6 +132,9 @@ final class SoftKeyboard {
       imeWindow = c;
       imeRoot = target;
       SimWindow.showKeyboard(height);
+    } else if (wanted && (!insets || c.getState().peekSource(InsetsSource.ID_IME) == null)) {
+      // A change of system bars replaces the insets state with the window session's, which has no IME.
+      apply(c, true, w, h);
     }
     // The explicit show holds until the keyboard is up: from then on the window's own requested insets say whether it
     // asks, so an app that hides the keyboard through either API is obeyed (shownBy would keep it up otherwise).
@@ -124,9 +158,10 @@ final class SoftKeyboard {
 
   /** Back, or `keyboard hide`: what tapping away the keyboard does. */
   void dismiss(List<View> roots) {
-    View top = imeTarget(roots);
+    View target = imeTarget(roots);
+    View top = target != null ? target : imeRoot;  // no window takes it now: its owner's (holds)
     if (top == null) return;
-    InsetsController c = controller(top);
+    InsetsController c = target != null ? controller(top) : imeWindow;
     shownBy = null;
     if (c != null) {
       hadKeyboard.remove(c);

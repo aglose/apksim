@@ -145,6 +145,7 @@ enum {
 static NSMenu *skinMenu;
 static BOOL keyboardHit(NSPoint p);  // the software keyboard, below
 static void buildKeyboard(void);
+static int keyboardPx;
 static CALayer *bannerLayer;  // heads-up notification, below
 static NSString *pendingText;
 static NSMutableDictionary<NSNumber *, NSMenuItem *> *menuItems;
@@ -1152,14 +1153,20 @@ static void updateClock(void) {
   clockLayer.string = [f stringFromDate:[NSDate date]];
 }
 
+static void styleNavigation(void) {
+  // While the IME is up the bar is over the dark keyboard, whatever the app's own background was.
+  BOOL dark = darkHandle && !keyboardPx;
+  handleLayer.backgroundColor = (dark ? [NSColor colorWithWhite:0 alpha:0.75] : [NSColor colorWithWhite:1 alpha:0.85]).CGColor;
+  for (int i = 0; i < 3; i++)
+    navButtons[i].strokeColor = (dark ? [NSColor colorWithWhite:0.1 alpha:0.85] : [NSColor colorWithWhite:1 alpha:0.9]).CGColor;
+}
+
 static void styleBars(void) {
   NSColor *fg = darkStatusIcons ? [NSColor colorWithWhite:0.1 alpha:1] : [NSColor whiteColor];
   clockLayer.foregroundColor = fg.CGColor;
   wifiLayer.contents = (__bridge id)symbol(@"wifi", fg, 10);
   batteryLayer.contents = (__bridge id)symbol(@"battery.100percent", fg, 11);
-  handleLayer.backgroundColor = (darkHandle ? [NSColor colorWithWhite:0 alpha:0.75] : [NSColor colorWithWhite:1 alpha:0.85]).CGColor;
-  for (int i = 0; i < 3; i++)
-    navButtons[i].strokeColor = (darkHandle ? [NSColor colorWithWhite:0.1 alpha:0.85] : [NSColor colorWithWhite:1 alpha:0.9]).CGColor;
+  styleNavigation();
 }
 
 // statusPx/navPx: the bars' heights in device pixels (0 = not drawn). Icons dark when the app asked for light bars.
@@ -1221,7 +1228,9 @@ JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeSetSystemBars(JNIEnv *env
         || clockLayer.frame.origin.x != clockLeft || batteryLayer.frame.origin.x != batteryLeft) {
       barsButtons = navButtonsMode;
       barsStatus = sh;
+      BOOL resizeKeyboard = keyboardPx && barsNav != nh;
       barsNav = nh;
+      if (resizeKeyboard) buildKeyboard();
       barsW = W;
       barsH = H;
       barsLayer.frame = frameLayer.bounds;
@@ -1234,7 +1243,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeSetSystemBars(JNIEnv *env
       handleLayer.hidden = nh == 0 || buttons;
       handleLayer.frame = CGRectMake((W - 108) / 2, H - nh / 2 - 2, 108, 4);
       for (int i = 0; i < 3; i++) {
-        navButtons[i].hidden = !buttons;
+        navButtons[i].hidden = nh == 0 || !buttons;
         CGFloat s = 24;
         navButtons[i].frame = CGRectMake(W * (0.3 + 0.2 * i) - s / 2, H - nh / 2 - s / 2, s, s);
         CGPathRef path = navButtonPath(i, s);
@@ -2108,7 +2117,6 @@ JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeClick(JNIEnv *env, jclass
 // Drawn over the app like an IME window; the app already has the IME insets (SoftKeyboard.java). A click on a key
 // posts the character (or Delete/Enter) as the hardware keyboard would.
 static CALayer *keyboardLayer;
-static int keyboardPx;
 static BOOL keyboardShift, keyboardSymbols;
 typedef struct { CGRect r; unichar ch; int code; } Key;  // code: 0 char, 1 shift, 2 delete, 3 enter, 4 symbols
 static Key keys[64];
@@ -2126,11 +2134,12 @@ static void buildKeyboard(void) {
   keyboardLayer = [CALayer layer];
   keyboardLayer.frame = CGRectMake(0, H - kh, W, kh);
   keyboardLayer.backgroundColor = [NSColor colorWithWhite:0.17 alpha:1].CGColor;
-  keyboardLayer.zPosition = 25;
-  [frameLayer addSublayer:keyboardLayer];
+  keyboardLayer.zPosition = 9;  // the system bars draw over it
+  if (barsLayer) [frameLayer insertSublayer:keyboardLayer below:barsLayer];
+  else [frameLayer addSublayer:keyboardLayer];
   NSArray<NSString *> *rows = keyboardSymbols ? @[ @"1234567890", @"@#$%&-+()/", @"*\"':;!?", @"" ]
                                               : @[ @"qwertyuiop", @"asdfghjkl", @"zxcvbnm", @"" ];
-  CGFloat bottomInset = 48 / deviceScale;  // the gesture bar stays under the keyboard
+  CGFloat bottomInset = barsLayer ? MAX(0, barsNav) : 0;
   CGFloat rowH = (kh - bottomInset - 8) / 4, gap = 5, kw = (W - gap * 11) / 10;
   for (int r = 0; r < 4; r++) {
     NSString *row = rows[r];
@@ -2181,7 +2190,8 @@ static void buildKeyboard(void) {
 
 // From mouseDown: true if the click was on the keyboard (a key typed, or the gap between keys).
 static BOOL keyboardHit(NSPoint p) {
-  if (!keyboardLayer || p.y < CGRectGetMinY(keyboardLayer.frame)) return NO;
+  if (!keyboardLayer || p.y < CGRectGetMinY(keyboardLayer.frame)
+      || (barsLayer && barsButtons && p.y >= CGRectGetMaxY(keyboardLayer.frame) - barsNav)) return NO;
   for (int i = 0; i < keyCount; i++) {
     if (!CGRectContainsPoint(keys[i].r, p)) continue;
     switch (keys[i].code) {
@@ -2207,6 +2217,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeShowKeyboard(JNIEnv *env,
     keyboardPx = px;
     keyboardShift = keyboardSymbols = NO;
     buildKeyboard();
+    if (barsLayer) styleNavigation();
   });
 }
 

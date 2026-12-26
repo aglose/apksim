@@ -607,6 +607,10 @@ def input(out, port):
         check("a password is typed over the one Tab selected, and turns on no secure keyboard entry for the Mac"
               + (" (not checked: another app has it on)" if secure_before else ""), got[2] == 3 and (secure_before or not secure), (got, secure))
         check("the app is not in front", front != int(re.search(r"pid=(\d+)", say("stats"))[1]), front)
+        # The last frame cannot report an editor. PageField asked the keyboard to go away (issue 1269).
+        check("leaving the reported field hides the keyboard", say("keyboard").endswith("hidden"), say("keyboard"))
+        do(f"tap {x} {field}")
+        check("tapping the field again brings the keyboard back", "showing" in say("keyboard"), say("keyboard"))
         got = do("back")
         check("back: takes the keyboard away and leaves the page there", got[2] == 3 and say("keyboard").endswith("hidden"), (got, say("keyboard")))
         got = do(f"swipe {x} {items + 40 * d} {x} {items - 40 * d} 400")

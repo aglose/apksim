@@ -97,7 +97,13 @@ copy, which test runs alone did not). The test app's `apksim://signin` (`SignInA
 `SignInRedirectActivity`) does it as Auth0 and AppAuth do: "signin: code=abc (instances 1, new intents 1)". Not checked:
 a session finished by hand against a real provider (it starts; the consent dialog needs a person), and the session
 inside the beam sandbox. The keyboard sends Control shortcuts, Shift selection,
-Option+arrow (as Ctrl+arrow: by word), Home/End/Page/Forward Delete as Android key events. Launch options:
+Option+arrow (as Ctrl+arrow: by word), Home/End/Page/Forward Delete as Android key events.
+The drawn keyboard spans the display. Its keys stop above the navigation bar, with a dark background under it
+(`buildKeyboard`, `keyboardHit`, issue 1269). A change of the bar's height lays out the keys again. The gesture
+handle and buttons are light over the keyboard and go back to the app's choice on dismissal. Clicks reach the
+navigation buttons. A click on the handle stays with the keyboard so it cannot reach the app behind it.
+
+Launch options:
 `--no-activity` (`AppInfo.noActivity`: no start activity, and none asked for; `Host.run` starts none and does not end
 the instance for an empty stack, where an app whose last activity finished gets `Exits.LINGER_MS`; not in a test run;
 an APK with no launcher or home activity names it in its error) and `--peer OTHER.apk` (repeatable,
