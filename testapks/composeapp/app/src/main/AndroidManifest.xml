@@ -761,6 +761,27 @@
             </intent-filter>
         </activity>
         <activity android:name=".FaultsViewsActivity" android:exported="false" />
+        <!-- Home screen widgets (Widgets.kt): AppWidgetTest. -->
+        <receiver android:name=".CounterWidget" android:exported="false" android:label="Trip counter">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_counter" />
+        </receiver>
+        <receiver android:name=".ListWidget" android:exported="false" android:label="Trips">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_list" />
+            <!-- What updateAppWidgetProviderInfo can change to. -->
+            <meta-data android:name="dev.apksim.composeapp.WIDER" android:resource="@xml/widget_counter" />
+        </receiver>
+        <service android:name=".ListWidgetRows" android:exported="false" android:permission="android.permission.BIND_REMOTEVIEWS" />
+        <activity android:name=".CounterWidgetSettings" android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
     </application>
 
 </manifest>

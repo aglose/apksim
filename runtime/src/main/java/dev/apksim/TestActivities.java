@@ -744,6 +744,10 @@ public final class TestActivities {
       Exits.finishing(realActivity, "finish");  // who, for the exit line if it was the last activity
       Bundles.finishing(realActivity);  // a failure bundle's tree, while this activity's windows are still there
       super.finish();
+      Intent intent = realActivity.getIntent();
+      if (intent != null && "android.appwidget.action.APPWIDGET_CONFIGURE".equals(intent.getAction()) && getResultCode() == Activity.RESULT_OK) {
+        AppWidgets.configured(intent);
+      }
       if (testRun()) {
         Activity a = realActivity;
         post(() -> finished(a));

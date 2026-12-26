@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TextView xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/widget_row"
+    android:layout_width="match_parent" android:layout_height="40dp" android:gravity="center_vertical"
+    android:textColor="#FF1D1B20" android:textSize="16sp" />
