@@ -17,11 +17,14 @@ file_of() {  # NAME -> path ("" is the defaults)
 # when the next word does not start with a dash (so -e KEY VALUE is not supported here; put it on the command line).
 parse() {
   NAME=""
-  if [[ $# -gt 0 && "$1" != -* ]]; then NAME="$1"; shift; fi
+  if [[ $# -gt 0 && "$1" != -* ]]; then
+    [[ -n "$1" ]] || die "a name cannot be empty"
+    NAME="$1"; shift
+  fi
   LINES=()
   while [[ $# -gt 0 ]]; do
     [[ "$1" == --* ]] || die "expected an --option, got '$1'"
-    case "$1" in --config|--no-defaults|--plugin) die "$1 cannot be saved" ;; esac
+    case "$1" in --help|--config|--no-defaults|--plugin) die "$1 cannot be saved" ;; esac
     [[ "$1" == --engine && ( -z "$NAME" || "$NAME" == defaults ) ]] && die "--engine goes under a name, not in the defaults (apksim config set NAME --engine droidsim)"
     if [[ $# -gt 1 && "$2" != --* ]]; then LINES+=("$1 $2"); shift 2; else LINES+=("$1"); shift; fi
   done

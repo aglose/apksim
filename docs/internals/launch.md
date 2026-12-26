@@ -640,7 +640,8 @@ before the hand-off and after the first frame (`jcmd` cannot attach inside the s
 The launcher reads `defaults.conf` and `--config NAME` files from `~/.config/apksim` in a pre-pass (before the device
 profile) and puts their lines in front of the command line: later options win, so typed ones override. `--config` and
 `--no-defaults` are consumed there, so they have no row in `launch-options.tsv`. In `scripts/launch-config.sh`, only
-`config set` and `add` parse options. `rm`, `show` and `path` take just an optional name. The option parser once took
+`config set` and `add` parse options. They reject `--help` before writing. `rm`, `show` and `path` take just an
+optional name. An omitted name selects the defaults. An empty name is an error. The option parser once took
 `rm --help` for a request to remove the defaults. `scripts/check-launch-config.sh` (CI) runs the real loader text and
 checks that malformed requests leave both the defaults and a named file intact.
 `apksim finder` is `scripts/finder.sh` (an osacompile'd applet with a `.apk` document type at Alternate rank; `--default`
