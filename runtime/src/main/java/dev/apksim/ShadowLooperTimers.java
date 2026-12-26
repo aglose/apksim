@@ -46,7 +46,8 @@ public class ShadowLooperTimers extends ShadowPausedMessageQueue {
 
   /** The loop is about to look when its next message is due: from here on {@link #mainPosted} tells of a new one. Main thread. */
   static void begin() {
-    if (main == null) main = Shadow.extract(Looper.getMainLooper().getQueue());
+    // Not this shadow with --realtime-clock on an ordinary launch: no looper is listed there then, and none asks.
+    if (main == null && Shadow.extract(Looper.getMainLooper().getQueue()) instanceof ShadowLooperTimers queue) main = queue;
     synchronized (ASKING) {
       mainPosted = false;
     }
@@ -58,6 +59,7 @@ public class ShadowLooperTimers extends ShadowPausedMessageQueue {
    * is just about to poll does not notice.
    */
   static void endSleep() {
+    if (main == null) return;
     mainPosted = true;
     while (sleepEnds != null) {
       synchronized (ASKING) {

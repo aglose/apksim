@@ -60,12 +60,14 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   can retain its codec indefinitely, so an open codec alone does not keep the loop waking.
   Any other looper's delayed message bounds the sleep too, since only this loop moves the clock it waits for: a
   HandlerThread that waits with a timeout is listed for as long as it waits (`ShadowLooperTimers.nativePollOnce`, running
-  instances only), and one that starts a wait shorter than the sleep going on shortens it. Busy loopers, ones
+  instances only, and not one given `--realtime-clock`, which is for test runs: its timers are as late as before), and one
+  that starts a wait shorter than the sleep going on shortens it. Busy loopers, ones
   without a timer and ones that have quit are not listed. The clock stands still during a sleep, so a message
   posted then has a time that is too early by as much as the loop has slept: its delay is counted from the post, and
   the sleep is shortened in place, unless anything else came: a message for the main queue, due or not, or a wake takes
   its turn (`mainPosted`). Robolectric's poll ends for a delayed one but does not see it when asked again, and a
-  HandlerThread that posted 16 ms to the main thread and then 100 ms to itself had the first come with the second. A turn of the loop there would move the clock past the message's time: `Host.wake` ran a
+  HandlerThread that posted 16 ms to the main thread and then 100 ms to itself had the first come with the second. A turn of the loop for a HandlerThread's message, instead of shortening the sleep,
+  would move the clock past the message's time: `Host.wake` ran a
   20 ms message after 0.2 ms. Its time is left alone, so a turn for another reason in between still runs it early.
   Measured on a still screen (2026-12-25, 5 interleaved runs, medians): a HandlerThread's `postDelayed(5)` chain took 6.1 ms
   a step, before 252; `postDelayed(50)` 51.6 (252); one `postDelayed(20)` posted from a plain thread came after 22 ms (168).
