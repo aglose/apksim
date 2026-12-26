@@ -1096,3 +1096,20 @@ rewriting a particular reference will succeed or whether a missing import will b
   any thread in `vsnprintf` (a JIT compiler thread crashed in `localeconv_l` while a standby booted, under load). The
   launcher sets `LC_NUMERIC=en_US.UTF-8` on macOS, the value libandroid_runtime's `JNI_OnLoad` sets, so its
   `setlocale` changes nothing. Check new native libraries for `setlocale` imports (`nm -u`).
+
+### Cached `__errno()` pointers on macOS arm64
+
+Bionic's `<errno.h>` declares `int *__errno(void)` with `__attribute__((__const__))`, so Clang caches `&t_errno` in a
+register across libc calls (`*ep = 0; strtol(...); if (*ep == ERANGE) ...`). Functions bound directly from macOS
+`libSystem` (`host-same` symbols such as `strtol`, `strtod`, `fopen`, `dup`, `readdir`) and shims that do not call
+`bionic_set_errno` read and write Darwin's thread-local `errno` without touching `t_errno`. On macOS arm64
+`bionic_lookup` wraps executable libc/POSIX function targets in 8-byte trampolines (`_esync_table`, `ESYNC_MAX = 4096`)
+that sync `t_errno` to Darwin's `errno` on entry, tail-jump with `sp` and all register/floating-point arguments intact,
+and translate any non-zero Darwin `errno` change back to `t_errno` on return (ignoring internal `errno = 0` per POSIX).
+The per-thread return stack (`ESYNC_DEPTH = 64`) reserves slots before writing and copies before releasing for
+async-signal safety, and records caller `sp` so frames abandoned by `longjmp`/`siglongjmp` or unwinding on the main
+stack are pruned on the next entry without exhausting slots (leaving `sigaltstack` and tail-call frames intact).
+Non-errno NDK handle/graphics/audio lookups, data symbols (including `__TEXT,__const` such as `in6addr_loopback`,
+filtered via Mach-O section instruction flags), C++/unwinder/thread/callback/non-returning/signal-handler, hot zlib
+compression, and hot string/allocator symbols are not wrapped. Checked by
+`cachederrno.c` in `scripts/native-loader-check.sh` and `libcfixture.c` `check_socket_errno` (both Mac and Linux).
