@@ -2266,7 +2266,8 @@ class Explorer:
         t0 = time.time()
         self.dropped = {}  # an --only id no longer there -> the screen its path arrives at
         self.kept_lost = {}  # an --only id not reached again that a carried screen still leads to -> that screen
-        self.unread_seed = {}  # walked id -> why its view is still the seed's and its controls are empty
+        self.unread_seed = {}  # walked id -> why its view is still the seed's
+        self.unread_controls = set()  # an arrival can supply text even when control discovery fails
         for s in seed["screens"]:
             c = dict(s)
             c["origin"] = "carried"
@@ -2312,6 +2313,15 @@ class Explorer:
         # First the --only screens: each reached by its stored path and observed again.
         results = self.run_on_pool(targets, self.observe_at)
         seeds, kept = {s["id"]: s for s in seed["screens"]}, set()
+        # Another selected path may be the only one that reaches a seed screen. Save those views first
+        # so the screen's own read below wins regardless of --only order or where the workers end up parked.
+        indirect = set()
+        if getattr(self.args, "diff_seed", False):
+            for target, result in zip(targets, results):
+                obs = result.get("obs")
+                if obs and obs["id"] != target["id"] and obs["id"] in seeds and obs["id"] not in indirect:
+                    update_view(self.screens[obs["id"]], obs)
+                    indirect.add(obs["id"])
         now = {t["id"]: t["id"] for t in targets}  # an --only id -> the screen at its position now
         level = []
         # A path that stops partway (its control is gone) ends on a screen above its own: that screen's own path says which
@@ -2345,8 +2355,7 @@ class Explorer:
                 self.screen_event(screen)
                 continue
             if obs["id"] == old:
-                screen.update(activity=obs["activity"], nodes=obs["nodes"], title=title_of(obs["recs"]),
-                              **view_of(obs["recs"]))
+                update_view(screen, obs)
                 if screen not in level:
                     level.append(screen)
                 continue
@@ -2395,6 +2404,10 @@ class Explorer:
             if ns not in level:
                 level.append(ns)
             log(f"[{self.name}] {old} is now {new_id}: its path arrives at another structure")
+        # A failed path counts as explored for continuation, even if the budget stops us before discovery.
+        for sid in self.unread_seed.keys() & indirect:
+            del self.unread_seed[sid]
+            self.unread_controls.add(sid)
         self.walk(level)
         self.keep_lost(seed)
         if not getattr(self.args, "diff_seed", False):
@@ -3356,13 +3369,16 @@ class Explorer:
                 results.append(None)
                 continue
             screen = entry["screen"]
-            # Another --only path can lead to a screen whose own path failed. Use its full read, if any.
-            if getattr(self.args, "diff_seed", False) and screen["id"] in self.unread_seed and not entry["failed"]:
+            if getattr(self.args, "diff_seed", False):
+                # Discovery can end after reading the text but before returning any controls.
                 here = entry["here"]
-                if here["id"] == screen["id"]:
-                    screen.update(activity=here["activity"], nodes=here["nodes"], title=title_of(here["recs"]),
-                                  **view_of(here["recs"]))
-                    del self.unread_seed[screen["id"]]
+                matched = here is not None and here["id"] == screen["id"]
+                if matched and screen["id"] in self.unread_controls:  # its own path failed on the first attempt
+                    update_view(screen, here)
+                if entry["failed"] or not matched:
+                    self.unread_controls.add(screen["id"])
+                else:
+                    self.unread_controls.discard(screen["id"])
             acts = entry["acts"]
             aliases = entry["aliases"]
             edges = [entry["edges_by_idx"][i] for i in sorted(entry["edges_by_idx"])]
@@ -3526,6 +3542,10 @@ def texts_list(recs):
 def text_boxes(recs):
     """The bounds [l, t, r, b] of each entry of texts_list(recs), in the same order (issue 630)."""
     return [list(r.box) for r in recs if r.text and "v" in r.flags][:40]
+
+
+def update_view(screen, obs):
+    screen.update(activity=obs["activity"], nodes=obs["nodes"], title=title_of(obs["recs"]), **view_of(obs["recs"]))
 
 
 def view_of(recs):
@@ -4216,8 +4236,9 @@ class SeedCompare:
         doc, args, out = self.doc, self.args, self.out
         ns, bs = self.new.screens[sid], self.base_by_pair[sid]
         unread = getattr(self.new, "unread_seed", {}).get(sid)
+        missing_controls = sid in getattr(self.new, "unread_controls", ())
         ud = None if unread else ui_diff(bs, ns, above_fold_only=(getattr(args, "diff_controls", "all") == "none"),
-                                         controls=self.read_controls(bs["id"], sid))
+                                         controls=not missing_controls and self.read_controls(bs["id"], sid))
         if ud:
             p["ui_diff"] = ud
             summary = format_ui_diff(ud)
@@ -4260,8 +4281,10 @@ class SeedCompare:
                 p["why"] = look
             elif look not in (p.get("why") or ""):
                 p["why"] = (p["why"] + "; " + look) if p.get("why") else look
-        if unread and p["status"] == "same":
-            p.update(status="unknown", why=f"{unread} before the screen could be read. Its text is from the seed.")
+        if (unread or missing_controls) and p["status"] == "same":
+            why = (f"{unread} before the screen could be read. Its text is from the seed." if unread
+                   else "the screen was read, but its controls could not be checked.")
+            p.update(status="unknown", why=why + (" " + p["why"] if p.get("why") else ""))
         unstable_pair(p, ns, bs, "seed")
         ev = {k: p[k] for k in ("id", "base", "status", "was", "unstable_in", "why", "ui_diff", "unstable")
               if p.get(k) is not None or k in ("why",)}

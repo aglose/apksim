@@ -183,7 +183,7 @@ assert got == {"added": [{"from": "S2", "action": "w", "to": "T"}], "retargeted"
 
 # The real Explorer.explore_seeded, its instance stood in for: [reached] is what each --only screen's path arrives at,
 # [walked] what the walk then finds on a screen ({id: (controls, transitions, whether the time ran out on it)}).
-def seeded(seed, only, reached, walked, diff=True, *, pixels=None, parked=None):
+def seeded(seed, only, reached, walked, diff=True, *, pixels=None, parked=None, late_crash=False):
     folder = tempfile.mkdtemp(dir=out_dir)
     x = object.__new__(crawl.Explorer)
     x.name, x.args = "new", crawl.parse(["app.apk", "--out", folder, "--seed", folder, "--only", ",".join(only)] + ["--diff-seed"] * diff)
@@ -210,9 +210,12 @@ def seeded(seed, only, reached, walked, diff=True, *, pixels=None, parked=None):
                 x.partial |= {s["id"]} if late else set()
     x.instances, x.budget = [], crawl.Budget(x.args)
     if parked:  # discover the reached screen with its worker still parked there
-        x.instances = [types.SimpleNamespace(parked=(parked["id"], parked, {}))]
+        def crash(*args, **kw):
+            raise crawl.Gone({"kind": "crash", "detail": "boom"})
+        x.instances = [types.SimpleNamespace(parked=(parked["id"], parked, {}), reach_screen=crash, read_ui=crash)]
+        x.explore_fast = True
         x.inline_shots, x.inline_capture, x.diff_controls = {}, False, "none"
-        x.skip_re, x.args.no_stability_check = re.compile(crawl.DEFAULT_SKIP, re.I), True
+        x.skip_re, x.args.no_stability_check = re.compile(crawl.DEFAULT_SKIP, re.I), not late_crash
     else:
         x.walk = walk
     x.explore_seeded(seed, only)
@@ -266,12 +269,48 @@ for arrival, controls, combos, pixels, findings, status in [
     if pixels is not None:
         assert ev["diffs"]["light"]["differs"] == bool(pixels), ev
 
+base = seed_of({"Home": (None, [])}, [], combos=["light"])
+base["screens"][0].update(unsettled=["light"], captures={"light": "old.png"})
+x, st, _ = seeded(base, ["Home"], {"Home": ended}, {})
+p, = x.comparison["compare"]
+assert st["Home"] == "unknown" and "from the seed" in p["why"] and "animates for ever in light" in p["why"], p
+assert [e["why"] for k, e in x.events if k == "compare"] == [p["why"]]
+
 # Another selected path can still bring the worker to Home for a full read.
 another = seed_of({"Home": (None, []), "Other": (None, [])}, [])
 home = {"id": "Home", "activity": "A", "nodes": 2, "recs": fake_recs(["Updated"])}
 home["recs"][1].flags = "v"  # a label with no tap
 x, st, _ = seeded(another, ["Home", "Other"], {"Home": ended, "Other": {"obs": home}}, {}, parked=home)
 assert st["Home"] == "changed" and x.comparison["compare"][0]["ui_diff"]["texts"]["replaced"] == [["Home", "Updated"]]
+
+# Other now stops on Home. A carried path keeps Other in the graph. The arrival on Home is evidence even if
+# its controls are never discovered, the worker parked elsewhere, or the app crashes on the stability read.
+routes = seed_of({"Home": (None, ["Open"]), "Other": (None, []), "More": (None, ["Other"])}, [("More", "Other", "Other")])
+for only in (["Other"], ["Home", "Other"], ["Other", "Home"]):
+    arrivals = {"Home": ended, "Other": {"obs": home, "note": "stopped"}}
+    for parked, late in ((None, False), (ended["obs"], False), (home, True), (home, False)):
+        x, st, ed = seeded(routes, only, arrivals, {}, parked=parked, late_crash=late)
+        assert st == {"Home": "changed", "Other": "unknown", "More": "same"}, st
+        assert x.screens["Home"]["title"] == "Updated" and x.screens["Home"]["texts"] == ["Updated"]
+        p = next(p for p in x.comparison["compare"] if p["id"] == "Home")
+        assert p["ui_diff"]["texts"]["replaced"] == [["Home", "Updated"]], p
+        assert ("controls" in p["ui_diff"]) == (parked is home and not late), p
+        assert [e for k, e in x.events if k == "compare"] == [p]
+        assert [f["kind"] for f in x.findings] == (["replay", "crash"] if late or parked is ended["obs"] else ["replay"])
+    if "Home" in only:
+        # With no step failure the merge runs in --only order. A late crash cannot erase the second read.
+        x, st, _ = seeded(routes, only, {"Home": ended, "Other": ("Home", False)}, {}, parked=home, late_crash=True)
+        assert st["Home"] == "changed" and x.screens["Home"]["texts"] == ["Updated"], st
+        assert "controls" not in x.comparison["compare"][0]["ui_diff"] and x.findings[0]["kind"] == "crash"
+        # A successful direct read wins, even when another path or a parked worker saw other text.
+        x, st, _ = seeded(another, only, {"Home": ("Home", False), "Other": {"obs": home}}, {}, parked=home)
+        assert st["Home"] == "same" and x.screens["Home"]["texts"] == ["Home"], st
+
+x, st, _ = seeded(routes, ["Home"], {"Home": ("Home", False)}, {}, parked=ended["obs"])
+assert st["Home"] == "unknown" and "controls" in x.comparison["compare"][0]["why"], st
+assert [f["kind"] for f in x.findings] == ["crash"]
+x = seeded(another, ["Other"], {"Other": {"obs": home}}, {"Home": ([], [], False)}, diff=False)
+assert x.screens["Home"]["texts"] == ["Home"]  # plain --seed keeps its continuation behavior
 
 # Home lost its Filter button, and More, which was not walked again, still has one: the screen is not gone, and More's
 # button does not lead to Home.
