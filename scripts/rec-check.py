@@ -90,10 +90,26 @@ def avi(data):
     return w, h, round(1_000_000 / usec), frames, n, jpeg_ok
 
 
+def saved_pair(first, second, folder):
+    """Parse FlightRecorder's two replies without splitting the paths at spaces."""
+    paths = []
+    for reply in (first, second):
+        match = re.fullmatch(r"saving (.+\.apkrec) \(\d+ s, (?:no checkpoint|from checkpoint #\d+)\)", reply)
+        if not match:
+            return []
+        path = Path(match.group(1))
+        if path.parent != folder or path.resolve() != path or path in paths:
+            return []
+        paths.append(path)
+    return paths
+
+
 def launch(out, env, log, *extra):
+    # Control splits arguments on whitespace. Send relative save names from the private state folder.
+    os.makedirs(env["APKSIM_HOME"], exist_ok=True)
     p = subprocess.Popen([os.path.join(ROOT, "apksim"), "--headless", "--fresh", "--no-autofill",
                           "--control", str(PORT), *extra, a.app],
-                         stdout=open(os.path.join(out, log), "w"), stderr=subprocess.STDOUT, cwd=out, env=env)
+                         stdout=open(os.path.join(out, log), "w"), stderr=subprocess.STDOUT, cwd=env["APKSIM_HOME"], env=env)
     return p
 
 
@@ -179,7 +195,7 @@ def run(out, env):
         d("tap 733 1533")
         time.sleep(1)
         print("== save")
-        s = d("rec save 60 " + os.path.join(bundle_dir, "window.apkrec"))
+        s = d("rec save 60 bundles/window.apkrec")
         check(s.startswith("saving "), f"save: {s}")
         status = ""
         for _ in range(60):
@@ -191,22 +207,19 @@ def run(out, env):
 
         print("== two saves at once")
         s1, s2 = d("rec save 20"), d("rec save 20")
-        f1, f2 = (re.match(r"saving (\S+)", x) for x in (s1, s2))
-        if check(bool(f1 and f2) and f1.group(1) != f2.group(1)
-                 and all(p.parent == state / "screenshots" and p.resolve() == p
-                         for p in (Path(f1.group(1)), Path(f2.group(1)))),
-                 f"two files in this run's screenshots folder: {s1[:90]} / {s2[:90]}"):
+        files = saved_pair(s1, s2, state / "screenshots")
+        if check(bool(files), f"two files in this run's screenshots folder: {s1[:90]} / {s2[:90]}"):
             for _ in range(60):
                 # Each name is reserved as an empty file at once and replaced when the bundle is written.
-                if all(os.path.isfile(f) and os.path.getsize(f) > 0 for f in (f1.group(1), f2.group(1))):
+                if all(f.is_file() and f.stat().st_size > 0 for f in files):
                     break
                 time.sleep(0.5)
-            for f in (f1.group(1), f2.group(1)):
-                ok = os.path.isfile(f) and zipfile.is_zipfile(f) and "manifest.json" in zipfile.ZipFile(f).namelist()
-                check(ok, "a whole bundle: " + os.path.basename(f))
-                if os.path.isfile(f):
-                    shutil.move(f, os.path.join(bundle_dir, os.path.basename(f)))
-            leftovers = [f for f in os.listdir(os.path.dirname(f1.group(1))) if f.endswith(".part") or f.endswith(".tmp")]
+            for f in files:
+                ok = f.is_file() and zipfile.is_zipfile(f) and "manifest.json" in zipfile.ZipFile(f).namelist()
+                check(ok, "a whole bundle: " + f.name)
+                if f.is_file():
+                    shutil.move(str(f), os.path.join(bundle_dir, f.name))
+            leftovers = [f for f in os.listdir(state / "screenshots") if f.endswith(".part") or f.endswith(".tmp")]
             check(not leftovers, f"no part files left: {leftovers}")
 
         print("== clear, logcat off")
@@ -214,10 +227,10 @@ def run(out, env):
         check(d("rec clear") == "cleared", "clear")
         d("tap 130 1690")
         time.sleep(1.5)
-        s = d("rec save 60 " + os.path.join(bundle_dir, "cleared.apkrec"))
+        s = d("rec save 60 bundles/cleared.apkrec")
         check(s.startswith("saving "), f"save after clear: {s}")
         print("== save, then quit at once")
-        s = d("rec save 60 " + os.path.join(bundle_dir, "quit.apkrec"))
+        s = d("rec save 60 bundles/quit.apkrec")
         d("quit")
         app.wait(60)
         app = None
