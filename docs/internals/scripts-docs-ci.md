@@ -206,6 +206,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `beam-check.py` (`apksim beam` and
   `serve --allow-beam` started and driven as a page would, docs/beam.md), `beam-parity.py` (the app in its window
   against the same app beamed into Chrome, same input: new frames per display refresh, fps, CPU, latency),
+  `beam-retention-check.py` (CI quick check, synthetic saves, builds and caches in a temporary home, no agent or
+  app. Checks incomplete scans, expiry and cleanup after repair),
   `beam-attach-page-check.py` (a session moved to apksim's window and back into a tab by the page, in headless Chrome:
   offered on a new visit instead of a second start, the same process, Stop on one the window has; the protocol is
   `beam-check.py --only attach`),

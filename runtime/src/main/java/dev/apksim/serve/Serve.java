@@ -255,7 +255,12 @@ public final class Serve {
       Catalog.checkLoopback = !args[1].equals("to-device");
       Catalog.loopbackAllowance = () -> new BeamStore(state).loopbackNow(0);
       Catalog.hostAllowance = () -> new HostAllow(new Beam(state).hosts());  // run and to-device check saved options again
-      System.exit(BeamStore.command(root, state, s.launcher, args[1], List.of(args).subList(2, args.length)));
+      try {
+        System.exit(BeamStore.command(root, state, s.launcher, args[1], List.of(args).subList(2, args.length)));
+      } catch (BeamStore.IncompleteSavedScan e) {
+        System.err.println("[beam] " + e.getMessage());
+        System.exit(1);
+      }
     }
     for (int i = 0; i < args.length; i++) {
       String a = args[i];

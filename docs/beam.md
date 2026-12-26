@@ -186,6 +186,9 @@ keeping a session to use later is the visitor's choice.
   as long as the session is saved (`keep-saved-days` days after its last use, default 7; `never` keeps it for good), so it can be
   recovered. A saved session whose build is gone anyway (deleted by hand, or the cache emptied) waits for that build:
   beaming it again (same hash) brings it back, and `run` says so meanwhile.
+  If Beam cannot list saved sessions or read a saved record's id and build hash, it skips build cleanup across
+  all sites. `beam sweep` and `beam forget --all --builds` report the problem and exit 1. Readable sessions can
+  still expire or be forgotten. Once the records are readable again, the next sweep resumes build cleanup.
 - **Recovering it locally**:
   - `apksim beam saved`: each saved session's id, app, site, when, size, and whether its build is still there.
   - `apksim beam run ID [launch options]`: opens it in apksim's own window as an ordinary local launch of the stored

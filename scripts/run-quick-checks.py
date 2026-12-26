@@ -51,6 +51,7 @@ CHECKS = [
     # In CI the minified leg checks the APK's profile (scripts/ci-smoke.sh): these do not wait for the minified build.
     ("Baseline profile check", ["scripts/check-baseline-profile.sh"] + [MINIFIED_APK] * os.path.isfile(os.path.join(ROOT, MINIFIED_APK))),
     ("Upload digest check", ["scripts/check-upload-digest.sh"]),
+    ("Beam build retention", [sys.executable, "scripts/beam-retention-check.py"]),
     ("Media probe check", ["scripts/check-media-probe.sh"]),
     ("Download credentials check", ["scripts/check-download-auth.sh"]),
     ("Ranged APK entry reuse check", ["scripts/check-range-reuse.sh"]),
