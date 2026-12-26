@@ -34,6 +34,37 @@ def counters(send):
     assert counts(send("shaders"))["gpuFallbacks"] == total
 
 
+def scaled_bitmaps(send, home):
+    def scaled():
+        return counts(send("shaders").split("scaled bitmaps: ")[1].split(";")[0])
+
+    def redraw(n):
+        for _ in range(n):
+            assert send("redraw") == "ok"
+            assert send("settle 15000").startswith("settled")
+
+    # The static screen records several images only once. Replaying those display lists keeps their pixels.
+    assert send("open apksim://bitmaps?animate=0").startswith("opening")
+    assert send("settle 15000").startswith("settled")
+    before, after = home / "before.png", home / "after.png"
+    assert send(f"shot {before}") == "ok"
+    redraw(10)  # past both the two-frame grace period and the usual eight-frame repeat window
+    once = scaled()
+    assert once["made"] >= 4 and once["cached"] <= 1, once
+    assert send(f"shot {after}") == "ok"
+    assert before.read_bytes() == after.read_bytes(), "dropping scaled copies changed the recorded frame"
+
+    # Layout bounds invalidate every View, recording the same bitmaps again. They should now stay cached.
+    assert send("debug layout on").startswith("ok")
+    assert send("settle 15000").startswith("settled")
+    redraw(4)
+    again = scaled()
+    assert again["made"] > once["made"] and again["cached"] > once["cached"], (once, again)
+    assert send("debug layout off").startswith("ok")
+    assert send("settle 15000").startswith("settled")
+    assert scaled()["hits"] > again["hits"], again
+
+
 def client(stream):
     def send(command):
         stream.write(command + "\n")
@@ -47,8 +78,13 @@ def launch(home, apk, mode):
     log = home / "run.log"
     env = dict(os.environ, APKSIM_HOME=str(home), APKSIM_STANDBY="0", APKSIM_NO_DEFAULTS="1", APKSIM_NO_PIN="1")
     with log.open("w") as out:
-        args = [root / "apksim", "--headless", "--control", "0", "--jvm", "-Dapksim.prewarmShaders=" + mode, apk]
-        p = subprocess.Popen(args, env=env, stdout=out, stderr=out)
+        args = [root / "apksim", "--headless", "--control", "0", "--jvm", "-Dapksim.prewarmShaders=" + mode]
+        if mode == "true":
+            # Only frame age should evict copies in scaled_bitmaps, even on a slow or busy Mac.
+            pressure = home / "pressure"
+            pressure.write_text("1")
+            args.extend(["--jvm", "-Dapksim.idleGpuTrim=false", "--jvm", f"-Dapksim.test.pressureFile={pressure}"])
+        p = subprocess.Popen([*args, apk], env=env, stdout=out, stderr=out)
         try:
             until = time.monotonic() + 60
             while True:
@@ -76,6 +112,8 @@ def launch(home, apk, mode):
                 # must use its slot again (issue 1079). Past 32 slots the CPU drew it.
                 assert send("fast-drag 400 1200 400 700") == "ok"
                 assert "shaderSlots" not in counts(send("shaders")), send("shaders")
+                if mode == "true":
+                    scaled_bitmaps(send, home)
                 send("quit")
             assert p.wait(timeout=15) == 0, log.read_text()
         finally:

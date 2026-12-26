@@ -23,6 +23,11 @@ left work to the CPU since the first call. For example, `gpuFallbacks=12 affecte
 means 12 rejected shader draws across four frames, up to three per frame. `stats` gives the total since
 launch. `shaders` gives the running counts by reason alongside the GPU runs and bitmap cache hits.
 
+On a Mac, look under `scaled bitmaps` to see how many copies apksim has made (`made`), reused (`hits`)
+and kept (`cached`, with their size in MB). A photo list can have many more copies made than kept.
+After two frames without reuse, apksim drops a one-off copy from the cache. Android can still draw
+the recorded image. Reused copies can stay cached for up to 120 frames after their last use.
+
 The totals include deliberate CPU work. A screen that redraws small icons can have a high
 `affectedFrames` count even when it meets every frame deadline. Check the reasons alongside the
 frame intervals before investigating a slowdown.

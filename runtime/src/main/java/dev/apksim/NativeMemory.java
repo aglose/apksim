@@ -21,7 +21,8 @@ import org.robolectric.shadows.ShadowVMRuntime;
  * less than a quarter of that, or what young ones left has added up to twice that since the last full one (the
  * pixels' objects had reached the old generation). Full collections stop the app
  * (~100 ms), so at most one every 2 s. A collection that gives nothing back doubles the threshold, up to 8 times
- * (a large live set is not garbage); one that gives back resets it. Running instances only (SimRunner): test runs
+ * (a large live set is not garbage). On a Mac a productive young collection halves the default growth allowance for
+ * the next young collection only. Running instances only (SimRunner): test runs
  * keep Robolectric's behaviour; enabled on macOS (phys_footprint) and Linux (RssAnon + malloc_trim) from 2 s after the
  * first frame ({@link #start}). {@code -Dapksim.nativeGcMB=0} turns it off.
  */
@@ -29,6 +30,7 @@ final class NativeMemory {
   private NativeMemory() {}
 
   static final long THRESHOLD = Long.getLong("apksim.nativeGcMB", 64) << 20;
+  private static final boolean ADAPTIVE_YOUNG = HostOs.MAC && System.getProperty("apksim.nativeGcMB") == null;
   private static final boolean LOG = Boolean.getBoolean("apksim.nativeGc.log");
   private static final long CHECK_EVERY_NANOS = 5_000_000L;
   private static final long FULL_EVERY_NANOS = 2_000_000_000L;
@@ -87,7 +89,9 @@ final class NativeMemory {
       boolean wentFull = !HeapTrim.youngCollection();
       if (wentFull) lastFull = System.nanoTime();
       long after = settled();
-      boolean old = before - after < threshold / 4 || (fullFloor >= 0 && after - fullFloor > 2 * THRESHOLD);
+      // A speculative young collection must not bring a full pause forward if the growth turns out to be live.
+      boolean old = (threshold >= THRESHOLD && before - after < threshold / 4)
+          || (fullFloor >= 0 && after - fullFloor > 2 * THRESHOLD);
       if (old && !wentFull && System.nanoTime() - lastFull > FULL_EVERY_NANOS) {
         // The garbage is old: the pictures' Bitmaps were promoted before their rows went (all of it, or what each
         // young collection leaves, adding up).
@@ -103,8 +107,7 @@ final class NativeMemory {
       } else {
         young++;
       }
-      // Nothing given back: the growth is live (the app's own cache). Ask less often until a collection frees again.
-      threshold = before - after < threshold / 4 ? Math.min(threshold * 2, THRESHOLD * 8) : THRESHOLD;
+      threshold = nextThreshold(threshold, before - after, wentFull, ADAPTIVE_YOUNG);
       floor = after;
       if (LOG) {
         System.err.printf("[apksim] native gc: %s, %d ms, footprint %d -> %d MB, next past +%d MB (%d young, %d full)%n",
@@ -116,6 +119,14 @@ final class NativeMemory {
     } finally {
       collecting = false;
     }
+  }
+
+  // Streamed pictures die young. While the young collection gives back at least half the growth allowance,
+  // ask sooner. Live growth (the app's own cache) still backs off, up to eight times the normal allowance.
+  static long nextThreshold(long current, long freed, boolean full, boolean adaptive) {
+    if (freed < current / 4) return Math.min(current * 2, THRESHOLD * 8);
+    if (adaptive && !full && freed >= current / 2) return THRESHOLD / 2;
+    return THRESHOLD;
   }
 
   /** The footprint once the collection's Cleaners have freed what they free (they run just after it, on their thread). */

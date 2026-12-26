@@ -592,7 +592,7 @@ before the hand-off and after the first frame (`jcmd` cannot attach inside the s
 - `Standby`, `StandbyWarmup`: warm launches (see "Warm launches").
 - `HeapTrim`, `native/heaptrim.c` (`libheaptrim`): the Java heap's unused pages given back while an instance or a
   standby is idle (docs/perf-plan.md, "Memory, 2026-11-14"). The serial collector keeps every page it has touched:
-  the 64 MB young generation is dirty for good after its first fill, and the old generation keeps what it held
+  the young generation stays dirty after its first fill, and the old generation keeps what it held
   before a full collection. `HeapTrim.idle(boolean full)` (Host.Memory: after startup's first 3 s idle, drops lazy
   `DexFile`/`ClassCache` indices and cached `URLJarFile`s, advances the SoftReference clock with a GC, and if still
   idle runs `trim(true)` to clear dead SoftReferences and compact Tenured; `-Dapksim.idleFullTrim=false` disables;
@@ -606,22 +606,26 @@ before the hand-off and after the first frame (`jcmd` cannot attach inside the s
   pages (`mmap` MAP_FIXED over the range, what HotSpot's own commit does; `madvise` MADV_DONTNEED on Linux), only
   above each space's top and only whole pages. Even when disarmed (`busy()`), if a full GC shrinks the old generation
   by more than 1 MB below its prior high-water mark, `gc_finish` immediately discards the freed Tenured tail pages
-  without touching Eden/survivors (keeping active video/bitmap/shader footprints flat after bursts). The launcher also
+  (keeping active video/bitmap/shader footprints flat after bursts). When `NativeMemory` fills eden to force a
+  collection during a scroll, the callback also discards the free pages of eden. An atomic count brackets the fills
+  so overlapping requests work independently of `busy()`. Clearing the filler reference before the next allocation
+  keeps a megabyte of garbage out of the survivor spaces. The launcher also
   sets `-XX:SurvivorRatio=4 -XX:MaxHeapFreeRatio=25 -XX:MinHeapFreeRatio=10` (with `-Xmn24m`) so short-lived video
   and bitmap buffers stay in the survivor spaces rather than overflowing into Tenured, and `scripts/relocate-libs.java`
   strips the dead `finalize()` methods on Robolectric's `Asset$_FileAsset` and `Asset$_CompressedAsset` (which
   otherwise pinned multi-megabyte media `byte[]` buffers on `Finalizer` during video playback). `busy()` (Host's next
-  frame or input, a standby's hand-off) disarms full/young-space trimming, so a running app's young collections cost
-  what they did. The spaces are found through libjvm's own structure table
+  frame or input, a standby's hand-off) disarms idle trimming. Ordinary young collections leave eden alone.
+  The spaces are found through libjvm's own structure table
   (`gHotSpotVMStructs`, by name: Universe::_collectedHeap, SerialHeap's generations, their ContiguousSpaces' bottom,
   end and top), and Java arms only if what was read adds up to `Runtime.totalMemory()` and UseSerialGC is on: any
   other JDK layout or collector leaves it off. Never discard at any other time: outside a collection's pause a
   thread may be allocating there. `-Dapksim.heapTrim=false` (cold launches) or `APKSIM_HEAP_TRIM=0` (a standby
   boots before a launch's options exist) turn it off; `-Dapksim.heapTrim.log=true` prints each trim.
-  `scripts/check-heap-trim.sh` (CI, `HeapTrimCheck`) runs it on a plain JVM with a small heap, twice (roomy and
-  tight): the spaces must be found on the JDK in use (an unknown layout otherwise turns it off silently), a trim
-  must return eden's pages, and checksummed objects must survive trims at every young and full collection while
-  three threads allocate. Run it after any change to heaptrim.c and before moving to another JDK.
+  `scripts/check-heap-trim.sh` (CI, `HeapTrimCheck`) runs it on a plain JVM with three heaps (roomy, app settings,
+  tight). The spaces must be found on the JDK in use (an unknown layout otherwise turns it off silently), both an
+  idle trim and a forced young collection while busy must return eden's pages, and checksummed objects must survive
+  trims at every young and full collection while three threads allocate. Run it after any change to heaptrim.c
+  and before moving to another JDK.
 - `SimRunner`: points Robolectric at the APK. **FlatSandboxBuilder/FlatLoader** load the framework from the app
   class loader rather than Robolectric's instrumenting loader, so the JVM AOT cache can hold it. It also registers
   extra shadows. In running instances (not test runs) `android.os.Trace` is a device nobody traces
