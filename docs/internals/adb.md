@@ -279,8 +279,10 @@ Edit wizard does not write. `environments/` because Studio's Wipe Data (`AvdMana
 every entry of the folder but sdklib's `isFoundationalAvdFile` names (`config.ini`, `user-settings.ini`, `sdcard.img`,
 `userdata.img`, `boot.prop`, `environment.ini`, `environments`): anywhere else it took the shim and the marker, and
 the AVD could neither start nor be uninstalled. An AVD is apksim's only when `NAME.ini`'s folder holds that marker:
-`install` refuses another AVD's name, `uninstall` refuses another AVD. `install` writes each file through a `.tmp`
-and `NAME.ini` last, so an interrupted one leaves no AVD that Studio lists and apksim disowns; `--device` must be a
+`install` refuses another AVD's name, `uninstall` refuses another AVD. For a new AVD, `install` writes the marker
+and `apksim-app-data` (`kept`) under a private temporary folder beside `NAME.avd`, then renames the folder into
+place in one step. A retry either starts over or finds both files. `install` writes `NAME.ini` last, so Studio
+only lists the AVD once it has its shim. `--device` must be a
 name `Device.java` or `Fold.java` knows (`scripts/check-avd.sh` compares the lists) or a size, since the launcher's
 own error would not reach Studio as a `FATAL` line.
 
@@ -293,9 +295,14 @@ or APK. It writes its pid, with no newline, to `NAME.avd/hardware-qemu.ini.lock`
 with a `\0` delimiter, so a newline would make it 0); the sandboxed JVM cannot write there. One instance per AVD: a
 start that finds that pid alive and this AVD's prints `FATAL | NAME is already running`, and the look and the write are
 one step (under a `flock` on `apksim-start.lock`, which the kernel drops with its process; `uninstall` takes it too), else the second of two starts would take the first one's place in the
-lock file and `uninstall` could remove a running AVD. **Wipe Data:** Studio
-does not pass `-wipe-data`; it deletes the folder's other entries, `apksim-app-data` among them (`install` writes it
-for a new AVD, a repair leaves it missing). A start that finds it gone writes a new id into it, and every start passes the id on as `--avd-wipe ID`.
+lock file and `uninstall` could remove a running AVD.
+
+**Wipe Data.** Studio deletes `apksim-app-data` and keeps both `NAME.ini` and `config.ini`. It does not pass
+`-wipe-data`. A repair restores a missing `apksim-app-data` with `kept` only when both of those ini files are
+absent. Older installers could leave just the ownership marker, then write one or both ini files on retry
+without ever writing `apksim-app-data`. That state looks like a pending wipe even after upgrading and repairing.
+Back up the app's data before starting such an AVD. A start that finds `apksim-app-data` gone writes a new id
+into it, and every start passes the id on as `--avd-wipe ID`.
 `Host.usePersistentDataDir` erases the data slot when the id is not the one recorded for it
 (`work/cache/avd-wipes/PKG/NAME@SLOT`), and records it once that is done: so the data goes once per wipe, and a start
 that fails earlier (no APK, a bad `--config`) leaves the wipe to the next one. `install` writes `kept` for an id: a
@@ -333,7 +340,7 @@ quick boot, cold boot and a snapshot; each of those command lines boots `emulato
 started pid, and `adb emu kill` and `ProcessHandle.destroy` each end it; Wipe Data done as `wipeUserData` does it
 (the probe's `wipe`, with sdklib's own `isFoundationalAvdFile` and `updateUserSettings`) leaves the AVD OK and the next
 start boots. `scripts/check-avd.sh` (CI quick check, no Studio, SDK or JVM: a stand-in launcher) covers `avd.sh`
-itself: the files, the refusals, the failed write, Studio's flag sets to launcher arguments, the FATAL lines, Wipe
+itself: the files, the refusals, retries before and after each rename, Studio's flag sets to launcher arguments, the FATAL lines, Wipe
 Data and uninstall's pid check. By hand, in a running Studio 2026.2.2: the Device Manager lists the AVD, a click on Start opens the app's window in
 front of Studio (`applyWindowMode` also calls `orderFrontRegardless`: macOS may refuse the activation, and the window
 then came up behind Studio's) and the row shows Virtual, running, with Stop; a click on Stop ends the instance (`exit 0:
