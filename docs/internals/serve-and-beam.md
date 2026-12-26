@@ -122,6 +122,18 @@ the beam sandbox and streams it into the same canvas; the server hands the page 
 which the agent downloads the APK itself (`GET /api/beam/apk`, no token), the tab relaying it when that fails. A move
 to the Mac "With its data" sends `handoff` on the server's socket: the app quits, its slot is packed, and the agent
 downloads it with a ticket (`GET /api/beam/data`) into the slot the app starts in there.
+If the move fails, `Serve.restoreSeed` handles `/ws?restore=TICKET` after registration and before `Session.prepareKept`.
+A claim per pack leaves other starts free while `Catalog.file` resolves the APK (a configured URL has no path)
+and the pack unpacks. A failed restore leaves the pack for retry within the original ticket lifetime. The session
+takes the seed under its stop lock when the pack is removed. A later launch failure still ends that session as usual.
+In `serve.html`, only a fallback socket's `e` with reason `busy` before `i` offers a manual retry. `offerRestore` keeps
+the request in memory for that app and start generation. For ticket expiry the socket measures the server's offset
+from `Date.now()` on its fastest valid sync. It keeps the latest ping's wall time and ignores a round trip over a
+second or one where the clocks disagree by 50 ms or more. Before a usable reply it assumes local time. At fallback
+the page also records the remaining lifetime on the monotonic clock. A refusal or click must beat both original
+deadlines since the monotonic clock can pause during sleep, the wall clock can go back and timers can run late.
+Clock skew and network delay can still affect the estimate. The server checks the ticket itself. A disconnect
+alone cannot tell if the server took the data.
 `--offer-install` (with `--allow-beam`, off by default; `Serve.offerInstall`, `/api/beam`'s `offerInstall`): the page's
 "Run it on your Mac" card (`getMac`, `getMacArm` from the first `draw` of a server session, `getMacFound` through the
 menu's `onchange` and `moveSession`) shows a Mac visitor with no agent the README's install commands and waits for the
