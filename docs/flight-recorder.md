@@ -205,14 +205,26 @@ Paste menu or an accessibility `setText` put in a Compose field is not. And a ch
 
 ## Replay on a real device: `scripts/replay-adb.py`
 
-To tell whether a bug is the app's or the simulator's, a recording can be played on a device over adb:
+Use a **disposable test device** to compare the app with the simulator. Preview the plan first.
 
 ```
-scripts/replay-adb.py session.apkrec -s SERIAL [--apk APK] [--pace 2] [--capture device.mp4] [--logcat device.log]
-scripts/replay-adb.py session.apkrec --dry-run       # the plan and the report, no device
+scripts/replay-adb.py session.apkrec --dry-run
+scripts/replay-adb.py session.apkrec -s SERIAL --yes [--apk APK] [--pace 2] [--capture device.mp4] [--logcat device.log]
 ```
 
-It replaces the app's data, `/sdcard` files and Settings values on the device, so it needs `--yes`, and it saves the app's current data first (`--backup-dir DIR`, default `./replay-backup-PKG-TIME`; `--no-backup` skips it). It finds out whether the data can be written at all before it changes anything. It checks the installed APK against `apkSha256` (`--apk` installs a file after checking it against the same hash),
+`--dry-run` never calls adb. Every live run needs `--yes`, even without `checkpoint/data.zip`. Without that
+archive the app starts with its existing data and there is no backup. Replay can still install and stop the
+app, change device settings and send input.
+
+With the archive, replay saves the app's current data after installation and force-stop, before replacing
+its folders. An empty snapshot clears those folders. The backup goes to `./replay-backup-PKG-TIME` or
+`--backup-dir DIR`, in a fresh subfolder if the directory already exists. Keep it private. `--no-backup`
+skips this safeguard. **The backup covers only app data.** Replay can overwrite matching shared files under
+`/sdcard` and set or delete Settings values. It does not back those up or undo changes after a failure.
+A failed transfer can leave a partial restore. Use new filenames for `--capture` and `--logcat`. The latter
+clears the device's log buffer before recording.
+
+The script checks the installed APK against `apkSha256` (`--apk` installs a file after checking it against the same hash),
 stops the app, puts the checkpoint's data back (`data.zip`'s app folder through `run-as`, so the build must be
 debuggable, or straight over adb where that may write; `/sdcard` by push; Settings values by `settings put`), sets
 the checkpoint's display with `wm size` / `wm density` (reset at the end; `--scale-coordinates` scales the input
@@ -226,7 +238,7 @@ extras and the saved instance state are parcels the script does not unparcel, so
 started; two-finger gestures, `location`, `push`, biometrics and the other commands adb cannot do are listed and
 skipped; characters left out of the recording (password fields, pasted text) are typed as `x`; `input text` drops
 characters other than letters, digits and `. , _ @ -` and a space. A drag is played as a swipe between its end
-points (`--path-steps N` cuts it into N). `scripts/replay-adb-check.py` checks the plan on a synthetic bundle.
+points (`--path-steps N` cuts it into N). `scripts/replay-adb-check.py` checks the plan and failure paths with synthetic bundles and a stand-in for adb.
 An opened URL is sent as `open` resolved it: a browser's intent (`BROWSABLE`), then a plain `VIEW` if no activity
 takes that.
 

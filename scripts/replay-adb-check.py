@@ -1,15 +1,21 @@
 #!/usr/bin/env python3
 """Checks scripts/replay-adb.py's plan on a synthetic bundle (no device, no apksim): gestures, keys, text, device
-commands, what is skipped and the report's honesty about the network. `python3 scripts/replay-adb-check.py`."""
+commands, what is skipped, and live replay against a strict fake adb. `python3 scripts/replay-adb-check.py`."""
 import importlib.util
 import io
 import json
 import os
+import re
+import shlex
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import zipfile
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import Mock, patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("replay_adb", os.path.join(HERE, "replay-adb.py"))
@@ -114,7 +120,6 @@ check(calls == ["browser", "plain"] and out.startswith("Error"), "a link nothing
 check(any("location" in s for s in p.skipped) and any("two-finger" in s for s in p.skipped), "unsupported input is listed")
 check(any("network: live" in n for n in p.notes), "report says the network was live")
 check(ra.parse_properties("global/a=b\\=c\n\\!system/x=\n") == {"global/a": "b=c", "!system/x": ""}, "settings.properties")
-import tarfile
 tb = io.BytesIO()
 with tarfile.open(fileobj=tb, mode="w") as t:
     ti = tarfile.TarInfo("files/a")
@@ -123,4 +128,232 @@ with tarfile.open(fileobj=tb, mode="w") as t:
 good = tb.getvalue()
 check(ra.valid_tar(good), "a whole tar is a backup")
 check(not ra.valid_tar(good[:700]) and not ra.valid_tar(b"run-as: package not debuggable\n"), "a cut tar or diagnostics are not")
+
+# EOF after a complete file full of zeros looks like tar's terminator unless we check where that file ends.
+tb = io.BytesIO()
+with tarfile.open(fileobj=tb, mode="w") as t:
+    ti = tarfile.TarInfo("files/zeros")
+    ti.size = 1024
+    t.addfile(ti, io.BytesIO(bytes(ti.size)))
+    ti = tarfile.TarInfo("empty/")
+    ti.type = tarfile.DIRTYPE
+    t.addfile(ti)
+archive = tb.getvalue()
+cut = archive[:1536]
+check(ra.valid_tar(archive) and ra.valid_tar(archive[:3072]), "directory members and exactly two end blocks work")
+check(not ra.valid_tar(cut) and not ra.valid_tar(cut + bytes(512)), "payload zeros cannot serve as either end block")
+check(not ra.valid_tar(archive + b"x" + bytes(1024)), "garbage after the archive is refused")
+
+pkg = man["package"]
+data = "/data/data/" + pkg
+
+
+def replay(folder, *args, slot="full", how="direct", fault=None, build=False):
+    """Run the CLI against only the operations below. Failed transfers deliberately print nothing."""
+    bundle = folder / "test.apkrec"
+    with zipfile.ZipFile(bundle, "w") as z:
+        manifest = dict(man, checkpoint={"device": {"fontScale": 1}})
+        if build:
+            manifest["apkSha256"] = ra.sha256(b"synthetic")
+        z.writestr("manifest.json", json.dumps(manifest))
+        z.writestr("input.jsonl", '{"ev":"back","t":1}')
+        if slot is not None:
+            b = io.BytesIO()
+            with zipfile.ZipFile(b, "w") as inner:
+                inner.writestr("package", pkg)
+                if slot == "full":
+                    inner.writestr("slot/files/a", "new")
+                    inner.writestr("device/sdcard/a", "shared")
+                    inner.writestr("device/settings.properties", "system/test=1")
+            z.writestr("checkpoint/data.zip", b.getvalue())
+    calls = []
+    stage = movie = None
+
+    def popen(argv, **kw):
+        assert movie and argv == ["adb", "-s", "fake", "shell", "echo $$; exec screenrecord --time-limit 180 " + movie]
+        calls.append("record")
+        cap = Mock(stdout=io.StringIO("2345\n"))
+        cap.poll.return_value = 1 if fault == "record" else None
+        cap.wait.return_value = 1 if fault == "record" else 0
+        return cap
+
+    def run(argv, **kw):
+        nonlocal stage, movie
+        assert argv[:3] == ["adb", "-s", "fake"], argv
+        cmd, *tail = argv[3:]
+        line = " ".join(tail)
+
+        def result(op, out=b"", status=0, err=b""):
+            calls.append(op)
+            return subprocess.CompletedProcess(argv, 1 if fault == op else status, out, err)
+
+        if cmd == "get-state":
+            return result("state", b"device")
+        if cmd == "install" and tail == ["-r", str(folder / "test.apk")]:
+            return result("install")
+        if cmd == "pull" and tail[0] == "/base.apk":
+            if fault != "unavailable":
+                Path(tail[1]).write_bytes(b"synthetic")
+            return result("apk", status=int(fault == "unavailable"))
+        if cmd == "pull" and tail[0] == data:
+            if fault != "missing":
+                target = Path(tail[1]) / pkg
+                target.mkdir()
+                (target / "old").write_text("o" if fault == "short" else "old")
+            return result("backup", b"1 file pulled, 1 skipped" if fault == "skipped" else b"1 file pulled, 0 skipped")
+        if cmd == "pull" and movie and tail[0] == movie:
+            if fault == "concurrent":
+                (folder / "capture.mp4").write_bytes(b"prior")
+            Path(tail[1]).write_bytes(b"mov" if fault == "short movie" else b"movie")
+            return result("movie")
+        if cmd == "logcat" and tail in (["-c"], ["-d"]):
+            return result("log" + line, b"log")
+        if cmd == "push":
+            assert (Path(tail[0]) / ("a" if tail[1] == "/sdcard/" else "files/a")).is_file()
+            if tail[1] == "/sdcard/":
+                return result("shared")
+            if tail[1] == data + "/":
+                return result("push")
+            if stage and tail[1] == stage + "/":
+                return result("stage")
+        if cmd == "shell" and tail == ["-T", "run-as %s tar -cf - ." % pkg]:
+            return result("tar", cut if fault == "cut" else archive, err=b"unreadable" if fault == "stderr" else b"")
+        assert cmd == "shell" and len(tail) == 1, argv
+        if line == "pm path " + pkg:
+            return result("path", b"package:/base.apk")
+        if line == "getprop apksim.package":
+            return result("prop", pkg.encode() if how == "sim" else b"")
+        if line == "test -w " + data:
+            return result("access", status=int(how == "run-as"))
+        if line == "cd " + data + " && find . -type d -print -o -type f -exec stat -c '%s %n' {} +":
+            return result("inventory", b".\n3 ./old\n")
+        if re.fullmatch("mkdir /data/local/tmp/apksim-replay-[a-f0-9]{32}", line):
+            stage = line.split()[1]
+            return result("reserve")
+        if re.fullmatch("mkdir /sdcard/apksim-replay-[a-f0-9]{32}", line):
+            movie = line.split()[1] + "/screen.mp4"
+            return result("movie dir")
+        if movie and line == "stat -c %s " + movie:
+            return result("size", b"5")
+        if movie and line == "rm " + movie + " && rmdir " + os.path.dirname(movie):
+            return result("remove movie")
+        app_dirs = ("files", "databases", "shared_prefs", "cache", "code_cache", "no_backup")
+        clear = "rm -rf " + " ".join("./" + d for d in app_dirs)
+        copy = clear + (" && cp -R %s/. ." % stage if stage else "")
+        allowed = {
+            "am force-stop " + pkg: "stop",
+            "run-as %s true" % pkg: "run-as",
+            "settings put system test 1": "settings",
+            "settings put system font_scale 1": "font",
+            "rm -rf " + " ".join(data + "/" + d for d in app_dirs) + " && mkdir -p " + data: "clear",
+            "u=$(stat -c %%u %s) && chown -R $u:$u %s" % (data, data): "owner",
+            "restorecon -R " + data: "label",
+            "run-as %s sh -c %s" % (pkg, shlex.quote(copy)): "copy",
+            "monkey -p %s -c android.intent.category.LAUNCHER 1" % pkg: "launch",
+            "input keyevent 4": "input",
+            "kill -INT 2345": "interrupt",
+        }
+        if stage:
+            allowed["rm -rf " + stage] = "cleanup"
+            allowed["chmod -R a+rX " + stage] = "chmod"
+        if line in allowed:
+            return result(allowed[line])
+        raise AssertionError(argv)
+
+    out, err = io.StringIO(), io.StringIO()
+    argv = ["replay-adb.py", str(bundle), "-s", "fake", "--backup-dir", str(folder / "backup"), "--json", *args]
+    with patch.object(sys, "argv", argv), patch.object(ra.subprocess, "run", run), \
+            patch.object(ra.subprocess, "Popen", popen), \
+            patch.object(ra.time, "sleep"), redirect_stdout(out), redirect_stderr(err):
+        try:
+            ra.main()
+            ok = True
+        except SystemExit as e:
+            ok = e.code == 0
+    return ok, calls, out.getvalue() + err.getvalue()
+
+
+with tempfile.TemporaryDirectory() as d:
+    root = Path(d)
+    apk = root / "test.apk"
+    apk.write_bytes(b"synthetic")
+    for slot in (None, "full"):
+        for opts in ([], ["--apk", str(apk)]):
+            ok, calls, msg = replay(root, *opts, slot=slot)
+            check(not ok and "--yes" in msg and not calls, "no adb before consent (slot %s, apk %s)" % (slot, bool(opts)))
+        ok, calls, msg = replay(root, "--dry-run", "--apk", str(apk), slot=slot)
+        check(ok and not calls and "input keyevent 4" in msg, "dry run needs neither consent nor adb")
+    ok, calls, msg = replay(root, "--yes", "--apk", str(apk), slot=None)
+    check(ok and calls == ["state", "install", "path", "stop", "font", "launch", "input"],
+          "consent allows install and playback without a data archive")
+    for fault, opts, expected in [(None, ["--require-build"], True), ("unavailable", [], True),
+                                  ("unavailable", ["--require-build"], False), ("apk", [], False)]:
+        ok, calls, msg = replay(root, "--yes", *opts, slot=None, build=True, fault=fault)
+        check(ok == expected and "apk" in calls and ("stop" in calls) == expected,
+              "installed build check (fault %s, required %s)" % (fault, bool(opts)))
+
+for how, fault in [("direct", "backup"), ("direct", "missing"), ("direct", "short"), ("direct", "skipped"),
+                   ("run-as", "cut"), ("run-as", "tar"), ("run-as", "stderr"), ("direct", "clear"),
+                   ("direct", "shared"), ("direct", "push"), ("direct", "owner"), ("direct", "label"),
+                   ("run-as", "reserve"), ("run-as", "stage"), ("run-as", "chmod"), ("run-as", "copy")]:
+    with tempfile.TemporaryDirectory() as d:
+        ok, calls, msg = replay(Path(d), "--yes", how=how, fault=fault)
+        at = {"missing": "backup", "short": "inventory", "skipped": "backup", "cut": "tar", "stderr": "tar"}.get(fault, fault)
+        check(not ok and at in calls and calls[calls.index(at)+1:] ==
+              (["cleanup"] if fault in ("stage", "chmod", "copy") else []) and "pushed straight" not in msg,
+              "%s: stop at %s failure" % (how, fault))
+
+for how in ("direct", "run-as"):
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        backup = root / "backup"
+        backup.mkdir(mode=0o755)
+        old = backup / "data.tar"
+        old.write_text("prior")
+        prior = backup / pkg / "old"
+        prior.parent.mkdir()
+        prior.write_text("prior")
+        mode = backup.stat().st_mode
+        ok, calls, msg = replay(root, "--yes", how=how)
+        actions = (["backup", "inventory", "settings", "shared", "clear", "push", "owner", "label"] if how == "direct" else
+                   ["run-as", "tar", "settings", "shared", "reserve", "stage", "chmod", "copy", "cleanup"])
+        check(ok and calls == ["state", "path", "stop", "prop", "access", *actions, "font", "launch", "input"] and
+              prior.read_text() == old.read_text() == "prior" and
+              backup.stat().st_mode == mode and any(p.read_bytes() == (archive if how == "run-as" else b"old")
+              for p in backup.glob("*/data.tar" if how == "run-as" else "*/*/old")),
+              how + ": save a fresh backup, leave earlier files and permissions alone, then play")
+    with tempfile.TemporaryDirectory() as d:
+        ok, calls, msg = replay(Path(d), "--yes", "--no-backup", how=how, slot="empty")
+        check(ok and ("clear" if how == "direct" else "copy") in calls and
+              not set(calls).intersection({"backup", "tar", "cleanup", "stage", "probe"}),
+              how + ": an intentionally empty checkpoint clears the app without touching staging")
+
+with tempfile.TemporaryDirectory() as d:
+    root = Path(d)
+    ok, calls, msg = replay(root, "--yes", how="sim")
+    check(ok and "push" in calls and "owner" not in calls and "label" not in calls,
+          "the simulator's directly writable slot needs no Android uid or labels")
+    old = root / "prior"
+    old.write_text("prior")
+    for arg in ("--capture", "--logcat"):
+        ok, calls, msg = replay(root, "--yes", arg, str(old), slot=None)
+        check(not ok and not calls and old.read_text() == "prior", arg + " leaves an existing output alone")
+    log = root / "log"
+    ok, calls, msg = replay(root, "--yes", "--logcat", str(log), slot=None)
+    check(ok and log.read_bytes() == b"log", "logcat to a new file")
+
+for fault in ("record", "movie", "short movie", "concurrent", None):
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        dest = root / "capture.mp4"
+        ok, calls, msg = replay(root, "--yes", "--capture", str(dest), slot=None, fault=fault)
+        if fault:
+            preserved = dest.read_bytes() == b"prior" if fault == "concurrent" else not dest.exists()
+            check(not ok and "record" in calls and ("movie" in calls) == (fault != "record") and
+                  "remove movie" not in calls and preserved and "device screen recorded" not in msg,
+                  "keep the remote file on %s failure" % fault)
+        else:
+            check(ok and calls[-4:] == ["interrupt", "size", "movie", "remove movie"] and dest.read_bytes() == b"movie",
+                  "remove only our own movie after a successful copy")
+
 sys.exit(1 if bad else 0)

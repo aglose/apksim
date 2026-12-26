@@ -19,9 +19,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `Host.arrange`, as every stack change does. `rec-check.py` checks when they come.
   `scripts/replay-adb.py BUNDLE -s SERIAL --yes` plays a bundle on a device over adb (the checkpoint's data, /sdcard
   and Settings put back, its display set, `input.jsonl` at its recorded offsets; the network is live; issue 192).
-  It replaces the app's data, /sdcard files and Settings values there, so it stops without `--yes` and backs the
-  app's data up first (`--backup-dir`, `--no-backup`); `--dry-run` prints the plan and touches nothing. Only run
-  against apksim's own adb device so far, not a phone or emulator. Serve and beam give the instance `--rec-crash-id RID` (and serve `--rec-crash-dir`): a crash's bundle is then written as `RID.apkrec` in the session's recordings folder (a beam instance: its out folder's `rec/`, `BeamSandbox.recDir`), `Session.claimCrashBundle` makes it one of the session's recordings once the instance has gone, and the tab's end message carries `"rec":"RID"` (issue 516; `serve-check.py --crash-app ID --crash-rec`, by hand: not in CI; the beam side not run).
+  Only `--dry-run` works without `--yes`. Check before calling adb, even without data.zip (installation,
+  force-stop, device settings and input still apply). Before replacing app data, use a fresh backup directory
+  and check the pull against the device's folders and file sizes, or use `adb shell -T` for run-as tar's status
+  and check both end blocks after the padded last member. apksim's own adb device exposes the slot directly
+  without find, chown or restorecon. The backup excludes shared files and Settings. No automatic rollback.
+  `replay-adb-check.py` exercises the failure paths and per-run staging and capture with a stand-in adb.
+  The device path has only been run against apksim's own adb device, not a phone or emulator. Serve and beam give the instance `--rec-crash-id RID` (and serve `--rec-crash-dir`): a crash's bundle is then written as `RID.apkrec` in the session's recordings folder (a beam instance: its out folder's `rec/`, `BeamSandbox.recDir`), `Session.claimCrashBundle` makes it one of the session's recordings once the instance has gone, and the tab's end message carries `"rec":"RID"` (issue 516; `serve-check.py --crash-app ID --crash-rec`, by hand: not in CI; the beam side not run).
 - `ReplayPlan`, `Replay`: `apksim replay BUNDLE` (docs/replay.md): the checkpoint's slot, device and stack, `input.jsonl` fed to
   the Host loop at its offsets, the HAR answering, frames compared; exit 0/3 (diverged)/10; `scripts/replay-check.py`. `report.json`'s `requests`
   (`Net.replayReport`, `Recording.report`) says what happened to each request: every HAR entry with how often it was
