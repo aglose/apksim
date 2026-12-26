@@ -74,6 +74,10 @@ frame callback that posts itself again for as long as it lives, as performance S
 The `minified` build type (`:app:assembleMinified`, `app/minified-rules.pro`) is the release build through R8 with the
 debug signing key: the only build here whose Compose classes are renamed (`scripts/ui-inspect-check.py --minified`).
 
+`MediaStoreTest.selectionsSortOrdersAndLimits` skips the shared folder cleanup. It scopes Downloads queries and the
+collection delete to a fresh relative path and the IDs it inserted. The delete must leave both a text file in that
+folder and a one-byte `b2.bin` in another folder intact. The test cleans up by item URI even on failure.
+
 ## The WebView tests
 `WebViewPageTest`, `WebViewFilesTest`, `WebViewInputTest`, `WebViewInterceptTest`, `WebViewLocalhostTest`, `WebViewNavigationTest`, `WebViewTreeTest` and `WebViewNetworkTest` in `src/androidTest` skip themselves without the `-e` arguments
 `scripts/webview-check.py` gives them (CI's Linux WebView run in `scripts/ci-tests.sh` gives them for all but `WebViewNetworkTest` and four video and part tests): they need a Mac's WebKit or the Linux image's WebKitGTK, and the last the servers of `scripts/webview-fixture.py`. `noNetworkForAnyAddress` and `noNetworkWhereTheAppMayAnswer` need an app
