@@ -152,6 +152,13 @@ public final class Gl {
     static native int terminate(long eglTerminate, long display);
   }
 
+  /** Core EGL fences work with both ES 2 and ES 3. An older library may lack the entry points. */
+  public static boolean fenceSync(long display) {
+    String version = string(call("eglQueryString", "PPI", address(display), 0x3054 /* EGL_VERSION */));
+    return version != null && version.startsWith("1.5") && egl.find("eglCreateSync").isPresent()
+        && egl.find("eglClientWaitSync").isPresent() && egl.find("eglDestroySync").isPresent();
+  }
+
   /** eglInitialize, counted with native code's (jnigraphics.c): the display ends with the last {@link #terminate}. [version]: major, minor. */
   static boolean initialize(long display, int[] version) {
     return Native.initialize(egl.find("eglInitialize").orElseThrow().address(), display, version);
@@ -183,6 +190,8 @@ public final class Gl {
    */
   public static Object call(String name, String sig, Object... args) {
     if (!dev.apksim.HostOs.MAC) return invoke(name, sig, args);
+    // The window reader waits for an already flushed fence. Do not hold the shared ANGLE lock while waiting.
+    if (name.equals("eglClientWaitSync") && (int) args[2] == 0) return invoke(name, sig, args);
     boolean finish = name.equals("glFinish");
     if (finish || name.equals("glClientWaitSync")) {
       // These wait for the GPU, perhaps for what another thread has yet to submit: only their flush takes the lock.
