@@ -259,3 +259,22 @@ Measured on the test app (2026-11-10, Mac, headless):
 
 A typical action answer is 18% of the Trips screen's full dump, and the gap grows with the screen: the dump scales with
 what is on screen, the answer with what changed.
+
+### Measure a change to the server
+
+Run `APKSIM_STANDBY=0 python3 scripts/mcp-check.py --bench --apk APP.apk` with the ComposeApp debug APK.
+Use the same APK and host for both runs. This mode runs a separate journey. Each step prints two tab-separated
+rows, one for the action and one for a full `nodes` read of the resulting screen. It checks the screen before
+moving on, including that a swipe showed new items and the About dialog opened.
+
+The columns give the screen, tool, node lines delivered (including removals, excluding changes past the
+answer limit), UTF-8 bytes of the whole text reply, control commands and wall time in milliseconds.
+Timing covers the server's tool handler and its waits, excluding JSON-RPC and stdio. Shader animates
+continuously, so its calls can spend most of their time waiting for `settle`.
+
+One run on Linux x86_64 with the 0.107.0 image and test APK, using the server at 1911ef81.
+The counter tap by coordinate returned one change in 70 bytes and took five commands. Reading
+the whole screen returned 49 rows in 902 bytes and took three commands. After the swipe the
+reply stopped at 30 changes (619 bytes), while the full list had 68 rows (1,202 bytes).
+Opening About returned six changes in 297 bytes. With only three rows in the dialog, a full
+read was smaller at 203 bytes. Compare both kinds of reply when changing the server.

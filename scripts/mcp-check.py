@@ -2,7 +2,7 @@
 """Checks `apksim mcp` (docs/mcp.md): speaks the protocol to the server over stdio (both eras), runs a journey on the
 test app, and measures an action's answer against a full nodes dump.
 
-  mcp-check.py [--apk APK] [--keep DIR]
+  mcp-check.py [--apk APK] [--keep DIR | --bench]
 
 Journey: tap the FAB and read the new count from the answer, rename a trip on Trips, dark appearance, save a recording,
 and the refusals (an APK outside the allowed folders, a launch option off the allow-list, a path in a record name).
@@ -12,9 +12,74 @@ import argparse, json, os, re, subprocess, sys, tempfile, time, zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 ap = argparse.ArgumentParser()
 ap.add_argument("--apk", default=os.path.join(ROOT, "testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk"))
-ap.add_argument("--keep", help="output folder to keep (default: a temporary one)")
+mode = ap.add_mutually_exclusive_group()
+mode.add_argument("--keep", help="output folder to keep (default: a temporary one)")
+mode.add_argument("--bench", action="store_true", help="measure ComposeApp tool calls instead of running the checks")
 args = ap.parse_args()
 apk = os.path.realpath(args.apk)
+
+
+def bench(folder):
+    """Time the server's tool handlers directly so we can count control commands without logging their contents."""
+    import mcp
+    from unittest.mock import patch
+
+    server = mcp.Server(argparse.Namespace(apps=[os.path.dirname(apk)], out=folder, max=1, window=False, apksim=None))
+    send = mcp.Instance.cmd
+    commands = 0
+
+    def counted(*args, **kwargs):
+        nonlocal commands
+        commands += 1
+        return send(*args, **kwargs)
+
+    def measure(screen, tool, **params):
+        nonlocal commands
+        commands = 0
+        mcp.DEADLINE[0] = time.time() + mcp.LIMITS["launch" if tool == "launch" else "call"]
+        start = time.monotonic()
+        reply = server.action(tool, params) if tool in mcp.ACTIONS else getattr(server, "t_" + tool)(params)
+        elapsed = (time.monotonic() - start) * 1000
+        # Launch and diffs can be truncated. Count just the rows delivered, including removals.
+        rows = len(re.findall(r"^(?:[+~-] )?e\d+\b", reply, re.M))
+        print("%s\t%s\t%d\t%d\t%d\t%.1f" % (screen, tool, rows, len(reply.encode()), commands, elapsed), flush=True)
+        return reply
+
+    def visit(screen, expected, tool, **params):
+        measure(screen, tool, **params)
+        full = measure(screen, "nodes")
+        if expected not in full:
+            raise SystemExit("did not reach %s (missing %r)" % (screen, expected))
+        return full
+
+    print("screen\ttool\tnodes\tbytes\tcommands\tms")
+    try:
+        with patch.object(mcp.Instance, "cmd", counted):
+            visit("Home", "FAB clicks: 0", "launch", apk=apk)
+            home = visit("Counter", "FAB clicks: 1", "tap", x=733, y=1533)
+            scrolled = visit("List", "Item ", "swipe", direction="up")
+            if not set(re.findall(r"Item \d+", scrolled)) - set(re.findall(r"Item \d+", home)):
+                raise SystemExit("swipe did not reveal another item")
+            visit("Menu", "Reset counter", "tap", text="More options")
+            visit("Dialog", "About ComposeApp", "tap", text="About")
+            visit("List", "Item ", "tap", text="Close")
+            visit("Trips", "Italian vacation", "tap", text="Trips")
+            visit("Note", "packing", "type", tap_text="Trip note", text="packing")
+            visit("Settings", "Preferences", "tap", text="Settings")
+            # The shader draws pixels only. Its tab stays visible and the Settings content goes away.
+            if "Preferences" in visit("Shader", "Shader", "tap", text="Shader"):
+                raise SystemExit("still in Settings")
+    except mcp.Fail as e:
+        raise SystemExit(str(e))
+    finally:
+        server.shutdown()
+
+
+if args.bench:
+    with tempfile.TemporaryDirectory(prefix="mcp-bench-") as folder:
+        bench(os.path.realpath(folder))
+    sys.exit(0)
+
 out = os.path.realpath(args.keep or tempfile.mkdtemp(prefix="mcp-check-"))
 os.makedirs(out, exist_ok=True)
 fails = []
