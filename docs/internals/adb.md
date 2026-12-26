@@ -291,6 +291,12 @@ and `NAME.ini` last, so an interrupted one leaves no AVD that Studio lists and a
 name `Device.java` or `Fold.java` knows (`scripts/check-avd.sh` compares the lists) or a size, since the launcher's
 own error would not reach Studio as a `FATAL` line.
 
+**Registration lock.** Before looking up a name, `install` (including repair) and `uninstall` (also `remove`)
+take a nonblocking exclusive `flock` on the AVD home directory itself. This covers aliases of the same home
+and survives replacement of an AVD folder. The shell holds fd 6 through the command. Only uninstall also
+takes the Start lock, always second. Studio and older scripts do not take the home lock. `scripts/check-avd.sh`
+holds it through another path and checks busy refusals and read-only status.
+
 **Start.** Studio runs `shim [-netdelay X -netspeed Y] [boot flags] -avd NAME [-qt-hide-window -grpc-use-token
 -idle-grpc-timeout 300]` with `ANDROID_AVD_HOME` and `ANDROID_HOME` set. `apksim emulator` (bash builtins) takes
 `-avd NAME`/`@NAME`, drops the emulator's options it has no use for (a `WARNING | apksim ignores -x` line for
@@ -342,7 +348,7 @@ Only the detached tree gets recursive cleanup. On rename failure, report whether
 `NAME.avd`, so a surviving folder elsewhere needs manual recovery. If the folder itself is a symlink,
 leave the link and target alone. Removing the registration alone takes the AVD off the list.
 A cleanup error reports the private path. A hard stop can leave a hidden `.apksim-uninstall.*` folder.
-There is no sweep or serialization with concurrent installs. `scripts/check-avd.sh` swaps the registration,
+There is no sweep. `scripts/check-avd.sh` swaps the registration,
 folder and lock separately before detach, injects rename and cleanup failures and checks the next Start
 with a stand-in launcher, including pending and issued wipes.
 
