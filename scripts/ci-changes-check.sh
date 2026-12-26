@@ -20,6 +20,7 @@ want "native/elfloader.c" "code startup arm64 loader flutter"
 want "scripts/native-tmpfile-check.c" "code loader"
 want "native/linux/bionic_linux.c" "code arm64 flutter"
 want "runtime/src/main/java/dev/apksim/Libc.java" "code startup arm64 loader flutter"
+want "runtime/src/main/java/dev/apksim/LinuxVpn.java" "code startup arm64"
 want "runtime/src/main/java/dev/apksim/OsMemory.java" "code startup loader flutter"
 want "testapks/composeapp/app/src/main/kotlin/dev/apksim/composeapp/Settings.kt" "code app"
 # `affected` runs every device test, and instrument.py with all it imports.

@@ -201,6 +201,7 @@ final class Standby {
         } catch (Throwable ignored) {
           // Going anyway.
         }
+        runHaltHooks();
         SlotDevice.flush();
         ClassCache.flush();
         Storage.deleteScratch();
@@ -236,7 +237,7 @@ final class Standby {
 
   private static volatile java.util.concurrent.CopyOnWriteArrayList<Runnable> haltHooks;
 
-  /** Registers a cleanup hook run on normal exit ({@link #halt}) and relaunch ({@link #relaunch}), since both bypass JVM shutdown hooks. */
+  /** Registers a cleanup hook for normal exit, client disconnect and relaunch, all of which bypass JVM shutdown hooks. */
   public static void onHalt(Runnable hook) {
     if (hook == null) return;
     java.util.concurrent.CopyOnWriteArrayList<Runnable> list = haltHooks;

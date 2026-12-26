@@ -146,7 +146,8 @@ directory on a device; `user.dir` stays the launch's (`scripts/standby-folder-ch
 folder does the same in the launcher (`CWD_DENIED`, with `-Duser.dir`). Left there it drew only by luck: HotSpot enters
 `hsperfdata_USER` to set up its perf data and cannot go back, as opening `.` is denied, so that folder became both the
 app's directory and its `user.dir`. If the client is killed
-(Ctrl-C, closed terminal, `kill`), the instance quits. Before waiting, a standby runs
+(Ctrl-C, closed terminal, `kill`), the instance runs the `Standby.onHalt` hooks before halting, so the next
+launch finds no VPN rules or DNS override from this one (`scripts/vpn-live-check.sh`). Before waiting, a standby runs
 `StandbyWarmup` as a Robolectric test with no APK: the sandbox `Host` reuses, the native runtime, an application,
 then one round of a bare framework activity (no views and no HWUI frame since PR 830, which cut a waiting standby to
 ~44 MB), so call sites Robolectric links through invokedynamic and framework classes are done, plus the host's networks,

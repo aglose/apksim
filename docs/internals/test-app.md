@@ -103,6 +103,8 @@ so a failure on a newer runtime is either the platform's change (look it up in t
   bars, and fail with `--status-bar on --nav-bar gesture`.
 
 ## Test APKs
+- `testapks/vpn-fixture` runs a Java `VpnService` packet loop and relays UDP through a protected socket or the
+  app's UID bypass. Its `build.sh` rebuilds the committed APK for `scripts/vpn-live-check.sh` (network.md).
 - `testapks/result-fixture` runs the host activity stack through an opaque return, cancellation, a dialog, a
   finish in onCreate, a nested return where the caller finishes in its callback, and a child that finishes while
   an `AlertDialog` still holds window focus. It changes the result and its extras after finish. Run `scripts/check-activity-results.py`
