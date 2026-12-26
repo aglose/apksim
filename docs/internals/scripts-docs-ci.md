@@ -195,6 +195,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   outcomes, observed wall time within a factor (3); `--compare` runs the comparison on two XMLs; `--window MODE` adds the test-run window (issue 881) to the observed run; CI's `options` leg runs it alone on a
   subset: the UI-heavy classes and the FailureBundle* ones, run with `-e failOnPurpose true`; the whole test app's suite
   is 488 tests, 64 s plain on the Mac, and passes the gate),
+  `beam-forget-check.py` (CI quick check, synthetic saves and builds in a temporary home, no agent or app:
+  filtered `forget --all --builds`, open saves, the agent lock and `beam sweep`),
   `beam-check.py` (`apksim beam` and
   `serve --allow-beam` started and driven as a page would, docs/beam.md), `beam-parity.py` (the app in its window
   against the same app beamed into Chrome, same input: new frames per display refresh, fps, CPU, latency),

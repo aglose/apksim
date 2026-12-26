@@ -867,11 +867,6 @@ final class BeamStore {
    * session or a live grant holds. Synchronized: the timer, session ends and starts all call it.
    */
   synchronized void sweep(Catalog catalog, Predicate<String> inUse) {
-    sweep(catalog, inUse, (long) (config.keepDays() * DAY_MS));
-  }
-
-  /** {@link #sweep(Catalog, Predicate)} with builds kept `keepBuildMillis` after their last session (0: none unused). */
-  synchronized void sweep(Catalog catalog, Predicate<String> inUse, long keepBuildMillis) {
     Config c = config;
     long now = System.currentTimeMillis();
     if (c.keepSavedDays() >= 0) {
@@ -885,6 +880,11 @@ final class BeamStore {
         }
       }
     }
+    sweepBuilds(catalog, inUse, (long) (c.keepDays() * DAY_MS));
+  }
+
+  /** Re-read the holds after expiry or a filtered forget. Only the regular sweep expires saved sessions. */
+  private void sweepBuilds(Catalog catalog, Predicate<String> inUse, long keepBuildMillis) {
     Set<String> saved = savedBuilds();
     List<String> gone = catalog.sweepBuilds(sha -> saved.contains(sha) || inUse.test(sha), keepBuildMillis, GRACE_MS);
     for (String name : gone) {
@@ -911,6 +911,7 @@ final class BeamStore {
     // What a session's end took from an instance and left (the agent ended meanwhile): not one being read now.
     Path importDir = beamDir.resolve("import");
     if (Files.isDirectory(importDir)) {
+      long now = System.currentTimeMillis();
       try (DirectoryStream<Path> d = Files.newDirectoryStream(importDir)) {
         for (Path p : d) {
           if (Files.getLastModifiedTime(p, java.nio.file.LinkOption.NOFOLLOW_LINKS).toMillis() < now - 3_600_000L) deleteTree(p);
@@ -1418,7 +1419,7 @@ final class BeamStore {
     System.out.println(f.erased().size() + " erased, " + f.skipped().size() + " skipped"
         + (!builds && !f.erased().isEmpty() ? "; their builds are kept " + num(store.config.keepDays()) + " days from now unless another session uses them" : ""));
     if (builds) {
-      store.sweep(catalog, sha -> false, 0);
+      store.sweepBuilds(catalog, sha -> false, 0);
       System.out.println("builds no saved session keeps were removed");
     }
     return f.skipped().isEmpty() ? 0 : 1;

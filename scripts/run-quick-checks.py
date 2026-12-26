@@ -77,6 +77,7 @@ CHECKS = [
     ("forward link check", ["scripts/check-forward-link.sh"]),
     ("serve ttl check", ["scripts/check-ttl.sh"]),
     ("kept session data", ["scripts/check-kept-store.sh"]),
+    ("Beam filtered forget", [sys.executable, "scripts/beam-forget-check.py"]),
     ("inspector rule patterns", ["scripts/check-inspector-rules.sh"]),
     ("network host allow list", ["scripts/check-host-allow.sh"]),
     ("device cat check", ["scripts/check-device-cat.sh"]),
