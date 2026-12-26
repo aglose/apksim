@@ -200,7 +200,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   against the same app beamed into Chrome, same input: new frames per display refresh, fps, CPU, latency),
   `beam-attach-page-check.py` (a session moved to apksim's window and back into a tab by the page, in headless Chrome:
   offered on a new visit instead of a second start, the same process, Stop on one the window has; the protocol is
-  `beam-check.py --only attach`),
+  `beam-check.py --only attach`. The check keeps the loopback permission separate from its temporary home so cleanup
+  cannot mistake `prompt` for a folder in the working directory),
   `beam-page-check.py` (the page's start on this Mac in Chrome: Stop while the agent has not answered, a full agent's
   fallback to the server), `beam-size-check.py` (Fill mode and the simulator window as two views of one display, in
   Chrome), `beam-move-check.py` (a running session moved between the server and this Mac with no blank frame, and
