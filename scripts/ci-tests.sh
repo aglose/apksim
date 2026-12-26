@@ -116,7 +116,28 @@ print(f"{len(cases)} tests, the hang killed and reported: {failed}")
 EOF
 }
 
+# A name of -e class that matches no test is one failed test beside the known ones, in one process (Instrument.run) and in
+# test workers (TestWorker).
+unmatched_names() {
+  local workers status
+  for workers in "" "--workers 2"; do
+    status=0
+    # shellcheck disable=SC2086  # (no option, or two words)
+    python3 scripts/instrument.py --apksim "$INST" app.apk test.apk $workers \
+      --xml tests/junit-unmatched.xml -e class dev.apksim.composeapp.JavaxXmlTest,no.such.Test || status=$?
+    test "$status" = 1
+    python3 - tests/junit-unmatched.xml <<'EOF'
+import sys, xml.etree.ElementTree as ET
+cases = list(ET.parse(sys.argv[1]).iter("testcase"))
+failed = [c.get("classname") for c in cases if c.find("failure") is not None]
+assert failed == ["no.such.Test"] and len(cases) > 1, f"{len(cases)} tests, failed: {failed}"
+print(f"{len(cases)} tests, the unknown name failed once")
+EOF
+  done
+}
+
 modes_runner() {
+  unmatched_names
   # Runner listeners (-e listener)
   python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
     --xml tests/junit-listeners.xml -e class dev.apksim.composeapp.RunnerListenersTest \

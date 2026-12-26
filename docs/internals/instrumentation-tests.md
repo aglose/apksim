@@ -42,7 +42,14 @@ can use the very same keys and status code as a result. `exit-check.py` checks a
 
 `-e class a.B#m,a.C`, `notClass`, `package`, `notPackage`, `log true` (list only) work (`Class#method` also selects every parameter of a Parameterized `method[...]`, as androidx's MethodFilter strips the suffix; `Class#method[A]` stays exact; in `class`/`notClass`, `\,` is
 a comma inside a name and `\\` a backslash, for Parameterized's `test[0: x, y]`: an apksim extension, which
-`instrument.py` writes when it names tests; any other backslash is literal), and every `-e` reaches
+`instrument.py` writes when it names tests; any other backslash is literal). A name of `-e class` that matches no test is
+one failed test saying so, first in the run or the listing (`Instrument.Unmatched`), and `instrument.py` fails it once in
+every mode (`listed_tests`, `unmatched_once`); a test that `notClass`, a shard, `package` or `notPackage` leaves out is
+not missing, nor is a method of a class that has only its `initializationError`. Under `--suites` each suite leaves the
+names it did not match to the run of them all (`left_to_suites`, `suites.nowhere`), which fails those no suite matched and counts each
+once in the merged XML; a suite that matched none of its names fails too. A name `instrument.py` made for a unit or a rerun is never left to them. An `@Ignore`d class is one
+test without a method, so `Class#method` of it, whatever the method, reports that skip.
+Every `-e` reaches
 `InstrumentationRegistry.getArguments()`; `--device tablet` is 2560x1600 at density 2, the emulator's Nexus 10.
 Each test gets a fresh Application and data folder (the app's persistent data is not used; the classes of a
 `SimForeignRunner`, below, get one per class), but app statics carry over within a process. `scripts/instrument.py APP TEST [--isolate] [-j N|auto] [--shards N|auto [--timings XML] [--shard I]]
@@ -659,7 +666,7 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   `@RunWith` (SimRunners, as ever: each test has an environment of its own) and of a `@RunWith(Suite.class)` itself run outside
   the tests' environments, so preferences, files or permissions they set up are gone when the tests run, and
   `ApplicationProvider` may answer an earlier test's Application or, before the first, the plain one; statics carry
-  over. `-e class` with a suite's name selects none of its classes' tests, and JUnit 3 classes are found only through
+  over. `-e class` with a suite's name selects none of its classes' tests (the name matches no test), and JUnit 3 classes are found only through
   a suite.
 - JUnit's `@RunWith(Parameterized)` runs inside the test environment, each parameter set as a SimRunner child
   (`SimParameterized`), so a constructor can read the instrumentation's arguments. `@Parameters` is called once;

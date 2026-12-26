@@ -27,6 +27,8 @@ passed as `-e class` (whole classes where none of their tests ran, else Class#me
 in chunks short enough for one argument. A comma in a name (Parameterized's `test[0: x, y]`) is written `\\,` and a
 backslash `\\\\`: apksim's -e class/notClass read those escapes (a device's runner has none; --isolate uses them too). No test with a result runs again. A new process that adds no result
 (a crash at startup) ends the run: the tests still without one are reported failed as not run.
+A name of `-e class` (Class or Class#method) that matches no test fails the run in every mode: apksim reports it as one
+failed test, and where a listing gave the tests, it is failed from there, once, and gets no process.
 With --isolate each test runs in a process of its own, N at a time, as the Orchestrator with clearPackageData does. Like the Orchestrator's runner side, it leaves a listed
 `initializationError` (a Parameterized class with no parameters) out, with a warning naming the class; `--keep-class-errors` keeps it.
 A test @Ignore'd on its method or class is reported ignored without a process (the listing asks apksim for them with
@@ -1342,6 +1344,49 @@ def drop_class_errors(a, tests):
     return [t for t in tests if t[1] != "initializationError"]
 
 
+UNMATCHED = "java.lang.Exception: No test matches -e class "  # Instrument.Unmatched's stack
+MISSING = {}  # {(class, method): that stack}: the names of -e class that a listing reported as matching no test
+
+
+def listed_tests(listed):
+    """[listed] (parse of a listing) without the entries for names of -e class that match no test: those are no tests to
+    run, and are kept for unmatched_once to report."""
+    MISSING.update(((c, m), st) for c, m, _, st in listed if st.startswith(UNMATCHED))
+    return [t for t in listed if not t[3].startswith(UNMATCHED)]
+
+
+def unmatched_once(results):
+    """[results] with each name of -e class that matches no test failed once: every hash shard's process reports it, and
+    a run whose tests came from a listing (--isolate, --workers, ...) has it from the listing alone."""
+    out, seen = [], set()
+    for r in results:
+        if (r[3] or "").startswith(UNMATCHED):
+            if r[:2] in seen:
+                continue
+            seen.add(r[:2])
+        out.append(r)
+    return out + [(*t, "failed", st, None) for t, st in MISSING.items() if t not in seen]
+
+
+def class_names(e):
+    """The names of -e class among the -e pairs [e], as Instrument.java reads them, each once."""
+    return list(dict.fromkeys(x.strip() for x in selectors(dict(e).get("class") or "") if x.strip()))
+
+
+def left_to_suites(e, results):
+    """For a suite of --suites: ([results], the names of -e class it matched no test of). Another suite may match those, so
+    their failures are left to the run of them all (suites.nowhere), unless this one matched none of its names. A name
+    instrument.py made itself (a unit's, a rerun's) is no other suite's: its failure stays, the test did not run."""
+    given, names, rest = class_names(e), [], []
+    for r in results:
+        name = r[3][len(UNMATCHED):].splitlines()[0] if (r[3] or "").startswith(UNMATCHED) else None
+        if name in given:
+            names.append(name)
+        else:
+            rest.append(r)
+    return (rest if set(given) - set(names) else results), names
+
+
 def list_suite(a, passthrough):
     """The suite as a.e names it, listed by apksim (`-e log true`): [(class, method)], or exits if it cannot be listed."""
     listed = list_process(a, passthrough)
@@ -1350,7 +1395,7 @@ def list_suite(a, passthrough):
         sys.stderr.write(listed.stderr[-4000:])
         sys.exit(f"listing the suite failed: {why}")
     note_ignored(a, parse(listed.stdout))
-    return drop_class_errors(a, [(c, m) for c, m, _, _ in parse(listed.stdout)])
+    return drop_class_errors(a, [(c, m) for c, m, _, _ in listed_tests(parse(listed.stdout))])
 
 
 def run_tests(a, passthrough, listing, tests, label=""):
@@ -1999,7 +2044,7 @@ def main():
         pool = start_pool(a, passthrough)  # (its processes boot while the suite is listed)
         listed = list_process(a, passthrough)
         note_ignored(a, parse(listed.stdout))
-        tests = drop_class_errors(a, [(c, m) for c, m, _, _ in parse(listed.stdout)])
+        tests = drop_class_errors(a, [(c, m) for c, m, _, _ in listed_tests(parse(listed.stdout))])
         why = incomplete(listed, parse(listed.stdout))
         if why:
             sys.stderr.write(listed.stderr[-4000:])
@@ -2157,6 +2202,9 @@ def main():
         for t in list(REAPERS):  # (--reap-early: their processes' CPU times are known once they have ended)
             t.join()
 
+    results = unmatched_once(results)
+    if a.suite_report:
+        results, unmatched = left_to_suites(a.e, results)
     failed = [r for r in results if r[2] == "failed"]
     for c, m, s, st, _ in failed:
         print(f"\nFAILED {c}#{m}\n{st}", file=sys.stderr)
@@ -2239,7 +2287,7 @@ def main():
                 f.write("</testcase>\n")
             f.write("</testsuite>\n")
     if a.suite_report:
-        suites.write_report(a.suite_report, results, time.time() - t0, ACCOUNT, workers.HANDED[0] if a.workers else None)
+        suites.write_report(a.suite_report, results, time.time() - t0, ACCOUNT, workers.HANDED[0] if a.workers else None, unmatched)
     if a.record_deps:
         affected.write_deps(a.record_deps, RECORDED, [a.app, a.test])
     if a.coverage:
@@ -2247,7 +2295,7 @@ def main():
             coverage.write_reports(a.coverage_local or a.coverage, mapping=a.mapping, source_prefix=a.source_prefix)
         except SystemExit as e:  # no process wrote a file (nothing ran): the run's own result decides the exit
             print(e, file=sys.stderr)
-    if selected is not None and not selected:
+    if selected is not None and not selected and not failed:
         print("no test is affected by the change", file=sys.stderr)
         sys.exit(0)
     # No results at all fails a run (no tests found), except for a shard, which can be empty by design (more shards

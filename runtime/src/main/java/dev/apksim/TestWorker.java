@@ -64,8 +64,13 @@ final class TestWorker {
       Map<String, String> args = new HashMap<>(Instrument.arguments());
       args.putAll(first.args);
       Description all = Description.createSuiteDescription("listing");
-      for (Runner r : runners(tests, args)) all.addChild(r.getDescription());
-      if (!all.getChildren().isEmpty()) Instrument.list(all, raw, Boolean.parseBoolean(args.get("apksimListIgnored")));
+      List<Description> found = args.get("class") == null ? null : new ArrayList<>();
+      for (Runner r : runners(tests, args, found)) all.addChild(r.getDescription());
+      List<Instrument.Unmatched> unmatched = found == null ? List.of()
+          : Instrument.unmatched(args, found, c -> Instrument.isTestClass(tests, c.replace('.', '/'), true));
+      if (!all.getChildren().isEmpty() || !unmatched.isEmpty()) {
+        Instrument.list(all, unmatched, raw, Boolean.parseBoolean(args.get("apksimListIgnored")));
+      }
       try {
         Prepare.await();  // (with --prepare: the units the other processes get after this need the caches)
       } catch (InterruptedException e) {
@@ -103,7 +108,7 @@ final class TestWorker {
       unit = next;
       if (next == null) return;
       set(next);
-      runners = runners(tests, Instrument.arguments());
+      runners = runners(tests, Instrument.arguments(), new ArrayList<>());
       for (Runner r : runners) all.addChild(r.getDescription());
     }
 
@@ -134,8 +139,11 @@ final class TestWorker {
     }
   }
 
-  /** The runners of what [args] select, narrowed to it as a Suite of them is ({@code -e class}, notClass, a shard). */
-  private static List<Runner> runners(AppClasses tests, Map<String, String> args) {
+  /**
+   * The runners of what [args] select, narrowed to it as a Suite of them is ({@code -e class}, notClass, a shard); [found],
+   * when not null, gets the tests their classes had before that.
+   */
+  private static List<Runner> runners(AppClasses tests, Map<String, String> args, List<Description> found) {
     List<Filter> filters = new ArrayList<>();
     Filter methods = Instrument.methodFilter(args.get("class"), args.get("notClass"));
     if (methods != null) filters.add(methods);
@@ -144,6 +152,7 @@ final class TestWorker {
     List<Runner> out = new ArrayList<>();
     for (Class<?> c : Instrument.testClasses(tests, args)) {
       Runner r = Instrument.runners(List.of(c)).get(0);  // (one that fails by itself, for a class that has none)
+      if (found != null) Instrument.leaves(r.getDescription(), found);
       boolean keep = true;
       for (Filter f : filters) {
         try {
