@@ -32,14 +32,19 @@ import android.view.WindowManager;
 import com.android.internal.view.BaseSurfaceHolder;
 import com.google.android.wearable.compat.WearableActivityController;
 import java.io.IOException;
+import java.io.InputStream;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.security.DigestInputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -60,7 +65,7 @@ import org.robolectric.util.ReflectionHelpers;
 final class WearWatchFaces {
   private static final String ACTION = WallpaperService.SERVICE_INTERFACE;
   private static final String CATEGORY = "com.google.android.wearable.watchface.category.WATCH_FACE";
-  /** Google's runtime for the Watch Face Format has services of this category, which take the package of the face to draw. */
+  /** A runtime for the Watch Face Format has services of this category, which take the package of the face to draw. */
   private static final String RUNTIME_CATEGORY = "com.google.android.wearable.watchface.category.RUNTIME_WATCH_FACE_SERVICE";
   private static final String FORMAT_VERSION = "com.google.wear.watchface.format.version";
   /** The service to bind, and for a face in the Watch Face Format its APK. */
@@ -105,7 +110,7 @@ final class WearWatchFaces {
         try {
           if (a[2].endsWith(".apk")) {
             face = runtime(app);
-            Path installed = copy(Storage.absolute(a[2]));
+            Path installed = copy(app, Storage.absolute(a[2]));
             format = installed.toString();
             try {
               name = install(app, installed);
@@ -113,7 +118,7 @@ final class WearWatchFaces {
               installed.toFile().delete();
               throw e;
             }
-            dropOlder(installed);
+            dropOlder(name, installed);
           } else {
             face = find(app, a[2]);
             name = face.flattenToShortString();
@@ -189,39 +194,55 @@ final class WearWatchFaces {
         : "no watch face " + asked + (all.isEmpty() ? " (the app has none)" : "; the app has " + String.join(", ", all)));
   }
 
-  /** The service that draws a face in the Watch Face Format: the app itself has it, which is then Google's runtime. */
+  /** The service that draws a face in the Watch Face Format: the app itself has it, which is then a runtime for that format. */
   private static ComponentName runtime(Application app) {
     List<ServiceInfo> all = services(app, RUNTIME_CATEGORY);
     if (all.isEmpty()) {
-      throw new IllegalArgumentException("a face in the Watch Face Format is drawn by the watch's own runtime for it, and the app is not that:"
-          + " launch DeclarativeWatchFaceRuntimePrebuilt.apk of a Wear OS system image, and show the face there");
+      throw new IllegalArgumentException("a face in the Watch Face Format is drawn by a runtime for it, and the app is not one:"
+          + " it has no service of the category " + RUNTIME_CATEGORY);
     }
     return name(all.get(0));
   }
 
-  /** The face's APK as a device installs it, by a copy: one that was built again since has another name, and so its own resources. */
-  private static Path copy(Path apk) {
+  /**
+   * The face's APK as a device installs it, by a copy, which has the face's package and the hash of the contents in its name:
+   * one that was built again is another file, whatever its size and time are, and so has its own resources.
+   */
+  private static Path copy(Application app, Path apk) {
+    Path part = null;
     try {
       Path dir = Files.createDirectories(SlotDevice.currentDir().resolve("watch-faces"));
-      String name = Integer.toHexString(apk.toString().hashCode());
-      Path to = dir.resolve(name + "-" + Files.size(apk) + "-" + Files.getLastModifiedTime(apk).toMillis() + ".apk");
-      if (!Files.exists(to)) {
-        Path part = dir.resolve(name + ".part");
-        Files.copy(apk, part, StandardCopyOption.REPLACE_EXISTING);
-        Files.move(part, to, StandardCopyOption.ATOMIC_MOVE);
+      // A name of its own each time, as the resources of an APK that was read are kept by its path. No package's starts with a hyphen.
+      try (var left = Files.newDirectoryStream(dir, "-new*")) {
+        for (Path p : left) Files.delete(p);  // of a process that was killed here
       }
+      part = Files.createTempFile(dir, "-new", ".apk");
+      MessageDigest sha = MessageDigest.getInstance("SHA-256");
+      try (InputStream in = new DigestInputStream(Files.newInputStream(apk), sha)) {
+        Files.copy(in, part, StandardCopyOption.REPLACE_EXISTING);
+      }
+      PackageInfo info = null;
+      try {
+        info = app.getPackageManager().getPackageArchiveInfo(part.toString(), 0);
+      } catch (RuntimeException e) {
+        System.err.println("[apksim] " + apk + ": " + e);
+      }
+      if (info == null) throw new IllegalArgumentException("not an APK that can be read: " + apk);
+      Path to = dir.resolve(info.packageName + "-" + HexFormat.of().formatHex(sha.digest()) + ".apk");
+      if (!Files.exists(to)) Files.move(part, to, StandardCopyOption.ATOMIC_MOVE);
       return to;
     } catch (NoSuchFileException e) {
       throw new IllegalArgumentException("no file " + apk);
-    } catch (IOException e) {
+    } catch (IOException | NoSuchAlgorithmException e) {
       throw new IllegalArgumentException(apk + ": " + e);
+    } finally {
+      if (part != null) part.toFile().delete();
     }
   }
 
-  /** Deletes the copies of earlier builds of INSTALLED, which {@link #copy} made. */
-  private static void dropOlder(Path installed) {
-    String name = installed.getFileName().toString();
-    try (var all = Files.newDirectoryStream(installed.getParent(), name.substring(0, name.indexOf('-')) + "-*")) {
+  /** Deletes the copies of other builds of PKG, whose APK is now INSTALLED. A package's name has no hyphen, so no other package's. */
+  private static void dropOlder(String pkg, Path installed) {
+    try (var all = Files.newDirectoryStream(installed.getParent(), pkg + "-*")) {
       for (Path p : all) if (!p.equals(installed)) Files.delete(p);
     } catch (IOException e) {
       System.err.println("[apksim] an older copy of a watch face stays: " + e);
