@@ -29,6 +29,9 @@ tools work against it.
 - **Logs and forwarding:** `logcat` (with filters, `-v` formats such as `long`, `epoch`, `uid` and `UTC`, and binary `-B`), so Android Studio's Logcat window shows the app's log; `log -t TAG MESSAGE` to write a line; `adb forward` to a `LocalServerSocket`.
 - **Anything else:** `adb shell apksim CMD` runs any [control command](automation.md).
 
+The log holds the latest 20,000 lines. Use `adb logcat -t 16` to print the last 16 and exit, or
+`adb logcat -T 16` to keep following new lines. Short updates no longer scan the entire log.
+
 ## As an emulator: `adb emu`
 
 ```bash

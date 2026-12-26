@@ -206,8 +206,18 @@ final class AdbLog {
   static synchronized Batch since(long from, long waitMs) throws InterruptedException {
     takeNative();
     if (seq <= from && waitMs > 0) AdbLog.class.wait(waitMs);
+    if (from >= seq) return new Batch(new ArrayList<>(), seq);
     long oldest = seq - ring.size();
-    List<Line> out = new ArrayList<>();
+    if (from <= oldest) return new Batch(new ArrayList<>(ring), seq);
+    int count = (int) (seq - from);
+    List<Line> out = new ArrayList<>(count);
+    // A live logcat often wakes for just a few lines. Don't scan the whole ring under the writer's lock.
+    if (count <= 128) {
+      var it = ring.descendingIterator();
+      for (int j = 0; j < count; j++) out.add(it.next());
+      java.util.Collections.reverse(out);
+      return new Batch(out, seq);
+    }
     long i = oldest;
     for (Line l : ring) {
       if (i++ >= from) out.add(l);

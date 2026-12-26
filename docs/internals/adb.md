@@ -64,6 +64,12 @@ thread (its number as Java's lines have it, so the main thread's is the PID, but
 of its own, and a thread waiting in `nativeAwaitLog` does while nobody reads. A message of several lines is one entry a line, as logcat prints it. `flutter attach` and
 `flutter run` find the Dart VM's address in the line `I/flutter: The Dart VM service is listening on ...`, which the engine writes from C. `NativeLogTest`. (Java's own lines are kept from the
 first `logcat` on; the native queue holds what came before it.)
+`AdbLog.since` waits once and copies under the writers' lock. A caught-up reader gets an empty list. A reader
+at or behind the oldest entry gets a copy of the deque. For up to 128 newer lines it walks backwards and
+reverses the copy. Larger partial reads walk forwards. Clearing the log leaves the sequence number alone.
+On a Mac with the ring full and one `-v long -v epoch` follower, five bursts of 160 `log` commands over adb
+took 38.0 ms before and 6.5 ms after (median, four pairs of headless launches, ten ABBA blocks each).
+25 full raw dumps took 42.5 and 40.3 ms. A quiet follower still flushes on its 500 ms timeout to notice disconnects.
 Formats (issue 880, `LogcatFormat`): `-v brief|process|tag|thread|raw|time|threadtime|long` with `epoch`, `usec`, `nsec`,
 `uid`, `year`, `zone` and a zone's name, worded as AOSP's logprint.cpp (`epoch` right-aligned in 19 columns, `%19lld`;
 `uid` as getpwuid names it, `u0_a1`, when that fits 5 columns, else the number, then `:` before the pid, a space in

@@ -572,6 +572,20 @@ def logcat_known_lines(serial):
             if not recs or recs[-1][6] != "LcStream" or recs[-1][7] != b"streamed" or recs[-1][5] != 4:
                 fail(f"logcat -B through shell: {recs[-1:]!r}")
 
+    # Numeric tails cross from backward to forward iteration at 128. Count all tags (the app may log too),
+    # then check our own entries are a suffix in the original order. An empty tail must leave the dump intact.
+    messages = [str(i) for i in range(130)]
+    adb(serial, "shell", "log -t TailTest '" + "\n".join(messages) + "'")
+    for n in (16, 128, 129):
+        tail = run("shell", "logcat", "-t", str(n), "-v", "tag").decode().splitlines()
+        ours = [line.removeprefix("I/TailTest: ") for line in tail if line.startswith("I/TailTest: ")]
+        if len(tail) != n or not ours or ours != messages[-len(ours):]:
+            fail(f"logcat -t {n}: got {len(tail)} lines, TailTest ended with {ours[-3:]}")
+    if run("shell", "logcat", "-t", "0", "-v", "raw", "-s", "TailTest"):
+        fail("logcat -t 0 returned old lines")
+    if run("shell", "logcat", "-d", "-v", "raw", "-s", "TailTest").decode().splitlines()[-130:] != messages:
+        fail("logcat -d lost or reordered lines after numeric tails")
+
     # a message longer than a payload: cut at 4068 bytes, not inside a character. adb takes no command over 4 KB, so
     # a one-letter tag (4064 bytes of room) and 4071 bytes, whose byte 4064 is inside an e-acute (cut to 4063)
     long_msg = "x" + "\u00e9" * 2035
