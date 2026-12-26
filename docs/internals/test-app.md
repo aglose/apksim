@@ -267,3 +267,8 @@ See the fixture README for commands.
 `WeatherActivity` shows a watch's weather (wear-weather.md).
 `CounterTile`, `ClockTile`, `BrokenTile` and `DeepTile` are its tiles (wear-tiles.md).
 `EagerTile` is one more, which asks for an update of itself in every request. All of it is one button.
+`testapks/wearapp/watchface` is a second app of the same build, for what a watch face and its complications need: androidx.wear.watchface and
+com.google.android.support:wearable, which `ButtonsActivity` uses, have classes of the same names. `CountComplication`, `ClockComplication` and
+`BrokenComplication` are its complications (wear-complications.md); `OldComplication`, of the older library, is in the first app.
+`PlainFace` is its watch face (wear-watch-faces.md): flat colours, one style setting and three complication slots.
+`FormatFace` draws the face of another package, as Google's runtime does for the Watch Face Format, and `testapks/wearapp/formatface` is such a face, with no code.

@@ -30,9 +30,22 @@ argument to test it instead of the local runtime.
 `LifeActivity` (its callbacks, as letters) and `OtherActivity` (a task of its own) are for the watch's own screens;
 `scripts/wear-home-check.sh "$apk" work/wear-home` drives them.
 
+`watchface/` is a second app, built with the first. Its complications are asked for their data:
+
+```sh
+face=testapks/wearapp/watchface/build/outputs/apk/debug/watchface-debug.apk
+scripts/wear-complication-check.sh "$face" work/wear-complication
+```
+
 The app also has five tiles, drawn by apksim's tile host:
 
 ```sh
 scripts/build-tile-host.sh
 scripts/wear-tile-check.sh "$apk" work/wear-tile
+```
+
+`watchface/` has a watch face too, and `formatface/` is one without code, which `watchface/`'s `FormatFace` draws:
+
+```sh
+scripts/wear-watch-face-check.sh "$face" testapks/wearapp/formatface/build/outputs/apk/debug/formatface-debug.apk work/wear-watch-face
 ```

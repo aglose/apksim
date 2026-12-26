@@ -3,7 +3,7 @@ package com.google.wear.services.ambient;
 import com.google.android.wearable.compat.WearableActivityController;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-/** Wear Compose creates the registry before the controller and reports activity state through it. */
+/** A component creates its registry before its controller, and reports its state through it. */
 public final class AmbientComponentState {
   private AmbientComponentState() {}
 
@@ -11,19 +11,39 @@ public final class AmbientComponentState {
     return new ActivityStateRegistry();
   }
 
-  public static final class ActivityStateRegistry {
+  public static WatchFaceStateRegistry makeWatchFaceStateRegistry() {
+    return new WatchFaceStateRegistry();
+  }
+
+  /** Wear Compose's: an activity hears of ambient while it is resumed. */
+  public static final class ActivityStateRegistry extends Registry {
+    private ActivityStateRegistry() {}
+
+    @Override public void onResume() { super.onResume(); }
+    @Override public void onPause() { super.onPause(); }
+  }
+
+  /** androidx.wear.watchface's: a watch face hears of it while it is visible. */
+  public static final class WatchFaceStateRegistry extends Registry {
+    private WatchFaceStateRegistry() {}
+
+    public void onVisibilityChanged(boolean visible) {
+      if (visible) onResume();
+      else onPause();
+    }
+  }
+
+  abstract static class Registry {
     // A listener can destroy its controller during a lifecycle callback.
     final CopyOnWriteArrayList<WearableActivityController> controllers = new CopyOnWriteArrayList<>();
     boolean resumed;
 
-    private ActivityStateRegistry() {}
-
-    public void onResume() {
+    void onResume() {
       resumed = true;
       for (WearableActivityController controller : controllers) controller.onResume();
     }
 
-    public void onPause() {
+    void onPause() {
       resumed = false;
       for (WearableActivityController controller : controllers) controller.onPause();
     }

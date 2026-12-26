@@ -44,6 +44,7 @@ check in CI compares that list with the jars, native libraries, fonts and hyphen
 | [OpenBSD `fts`](https://android.googlesource.com/platform/bionic/) | `native/bionic_fts.c`, part of `libelfloader`: changed from Android's copy | BSD-3-Clause | [openbsd-fts.txt](licenses/openbsd-fts.txt) |
 | [Android's ExpatParser](https://android.googlesource.com/platform/libcore/) | `native/expatparser.c` (`libexpatparser`): a C port of `org_apache_harmony_xml_ExpatParser.cpp`, Copyright 2008 The Android Open Source Project | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
 | [Atkinson Hyperlegible Next](https://github.com/googlefonts/atkinson-hyperlegible-next) | `scripts/appmap.woff2` (its Latin part) and every map `apksim map` writes; the documentation site | OFL-1.1 | [appmap-font-OFL.txt](scripts/appmap-font-OFL.txt) |
+| [Material Icons](https://github.com/google/material-design-icons) | In `apksim.jar`: the paths of the battery, calendar, clock, bell and heart icons of a watch's own complications (`WearSystemComplications`) | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
 
 ### Inside the native libraries of Android's framework
 

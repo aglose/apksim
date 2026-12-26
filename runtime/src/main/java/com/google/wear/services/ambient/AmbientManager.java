@@ -3,9 +3,8 @@ package com.google.wear.services.ambient;
 import android.content.Context;
 import android.os.Bundle;
 import com.google.android.wearable.compat.WearableActivityController;
-import com.google.wear.services.ambient.AmbientComponentState.ActivityStateRegistry;
 
-/** Activity callbacks for wear-sdk. The shared library owns ambient state, lifecycle filtering and minute ticks. */
+/** The callbacks of activities and watch faces for wear-sdk. The shared library owns ambient state, lifecycle filtering and minute ticks. */
 public final class AmbientManager {
   public static final AmbientManager INSTANCE = new AmbientManager();
 
@@ -33,7 +32,7 @@ public final class AmbientManager {
       implements ConfigurationDetails {}
 
   public static final class Controller {
-    private final ActivityStateRegistry registry;
+    private final AmbientComponentState.Registry registry;
     private final WearableActivityController delegate;
 
     private Controller(AmbientOptions options) {

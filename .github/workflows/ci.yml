@@ -193,7 +193,7 @@ jobs:
           name: minified
           path: testapks/composeapp/app/build/outputs/apk/minified
           retention-days: 1
-      # The Wear Compose fixture (scripts/wear-check.sh, wear-home-check.sh, health-services-check.sh, wear-weather-check.sh, wear-tile-check.sh), a build of its own:
+      # The Wear Compose fixture (scripts/wear-check.sh and the other wear-*-check.sh, health-services-check.sh), a build of its own:
       # here, as only the leg that waits for this job reads it. Beside it, in its artifact, the tile host that draws its
       # tiles (wear-tile-host/), which the image does not ship. Whole from the cache, as the other test apps.
       - name: The Wear Compose fixture, from the cache
@@ -202,7 +202,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: testapks/wearapp/build/outputs/apk
-          key: apksim-wearapp-v1-${{ hashFiles('testapks/wearapp/**', '!testapks/wearapp/build/**', '!testapks/wearapp/.gradle/**', 'testapks/composeapp/gradle/wrapper/**', 'wear-tile-host/**', '!wear-tile-host/build/**', '!wear-tile-host/.gradle/**', '!wear-tile-host/local.properties', 'scripts/build-tile-host.sh') }}
+          key: apksim-wearapp-v1-${{ hashFiles('testapks/wearapp/**', '!testapks/wearapp/build/**', '!testapks/wearapp/watchface/build/**', '!testapks/wearapp/formatface/build/**', '!testapks/wearapp/.gradle/**', 'testapks/composeapp/gradle/wrapper/**', 'wear-tile-host/**', '!wear-tile-host/build/**', '!wear-tile-host/.gradle/**', '!wear-tile-host/local.properties', 'scripts/build-tile-host.sh') }}
       - uses: gradle/actions/setup-gradle@v4
         if: steps.diff.outputs.code != 'false' && steps.wear.outputs.cache-hit != 'true'
       - name: Build the Wear Compose fixture and the tile host
@@ -215,7 +215,8 @@ jobs:
           log="$RUNNER_TEMP/wearapp.log"
           for wait in 20 60 0; do
             if { ../composeapp/gradlew -q assembleDebug assembleDebugAndroidTest --console=plain && ../../scripts/build-tile-host.sh \
-                && cp ../../work/runtime/wear-tile-host.apk build/outputs/apk/; } > "$log" 2>&1; then cat "$log"; exit 0; fi
+                && cp ../../work/runtime/wear-tile-host.apk watchface/build/outputs/apk/debug/watchface-debug.apk \
+                    formatface/build/outputs/apk/debug/formatface-debug.apk build/outputs/apk/; } > "$log" 2>&1; then cat "$log"; exit 0; fi
             cat "$log"
             if [ "$wait" = 0 ] || ! grep -q 'status code 429' "$log"; then exit 1; fi
             echo "::warning::Maven Central refused a download (HTTP 429); trying again in $wait s"; sleep "$wait"
