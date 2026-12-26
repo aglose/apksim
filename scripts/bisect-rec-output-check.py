@@ -42,6 +42,7 @@ class OutputCheck(unittest.TestCase):
         self.assertFalse(self.process.mock_calls)
         self.record.assert_not_called()
         self.bisect.assert_not_called()
+        return str(error.exception.code)
 
     def test_nonempty(self):
         self.out.mkdir()
@@ -66,6 +67,7 @@ class OutputCheck(unittest.TestCase):
         self.out.symlink_to(target)
         self.refuse(self.out)
         self.refuse(self.out / "new")
+        self.refuse("--out-parent", self.out)
         (self.root / "work").symlink_to(target)
         self.refuse()
         self.assertEqual(list(target.iterdir()), [])
@@ -77,21 +79,34 @@ class OutputCheck(unittest.TestCase):
         self.assertTrue(link.is_symlink())
         self.assertEqual(self.app.read_bytes(), b"app")
 
+    def test_traversal(self):
+        target = self.root / "target"
+        target.mkdir()
+        link = self.root / "link"
+        link.symlink_to(target)
+        # The missing component hides the link from lstat until resolve() removes "missing/..".
+        hidden = self.root / "missing/../link"
+        self.refuse(hidden)
+        self.refuse("--out-parent", hidden)
+        self.refuse(self.root / "missing/../new")
+        self.refuse(link / "../new")
+        self.assertEqual(list(target.iterdir()), [])
+        self.assertFalse((self.root / "new").exists())
+
     def test_inputs(self):
         for option in ("--bundle", "--changed"):
             self.refuse(self.out, option, self.root / "missing")
             self.assertFalse(self.out.exists())
-        default = self.root / "work/bisect-check"
-        default.mkdir(parents=True)
-        inside = default / "input"
+        self.out.mkdir()
+        inside = self.out / "input"
         inside.touch()
         alias = self.root / "alias"
         alias.symlink_to(inside)
         for option in ("--bundle", "--changed"):
-            self.refuse(option, alias)
+            self.assertIn("inside OUT", self.refuse(self.out, option, alias))
         self.app = alias
-        self.refuse()
-        self.assertEqual(list(default.iterdir()), [inside])
+        self.assertIn("inside OUT", self.refuse(self.out))
+        self.assertEqual(list(self.out.iterdir()), [inside])
 
     def stage(self, *args):
         with self.assertRaises(StopIteration):
@@ -117,13 +132,29 @@ class OutputCheck(unittest.TestCase):
 
     def test_default_rerun(self):
         first = self.stage()
-        sentinel = first / "keep"
-        sentinel.touch()
-        second = self.stage()
+        recording = first / "rec.apkrec"
+        recording.write_bytes(b"first")
+        second = self.stage("--bundle", recording)
         self.assertNotEqual(first, second)
         self.assertEqual(second.parent, self.root / "work/bisect-check")
-        self.assertTrue(sentinel.exists())
+        self.assertEqual(recording.read_bytes(), b"first")
+        self.assertEqual((second / "rec.apkrec").read_bytes(), b"first")
+        self.record.assert_called_once()
         self.assertIn(str(second), self.log.getvalue())
+
+    def test_smoke_rerun(self):
+        self.process.run.return_value.stdout = "amd64"
+        parent = self.root / "smoke/bisect"
+        args = ("--out-parent", parent, "--image", "fixture")
+        first = self.stage(*args)
+        sentinel = first / "keep"
+        sentinel.touch()
+        second = self.stage(*args)
+        self.assertEqual(first.parent, parent)
+        self.assertEqual(second.parent, parent)
+        self.assertNotEqual(first, second)
+        self.assertTrue(sentinel.exists())
+        self.assertEqual(self.record.call_count, 2)
 
 
 if __name__ == "__main__":

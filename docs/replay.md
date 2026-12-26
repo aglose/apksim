@@ -334,8 +334,13 @@ build was found, 1 when not (the oldest already bad, the newest good, nothing re
 frame is that build's capture of the same event (label and recorded offset, or its own `end`), as a capture missing in either replay
 shifts the point numbers; with none, the page shows no last good frame.
 
-Checked with `scripts/bisect-rec-check.py APP.apk [OUT] [--image IMAGE] [--changed APK]`: the Trips rename recorded,
-then six builds: the app twice, an unsigned APK (skipped: "signed by another key than the recorded build"), the app,
+Run `scripts/bisect-rec-check.py APP.apk [OUT | --out-parent DIR] [--image IMAGE] [--bundle BUNDLE] [--changed APK]`
+to check the bisect. Give a new or empty OUT, or omit it to keep each run in a fresh directory under
+`work/bisect-check` or the specified DIR. Use a path without symlinks. The check prints the output directory.
+Use `--bundle` to reuse an earlier recording of the Trips rename.
+
+The check records the Trips rename unless given a bundle, then tries six builds in order. It uses the app twice,
+an unsigned APK (skipped with "signed by another key than the recorded build"), the app,
 and the app with `--feature dev.apksim.testapp.rename_v2` twice. The first midpoint lands on the unsigned build, so the
 search goes around it; it must name build 5 first bad and build 4 last good, having replayed at most 5 of the 6, and
 the page must hold the four frames. With `--changed APK`, a build of the test app with one word of source changed

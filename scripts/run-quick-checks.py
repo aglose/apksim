@@ -90,6 +90,7 @@ CHECKS = [
     ("replay match check", ["scripts/check-replay-match.sh"]),
     ("HAR save check", ["scripts/check-har-save.sh"]),
     ("Recording driver isolation", [sys.executable, "scripts/recording-isolation-check.py"]),
+    ("Recording bisect output", [sys.executable, "scripts/bisect-rec-output-check.py"]),
     ("recording passwords check", ["scripts/check-secrets.sh"]),
     ("Pinned releases (apksim use)", ["scripts/check-use.sh"]),
     ("The OpenGL ES library (apksim gles)", [sys.executable, "scripts/gles-check.py"]),

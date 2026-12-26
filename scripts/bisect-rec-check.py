@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Checks scripts/bisect-rec.py (docs/replay.md, "Bisect") against the test app.
 
-Usage: bisect-rec-check.py APP.apk [OUT] [--image IMAGE] [--bundle BUNDLE] [--changed APK]
+Usage: bisect-rec-check.py APP.apk [OUT | --out-parent DIR] [--image IMAGE] [--bundle BUNDLE] [--changed APK]
 
-Give a new or empty directory for OUT, without symlinks in its path. Omit OUT to keep each run in a fresh
-directory under work/bisect-check.
+Give a new or empty directory for OUT. Omit OUT to keep each run in a fresh directory under work/bisect-check
+or the directory given by --out-parent. Use output paths without symlinks.
 
 Records the Trips rename with `--rec all` (or takes --bundle), then bisects it over six builds, oldest first:
 
@@ -137,8 +137,11 @@ def bisect(a, bundle, out, builds_file=None, builds=()):
 
 
 def output_dir(a):
-    out = Path(ROOT, "work/bisect-check") if a.out is None else Path(a.out).absolute()
+    # Check the original components. Resolving missing/../link first would hide the link.
+    out = Path.cwd() / (a.out_parent if a.out is None else a.out)
     for part in (*reversed(out.parents), out):
+        if part.name == ".." and not part.parent.is_dir():
+            sys.exit(f"bisect-rec-check: cannot traverse {part.parent} in OUT")
         if part.is_symlink():
             sys.exit(f"bisect-rec-check: OUT goes through a symlink ({part}), use the real path")
     out = out.resolve()
@@ -147,7 +150,8 @@ def output_dir(a):
             continue
         if not os.path.isfile(f):
             sys.exit(f"bisect-rec-check: no input file at {f}")
-        if out in Path(f).resolve().parents:
+        # A previous run under the same parent can supply inputs to a new, private run.
+        if a.out is not None and out in Path(f).resolve().parents:
             sys.exit(f"bisect-rec-check: {f} is inside OUT ({out}), pass another OUT")
     out.mkdir(parents=True, exist_ok=True)
     if a.out is None:
@@ -160,7 +164,9 @@ def output_dir(a):
 def main():
     ap = argparse.ArgumentParser(usage=__doc__)
     ap.add_argument("app")
-    ap.add_argument("out", nargs="?")
+    output = ap.add_mutually_exclusive_group()
+    output.add_argument("out", nargs="?")
+    output.add_argument("--out-parent", default=os.path.join(ROOT, "work/bisect-check"))
     ap.add_argument("--image")
     ap.add_argument("--bundle")
     ap.add_argument("--changed")
