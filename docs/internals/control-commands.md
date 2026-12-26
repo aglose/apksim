@@ -430,7 +430,7 @@ watch face's slot asks; see wear-complications.md. `show` answers at once too; `
 `shown requests=N answers=N` and the data in words: `text="..." title="..." description="..." value=N min=N max=N target=N icon small-image large-image tap`.
 `watchface [status|list|show COMPONENT|FACE.apk|set SLOT [SOURCE [TYPE]]|style [SETTING=OPTION]|remove]` (`WearWatchFaces`): a watch face of the app's, drawn as a
 watch does; see wear-watch-faces.md. `show` answers at once; `watchface` then says `loading`, `error: WHY`, or `shown` and each slot with where it is, the
-types it takes and what `complication` says of its source. SOURCE is one of the app's or `battery`, `date`, `time`, `day-of-week`, `day-and-date`, `world-clock`, `notifications`, `steps`, `heart-rate`. `set SLOT` alone empties the slot. `show FACE.apk`, a face in the Watch Face Format, needs Google's runtime for those as the app. `style` alone lists the settings, the chosen option starred.
+types it takes and what `complication` says of its source. SOURCE is one of the app's or `battery`, `date`, `time`, `day-of-week`, `day-and-date`, `world-clock`, `notifications`, `steps`, `heart-rate`. `set SLOT` alone empties the slot. `show FACE.apk`, a face in the Watch Face Format, needs a runtime for those as the app (wear-watch-faces.md). `style` alone lists the settings, the chosen option starred.
 `bars [status on|off|toggle] [nav gesture|buttons|off|toggle]` (`SystemBars`; `buttons`: three-button navigation, a
 48 dp bar as a Pixel's, which Robolectric's THREE_BUTTON_NAVIGATION would make 56 dp on any display taller than 600 dp,
 so apksim gives SystemUi a behaviour of its own (a proxy: bottom, or the side of a phone turned sideways), and

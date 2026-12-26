@@ -47,7 +47,7 @@ watch face (`watchface set SLOT battery`), not for `complication`, which tests t
 - Types, texts and titles are those of the sources in a Wear OS 6.1 emulator image (its system UI, read, not run), without their taps, which open the watch's own apps. The
   words in the descriptions are English in any language, and the icons are Material's.
 - Times and dates are texts that follow the clock by themselves. The pattern is the language's, the first that never takes more than seven characters. The battery, the
-  notifications, the steps (`sensor steps`) and the heart rate (`sensor heart-rate`, `--` without one) are looked at once a second while a slot shows them. The battery is
+  notifications, the steps (`sensor steps`), the heart rate (`sensor heart-rate`, `--` without one) and, for `time` and `world-clock`, the user's 12 or 24 hours are looked at once a second while a slot shows them. The battery is
   always full, as apksim has nothing that sets it.
 - The texts are the `ComplicationText` of the tile host's APK, as a face may have come without one.
 

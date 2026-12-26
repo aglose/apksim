@@ -107,7 +107,7 @@ final class WearSystemComplications {
     return new Shown(app, s, WearComplications.fitting(word, s.types, asked, accepted), changed);
   }
 
-  /** The next look at what does not follow the clock. `settle` does not wait for it, by the name of this class (Host.dueMessage). */
+  /** The next look at what does not follow the clock, the user's 12 or 24 hours among it. `settle` does not wait for it, by the name of this class (Host.dueMessage). */
   private record Look(Shown at) implements Runnable {
     @Override
     public void run() {
@@ -116,7 +116,7 @@ final class WearSystemComplications {
   }
 
   private static final class Shown extends WearComplications.Filled {
-    /** How often the battery, the notifications and the wearer's values are read: nothing in the runtime tells of a notification or a walk. */
+    /** How often the battery, the notifications, the wearer's values and the 12 or 24 hours are read: nothing in the runtime tells of a notification or a walk. */
     private static final long LOOK_MS = 1000;
 
     private final Source source;
@@ -133,21 +133,21 @@ final class WearSystemComplications {
 
     private void start() {
       switch (source) {
-        case BATTERY, NOTIFICATIONS, STEPS, HEART_RATE -> look();
+        case BATTERY, NOTIFICATIONS, STEPS, HEART_RATE, TIME, WORLD_CLOCK -> look();
         // These follow the clock by themselves, in the watch face.
         case DATE -> time(dayOfMonth(), CALENDAR, "Date", best("MMM", "MM", "M"));
-        case TIME -> time(clock(), CLOCK, null, monthAndDay());
         case DAY_OF_WEEK -> time(day(), CALENDAR, "Day of the week", null);
         case DAY_AND_DATE -> time(monthAndDay(), CALENDAR, "Day and date", day());
-        case WORLD_CLOCK -> {
-          // The user's choice on a watch, and until then New York, or London for who has New York's time.
-          TimeZone newYork = TimeZone.getTimeZone("America/New_York");
-          boolean there = java.util.TimeZone.getDefault().getRawOffset() == newYork.getRawOffset();
-          TimeZone zone = there ? TimeZone.getTimeZone("Europe/London") : newYork;
-          show(new ComplicationData.Builder(number()).setIcon(icon(GLOBE)).setShortText(text(clock(), null, zone))
-              .setShortTitle(plain(there ? "LON" : "NYC")).setContentDescription(text(clock(), "World clock ^1", zone)));
-        }
       }
+    }
+
+    /** The user's choice on a watch, and until then New York, or London for who has New York's time. */
+    private void worldClock() {
+      TimeZone newYork = TimeZone.getTimeZone("America/New_York");
+      boolean there = java.util.TimeZone.getDefault().getRawOffset() == newYork.getRawOffset();
+      TimeZone zone = there ? TimeZone.getTimeZone("Europe/London") : newYork;
+      show(new ComplicationData.Builder(number()).setIcon(icon(GLOBE)).setShortText(text(clock(), null, zone))
+          .setShortTitle(plain(there ? "LON" : "NYC")).setContentDescription(text(clock(), "World clock ^1", zone)));
     }
 
     private int number() {
@@ -168,6 +168,8 @@ final class WearSystemComplications {
         case BATTERY -> percent();
         case STEPS -> WatchState.steps();
         case HEART_RATE -> WatchState.heartRate();
+        // They follow the clock by themselves too, but have the pattern of the user's 12 or 24 hours.
+        case TIME, WORLD_CLOCK -> DateFormat.is24HourFormat(app) ? 24 : 12;
         default -> Notifications.allowed(app) ? app.getSystemService(NotificationManager.class).getActiveNotifications().length : 0;
       };
       if (Float.compare(now, seen) == 0 || now < 0) return;
@@ -176,6 +178,8 @@ final class WearSystemComplications {
         case BATTERY -> battery(now);
         case STEPS -> steps((int) now);
         case HEART_RATE -> heartRate(now);
+        case TIME -> time(clock(), CLOCK, null, monthAndDay());
+        case WORLD_CLOCK -> worldClock();
         default -> unread((int) now);
       }
     }

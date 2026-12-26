@@ -38,21 +38,22 @@ A face that throws as it is made ends the app, as the uncaught exception it is. 
 in `watchface`, until it is built again.
 
 ## Faces in the Watch Face Format
-Such a face is an APK with XML and pictures and no code. A watch draws it with Google's runtime, an app of its own with a wallpaper service
-(category `RUNTIME_WATCH_FACE_SERVICE`) that is told the face's package. apksim runs that app as it runs any other, and does not have it: it is
-Google's and is not in the repo or a release. Take it from a watch or a Wear OS emulator:
+Such a face is an APK with XML and pictures and no code. A watch draws it with a runtime, an app of its own with a wallpaper service
+(category `RUNTIME_WATCH_FACE_SERVICE`) that is told the face's package. apksim has no such runtime. It runs one as it runs any other app, if you have one that
+you may use here. The fixture has a small one of its own, `FormatFace`, which draws no more than the background and a bar:
 ```bash
-adb pull $(adb shell pm path com.google.wear.watchface.runtime | cut -d: -f2) runtime.apk
-./apksim --headless --device watch --no-activity --control 7400 runtime.apk
-python3 scripts/drive.py 7400 'watchface show FACE.apk' 'wait 5000' watchface 'shot face.png'
+(cd testapks/wearapp && ../composeapp/gradlew :watchface:assembleDebug :formatface:assembleDebug)
+./apksim --headless --device watch --no-activity --control 7400 testapks/wearapp/watchface/build/outputs/apk/debug/watchface-debug.apk
+python3 scripts/drive.py 7400 "watchface show $PWD/testapks/wearapp/formatface/build/outputs/apk/debug/formatface-debug.apk" 'wait 3000' watchface 'shot face.png'
 ```
-- `watchface show FACE.apk` copies the APK into the data slot (`watch-faces/`), makes the package manager know it and has the runtime draw it, over the
-  same two services as any face. Styles, taps, ambient mode and the slots are as above. An APK that was built again is shown again as a new one.
+- `watchface show FACE.apk` copies the APK into the data slot (`watch-faces/PACKAGE-SHA256.apk`), makes the package manager know it and has the runtime draw it, over the
+  same two services as any face. Styles, taps, ambient mode and the slots are as above. An APK with other contents is shown as a new one, also with the size and
+  the time of the one before, and the copy of the package's earlier build goes.
 - `getResourcesForApplication` of another package has the resources of its own APK (`ShadowSimPackageManager`): Robolectric gives empty ones for any
   package but the app's.
-- The runtime asks for more of a watch than a face with code: the Wear SDK's `AppLaunchTransitionHelper` and the watch face side of `AmbientManager`, from which it has
+- Google's runtime asks for more of a watch than a face with code: the Wear SDK's `AppLaunchTransitionHelper` and the watch face side of `AmbientManager`, from which it has
   its ambient mode, and the library `clockwork-ambient`, of which `DisplayOffloadManager.instance()` says that there is no second processor to draw.
-- The runtime animates from a Choreographer on a thread of its own. That such a one has frames is `ShadowSimDisplayEventReceiver`'s doing (robolectric-overrides.md);
+- Google's runtime animates from a Choreographer on a thread of its own. That such a one has frames is `ShadowSimDisplayEventReceiver`'s doing (robolectric-overrides.md);
   without them a sweeping hand moves once a second and the way to ambient stops half way.
 
 ## Checked
@@ -64,8 +65,8 @@ python3 scripts/drive.py 7400 'watchface show FACE.apk' 'wait 5000' watchface 's
   its three settings change it, one of them a range, and ambient mode has its outlined hands. A release build shrunk by R8 works the same (the sample needs a keep rule for the
   `ComplicationDrawable` that only its XML names, or its own code fails).
 - By hand: `kill-restore` brings the face back, with its default style and sources.
-- The Watch Face Format, in the same check: `FormatFace`, a stand-in for Google's runtime, draws `testapks/wearapp/formatface`, which has no code. By hand, with the runtime of
-  the Wear OS 6.1 emulator image (334500020), Google's samples SimpleDigital, SimpleAnalog (15 frames a second, its hands and ring in ambient), Flavors (its three settings),
+- The Watch Face Format, in the same check: `FormatFace`, a stand-in for Google's runtime, draws `testapks/wearapp/formatface`, which has no code, and a copy of it with another
+  colour and the same size and time. By hand, with Google's runtime (334500020), Google's samples SimpleDigital, SimpleAnalog (15 frames a second, its hands and ring in ambient), Flavors (its three settings),
   Weather (what `watch weather` sets, and a change to it while the face shows: wear-weather.md), PhotosMulti, and Complications with each of the watch's own sources, also after a change of the language.
 
 ## Not done
