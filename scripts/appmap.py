@@ -599,10 +599,16 @@ def write_page(path, data):
     for mark, value in (("__APPMAP_CSP__", csp), ("__APPMAP_TITLE__", title), ("__APPMAP_DATA__", text)):
         assert page.count(mark) == 1, f"appmap.html has {mark} {page.count(mark)} times"
         page = page.replace(mark, value)
-    part = path + ".part"
-    with open(part, "w", encoding="utf-8") as f:
-        f.write(page)
-    os.replace(part, path)
+    # Each writer needs its own sibling. Exclusive creation keeps the usual umask for pages served by another user.
+    part = pathlib.Path(path).parent / f".appmap-{os.urandom(16).hex()}.part"
+    f = open(part, "x", encoding="utf-8")
+    try:
+        with f:
+            f.write(page)
+        os.replace(part, path)
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
 
 
 def build(root, doc, page, inline=None, assets=None, full=True, title=None, link=None, combos=None, launcher=None, shared=False):

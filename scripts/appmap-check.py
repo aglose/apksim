@@ -10,6 +10,8 @@
     phone size, <apksim-map> in another page, and what a frame of 600 screens costs.
 """
 import importlib.util, json, os, random, shutil, struct, subprocess, sys, tempfile, time, urllib.request, zlib
+from pathlib import Path
+from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
@@ -156,6 +158,68 @@ def data_checks():
     loop = {"screens": [screen("a", "b"), screen("b", "a"), screen("c", "nowhere")], "combos": []}
     check([x["p"] for x in appmap.map_data(loop)["nodes"]].count(-2) >= 2, "a damaged tree (a ring, a missing parent) still ends")
     check(appmap.covered([0, 0, 10, 10], [[0, 0, 5, 10], [3, 0, 8, 10]], 0) == 80, "overlapping areas are counted once")
+
+
+def publication_checks():
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        page, part = root / "report.html", root / "report.html.part"
+        part.write_bytes(b"mine")
+        mode = part.stat().st_mode
+        appmap.write_page(str(page), {"title": "Café"})
+        expected = page.read_bytes()
+        check(part.is_file() and part.read_bytes() == b"mine", "an existing report.html.part stays untouched")
+        check(b"<title>Caf\xc3\xa9: app map</title>" in expected and expected.rstrip().endswith(b"</html>") and
+              page.stat().st_mode == mode, "a complete UTF-8 page has the permissions of an ordinary new file")
+
+        target = root / "notes"
+        target.write_bytes(b"private")
+        link = root / "index.html.part"
+        link.symlink_to(target)
+        index = root / "index.html"
+        appmap.write_page(str(index), {"title": "Café"})
+        check(link.is_symlink() and target.read_bytes() == b"private" and not index.is_symlink() and index.read_bytes() == expected,
+              "a linked index.html.part and its target stay untouched")
+
+        # Even a collision on the randomly chosen name gives this writer no right to remove it.
+        busy = root / (".appmap-" + "00" * 16 + ".part")
+        busy.write_bytes(b"busy")
+        try:
+            with patch.object(os, "urandom", return_value=bytes(16)):
+                appmap.write_page(str(page), {"title": "New"})
+        except FileExistsError:
+            check(busy.read_bytes() == b"busy" and page.read_bytes() == expected, "a name collision preserves both files")
+        else:
+            check(False, "a name collision is refused")
+
+    # A lone surrogate fails on the UTF-8 write, before the replacement can run.
+    for failure, title, error in (("write", "\ud800", UnicodeEncodeError), ("replace", "New", PermissionError)):
+        with tempfile.TemporaryDirectory() as folder:
+            page = Path(folder) / "map.html"
+            page.write_bytes(b"previous")
+            try:
+                with patch.object(os, "replace", side_effect=PermissionError):
+                    appmap.write_page(str(page), {"title": title})
+            except error:
+                check(list(page.parent.iterdir()) == [page] and page.read_bytes() == b"previous",
+                      f"a failed {failure} leaves just the previous page")
+            else:
+                check(False, f"a failed {failure} reaches the caller")
+
+    # Finish another writer between the first one's close and rename, without relying on thread timing.
+    with tempfile.TemporaryDirectory() as folder:
+        page = Path(folder) / "map.html"
+        replace = os.replace
+
+        def overlap(src, dst):
+            with patch.object(os, "replace", replace):
+                appmap.write_page(dst, {"title": "Second"})
+            check(b"<title>Second: app map</title>" in page.read_bytes(), "the second writer can publish first")
+            replace(src, dst)
+
+        with patch.object(os, "replace", overlap):
+            appmap.write_page(str(page), {"title": "Café"})
+        check(page.read_bytes() == expected and list(page.parent.iterdir()) == [page], "the last writer publishes its own complete page")
 
 
 def page_checks(tmp):
@@ -777,6 +841,7 @@ def main():
     tmp = tempfile.mkdtemp(prefix="appmap-check-")
     try:
         data_checks()
+        publication_checks()
         browser_checks(tmp, *page_checks(tmp))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
