@@ -108,6 +108,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   The Mac release check
   passes its installed launcher for the extra APK cases. On a Mac the 55 MB Home Assistant APK in corpus.json took 0.58–0.79 s
   for a scan including process startup, the 123 MB mpv APK 0.11–0.17 s (three runs each).
+  `coverage-check.py` (ci-smoke's replay leg, docs/coverage.md) gives each invocation a fresh directory under OUT
+  so a rerun keeps previous reports. With `--local` the image gets its mount-relative path and `instrument.py` also
+  gets its host path. Only the intentional repeat of the one-process suite reuses a report directory.
   `coverage-diff.py` / `coverage-diff-check.py` (changed lines of a PR against merged coverage; CI quick check on made-up
   files; docs/coverage.md "Changed lines"),
   `native-census.py` (CI quick check: every NDK symbol has a status in `scripts/native-census.tsv`, the shims' tables and the
