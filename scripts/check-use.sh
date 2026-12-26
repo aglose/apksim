@@ -2,18 +2,30 @@
 # `apksim use` against a stand-in install and release in a temporary HOME: pin, hand-off, back, refusals, and (on a Mac)
 # that an app's sandbox cannot write the pin or the releases. No network, no JDK.
 set -euo pipefail
+unset CDPATH
 cd "$(dirname "$0")/.."
-T="$(cd "$(mktemp -d)" && pwd -P)"
+# Check mktemp separately: cd "" can succeed in the checkout and make it the cleanup target.
+T="$(mktemp -d)"
+T="$(cd -- "${T:?}" && pwd -P)"
 trap 'rm -rf "$T"' EXIT
-export HOME="$T/home"
-unset APKSIM_HOME APKSIM_NO_PIN APKSIM_DOWNLOAD_URL
+export HOME="$T/home" TMPDIR="$T"
+# The launcher and the fake pin below must agree on a private state folder before the first use.
+export XDG_STATE_HOME="$T/state"
+if [[ "$(uname -s)" == Darwin ]]; then SF="$HOME/Library/Application Support/apksim"; else SF="$XDG_STATE_HOME/apksim"; fi
+[[ "$SF" == "$T/"* ]] || { echo "Refusing to use state outside the temporary folder" >&2; exit 1; }
 INST="$HOME/.local/share/apksim/1.0.0"
 mkdir -p "$INST/scripts" "$INST/work" "$T/mirror"
 cp apksim "$INST/"; cp scripts/use.sh "$INST/scripts/"; echo 1.0.0 > "$INST/work/release"
 A="$INST/apksim"
 fails=0
 check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in: $2"; fails=1; fi; }
-run() { "$A" "$@" 2>&1 || echo "status $?"; }
+# Even a stand-in runs the launcher's file probes. Give it only the check's settings and no JVM.
+unset APKSIM_NO_PIN
+fixture() {
+  env -i PATH="$PATH" OSTYPE="$OSTYPE" HOME="$HOME" TMPDIR="$TMPDIR" XDG_STATE_HOME="$XDG_STATE_HOME" \
+    APKSIM_JAVA=/usr/bin/false APKSIM_NO_PIN="${APKSIM_NO_PIN:-}" APKSIM_DOWNLOAD_URL="$APKSIM_DOWNLOAD_URL" "$@"
+}
+run() { fixture "$A" "$@" 2>&1 || echo "status $?"; }
 
 # A stand-in release that says what it was asked.
 release() {
@@ -33,8 +45,10 @@ check "hands off to the pin" "$(run --version)" "stub 8.0.0: --version"
 check "shows the pin" "$(run use)" "apksim 8.0.0 (pinned"
 check "inspect goes to the pin" "$(run inspect)" "stub 8.0.0: beam config inspect-network optional"
 check "beam install stays with the install" "$(run beam install)" "status"
+# Keep the crash marker here and make --standby find its slot already claimed.
+: > "$T/probe"; : > "$T/probe.pid"
 for own in --crash-summary --spawn-standby --standby; do
-  check "$own stays with the install" "$(run $own /dev/null | grep -c stub || true)" "0"
+  check "$own stays with the install" "$(run $own "$T/probe" | grep -c stub || true)" "0"
 done
 check "APKSIM_NO_PIN stays with the install" "$(APKSIM_NO_PIN=1 run --version)" "1.0.0"
 check "a missing release fails" "$(run use 7.7.7)" "could not download 7.7.7"
@@ -46,7 +60,7 @@ check "an archive of another release fails" "$(run use 9.1.0)" "is not apksim 9.
 check "and none of them changed the pin" "$(run use)" "apksim 8.0.0 (pinned"
 # The agent's steps (VersionSwitch.java): each does its part only, with a code per reason.
 U="$INST/scripts/use.sh"
-step() { "$U" "$INST" "$A" "$@" 2>&1 || echo "status $?"; }
+step() { fixture "$U" "$INST" "$A" "$@" 2>&1 || echo "status $?"; }
 check "--check takes a release" "$(step --check 9.1.0; echo "done $?")" "done 0"
 check "--check without a server leaves it to the download" "$(APKSIM_DOWNLOAD_URL=http://127.0.0.1:9 step --check 7.7.7; echo "done $?")" "done 0"
 check "--check refuses one that does not exist" "$(step --check 7.7.7)" "there is no release 7.7.7"
@@ -80,7 +94,6 @@ check "a missing pin falls back" "$(run --version)" "is missing"
 check "goes back" "$(run use default)" "Now using apksim 1.0.0"
 check "and the pin is gone" "$(run use)" "apksim 1.0.0 (installed)"
 # The install's state folder (the launcher's STATE), and the pin in it: ignored.
-if [[ "$(uname -s)" == Darwin ]]; then SF="$HOME/Library/Application Support/apksim"; else SF="${XDG_STATE_HOME:-$HOME/.local/state}/apksim"; fi
 mkdir -p "$SF"; echo 8.0.0 > "$SF/use"
 check "a pin in the state folder is ignored" "$(run --version)" "1.0.0"
 
@@ -90,12 +103,10 @@ if [[ "$(uname -s)" == Darwin ]]; then
   mkdir -p "$INST/work/runtime/lib" "$INST/work/lib"; printf '#!/bin/sh\n' > "$INST/work/runtime/apksim-client"; chmod +x "$INST/work/runtime/apksim-client"
   : > "$INST/work/runtime/lib/stand-in.jar"
   mkdir -p "$HOME/.apksim-versions"
-  out="$(APKSIM_STANDBY=0 APKSIM_SANDBOX_TEST='
+  out="$(fixture APKSIM_STANDBY=0 APKSIM_SANDBOX_TEST='
     : > "$HOME/Library/Application Support/apksim/probe" && echo state-writable
     echo 8.0.0 > "$HOME/.apksim-versions/use" || echo pin-refused
     mkdir "$HOME/.apksim-versions/8.0.0" || echo release-refused' "$A" "$T/app.apk" 2>&1 || true)"
-  # The launcher's link to the stand-in's libraries.
-  LINK="${TMPDIR:-/tmp}"; rm -f "${LINK%/}/apksim-rt-$(printf '%s' "$INST" | shasum | cut -c1-12)"
   check "the sandbox writes the state folder" "$out" "state-writable"
   check "the sandbox cannot write the pin" "$out" "pin-refused"
   check "the sandbox cannot add a release" "$out" "release-refused"
