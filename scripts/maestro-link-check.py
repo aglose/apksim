@@ -6,6 +6,7 @@ the CLI; Home, Back and an empty screen are answered after stopApp and once the 
 crash or an exit of the app's own. `python3 scripts/maestro-link-check.py [OTHER/maestro.py]`, about a second. The
 real thing, by hand: scripts/maestro-link.yaml and scripts/maestro-launch.yaml."""
 import asyncio
+import contextlib
 import importlib.util
 import io
 import os
@@ -125,7 +126,17 @@ async def run(tmp):
                                 'echo " activity, a.Main, finished" >&2; exit 0\' USR1\n'
                                 'trap \'echo "I/App: [apksim] exit 0: the last activity, " >&2; '
                                 'echo "[apksim] exit 0: the app called System.exit(0) on thread main" >&2; exit 0\' USR2\n'
-                                f'echo "$@" >> "{launched}"\nmkdir -p "$APKSIM_HOME/tmp/$$"\n'
+                                # ALRM (not HUP: a job started with nohup ignores that): the app restarted its own process (Restarts.java's line, with the worker's --no-relaunch-on-exit).
+                                'trap \'echo "[apksim] restart: the app set an AlarmManager alarm for .Main due in 100 ms before Runtime.exit(0), '
+                                'restarting its process; not launched again (--no-relaunch-on-exit)" >&2; exit 0\' ALRM\n'
+                                f'echo "$@" >> "{launched}"\n'
+                                # `early` holds how many more launches restart before they are up (no adb port yet), `dead` makes
+                                # one end at startup with no line: a worker whose startup fails.
+                                f'[ -e "{tmp}/dead" ] && exit 1\n'
+                                f'if [ -s "{tmp}/early" ]; then n=$(cat "{tmp}/early"); if [ "$n" -gt 0 ]; then echo $((n-1)) > "{tmp}/early"; '
+                                'echo "[apksim] restart: the app started .Main 3 ms before Runtime.exit(0), restarting its process; '
+                                'not launched again (--no-relaunch-on-exit)" >&2; exit 0; fi; fi\n'
+                                'mkdir -p "$APKSIM_HOME/tmp/$$"\n'
                                 'echo 1 > "$APKSIM_HOME/tmp/$$/adb.port"\nwhile :; do sleep .05; done\n')
     (tmp / "log").write_text("a line of the app's log\n" * 10000)
     (tmp / "apksim").chmod(0o755)
@@ -219,6 +230,79 @@ async def run(tmp):
             said = await call("viewHierarchy")
             check(isinstance(said, bytes) and b"<hierarchy" in said if left else "Socket closed" in str(said),
                   f"a call that finds the process ending as the app {how}: {said!r}")
+        await device.stop()
+
+        # An app that restarts its own process: the worker says so and ends, and this proxy starts the app again.
+        out = io.StringIO()
+
+        async def restarting(method):
+            """A call that finds the app's process ending as the app restarts itself: its answer, and the process and launches before."""
+            first, count = device.proc.pid, len(launches())
+            device.channel.dies = signal.SIGALRM
+            with contextlib.redirect_stdout(out):
+                return await call(method), first, count
+        maestro.ENDING = 30  # a busy machine is slow to end the stand-in; the wait ends with the process
+        await device.start(activity=True)
+        await call("deviceInfo")
+        said, first, count = await restarting("screenshot")
+        check(said == b"screenshot" and device.proc.pid != first and device.calls[-1] == ("screenshot", device.proc.pid)
+              and len(launches()) == count + 1 and "--no-activity" not in launches()[-1],
+              f"a read that finds the app restarting is answered by the new process, started at the launcher activity: {said!r} {device.calls[-1:]}")
+        said, first, count = await restarting("tap")
+        check("Socket closed" in str(said) and device.proc and device.proc.pid != first and len(launches()) == count + 1
+              and (("tap", first) not in device.calls),
+              f"a tap that finds it fails, as its result is not known, and the app is running again: {said!r}")
+        check(await call("tap") == b"tap" and device.calls[-1] == ("tap", device.proc.pid), "and the next call reaches the new process")
+        said, first, count = await restarting("viewHierarchy")
+        check(said == b"viewHierarchy" and len(launches()) == count + 1, f"a third restart is started too: {said!r}")
+        said, first, count = await restarting("screenshot")
+        check("Socket closed" in str(said) and not device.proc and len(launches()) == count
+              and "restarted 3 times within 60 s" in out.getvalue(),
+              f"a fourth within a minute is a loop: the app stays stopped, and the run says so: {said!r} {out.getvalue()!r}")
+        check("App stopped" in str(await call("tap")), "and what the flow does next says that it is stopped")
+        await shell(port, "am force-stop " + PKG)
+        await call("launchApp")
+        said, first, count = await restarting("deviceInfo")
+        check(said == b"deviceInfo" and device.proc.pid != first and len(launches()) == count + 1,
+              f"stopApp starts the count again: {said!r}")
+        # The new process restarts again before it is up: that restart is started again too, within the same limit.
+        await device.stop()
+        device.restarts, device.restarted, device.left = [], True, False
+        (tmp / "early").write_text("1")
+        count = len(launches())
+        with contextlib.redirect_stdout(out):
+            await device.relaunch()
+        check(bool(device.proc) and len(launches()) == count + 2 and len(device.restarts) == 2,
+              f"a replacement that restarts before it is up is started again: {len(launches()) - count} launches, {len(device.restarts)} counted")
+        await device.stop()
+        device.restarts, device.restarted, device.left = [], True, False
+        (tmp / "early").write_text("9")
+        count = len(launches())
+        out.truncate(0)
+        out.seek(0)
+        with contextlib.redirect_stdout(out):
+            await device.relaunch()
+        check(not device.proc and len(launches()) == count + 3 and "restarted 3 times within 60 s" in out.getvalue(),
+              f"and a worker that always does stops at the limit: {len(launches()) - count} launches, {out.getvalue()!r}")
+        (tmp / "early").write_text("0")
+        (tmp / "dead").write_text("")
+        device.restarts, device.restarted, device.left = [], True, False
+        count = len(launches())
+        out.truncate(0)
+        out.seek(0)
+        with contextlib.redirect_stdout(out):
+            await device.relaunch()
+        check(not device.proc and len(launches()) == count + 1 and "did not start again" in out.getvalue(),
+              f"a startup that fails for another reason is tried once: {len(launches()) - count} launches, {out.getvalue()!r}")
+        (tmp / "dead").unlink()
+        maestro.ENDING = 0.3
+        await device.start(activity=True)
+        device.channel.dies = signal.SIGCONT  # the call fails and the process is still the same one
+        first, calls = device.proc.pid, len(device.calls)
+        said = await call("viewHierarchy")
+        check("Socket closed" in str(said) and device.proc.pid == first and len(device.calls) == calls,
+              f"a call that fails with the same process still there is not asked again: {said!r}")
+        maestro.ENDING = 3
         await device.stop()
         arguments = b"\n\x0f" + PKG.encode() + b"\x12\x0a\n\x03who\x12\x03you"
         for request, before, again, how in (

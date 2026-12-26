@@ -23,6 +23,20 @@ second of real time by `System.exit`, `Runtime.exit` or `Process.killProcess(Pro
 [apksim] restart: the app started .MainActivity (NEW_TASK|CLEAR_TASK) 2 ms before Runtime.exit(0), restarting its process; launching it again
 ```
 
+The other common restart sets an alarm instead: `AlarmManager.set(RTC, now + 100, PendingIntent.getActivity(launch intent))`
+(an `ELAPSED_REALTIME` type too), then exits. The alarm outlives the process on a
+device and starts the app there. An alarm for one of the app's own activities that goes off within 5 s after the exit
+(or went off at most one second before it) counts, and the line names it:
+
+```
+[apksim] restart: the app set an AlarmManager alarm for .MainActivity due in 100 ms before Runtime.exit(0), restarting its process; launching it again
+```
+
+A repeating alarm, one due later, and one that went off longer ago (an alarm set ten minutes ago, left in the list by
+the framework) do not: such an exit ends the instance. The alarm's time is the app's clock (`--clock` applies). It
+counts in a plain launch, in `apksim serve` and `apksim beam`, and under `apksim maestro`, as a start before the exit does.
+What a Maestro flow sees (the read that is asked again, the input that fails, the limit) is in [adb device](../website/docs/adb-device.md#maestro).
+
 ProcessPhoenix 3 hands its restart intents to a helper activity that kills the original process first. When the
 helper starts, apksim treats its first target in the same app as pending. This also works when the main thread
 took more than a second to deliver the helper. The new instance still opens at the launcher activity.
