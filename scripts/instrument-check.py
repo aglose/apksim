@@ -1201,9 +1201,11 @@ def run_scenario(item):
                        if sc == "interrupt-pool" else "runner timed out after 240 s")
         if problem:
             p.kill()
-            # Even without the hang record, the pool's group leaders cover both slots and the child.
-            groups = "pooled" if sc == "interrupt-pool" else "pids"
-            for n in read(os.path.join(d, groups)).split():
+            groups = read(os.path.join(d, "pids")).split()
+            if sc == "interrupt-pool":
+                # Either test could have started cold. Only the first hang PID leads a group (m1's child shares it).
+                groups = groups[:1] + read(os.path.join(d, "held")).split() + read(os.path.join(d, "pooled")).split()
+            for n in dict.fromkeys(groups):
                 try:
                     os.killpg(int(n), signal.SIGKILL)
                 except OSError:
@@ -1261,8 +1263,10 @@ def run_scenario(item):
         unused = read(os.path.join(d, "pool-unused")).split()
         isolated = "--isolate" in xargs and ("off" not in xargs or sc == "prepare-off")
         prepared = read(os.path.join(d, "prepared")).split()
-        pooled_or_worker = pooled + [int(n) for n in read(os.path.join(d, "workers")).split()]
-        pids = hang_pids + [n for n in pooled_or_worker if n not in hang_pids]  # every process, used or not
+        workers = [int(n) for n in read(os.path.join(d, "workers")).split()]
+        if sc == "interrupt-pool":
+            workers.extend(int(n) for n in read(os.path.join(d, "held")).split())
+        pids = dict.fromkeys(hang_pids + pooled + workers)  # every process once, used or not
         alive = [n for n in pids if still_alive(n)]
         for n in alive:  # (a failure: end them, here only)
             try:
